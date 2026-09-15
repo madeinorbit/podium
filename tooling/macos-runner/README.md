@@ -78,42 +78,37 @@ anywhere — none in the VM, and nothing the VM could use to reach outward.
 ```
 
 `check` grants access but forces a periodic browser re-auth (12h by default),
-which will hang a non-interactive agent. Grant `accept` for the machines that
-drive the runner. Tag-based, in the tailnet policy file:
+which hangs a non-interactive agent on a login URL it cannot open. In the
+tailnet policy file (admin console -> Access controls), put an `accept` rule
+*before* it — first match wins:
 
 ```jsonc
-{
-  "tagOwners": {
-    "tag:macos-runner": ["autogroup:admin"],
-    "tag:ci-agent":     ["autogroup:admin"]
-  },
-  "ssh": [
-    { "action": "accept", "src": ["tag:ci-agent"],
-      "dst": ["tag:macos-runner"], "users": ["admin"] },
-    { "action": "check",  "src": ["autogroup:member"],
-      "dst": ["autogroup:self"], "users": ["autogroup:nonroot", "root"] }
-  ]
-}
+"ssh": [
+  { "action": "accept", "src": ["autogroup:member"],
+    "dst": ["autogroup:self"], "users": ["admin"] },
+  { "action": "check",  "src": ["autogroup:member"],
+    "dst": ["autogroup:self"], "users": ["autogroup:nonroot", "root"] },
+],
 ```
 
-Then tag the nodes — the runner with `tag:macos-runner`, each driving machine
-with `tag:ci-agent`. Add `tagOwners` to the policy *before* advertising a tag,
-or the client rejects it:
+This matches on SSH *as the user `admin`*. Only this image has an `admin`
+account, so it scopes to the runner without tags and without touching the
+machines that drive it.
 
-```sh
-tailscale up --ssh --advertise-tags=tag:macos-runner --hostname=<instance-name>
-```
+Tag-based scoping (`tag:macos-runner` / `tag:ci-agent`) is more rigorous, but
+tagging transfers a node's ownership from the user to the tag, so
+`autogroup:self` rules stop matching it. Applying that to existing machines can
+revoke your own access to them — do not tag production hosts casually.
 
-Tagging also disables node-key expiry, which matters: an untagged node key
-expires (180 days by default) and the runner would silently drop off the
-tailnet. If you would rather not use tags, the blunt equivalent for a
-single-owner tailnet is to change the default rule's `action` to `accept` and
-restrict `users` to `["admin"]`, then disable key expiry for the runner by hand
-in the admin console.
+**Node-key expiry.** An untagged node key expires (180 days by default) and the
+runner silently drops off the tailnet. Disable expiry for the runner in the
+admin console: Machines -> the device -> ... -> Disable key expiry.
 
-**Node naming.** Logging out leaves the old device record in the tailnet holding
-its name, so the next login lands as `<name>-1`. Delete the stale device in the
-admin console first if you want the clean name back.
+**Node naming.** Logging out leaves the old device record holding its name, so
+the next login lands as `<name>-1`, and the suffix is sticky — `tailscale set
+--hostname` will not reclaim the base name on its own. Delete the stale device
+in the admin console, then rename the live one there (Machines -> ... -> Edit
+machine name).
 
 ## Restoring after breaking an instance
 
