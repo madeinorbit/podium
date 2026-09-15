@@ -56,8 +56,37 @@ tart run --no-graphics podium-apple-runner &
 tart ip podium-apple-runner --wait 240
 ```
 
-Stock credentials are `admin` / `admin` (from the cirruslabs base). `sudo` is
-passwordless.
+The image ships the cirruslabs base's stock credentials, `admin` / `admin`, with
+passwordless `sudo`. **Those are for first boot only.** Change the password
+before the instance is used for anything:
+
+```sh
+sudo dscl . -passwd /Users/admin admin '<a long random password>'
+```
+
+Leave the golden image at the stock credential so it stays reproducible, and
+treat the change as a post-restore step.
+
+This matters less than it looks and more than it looks. Tailscale intercepts
+port 22 on the tailnet interface, so remote connections reach Tailscale SSH and
+never see a password prompt — the stock credential is not exposed to the
+tailnet. It *is* exposed on whatever local interface the hypervisor provides,
+which means anything with code execution on the host is root in the VM. The
+runner is not a security boundary in either direction. If you ever run the VM
+bridged onto a LAN, the stock credential becomes LAN-reachable immediately.
+
+### Do not expose this runner to untrusted code
+
+A self-hosted runner executes whatever the workflow tells it to. On a **public**
+repository, a pull request from a fork can modify the workflow file, so
+targeting a self-hosted runner from a fork-triggered workflow hands arbitrary
+code execution to anyone who can open a PR — on a machine with passwordless
+sudo, sitting inside your private network.
+
+Only target this runner from triggers an outsider cannot reach: `push` to
+branches in the repository itself, `workflow_dispatch`, or `pull_request_target`
+gated behind an explicit maintainer-applied label. For public repositories,
+hosted runners are the correct default and this one should stay opt-in.
 
 ### Joining the tailnet
 
@@ -70,7 +99,13 @@ tailscale up --ssh --hostname=<instance-name>
 `--ssh` means authorization happens by tailnet identity, so no SSH keys exist
 anywhere — none in the VM, and nothing the VM could use to reach outward.
 
-**ACL note — required for unattended use.** The default tailnet SSH rule is
+**Remote access.** The reference setup reaches the runner over a private
+network overlay (Tailscale), which lets the driving machines authenticate by
+network identity so no SSH keys exist anywhere. Any equivalent works — a VPN, a
+bastion, or plain `authorized_keys` on a trusted LAN. The rest of this section
+is specific to the Tailscale route; skip it if you use something else.
+
+If you do use Tailscale SSH, its default rule is
 
 ```jsonc
 { "action": "check", "src": ["autogroup:member"],
