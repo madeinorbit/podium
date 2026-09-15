@@ -110,6 +110,30 @@ the next login lands as `<name>-1`, and the suffix is sticky — `tailscale set
 in the admin console, then rename the live one there (Machines -> ... -> Edit
 machine name).
 
+### Host keys on the machines that drive the runner
+
+`ssh -o BatchMode=yes` refuses *all* prompts, including "accept this unknown
+host key?", so the first-ever connection from a driving machine fails with
+`Host key verification failed` before authentication is attempted. This looks
+like an ACL problem and is not one. Once per driving machine:
+
+```sh
+ssh -o StrictHostKeyChecking=accept-new admin@<runner-name> true
+```
+
+or, for anything automated, in that machine's `~/.ssh/config`:
+
+```
+Host <runner-name> <runner-name>.<tailnet>.ts.net
+    User admin
+    StrictHostKeyChecking accept-new
+```
+
+Restoring from a golden clone preserves the host keys, since it is the same
+disk. A fresh `packer build` generates new ones, and `accept-new` does not
+accept a *changed* key — clear the old entry first with
+`ssh-keygen -R <runner-name>` on each driving machine.
+
 ## Restoring after breaking an instance
 
 Keep a pristine clone and restore from it — an APFS copy-on-write clone is
