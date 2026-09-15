@@ -169,6 +169,51 @@ sudo rm -rf /Library/Tailscale/profile-data /Library/Tailscale/files \
             /Library/Tailscale/tailscaled.state /Library/Tailscale/derpmap.cached.json
 ```
 
+## Keeping the VM up
+
+A Tart VM is a persistent disk image, not a container. `tart run` boots the
+existing VM off its current disk — it does not reset anything, and if the VM is
+already running it refuses with `VM "<name>" is already running!` and leaves the
+running one alone. Only `tart clone` from the golden gives you a fresh machine.
+
+| command | effect |
+|---|---|
+| `tart stop` then `tart run` | clean shutdown, cold boot; disk persists |
+| `tart suspend` then `tart run` | saves RAM state, fast resume |
+| `tart clone <golden> <name>` | the only way to get a fresh machine |
+
+`com.podium.macos-runner.plist` in this directory keeps it running. Install it
+as a **LaunchAgent**, not a LaunchDaemon — Virtualization.framework needs a
+logged-in user session, so a system daemon cannot start a VM. Consequences:
+
+- The host needs automatic login enabled, or the VM stays down after a reboot
+  until someone logs in.
+- **The host must not sleep.** On a laptop this is the failure mode that will
+  actually bite: lid closed or on battery, the VM stops and every job targeting
+  it queues until timeout.
+
+  ```sh
+  sudo pmset -c sleep 0 disksleep 0        # on AC power
+  sudo pmset -b sleep 0                    # on battery, laptops only
+  sudo pmset -a womp 1                     # wake for network access
+  ```
+
+  Verify with `pmset -g`; `sleep` should read `0`, and anything holding a sleep
+  assertion is listed there too.
+
+A long-lived VM does not need rebuilding per job. Prefer cheap per-job hygiene
+inside it — `xcrun simctl erase <simulator>` and clearing DerivedData — and
+restore from the golden clone only when something wedges:
+
+```sh
+tart stop podium-apple-runner && tart delete podium-apple-runner
+tart clone podium-apple-runner-golden podium-apple-runner
+```
+
+Per-job VM disposal is worth its cost only when the runner executes untrusted
+code — a public repo where fork pull requests can reach it. For private repos it
+mostly buys a cold simulator boot on every job.
+
 ## Notes and gotchas
 
 - **`MAESTRO_DRIVER_STARTUP_TIMEOUT=600000` is required.** Maestro's XCUITest
