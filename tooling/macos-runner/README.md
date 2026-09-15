@@ -174,6 +174,19 @@ sudo rm -rf /Library/Tailscale/profile-data /Library/Tailscale/files \
 - **`MAESTRO_DRIVER_STARTUP_TIMEOUT=600000` is required.** Maestro's XCUITest
   driver exceeds its default startup timeout inside a VM and fails with a bare
   stack trace. Baked into `.zshrc`.
+- **Maestro's XCUITest driver can wedge between runs.** The symptom is
+  `java.net.ConnectException: Failed to connect to /127.0.0.1:<port>` and a
+  flow that stalls on its first command, which reads like a network or SSH
+  problem and is neither. Recover by resetting the simulator:
+
+  ```sh
+  pkill -f maestro; pkill -f XCTestRunner
+  xcrun simctl shutdown "<simulator>"; xcrun simctl boot "<simulator>"
+  xcrun simctl bootstatus "<simulator>" -b
+  ```
+
+  Worth doing unconditionally at the start of a CI run rather than diagnosing
+  it each time.
 - **Maestro screenshot paths must be relative.** Absolute paths are rejected as
   resolving outside the run's output folder. Output lands in
   `~/.maestro/tests/<timestamp>/`.
