@@ -78,27 +78,40 @@ anywhere — none in the VM, and nothing the VM could use to reach outward.
 ```
 
 `check` grants access but forces a periodic browser re-auth (12h by default),
-which hangs a non-interactive agent on a login URL it cannot open. In the
-tailnet policy file (admin console -> Access controls), put an `accept` rule
-*before* it — first match wins:
+which hangs a non-interactive agent on a login URL it cannot open.
+
+Adding an `accept` rule alongside it does NOT help, and reordering does not
+either. Tailscale SSH is **most-restrictive-wins, not first-match**: "if both a
+check and an accept rule exist for a given connection, the check rule applies."
+Since `autogroup:nonroot` covers `admin`, the default rule keeps matching and
+keeps winning.
+
+The fix is to move the runner out of the check rule's scope. Tag it: a tagged
+node has no user owner, so it is no longer in `autogroup:self` and the default
+rule cannot match it.
 
 ```jsonc
+"tagOwners": {
+  "tag:macos-runner": ["autogroup:admin"],
+},
 "ssh": [
   { "action": "accept", "src": ["autogroup:member"],
-    "dst": ["autogroup:self"], "users": ["admin"] },
-  { "action": "check",  "src": ["autogroup:member"],
+    "dst": ["tag:macos-runner"], "users": ["admin"] },
+  // default rule, left untouched -- it no longer matches the tagged runner
+  { "action": "check", "src": ["autogroup:member"],
     "dst": ["autogroup:self"], "users": ["autogroup:nonroot", "root"] },
 ],
 ```
 
-This matches on SSH *as the user `admin`*. Only this image has an `admin`
-account, so it scopes to the runner without tags and without touching the
-machines that drive it.
+Then apply the tag to the runner in the admin console (Machines -> the device ->
+... -> Edit ACL tags), which needs no re-authentication. Do not tag the machines
+that *drive* the runner: tagging transfers ownership from the user to the tag,
+and applying that to hosts you already reach can revoke your own access.
 
-Tag-based scoping (`tag:macos-runner` / `tag:ci-agent`) is more rigorous, but
-tagging transfers a node's ownership from the user to the tag, so
-`autogroup:self` rules stop matching it. Applying that to existing machines can
-revoke your own access to them — do not tag production hosts casually.
+Verify from a driving machine that has never authenticated, not from one that
+has. Check mode caches its result for ~12h, so a machine that passed a browser
+check earlier will keep succeeding and will falsely look like proof the accept
+rule works.
 
 **Node-key expiry.** An untagged node key expires (180 days by default) and the
 runner silently drops off the tailnet. Disable expiry for the runner in the
