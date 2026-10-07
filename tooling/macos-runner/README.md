@@ -57,23 +57,90 @@ tart ip podium-apple-runner --wait 240
 ```
 
 The image ships the cirruslabs base's stock credentials, `admin` / `admin`, with
-passwordless `sudo`. **Those are for first boot only.** Change the password
-before the instance is used for anything:
+passwordless `sudo`. **Do not bother changing the password. Disable password
+authentication instead.**
+
+That is not laziness, it is the stronger control, and changing the password is
+close to worthless here:
+
+- Every legitimate connection arrives over **Tailscale SSH**, which is
+  identity-based and never consults the account password. Changing it protects
+  nothing on the path that is actually used.
+- Unattended reboots need **auto-login**, and auto-login stores the password in
+  `/etc/kcpassword` XOR'd against a fixed, publicly documented 11-byte key.
+  Anyone who can read that file — or the VM's disk image on the host —
+  recovers the plaintext immediately. With auto-login on, the password is
+  obfuscated, not secret.
+- The only surface that honours it is the guest's OpenSSH on the hypervisor's
+  host-only interface (`192.168.64.x`), reachable solely from processes already
+  running on the host — which can read `kcpassword` anyway.
+
+So remove the surface rather than the default value:
 
 ```sh
-sudo dscl . -passwd /Users/admin admin '<a long random password>'
+sudo tee /etc/ssh/sshd_config.d/100-podium-runner.conf >/dev/null <<'EOF'
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+EOF
+sudo launchctl kickstart -k system/com.openssh.sshd
+sudo sshd -T | grep -E '^(passwordauthentication|permitrootlogin)'   # verify
 ```
 
-Leave the golden image at the stock credential so it stays reproducible, and
-treat the change as a post-restore step.
+Verify from the host-only address, which must refuse:
 
-This matters less than it looks and more than it looks. Tailscale intercepts
-port 22 on the tailnet interface, so remote connections reach Tailscale SSH and
-never see a password prompt — the stock credential is not exposed to the
-tailnet. It *is* exposed on whatever local interface the hypervisor provides,
-which means anything with code execution on the host is root in the VM. The
-runner is not a security boundary in either direction. If you ever run the VM
-bridged onto a LAN, the stock credential becomes LAN-reachable immediately.
+```
+$ ssh -o PreferredAuthentications=password admin@192.168.64.6
+admin@192.168.64.6: Permission denied (publickey).
+```
+
+Keeping the password at the stock `admin` then has two practical benefits: the
+golden image stays reproducible, and you avoid the failure modes below.
+
+The runner is still not a security boundary in either direction — anything with
+code execution on the host is root in the VM. And if you ever run the VM
+bridged onto a LAN, port 22 is LAN-reachable, which is precisely why password
+auth should already be off.
+
+#### Changing the account password breaks two things
+
+Both of these cost real debugging time, and both are avoidable by leaving it
+alone:
+
+1. **It desynchronises the login keychain.** `dscl . -passwd` and
+   `sysadminctl -newPassword` change the account password without re-encrypting
+   `~/Library/Keychains/login.keychain-db`, which stays locked by the *old* one.
+   `security list-keychains` then returns only `System.keychain`, and anything
+   that reads a certificate or secret from the login keychain fails. Reverting
+   the password to its original value restores access, since the keychain was
+   never re-keyed.
+
+2. **It locks the account out via auto-login.** `/etc/kcpassword` still holds
+   the old password, so `loginwindow` submits a wrong credential on every boot.
+   Three failures trip macOS's escalating lockout and the console shows *"your
+   account is locked, try again in 1 minute"*, getting worse with each reboot.
+   Tailscale SSH keeps working throughout, which is the way back in:
+
+   ```sh
+   sudo rm -f /etc/kcpassword                              # stop the retry loop
+   sudo dscl . -delete /Users/admin accountPolicyData      # clear the lockout
+   sudo pwpolicy -u admin -clearaccountpolicies
+   ```
+
+   `sysadminctl -autologin set` can fail with `SACSetAutoLoginPassword
+   error:22` even with FileVault off. Writing the file directly works; note the
+   padding, which must be a multiple of 12 bytes or `loginwindow` ignores it:
+
+   ```python
+   key = bytes([0x7D,0x89,0x52,0x23,0xD2,0xBC,0xDD,0xEA,0xA3,0xB9,0x1F])
+   pw = bytearray(b"admin"); pw.append(0)
+   while len(pw) % 12: pw.append(0)
+   open("/etc/kcpassword","wb").write(
+       bytes(b ^ key[i % len(key)] for i, b in enumerate(pw)))
+   ```
+
+   Then `sudo chmod 600 /etc/kcpassword` and
+   `sudo defaults write /Library/Preferences/com.apple.loginwindow autoLoginUser -string admin`.
 
 ### Do not expose this runner to untrusted code
 
@@ -216,6 +283,39 @@ running one alone. Only `tart clone` from the golden gives you a fresh machine.
 | `tart stop` then `tart run` | clean shutdown, cold boot; disk persists |
 | `tart suspend` then `tart run` | saves RAM state, fast resume |
 | `tart clone <golden> <name>` | the only way to get a fresh machine |
+
+### Run it headless — UI testing does not need a display
+
+`--no-graphics` is correct and deliberate, and the plist ships with it. UI
+automation inside the guest needs **no window, no display and no Aqua session**.
+This was verified rather than assumed, with `/dev/console` owned by `root` and
+no `gui/<uid>` launchd domain at all:
+
+```
+console      = root
+gui/501      = MISSING
+simctl boot  → exit 0, Podium Agent (Booted)
+
+maestro test
+ > Flow headless-check
+Launch app "com.apple.Preferences"... COMPLETED
+Assert that "General" is visible...  COMPLETED
+Take screenshot headless-check...    COMPLETED
+```
+
+That flow also passes when driven over SSH from a Linux host, which is the real
+use case. So do not "fix" a broken UI test by adding a display.
+
+Two traps around this:
+
+- **`launchctl print gui/<uid>/...CoreSimulatorService` returning nothing proves
+  nothing.** CoreSimulatorService does not live in the `gui` domain. Its absence
+  there is a red herring that looks exactly like a smoking gun.
+- **`/dev/console` owned by `root` means the guest's auto-login failed**, and the
+  cause is almost always a stale `/etc/kcpassword` after a password change — not
+  `--no-graphics`. Headless auto-login works fine with a correct `kcpassword`;
+  once it completes, `console` reads `admin`. See
+  [Changing the account password breaks two things](#changing-the-account-password-breaks-two-things).
 
 `com.podium.macos-runner.plist` in this directory keeps it running. Install it
 as a **LaunchAgent**, not a LaunchDaemon — Virtualization.framework needs a
