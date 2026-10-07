@@ -5,6 +5,12 @@
   Install as a LaunchAgent, NOT a LaunchDaemon: Virtualization.framework needs a
   logged-in user session, so a system-level daemon cannot start the VM.
 
+  Do NOT add --no-graphics. Without a framebuffer the guest never completes its
+  own auto-login, so no Aqua session exists inside the VM: there is no
+  gui/<uid> launchd domain, CoreSimulatorService cannot start, and every
+  Simulator / XCUITest / Maestro run fails. Headless is fine for plain
+  xcodebuild, useless for anything that drives a UI.
+
     cp com.podium.macos-runner.plist ~/Library/LaunchAgents/
     # edit VM_NAME/tart path below if yours differ
     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.podium.macos-runner.plist
@@ -22,7 +28,6 @@
   <array>
     <string>/opt/homebrew/bin/tart</string>
     <string>run</string>
-    <string>--no-graphics</string>
     <string>podium-apple-runner</string>
   </array>
 
