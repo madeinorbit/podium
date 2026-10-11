@@ -1,12 +1,13 @@
+import { isFinished } from './predicates'
 import { type SessionValueInput, sessionValues } from '@podium/client-core/session-values'
 import { machinePathKey, machinePathsEqual } from '@podium/model'
 import { machinePathBasename } from '@podium/model/browser'
 import { type ColdIndex, type ColdQueries, createColdIndex, type HeldSummaries } from './cold-index'
-import { isFinished } from './predicates'
-import { ISSUE_SESSION_FACTS_SUMMARY, SCHEMA } from './schema'
+import { SCHEMA } from './schema'
+import { compareStructural, runInAction } from 'mobx'
+import { IssueSessionFactsIndex } from './issue-session-facts'
 /** Addressed replica rows, optionally painted by PoolTransactions.
- * `truth` reads server rows; `pooled` folds the supplied per-row transaction
- * lists. There is no runtime record snapshot or whole-list optimism fold.
+ * The feed folds the supplied per-row transaction lists over kernel truth. There is no runtime record snapshot or whole-list optimism fold.
  * Kernel addresses and transaction repaint calls name exactly the touched
  * rows; ordinary locals are followed only for discovery worktree lanes.
  * Bootstrap/rescope and explicit snapshots enumerate identities. All other
@@ -21,7 +22,6 @@ import {
   type PendingOverlay,
 } from '@podium/client-core/command-reducers'
 import type { ReplicaAddressedBatch, ReplicaKind } from '@podium/client-core/replica'
-import { shallowEqual } from '@podium/client-core/store'
 import {
   asIssueId,
   asSessionId,
@@ -40,6 +40,17 @@ import type { RowRecord, RowSource, RowSourceEvent } from './source'
 
 type AnyRow = { [k: string]: unknown }
 
+interface SessionMemo {
+  next: WeakMap<object, SessionMemo>
+  value?: AnyRow
+}
+/** One composed session object per raw row and user-state identity, like
+ *  `issueInput`'s memo: event, `row()` and `snapshot()` share it, so an
+ *  unchanged row keeps its identity without re-reading companions (S6 reads
+ *  none here, so companion changes never invalidate it). */
+const composedSessions: SessionMemo = { next: new WeakMap() }
+const NO_USER_STATE = Object.freeze({})
+
 interface RepoEntry {
   path: string
   repoId?: string | null
@@ -52,7 +63,7 @@ interface RepoEntry {
 }
 
 /** The runtime discovery surface. Entity rows come from the replica and
- *  PoolTransactions, by id; both modes follow the keyed `repos` local. */
+ *  PoolTransactions, by id; discovery follows the keyed `repos` local. */
 export interface RowSourceRuntime {
   /** Keyed locals (POD-5433): the feed wakes on discovery (`repos`) and, while
    *  discovery reports a changed scan. */
@@ -68,6 +79,7 @@ export type RowSourceLocal = 'repos'
  *  are optional on the replica contract; this source refuses to start without
  *  them rather than degrading to kind-grained refreshes. */
 export interface RowSourceReplica {
+  exitKind?(entity: string, id: string): 'removed' | 'evicted' | undefined
   sessionUserStatesLoaded?(): boolean
   subscribeAddressedBatch?(cb: (batch: ReplicaAddressedBatch) => void): () => void
   rows<K extends ReplicaKind>(kind: K): readonly AnyRow[]
@@ -91,6 +103,9 @@ export interface RowSourceStats {
   events: number
   /** Failed cold-index or listener applications, including recovery attempts. */
   applyErrors: number
+  sessionFactsVisited: number
+  sessionFactsRescanned: number
+  sessionStaffingChanges: number
   reset(): void
 }
 
@@ -128,6 +143,8 @@ const SLICE_KINDS: ReadonlySet<ReplicaKind> = new Set([
   'sessions',
   'sessionUserStates',
   'machines',
+  'automations',
+  'automationRuns',
   'issueUserStates',
   'issueGitStates',
   'issueProjections',
@@ -143,12 +160,6 @@ const OVERLAID: readonly OverlayTarget[] = [
 ]
 const NO_OVERLAYS: readonly PendingOverlay[] = []
 type PendingByRow = Record<OverlayTarget, PendingRows>
-const NO_PENDING: PendingByRow = {
-  sessions: new Map(),
-  sessionUserStates: new Map(),
-  issueUserStates: new Map(),
-  issueProjections: new Map(),
-}
 
 function repoNameOf(path: string): string {
   const tail = machinePathBasename(path)
@@ -179,31 +190,18 @@ export interface PendingRows {
   keys(): Iterable<string>
 }
 
-/** Consumers explicitly choose server truth or server truth painted by the
- * pool's transaction log. Transaction changes name rows through `repaint`;
- * runtime local changes signal discovery only. */
-export type RowSourceMode = 'truth' | 'pooled'
-
-/** The row kinds the pool's transaction log can own (POD-5432). */
-export type PoolOwnedKind = 'issue' | 'session'
-
-export type RowSourceOptions =
-  | { readonly mode: 'truth' }
-  | {
-      readonly mode: 'pooled'
-      readonly pending: PooledPending
-    }
+/** The row source folds the pool's per-row transaction overlays over kernel truth. */
+export interface RowSourceOptions {
+  readonly pending: PooledPending
+}
 
 export function createRowSource(
   runtime: RowSourceRuntime,
   replica: RowSourceReplica,
   options: RowSourceOptions,
 ): RowSourceHandle & RowSourceRepaint {
-  const { mode } = options
-  if (mode !== 'truth' && mode !== 'pooled') {
-    throw new Error(`createRowSource: mode must be 'truth' or 'pooled', got ${String(mode)}`)
-  }
-  const pooled = options.mode === 'pooled' ? options.pending : null
+  const pooled = options.pending
+  if (!pooled) throw new Error('createRowSource: pending overlays are required')
   const rowOf = replica.row?.bind(replica)
   const addressedOf = replica.subscribeAddressedBatch?.bind(replica)
   if (rowOf === undefined || addressedOf === undefined) {
@@ -286,7 +284,25 @@ export function createRowSource(
       userState: userState as { readAt: string | null; snoozedUntil?: string | null } | undefined,
     })
     const { machineName: _machineName, condition: _condition, handoffTarget: _handoffTarget, displayRef: _displayRef, ...own } = value
-    return { ...own, readAt, unread, snoozedUntil }
+    let memo = composedSessions
+    for (const key of [raw, userState ?? NO_USER_STATE]) {
+      let next = memo.next.get(key)
+      if (!next) {
+        next = { next: new WeakMap() }
+        memo.next.set(key, next)
+      }
+      memo = next
+    }
+    const current = memo.value
+    if (
+      current !== undefined &&
+      current.readAt === readAt &&
+      current.unread === unread &&
+      current.snoozedUntil === snoozedUntil
+    )
+      return current
+    memo.value = { ...own, readAt, unread, snoozedUntil }
+    return memo.value
 
   }
 
@@ -296,10 +312,11 @@ export function createRowSource(
   let discoveryDirty = false
   let scheduled = false
 
-  /** The value last emitted for each slice row that had overlays at the last
-   *  flush, keyed `session:id` / `issue:id`. Bounded by pending writes: rows
-   *  without overlays are served by the replica/composition memo instead. */
-  const overlaid = new Map<string, RowRecord['value']>()
+  /** Last published values, including bootstrap snapshots. Compare by the
+   *  record's own fields before waking the pool; a new replica object alone
+   *  is not a client change. Removed rows and scope replacements drop entries. */
+  const published = new Map<string, RowRecord['value']>()
+  const seededKinds = new Set<RowRecord['kind']>()
 
   // Worktree lanes memoized by path signature (path|repoId|repoPath|name|prefix).
   const laneCache = new Map<string, { sig: string; lane: SliceWorktree }>()
@@ -317,12 +334,18 @@ export function createRowSource(
     flushes: 0,
     events: 0,
     applyErrors: 0,
+    sessionFactsVisited: 0,
+    sessionFactsRescanned: 0,
+    sessionStaffingChanges: 0,
     reset() {
       stats.rowsVisited = 0
       stats.enumerations = 0
       stats.flushes = 0
       stats.events = 0
       stats.applyErrors = 0
+      stats.sessionFactsVisited = 0
+      stats.sessionFactsRescanned = 0
+      stats.sessionStaffingChanges = 0
     },
   }
 
@@ -350,8 +373,8 @@ export function createRowSource(
     schedule()
   }
 
-  /** Truth mode reads nothing else the runtime publishes: only a discovery
-   *  (the `repos` array moved) is a signal. */
+  /** Only discovery is read from runtime publications: a change to
+   *  the `repos` array is a signal. */
   function onTruthPublication(): void {
     if (disposed || currentRepos() === heldFrom) return
     discoveryDirty = true
@@ -359,7 +382,6 @@ export function createRowSource(
   }
 
   function readPending(): PendingByRow {
-    if (pooled === null) return NO_PENDING
     return {
       sessions: pooled.byRow('sessions'),
       sessionUserStates: pooled.byRow('sessionUserStates'),
@@ -393,85 +415,18 @@ export function createRowSource(
   const incoming = new Map<string, Set<string>>()
   const closure = new Map<string, boolean>()
   let edgesReady = false
-  // Two timestamps and a staffing bit, never retained session records.
-  // Supplement the retained R2 roster with headless seats (which never take
-  // part in resume collapse). Normal/shell staffing uses the existing roster.
-  const rawSessionFacts = new Map<
-    string,
-    {
-      owner: string
-      replica?: string
-      tip?: string
-      headlessStaffed: boolean
-      headlessOccupied: boolean
-    }
-  >()
-  const sessionsByOwner = new Map<
-    string,
-    Map<
-      string,
-      { replica?: string; tip?: string; headlessStaffed: boolean; headlessOccupied: boolean }
-    >
-  >()
-  const issueSessionFacts = new Map<string, NonNullable<SliceIssue['sessionFacts']>>()
+  // Maintained raw ownership facts are read as scalars by IssueModel. They
+  // never become part of an issue row or a synthetic issue publication.
+  const issueSessionFacts = new IssueSessionFactsIndex()
   let sessionFactsReady = false
 
-  function installSessionFacts(id: string, row: AnyRow | undefined): string[] {
-    const owners = new Set<string>()
-    const before = rawSessionFacts.get(id)
-    if (before) {
-      owners.add(before.owner)
-      sessionsByOwner.get(before.owner)?.delete(id)
-    }
-    rawSessionFacts.delete(id)
-    if (row && typeof row.issueId === 'string') {
-      const facts = {
-        owner: row.issueId,
-        replica: row.agentKind === 'shell' ? undefined : (row.lastActiveAt as string | undefined),
-        tip: row.archived === true ? undefined : (row.lastActiveAt as string | undefined),
-        headlessStaffed: row.headless === true && row.archived !== true && row.status !== 'exited',
-        headlessOccupied: ISSUE_SESSION_FACTS_SUMMARY.headlessOccupied.test(row),
-      }
-      owners.add(facts.owner)
-      rawSessionFacts.set(id, facts)
-      let members = sessionsByOwner.get(facts.owner)
-      if (!members) {
-        members = new Map()
-        sessionsByOwner.set(facts.owner, members)
-      }
-      members.set(id, facts)
-    }
-    const moved: string[] = []
-    for (const owner of owners) {
-      let replicaActivityAt: string | undefined, tipActivityAt: string | undefined
-      let headlessStaffed = false,
-        headlessOccupied = false
-      for (const facts of sessionsByOwner.get(owner)?.values() ?? EMPTY) {
-        if (facts.replica && (!replicaActivityAt || facts.replica > replicaActivityAt))
-          replicaActivityAt = facts.replica
-        if (facts.tip && (!tipActivityAt || facts.tip > tipActivityAt)) tipActivityAt = facts.tip
-        headlessStaffed ||= facts.headlessStaffed
-        headlessOccupied ||= facts.headlessOccupied
-      }
-      const previous = issueSessionFacts.get(owner)
-      if (
-        !previous ||
-        previous.replicaActivityAt !== replicaActivityAt ||
-        previous.tipActivityAt !== tipActivityAt ||
-        previous.headlessStaffed !== headlessStaffed ||
-        previous.headlessOccupied !== headlessOccupied
-      ) {
-        issueSessionFacts.set(owner, {
-          replicaActivityAt,
-          tipActivityAt,
-          headlessStaffed,
-          headlessOccupied,
-        })
-        moved.push(owner)
-      }
-      if (sessionsByOwner.get(owner)?.size === 0) sessionsByOwner.delete(owner)
-    }
-    return moved
+  function installSessionFacts(id: string, row: AnyRow | undefined): void {
+    const scanned = issueSessionFacts.stats.rescanned
+    const staffing = issueSessionFacts.stats.staffingChanges
+    issueSessionFacts.install(id, row)
+    stats.sessionFactsVisited += 1 + issueSessionFacts.stats.rescanned - scanned
+    stats.sessionFactsRescanned += issueSessionFacts.stats.rescanned - scanned
+    stats.sessionStaffingChanges += issueSessionFacts.stats.staffingChanges - staffing
   }
 
   function ensureSessionFacts(): void {
@@ -565,13 +520,7 @@ export function createRowSource(
       gitState,
       deps,
       blocked,
-      issueSessionFacts.get(id) ?? NO_SESSION_FACTS,
     )
-  }
-
-  function hasOverlays(kind: 'session' | 'issue', id: string, pending: PendingByRow): boolean {
-    if (kind === 'session') return pending.sessions.has(id) || pending.sessionUserStates.has(id)
-    return pending.issueUserStates.has(id) || pending.issueProjections.has(id)
   }
 
   function laneFor(
@@ -716,8 +665,9 @@ export function createRowSource(
     return { ...raw, repoPath: raw.repoPath ?? roots?.[0]?.path ?? '' }
   }
 
-  function companions(kind: 'repo' | 'machine'): RowRecord[] {
-    return replica.rows(kind === 'repo' ? 'repos' : 'machines').flatMap(raw => {
+  function companions(kind: 'repo' | 'machine' | 'automation' | 'automationRun'): RowRecord[] {
+    const replicaKind = { repo: 'repos', machine: 'machines', automation: 'automations', automationRun: 'automationRuns' } as const
+    return replica.rows(replicaKind[kind]).flatMap(raw => {
       const id = idOf(raw)
       if (!id) return []
       stats.rowsVisited += 1
@@ -749,18 +699,16 @@ export function createRowSource(
 
   /** Keep the previously emitted object when the fold recomposed an equal one. */
   function retain(key: string, value: RowRecord['value']): RowRecord['value'] {
-    if (!overlaid.has(key)) return value
-    const previous = overlaid.get(key)
-    return previous !== undefined && value !== undefined && shallowEqual(previous, value)
+    if (!published.has(key)) return value
+    const previous = published.get(key)
+    return previous !== undefined && value !== undefined && compareStructural(previous, value)
       ? previous
       : value
   }
 
   /** Every row of one kind, once: server truth folded with pending overlays,
-   *  plus pending inserts no server row covers yet. Resets that kind's memo
-   *  entries (the caller hands every value it returns to the arms). */
+   *  plus pending inserts no server row covers yet. */
   function enumerate(kind: 'session' | 'issue', pending: PendingByRow): RowRecord[] {
-    for (const key of [...overlaid.keys()]) if (key.startsWith(`${kind}:`)) overlaid.delete(key)
     const ids: string[] = []
     const seen = new Set<string>()
     const add = (id: string | null): void => {
@@ -780,12 +728,11 @@ export function createRowSource(
     const out: RowRecord[] = []
     for (const id of ids) {
       stats.rowsVisited += 1
-      const value = resolve(kind, id, pending)
+      const value = retain(`${kind}:${id}`, resolve(kind, id, pending))
       if (kind === 'issue') {
         const closed = closedInput(id)
         if (closed !== undefined) closure.set(id, closed)
       }
-      if (hasOverlays(kind, id, pending)) overlaid.set(`${kind}:${id}`, value)
       // An insert a server row already covers, or a patch on a row that is
       // gone, resolves to nothing: not a row.
       if (value !== undefined) out.push({ kind, id, value })
@@ -806,6 +753,10 @@ export function createRowSource(
   }
 
   function flush(): RowSourceEvent | null {
+    return runInAction(flushPending)
+  }
+
+  function flushPending(): RowSourceEvent | null {
     if (disposed) return null
     const recovering = diagnostics.resyncPending
     const hadReplace = pendingReplace !== null || recovering
@@ -831,8 +782,6 @@ export function createRowSource(
       closure.clear()
       ensureEdges()
       sessionFactsReady = false
-      rawSessionFacts.clear()
-      sessionsByOwner.clear()
       issueSessionFacts.clear()
       ensureSessionFacts()
       stats.enumerations += 1
@@ -857,7 +806,7 @@ export function createRowSource(
     const byKey = new Map<string, RowRecord>()
     // 0. Discovery: lanes the new `repos` answer moved (O(1) when it did not).
     discoveryRows(byKey)
-    // 1. Kernel-addressed rows: always emitted.
+    // 1. Resolve kernel-addressed rows; publish only changed client values.
     const addressed = new Map<string, { kind: 'session' | 'issue'; id: string }>()
     for (const address of addresses) {
       if (address.kind === 'repos') {
@@ -875,6 +824,12 @@ export function createRowSource(
         byKey.set(`machine:${address.id}`, { kind: 'machine', id: address.id, value: authority('machines', address.id) })
         continue
       }
+      if (address.kind === 'automations' || address.kind === 'automationRuns') {
+        const kind = address.kind === 'automations' ? 'automation' : 'automationRun'
+        stats.rowsVisited += 1
+        byKey.set(`${kind}:${address.id}`, { kind, id: address.id, value: authority(address.kind, address.id) })
+        continue
+      }
       if (address.kind === 'issueUserStates') {
         const owner = installUserKey(address.id)
         addressed.set(`issue:${owner}`, { kind: 'issue', id: owner })
@@ -886,9 +841,7 @@ export function createRowSource(
       }
       if (address.kind === 'sessions') {
         ensureSessionFacts()
-        for (const owner of installSessionFacts(address.id, authority('sessions', address.id))) {
-          addressed.set(`issue:${owner}`, { kind: 'issue', id: owner })
-        }
+        installSessionFacts(address.id, authority('sessions', address.id))
         addressed.set(`session:${address.id}`, { kind: 'session', id: address.id })
         continue
       }
@@ -910,49 +863,39 @@ export function createRowSource(
     }
     for (const [key, { kind, id }] of addressed) {
       stats.rowsVisited += 1
-      const value = retain(key, resolve(kind, id, pending))
-      if (hasOverlays(kind, id, pending)) overlaid.set(key, value)
-      else overlaid.delete(key)
-      byKey.set(key, { kind, id, value })
+      byKey.set(key, { kind, id, value: resolve(kind, id, pending) })
     }
 
-    // 2. Rows the pool log names — overlaid now, or overlaid at the last flush —
-    //    emitted only when their value moved from what the arms hold.
-    const pendingRows = new Map<string, { kind: 'session' | 'issue'; id: string }>()
-    for (const id of pending.sessions.keys())
-      pendingRows.set(`session:${id}`, { kind: 'session', id })
-    for (const id of pending.sessionUserStates.keys())
-      pendingRows.set(`session:${id}`, { kind: 'session', id })
-    for (const id of pending.issueUserStates.keys())
-      pendingRows.set(`issue:${id}`, { kind: 'issue', id })
-    for (const id of pending.issueProjections.keys())
-      pendingRows.set(`issue:${id}`, { kind: 'issue', id })
-    for (const key of overlaid.keys()) {
-      if (pendingRows.has(key)) continue
-      const colon = key.indexOf(':')
-      pendingRows.set(key, {
-        kind: key.slice(0, colon) as 'session' | 'issue',
-        id: key.slice(colon + 1),
-      })
-    }
-    for (const [key, { kind, id }] of pendingRows) {
-      if (addressed.has(key)) continue
-      stats.rowsVisited += 1
-      const held = overlaid.has(key) ? overlaid.get(key) : resolve(kind, id, null)
-      const value = retain(key, resolve(kind, id, pending))
-      if (hasOverlays(kind, id, pending)) overlaid.set(key, value)
-      else overlaid.delete(key)
-      if (value !== held) byKey.set(key, { kind, id, value })
-    }
+    // Pending-log changes (including retirement and rollback) already name
+    // their rows through repaint. Feed changes above reconcile their own
+    // overlays; unrelated pending rows need no work on this publication.
 
-    if (byKey.size === 0) return null
-    const event: RowSourceEvent = { type: 'update', rows: [...byKey.values()] }
+    return publishUpdate(byKey.values())
+  }
+
+  function publishUpdate(records: Iterable<RowRecord>): RowSourceEvent | null {
+    const rows: RowRecord[] = []
+    for (const record of records) {
+      const key = `${record.kind}:${record.id}`
+      const value = retain(key, record.value)
+      if (published.has(key) && value === published.get(key)) continue
+      rows.push({ ...record, value })
+    }
+    if (rows.length === 0) return null
+    const event: RowSourceEvent = { type: 'update', rows }
     emit(event)
     return event
   }
 
   function emit(event: RowSourceEvent, recovering = false): void {
     stats.events += 1
+    if (event.type === 'replace') published.clear()
+    for (const { kind, id, value } of event.rows) {
+      seededKinds.add(kind)
+      const key = `${kind}:${id}`
+      if (value === undefined) published.delete(key)
+      else published.set(key, value)
+    }
     function failed(kind: 'listener' | 'cold-index', error: unknown): void {
       stats.applyErrors += 1
       diagnostics.resyncPending = true
@@ -1000,9 +943,21 @@ export function createRowSource(
       )
     }
     stats.enumerations += 1
-    if (kind === 'repo' || kind === 'machine') return companions(kind)
-    if (kind === 'worktree') return allLanes()
-    return enumerate(kind, readPending())
+    const initial = !seededKinds.has(kind)
+    seededKinds.add(kind)
+    // Message and interaction rows belong to NoticeSource; this source only
+    // enumerates its own core records when the generic pool asks for a kind.
+    const rows = kind === 'repo' || kind === 'machine' || kind === 'automation' || kind === 'automationRun' ? companions(kind)
+      : kind === 'worktree' ? allLanes()
+      : kind === 'issue' || kind === 'session' ? enumerate(kind, readPending()) : []
+    return rows.map(record => {
+      const key = `${record.kind}:${record.id}`
+      const value = retain(key, record.value)
+      // Later snapshots may serve fresh truth before its scheduled flush.
+      // They must not hide that change from existing subscribers.
+      if (initial && !published.has(key)) published.set(key, value)
+      return { ...record, value }
+    })
   }
 
   /** One row by id, as `snapshot(kind)` would carry it, with no enumeration
@@ -1049,7 +1004,7 @@ export function createRowSource(
       const index = createColdIndex(SCHEMA, coldHeld)
       index.apply({
         type: 'replace',
-        rows: [...snapshot('session'), ...snapshot('issue'), ...snapshot('worktree'), ...snapshot('repo'), ...snapshot('machine')],
+        rows: [...snapshot('session'), ...snapshot('issue'), ...snapshot('worktree'), ...snapshot('repo'), ...snapshot('machine'), ...snapshot('automation'), ...snapshot('automationRun')],
       })
       coldIndex = index
     }
@@ -1058,9 +1013,14 @@ export function createRowSource(
 
   const source: RowSource = {
     diagnostics,
+    issueSessionFact: issueSessionFacts.read,
     snapshot,
-    companions: () => [...snapshot('repo'), ...snapshot('machine')],
+    companions: () => [...snapshot('repo'), ...snapshot('machine'), ...snapshot('automation'), ...snapshot('automationRun')],
     row,
+    exitKind(kind, id) {
+      const entity = kind === 'issue' ? 'issueProjection' : kind
+      return replica.exitKind?.(entity, id)
+    },
     cold,
     ...(replica.issueIdByRef
       ? {
@@ -1088,8 +1048,7 @@ export function createRowSource(
 
   const offs: Array<() => void> = []
   offs.push(subscribeAddressed(onAddressed))
-  // Truth mode, and a pooled feed that owns every kind, read nothing the
-  // runtime publishes but discovery: kernel addresses and the log's repaint
+  // The feed reads no runtime publication but discovery: kernel addresses and the log's repaint
   // name their rows, so only a moved `repos` array is a signal.
   heldFrom = currentRepos()
   offs.push(runtime.onLocals(['repos'], onTruthPublication))
@@ -1105,16 +1064,11 @@ export function createRowSource(
       const key = `${kind}:${id}`
       if (byKey.has(key)) continue
       stats.rowsVisited += 1
-      const held = overlaid.has(key) ? overlaid.get(key) : resolve(kind, id, null)
+      const held = published.has(key) ? published.get(key) : resolve(kind, id, null)
       const value = retain(key, resolve(kind, id, pending))
-      if (hasOverlays(kind, id, pending)) overlaid.set(key, value)
-      else overlaid.delete(key)
       if (value !== held) byKey.set(key, { kind, id, value })
     }
-    if (byKey.size === 0) return null
-    const event: RowSourceEvent = { type: 'update', rows: [...byKey.values()] }
-    emit(event)
-    return event
+    return publishUpdate(byKey.values())
   }
 
   function truth(entity: OverlayTarget, id: string): AnyRow | undefined {
@@ -1154,14 +1108,14 @@ export function createRowSource(
   seedIssueJoins()
   seedSessionJoins()
 
-  // Seed the overlaid memo with the rows already painted at creation, so the
+  // Seed the publication memo with the rows already painted at creation, so the
   // first flush compares against what `snapshot()` would have served. O(pending).
   try {
     const pending = readPending()
     for (const kind of OVERLAID) {
       for (const id of pending[kind].keys()) {
         const row = kind === 'sessions' || kind === 'sessionUserStates' ? 'session' : 'issue'
-        overlaid.set(`${row}:${id}`, resolve(row, id, pending))
+        published.set(`${row}:${id}`, resolve(row, id, pending))
       }
     }
   } catch {
@@ -1185,11 +1139,13 @@ export function createRowSource(
         }
       }
       listeners.clear()
+      issueSessionFacts.clear()
       coldIndex = null
       coldNeedsReseed = false
       diagnostics.resyncPending = false
       pendingAddresses.clear()
-      overlaid.clear()
+      published.clear()
+      seededKinds.clear()
       held = null
       repoIndex = null
     },
@@ -1197,7 +1153,6 @@ export function createRowSource(
 }
 
 const EMPTY: readonly never[] = [] as const
-const NO_SESSION_FACTS = Object.freeze({})
 
 interface RepoProject {
   index: number

@@ -1,3 +1,13 @@
+import type { AccountView, MemberView, GitRepositoryWire } from '@podium/model'
+import type { MobileClientSession } from '@podium/protocol'
+import type { PodiumClientApi } from '@podium/client-core/api'
+type PodiumSettings = Awaited<ReturnType<PodiumClientApi['settings']['get']['query']>>
+import type { MessagePoolRow } from './message-models'
+import type { PendingInteractionWire } from '@podium/protocol'
+import { IssueSessionFactsIndex, type IssueSessionFacts, type IssueSessionFactReader } from './shared/issue-session-facts'
+import type { SessionPhaseChange, NotificationSession } from '@podium/client-core/sound'
+import { asSessionId } from '@podium/model'
+import { createDemandAtoms } from '@podium/mobx-helpers'
 import { joinedFields, SESSION_JOIN_FIELDS } from './shared/joined-fields'
 import {
   SETUP_SESSION_SUMMARY_FIELDS,
@@ -15,15 +25,15 @@ import {
 /**
  * POD-4565 (Ma1) — the MobX pool: one per principal. Entity tables from the
  * declared schema (`tables.ts`), models built on first access (`models.ts`),
- * row views (`views.ts`), and the locals as tracked state (selection as a
- * one-entry map, the clock as deadlines, `clock.ts`).
+ * row views (`views.ts`), and the locals as tracked state (selection in
+ * Worklist, the clock as deadlines, `clock.ts`).
  *
  * WRITE PATH. `apply(event)` is one `runInAction`: an `update` ingests each
  * record (`ingestRecord`; the same object is a no-op, `undefined` removes);
  * a `replace` reseeds every table in the same action (`reseed`,
  * `enumerate.ts`), so no observer sees a half-installed pool. Removed rows
- * drop their model. `applyLocals` is the other action: a click moves two
- * selection keys, a tick fires the deadlines it crosses.
+ * drop their model. `applyLocals` is the other action: selection delegates to
+ * Worklist, and a tick fires the deadlines it crosses.
  *
  * RELATIONS (POD-4566, `relations.ts`). Every table write inside that action
  * tells the relation engine, which maintains every declared relation from
@@ -62,16 +72,18 @@ import type { OutboxKinds } from '@podium/client-core/engine'
 import {
   compareStructural,
   type IObservableArray,
-  type IObservableValue,
   type ObservableMap,
   observable,
+  observableRef,
+  action,
   observe,
   runInAction,
   untracked,
 } from 'mobx'
-import { DeadlineClock } from './clock'
+import { DeadlineClock, deadlineClock } from './clock'
 import { debugName } from './debug-name'
-import { reseed } from './enumerate'
+import { sessionSeats, type SeatRelation } from './session-seats'
+import { headerIds, reseed } from './enumerate'
 import { headerEntities } from './header-entities'
 import {
   HEADER_ISSUE_SUMMARY_FIELDS,
@@ -83,20 +95,23 @@ import { referenceViewIfPresent } from './issue-reference'
 import {
   type EntityModel,
   type IssueModel,
+  modelClass,
   MODEL_CLASSES,
   type ModelOf,
   type SessionModel,
 } from './models'
 import type { PreferenceRow } from './preference-schema'
+import type { AutomationRunWire, AutomationWire, MachineProjection, MachineWire } from '@podium/model'
 import { preferenceSource } from './preference-source'
 import { ReaderQueries } from './reader-queries'
+import { type Lookup, here, omitGone, isGone, NOT_VISIBLE, REMOVED } from './lookup'
 import { PoolRelations } from './relations'
 import { type LoadRow, Residency, type Schedule } from './residency'
 import { type ColdIndex, type ColdQueries, createColdIndex } from './shared/cold-index'
 import { relationLinks } from './shared/links'
 import type { RelationReader } from './shared/relation-reader'
 import { COLD_SESSION_FIELDS, type EntityName, type ModelSchema, SCHEMA } from './shared/schema'
-import type { LocalsKey, SliceIssue, SliceLocals, SliceSession } from './shared/slice-types'
+import type { LocalsKey, SliceIssue, SliceLocals, SliceSession, SliceWorktree } from './shared/slice-types'
 import { FeedDiagnostics } from './shared/feed-diagnostics'
 import type { RowSourceEvent } from './shared/source'
 import {
@@ -105,7 +120,7 @@ import {
   type TxId,
   type WritableKind,
   WriteContractError,
-} from './shared/write-contract'
+} from './write/commands'
 import {
   createObservableTables,
   ENTITIES,
@@ -118,7 +133,7 @@ import type { RepoRow, ViewInputs } from './views'
 import { worklistGroups } from './worklist/groups'
 import { LOADING, type Loaded, type RollupInputs } from './worklist/rollup'
 import { SeatVerdicts } from './worklist/seat-verdicts'
-import { sidebarView } from './worklist/sidebar'
+import { worklistView } from './worklist/view-model'
 import { sidebarRosterView } from './worklist/sidebar-roster'
 import {
   type HeldIssue,
@@ -169,8 +184,12 @@ function cursorOnlyChange(previous: object, next: object): boolean {
 
 /** Residency options: the per-row read, and (tests) the window and timer. */
 export interface PoolLazyOptions {
+  /** Explicit deterministic clock for corpus/replay fixtures. */
+  readonly clock?: DeadlineClock
   readonly diagnostics?: FeedDiagnostics
+  readonly issueSessionFact?: IssueSessionFactReader
   readonly load: LoadRow
+  readonly exitKind?: (entity: EntityName, id: string) => 'removed' | 'evicted' | undefined
   /** The feed's cold index (`RowSource.cold`), holding these declared summary fields. */
   readonly cold?: (summaries: PoolSummaryFields) => ColdQueries
   readonly issueIdByRef?: (ref: string) => string | undefined
@@ -210,7 +229,7 @@ export interface PoolMutator {
  *   edits overlaid; a missing cold summary queues the normal batched load.
  * - `summary-fields`: the same declared fields and pending edits, without
  *   the worklist-only flatUntil decoration or copying the cold summary.
- * Unknown rows answer undefined in every mode.
+ * Addressed load reads queue unknown rows once; non-loading probes never queue them.
  */
 /** What the cold index holds per issue for `readCursor`. */
 const READ_CURSOR_FIELDS = ['readAt'] as const
@@ -220,6 +239,23 @@ export type AbsentRead = 'load' | 'mark' | 'peek' | 'summary' | 'summary-fields'
 /** Where a row stands, for a reader that asked for it by id (tracked). */
 export type Residence = 'resident' | 'loading' | 'absent'
 
+export interface PoolRows {
+  account: AccountView & Readonly<Record<string, unknown>>
+  member: MemberView & Readonly<Record<string, unknown>>
+  device: MobileClientSession & Readonly<Record<string, unknown>>
+  podiumSettings: PodiumSettings & Readonly<Record<string, unknown>>
+  repository: GitRepositoryWire & Readonly<Record<string, unknown>>
+  messageRecord: MessagePoolRow & Readonly<Record<string, unknown>>
+  pendingInteraction: PendingInteractionWire & Readonly<Record<string, unknown>>
+  machine: Readonly<MachineWire & MachineProjection> & Readonly<Record<string, unknown>>
+  automation: Readonly<AutomationWire> & Readonly<Record<string, unknown>>
+  automationRun: Readonly<AutomationRunWire> & Readonly<Record<string, unknown>>
+  issue: SliceIssue & Readonly<Record<string, unknown>>
+  session: SliceSession & Readonly<Record<string, unknown>>
+  worktree: SliceWorktree & Readonly<Record<string, unknown>>
+  repo: RepoRow & Readonly<Record<string, unknown>>
+}
+
 /** A lazy collection read: the members in memory, and how many are on their way. */
 export interface LazyMembers {
   readonly ready: readonly string[]
@@ -227,23 +263,33 @@ export interface LazyMembers {
 }
 
 export class MobxPool {
+  @observableRef accessor sessionDrafts: import('./models').SessionDrafts | undefined = undefined
+  @action bindSessionDrafts(drafts: import('./models').SessionDrafts): void {
+    if (this.sessionDrafts && this.sessionDrafts !== drafts) throw new Error('Session drafts already have an owner')
+    this.sessionDrafts = drafts
+  }
+
   /** Failure counters and replacement recovery status for this principal. */
   readonly diagnostics: FeedDiagnostics
+  readonly issueSessionFact: IssueSessionFactReader
+  private readonly sessionFactsIndex: IssueSessionFactsIndex | undefined
   /** Each summarised issue's explicit seats, judged per seat change (POD-5423). */
   private readonly seatVerdicts: SeatVerdicts
-  readonly sources = new PoolSources()
+  readonly sources = new PoolSources(this)
   /** The index's `positionVersion` the settings rows last saw. */
   private positionsSeen = -1
-  private readonly sourcePositionVersion: IObservableValue<number> | undefined
+  /** Only demanded positions are retained; the cold index owns the values. */
+  private readonly sourcePositions = new Map<string, number | undefined>()
+  private readonly sourcePositionDemand: ReturnType<typeof createDemandAtoms<string>> | undefined
   /** The source index's undeleted issue count, published with each batch. */
   private readonly issueCount = observable.box(0)
   readonly tables: PoolTables
+  /** The last addressed phase batch. Replacements are silent; no history scan. */
+  readonly sessionPhaseChanges = observable.box<readonly SessionPhaseChange[]>([], { deep: false })
   readonly queries: ReaderQueries
   readonly relations: RelationReader
   /** The relation engine itself. */
   readonly graph: PoolRelations
-  /** The selection local: at most one entry, the selected issue id. */
-  readonly selection: ObservableMap<string, true>
   /**
    * The read-state lane (POD-4686): each known issue's read cursor, per-key
    * tracked, readable by id only. A mark-read writes one key; only that row's
@@ -273,7 +319,6 @@ export class MobxPool {
   /** The one object per row, by entity: built on first request, never twice. */
   private readonly models: { readonly [E in EntityName]: Map<string, EntityModel> }
   private readonly target: IngestTarget
-  private selectedId: string | null
   /**
    * POD-4678 — clears the maintained seat mirror (a closure over it, so the
    * copy sweep never walks the mirror: it holds only ids, never rows).
@@ -302,10 +347,13 @@ export class MobxPool {
 
   constructor(locals: SliceLocals, schema?: ModelSchema, lazy?: PoolLazyOptions) {
     this.diagnostics = lazy?.diagnostics ?? new FeedDiagnostics()
+    this.sessionFactsIndex = lazy?.issueSessionFact ? undefined : new IssueSessionFactsIndex()
+    this.issueSessionFact = lazy?.issueSessionFact ?? this.sessionFactsIndex!.read
     this.issueIdByRef = lazy?.issueIdByRef
-    this.sourcePositionVersion = lazy?.settings === true
-      ? observable.box(0, {
-          name: debugName(() => 'pool.sourcePositionVersion'),
+    this.sourcePositionDemand = lazy?.settings === true
+      ? createDemandAtoms<string>((id) => `pool.sourcePosition:${id}`, {
+          onObserved: (id) => this.sourcePositions.set(id, this.coldIndex().position('session', id)),
+          onUnobserved: (id) => this.sourcePositions.delete(id),
         })
       : undefined
     this.tables = createObservableTables()
@@ -349,6 +397,7 @@ export class MobxPool {
             hot: tables,
             index: () => this.coldIndex(),
             load: (entity, id) => lazy.load(entity, id),
+            exitKind: lazy.exitKind,
             // Read at ingest, after the constructor has built the clock.
             now: () => this.clock.peekNow(),
             ...(lazy.windowMs === undefined ? {} : { windowMs: lazy.windowMs }),
@@ -418,15 +467,11 @@ export class MobxPool {
       },
     })
     this.relations = this.graph
-    this.selection = observable.map<string, true>(undefined, {
-      deep: false,
-      name: debugName(() => 'pool.selection'),
-    })
     this.readStates = observable.map<string, string | null>(undefined, {
       deep: false,
       name: debugName(() => 'pool.reads'),
     })
-    this.clock = new DeadlineClock(locals.coarseNow)
+    this.clock = lazy?.clock ?? (locals.coarseNow === undefined ? deadlineClock : new DeadlineClock(locals.coarseNow))
     this.models = Object.fromEntries(
       ENTITIES.map((entity) => [entity, new Map()]),
     ) as MobxPool['models']
@@ -455,61 +500,66 @@ export class MobxPool {
       // untracked-read: seat-membership-maintenance
       seats: (id) => untracked(() => this.graph.members('issue', id, 'sessions')),
       // untracked-read: seat-session-maintenance
-      session: (id) => untracked(() => this.row('session', id, 'peek')) as SliceSession | undefined,
+      session: (id) => untracked(() => omitGone(this.row('session', id, 'peek'))) as SliceSession | undefined,
       // untracked-read: seat-issue-maintenance
-      issue: (id) => untracked(() => this.row('issue', id, 'peek')) as SliceIssue | undefined,
+      issue: (id) => untracked(() => omitGone(this.row('issue', id, 'peek'))) as SliceIssue | undefined,
       now: () => this.clock.peekNow(),
+      at: (t, due) => this.clock.at(t, due),
     })
-    sidebarView(this)
-    this.selectedId = null
+    worklistView(this)
     // Every row below comes from the one reader (`row`); none of these
     // functions is replaced after construction (pending changes arrive as
     // rows, from the transaction log). A view reads rows in memory: a row that
     // is not answers undefined, its load queued.
-    const inMemory = (row: Loaded<object>): object | undefined =>
-      row === LOADING ? undefined : row
+    const inMemory = (row: Loaded<object>) => row === LOADING ? undefined : row
     const links = relationLinks(this.relations, this.graph.schema)
     this.inputs = {
       links,
-      issue: (id) => inMemory(this.row('issue', id)) as SliceIssue | undefined,
-      session: (id) => inMemory(this.row('session', id)) as SliceSession | undefined,
+      issue: (id) => inMemory(omitGone(this.row('issue', id))) as SliceIssue | undefined,
+      session: (id) => inMemory(omitGone(this.row('session', id))) as SliceSession | undefined,
       // The member's cached stamp (its object's, hot or cold): no row read.
       sessionActivity: (id) => (this.object('session', id) as SessionModel).activityMs,
-      repo: (id) => inMemory(this.row('repo', id)) as RepoRow | undefined,
+      repo: (id) => inMemory(omitGone(this.row('repo', id))) as RepoRow | undefined,
       // An issue answers from its object's cached in-memory read (no table
       // probe per run); other entities from the table.
       present: (entity, id) =>
         entity === 'issue'
-          ? this.issueObject(id).loaded.facts.state === 'ready'
+          ? this.issueObject(id).inMemory
           : tables[entity].has(id),
       loading: (entity, id) => residency?.loading(entity, id) ?? false,
       // Only asked for an issue in memory (`originTickPartOf`): its object.
-      parts: (id) => this.issueObject(id),
+      parts: (id) => worklistView(this).row(this.issueObject(id)),
       rollup: (id) => this.knownIssue(id)?.rollup,
       retainedSeats: (id) => this.knownIssue(id)?.retainedSeatIds ?? [],
       // The maintained SORTED list itself, returned without iterating it. A
       // membership change yields the new member only; the family is never
       // yielded here. Closure-held, ids only.
       seatList: (id) => this.seatList(id),
-      selected: (id) => this.selection.has(id),
+      selected: (id) => worklistView(this).row(this.issueObject(id)).selected,
       reached: (t) => this.clock.reached(t),
       passed: (t) => this.clock.passed(t),
     }
     this.visibleInputs = {
       links,
+      issueSessionFact: (id, field) => {
+        const issue = this.issueObject(id)
+        return (field === 'replicaActivityAt' ? issue.lastActivityAt :
+          field === 'tipActivityAt' ? issue.tipActivityAt :
+          field === 'headlessStaffed' ? issue.headlessStaffed : issue.headlessOccupied) as IssueSessionFacts[typeof field]
+      },
       // Hot or cold: a cold row is read by id through the feed, never loaded.
       // untracked-read: visibility-issue-peek
-      issueRow: (id) => this.row('issue', id, 'peek') as SliceIssue | undefined,
+      issueRow: (id) => omitGone(this.row('issue', id, 'peek')) as SliceIssue | undefined,
       // untracked-read: visibility-session-peek
-      sessionRow: (id) => this.row('session', id, 'peek') as SliceSession | undefined,
+      sessionRow: (id) => omitGone(this.row('session', id, 'peek')) as SliceSession | undefined,
       issue: (id) => this.knownIssue(id),
-      session: (id) => this.object('session', id) as SessionModel,
+      session: (id) => worklistView(this).session(this.sessionObject(id)),
       passed: (t) => this.clock.passed(t),
       reached: (t) => this.clock.reached(t),
-      loadedIssue: (id) => this.row('issue', id) as Loaded<SliceIssue>,
-      loadedSession: (id) => this.row('session', id) as Loaded<SliceSession>,
+      loadedIssue: (id) => omitGone(this.row('issue', id)) as Loaded<SliceIssue>,
+      loadedSession: (id) => omitGone(this.row('session', id)) as Loaded<SliceSession>,
       issueRead: (id) => this.readCursor(id),
-      nested: (id) => this.issueObject(id).nested,
+      nested: (id) => worklistView(this).row(this.issueObject(id)).nested,
       formalChildren: (id) => links.issue.children.ids(id),
       // The maintained SORTED list itself, returned without iterating it — a
       // membership change yields the new member only. `seatIdsPartOf` reads
@@ -519,7 +569,7 @@ export class MobxPool {
     }
     this.rollupInputs = rollupInputsOf(this.visibleInputs)
     this.worklist = new VisibleCollection({
-      issue: (id) => this.issueObject(id),
+      issue: (id) => worklistView(this).row(this.issueObject(id)),
       fileGroups: (id, filing) => worklistGroups(this).file(id, filing),
     })
     worklistGroups(this, locals.selectedIssueWasFolded === true)
@@ -533,7 +583,11 @@ export class MobxPool {
     observe(this.tables.session, (change) => {
       this.seatVerdicts.queueSession(change.name)
     })
-    runInAction(() => this.select(locals.selectedIssueId))
+    // Restoring saved selection must not derive placement before rows attach.
+    runInAction(() => {
+      worklistView(this).selectedId = locals.selectedIssueId
+      worklistView(this).setFolded(locals.selectedIssueWasFolded === true)
+    })
     residency?.onDue(() => this.hydrate())
     if (lazy?.worklist !== 'demand') this.worklist.retain()
   }
@@ -552,33 +606,34 @@ export class MobxPool {
    * Not in memory (cold, POD-4567): what `absent` names (`AbsentRead`). A
    * cold row's value is read by id through the feed; it is tracked by
    * residency's per-id atom, which reports every relink and the load.
-   * Unknown rows answer undefined. Never blocks.
+   * Unknown addressed rows load once, then answer Gone if not visible. Never blocks.
    */
-  row<E extends SourceEntity>(entity: E, id: string): Loaded<PoolSourceRows[E]>
-  row(entity: 'setupSession', id: string): Loaded<SetupSession>
-  row(entity: 'preference', id: string): Loaded<PreferenceRow>
-  row(entity: HeaderEntity, id: string): object | undefined
-  row(entity: EntityName, id: string, absent: 'peek'): object | undefined
-  row(
-    entity: EntityName,
+  row<E extends SourceEntity>(entity: E, id: string): Lookup<PoolSourceRows[E]>
+  row(entity: 'setupSession', id: string): Lookup<SetupSession>
+  row(entity: 'preference', id: string): Lookup<PreferenceRow>
+  row(entity: HeaderEntity, id: string): Lookup<object>
+  row(entity: EntityName, id: string, absent: 'peek'): Lookup<object>
+  row<E extends EntityName>(entity: E, id: string, absent: 'summary' | 'summary-fields'): Lookup<Partial<PoolRows[E]>>
+  row<E extends EntityName>(
+    entity: E,
     id: string,
     absent?: 'load' | 'mark' | 'summary' | 'summary-fields',
-  ): Loaded<object>
+  ): Lookup<PoolRows[E]>
   row(
     entity: EntityName | HeaderEntity | SourceEntity | 'setupSession' | 'preference',
     id: string,
     absent: AbsentRead = 'load',
-  ): Loaded<object> {
-    if (entity === 'setupSession') return readSetupSession(this, id)
-    if (isHeaderEntity(entity)) return headerEntities(this).get(entity, id)
-    if (!Object.hasOwn(this.tables, entity)) return this.sources.read(entity as SourceEntity, id)
+  ): Lookup<object> {
+    if (entity === 'setupSession') return readSetupSession(this, id) ?? NOT_VISIBLE
+    if (isHeaderEntity(entity) && entity !== 'machine') return headerEntities(this).get(entity, id) ?? NOT_VISIBLE
+    if (!Object.hasOwn(this.tables, entity)) return this.sources.read(entity as SourceEntity, id) ?? NOT_VISIBLE
     const core = entity as EntityName
     if (core === 'repo') {
       // The stable repo facade observes fields independently. Row presence
       // stays addressed; the map value atom belongs to the prefix field.
       const table = this.tables.repo
       // untracked-read: pool-auxiliary-presence
-      return table.has(id) ? untracked(() => table.get(id)) : undefined
+      return table.has(id) ? untracked(() => table.get(id))! : NOT_VISIBLE
     }
     const residency = this.residency
     // The residency key already reports cold-summary changes, hydration and
@@ -590,26 +645,29 @@ export class MobxPool {
       !untracked(() => this.tables[core].has(id))
     let server = coldSummary ? undefined : (this.tables[core].get(id) as object | undefined)
     if (server === undefined) {
-      if (residency === null) return undefined
-      if (absent === 'load') return residency.loading(core, id) ? LOADING : undefined
-      if (!residency.known(core, id)) return undefined
-      if (absent === 'mark') return LOADING
+      // Resident readers finish teardown, but missing rows must not restart a retired loader.
+      if (this.disposed || residency === null) return NOT_VISIBLE
+      if (absent === 'load') return residency.lookup(core, id)
+      if (residency.removed(core, id)) return REMOVED
+      if (!residency.known(core, id)) return NOT_VISIBLE
+      if (absent === 'mark') return residency.lookup(core, id, false)
       if (absent === 'summary' || absent === 'summary-fields') {
         server = residency.summary(core, id, absent === 'summary')
-        if (server === undefined) return residency.loading(core, id) ? LOADING : undefined
+        if (server === undefined) return residency.lookup(core, id)
       } else
         server =
           core === 'session'
             ? (residency.summary(core, id) ?? residency.read(core, id))
             : residency.read(core, id)
-      if (server === undefined) return undefined
+      if (server === undefined) return absent === 'peek' ? NOT_VISIBLE : residency.lookup(core, id)
     }
-    if ((core === 'session' || core === 'issue') && (core === 'session' ? 'machineId' in server || 'refRepoId' in server || 'handoffTargetMachineId' in server : 'repoId' in server)) {
+    if ((core === 'session' || core === 'issue') && (core === 'session' ? 'machineId' in server || 'refRepoId' in server || 'handoffTargetMachineId' in server : 'repoId' in server)
+    ) {
       let view = this.joinedRows.get(server)
       if (!view) {
         view = joinedFields(core, server as Readonly<Record<string, unknown>>, core === 'session' ? SESSION_JOIN_FIELDS : ['repoPath'], (kind, key) => {
-          const companion = kind === 'machine' ? this.row('machine', key) : this.row('repo', key)
-          return companion === LOADING ? undefined : companion as Readonly<Record<string, unknown>> | undefined
+          const companion = kind === 'machine' ? here(this.row('machine', key)) : here(this.model('repo', key))?.row
+          return companion === undefined ? undefined : here(companion) as Readonly<Record<string, unknown>> | undefined
         })
         this.joinedRows.set(server, view)
       }
@@ -622,7 +680,7 @@ export class MobxPool {
 
   /** Source ordering is tracked independently from the named row payload. */
   sourcePosition(entity: 'session', id: string): number | undefined {
-    this.sourcePositionVersion?.get()
+    if (!this.disposed) this.sourcePositionDemand?.observe(id)
     // untracked-read: pool-session-position
     return untracked(() => this.coldIndex().position(entity, id))
   }
@@ -661,10 +719,16 @@ export class MobxPool {
     return held === undefined ? undefined : readAtOf(held['readAt'])
   }
 
-  /** The model of a row in memory, built on first request; undefined when absent (tracked). */
-  model<E extends EntityName>(entity: E, id: string): ModelOf[E] | undefined {
-    if (!this.tables[entity].has(id)) return undefined
-    return this.object(entity, id) as ModelOf[E]
+  /** The addressed model, a batched load, or a terminal absence (tracked). */
+  model<E extends EntityName>(entity: E, id: string): Lookup<ModelOf[E]> {
+    // A resident identity observes presence; fields observe their own values.
+    // Reading its payload here would wake every model join on any row update.
+    if (!this.tables[entity].has(id)) {
+      const row = this.row(entity, id)
+      if (row === LOADING || isGone(row)) return row
+    }
+    const Model = modelClass(entity)
+    return Model === LOADING ? LOADING : this.object(entity, id, Model) as ModelOf[E]
   }
 
   /**
@@ -672,11 +736,11 @@ export class MobxPool {
    * row is in memory (the worklist holds cold issues too; their visibility
    * reads the cold row by id). Untracked: an identity memo.
    */
-  private object(entity: EntityName, id: string): EntityModel {
+  private object(entity: EntityName, id: string, Model = MODEL_CLASSES[entity]!): EntityModel {
     const models = this.models[entity]
     let model = models.get(id)
     if (model === undefined) {
-      model = new MODEL_CLASSES[entity](id, this)
+      model = new Model(id, this)
       models.set(id, model)
     }
     return model
@@ -699,6 +763,34 @@ export class MobxPool {
     return this.object('issue', id) as IssueModel
   }
 
+  /** The same session object whether its row is resident or loading. */
+  sessionObject(id: string): SessionModel {
+    return this.object('session', id) as SessionModel
+  }
+
+  sessionArchiveField(id: string): boolean | undefined {
+    return this.queries.sessionStoredField(id, 'archived')
+  }
+
+  sessionSummaryField(property: string): boolean {
+    return this.residency?.hasSummaryField('session', property) ?? false
+  }
+
+  issueSummaryField(property: string): boolean {
+    return this.residency?.hasSummaryField('issue', property) ?? false
+  }
+
+  issueExitKind(id: string) {
+    const exit = omitGone(this.row('issueExit', id))
+    if (exit === LOADING) throw LOADING
+    return exit?.kind
+  }
+
+  sessionSeatIds(relation: SeatRelation, issueId: string, archived: boolean): readonly string[] | typeof LOADING {
+    const partition = sessionSeats(this).partition(relation, issueId)
+    return partition === LOADING ? LOADING : archived ? partition.archived : partition.present
+  }
+
   /**
    * TRACKED: the object of issue `id` while the pool knows the issue (in
    * memory or cold), else undefined: a cross-issue read (a parent, a child,
@@ -707,7 +799,7 @@ export class MobxPool {
    */
   knownIssue(id: string): HeldIssue | undefined {
     const known = this.tables.issue.has(id) || this.residency?.known('issue', id) === true
-    return known ? this.issueObject(id) : undefined
+    return known ? worklistView(this).row(this.issueObject(id)) : undefined
   }
 
   /** A model's edit (`issue.title = x`): one transaction of the pool's log. */
@@ -754,18 +846,26 @@ export class MobxPool {
     return typeof companion?.name === 'string' ? companion.name : undefined
   }
 
-  /** Install live machine rows under their feed companions (POD-5661): the
-   * same merge as the companion path, so either arrival order converges on
-   * live presence with replicated display facts. Companion removals and
-   * row deletions pass through untouched. */
+  /** Install live machine rows alongside their feed companions (POD-5661,
+   * POD-5704): the live row wins, so a keyed live rename reaches the header
+   * instead of being clobbered by the stored (stale) replicated name.
+   * Companion-only facts (loggedOutHarnesses) survive because the live row
+   * never carries them. The offline banner never reads this row — it reads
+   * the stored companion via machineHomeName, so replicated renames still
+   * reach the banner. Companion removals and row deletions pass through
+   * untouched. */
   ingestLiveMachines(records: readonly { id: string; value: unknown }[]): void {
     const merged = records.map((record) => {
-      if (record.value === undefined || typeof record.value !== 'object') return record
+      const machine = { kind: 'machine' as const, ...record }
+      if (record.value === undefined || typeof record.value !== 'object') return machine
       const companion = this.companionMachineRows.get(record.id)
-      if (!companion) return record
-      return { ...record, value: { ...(record.value as Record<string, unknown>), ...companion } }
+      if (!companion) return machine
+      return { ...machine, value: { ...companion, ...(record.value as Record<string, unknown>) } }
     })
-    headerEntities(this).apply(merged as never)
+    runInAction(() => {
+      headerEntities(this).apply(merged as never)
+      for (const record of records) if (record.value === undefined) this.release('machine', record.id)
+    })
   }
 
   /**
@@ -780,8 +880,14 @@ export class MobxPool {
     return this.transactions.mutate(kind, input)
   }
 
-  issue(id: string): ModelOf['issue'] | undefined {
+  issue(id: string): Lookup<ModelOf['issue']> {
     return this.model('issue', id)
+  }
+
+  /** The worklist companion of a resident issue, shared by both screens. */
+  worklistRow(id: string) {
+    const issue = this.issue(id)
+    return issue === LOADING || isGone(issue) ? undefined : worklistView(this).row(issue)
   }
 
   /** TRACKED: the declared parent key, without reading either row's fields.
@@ -798,9 +904,11 @@ export class MobxPool {
    * and is queued (first access); a reader renders that as loading, never as
    * an empty row.
    */
-  resident(entity: EntityName, id: string): Residence {
+  resident(entity: EntityName, id: string, absent: 'load' | 'summary-fields' = 'load'): Residence {
+    // Availability observes presence; payload changes belong to field readers.
     if (this.tables[entity].has(id)) return 'resident'
-    return this.residency?.loading(entity, id) === true ? 'loading' : 'absent'
+    const answer = this.row(entity, id, absent)
+    return answer === LOADING ? 'loading' : isGone(answer) ? 'absent' : 'resident'
   }
 
   /**
@@ -883,9 +991,28 @@ export class MobxPool {
     if (this.disposed) return
     const out = ingestOut()
     runInAction(() => {
-      const machineRows = event.rows.filter(record => record.kind === 'machine')
+      const phases: SessionPhaseChange[] = []
+      if (event.type === 'update') for (const record of event.rows) {
+        if (record.kind !== 'session') continue
+        const previous = this.tables.session.get(record.id) as NotificationSession | undefined
+        const current = record.value as NotificationSession | undefined
+        if (!previous || !current) continue
+        if (previous.agentState?.phase === current.agentState?.phase &&
+            previous.agentState?.idle?.kind === current.agentState?.idle?.kind &&
+            previous.agentState?.need?.kind === current.agentState?.need?.kind &&
+            previous.agentKind === current.agentKind &&
+            previous.headless === current.headless && previous.archived === current.archived) continue
+        phases.push({ sessionId: asSessionId(record.id), previous, current })
+      }
+      if (this.sessionFactsIndex) {
+        if (event.type === 'replace') this.sessionFactsIndex.clear()
+        for (const record of event.rows) if (record.kind === 'session')
+          this.sessionFactsIndex.install(record.id, record.value as Record<string, unknown> | undefined)
+      }
+      const machineRows = event.rows.filter((record) => record.kind === 'machine')
       if (event.type === 'replace') {
-        const next = new Set(machineRows.filter(record => record.value !== undefined).map(record => record.id))
+        const next = new Set(machineRows.filter((record) => record.value !== undefined).map((record) => record.id),
+        )
         for (const id of this.companionMachineRows.keys())
           if (!next.has(id)) machineRows.push({ kind: 'machine', id, value: undefined })
         // Replace tracked companions in place so existing readers keep
@@ -903,9 +1030,13 @@ export class MobxPool {
       // Merge them over the live rows they accompany: a wholesale replace
       // drops online/availability and every presence reader goes blind until
       // the next hub emit (POD-5661). Companion fields win; live-only fields
-      // survive. Removals still delete. Live rows merge the same stored
-      // companions on their own path (ingestLiveMachines), so either arrival
-      // order converges.
+      // survive. Removals still delete. The live path merges the same stored
+      // companions the other way (ingestLiveMachines keeps the live rename,
+      // POD-5704), so a fresh live row is never clobbered by its own ingest;
+      // a later feed publication still carries the replicated facts session
+      // summaries join from. The offline banner reads the stored companion
+      // via machineHomeName, never this merged row, so replicated renames
+      // still reach it.
       const mergedMachineRows = machineRows.map((record) => {
         if (record.value === undefined || typeof record.value !== 'object') return record
         const live = headerEntities(this).get('machine', record.id)
@@ -916,6 +1047,21 @@ export class MobxPool {
         }
       })
       if (mergedMachineRows.length) headerEntities(this).apply(mergedMachineRows as never)
+      // Header indexes and the models share the generic machine table. Reseed
+      // and update must retain the merged row the applying path just installed.
+      const mergedById = new Map(mergedMachineRows.map(record => [record.id, record]))
+      const tableRows = machineRows.length
+        ? event.rows.map(record => record.kind === 'machine' ? mergedById.get(record.id)! : record)
+        : event.rows
+      // A feed replacement cannot remove a live-only machine: it owns only
+      // replicated companions. The live source still owns those memberships.
+      const reseedRows = event.type === 'replace'
+        ? [...tableRows, ...headerIds(this, 'machine').flatMap(id => {
+            if (mergedById.has(id)) return []
+            const value = this.tables.machine.get(id)
+            return value ? [{ kind: 'machine' as const, id, value: value as RowSourceEvent['rows'][number]['value'] }] : []
+          })]
+        : tableRows
       this.queries.beginPublication(event)
       this.ownIndex?.apply(event)
       const index = this.coldIndex()
@@ -925,7 +1071,7 @@ export class MobxPool {
       this.indexSeen = index
       if (event.type === 'replace') {
         referenceViewIfPresent(this)?.resetUnresolved()
-        reseed(this.target, event.rows, out, this.ownIndex === undefined)
+        reseed(this.target, reseedRows, out, this.ownIndex === undefined, entity => this.sources.ownsRecords(entity))
         this.graph.reset()
         this.reseatAll()
         this.seatVerdicts.reset()
@@ -941,7 +1087,7 @@ export class MobxPool {
         // POD-4753: a row this update carries is installed from it; any
         // other row it warms is asked for (the load window).
         this.residency?.publication(event.rows)
-        for (const record of event.rows) ingestRecord(this.target, record, out)
+        for (const record of tableRows) ingestRecord(this.target, record, out)
         const delta = index.changes(event)
         // POD-4745: a row the rule no longer keeps cold is warmed, once every
         // row of the update is in.
@@ -949,9 +1095,17 @@ export class MobxPool {
         if (!fresh) this.graph.publish(delta)
       }
       this.issueCount.set(index.undeleted('issue'))
-      if (this.sourcePositionVersion !== undefined && this.positionsSeen !== index.positionVersion) {
+      if (this.sourcePositionDemand !== undefined &&
+        (fresh || event.type === 'replace' || this.positionsSeen !== index.positionVersion)) {
         this.positionsSeen = index.positionVersion
-        this.sourcePositionVersion.set(this.sourcePositionVersion.get() + 1)
+        // Ordinary publications address only their session ids. A replacement
+        // or rebuilt index can move any demanded position, even at the same
+        // version; compare those keys without opening the session catalog.
+        if (fresh || event.type === 'replace') {
+          for (const id of this.sourcePositionDemand.keys()) this.refreshSourcePosition(index, id)
+        } else for (const record of event.rows) {
+          if (record.kind === 'session') this.refreshSourcePosition(index, record.id)
+        }
       }
       // An attach files its resident sessions as they enter the table
       // (`observe` above); a history row it carries is never visited.
@@ -971,6 +1125,8 @@ export class MobxPool {
       sidebarRosterView(this).flush()
       this.seatVerdicts.flush()
       this.queries.publish(event)
+      for (const record of machineRows) if (record.value === undefined) this.release('machine', record.id)
+      if (phases.length || event.type === 'replace') this.sessionPhaseChanges.set(phases)
     })
     for (const [entity, id] of out.removed) this.release(entity, id)
   }
@@ -984,7 +1140,7 @@ export class MobxPool {
     const row =
       type === 'delete'
         ? undefined
-        : (this.row('issue', id, 'mark') as Readonly<Record<string, unknown>> | undefined)
+        : (omitGone(this.row('issue', id, 'mark')) as Readonly<Record<string, unknown>> | undefined)
     if (row === undefined || row['archived'] === true || row['deletedAt'] != null) {
       this.worklist.untrack(id)
     } else {
@@ -994,56 +1150,48 @@ export class MobxPool {
 
   /** One locals notification, one action: only the keys it names. */
   applyLocals(locals: SliceLocals, changed: ReadonlySet<LocalsKey>): void {
-    const selection = changed.has('selectedIssueId')
-    const latch = changed.has('selectedIssueWasFolded')
-    const clock = changed.has('coarseNow')
-    if (!selection && !latch && !clock) return
-    runInAction(() => {
-      if (selection && locals.selectedIssueWasFolded === undefined) {
-        worklistGroups(this).foldLatch.set(
-          locals.selectedIssueId !== null &&
-            worklistGroups(this).placementOf(locals.selectedIssueId)?.closed === true,
-        )
-      }
-      if (selection) this.select(locals.selectedIssueId)
-      if (latch) worklistGroups(this).foldLatch.set(locals.selectedIssueWasFolded === true)
-      if (clock) {
-        this.clock.advance(locals.coarseNow)
-        sidebarRosterView(this).advanceClock(locals.coarseNow)
-        this.seatVerdicts.advanceClock(locals.coarseNow)
-      }
-    })
+    worklistView(this).applyLocals(locals, changed)
+
+  }
+
+  private refreshSourcePosition(index: ColdQueries, id: string): void {
+    const atom = this.sourcePositionDemand?.get(id)
+    if (!atom) return
+    const position = index.position('session', id)
+    if (Object.is(this.sourcePositions.get(id), position)) return
+    this.sourcePositions.set(id, position)
+    atom.reportChanged()
   }
 
   /** Empty every table, model cache, selection and clock registration. */
   dispose(): void {
     this.queries.dispose()
     this.disposed = true
+    this.sessionFactsIndex?.clear()
     runInAction(() => {
       this.worklist.clear()
       this.sources.dispose()
       for (const entity of ENTITIES) this.tables[entity].clear()
       this.graph.clear()
       this.clearSeats()
-      this.selection.clear()
+      worklistView(this).select(null)
       this.readStates.clear()
       this.seatVerdicts.clear()
       this.issueCount.set(0)
+      for (const [id, position] of this.sourcePositions) {
+        if (position !== undefined) this.sourcePositionDemand?.get(id)?.reportChanged()
+      }
+      this.sourcePositionDemand?.clear()
+      this.sourcePositions.clear()
     })
     for (const entity of ENTITIES) this.models[entity].clear()
     this.residency?.clear()
-    this.clock.clear()
-    this.selectedId = null
+    if (this.clock !== deadlineClock) this.clock.clear()
     // A retired pool may outlive its switch (POD-5402); it must not hold the
     // retired feed's cold index, which carries every row's relations.
     this.indexSeen = undefined
     this.ownIndex = undefined
   }
 
-  private select(id: string | null): void {
-    if (id === this.selectedId) return
-    if (this.selectedId !== null) this.selection.delete(this.selectedId)
-    if (id !== null) this.selection.set(id, true)
-    this.selectedId = id
-  }
+  private select(id: string | null): void { worklistView(this).select(id) }
 }

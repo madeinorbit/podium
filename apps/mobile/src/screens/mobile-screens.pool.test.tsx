@@ -1,4 +1,6 @@
-import { referenceState } from '@podium/client-graph/diagnostics/reference-state'
+import { omitGone } from '@podium/client-graph/lookup'
+import { coldMissionRowFixture } from '@podium/client-graph/mission-row-loading.test.fixture'
+import { referenceState } from '../../../../tests/worklist/diagnostics/reference-state'
 /** Count real pool publications across bootstrap, updates, gestures, idle and
  * provider rebuilds. Settled screen projections must reuse their cached paint
  * without reading rows or rerunning derivations. All data is synthetic; the
@@ -22,11 +24,11 @@ import type { MobxPool } from '@podium/client-graph/pool'
 import { asIssueId, asSessionId } from '@podium/model'
 import { formatSessionRef } from '@podium/protocol'
 import type { EntityRecord } from '@podium/sync/replica'
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { type ReactNode, useCallback } from 'react'
 import { afterAll, afterEach, expect, it, vi } from 'vitest'
-import { buildCorpus } from '../../../../packages/worklist-proto/harness/src/fixture'
-import { measureWork } from '../../../../packages/worklist-proto/harness/src/work-meter'
+import { buildCorpus } from '../../../../tests/worklist/harness/src/fixture'
+import { measureWork } from '../../../../tests/worklist/harness/src/work-meter'
 import type { MobilePool } from '../client/mobile-pool'
 import {
   ServerProfileContext,
@@ -41,8 +43,37 @@ const state = vi.hoisted(() => ({
   missionId: '',
   runtime: null as ClientRuntime<MobileTrpc> | null,
   errors: [] as string[],
+  loadWindows: null as (() => void)[] | null,
   publications: new Map<MobxPool, { count: number; views: Set<() => unknown> }>(),
 }))
+// The cold-banner proof owns the production loader's scheduling seam. The
+// transcript service may request the payload, but wall-clock load must not decide
+// whether the banner is observed before or after that request completes.
+vi.mock('@podium/client-graph/residency', async (original) => {
+  const real = await original<typeof import('@podium/client-graph/residency')>()
+  return {
+    ...real,
+    Residency: class extends real.Residency {
+      constructor(options: ConstructorParameters<typeof real.Residency>[0]) {
+        const windows = state.loadWindows
+        super(
+          windows === null
+            ? options
+            : {
+                ...options,
+                schedule(run) {
+                  windows.push(run)
+                  return () => {
+                    const index = windows.indexOf(run)
+                    if (index !== -1) windows.splice(index, 1)
+                  }
+                },
+              },
+        )
+      }
+    },
+  }
+})
 // Observe the production projection boundary; never substitute its tracking,
 // equality decision, subscription or snapshot with a fixture implementation.
 vi.mock('@podium/client-graph/runtime-pool', async (original) => {
@@ -110,16 +141,10 @@ vi.mock('../client/mobile-pool', async (importOriginal) => {
       state.pool = state.host!.host.usePool()
       return state.host!.host.usePoolProjection(read, empty)
     },
-    useMobileLaunchData: () => state.host!.host.usePoolProjection(readLaunch, null),
   }
 })
-function readLaunch(pool: Parameters<typeof commandLaunchViews>[0]) {
-  state.pool = pool
-  const value = commandLaunchViews(pool).launch()
-  return value && typeof value !== 'symbol' ? value : null
-}
 
-import { commandLaunchViews } from '@podium/client-graph/command-launch-views'
+
 
 // Native sheet/navigator containers are boundaries, not worklist readers.
 vi.mock('../components/PressableScale', () => ({
@@ -268,6 +293,7 @@ vi.mock('expo-router/build/react-navigation/bottom-tabs', async () => {
 vi.stubEnv('EXPO_OS', 'web')
 const { createMobilePool, useMobilePoolProjection } = await import('../client/mobile-pool')
 const { SessionConversation } = await import('../components/SessionConversation')
+const { SpineRow } = await import('../components/MissionDeck')
 const { IssuesScreen } = await import('./IssuesScreen')
 const { MissionScreen } = await import('./MissionScreen')
 const { MissionDetailsScreen } = await import('./MissionDetailsScreen')
@@ -364,6 +390,7 @@ afterEach(() => {
   missionLegacyStats.reset()
   state.errors.length = 0
   state.pool = null
+  state.loadWindows = null
 })
 afterAll(() => vi.unstubAllEnvs())
 // Retain the accepted snapshot namespace while measuring the live pool boundary.
@@ -481,6 +508,17 @@ it('three mounted phone screens keep cumulative legacy derivations at zero (ON=t
     return { view, feed }
   }
   async function checkpoint(phase: string, parity = true) {
+    // The Tasks model migration (24cd129136) draws placeholders while row
+    // facts load. Drain the real addressed load windows before comparing the
+    // settled paint; a faster mission mount can otherwise race startup too.
+    for (let turn = 0; turn < 100; turn++) {
+      let loaded = 0
+      await act(async () => {
+        loaded = state.pool!.hydrate()
+      })
+      if (loaded === 0) break
+      if (turn === 99) throw new Error(`${phase}: phone loads did not settle`)
+    }
     const counts = state.publications.get(state.pool!)!
     expect(counts.count, `${phase} pool publications`).toBeGreaterThan(0)
     expect(counts.views.size, `${phase} subscribed projections`).toBeGreaterThan(0)
@@ -507,7 +545,7 @@ it('three mounted phone screens keep cumulative legacy derivations at zero (ON=t
     if (parity) {
       const ids = ['tasks', 'mission', 'details']
       const text = ids.map((id) => screen.getByTestId(id).textContent)
-      // Exact outputs frozen after the accepted OFF/ON comparison passed.
+      // Exact settled outputs include the intended initial list window.
       for (const [index, id] of ids.entries()) {
         expect(
           createHash('sha256')
@@ -608,15 +646,15 @@ function ColdConversation({ id }: { id: string }) {
   const read = useCallback(
     (pool: MobxPool) => {
       state.pool = pool
-      const session = pool.row('session', id, 'summary')
-      return session && typeof session !== 'symbol' ? (session as SessionView) : undefined
+      const session = omitGone(pool.row('session', id, 'summary'))
+      return session && typeof session !== 'symbol' ? (session as unknown as SessionView) : undefined
     },
     [id],
   )
   const session = useMobilePoolProjection(read, undefined)
   return session ? <SessionConversation session={session} issue={undefined} /> : null
 }
-it('a cold conversation renders its declared joined machine name without loading the session', async () => {
+it('a cold conversation renders its declared joined machine name before and after payload loading', async () => {
   const corpus = buildCorpus(1)
   const id = asSessionId('phone-cold-machine-session')
   const issueId = asIssueId('phone-cold-machine-task')
@@ -654,6 +692,7 @@ it('a cold conversation renders its declared joined machine name without loading
       resume: undefined,
     },
   ]
+  state.loadWindows = []
   state.host = createMobilePool(false)
 
   vi.spyOn(Date, 'now').mockReturnValue(corpus.fixedNow)
@@ -671,12 +710,25 @@ it('a cold conversation renders its declared joined machine name without loading
         state.host!.host.attach(runtime, (error) => state.errors.push(error.message)),
     },
   )
-  await waitFor(() =>
+  const expectMachineName = () =>
     expect(screen.getByTestId('machine-offline-banner').textContent).toContain(
       "machine 'Cold phone machine' is offline",
-    ),
-  )
+    )
+  await waitFor(expectMachineName, { timeout: 5_000 })
   expect(state.pool!.tables.session.has(id)).toBe(false)
+  // Conversation.start requests the full session for transcript activity.
+  // Release that real request only after proving the cold display join.
+  expect(state.loadWindows.length).toBeGreaterThan(0)
+  await act(async () => {
+    for (const run of state.loadWindows!.splice(0)) run()
+  })
+  await waitFor(
+    () => {
+      expect(state.pool!.tables.session.has(id)).toBe(true)
+      expectMachineName()
+    },
+    { timeout: 5_000 },
+  )
   expect(chatContextReadStats(state.pool!)).toEqual({
     mentionBuilds: 0,
     mentionIssueReads: 0,
@@ -685,3 +737,24 @@ it('a cold conversation renders its declared joined machine name without loading
   })
   expect(state.errors).toEqual([])
 }, 30_000)
+
+
+it.each([false, true])('a cold phone SpineRow shows loading then its task (folded=%s)', async (folded) => {
+  const f = coldMissionRowFixture()
+  try {
+    expect(f.pool.tables.issue.has(f.row.id)).toBe(false)
+    const ui = render(<SpineRow row={f.row} carries={[]} rails={[]} accent="#a04090"
+      stops childFollows={false} mode="full" nameOf={() => undefined} folded={folded}
+      currentSessionId={undefined} onToggleFold={() => {}} onOpenTask={() => {}}
+      onOpenSession={() => {}} />)
+    expect(ui.getByLabelText('Loading task')).toBeDefined()
+    expect(ui.container.textContent).not.toContain('Loaded cold task')
+    await act(async () => { f.pool.hydrate() })
+    await waitFor(() => expect(ui.container.textContent).toContain('Loaded cold task'))
+    expect(ui.queryByLabelText('Loading task')).toBeNull()
+    if (!folded) expect(ui.container.textContent).toContain('Loaded cold agent 0')
+  } finally {
+    cleanup()
+    f.close()
+  }
+})

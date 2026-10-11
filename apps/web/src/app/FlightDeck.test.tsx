@@ -1,10 +1,10 @@
 import '@/test-support/mock-pool-fixture'
 // @vitest-environment happy-dom
 import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
-import { DraftStore } from '@podium/client-core/conversation'
-import { dedupeSessions } from '@podium/client-graph/diagnostics/reference-state'
+import { ConversationCache, type ConversationCacheOptions, DraftStore } from '@podium/client-core/conversation'
+import { dedupeSessions } from '../../../../tests/worklist/diagnostics/reference-state'
 import { createKernelReplica, createSideCache, memoryStorage } from '@podium/client-core/replica'
-import { allIssueViewModels } from '@podium/client-graph/diagnostics/reference/issue-view-models'
+import { allIssueViewModels } from '../../../../tests/worklist/diagnostics/reference/issue-view-models'
 import { type SessionView, sessionViews } from '@podium/client-core/session-values'
 import {
   FLIGHT_DECK_BRIEF_CUTOFF_KEY,
@@ -19,8 +19,8 @@ import { IssueExplorerProvider } from '@/features/issues/explorer/explorer-conte
 import { ConfirmProvider } from '@/lib/hooks/use-confirm'
 import { fixtureStoreSnapshot } from '@/test-support/fixture-store'
 import { syncPoolFixture } from '@/test-support/pool-fixture'
-import { buildCorpus } from '../../../../packages/worklist-proto/harness/src/fixture/corpus'
-import { seedCacheFromCorpus } from '../../../../packages/worklist-proto/shared/src/scenarios'
+import { buildCorpus } from '../../../../tests/worklist/harness/src/fixture/corpus'
+import { seedCacheFromCorpus } from '../../../../tests/worklist/shared/src/scenarios'
 import { DOUBLE_CLICK_MS } from './click-intent'
 import {
   briefCutoffLayout,
@@ -129,7 +129,14 @@ const drafts = new DraftStore({
   hub: { on: () => () => {}, sendDraftEdit: () => false, connectionHealth: () => ({ status: 'ok' }) } as never,
 })
 afterAll(() => drafts.dispose())
+let conversations: ConversationCache | undefined
+afterEach(() => {
+  conversations?.dispose()
+  conversations = undefined
+})
 const owner = withKeyedInputs({
+  ownConversations: (options: ConversationCacheOptions) =>
+    conversations ??= new ConversationCache(options),
   drafts,
   getSnapshot: () =>
     fixtureStoreSnapshot(
@@ -142,6 +149,12 @@ const owner = withKeyedInputs({
     ),
   subscribe: () => () => {},
 })
+// The owned conversation hook imports its provider directly. Both access
+// paths must borrow the same fixture principal.
+vi.mock('../../../../packages/client-core/src/react/provider', async (original) => ({
+  ...(await original<typeof import('../../../../packages/client-core/src/react/provider')>()),
+  useStoreHandle: () => owner,
+}))
 vi.mock('@podium/client-core/react', async (original) => ({
   ...(await original<typeof import('@podium/client-core/react')>()),
   useStoreHandle: () => owner,
@@ -186,6 +199,7 @@ vi.mock('./store', () => ({
       // projection never does.
       machines: harness.machines,
       replica: harness.replica,
+      hub: { subscribeTranscript: () => () => {} },
       trpc: harness.trpc,
     }),
   useSessionDraft: () => '',

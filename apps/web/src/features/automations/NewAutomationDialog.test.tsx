@@ -1,5 +1,6 @@
 import { type AutomationWire, asAutomationId, asSessionId } from '@podium/model'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { observable, runInAction } from 'mobx'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import '@/test-support/model-catalog-mock'
 
@@ -7,13 +8,15 @@ const create = vi.fn(async () => ({}))
 const update = vi.fn(async () => ({}))
 vi.mock('@/app/automation-readers', () => ({
   useAutomationTargets: () => ({
-    repos: [{ path: '/repos/podium', kind: 'repository', branch: 'main', worktrees: [] }],
-    choices: [{ value: '/repos/podium', label: 'podium', availability: 'available' }],
+    ids: ['podium'],
     excluded: { unauthorized: 0, unreachable: 0, incapable: 0, disabled: 0, degraded: 0 }, pending: 0,
   }),
+  useAutomationTarget: () => ({ value: '/repos/podium', label: 'podium', availability: 'available' }),
+  useAutomationTargetForPath: () => ({ value: '/repos/podium', label: 'podium', availability: 'available' }),
+  useAutomationTargetMachine: () => undefined,
 }))
 
-const { NewAutomationDialog } = await import('./NewAutomationDialog')
+const { NewAutomationDialogBody: NewAutomationDialog } = await import('./NewAutomationDialog')
 
 const automation: AutomationWire = {
   id: asAutomationId('aut_1'),
@@ -40,7 +43,23 @@ afterEach(() => {
 })
 
 describe('NewAutomationDialog edit mode', () => {
-  it('prefills the exact schedule and updates the existing automation', async () => {
+  it('keeps untouched inputs live, discards to live and submits only changed fields', async () => {
+    const record = observable({ ...automation })
+    render(<NewAutomationDialog trpc={{ automations: { create: { mutate: create }, update: { mutate: update } } } as never}
+      automation={record} onClose={vi.fn()} onSaved={vi.fn()} />)
+    fireEvent.change(screen.getByDisplayValue('Nightly sweep'), { target: { value: 'Local sweep' } })
+    act(() => runInAction(() => { record.name = 'Remote sweep'; record.prompt = 'Remote prompt'; record.cron = '*/5 * * * *' }))
+    expect(await screen.findByDisplayValue('Remote prompt')).toBeTruthy()
+    expect(screen.getByDisplayValue('*/5 * * * *')).toBeTruthy()
+    expect(screen.getByDisplayValue('Local sweep')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(screen.getByDisplayValue('Remote sweep')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull()
+    fireEvent.change(screen.getByDisplayValue('Remote sweep'), { target: { value: 'Saved sweep' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(update).toHaveBeenCalledExactlyOnceWith({ id: record.id, patch: { name: 'Saved sweep' } }))
+  })
+  it('prefills the exact schedule and skips an unchanged save', async () => {
     const onSaved = vi.fn()
     render(
       <NewAutomationDialog
@@ -65,25 +84,8 @@ describe('NewAutomationDialog edit mode', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
 
-    await waitFor(() =>
-      expect(update).toHaveBeenCalledWith({
-        id: asAutomationId('aut_1'),
-        patch: {
-          name: 'Nightly sweep',
-          repoPath: '/repos/podium',
-          scheduleKind: 'cron',
-          cron: '*/15 * * * *',
-          runAt: null,
-          targetSessionId: null,
-          agentKind: 'codex',
-          model: 'auto',
-          effort: 'auto',
-          prompt: 'Run the suite.',
-          enabled: false,
-          sessionMode: 'resume',
-        },
-      }),
-    )
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1))
+    expect(update).not.toHaveBeenCalled()
     expect(create).not.toHaveBeenCalled()
     expect(onSaved).toHaveBeenCalledTimes(1)
   })
@@ -101,6 +103,7 @@ describe('NewAutomationDialog edit mode', () => {
       prompt: 'Continue overnight.',
       nextRunAt: runAt,
     }
+    const onSaved = vi.fn()
     render(
       <NewAutomationDialog
         trpc={
@@ -113,7 +116,7 @@ describe('NewAutomationDialog edit mode', () => {
         }
         automation={oneOff}
         onClose={vi.fn()}
-        onSaved={vi.fn()}
+        onSaved={onSaved}
       />,
     )
 
@@ -124,24 +127,8 @@ describe('NewAutomationDialog edit mode', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
 
-    await waitFor(() =>
-      expect(update).toHaveBeenCalledWith({
-        id: asAutomationId('aut_once'),
-        patch: {
-          name: 'Overnight continuation',
-          repoPath: '/repos/podium',
-          scheduleKind: 'once',
-          cron: null,
-          runAt,
-          targetSessionId: asSessionId('sess_sleeping'),
-          agentKind: 'codex',
-          model: 'auto',
-          effort: 'auto',
-          prompt: 'Continue overnight.',
-          enabled: true,
-          sessionMode: 'resume',
-        },
-      }),
-    )
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1))
+    expect(update).not.toHaveBeenCalled()
+    expect(create).not.toHaveBeenCalled()
   })
 })

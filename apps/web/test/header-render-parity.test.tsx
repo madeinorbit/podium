@@ -6,7 +6,7 @@ import { asUserId } from '@podium/model/browser'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { useEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { expectPoolOutput } from '../../../packages/worklist-proto/harness/src/oracle/pool-output'
+import { expectPoolOutput } from '../../../tests/worklist/harness/src/oracle/pool-output'
 import { AgentConcurrencyHistory } from '../src/app/AgentConcurrencyHistory'
 import { useHeaderStatus } from '../src/app/header-data'
 import { attachWorklistPool, useWorklistPool } from '../src/app/store-worklist-pool'
@@ -74,6 +74,7 @@ async function mount(roster = false) {
       onFatalError={(error) => failures.push(error)}
       attachRuntime={(owner) => {
         fixture.bindHub(owner.hub)
+        fixture.bindHeaderInputs(owner)
         fixture.publishMachines()
         fixture.publishMetrics(0)
         return attachWorklistPool(owner, (error) => failures.push(error.message))

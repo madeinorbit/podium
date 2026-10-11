@@ -1,4 +1,6 @@
-import { configureDevelopmentChecks } from '@podium/mobx-helpers'
+import { configureDevelopmentChecks, setClockWakeSource } from '@podium/mobx-helpers'
+import { pauseWorkingMarksWhenIdle } from '@podium/working-mark'
+import { browserClockWakeSource } from '@/lib/clock-wake-source'
 import type { JSX } from 'react'
 import { lazy, StrictMode, Suspense, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -22,9 +24,20 @@ import { installVitePreloadErrorRecovery } from './preload-error-recovery'
 import { ThemeProvider } from './theme'
 import { WireSkewBanner } from './WireSkewBanner'
 
+setClockWakeSource(browserClockWakeSource)
+
 const MotionDemo = lazy(() =>
   throughRestarts(() => import('@/lib/motion/MotionDemo')).then((module) => ({
     default: module.MotionDemo,
+  })),
+)
+
+// POD-5921: only a desktop window whose server did not answer at cold start shows
+// this, and that window runs the BUNDLED app, so the chunk is local — never
+// fetched from the server that is gone.
+const RemoteServerSearchPage = lazy(() =>
+  import('./RemoteServerSearchPage').then((module) => ({
+    default: module.RemoteServerSearchPage,
   })),
 )
 
@@ -146,6 +159,9 @@ startWebLogging()
 configureDevelopmentChecks(import.meta.env.DEV)
 restoreReloadRoute()
 
+const stopWorkingMarkIdlePause = pauseWorkingMarksWhenIdle()
+import.meta.hot?.dispose(stopWorkingMarkIdlePause)
+
 const root = document.getElementById('root')
 if (!root) throw new Error('Podium web root was not found')
 const params = new URLSearchParams(window.location.search)
@@ -163,6 +179,10 @@ const serverTransportBlocked =
     .__PODIUM_SERVER_TRANSPORT_BLOCKED__ === true
 const serverTransportError = (globalThis as { __PODIUM_SERVER_TRANSPORT_ERROR__?: string })
   .__PODIUM_SERVER_TRANSPORT_ERROR__
+// POD-5921: the desktop shell's remote server did not answer at cold start.
+const remoteUnreachable =
+  (globalThis as { __PODIUM_REMOTE_UNREACHABLE__?: boolean }).__PODIUM_REMOTE_UNREACHABLE__ === true
+const unreachableServerUrl = (globalThis as { __PODIUM_SERVER__?: string }).__PODIUM_SERVER__
 
 // A phone reaching the desktop shell means a cached service worker beat the
 // server's redirect to it (POD-359) — send it on before mounting anything.
@@ -177,6 +197,10 @@ if (!redirectPhoneToMobileApp()) {
       <ThemeProvider>
         {serverTransportBlocked ? (
           <ServerTransportBlockedPage reason={serverTransportError} />
+        ) : remoteUnreachable && unreachableServerUrl ? (
+          <Suspense fallback={<div className="app-loading" aria-hidden="true" />}>
+            <RemoteServerSearchPage serverUrl={unreachableServerUrl} />
+          </Suspense>
         ) : payloadUnavailable ? (
           <PayloadUnavailablePage reason={payloadStartupError} />
         ) : (

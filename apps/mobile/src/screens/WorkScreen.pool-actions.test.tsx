@@ -1,5 +1,5 @@
 import { mobileWorkView } from '@podium/client-graph/worklist/mobile'
-import { referenceState } from '@podium/client-graph/diagnostics/reference-state'
+import { referenceState } from '../../../../tests/worklist/diagnostics/reference-state'
 /** Real native WorkScreen/menu, provider-owned runtime, kernel replica and
  * optimistic outbox. Only platform chrome and sheet animation are replaced. */
 
@@ -13,7 +13,7 @@ import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider, useStoreHandle } from '@podium/client-core/react'
 import { planReorderKeys } from '@podium/client-core/values'
 import type { MobxPool } from '@podium/client-graph/pool'
-import type { MobileWorkSection } from '@podium/client-graph/worklist/mobile'
+import type { MobileWorkSection } from '../lib/work-sections'
 import {
   asUserId,
   issueStatusMenuEntries,
@@ -23,7 +23,7 @@ import {
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { type ReactNode, useState } from 'react'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
-import { poolMobileSnapshot } from '../../../../packages/worklist-proto/harness/src/oracle/mobile-snapshot'
+import { poolMobileSnapshot } from '../../../../tests/worklist/harness/src/oracle/mobile-snapshot'
 import { createSidebarActionsFixture } from '../../../web/test/sidebar-actions-fixture'
 import type { MobilePool } from '../client/mobile-pool'
 import { WorkIssueMenu } from '../components/WorkIssueMenu'
@@ -339,19 +339,19 @@ function pool() {
   return state.pool
 }
 function value(id = TARGET) {
-  const row = mobileWorkView(pool()).row({ kind: 'issue', id })
-  if (!row || typeof row === 'symbol' || !row.sidebar) throw new Error(`Missing resident ${id}`)
+  const row = mobileWorkView(pool()).mobileRow({ kind: 'issue', id })
+  if (!row || typeof row === 'symbol' || !('issue' in row)) throw new Error(`Missing resident ${id}`)
   return row
 }
 function button(id = TARGET) {
   return screen.getByRole('button', {
-    name: `${value(id).sidebar!.issue.displayRef} ${value(id).label}`,
+    name: `${value(id).issue.displayRef} ${value(id).title}`,
   })
 }
 async function parity() {
   await act(async () => {
     for (let turn = 0; turn < 100; turn++) {
-      mobileWorkView(pool()).sections()
+      mobileWorkView(pool()).mobileSections().pending
       if (!pool().hydrate()) break
     }
     await Promise.resolve()
@@ -426,17 +426,17 @@ afterAll(() => {
 describe('mobile pool work-list actions', () => {
   it('opens the mission before the deferred mark-read, then restores unread on refusal', async () => {
     await mount((f) => f.patchIssue(TARGET, { readAt: null }))
-    expect(value().unread).toBe(true)
+    expect(value().emphasizeUnread).toBe(true)
     fireEvent.click(button())
     expect(router.push).toHaveBeenCalledWith(`/mission/${TARGET}`)
     expect(requests).toEqual([])
     const write = await request('issues.markRead')
     expect(write.input).toMatchObject({ id: TARGET, mutationId: expect.any(String) })
     expect(pool().readCursor(TARGET)).toBe(iso(0))
-    expect(value().unread).toBe(false)
+    expect(value().emphasizeUnread).toBe(false)
     await parity()
     await settle(write)
-    expect(value().unread).toBe(true)
+    expect(value().emphasizeUnread).toBe(true)
   })
 
   for (const kind of ['draft', 'worktree'] as const)
@@ -468,31 +468,31 @@ describe('mobile pool work-list actions', () => {
             agentState: { phase: 'working', since: iso(-60_000) },
           })
       })
-      const before = value().sidebar!.issue.unread
+      const before = value().issue.unread
       expect(before).toBe(unread)
-      if (unread) expect(value().unread).toBe(false)
+      if (unread) expect(value().emphasizeUnread).toBe(false)
       await openMenu()
       await choose(unread ? 'Mark as read' : 'Mark as unread')
       const write = await request(unread ? 'issues.markRead' : 'issues.markUnread')
-      expect(value().sidebar!.issue.unread).toBe(!unread)
+      expect(value().issue.unread).toBe(!unread)
       await parity()
       await settle(write)
-      expect(value().sidebar!.issue.unread).toBe(unread)
+      expect(value().issue.unread).toBe(unread)
     })
 
   it('tucks a completed row immediately, rolls back, and holds accepted tuck until echo', async () => {
     const fixture = await mount((f) =>
       f.patchIssue(TARGET, { stage: 'done', closedAt: iso(-600_000), closedReason: 'done' }),
     )
-    expect(value().tuckable).toBe(true)
+    expect(value().canTuck).toBe(true)
     const label = button().getAttribute('aria-label')!
     await choose('Tuck Synthetic task 3 into Closed')
     const first = await request('issues.setTucked')
     expect(first.input).toMatchObject({ id: TARGET, tucked: true, mutationId: expect.any(String) })
     expect(screen.queryByRole('button', { name: label })).toBeNull()
     expect(
-      mobileWorkView(pool()).sections()
-        .sections.some((section) => section.closedIds.includes(TARGET)),
+      mobileWorkView(pool()).mobileSections()
+        .sectionKeys.some((key) => mobileWorkView(pool()).mobileSections().section(key).closedIds.includes(TARGET)),
     ).toBe(true)
     await parity()
     await settle(first)
@@ -500,7 +500,7 @@ describe('mobile pool work-list actions', () => {
     await choose('Tuck Synthetic task 3 into Closed')
     const second = await request('issues.setTucked')
     await settle(second, true)
-    expect(value().sidebar!.issue.tuckedAt).toBe(iso(0))
+    expect(value().issue.tuckedAt).toBe(iso(0))
     await patch(fixture, TARGET, { tuckedAt: iso(0) })
     expect(screen.queryByRole('button', { name: label })).toBeNull()
   })
@@ -519,13 +519,13 @@ describe('mobile pool work-list actions', () => {
     await choose('Bring back from Closed')
     const write = await request('issues.setTucked')
     expect(write.input).toMatchObject({ tucked: false })
-    expect(value().sidebar!.issue.tuckedAt).toBeNull()
-    expect(value().tuckable).toBe(true)
+    expect(value().issue.tuckedAt).toBeNull()
+    expect(value().canTuck).toBe(true)
     await parity()
     await settle(write)
     expect(
-      mobileWorkView(pool()).sections()
-        .sections.some((section) => section.closedIds.includes(TARGET)),
+      mobileWorkView(pool()).mobileSections()
+        .sectionKeys.some((key) => mobileWorkView(pool()).mobileSections().section(key).closedIds.includes(TARGET)),
     ).toBe(true)
   })
 
@@ -555,14 +555,14 @@ describe('mobile pool work-list actions', () => {
     fireEvent.contextMenu(button())
     await choose('Unsnooze')
     const write = await request('issues.undefer')
-    expect(value().snoozed).toBe(false)
+    expect(value().issue.deferred).toBe(false)
     expect(
-      mobileWorkView(pool()).sections()
-        .sections.some((section) => section.data.some((row) => row.id === TARGET)),
+      mobileWorkView(pool()).mobileSections()
+        .sectionKeys.some((key) => mobileWorkView(pool()).mobileSections().section(key).data.some((row) => row === TARGET)),
     ).toBe(true)
     await parity()
     await settle(write)
-    expect(value().snoozed).toBe(true)
+    expect(value().issue.deferred).toBe(true)
   })
 
   it('renames from the real prompt and keeps the earlier accepted write when a later rename refuses', async () => {
@@ -582,12 +582,12 @@ describe('mobile pool work-list actions', () => {
     await settle(first, true)
     await rename('Second rename')
     const second = await request('issues.update')
-    expect(value().label).toBe('Second rename')
+    expect(value().title).toBe('Second rename')
     await parity()
     await settle(second)
-    expect(value().label).toBe('First rename')
+    expect(value().title).toBe('First rename')
     await patch(fixture, TARGET, { title: 'First rename' })
-    expect(value().label).toBe('First rename')
+    expect(value().title).toBe('First rename')
   })
 
   for (const input of ['cancel', '   ', 'Synthetic task 3'])
@@ -603,7 +603,7 @@ describe('mobile pool work-list actions', () => {
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 10))
       })
-      expect(value().label).toBe('Synthetic task 3')
+      expect(value().title).toBe('Synthetic task 3')
       expect(requests).toEqual([])
       await parity()
     })
@@ -615,10 +615,10 @@ describe('mobile pool work-list actions', () => {
     await choose('Planning')
     const write = await request('issues.update')
     expect(write.input).toMatchObject({ patch: { stage: 'planning' } })
-    expect(value().sidebar!.issue.stage).toBe('planning')
+    expect(value().issue.stage).toBe('planning')
     await parity()
     await settle(write)
-    expect(value().sidebar!.issue.stage).toBe('in_progress')
+    expect(value().issue.stage).toBe('in_progress')
   })
 
   for (const entry of issueStatusMenuEntries().filter((entry) => entry.terminal))
@@ -631,10 +631,10 @@ describe('mobile pool work-list actions', () => {
       const intent = parseIssueStatusValue(entry.value)
       if (intent?.kind !== 'close') throw new Error('Expected a terminal status')
       expect(write.input).toMatchObject({ reason: intent.reason })
-      expect(value().sidebar!.issue.stage).toBe('done')
+      expect(value().issue.stage).toBe('done')
       await parity()
       await settle(write)
-      expect(value().sidebar!.issue.stage).toBe('in_progress')
+      expect(value().issue.stage).toBe('in_progress')
     })
 
   it('requires explicit close confirmation for active agents and open children', async () => {
@@ -655,7 +655,7 @@ describe('mobile pool work-list actions', () => {
     const write = await request('issues.close')
     await parity()
     await settle(write)
-    expect(value().sidebar!.issue.stage).toBe('in_progress')
+    expect(value().issue.stage).toBe('in_progress')
   })
 
   for (const color of ['green', null] as const)
@@ -666,10 +666,10 @@ describe('mobile pool work-list actions', () => {
       await choose(color ?? 'No colour')
       const write = await request('issues.update')
       expect(write.input).toMatchObject({ patch: { color } })
-      expect(value().color).toBe(color)
+      expect(value().issue.color).toBe(color)
       await parity()
       await settle(write)
-      expect(value().color).toBe('blue')
+      expect(value().issue.color).toBe('blue')
     })
 
   for (const placement of ['own', 'mission'] as const)
@@ -698,12 +698,12 @@ describe('mobile pool work-list actions', () => {
       )
       const write = await request('issues.setPlacement')
       expect(write.input).toMatchObject({ placement, originId: 'synthetic-1' })
-      expect(value().sidebar!.issue.parentId ?? null).toBe(
+      expect(value().issue.parentId ?? null).toBe(
         placement === 'own' ? null : 'synthetic-1',
       )
       await parity()
       await settle(write)
-      expect(value().sidebar!.issue.parentId ?? null).toBe(
+      expect(value().issue.parentId ?? null).toBe(
         placement === 'own' ? 'synthetic-1' : null,
       )
     })
@@ -726,8 +726,8 @@ describe('mobile pool work-list actions', () => {
     await choose('Delete')
     const write = await request('issues.delete')
     expect(
-      mobileWorkView(pool()).sections()
-        .sections.every((section) => section.data.every((row) => row.id !== TARGET)),
+      mobileWorkView(pool()).mobileSections()
+        .sectionKeys.every((key) => mobileWorkView(pool()).mobileSections().section(key).data.every((row) => row !== TARGET)),
     ).toBe(true)
     await parity()
     await settle(write)
@@ -748,17 +748,17 @@ describe('mobile pool work-list actions', () => {
             agentState: { phase: 'needs_user', since: iso(-60_000), need: { kind: 'permission' } },
           })
         })
-        const split = mobileWorkView(pool()).sections()
-        expect(split.sections.some((section) => section.kind === 'attention')).toBe(true)
-        const ordering = split.orderingSections.find((section) => section.kind === scope)!
-        expect(ordering.data.some((row) => row.id === 'synthetic-1')).toBe(true)
-        expect(split.orderingSections.every((section) => section.kind !== 'attention')).toBe(true)
-        const before = ordering.data.map((ref) => ref.id)
+        const split = mobileWorkView(pool()).mobileSections()
+        expect(split.sectionKeys.includes('needs-you')).toBe(true)
+        const ordering = split.section(split.orderingSectionKeys.find((key) => split.section(key).kind === scope)!)
+        expect(ordering.allIds.some((row) => row === 'synthetic-1')).toBe(true)
+        expect(split.orderingSectionKeys.every((key) => split.section(key).kind !== 'attention')).toBe(true)
+        const before = ordering.allIds.slice()
         const moving = before.at(-1)!
         const patches = planReorderKeys(
           [moving, ...before.filter((id) => id !== moving)],
           moving,
-          (id) => value(id).sidebar!.issue.sortKey,
+          (id) => value(id).issue.sortKey,
         )
         expect(patches.length).toBeGreaterThan(0)
         await act(async () => {
@@ -767,15 +767,14 @@ describe('mobile pool work-list actions', () => {
           )
         })
         expect(
-          mobileWorkView(pool()).sections()
-            .orderingSections.find((section) => section.key === ordering.key)!.data[0]!.id,
+          mobileWorkView(pool()).mobileSections()
+            .section(ordering.key).allIds[0]!,
         ).toBe(moving)
         await parity()
         for (const changed of patches) await settle(await request('issues.update', changed.id))
         expect(
-          mobileWorkView(pool()).sections()
-            .orderingSections.find((section) => section.key === ordering.key)!
-            .data.map((ref) => ref.id),
+          mobileWorkView(pool()).mobileSections()
+            .section(ordering.key).allIds.slice(),
         ).toEqual(before)
       })
 

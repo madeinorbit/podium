@@ -64,11 +64,14 @@ fn fake_cloudflared(scratch: &Scratch, runs: &[&str]) -> PathBuf {
 /// (200 once the script runs out) and records the posted URLs.
 struct FakeServer {
     urls: Arc<Mutex<Vec<String>>>,
+    health: Arc<Mutex<Vec<String>>>,
 }
 
 fn fake_server(socket: &Path, statuses: &[u16]) -> FakeServer {
     let listener = UnixListener::bind(socket).unwrap();
     let urls = Arc::new(Mutex::new(Vec::new()));
+    let health = Arc::new(Mutex::new(Vec::new()));
+    let reports = health.clone();
     let script = Arc::new(Mutex::new(statuses.iter().copied().collect::<VecDeque<u16>>()));
     let seen = urls.clone();
     thread::spawn(move || {
@@ -76,11 +79,13 @@ fn fake_server(socket: &Path, statuses: &[u16]) -> FakeServer {
             let Ok(mut stream) = stream else { return };
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut length = 0usize;
+            let mut health_request = false;
             loop {
                 let mut line = String::new();
                 if reader.read_line(&mut line).unwrap_or(0) == 0 {
                     break;
                 }
+                if line.starts_with("POST /v1/tunnel-health ") { health_request = true; }
                 let lower = line.to_ascii_lowercase();
                 if let Some(v) = lower.strip_prefix("content-length:") {
                     length = v.trim().parse().unwrap_or(0);
@@ -92,10 +97,15 @@ fn fake_server(socket: &Path, statuses: &[u16]) -> FakeServer {
             let mut body = vec![0u8; length];
             reader.read_exact(&mut body).unwrap();
             let body = String::from_utf8(body).unwrap();
-            assert!(body.contains("\"confirmUrlChange\":true"), "{body}");
-            let url = body.split("\"url\":\"").nth(1).unwrap().split('"').next().unwrap().to_string();
-            seen.lock().unwrap().push(url);
-            let status = script.lock().unwrap().pop_front().unwrap_or(200);
+            let status = if health_request {
+                reports.lock().unwrap().push(body);
+                200
+            } else {
+                assert!(body.contains("\"confirmUrlChange\":true"), "{body}");
+                let url = body.split("\"url\":\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+                seen.lock().unwrap().push(url);
+                script.lock().unwrap().pop_front().unwrap_or(200)
+            };
             let reply = format!("{{\"ok\":{}}}", status == 200);
             let _ = write!(
                 stream,
@@ -104,7 +114,7 @@ fn fake_server(socket: &Path, statuses: &[u16]) -> FakeServer {
             );
         }
     });
-    FakeServer { urls }
+    FakeServer { urls, health }
 }
 
 impl FakeServer {
@@ -133,6 +143,9 @@ fn start_tunnel(scratch: &Scratch, cloudflared: &Path, extra: &[&str]) -> Child 
             "50,100,200,400",
             "--post-backoff-ms",
             "50,100",
+            // Off unless a test turns it on with a fake nameserver: these hosts never resolve.
+            "--dns-wait-ms",
+            "0",
         ])
         .args(extra)
         .stdout(Stdio::null())
@@ -327,4 +340,134 @@ fn a_killed_service_does_not_leave_cloudflared_behind() {
     tunnel.kill().unwrap();
     tunnel.wait().unwrap();
     wait_until("cloudflared gone with its parent", Duration::from_secs(5), || !alive(pid));
+}
+
+// ---------------------------------------------------------------------------
+// Holding the URL until its name resolves (POD-3274)
+// ---------------------------------------------------------------------------
+
+/// A fake authoritative nameserver. `answer(elapsed)` decides each reply: `Some(true)` an
+/// address, `Some(false)` NXDOMAIN, `None` silence. Returns its address.
+fn fake_nameserver(answer: impl Fn(Duration) -> Option<bool> + Send + 'static) -> String {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let addr = socket.local_addr().unwrap().to_string();
+    let started = Instant::now();
+    thread::spawn(move || {
+        let mut buf = [0u8; 512];
+        while let Ok((len, from)) = socket.recv_from(&mut buf) {
+            let Some(resolves) = answer(started.elapsed()) else { continue };
+            let mut reply = buf[..len].to_vec();
+            reply[2] |= 0x80;
+            if resolves {
+                reply[3] = 0;
+                reply[6..8].copy_from_slice(&1u16.to_be_bytes());
+                reply.extend_from_slice(&[0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 127, 0, 0, 1]);
+            } else {
+                reply[3] = 3;
+            }
+            let _ = socket.send_to(&reply, from);
+        }
+    });
+    addr
+}
+
+fn first_post_after(server: &FakeServer, started: Instant) -> Duration {
+    wait_until("the URL posted", Duration::from_secs(10), || server.urls() == [A]);
+    started.elapsed()
+}
+
+#[test]
+fn a_url_is_posted_only_once_its_name_resolves_at_every_nameserver() {
+    let s = Scratch::new("dns-late");
+    let server = fake_server(&s.path("control.sock"), &[]);
+    // One nameserver is ready at once, the other only after 1.2 s: both must agree.
+    let quick = fake_nameserver(|_| Some(true));
+    let slow = fake_nameserver(|t| Some(t >= Duration::from_millis(1_200)));
+    let cf = fake_cloudflared(&s, &[&format!("{}; exec sleep 300", banner(A))]);
+    let started = Instant::now();
+    let mut tunnel = start_tunnel(
+        &s,
+        &cf,
+        &["--dns-wait-ms", "8000", "--dns-authority", &quick, "--dns-authority", &slow],
+    );
+    thread::sleep(Duration::from_millis(900));
+    assert!(server.urls().is_empty(), "posted before the slow nameserver had the name");
+    let after = first_post_after(&server, started);
+    assert!(after >= Duration::from_millis(1_200), "posted after {after:?}");
+    assert_eq!(terminate(&mut tunnel), 0);
+}
+
+#[test]
+fn a_name_that_never_resolves_is_posted_anyway_at_the_cap() {
+    let s = Scratch::new("dns-cap");
+    let server = fake_server(&s.path("control.sock"), &[]);
+    let never = fake_nameserver(|_| Some(false));
+    let cf = fake_cloudflared(&s, &[&format!("{}; exec sleep 300", banner(A))]);
+    let started = Instant::now();
+    let mut tunnel = start_tunnel(&s, &cf, &["--dns-wait-ms", "1500", "--dns-authority", &never]);
+    let after = first_post_after(&server, started);
+    assert!(after >= Duration::from_millis(1_000), "posted after {after:?}, before the cap");
+    assert_eq!(terminate(&mut tunnel), 0);
+}
+
+#[test]
+fn nameservers_that_never_answer_fall_back_to_a_fixed_wait() {
+    let s = Scratch::new("dns-silent");
+    let server = fake_server(&s.path("control.sock"), &[]);
+    let silent = fake_nameserver(|_| None);
+    let cf = fake_cloudflared(&s, &[&format!("{}; exec sleep 300", banner(A))]);
+    let started = Instant::now();
+    let mut tunnel = start_tunnel(
+        &s,
+        &cf,
+        &["--dns-wait-ms", "8000", "--dns-fallback-ms", "2000", "--dns-authority", &silent],
+    );
+    let after = first_post_after(&server, started);
+    // Not the 8 s cap: silence means "cannot ask", so the 2 s fallback applies.
+    assert!(after >= Duration::from_millis(2_000) && after < Duration::from_millis(6_000), "posted after {after:?}");
+    // start_tunnel names the log after how many extra arguments it was given.
+    let log = fs::read_to_string(s.path("log.6")).unwrap();
+    assert!(log.contains("cannot ask the nameservers"), "{log}");
+    assert_eq!(terminate(&mut tunnel), 0);
+}
+
+#[test]
+fn public_probe_waits_then_restarts_a_child_that_is_alive_but_not_answering() {
+    use std::net::TcpListener;
+    let scratch = Scratch::new("public-probe");
+    let server = fake_server(&scratch.path("control.sock"), &[]);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let probes = Arc::new(Mutex::new(0usize));
+    let seen = probes.clone();
+    // Three failed probes, then a working address for the replacement run.
+    let worker = thread::spawn(move || {
+        for mut stream in listener.incoming().take(4).flatten() {
+            let mut buf = [0u8; 1024];
+            stream.read(&mut buf).unwrap();
+            let mut count = seen.lock().unwrap();
+            *count += 1;
+            let status = if *count <= 3 { 503 } else { 200 };
+            let body = r#"{"wireVersion":1,"appVersion":"dev"}"#;
+            let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    let cloudflared = fake_cloudflared(&scratch, &[&format!("{}; exec sleep 60", banner(A)), &format!("{}; exec sleep 60", banner(B))]);
+    let mut tunnel = start_tunnel(&scratch, &cloudflared, &["--probe-url", &origin, "--probe-grace-ms", "700", "--probe-interval-ms", "40", "--probe-timeout-ms", "300"]);
+    wait_until("first URL", Duration::from_secs(2), || server.urls() == [A]);
+    let first_pid = read_pid(&scratch, "pid.1");
+    thread::sleep(Duration::from_millis(250));
+    assert_eq!(*probes.lock().unwrap(), 0, "must not look up a newly assigned hostname");
+    wait_until("replacement URL", Duration::from_secs(5), || server.urls().contains(&B.to_string()));
+    assert!(!alive(first_pid), "the unhealthy child is reaped before replacement");
+    wait_until("working report", Duration::from_secs(3), || server.health.lock().unwrap().iter().any(|body| body.contains("\"state\":\"working\"") && body.contains(B)));
+    let health = server.health.lock().unwrap();
+    assert!(health.iter().any(|body| body.contains("\"state\":\"unhealthy\"")));
+    assert!(health.iter().any(|body| body.contains("\"state\":\"restarting\"")));
+    drop(health);
+    let log = fs::read_to_string(scratch.path("log.8")).unwrap();
+    assert!(log.contains("failed three checks; restarting cloudflared"));
+    assert_eq!(log.matches("public address is not answering:").count(), 3);
+    terminate(&mut tunnel);
+    worker.join().unwrap();
 }

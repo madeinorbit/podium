@@ -1,4 +1,5 @@
 import { sidebarRosterView } from './sidebar-roster'
+import { sidebarView, type SidebarSections } from './sidebar'
 /**
  * POD-5423 (review finding 11): an issue publication re-files no session of
  * that issue's history. Whether a session is a roster candidate depends on its
@@ -8,9 +9,50 @@ import { sidebarRosterView } from './sidebar-roster'
 import { expect, it, vi } from 'vitest'
 import { autorun, runInAction } from 'mobx'
 import { MobxPool } from '../pool'
+import { insideArm, insideReader, measureWork } from '../../../../tests/worklist/harness/src/work-meter'
+import { worklistView } from './view-model'
+import { requireHere } from '../lookup'
 
 const NOW = Date.parse('2026-10-03T12:00:00Z')
 const LANE = '/synthetic/lane'
+
+it('keeps worktree pending heartbeat row reads flat at 1x/4x', async () => {
+  async function measured(scale: 1 | 4) {
+    const pool = new MobxPool({ selectedIssueId: null, coarseNow: NOW })
+    const sessions = Array.from({ length: 16 * scale }, (_, index) => ({
+      sessionId: `seat-${index}`, cwd: LANE, agentKind: 'codex',
+      status: 'live', archived: false, title: `Seat ${index}`,
+      createdAt: '2026-01-01T00:00:00Z',
+      lastActiveAt: index === 0 ? '2026-10-03T12:00:00Z' : '2026-10-03T11:59:00Z',
+    }))
+    pool.apply({ type: 'replace', rows: [
+      { kind: 'worktree', id: LANE, value: { path: LANE, repoPath: LANE, repoName: 'Lane' } as never },
+      ...sessions.map(value => ({ kind: 'session' as const, id: value.sessionId, value })),
+    ] })
+    const tree = worklistView(pool).tree(requireHere(pool.model('worktree', LANE)))
+    const pending: number[] = []
+    const stop = autorun(() => { pending.push(tree.pending) })
+    try {
+      expect(tree.rosterIds).toHaveLength(sessions.length)
+      expect(pending).toEqual([0])
+      const heartbeat = await measureWork(async () => insideArm(() => pool.apply({
+        type: 'update', rows: [{ kind: 'session', id: sessions[0]!.sessionId,
+          value: { ...sessions[0]!, lastActiveAt: '2026-10-03T12:00:01Z' } }],
+      })), { pool })
+      expect(pending).toEqual([0])
+      expect(tree.pending).toBe(0)
+      expect(tree.rosterIds).toHaveLength(sessions.length)
+      expect(pool.sessionObject(sessions[0]!.sessionId).lastActiveAt).toBe('2026-10-03T12:00:01Z')
+      return heartbeat.work
+    } finally { stop(); pool.dispose() }
+  }
+  const one = await measured(1), four = await measured(4)
+  console.info('[worktree pending heartbeat]', JSON.stringify({ one, four }))
+  expect(four.rows).toBe(one.rows)
+  expect(four.derivations).toBeLessThanOrEqual(one.derivations)
+  expect(four.elements).toBeLessThanOrEqual(one.elements)
+  expect(four.visits).toBeLessThanOrEqual(one.visits)
+}, 120_000)
 
 function corpus(scale: number) {
   const issue = (id: string, extra: Record<string, unknown>) => ({
@@ -140,11 +182,11 @@ it('derives sidebar ownership inside the applying action without refiling seats'
   const file = vi.spyOn(sidebarRosterView(pool) as unknown as { fileSeat(id: string): void }, 'fileSeat')
   try {
     expect(pool.graph.one('session', seat.sessionId, 'worktree')).toBe(LANE)
-    expect(pool.issueObject(owner.id).placed).toBe(true)
+    expect(pool.worklistRow(owner.id)!.placed).toBe(true)
     expect([...sidebarRosterView(pool).candidates(LANE)]).toEqual([])
     runInAction(() => {
       pool.apply({ type: 'update', rows: [{ kind: 'issue', id: owner.id, value: { ...owner, audience: 'agent' } as never }] })
-      expect(pool.issueObject(owner.id).placed).toBe(false)
+      expect(pool.worklistRow(owner.id)!.placed).toBe(false)
       expect([...sidebarRosterView(pool).candidates(LANE)]).toEqual(['seat'])
     })
     expect(file).not.toHaveBeenCalled()
@@ -153,4 +195,213 @@ it('derives sidebar ownership inside the applying action without refiling seats'
     pool.apply({ type: 'update', rows: [{ kind: 'issue', id: owner.id, value: owner as never }] })
     expect(file).not.toHaveBeenCalled()
   } finally { file.mockRestore(); stop(); pool.dispose() }
+})
+
+/** Most resident paths have represented owners, so only the unowned path is
+ * drawn. Evicting one owner adds its path without revisiting the other paths. */
+async function evictionWork(scale: number, plant = false) {
+  const group = 'synthetic-repo'
+  const repoPath = '/synthetic/group'
+  const paths = Array.from({ length: 32 * scale }, (_, n) => `/synthetic/seat-${String(n).padStart(3, '0')}`)
+  const unowned = '/synthetic/unowned'
+  const pool = new MobxPool({ selectedIssueId: null, coarseNow: NOW })
+  const issues = paths.map((path, n) => ({
+    id: `owner-${n}`, seq: n + 1, title: `Owner ${n}`, repoId: group, repoPath,
+    worktreePath: path, stage: 'in_progress', audience: 'human',
+    createdAt: new Date(NOW).toISOString(), updatedAt: new Date(NOW).toISOString(),
+  }))
+  pool.apply({ type: 'replace', rows: [
+    ...[...paths, unowned].map(path => ({ kind: 'worktree' as const, id: path,
+      value: { path, repoId: group, repoPath, repoName: 'Group' } as never })),
+    ...issues.map(value => ({ kind: 'issue' as const, id: value.id, value: value as never })),
+    ...[...paths, unowned].map((cwd, n) => ({ kind: 'session' as const, id: `seat-${n}`,
+      value: { sessionId: `seat-${n}`, cwd, issueId: issues[n]?.id ?? null,
+        agentKind: 'codex', status: 'live', lastActiveAt: new Date(NOW).toISOString() } as never })),
+  ] })
+  expect(pool.graph.size('repo', group, 'worktrees')).toBe(paths.length + 1)
+  const roster = sidebarRosterView(pool)
+  const original = roster.band.bind(roster)
+  const planted = plant ? vi.spyOn(roster, 'band').mockImplementation(key => ({
+    ...original(key),
+    ids: [...paths, unowned].filter(path => [...roster.candidates(path)].length > 0),
+  })) : undefined
+  let band!: ReturnType<typeof roster.band>
+  const stop = autorun(() => { band = roster.band(group) })
+  try {
+    expect(band.ids).toEqual([unowned])
+    const removed = await measureWork(async () => insideReader('sidebar eviction', () => {
+      pool.apply({ type: 'update', rows: [{ kind: 'issue', id: issues[0]!.id, value: undefined }] })
+    }), { pool })
+    expect(band.ids).toEqual([paths[0], unowned])
+    const restored = await measureWork(async () => insideReader('sidebar restore', () => {
+      pool.apply({ type: 'update', rows: [{ kind: 'issue', id: issues[0]!.id, value: issues[0] as never }] })
+    }), { pool })
+    expect(band.ids).toEqual([unowned])
+    // Additional seats change the path's roster, but not group membership.
+    const before = band
+    pool.apply({ type: 'update', rows: [{ kind: 'session', id: 'another-unowned',
+      value: { sessionId: 'another-unowned', cwd: unowned, issueId: null,
+        agentKind: 'codex', status: 'live', lastActiveAt: new Date(NOW).toISOString() } as never }] })
+    if (!plant) expect(band).toBe(before)
+    pool.apply({ type: 'update', rows: [
+      { kind: 'session', id: 'another-unowned', value: undefined },
+      { kind: 'session', id: `seat-${paths.length}`, value: undefined },
+    ] })
+    expect(band.ids).toEqual([])
+    stop()
+    const detached = await measureWork(async () => {
+      pool.apply({ type: 'update', rows: [{ kind: 'issue', id: issues[0]!.id, value: undefined }] })
+    }, { pool })
+    expect(Object.keys(detached.work.derivationsBy).filter(name =>
+      /\.(?:hasCandidates|rosterIds)(?:\.|$)/.test(name))).toEqual([])
+    runInAction(() => {
+      // An imperative read inside the action still sees the current facts.
+      expect(roster.band(group).ids).toEqual([paths[0]])
+    })
+    return { removed: removed.work.elements, restored: restored.work.elements }
+  } finally { stop(); planted?.mockRestore(); pool.dispose() }
+}
+
+function assertAddressedRoster(first: Awaited<ReturnType<typeof evictionWork>>, second: Awaited<ReturnType<typeof evictionWork>>) {
+  expect(second.removed, 'eviction work grows with unrelated paths').toBeLessThanOrEqual(first.removed)
+  expect(second.restored, 'restore work grows with unrelated paths').toBeLessThanOrEqual(first.restored)
+}
+
+it('keeps observed group IDs addressed across eviction, restore and roster churn', async () => {
+  const first = await evictionWork(1)
+  const second = await evictionWork(4)
+  console.info('[sidebar eviction work]', JSON.stringify({ at1x: first, at4x: second }))
+  assertAddressedRoster(first, second)
+})
+
+it('rejects a planted whole-group path filter on eviction', async () => {
+  const first = await evictionWork(1, true)
+  const second = await evictionWork(4, true)
+  expect(() => assertAddressedRoster(first, second)).toThrow(/work grows with unrelated paths/)
+})
+
+it('preserves snoozed-head names, roster-only bands and empty project affordances', () => {
+  const pool = new MobxPool({ selectedIssueId: null, coarseNow: NOW })
+  const lane = '/repo-a/seat'
+  const extra = '/extra/seat'
+  pool.apply({ type: 'replace', rows: [
+    ...[
+      { path: '/repo-a', repoPath: '/repo-a', repoName: 'Project A' },
+      { path: '/repo-b', repoPath: '/repo-b', repoName: 'Project B' },
+      { path: lane, repoPath: '/repo-a', repoName: 'Roster A' },
+      { path: extra, repoPath: '/extra', repoName: 'Extra' },
+    ].map(value => ({ kind: 'worktree' as const, id: value.path, value })),
+    { kind: 'issue', id: 'snoozed', value: { id: 'snoozed', seq: 1, title: 'Snoozed',
+      repoPath: '/repo-a', stage: 'in_progress', audience: 'human',
+      deferUntil: '2026-10-20T00:00:00Z',
+      createdAt: new Date(NOW).toISOString(), updatedAt: new Date(NOW).toISOString() } as never },
+    ...[lane, extra].map((cwd, n) => ({ kind: 'session' as const, id: `free-${n}`,
+      value: { sessionId: `free-${n}`, cwd, issueId: null, agentKind: 'codex', status: 'live',
+        lastActiveAt: new Date(NOW).toISOString() } as never })),
+  ] })
+  let sections!: SidebarSections
+  const stop = autorun(() => { sections = sidebarView(pool).sections() })
+  try {
+    expect(sections.bands.map(band => band.key)).toEqual(['/repo-a', '/repo-b', '/extra'])
+    expect(sections.bands[0]).toMatchObject({ label: 'Roster A', snoozedIds: ['snoozed'], worktreeIds: [lane], startFirstTask: false })
+    expect(sections.bands[1]).toMatchObject({ label: 'Project B', worktreeIds: [], startFirstTask: true })
+    expect(sections.bands[2]).toMatchObject({ label: 'Extra', worktreeIds: [extra], startFirstTask: false })
+    const emptyProject = sections.bands[1]
+    pool.apply({ type: 'update', rows: [
+      { kind: 'session', id: 'free-0', value: undefined },
+      { kind: 'session', id: 'free-1', value: undefined },
+    ] })
+    expect(sections.bands.map(band => band.key)).toEqual(['/repo-a', '/repo-b'])
+    expect(sections.bands[0]).toMatchObject({ label: 'repo-a', snoozedIds: ['snoozed'], worktreeIds: [], startFirstTask: false })
+    expect(sections.bands[1]).toBe(emptyProject)
+  } finally { stop(); pool.dispose() }
+})
+
+
+it('keeps untouched bands stable and publishes alias and membership changes', () => {
+  const pool = new MobxPool({ selectedIssueId: null, coarseNow: NOW })
+  const projectA = { path: '/repo-a', repoPath: '/repo-a', repoName: 'Project A',
+    projectAliases: ['/former-a', '/repo-a'] }
+  pool.apply({ type: 'replace', rows: [
+    ...[
+      projectA,
+      { path: '/repo-b', repoPath: '/repo-b', repoName: 'Project B' },
+      { path: '/repo-a/seat', repoPath: '/repo-a', repoName: 'Roster A' },
+      { path: '/extra/seat', repoPath: '/extra', repoName: 'Extra' },
+    ].map(value => ({ kind: 'worktree' as const, id: value.path, value })),
+    ...['/repo-a/seat', '/extra/seat'].map((cwd, n) => ({ kind: 'session' as const, id: `free-${n}`,
+      value: { sessionId: `free-${n}`, cwd, issueId: null, agentKind: 'codex', status: 'live',
+        lastActiveAt: new Date(NOW).toISOString() } as never })),
+  ] })
+  let sections!: SidebarSections
+  const stop = autorun(() => { sections = sidebarView(pool).sections() })
+  try {
+    expect(sections.bands.map(band => band.key)).toEqual(['/repo-a', '/repo-b', '/extra'])
+    const activeProject = sections.bands[0]!
+    const emptyProject = sections.bands[1]!
+    expect(activeProject).toMatchObject({ aliases: ['/former-a', '/repo-a'], worktreeIds: ['/repo-a/seat'] })
+    expect(emptyProject).toMatchObject({ aliases: ['/repo-b', '/repo-b'], startFirstTask: true })
+
+    pool.apply({ type: 'update', rows: [{ kind: 'session', id: 'free-1', value: undefined }] })
+    expect(sections.bands.map(band => band.key)).toEqual(['/repo-a', '/repo-b'])
+    expect(sections.bands[0]).toBe(activeProject)
+    expect(sections.bands[1]).toBe(emptyProject)
+
+    pool.apply({ type: 'update', rows: [{ kind: 'worktree', id: projectA.path,
+      value: { ...projectA, projectAliases: ['/repo-a', '/former-a'] } }] })
+    const changedAliases = sections.bands[0]!
+    expect(changedAliases).not.toBe(activeProject)
+    expect(changedAliases.aliases).toEqual(['/repo-a', '/former-a'])
+    expect(changedAliases.worktreeIds).toBe(activeProject.worktreeIds)
+    expect(sections.bands[1]).toBe(emptyProject)
+
+    pool.apply({ type: 'update', rows: [{ kind: 'session', id: 'free-0', value: undefined }] })
+    expect(sections.bands[0]).not.toBe(changedAliases)
+    expect(sections.bands[0]).toMatchObject({ worktreeIds: [], startFirstTask: true })
+    expect(sections.bands[1]).toBe(emptyProject)
+  } finally { stop(); pool.dispose() }
+})
+
+it('keeps demanded roster groups current across membership moves and replacement', () => {
+  const pool = new MobxPool({ selectedIssueId: null, coarseNow: NOW })
+  const path = '/moving/seat'
+  const lane = { path, repoId: 'first', repoPath: '/moving', repoName: 'First' }
+  const seat = { sessionId: 'moving-seat', cwd: path, issueId: null,
+    agentKind: 'codex', status: 'live', lastActiveAt: new Date(NOW).toISOString() }
+  const roster = sidebarRosterView(pool)
+  let first!: ReturnType<typeof roster.band>
+  let second!: ReturnType<typeof roster.band>
+  const stop = autorun(() => {
+    first = roster.band('first')
+    second = roster.band('second')
+  })
+  try {
+    expect(first.ids).toEqual([])
+    expect(second.ids).toEqual([])
+    pool.apply({ type: 'update', rows: [
+      { kind: 'worktree', id: path, value: lane as never },
+      { kind: 'session', id: seat.sessionId, value: seat as never },
+    ] })
+    expect(first).toMatchObject({ ids: [path], label: 'First' })
+    const originalIds = first.ids
+    pool.apply({ type: 'update', rows: [
+      { kind: 'worktree', id: path, value: { ...lane, repoId: 'second', repoName: 'Second' } as never },
+    ] })
+    expect(first.ids).toEqual([])
+    expect(second).toMatchObject({ ids: [path], label: 'Second' })
+    expect(originalIds).toEqual([path])
+    pool.apply({ type: 'update', rows: [{ kind: 'worktree', id: path, value: undefined }] })
+    expect(second.ids).toEqual([])
+    pool.apply({ type: 'update', rows: [{ kind: 'worktree', id: path, value: lane as never }] })
+    expect(first.ids).toEqual([path])
+    pool.apply({ type: 'replace', rows: [] })
+    expect(first.ids).toEqual([])
+    expect(second.ids).toEqual([])
+    pool.apply({ type: 'replace', rows: [
+      { kind: 'worktree', id: path, value: lane as never },
+      { kind: 'session', id: seat.sessionId, value: seat as never },
+    ] })
+    expect(first.ids).toEqual([path])
+    expect(second.ids).toEqual([])
+  } finally { stop(); pool.dispose() }
 })

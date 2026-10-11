@@ -1,3 +1,4 @@
+import { requireHere } from '@podium/client-graph/lookup'
 /** Fixture-only page: the real StoreProvider and attachment, with a private
  * kernel facade seeded from the pilot corpus. No app UI or live endpoint. */
 import type { PodiumClientApi } from '@podium/client-core/api'
@@ -9,8 +10,8 @@ import { asUserId } from '@podium/model'
 import { useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import type { RuntimePoolFixture } from '../../../packages/worklist-proto/harness/browser/runtime-pool-fixture'
-import { buildCorpus } from '../../../packages/worklist-proto/harness/src/fixture'
+import type { RuntimePoolFixture } from '../../../tests/worklist/harness/browser/runtime-pool-fixture'
+import { buildCorpus } from '../../../tests/worklist/harness/src/fixture'
 import {
   attachWorklistPool,
   useWorklistPool,
@@ -96,7 +97,7 @@ function Probe(): null {
     if (pool === null) return
     let gone = false
     let stop: (() => void) | undefined
-    void import('../../../packages/worklist-proto/harness/browser/runtime-pool-observe').then(
+    void import('../../../tests/worklist/harness/browser/runtime-pool-observe').then(
       ({ observePool }) => {
         if (gone) return
         stop = observePool(pool, id)
@@ -132,7 +133,7 @@ function ReferenceProbe() {
 
 function show(name: string | null, rebuild = false): void {
   if (current !== null) {
-    const model = current.model('issue', id)
+    const model = requireHere(current.model('issue', id))
     if (model === undefined) throw new Error('fixture issue is not resident')
     models.push(new WeakRef(model))
   }

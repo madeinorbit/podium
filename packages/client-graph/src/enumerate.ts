@@ -1,3 +1,4 @@
+import { omitGone } from './lookup'
 import { headerEntities } from './header-entities'
 /**
  * POD-4565 (Ma1) — the ENUMERATION MODULE (`fence.json`): the only place in
@@ -76,6 +77,7 @@ export function reseed(
   out: IngestOut,
   /** The index was built from other publications than `rows` (a source's own): rows it may not know. */
   external = false,
+  ownsRecords?: (entity: EntityName) => boolean,
 ): void {
   const incoming = createPlainTables()
   const scratch = ingestOut()
@@ -84,7 +86,6 @@ export function reseed(
   // Only a feed without its own index hands the cold-capable rows over here.
   let carried: Map<string, StoredRow> | null = null
   for (const record of rows) {
-    if (record.kind === 'machine') continue
     if (residency?.capable(record.kind) === true) {
       if (record.value === undefined) continue
       carried ??= new Map()
@@ -98,7 +99,7 @@ export function reseed(
     const table = target.write[entity]
     const next = incoming[entity]
     const gone: string[] = []
-    for (const id of table.keys()) if (!next.has(id)) gone.push(id)
+    if (!ownsRecords?.(entity)) for (const id of table.keys()) if (!next.has(id)) gone.push(id)
     for (const id of gone) drop(target, entity, id, out)
     for (const [id, row] of next) put(target, entity, id, row, out)
   }
@@ -133,7 +134,7 @@ export function residentSessionIds(pool: MobxPool): string[] {
 }
 export function allResidentSessions(pool: MobxPool): [string, object][] {
   return [...pool.tables.session.keys()].flatMap((id) => {
-    const row = pool.row('session', id)
+    const row = omitGone(pool.row('session', id))
     return typeof row === 'object' && row !== null ? [[id, row] as [string, object]] : []
   })
 }

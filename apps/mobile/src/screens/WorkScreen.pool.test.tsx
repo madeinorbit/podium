@@ -1,5 +1,5 @@
 import { mobileWorkView } from '@podium/client-graph/worklist/mobile'
-import { referenceState } from '@podium/client-graph/diagnostics/reference-state'
+import { referenceState } from '../../../../tests/worklist/diagnostics/reference-state'
 /** Real mobile StoreProvider + real pool + real RN-web SectionList. Only
  * platform/navigation chrome is stubbed; rows, launch inputs and folds are real. */
 
@@ -13,9 +13,8 @@ import {
   type ReplicaRows,
   rowKey,
 } from '@podium/client-core/replica'
-import { commandLaunchViews } from '@podium/client-graph/command-launch-views'
 import type { MobxPool } from '@podium/client-graph/pool'
-import type { MobileWorkSection } from '@podium/client-graph/worklist/mobile'
+import type { MobileWorkSection } from '../lib/work-sections'
 import {
   asIssueId,
   asSessionId,
@@ -28,8 +27,8 @@ import type { EntityRecord } from '@podium/sync/replica'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { Profiler, type ReactNode } from 'react'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildCorpus } from '../../../../packages/worklist-proto/harness/src/fixture'
-import { startCensus } from '../../../../packages/worklist-proto/harness/src/mobx-census'
+import { buildCorpus } from '../../../../tests/worklist/harness/src/fixture'
+import { startCensus } from '../../../../tests/worklist/harness/src/mobx-census'
 import type { MobilePool } from '../client/mobile-pool'
 import { renderWithMobileStore } from '../client/test-support'
 import type { MobileTrpc } from '../client/trpc'
@@ -66,13 +65,9 @@ vi.mock('../client/mobile-pool', async (importOriginal) => {
     },
     useMobilePoolProjection: (read: never, empty: never) =>
       state.host!.host.usePoolProjection(read, empty),
-    useMobileLaunchData: () => state.host!.host.usePoolProjection(readLaunch, null),
   }
 })
-function readLaunch(pool: Parameters<typeof commandLaunchViews>[0]) {
-  const data = commandLaunchViews(pool).launch()
-  return data && typeof data !== 'symbol' ? data : null
-}
+
 vi.mock('@podium/client-core/react', async (importOriginal) => {
   const real = await importOriginal<typeof import('@podium/client-core/react')>()
   return {
@@ -218,25 +213,24 @@ vi.mock('../components/BottomSheet', () => ({
 vi.mock('../components/WorkIssueMenu', () => ({
   WorkIssueMenu: ({
     target,
-    issues,
-    sessions,
     onClose,
   }: {
     target: { issue: { id: string }; sessionCount?: number }
-    issues: { id: string }[]
-    sessions: unknown[]
     onClose: () => void
-  }) => (
+  }) => {
+    const row = state.pool!.worklistRow(target.issue.id)!
+    return (
     <div
       data-testid="menu"
       data-issue={target.issue.id}
-      data-issues={issues.length}
-      data-sessions={sessions.length}
+      data-issues={1 + row.visibleDescendantIds.length}
+      data-sessions={state.pool!.graph.subsetSize('issue', target.issue.id, 'pageSessions', 'unarchived')}
       data-session-count={target.sessionCount}
     >
       <button type="button" aria-label="Close row menu" onClick={onClose} />
     </div>
-  ),
+    )
+  },
 }))
 vi.mock('../hooks/useContentBottomInset', () => ({ useContentBottomInset: () => 0 }))
 vi.mock('../hooks/useMinimizeTabBarOnScroll', () => ({ useMinimizeTabBarOnScroll: () => ({}) }))
@@ -738,7 +732,7 @@ describe('mobile WorkScreen pool consumer', () => {
       feed.publish('sessions', [replacement])
     })
     await waitFor(() => {
-      const current = mobileWorkView(state.pool!).row(item)
+      const current = mobileWorkView(state.pool!).mobileRow(item)
       expect(current && typeof current !== 'symbol' ? current.navigation?.id : null).toBe(
         replacement.sessionId,
       )
@@ -774,9 +768,11 @@ describe('mobile WorkScreen pool consumer', () => {
       const cells: unknown[] = []
       const { view, corpus, feed } = await mount(scale)
       const initial = output(view.container)
-      const label = view.container
-        .querySelector('[data-label^="POD-"]')!
-        .getAttribute('data-label')!
+      // Meter an issue drawn once; a title edit commits every visible band copy.
+      const labels = [...view.container.querySelectorAll('[data-label^="POD-"]')]
+        .map(row => row.getAttribute('data-label')!)
+      const label = labels.find(label => labels.indexOf(label) === labels.lastIndexOf(label))!
+      expect(label).toBeDefined()
       const seq = Number(label.match(/POD-(\d+)/)![1])
       const target = corpus.issueProjections.find((row) => row.seq === seq)!
       expect(target).toBeDefined()

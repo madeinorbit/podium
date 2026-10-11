@@ -12,7 +12,7 @@ import {
   usableMachines,
 } from '@podium/client-core/values'
 import { asIssueId, asMutationId, asSessionId, type GitRepositoryWire } from '@podium/model'
-import { agentLoginCondition, asMachineId, DEFAULT_HARNESS_AGENT, machinePathBasename, preferredMachineChoices } from '@podium/model/browser'
+import { agentLoginCondition, asMachineId, DEFAULT_HARNESS_AGENT, machinePathBasename, machinePathKey, preferredMachineChoices } from '@podium/model/browser'
 import { nativeAccountId, resolveRole } from '@podium/runtime'
 import { ChevronDown, LoaderCircle, Monitor, Paperclip, X } from 'lucide-react'
 import type { JSX } from 'react'
@@ -44,6 +44,7 @@ import {
   terminalRuntimeDriver,
 } from '@/lib/runtime-driver-options'
 import { useFeature } from '@/lib/use-feature'
+import { useNativeDraftText } from '@/lib/use-native-draft-text'
 import { useColdStartPromptAutoGrow } from './cold-start-prompt-height'
 import {
   clearFirstTaskDraft,
@@ -147,6 +148,37 @@ function withoutCreateReservation(draft: FirstTaskDraft): FirstTaskDraft {
   }
 }
 
+/** The single first-task picker owns the order for each menu opening. */
+export function useFirstTaskRepositoryPicker(repos: GitRepositoryWire[], repositoryUsage: ReadonlyMap<string, number>) {
+  // Stored on picker open: identities and recency stay still; metadata stays live.
+  const [repoOrder, setRepoOrder] = useState<readonly string[] | null>(null)
+  const repoIdentity = (repo: RepoView) => repo.repoId ?? (repo.originUrl ||
+    JSON.stringify([repo.machines?.[0]?.machineId ?? '', machinePathKey(repo.path)]))
+  const liveRepoChoices = useMemo(() => reposToViews(repos)
+    .filter(view => checkoutForMachine(repos, view, undefined) !== undefined), [repos])
+  const rankedRepoChoices = () => {
+    const usage = new Map<string, number>()
+    for (const repo of repos) usage.set(repo.path, indexedRepoUsageAt(repo, repositoryUsage))
+    const usageFor = (view: RepoView): number => Math.max(usage.get(view.path) ?? 0,
+      ...(view.machines ?? []).map(({ path }) => usage.get(path) ?? 0))
+    return [...liveRepoChoices].sort((a, b) => usageFor(b) - usageFor(a) ||
+      a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+  }
+  const rankingUsage = repoOrder === null ? repositoryUsage : undefined
+  const repoChoices = useMemo(() => {
+    if (repoOrder === null) return rankedRepoChoices()
+    const positions = new Map(repoOrder.map((id, position) => [id, position]))
+    const choices = new Array<RepoView | undefined>(repoOrder.length)
+    for (const repo of liveRepoChoices) {
+      const position = positions.get(repoIdentity(repo))
+      if (position !== undefined) choices[position] = repo
+    }
+    return choices.filter((repo): repo is RepoView => repo !== undefined)
+  }, [repoOrder, liveRepoChoices, rankingUsage])
+  const onOpenChange = (open: boolean) => setRepoOrder(open ? rankedRepoChoices().map(repoIdentity) : null)
+  return { repoChoices, onOpenChange }
+}
+
 export function ColdStartComposer({ first }: { first: boolean }): JSX.Element {
   const {
     trpc, uiState, focusIssueSession, spawnDraftAgent, spawnIssueAgent,
@@ -168,22 +200,7 @@ export function ColdStartComposer({ first }: { first: boolean }): JSX.Element {
    * The pool maintains agent usage maxima by path as session keys change.
    * This picker asks only for its displayed repository/worktree roots.
    */
-  const repoChoices = useMemo(() => {
-    const usage = new Map<string, number>()
-    for (const repo of repos) usage.set(repo.path, indexedRepoUsageAt(repo, repositoryUsage))
-    const usageFor = (view: RepoView): number =>
-      Math.max(
-        usage.get(view.path) ?? 0,
-        ...(view.machines ?? []).map(({ path }) => usage.get(path) ?? 0),
-      )
-    return reposToViews(repos)
-      .filter((view) => checkoutForMachine(repos, view, undefined) !== undefined)
-      .sort(
-        (a, b) =>
-          usageFor(b) - usageFor(a) ||
-          a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
-      )
-  }, [repos, repositoryUsage])
+  const { repoChoices, onOpenChange: onRepositoryPickerOpen } = useFirstTaskRepositoryPicker(repos, repositoryUsage)
   /**
    * THE DRAFT IS SUBSCRIBED, NOT SEEDED (POD-1469).
    *
@@ -469,6 +486,7 @@ export function ColdStartComposer({ first }: { first: boolean }): JSX.Element {
     attachments.attachments.length > 0 ||
     Boolean(draft.pendingIssueId)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const initialPrompt = useNativeDraftText(inputRef, draft.title)
   const [rootEl, setRootEl] = useState<HTMLFieldSetElement | null>(null)
   const [focused, setFocused] = useState(false)
   useColdStartPromptAutoGrow({
@@ -951,6 +969,7 @@ export function ColdStartComposer({ first }: { first: boolean }): JSX.Element {
                   <ChevronDown className="cold-start-project-caret text-label" aria-hidden="true" />
                 </button>
               }
+              onOpenChange={onRepositoryPickerOpen}
               options={repoChoices.map((repo) => ({ value: repo.path, label: repoLabel(repo) }))}
               selectedValue={selectedRepo?.path}
               placeholder="Choose a project…"
@@ -987,7 +1006,7 @@ export function ColdStartComposer({ first }: { first: boolean }): JSX.Element {
               ref={inputRef}
               aria-label="What do you want to work on?"
               rows={1}
-              value={draft.title}
+              defaultValue={initialPrompt}
               disabled={busy || Boolean(draft.pendingIssueId)}
               onChange={(event) =>
                 setDraft(withoutCreateReservation({ ...draft, title: event.currentTarget.value }))

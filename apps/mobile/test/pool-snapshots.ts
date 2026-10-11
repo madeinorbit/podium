@@ -10,6 +10,7 @@ import { createMobileSessionReader } from '@podium/client-graph/mobile-session-c
 import { MOBILE_SESSION_SCHEMA } from '@podium/client-graph/mobile-session-schema'
 import type { MobxPool } from '@podium/client-graph/pool'
 import { LOADING } from '@podium/client-graph/worklist/rollup'
+import { here } from '@podium/client-graph/lookup'
 import { issueDisplayRef, type PodiumTarget } from '@podium/protocol'
 
 const cardFields = [
@@ -101,6 +102,7 @@ export function mobileSessionSnapshot(pool: MobxPool, ids: readonly string[], no
       const session = reader.session(id)
       const issue = reader.issue(session && session !== LOADING ? session.issueId : undefined)
       const ports = reader.conversation(id)
+      const question = reader.question(id)
       return {
         id,
         session: sessionFacts(session === LOADING ? undefined : session),
@@ -109,8 +111,8 @@ export function mobileSessionSnapshot(pool: MobxPool, ids: readonly string[], no
         prompt: reader.spawnPrompt(id),
         exit: reader.exit(id),
         draft: reader.draft(id),
-        question: reader.question(id),
-        records: ports.records,
+        question: { ...question, question: question.question ? here(pool.row('pendingInteraction', question.question.id)) : undefined },
+        records: ports.records.map(record => here(record.row)),
         held: ports.sends.map(({ failure, ...send }) => ({
           ...send,
           failure: failure ? { message: failure.message, retryable: failure.retryable } : undefined,
@@ -135,27 +137,37 @@ export function mobileInboxSnapshot(
   if (!views) return { pending: true }
   const inbox = views.inbox(),
     screening = views.screening(),
-    rows = views.screeningRows(input.screeningIds)
+    rows = input.screeningIds.map((id) => views.issue(id))
   return {
     window: { booting: inbox.booting, outboxSize: inbox.outboxSize },
     groups: Object.fromEntries(
       (['needsYou', 'idle', 'working'] as const).map((key) => [
         key,
-        inbox.groups[key].map((session) => ({
-          id: session.sessionId,
-          ...sessionCardModel(session, inbox.issues[session.issueId ?? ''], input.now),
-          issue: card(inbox.issues[session.issueId ?? '']),
-          agentState: session.agentState,
-          offer: session.offer,
-          agentColor: session.agentColor,
-          busy: session.busy,
-        })),
+        inbox.groups[key].map((id) => {
+          const session = inbox.session(
+            id,
+          ) as unknown as import('@podium/client-core/session-values').SessionView
+          const resolved = session.issueId ? inbox.issue(session.issueId) : undefined
+          const issue = typeof resolved === 'symbol' ? undefined : resolved
+          return {
+            id: session.sessionId,
+            ...sessionCardModel(session, issue, input.now),
+            issue: card(issue),
+            agentState: session.agentState,
+            offer: session.offer,
+            agentColor: session.agentColor,
+            busy: session.busy,
+          }
+        }),
       ]),
     ),
     screening: screening.queue,
-    cards: input.screeningIds.map((id) => ({ id, card: card(rows.issues[id]) })),
+    cards: input.screeningIds.map((id, at) => ({
+      id,
+      card: card(typeof rows[at] === 'symbol' ? undefined : rows[at]),
+    })),
     chips: input.tokens.map(({ token, kind, prefix }) => views.chip(token, kind, prefix)),
     routes: input.targets.map((target) => views.route(target)),
-    loading: rows.loading,
+    loading: rows.some((row) => typeof row === 'symbol'),
   }
 }

@@ -31,6 +31,10 @@ export function eagerJsFiles(roots: readonly string[], manifest: BuildManifest):
  * palette-open scalar read used by its lazy component boundary. */
 const STARTUP_GRAPH_SOURCES = new Set([
   'src/loading.ts',
+  // The startup pool and its first-screen callers share the three-answer
+  // lookup contract (POD-5867). This leaf only imports loading.ts and owns
+  // scalar sentinels/narrowing policies, with no optional screen dependency.
+  'src/lookup.ts',
   'src/cached.ts', 'src/clock.ts', 'src/create.ts', 'src/debug-name.ts', 'src/enumerate.ts',
   'src/models.ts', 'src/pool.ts', 'src/query-result.ts', 'src/reader-queries.ts',
   'src/relations.ts', 'src/residency.ts', 'src/source-registry.ts', 'src/tables.ts', 'src/views.ts',
@@ -38,8 +42,15 @@ const STARTUP_GRAPH_SOURCES = new Set([
   'src/host/pool-host.ts', 'src/host/screens.ts',
   'src/header-entities.ts', 'src/header-schema.ts', 'src/header-session.ts', 'src/header-sessions.ts',
   'src/header-source.ts', 'src/header-views.ts',
+  // First-screen header and worklist rules moved out of models.ts (POD-5767).
+  // These exact modules serve the already-eager header/sidebar; optional
+  // screens and future worklist modules still need their own boundary decision.
+  'src/header-companion.ts', 'src/shared/session-facts.ts',
+  'src/react/worklist-context.tsx',
   // header-entities (startup) owns the repository path relations (POD-5530).
   'src/header-repositories.ts',
+  // header-entities (startup) owns per-repository shipping membership (POD-5835).
+  'src/header-shipping-index.ts',
   'src/chat-context-schema.ts', 'src/command-launch-schema.ts', 'src/issue-board-schema.ts',
   'src/issue-page-schema.ts', 'src/mission-schema.ts', 'src/mission-view-schema.ts',
   'src/navigation-schema.ts', 'src/notice-schema.ts', 'src/preference-schema.ts',
@@ -52,7 +63,7 @@ const STARTUP_GRAPH_SOURCES = new Set([
   'src/shared/issue-questions.ts', 'src/shared/links.ts', 'src/shared/overlay-row.ts',
   'src/shared/reader-questions.ts', 'src/shared/relation-index.ts', 'src/shared/repo-from-lane.ts',
   'src/shared/row-view.ts', 'src/shared/schema.ts', 'src/shared/session-questions.ts',
-  'src/shared/write-contract.ts',
+  'src/write/commands.ts',
   // Read-time companion joins and normalized ref keys serve the startup pool (POD-5485).
   'src/shared/joined-fields.ts', 'src/shared/session-reference.ts',
   // Header and sidebar startup readers share these scalar lifecycle rules.
@@ -62,6 +73,8 @@ const STARTUP_GRAPH_SOURCES = new Set([
   'src/worklist/rollup.ts', 'src/worklist/seat-verdicts.ts', 'src/worklist/sidebar-roster.ts',
   'src/worklist/sidebar-row.ts', 'src/worklist/sidebar.ts', 'src/worklist/sorted-lanes.ts',
   'src/worklist/visible.ts',
+  'src/worklist/view-model.ts', 'src/worklist/issue.ts', 'src/worklist/session.ts',
+  'src/worklist/worktree.ts', 'src/worklist/attention.ts', 'src/worklist/lists.ts',
   // Startup readers own these: reader-questions builds the mention index,
   // reader-queries the addressed worktree answers, and the sidebar close
   // guard and issue menus read issuePages.closeFacts (POD-5530/5569/5570/5577).
@@ -69,17 +82,19 @@ const STARTUP_GRAPH_SOURCES = new Set([
   // The startup pool and header polls share these failure counters. This
   // keeps no rows or errors and adds no optional screen dependency (POD-5540).
   'src/shared/feed-diagnostics.ts',
-  // The first mission view still delegates these pure value rules here.
-  'diagnostics/reference/issue-views.ts',
+  // Raw owner activity and headless counters replace the startup row-source
+  // bookkeeping; seed them before the first heartbeat (POD-5793). This is
+  // store maintenance, with no optional screen dependency.
+  'src/shared/issue-session-facts.ts',
 ])
 
 export function eagerClientGraphSources(sources: readonly string[]): string[] {
   return [
     ...new Set(
       sources.filter((source) => {
-        const module = source
-          .replaceAll('\\', '/')
-          .match(
+        const normalized = source.replaceAll('\\', '/')
+        if (/(?:^|\/)(?:tests\/worklist|node_modules\/@podium\/worklist-tests)\//.test(normalized)) return true
+        const module = normalized.match(
             /(?:^|\/)(?:packages\/client-graph|node_modules\/@podium\/client-graph)\/(.*)$/,
           )?.[1]
         return module !== undefined && !STARTUP_GRAPH_SOURCES.has(module)

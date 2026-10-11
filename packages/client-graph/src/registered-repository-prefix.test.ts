@@ -1,7 +1,8 @@
+import { EMPTY_PENDING } from '../../../tests/worklist/shared/src/row-source'
 import type { ReplicaAddressedBatch, ReplicaKind } from '@podium/client-core/replica'
 import { autorun } from 'mobx'
 import { expect, it, vi } from 'vitest'
-import { insideReader, measureWork } from '../../worklist-proto/harness/src/work-meter'
+import { insideReader, measureWork } from '../../../tests/worklist/harness/src/work-meter'
 import { createWorklistPool } from './create'
 import { fixedLocals } from './shared/locals-source'
 import { createRowSource, type RowSourceReplica } from './shared/row-source'
@@ -26,7 +27,7 @@ it('supplies registered zero-issue prefixes from the production feed and keeps a
     const source = createRowSource(
       { principal: { userId: 'operator' }, readLocal: () => discovery, onLocals: () => () => {} },
       replica,
-      { mode: 'truth' },
+      { pending: EMPTY_PENDING },
     )
     const handle = createWorklistPool(
       source.source,

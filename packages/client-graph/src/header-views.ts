@@ -1,24 +1,27 @@
-import { measureHeader } from '@podium/client-core/perf'
+import { here, omitGone } from './lookup'
+import type { SessionModel } from './models'
+import { headerModel } from './header-companion'
+import { headerEntities } from './header-entities'
+import { keyedComputed } from '@podium/mobx-helpers'
 import type { SessionView } from '@podium/client-core/session-values'
 import { reposToViews } from '@podium/client-core/values'
-import { keyedComputed } from '@podium/mobx-helpers'
 import type { MachineId } from '@podium/model/browser'
-import { isMachinePathWithinRoot } from '@podium/model/browser'
-import { compareStructural, createAtom, reaction } from 'mobx'
+import { machinePathKey } from '@podium/model/browser'
+import { compareStructural, computed, createAtom, reaction } from 'mobx'
 import { debugName } from './debug-name'
 import { headerIds } from './enumerate'
-import { headerEntities } from './header-entities'
 import type { HeaderEntity, HeaderRows } from './header-schema'
-import { type HeaderAggregate, headerHostSession } from './header-session'
+import { type HeaderAggregate } from './header-session'
 import { HeaderSessions } from './header-sessions'
 import { missions } from './mission'
+import type { IssueModel } from './models'
 import type { MobxPool } from './pool'
 import { createQueryResult } from './query-result'
 import { sessionSeats } from './session-seats'
 import { isFinished } from './shared/predicates'
 import type { SliceIssue, SliceSession } from './shared/slice-types'
 import { isSessionWorking, LOADING } from './worklist/rollup'
-import { sidebarIssueRow } from './worklist/sidebar'
+import { sidebarIssueProgress } from './worklist/sidebar'
 
 export { EMPTY_HOST_AGGREGATE, type HeaderAggregate } from './header-session'
 
@@ -41,16 +44,13 @@ const FOLDED_NONE = {
   needs: 0,
   loading: false,
 }
-const contains = (cwd: string, root: string) =>
-  isMachinePathWithinRoot(root, cwd)
-
 /** Views over one pool. Memos exist only while observed, and are released when
  * the last subscriber leaves. No raw row mirror, second clock, or peek read. */
-export function createHeaderViews(pool: MobxPool) {
+function createHeaderViews(pool: MobxPool) {
   // Header summaries allocate fresh records; compare their values explicitly.
   const cache = keyedComputed(
     (key: string) => debugName(() => `header.${key}`),
-    (key: string, read: () => unknown) => measureHeader(`pool.${key.split(':')[0]}`, read),
+    (_key: string, read: () => unknown) => read(),
     { equals: compareStructural },
   )
   let sessions: HeaderSessions | undefined
@@ -99,14 +99,24 @@ export function createHeaderViews(pool: MobxPool) {
     try { return read(index) } finally { index.dispose() }
   }
   const memo = <T>(key: string, read: () => T): T => cache(key, read) as T
+  // Chrome shows a number. Keep each scan's length behind a scalar computed,
+  // then share the total independently of window controls and row metadata.
+  const scanWorktreeCount = keyedComputed(
+    (id: string) => debugName(() => `header.worktreeCount:${id}`),
+    (id: string) => row('repository', id)?.worktrees.length ?? 0,
+  )
+  const worktreeCount = computed(
+    () => headerIds(pool, 'repository').reduce((sum, id) => sum + scanWorktreeCount(id), 0),
+    { name: debugName(() => 'header.worktreeCount') },
+  )
   function row<E extends HeaderEntity>(entity: E, id: string): HeaderRows[E] | undefined {
-    return pool.row(entity, id) as HeaderRows[E] | undefined
+    return omitGone(pool.row(entity, id)) as HeaderRows[E] | undefined
   }
   function issue(id: string): SliceIssue | typeof LOADING | undefined {
-    return pool.row('issue', id) as SliceIssue | typeof LOADING | undefined
+    return omitGone(pool.row('issue', id)) as SliceIssue | typeof LOADING | undefined
   }
   function issueSummary(id: string): (Partial<SliceIssue> & { machineId?: MachineId }) | undefined {
-    const value = pool.row('issue', id, 'summary')
+    const value = omitGone(pool.row('issue', id, 'summary'))
     return value === LOADING
       ? undefined
       : (value as (Partial<SliceIssue> & { machineId?: MachineId }) | undefined)
@@ -114,26 +124,22 @@ export function createHeaderViews(pool: MobxPool) {
   function sessionSummary(
     id: string,
   ): (Partial<SliceSession> & { machineId?: MachineId }) | undefined {
-    const model = pool.model('session', id)
-    if (model) return model.headerDock
-    const value = pool.row('session', id, 'summary')
+    const model = here(pool.row('session', id, 'mark')) === undefined ? undefined : pool.sessionObject(id)
+    if (model) return headerModel(pool).session(model).headerDock
+    const value = omitGone(pool.row('session', id, 'summary'))
     return value === LOADING
       ? undefined
       : (value as (Partial<SliceSession> & { machineId?: MachineId }) | undefined)
   }
-  function selectedIssue() {
-    return memo('selectedIssue', () => {
-      const id = pool.selection.keys().next().value
-      if (!id) return undefined
-      const value = issue(id)
-      if (value === LOADING) return LOADING
-      if (!value || value.deletedAt) return undefined
-      const model = pool.model('issue', id)
-      return { ...value, displayRef: model?.displayRef ?? `#${value.seq}` }
-    })
+  function selectedIssue(): IssueModel | typeof LOADING | undefined {
+    return headerModel(pool).selectedIssue
   }
+  function workingIds() {
+    return sessionIndex((index) => index.workingIds())
+  }
+
   function workingRoster() {
-    return memo('workingRoster', () => sessionIndex((index) => index.working()))
+    return sessionIndex((index) => index.working())
   }
   function workingCount() {
     return memo('workingCount', () => sessionIndex((index) => index.workingCount()))
@@ -147,10 +153,11 @@ export function createHeaderViews(pool: MobxPool) {
         .ids({ kind: 'headerOccupancy' })
         .flatMap((id) => {
           if (pool.tables.session.has(id)) {
-            const member = pool.model('session', id)?.headerHost
+            const session = here(pool.model('session', id))
+            const member = session ? headerModel(pool).session(session).headerHost : null
             return member ? [member.cwd] : []
           }
-          const summary = pool.row('session', id, 'summary') as
+          const summary = omitGone(pool.row('session', id, 'summary')) as
             | SessionView
             | typeof LOADING
             | undefined
@@ -159,11 +166,12 @@ export function createHeaderViews(pool: MobxPool) {
             summary !== LOADING &&
             ['live', 'starting', 'reconnecting'].includes(summary.status)
               ? memo(`coldHost:${id}`, () => {
-                  const value = pool.row('session', id, 'summary') as
+                  const value = omitGone(pool.row('session', id, 'summary')) as
                     | SessionView
                     | typeof LOADING
                     | undefined
-                  return headerHostSession(value === LOADING ? undefined : value)
+                  return value && value !== LOADING
+                    ? headerModel(pool).session(pool.sessionObject(id)).headerHost : null
                 })
               : null
           return member ? [member.cwd] : []
@@ -190,15 +198,12 @@ export function createHeaderViews(pool: MobxPool) {
     const value = issue(rootId)
     if (value === LOADING) return FOLDED_LOADING
     // The same root value selectedIssue() gives when the root is selected.
-    const root = value && {
-      ...value,
-      displayRef: pool.model('issue', value.id)?.displayRef ?? `#${value.seq}`,
-    }
+    const root: IssueModel | undefined = value && here(pool.model('issue', value.id))
     if (!root || root.archived || root.deletedAt) return FOLDED_NONE
     const ids = missions(pool).members(root.id)
     if (ids === LOADING) return FOLDED_LOADING
     const seats = sessionSeats(pool)
-    const sessions = new Map<string, SliceSession>()
+    const sessions = new Map<string, SessionModel>()
     let loading = false,
       needs = 0
     // Placement can hide a provenance branch behind an archived owner.
@@ -220,7 +225,7 @@ export function createHeaderViews(pool: MobxPool) {
       )
         continue
       const owner = value.startedBySession
-        ? sessionSummary(value.startedBySession)?.issueId
+        ? pool.sessionObject(value.startedBySession).issueLink
         : undefined
       const parent = owner && ids.has(owner) && owner !== id ? owner : root.id
       const siblings = grafts.get(parent) ?? []
@@ -252,18 +257,17 @@ export function createHeaderViews(pool: MobxPool) {
       let asking = false,
         staffed = false
       for (const sid of present(id)) {
-        const member = pool.row('session', sid) as SliceSession | typeof LOADING | undefined
-        if (member === LOADING) {
+        const resident = pool.resident('session', sid)
+        if (resident === 'loading') {
           loading = true
           continue
         }
-        if (!member || member.archived || member.headless || member.agentKind === 'shell') continue
+        if (resident === 'absent') continue
+        const member = pool.sessionObject(sid)
+        if (member.archived || member.headless || member.agentKind === 'shell') continue
         sessions.set(sid, member)
-        staffed ||= sessionPresentOnTask(member as SessionView)
-        asking ||=
-          member.agentState?.phase === 'needs_user' ||
-          member.agentState?.phase === 'errored' ||
-          !!member.offer
+        staffed ||= member.open
+        asking ||= member.asking
       }
       const vacated = !staffed && pool.graph.size('issue', id, 'spinOffs') > 0
       if (
@@ -275,26 +279,24 @@ export function createHeaderViews(pool: MobxPool) {
       for (const child of grafts.get(id) ?? []) collect(child)
     }
     collect(root.id)
-    const crew = [...sessions.values()].filter((member) =>
-      sessionPresentOnTask(member as SessionView),
-    )
+    const crew = [...sessions.values()].filter(member => member.open)
     if (
       root.isDraftVessel &&
       !root.worktreePath &&
       !present(root.id).some((sid) => {
-        const member = pool.row('session', sid) as SliceSession | typeof LOADING | undefined
-        return member && member !== LOADING && !member.archived
+        const state = pool.resident('session', sid)
+        return state === 'resident' && !pool.sessionObject(sid).archived
       })
     )
       return { root: undefined, progress: NO_PROGRESS, live: 0, working: 0, needs: 0, loading }
-    const model = pool.model('issue', root.id)
-    const sidebar = model === undefined ? undefined : sidebarIssueRow(model)
-    if (sidebar === LOADING) loading = true
+    const model = here(pool.model('issue', root.id))
+    const progress = model === undefined ? undefined : sidebarIssueProgress(model)
+    if (progress === LOADING) loading = true
     return {
       root,
-      progress: sidebar && sidebar !== LOADING ? sidebar.progress : NO_PROGRESS,
+      progress: progress && progress !== LOADING ? progress : NO_PROGRESS,
       live: crew.length,
-      working: crew.filter(isSessionWorking).length,
+      working: crew.filter(member => member.executing).length,
       needs,
       loading,
     }
@@ -371,27 +373,6 @@ export function createHeaderViews(pool: MobxPool) {
       return headerEntities(pool).shippingCounts(repoId)
     })
   }
-  function reclaimCounts(afterDays: number) {
-    return memo(`reclaim:${afterDays}`, () => {
-      const metrics = headerIds(pool, 'hostMetric')
-      const sole =
-        metrics.length === 1 ? headerEntities(pool).one('hostMetric', metrics[0]!, 'machine') : undefined
-      const occupied = occupancyKey().split('\n').filter(Boolean)
-      const result: Record<string, number> = {}
-      if (!metrics.length) return result
-      for (const id of pool.queries.ids({ kind: 'reclaimIssues' })) {
-        const candidate = issueSummary(id)
-        if (!candidate?.worktreePath || candidate.deletedAt || !isFinished(candidate)) continue
-        const closed = Date.parse(candidate.closedAt ?? '')
-        if (!Number.isFinite(closed) || !pool.clock.reached(closed + afterDays * 86_400_000))
-          continue
-        if (occupied.some((cwd) => contains(cwd, candidate.worktreePath!))) continue
-        const machine = candidate.machineId ?? sole
-        if (machine) result[machine] = (result[machine] ?? 0) + 1
-      }
-      return result
-    })
-  }
   return {
     row,
     selectedIssue,
@@ -399,10 +380,10 @@ export function createHeaderViews(pool: MobxPool) {
     occupancyKey,
     folded,
     shipping,
-    reclaimCounts,
     repositoryCount: () => headerEntities(pool).count('repository'),
+    worktreeCount: () => worktreeCount.get(),
     repository: (path: string) =>
-      memo(`repository:${path}`, () => {
+      memo(`repository:${machinePathKey(path)}`, () => {
         const scans = headerEntities(pool).repositoryGroup(path).flatMap((id) => {
           const scan = row('repository', id)
           return scan ? [scan] : []
@@ -421,7 +402,11 @@ export function createHeaderViews(pool: MobxPool) {
         return metric ? [metric] : []
       }),
     machines: () =>
-      headerIds(pool, 'machine').flatMap((id) => {
+      // The fleet section follows the live keyed order, not every table row:
+      // feed companions land in the tables for joins (S6) but are not fleet
+      // members. Pre-S6 the tables held live rows only, so this restores that
+      // membership exactly; joins and offline detection keep reading tables.
+      (headerEntities(pool).orders.get('machine') ?? []).flatMap((id) => {
         const machine = row('machine', id)
         return machine ? [machine] : []
       }),
@@ -445,13 +430,15 @@ export function createHeaderViews(pool: MobxPool) {
       }),
     connection: () => row('connection', 'server'),
     working: workingRoster,
+    workingIds,
     workingCount,
-    session: (id: string) => pool.row('session', id) as SessionView | typeof LOADING | undefined,
+    session: (id: string) => omitGone(pool.row('session', id)) as SessionView | typeof LOADING | undefined,
     clear: () => {
       sessions?.dispose()
       sessions = undefined
       offline?.dispose()
       offline = undefined
+      scanWorktreeCount.clear()
       cache.clear()
     },
   }

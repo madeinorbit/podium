@@ -1,17 +1,15 @@
-import { sessionPaneView } from './session-pane'
+import { omitGone } from './lookup'
+import { mobileSessionChromeIssue } from './mobile-session-chrome'
 import type { ClientRuntime } from '@podium/client-core/engine'
 import type { IssueViewModel } from '@podium/client-core/replica'
-import { asIssueId, type MachineWire } from '@podium/model/browser'
+import type { SessionView } from '@podium/client-core/session-values'
+import { dedupeSessionsByResume } from '@podium/model'
+import { type MachineWire } from '@podium/model/browser'
 import { observable, runInAction } from 'mobx'
-import {
-  chatInteractions,
-  chatMentionIssues,
-  chatRecords,
-  chatReferenceSessions,
-} from './chat-context'
+import { chatInteractions, chatMentionIssues, chatRecords } from './chat-context'
 import { CHAT_CONTEXT_ENTITIES } from './chat-context-schema'
 import { ChatContextSource } from './chat-context-source'
-import { issuePages } from './issue-page'
+import { readPageIssue } from './issue-page'
 import {
   MOBILE_SESSION_ENTITIES,
   MOBILE_SESSION_SOURCE_KEY,
@@ -20,7 +18,7 @@ import {
 import type { MobxPool } from './pool'
 import { SESSION_EXIT_ENTITIES } from './session-exit-schema'
 import { createSessionExitSource, SESSION_EXIT_SOURCE_KEY } from './session-exit-source'
-import { paneHasSessions, paneSession } from './session-pane'
+import { paneHasSessions, paneSession, paneMachines, paneSpawnConfirmed } from './session-pane'
 import { SESSION_PANE_ENTITIES } from './session-pane-schema'
 import { SESSION_PANE_SOURCE_KEY, SessionPaneSource } from './session-pane-source'
 import { createFieldInputs } from './shared/field-inputs'
@@ -29,9 +27,25 @@ import { LOADING, type Loaded } from './worklist/rollup'
 
 export function mobileSessionIssue(pool: MobxPool, id: string | undefined): Loaded<IssueViewModel> {
   if (id === undefined) return undefined
-  const row = issuePages(pool).issue(id)
+  const row = readPageIssue(pool, id)
   if (!row || row === LOADING || row.deletedAt) return row === LOADING ? LOADING : undefined
   return row
+}
+
+/** Phone roster: pooled session models, not projected copies. */
+function pooledMobileSessions(pool: MobxPool) {
+  const order = omitGone(pool.row('chatSessionOrder', 'order'))
+  const sessions: SessionView[] = []
+  let pending = !order || typeof order === 'symbol' ? 1 : 0
+  if (!order || typeof order === 'symbol') return { sessions, pending }
+  const known = pool.queries.ids({ kind: 'referenceSessions' })
+  const present = new Set(known)
+  for (const id of new Set([...order.ids.filter((id) => present.has(id)), ...known])) {
+    const row = omitGone(pool.row('session', id, 'summary-fields')) as Loaded<SessionView>
+    if (typeof row === 'symbol') pending++
+    else if (row) sessions.push(row)
+  }
+  return { sessions: dedupeSessionsByResume(sessions), pending }
 }
 
 export function createMobileSessionReader(pool: MobxPool) {
@@ -40,42 +54,42 @@ export function createMobileSessionReader(pool: MobxPool) {
     issue: (id: string | undefined) => mobileSessionIssue(pool, id),
     /** The phone header/menu needs identity and lifecycle fields, not mission seats. */
     chromeIssue(id: string | undefined): Loaded<IssueViewModel> {
-      if (id === undefined) return undefined
-      const row = pool.row('issue', id, 'summary-fields') as Loaded<IssueViewModel>
-      if (!row || row === LOADING || row.deletedAt) return row === LOADING ? LOADING : undefined
-      const repoId = pool.graph.one('issue', id, 'repo')
-      const repo = repoId ? (pool.row('repo', repoId) as Loaded<{ prefix?: string }>) : undefined
-      const prefix = repo && repo !== LOADING ? repo.prefix : undefined
-      return {
-        ...row,
-        id: asIssueId(id),
-        prefix,
-        displayRef: prefix ? `${prefix}-${row.seq}` : `#${row.seq}`,
-      }
+      return mobileSessionChromeIssue(pool, id) as Loaded<IssueViewModel>
     },
+
     issueAgentCount(id: string | undefined): Loaded<number> {
       if (id === undefined) return 0
-      const seats = issuePages(pool).attachedSessions(id)
+      // Preserve the maintained roster, without borrowing a detail opening.
+      const seats = pool.queries.relatedRows<SessionView>(
+        'issue', id, 'missionSessions', `mobile.issueAgentCount:${id}`,
+        (sid) => pool.queries.collapsed(sid) ? undefined :
+          omitGone(pool.row('session', sid)) as Loaded<SessionView>,
+        { order: (sid) => pool.queries.orderKey(sid) },
+      )
       return seats === LOADING ? LOADING : (seats?.filter((seat) => !seat.archived).length ?? 0)
     },
     nextSession: (id: string) => runInAction(() => pool.queries.nextTriageSession(id)),
-    sessions: () => chatReferenceSessions(pool),
+    // Rule 1 (one shared model per record): the phone roster hands out the
+    // pooled session models, so addressed useSession and list useSessions are
+    // the same object. The chat reference projection stays for chat-reference
+    // presentation values only.
+    sessions: () => pooledMobileSessions(pool),
     issues: () => chatMentionIssues(pool),
     machine: (id: string | undefined): MachineWire | undefined =>
-      id === undefined ? undefined : pool.row('machine', id) as MachineWire | undefined,
+      id === undefined ? undefined : (omitGone(pool.row('machine', id)) as MachineWire | undefined),
     /** Feed companion display name for the offline banner (POD-5661):
      * undefined without a companion, so the banner can fall back. */
     machineHome: (id: string | undefined): string | undefined =>
       id === undefined ? undefined : pool.machineHomeName(id),
-    machines: () => sessionPaneView(pool).machines(),
+    machines: () => paneMachines(pool),
     spawnPending(id: string | undefined): Loaded<boolean> {
       if (id === undefined) return false
-      const row = pool.row('sessionPaneWindow', 'window')
-      return !row || row === LOADING ? LOADING : !sessionPaneView(pool).spawnConfirmed(id)
+      const row = omitGone(pool.row('sessionPaneWindow', 'window'))
+      return !row || row === LOADING ? LOADING : !paneSpawnConfirmed(pool, id)
     },
     spawnPrompt(id: string | undefined): Loaded<string> {
       if (id === undefined) return undefined
-      const row = pool.row('mobileSessionWindow', 'window')
+      const row = omitGone(pool.row('mobileSessionWindow', 'window'))
       if (!row || row === LOADING) return LOADING
       // POD-5432: the pool's log holds the placeholders while it owns sessions.
       const placeholders = pool.spawnPlaceholders()
@@ -83,16 +97,16 @@ export function createMobileSessionReader(pool: MobxPool) {
     },
     exit(id: string | undefined) {
       if (id === undefined) return undefined
-      const row = pool.row('sessionExit', id)
+      const row = omitGone(pool.row('sessionExit', id))
       return !row || row === LOADING ? LOADING : row.kind
     },
     draft(id: string) {
-      const row = pool.row('chatDraft', id)
+      const row = omitGone(pool.row('chatDraft', id))
       return !row || row === LOADING ? LOADING : row.text
     },
     question: (id: string) => chatInteractions(pool, id),
     booting(): boolean {
-      const window = pool.row('mobileSessionWindow', 'window')
+      const window = omitGone(pool.row('mobileSessionWindow', 'window'))
       if (!window || window === LOADING) return true
       return (
         window.cursor === null &&
@@ -102,8 +116,8 @@ export function createMobileSessionReader(pool: MobxPool) {
       )
     },
     conversation(id: string) {
-      const held = pool.row('chatHeld', id),
-        draft = pool.row('chatDraft', id),
+      const held = omitGone(pool.row('chatHeld', id)),
+        draft = omitGone(pool.row('chatDraft', id)),
         records = chatRecords(pool, id)
       return {
         records: records.records,
@@ -121,7 +135,7 @@ export function createMobileSessionReader(pool: MobxPool) {
      * copies arrive via the composer's stored-draft hook.
      */
     conversationPorts(id: string) {
-      const held = pool.row('chatHeld', id),
+      const held = omitGone(pool.row('chatHeld', id)),
         records = chatRecords(pool, id)
       return {
         records: records.records,

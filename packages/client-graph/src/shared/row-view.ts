@@ -331,7 +331,7 @@ export const ROW_DISPLAYED_FIELDS = [
  * `seq`; the fold's `foldAt`). A change to one moves the row in the list (the
  * lane redraws), never the row itself.
  */
-export const ROW_PLACEMENT_FIELDS = [
+const ROW_PLACEMENT_FIELDS = [
   'id',
   'repoKey',
   'sortKey',
@@ -352,20 +352,6 @@ type _SplitDisjoint =
   Extract<RowDisplayedField, (typeof ROW_PLACEMENT_FIELDS)[number]> extends never ? true : never
 const _splitDisjoint: _SplitDisjoint = true
 
-/**
- * Whether a row must redraw between two views of it: a DISPLAYED field
- * differs (POD-4825). The values are primitives, `undefined`, or the plain
- * `originTick` object, compared by content.
- */
-export function displayChanged(before: RowView, after: RowView): boolean {
-  return ROW_DISPLAYED_FIELDS.some((field) => {
-    const a: unknown = before[field]
-    const b: unknown = after[field]
-    if (a === b) return false
-    if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return true
-    return JSON.stringify(a) !== JSON.stringify(b)
-  })
-}
 
 // -----------------------------------------------------------------------------
 // Seats: which graph members count toward a row (read side)
@@ -416,23 +402,6 @@ export function isDraftNameSession(
   )
 }
 
-/**
- * POD-4756 — a row as ONE plain `RowView`: every field of `row`, read once,
- * copied (`loading` only when set, as a view spells it). A pool whose row is
- * a live object (the MobX arm's issue, which implements `RowView` and is read
- * field by field by its row component) projects through this where a plain
- * view is compared (the gate against its rebuild, tests); a plain view comes
- * back equal to itself.
- */
-export function plainRowView(row: RowView): RowView {
-  const view: Record<string, unknown> = {}
-  for (const field of ROW_VIEW_FIELDS) {
-    const value = row[field]
-    if (field === 'loading' && value !== true) continue
-    view[field] = value
-  }
-  return view as unknown as RowView
-}
 
 /** The oracle projection of a view: exactly the `SliceRow` fields (spec §7). */
 export function sliceRowOf(view: RowView): SliceRow {
@@ -506,18 +475,13 @@ export function compareRank(a: RowRank, b: RowRank): number {
   return a.id.localeCompare(b.id)
 }
 
-/** `compareRank` over views; for `Array.prototype.sort`. */
-export function compareRows(a: RowView, b: RowView): number {
-  return compareRank(rankOf(a), rankOf(b))
-}
-
 /**
  * Closed-fold order: newest `foldAt` first; ties keep the open order (legacy
  * sorts the fold stably over already R-ORDERed rows, `folds.ts:214-220`).
  */
 export function compareClosedFold(a: RowView, b: RowView): number {
   const d = (Date.parse(b.foldAt) || 0) - (Date.parse(a.foldAt) || 0)
-  return d !== 0 ? d : compareRows(a, b)
+  return d !== 0 ? d : compareRank(rankOf(a), rankOf(b))
 }
 
 // -----------------------------------------------------------------------------

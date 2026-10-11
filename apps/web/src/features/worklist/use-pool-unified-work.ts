@@ -1,3 +1,4 @@
+import { omitGone } from '@podium/client-graph/lookup'
 import { sidebarView } from '@podium/client-graph/worklist/sidebar'
 import { allowImperativeRead } from '@podium/mobx-helpers'
 import { beginSwitch } from '@podium/client-core/perf'
@@ -7,19 +8,19 @@ import { pickPaneSession } from '@podium/client-core/values'
 import type { MobxPool } from '@podium/client-graph'
 import { LOADING } from '@podium/client-graph/loading'
 import { missions } from '@podium/client-graph/mission'
+import { missionView, readMissionActionInputs } from '@podium/client-graph/mission-view'
 import type { SliceIssue } from '@podium/client-graph/shared/slice-types'
 import {
   asIssueId,
   asSessionId,
+  machinePathsEqual,
   type IssueColorSlot,
   type IssueId,
   type SessionId,
 } from '@podium/model/browser'
 import { useMemo, useRef } from 'react'
 import { useOperatorFocus } from '@/app/operator-focus'
-import { readIssueMenuPoolInputs } from '@/features/issues/issue-menu-pool-inputs'
 import { readIssueMenuOrigins } from '@/features/issues/issue-menu-readers'
-import { navigationIssue } from './pool-row-data'
 import type { UnifiedIssueRowMenuData } from './UnifiedIssueRow'
 
 /** Addressed mission target seam shared with the explorer. It reads the raw
@@ -29,7 +30,7 @@ export function poolMissionRoot(
   id: string | null,
 ): SliceIssue | typeof LOADING | undefined {
   if (!id) return undefined
-  let current = pool.row('issue', id) as SliceIssue | typeof LOADING | undefined
+  let current = omitGone(pool.row('issue', id)) as SliceIssue | typeof LOADING | undefined
   const seen = new Set<string>()
   while (
     current !== undefined &&
@@ -40,13 +41,13 @@ export function poolMissionRoot(
     seen.add(current.id)
     const parentId = pool.graph.one('issue', current.id, 'treeParent')
     if (!parentId) break
-    const summary = pool.row('issue', parentId, 'summary') as
+    const summary = omitGone(pool.row('issue', parentId, 'summary')) as
       | SliceIssue
       | typeof LOADING
       | undefined
     if (summary === LOADING) return LOADING
     if (summary?.archived || summary?.deletedAt) break
-    const parent = pool.row('issue', parentId) as SliceIssue | typeof LOADING | undefined
+    const parent = omitGone(pool.row('issue', parentId)) as SliceIssue | typeof LOADING | undefined
     if (parent === LOADING) return LOADING
     if (parent === undefined || parent.archived || parent.deletedAt) break
     current = parent
@@ -67,7 +68,7 @@ export function poolMissionContains(
     if (member === rootId) return true
     if (seen.has(member)) return false
     seen.add(member)
-    const issue = pool.row('issue', member) as SliceIssue | typeof LOADING | undefined
+    const issue = omitGone(pool.row('issue', member)) as SliceIssue | typeof LOADING | undefined
     if (issue === LOADING) return LOADING
     if (!issue) return false
     // Formal closure is rooted at the original mission only. A child of a
@@ -77,7 +78,7 @@ export function poolMissionContains(
     while (parent && !parents.has(parent)) {
       if (parent === rootId) return true
       parents.add(parent)
-      const ancestor = pool.row('issue', parent)
+      const ancestor = omitGone(pool.row('issue', parent))
       if (ancestor === LOADING) return LOADING
       if (!ancestor) break
       parent = pool.graph.one('issue', parent, 'parent')
@@ -90,7 +91,7 @@ export function poolMissionContains(
       return false
     const starter = pool.graph.one('issue', member, 'startedBy')
     if (!starter) return false
-    const sender = pool.row('session', starter, 'summary')
+    const sender = omitGone(pool.row('session', starter, 'summary'))
     if (sender === LOADING) return LOADING
     const owner = (sender as { issueId?: string } | undefined)?.issueId
     return owner ? visit(owner) : false
@@ -121,7 +122,7 @@ function sessionMembership(
       (pool.queries.residentInsertionOrder('session', b) ?? Infinity))
     : pool.tables.session.keys()
   for (const id of candidates) {
-    const session = pool.row('session', id) as SessionView | typeof LOADING | undefined
+    const session = omitGone(pool.row('session', id)) as SessionView | typeof LOADING | undefined
     if (session === undefined || session === LOADING || !session.issueId) continue
     const members = byIssue.get(session.issueId)
     if (members) members.push(session)
@@ -170,8 +171,9 @@ export function createPoolWorkActions(
           members.set(session.sessionId, session)
       }
     }
-    const files = clicked.issue.worktreePath
-      ? store.fileTabs.filter((f) => f.worktreePath === clicked.issue.worktreePath).map((f) => f.id)
+    const worktreePath = clicked.issue.worktreePath
+    const files = worktreePath
+      ? store.fileTabs.filter((f) => machinePathsEqual(f.worktreePath, worktreePath)).map((f) => f.id)
       : []
     const target = paneSession ?? pickPaneSession([...members.values()], store.paneA, files)
     trace(target, asIssueId(id))
@@ -186,7 +188,7 @@ export function createPoolWorkActions(
       if (!changed && lastIssueNavigation === commandKey) return
       lastIssueNavigation = commandKey
       void store.markIssueRead(id)
-      if (clicked.unsnoozed) void store.deferIssue(id, null)
+      if (clicked.returnedFromDefer) void store.deferIssue(id, null)
       if (paneSession) void store.markSessionRead(paneSession)
     })
     focus(id)
@@ -197,7 +199,7 @@ export function createPoolWorkActions(
       store.setSelectedIssueId(null)
       store.setSelectedWorktree(path)
       const members = [...pool.graph.many('worktree', path, 'sessions')].flatMap((id) => {
-        const session = pool.row('session', id) as SessionView | typeof LOADING | undefined
+        const session = omitGone(pool.row('session', id)) as SessionView | typeof LOADING | undefined
         return session === undefined ||
           session === LOADING ||
           session.archived ||
@@ -205,7 +207,7 @@ export function createPoolWorkActions(
           ? []
           : [session as unknown as SessionView]
       })
-      const files = store.fileTabs.filter((f) => f.worktreePath === path).map((f) => f.id)
+      const files = store.fileTabs.filter((f) => machinePathsEqual(f.worktreePath, path)).map((f) => f.id)
       const target = pickPaneSession(members, store.paneA, files)
       trace(target, null)
       store.setPane('A', target)
@@ -245,32 +247,15 @@ export function createPoolWorkActions(
     setIssueTucked: (id: string, tucked: boolean) =>
       runtime.access.setIssueTucked(id, tucked),
     resolveMenuData: (id: string): UnifiedIssueRowMenuData => allowImperativeRead(() => {
-      const value = sidebarView(pool).row(id)
-      if (!value || value === LOADING)
-        return { single: [], all: [], poolInputs: value === LOADING ? LOADING : readIssueMenuPoolInputs(pool, []) }
-      // The menu acts on this issue. Its membership and direct children are
-      // declared per-key relations; no other issue or session is a candidate.
-      const memberSessionIds = [...pool.graph.many('issue', id, 'sessions')].flatMap((key) => {
-        const session = pool.row('session', key) as SessionView | typeof LOADING | undefined
-        // R2 already declares this retained member. Preserve a pending ID so
-        // the menu inputs wait for its addressed payload rather than omit it.
-        if (session === LOADING) return [asSessionId(key)]
-        return session && session.issueId === id && session.agentKind !== 'shell'
-          ? [session.sessionId] : []
-      })
-      const childIds = [...pool.graph.many('issue', id, 'treeChildren')].map(asIssueId)
-      const single = [{
-        ...navigationIssue(value.issue),
-        memberSessionIds,
-        childIds,
-        ...pool.queries.issueChildCounts(id),
-        unread: value.issue.unread,
-        deferred: value.deferred,
-      }]
+      const inputs = readMissionActionInputs(missionView(pool), [id])
+      if (inputs === LOADING) return { single: [], all: [], poolInputs: LOADING }
+      // The menu displays child/cascade totals and one handoff sender, never
+      // the sidebar's hidden attachment roster or its child IDs.
+      const single = inputs.issues
       // Placement needs only the direct origin's label. Catalog choices are
       // requested by the menu after their submenu becomes visible.
       const all = readIssueMenuOrigins(pool, single)
-      return { single, all, poolInputs: readIssueMenuPoolInputs(pool, single) }
+      return { single, all, poolInputs: inputs }
     }),
   }
 }

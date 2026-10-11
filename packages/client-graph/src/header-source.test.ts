@@ -3,7 +3,7 @@ import { headerView } from './header-views'
 import { createHeaderPollingService, type ClientRuntime, type KeyedListChange } from '@podium/client-core/engine'
 import type { ReplicaAddressedBatch } from '@podium/client-core/replica'
 import { afterEach, expect, it, vi } from 'vitest'
-import { insideReader, measureWork } from '../../worklist-proto/harness/src/work-meter'
+import { insideReader, measureWork } from '../../../tests/worklist/harness/src/work-meter'
 import { autorun, observe } from 'mobx'
 import type { HeaderRows } from './header-schema'
 import { attachHeaderSource } from './header-source'
@@ -63,7 +63,7 @@ it('reads only changed header keys between 1x/4x and preserves removal and resco
           }
         },
       },
-      headerInputs: { read: () => undefined, onInput: () => () => {} },
+      headerInputs: { read: () => undefined, onInput: () => () => {}, retain: () => () => {} },
       access: {
         trpc: {
           quota: { summary: { query: async () => [] } },
@@ -227,6 +227,7 @@ function pollingFixture() {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: 0 })
   const reportError = vi.fn()
   const polling = createHeaderPollingService({ api: runtime.access.trpc, replica: runtime.replica, reportError })
+  polling.inputs.retain()
   Object.assign(runtime, { headerInputs: polling.inputs })
   return {
     pool, quota, history, lifecycle, reading, polling, reportError, runtime,

@@ -1,24 +1,16 @@
 import { headerView } from '@podium/client-graph/header-views'
-import { type RepoView, reposToViews } from '@podium/client-core/values'
+import type { RepoView } from '@podium/client-core/values'
+import { createLaunchWorkPicker, launchOptionViews, type LaunchWorkMode } from '@podium/client-graph/launch-option-views'
+import { LOADING } from '@podium/client-graph/loading'
 import type { MobxPool } from '@podium/client-graph/pool'
-import type { GitRepositoryWire, MachineWire } from '@podium/model'
-import { useCallback } from 'react'
-import { useMobilePoolProjection } from './mobile-pool'
+import type { MachineWire } from '@podium/model'
+import { useCallback, useEffect, useMemo } from 'react'
+import { useMobilePool, useMobilePoolProjection } from './mobile-pool'
 
 const EMPTY = { repo: undefined as RepoView | undefined, machines: [] as MachineWire[] }
-/** Existing resident header membership; entity values come only through pool.row. */
-function readRepositories(pool: MobxPool) {
-  return headerView(pool).ids('repository').flatMap((id) => {
-    const row = pool.row('repository', id) as GitRepositoryWire | undefined
-    return row && typeof row !== 'symbol' ? [row] : []
-  })
-}
 export function useLaunchInputs(repoPath: string) {
   const read = useCallback(
-    (pool: MobxPool) => ({
-      repo: headerView(pool).repository(repoPath),
-      machines: headerView(pool).machines(),
-    }),
+    (pool: MobxPool) => launchOptionViews(pool).origin(repoPath),
     [repoPath],
   )
   return useMobilePoolProjection(read, EMPTY)
@@ -29,25 +21,15 @@ export function useLaunchRepositoryCount() {
   return useMobilePoolProjection(readRepositoryCount, 0)
 }
 
-/** The existing cold scalar answers history; only the visible repository
- * catalog is materialized for this picker. */
-function readRepositoryPaths(pool: MobxPool): string[] {
-  const repos = reposToViews(readRepositories(pool)).map((repo) => ({
-    repo,
-    at: pool.queries.activity({
-      kind: 'commandRootActivity',
-      roots: [repo.path, ...repo.worktrees.map((tree) => tree.path)],
-      match: 'within',
-    }),
-  }))
-  return repos
-    .sort(
-      (a, b) =>
-        b.at - a.at || a.repo.path.localeCompare(b.repo.path, undefined, { sensitivity: 'base' }),
-    )
-    .map(({ repo }) => repo.path)
+/** Each mounted launcher takes recency once. Its metadata projections stay live. */
+export function useLaunchWorkPicker(mode: LaunchWorkMode = 'work') {
+  const pool = useMobilePool()
+  const picker = useMemo(() => pool ? createLaunchWorkPicker(pool) : undefined, [pool])
+  useEffect(() => { picker?.open(mode) }, [picker, mode])
+  return picker
 }
-const NO_REPOSITORIES: string[] = []
 export function useLaunchRepositoryPaths() {
-  return useMobilePoolProjection(readRepositoryPaths, NO_REPOSITORIES)
+  const picker = useLaunchWorkPicker('paths')
+  const read = useCallback(() => picker?.repositoryAnswer ?? LOADING, [picker])
+  return useMobilePoolProjection(read, LOADING)
 }

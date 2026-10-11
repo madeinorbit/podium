@@ -6,14 +6,16 @@ import {
   toolEditHasDiff,
   toolEditUnifiedDiff,
 } from '@podium/client-core/values'
-import { machinePathRelativeToRoot, resolveMachinePath } from '@podium/model'
+import { machinePathKey, machinePathRelativeToRoot, resolveMachinePath } from '@podium/model/browser'
 import type { SessionId } from '@podium/model/browser'
+import type { TranscriptToolRun } from '@podium/client-core/conversation'
+import { observer } from 'mobx-react-lite'
 import { ChevronDown } from 'lucide-react'
 import type { JSX, ReactNode } from 'react'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { throughRestarts } from '@/lib/chunk-recovery'
 import { WorkingMark } from '@/lib/motion/WorkingMark'
-import { useNow } from '@/lib/useNow'
+import { useAgeNow } from '@/lib/clock-hooks'
 import { cn } from '@/lib/utils'
 import { type ProcessPosition, processClass, type TurnPosition, turnClass } from './ChatBlockView'
 import {
@@ -37,8 +39,7 @@ const DiffSheet = lazy(() =>
   throughRestarts(() => import('@/features/git/DiffSheet')).then((m) => ({ default: m.DiffSheet })),
 )
 
-const LIVE_TICK_MS = 1000
-const IDLE_TICK_MS = 600_000
+const EMPTY_BLOCKS: ChatBlock[] = []
 
 /** How much of a recorded edit goes to the SHEET. The inline row capped at 160
  *  lines because it was 280px wide; the sheet is a reading surface and matches
@@ -131,8 +132,9 @@ function usePushFlash(count: number): boolean {
  * against a feed it floated over. Its short-form text moved to the unfolded
  * rows, which is where it was wanted (see ToolBlock).
  */
-export function ToolBatchView({
+export const ToolBatchView = observer(function ToolBatchView({
   row,
+  run,
   index,
   highlighted,
   dimmed,
@@ -149,6 +151,7 @@ export function ToolBatchView({
   openFile,
 }: {
   row: ToolBatchRow
+  run?: TranscriptToolRun
   index: number
   highlighted: boolean
   dimmed: boolean
@@ -217,15 +220,18 @@ export function ToolBatchView({
    * row whose whole subject was a change.
    */
   const [diffPath, setDiffPath] = useState<string | null>(null)
-  // FOLDED METADATA IS CHEAP; DIFF TEXT IS NOT. `resolveToolEdit` parses the
-  // recorded payload and `toolEditHasDiff` only splits lines — neither walks
-  // the LCS table `toolEditUnifiedDiff` needs for a replacement hunk. A chat
+  const expanded = open || forceOpen
+  const blocks = expanded || diffPath !== null ? (run?.blocks ?? row.blocks) : EMPTY_BLOCKS
+  // Edit metadata belongs to the disclosed rows and sheet, so even snapshot
+  // rows skip payload parsing while folded. `toolEditHasDiff` only splits
+  // lines; it never walks the LCS table for a replacement hunk. A chat
   // mount can hold dozens of near-cap hunks, so building every diff up front
   // costs up to 24k cells per hunk before the reader has opened anything. The
   // rail and the per-row open targets therefore come from this cheap pass, and
   // the sheet's text is built below only once the reader asks for it.
   const { editedPaths, pathByBlock, editRefs } = useMemo(() => {
     const seen: string[] = []
+    const names = new Map<string, string>()
     const created = new Set<string>()
     const byBlock = new Map<string, string>()
     const refs: { blockId: string; path: string; edit: ToolEditView }[] = []
@@ -236,14 +242,17 @@ export function ToolBatchView({
     // it keeps its absolute name, which is the only honest thing to call it.
     const normalise = (raw: string): string =>
       machinePathRelativeToRoot(cwd, raw) ?? resolveMachinePath(cwd, raw)
-    for (const b of row.blocks) {
+    for (const b of blocks) {
       // ONLY a recorded edit. `toolPaths` is every path the call reported —
       // reads included, and files outside the repo — and neither belongs in a
       // list of what this run changed. See the note above.
       const edit = resolveToolEdit(b.item)
       if (!edit?.path) continue
       if (!toolEditHasDiff(edit)) continue
-      const path = normalise(edit.path)
+      const spelling = normalise(edit.path)
+      const key = machinePathKey(resolveMachinePath(cwd, spelling))
+      const path = names.get(key) ?? spelling
+      names.set(key, path)
       if (!seen.includes(path)) seen.push(path)
       if (edit.mode === 'write') created.add(path)
       byBlock.set(b.item.id, path)
@@ -263,7 +272,7 @@ export function ToolBatchView({
       pathByBlock: byBlock,
       editRefs: refs,
     }
-  }, [row.blocks, cwd])
+  }, [blocks, cwd])
   // THE SHEET'S TEXT, BUILT ONCE PER EDIT AND KEPT ACROSS APPENDS. The first
   // open pays the LCS work; an unrelated transcript update afterwards reuses
   // every unchanged call's entry (keyed by diff content, not by array
@@ -297,7 +306,6 @@ export function ToolBatchView({
     for (const [path, parts] of patches) sources[path] = parts.join('\n')
     return sources
   }, [sheetOpen, editRefs])
-  const expanded = open || forceOpen
   const rowClass = cn(
     'transcript-row',
     turnClass(turn),
@@ -306,26 +314,23 @@ export function ToolBatchView({
     highlighted && 'transcript-search-hit',
     dimmed && 'opacity-35',
   )
-  const count = row.blocks.length
-  const failed = toolRunFailures(row.blocks)
+  const count = run?.count ?? row.blocks.length
+  const failed = run?.failures ?? toolRunFailures(row.blocks)
   // One interval per work line, and only a live one ticks — a settled
   // transcript full of them must not re-render every second.
   const activeWaiting = ownsTail ? waiting : undefined
   const active = live && ownsTail
   const computing = active && !activeWaiting
-  const now = useNow(active ? LIVE_TICK_MS : IDLE_TICK_MS)
-  const elapsedMs = toolRunElapsedMs(row.blocks, active ? now : undefined)
-  const showElapsed =
-    elapsedMs !== undefined && (active || (!live && count > 1 && elapsedMs >= MIN_SETTLED_SPAN_MS))
   // A tools row always folds ≥1 block, so the last one exists.
-  const lastItem = row.blocks[count - 1]!.item
+  const lastItem = (run?.lastBlock ?? row.blocks[count - 1]!).item
+  const title = run?.title ?? row.title
   const settling = useSettleFlash(computing)
   const pushing = usePushFlash(count)
   const phrase = activeWaiting
     ? `${activeWaiting.label}${activeWaiting.detail ? ` · ${activeWaiting.detail}` : ''}`
     : live
       ? toolCallPhrase(lastItem)
-      : row.title
+      : title
   const accessibleSummary =
     `${phrase}. ${count} ${count === 1 ? 'call' : 'calls'}` +
     `${failed > 0 ? `. ${failed} failed` : ''}.`
@@ -347,7 +352,7 @@ export function ToolBatchView({
       </span>
       <span className="work-line-phrase">{phrase}</span>
       {failed > 0 && <span className="work-line-fail">✕ {failed} failed</span>}
-      {showElapsed && <span className="work-line-time">{formatClock(elapsedMs)}</span>}
+      <ToolElapsed run={run} blocks={row.blocks} active={active} live={live} count={count} />
       <span className="work-line-count">{count}</span>
       <ChevronDown className="work-line-chev" size={11} aria-hidden="true" />
     </>
@@ -357,8 +362,9 @@ export function ToolBatchView({
     <div
       className={rowClass}
       data-block={index}
-      data-row-key={row.blocks[0]!.item.id}
-      data-row-aliases={JSON.stringify(row.blocks.map((block) => block.item.id))}
+      data-row-key={run?.ids[0] ?? row.blocks[0]!.item.id}
+      data-transcript-retain={open || diffPath !== null ? '' : undefined}
+      data-row-aliases={run ? undefined : JSON.stringify(row.blocks.map((block) => block.item.id))}
     >
       {/* No rail — tool activity stays quiet, aligned with prose via the spacer. */}
       <div className="transcript-rail transcript-rail--none" aria-hidden="true" />
@@ -370,6 +376,7 @@ export function ToolBatchView({
         <div
           className="work-line"
           data-state={activeWaiting ? 'wait' : active ? 'live' : live ? 'handoff' : 'done'}
+          data-transcript-run-view=""
           data-open={expanded ? 'true' : 'false'}
           data-single={count === 1 ? 'true' : undefined}
           data-settle={settling ? 'true' : undefined}
@@ -397,15 +404,16 @@ export function ToolBatchView({
             type="button"
             className="work-line-row"
             onClick={toggle}
+            data-transcript-run-toggle=""
             aria-expanded={expanded}
             aria-label={accessibleSummary}
-            title={row.title}
+            title={title}
           >
             {face}
           </button>
           {expanded && (
             <div className="work-line-list">
-              {row.blocks.map((b) => (
+              {blocks.map((b) => (
                 <ToolBlock
                   key={b.item.id}
                   block={b}
@@ -438,4 +446,14 @@ export function ToolBatchView({
       )}
     </div>
   )
-}
+})
+
+const ToolElapsed = observer(function ToolElapsed({ run, blocks, active, live, count }: {
+  run?: TranscriptToolRun; blocks: ChatBlock[]; active: boolean; live: boolean; count: number
+}) {
+  const first = run?.firstBlock ?? blocks[0]
+  const now = useAgeNow(first?.item.ts ?? '', 0, active)
+  const elapsedMs = run ? run.elapsed(active ? now : undefined) : toolRunElapsedMs(blocks, active ? now : undefined)
+  const show = elapsedMs !== undefined && (active || (!live && count > 1 && elapsedMs >= MIN_SETTLED_SPAN_MS))
+  return show ? <span className="work-line-time">{formatClock(elapsedMs)}</span> : null
+})

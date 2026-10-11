@@ -1,9 +1,10 @@
+import { omitGone } from './lookup'
 import { headerEntities } from './header-entities'
 import { headerView } from './header-views'
 import { autorun, runInAction } from 'mobx'
 import { expect, it, vi } from 'vitest'
-import { installMobxWarnTrap } from '../../worklist-proto/harness/src/mobx-trap'
-import { insideReader, measureWork } from '../../worklist-proto/harness/src/work-meter'
+import { installMobxWarnTrap } from '../../../tests/worklist/harness/src/mobx-trap'
+import { insideReader, measureWork } from '../../../tests/worklist/harness/src/work-meter'
 import { HEADER_ISSUE_SUMMARY_FIELDS, type HeaderRows } from './header-schema'
 import { MobxPool } from './pool'
 import { createColdIndex } from './shared/cold-index'
@@ -166,7 +167,7 @@ it('bounds shipping fallback demand and updates with 1x/4x histories on the same
       const control = await measure('planted previous shipping fallback', () => {
         let best: { id: string; seq: number; worktreePath: string } | undefined
         for (const id of pool.queries.ids({ kind: 'containingIssues', cwd: '/shared/src/file' })) {
-          const candidate = pool.row('issue', id, 'summary') as
+          const candidate = omitGone(pool.row('issue', id, 'summary')) as
             | {
                 id: string
                 seq: number

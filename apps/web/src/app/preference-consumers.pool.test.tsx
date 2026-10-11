@@ -1,3 +1,4 @@
+import { omitGone } from '@podium/client-graph/lookup'
 import { attachPreferenceSource } from '@podium/client-graph/preference-source'
 import { preferenceSource } from '@podium/client-graph/preference-source'
 import { EXISTING_PODIUM_CLIENT_DRAFT_KEY, type RoutedUiState } from '@podium/client-core/ui-state'
@@ -34,6 +35,7 @@ vi.mock('@/app/store-worklist-pool', async () => {
   const { createPoolProjection } = await import('@podium/client-graph/runtime-pool')
   const subscribe = () => () => {}
   return {
+    useWorklistPool: () => ports.pool,
     useWorklistPoolProjection<T>(read: (pool: MobxPool) => T, empty: T): T {
       const pool = ports.pool
       const projection = useMemo(
@@ -140,6 +142,12 @@ describe('pool-only preference consumers', () => {
     act(() => container.querySelector('button')?.click())
     expect(ui.set).toHaveBeenNthCalledWith(1, key, 'saved draft!')
     expect(ui.set).toHaveBeenNthCalledWith(2, key, 'saved draft!!')
+    // Before the deferred source batch: controlled form props are current.
+    expect([...container.querySelectorAll('output')].map((row) => row.textContent)).toEqual([
+      'saved draft!!',
+      'saved draft!!',
+      'saved draft!!',
+    ])
     await settle()
     expect([...container.querySelectorAll('output')].map((row) => row.textContent)).toEqual([
       'saved draft!!',
@@ -210,7 +218,7 @@ describe('pool-only preference consumers', () => {
     expect(ui.get).not.toHaveBeenCalled()
     ports.pool = pool
     paint(density(true))
-    expect(pool.row('preference', SHELL_DENSITY_KEY)).toBe(LOADING)
+    expect(omitGone(pool.row('preference', SHELL_DENSITY_KEY))).toBe(LOADING)
     expect(container.textContent).toBe('balanced')
     await settle()
     expect(container.textContent).toBe('compact')

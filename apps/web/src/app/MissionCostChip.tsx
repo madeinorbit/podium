@@ -1,3 +1,4 @@
+import { observer } from 'mobx-react-lite'
 import { Popover } from '@base-ui/react/popover'
 import { useStoreHandle } from '@podium/client-core/react'
 import {
@@ -91,7 +92,7 @@ import type { Trpc } from './trpc'
  * three objects, so its unfilled slot IS the placeholder dash — and the header
  * changing shape once, early in a mission's life, is the cheaper of the two.
  */
-export function MissionCostChip({
+export const MissionCostChip = observer(function MissionCostChip({
   issueId,
   onOpenInExplorer,
 }: {
@@ -100,21 +101,14 @@ export function MissionCostChip({
   onOpenInExplorer: () => void
 }): JSX.Element | null {
   const trpc = useStoreHandle<Trpc>().access.trpc
-  // Once opened, the cohort stays wanted: the `2.3x median` line is the only
-  // thing that needs the whole corpus, and re-fetching it on every close would
-  // make closing the popover expensive.
-  const [everOpened, setEverOpened] = useState(false)
   const [open, setOpen] = useState(false)
-  const { view } = useMissionCost(trpc, issueId, everOpened)
+  const { view } = useMissionCost(trpc, issueId, open)
   if (view?.state !== 'costed') return null
   const { rollup } = view
   return (
     <Popover.Root
       open={open}
-      onOpenChange={(next) => {
-        setOpen(next)
-        if (next) setEverOpened(true)
-      }}
+      onOpenChange={setOpen}
     >
       <Popover.Trigger
         data-testid="mission-cost-chip"
@@ -144,7 +138,7 @@ export function MissionCostChip({
       </Popover.Portal>
     </Popover.Root>
   )
-}
+})
 
 /**
  * THE ANSWER IN PLACE (POD-1604 §03).

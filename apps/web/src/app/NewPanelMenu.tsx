@@ -1,3 +1,4 @@
+import { observer } from 'mobx-react-lite'
 import { relativeTime } from '@podium/client-core/focus'
 import type { RecentFileEntry, RepoView, WorktreeView } from '@podium/client-core/values'
 import { LOADING } from '@podium/client-graph'
@@ -11,9 +12,9 @@ import {
   type MachineId,
   type MachineWire,
   machinePathBasename,
+  machinePathsEqual,
   machinesForRepoOrClone,
   onlineMachinesForRepoOrClone,
-  resolveTargetMachineForAgent,
   type SessionId,
 } from '@podium/model/browser'
 import { Circle, SquarePlus, SquareTerminal } from 'lucide-react'
@@ -46,9 +47,9 @@ import { headlessRuntimeDrivers, runtimeDriverLabel } from '@/lib/runtime-driver
 import { useFeature } from '@/lib/use-feature'
 import {
   useCommandLaunchActions,
-  useCommandLaunchData,
+  useCommandLaunchOrigin,
   useCommandRecentFiles,
-  useCommandSessions,
+  useCommandTargetMachines,
 } from './command-launch-data'
 
 type IconComponent = React.ComponentType<Record<string, unknown>>
@@ -152,7 +153,7 @@ export function NewPanelMenu(
 /** Closed tab-strip menus own only a trigger. Acquiring their launch projection
  * would build repository usage and session choices on every issue selection. */
 function NewPanelChoices(props: Omit<Parameters<typeof NewPanelMenuBody>[0], 'data'>): JSX.Element {
-  const data = useCommandLaunchData()
+  const data = useCommandLaunchOrigin(props.worktree.path, props.worktree.machineId)
   if (!data || data === LOADING)
     return (
       <DropdownMenuContent align="end">
@@ -162,13 +163,13 @@ function NewPanelChoices(props: Omit<Parameters<typeof NewPanelMenuBody>[0], 'da
   return <NewPanelMenuBody {...props} data={data} />
 }
 
-function NewPanelMenuBody({
+const NewPanelMenuBody = observer(function NewPanelMenuBody({
   data,
   worktree,
   onOpened,
   issueId,
 }: {
-  data: Exclude<ReturnType<typeof useCommandLaunchData>, typeof LOADING | undefined>
+  data: Exclude<ReturnType<typeof useCommandLaunchOrigin>, typeof LOADING | undefined>
   worktree: WorktreeView
   onOpened: (sessionId: SessionId) => void
   /** Attach every session spawned from this menu to an issue (issue-as-workspace:
@@ -181,15 +182,12 @@ function NewPanelMenuBody({
   trigger?: React.ReactElement
 }): JSX.Element {
   const { machines } = data
-  const choices = useCommandSessions()
-  const sessions = choices && choices !== LOADING ? choices : []
   const { trpc, setPanelMode } = useCommandLaunchActions()
-  const repoViews = data.repoViews
   const runtimeDriversEnabled = useFeature('runtime-drivers')
 
   // Resolve the repo view for the current worktree (cross-machine merged view).
-  const repoView = useMemo((): RepoView => {
-    const found = repoViews.find((r) => r.worktrees.some((w) => w.path === worktree.path))
+  const repoView = ((): RepoView => {
+    const found = data.repo
     if (found) return found
     // Fallback: synthesize a minimal single-machine RepoView so the logic below
     // never has to branch on undefined.
@@ -199,17 +197,17 @@ function NewPanelMenuBody({
       worktrees: [worktree],
       machines: worktree.machineId ? [{ machineId: worktree.machineId, path: worktree.path }] : [],
     }
-  }, [repoViews, worktree])
+  })()
 
   // The recommended machine is agent-specific: a host with the repo but without
   // this harness (or its login) must never receive an optimistic spawn.
   function targetFor(agentKind: AgentKind): string | undefined {
-    return resolveTargetMachineForAgent(repoView, sessions, machines, agentKind)
+    return targetMachines[agentKind]
   }
 
   /** Local path to use when opening an agent on machine M. */
   function cwdFor(machineId: MachineId | undefined): string {
-    if (!machineId || machineId === worktree.machineId) return worktree.path
+    if (!machineId || machineId === (worktree.machineId ?? data.sourceMachineId)) return worktree.path
     return repoView.machines.find((m) => m.machineId === machineId)?.path ?? worktree.path
   }
 
@@ -262,6 +260,7 @@ function NewPanelMenuBody({
   )
 
   const menuAgents = useMemo(() => menuAgentsFor(descriptors), [descriptors])
+  const targetMachines = useCommandTargetMachines(repoView, machines, menuAgents.map(agent => agent.kind))
 
   // Single-machine (or no machines yet): no Machines region to choose between.
   if (machines.length <= 1) {
@@ -389,7 +388,7 @@ function NewPanelMenuBody({
       <RecentFilesSection worktree={worktree} {...(issueId ? { issueId } : {})} />
     </DropdownMenuContent>
   )
-}
+})
 
 /** What the header's subject line says: the branch a worktree is on, or the repo
  *  name when this is the main checkout (where "main" would name the branch and
@@ -414,7 +413,7 @@ function RecentFilesSection({
   const recentFiles = useCommandRecentFiles()
   const { openFileInWorktree, openArtifact } = useCommandLaunchActions()
   const now = Date.now()
-  const entries = recentFiles.filter((f) => f.worktreePath === worktree.path).slice(0, RECENT_LIMIT)
+    const entries = recentFiles.filter((f) => machinePathsEqual(f.worktreePath, worktree.path)).slice(0, RECENT_LIMIT)
   if (entries.length === 0) return null
 
   const reopen = (f: RecentFileEntry): void => {

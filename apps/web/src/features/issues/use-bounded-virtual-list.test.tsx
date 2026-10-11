@@ -44,11 +44,11 @@ function sizeViewport(node: HTMLElement, height: number): void {
   Object.defineProperty(node, 'clientHeight', { configurable: true, value: height })
 }
 
-function NestedWindowHarness(): JSX.Element {
+function NestedWindowHarness({ keys = KEYS }: { keys?: string[] }): JSX.Element {
   const [scroll, setScroll] = useState<HTMLDivElement | null>(null)
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
   const virtual = useBoundedVirtualList({
-    keys: KEYS,
+    keys,
     scrollRef: { current: scroll },
     containerRef: { current: container },
     estimateSize: 40,
@@ -78,6 +78,52 @@ function flushViewport(): void {
 }
 
 describe('bounded variable-height issue window', () => {
+  it('keeps a viewport buffer mounted on either side of a deep scroll', () => {
+    vi.useFakeTimers()
+    const view = render(<WindowHarness />)
+    const scroll = view.getByTestId('scroll')
+    sizeViewport(scroll, 320)
+    scroll.scrollTop = 2000
+    fireEvent.scroll(scroll)
+    flushViewport()
+    const indexes = view.getAllByTestId('row').map(row => Number(row.dataset.index))
+    expect(indexes[0]).toBeLessThanOrEqual(42)
+    expect(indexes.at(-1)).toBeGreaterThanOrEqual(65)
+    expect(indexes.length).toBeLessThanOrEqual(ISSUE_VIRTUAL_MAX_ITEMS)
+  })
+
+  it('reserves the capped window for visible rows before overscan in a tall viewport', () => {
+    vi.useFakeTimers()
+    const view = render(<WindowHarness />)
+    const scroll = view.getByTestId('scroll')
+    sizeViewport(scroll, 1600)
+    scroll.scrollTop = 8000
+    fireEvent.scroll(scroll)
+    flushViewport()
+    const indexes = view.getAllByTestId('row').map(row => Number(row.dataset.index))
+    expect(indexes).toContain(200)
+    expect(indexes).toContain(239)
+    expect(indexes.length).toBeLessThanOrEqual(ISSUE_VIRTUAL_MAX_ITEMS)
+  })
+
+  it('keeps the row anchor when an earlier group shifts the nested container', () => {
+    vi.useFakeTimers()
+    const view = render(<NestedWindowHarness />)
+    const scroll = view.getByTestId('nested-scroll')
+    const container = view.getByTestId('nested-container')
+    sizeViewport(scroll, 320)
+    let precedingHeight = 0
+    Object.defineProperty(container, 'offsetParent', { configurable: true, value: scroll })
+    vi.spyOn(container, 'offsetTop', 'get').mockImplementation(() => precedingHeight)
+    scroll.scrollTop = 800
+    fireEvent.scroll(scroll); flushViewport()
+    precedingHeight = 400
+    view.rerender(<NestedWindowHarness keys={[...KEYS]} />); flushViewport()
+    expect(scroll.scrollTop).toBe(1200)
+    precedingHeight = 0
+    view.rerender(<NestedWindowHarness keys={[...KEYS]} />); flushViewport()
+    expect(scroll.scrollTop).toBe(800)
+  })
   it.each([0, 48])('keeps selection redraw and scroll ID reads flat at 1x and 4x with height %i', height => {
     vi.useFakeTimers()
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ top: 0, height } as DOMRect)
@@ -197,13 +243,31 @@ describe('bounded variable-height issue window', () => {
     const scroll = view.getByTestId('nested-scroll')
     const container = view.getByTestId('nested-container')
     sizeViewport(scroll, 320)
-    vi.spyOn(scroll, 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect)
-    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({ top: -240 } as DOMRect)
+    Object.defineProperty(container, 'offsetParent', { configurable: true, value: scroll })
+    vi.spyOn(container, 'offsetTop', 'get').mockReturnValue(19_760)
     scroll.scrollTop = 20_000
     fireEvent.scroll(scroll)
     flushViewport()
     const first = Number(view.getAllByTestId('nested-row')[0]?.getAttribute('data-index'))
-    expect(first).toBeGreaterThan(0)
-    expect(first).toBeLessThan(20)
+    expect(first).toBe(0)
+    expect(Number(view.getAllByTestId('nested-row').at(-1)?.getAttribute('data-index'))).toBe(21)
+  })
+
+  it('shares layout coordinates when a contained fold skips the scroller as offset parent', () => {
+    vi.useFakeTimers()
+    const view = render(<NestedWindowHarness keys={KEYS.slice(0, 8)} />)
+    const scroll = view.getByTestId('nested-scroll')
+    const container = view.getByTestId('nested-container')
+    const fold = document.createElement('div')
+    sizeViewport(scroll, 320)
+    vi.spyOn(scroll, 'offsetTop', 'get').mockReturnValue(120)
+    vi.spyOn(fold, 'offsetTop', 'get').mockReturnValue(400)
+    vi.spyOn(fold, 'clientTop', 'get').mockReturnValue(2)
+    Object.defineProperty(container, 'offsetParent', { configurable: true, value: fold })
+    vi.spyOn(container, 'offsetTop', 'get').mockReturnValue(40)
+    scroll.scrollTop = 322
+    fireEvent.scroll(scroll)
+    flushViewport()
+    expect(view.getAllByTestId('nested-row').map(node => node.textContent)).toEqual(KEYS.slice(0, 8))
   })
 })

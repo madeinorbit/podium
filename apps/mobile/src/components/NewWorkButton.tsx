@@ -1,5 +1,5 @@
-import { headerEntities } from '@podium/client-graph/header-entities'
-import { headerView } from '@podium/client-graph/header-views'
+import { observer } from 'mobx-react-lite'
+import type { LaunchWorkPicker } from '@podium/client-graph/launch-option-views'
 import { relativeTime } from '@podium/client-core/focus'
 import { useHarnessDescriptors, useModelCatalog } from '@podium/client-core/react'
 import {
@@ -15,18 +15,18 @@ import {
   launchAgentKind,
   machineViewsFromWire,
   type RepoNavView,
-  reposToViews,
   resolveSpawnTargetMachine,
   spawnTargetForRepo,
   usableMachines,
 } from '@podium/client-core/values'
-import type { MobxPool } from '@podium/client-graph/pool'
-import type { AgentKind, GitRepositoryWire, MachineId, MachineWire } from '@podium/model'
+import type { AgentKind, MachineId, MachineWire } from '@podium/model'
+import { machinePathsEqual } from '@podium/model/browser'
 import { usePathname, useRouter } from 'expo-router'
-import { type Dispatch, type SetStateAction, useMemo, useState } from 'react'
+import { type Dispatch, type SetStateAction, useCallback, useMemo, useState } from 'react'
 import { StyleSheet, Text, TextInput, View } from 'react-native'
 import { useStoreActions } from '../client/hooks'
 import { useMobilePoolProjection } from '../client/mobile-pool'
+import { useLaunchWorkPicker } from '../client/use-launch-inputs'
 import type { MobileTrpc } from '../client/trpc'
 import { usePersistedUiState } from '../hooks/usePersistedUiState'
 import {
@@ -61,60 +61,19 @@ type PickerStep = 'launch' | 'model' | 'effort' | 'machine' | 'repo' | null
 const EMPTY_INPUTS = {
   machines: [] as MachineWire[],
   repos: [] as RepoNavView[],
-  lastUsedByRepo: new Map<string, number>(),
   recentMachine: undefined as { machineId: string; createdAt: string } | undefined,
 }
-/** Only displayed machine/project rows. History defaults are scalar questions. */
-function readLaunchInputs(pool: MobxPool) {
-  const machines = headerView(pool).machines()
-  const scans = headerEntities(pool).repositoryRootIds().flatMap((id) => {
-    const row = pool.row('repository', id) as GitRepositoryWire | undefined
-    return row && typeof row !== 'symbol' ? [row] : []
-  })
-  const window = pool.row('commandWindow', 'window')
-  const pins: { repos: readonly string[]; worktrees: readonly string[] } =
-    window && typeof window !== 'symbol' ? window.pins : { repos: [], worktrees: [] }
-  const allProjects: RepoNavView[] = reposToViews(scans).map((repo) => ({
-    ...repo,
-    worktrees: repo.worktrees.map((tree) => ({
-      ...tree,
-      repoName: repo.name,
-      sessions: [],
-      issues: [],
-    })),
-  }))
-  const projects = allProjects.map((repo) => ({
-    ...repo,
-    worktrees: repo.worktrees.filter((tree) => !pins.worktrees.includes(tree.path)),
-  }))
-  const lastUsedByRepo = new Map(
-    allProjects.map((repo) => [
-      repo.path,
-      pool.queries.activity({
-        kind: 'commandRootActivity',
-        roots: [repo.path, ...repo.worktrees.map((tree) => tree.path)],
-        match: 'exact',
-      }),
-    ]),
-  )
-  const repos = [
-    ...pins.repos.flatMap((path) => projects.filter((repo) => repo.path === path)),
-    ...projects.filter((repo) => !pins.repos.includes(repo.path) && repo.worktrees.length > 0),
-  ].sort(
-    (a, b) =>
-      (lastUsedByRepo.get(b.path) ?? 0) - (lastUsedByRepo.get(a.path) ?? 0) ||
-      a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
-  )
-  const eligible = usableMachines(machineViewsFromWire(machines))
-  return {
-    machines,
-    repos,
-    lastUsedByRepo,
-    recentMachine: pool.queries.latestMachineSession(eligible.map((machine) => machine.id)),
-  }
-}
-function usePoolLaunchInputs() {
+function usePoolLaunchInputs(picker: LaunchWorkPicker | undefined) {
+  const readLaunchInputs = useCallback(() => picker?.opened ? picker.newWork() : EMPTY_INPUTS, [picker])
   return useMobilePoolProjection(readLaunchInputs, EMPTY_INPUTS)
+}
+/** Usage labels share the opening's recency snapshot with its ordering. */
+function ProjectUsage({ path, picker }: { path: string; picker: LaunchWorkPicker | undefined }) {
+  const read = useCallback(() => picker?.repositoryActivity(path) ?? 0, [path, picker])
+  const used = useMobilePoolProjection(read, 0)
+  return <Text style={styles.rowSub} numberOfLines={1}>
+    {used ? `last used ${relativeTime(new Date(used).toISOString(), Date.now())}` : 'not used yet'}
+  </Text>
 }
 
 /** The model pick that means "no agent at all" — a plain shell in the worktree.
@@ -171,7 +130,7 @@ export function NewWorkButton({ size = 28 }: { size?: 28 | 32 | 34 }) {
 }
 
 /** Catalog and machine demand belongs to the visible sheet, not its trigger. */
-function NewWorkLauncher({
+const NewWorkLauncher = observer(function NewWorkLauncher({
   step,
   setStep,
   prompt,
@@ -185,7 +144,8 @@ function NewWorkLauncher({
   const pathname = usePathname()
   const router = useRouter()
   const { spawnDraftAgent } = useStoreActions()
-  const { machines, repos, lastUsedByRepo, recentMachine } = usePoolLaunchInputs()
+  const picker = useLaunchWorkPicker()
+  const { machines, repos, recentMachine } = usePoolLaunchInputs(picker)
   const [query, setQuery] = useState('')
   const [modelPick, setModelPick] = usePersistedUiState<string | null>(
     NEW_WORK_MODEL_KEY,
@@ -216,8 +176,8 @@ function NewWorkLauncher({
   // the automations form and the execution-profile picker use. Two spellings of
   // "may I run here" is exactly how one surface comes to offer a machine
   // another refuses.
-  const machineViews = useMemo(() => machineViewsFromWire(machines), [machines])
-  const usable = useMemo(() => usableMachines(machineViews), [machineViews])
+  const machineViews = (() => machineViewsFromWire(machines))()
+  const usable = (() => usableMachines(machineViews))()
   const showMachine = machineViews.length > 1
   const machineId =
     (machinePick && machineViews.some((view) => view.machine.id === machinePick)
@@ -234,10 +194,8 @@ function NewWorkLauncher({
   // models and effort support render from the report, bundled copy offline.
   const { served } = useHarnessDescriptors<MobileTrpc>(machineId ?? undefined)
 
-  const visibleRepos = useMemo(
-    () => reposOnMachine(repos, machineId, machineViews.length),
-    [repos, machineId, machineViews.length],
-  )
+  const visibleRepos = (
+    () => reposOnMachine(repos, machineId, machineViews.length))()
 
   /**
    * The project this sheet will start in, decided BEFORE it is shown.
@@ -248,7 +206,7 @@ function NewWorkLauncher({
    * top of the list is what the operator would have done by hand.
    */
   const selectedRepo =
-    visibleRepos.find((repo) => repo.path === repoPick) ?? visibleRepos[0] ?? null
+    visibleRepos.find((repo) => repoPick !== null && machinePathsEqual(repo.path, repoPick)) ?? visibleRepos[0] ?? null
   const onlyOneRepo = visibleRepos.length === 1
 
   /**
@@ -366,10 +324,10 @@ function NewWorkLauncher({
 
   // The shell rides at the END of the list: it is the escape hatch, not a peer
   // of the models above it.
-  const modelOptions: CatalogOption[] = [
+  const modelOptions = useMemo<CatalogOption[]>(() => [
     ...allConnectorModelOptions(catalog, served),
     { value: SHELL_PICK, label: 'Shell', group: 'No agent' },
-  ]
+  ], [catalog, served])
   /**
    * A REMEMBERED PICK THE MACHINE NO LONGER OFFERS FALLS BACK TO AUTO.
    *
@@ -647,14 +605,13 @@ function NewWorkLauncher({
         ) : (
           <View style={styles.list}>
             {visibleRepos.map((repo, i) => {
-              const used = lastUsedByRepo.get(repo.path)
               return (
                 <PressableScale
                   key={repo.path}
                   accessibilityRole="button"
                   accessibilityLabel={repo.name}
-                  accessibilityState={{ selected: repo.path === selectedRepo?.path }}
-                  aria-pressed={repo.path === selectedRepo?.path}
+                  accessibilityState={{ selected: !!selectedRepo && machinePathsEqual(repo.path, selectedRepo.path) }}
+                  aria-pressed={!!selectedRepo && machinePathsEqual(repo.path, selectedRepo.path)}
                   onPress={() => {
                     setRepoPick(repo.path)
                     setStep('launch')
@@ -673,13 +630,9 @@ function NewWorkLauncher({
                     <Text style={styles.rowTitle} numberOfLines={1}>
                       {repo.name}
                     </Text>
-                    <Text style={styles.rowSub} numberOfLines={1}>
-                      {used
-                        ? `last used ${relativeTime(new Date(used).toISOString(), Date.now())}`
-                        : 'not used yet'}
-                    </Text>
+                    <ProjectUsage path={repo.path} picker={picker} />
                   </View>
-                  {repo.path === selectedRepo?.path ? (
+                    {selectedRepo && machinePathsEqual(repo.path, selectedRepo.path) ? (
                     <Text style={styles.check}>✓</Text>
                   ) : (
                     <Icon as={ChevronRight} size={15} color={color.textMicro} />
@@ -692,7 +645,7 @@ function NewWorkLauncher({
       ) : null}
     </BottomSheet>
   )
-}
+})
 
 /**
  * The model list, with a filter once it is long enough to scroll past what a

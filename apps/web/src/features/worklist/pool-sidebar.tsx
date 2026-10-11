@@ -1,8 +1,9 @@
+import { here, omitGone } from '@podium/client-graph/lookup'
 import { sidebarView } from '@podium/client-graph/worklist/sidebar'
 import type { SessionView } from '@podium/client-core/session-values'
 import { relativeTime } from '@podium/client-core/focus'
 import type { Store } from '@podium/client-core/react'
-import { shallowEqual } from '@podium/client-core/store'
+import { shallowEqual } from '@podium/client-core/shallow-equal'
 import {
   type IssueNavigationModel,
   issueClosedFoldAt,
@@ -11,11 +12,12 @@ import {
 } from '@podium/client-core/values'
 import type { MobxPool } from '@podium/client-graph'
 import { LOADING } from '@podium/client-graph/loading'
-import { compareStructural, computed, observer } from '@podium/client-graph/react'
+import { compareStructural, computed, observer, WorklistProvider, useWorklistModel } from '@podium/client-graph/react'
+import { worklistView } from '@podium/client-graph/worklist/view-model'
 import type { SliceWorktree } from '@podium/client-graph/shared/slice-types'
 import type { SidebarSections, SidebarState } from '@podium/client-graph/worklist/sidebar'
 import type { SidebarRowValues } from '@podium/client-graph/worklist/sidebar-row'
-import { asIssueId, type SessionId } from '@podium/model/browser'
+import { asIssueId, machinePathKey, machinePathsEqual, type SessionId } from '@podium/model/browser'
 import * as m from 'motion/react-m'
 import {
   type AnimationEvent,
@@ -26,9 +28,11 @@ import {
   memo,
   type PointerEvent,
   type ReactNode,
+  type RefObject,
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -49,15 +53,15 @@ import { AddRepositoryButton, NewTaskRow, StartFirstTaskRow } from './new-task-r
 import {
   navigationIssue,
   poolIssueDisplay,
-  poolIssueHaystack,
-  poolIssuePaint,
+  worklistIssueHaystack,
+  sidebarExitSnapshot,
   poolIssueRow,
   poolSessionPaint,
   poolWorktreeRow,
 } from './pool-row-data'
 import { MAX_ROW_SHORTCUTS, useRowShortcuts } from './row-shortcuts'
 import { PanelRow, useCollapsedKeys } from './sidebar-common'
-import { UnifiedIssueRow } from './UnifiedIssueRow'
+import { UnifiedIssueRow, WorklistIssueRow } from './UnifiedIssueRow'
 import { UnifiedWorktreeRow } from './UnifiedWorktreeRow'
 import { type PoolWorkActions, usePoolUnifiedWork } from './use-pool-unified-work'
 import { useRowDrag } from './useRowDrag'
@@ -66,6 +70,7 @@ import { normalizeWorkQuery } from './work-filter'
 import {
   ClosedIssueFold,
   FoldedWorkRow,
+  WorklistFoldedRow,
   FoldPanel,
   foldedMarker,
   PinnedSectionLabel,
@@ -81,6 +86,7 @@ import {
   WorkSearchField,
 } from './work-search'
 import { WorklistMotion } from './worklist-motion'
+import { WorklistWindow } from './worklist-window'
 
 type Slot = {
   kind: 'issue' | 'worktree'
@@ -90,6 +96,10 @@ type Slot = {
   groupLabel: string
 }
 type Item = RowTransitionItem<Slot>
+const itemKey = (item: Item) => item.key
+const itemDragId = (item: Item) =>
+  item.value.kind === 'issue' && item.phase !== 'exiting' ? item.value.id : undefined
+const NO_DRAG_ROWS: readonly string[] = []
 const selectLayout = (s: Store) => ({
   projectOrder: s.sidebarSettings.repoOrder,
   pinnedRepos: s.pins.repos,
@@ -101,7 +111,7 @@ export function usePoolLayoutState(): SidebarState {
   return useMemo(() => layout, [layout])
 }
 
-function slotsFor(sections: SidebarSections): RowTransitionTarget<Slot>[] {
+function slotsFor(sections: SidebarSections, orderByScope?: Map<string, readonly string[]>): RowTransitionTarget<Slot>[] {
   const slots: RowTransitionTarget<Slot>[] = []
   const add = (
     id: string,
@@ -117,6 +127,7 @@ function slotsFor(sections: SidebarSections): RowTransitionTarget<Slot>[] {
     })
   for (const id of sections.pinnedIds) add(id, 'issue', 'pinned', 'pinned', 'Pinned')
   for (const band of sections.bands) {
+    orderByScope?.set(`group:${band.key}`, band.rowIds)
     for (const id of band.rowIds) add(id, 'issue', 'open', band.key, band.label)
     for (const id of band.worktreeIds) add(id, 'worktree', 'open', band.key, band.label)
     for (const id of band.snoozedIds) add(id, 'issue', 'snoozed', band.key, band.label)
@@ -129,9 +140,9 @@ function matches(pool: MobxPool, slot: Slot, needle: string): boolean {
   if (!needle) return true
   if (slot.kind === 'issue') {
     const value = sidebarView(pool).row(slot.id)
-    return value !== undefined && value !== LOADING && poolIssueHaystack(value).includes(needle)
+    return value !== undefined && value !== LOADING && worklistIssueHaystack(value).includes(needle)
   }
-  const value = pool.row('worktree', slot.id) as SliceWorktree | typeof LOADING | undefined
+  const value = omitGone(pool.row('worktree', slot.id)) as SliceWorktree | typeof LOADING | undefined
   return (
     value !== undefined &&
     value !== LOADING &&
@@ -141,7 +152,7 @@ function matches(pool: MobxPool, slot: Slot, needle: string): boolean {
 
 const PoolEviction = observer(function PoolEviction({ pool }: { pool: MobxPool }) {
   const clear = useRuntimeSelector((s) => s.setSelectedIssueId)
-  const evicted = sidebarView(pool).selectionEvicted()
+  const evicted = sidebarView(pool).selectionGone()
   useEffect(() => {
     if (evicted) clear(null)
   }, [evicted, clear])
@@ -149,8 +160,11 @@ const PoolEviction = observer(function PoolEviction({ pool }: { pool: MobxPool }
 })
 
 export const PoolSidebarUnified = observer(function PoolSidebarUnified(): JSX.Element {
+  const scrollRef = useRef<HTMLDivElement | null>(null)
   const pool = useWorklistPool()
   const state = usePoolLayoutState()
+  const model = pool ? worklistView(pool) : null
+  useEffect(() => { model?.setLayout(state) }, [model, state])
   const input = useWorkFilterState()
   const needle = normalizeWorkQuery(input.deferredQuery)
   const count = useMemo(
@@ -173,7 +187,7 @@ export const PoolSidebarUnified = observer(function PoolSidebarUnified(): JSX.El
     [pool, state, needle],
   ).get()
   return (
-    <>
+    <WorklistProvider model={model}>
       <NewTaskRow />
       <WorkSearchField
         filter={{ ...input, ...count }}
@@ -185,19 +199,30 @@ export const PoolSidebarUnified = observer(function PoolSidebarUnified(): JSX.El
         }
       />
       <div
+        ref={scrollRef}
         data-testid="work-scroll"
+        style={{ overflowAnchor: 'none' }}
         className="scroll-none flex min-h-0 flex-1 flex-col overflow-x-clip overflow-y-auto pb-2.5"
       >
-        <PoolWorkSections query={input.deferredQuery} />
+        <PoolWorkSections query={input.deferredQuery} scrollRef={scrollRef} />
       </div>
       <MobilePromoCard />
-    </>
+    </WorklistProvider>
   )
 })
 
-export function PoolWorkSections({ query = '' }: { query?: string }): JSX.Element | null {
+export function PoolWorkSections({
+  query = '',
+  scrollRef,
+}: {
+  query?: string
+  scrollRef?: RefObject<HTMLElement | null>
+}): JSX.Element | null {
   const pool = useWorklistPool()
-  return pool ? <ObservedPoolWorkSections pool={pool} query={query} /> : null
+  const fallbackScroll = useRef<HTMLElement | null>(null)
+  return pool ? (
+    <ObservedPoolWorkSections pool={pool} query={query} scrollRef={scrollRef ?? fallbackScroll} />
+  ) : null
 }
 
 const ObservedClosedIssueFold = observer(ClosedIssueFold<Item>)
@@ -220,26 +245,33 @@ const MemoPanelRow = memo(
 const ObservedPoolWorkSections = observer(function ObservedPoolWorkSections({
   pool,
   query,
+  scrollRef,
 }: {
   pool: MobxPool
   query: string
+  scrollRef: RefObject<HTMLElement | null>
 }): JSX.Element {
   const state = usePoolLayoutState()
   const actions = usePoolUnifiedWork(pool)
-  const sections = sidebarView(pool).sections(state)
+  const model = useWorklistModel() ?? worklistView(pool)
+  const sections = model.sections(state)
   const stableSlots = useRef(new Map<string, Slot>())
-  const targets = useMemo(() => {
-    const next = slotsFor(sections).map((target) => {
+  const { targets, slotById, orderByScope } = useMemo(() => {
+    const slotById = new Map<string, Slot>()
+    const orderByScope = new Map<string, readonly string[]>()
+    orderByScope.set('pinned', sections.pinnedIds)
+    const next = slotsFor(sections, orderByScope).map((target) => {
       const key = `${target.key}:${target.placement}`
       const previous = stableSlots.current.get(key)
       const value = previous && compareStructural(previous, target.value) ? previous : target.value
       stableSlots.current.set(key, value)
+      slotById.set(value.id, value)
       return { ...target, value }
     })
     const keys = new Set(next.map((target) => `${target.key}:${target.placement}`))
     for (const key of stableSlots.current.keys())
       if (!keys.has(key)) stableSlots.current.delete(key)
-    return next
+    return { targets: next, slotById, orderByScope }
   }, [sections])
   const { items, settle, discardExit } = useRowTransitions(targets)
   const reduceMotion = useReducedMotion()
@@ -250,6 +282,22 @@ const ObservedPoolWorkSections = observer(function ObservedPoolWorkSections({
   const [collapsed, toggle] = useCollapsedKeys(keys)
   const needle = normalizeWorkQuery(query)
   const filtering = needle.length > 0
+  const selectedId = useRuntimeSelector((s) => s.selectedIssueId)
+  const revealedSelection = useRef<string | null>(null)
+  useEffect(() => {
+    if (!selectedId) {
+      revealedSelection.current = null
+      return
+    }
+    if (revealedSelection.current === selectedId) return
+    const selected = slotById.get(selectedId)
+    if (!selected) return
+    revealedSelection.current = selectedId
+    const key =
+      selected.lane === 'pinned' ? PINNED_FOLD_KEY : projectFoldKey(selected.groupKey)
+    if (collapsed.has(key)) toggle(key)
+    // Selection is the reveal request; folding the current selection stays folded.
+  }, [selectedId, slotById, collapsed, toggle])
   const search = useMemo(
     () =>
       computed(
@@ -271,12 +319,13 @@ const ObservedPoolWorkSections = observer(function ObservedPoolWorkSections({
     const value = sidebarView(pool).row(id)
     return value === undefined || value === LOADING ? undefined : value
   }
-  const { startDrag, dragging } = useRowDrag({
+  const { startDrag, dragging, draggedId } = useRowDrag({
+    virtualOrder: (scope) => orderByScope.get(scope) ?? NO_DRAG_ROWS,
     allowedTargets: (scope, id) => {
       const value = issue(id)
       return scope === 'pinned'
         ? value
-          ? [`group:${value.issue.repoId ?? value.issue.repoPath}`]
+          ? [`group:${value.issue.repoId ?? machinePathKey(value.issue.repoPath)}`]
           : []
         : scope.startsWith('group:')
           ? ['pinned']
@@ -335,7 +384,7 @@ const ObservedPoolWorkSections = observer(function ObservedPoolWorkSections({
       id,
       activate: () => {
         const value = issue(id)
-        if (value?.draftAgentOnly && value.firstSessionId)
+        if (value?.sessionOnlyDraft && value.firstSessionId)
           actions.selectPanelForIssue(id, value.firstSessionId as SessionId)
         else actions.selectIssue(id)
       },
@@ -412,6 +461,24 @@ const ObservedPoolWorkSections = observer(function ObservedPoolWorkSections({
           (row) => row.value.groupKey === item.value.groupKey && row.value.lane === 'closed',
         ),
       })
+  const windowRows = (
+    rows: readonly Item[],
+    render = renderRow,
+    dragScope?: string,
+    estimateSize = 50,
+  ) => (
+    <WorklistWindow
+      rows={rows}
+      rowKey={itemKey}
+      renderRow={render}
+      scrollRef={scrollRef}
+      selectedKey={selectedId ? `issue:${selectedId}` : null}
+      draggingKey={draggedId ? `issue:${draggedId}` : null}
+      dragScope={dragScope}
+      dragId={itemDragId}
+      estimateSize={estimateSize}
+    />
+  )
   if (items.length === 0 && sections.bands.length === 0)
     return (
       <>
@@ -444,12 +511,8 @@ const ObservedPoolWorkSections = observer(function ObservedPoolWorkSections({
             collapsed={collapsed.has(PINNED_FOLD_KEY)}
             onToggle={() => toggle(PINNED_FOLD_KEY)}
           />
-          <FoldPanel
-            open={!collapsed.has(PINNED_FOLD_KEY)}
-            testId="pinned-section-rows"
-            dragScope="pinned"
-          >
-            {pinned.map((item) => renderRow(item))}
+          <FoldPanel open={!collapsed.has(PINNED_FOLD_KEY)} testId="pinned-section-rows">
+            {windowRows(pinned, renderRow, 'pinned')}
           </FoldPanel>
         </m.div>
       )}
@@ -476,15 +539,13 @@ const ObservedPoolWorkSections = observer(function ObservedPoolWorkSections({
           />
           <FoldPanel
             open={!collapsed.has(band.foldKey)}
-            retain
             testId={band.startFirstTask ? `project-group-empty:${band.key}` : 'project-group-rows'}
-            dragScope={band.startFirstTask ? undefined : `group:${band.key}`}
           >
             {band.startFirstTask ? (
               <StartFirstTaskRow repoPath={band.repoPath} />
             ) : (
               <>
-                {band.live.map((item) => renderRow(item))}
+                {windowRows(band.live, renderRow, `group:${band.key}`)}
                 {band.snoozed.length > 0 && (
                   <m.div
                     layout="position"
@@ -496,6 +557,12 @@ const ObservedPoolWorkSections = observer(function ObservedPoolWorkSections({
                       rows={band.snoozed}
                       renderRow={renderRow}
                       settleTransition={settle}
+                      revealKey={
+                        band.snoozed.some((item) => item.value.id === selectedId)
+                          ? selectedId
+                          : null
+                      }
+                      renderRows={(rows, render) => windowRows(rows, render, undefined, 26)}
                     />
                   </m.div>
                 )}
@@ -512,7 +579,7 @@ const ObservedPoolWorkSections = observer(function ObservedPoolWorkSections({
                       issueForRow={(item) => {
                         const value = issue(item.value.id)
                         return value
-                          ? poolIssueRow(value)
+                          ? { kind: 'issue', issue: value.issue as unknown as IssueNavigationModel, sessions: value.sessions as unknown as SessionView[], activityAt: value.visibleActivityAt }
                           : {
                               kind: 'issue',
                               issue: {
@@ -524,6 +591,10 @@ const ObservedPoolWorkSections = observer(function ObservedPoolWorkSections({
                             }
                       }}
                       onArchive={archive}
+                      revealKey={
+                        band.closed.some((item) => item.value.id === selectedId) ? selectedId : null
+                      }
+                      renderRows={(rows, render) => windowRows(rows, render, undefined, 26)}
                     />
                   </m.div>
                 )}
@@ -611,82 +682,28 @@ const PoolMotionRow = observer(function PoolMotionRow({
   openMenu: (id: string, event: MouseEvent) => void
 }): JSX.Element | null {
   const { id, kind, lane } = item.value
+  const worklist = useWorklistModel() ?? worklistView(pool)
+  const companion = kind === 'issue' ? worklist.knownRow(id) : undefined
   const folded = lane === 'closed' || lane === 'snoozed'
   const visible = usePanelVisible()
-  const draw = useMemo(
-    () =>
-      computed<{
-        value: SidebarRowValues | typeof LOADING | undefined
-        now: number
-        paint: unknown
-      }>(
-        () => {
-          const value = kind === 'issue' ? sidebarView(pool).row(id) : undefined
-          const now = pool.clock.trackedNow()
-          let paint: unknown
-          if (value !== undefined && value !== LOADING) {
-            if (folded) {
-              // A folded age observes clock ticks, but publishes only a changed word.
-              const issue = navigationIssue(value.issue)
-              const stamp = lane === 'closed' ? issueClosedFoldAt(issue) : issue.updatedAt
-              paint = {
-                seq: issue.seq,
-                ref: issue.displayRef,
-                title: issue.title,
-                marker: foldedMarker(issue, lane as 'closed' | 'snoozed', now),
-                ago: stamp ? relativeTime(stamp, now) : null,
-              }
-            } else paint = poolIssuePaint(value)
-          } else paint = value
-          return { value, now, paint }
-        },
-        { equals: (a, b) => compareStructural(a.paint, b.paint) },
-      ),
-    [pool, id, kind, folded, lane],
-  )
-  // A visited group keeps its DOM and lazy projection across folds. Hidden
-  // changes only invalidate the projection; equal paint on reveal preserves
-  // the leaf's props without rebuilding unchanged rows.
-  const lastDraw = useMemo(
-    () => ({ value: undefined as ReturnType<typeof draw.get> | undefined }),
-    [draw],
-  )
-  const readDraw = useCallback(() => {
-    const next = draw.get()
-    const previous = lastDraw.value
-    // Folded clock words are in paint; open-row timers own their visible clock.
-    if (previous && compareStructural(previous.paint, next.paint)) return previous
-    lastDraw.value = next
-    return next
-  }, [draw, lastDraw])
-  const paint = useWorklistPoolProjection(readDraw, undefined, visible, true) ?? {
-    value: LOADING,
-    now: 0,
-    paint: LOADING,
-  }
-  const fresh = paint.value
+  const fresh = companion?.ready === 'ready' ? companion : companion?.ready
+  const now = 0
+  // The existing exit snapshot retains the final paint after archive or eviction.
   const previous = useRef<SidebarRowValues | undefined>(undefined)
-  if (fresh !== undefined && fresh !== LOADING) previous.current = fresh
-  const value = fresh === undefined && item.phase === 'exiting' ? previous.current : fresh
-  const draftPane = useRuntimeSelector(
-    (s) =>
-      visible &&
-      value !== undefined &&
-      value !== LOADING &&
-      value.draftAgentOnly &&
-      s.paneA === value.firstSessionId,
-  )
-  const active = visible && kind === 'issue' && pool.selection.has(id)
-  const now = paint.now
+  // Retain the last committed paint. Snapshot-only stored fields must not
+  // become live dependencies of the row observer.
+  useLayoutEffect(() => {
+    if (fresh !== undefined && fresh !== LOADING) previous.current = sidebarExitSnapshot(fresh)
+  })
+  const snapshot = fresh === undefined && item.phase === 'exiting' ? previous.current : undefined
+  const draftOnly = fresh && fresh !== LOADING ? fresh.sessionOnlyDraft : snapshot?.draftAgentOnly
+  const firstSessionId = fresh && fresh !== LOADING ? fresh.firstSessionId : snapshot?.firstSessionId
+  const draftPane = useRuntimeSelector(s => visible && draftOnly === true && s.paneA === firstSessionId)
+  const active = visible && companion?.selected === true
   const arriving = animate && item.phase === 'entering'
   const exiting = item.phase === 'exiting'
-  const draggable =
-    kind === 'issue' &&
-    !exiting &&
-    !filtering &&
-    value !== undefined &&
-    value !== LOADING &&
-    !value.deferred
+  const draggable = kind === 'issue' && !exiting && !filtering && fresh !== undefined &&
+    fresh !== LOADING && !fresh.issue.deferred
   const select = useCallback(() => actions.selectIssue(id), [actions, id])
   const tuck = useCallback(() => {
     void actions.setIssueTucked(id, true)
@@ -705,48 +722,33 @@ const PoolMotionRow = observer(function PoolMotionRow({
     [onGrip],
   )
   const contextMenu = useCallback((event: MouseEvent) => openMenu(id, event), [openMenu, id])
-  const row = useMemo(
-    () => (value !== undefined && value !== LOADING ? poolIssueRow(value) : undefined),
-    [value],
-  )
-  const display = useMemo(
-    () => (value !== undefined && value !== LOADING ? poolIssueDisplay(value) : undefined),
-    [value],
-  )
-  if (kind === 'issue' && value === undefined) return null
-  const inner =
-    kind === 'worktree' ? (
-      <PoolWorktreeRow pool={pool} path={id} actions={actions} />
-    ) : value === LOADING ? (
-      <div data-testid="pool-row-loading" aria-busy="true" className="min-h-12" />
-    ) : value === undefined ? null : folded ? (
-      <MemoFoldedWorkRow
-        issue={navigationIssue(value.issue)}
-        lane={lane as 'closed' | 'snoozed'}
-        now={now}
-        active={active}
-        onSelect={select}
-        onContextMenu={lane === 'closed' ? contextMenu : undefined}
-      />
-    ) : (
-      <UnifiedIssueRow
-        row={row!}
-        display={display}
-        now={now}
-        displayTitle={value.title}
-        progress={value.progress}
-        origin={value.originTick as Parameters<typeof UnifiedIssueRow>[0]['origin']}
-        active={active && (!value.draftAgentOnly || draftPane)}
-        shortcutDigit={digit}
-        resolveMenuData={menuData}
-        onSelectIssue={selectIssue}
-        onSelectPanelForIssue={selectPanel}
-        onOpenIssue={actions.openIssuePage}
-        onRenameIssue={actions.renameIssue}
-        onGripDown={draggable ? grip : undefined}
-        onTuck={value.awaitsTuck ? tuck : undefined}
-      />
-    )
+  const row = snapshot ? poolIssueRow(snapshot) : undefined
+  const display = snapshot ? poolIssueDisplay(snapshot) : undefined
+  if (kind === 'issue' && fresh === undefined && snapshot === undefined) return null
+  const inner = kind === 'worktree' ? (
+    <PoolWorktreeRow pool={pool} path={id} actions={actions} />
+  ) : fresh === LOADING ? (
+    <div data-testid="pool-row-loading" aria-busy="true" className="min-h-12" />
+  ) : folded && fresh ? (
+    <WorklistFoldedRow model={fresh} lane={lane as 'closed' | 'snoozed'} now={now}
+      active={active} onSelect={select} onContextMenu={lane === 'closed' ? contextMenu : undefined} />
+  ) : folded && snapshot ? (
+    <MemoFoldedWorkRow issue={navigationIssue(snapshot.issue)} lane={lane as 'closed' | 'snoozed'}
+      now={now} active={active} onSelect={select} onContextMenu={lane === 'closed' ? contextMenu : undefined} />
+  ) : fresh ? (
+    <WorklistIssueRow model={fresh} now={now} active={active && (!fresh.sessionOnlyDraft || draftPane)}
+      shortcutDigit={digit} resolveMenuData={menuData} onSelectIssue={selectIssue}
+      onSelectPanelForIssue={selectPanel} onOpenIssue={actions.openIssuePage}
+      onRenameIssue={actions.renameIssue} onGripDown={draggable ? grip : undefined}
+      onTuck={fresh.canTuck ? tuck : undefined} />
+  ) : snapshot ? (
+    <UnifiedIssueRow row={row!} display={display} now={now} displayTitle={snapshot.title}
+      progress={snapshot.progress} origin={snapshot.originTick as Parameters<typeof UnifiedIssueRow>[0]['origin']}
+      active={active && (!snapshot.draftAgentOnly || draftPane)} shortcutDigit={digit}
+      resolveMenuData={menuData} onSelectIssue={selectIssue} onSelectPanelForIssue={selectPanel}
+      onOpenIssue={actions.openIssuePage} onRenameIssue={actions.renameIssue}
+      onTuck={snapshot.awaitsTuck ? tuck : undefined} />
+  ) : null
   return (
     <m.div
       layout="position"
@@ -761,10 +763,10 @@ const PoolMotionRow = observer(function PoolMotionRow({
           'opacity-50 transition-opacity duration-150 hover:opacity-80 focus-within:opacity-80',
       )}
       style={
-        arriving && value !== undefined && value !== LOADING
+        arriving && fresh !== undefined && fresh !== LOADING
           ? ({
               '--arrive-tint': issueColorHex(
-                value.issue.color as Parameters<typeof issueColorHex>[0],
+                fresh.issue.color as Parameters<typeof issueColorHex>[0],
               ),
             } as CSSProperties)
           : undefined
@@ -820,54 +822,11 @@ const PoolWorktreeRow = observer(function PoolWorktreeRow({
 }) {
   const visible = usePanelVisible()
   const state = useRuntimeSelector((s) => {
-    const active = visible && s.selectedIssueId === null && s.selectedWorktree === path
+    const active = visible && s.selectedIssueId === null && s.selectedWorktree != null && machinePathsEqual(s.selectedWorktree, path)
     return { selectedWorktree: active ? path : null, paneA: active ? s.paneA : null }
   }, shallowEqual)
-  const projection = useMemo(
-    () =>
-      computed(() => sidebarView(pool).worktree(path, state), {
-        equals: (a, b) =>
-          compareStructural(
-            a && {
-              worktree: {
-                path: a.worktree.path,
-                repoName: a.worktree.repoName,
-                branch: a.worktree.branch,
-              },
-              active: a.active,
-              issues: a.issues.map((i) => ({
-                id: i.id,
-                displayRef: i.displayRef,
-                archived: i.archived,
-                deletedAt: i.deletedAt,
-              })),
-              visible: a.visible.map((s) => s.sessionId),
-              stale: a.stale.map((s) => s.sessionId),
-            },
-            b && {
-              worktree: {
-                path: b.worktree.path,
-                repoName: b.worktree.repoName,
-                branch: b.worktree.branch,
-              },
-              active: b.active,
-              issues: b.issues.map((i) => ({
-                id: i.id,
-                displayRef: i.displayRef,
-                archived: i.archived,
-                deletedAt: i.deletedAt,
-              })),
-              visible: b.visible.map((s) => s.sessionId),
-              stale: b.stale.map((s) => s.sessionId),
-            },
-          ),
-      }),
-    [pool, path, state],
-  )
-  const read = useCallback(() => projection.get(), [projection])
-  const value = useWorklistPoolProjection(read, undefined, visible, true)
-  const now = useRef(0)
-  if (visible) now.current = pool.clock.trackedNow()
+  const entity = here(pool.model('worktree', path))
+  const model = entity ? worklistView(pool).tree(entity) : undefined
   const select = useCallback(() => actions.selectWorktree(path), [actions, path])
   const panel = useCallback((sid: SessionId) => actions.selectPanel(path, sid), [actions, path])
   const renderSession = useCallback(
@@ -885,15 +844,13 @@ const PoolWorktreeRow = observer(function PoolWorktreeRow({
     ),
     [pool, actions, path],
   )
-  if (!value) return null
+  if (!model || (!model.rosterIds.length && model.pending === 0)) return null
   return (
     <UnifiedWorktreeRow
-      row={poolWorktreeRow(value)}
-      issues={value.issues as unknown as IssueNavigationModel[]}
-      active={value.active}
+      model={model}
+      active={model.active(state)}
       paneA={state.paneA}
-      now={now.current}
-      partition={{ visible: value.visible as SessionView[], stale: value.stale as SessionView[] }}
+      now={0}
       renderSession={renderSession}
       onSelect={select}
       onSelectPanel={panel}
@@ -921,7 +878,7 @@ const PoolPanelRow = observer(function PoolPanelRow({
   const visible = usePanelVisible()
   const projection = useMemo(
     () =>
-      computed(() => pool.row('session', id) as SessionView | typeof LOADING | undefined, {
+      computed(() => omitGone(pool.row('session', id)) as SessionView | typeof LOADING | undefined, {
         equals: (a, b) =>
           compareStructural(
             a !== undefined && a !== LOADING ? poolSessionPaint(a) : a,

@@ -1,4 +1,4 @@
-import { referenceState } from '@podium/client-graph/diagnostics/reference-state'
+import { referenceState } from '../../../../../tests/worklist/diagnostics/reference-state'
 // @vitest-environment happy-dom
 
 import type { ClientRuntime } from '@podium/client-core/engine'
@@ -6,14 +6,14 @@ import { readRuntimeStoreStats, storeStats } from '@podium/client-core/perf'
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider, useStoreHandle } from '@podium/client-core/react'
 import { createMemoryRouterWindow } from '@podium/client-core/router'
-import { checkSuperagent } from '@podium/client-graph/diagnostics/superagent-check'
+import { checkSuperagent } from '../../../../../tests/worklist/diagnostics/superagent-check'
 import { asUserId } from '@podium/model/browser'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DockHeaderSlotProvider } from '@/app/DockHeaderSlot'
 import { attachWorklistPool, useWorklistPool } from '@/app/store-worklist-pool'
 import { ConciergeButton } from './ConciergeButton'
-import { createSuperagentFixture } from './fixture'
+import { createSuperagentFixture } from '../../../test/superagent/fixture'
 import { SuperagentView } from './SuperagentView'
 
 // The conversation is POD-5173's separately allocated surface. This proof

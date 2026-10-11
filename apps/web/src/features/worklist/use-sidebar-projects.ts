@@ -1,11 +1,13 @@
+import { omitGone } from '@podium/client-graph/lookup'
 import { sidebarView } from '@podium/client-graph/worklist/sidebar'
 import type { Store } from '@podium/client-core/react'
 import type { SessionView } from '@podium/client-core/session-values'
-import { shallowEqual } from '@podium/client-core/store'
+import { shallowEqual } from '@podium/client-core/shallow-equal'
 import type { SidebarProject, SidebarSections } from '@podium/client-core/values'
 import type { LOADING, MobxPool } from '@podium/client-graph'
 import type { SliceWorktree } from '@podium/client-graph/shared/slice-types'
 import type { SidebarState } from '@podium/client-graph/worklist/sidebar'
+import { machinePathsEqual } from '@podium/model/browser'
 
 import { useCallback } from 'react'
 import { useRuntimeSelector } from '@/app/store'
@@ -42,7 +44,7 @@ export function useSidebarProjectSections(): SidebarSections {
   const read = useCallback(
     (pool: MobxPool): SidebarSections => {
       const lanes = [...pool.tables.worktree.keys()].flatMap((path) => {
-        const row = pool.row('worktree', path) as SliceWorktree | typeof LOADING | undefined
+        const row = omitGone(pool.row('worktree', path)) as SliceWorktree | typeof LOADING | undefined
         return row && typeof row === 'object' ? [row] : []
       })
       const worktrees = lanes.map((lane) => ({
@@ -51,7 +53,7 @@ export function useSidebarProjectSections(): SidebarSections {
         issues: [],
         sessions: [...pool.graph.many('worktree', String(lane['path']), 'sessions')].flatMap(
           (id) => {
-            const row = pool.row('session', id)
+            const row = omitGone(pool.row('session', id))
             return row && typeof row === 'object' ? [row as unknown as SessionView] : []
           },
         ),
@@ -59,7 +61,7 @@ export function useSidebarProjectSections(): SidebarSections {
       const projects = sidebarView(pool).sections(layout).bands.flatMap((band) => {
         const lane = lanes.find(
           (row) =>
-            row['projectRoot'] && band.aliases.includes(String(row['repoId'] ?? row['repoPath'])),
+            row['projectRoot'] && band.aliases.some(alias => machinePathsEqual(alias, String(row['repoId'] ?? row['repoPath']))),
         )
         return lane
           ? [
@@ -69,16 +71,16 @@ export function useSidebarProjectSections(): SidebarSections {
                 ...(lane['repoId'] ? { repoId: lane['repoId'] } : {}),
                 worktrees: worktrees.filter(
                   (tree) =>
-                    tree.repoPath === band.repoPath && !layout.pinnedWorktrees?.includes(tree.path),
+                    machinePathsEqual(tree.repoPath, band.repoPath) && !layout.pinnedWorktrees?.some(path => machinePathsEqual(path, tree.path)),
                 ),
               },
             ]
           : []
       }) as SidebarSections['repos']
       return {
-        pinnedRepos: projects.filter((repo) => layout.pinnedRepos?.includes(repo.path)),
-        repos: projects.filter((repo) => !layout.pinnedRepos?.includes(repo.path)),
-        pinnedWorktrees: worktrees.filter((tree) => layout.pinnedWorktrees?.includes(tree.path)),
+        pinnedRepos: projects.filter((repo) => layout.pinnedRepos?.some(path => machinePathsEqual(path, repo.path))),
+        repos: projects.filter((repo) => !layout.pinnedRepos?.some(path => machinePathsEqual(path, repo.path))),
+        pinnedWorktrees: worktrees.filter((tree) => layout.pinnedWorktrees?.some(path => machinePathsEqual(path, tree.path))),
       }
     },
     [layout],

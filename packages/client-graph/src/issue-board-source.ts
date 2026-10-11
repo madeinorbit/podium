@@ -1,39 +1,37 @@
-import { countIssueBoard } from '@podium/client-core/perf'
+import { omitGone } from './lookup'
+import { headerView } from './header-views'
+import { keyedComputed } from '@podium/mobx-helpers'
+import { isFinished } from './shared/predicates'
 import type { IssueViewModel } from '@podium/client-core/replica'
 import type { SessionView } from '@podium/client-core/session-values'
 import {
-  confirmedWorkingAgentCount,
   filterBoardIssues,
   issueIsActionable,
   sessionNeedsHuman,
   sessionPresentOnTask,
 } from '@podium/client-core/values'
-import { keyedComputed } from '@podium/mobx-helpers'
-import { asIssueId, asSessionId, CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS, ISSUE_STAGES, issueStatusOf, machinePathBasename } from '@podium/model/browser'
+import { asIssueId, asSessionId, issueStatusOf, machinePathBasename, machinePathKey } from '@podium/model/browser'
 import {
   compareStructural,
   observable,
   observe,
   runInAction,
 } from 'mobx'
-import { headerView } from './header-views'
 import { createBoardLayout } from './issue-board-layout'
 import {
   BOARD_EXPLORER_TABS,
-  type BoardCardData,
   type BoardCatalog,
   type BoardColumnOptions,
   type BoardExplorerTab,
-  type BoardOptions,
   type BoardQuery,
   ISSUE_BOARD_SUMMARIES,
   type IssueBoardSourceRows,
   type PoolExplorerData,
 } from './issue-board-schema'
+import { inBoardScope } from './issue-board-cards'
 import { createIssueExplorer } from './issue-explorer'
 import type { MobxPool } from './pool'
 import { createQueryResult } from './query-result'
-import { isFinished } from './shared/predicates'
 import { defineSource, type PoolSource } from './source-registry'
 import { LOADING, type Loaded } from './worklist/rollup'
 
@@ -102,15 +100,15 @@ export function createIssueBoardSource(
     return cache(key, read) as T
   }
   function facts(id: string): Loaded<IssueViewModel> {
-    countIssueBoard('factReads')
+
     // Observed counts and eligibility share resident scalar facts. Cold
     // facts remain demand-owned by the query's addressed computations.
     return pool.tables.issue.has(id) ? memo(`facts:${id}`, () => readFacts(id)) : readFacts(id)
   }
   function readFacts(id: string): Loaded<IssueViewModel> {
-    const row = pool.row('issue', id, 'summary-fields')
+    const row = omitGone(pool.row('issue', id, 'summary-fields'))
     if (!row || row === LOADING) return row
-    const raw = row as Record<string, unknown>
+    const raw = row as unknown as Record<string, unknown>
     // Cold input already IS the declared summary. Picking every field again
     // allocates dozens of pairs per historical candidate. Resident facts keep
     // only the declared fields, so no document is retained by this index.
@@ -118,7 +116,7 @@ export function createIssueBoardSource(
       ? Object.fromEntries(ISSUE_BOARD_SUMMARIES.issue.map((key) => [key, raw[key]]))
       : raw
     const repoId = pool.graph.one('issue', id, 'repo')
-    const repo = repoId ? (pool.row('repo', repoId) as Loaded<{ prefix?: string }>) : undefined
+    const repo = repoId ? (omitGone(pool.row('repo', repoId)) as Loaded<{ prefix?: string }>) : undefined
     if (repo === LOADING) return LOADING
     const prefix = repo?.prefix
     const deadline = Date.parse((raw.deferUntil as string) ?? '')
@@ -141,29 +139,8 @@ export function createIssueBoardSource(
       worktreePath: raw.worktreePath ?? null,
     } as IssueViewModel
   }
-  function scoped(
-    row: IssueViewModel,
-    agents: boolean,
-    liveParents = false,
-    id: string = row.id,
-  ): boolean {
-    if (row.isDraftVessel && !row.deletedAt) return false
-    if (agents || row.deletedAt || row.audience !== 'agent') return true
-    const seen = new Set([id])
-    let parent = pool.graph.one('issue', id, 'treeParent')
-    while (parent && !seen.has(parent)) {
-      seen.add(parent)
-      const value = pool.queries.issueScope(parent)
-      if (
-        !value ||
-        (value.draft && !value.deleted) ||
-        (liveParents && (value.archived || value.deleted))
-      )
-        return false
-      if (value.deleted || !value.agent) return true
-      parent = pool.graph.one('issue', parent, 'treeParent')
-    }
-    return false
+  function scoped(row: IssueViewModel, agents: boolean, liveParents = false, id: string = row.id): boolean {
+    return inBoardScope(pool, row, id, agents, liveParents)
   }
   function roster(id: string) {
     let result = rosters.get(id)
@@ -176,7 +153,7 @@ export function createIssueBoardSource(
         read: (sid) =>
           pool.graph.isCollapsed('session', sid)
             ? undefined
-            : (pool.row('session', sid, 'summary') as Loaded<SessionView>),
+            : (omitGone(pool.row('session', sid, 'summary')) as Loaded<SessionView>),
         matches: [
           (seat) => !seat.archived && sessionNeedsHuman(seat),
           (seat) => !seat.archived && seat.issueId === id && sessionPresentOnTask(seat),
@@ -190,17 +167,6 @@ export function createIssueBoardSource(
   }
   function sessions(id: string): Loaded<SessionView[]> {
     return frame.disposed ? LOADING : roster(id).get()
-  }
-  function cardSessions(id: string): Loaded<SessionView[]> {
-    return memo(`visibleSessions:${id}`, () => {
-      const seats = pool.queries.project({ kind: 'commandIssueSessions', issueId: id,
-        archived: false, includeShells: true }, `IssueBoard@sessions:${id}`, sid =>
-        pool.graph.isCollapsed('session', sid) ? undefined
-          : pool.row('session', sid, 'summary') as Loaded<SessionView>)
-      if (!seats || seats === LOADING) return seats
-      return seats.slice().sort((a, b) => pool.graph.orderKey('session', a.sessionId)
-        .localeCompare(pool.graph.orderKey('session', b.sessionId)))
-    })
   }
   function actionable(row: IssueViewModel): boolean {
     if (row.archived || row.deletedAt || isFinished(row)) return false
@@ -249,7 +215,7 @@ export function createIssueBoardSource(
   }
   const catalogEntry = keyedComputed('IssueBoard.catalogEntry', (key: string) => {
     const [id, agents] = JSON.parse(key) as [string, boolean]
-    const row = pool.row('issue', id, 'summary-fields') as Loaded<IssueViewModel>
+    const row = omitGone(pool.row('issue', id, 'summary-fields')) as Loaded<IssueViewModel>
     if (!row || row === LOADING) return row
     const eligible = !row.archived && !row.deletedAt && scoped(row, agents, true, id)
     return { path: row.repoPath, eligible, assignee: eligible ? row.assignee : undefined,
@@ -258,14 +224,14 @@ export function createIssueBoardSource(
   function catalog(agents: boolean): Loaded<BoardCatalog> {
     return memo(`catalog:${agents}`, () => {
       const scope: string[] = [],
-        paths = new Set<string>(),
+        paths = new Map<string, string>(),
         assignees = new Set<string>(),
         labels = new Set<string>()
       const visit = (id: string) => {
         const row = catalogEntry(JSON.stringify([id, agents]))
         if (row === LOADING) return false
         if (!row) return true
-        if (row.path) paths.add(row.path)
+        if (row.path && !paths.has(machinePathKey(row.path))) paths.set(machinePathKey(row.path), row.path)
         if (row.eligible) {
           scope.push(id)
           if (row.assignee) assignees.add(row.assignee)
@@ -281,51 +247,41 @@ export function createIssueBoardSource(
             scope: scope.sort(byId),
             assignees: [...assignees].sort(),
             labels: [...labels].sort(),
-            projectPaths: [...paths].sort((a, b) =>
+            projectPaths: [...paths.values()].sort((a, b) =>
               (machinePathBasename(a) || a).localeCompare(machinePathBasename(b) || b),
             ),
           }
     })
   }
-  function issue(id: string, visible = false): Loaded<IssueViewModel> {
-    return memo(`${visible ? 'visibleRow' : 'row'}:${id}`, () => {
-      countIssueBoard('rowModels')
+  function issue(id: string): Loaded<IssueViewModel> {
+    return memo(`row:${id}`, () => {
+
       const value = facts(id)
       if (!value || value === LOADING) return value
       const childIds = [...pool.graph.many('issue', id, 'treeChildren')].sort(byId)
       let childDoneCount = 0
       for (const childId of childIds) {
-        const row = pool.row('issue', childId, 'summary-fields') as Loaded<{ stage?: string; closedReason?: string | null }>
+        const row = omitGone(pool.row('issue', childId, 'summary-fields')) as Loaded<{ stage?: string; closedReason?: string | null }>
         if (row === LOADING) return LOADING
         if (row && isFinished(row)) childDoneCount++
       }
       const dependents: IssueViewModel['dependents'] = []
       for (const sourceId of [...pool.graph.many('issue', id, 'pageDependents')].sort(byId)) {
-        const row = pool.row('issue', sourceId, 'summary-fields') as Loaded<{
+        const row = omitGone(pool.row('issue', sourceId, 'summary-fields')) as Loaded<{
           deps?: { id: string; type: string }[]
         }>
         if (row === LOADING) return LOADING
         for (const dep of row?.deps ?? [])
           if (dep.id === id) dependents.push({ id: asIssueId(sourceId), type: dep.type })
       }
-      const visibleSeats = visible ? cardSessions(id) : undefined
-      if (visibleSeats === LOADING) return LOADING
-      const memberSessionIds = (visible
-        ? (visibleSeats ?? []).filter(seat => seat.agentKind !== 'shell').map(seat => seat.sessionId)
-        : [...pool.graph.many('issue', id, 'pageSessions')])
-        .sort(byId)
-        .map(asSessionId)
+      const memberSessionIds = [...pool.graph.many('issue', id, 'pageSessions')].sort(byId).map(asSessionId)
       const readAt = pool.readCursor(id) ?? null,
         readTime = Date.parse(readAt ?? '')
       let unread = !Number.isFinite(readTime) || Date.parse(value.updatedAt) > readTime
-      if (visible && !pool.graph.many('issue', id, 'pageSessions')[Symbol.iterator]().next().done) {
-        const activity = pool.visibleInputs.seatSummary?.(id).activity
-        if (activity != null && activity > readTime) unread = true
-      }
       const byPhase: Record<string, number> = {}
       let total = 0
       for (const sid of memberSessionIds) {
-        const seat = pool.row('session', sid, 'summary') as Loaded<SessionView>
+        const seat = omitGone(pool.row('session', sid, 'summary')) as Loaded<SessionView>
         if (seat === LOADING) return LOADING
         if (!seat) continue
         total++
@@ -345,91 +301,6 @@ export function createIssueBoardSource(
         memberSessionIds,
         unread: !value.deletedAt && unread,
         sessionSummary: { total, byPhase },
-      }
-    })
-  }
-  function workingAgents(seats: readonly SessionView[]): number {
-    for (const seat of seats) {
-      if (seat.status !== 'live' || seat.archived || seat.agentKind === 'shell' ||
-        !['working', 'compacting'].includes(seat.agentState?.phase ?? '')) continue
-      const at = Math.max(...[seat.lastActiveAt, seat.agentState?.since, seat.agentState?.stateObservedAt]
-        .map(stamp => Date.parse(stamp ?? '')).filter(Number.isFinite))
-      if (Number.isFinite(at)) pool.clock.passed(at + CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS)
-    }
-    // The count's time value pairs with the exact per-seat expiry deadlines
-    // above, so read it untracked: a minute tick must not wake the card.
-    return confirmedWorkingAgentCount(seats, pool.clock.peekNow())
-  }
-  function progress(id: string) {
-    if (pool.graph.many('issue', id, 'treeChildren')[Symbol.iterator]().next().done) return null
-    return memo(`progress:${id}`, () => {
-      let total = 0,
-        done = 0,
-        liveAgents = 0
-      const seen = new Set([id]),
-        stack = [...pool.graph.many('issue', id, 'treeChildren')]
-      while (stack.length) {
-        const next = stack.pop()!
-        if (seen.has(next)) continue
-        seen.add(next)
-        // Progress needs closure membership and terminal state, never a rich
-        // card's document, labels, reference or presentation fields.
-        const row = pool.row('issue', next, 'summary-fields') as Loaded<IssueViewModel>
-        if (row === LOADING) return LOADING
-        if (!row || row.archived || row.deletedAt || row.isDraftVessel) continue
-        total++
-        if (isFinished(row)) done++
-        const seats = cardSessions(next)
-        if (seats === LOADING) return LOADING
-        liveAgents += workingAgents(seats ?? [])
-        stack.push(...pool.graph.many('issue', next, 'treeChildren'))
-      }
-      return total ? { total, done, liveAgents } : null
-    })
-  }
-  function card(options: { id: string; now?: number; agents?: boolean }): Loaded<BoardCardData> {
-    return memo(`card:${JSON.stringify({ id: options.id, agents: options.agents ?? false })}`, () => {
-      countIssueBoard('cards')
-      const row = issue(options.id, true),
-        roster = cardSessions(options.id)
-      if (!row || row === LOADING || roster === LOADING)
-        return row === undefined ? undefined : LOADING
-      const byId = new Map<string, IssueViewModel>([[row.id, row]])
-      for (const other of pool.graph.many('issue', row.id, 'pageDependencies')) {
-        const value = facts(other)
-        if (value === LOADING) return LOADING
-        if (value) byId.set(other, value)
-      }
-      const counts = new Map<IssueViewModel['stage'], number>()
-      if (!row.archived && !row.deletedAt && scoped(row, options.agents ?? false, true)) {
-        for (const childId of pool.graph.many('issue', row.id, 'treeChildren')) {
-          const child = pool.row('issue', childId, 'summary-fields') as Loaded<IssueViewModel>
-          if (child === LOADING) return LOADING
-          if (
-            child &&
-            child.id !== row.id &&
-            !child.archived &&
-            !child.deletedAt &&
-            scoped(child, options.agents ?? false, true, childId)
-          )
-            counts.set(child.stage, (counts.get(child.stage) ?? 0) + 1)
-        }
-      }
-      const rollup = progress(row.id)
-      if (rollup === LOADING) return LOADING
-      const seatsById = new Map((roster ?? []).map((seat) => [seat.sessionId as string, seat]))
-      return {
-        issue: row,
-        sessions: roster ?? [],
-        fleet: row.memberSessionIds.flatMap((id) => {
-          const seat = seatsById.get(id)
-          return seat ? [seat] : []
-        }),
-        byId,
-        stageCounts: ISSUE_STAGES.map((stage) => ({ stage, count: counts.get(stage) ?? 0 })).filter(
-          (value) => value.count,
-        ),
-        progress: rollup,
       }
     })
   }
@@ -537,6 +408,10 @@ export function createIssueBoardSource(
         return catalog(id === 'true')
       case 'issueBoardModel':
         return board(JSON.parse(id))
+      case 'issueBoardPosition': {
+        const [issueId, ordering] = JSON.parse(id)
+        return layout.position(issueId, ordering)
+      }
       case 'issueBoardColumn':
         return layout.columnIds(JSON.parse(id) as BoardColumnOptions)
       case 'issueBoardOpenIds': {
@@ -553,8 +428,6 @@ export function createIssueBoardSource(
         return explorer(JSON.parse(id))
       case 'issueBoardRow':
         return issue(id)
-      case 'issueBoardCard':
-        return card(JSON.parse(id))
       case 'issueBoardSessions':
         return sessions(id)
 
@@ -577,7 +450,6 @@ export function createIssueBoardSource(
     explorer,
     explorerCounts,
     issue,
-    card,
     sessions,
     queryIds,
     catalog,

@@ -1,9 +1,14 @@
+import { useClock } from '../lib/clock-hooks'
+import { omitGone } from '@podium/client-graph/lookup'
+import type { MobileWorkSection } from '../lib/work-sections'
 import { mobileWorkView } from '@podium/client-graph/worklist/mobile'
+import { listWindow } from '../components/list-window'
+import { worklistView } from '@podium/client-graph/worklist/view-model'
+import { WorklistProvider, useWorklistModel, observer } from '@podium/client-graph/react'
 import type { IssueNavigationModel } from '@podium/client-core/values'
 import type { MobxPool } from '@podium/client-graph/pool'
 import type {
   MobileWorkRef,
-  MobileWorkSection,
   MobileWorkState,
 } from '@podium/client-graph/worklist/mobile'
 import type { SessionId } from '@podium/model'
@@ -48,7 +53,6 @@ import { sessionHref } from '../lib/session-route'
 import {
   MobileNativeSections,
   MobileSearchSections,
-  mobilePaintNow,
   searchMobileSections,
   workGroupFoldKey,
 } from '../lib/work-sections'
@@ -129,8 +133,7 @@ function configureFoldAnimation(reduceMotion: boolean): void {
 
 const EMPTY_MOBILE_SECTIONS: readonly MobileWorkSection[] = Object.freeze([])
 const EMPTY_MOBILE_SPLIT = Object.freeze({
-  sections: EMPTY_MOBILE_SECTIONS,
-  orderingSections: EMPTY_MOBILE_SECTIONS,
+  sectionKeys: Object.freeze([]) as readonly string[],
   issueCount: 0,
   pinnedCount: 0,
   attentionCount: 0,
@@ -143,7 +146,7 @@ const EMPTY_LAYOUT: MobileWorkState = Object.freeze({
   pinnedWorktrees: [],
 })
 const readLayout = (pool: MobxPool): MobileWorkState => {
-  const window = pool.row('commandWindow', 'window')
+  const window = omitGone(pool.row('commandWindow', 'window'))
   return window && typeof window !== 'symbol'
     ? {
         projectOrder: window.sidebarSettings.repoOrder,
@@ -155,6 +158,11 @@ const readLayout = (pool: MobxPool): MobileWorkState => {
 
 /** The work list reads the existing pool through attachment and principal rebuild. */
 export function WorkScreen() {
+  const pool = useMobilePool()
+  return <WorklistProvider model={pool ? worklistView(pool) : null}><PoolWorkScreen /></WorklistProvider>
+}
+
+const PoolWorkScreen = observer(function PoolWorkScreen() {
   const router = useRouter()
   const pool = useMobilePool()
   const { markIssueRead, setIssueTucked } = useStoreActions()
@@ -164,13 +172,14 @@ export function WorkScreen() {
   const bottomInset = useContentBottomInset()
   const minimizeOnScroll = useMinimizeTabBarOnScroll()
   const layout = useMobilePoolProjection(readLayout, EMPTY_LAYOUT)
-  const readSections = useCallback((graph: MobxPool) => mobileWorkView(graph).sections(layout), [layout])
-  const split = useMobilePoolProjection(readSections, EMPTY_MOBILE_SPLIT)
+  const model = useWorklistModel()
+  useEffect(() => { model?.setLayout(layout) }, [model, layout])
+  const split = model?.mobileSections() ?? EMPTY_MOBILE_SPLIT
   const { issueCount, pinnedCount, attentionCount } = split
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
   const searching = query.trim().length > 0
-  const sectionKeys = useMemo(() => split.sections.map((section) => section.key), [split.sections])
+  const sectionKeys = split.sectionKeys
   const { collapsed: collapsedKeys, toggle: toggleCollapsed } = useCollapsedSet(
     sectionKeys,
     workGroupFoldKey,
@@ -180,7 +189,7 @@ export function WorkScreen() {
     (graph: MobxPool) =>
       searchMobileSections(
         graph,
-        mobileWorkView(graph).sections(layout).sections,
+        mobileWorkView(graph).mobileSections().sectionKeys,
         query,
         searchSections,
       ),
@@ -306,6 +315,7 @@ export function WorkScreen() {
       <BootstrapCrossfade resolved={!loading} placeholder={<WorkSkeleton />}>
         <PullToRefreshBoundary connected={connected} refreshing={refreshing} onRefresh={onRefresh}>
           <SectionList<MobileWorkRef, MobileWorkSection>
+            {...listWindow}
             ref={listRef as never}
             sections={displaySections}
             keyExtractor={mobileListKey}
@@ -323,6 +333,7 @@ export function WorkScreen() {
             }
             {...refreshAccessibilityProps}
             {...minimizeOnScroll}
+            scrollEventThrottle={listWindow.scrollEventThrottle}
             stickySectionHeadersEnabled
             renderSectionHeader={({ section }) => (
               <GroupHeader
@@ -374,7 +385,7 @@ export function WorkScreen() {
       {menu ? <WorkIssueMenu {...menu} onClose={() => setMenu(null)} /> : null}
     </Screen>
   )
-}
+})
 
 function PoolFold({
   storageKey,
@@ -419,7 +430,7 @@ function PoolFold({
   )
 }
 
-const PoolFoldRow = memo(function PoolFoldRow({
+const PoolFoldRow = memo(observer(function PoolFoldRow({
   id,
   lane,
   onOpen,
@@ -430,42 +441,29 @@ const PoolFoldRow = memo(function PoolFoldRow({
   onOpen: (issue: IssueNavigationModel) => void
   onLongPress: (issue: IssueNavigationModel, lane: WorkIssueMenuTarget['lane']) => void
 }) {
-  const read = useCallback(
-    (pool: MobxPool) => {
-      const value = mobileWorkView(pool).row({ id, kind: 'issue' })
-      if (!value || typeof value === 'symbol' || !value.sidebar) return null
-      const issue = value.sidebar.issue as unknown as IssueNavigationModel
-      return {
-        title: value.label,
-        ref: issueDisplayRef(issue),
-        marker: foldedMarker(issue, lane, mobilePaintNow(pool)),
-      }
-    },
-    [id, lane],
-  )
-  const value = useMobilePoolProjection(read, null)
-  if (!value) return <View accessibilityLabel="Loading work" />
-  const issue = { id } as IssueNavigationModel
+  const pool = useMobilePool(), worklist = useWorklistModel()
+  const row = (worklist ?? (pool ? worklistView(pool) : undefined))?.knownRow(id)
+  if (!pool || row?.ready !== 'ready') return <View accessibilityLabel="Loading work" />
+  const issue = row.issue as unknown as IssueNavigationModel
+  const ref = issueDisplayRef(issue)
   return (
     <PressableScale
       accessibilityRole="button"
-      accessibilityLabel={`${value.ref} ${value.title}`}
+      accessibilityLabel={`${ref} ${row.title}`}
       onPress={() => onOpen(issue)}
       onLongPress={() => onLongPress(issue, lane)}
       delayLongPress={350}
       style={({ pressed }) => [styles.foldedRow, pressed && styles.pressed]}
     >
-      <Text style={styles.foldedRef}>{value.ref}</Text>
+      <Text style={styles.foldedRef}>{ref}</Text>
       <NotSavedMark kind="issue" id={id} />
       <Text style={styles.foldedTitle} numberOfLines={1}>
-        {value.title}
+        {row.title}
       </Text>
-      <Text style={[styles.foldedMarker, value.marker === 'merged' && styles.foldedMerged]}>
-        {value.marker}
-      </Text>
+      <FoldMarker issue={issue} lane={lane} />
     </PressableScale>
   )
-})
+}))
 
 /**
  * A band's sticky header — the whole bar is the fold control [POD-724].
@@ -669,4 +667,9 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.65,
   },
+})
+
+const FoldMarker = observer(function FoldMarker({ issue, lane }: { issue: IssueNavigationModel; lane: 'closed' | 'snoozed' }) {
+  const marker = foldedMarker(issue, lane, useClock(60_000, lane === 'snoozed'))
+  return <Text style={[styles.foldedMarker, marker === 'merged' && styles.foldedMerged]}>{marker}</Text>
 })

@@ -9,6 +9,7 @@ import {
   developmentSourceSha,
   developmentSourceVersion,
 } from '../../packages/runtime/src/source-version'
+import { standardDecorators } from '../../scripts/vite-standard-decorators'
 import { mobileRedirectLocation, NAVIGATION_FALLBACK_DENYLIST } from './mobile-routing'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
@@ -152,6 +153,7 @@ export default defineConfig(({ command, mode }) => {
 
   return {
     plugins: [
+      standardDecorators(),
       mobileEntryRedirectPlugin(),
       importGraphPlugin(),
       react(),
@@ -297,6 +299,9 @@ export default defineConfig(({ command, mode }) => {
         '@podium/model/shipping-projection': fileURLToPath(
           new URL('../../packages/model/src/shipping-projection.ts', import.meta.url),
         ),
+        '@podium/model/cost-pricing': fileURLToPath(
+          new URL('../../packages/model/src/cost-pricing.ts', import.meta.url),
+        ),
         '@podium/model': fileURLToPath(
           new URL('../../packages/model/src/index.ts', import.meta.url),
         ),
@@ -320,6 +325,13 @@ export default defineConfig(({ command, mode }) => {
          */
         '@podium/protocol/update-dev-version': fileURLToPath(
           new URL('../../packages/protocol/src/update/dev-version.ts', import.meta.url),
+        ),
+        /**
+         * Same door again (POD-5921): the locate proof is its own entry so the
+         * lazily loaded follower reaches it without the barrel.
+         */
+        '@podium/protocol/server-locate': fileURLToPath(
+          new URL('../../packages/protocol/src/server-locate.ts', import.meta.url),
         ),
         '@podium/protocol': fileURLToPath(
           new URL('../../packages/protocol/src/index.ts', import.meta.url),
@@ -358,7 +370,7 @@ export default defineConfig(({ command, mode }) => {
         // production graph imports `react-native` either.
         'react-native': fileURLToPath(
           new URL(
-            '../../packages/worklist-proto/node_modules/react-native-web/dist/index.js',
+            '../../tests/worklist/node_modules/react-native-web/dist/index.js',
             import.meta.url,
           ),
         ),

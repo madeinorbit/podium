@@ -1,4 +1,6 @@
+import type { EntityName } from './schema'
 /** Row and local channels consumed by the worklist pool. */
+import type { IssueSessionFactReader } from './issue-session-facts'
 import type { FeedDiagnostics } from './feed-diagnostics'
 import type { ColdQueries, HeldSummaries } from './cold-index'
 import type { LocalsKey, SliceIssue, SliceSession, SliceWorktree, SliceLocals } from './slice-types'
@@ -11,6 +13,8 @@ import type { LocalsKey, SliceIssue, SliceSession, SliceWorktree, SliceLocals } 
 export interface RowSource {
   /** Always-on failure counters, shared with the attached pool. */
   readonly diagnostics?: FeedDiagnostics
+  /** Tracked scalar ownership facts, independent of the issue record. */
+  readonly issueSessionFact?: IssueSessionFactReader
   /** Current rows of one kind, in stream order. */
   snapshot(kind: RowRecord['kind']): RowRecord[]
   /** Always-resident companion records, when this source owns that channel. */
@@ -25,6 +29,8 @@ export interface RowSource {
    * that can be cold. Optional: a source without it cannot back a lazy pool.
    */
   row?(kind: 'issue' | 'session', id: string): RowRecord['value']
+  /** Canonical replica exit evidence, addressed and read without loading. */
+  exitKind?(kind: RowRecord['kind'], id: string): 'removed' | 'evicted' | undefined
   /**
    * POD-5405 — the residency rule's questions over EVERY row this feed carries
    * (`cold-index.ts`): built on first call from one snapshot per kind, then
@@ -57,14 +63,14 @@ export interface RowSource {
  * (`harness/src/engine-locals.ts`). Each counts its traffic in
  * `LocalsSourceStats` (`stats.ts`).
  */
-export interface LocalsSource {
-  get(): SliceLocals
+export interface LocalsSource<T extends SliceLocals = SliceLocals> {
+  get(): T
   subscribe(listener: (changed: ReadonlySet<LocalsKey>) => void): () => void
 }
 
 /** One row in the kernel's per-row change stream (spec §2). */
 export interface RowRecord {
-  kind: 'issue' | 'session' | 'worktree' | 'repo' | 'machine'
+  kind: EntityName
   id: string
   /**
    * The row value, or `undefined` when the row left the replica's scope.

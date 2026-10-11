@@ -1,4 +1,5 @@
 import type { LocalsSource, RowSource } from './shared/source'
+import { worklistView } from './worklist/view-model'
 import { MobxPool, type PoolLazyOptions } from './pool'
 
 export interface WorklistPoolHandle {
@@ -11,6 +12,7 @@ export function createWorklistPool(
   source: RowSource,
   locals: LocalsSource,
   loader: Omit<PoolLazyOptions, 'load' | 'issueIdByRef'> = {},
+  selectionOwner: 'locals' | 'worklist' = 'locals',
 ): WorklistPoolHandle {
   const row = source.row?.bind(source)
   if (row === undefined) {
@@ -21,7 +23,9 @@ export function createWorklistPool(
   const pool = new MobxPool(locals.get(), undefined, {
     ...loader,
     diagnostics: source.diagnostics,
+    issueSessionFact: source.issueSessionFact,
     load: row,
+    exitKind: source.exitKind?.bind(source),
     issueIdByRef: source.issueIdByRef?.bind(source),
     cold: source.cold?.bind(source),
   })
@@ -41,7 +45,9 @@ export function createWorklistPool(
         : [...source.snapshot('worktree'), ...(source.companions?.() ?? [])],
   })
   const offRows = source.subscribe((event) => pool.apply(event))
-  const offLocals = locals.subscribe((changed) => pool.applyLocals(locals.get(), changed))
+  const offLocals = locals.subscribe((changed) => {
+    if (selectionOwner === 'locals') worklistView(pool).applyLocals(locals.get(), changed)
+  })
   return {
     pool,
     dispose(): void {

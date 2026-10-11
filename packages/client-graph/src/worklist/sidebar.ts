@@ -1,19 +1,23 @@
+import { here, omitGone } from '../lookup'
 import { worklistGroups } from './groups'
+import { machinePathKey, machinePathsEqual } from '@podium/model/browser'
 import { sidebarRosterView } from './sidebar-roster'
 /** The real sidebar's section projection over resident pool indexes.
  * The small state argument is caller-owned per-user layout/selection data.
  * It is never read from worklistSlice, a selector, or browser storage here.
  */
 
-import { compareStructural, observable, reaction } from 'mobx'
-import { cachedGroup, keyedViews } from '../cached'
+import { compareShallow, compareStructural } from 'mobx'
+import { keyedViews } from '../cached'
 import { hostOf, type IssueModel, type ModelHost } from '../models'
 import type { MobxPool } from '../pool'
 import { createRowOverlay } from '../shared/overlay-row'
 import type { SliceIssue, SliceSession, SliceWorktree } from '../shared/slice-types'
 import { attentionGroup, LOADING, type Loaded } from './rollup'
-import { NO_SIDEBAR_SESSIONS, type SidebarRowValues, sidebarLifecycle, sidebarTimingFromFacts, sortedSidebarSessions } from './sidebar-row'
+import { type SidebarProgress, type SidebarRowValues, sortedSidebarSessions } from './sidebar-row'
 import { retains } from './visible'
+import { WorklistIssue } from './issue'
+import { worklistView, type Worklist } from './view-model'
 
 const overlayRow = createRowOverlay()
 
@@ -66,8 +70,8 @@ export interface SidebarRoster {
   readonly pending: number
 }
 
-/** One worktree's retained, unrepresented seats. Its existing model caches
- * this index from narrow session/owner facts; payload changes do not wake bands. */
+/** One worktree's retained, unrepresented seats. The worklist companion reads
+ * this resident index from narrow session/owner facts. */
 export function sidebarRosterOf(host: ModelHost, path: string): SidebarRoster {
   const input = host.visibleInputs
   const ids: string[] = []
@@ -75,9 +79,9 @@ export function sidebarRosterOf(host: ModelHost, path: string): SidebarRoster {
   // POD-5407: the candidates are resident seats only (`SidebarRosterIndex`):
   // a session the rule keeps cold can no longer be a retained seat.
   for (const id of host.rosterCandidates(path)) {
-    const session = host.model('session', id)
+    const session = here(host.model('session', id))
     if (session === undefined) continue
-    const retention = session.retention
+    const retention = worklistView(host as MobxPool).session(session).retention
     if (retention === null || !retention.seat || retention.shell) continue
     const owner = session.issueLink === null ? undefined : input.issue(session.issueLink)
     if (owner?.standing?.excluded) continue
@@ -88,166 +92,80 @@ export function sidebarRosterOf(host: ModelHost, path: string): SidebarRoster {
   return { ids, pending }
 }
 
-/** The own seats are borrowed rows (by identity); everything else by value. */
-function sameSidebar(a: Loaded<SidebarRowValues>, b: Loaded<SidebarRowValues>): boolean {
-  if (a === b) return true
-  if (a === LOADING || b === LOADING || a === undefined || b === undefined) return false
-  const { sessions: ownA, ...factsA } = a
-  const { sessions: ownB, ...factsB } = b
-  const sameSeats =
-    ownA === ownB || (ownA.length === ownB.length && ownA.every((seat, index) => seat === ownB[index]))
-  return sameSeats && compareStructural(factsA, factsB)
+function companionOf(model: IssueModel | WorklistIssue, pool: MobxPool): WorklistIssue {
+  return model instanceof WorklistIssue ? model : worklistView(pool).row(model)
+}
+const EMPTY_IDS: readonly string[] = Object.freeze([])
+
+export function sidebarBelowOf(issue: WorklistIssue, pool: MobxPool): readonly string[] {
+  const ids: string[] = []
+  const host = issue.worklist.host
+  for (const id of pool.graph.many('issue', issue.id, 'treeChildren')) {
+    const child = host.visibleInputs.issue(id)
+    if (!child) continue
+    if (child.present) ids.push(id)
+    else ids.push(...(child as WorklistIssue).visibleChildIds)
+  }
+  return ids.length === 0 ? EMPTY_IDS : ids.sort()
 }
 
-/** Feed summaries stay inside derivation; the legacy navigation record never
- * carried them. The compatibility view borrows all other issue properties. */
-const SIDEBAR_ISSUE_OMISSIONS = Object.freeze({ has: (key: PropertyKey) => key === 'sessionFacts' })
-
-/** One drawn issue payload, shared only while a screen observes it. */
-export const sidebarIssueRow = cachedGroup(
-  'sidebar', sidebarValues, sameSidebar,
-)
-
-function sidebarValues(model: IssueModel): Loaded<SidebarRowValues> {
-  const host = hostOf(model)
-  const own = host.rollupInputs.loadedIssue(model.id)
-  if (own === LOADING) return LOADING
-  if (own === undefined) return undefined
-  const facts = model.loaded.facts
-  const issue = overlayRow(
-    own,
-    {
-      displayRef: model.displayRef,
-      readAt: host.visibleInputs.issueRead(model.id),
-      unread: model.unread,
-    },
-    SIDEBAR_ISSUE_OMISSIONS,
-  )
-  const agg = model.aggregate
-  const sessionFacts = agg.sidebarFacts ?? NO_SIDEBAR_SESSIONS
-  // The own seats' rows, by id: a heartbeat redraws this row only when the
-  // seat is its own (an ancestor's payload carries ids, POD-5423).
-  const sessions: SliceSession[] = []
-  for (const id of model.ownAttention.sessionIds ?? []) {
-    const seat = host.row('session', id)
-    if (seat !== undefined && seat !== LOADING) sessions.push(seat as SliceSession)
+/** The candidate set excludes archived senders before any iteration. The
+ * nesting rule's ownerOf rejects them, including archived non-exited seats.
+ * Unarchived exited senders and issueless lane members still contribute. */
+export function sidebarNestedOf(issue: WorklistIssue, pool: MobxPool): readonly string[] {
+  if (!issue.present) return EMPTY_IDS
+  const host = issue.worklist.host
+  const ids = new Set<string>()
+  for (const id of issue.visibleChildIds) {
+    const child = host.visibleInputs.issue(id)
+    if (child && child.nestParent === issue.id) ids.add(id)
   }
-  const aggregateSessionIds = agg.sessionIds ?? []
-  const targetId = own.supersededBy ?? own.duplicateOf
-  const origin =
-    model.originRef === null ? undefined : host.rollupInputs.loadedIssue(model.originRef)
-  if (origin === LOADING) return LOADING
-  const originTick =
-    origin === undefined
-      ? null
-      : {
-          id: origin.id,
-          seq: origin.seq,
-          title: origin.title,
-          ref: host.inputs.parts(origin.id)?.label.displayRef ?? `#${origin.seq}`,
-        }
-  const tip = !targetId && !model.openOwn ? model.tip : undefined
-  if (
-    agg.pending > 0 ||
-    model.unitsBelow.pending > 0 ||
-    model.unitOwn.cold ||
-    (tip?.pending ?? 0) > 0
-  )
-    return LOADING
-  const fromChildren = model.unitsBelow.members > 0
-  const progress = fromChildren
-    ? {
-        done: 0,
-        run: 0,
-        review: 0,
-        stall: 0,
-        block: 0,
-        wait: 0,
-        ...model.unitsBelow.progress,
-        total: model.unitsBelow.units,
-      }
-    : {
-        done: 0,
-        run: 0,
-        review: 0,
-        stall: 0,
-        block: 0,
-        wait: 0,
-        total: model.unitOwn.solo ? 1 : 0,
-        ...(model.unitOwn.solo ? { [model.unitOwn.state ?? 'wait']: 1 } : {}),
-      }
-  const decision = model.ownAttention.deciding ? facts.decision : null
-  let continuation: SidebarRowValues['continuation'] = null
-  if (targetId) {
-    if (host.rollupInputs.loadedIssue(targetId) === LOADING) return LOADING
-    const target = host.inputs.parts(targetId)?.label
-    continuation = {
-      kind: own.supersededBy ? 'continued' : 'duplicate',
-      ref: target?.displayRef ?? 'another task',
+  const startedBy = (sessionId: string) => {
+    for (const id of pool.graph.many('session', sessionId, 'startedIssues')) {
+      const child = host.visibleInputs.issue(id)
+      if (child && child.nestParent === issue.id) ids.add(id)
     }
-  } else if (!model.openOwn) {
-    const destination = tip?.target
-    if (destination)
-      continuation = {
-        kind: 'continued',
-        ref: host.inputs.parts(destination.id)?.label.displayRef ?? `#${destination.seq}`,
-      }
   }
-  const readMs = Date.parse(issue.readAt ?? '')
-  const descendantUnread =
-    model.nested.length > 0 &&
-    issue.readAt &&
-    Number.isFinite(readMs) &&
-    ((Date.parse(agg.updatedAt ?? '') || 0) > readMs || (model.seatActivity ?? 0) > readMs)
-  return {
-    idNumber: model.seq,
-    color: own.color ?? null,
-    title: model.title,
-    timing: sidebarTimingFromFacts(
-      sessionFacts,
-      model.phase,
-      facts.finished,
-      model.activityAt,
-      agg.decidingAt,
-    ),
-    working: model.working,
-    asking: model.asking,
-    originTick,
-    decision,
-    mergeCommits: decision === 'merge' ? (own.gitState?.ahead ?? 0) : 0,
-    progress,
-    fromChildren,
-    statusFromChildren: model.nestParent === null && fromChildren,
-    gitState: own.gitState,
-    unread: !model.working && (model.unread || Boolean(descendantUnread)),
-    errorClass: facts.finished ? null : sessionFacts.errorClass,
-    internal: own.audience === 'agent',
-    ...sidebarLifecycle(issue, model.asking, host.inputs.passed, host.inputs.reached),
-    draftAgentOnly: own.isDraftVessel === true && !own.worktreePath && sessions.length > 0,
-    firstSessionId: model.ownAttention.firstSessionId ?? null,
-    continuation,
-    fleet: sessionFacts.fleet,
-    issue,
-    sessions,
-    aggregateSessionIds,
-    awaitingFirstPrompt:
-      own.isDraftVessel === true &&
-      model.phase === 'queued' &&
-      aggregateSessionIds.length > 0 &&
-      sessionFacts.allUnstarted,
+  for (const sessionId of pool.queries.ids({ kind: 'commandIssueSessions', issueId: issue.id,
+    archived: false, includeShells: true })) {
+    // Each child's canonical parent checks R2 ownership, headless exclusion
+    // and resume collapse. Empty started relations need no ownership probe.
+    startedBy(sessionId)
   }
+  if (issue.issue.worktreePath) {
+    for (const sessionId of issue.laneMemberIds) {
+      const session = host.visibleInputs.session(sessionId)
+      if (session.retention !== null && !session.retention.archived) startedBy(sessionId)
+    }
+  }
+  return ids.size === 0 ? EMPTY_IDS : [...ids].sort()
 }
 
+export function sidebarNested(model: IssueModel | WorklistIssue, pool: MobxPool) { return companionOf(model, pool).visibleDescendantIds }
+export function sidebarOwnAttention(model: IssueModel | WorklistIssue, pool: MobxPool) { return companionOf(model, pool).ownAttention }
+export function sidebarAttention(model: IssueModel | WorklistIssue, pool: MobxPool) { return companionOf(model, pool).visibleAttention }
+export function sidebarSeatActivity(model: IssueModel | WorklistIssue, pool: MobxPool) { return companionOf(model, pool).visibleSessionActivity }
+export function sidebarActivityAt(model: IssueModel | WorklistIssue, pool: MobxPool) { return companionOf(model, pool).visibleActivityAt }
 
-/** The screen owns this view in the existing pool registry. */
+/** Compatibility records borrow narrow fields, storing no answers. */
+export function sidebarIssueRow(model: IssueModel | WorklistIssue, pool: MobxPool): Loaded<WorklistIssue> {
+  const row = companionOf(model, pool)
+  return row.ready === 'ready' ? row : row.ready
+}
+export function sidebarValues(model: IssueModel | WorklistIssue, pool: MobxPool): Loaded<WorklistIssue> {
+  const row = companionOf(model, pool)
+  return row.ready === 'ready' ? row : row.ready
+}
+export function sidebarIssueProgress(model: IssueModel | WorklistIssue): SidebarProgress | typeof LOADING {
+  return model instanceof WorklistIssue ? model.progress : worklistView(hostOf(model) as MobxPool).row(model).progress
+}
+
+/** Compatibility adapter; the worklist owns the shared section queries. */
 export function sidebarView(pool: MobxPool): SidebarIndex {
-  return pool.sources.view('sidebar', () => new SidebarIndex(pool))
+  return worklistView(pool).desktop
 }
 
 export class SidebarIndex {
-  private seenSelected: string | null = null
-  private readonly evicted = observable.box(false)
-  private readonly stopSelection: () => void
   /** Views by layout value (`layoutKey`), each released when unobserved. */
   private readonly sectionViews = keyedViews<SidebarSections>(
     'pool.sidebar',
@@ -256,110 +174,47 @@ export class SidebarIndex {
   )
   // These projections assemble new arrays and records from the same lane facts.
   private readonly specViews = keyedViews<BandSpecs>('pool.sidebar', 'bandSpecs', compareStructural)
-  private readonly bandViews = keyedViews<SidebarBand>('pool.sidebar', 'band', compareStructural)
+  private readonly bandViews = keyedViews<SidebarBand>('pool.sidebar', 'band', sameBand)
   private readonly groupViews = keyedViews<GroupFacts>('pool.sidebar', 'group', compareStructural)
-  constructor(private readonly pool: MobxPool) {
-    // Reaction effects run as actions. Selection history never changes during a render read.
-    this.stopSelection = reaction(
-      () => {
-        const id = pool.selection.keys().next().value ?? null
-        return { id, resident: id === null ? null : pool.resident('issue', id) }
-      },
-      ({ id, resident }) => {
-        if (id !== this.seenSelected) this.seenSelected = null
-        if (id !== null && resident !== 'absent') this.seenSelected = id
-        this.evicted.set(id !== null && resident === 'absent' && this.seenSelected === id)
-      },
-      { fireImmediately: true, equals: compareStructural },
-    )
-  }
+  private readonly rosterViews = keyedViews<RosterFacts>('pool.sidebar', 'rosterFacts', compareStructural)
+  private get pool() { return this.view.pool }
+  constructor(private readonly view: Worklist) {}
 
-  dispose(): void {
-    this.stopSelection()
-  }
-
-  row(id: string): SidebarRowValues | typeof LOADING | undefined {
-    const model = this.pool.issue(id)
-    if (model !== undefined) return sidebarIssueRow(model)
+  row(id: string): WorklistIssue | typeof LOADING | undefined {
+    const model = here(this.pool.issue(id))
+    if (model !== undefined) return sidebarIssueRow(model, this.pool)
     return this.pool.resident('issue', id) === 'loading' ? LOADING : undefined
   }
 
   /** Read never requests an evicted id. The caller clears selection through
    * its existing action when this answers true. A cold known row still counts. */
-  selectionEvicted(): boolean {
-    return this.evicted.get()
+  selectionGone(): boolean {
+    return this.view.selectionGone
   }
 
   active(id: string, state: SidebarState): boolean {
-    const model = this.pool.issue(id)
-    if (model?.selected !== true) return false
-    const row = sidebarIssueRow(model)
+    const model = here(this.pool.issue(id))
+    if (model === undefined || !this.view.row(model).selected) return false
+    const row = sidebarIssueRow(model, this.pool)
     return (
       row !== undefined &&
       row !== LOADING &&
-      (!row.draftAgentOnly || state.paneA === row.firstSessionId)
+      (!row.sessionOnlyDraft || state.paneA === row.firstSessionId)
     )
   }
 
   worktree(path: string, state: SidebarState = {}): SidebarWorktree | undefined {
-    const lane = this.pool.row('worktree', path)
-    if (lane === undefined || lane === LOADING) return undefined
-    const sessions: SliceSession[] = []
-    const issues = new Map<string, SliceIssue & { readonly displayRef: string }>()
-    const roster = this.pool.model('worktree', path)?.roster
-    if (roster === undefined || (!roster.ids.length && roster.pending === 0)) return undefined
-    let activityAt = 0,
-      pending = roster.pending
-    for (const id of roster.ids) {
-      const sessionModel = this.pool.model('session', id)
-      const row = this.pool.row('session', id)
-      if (row === LOADING) {
-        pending += 1
-        continue
-      }
-      if (row === undefined || sessionModel === undefined) continue
-      const session = row as SliceSession
-      const owner =
-        sessionModel.issueLink === null ? undefined : this.pool.knownIssue(sessionModel.issueLink)
-      if (session.issueId && owner) {
-        const raw = this.pool.row('issue', session.issueId)
-        if (raw === LOADING) pending += 1
-        else if (raw !== undefined)
-          issues.set(
-            session.issueId,
-            overlayRow(raw as SliceIssue, {
-              displayRef: this.pool.issue(session.issueId)!.displayRef,
-            }),
-          )
-      }
-      activityAt = Math.max(activityAt, Date.parse(session.lastActiveAt) || 0)
-      if (session.status !== 'exited') sessions.push(session)
-    }
-    const sorted = sortedSidebarSessions(sessions, this.pool.inputs.reached)
-    const candidates = sorted.filter(
-      (s) =>
-        attentionGroup(s) !== 'working' &&
-        this.pool.inputs.passed((Date.parse(s.lastActiveAt) || 0) + 16 * 60 * 60 * 1000),
-    )
-    const staleIds = new Set(
-      sorted.length > 5 && candidates.length > 3
-        ? [...candidates]
-            .sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))
-            .slice(3)
-            .map((s) => s.sessionId)
-        : [],
-    )
+    const model = here(this.pool.model('worktree', path))
+    if (!model) return undefined
+    const tree = this.view.tree(model)
+    if (!tree.rosterIds.length && tree.pending === 0) return undefined
     return {
-      worktree: lane as SliceWorktree,
-      sessions: sorted,
-      visible: sorted.filter((s) => !staleIds.has(s.sessionId)),
-      stale: sorted.filter((s) => staleIds.has(s.sessionId)),
-      issues: [...issues.values()],
-      activityAt,
-      pending,
-      // The selection is read only for the selected worktree: a click
-      // elsewhere wakes no other worktree row (POD-5423).
-      active: state.selectedWorktree === path && this.pool.selection.size === 0,
+      worktree: model as unknown as SliceWorktree,
+      sessions: tree.sessions as unknown as readonly SliceSession[],
+      visible: tree.visible as unknown as readonly SliceSession[],
+      stale: tree.stale as unknown as readonly SliceSession[],
+      issues: tree.issues as unknown as SidebarWorktree['issues'],
+      activityAt: tree.activityAt, pending: tree.pending, active: tree.active(state),
     }
   }
 
@@ -406,7 +261,7 @@ export class SidebarIndex {
   private groupFacts(key: string): GroupFacts {
     return this.groupViews(key, () => {
       const group = worklistGroups(this.pool).group(key)
-      const { rowIds, snoozedIds, closedIds } = group.sidebarRows
+      const rowIds = group.sidebarRowIds, snoozedIds = group.sidebarSnoozedIds, closedIds = group.sidebarClosedIds
       const firstOpen = rowIds[0]
       return {
         shown: rowIds.length > 0 || snoozedIds.length > 0 || closedIds.length > 0,
@@ -423,19 +278,27 @@ export class SidebarIndex {
     })
   }
 
+  /** Band ordering reads presence and head metadata, never roster contents. */
+  private rosterFacts(key: string): RosterFacts {
+    return this.rosterViews(key, () => {
+      const roster = sidebarRosterView(this.pool).band(key)
+      return { shown: roster.ids.length > 0, label: roster.label, repoPath: roster.repoPath }
+    })
+  }
+
   private specValues(state: SidebarState): BandSpecs {
     const index = sidebarRosterView(this.pool)
     const repos = [...index.projects]
-      .map((path) => this.pool.row('worktree', path))
-      .filter((row): row is SliceWorktree => row !== undefined && row !== LOADING)
+      .map((path) => omitGone(this.pool.row('worktree', path)))
+      .filter((row) => row !== undefined && row !== LOADING)
       .filter(
         (lane) =>
-          state.pinnedRepos?.includes(lane.path) ||
+          state.pinnedRepos?.some(path => machinePathsEqual(path, lane.path)) ||
           index.unpinnedProjectLanes(lane.projectIndex, state.pinnedWorktrees ?? []) > 0,
       )
       .sort((a, b) => {
-        const ap = state.pinnedRepos?.indexOf(a.path) ?? -1,
-          bp = state.pinnedRepos?.indexOf(b.path) ?? -1
+        const ap = state.pinnedRepos?.findIndex(path => machinePathsEqual(path, a.path)) ?? -1,
+          bp = state.pinnedRepos?.findIndex(path => machinePathsEqual(path, b.path)) ?? -1
         if (ap >= 0 || bp >= 0) return ap >= 0 && bp >= 0 ? ap - bp : ap >= 0 ? -1 : 1
         return (a.projectIndex ?? 0) - (b.projectIndex ?? 0)
       })
@@ -448,13 +311,13 @@ export class SidebarIndex {
     ): BandSpec => {
       const previous = specs.get(key)
       if (previous) return previous
-      const spec: BandSpec = { key, label, aliases, repoPath: path, group: false, roster: false }
+      const spec: BandSpec = { key, label, aliases, repoPath: path, group: false }
       specs.set(key, spec)
       return spec
     }
     for (const repo of repos)
       add(
-        repo.repoId ?? repo.repoPath,
+        repo.repoId ?? machinePathKey(repo.repoPath),
         repo.repoName,
         repo.repoPath,
         repo.projectAliases ?? [repo.repoId ?? repo.repoPath, repo.path],
@@ -467,17 +330,21 @@ export class SidebarIndex {
       specs.set(key, { ...spec, label: facts.label, group: true })
     }
     for (const key of index.keys()) {
-      const roster = index.band(key)
-      if (!roster.ids.length) continue
+      const existing = specs.get(key)
+      const facts = existing?.group ? this.groupFacts(key) : undefined
+      // An existing project/issue band needs no roster presence to keep its
+      // place. Only the snoozed-head rule borrows the roster's label.
+      if (existing && !(facts?.folded === true && facts.headBand2)) continue
+      const roster = this.rosterFacts(key)
+      if (!roster.shown) continue
       const spec = add(key, roster.label, roster.repoPath)
       // The unified head names the section before folds: worktrees (band 1)
       // precede snoozed roots (band 2), even when a root is in the closed fold.
-      const facts = spec.group ? this.groupFacts(key) : undefined
       const label = facts?.folded === true && facts.headBand2 ? roster.label : spec.label
-      specs.set(key, { ...spec, label, roster: true })
+      specs.set(key, { ...spec, label })
     }
     const base = [...specs.values()]
-    const registered = new Set(repos.map((repo) => repo.repoId ?? repo.repoPath))
+    const registered = new Set(repos.map((repo) => repo.repoId ?? machinePathKey(repo.repoPath)))
     base.sort((a, b) =>
       registered.has(a.key) && registered.has(b.key)
         ? 0
@@ -490,7 +357,7 @@ export class SidebarIndex {
     const remaining = new Set(base)
     const ordered: BandSpec[] = []
     for (const saved of state.projectOrder ?? []) {
-      const band = base.find((item) => remaining.has(item) && item.aliases.includes(saved))
+      const band = base.find((item) => remaining.has(item) && item.aliases.some(alias => machinePathsEqual(alias, saved)))
       if (band) {
         ordered.push(band)
         remaining.delete(band)
@@ -509,24 +376,24 @@ export class SidebarIndex {
     const foldKey = `podium:sidebar:project-fold:${band}`
     const snoozedFoldKey = `podium:sidebar:snoozed-fold:${band}`
     const closedFoldKey = `podium:sidebar:closed-fold:${band}`
-    const rows = spec.group ? worklistGroups(this.pool).group(band).sidebarRows : undefined
-    const worktreeIds = spec.roster ? sidebarRosterView(this.pool).band(band).ids : NO_IDS
+    const rows = spec.group ? worklistGroups(this.pool).group(band) : undefined
+    const worktreeIds = sidebarRosterView(this.pool).band(band).ids
     return {
       key: band,
       label: spec.label,
       aliases: spec.aliases,
       repoPath: spec.repoPath,
-      rowIds: rows?.rowIds ?? NO_IDS,
+      rowIds: rows?.sidebarRowIds ?? NO_IDS,
       worktreeIds,
-      snoozedIds: rows?.snoozedIds ?? NO_IDS,
-      closedIds: rows?.closedIds ?? NO_IDS,
+      snoozedIds: rows?.sidebarSnoozedIds ?? NO_IDS,
+      closedIds: rows?.sidebarClosedIds ?? NO_IDS,
       foldKey,
       snoozedFoldKey,
       closedFoldKey,
       collapsed: state.collapsed?.[foldKey] === true,
       snoozedCollapsed: state.collapsed?.[snoozedFoldKey] !== false,
       closedCollapsed: state.collapsed?.[closedFoldKey] !== false,
-      startFirstTask: !spec.group && !spec.roster,
+      startFirstTask: !spec.group && worktreeIds.length === 0,
     }
   }
 }
@@ -538,8 +405,6 @@ interface BandSpec {
   readonly repoPath: string
   /** It holds the group's root rows. */
   readonly group: boolean
-  /** It holds the roster's worktrees. */
-  readonly roster: boolean
 }
 interface BandSpecs {
   readonly order: readonly string[]
@@ -551,6 +416,11 @@ interface GroupFacts {
   readonly path: string
   readonly folded: boolean
   readonly headBand2: boolean
+}
+interface RosterFacts {
+  readonly shown: boolean
+  readonly label: string
+  readonly repoPath: string
 }
 
 const NO_IDS: readonly string[] = Object.freeze([])
@@ -565,12 +435,23 @@ function layoutKey(state: SidebarState): string {
   ])
 }
 
+/** Specs rebuild aliases when another band changes. Compare that small layout
+ * list by value; persistent membership lists still compare by identity. */
+function sameBand(previous: SidebarBand, next: SidebarBand): boolean {
+  for (const field of Object.keys(previous) as (keyof SidebarBand)[]) {
+    if (field === 'aliases') {
+      if (!compareShallow(previous.aliases, next.aliases)) return false
+    } else if (previous[field] !== next[field]) return false
+  }
+  return true
+}
+
 /** The bands by identity (each band keeps its object while equal), the rest by value. */
 function sameSections(a: SidebarSections, b: SidebarSections): boolean {
   return (
     a.pinnedCollapsed === b.pinnedCollapsed &&
     a.pinnedFoldKey === b.pinnedFoldKey &&
-    compareStructural(a.pinnedIds, b.pinnedIds) &&
+    a.pinnedIds === b.pinnedIds &&
     a.bands.length === b.bands.length &&
     a.bands.every((band, at) => band === b.bands[at])
   )

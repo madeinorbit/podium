@@ -113,10 +113,10 @@ export const LANES: Record<string, Lane> = {
   // excludes `harness/native/**` (Flow-typed `react-native` source); the
   // package config aliases it to `react-native-web`.
   'worklist-native': {
-    cwd: 'packages/worklist-proto',
+    cwd: 'tests/worklist',
     command: bunVitest('vitest.config.ts'),
     admission: 'focused',
-    summary: '@podium/worklist-proto harness/native suites (react-native -> react-native-web)',
+    summary: '@podium/worklist-tests harness/native suites (react-native -> react-native-web)',
   },
   scripts: {
     cwd: 'scripts',
@@ -197,8 +197,8 @@ export function runnerFor(path: string): FileRunner | { error: string } {
   const [top, second] = parts
   if (top === 'tests' && second === 'e2e') return { kind: 'vitest', lane: 'e2e' }
   if (
-    top === 'packages' &&
-    second === 'worklist-proto' &&
+    top === 'tests' &&
+    second === 'worklist' &&
     parts[2] === 'harness' &&
     parts[3] === 'native'
   )

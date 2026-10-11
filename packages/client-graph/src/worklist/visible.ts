@@ -1,3 +1,4 @@
+import type { IssueSessionFactReader } from '../shared/issue-session-facts'
 import { isFinished, isExcluded } from '../shared/predicates'
 /**
  * The worklist's visible collection and its order, over the pool's graph.
@@ -87,7 +88,7 @@ import { isFinished, isExcluded } from '../shared/predicates'
  * snapshot and the tests do.
  */
 
-import { compareStructural, createAtom, makeObservable, reaction, runInAction } from 'mobx'
+import { compareStructural, createAtom, reaction, runInAction } from 'mobx'
 import { debugName } from '../debug-name'
 import { type RelationLinks, refs } from '../shared/links'
 import { compareRank, type RowRank } from '../shared/row-view'
@@ -127,6 +128,7 @@ export const FINISHED_UNREAD_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
 
 /** Everything the visibility parts read. Tracked in the live pool; plain in the rebuild. */
 export interface VisibleInputs {
+  readonly issueSessionFact?: IssueSessionFactReader
   /** Every relation, by typed name (POD-4758, `shared/src/links.ts`). */
   readonly links: RelationLinks
   /** An issue's row, hot or cold (a cold one read by id through the feed); undefined when unknown. */
@@ -134,7 +136,7 @@ export interface VisibleInputs {
   /** A session's row, hot or cold; undefined when unknown. */
   sessionRow(id: string): SliceSession | undefined
   /** Another known issue's parts (its object in the live pool); undefined when unknown. */
-  issue(id: string): IssueVisibility | undefined
+  issue(id: string): Omit<IssueVisibility, 'unread'> | undefined
   /** A session's parts (its object in the live pool). */
   session(id: string): SessionVisibility
   /**
@@ -254,49 +256,43 @@ export function hiddenPresenceOf(
   return { flat: false, keeps, present: false }
 }
 
-export function standingOf(issue: SliceIssue): Standing {
-  const excluded = isExcluded(issue)
-  const finished = isFinished(issue)
-  const human = issue.audience === 'human'
-  const activeHuman =
-    human &&
-    (issue.stage === 'planning' || issue.stage === 'in_progress' || issue.stage === 'review')
-  const awaitingMerge = !excluded && awaitingMergeOf(issue)
-  // `issueAwaitingMerge` reads branch and git state off the composed row: the
-  // wire carries both, so the verdict is available here (it used to read as
-  // never true because no slice field spelled it).
-  const sessionless = activeHuman
-    ? 'keep'
-    : !finished
-      ? 'drop'
-      : isClosedTopLevel(issue)
-        ? 'fold'
-        : !issue.parentId || issue.audience === 'agent'
-          ? 'drop'
-          : 'decay'
-  const spinOff = issue.deps?.some((dep) => dep.type === 'discovered-from') === true
-  const sessionFacts = issue.sessionFacts
-  // No `readAt`: the cursor lives in the read-state lane
-  // (`VisibleInputs.issueRead`), so a mark-read never re-runs this.
+export function standingOf(issue: SliceIssue, facts?: Pick<Standing,
+  'excluded' | 'finished' | 'awaitingMerge' | 'parentId' | 'finishedMs' | 'updatedMs' | 'formalParent' |
+  'replicaActivityMs' | 'headlessStaffed'>, sessionFact?: IssueSessionFactReader): Standing {
+  // These are plain rule answers. A scalar caller reads only its question;
+  // the WorklistIssue/IssueModel @lazy getter owns caching and observation.
+  // Eagerly filling this object would observe every supplied shared fact,
+  // allocating unrelated field computeds during startup filing.
   return {
-    excluded,
-    finished,
-    agent: issue.audience === 'agent',
-    activeHuman,
-    awaitingMerge,
-    sessionless,
-    rescuable: human && !finished,
-    parentId: issue.parentId || null,
-    startedBy:
-      !issue.parentId && !spinOff && issue.startedBySession ? issue.startedBySession : null,
-    draftVessel: issue.isDraftVessel === true && !issue.worktreePath,
-    finishedMs: parseMs(issue.closedAt ?? issue.updatedAt) ?? 0,
-    updatedMs: parseMs(issue.updatedAt),
-    replicaActivityMs: parseMs(sessionFacts?.replicaActivityAt),
-    headlessStaffed: sessionFacts?.headlessStaffed === true,
-    deleted: issue.deletedAt != null,
-    pinned: issue.pinned === true,
-    formalParent: refs.issue.parent(issue),
+    get excluded() { return facts ? facts.excluded : isExcluded(issue) },
+    get finished() { return facts ? facts.finished : isFinished(issue) },
+    get agent() { return issue.audience === 'agent' },
+    get activeHuman() {
+      return issue.audience === 'human' &&
+        (issue.stage === 'planning' || issue.stage === 'in_progress' || issue.stage === 'review')
+    },
+    get awaitingMerge() { return facts ? facts.awaitingMerge : !this.excluded && awaitingMergeOf(issue) },
+    // The sessionless keep, before the clock (rows.ts:86-96). An awaiting
+    // merge is kept by flatOf before it reaches this question.
+    get sessionless() {
+      return this.activeHuman ? 'keep' : !this.finished ? 'drop'
+        : isClosedTopLevel(issue) ? 'fold'
+        : !issue.parentId || issue.audience === 'agent' ? 'drop' : 'decay'
+    },
+    get rescuable() { return issue.audience === 'human' && !this.finished },
+    get parentId() { return facts ? facts.parentId : issue.parentId || null },
+    get startedBy() {
+      return !issue.parentId && !issue.deps?.some(dep => dep.type === 'discovered-from') && issue.startedBySession
+        ? issue.startedBySession : null
+    },
+    get draftVessel() { return issue.isDraftVessel === true && !issue.worktreePath },
+    get finishedMs() { return facts ? facts.finishedMs : parseMs(issue.closedAt ?? issue.updatedAt) ?? 0 },
+    get updatedMs() { return facts ? facts.updatedMs : parseMs(issue.updatedAt) },
+    get replicaActivityMs() { return facts ? facts.replicaActivityMs : parseMs(sessionFact?.(issue.id, 'replicaActivityAt')) },
+    get headlessStaffed() { return facts ? facts.headlessStaffed : sessionFact?.(issue.id, 'headlessStaffed') === true },
+    get deleted() { return issue.deletedAt != null },
+    get pinned() { return issue.pinned === true },
+    get formalParent() { return facts ? facts.formalParent : refs.issue.parent(issue) },
   }
 }
 
@@ -310,13 +306,13 @@ export interface IssueFacts {
 }
 
 /** The facts group of `issue` (the fold verdict and the band are computed once, here). */
-export function issueFactsOf(
+function issueFactsOf(
   issue: SliceIssue,
-  input: Pick<VisibleInputs, 'passed' | 'reached'>,
+  input: Pick<VisibleInputs, 'passed' | 'reached' | 'issueSessionFact'>,
 ): IssueFacts {
   const part = ownPartOfRow(issue, input)
   return {
-    standing: standingOf(issue),
+    standing: standingOf(issue, undefined, input.issueSessionFact),
     part,
     placement: placementOfPart(part, issue.repoPath),
   }
@@ -334,7 +330,7 @@ export function issueFactsPartOf(input: VisibleInputs, id: string): IssueFacts |
  * carries one at all (`''` normalizes to null: `Boolean('')` is false and
  * `Date.parse('')` is NaN, both ways).
  */
-export function readCursorOf(raw: string | null | undefined): {
+function readCursorOf(raw: string | null | undefined): {
   readonly readMs: number | null
   readonly hasRead: boolean
 } {
@@ -541,6 +537,7 @@ export function rollupInputsOf(input: VisibleInputs): RollupInputs {
   return {
     reached: input.reached,
     loadedIssue: (id) => input.loadedIssue(id),
+    tipActivityAt: input.issueSessionFact ? (id) => input.issueSessionFact!(id, 'tipActivityAt') : undefined,
     spinOffCount: (id) => input.links.issue.spinOffs.size(id),
     nested: (id) => input.nested(id),
     formalChildren: (id) => input.formalChildren(id),
@@ -644,7 +641,7 @@ export type MemberSeats = Pick<Members, 'seatIds' | 'laneMemberIds' | 'memberIds
 export type MemberVerdicts = Omit<Members, keyof MemberSeats>
 
 /** The membership part of issue `id`: re-runs only when a seat or lane member joins or leaves. */
-export function memberSeatsOf(input: VisibleInputs, id: string): MemberSeats {
+function memberSeatsOf(input: VisibleInputs, id: string): MemberSeats {
   // A copy: the maintained list mutates in place, and a cached group must
   // hold a value (a membership change re-runs this through the list's reads).
   const seatIds = input.seatList(id).slice()
@@ -665,10 +662,22 @@ function sortedHas(list: readonly string[], id: string): boolean {
 }
 
 /** Two id-ordered lists as one, in id order. */
-function mergeIds(a: readonly string[], b: readonly string[]): readonly string[] {
+export function mergeIds(a: readonly string[], b: readonly string[]): readonly string[] {
   if (b.length === 0) return a
   if (a.length === 0) return b
   return [...a, ...b].sort()
+}
+
+/** Retained R3 members that are not explicit R2 seats. */
+export function laneRetainedSeatIdsPartOf(
+  input: VisibleInputs,
+  id: string,
+  standing: Standing | undefined,
+  laneMemberIds: readonly string[],
+): readonly string[] {
+  const seatList = input.seatList(id)
+  const laneOnly = laneMemberIds.filter(sessionId => !sortedHas(seatList, sessionId))
+  return retainedSeatIdsPartOf(input, id, standing, laneOnly)
 }
 
 /**
@@ -933,6 +942,28 @@ export function presenceOf(
   return { flat, keeps: keptBelow, present: standing.rescuable && keptBelow }
 }
 
+/** This row's flat verdict, without rescue or descendant reads. */
+export function flatPartOf(
+  input: VisibleInputs,
+  id: string,
+  self: Pick<IssueVisibility, 'standing' | 'retained' | 'seatIds'>,
+): boolean {
+  const standing = self.standing
+  return standing !== undefined && !standing.excluded && flatOf(input, id, standing, self)
+}
+
+/** The rescue contribution, preserving the presence walk's cycle guard. */
+export function keepsPartOf(
+  input: VisibleInputs,
+  id: string,
+  self: Pick<IssueVisibility, 'standing' | 'flat' | 'parentRef'>,
+): boolean {
+  rescueWalkOf(input)?.paths.delete(self)
+  const standing = self.standing
+  if (standing === undefined || standing.excluded) return false
+  return self.flat || keptBelowPartOf(input, id, childIdsPartOf(input, id), self, true)
+}
+
 function flatOf(
   input: VisibleInputs,
   id: string,
@@ -1122,7 +1153,7 @@ export function nestedPartOf(
 }
 
 /** L1b `rankOf` over the own row: the fields it reads, band from the clock (spec R-ORDER). */
-export function rankPartOf(input: VisibleInputs, id: string): RowRank | undefined {
+function rankPartOf(input: VisibleInputs, id: string): RowRank | undefined {
   const issue = input.issueRow(id)
   return issue === undefined ? undefined : rankOfPart(id, ownPartOfRow(issue, input))
 }
@@ -1158,7 +1189,7 @@ export function directVisibility(
     get standing() {
       return once('standing', () => {
         const issue = input.issueRow(id)
-        return issue === undefined ? undefined : standingOf(issue)
+        return issue === undefined ? undefined : standingOf(issue, undefined, input.issueSessionFact)
       })
     },
     get parentRef() {
@@ -1305,7 +1336,7 @@ export function sortByRank(
 // ------------------------------------------------------------ the collection
 
 /** One known issue as the worklist reads it: its parts, and where its row goes. */
-export interface HeldIssue extends IssueVisibility {
+export interface HeldIssue extends Omit<IssueVisibility, 'unread'> {
   readonly id: string
   readonly placement: Placement | undefined
 }
@@ -1323,7 +1354,7 @@ const VISIBLE = 'visible'
 
 /** What a row files: its placement and rank while visible, else nothing. */
 function filingOf(issue: HeldIssue): Filing | undefined {
-  if (!issue.visible) return undefined
+  if (!issue.placed) return undefined
   const { placement, rank } = issue
   return placement === undefined || rank === undefined ? undefined : { placement, rank, root: issue.nestParent === null }
 }
@@ -1373,38 +1404,7 @@ export class VisibleCollection {
   )
 
   constructor(private readonly host: VisibleHost) {
-    makeObservable<
-      VisibleCollection,
-      | 'visible'
-      | 'stops'
-      | 'holds'
-      | 'observed'
-      | 'live'
-      | 'demand'
-      | 'host'
-      | 'file'
-      | 'start'
-      | 'activate'
-      | 'settleIdle'
-    >(this, {
-      visible: false,
-      stops: false,
-      holds: false,
-      observed: false,
-      live: false,
-      demand: false,
-      host: false,
-      file: false,
-      start: false,
-      activate: false,
-      settleIdle: false,
-      need: false,
-      retain: false,
-      track: false,
-      untrack: false,
-      tracks: false,
-      clear: false,
-    })
+
   }
 
   /** TRACKED: report a read of the filed lanes (every lane read calls this). */

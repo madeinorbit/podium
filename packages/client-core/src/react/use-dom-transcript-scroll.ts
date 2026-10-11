@@ -13,6 +13,8 @@ export interface UseDomTranscriptScrollOptions {
   rowsToRender: unknown
   onFollowChange?: (following: boolean) => void
   onPositionChange?: () => void
+  /** A retained row model resolves an old row key after a tool-run merge. */
+  lookupAnchorRow?: (key: string) => number | undefined
 }
 
 export interface UseDomTranscriptScrollResult {
@@ -60,8 +62,10 @@ export function useDomTranscriptScroll(
     loadingOlder,
     loadOlder,
     rowsToRender,
+    renderStart,
     onFollowChange,
     onPositionChange,
+    lookupAnchorRow,
   } = opts
 
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
@@ -112,10 +116,13 @@ export function useDomTranscriptScroll(
     for (const row of scroller.querySelectorAll<HTMLElement>('[data-block]')) {
       const rect = row.getBoundingClientRect()
       if (rect.bottom <= viewport.top || rect.top >= viewport.bottom) continue
+      // The rich row can leave the window during a prepend. Its measured shell
+      // stays connected and includes the same margins/day mark before and after.
+      const retained = row.closest<HTMLElement>('[data-transcript-row]') ?? row
       readingAnchor.current = {
-        element: row,
+        element: retained,
         key: row.dataset.rowKey,
-        offset: rect.top - viewport.top,
+        offset: retained.getBoundingClientRect().top - viewport.top,
         scrollTop: scroller.scrollTop,
       }
       return
@@ -177,13 +184,17 @@ export function useDomTranscriptScroll(
       const anchor = readingAnchor.current
       let element = anchor?.element
       if (anchor && !element?.isConnected && anchor.key !== undefined) {
-        element = [...scroller.querySelectorAll<HTMLElement>('[data-row-key]')].find(
+        const index = lookupAnchorRow?.(anchor.key)
+        element = index === undefined ? undefined : scroller.querySelector<HTMLElement>(`[data-block="${index}"]`) ?? undefined
+        element ??= [...scroller.querySelectorAll<HTMLElement>('[data-row-key]')].find(
           (row) =>
             row.dataset.rowKey === anchor.key ||
             (row.dataset.rowAliases !== undefined &&
               (JSON.parse(row.dataset.rowAliases) as string[]).includes(anchor.key!)),
         )
       }
+      if (anchor?.element.hasAttribute('data-transcript-row'))
+        element = element?.closest<HTMLElement>('[data-transcript-row]') ?? element
       if (anchor && element?.isConnected) {
         // Include movement since capture: a compositor scroll can precede its
         // scroll event. Compensate layout without undoing that newer movement.
@@ -198,13 +209,24 @@ export function useDomTranscriptScroll(
     }
     geometry.current = { height: scroller.scrollHeight, viewport: scroller.clientHeight }
     onPositionChange?.()
-  }, [active, captureReadingAnchor, scrollerRef, onPositionChange, writeOffset])
+  }, [active, captureReadingAnchor, scrollerRef, onPositionChange, lookupAnchorRow, writeOffset])
 
   const loadOlderAnchored = useCallback(() => {
     if (!moreAbove || loadingOlder) return
     releaseFollow()
     loadOlder()
   }, [loadOlder, loadingOlder, moreAbove, releaseFollow])
+
+  const previousRenderStart = useRef(renderStart)
+  useLayoutEffect(() => {
+    if (previousRenderStart.current === renderStart) return
+    previousRenderStart.current = renderStart
+    if (following.current) return
+    // Revealing a history window moves the mounted head. Conserve the anchor
+    // in that commit; waiting for the next resize can paint the empty old tile.
+    // Ordinary streaming reflows still use the shared ResizeObserver below.
+    reconcileLayout()
+  }, [renderStart, reconcileLayout])
 
   // A different conversation starts at its own tail. Hiding/showing a retained
   // panel leaves the reader's intent and anchor intact.
@@ -226,7 +248,7 @@ export function useDomTranscriptScroll(
     const observer = new ResizeObserver((entries) => {
       let rowsResized = false
       for (const entry of entries) {
-        if (!entry.target.hasAttribute('data-block')) continue
+        if (!entry.target.hasAttribute('data-block') && !entry.target.hasAttribute('data-transcript-row')) continue
         const previous = rowHeights.current.get(entry.target)
         if (previous !== entry.contentRect.height) rowsResized = true
         rowHeights.current.set(entry.target, entry.contentRect.height)
@@ -237,7 +259,7 @@ export function useDomTranscriptScroll(
     observer.observe(scroller)
     // Two rows can resize in opposite directions without changing the content
     // box. Observe row sizes too, so that net-zero reflow still conserves place.
-    for (const row of content.querySelectorAll<HTMLElement>('[data-block]')) observer.observe(row)
+    for (const row of content.querySelectorAll<HTMLElement>('[data-block], [data-transcript-row]')) observer.observe(row)
     return () => observer.disconnect()
   }, [sessionId, active, scroller, content, rowsToRender, reconcileLayout])
 
@@ -270,7 +292,9 @@ export function useDomTranscriptScroll(
       !layoutChanged &&
       userScrolling.current &&
       top < previous &&
-      top < HISTORY_EDGE
+      // Start revealing history two viewports before its mounted edge. A fast
+      // wheel/touch burst can cross the old 120px threshold in one frame.
+      top < Math.max(HISTORY_EDGE, element.clientHeight * 2)
     )
       loadOlderAnchored()
   }, [
@@ -286,6 +310,13 @@ export function useDomTranscriptScroll(
   // wheel notch or touch move. Nested code/table scrollers keep their own input.
   useEffect(() => {
     if (!active || !scroller) return
+    const onNativeFind = () => {
+      userScrolling.current = false
+      setFollowing(false)
+      readingAnchor.current = null
+      writtenTop.current = null
+    }
+    const onWindowLayout = () => reconcileLayout(true)
     let touchY: number | undefined
     const onUpwardInput = (): void => {
       releaseFollow()
@@ -349,14 +380,20 @@ export function useDomTranscriptScroll(
     scroller.addEventListener('touchmove', onTouchMove, { passive: true })
     scroller.addEventListener('keydown', onKeyDown)
     scroller.addEventListener('pointerdown', onPointerDown)
+    scroller.addEventListener('podium-transcript-find-start', onNativeFind)
+    scroller.addEventListener('podium-transcript-layout', onWindowLayout)
+    scroller.addEventListener('beforematch', onNativeFind, true)
     return () => {
       scroller.removeEventListener('wheel', onWheel)
       scroller.removeEventListener('touchstart', onTouchStart)
       scroller.removeEventListener('touchmove', onTouchMove)
       scroller.removeEventListener('keydown', onKeyDown)
       scroller.removeEventListener('pointerdown', onPointerDown)
+      scroller.removeEventListener('podium-transcript-find-start', onNativeFind)
+      scroller.removeEventListener('podium-transcript-layout', onWindowLayout)
+      scroller.removeEventListener('beforematch', onNativeFind, true)
     }
-  }, [active, scroller, releaseFollow, loadOlderAnchored])
+  }, [active, scroller, releaseFollow, loadOlderAnchored, setFollowing, reconcileLayout])
 
   const onPointerUp = useCallback(() => {
     const selection = window.getSelection()
@@ -424,10 +461,20 @@ export function useDomTranscriptScroll(
   )
 
   const scrollToBlock = useCallback(
-    (index: number, opts?: { instant?: boolean }) => {
+    (index: number, opts?: { instant?: boolean }): void => {
       const scroller = scrollerRef.current
       const target = scroller?.querySelector<HTMLElement>(`[data-block="${index}"]`)
       if (!scroller || !target) return
+      if (target.hasAttribute('data-transcript-placeholder')) {
+        // Called by effects as well as input handlers. Expand outside React's
+        // commit, then let this same controller align the real row's geometry.
+        requestAnimationFrame(() => {
+          if (scrollerRef.current !== scroller || !target.isConnected) return
+          target.dispatchEvent(new Event('podium-transcript-reveal', { bubbles: true }))
+          scrollToBlock(index, opts)
+        })
+        return
+      }
       releaseFollow()
       userScrolling.current = false
       const viewport = scroller.getBoundingClientRect()

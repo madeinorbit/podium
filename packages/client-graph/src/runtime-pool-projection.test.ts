@@ -1,10 +1,11 @@
 import { referenceView } from './issue-reference'
-import { compareStructural, computed, getObserverTree } from 'mobx'
+import { compareStructural, computed, getObserverTree, observable, runInAction } from 'mobx'
 import { _observerFinalizationRegistry } from 'mobx-react-lite'
 import { afterEach, expect, it, vi } from 'vitest'
-import { projectionComparisonMechanism } from '../diagnostics/projection-comparison-mechanism'
+import { projectionComparisonMechanism } from '../../../tests/worklist/diagnostics/projection-comparison-mechanism'
 import { MobxPool } from './pool'
 import { createPoolProjection } from './runtime-pool'
+import { worklistView } from './worklist/view-model'
 
 const cleanups: (() => void)[] = []
 afterEach(() => {
@@ -15,11 +16,14 @@ afterEach(() => {
 function fixture() {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: 0 })
   cleanups.push(() => pool.dispose())
+  const observerCount = () => getObserverTree(worklistView(pool), 'selectedId').observers?.length ?? 0
+  // Selection history has its own pool-lifetime reaction (12dc075da6, POD-5547).
+  // Measure observers added by projections, independently of that UI state owner.
+  const selectionObservers = observerCount()
   // Track size as well as membership so another key can change an observed
-  // input while preserving the projected result. The size atom also exposes
-  // the projection's real observer lifetime through getObserverTree.
+  // input while preserving the projected result.
   const read = vi.fn((current: MobxPool) => ({
-    selected: current.selection.size > 0 && current.selection.has('target'),
+    selected: worklistView(current).selectedId === ('target'),
   }))
   const view = createPoolProjection(pool, read, { equals: compareStructural })
   const subscribe = (wake = vi.fn()) => {
@@ -34,9 +38,24 @@ function fixture() {
     subscribe,
     change: (id: string | null) =>
       pool.applyLocals({ selectedIssueId: id, coarseNow: 0 }, new Set(['selectedIssueId'])),
-    observers: () => getObserverTree(pool.selection).observers?.length ?? 0,
+    observers: () => observerCount() - selectionObservers,
   }
 }
+
+it('derives selection exit lazily without a selection-history reaction', () => {
+  const f = fixture(), view = worklistView(f.pool)
+  const exits = observable.map<string, 'evicted' | 'removed'>()
+  f.pool.sources.register(['issueExit'], { read: (_kind, id) => ({ kind: exits.get(id) }), dispose() {} })
+  expect(getObserverTree(view, 'selectedId').observers ?? []).toHaveLength(0)
+  f.change('target')
+  expect(view.selectionGone).toBe(false)
+  runInAction(() => exits.set('target', 'evicted'))
+  expect(view.selectionGone).toBe(true)
+  expect(view.selectionGone).toBe(true)
+  f.change(null)
+  expect(view.selectionGone).toBe(false)
+  expect(f.read).not.toHaveBeenCalled()
+})
 
 it('uses reference equality without reading collection fields at either scale', () => {
   for (const scale of [1, 4] as const) {
@@ -50,7 +69,7 @@ it('uses reference equality without reading collection fields at either scale', 
 
 it('does no reads or equality work for a hidden projection, then pulls the latest value once', () => {
   const f = fixture()
-  const read = vi.fn((pool: MobxPool) => [...pool.selection.keys()])
+  const read = vi.fn((pool: MobxPool) => { const selected = worklistView(pool).selectedId; return selected === null ? [] : [selected] })
   const equals = vi.fn((before: string[], next: string[]) => before.join() === next.join())
   const view = createPoolProjection(f.pool, read, { equals })
   const first = view.getSnapshot()
@@ -74,7 +93,7 @@ it('does no reads or equality work for a hidden projection, then pulls the lates
 
 it('retains a visited fold lazily, refreshes hidden changes once, and releases its graph on disposal', () => {
   const f = fixture()
-  const derive = vi.fn(() => f.pool.selection.has('target'))
+  const derive = vi.fn(() => worklistView(f.pool).selectedId === 'target')
   const row = computed(derive)
   const read = vi.fn(() => row.get())
   const view = createPoolProjection(f.pool, read, { retainWhileInactive: true })
@@ -151,7 +170,7 @@ it('retains the snapshot object when observed inputs change to an equal result',
   expect(f.read).toHaveBeenCalledTimes(2)
   expect(f.view.getSnapshot()).toBe(first)
   expect(wake).not.toHaveBeenCalled()
-  f.pool.applyLocals({ selectedIssueId: 'other', coarseNow: 60_000 }, new Set(['coarseNow']))
+  f.pool.clock.advance(60_000)
   expect(f.view.getSnapshot()).toBe(first)
   expect(f.read).toHaveBeenCalledTimes(2)
 })
@@ -246,7 +265,7 @@ it('rethrows reader errors through getSnapshot and recovers on a real input chan
   const view = createPoolProjection(
     f.pool,
     (current) => {
-      if (current.selection.has('target')) throw failure
+      if (worklistView(current).selectedId === 'target') throw failure
       return { selected: false }
     },
     { equals: compareStructural },

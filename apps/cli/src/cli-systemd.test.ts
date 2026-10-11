@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defaultInstancePorts } from '@podium/runtime/instance'
@@ -311,6 +311,7 @@ describe('installSystemd update-timer retirement', () => {
       hasUserSystemd: () => true,
       unitDir: () => dir,
       run: (cmd, args) => commands.push({ cmd, args }),
+      lingerEnabled: () => true,
     })
     expect(result).toEqual({ ok: true })
     return { dir, commands }
@@ -358,6 +359,7 @@ describe('installSystemd update-timer retirement', () => {
       hasUserSystemd: () => true,
       unitDir: () => dir,
       run: (cmd, args) => commands.push({ cmd, args }),
+      lingerEnabled: () => true,
     })
 
     expect(result).toEqual({ ok: true })
@@ -367,6 +369,29 @@ describe('installSystemd update-timer retirement', () => {
     })
     expect(readdirSync(dir)).not.toContain(fixture.timer)
     expect(readdirSync(dir)).not.toContain(fixture.service)
+  })
+})
+
+describe('installSystemd linger (POD-5932)', () => {
+  it('says how to keep the service running when linger could not be enabled', () => {
+    // A non-root user over SSH on stock Ubuntu: polkit refuses enable-linger, the user
+    // manager stops at logout and takes the server with it.
+    const dir = mkdtempSync(join(tmpdir(), 'podium-systemd-linger-'))
+    try {
+      const result = installSystemd('server', 18787, 'default', {
+        hasSystemctl: () => true,
+        hasUserSystemd: () => true,
+        unitDir: () => dir,
+        run: (cmd) => {
+          if (cmd === 'loginctl') throw new Error('Could not enable linger: Access denied')
+        },
+        lingerEnabled: () => false,
+      })
+      expect(result.ok).toBe(true)
+      expect(result.lingerRemedy).toMatch(/^Run `sudo loginctl enable-linger \S+` once/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 
@@ -402,6 +427,31 @@ describe('renderTunnelUnit (POD-4640)', () => {
     for (const profile of ['packaged', 'dev'] as const) {
       const units = Object.keys(renderSystemdFiles({ profile, instanceId: 'default' }).units)
       expect(units.some((name) => name.includes('tunnel'))).toBe(false)
+    }
+  })
+})
+
+describe('doctor unit refresh', () => {
+  it('preserves a generated development profile while refreshing the instance and port', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'podium-doctor-unit-'))
+    try {
+      expect(
+        installSystemd('server', 23456, 'blue', {
+          hasSystemctl: () => true,
+          hasUserSystemd: () => true,
+          unitDir: () => dir,
+          run: () => {},
+          lingerEnabled: () => true,
+          renderOptions: { profile: 'dev', home: '/home/operator', repoRoot: '/src/podium' },
+        }),
+      ).toEqual({ ok: true })
+      const unit = readFileSync(join(dir, 'podium-blue.service'), 'utf8')
+      expect(unit).toContain('Environment=PODIUM_DEV_SOURCE_ROOT=/src/podium')
+      expect(unit).toContain('Environment=HOME=/home/operator')
+      expect(unit).toContain('Environment=PODIUM_PORT=23456')
+      expect(unit).toContain('Environment=PODIUM_INSTANCE=blue')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 })

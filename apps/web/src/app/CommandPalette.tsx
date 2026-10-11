@@ -1,15 +1,19 @@
+import { CommandPlaceTitle, CommandPlaceHint } from './command-place-labels'
 import type { SpawnTarget } from '@podium/client-core'
 import type { IssueNavigationModel } from '@podium/client-core/values'
 import {
   issueReferenceModel,
   panelLabel,
+  isUnstartedSession,
   resolveDefaultAgent,
 } from '@podium/client-core/values'
 import { LOADING } from '@podium/client-graph'
+import { useSettingsRecord } from '@/features/settings/record-readers'
+import { IssueModel } from '@podium/client-graph/models'
+import { commandIssueReference, commandIssueSearchRef } from '@podium/client-graph/command-launch-views'
 import { machinePathBasename } from '@podium/model'
 import type { AgentKind, IssueId, SessionId } from '@podium/model/browser'
 import { isSnoozed, snoozeUntil1h, snoozeUntilTomorrow5am } from '@podium/model/browser'
-import { resolveRole } from '@podium/runtime'
 import {
   AlarmClock,
   AlarmClockOff,
@@ -38,8 +42,9 @@ import {
   Workflow,
 } from 'lucide-react'
 import type { JSX } from 'react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { observer } from 'mobx-react-lite'
 import { openAddProject } from '@/app/desktop-menu'
 import { IssueReference } from '@/components/IssueReference'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
@@ -58,20 +63,24 @@ import { useSessionGuard } from '@/lib/hooks/use-session-guard'
 import { AgentStatusGlyph, WorkingMark } from '@/lib/motion'
 import { sessionMenuEligibility } from '@/lib/session-context-menu'
 import { useFeature } from '@/lib/use-feature'
-import { sessionDisplayName } from '@/lib/WorkerLabel'
+import { normalizeTitle, sessionDisplayName } from '@/lib/WorkerLabel'
 import {
   useCommandLaunchActions,
   useCommandPaletteData,
+  useCommandPaletteSnapshot,
   useCommandPaletteOpen,
   useCommandSession,
-  useCommandSessions,
+  useCommandSessionLookup,
+  useCommandIssue,
 } from './command-launch-data'
 import {
   defaultHighlight,
-  filterCommands,
+  filterCommandCandidates,
+  type PaletteCandidate,
   flattenGroups,
   GROUP_CAP,
   isResting,
+  orderCommandGroups,
   moveHighlight,
   type PaletteCommand,
   type PaletteGroup,
@@ -90,7 +99,7 @@ import type { IssueViewModel, MainView } from './store'
 type PaletteIssue = Pick<
   IssueViewModel,
   'id' | 'seq' | 'title' | 'stage' | 'displayRef' | 'linearIdentifier' | 'color' | 'parentId'
->
+> & Partial<Pick<IssueViewModel, 'archived' | 'deletedAt' | 'isDraftVessel'>>
 
 const SEARCH_DEBOUNCE_MS = 150
 const SEARCH_MIN_QUERY_LEN = 2
@@ -224,8 +233,9 @@ const GROUP_LABEL: Record<PaletteGroupId, string> = {
   action: 'Actions',
 }
 
-function PaletteDialog(props: Omit<Parameters<typeof PaletteDialogBody>[0], 'data'>): JSX.Element {
-  const data = useCommandPaletteData()
+function PaletteDialog(props: Omit<Parameters<typeof PaletteDialogBody>[0], 'data' | 'sessions' | 'selectedSessions' | 'recent' | 'openedDefaultAgent'>): JSX.Element {
+  const snapshot = useCommandPaletteSnapshot()
+  const data = snapshot?.data
   if (!data || data === LOADING)
     return (
       <Dialog open onOpenChange={(open) => !open && props.onClose()}>
@@ -235,17 +245,25 @@ function PaletteDialog(props: Omit<Parameters<typeof PaletteDialogBody>[0], 'dat
         </DialogContent>
       </Dialog>
     )
-  return <PaletteDialogBody {...props} data={data} />
+  return <PaletteDialogBody {...props} data={data} sessions={snapshot!.sessions} selectedSessions={snapshot!.selectedSessions} recent={snapshot!.recent} openedDefaultAgent={snapshot!.defaultAgent} />
 }
 
-function PaletteDialogBody({
+const PaletteDialogBody = observer(function PaletteDialogBody({
   onClose,
   onNewIssue,
   onAddRepo,
   onRequestClose,
   data,
+  sessions,
+  selectedSessions,
+  recent,
+  openedDefaultAgent,
 }: {
   data: Exclude<ReturnType<typeof useCommandPaletteData>, typeof LOADING | undefined>
+  sessions: import('@podium/client-core/session-values').SessionView[]
+  selectedSessions: import('@podium/client-core/session-values').SessionView[]
+  recent: import('@podium/client-graph/command-launch-views').RecentCommand[]
+  openedDefaultAgent: AgentKind
   onClose: () => void
   onNewIssue: () => void
   onAddRepo: () => void
@@ -261,8 +279,7 @@ function PaletteDialogBody({
     issues,
     spawnTargets,
   } = data
-  const choices = useCommandSessions()
-  const sessions = choices && choices !== LOADING ? choices : []
+  const sessionAtPress = useCommandSessionLookup()
   const {
     trpc,
     markIssueRead,
@@ -289,11 +306,6 @@ function PaletteDialogBody({
     startBtw,
     spawnDraftAgent,
   } = useCommandLaunchActions()
-  const { guardedDelete, guardedEnd, guardedArchive } = useSessionGuard(
-    undefined,
-    undefined,
-    sessions,
-  )
   const repoViews = data.repoViews
   const workflowsEnabled = useFeature('workflows')
   const specsEnabled = useFeature('specs')
@@ -313,19 +325,9 @@ function PaletteDialogBody({
   const scrollOnHighlight = useRef(false)
 
   // The user's persisted default agent — same source the sidebar button reads.
-  const [agentSetting, setAgentSetting] = useState<string | undefined>(undefined)
-  useEffect(() => {
-    let alive = true
-    void trpc.settings.get
-      .query()
-      .then((s) => {
-        if (alive) setAgentSetting(resolveRole(s, 'coding').harness)
-      })
-      .catch(() => {})
-    return () => {
-      alive = false
-    }
-  }, [trpc])
+  const readSettings = useCallback(() => trpc.settings.get.query(), [trpc])
+  const settingsRequest = useSettingsRecord(readSettings)
+  const agentSetting = settingsRequest?.model?.codingHarness
 
   const { hits: serverIssueHits, pending: searching } = useIssueSearch(query, true)
   const resting = isResting(query)
@@ -333,7 +335,7 @@ function PaletteDialogBody({
   // Spawn targets for "New agent": the currently selected worktree AND the
   // sidebar "New <Agent> in <Repo>" button's default (the most recently active
   // repo's primary worktree) — both offered when they differ.
-  const defaultAgent: AgentKind = resolveDefaultAgent(agentSetting, sessions)
+  const defaultAgent: AgentKind = agentSetting ? resolveDefaultAgent(agentSetting, []) : openedDefaultAgent
   /** Close the palette, then run — optimistic close; errors toast downstream. */
   const execute = (run: () => void | Promise<void>): void => {
     onClose()
@@ -349,49 +351,78 @@ function PaletteDialogBody({
     setView('workspace')
   }
 
-  const issueMenuData = useMemo(
+  const issueMenuData = (
     () =>
       paletteIssueMenuData({
         issues,
+        selectedIssue: data.selectedIssue ?? null,
         issueId: openIssueId ?? selectedIssueId,
-        sessions,
+        sessions: selectedSessions,
         repos,
         machines,
         handoffEnabled,
         repoViews,
-      }),
-    [issues, openIssueId, selectedIssueId, sessions, repos, repoViews, machines, handoffEnabled],
-  )
+      })
+  )()
 
   const focusedValue = useCommandSession(paneA && data.sessionIds.includes(paneA) ? paneA : null)
   const focused = focusedValue !== LOADING ? focusedValue : undefined
 
+  const { guardedDelete, guardedEnd, guardedArchive } = useSessionGuard(
+    focused?.sessionId,
+    undefined,
+    focused ? [focused] : [],
+  )
   // biome-ignore lint/correctness/useExhaustiveDependencies: run closures capture stable store actions
-  const commands = useMemo((): PaletteCommand[] => {
-    const out: PaletteCommand[] = []
+  const commands = ((): PaletteCandidate[] => {
+    const out: PaletteCandidate[] = []
+    const add = (...commands: PaletteCommand[]) => out.push(...commands.map(command => ({
+      id: command.id, group: command.group, search: () => command, build: () => command,
+    })))
 
     const sessionCommand = (
       s: (typeof sessions)[number],
       group: 'recent' | 'agent',
-    ): PaletteCommand => ({
+    ): PaletteCandidate => ({
       id: `${group}-session:${s.sessionId}`,
       group,
-      label: sessionDisplayName(s),
-      keywords: [machinePathBasename(s.cwd), s.agentKind, 'agent', 'session'],
-      hint: machinePathBasename(s.cwd),
-      session: s,
-      run: () => openSession(s.sessionId, s.cwd),
+      eligible: () => !s.archived,
+      // Declared session fields only; formatted labels belong to returned rows.
+      search: () => ({
+        label: s.archived ? '' : isUnstartedSession(s) ? 'New session' : s.name?.trim() || normalizeTitle(s.title) || 'untitled',
+        keywords: [machinePathBasename(s.cwd), s.agentKind, 'agent', 'session'],
+      }),
+      build: () => ({
+        id: `${group}-session:${s.sessionId}`,
+        group,
+        label: sessionDisplayName(s),
+        keywords: [machinePathBasename(s.cwd), s.agentKind, 'agent', 'session'],
+        hint: machinePathBasename(s.cwd),
+        sessionId: s.sessionId,
+        run: () => {
+          const current = sessionAtPress(s.sessionId)
+          if (current && current !== LOADING) openSession(current.sessionId, current.cwd)
+        },
+      }),
     })
-    const issueCommand = (i: PaletteIssue, group: 'recent' | 'task'): PaletteCommand => ({
+    const issueCommand = (i: PaletteIssue, group: 'recent' | 'task'): PaletteCandidate => ({
       id: `${group}-issue:${i.id}`,
       group,
-      label: i.title,
-      keywords: ['task', 'issue', i.displayRef ?? `#${i.seq}`, STAGE_LABELS[i.stage]],
-      issueReference: issueReferenceModel(i),
-      run: () => {
-        setOpenIssueId(i.id)
-        setView('issues')
-      },
+      eligible: () => !('archived' in i && (i.archived || i.deletedAt || i.isDraftVessel)),
+      search: () => ({ label: i.title,
+        keywords: ['task', 'issue', commandIssueSearchRef(i), STAGE_LABELS[i.stage]] }),
+      build: () => ({
+        id: `${group}-issue:${i.id}`,
+        group,
+        label: i.title,
+        keywords: ['task', 'issue', commandIssueSearchRef(i), STAGE_LABELS[i.stage]],
+        issueReference: commandIssueReference(i),
+        issue: i instanceof IssueModel ? i : undefined,
+        run: () => {
+          setOpenIssueId(i.id)
+          setView('issues')
+        },
+      }),
     })
 
     // ── Recent: the resting state's whole answer ──────────────────────────
@@ -399,42 +430,40 @@ function PaletteDialogBody({
     // This is the ONE place the palette ranks by time rather than by match, and
     // it exists because "what was I just doing" is the question ⌘K is opened
     // with when there is nothing typed yet.
-    const stamp = (iso: string | undefined): number => (iso ? Date.parse(iso) || 0 : 0)
-    const recent: { at: number; cmd: PaletteCommand }[] = []
-    for (const s of sessions) {
-      if (s.archived) continue
-      recent.push({ at: stamp(s.lastActiveAt), cmd: sessionCommand(s, 'recent') })
+    for (const item of recent) {
+      if (item.kind === 'session') {
+        const session = sessions.find(s => s.sessionId === item.id)
+        if (session) out.push(sessionCommand(session, 'recent'))
+      } else {
+        const issue = issues.find(i => i.id === item.id)
+        if (issue) out.push(issueCommand(issue, 'recent'))
+      }
     }
-    for (const i of issues) {
-      if (i.archived || i.deletedAt || i.isDraftVessel) continue
-      recent.push({ at: stamp(i.updatedAt), cmd: issueCommand(i, 'recent') })
-    }
-    recent.sort((a, b) => b.at - a.at)
-    for (const r of recent.slice(0, GROUP_CAP.recent.rest)) out.push(r.cmd)
 
     // ── Tasks (local replica + server search hits, deduped) ───────────────
     const localIds = new Set<string>()
     for (const i of issues) {
-      if (i.archived || i.deletedAt || i.isDraftVessel) continue
       localIds.add(i.id)
       out.push(issueCommand(i, 'task'))
     }
     for (const i of serverIssueHits) {
-      if (!localIds.has(i.id)) out.push(issueCommand(i, 'task'))
+      const local = localIds.has(i.id) ? issues.find(issue => issue.id === i.id) : undefined
+      const candidate = issueCommand(i, 'task')
+      out.push({ ...candidate, eligible: () => !local || Boolean(local.archived || local.deletedAt || local.isDraftVessel) })
     }
 
     // ── Agents ────────────────────────────────────────────────────────────
     for (const s of sessions) {
-      if (s.archived) continue
       out.push(sessionCommand(s, 'agent'))
     }
 
     // ── Worktrees ─────────────────────────────────────────────────────────
     for (const repo of repoViews) {
       for (const w of repo.worktrees) {
-        out.push({
+        add({
           id: `place:${w.path}`,
           group: 'place',
+          worktree: w,
           label: w.branch ?? (machinePathBasename(w.path) || w.path),
           keywords: [repo.name, 'worktree', 'branch', w.path],
           hint: repo.name,
@@ -450,7 +479,7 @@ function PaletteDialogBody({
 
     // ── Actions on the selected task ──────────────────────────────────────
     if (issueMenuData) {
-      out.push(
+      add(
         ...issueMenuPaletteCommands(issueMenuData, {
           trpc,
           markIssueRead,
@@ -483,7 +512,7 @@ function PaletteDialogBody({
         sessionMenuEligibility(focused)
       const snoozed = isSnoozed(focused, Date.now())
       const sess = (cmd: Omit<PaletteCommand, 'group'>): void => {
-        out.push({ ...cmd, group: 'on-agent' })
+        add({ ...cmd, group: 'on-agent' })
       }
       if (canMarkUnread)
         sess({
@@ -587,7 +616,7 @@ function PaletteDialogBody({
     }
 
     // ── Actions: create ───────────────────────────────────────────────────
-    out.push({
+    add({
       id: 'action:new-task',
       group: 'action',
       label: 'New task',
@@ -596,7 +625,7 @@ function PaletteDialogBody({
       run: onNewIssue,
     })
     for (const target of spawnTargets) {
-      out.push({
+      add({
         id: `action:new-agent:${target.path}`,
         group: 'action',
         label: `New ${panelLabel(defaultAgent)} agent in ${machinePathBasename(target.path)}`,
@@ -609,7 +638,7 @@ function PaletteDialogBody({
         },
       })
     }
-    out.push({
+    add({
       id: 'action:add-repo',
       group: 'action',
       label: 'Add repo…',
@@ -632,7 +661,7 @@ function PaletteDialogBody({
       if (view === 'workflows' && !workflowsEnabled) continue
       if (view === 'specs' && !specsEnabled) continue
       if (view === 'automations' && !automationsEnabled) continue
-      out.push({
+      add({
         id: `action:view-${view}`,
         group: 'action',
         label,
@@ -655,7 +684,7 @@ function PaletteDialogBody({
       })
     for (const panel of RIGHT_PANELS) {
       if (!panelAllowed(panel.id)) continue
-      out.push({
+      add({
         id: `action:panel-${panel.id}`,
         group: 'action',
         label: `Open ${panel.label} panel`,
@@ -664,7 +693,7 @@ function PaletteDialogBody({
         run: () => openRightPanel(panel.id),
       })
     }
-    out.push({
+    add({
       id: 'action:panel-close',
       group: 'action',
       label: 'Close side panel',
@@ -676,7 +705,7 @@ function PaletteDialogBody({
     // ── Actions: settings destinations ────────────────────────────────────
     for (const tab of SETTINGS_TABS) {
       if (tab.key === 'notifications' && !notificationsEnabled) continue
-      out.push({
+      add({
         id: `action:settings-${tab.key}`,
         group: 'action',
         label: `Settings · ${tab.label}`,
@@ -687,29 +716,21 @@ function PaletteDialogBody({
     }
 
     return out
-  }, [
-    sessions,
-    repos,
-    repoViews,
-    issues,
-    serverIssueHits,
-    pins,
-    focused,
-    spawnTargets,
-    defaultAgent,
-    workflowsEnabled,
-    specsEnabled,
-    automationsEnabled,
-    notificationsEnabled,
-    gitPanelEnabled,
-    messagesPanelEnabled,
-    mergeQueueEnabled,
-    handoffEnabled,
-    issueMenuData,
-  ])
+  })()
 
-  const groups = useMemo(() => filterCommands(query, commands), [query, commands])
+  const indexed = (command: PaletteCandidate) => command.group === 'recent' || command.group === 'task' ||
+    command.group === 'agent' || command.group === 'place'
+  // Stored for this query of the opening: metadata updates reach the small
+  // addressed rows without re-ranking the catalog under the user.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: contextual actions do not invalidate catalog order
+  const indexedGroups = useMemo(() => filterCommandCandidates(query, commands.filter(indexed)),
+    [query, recent, sessions, issues, serverIssueHits, repoViews])
+  const contextGroups = useMemo(() => filterCommandCandidates(query, commands.filter(command => !indexed(command))),
+    [query, commands])
+  const groups = useMemo(() => orderCommandGroups(query, [...indexedGroups, ...contextGroups]),
+    [query, indexedGroups, contextGroups])
   const flat = useMemo(() => flattenGroups(groups), [groups])
+  const resultOrder = flat.map(command => command.id).join('\0')
   // The free-text fallback ("spawn an agent with what I typed") is a QUERY row:
   // with nothing typed it would only restate the Actions group's own "New …
   // agent in <worktree>", which is the same spawn with an empty first prompt.
@@ -719,7 +740,7 @@ function PaletteDialogBody({
   // Re-highlight the top result whenever the result set changes.
   useEffect(() => {
     setHighlight(defaultHighlight(flat.length))
-  }, [flat])
+  }, [query, resultOrder, flat.length])
 
   // Keep the highlighted row visible as the roving selection moves.
   useEffect(() => {
@@ -769,8 +790,10 @@ function PaletteDialogBody({
     }
   }
 
-  const taskSubject = issueMenuData ? issueReferenceModel(issueMenuData.first).ref : undefined
-  const agentSubject = focused ? sessionDisplayName(focused) : undefined
+  const taskSubject = groups.some(group => group.group === 'on-task') && issueMenuData
+    ? issueReferenceModel(issueMenuData.first).ref : undefined
+  const agentSubject = groups.some(group => group.group === 'on-agent') && focused
+    ? sessionDisplayName(focused) : undefined
   const groupHeading = (group: PaletteGroup): string => {
     if (group.group === 'on-task' && taskSubject) return `Task · ${taskSubject}`
     if (group.group === 'on-agent' && agentSubject) return `Agent · ${agentSubject}`
@@ -926,7 +949,7 @@ function PaletteDialogBody({
       </DialogContent>
     </Dialog>
   )
-}
+})
 
 /** The one yellow thing in the palette: what Enter will do, on the row it will
  *  do it to. Reserved space on every row so the hint column never jitters as
@@ -939,7 +962,7 @@ function PaletteEnterCap(): JSX.Element {
   )
 }
 
-function PaletteRow({
+const PaletteRow = observer(function PaletteRow({
   cmd,
   index,
   active,
@@ -952,25 +975,30 @@ function PaletteRow({
   onHover: () => void
   onRun: () => void
 }): JSX.Element {
-  const value = useCommandSession(cmd.session?.sessionId ?? null)
+  const value = useCommandSession(cmd.sessionId ?? null)
   const session = value && value !== LOADING ? value : undefined
+  const liveIssue = useCommandIssue(cmd.issue ? null : cmd.issueReference?.issueId ?? null)
+  const reference = cmd.issue && typeof cmd.issue.seq === 'number' ? commandIssueReference(cmd.issue)
+    : liveIssue ? issueReferenceModel(liveIssue) : cmd.issueReference
   const Icon = cmd.icon
   return (
     <button
       data-pressable
       id={`palette-item-${index}`}
+      data-command-id={cmd.id}
       type="button"
       role="option"
       aria-selected={active}
+      disabled={cmd.sessionId !== undefined && !session}
       tabIndex={-1}
       className="cmdk-row"
       data-active={active || undefined}
       onMouseMove={onHover}
       onClick={onRun}
     >
-      {cmd.issueReference ? (
+      {reference ? (
         <IssueReference
-          model={cmd.issueReference}
+          model={reference}
           size={14}
           className="cmdk-row-issue"
           refClassName="cmdk-row-ref"
@@ -981,15 +1009,15 @@ function PaletteRow({
           <span className="cmdk-row-lead" aria-hidden="true">
             {Icon ? <Icon size={15} /> : null}
           </span>
-          <span className="cmdk-row-title">{session ? sessionDisplayName(session) : cmd.label}</span>
+          <span className="cmdk-row-title">{session ? sessionDisplayName(session) : cmd.worktree ? <CommandPlaceTitle worktree={cmd.worktree} /> : cmd.label}</span>
         </>
       )}
       {session && <AgentStatusGlyph session={session} variant="row" />}
-      {cmd.hint && <span className="cmdk-row-hint">{cmd.hint}</span>}
+      {cmd.worktree ? <span className="cmdk-row-hint"><CommandPlaceHint worktree={cmd.worktree} /></span> : cmd.hint && <span className="cmdk-row-hint">{cmd.hint}</span>}
       <PaletteEnterCap />
     </button>
   )
-}
+})
 
 /** Ask the shell for a dock panel; `null` closes it. The panel state is
  *  AppShell-local, so this crosses by window event like the git stamp does. */

@@ -1,20 +1,27 @@
+import { omitGone } from '@podium/client-graph/lookup'
 import { useStoreHandle } from '@podium/client-core/react'
 import { LOADING } from '@podium/client-graph'
-import type { CommandLaunchData } from '@podium/client-graph/command-launch-views'
+import type { CommandPaletteData, RecentCommand } from '@podium/client-graph/command-launch-views'
 import type { SessionView } from '@podium/client-core/session-values'
+import type { RepoView } from '@podium/client-core/values'
+import type { MachineWire } from '@podium/model/browser'
 import type { Loaded } from '@podium/client-graph/worklist/rollup'
-import { useMemo } from 'react'
+import { runInAction } from 'mobx'
+import { useEffect, useMemo, useState } from 'react'
 import {
   EMPTY_FILES,
   readFiles,
-  readLaunch,
+  readLaunchOrigin,
+  readLaunchOptions,
+  readTargetMachines,
   readOpen,
   readPalette,
+  readCommandViews,
   readSession,
   readSessions,
 } from './command-launch-readers'
 import type { Store } from './store'
-import { useWorklistPoolProjection } from './store-worklist-pool'
+import { useWorklistPool, useWorklistPoolProjection } from './store-worklist-pool'
 import type { Trpc } from './trpc'
 
 /** Only identity-stable handles/actions are acquired here. No live field is
@@ -56,24 +63,88 @@ export function useCommandLaunchActions(): CommandLaunchActions {
   const owner = useStoreHandle<Trpc>()
   return useMemo(() => statics(owner.access), [owner])
 }
-export function useCommandLaunchData(): Loaded<CommandLaunchData> {
-  return useWorklistPoolProjection(readLaunch, LOADING)
+export function useCommandLaunchCatalog() {
+  const pool = useWorklistPool()
+  const options = useWorklistPoolProjection(readLaunchOptions, undefined)
+  const picker = useMemo(() => options?.picker(), [options])
+  useEffect(() => {
+    if (pool && picker) picker.open()
+  }, [pool, picker])
+  const read = useMemo(() => () => picker?.opened ? picker.catalog() : LOADING, [picker])
+  return useWorklistPoolProjection(read, LOADING)
 }
-export function useCommandPaletteData(active = true): Loaded<CommandLaunchData> {
-  // The open dialog owns catalog demand and releases it on unmount.
-  return useWorklistPoolProjection(readPalette, LOADING, active)
+/** A tab-strip menu draws one origin and the displayed machines. Recency is a
+ * scalar per machine, so opening it never acquires session choice rows. */
+export function useCommandLaunchOrigin(path: string, machineId?: string) {
+  const read = useMemo(() => (pool: Parameters<typeof readLaunchOrigin>[0]) =>
+    readLaunchOrigin(pool, path, machineId), [path, machineId])
+  return useWorklistPoolProjection<Loaded<ReturnType<typeof readLaunchOrigin>>>(read, LOADING)
+}
+export function useCommandTargetMachines(repo: RepoView | undefined, machines: MachineWire[], kinds: readonly string[]) {
+  const pool = useWorklistPool()
+  const kindsKey = JSON.stringify(kinds)
+  const path = repo?.path
+  const [preferred, setPreferred] = useState<Record<string, string | undefined>>({})
+  useEffect(() => {
+    if (pool) runInAction(() => setPreferred(readTargetMachines(pool, repo, machines, JSON.parse(kindsKey))))
+    // Initial recency is taken on open or when the user changes repository/kinds.
+    // Eligibility/auth changes go through the live reader below.
+    // biome-ignore lint/correctness/useExhaustiveDependencies: recency is stored on open
+  }, [pool, path, kindsKey])
+  const read = useMemo(() => (pool: Parameters<typeof readTargetMachines>[0]) =>
+    readTargetMachines(pool, repo, machines, JSON.parse(kindsKey) as string[], preferred), [repo, machines, kindsKey, preferred])
+  return useWorklistPoolProjection(read, {} as Record<string, string | undefined>)
+}
+
+type CommandPaletteSnapshot = {
+  data: Loaded<CommandPaletteData>
+  sessions: SessionView[]
+  selectedSessions: SessionView[]
+  recent: RecentCommand[]
+  defaultAgent: SessionView['agentKind']
+}
+export function useCommandPaletteSnapshot(active = true): CommandPaletteSnapshot | undefined {
+  const views = useWorklistPoolProjection(readCommandViews, undefined, active)
+  const picker = useMemo(() => views && active ? views.picker() : undefined, [views, active])
+  useEffect(() => { if (active) picker?.open(); return () => picker?.close() }, [picker, active])
+  const read = useMemo(() => (): CommandPaletteSnapshot | undefined => picker && { data: picker.palette(), sessions: picker.sessions, selectedSessions: picker.selectedSessions, recent: picker.recent, defaultAgent: picker.defaultAgent }, [picker])
+  return useWorklistPoolProjection(read, undefined, active)
+}
+export function useCommandPaletteData(active = true): Loaded<CommandPaletteData> {
+  return useCommandPaletteSnapshot(active)?.data ?? LOADING
 }
 export function useCommandSessions(): Loaded<SessionView[]> {
   return useWorklistPoolProjection(readSessions, LOADING)
 }
 export function useCommandSession(id: string | null): Loaded<SessionView> {
-  const read = useMemo(() => (pool: Parameters<typeof readSession>[0]) =>
-    id === null ? undefined : readSession(pool, id), [id])
+  const views = useWorklistPoolProjection(readCommandViews, undefined, id !== null)
+  const row = useMemo(() => views && id !== null ? views.sessionRow(id) : undefined, [views, id])
+  const read = useMemo(() => () => row?.presentation, [row])
   return useWorklistPoolProjection(read, LOADING)
 }
+
 export function useCommandPaletteOpen() {
   return useWorklistPoolProjection(readOpen, false)
 }
 export function useCommandRecentFiles() {
   return useWorklistPoolProjection(readFiles, EMPTY_FILES)
+}
+
+export function useCommandIssue(id: string | null) {
+  const read = useMemo(() => (pool: Parameters<typeof readSession>[0]) => {
+    if (id === null) return undefined
+    const reader = omitGone(pool.row('chatContextReader', 'reader'))
+    const issue = reader && reader !== LOADING ? reader.issue(id) : undefined
+    return issue && issue !== LOADING ? {
+      id: issue.id, seq: issue.seq, title: issue.title, stage: issue.stage,
+      displayRef: issue.displayRef, linearIdentifier: issue.linearIdentifier, color: issue.color,
+    } : undefined
+  }, [id])
+  return useWorklistPoolProjection(read, undefined)
+}
+
+/** Command handlers resolve the addressed session at press time. */
+export function useCommandSessionLookup() {
+  const pool = useWorklistPool()
+  return useMemo(() => (id: string) => pool ? runInAction(() => readSession(pool, id)) : undefined, [pool])
 }

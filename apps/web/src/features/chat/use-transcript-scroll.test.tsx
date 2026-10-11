@@ -36,6 +36,9 @@ function Harness({
   sessionId = 'session-1',
   onFollowChange,
   aliases,
+  lookupAnchorRow,
+  renderStart = 0,
+  prompts,
 }: {
   keys?: string[]
   moreAbove?: boolean
@@ -44,6 +47,9 @@ function Harness({
   sessionId?: string
   onFollowChange?: (following: boolean) => void
   aliases?: Record<string, string[]>
+  lookupAnchorRow?: (key: string) => number | undefined
+  renderStart?: number
+  prompts?: ReadonlySet<string>
 }) {
   const scrollerRef = useRef<HTMLDivElement | null>(null)
   api = useTranscriptScroll({
@@ -51,13 +57,14 @@ function Harness({
     scrollerRef,
     active,
     blockCount: keys.length,
-    renderStart: 0,
-    stickyEnabled: false,
+    renderStart,
+    stickyEnabled: prompts !== undefined,
     moreAbove,
     loadingOlder,
     loadOlder,
     rowsToRender: keys,
     onFollowChange,
+    lookupAnchorRow,
   })
   return (
     <>
@@ -74,6 +81,8 @@ function Harness({
               data-row-key={key}
               data-row-aliases={aliases?.[key] ? JSON.stringify(aliases[key]) : undefined}
               data-block={index}
+              data-operator-prompt={prompts?.has(key) ? 'true' : undefined}
+              data-pinnable={prompts?.has(key) ? 'true' : undefined}
             >
               {key}
             </div>
@@ -110,6 +119,20 @@ function resize(): void {
     for (const observer of observers) if (observer.targets.size > 0) observer.notify()
   })
 }
+
+it('lets native Find leave the tail without restoring the old anchor or requesting history', () => {
+  renderHarness(<Harness moreAbove />)
+  expect(api.atBottom).toBe(true)
+  act(() => scroller().dispatchEvent(new Event('podium-transcript-find-start')))
+  expect(api.atBottom).toBe(false)
+  act(() => {
+    scroller().scrollTop = 0
+    scroller().dispatchEvent(new Event('scroll', { bubbles: true }))
+  })
+  resize()
+  expect(scroller().scrollTop).toBe(0)
+  expect(loadOlder).not.toHaveBeenCalled()
+})
 
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -279,7 +302,7 @@ describe('transcript scrolling', () => {
 
   it('does not request history from a browser clamp after a page becomes short', () => {
     renderHarness(<Harness moreAbove />)
-    scrollTo(320)
+    scrollTo(820)
     expect(loadOlder).not.toHaveBeenCalled()
     act(() => {
       // Model the browser clamping the offset before ResizeObserver/event delivery.
@@ -345,6 +368,17 @@ describe('transcript scrolling', () => {
     expect(api.atBottom).toBe(false)
   })
 
+  it('resolves a rekeyed anchor through the retained model without a DOM alias list', () => {
+    renderHarness(<Harness />)
+    scrollTo(80)
+    const lookupAnchorRow = vi.fn((key: string) => key === 'row-0' ? 2 : undefined)
+    renderHarness(<Harness keys={['older-a', 'older-b', 'regrouped', ...held.slice(1)]} lookupAnchorRow={lookupAnchorRow} />)
+    expect(lookupAnchorRow).toHaveBeenCalledWith('row-0')
+    expect(scroller().scrollTop).toBe(280)
+    expect(top('regrouped')).toBe(-80)
+    expect(api.atBottom).toBe(false)
+  })
+
   it('keeps reading intent when a host replaces its follow callback', () => {
     const first = vi.fn()
     const latest = vi.fn()
@@ -397,6 +431,22 @@ describe('transcript scrolling', () => {
     expect(scroller().scrollTop).toBe(840)
   })
 
+  it('requests older rows within two viewports of the mounted history edge', () => {
+    renderHarness(<Harness moreAbove />)
+    scrollTo(viewport * 2 - 20)
+    expect(loadOlder).toHaveBeenCalledTimes(1)
+    expect(api.atBottom).toBe(false)
+  })
+
+  it('preserves the reading anchor in the history-window commit before resize delivery', () => {
+    renderHarness(<Harness moreAbove renderStart={1000} />)
+    scrollTo(80)
+    tail += 250
+    act(() => root.render(<Harness keys={['older-a', 'older-b', ...held]} renderStart={998} />))
+    expect(scroller().scrollTop).toBe(280)
+    expect(top('row-0')).toBe(-80)
+  })
+
   it('keeps its anchor through loading-only commits until the actual older rows mount', () => {
     renderHarness(<Harness moreAbove />)
     scrollTo(80)
@@ -413,6 +463,54 @@ describe('transcript scrolling', () => {
     expect(api.atBottom).toBe(false)
     act(() => scroller().dispatchEvent(new Event('scroll', { bubbles: true })))
     expect(loadOlder).toHaveBeenCalledTimes(1)
+  })
+
+  it('anchors to the stable window shell when its rich row is folded away', () => {
+    renderHarness(<Harness />)
+    const rich = row('row-0')
+    const shell = document.createElement('div')
+    shell.dataset.transcriptRow = 'row-0'
+    rich.replaceWith(shell); shell.append(rich)
+    const original = vi.mocked(HTMLElement.prototype.getBoundingClientRect).getMockImplementation()!
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function(this: HTMLElement) {
+      if (this !== shell) return original.call(this)
+      const box = original.call(shell.firstElementChild ?? shell)
+      return rect(box.top - 24, box.height)
+    })
+    scrollTo(80)
+    rich.remove()
+    shell.dataset.block = '0'; shell.dataset.rowKey = 'row-0'
+    resize()
+    expect(scroller().scrollTop).toBe(80)
+  })
+
+  it('restores a prepend before the window chooses its buffer, without waiting for ResizeObserver', () => {
+    renderHarness(<Harness />)
+    scrollTo(80)
+    act(() => root.render(<Harness keys={['older-a', 'older-b', ...held]} />))
+    act(() => scroller().dispatchEvent(new Event('podium-transcript-layout')))
+    expect(scroller().scrollTop).toBe(280)
+    expect(top('row-0')).toBe(-80)
+  })
+
+  it('resolves a rekeyed window anchor to its shell rather than the inset rich body', () => {
+    const lookupAnchorRow = () => 0
+    renderHarness(<Harness lookupAnchorRow={lookupAnchorRow} />)
+    row('row-0').dataset.transcriptRow = 'row-0'
+    scrollTo(80)
+    act(() => root.render(<Harness keys={['merged', ...held.slice(1)]} lookupAnchorRow={lookupAnchorRow} />))
+    const rich = row('merged')
+    const shell = document.createElement('div')
+    shell.dataset.transcriptRow = 'merged'
+    rich.replaceWith(shell); shell.append(rich)
+    const original = vi.mocked(HTMLElement.prototype.getBoundingClientRect).getMockImplementation()!
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function(this: HTMLElement) {
+      if (this === shell) return original.call(rich)
+      const box = original.call(this)
+      return this === rich ? rect(box.top + 24, box.height - 24) : box
+    })
+    resize()
+    expect(scroller().scrollTop).toBe(80)
   })
 
   it('preserves the newer reading position when the reader moves during a page request', () => {
@@ -518,6 +616,17 @@ describe('transcript scrolling', () => {
     expect(scroller().scrollTop).toBe(320)
     act(() => api.scrollBy(-100))
     expect(scroller().scrollTop).toBe(220)
+    expect(api.atBottom).toBe(false)
+  })
+
+  it('jumps back to the pinned prompt, its top just under the edge', () => {
+    renderHarness(<Harness prompts={new Set(['row-2'])} />)
+    scrollTo(500)
+    expect(api.pinnedBrief?.key).toBe('row-2')
+    act(() => api.scrollToPinned())
+    // row-2 starts at 200; the jump leaves a 12px margin above it.
+    expect(scroller().scrollTop).toBe(188)
+    expect(api.pinnedBrief).toBeNull()
     expect(api.atBottom).toBe(false)
   })
 

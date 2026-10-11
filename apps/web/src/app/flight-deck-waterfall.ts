@@ -1,6 +1,6 @@
 import type { SessionView } from '@podium/client-core/session-values'
+import type { SessionModel } from '@podium/client-graph/models'
 import { motionPhase, sessionNeedsHuman, sessionSettled } from '@podium/client-core/values'
-
 
 /**
  * WATERFALL GEOMETRY v2 (POD-1854).
@@ -80,17 +80,22 @@ export function waterfallSessionState(session: SessionView): WaterfallSessionSta
   return motionPhase(session) === 'working' ? 'working' : 'live'
 }
 
-export function waterfallSessionStart(session: SessionView, fallback: number): number {
+export function waterfallSessionStart(
+  session: Pick<SessionView, 'createdAt' | 'lastActiveAt'>,
+  fallback: number,
+): number {
   return time(session.createdAt) ?? time(session.lastActiveAt) ?? fallback
 }
 
-export function waterfallSessionEnd(session: SessionView, now: number): number {
-  if (!sessionSettled(session)) return now
+export function waterfallSessionEnd(session: SessionView | SessionModel, now: number): number {
+  if (!('settled' in session ? session.settled : sessionSettled(session))) return now
   return time(session.stoppedAt) ?? time(session.lastActiveAt) ?? time(session.createdAt) ?? now
 }
 
 /** Earliest known start across the crew — null when nothing has a timestamp. */
-export function waterfallTimelineStart(sessions: readonly SessionView[]): number | null {
+export function waterfallTimelineStart(
+  sessions: readonly Pick<SessionView, 'createdAt' | 'lastActiveAt'>[],
+): number | null {
   let earliest: number | null = null
   for (const session of sessions) {
     const candidate = time(session.createdAt) ?? time(session.lastActiveAt)
@@ -120,53 +125,29 @@ export function fitWaterfallViewport(
   }
 }
 
-/**
- * The useful default is a detail view, not an archive fit. Live sessions end
- * at Now, so their right edges share a stable anchor while older completed
- * work is allowed to leave the frame. Once the crew has stopped, the same
- * calculation parks on the latest completed work instead of showing an empty
- * gap between that work and today's clock.
- */
-export function followWaterfallViewport(
-  sessions: readonly SessionView[],
+/** Follow one addressed session. Width and clock changes never select or sort
+ * the crew; the opening/user action owns the followed ID. */
+export function followWaterfallSessionViewport(
+  session: SessionView | SessionModel | undefined,
   now: number,
   trackPx: number,
   options: { future?: boolean } = {},
 ): WaterfallViewport {
-  // Taken as the empty check AND as the narrowing one: `focus[0] ?? sessions[0]`
-  // below is safe only because the list is non-empty here, and indexed access
-  // has no way to know that from a length test.
-  const first = sessions[0]
-  if (first === undefined) return fitWaterfallViewport(null, now, options)
-
-  const active = sessions.filter((session) => !sessionSettled(session))
-  const byMostRecent = [...sessions].sort(
-    (left, right) =>
-      waterfallSessionEnd(right, now) - waterfallSessionEnd(left, now) ||
-      waterfallSessionStart(right, now) - waterfallSessionStart(left, now),
-  )
-  const focus = active.length > 0 ? active : byMostRecent.slice(0, 3)
-  const focusEnd = active.length > 0 ? now : waterfallSessionEnd(focus[0] ?? first, now)
-  const durations = focus
-    .map((session) =>
-      Math.max(
-        WATERFALL_MIN_SPAN_MS,
-        waterfallSessionEnd(session, now) - waterfallSessionStart(session, now),
-      ),
-    )
-    .sort((left, right) => left - right)
-  const typicalDuration =
-    durations[Math.floor((durations.length - 1) / 2)] ?? WATERFALL_MIN_WINDOW_MS
-  const detailSpan = typicalDuration * Math.max(2, Math.max(1, trackPx) / FOLLOW_BAR_TARGET_PX)
-  const newestStart = Math.max(...focus.map((session) => waterfallSessionStart(session, focusEnd)))
+  if (!session) return fitWaterfallViewport(null, now, options)
+  const end = waterfallSessionEnd(session, now)
+  const start = waterfallSessionStart(session, end)
+  const duration = Math.max(WATERFALL_MIN_SPAN_MS, end - start)
   const contentSpan = Math.min(
     WATERFALL_MAX_WINDOW_MS,
-    Math.max(WATERFALL_MIN_WINDOW_MS, focusEnd - newestStart, detailSpan),
+    Math.max(
+      WATERFALL_MIN_WINDOW_MS,
+      end - start,
+      duration * Math.max(2, Math.max(1, trackPx) / FOLLOW_BAR_TARGET_PX),
+    ),
   )
-  const headroom = options.future ? FUTURE_HEADROOM : FUTURE_HEADROOM_BARE
   return {
-    start: focusEnd - contentSpan * (1 + FIT_LEAD),
-    end: focusEnd + contentSpan * headroom,
+    start: end - contentSpan * (1 + FIT_LEAD),
+    end: end + contentSpan * (options.future ? FUTURE_HEADROOM : FUTURE_HEADROOM_BARE),
   }
 }
 

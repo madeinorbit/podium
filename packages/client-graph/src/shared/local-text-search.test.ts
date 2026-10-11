@@ -52,6 +52,38 @@ const feedIssue = (id: string, seq: number, extra: object = {}): RowRecord => ({
 })
 
 describe('feed local text id set (targetDetails, no facts, no descriptions)', () => {
+  it('keeps text revision quiet for facets and advances for title/ref membership only', () => {
+    const index = createReaderIndex()
+    const repo = { kind: 'repo' as const, id: 'phone', value: { repoPath: '/phone', prefix: 'POD' } }
+    let row = feedIssue('target', 7)
+    index.apply({ type: 'replace', rows: [repo, row] })
+    const patch = (fields: object) => {
+      row = { ...row, value: { ...row.value, ...fields } }
+      index.apply({ type: 'update', rows: [row] })
+    }
+    const before = index.localTextRevision()
+    for (const fields of [{ stage: 'review' }, { priority: 4 }, { archived: true }]) {
+      patch(fields)
+      expect(index.localTextRevision()).toBe(before)
+    }
+    const changes = [
+      () => patch({ title: 'Renamed target' }),
+      () => patch({ seq: 8 }),
+      () => index.apply({ type: 'update', rows: [{ ...repo, value: { ...repo.value, prefix: 'NEW' } }] }),
+      () => index.apply({ type: 'update', rows: [feedIssue('another', 9)] }),
+      () => index.apply({ type: 'update', rows: [{ kind: 'issue', id: 'another', value: undefined }] }),
+      () => patch({ repoId: 'elsewhere' }),
+    ]
+    for (const change of changes) {
+      const previous = index.localTextRevision()
+      change()
+      expect(index.localTextRevision()).toBeGreaterThan(previous)
+    }
+    expect([...index.localTextIds('renamed')]).toEqual(['target'])
+    patch({ deletedAt: '2026-10-03T12:00:00Z' })
+    expect([...index.localTextIds('renamed')]).toEqual([])
+  })
+
   it('returns title/ref parity on the seed corpus and ignores bodies', () => {
     const index = createReaderIndex()
     const rows = Array.from({ length: 640 }, (_, at) =>
@@ -203,7 +235,6 @@ describe('board/explorer cheap local search (POD-5561)', () => {
   })
 
   it('planted red: a text keystroke visits only text-matching cold rows', async () => {
-    const { issueBoardStats } = await import('@podium/client-core/perf')
     const rows = [
       boardRow('match', { title: 'Unique target title', seq: 1 }),
       ...Array.from({ length: 400 }, (_, at) =>
@@ -215,8 +246,7 @@ describe('board/explorer cheap local search (POD-5561)', () => {
       ),
     ]
     const f = setupBoard(rows)
-    issueBoardStats.enable()
-    issueBoardStats.reset()
+    const reads = vi.spyOn(f.pool, 'row')
     try {
       const result = f.source.queryIds({
         kind: 'board',
@@ -227,9 +257,10 @@ describe('board/explorer cheap local search (POD-5561)', () => {
       // (fresh facts + lowercase title+description). The shared pass joins
       // cold only through the text id set, so cold visits stay bounded by
       // matches, not the corpus. Re-adding the uncached loop makes this 400.
-      expect(issueBoardStats.read().coldSummaryVisits ?? 0).toBeLessThanOrEqual(1)
+      const coldReads = reads.mock.calls.filter(([entity, id]) => entity === 'issue' && id !== 'match')
+      expect(coldReads).toEqual([])
     } finally {
-      issueBoardStats.disable()
+      reads.mockRestore()
       f.stop()
     }
   })

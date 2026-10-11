@@ -1,6 +1,6 @@
 import { worklistGroups } from '@podium/client-graph/worklist/groups'
 import { sidebarView } from '@podium/client-graph/worklist/sidebar'
-import { referenceState } from '@podium/client-graph/diagnostics/reference-state'
+import { referenceState } from '../../../tests/worklist/diagnostics/reference-state'
 /** Synthetic acceptance fixture. No operator RPC, cache, runtime or data. */
 import type { PodiumClientApi } from '@podium/client-core/api'
 import { type ClientRuntime, openKernelEngineOutbox } from '@podium/client-core/engine'
@@ -21,14 +21,14 @@ import { useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 
-import { allIssueViewModels } from '@podium/client-graph/diagnostics/reference/issue-view-models'
+import { allIssueViewModels } from '../../../tests/worklist/diagnostics/reference/issue-view-models'
 import { buildFlightDeckRows } from '../../../packages/client-core/src/values/mission'
 import {
   buildCorpus,
   buildCorpusCell,
   FIXED_NOW,
-} from '../../../packages/worklist-proto/harness/src/fixture'
-import { pickTargets } from '../../../packages/worklist-proto/shared/src/scenarios'
+} from '../../../tests/worklist/harness/src/fixture'
+import { pickTargets } from '../../../tests/worklist/shared/src/scenarios'
 import { speedSwitchState } from '../harness/speed-switches'
 import { CommandPaletteBoundary } from '../src/app/CommandPaletteBoundary'
 import { FlightDeck } from '../src/app/FlightDeck'
@@ -39,6 +39,9 @@ import { Workspace } from '../src/app/Workspace'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { IssueExplorerProvider } from '../src/features/issues/explorer/explorer-context'
 import { IssuePage } from '../src/features/issues/IssuePage'
+import { IssuesView } from '../src/features/issues/IssuesView'
+import { ToolbarSlotProvider, ToolbarSlotTarget } from '../src/app/ToolbarSlot'
+import { IssueExplorerList } from '../src/features/issues/explorer/IssueExplorerList'
 import { SidebarUnified } from '../src/features/worklist/SidebarUnified'
 import { ConfirmProvider } from '../src/lib/hooks/use-confirm'
 import { seedAcceptanceCache } from './sidebar-acceptance-seed'
@@ -54,6 +57,7 @@ const corpus =
     : buildCorpus(scale, 4443)
 const targets = pickTargets(corpus)
 const full = params.get('surface') === 'full'
+const scrollSurface = params.get('surface') === 'scroll'
 const pageSurface = params.get('surface') === 'page'
 const measured = params.get('measure') === '1'
 const errors: string[] = []
@@ -71,7 +75,7 @@ const answers: Record<string, unknown> = {
     sessionDefaults: { agent: 'codex' },
     roles: { coding: { startScreen: 'chat' } },
   },
-  'features.state.query': { devMode: true, channel: 'edge', flags: [] },
+  'features.state.query': { devMode: true, channel: 'edge', flags: params.get('enableWaterfall') === '1' ? [{ id: 'podium-development', enabled: true }] : [] },
   'pins.list.query': corpus.pins,
   'sessions.models.query': [],
   'issues.cost.query': null,
@@ -208,6 +212,20 @@ function Fixture() {
             >
               <SidebarUnified />
             </aside>
+            {scrollSurface && <div className="flex min-h-0 flex-1 flex-col"><ToolbarSlotProvider><ToolbarSlotTarget /><IssuesView /></ToolbarSlotProvider></div>}
+            {params.get('surface') === 'waterfall-css' && <div
+              data-testid="waterfall-css-scroller"
+              className="engraved-column overflow-y-auto"
+              style={{ width: 330, height: '100vh' }}
+            >
+              {/* The experimental whole view cannot mount on this fixture.
+                  Exercise its shipped CSS containment with a long row corpus. */}
+              {corpus.issues.slice(0, 600).map(issue => <div key={issue.id}
+                className="waterfall-issue-row"
+                style={{ display: 'grid', gridTemplateColumns: '180px 1fr', '--waterfall-lane-height': '32px', '--waterfall-row-padding': '8px' } as import('react').CSSProperties}
+              ><div className="waterfall-issue-cell"><span>{issue.title}</span></div><div>Working</div></div>)}
+            </div>}
+            {(scrollSurface || params.get('surface') === 'explorer') && <aside className="flex min-h-0 w-[316px] flex-none"><IssueExplorerList /></aside>}
             {pageSurface && <IssuePageProbe ids={pageTargets} />}
             {full && (
               <>
@@ -415,7 +433,7 @@ const fixture = {
   },
   async compare() {
     if (!graph) throw new Error('No pool for side-by-side comparison')
-    const { checkSidebar } = await import('@podium/client-graph/diagnostics/sidebar-check')
+    const { checkSidebar } = await import('../../../tests/worklist/diagnostics/sidebar-check')
     const s = referenceState(owner!)
     const keys = [
       'podium:sidebar:pinned-fold',

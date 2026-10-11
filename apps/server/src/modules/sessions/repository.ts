@@ -215,6 +215,8 @@ export class SessionRepository {
   private readonly stagedSessionStates: StagedOverlay<SessionId, SessionDurableState>
   /** True while an activity flush is running — see {@link flushActivity}. */
   private flushingActivity = false
+  private activityMutationVersion = 0
+  private readonly dirtyActivitySessions = new Map<SessionId, number>()
   private volatileSessionCaptureTimer: ReturnType<typeof setTimeout> | null = null
   private static readonly VOLATILE_CAPTURE_RETRY_MS = 1_000
   static readonly VOLATILE_SLICE_MAX_ITEMS = 32
@@ -229,6 +231,21 @@ export class SessionRepository {
       },
       'session-durable-baseline-fold',
     )
+    // Initial resident sessions need one enrollment pass, never a timer sweep.
+    for (const session of ports.sessions.values()) this.observeSessionActivity(session)
+  }
+
+  private observeSessionActivity(session: Session): void {
+    session.terminal.setActivityDirtyListener(() => {
+      this.dirtyActivitySessions.set(session.sessionId, ++this.activityMutationVersion)
+    })
+  }
+
+  registerSession(session: Session): void {
+    this.sessions.get(session.sessionId)?.terminal.setActivityDirtyListener(undefined)
+    this.dirtyActivitySessions.delete(session.sessionId)
+    this.sessions.set(session.sessionId, session)
+    this.observeSessionActivity(session)
   }
 
   private get sessions(): Map<SessionId, Session> {
@@ -722,24 +739,24 @@ export class SessionRepository {
     return true
   }
 
-  /** Persist every session whose activity counters advanced since the last flush.
-   *  Keeps the per-frame / per-keystroke path off the DB — the timer above calls
-   *  this on a coarse interval, so a busy session writes at most once per tick. */
+  /** Drain only the IDs dirty at entry; newer activity stays queued for the next tick. */
   async flushActivity(): Promise<void> {
-    // SINGLE-FLIGHT (POD-3258). The dirty flag is cleared AFTER the persist, so
-    // it is only a fence while the pair is one uninterrupted turn. Once the
-    // persist awaits, an overlapping flush walks the same map, finds the same
-    // session still marked dirty, and persists the row a second time — two
-    // ledger commits and two projections for one counter advance. Skipped, not
-    // queued: `activityDirty` is the durable-ish record of what still needs
-    // writing, so anything this pass does not reach stays marked and goes out on
-    // the next 12 s tick.
     if (this.flushingActivity) return
     this.flushingActivity = true
     try {
-      for (const s of this.sessions.values()) {
-        if (s.terminal.activityDirty && (await this.persistActivityIfWritable(s))) {
-          s.terminal.clearActivityDirty()
+      for (const sessionId of [...this.dirtyActivitySessions.keys()]) {
+        const session = this.sessions.get(sessionId)
+        if (!session || !session.terminal.activityDirty) {
+          this.dirtyActivitySessions.delete(sessionId)
+          continue
+        }
+        const version = this.dirtyActivitySessions.get(sessionId)
+        if (
+          (await this.persistActivityIfWritable(session)) &&
+          this.dirtyActivitySessions.get(sessionId) === version
+        ) {
+          session.terminal.clearActivityDirty()
+          this.dirtyActivitySessions.delete(sessionId)
         }
       }
     } finally {
@@ -909,7 +926,7 @@ export class SessionRepository {
         if (staleOffer) await this.store.sessions.clearOffer(session.sessionId)
       },
       apply: () => {
-        this.sessions.set(session.sessionId, session)
+        this.registerSession(session)
         this.state.installSession(session.sessionId)
         this.commitDurableBaseline(session.sessionId, session.captureDurableState())
       },

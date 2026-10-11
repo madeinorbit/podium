@@ -1,5 +1,5 @@
 import { asClientPrincipal } from '@podium/client-core/principal'
-import { referenceState } from '@podium/client-graph/diagnostics/reference-state'
+import { referenceState } from '../../../../tests/worklist/diagnostics/reference-state'
 import { observer } from '@podium/client-graph/react'
 import { asUserId } from '@podium/model/browser'
 import { act, cleanup, render, waitFor } from '@testing-library/react'
@@ -39,8 +39,9 @@ it('attaches the existing pool after mounting every reader without a legacy fall
     owner = useStoreHandle<Trpc>()
     const pool = useWorklistPool()
     states.push(Boolean(pool))
+    if (pool) expect(pool.sources.peekView('sessionPanes')).toBeDefined()
     const chrome = reads.useShellChrome(),
-      dock = reads.useShellDock(true),
+      dock = reads.useShellDockCatalogs(true),
       window = reads.useShellWindow()
     const approvals = reads.useShellApprovals(),
       sessions = reads.useShellSessions(),

@@ -156,14 +156,14 @@ export interface AgentBadge {
 
 /** Map harness-observed runtime state to the little badge on a session row.
  *  Null = nothing to show (uninstrumented agent kinds stay clean). */
-export function agentBadge(meta: SessionView, issue?: Pick<IssueProjection, 'stage' | 'closedReason'>): AgentBadge | null {
+export function agentBadge(meta: Pick<SessionView, 'agentState' | 'offer'>, issue?: Pick<IssueProjection, 'stage' | 'closedReason'>, offer = meta.offer): AgentBadge | null {
   // An offer is an explicit pending decision even when the turn that produced
   // it has already classified as idle/done. Keep every status surface (session
   // dot, sidebar meta, chat activity) amber until that offer is cleared —
   // except on a finished issue, where the close retired the decision (POD-290).
   const issueFinished =
     issue !== undefined && (isFinished(issue))
-  if (meta.offer && !issueFinished) {
+  if (offer && !issueFinished) {
     return { label: 'waiting on decision', tone: 'attention', showContinue: false }
   }
   const s = meta.agentState
@@ -255,7 +255,7 @@ export interface ChatActivity {
  * `justSent` only covers the optimistic gap before the send's own meta update
  * lands, and only while the session is still parked.
  */
-export function sessionWaking(meta: SessionView | undefined, justSent = false): boolean {
+export function sessionWaking(meta: Pick<SessionView, 'status' | 'queuedMessageCount'> | undefined, justSent = false): boolean {
   if (!meta) return false
   const queued = (meta.queuedMessageCount ?? 0) > 0
   if (meta.status === 'hibernated' || meta.status === 'exited') return queued || justSent
@@ -310,13 +310,14 @@ export function sessionWaking(meta: SessionView | undefined, justSent = false): 
  * and dropped the offer line entirely, with no send anywhere in sight.
  */
 export function chatActivity(
-  meta: SessionView | undefined,
+  meta: Pick<SessionView, 'status' | 'queuedMessageCount' | 'agentState' | 'offer' | 'busy'> | undefined,
   justSent: boolean,
+  offer = meta?.offer,
 ): ChatActivity | null {
   if (!meta) return null
   if (sessionWaking(meta, justSent)) return { label: 'Waking the agent…', tone: 'working' }
   const parked = meta.status === 'hibernated' || meta.status === 'exited'
-  const badge = agentBadge(meta)
+  const badge = agentBadge(meta, undefined, offer)
   if (badge?.tone === 'working' && !parked) {
     return { label: badge.label === 'compacting' ? 'Compacting…' : 'Working…', tone: 'working' }
   }

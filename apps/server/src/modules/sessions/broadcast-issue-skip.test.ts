@@ -47,7 +47,7 @@ describe('POD-797 session broadcasts never republish issue residue', () => {
     return { reg, s1, clientId, inbox }
   }
 
-  it('attach/detach emits sessionsChanged but not issuesChanged', async () => {
+  it('attach/detach emits neither a duplicate session list nor issue residue', async () => {
     const { reg, s1, clientId, inbox } = await setup()
 
     // A full session switch: attach the new session, detach the old — only
@@ -64,7 +64,7 @@ describe('POD-797 session broadcasts never republish issue residue', () => {
     // which is work done to tell a client something it already knew — the exact
     // cost POD-701 measured on this path. Serving from the feed means a churn
     // that changed nothing sends nothing.
-    expect(inbox.some((m) => m.type === 'sessionsChanged')).toBe(false)
+    expect(inbox.map((m) => m.type)).not.toContain('sessionsChanged')
     expect(inbox.some((m) => String(m.type) === 'issuesChanged')).toBe(false)
     // The paired half: this client is not simply deaf. A REAL change reaches it
     // through the same sink — without this, the assertions above are equally

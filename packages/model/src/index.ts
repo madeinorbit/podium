@@ -205,6 +205,7 @@ export * from './representations/registry'
 
 // Pure derivations over entity shapes.
 export * from './dead-letter'
+export * from './predicates/active-work'
 export * from './predicates/agent-computing'
 export * from './predicates/idle-verdict'
 export * from './predicates/issue-stage'
@@ -219,3 +220,7 @@ export * from './predicates/snooze'
 export * from './predicates/sort-key'
 export * from './predicates/stopped-send'
 export * from './predicates/unaddressable-send'
+
+export { MessageLedgerWire } from './entities/message-ledger'
+
+export * from './entities/settings-records'

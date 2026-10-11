@@ -1,16 +1,20 @@
-import { sessionPaneView } from '@podium/client-graph/session-pane'
+import { currentMessageRecord, ingestMessageRecords } from '@podium/client-graph/message-models'
+import { here } from '@podium/client-graph/lookup'
+import { omitGone } from '@podium/client-graph/lookup'
+import type { SessionModel } from '@podium/client-graph/models'
 import {
-  Conversation, type ConversationPendingTurn, type ConversationOptions, hubConnection, nativeSessionCanInterrupt,
+  ConversationService, type ConversationPendingTurn, type ConversationOptions, hubConnection, nativeSessionCanInterrupt,
 } from '@podium/client-core/conversation'
 import type { ClientRuntime } from '@podium/client-core/engine'
 import { randomUUID } from '@podium/client-core/id'
+import { REPLICA_TRANSCRIPT_ITEM_CAP } from '@podium/client-core/replica'
 import { useStoreHandle, useConversation as useOwnedConversation } from '@podium/client-core/react'
-import type { SessionView } from '@podium/client-core/session-values'
 import { chatSendRoute, composerState, parseEnvelopeBatch, type SuperThreadRef, OPTIMISTIC_SEND_CEILING_MS } from '@podium/client-core/values'
 import type { MobxPool } from '@podium/client-graph'
-import { asMutationId, asSessionId, HarnessAgent, isMachineOfflineForLiveTerminal, type MachineWire, type SessionId } from '@podium/model/browser'
-import { action, actionBound, compareShallow, computed, makeObservable, observable, observableRef, reaction, runInAction } from 'mobx'
+import { asMutationId, asSessionId, HarnessAgent, type SessionId } from '@podium/model/browser'
+import { actionBound, compareShallow, observable, reaction } from 'mobx'
 import { useCallback, useEffect, useRef } from 'react'
+import { lazy } from '@podium/mobx-helpers'
 import { useWorklistPool, useWorklistPoolProjection } from '@/app/store-worklist-pool'
 import type { Trpc } from '@/app/trpc'
 import { ConversationPresentation, INITIAL_LIMIT, PAGE_LIMIT } from './conversation-presentation'
@@ -28,80 +32,65 @@ type Loaded<T> = Exclude<T, symbol>
 const loaded = <T,>(row: T): Loaded<T> | undefined => typeof row === 'symbol' ? undefined : row as Loaded<T>
 
 /** Web ports and worker presentation; the inherited model owns every live state. */
-export class WebConversation extends Conversation {
-  private readonly stopPresence: (() => void) | undefined
-  readonly presentation: ConversationPresentation
-  lastSubmittedPrompt: string | null = null
-  ctxSeq: number | null = null
-  backendPick: { model?: string; effort?: string; agentKind?: string | null } = {}
+export class WebConversation extends ConversationService {
+  /** Mounted reader registry; removing a reader drops all of its UI state. */
+  private readonly views = new Set<ConversationPresentation>()
+  @observable accessor lastSubmittedPrompt: string | null = null
   constructor(
     options: ConversationOptions,
     readonly pool: MobxPool,
     readonly runtime: ClientRuntime<Trpc>,
     readonly mount: ConversationMountOptions,
-    presentation: ConversationPresentation,
   ) {
     super(options)
-    this.presentation = presentation
-    makeObservable(this, {
-      lastSubmittedPrompt: observable,
-      rememberPrompt: actionBound,
-      ctxSeq: observable,
-      backendPick: observableRef,
-      session: computed,
-      thread: computed,
-      backend: computed,
-      ready: computed,
-      hasPending: computed,
-      setBackendModel: actionBound,
-      setBackendEffort: actionBound,
-    })
-    presentation.bind(this.transcript)
-    if (!options.headless) this.stopPresence = reaction(() => {
-      const machineId = this.session?.machineId
-      const machine = machineId ? loaded(pool.row('machine', machineId)) as MachineWire | undefined : undefined
-      return machine ? isMachineOfflineForLiveTerminal(machine) : undefined
-    }, (offline, previous) => {
-      if (offline === false && previous === true) void this.transcript.refresh({ disclose: true }).catch(() => {})
-    })
   }
-  get session(): SessionView | undefined { return sessionPaneView(this.pool).session(this.sessionId) }
-  get thread() { return this.mount.superThread ? loaded(this.pool.row('superThread', this.mount.superThread.threadId)) : undefined }
-  get backend() {
-    const model = this.backendPick.model ?? this.thread?.model ?? 'auto'
-    return {
-      model,
-      effort: this.backendPick.effort ?? this.thread?.effort ?? 'auto',
-      agentKind: this.backendPick.agentKind !== undefined
-        ? this.backendPick.agentKind ?? undefined
-        : model !== 'auto' ? this.thread?.agentKind : undefined,
-    }
+  addView(view: ConversationPresentation): () => void {
+    this.views.add(view)
+    view.bind(this.transcript, this.graph)
+    return () => { this.views.delete(view); view.dispose() }
   }
-  get hasPending(): boolean { return this.sends.bubbles.length > 0 }
-  get ready(): boolean {
-    const reader = loaded(this.pool.row('chatContextReader', 'reader'))
-    const held = loaded(this.pool.row('chatHeld', this.sessionId))
+  changed(change: import('@podium/client-core/conversation').TranscriptChange): void {
+    for (const view of this.views) view.changed(change)
+  }
+  get retainHistory(): boolean { return [...this.views].some(view => view.retainHistory) }
+  @lazy get session(): SessionModel | undefined { return here(this.pool.model('session', this.sessionId)) }
+  @lazy get thread() { return this.mount.superThread ? loaded(omitGone(this.pool.row('superThread', this.mount.superThread.threadId))) : undefined }
+  @lazy({ equals: compareShallow }) get records() {
+    return loaded(omitGone(this.pool.row('chatContextReader', 'reader')))?.records(this.sessionId).records ?? []
+  }
+  @lazy({ equals: compareShallow }) get heldSends() {
+    return loaded(omitGone(this.pool.row('chatHeld', this.sessionId)))?.sends ?? []
+  }
+  @lazy get hasPending(): boolean { return this.sends.bubbles.length > 0 }
+  @lazy get ready(): boolean {
+    const reader = loaded(omitGone(this.pool.row('chatContextReader', 'reader')))
+    const held = loaded(omitGone(this.pool.row('chatHeld', this.sessionId)))
     return !!reader && !!held && reader.records(this.sessionId).pending === 0
   }
-  rememberPrompt(text: string): void { this.lastSubmittedPrompt = text || null }
-  setBackendModel(model: string, agentKind?: string): void {
-    this.backendPick = { ...this.backendPick, model, agentKind: model === 'auto' ? null : agentKind ?? this.backendPick.agentKind, effort: 'auto' }
+  @lazy override get canInterrupt(): boolean {
+    return this.mount.superThread !== undefined || this.session?.headless === true
+      ? this.mount.superThread !== undefined && this.turnRunning
+      : nativeSessionCanInterrupt(this.session?.status)
   }
-  setBackendEffort(effort: string): void { this.backendPick = { ...this.backendPick, effort } }
-  override dispose(): void { this.stopPresence?.(); this.presentation.dispose(); super.dispose() }
+  @lazy override get latestOperatorPrompt(): string | null {
+    const prompt = this.lastSubmittedPrompt ?? this.transcript.latestOperatorPrompt
+    return prompt ? parseEnvelopeBatch(prompt)?.operatorText ?? prompt : null
+  }
+  @actionBound rememberPrompt(text: string): void { this.lastSubmittedPrompt = text || null }
+  override dispose(): void { for (const view of this.views) view.dispose(); this.views.clear(); super.dispose() }
+
 }
 
 export function createWebConversation(runtime: ClientRuntime<Trpc>, pool: MobxPool, sessionId: SessionId, mount: ConversationMountOptions): WebConversation {
+  pool.bindSessionDrafts(runtime.drafts)
   const store = runtime.access
   const { hub, trpc, replica } = store
-  const presentation = new ConversationPresentation()
-  const readSession = () => sessionPaneView(pool).session(sessionId)
-  const readReader = () => loaded(pool.row('chatContextReader', 'reader'))
-  const recordValues = computed(() => readReader()?.records(sessionId).records ?? [], { equals: compareShallow })
-  const heldValues = computed(() => loaded(pool.row('chatHeld', sessionId))?.sends ?? [], { equals: compareShallow })
+  const readSession = () => here(pool.model('session', sessionId))
+  const readRecords = () => loaded(omitGone(pool.row('chatContextReader', 'reader')))?.records(sessionId).records ?? []
+  const readHeld = () => loaded(omitGone(pool.row('chatHeld', sessionId)))?.sends ?? []
   const headless = mount.superThread !== undefined || readSession()?.headless === true
   let conversation: WebConversation
-  const held: ConversationPendingTurn[] = headless ? [] : heldValues.get().map((send, index) => ({
+  const held: ConversationPendingTurn[] = headless ? [] : readHeld().map((send, index) => ({
     id: `outbox-${index}-${send.mutationId}`, deliveryId: send.mutationId,
     text: send.text, wire: send.text, at: send.queuedAt, state: send.state, kind: 'message',
     ...(send.attachments ? { attachments: send.attachments } : {}),
@@ -113,35 +102,29 @@ export function createWebConversation(runtime: ClientRuntime<Trpc>, pool: MobxPo
     reconcile: 'next-user-item' as const,
   }, ...held] : held
   conversation = new WebConversation({
-    sessionId, drafts: runtime.drafts, ...(typeof hub.on === 'function' ? { hub } : {}), headless,
+    sessionId, drafts: { get: id => pool.sessionObject(id).messageDraft, set: (id, text) => pool.sessionObject(id).setMessageDraft(text) }, ...(typeof hub.on === 'function' ? { hub } : {}), headless,
     initialTurnRunning: mount.initialTurnRunning,
     readSession,
     ...(mount.superThread ? { readTurnRunning: () => conversation.thread?.turnRunning } : {}),
-    readContext: () => {
-      const session = readSession()
-      const prompt = conversation.lastSubmittedPrompt ?? conversation.transcript.latestOperatorPrompt
-      return { agentSince: session?.agentState?.since, agentPhase: session?.agentState?.phase,
-        agentError: session?.agentState?.error, offer: session?.offer,
-        canInterrupt: headless ? mount.superThread !== undefined && conversation.turnRunning : nativeSessionCanInterrupt(session?.status),
-        latestOperatorPrompt: prompt ? parseEnvelopeBatch(prompt)?.operatorText ?? prompt : null }
-    },
     ...(typeof hub.connectionHealth === 'function' && typeof hub.on === 'function' ? { connection: hubConnection(hub) } : {}),
     transcript: {
       initialLimit: INITIAL_LIMIT, pageLimit: PAGE_LIMIT,
-      retainHistory: () => presentation.retainHistory,
+      retainHistory: () => conversation?.retainHistory ?? false,
+      collapseMachineContext: headless,
       visible: () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
       source: {
         read: request => trpc.sessions.transcriptRead.query(request),
         subscribe: (id, since, listener) => hub.subscribeTranscript(id, since, listener),
       },
-      ...(replica ? { cache: { read: id => replica.transcriptWindow(id), write: (id, items) => replica.putTranscriptWindow(id, [...items]) } } : {}),
+      ...(replica ? { cache: { maxItems: REPLICA_TRANSCRIPT_ITEM_CAP, read: id => replica.transcriptWindow(id), write: (id, items) => replica.putTranscriptWindow(id, [...items]) } } : {}),
     },
-    onTranscriptChange: change => presentation.changed(change),
+    onTranscriptChange: change => conversation?.changed(change),
     ...(mount.superThread ? { latestTurnFailure: () => trpc.superagent.latestTurnFailure.query({ threadId: mount.superThread!.threadId }) } : {}),
     sends: {
       ...(headless ? { reconcile: 'next-user-item' as const } : {
-        records: { getSnapshot: () => recordValues.get(), subscribe: listener => reaction(() => recordValues.get(), listener) },
-        outbox: { held: () => heldValues.get(), subscribe: listener => reaction(() => heldValues.get(), listener) },
+        records: { getSnapshot: () => conversation?.records ?? readRecords(), subscribe: listener => reaction(() => conversation.records.map(record => record.row), listener, { equals: compareShallow }) },
+        outbox: { held: () => conversation?.heldSends ?? readHeld(), subscribe: listener => reaction(() => conversation.heldSends, listener) },
+        messageRecords: { read: id => here(pool.model('messageRecord', id)), ingest: records => ingestMessageRecords(pool, records, id => currentMessageRecord(pool, replica, id)) },
         lookupRecords: ids => trpc.messages.records.query({ ids: [...ids] }).then(answer => answer.records),
         retract: id => trpc.messages.cancel.mutate({ id }).then(message => message.deliveryStatus),
         discard: id => store.discardChat(asMutationId(id)),
@@ -166,7 +149,7 @@ export function createWebConversation(runtime: ClientRuntime<Trpc>, pool: MobxPo
         const route = chatSendRoute({ sessionId, headless, superThread: mount.superThread, composer,
           ...(mount.superThread ? { ownThreadIds: new Set(conversation.thread ? [conversation.thread.id] : []) } : {}),
         })
-        if (heldValues.get().some(send => send.mutationId === turn.deliveryId))
+        if (conversation.heldSends.some(send => send.mutationId === turn.deliveryId))
           return store.sendChat({ sessionId, text: turn.wire, wake: route.kind === 'resume' }, asMutationId(turn.deliveryId))
         if (turn.attachments?.length && route.kind !== 'session') throw new Error('file attachments require a live agent session')
         if (route.kind === 'session' || route.kind === 'resume') {
@@ -175,8 +158,7 @@ export function createWebConversation(runtime: ClientRuntime<Trpc>, pool: MobxPo
         }
         if (route.kind === 'refused') { conversation.setTurnError(route.reason); throw new Error(route.reason) }
         const focus = store.getUserFocus()
-        if (mount.compact) runInAction(() => { conversation.ctxSeq = focus.issueId ? loaded(readReader()?.issue(focus.issueId))?.seq ?? null : null })
-        const backend = conversation.backend
+        const backend = turn.backend ?? { model: conversation.thread?.model ?? 'auto', effort: conversation.thread?.effort ?? 'auto', agentKind: conversation.thread?.agentKind }
         const harness = HarnessAgent.safeParse(backend.agentKind)
         const choice = { ...(backend.model ? { model: backend.model } : {}), ...(backend.effort ? { effort: backend.effort } : {}), ...(harness.success && backend.model !== 'auto' ? { agentKind: harness.data } : {}) }
         try {
@@ -188,7 +170,7 @@ export function createWebConversation(runtime: ClientRuntime<Trpc>, pool: MobxPo
         } catch (error) { conversation.setTurnError(error instanceof Error ? error.message : String(error)); throw error }
       },
     },
-  }, pool, runtime, mount, presentation)
+  }, pool, runtime, mount)
   return conversation
 }
 
@@ -197,8 +179,8 @@ export function useConversation(sessionId: SessionId, options: ConversationMount
   const runtime = useStoreHandle<Trpc>()
   const pool = useWorklistPool()
   const readReady = useCallback((pool: MobxPool) => {
-    const reader = loaded(pool.row('chatContextReader', 'reader'))
-    const held = loaded(pool.row('chatHeld', sessionId))
+    const reader = loaded(omitGone(pool.row('chatContextReader', 'reader')))
+    const held = loaded(omitGone(pool.row('chatHeld', sessionId)))
     return !!reader && !!held && reader.records(sessionId).pending === 0
   }, [sessionId])
   const ready = useWorklistPoolProjection(readReady, false)

@@ -24,9 +24,8 @@ import { isFinished } from '../shared/predicates'
  * the publication's or the load window's action (`flush`), like the sidebar
  * roster index.
  */
-import { type IObservableValue, observable } from 'mobx'
+import { observableRef, runInAction } from 'mobx'
 import { nextUp } from '../clock'
-import { debugName } from '../debug-name'
 import type { SliceIssue, SliceSession } from '../shared/slice-types'
 import { activityMsOf, retains, retentionOf } from './visible'
 
@@ -54,6 +53,7 @@ export interface SeatVerdictHost {
   session(id: string): SliceSession | undefined
   issue(id: string): SliceIssue | undefined
   /** The clock now. */
+  at?(t: number, due: () => void): () => void
   now(): number
 }
 
@@ -100,16 +100,17 @@ function finishOf(issue: SliceIssue | undefined): string {
   return finished ? `1|${issue.closedAt ?? ''}|${issue.updatedAt ?? ''}` : '0'
 }
 
+class SeatSummaryEntry {
+  @observableRef accessor summary: SeatSummary = NO_SEATS
+  constructor(summary: SeatSummary, readonly verdicts: Map<string, Verdict>, public finish: string) {
+    // The entry is not published until construction finishes.
+    runInAction(() => { this.summary = summary })
+  }
+}
+
 export class SeatVerdicts {
   /** Per summarised issue: its summary (observable) and each seat's verdict (plain). */
-  private readonly issues = new Map<
-    string,
-    {
-      readonly box: IObservableValue<SeatSummary>
-      readonly verdicts: Map<string, Verdict>
-      finish: string
-    }
-  >()
+  private readonly issues = new Map<string, SeatSummaryEntry>()
   /** Summarised seat → its issue (a seat belongs to one issue's bucket). */
   private readonly owner = new Map<string, string>()
   private readonly dirtySeats = new Set<string>()
@@ -118,6 +119,8 @@ export class SeatVerdicts {
   private readonly expiries = new Map<string, number>()
   private readonly due = new Map<number, Set<string>>()
   private readonly deadlines: number[] = []
+  private stopDeadline: (() => void) | undefined
+  private scheduledAt: number | undefined
   private now: number
 
   constructor(private readonly host: SeatVerdictHost) {
@@ -141,17 +144,10 @@ export class SeatVerdicts {
         this.owner.set(seat, id)
         summary = this.withVerdict(summary, seat, OUT, verdict, verdicts)
       }
-      entry = {
-        box: observable.box(summary, {
-          deep: false,
-          name: debugName(() => `pool.seats.verdicts.${id}`),
-        }),
-        verdicts,
-        finish: finishOf(issue),
-      }
+      entry = new SeatSummaryEntry(summary, verdicts, finishOf(issue))
       this.issues.set(id, entry)
     }
-    return entry.box.get()
+    return entry.summary
   }
 
   /** A session's row (hot or cold) moved, or its table slot did. */
@@ -239,6 +235,7 @@ export class SeatVerdicts {
   }
 
   clear(): void {
+    this.stopDeadline?.(); this.stopDeadline = undefined; this.scheduledAt = undefined
     this.issues.clear()
     this.owner.clear()
     this.dirtySeats.clear()
@@ -257,6 +254,7 @@ export class SeatVerdicts {
 
   /** `retainedSeatIdsPartOf` / `rosterIdsPartOf` / `openOwnPartOf` for one seat, at the clock. */
   private judge(seat: string, issueId: string, known: SliceIssue | undefined): Verdict {
+    this.now = this.host.now()
     const retention = retentionOf(this.host.session(seat))
     let deadline = Number.POSITIVE_INFINITY
     let verdict = OUT
@@ -298,9 +296,9 @@ export class SeatVerdicts {
     if (verdict !== undefined) entry.verdicts.set(seat, verdict)
     else entry.verdicts.delete(seat)
     const after = verdict ?? OUT
-    const summary = entry.box.get()
+    const summary = entry.summary
     const next = this.withVerdict(summary, seat, before, after, entry.verdicts)
-    if (next !== summary) entry.box.set(next)
+    if (next !== summary) entry.summary = next
   }
 
   /** The summary with one seat's verdict moved from `before` to `after` (`verdicts` already holds `after`). */
@@ -353,7 +351,7 @@ export class SeatVerdicts {
       }
       this.expiries.delete(seat)
     }
-    if (!Number.isFinite(at)) return
+    if (!Number.isFinite(at)) { this.armDeadline(); return }
     let seats = this.due.get(at)
     if (!seats) {
       seats = new Set()
@@ -369,5 +367,19 @@ export class SeatVerdicts {
     }
     seats.add(seat)
     this.expiries.set(seat, at)
+    this.armDeadline()
   }
+  private armDeadline(): void {
+    const next = this.deadlines[0]
+    if (this.scheduledAt === next) return
+    this.stopDeadline?.(); this.stopDeadline = undefined
+    this.scheduledAt = next
+    if (next !== undefined) this.stopDeadline = this.host.at?.(next, () => {
+      this.scheduledAt = undefined
+      this.stopDeadline?.(); this.stopDeadline = undefined
+      this.advanceClock(this.host.now())
+      this.armDeadline()
+    })
+  }
+
 }

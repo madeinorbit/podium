@@ -1,7 +1,8 @@
 import '@/test-support/mock-core-store-handle'
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ReferenceState } from '@podium/client-graph/diagnostics/reference-state'
+import type { ReferenceState } from '../../../../../../tests/worklist/diagnostics/reference-state'
+
 type Store = ReferenceState<import('@/app/trpc').Trpc>
 
 const storeState = {
@@ -104,5 +105,85 @@ describe('NetworkSection', () => {
     expect(screen.getByLabelText('Podium URL')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Save network settings' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /change|set up/i })).toBeNull()
+  })
+
+  it('offers the stable Connect link to bookmark, only when the server has one (POD-5921)', async () => {
+    const info = {
+      mode: 'server',
+      publicUrl: 'https://box.tail.ts.net',
+      networkOption: 'tailscale-serve',
+      serverUrl: null,
+      stableLink: `https://connect.podium.do/to/pdm_${'a'.repeat(43)}`,
+    }
+    const trpc = (answer: object) =>
+      ({
+        setup: {
+          info: { query: vi.fn().mockResolvedValue(answer) },
+          options: {
+            query: vi.fn().mockResolvedValue([
+              {
+                id: 'tailscale-serve',
+                label: 'Tailscale Serve (private)',
+                note: 'Reachable only from devices on your tailnet.',
+              },
+            ]),
+          },
+          commandFor: {
+            query: vi.fn().mockResolvedValue({
+              command: 'tailscale serve 18787',
+              hint: 'Then paste the URL it prints.',
+            }),
+          },
+          complete: { mutate: vi.fn() },
+        },
+        auth: { status: { query: vi.fn().mockResolvedValue({ hasOwnCredential: true }) } },
+      }) as unknown as Store['trpc']
+    storeState.trpc = trpc(info)
+    render(<NetworkSection />)
+    const link = (await screen.findByText(info.stableLink)) as HTMLAnchorElement
+    expect(link.getAttribute('href')).toBe(info.stableLink)
+    expect(screen.getByText('Stable link (bookmark this)')).toBeTruthy()
+    cleanup()
+
+    storeState.trpc = trpc({ ...info, stableLink: null })
+    render(<NetworkSection />)
+    await screen.findByLabelText('Podium URL')
+    expect(screen.queryByText('Stable link (bookmark this)')).toBeNull()
+  })
+  it.each([
+    ['working', 'Working'],
+    ['restarting', 'Restarting'],
+    ['unhealthy', 'Not answering since'],
+  ])('shows the managed tunnel state: %s', async (state, text) => {
+    storeState.trpc = {
+      setup: {
+        info: {
+          query: vi.fn().mockResolvedValue({
+            mode: 'server',
+            networkOption: 'cloudflare-tunnel',
+            publicUrl: 'https://one.trycloudflare.com',
+            tunnelHealth: {
+              state,
+              url: 'https://one.trycloudflare.com',
+              lastOkAt: 1,
+              failedSince: 1,
+              reportedAt: 1,
+              lastError: null,
+            },
+          }),
+        },
+        provenance: {
+          query: vi
+            .fn()
+            .mockResolvedValue({ publicUrl: { source: 'env', envKey: 'PODIUM_PUBLIC_URL' } }),
+        },
+        options: { query: vi.fn().mockResolvedValue([]) },
+        commandFor: { query: vi.fn().mockResolvedValue({ command: '', hint: '' }) },
+      },
+      auth: { status: { query: vi.fn().mockResolvedValue({ hasOwnCredential: true }) } },
+    } as unknown as Store['trpc']
+    render(<NetworkSection />)
+    expect(await screen.findByText((content) => content.startsWith(text))).toBeTruthy()
+    expect(screen.getByText('Tunnel')).toBeTruthy()
   })
 })

@@ -1,3 +1,5 @@
+import type { WorklistIssue } from '@podium/client-graph/worklist/issue'
+import { LOADING } from '@podium/client-graph'
 import type { SessionView } from '@podium/client-core/session-values'
 import {
   errorPhrase,
@@ -90,9 +92,20 @@ export function poolWorktreeRow(
 /** Same status vocabulary as the current row, formatted from pool facts.
  * No legacy attention, rollup, membership or worklist selector runs here. */
 export function poolIssueStatus(value: SidebarRowValues): string {
+  return formatIssueStatus(value)
+}
+
+export function worklistIssueStatus(value: WorklistIssue): string {
+  return formatIssueStatus(value)
+}
+
+// One vocabulary for the live companion and its frozen departure paint.
+function formatIssueStatus(value: WorklistIssue | SidebarRowValues): string {
   if (value.awaitingFirstPrompt) return 'awaiting first prompt'
-  if (value.statusFromChildren) {
-    const { total, done, run, review, stall, block, wait } = value.progress
+  if ('showsChildProgress' in value ? value.showsChildProgress : value.statusFromChildren) {
+    const progressValue = value.progress
+    if (progressValue === LOADING) return 'no active subtasks'
+    const { total, done, run, review, stall, block, wait } = progressValue
     if (total === 0) return 'no active subtasks'
     const progress = `${done}/${total} ${total === 1 ? 'subtask' : 'subtasks'} done`
     if (done === total) return progress
@@ -117,6 +130,7 @@ export function poolIssueStatus(value: SidebarRowValues): string {
   if (value.issue.blocked) return 'blocked'
   return issueStatusLabel(navigationIssue(value.issue)).toLowerCase()
 }
+
 
 export function poolIssueDisplay(value: SidebarRowValues): PoolIssueDisplay {
   return {
@@ -164,4 +178,36 @@ export function poolSessionPaint(s: SessionView) {
     createdBy: s.createdBy,
     agentColor: s.agentColor,
   }
+}
+
+/** Freeze the departing row's last paint. Live rows always read their companion. */
+export function sidebarExitSnapshot(value: WorklistIssue): SidebarRowValues {
+  const issue = value.issue
+  const progress = value.progress
+  if (progress === LOADING) throw LOADING
+  return {
+    idNumber: issue.seq, color: issue.color ?? null, title: value.title,
+    timing: value.timing, working: value.visibleWorking, asking: value.visibleAsking,
+    originTick: value.origin, decision: value.decision, mergeCommits: value.mergeCommits,
+    progress, fromChildren: value.hasChildProgress, statusFromChildren: value.showsChildProgress,
+    gitState: issue.gitState, unread: value.visibleUnread, errorClass: value.errorClass,
+    internal: issue.audience === 'agent', unsnoozed: value.returnedFromDefer, deferred: issue.deferred,
+    awaitsTuck: value.canTuck, canBringBack: value.canBringBack, draftAgentOnly: value.sessionOnlyDraft,
+    firstSessionId: value.firstSessionId, continuation: value.continuation, fleet: value.visibleFleet,
+    issue: {
+      id: issue.id, seq: issue.seq, displayRef: issue.displayRef, linearIdentifier: issue.linearIdentifier,
+      title: issue.title, audience: issue.audience, color: issue.color, branch: issue.branch,
+      gitState: issue.gitState, stage: issue.stage, closedReason: issue.closedReason, closedAt: issue.closedAt,
+      needsHuman: issue.needsHuman, asked: issue.asked, updatedAt: issue.updatedAt,
+      tuckedAt: issue.tuckedAt, deferUntil: issue.deferUntil, worktreePath: issue.worktreePath,
+      isDraftVessel: issue.isDraftVessel, pinned: issue.pinned, parentId: issue.parentId,
+      repoPath: issue.repoPath, createdAt: issue.createdAt, blocked: issue.blocked, readAt: issue.readAt,
+    } as SidebarRowValues['issue'],
+    sessions: value.sessions.map(session => ({ sessionId: session.sessionId })) as unknown as SidebarRowValues['sessions'],
+    aggregateSessionIds: value.visibleSessionIds, awaitingFirstPrompt: value.awaitingFirstPrompt,
+  }
+}
+
+export function worklistIssueHaystack(value: WorklistIssue): string {
+  return [value.issue.title, value.issue.seq, value.issue.displayRef, worklistIssueStatus(value)].join(' ').toLowerCase()
 }

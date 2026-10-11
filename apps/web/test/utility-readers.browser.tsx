@@ -3,13 +3,15 @@ import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider } from '@podium/client-core/react'
 import type { SessionView } from '@podium/client-core/session-values'
 import type { IssueNavigationModel } from '@podium/client-core/values'
-import type { SidebarSnapshot } from '@podium/client-graph/diagnostics/sidebar-check'
+import type { SidebarSnapshot } from '../../../tests/worklist/diagnostics/sidebar-check'
 import type { TaskCostRowWire, TaskCostWire } from '@podium/model/browser'
 import { asIssueId, asSessionId, asUserId } from '@podium/model/browser'
 import { Profiler, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
+import { MissionScreen } from '@podium/client-graph/mission-screen'
+import { MobxPool } from '@podium/client-graph/pool'
 import { FlightDeckHandoff } from '../src/app/FlightDeckHandoff'
-import { useWaterfallActivity } from '../src/app/FlightDeckWaterfall'
+import { useWaterfallActivity } from '../src/app/waterfall-activity'
 import { MissionCostChip } from '../src/app/MissionCostChip'
 import { MessageLedgerView } from '../src/features/messages/MessageLedgerView'
 import { UsageView } from '../src/features/usage/UsageView'
@@ -178,6 +180,13 @@ function History() {
   const history = useWaterfallActivity([session])
   return <output data-utility-surface="waterfall">{JSON.stringify([...history])}</output>
 }
+// The timeline's review-return counts are one opening's request answers.
+const openingPool = new MobxPool({ selectedIssueId: null, coarseNow: now })
+openingPool.apply({ type: 'replace', rows: [{ kind: 'issue', id: issue.id, value: issue }] })
+const opening = new MissionScreen(openingPool, issue.id, {
+  issueEvents: (input) => (fixture.api as unknown as { issues: { events: { query: (value: typeof input) => Promise<never[]> } } }).issues.events.query(input),
+})
+opening.open()
 function Surface() {
   useEffect(() => {
     mounted = true
@@ -206,7 +215,8 @@ function Surface() {
         <section data-utility-surface="handoff">
           <FlightDeckHandoff
             rootIssue={issue}
-            issues={[issue]}
+            issue={(id) => (id === issue.id ? issue : undefined)}
+            reviewReturns={opening}
             lookupSession={(id) => (id === session.sessionId ? session : undefined)}
             poolValues={{
               crew: [session],

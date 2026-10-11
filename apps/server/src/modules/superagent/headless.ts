@@ -347,42 +347,10 @@ export class HeadlessService {
   }
 
   /** Fan a headless turn-activity event out to every connected client
-   *  (turn-start/turn-end markers + the daemon's mid-turn progress events). */
+   *  (turn-start/turn-end markers + the daemon's mid-turn progress events).
+   *  Session state belongs to the driver's causal runtime stream: progress
+   *  markers cannot overwrite a permission wait, failure or newer turn. */
   broadcastHeadlessActivity(sessionId: SessionId, event: HeadlessActivityEvent): void {
-    const session = this.deps.getSession(sessionId)
-    if (session?.headless) {
-      const nextPhase = event.kind === 'turn-end' ? 'idle' : 'working'
-      const prior = session.agentState
-      if (prior?.phase !== nextPhase) {
-        const now = new Date()
-        const priorTotal = prior?.workingMsTotal ?? 0
-        const completedStretch =
-          prior?.phase === 'working' ? Math.max(0, now.getTime() - Date.parse(prior.since)) : 0
-        this.deps.write(session, (draft) =>
-          session.setAgentState(
-            {
-              phase: nextPhase,
-              since: now.toISOString(),
-              workingMsTotal: priorTotal + completedStretch,
-              nativeSubagentCount: prior?.nativeSubagentCount ?? 0,
-              ...(nextPhase === 'idle'
-                ? {
-                    idle: {
-                      kind: event.kind === 'turn-end' && event.error ? 'interrupted' : 'done',
-                    },
-                  }
-                : {}),
-              stateSource: 'poll',
-              stateConfidence: 1,
-              stateObservedAt: now.toISOString(),
-            },
-            true,
-            draft,
-          ),
-        )
-        this.deps.broadcastSessions()
-      }
-    }
     const msg: LiveServerMessage = { type: 'headlessActivity', sessionId, event }
     for (const c of this.deps.clients()) c.send(msg)
   }
@@ -441,6 +409,9 @@ export class HeadlessService {
     }
     const model = input.model && input.model !== 'auto' ? input.model : undefined
     const effort = input.effort && input.effort !== 'auto' ? input.effort : undefined
+    // The daemon enforces the budget this call waits on: a one-shot turn
+    // always carries it, since an absent deadline means none at all.
+    const budgetMs = input.timeoutMs ?? 600_000
     const requestDigest = createHash('sha256')
       .update(
         canonicalHeadlessContractFacts({
@@ -455,14 +426,13 @@ export class HeadlessService {
           ...(input.sessionUuid !== undefined ? { sessionUuid: input.sessionUuid } : {}),
           ...(input.contextPrompt !== undefined ? { contextPrompt: input.contextPrompt } : {}),
           ...(input.systemPrompt !== undefined ? { systemPrompt: input.systemPrompt } : {}),
-          ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+          timeoutMs: budgetMs,
           turnId: input.turnId,
           sessionId: input.sessionId,
           accountId,
         }),
       )
       .digest('hex')
-    const budgetMs = input.timeoutMs ?? 600_000
     const waitMs = budgetMs + 10_000
     const relay = this.deps.relay()
     const store = this.deps.store()
@@ -522,7 +492,7 @@ export class HeadlessService {
           requestDigest,
           ...(input.contextPrompt ? { contextPrompt: input.contextPrompt } : {}),
           ...(input.systemPrompt ? { systemPrompt: input.systemPrompt } : {}),
-          ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
+          timeoutMs: budgetMs,
           ...(model ? { model } : {}),
           ...(effort ? { effort } : {}),
         })

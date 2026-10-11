@@ -1,11 +1,18 @@
-import { relativeTime, withoutShells } from '@podium/client-core/focus'
+import { IssueOpening, useIssueOpening } from '../client/issue-opening'
+import { readPageIssue, type PageIssue } from '@podium/client-graph/issue-page'
+import { LOADING } from '@podium/client-graph/worklist/rollup'
+import { useMobilePool } from '../client/mobile-pool'
+import { resolveEdgeFromPool } from '../client/use-issue-model'
+import type { DetailSession } from '@podium/client-graph/issue-page'
+import { issueObserver as observer } from '../client/issue-observer'
+import type { MobxPool } from '@podium/client-graph/pool'
+import { relativeTime } from '@podium/client-core/focus'
 import type { IssueViewModel } from '@podium/client-core/replica'
 import type { SessionView } from '@podium/client-core/session-values'
 import {
   groupRelations,
   operationalState,
   presenceNote,
-  sessionNeedsHuman,
   sessionTitle,
   subIssuesOf,
 } from '@podium/client-core/values'
@@ -18,7 +25,6 @@ import {
   machinePathSeparator,
   parseIssueStatusValue,
 } from '@podium/model'
-import { isFinished } from '@podium/model/browser'
 import { issueDisplayRef } from '@podium/protocol'
 import { useRouter } from 'expo-router'
 import { useMemo, useState } from 'react'
@@ -80,23 +86,25 @@ const SESSION_CHIP = 20
  *  during another's dismissal). */
 const SHEET_EXIT_MS = 280
 
-export function TaskSheet({
-  issue,
-  issues,
-  sessions,
+export const TaskSheet = observer(function TaskSheet({
+  pool,
+  issue: suppliedIssue,
   onClose,
   onOpenSession,
   onOpenIssue,
 }: {
+  pool?: MobxPool | null
   issue: IssueViewModel | null
-  issues: readonly IssueViewModel[]
-  sessions: readonly SessionView[]
   onClose: () => void
   onOpenSession: (session: SessionView) => void
   /** Retarget the sheet at another task (a subtask row). Absent = navigate. */
   onOpenIssue?: (issue: IssueViewModel) => void
 }) {
   const trpc = useTrpc()
+  const attachedPool = useMobilePool()
+  pool ??= attachedPool
+  const resolved = suppliedIssue && pool ? readPageIssue(pool, suppliedIssue.id) : null
+  const issue = typeof resolved === 'symbol' ? null : resolved
   const router = useRouter()
   const hex = issue ? (issueColorHex(issue.color) ?? FLOW_HEX) : FLOW_HEX
 
@@ -128,41 +136,36 @@ export function TaskSheet({
 
   return (
     <>
-      <BottomSheet
-        visible={issue !== null}
-        onClose={onClose}
-        mode="detented"
-        accent={hex}
-        testID="task-sheet"
-        head={
-          issue ? (
-            <SheetHead
+      <IssueOpening pool={pool} open={issue !== null}>
+        <BottomSheet
+          visible={issue !== null}
+          onClose={onClose}
+          mode="detented"
+          accent={hex}
+          testID="task-sheet"
+          head={
+            issue ? (
+              <SheetHead pool={pool} issue={issue} hex={hex} onOpenSession={onOpenSession} />
+            ) : null
+          }
+          footer={issue ? <Composer placeholder="Comment on this task…" onSend={post} /> : null}
+          footerRule={false}
+        >
+          {issue ? (
+            <SheetBody
+              pool={pool}
               issue={issue}
-              issues={issues}
-              sessions={sessions}
-              hex={hex}
+              onOpenArtifact={openArtifact}
               onOpenSession={onOpenSession}
+              onOpenIssue={(target) => {
+                if (onOpenIssue) return onOpenIssue(target)
+                onClose()
+                router.push(`/issue/${encodeURIComponent(target.id)}`)
+              }}
             />
-          ) : null
-        }
-        footer={issue ? <Composer placeholder="Comment on this task…" onSend={post} /> : null}
-        footerRule={false}
-      >
-        {issue ? (
-          <SheetBody
-            issue={issue}
-            issues={issues}
-            sessions={sessions}
-            onOpenArtifact={openArtifact}
-            onOpenSession={onOpenSession}
-            onOpenIssue={(target) => {
-              if (onOpenIssue) return onOpenIssue(target)
-              onClose()
-              router.push(`/issue/${encodeURIComponent(target.id)}`)
-            }}
-          />
-        ) : null}
-      </BottomSheet>
+          ) : null}
+        </BottomSheet>
+      </IssueOpening>
       <ArtifactViewer
         artifact={viewer?.artifact ?? null}
         url={viewer?.url ?? null}
@@ -170,7 +173,7 @@ export function TaskSheet({
       />
     </>
   )
-}
+})
 
 /**
  * The fixed head — bounded BY CONSTRUCTION: a ref line, a title, one control
@@ -178,16 +181,14 @@ export function TaskSheet({
  * scroll; the desktop dock became unscrollable the moment a stack of offer
  * cards was let into its fixed region.
  */
-function SheetHead({
+const SheetHead = observer(function SheetHead({
+  pool,
   issue,
-  sessions,
-  issues,
   hex,
   onOpenSession,
 }: {
+  pool?: MobxPool | null
   issue: IssueViewModel
-  sessions: readonly SessionView[]
-  issues: readonly IssueViewModel[]
   hex: string
   onOpenSession: (session: SessionView) => void
 }) {
@@ -196,14 +197,13 @@ function SheetHead({
   const hasCloseBlockers = useIssueCloseGuard()
   const [stageOpen, setStageOpen] = useState(false)
   const [closeReason, setCloseReason] = useState<IssueCloseReason | null>(null)
-  const byId = useMemo(() => new Map(issues.map((i) => [i.id, i])), [issues])
-  const mine = useMemo(
-    () => withoutShells(sessions).filter((s) => s.issueId === issue.id && !s.archived),
-    [sessions, issue.id],
-  )
-  const asking = mine.filter(sessionNeedsHuman)
-  const op = operationalState(issue, mine, byId)
-  const presence = presenceNote(issue, mine, byId)
+  const views = useIssueOpening()
+  const detail = views?.row(issue.id)
+  const mine = detail?.inspectorSessions ?? []
+  if (typeof mine === 'symbol') throw mine
+  const asking = mine.filter((session) => session.asking)
+  const op = operationalState(issue, mine)
+  const presence = detail?.presence
 
   return (
     <View style={styles.head}>
@@ -231,7 +231,7 @@ function SheetHead({
       </View>
 
       <Text numberOfLines={2} style={styles.title}>
-        {issue.title}
+        {detail?.title ?? issue.title}
       </Text>
 
       <View style={styles.decide}>
@@ -322,41 +322,30 @@ function SheetHead({
       />
     </View>
   )
-}
+})
 
-function SheetBody({
+const SheetBody = observer(function SheetBody({
+  pool,
   issue,
-  issues,
-  sessions,
   onOpenArtifact,
   onOpenSession,
   onOpenIssue,
 }: {
+  pool?: MobxPool | null
   issue: IssueViewModel
-  issues: readonly IssueViewModel[]
-  sessions: readonly SessionView[]
   /** Hands the artifact up: the viewer must present ABOVE this sheet's modal. */
   onOpenArtifact: (artifact: IssuePanelArtifact, url: string) => void
   onOpenSession: (s: SessionView) => void
   onOpenIssue: (issue: IssueViewModel) => void
 }) {
-  const children = useMemo(() => subIssuesOf(issues, issue.id), [issues, issue.id])
-  const relations = useMemo(() => groupRelations(issue), [issue])
-  const byId = useMemo(() => new Map(issues.map((i) => [i.id, i])), [issues])
-  const mine = useMemo(
-    () =>
-      withoutShells(sessions)
-        .filter((s) => s.issueId === issue.id && !s.archived)
-        .sort((a, b) => {
-          const an = sessionNeedsHuman(a)
-          const bn = sessionNeedsHuman(b)
-          if (an !== bn) return an ? -1 : 1
-          return b.lastActiveAt.localeCompare(a.lastActiveAt)
-        }),
-    [sessions, issue.id],
-  )
   const httpOrigin = useHttpOrigin()
   const profile = useOptionalServerProfile()
+  const views = useIssueOpening()
+  const detail = views?.row(issue.id)
+  const children = detail?.children ?? []
+  const mine = detail?.inspectorSessions ?? []
+  if (typeof children === 'symbol' || typeof mine === 'symbol') throw LOADING
+  const relations = (issue as PageIssue).relationGroups
   // Prefer the immutable hosted id. The slug fallback keeps URL-selected web
   // profiles scoped when an id is not available yet.
   const workspace = profile?.config.workspaceId ?? profile?.config.workspaceSlug
@@ -403,72 +392,29 @@ function SheetBody({
         </Part>
       ) : null}
       {children.length > 0 ? (
-        <Part
-          title="Subtasks"
-          meta={`${children.filter((c) => isFinished(c)).length} / ${children.length}`}
-        >
+        <Part title="Subtasks" meta={`${issue.childDoneCount} / ${issue.childCount}`}>
           {children.map((child) => (
-            <PressableScale
-              key={child.id}
-              accessibilityRole="button"
-              accessibilityLabel={`${issueDisplayRef(child)} ${child.title}`}
-              onPress={() => onOpenIssue(child)}
-              scaleTo={0.99}
-              style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
-            >
-              <Text style={styles.rowRef}>{issueDisplayRef(child)}</Text>
-              <Text numberOfLines={1} style={styles.rowTitle}>
-                {child.title}
-              </Text>
-              <Icon as={ChevronRight} size={14} color={color.textMicro} />
-            </PressableScale>
+            <SheetChildRow key={child.id} child={child} onOpenIssue={onOpenIssue} />
           ))}
         </Part>
       ) : null}
 
       {mine.length > 0 ? (
         <Part title="Agents & sessions" meta={String(mine.length)}>
-          {mine.map((session) => {
-            const tone = kindTone(session.agentKind)
-            return (
-              <PressableScale
-                key={session.sessionId}
-                accessibilityRole="button"
-                accessibilityLabel={`Open ${sessionTitle(session)}`}
-                onPress={() => onOpenSession(session)}
-                scaleTo={0.99}
-                style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
-              >
-                <View style={[styles.kind, { backgroundColor: tone.bg }]}>
-                  <AgentMark kind={session.agentKind} size={markSize(SESSION_CHIP)} ink={tone.fg} />
-                </View>
-                <Text numberOfLines={1} style={styles.rowTitle}>
-                  {sessionTitle(session)}
-                </Text>
-                {sessionNeedsHuman(session) ? <View style={styles.dot} /> : null}
-                <Text style={styles.rowStamp}>
-                  {relativeTime(session.lastActiveAt, Date.now())}
-                </Text>
-              </PressableScale>
-            )
-          })}
+          {mine.map((session) => (
+            <SheetSessionRow
+              key={session.sessionId}
+              session={session}
+              onOpenSession={onOpenSession}
+            />
+          ))}
         </Part>
       ) : null}
 
       {relations.length > 0 ? (
         <Part title="Relations" meta={String(relations.length)}>
           {relations.map((rel) => (
-            <View key={rel.section} style={styles.row}>
-              <Text style={styles.rowRef}>{rel.section}</Text>
-              <Text numberOfLines={1} style={styles.rowTitle}>
-                {rel.entries
-                  .map((entry) => {
-                    const target = byId.get(entry.id)
-                    return target ? issueDisplayRef(target) : entry.id.slice(0, 8)
-                  })
-                  .join(', ')}
-              </Text>
-            </View>
+            <SheetRelationRow key={rel.section} rel={rel} pool={pool ?? null} />
           ))}
         </Part>
       ) : null}
@@ -487,7 +433,7 @@ function SheetBody({
       ) : null}
     </View>
   )
-}
+})
 
 function Part({
   title,
@@ -509,6 +455,83 @@ function Part({
     </View>
   )
 }
+
+const SheetChildRow = observer(function SheetChildRow({
+  child,
+  onOpenIssue,
+}: {
+  child: PageIssue
+  onOpenIssue: (issue: IssueViewModel) => void
+}) {
+  return (
+    <PressableScale
+      accessibilityRole="button"
+      accessibilityLabel={`${issueDisplayRef(child)} ${child.authoredTitle}`}
+      onPress={() => onOpenIssue(child)}
+      scaleTo={0.99}
+      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+    >
+      <Text style={styles.rowRef}>{issueDisplayRef(child)}</Text>
+      <Text numberOfLines={1} style={styles.rowTitle}>
+        {child.authoredTitle}
+      </Text>
+      <Icon as={ChevronRight} size={14} color={color.textMicro} />
+    </PressableScale>
+  )
+})
+const SheetSessionRow = observer(function SheetSessionRow({
+  session,
+  onOpenSession,
+}: {
+  session: DetailSession
+  onOpenSession: (session: SessionView) => void
+}) {
+  const tone = kindTone(session.agentKind)
+  return (
+    <PressableScale
+      accessibilityRole="button"
+      accessibilityLabel={`Open ${sessionTitle(session)}`}
+      onPress={() => onOpenSession(session)}
+      scaleTo={0.99}
+      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+    >
+      <View style={[styles.kind, { backgroundColor: tone.bg }]}>
+        <AgentMark kind={session.agentKind} size={markSize(SESSION_CHIP)} ink={tone.fg} />
+      </View>
+      <Text numberOfLines={1} style={styles.rowTitle}>
+        {sessionTitle(session)}
+      </Text>
+      {session.asking ? <View style={styles.dot} /> : null}
+      <Text style={styles.rowStamp}>{relativeTime(session.lastActiveAt, Date.now())}</Text>
+    </PressableScale>
+  )
+})
+const SheetRelationRow = observer(function SheetRelationRow({
+  rel,
+  pool,
+}: {
+  rel: PageIssue['relationGroups'][number]
+  pool: MobxPool | null
+}) {
+  return (
+    <View style={styles.row}>
+      <Text style={styles.rowRef}>{rel.section}</Text>
+      <Text numberOfLines={1} style={styles.rowTitle}>
+        {rel.entries
+          .map((entry) => {
+            const edge = resolveEdgeFromPool(pool, entry.id)
+            const target = edge.render === 'issue' ? edge.resolution.value : undefined
+            return target
+              ? issueDisplayRef(target)
+              : edge.render === 'opaque'
+                ? 'Private task'
+                : entry.id.slice(0, 8)
+          })
+          .join(', ')}
+      </Text>
+    </View>
+  )
+})
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },

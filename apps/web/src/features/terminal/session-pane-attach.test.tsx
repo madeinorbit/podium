@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { observer } from '@podium/client-graph/react'
 import type { PodiumClientApi } from '@podium/client-core/api'
 import type { ClientRuntime } from '@podium/client-core/engine'
 import { readRuntimeStoreStats, storeStats } from '@podium/client-core/perf'
@@ -9,13 +10,13 @@ import type { MobxPool } from '@podium/client-graph'
 import {
   SESSION_PANE_NOW,
   sessionPaneFixture,
-} from '@podium/client-graph/diagnostics/session-pane-fixture'
+} from '../../../../../tests/worklist/diagnostics/session-pane-fixture'
 import { asUserId } from '@podium/model/browser'
 import { cleanup, render, waitFor } from '@testing-library/react'
 import { StrictMode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { attachWorklistPool, useWorklistPool } from '@/app/store-worklist-pool'
-import { ScenarioCache } from '../../../../../packages/worklist-proto/shared/src/scenarios'
+import { ScenarioCache } from '../../../../../tests/worklist/shared/src/scenarios'
 import { useChatSession } from '../chat/use-chat-context'
 import { usePoolMachine } from '@/app/header-data'
 import { isMachineOfflineForLiveTerminal } from '@podium/model/browser'
@@ -24,8 +25,8 @@ import { DockShellPanel } from './DockShellPanel'
 import {
   useDockPaneInputs,
   usePaneMachines,
-  usePaneOwnership,
   usePanePanelModes,
+  usePaneSelectedIssueId,
   usePaneSession,
   usePaneSpawnConfirmed,
 } from './use-session-pane-inputs'
@@ -65,7 +66,7 @@ vi.mock('@/lib/SnoozeControl', () => ({ SnoozeControl: () => null }))
 vi.mock('./use-terminal-appearance', () => ({
   useTerminalAppearance: () => ({ settings: {}, appearance: { theme: { background: '#000' } } }),
 }))
-vi.mock('@/lib/useNow', () => ({ useNow: () => SESSION_PANE_NOW }))
+vi.mock('@/lib/clock-hooks', () => ({ useClock: () => SESSION_PANE_NOW, useDeadlineNow: () => SESSION_PANE_NOW, useAgeNow: () => SESSION_PANE_NOW }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -115,7 +116,7 @@ function binding(next: ClientRuntime): () => void {
   return attachWorklistPool(next, (error) => errors.push(error))
 }
 
-function Inputs() {
+const Inputs = observer(function Inputs() {
   const pool = useWorklistPool()
   pools.push(pool)
   const row = usePaneSession(live.sessionId)
@@ -123,7 +124,7 @@ function Inputs() {
   const modes = usePanePanelModes()
   const confirmed = usePaneSpawnConfirmed(live.sessionId)
   const dock = useDockPaneInputs(shell.cwd, null)
-  const ownership = usePaneOwnership(row)
+  const ownership = { selectedIssueId: usePaneSelectedIssueId() }
   const chatSession = useChatSession(offline.sessionId)
   const chatMachine = usePoolMachine(chatSession?.machineId)
   const chat = { session: chatSession, presenceOfflineMachineName: chatMachine && isMachineOfflineForLiveTerminal(chatMachine) ? chatMachine.name : null }
@@ -139,7 +140,7 @@ function Inputs() {
       </output>
     </>
   )
-}
+})
 
 beforeEach(() => {
   localStorage.clear()
@@ -200,9 +201,9 @@ it.each([
   expect(
     consoleErrors.mock.calls.filter((args) => /hooks|react error.*311/i.test(args.join(' '))),
   ).toEqual([])
-  const stats = readRuntimeStoreStats(runtime!)
-  expect(stats).toBeDefined()
-  expect(
-    Object.entries(stats?.slices ?? {}).filter(([name]) => name.startsWith('sessionPane.')),
-  ).toEqual([])
+  // 15ed5c9ebd retired the snapshot publisher that produced these stats.
+  // Late attachment must keep that publisher absent, including in StrictMode.
+  expect(runtime).not.toHaveProperty('getSnapshot')
+  expect(runtime).not.toHaveProperty('subscribe')
+  expect(readRuntimeStoreStats(runtime!)).toBeUndefined()
 })

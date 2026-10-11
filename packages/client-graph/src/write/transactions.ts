@@ -1,3 +1,4 @@
+import { randomUUID } from '@podium/client-core/id'
 import { PoolSpawns, type PoolSpawnPorts } from './spawns'
 /** PoolTransactions owns client optimism and spawn placeholders over one outbox.
  * A press reduces and paints inside one MobX action before the durable enqueue.
@@ -36,7 +37,6 @@ import { asMutationId, type MutationId } from '@podium/model'
 import { type ObservableMap, observable, runInAction } from 'mobx'
 import { debugName } from '../debug-name'
 import type { PendingRows, PooledPending, RowSourceRepaint } from '../shared/row-source'
-import { wallClockNow } from '../shared/write-contract'
 
 type PatchOverlay = Extract<PendingOverlay, { op: 'patch' }>
 type InsertOverlay = Extract<PendingOverlay, { op: 'insert' }>
@@ -177,9 +177,11 @@ const keyOfTruth: Record<OverlayTarget, (row: Record<string, unknown>) => string
 export function createPoolTransactions(ports: PoolTransactionsPorts): PoolTransactions {
   // Wall-clock liveness, as the log's TTL is: it fires a timer and stamps
   // a press, and no derivation reads it.
-  const now = ports.now ?? wallClockNow
+  const now = ports.now ?? (() => Date.now())
   const schedule = ports.schedule ?? realSchedule
-  const mintId = ports.mintId ?? (() => asMutationId(crypto.randomUUID()))
+  // Not `crypto.randomUUID`: a browser on plain-HTTP LAN origins has none, and this
+  // default minter ran on every UI write there (POD-5931).
+  const mintId = ports.mintId ?? (() => asMutationId(randomUUID()))
   const reduce = ports.reduce ?? overlaysForOutboxEntry
 
   let source: RowSourceRepaint | null = null

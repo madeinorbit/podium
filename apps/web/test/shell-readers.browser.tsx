@@ -1,12 +1,14 @@
-import { referenceState } from '@podium/client-graph/diagnostics/reference-state'
+import { omitGone } from '@podium/client-graph/lookup'
+import { referenceState } from '../../../tests/worklist/diagnostics/reference-state'
 /** Real production consumers and one offline runtime. Every row is synthetic. */
 import type { ClientRuntime } from '@podium/client-core/engine'
-import type { ReferenceState as Store } from '@podium/client-graph/diagnostics/reference-state'
+import type { ReferenceState as Store } from '../../../tests/worklist/diagnostics/reference-state'
 import { storeStats } from '@podium/client-core/perf'
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider, useStoreHandle } from '@podium/client-core/react'
-import type { SidebarSnapshot } from '@podium/client-graph/diagnostics/sidebar-check'
+import type { SidebarSnapshot } from '../../../tests/worklist/diagnostics/sidebar-check'
 import { observer } from '@podium/client-graph/react'
+import { LOADING } from '@podium/client-graph/worklist/rollup'
 import { asIssueId, asSessionId, asUserId } from '@podium/model/browser'
 import { Profiler, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -150,8 +152,12 @@ const ChromeControls = observer(function ChromeControls() {
     </>
   )
 })
+function dockFields(dock: ReturnType<typeof useShellDock>) {
+  const shown = <T,>(value: T | typeof LOADING | undefined) => (value === LOADING ? undefined : value)
+  return { active: shown(dock?.active), gitIssue: shown(dock?.gitIssue), mailIssueId: shown(dock?.mailIssueId) }
+}
 const DockContext = observer(function DockContext() {
-  const dock = useShellDock(),
+  const dock = dockFields(useShellDock()),
     close = useShellClose()
   return (
     <>
@@ -175,7 +181,7 @@ function Surfaces() {
       referenceState(owner).openFileInWorktree({ root: '/synthetic/project', path: 'readme.md' })
       referenceState(owner).setSuperOpen(true)
     }
-    ready = started && Boolean(graph) && Boolean(graph?.row('shellWindow', 'window'))
+    ready = started && Boolean(graph) && Boolean(omitGone(graph?.row('shellWindow', 'window')))
   }, [owner, graph])
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -312,7 +318,7 @@ const driver = {
   async check() {
     if (!pool || !runtime) return null
     const { checkShell, poolShellSnapshot } = await import(
-      '@podium/client-graph/diagnostics/shell-check'
+      '../../../tests/worklist/diagnostics/shell-check'
     )
     for (let round = 0; round < 64; round++) {
       poolShellSnapshot(pool)

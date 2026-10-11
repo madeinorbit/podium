@@ -1,3 +1,4 @@
+import { omitGone } from '@podium/client-graph/lookup'
 /** POD-5133 heap-ownership fixture. The same synthetic assembly and sidebar
  * surface as the POD-4959 memory cells (sidebar-acceptance.browser.tsx with
  * measure=0), with no measurement hooks. It adds only `__memory.holdOwners()`:
@@ -19,8 +20,8 @@ import {
   buildCorpus,
   buildCorpusCell,
   FIXED_NOW,
-} from '../../../packages/worklist-proto/harness/src/fixture'
-import { seedCacheFromCorpus } from '../../../packages/worklist-proto/shared/src/scenarios'
+} from '../../../tests/worklist/harness/src/fixture'
+import { seedCacheFromCorpus } from '../../../tests/worklist/shared/src/scenarios'
 import { CommandPaletteBoundary } from '../src/app/CommandPaletteBoundary'
 import { OperatorFocusProvider } from '../src/app/operator-focus'
 import { attachWorklistPool, useWorklistPool } from '../src/app/store-worklist-pool'
@@ -219,7 +220,7 @@ const memory = {
         .join('')
     }
     return {
-      models: await hash(graph?.queries.ids({ kind: 'commandIssues' }).map(id => graph!.row('issue', id, 'peek'))),
+      models: await hash(graph?.queries.ids({ kind: 'commandIssues' }).map(id => omitGone(graph!.row('issue', id, 'peek')))),
       sidebar: await hash(document.querySelector('[data-sidebar-shell]')?.textContent),
       visible: await hash(
         [...document.querySelectorAll('[data-issue-row]')].map((row) =>

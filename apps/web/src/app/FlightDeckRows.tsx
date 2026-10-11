@@ -1,8 +1,9 @@
+import { useAgeNow } from '@/lib/clock-hooks'
+import type { SessionModel } from '@podium/client-graph/models'
 import type { FlightDeckView } from './FlightDeck'
-import { isFinished } from '@podium/model/browser'
 import { relativeTime } from '@podium/client-core/focus'
 import type { SessionView } from '@podium/client-core/session-values'
-import { shallowEqual } from '@podium/client-core/store'
+import { shallowEqual } from '@podium/client-core/shallow-equal'
 import {
   FLIGHT_DECK_BRIEF_CUTOFF_KEY,
   FLIGHT_DECK_FOLDS_KEY,
@@ -29,15 +30,11 @@ import {
   issueOwnContentUnread,
   type MissionDeparture,
   type machineViewsFromWire,
-  motionPhase,
   nativeSubagentRows,
   type PresenceNote,
   readFlightDeckFolds,
   type SessionRole,
-  sessionAsksOnIssue,
-  sessionNeedsHuman,
   sessionRole,
-  sessionSettled,
   sessionUnreadEmphasized,
   continuationPresenceLine as sharedContinuationPresenceLine,
   spawnIssueAgent,
@@ -48,11 +45,10 @@ import {
 import type {
   MissionHandoffValues,
   MissionRowPresentation,
-  MissionViewValues,
 } from '@podium/client-graph/mission-view'
 import { MissionDeckIssueModel } from '@podium/client-graph/mission-view'
 import { LOADING } from '@podium/client-graph/worklist/rollup'
-import { requireLoaded, settled } from '@podium/client-graph/mission-view'
+import { settled } from '@podium/client-graph/mission-view'
 import { observer } from '@podium/client-graph/react'
 import { asIssueId } from '@podium/model'
 import type { IssueId, MachineId, SessionId } from '@podium/model/browser'
@@ -391,12 +387,13 @@ function matchesQuery(row: FlightDeckRow, needle: string): boolean {
 
 export function sessionSearchText(
   session: SessionView,
-  issue: IssueNavigationModel | null = null,
   label?: string | null,
+  model?: MissionDeckIssueModel,
 ): string {
-  const retired = session.archived || session.status === 'exited'
+  const facts = session as SessionModel
+  const retired = !facts.open
   const needs =
-    !retired && (issue ? sessionAsksOnIssue(issue, session) : sessionNeedsHuman(session))
+    !retired && (model ? model.asks(session) : facts.asking)
   return [
     session.handoffTarget ? `Handing over → ${session.handoffTarget}` : sessionDisplayName(session),
     session.displayRef,
@@ -548,11 +545,12 @@ function StateLabel({ value, label }: { value: DeckIssueState; label?: string })
  *  operator can decide whether to unfold, and a tooltip that ticks would be one
  *  more thing animating in a column whose only motion is the working spinner. */
 function crewLine(session: SessionView, now: number): string {
-  const retired = session.archived || session.status === 'exited'
-  const phase = motionPhase(session)
+  const facts = session as SessionModel
+  const retired = !facts.open
+  const phase = facts.motion
   const state = retired
     ? `retired ${relativeTime(session.lastActiveAt, now)}`
-    : sessionNeedsHuman(session)
+    : facts.asking
       ? 'needs you'
       : phase === 'working'
         ? 'working'
@@ -577,8 +575,8 @@ const CREW_SHOWN = 4
  * is hidden by default — and everything each icon stands for rides on its
  * tooltip, which is also where an icon dropped by a narrow column survives.
  */
-function CrewCensus({ crew }: { crew: readonly SessionView[] }): JSX.Element {
-  const now = useRuntimeSelector((store) => store.coarseNow)
+const CrewCensus = observer(function CrewCensus({ crew }: { crew: readonly SessionView[] }): JSX.Element {
+  const now = Date.now()
   const shown = crew.slice(0, CREW_SHOWN)
   const extra = crew.length - shown.length
   return (
@@ -591,7 +589,7 @@ function CrewCensus({ crew }: { crew: readonly SessionView[] }): JSX.Element {
           className={index === 0 ? undefined : 'deck-drop-crew'}
           title={crewLine(session, now)}
         >
-          <KindIcon kind={session.agentKind} compact dimmed={sessionSettled(session)} />
+          <KindIcon kind={session.agentKind} compact dimmed={(session as SessionModel).settled} />
         </span>
       ))}
       {extra > 0 && (
@@ -599,7 +597,7 @@ function CrewCensus({ crew }: { crew: readonly SessionView[] }): JSX.Element {
       )}
     </span>
   )
-}
+})
 
 /**
  * One rail segment plus the elbow into the row hanging on it.
@@ -933,6 +931,7 @@ function RoleWord({ role, label }: { role: SessionRole; label: string }): JSX.El
 export const SessionRow = observer(function SessionRow({
   session,
   issue = null,
+  model,
   role = null,
   label = null,
   active,
@@ -947,6 +946,7 @@ export const SessionRow = observer(function SessionRow({
    *  session cannot answer alone once the task has closed (POD-1072). Null
    *  outside the tree, where the archived reveal draws rows on their own. */
   issue?: IssueNavigationModel | null
+  model?: MissionDeckIssueModel
   role?: SessionRole | null
   /** The role as a word, already resolved (a spawn parent needs a name). */
   label?: string | null
@@ -969,13 +969,14 @@ export const SessionRow = observer(function SessionRow({
   const [menuAnchor, setMenuAnchor] = useState<ContextMenuAnchor | null>(null)
   const [editing, setEditing] = useState(false)
   const intent = useClickIntent()
-  const retired = session.archived || session.status === 'exited'
+  const facts = session as SessionModel
+  const retired = !facts.open
   const starting = session.status === 'starting' || session.status === 'reconnecting'
   const needs =
-    !retired && (issue ? sessionAsksOnIssue(issue, session) : sessionNeedsHuman(session))
-  const phase = motionPhase(session)
+    !retired && (model ? model.asks(session) : facts.asking)
+  const phase = facts.motion
   const since = Date.parse(session.agentState?.since ?? session.lastActiveAt)
-  const now = useRuntimeSelector((store) => store.coarseNow)
+  const now = Date.now()
   const stamp = relativeTime(session.lastActiveAt, now)
   const total = session.agentState?.workingMsTotal
   const name = sessionDisplayName(session)
@@ -1206,7 +1207,7 @@ export const SessionRow = observer(function SessionRow({
                 Retired
                 {/* Keep the retirement age visible. Narrow rows make room by
                     changing composition, not by silently dropping the stamp. */}
-                <span className="deck-agent-elapsed"> · {stamp}</span>
+                <span className="deck-agent-elapsed"> · <SessionAge session={session} /></span>
               </span>
             ) : starting ? (
               <span className="shell-type-micro font-mono text-text-dim">Starting</span>
@@ -1222,7 +1223,7 @@ export const SessionRow = observer(function SessionRow({
                 {phase === 'done' && total !== undefined && Number.isFinite(since) ? (
                   <PhaseTimer phase="done" sinceMs={since} totalMs={total} />
                 ) : (
-                  <span className="shell-type-micro font-mono text-text-dim">{stamp}</span>
+                  <span className="shell-type-micro font-mono text-text-dim"><SessionAge session={session} /></span>
                 )}
               </>
             )}
@@ -1295,8 +1296,9 @@ export const SessionRow = observer(function SessionRow({
  *  case. The seat a task holds for the agent it does not have is NOT here any
  *  more: it is a chip on the strip itself (see `SeatChip`). */
 interface HungContext {
-  issue: IssueNavigationModel
-  sessions: SessionView[]
+  /** The task the crew hangs on: its crew list and the role fields it reads. */
+  model: MissionDeckIssueModel
+  mode: FlightDeckMode
   rootId: string | undefined
   inMission: ReadonlySet<string>
   nameOf: (sessionId: SessionId) => string | undefined
@@ -1314,18 +1316,21 @@ interface HungContext {
   onSelectSession: (session: SessionView, permanent: boolean) => void
   onSelectNative: (session: SessionView) => void
   window?: DeckWindow
-  model?: MissionDeckIssueModel
-  mode?: FlightDeckMode
 }
 
 export const HungRows = observer(function HungRows(ctx: HungContext): JSX.Element | null {
   const reduce = useReducedMotion()
-  const ids = ctx.model?.sessionIds(ctx.mode ?? 'full') ?? ctx.sessions.map(session => session.sessionId)
+  const ids = settled(() => ctx.model.sessionIds(ctx.mode))
+  if (ids === LOADING) return (
+    <div role="status" aria-label="Loading agents" style={{ height: 46, marginLeft: ctx.inset }}>
+      <GhostBar />
+    </div>
+  )
   if (ids.length === 0) return null
   return (
     <div className="relative" style={{ marginLeft: ctx.inset }}>
       {ids.map((sessionId, index) => {
-        const key = deckSessionKey(ctx.model?.key ?? ctx.issue.id, sessionId)
+        const key = deckSessionKey(ctx.model.key, sessionId)
         if (ctx.window?.enabled && !ctx.window.contains(key)) {
           return (
             <DeckRowPlaceholder
@@ -1335,17 +1340,21 @@ export const HungRows = observer(function HungRows(ctx: HungContext): JSX.Elemen
             />
           )
         }
-        const session = ctx.model ? requireLoaded(ctx.model.view.session(sessionId))! : ctx.sessions[index]!
-        const role = sessionRole(ctx.issue, session, {
+        const session = ctx.model.view.session(sessionId)
+        const pending = () => <div key={sessionId} style={{ height: 46 }}><GhostBar /></div>
+        if (session === LOADING) return pending()
+        if (!session) return null
+        const role = settled(() => sessionRole(ctx.model.roleIssue, session, {
           rootId: ctx.rootId,
-          siblings: ctx.model?.sessions ?? ctx.sessions,
+          siblings: ctx.model.sessions,
           inMission: ctx.inMission,
-        })
+        }))
+        if (role === LOADING) return pending()
         const row = (
           <SessionRow
             key={session.sessionId}
             session={session}
-            issue={ctx.issue}
+            model={ctx.model}
             role={role}
             label={roleLabel(role, ctx.nameOf)}
             active={ctx.activeSessionId === session.sessionId}
@@ -1443,6 +1452,72 @@ export function DeckFlatRows({
   )
 }
 
+/** A strip's title: the one thing a rename redraws. */
+export const RowTitle = observer(function RowTitle({ row }: { row: MissionDeckIssueModel }): JSX.Element {
+  return <>{row.title}</>
+})
+
+/** The fold chevron names the task it folds. */
+const FoldChevron = observer(function FoldChevron({
+  row,
+  collapsed,
+  onToggle,
+}: {
+  row: MissionDeckIssueModel
+  collapsed: boolean
+  onToggle: () => void
+}): JSX.Element {
+  return (
+    <button
+      data-pressable
+      type="button"
+      className="flex size-5 flex-none items-center justify-center text-text-dim hover:text-text-strong"
+      aria-label={collapsed ? `Expand ${row.title}` : `Collapse ${row.title}`}
+      aria-expanded={!collapsed}
+      onClick={onToggle}
+    >
+      {collapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
+    </button>
+  )
+})
+
+const RowActionsButton = observer(function RowActionsButton({
+  row,
+  onMenu,
+}: {
+  row: MissionDeckIssueModel
+  onMenu: (event: ReactMouseEvent) => void
+}): JSX.Element {
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      className="size-5 text-text-dim"
+      aria-label={`Task actions for ${row.title}`}
+      title="Task actions"
+      onClick={(event) => {
+        event.stopPropagation()
+        onMenu(event)
+      }}
+    >
+      <Ellipsis size={12} aria-hidden="true" />
+    </Button>
+  )
+})
+
+/** The strip's status glyph reads the two status fields, nothing else. */
+export const RowStatusPicker = observer(function RowStatusPicker({
+  row,
+  size,
+  onPick,
+}: {
+  row: MissionDeckIssueModel
+  size?: number
+  onPick: (value: string) => void
+}): JSX.Element {
+  return <IssueStatusPicker issue={row.status} size={size} onPick={onPick} />
+})
+
 export const TaskRow = observer(
   function TaskRow({
     row,
@@ -1513,29 +1588,38 @@ export const TaskRow = observer(
     onRenameDone: () => void
   }): JSX.Element {
     const intent = useClickIntent()
-    const payload = row.hasPayload
-    const bandLeft = SPINE_PAD + row.depth * DEPTH_STEP
-    const ownRailX = SPINE_PAD + (row.depth - 1) * DEPTH_STEP + RAIL_INSET
+    const depth = settled(() => row.depth)
+    const pending = () => (
+      <div className="relative pb-1.5" data-flight-issue={row.id} role="status"
+        aria-label="Loading task" style={{ minHeight: BAND_HEIGHT }}>
+        <GhostBar />
+      </div>
+    )
+    if (depth === LOADING) return pending()
+    const bandLeft = SPINE_PAD + depth * DEPTH_STEP
+    const ownRailX = SPINE_PAD + (depth - 1) * DEPTH_STEP + RAIL_INSET
     // A visible session can belong to a task whose band is offscreen. That
     // session needs its own owner fields, but never the hidden band's payload.
     if (deckWindow?.enabled && !deckWindow.contains(deckTaskKey(row.key))) {
-      const issue = requireLoaded(row.view.catalogIssue(row.id))!
+      const issue = row.view.catalogIssue(row.id)
+      const stage = settled(() => row.stage)
+      if (stage === LOADING) return pending()
       return <div className="relative pb-1.5" data-flight-issue={row.id} data-depth={row.depth}>
-        <BranchGuides carries={carries} rails={rails} mid={row.stage === 'proposed' ? PROPOSED_MID : BAND_MID} />
+        <BranchGuides carries={carries} rails={rails} mid={stage === 'proposed' ? PROPOSED_MID : BAND_MID} />
         <DeckRowPlaceholder row={{ key: deckTaskKey(row.key), size: BAND_HEIGHT, get text() { return deckWindow.text(deckTaskKey(row.key)) } }} window={deckWindow} />
-        {!collapsed && <HungRows issue={issue} sessions={[]} model={row} mode={mode} rootId={rootId} inMission={inMission} nameOf={nameOf}
+        {!collapsed && issue !== LOADING && issue && <HungRows model={row} mode={mode} rootId={rootId} inMission={inMission} nameOf={nameOf}
           activeSessionId={activeSessionId} arrivals={arrivals} settle={settle} inset={bandLeft} rail={agentRail} tail={childFollows}
           onSelectSession={onSelectSession} onSelectNative={onSelectNative} window={deckWindow} />}
       </div>
     }
-    const raw = row.view.issue(row.id)
-    if (!raw || typeof raw === 'symbol') return <div className="relative pb-1.5" data-flight-issue={row.id}><GhostBar /></div>
-    const displayTitle = row.title
+    if (!row.drawable) return pending()
+    const payload = settled(() => row.hasPayload)
+    if (payload === LOADING) return pending()
     const presentation = settled(() => row.presentation)
-    if (presentation === LOADING) return <div className="relative pb-1.5" data-flight-issue={row.id}><GhostBar /></div>
+    if (presentation === LOADING) return pending()
     if (!presentation) throw new Error('Pool mission row has no presentation values')
     const state = presentation!.state
-    const sessions = deckSessions(row, mode)
+    const drawsSessions = row.drawsSessions(mode)
     /**
      * A ROW THAT IS ONLY THE PATH TO A MATCH (POD-1245).
      *
@@ -1556,12 +1640,12 @@ export const TaskRow = observer(
      * work in their own right; it matches AGENTS now, and a row on the path to a
      * working agent is scaffolding exactly as it is under `Needs you`.
      */
-    const context = mode !== 'full' && !row.matched
+    const context = !row.matched
     // A PROPOSAL IS A DIFFERENT KIND OF ROW (round 3 §7b): nobody has accepted it,
     // so it holds no seat for an agent and takes the shorter band. Only one with
     // sub-tasks reaches this component — the childless ones leave the tree
     // entirely for the Proposed tail below it.
-    const proposed = row.issue.stage === 'proposed'
+    const proposed = row.stage === 'proposed'
     const bandHeight = proposed ? PROPOSED_BAND : BAND_HEIGHT
     const mid = proposed ? PROPOSED_MID : BAND_MID
     const note = presentation!.note
@@ -1572,13 +1656,13 @@ export const TaskRow = observer(
     // chip: "2 running" is the thing the fold is hiding, and `3 tasks` is printed
     // two inches to the left of it.
     const folded = collapsed && payload
-    const unread = deckTaskUnread(row, collapsed, row.updatedBelow)
+    const unread = row.unread(collapsed)
     const liveWord =
       folded && row.descendantIds.length > 0 && row.workingAgentCount > 0
         ? `${row.workingAgentCount} running`
         : undefined
     return (
-      <div className="relative pb-1.5" data-flight-issue={row.issue.id} data-depth={row.depth}>
+      <div className="relative pb-1.5" data-flight-issue={row.id} data-depth={row.depth}>
         <BranchGuides carries={carries} rails={rails} mid={mid} />
         {/* THE TASK'S OWN DESCENT — one unbroken line from the strip down through
           its agents and on into its first child. It starts behind the (opaque)
@@ -1586,7 +1670,7 @@ export const TaskRow = observer(
           block and the row below it never breaks the branch. `HungRows` draws
           the same line at the same x for its elbows; this is what carries it
           across the padding they cannot reach. */}
-        {!collapsed && (sessions.length > 0 || childFollows) && (
+        {!collapsed && (drawsSessions || childFollows) && (
           <span
             aria-hidden
             className={cn('pointer-events-none absolute', agentRail.className)}
@@ -1662,20 +1746,11 @@ export const TaskRow = observer(
           onContextMenu={onMenu}
         >
           {payload ? (
-            <button
-              data-pressable
-              type="button"
-              className="flex size-5 flex-none items-center justify-center text-text-dim hover:text-text-strong"
-              aria-label={collapsed ? `Expand ${displayTitle}` : `Collapse ${displayTitle}`}
-              aria-expanded={!collapsed}
-              // The chevron is the ONE control that folds without navigating, and
-              // it acts immediately — the row's own click is deferred by the
-              // double-click window, so an operator folding a long spine has an
-              // affordance that never waits.
-              onClick={onToggle}
-            >
-              {collapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
-            </button>
+            // The chevron is the ONE control that folds without navigating, and
+            // it acts immediately — the row's own click is deferred by the
+            // double-click window, so an operator folding a long spine has an
+            // affordance that never waits.
+            <FoldChevron row={row} collapsed={collapsed} onToggle={onToggle} />
           ) : (
             <span className="size-5 flex-none" />
           )}
@@ -1722,7 +1797,7 @@ export const TaskRow = observer(
                 a stage. Only the wrapper around this button is POD-1077's — and
                 since POD-1271 the glyph is also the door onto changing it, which
                 is why the row's own click stops at its edge. */}
-                <IssueStatusPicker issue={row.issue} size={13} onPick={onStatusPick} />
+                <RowStatusPicker row={row} size={13} onPick={onStatusPick} />
                 {/* THE TITLE OUTRANKS EVERYTHING ELSE IN THE ROW: it has a floor and
               it is the only thing here that shrinks. Ref THEN title, in one
               truncating label — the ref is how the operator addresses the task
@@ -1736,9 +1811,9 @@ export const TaskRow = observer(
                   )}
                 >
                   <span className="shell-type-micro mr-1.5 font-mono font-normal text-text-faint">
-                    {issueDisplayRef(row.issue)}
+                    {row.displayRef}
                   </span>
-                  {displayTitle}
+                  <RowTitle row={row} />
                 </span>
                 {unread ? (
                   <>
@@ -1772,19 +1847,7 @@ export const TaskRow = observer(
             data-hover-reveal
             className="absolute top-0.5 right-1 hidden items-center rounded-md bg-chip group-hover/task:flex"
           >
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="size-5 text-text-dim"
-              aria-label={`Task actions for ${displayTitle}`}
-              title="Task actions"
-              onClick={(event) => {
-                event.stopPropagation()
-                onMenu(event)
-              }}
-            >
-              <Ellipsis size={12} aria-hidden="true" />
-            </Button>
+            <RowActionsButton row={row} onMenu={onMenu} />
           </div>
         </div>
         {/* THE FOLD GROWS AND SHRINKS (round 3 §7c) — a grid-rows collapse that
@@ -1797,8 +1860,6 @@ export const TaskRow = observer(
           <div className="min-h-0 overflow-hidden">
             {(!collapsed || !deckWindow?.enabled) && (
               <HungRows
-                issue={row.issue}
-                sessions={[]}
                 model={row}
                 mode={mode}
                 rootId={rootId}
@@ -1855,12 +1916,10 @@ export const ProposalRow = observer(function ProposalRow({
   onStatusPick: (value: string) => void
 }): JSX.Element {
   const intent = useClickIntent()
-  const issue = row.view.issue(row.id)
-  if (!issue || typeof issue === 'symbol') return <GhostBar />
-  const author = issue.startedBySession ? row.view.session(issue.startedBySession) : undefined
-  const authorRef = author && typeof author !== 'symbol' ? author.displayRef?.trim() || null : null
+  if (!row.drawable) return <GhostBar />
+  const authorRef = row.authorRef
   return (
-    <div data-flight-issue={issue.id}>
+    <div data-flight-issue={row.id}>
       <button
         data-pressable
         type="button"
@@ -1884,12 +1943,12 @@ export const ProposalRow = observer(function ProposalRow({
           intent.commit(() => onSelect(true))
         }}
       >
-        <IssueStatusPicker issue={issue} onPick={onStatusPick} />
+        <RowStatusPicker row={row} onPick={onStatusPick} />
         <span className="shell-type-secondary min-w-0 flex-1 truncate text-muted-foreground">
           <span className="shell-type-micro mr-1.5 font-mono text-fuchsia-500">
-            {issueDisplayRef(issue)}
+            {row.displayRef}
           </span>
-          {issue.title}
+          <RowTitle row={row} />
         </span>
         {/* Never dropped: the author IS the proposal's secondary content, and a
             row with only a title tells the operator nothing to act on. It parks
@@ -1908,4 +1967,8 @@ export const ProposalRow = observer(function ProposalRow({
       </button>
     </div>
   )
+})
+
+const SessionAge = observer(function SessionAge({ session }: { session: SessionView }) {
+  return relativeTime(session.lastActiveAt, useAgeNow(session.lastActiveAt))
 })

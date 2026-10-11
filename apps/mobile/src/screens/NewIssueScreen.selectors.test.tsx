@@ -5,7 +5,7 @@ import { StoreProvider, StoreStatsProfiler } from '@podium/client-core/react'
 import type { SessionView } from '@podium/client-core/session-values'
 import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
 import { createSubscriptionStore } from '@podium/client-core/test-support/local-store'
-import type { ReferenceState as Store } from '@podium/client-graph/diagnostics/reference-state'
+import type { ReferenceState as Store } from '../../../../tests/worklist/diagnostics/reference-state'
 import { MobxPool } from '@podium/client-graph/pool'
 import { createPoolProjection } from '@podium/client-graph/runtime-pool'
 import { asUserId, type GitRepositoryWire, type MachineWire } from '@podium/model'
@@ -13,7 +13,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { useMemo, useSyncExternalStore } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { startCensus } from '../../../../packages/worklist-proto/harness/src/mobx-census'
+import { startCensus } from '../../../../tests/worklist/harness/src/mobx-census'
 import type { MobileTrpc } from '../client/trpc'
 import { NewIssueScreen } from './NewIssueScreen'
 
@@ -38,6 +38,7 @@ vi.mock('../client/hooks', async (original) => {
   return { ...real, useSessions: () => fixture.sessions }
 })
 vi.mock('../client/mobile-pool', () => ({
+  useMobilePool: () => fixture.pool,
   useMobilePoolProjection: <T,>(read: (pool: MobxPool) => T) => {
     const view = useMemo(() => createPoolProjection(fixture.pool!, read), [read])
     return useSyncExternalStore(view.subscribe, view.getSnapshot)

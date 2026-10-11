@@ -1,13 +1,14 @@
+import { omitGone } from '@podium/client-graph/lookup'
 // @vitest-environment happy-dom
 import { storeStats } from '@podium/client-core/perf'
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider, useStoreHandle } from '@podium/client-core/react'
 import { placementOptions } from '@podium/client-core/values'
-import { referenceState } from '@podium/client-graph/diagnostics/reference-state'
+import { referenceState } from '../../../../../tests/worklist/diagnostics/reference-state'
 import {
   checkWorkflows,
   probeWorkflowCheckScope,
-} from '@podium/client-graph/diagnostics/workflow-check'
+} from '../../../../../tests/worklist/diagnostics/workflow-check'
 import { createPoolProjection } from '@podium/client-graph/runtime-pool'
 import { workflowMachines, workflowSubject } from '@podium/client-graph/workflow-views'
 import { LOADING } from '@podium/client-graph/worklist/rollup'
@@ -152,7 +153,7 @@ it('matches scoped placement and cold issue/session targets through the one read
     offerable: [{ id: 'synthetic-available' }],
   })
   expect(
-    fixture.profiles.map((profile) => pool.row('settingsMachine', profile.machineId ?? '')),
+    fixture.profiles.map((profile) => omitGone(pool.row('settingsMachine', profile.machineId ?? ''))),
   ).toHaveLength(8)
   expect(result.current.machines.views.map((view) => view.availability)).toEqual([
     'available',
@@ -228,8 +229,8 @@ it('batches observed machine demand and returns LOADING before the shared source
   expect(workflowMachines(pool).pending).toBe(0)
   const demand = createPoolProjection(pool, (current) => ({
     machines: workflowMachines(current),
-    machine: current.row('settingsMachine', fixture.machines[0]!.id),
-    catalog: current.row('settingsCatalog', 'catalog'),
+    machine: omitGone(current.row('settingsMachine', fixture.machines[0]!.id)),
+    catalog: omitGone(current.row('settingsCatalog', 'catalog')),
   }))
   const stop = demand.subscribe(() => {})
   try {

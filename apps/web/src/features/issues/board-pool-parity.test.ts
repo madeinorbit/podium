@@ -1,7 +1,8 @@
+import { omitGone } from '@podium/client-graph/lookup'
 import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
 
-import { dedupeSessions } from '@podium/client-graph/diagnostics/reference-state'
-import type { ReferenceState } from '@podium/client-graph/diagnostics/reference-state'
+import { dedupeSessions } from '../../../../../tests/worklist/diagnostics/reference-state'
+import type { ReferenceState } from '../../../../../tests/worklist/diagnostics/reference-state'
 type Store = ReferenceState<import('@/app/trpc').Trpc>
 import { createKernelReplica, createSideCache, memoryStorage } from '@podium/client-core/replica'
 import { sessionViews } from '@podium/client-core/session-values'
@@ -10,17 +11,18 @@ import {
   readBoardSnapshot,
   explorerSnapshot,
   inBoardCheck,
-} from '@podium/client-graph/diagnostics/issue-board-check'
+} from '../../../../../tests/worklist/diagnostics/issue-board-check'
 import {
   ISSUE_BOARD_ENTITIES,
   ISSUE_BOARD_SOURCE_KEY,
   ISSUE_BOARD_SUMMARIES,
 } from '@podium/client-graph/issue-board-schema'
+import { boardCards } from '@podium/client-graph/issue-board-cards'
 import { createIssueBoardSource } from '@podium/client-graph/issue-board-source'
-import { createRuntimeWorklistPool } from '@podium/client-graph/runtime-pool'
+import { createReadOnlyRuntimePool } from '../../../../../tests/worklist/shared/src/read-only-pool'
 import { expect, it } from 'vitest'
-import { buildCorpus, FIXED_NOW } from '../../../../../packages/worklist-proto/harness/src/fixture'
-import { expectPoolOutput } from '../../../../../packages/worklist-proto/harness/src/oracle/pool-output'
+import { buildCorpus, FIXED_NOW } from '../../../../../tests/worklist/harness/src/fixture'
+import { expectPoolOutput } from '../../../../../tests/worklist/harness/src/oracle/pool-output'
 import { seedAcceptanceCache } from '../../../test/sidebar-acceptance-seed'
 import { DEFAULT_DISPLAY } from './issues-display'
 
@@ -33,9 +35,9 @@ function expectBoard(
     if (value === LOADING) return { value, unread: [] }
     return { value, unread: value.values.flatMap(({ fields }) => {
       const id = fields.id as string
-      const card = pool.row('issueBoardCard', JSON.stringify({ id, agents: options.display.showAgentTasks }))
-      return card && card !== LOADING && card.issue.unread !== fields.unread
-        ? [{ id, expected: fields.unread, actual: card.issue.unread }] : []
+      const card = boardCards(pool).issue(id)
+      return card.unread !== fields.unread
+        ? [{ id, expected: fields.unread, actual: card.unread }] : []
     }) }
   })
   if (!value || value === LOADING) throw new Error('Board fixture is loading')
@@ -47,7 +49,7 @@ function expectExplorer(
   tab: import('@podium/client-graph/issue-board-schema').PoolExplorerData['tab'] | null,
   query: string,
 ) {
-  const value = inBoardCheck(() => pool.row('issueExplorerModel', JSON.stringify({ tab, query })))
+  const value = inBoardCheck(() => omitGone(pool.row('issueExplorerModel', JSON.stringify({ tab, query }))))
   if (!value || value === LOADING) throw new Error('Explorer fixture is loading')
   expectPoolOutput(explorerSnapshot(value), JSON.stringify({ tab, query }))
 }
@@ -89,7 +91,7 @@ it('matches legacy columns, values, nested positions, facets, progress and explo
     ui: { get: () => null, subscribe: () => () => {} },
   })
   // This frozen-value fixture only reads server truth; it owns no mutations.
-  const handle = createRuntimeWorklistPool(runtime as never, { summaries: ISSUE_BOARD_SUMMARIES, owns: [] })
+  const handle = createReadOnlyRuntimePool(runtime as never, ISSUE_BOARD_SUMMARIES)
   await handle.pool.sources.ensure(ISSUE_BOARD_SOURCE_KEY, ISSUE_BOARD_ENTITIES, () =>
     createIssueBoardSource(handle.pool, runtime),
   )

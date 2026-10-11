@@ -1,4 +1,6 @@
 import type { SessionView } from '@podium/client-core/session-values'
+import type { SessionModel } from '@podium/client-graph/models'
+import { observer } from 'mobx-react-lite'
 import {
   type ChatActivity,
   type ChatRow,
@@ -8,7 +10,7 @@ import {
 import type { TranscriptItem } from '@podium/model/browser'
 import type { JSX } from 'react'
 import { WorkingMark } from '@/lib/motion/WorkingMark'
-import { useNow } from '@/lib/useNow'
+import { useAgeNow } from '@/lib/clock-hooks'
 
 /**
  * THE TAIL (POD-376) — the end of the feed, as ONE object in three states.
@@ -106,13 +108,15 @@ function dependencyKind(toolName: string | undefined): 'shell' | 'agent' | undef
  * already built and the runtime's existing subagent facts, with no parser or
  * protocol changes.
  */
+type TailSession = SessionView | SessionModel
+
 export function transcriptTailState(
   activity: ChatActivity | null,
-  session: SessionView | undefined,
+  session: TailSession | undefined,
   lastRow: ChatRow | undefined,
   since?: string | undefined,
 ): TranscriptTailState | null {
-  const fallbackSince = session?.agentState?.since ?? since
+  const fallbackSince = (session && 'agentSince' in session ? session.agentSince : session?.agentState?.since) ?? since
   // THE HAND-OFF IS ALREADY THE TURN (POD-993). The optimistic YOU bubble
   // records delivery, and this is the mark under it: the moment the operator
   // presses send, the feed shows their message and something breathing beneath
@@ -135,9 +139,8 @@ export function transcriptTailState(
       }
       if (unresolved && dependency === 'agent') {
         const count =
-          session?.agentState?.nativeSubagentCount ??
-          session?.agentState?.nativeSubagents?.length ??
-          1
+          session && 'agentNativeSubagentCount' in session ? session.agentNativeSubagentCount :
+            session?.agentState?.nativeSubagentCount ?? session?.agentState?.nativeSubagents?.length ?? 1
         return {
           mode: 'wait',
           label: count === 1 ? 'Waiting on 1 agent' : `Waiting on ${count} agents`,
@@ -200,7 +203,7 @@ function coarseElapsed(ms: number): string {
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`
 }
 
-export function TranscriptTail({
+export const TranscriptTail = observer(function TranscriptTail({
   activity,
   since,
   session,
@@ -211,7 +214,7 @@ export function TranscriptTail({
   /** When the agent last changed phase — the origin for every figure here. */
   since?: string | undefined
   /** Runtime detail used to name subagent dependencies without parser work. */
-  session?: SessionView | undefined
+  session?: TailSession | undefined
   /** The visible tail row supplies the active tool's own subject. */
   lastRow?: ChatRow | undefined
 }): JSX.Element | null {
@@ -223,10 +226,7 @@ export function TranscriptTail({
   const waitingOnDependency = state?.mode === 'wait'
   // Two clocks so nothing wakes faster than its figure can change: the working
   // timer counts seconds, and an idle one only needs that in its first minute.
-  const coarse = useNow(working || waitingOnDependency ? 1000 : 20_000)
-  const fresh = known && coarse - startedAt < 60_000
-  const fine = useNow(1000, !working && fresh)
-  const now = working || !fresh ? coarse : fine
+  const now = useAgeNow(startedAt, 0, known && !!state)
   const elapsed = known ? Math.max(0, now - startedAt) : 0
 
   if (!state) return null
@@ -269,7 +269,7 @@ export function TranscriptTail({
       <span className="feed-tail-body">
         <span className="feed-tail-mark" aria-hidden="true">
           {working || kind === 'sending' ? (
-            <WorkingMark size={22} />
+            <WorkingMark size={24} />
           ) : waitingOnDependency ? (
             <span className="feed-tail-wait">◇</span>
           ) : kind === 'interrupted' ? (
@@ -292,4 +292,4 @@ export function TranscriptTail({
       <span className="feed-tail-rule" aria-hidden="true" />
     </div>
   )
-}
+})

@@ -1,3 +1,4 @@
+import { worklistView } from '@podium/client-graph/worklist/view-model'
 import { referenceView } from '@podium/client-graph/issue-reference'
 import { headerEntities } from '@podium/client-graph/header-entities'
 import { attachPreferenceSource } from '@podium/client-graph/preference-source'
@@ -5,9 +6,9 @@ import { createHeaderPollingService } from '@podium/client-core/engine'
 import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
 /** Historical synthetic UI fixtures feed the real pool at the test boundary. */
 
-import type { ReferenceState as Store } from '@podium/client-graph/diagnostics/reference-state'
+import type { ReferenceState as Store } from '../../../../tests/worklist/diagnostics/reference-state'
 
-import { allIssueViewModels } from '@podium/client-graph/diagnostics/reference/issue-view-models'
+import { allIssueViewModels } from '../../../../tests/worklist/diagnostics/reference/issue-view-models'
 import type { RoutedUiState } from '@podium/client-core/ui-state'
 import { reposToViews } from '@podium/client-core/values'
 import type { RowSourceEvent } from '@podium/client-graph'
@@ -162,7 +163,8 @@ export function syncPoolFixture(input: import("@podium/client-core/engine").Stor
     })
     previousRows = nextRows
     const selectionChanged =
-      (pool.selection.keys().next().value ?? null) !== (state.selectedIssueId ?? null)
+      (worklistView(pool).selectedId) !== (state.selectedIssueId ?? null)
+    pool.clock.advance(state.coarseNow ?? Date.now())
     pool.applyLocals(
       {
         selectedIssueId: state.selectedIssueId ?? null,
@@ -221,6 +223,7 @@ export function syncPoolFixture(input: import("@podium/client-core/engine").Stor
     const polling = createHeaderPollingService({ api: fixtureState.trpc, replica: owner.replica })
     Object.assign(owner, { headerInputs: polling.inputs })
     const detach = attachHeaderSource(pool, owner as never)
+    polling.inputs.retain()
     polling.start()
     stopHeader = () => { detach(); polling.destroy() }
   }

@@ -9,8 +9,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import '@/test-support/model-catalog-mock'
 import { ChatComposer } from './ChatComposer'
 import { ConversationPresentation } from './conversation-presentation'
-import { TranscriptFeed } from './TranscriptFeed'
-import { WebConversation } from './use-conversation'
+import { TranscriptFeed } from './conversation-render.test.fixture'
+import { WebConversation } from './conversation-render.test.fixture'
 import type { ChatSurface } from './use-chat-layout'
 
 const counts = vi.hoisted(() => ({ frames: 0, composer: 0, preview: 0, rows: new Map<string, number>() }))
@@ -54,7 +54,7 @@ function fixture() {
       source: { read: async () => ({ items, hasMore: false }), subscribe: () => () => {} } },
     sends: { createDeliveryId: () => 'test-send', deliver: async () => ({ state: 'sent' }) },
     onTranscriptChange: change => presentation.changed(change),
-  }, { sessionPanes: { session: () => undefined } } as never, { drafts } as never, {}, presentation)
+  }, { sources: { view: () => ({ session: () => undefined }) } } as never, { drafts } as never, {}, presentation)
   owners.push({ conversation, drafts })
   const chat = {
     conversation,

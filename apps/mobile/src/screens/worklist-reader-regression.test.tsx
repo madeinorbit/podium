@@ -1,4 +1,4 @@
-import { referenceState } from '@podium/client-graph/diagnostics/reference-state'
+import { referenceState } from '../../../../tests/worklist/diagnostics/reference-state'
 /** Cumulative derivations, not a subscription guard: enable before bootstrap
  * and retain counts across updates, gestures, idle and provider rebuilds.
  * All data is synthetic. The real slice hooks/publisher are never mocked. */
@@ -19,7 +19,7 @@ import type { EntityRecord } from '@podium/sync/replica'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
-import { buildCorpus } from '../../../../packages/worklist-proto/harness/src/fixture'
+import { buildCorpus } from '../../../../tests/worklist/harness/src/fixture'
 import type { MobilePool } from '../client/mobile-pool'
 import { renderWithMobileStore } from '../client/test-support'
 import type { MobileTrpc } from '../client/trpc'
@@ -48,15 +48,10 @@ vi.mock('../client/mobile-pool', async (importOriginal) => {
     useMobilePool: () => state.host!.host.usePool(),
     useMobilePoolProjection: (read: never, empty: never) =>
       state.host!.host.usePoolProjection(read, empty),
-    useMobileLaunchData: () => state.host!.host.usePoolProjection(readLaunch, null),
   }
 })
-function readLaunch(pool: Parameters<typeof commandLaunchViews>[0]) {
-  const value = commandLaunchViews(pool).launch()
-  return value && typeof value !== 'symbol' ? value : null
-}
 
-import { commandLaunchViews } from '@podium/client-graph/command-launch-views'
+
 
 // Native sheet/navigator containers are boundaries, not worklist readers.
 vi.mock('../components/PressableScale', () => ({

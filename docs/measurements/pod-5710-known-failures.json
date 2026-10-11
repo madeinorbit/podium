@@ -1,0 +1,219 @@
+{
+  "owner": "POD-5710",
+  "meterAttribution": {
+    "issue": "POD-5778",
+    "sharedFields": "Entity-owned computeds use the entity field key without a consumer prefix. View-owned computeds keep their consumer prefix. No ratio rules or expected-failure allowances changed.",
+    "keyMigration": "pod-5778-entity-attribution.json",
+    "historicalEvidence": "Historical capture counts and originalReader values below remain as recorded. The active sidebar.nested reader uses the stable entity key; sharedColdDemand remains a historical first-consumer trace."
+  },
+  "discoveredFrom": "POD-5626",
+  "candidate": "6e79296286",
+  "pilotBase": "4fa154190e",
+  "reason": "Screen-layer fixes landed on integrate/4286-pilot and resolve 28 of the original 31 counters. The three remaining counters stay documented pending the entity-model decision in POD-5708; none are gate allowances.",
+  "method": {
+    "readers": 48,
+    "actions": 9,
+    "corpus1x": {
+      "issues": 4870,
+      "sessions": 4338
+    },
+    "corpus4x": {
+      "issues": 19471,
+      "sessions": 17346
+    }
+  },
+  "failures": [
+    {
+      "action": "navigate-by-ref",
+      "kind": "elements",
+      "reader": "IssueModel@guard-root.sidebar.nested",
+      "at1x": 12,
+      "at4x": 14,
+      "neighbourhood1x": 7,
+      "neighbourhood4x": 7,
+      "passed": false,
+      "originalReader": "consumer:sidebar.row/IssueModel@guard-root.nested"
+    },
+    {
+      "action": "heartbeat",
+      "kind": "derivations",
+      "reader": "IssueModel@guard-next.nesting",
+      "at1x": 0,
+      "at4x": 1,
+      "neighbourhood1x": 7,
+      "neighbourhood4x": 7,
+      "passed": false,
+      "originalReader": "consumer:sidebar.row/IssueModel@guard-next.nesting"
+    },
+    {
+      "action": "lane-change",
+      "kind": "derivations",
+      "reader": "IssueModel@guard-next.nesting",
+      "at1x": 0,
+      "at4x": 1,
+      "neighbourhood1x": 7,
+      "neighbourhood4x": 7,
+      "passed": false,
+      "originalReader": "consumer:sidebar.row/IssueModel@guard-next.nesting"
+    }
+  ],
+  "latestMeasurement": {
+    "candidate": "c3a9e62d0484f37673e8b7c0e805a9e872a02e8f",
+    "pilotBase": "3fe531e44a881e8021f6cc2d296c27f443eb3a88",
+    "landedOn": "integrate/4286-pilot",
+    "resolvedOriginalCounters": 28,
+    "remainingOriginalCounters": 3,
+    "allReaderCounters": 1407,
+    "expectedOtherIssueFailures": 70,
+    "unexpectedCounters": 8,
+    "evidence": "POD-5710 artifact .artifacts/POD-5710/post-landing-census.json"
+  },
+  "startedByAttribution": {
+    "archiveCorpus": {
+      "at1x": 32,
+      "at4x": 128
+    },
+    "method": "The current census reproduces the prior three values. Attribution combines the unchanged reader paths, focused first-demand tests that reject memberIds enumeration at 32/128 archived sessions, and the earlier callback-identity trace; no new index or counter rule was introduced.",
+    "remainingCounters": [
+      {
+        "action": "navigate-by-ref",
+        "kind": "elements",
+        "reader": "IssueModel@guard-root.sidebar.nested",
+        "archivedSessionFallbackVisits": {
+          "at1x": 0,
+          "at4x": 0
+        },
+        "extraStartedByRelationLifecycleElements": 2,
+        "explanation": "The existing archived:false query excludes historical explicit members before iteration. The two extra elements were traced to observed/released callbacks on the empty startedIssues relation for live guard-seat; the domain IDs match."
+      },
+      {
+        "action": "heartbeat",
+        "kind": "derivations",
+        "reader": "IssueModel@guard-next.nesting",
+        "archivedSessionFallbackVisits": {
+          "at1x": 0,
+          "at4x": 0
+        },
+        "extraStartedByRelationLifecycleElements": 0,
+        "extraNestingDerivations": 1,
+        "explanation": "nestingOf follows the parent/candidate chain and does not call nestedPartOf or enumerate memberIds."
+      },
+      {
+        "action": "lane-change",
+        "kind": "derivations",
+        "reader": "IssueModel@guard-next.nesting",
+        "archivedSessionFallbackVisits": {
+          "at1x": 0,
+          "at4x": 0
+        },
+        "extraStartedByRelationLifecycleElements": 0,
+        "extraNestingDerivations": 1,
+        "explanation": "nestingOf follows the parent/candidate chain and does not call nestedPartOf or enumerate memberIds."
+      }
+    ],
+    "callbackTrace": "POD-5710 artifact .artifacts/POD-5710/residual-trace.json",
+    "firstDemandTests": "packages/client-graph/src/sidebar-attention.test.ts",
+    "designOwner": "POD-5708",
+    "architectureInstruction": "POD-4286 requested no new owning-issue started-children relation or write-path-maintained question in this lane."
+  },
+  "launcherMeasurement": {
+    "candidate": "6bcdf6f6d0",
+    "pilotBase": "1c0aae9c7a",
+    "readers": 50,
+    "allReaderCounters": 1403,
+    "evidence": "POD-5640 artifact .review/census-final.json",
+    "decision": "POD-4286 accepted addressed-group MRU bounds on 2026-10-06. These are documented limits, not executable gate allowances.",
+    "paletteSelectCounters": {
+      "loadedRows": [
+        0,
+        0
+      ],
+      "loadedDerivations": [
+        0,
+        0
+      ],
+      "loadedElements": [
+        0,
+        0
+      ],
+      "displayRefElements": [
+        0,
+        0
+      ]
+    },
+    "addressedRootWalks": [],
+    "sharedColdDemand": {
+      "owner": "POD-5716",
+      "designOwner": "POD-5708",
+      "failures": [
+        {
+          "action": "select",
+          "kind": "rows",
+          "reader": "consumer:sidebar.row/IssueModel@guard-child.loaded",
+          "at1x": 0,
+          "at4x": 2,
+          "neighbourhood1x": 6,
+          "neighbourhood4x": 6,
+          "passed": false
+        },
+        {
+          "action": "select",
+          "kind": "derivations",
+          "reader": "consumer:sidebar.row/IssueModel@guard-child.loaded",
+          "at1x": 0,
+          "at4x": 1,
+          "neighbourhood1x": 6,
+          "neighbourhood4x": 6,
+          "passed": false
+        },
+        {
+          "action": "select",
+          "kind": "elements",
+          "reader": "consumer:sidebar.row/IssueModel@guard-child.sidebar",
+          "at1x": 50,
+          "at4x": 51,
+          "neighbourhood1x": 6,
+          "neighbourhood4x": 6,
+          "passed": false
+        },
+        {
+          "action": "select",
+          "kind": "elements",
+          "reader": "consumer:sidebar.row/IssueModel@guard-child.loaded",
+          "at1x": 0,
+          "at4x": 2,
+          "neighbourhood1x": 6,
+          "neighbourhood4x": 6,
+          "passed": false
+        }
+      ],
+      "trace": "POD-5640 artifact .review/launcher-getter-trace.json",
+      "method": "One focused flatblock trace reads the former palette displayRef getter and the actual sidebar row on fresh identical IssueModels. Both invoke the same IssueModel.loaded group once. displayRef reaches loaded through models.ts label; sidebarValues reads model.loaded.facts directly before its displayRef field. Removing the palette getter makes the sidebar the first evaluator; the full census records the resulting cold-demand attribution.",
+      "limit": "The trace establishes shared getter demand; it does not claim to repair the IssueModel cold-load rule or to reproduce the 1x/4x residency difference on the small fixture."
+    },
+    "latestCensus": {
+      "candidate": "97aabf80c1",
+      "pilotBase": "41462131b8",
+      "readers": 50,
+      "allReaderCounters": 1376,
+      "expectedOtherIssueFailures": 68,
+      "fixedCountsGreen": 96,
+      "unexpectedCounters": 10,
+      "newUnownedCounters": 0,
+      "evidence": "POD-5640 artifact .review/census-land.json",
+      "paletteSelectedChildGetters": "Absent in rows, derivations and elements at both scales.",
+      "classification": "Seven sidebar counters documented under POD-5716, one existing header.folded counter under POD-5639, and two accepted addressed MRU bounds under POD-5708. The raw executable census remains red; no allowances were added.",
+      "declaredQueryFailures": {
+        "owner": "POD-5618",
+        "selectElements": [
+          55,
+          151
+        ],
+        "navigateByRefElements": [
+          49,
+          145
+        ]
+      }
+    }
+  }
+}

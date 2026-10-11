@@ -14,6 +14,10 @@ import { MobileShellProvider } from '../src/client/shell'
 import { PodiumLinkHost } from '../src/components/PodiumLinkHost'
 import { RefChip } from '../src/components/RefChip'
 import { followPodiumLink } from '../src/lib/podium-link'
+import { WorkScreen } from '../src/screens/WorkScreen'
+import { IssuesScreen } from '../src/screens/IssuesScreen'
+import { SessionsScreen } from '../src/screens/SessionsScreen'
+import { IssueTargetSheet } from '../src/components/IssueTargetSheet'
 import { InboxScreen } from '../src/screens/InboxScreen'
 import { ProposalScreeningScreen } from '../src/screens/ProposalScreeningScreen'
 import { usePulseFeed } from '../src/screens/usePulseFeed'
@@ -23,6 +27,23 @@ import { navigation } from './inbox-platform'
 const complete = new URLSearchParams(location.search).get('complete') === '1'
 const fixture = createInboxFixture(5600, 5014),
   failures: string[] = []
+// The ordinary Inbox proof has twelve active rows. Scroll captures need a
+// genuinely long working set, identical in both production builds.
+if (new URLSearchParams(location.search).has('scrollScreen')) {
+  for (let index = 12; index < 600; index++) {
+    const issueKey = `issueProjection:synthetic-${index}`
+    const issue = fixture.records.get(issueKey)!
+    fixture.records.set(issueKey, { ...issue, value: { ...(issue.value as object),
+      archived: false, closedAt: null, closedReason: null, stage: 'in_progress',
+      worktreePath: '/synthetic/project',
+    } })
+    const sessionKey = `session:synthetic-session-${index}`
+    const session = fixture.records.get(sessionKey)!
+    fixture.records.set(sessionKey, { ...session, value: { ...(session.value as object),
+      archived: false, status: 'live',
+    } })
+  }
+}
 const tokens = [
   { token: 'SYN-1000', kind: 'issue' as const, prefix: 'SYN' },
   { token: 'SYN-1018', kind: 'issue' as const, prefix: 'SYN' },
@@ -57,7 +78,7 @@ function Pulse() {
 function Surface() {
   owner = useStoreHandle() as ClientRuntime
   pool = useMobilePool()
-  const [screen, setScreen] = useState('inbox')
+  const [screen, setScreen] = useState(new URLSearchParams(location.search).get('scrollScreen') ?? 'inbox')
   return (
     <main>
       <small>
@@ -75,6 +96,11 @@ function Surface() {
           Proposals
         </button>
       </nav>
+      {['work', 'tasks', 'sessions', 'target'].map(name => <button key={name} onClick={() => setScreen(name)}>{name}</button>)}
+      {screen === 'work' && <div className="surface"><WorkScreen /></div>}
+      {screen === 'tasks' && <div className="surface"><IssuesScreen /></div>}
+      {screen === 'sessions' && <div className="surface"><SessionsScreen /></div>}
+      {screen === 'target' && <IssueTargetSheet visible title="Choose task" ids={Array.from({ length: 600 }, (_, i) => `synthetic-${i}`)} query="" onQueryChange={() => {}} onEndReached={() => {}} onPick={() => {}} onClose={() => {}} />}
       <Profiler
         id="phone-readers"
         onRender={(_id, _phase, ms) => {

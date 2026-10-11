@@ -1,8 +1,13 @@
+import { observer } from 'mobx-react-lite'
+import { ingestSettings } from '@podium/client-graph/requested-records'
+import { useWorklistPool } from '@/app/store-worklist-pool'
+import { accountKey, useSettingsRecord, useSettingsRecords } from './record-readers'
+import { SettingsOpening } from './SettingsOpening'
 import type { SettingsWriteRefusal } from '@podium/commands/settings-write-plan'
 import type { ServerSecretKey } from '@podium/model/browser'
 import { DEFAULT_SETTINGS, type PodiumSettings } from '@podium/runtime'
 import type { JSX } from 'react'
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppSheet } from '@/app/AppSheet'
 import { usePoolIdleCapUnmetCount } from '@/app/header-data'
 import type { Trpc } from '@/app/trpc'
@@ -14,6 +19,7 @@ import { invalidateFeatures, useFeature } from '@/lib/use-feature'
 import { cn } from '@/lib/utils'
 import { useSettingsTab } from './readers'
 import { refusalMessage, saveSettingsAsCommands } from './save-settings'
+import { SettingsEditDraft } from './settings-edit-draft'
 import { AccountsSection } from './sections/accounts'
 import { AppearanceSection } from './sections/appearance'
 import { ExperimentalSection } from './sections/experimental'
@@ -259,26 +265,45 @@ function HibernationSettingsSection({
 
 /**
  * Settings — a full main-content surface (not a modal), split into sections via a
- * side nav. Loads the whole blob, edits a local copy, saves it whole — no
- * per-field mutations, so the form can never half-apply even though only one
- * section is on screen at a time. Each tab's section lives in ./sections/<tab>
+ * side nav. Edits the shared settings record through touched-field drafts and
+ * submits its changed leaves through the settings command plan.
+ * Each tab's section lives in ./sections/<tab>
  * and renders through the SECTION_VIEWS lookup. The Telegram connect flow's
  * state (and its poll) stays here so it survives switching tabs.
  */
-export function SettingsView({ onClose }: { onClose: () => void }): JSX.Element {
-  const { trpc, setSettingsTab } = useSettingsClient()
+export function SettingsView(props: { onClose: () => void }): JSX.Element {
   const settingsTab = useSettingsTab()
+  return (
+    <SettingsOpening>
+      <SettingsViewBody {...props} settingsTab={settingsTab} />
+    </SettingsOpening>
+  )
+}
+
+const SettingsViewBody = observer(function SettingsViewBody({ onClose, settingsTab }: {
+  onClose: () => void
+  settingsTab: ReturnType<typeof useSettingsTab>
+}): JSX.Element {
+  const { trpc, setSettingsTab } = useSettingsClient()
   const notificationsEnabled = useFeature('notifications')
   // The nav filter is experimental (off by default) — Settings → Experimental.
   const searchEnabled = useFeature('settings-search')
   const settingsTabs = SETTINGS_TABS.filter(
     (tab) => tab.key !== 'notifications' || notificationsEnabled,
   )
-  const [settings, setSettings] = useState<PodiumSettings | null>(null)
-  // The last server-confirmed blob: the dirty bar shows iff `settings` diverges
-  // from it, and Discard restores it (POD-127 F4).
-  const [lastSaved, setLastSaved] = useState<PodiumSettings | null>(null)
-  const [accounts, setAccounts] = useState<AccountView[]>([])
+  const pool = useWorklistPool()
+  const readSettings = useCallback(() => trpc.settings.get.query(), [trpc])
+  const settingsRequest = useSettingsRecord(readSettings)
+  const record = settingsRequest?.model
+  const edits = useMemo(() => record ? new SettingsEditDraft(record, async (previous, next) => {
+    const result = await saveSettingsAsCommands(trpc, previous, next)
+    if (pool) ingestSettings(pool, result.saved)
+    return result
+  }) : null, [record, trpc, pool])
+  const settings = edits?.settings ?? null
+  const readAccounts = useCallback(() => trpc.accounts.list.query(), [trpc])
+  const { request: accountRequest } = useSettingsRecords('account', readAccounts, accountKey)
+  const accounts = accountRequest?.models ?? []
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   /** What the last save could NOT write, and why — POD-420's surfaced refusal.
@@ -339,23 +364,6 @@ export function SettingsView({ onClose }: { onClose: () => void }): JSX.Element 
 
   useEffect(() => {
     let cancelled = false
-    trpc.settings.get
-      .query()
-      .then((s) => {
-        if (!cancelled) {
-          setSettings(s)
-          setLastSaved(s)
-        }
-      })
-      .catch((e) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e))
-      })
-    trpc.accounts.list
-      .query()
-      .then((a) => {
-        if (!cancelled) setAccounts(a as AccountView[])
-      })
-      .catch(() => {})
     trpc.settings.viewer
       .query()
       .then((v) => {
@@ -398,8 +406,7 @@ export function SettingsView({ onClose }: { onClose: () => void }): JSX.Element 
         })
         if (cancelled) return
         if (result.status === 'connected') {
-          setSettings(result.settings)
-          setLastSaved(result.settings)
+          if (pool) ingestSettings(pool, result.settings)
           setSavedAt(Date.now())
           setTelegramSetup({
             status: 'connected',
@@ -529,18 +536,14 @@ export function SettingsView({ onClose }: { onClose: () => void }): JSX.Element 
    * stays exactly as the user typed it rather than being reverted under them.
    */
   const save = async () => {
-    if (!settings) return
+    if (!edits?.isDirty || saving) return
     setSaving(true)
     setError(null)
     try {
-      const { saved, refusals } = await saveSettingsAsCommands(
-        trpc,
-        lastSaved ?? settings,
-        settings,
-      )
-      setLastSaved(saved)
+      const result = await edits.submit()
+      if (!result) return
+      const { refusals } = result
       setRefusals(refusals)
-      if (refusals.length === 0) setSettings(saved)
       // Refresh feature gates so useFeature sees the saved experimental toggles
       // [spec:SP-f4b9].
       invalidateFeatures(trpc)
@@ -554,11 +557,8 @@ export function SettingsView({ onClose }: { onClose: () => void }): JSX.Element 
     }
   }
 
-  const patch = (p: Partial<PodiumSettings>) => setSettings((s) => (s ? { ...s, ...p } : s))
-  const dirty =
-    settings !== null &&
-    lastSaved !== null &&
-    JSON.stringify(settings) !== JSON.stringify(lastSaved)
+  const patch = (p: Partial<PodiumSettings>) => edits?.patch(p)
+  const dirty = edits?.isDirty ?? false
   // The saved flash keeps the bar visible for a beat after a successful save.
   const [, forceTick] = useState(0)
   const savedFlash = savedAt > 0 && Date.now() - savedAt < 1500
@@ -609,7 +609,7 @@ export function SettingsView({ onClose }: { onClose: () => void }): JSX.Element 
   const discard = () => {
     if (networkSaveActive) networkSaveActive.discard()
     else {
-      setSettings(lastSaved)
+      edits?.reset()
       setError(null)
       setRefusals([])
     }
@@ -676,8 +676,8 @@ export function SettingsView({ onClose }: { onClose: () => void }): JSX.Element 
       // to "close", however it was asked for.
       onClose={requestClose}
       toolbar={
-        error && !settings ? (
-          <span className="text-[12px] text-destructive">{error}</span>
+        (error || settingsRequest?.error) && !settings ? (
+          <span className="text-[12px] text-destructive">{error || settingsRequest?.error}</span>
         ) : undefined
       }
     >
@@ -783,7 +783,7 @@ export function SettingsView({ onClose }: { onClose: () => void }): JSX.Element 
                     startTelegramSetup: () => void startTelegramSetup(),
                     resetTelegramSetup: () => setTelegramSetup({ status: 'idle' }),
                     openNetworkSettings: () => setSettingsTab('network'),
-                    resetToDefaults: () => setSettings(DEFAULT_SETTINGS),
+                    resetToDefaults: () => edits?.patch(DEFAULT_SETTINGS),
                     secrets,
                     canManageSecrets: permitted['settings.setSecret'] === true,
                     secretBusy,
@@ -885,4 +885,4 @@ export function SettingsView({ onClose }: { onClose: () => void }): JSX.Element 
       </div>
     </AppSheet>
   )
-}
+})

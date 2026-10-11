@@ -1,16 +1,16 @@
-import { sidebarView } from './sidebar'
+import { here, omitGone } from '../lookup'
+import { createQueryResult, concatQueryResults } from '../query-result'
+import { compareRank } from '../shared/row-view'
+import { sidebarRosterView } from './sidebar-roster'
 import { worklistGroups } from './groups'
-import { keyedComputed } from '@podium/mobx-helpers'
+import { lazy } from '@podium/mobx-helpers'
 /** Phone bands over the existing resident root/roster indexes. No legacy
  * worklist derivation, second runtime, row copies or new filing reactions. */
-import { compareShallow, computed, type IComputedValue } from 'mobx'
+import { compareShallow } from 'mobx'
 import type { MobxPool } from '../pool'
-import type { IssueModel } from '../models'
-import { cachedGroup } from '../cached'
-import { debugName } from '../debug-name'
-import { LOADING, type Loaded } from './rollup'
-import { sidebarIssueRow, type SidebarState } from './sidebar'
-import { mobileIssueValues, mobileWaitingCount, mobileWorktreeValues, type MobileRowValues } from './mobile-row'
+import { worklistView } from './view-model'
+import { LOADING } from './rollup'
+import { sidebarView, type SidebarState } from './sidebar'
 
 export interface MobileWorkState extends SidebarState {
   /** Search overrides folds; text matching stays in the native UI. */
@@ -26,190 +26,128 @@ export interface MobileWorkSection {
   readonly label: string
   readonly kind: 'pinned' | 'attention' | 'project'
   readonly total: number
-  readonly data: readonly MobileWorkRef[]
+  readonly data: readonly string[]
   readonly snoozedIds: readonly string[]
   readonly closedIds: readonly string[]
   readonly foldKey: string
   readonly collapsed: boolean
 }
 export interface MobileWorkSections {
-  readonly sections: readonly MobileWorkSection[]
-  readonly orderingSections: readonly MobileWorkSection[]
+  readonly sectionKeys: readonly string[]
+  readonly orderingSectionKeys: readonly string[]
   readonly issueCount: number
   readonly pinnedCount: number
   readonly attentionCount: number
   readonly pending: number
 }
 
-/** Aggregate bookkeeping cannot invalidate the row when its waiting count is unchanged. */
-const waitingCount = cachedGroup('mobileWork.waitingCount', (issue: IssueModel) =>
-  mobileWaitingCount(issue.aggregate, issue.finished === true))
-const issueRow = cachedGroup(
-  'mobileWork',
-  (issue: IssueModel): Loaded<MobileRowValues> => {
-    const sidebar = sidebarIssueRow(issue)
-    return sidebar === LOADING || sidebar === undefined
-      ? sidebar
-      : mobileIssueValues(sidebar, waitingCount(issue), issue.activityAt)
-  },
-)
+/** Both platform adapters obtain the same worklist view model. */
+export function mobileWorkView(pool: MobxPool) { return worklistView(pool) }
 
-/** The screen owns this view in the existing pool registry. */
-export function mobileWorkView(pool: MobxPool): MobileWorkIndex {
-  return pool.sources.view('mobileWork', () => new MobileWorkIndex(pool))
-}
-
-export class MobileWorkIndex {
-  private readonly views = new WeakMap<MobileWorkState, MobileSectionsView>()
-  constructor(private readonly pool: MobxPool) {}
-
-  row(ref: Pick<MobileWorkRef, 'id' | 'kind'>): MobileRowValues | typeof LOADING | undefined {
-    if (ref.kind === 'issue') {
-      const issue = this.pool.issue(ref.id)
-      return issue === undefined ? this.pool.row('issue', ref.id) === LOADING ? LOADING : undefined : issueRow(issue)
-    }
-    if (this.pool.row('worktree', ref.id) === LOADING) return LOADING
-    const row = sidebarView(this.pool).worktree(ref.id)
-    if (row === undefined) return undefined
-    if (row.pending > 0) return LOADING
-    return mobileWorktreeValues(ref.id, row.worktree.repoName, row.worktree.branch, row.sessions, row.activityAt)
-  }
-
-  sections(state: MobileWorkState = EMPTY_STATE): MobileWorkSections {
-    let view = this.views.get(state)
-    if (view === undefined) {
-      view = new MobileSectionsView(this.pool, state)
-      this.views.set(state, view)
-    }
-    return view.value.get()
-  }
-}
 
 const EMPTY_IDS: readonly string[] = Object.freeze([])
-const EMPTY_REFS: readonly MobileWorkRef[] = Object.freeze([])
-const ref = (id: string, kind: MobileWorkRef['kind'] = 'issue'): MobileWorkRef => ({ id, kind, listKey: id })
-const band = (key: string, label: string, kind: MobileWorkSection['kind'], data: readonly MobileWorkRef[], snoozedIds: readonly string[] = EMPTY_IDS, closedIds: readonly string[] = EMPTY_IDS): MobileWorkSection => ({
-  key, label, kind, total: data.length, data, snoozedIds, closedIds,
-  foldKey: `podium:sidebar:work-group-fold:${key}`, collapsed: false,
-})
-interface MobileLane {
-  readonly section: MobileWorkSection
-  readonly ordering: MobileWorkSection
-  readonly attention: readonly MobileWorkRef[]
-  readonly issueCount: number
-  readonly pending: number
-}
 
-/** One computed per resident band, with independent row arrays. Membership
- * changes in one project cannot map/copy another project's native data. */
-class MobileSectionsView {
-  private readonly refs = keyedComputed(() => debugName(() => 'pool.mobileWork.ref'), (key: string) => {
-    const [kind, id, attention] = JSON.parse(key) as [MobileWorkRef['kind'], string, boolean]
-    return { ...ref(id, kind), listKey: attention ? `needs-you:${id}` : id }
-  })
-  private rowRef(id: string, kind: MobileWorkRef['kind'] = 'issue', attention = false): MobileWorkRef {
-    return this.refs(JSON.stringify([kind, id, attention]))
+/** Per-group lazy fields belong to the existing group row, never a keyed cache. */
+export class MobileSection {
+  private readonly members: ReturnType<typeof createQueryResult<string>> | undefined
+  constructor(readonly pool: MobxPool, readonly key: string, readonly root: MobileSectionsView) {
+    if (key !== 'needs-you') this.members = this.memberQuery()
   }
-  private readonly label = keyedComputed(() => debugName(() => 'pool.mobileWork.label'),
-    (key: string) => sidebarView(this.pool).band(this.state, key)?.label ?? '')
-  private readonly worktreeIds = keyedComputed(() => debugName(() => 'pool.mobileWork.worktreeIds'),
-    (key: string) => sidebarView(this.pool).band(this.state, key)?.worktreeIds ?? EMPTY_IDS,
-    { equals: compareShallow })
-  private readonly openRows = keyedComputed(() => debugName(() => 'pool.mobileWork.openRows'), (key: string) => worklistGroups(this.pool).rootOpen.lane(key).map(id => this.rowRef(id)), { equals: compareShallow })
-  private readonly snoozedRows = keyedComputed(() => debugName(() => 'pool.mobileWork.snoozedRows'), (key: string) => worklistGroups(this.pool).rootSnoozed.lane(key).slice(), { equals: compareShallow })
-  private readonly closedRows = keyedComputed(() => debugName(() => 'pool.mobileWork.closedRows'), (key: string) => worklistGroups(this.pool).rootClosed.lane(key).slice(), { equals: compareShallow })
-  private readonly allRows = keyedComputed(() => debugName(() => 'pool.mobileWork.allRows'), (key: string) => [...this.openRows(key), ...this.worktreeIds(key).map(id => this.rowRef(id, 'worktree'))], { equals: compareShallow })
-  private readonly split = keyedComputed(() => debugName(() => 'pool.mobileWork.split'), (key: string) => {
-    const live: MobileWorkRef[] = [], attention: MobileWorkRef[] = []
-    let pending = 0
-    for (const row of this.allRows(key)) {
-      const waiting = this.waiting(row)
-      pending += waiting.pending
-      ;(waiting.asking ? attention : live).push(row)
-    }
-    return { live, attention, pending }
-  })
-  private readonly liveRows = keyedComputed(() => debugName(() => 'pool.mobileWork.liveRows'), (key: string) => this.split(key).live, { equals: compareShallow })
-  private readonly attentionRows = keyedComputed(() => debugName(() => 'pool.mobileWork.attentionRows'), (key: string) => this.split(key).attention, { equals: compareShallow })
-  private readonly section = keyedComputed(() => debugName(() => 'pool.mobileWork.section'), (key: string) => band(key, this.label(key), 'project', this.liveRows(key), this.snoozedRows(key), this.closedRows(key)))
-  private readonly ordering = keyedComputed(() => debugName(() => 'pool.mobileWork.ordering'), (key: string) => band(key, this.label(key), 'project', this.allRows(key), this.snoozedRows(key), this.closedRows(key)))
-  private readonly pending = keyedComputed(() => debugName(() => 'pool.mobileWork.pending'), (key: string) => this.split(key).pending)
-  private readonly project = keyedComputed(() => debugName(() => 'pool.mobileWork.project'), (key: string): MobileLane => ({
-    section: this.section(key), ordering: this.ordering(key), attention: this.attentionRows(key),
-    issueCount: this.openRows(key).length, pending: this.pending(key),
-  }))
-  private readonly displayed = keyedComputed(() => debugName(() => 'pool.mobileWork.display'), (key: string) => {
-    const source = key === 'pinned' ? this.pinned.get().section : key === 'needs-you'
-      ? this.attention.get() : this.project(key).section
-    const collapsed = !this.state.searching && this.state.collapsed?.[source.foldKey] === true
-    return collapsed ? { ...source, collapsed, data: EMPTY_REFS, snoozedIds: EMPTY_IDS, closedIds: EMPTY_IDS } : source
-  })
-  private readonly pinned: IComputedValue<MobileLane>
-  private readonly attention: IComputedValue<MobileWorkSection>
-  readonly value: IComputedValue<MobileWorkSections>
-
-  constructor(private readonly pool: MobxPool, private readonly state: MobileWorkState) {
-    const pinnedData = computed(() => worklistGroups(pool).pinnedRootIds.map(id => this.rowRef(id)), { equals: compareShallow, name: debugName(() => 'pool.mobileWork.pinnedData') })
-    const pinnedSection = computed(() => band('pinned', 'Pinned', 'pinned', pinnedData.get()), { name: debugName(() => 'pool.mobileWork.pinnedSection') })
-    const pinnedAttention = computed(() => pinnedData.get().filter(row => this.waiting(row).asking)
-      .map(row => this.rowRef(row.id, row.kind, true)), { equals: compareShallow, name: debugName(() => 'pool.mobileWork.pinnedAttention') })
-    this.pinned = computed(() => {
-      let pending = 0
-      for (const row of pinnedData.get()) pending += this.waiting(row).pending
-      const section = pinnedSection.get()
-      return { section, ordering: section, attention: pinnedAttention.get(), issueCount: section.total, pending }
-    }, { equals: compareShallow, name: debugName(() => 'pool.mobileWork.pinned') })
-    const attentionData = computed(() => [
-      ...this.pinned.get().attention,
-      ...this.projectKeys().flatMap(key => this.project(key).attention),
-    ], { equals: compareShallow, name: debugName(() => 'pool.mobileWork.attentionData') })
-    this.attention = computed(() => band('needs-you', 'Needs you', 'attention', attentionData.get()),
-      { name: debugName(() => 'pool.mobileWork.attention') })
-    this.value = computed(() => this.sections(), {
-      name: debugName(() => 'pool.mobileWork.sections'),
-      equals: (a, b) => a.issueCount === b.issueCount && a.pinnedCount === b.pinnedCount
-        && a.attentionCount === b.attentionCount && a.pending === b.pending
-        && sameSections(a.sections, b.sections) && sameSections(a.orderingSections, b.orderingSections),
+  private memberQuery() {
+    const groups = () => worklistGroups(this.pool), index = () => sidebarRosterView(this.pool)
+    const lane = () => this.kind === 'pinned' ? groups().rootPinned : groups().rootOpen
+    const key = this.kind === 'pinned' ? 'pinned' : this.key
+    const worktree = (id: string) => this.pool.tables.worktree.has(id)
+    return createQueryResult<string>({
+      name: `worklist.phone@${this.key}.members`,
+      ids: function* () { yield* lane().lane(key); if (key !== 'pinned') yield* index().groupCandidates(key) },
+      has: id => lane().hasIn(key, id) || (key !== 'pinned' && index().hasGroupCandidate(key, id)),
+      read: id => {
+        if (!worktree(id)) return lane().hasIn(key, id) ? id : undefined
+        const tree = here(this.pool.model('worktree', id))
+        return tree && worklistView(this.pool).tree(tree).hasCandidates ? id : undefined
+      },
+      order: id => worktree(id) ? `1${id}` : `0${JSON.stringify(groups().rankOf(id))}`,
+      compareOrder: (a, b) => a[0]!.localeCompare(b[0]!) || (a[0] === '0'
+        ? compareRank(JSON.parse(a.slice(1)), JSON.parse(b.slice(1))) : a.slice(1).localeCompare(b.slice(1))),
+      matches: [id => this.root.sectionAsking(id, worktree(id)), id => !this.root.sectionAsking(id, worktree(id))],
+      totals: [id => this.root.pendingFor(id, worktree(id))],
+      subscribe: changed => {
+        const stop = lane().subscribe(key, changed)
+        const stopTrees = key === 'pinned' ? undefined : index().subscribeGroupCandidates(key, changed)
+        return () => { stop(); stopTrees?.() }
+      },
     })
   }
-
-  /** The band keys alone (POD-5423): a lane move inside a band re-runs none of the bands' views. */
-  private projectKeys(): readonly string[] {
-    return sidebarView(this.pool).bandKeys(this.state)
+  private query() { this.pool.worklist.need(); return this.members! }
+  private ids(rows: readonly string[] | typeof LOADING | undefined): readonly string[] {
+    return rows === LOADING || rows === undefined ? EMPTY_IDS : rows
   }
-
-  private waiting(row: MobileWorkRef): { asking: boolean; pending: number } {
-    if (row.kind === 'issue') {
-      const issue = this.pool.issue(row.id)
-      if (issue === undefined) return { asking: false, pending: this.pool.row('issue', row.id) === LOADING ? 1 : 0 }
-      return { asking: mobileWaitingCount(issue.aggregate, issue.finished === true) > 0, pending: issue.aggregate.pending }
-    }
-    const value = mobileWorkView(this.pool).row(row)
-    return { asking: value !== undefined && value !== LOADING && value.waitingCount > 0, pending: value === LOADING ? 1 : 0 }
+  get label() { return this.key === 'pinned' ? 'Pinned' : this.key === 'needs-you' ? 'Needs you' : this.projectLabel }
+  @lazy private get projectLabel() { return sidebarView(this.pool).band(this.root.state, this.key)?.label ?? '' }
+  get kind(): MobileWorkSection['kind'] { return this.key === 'pinned' ? 'pinned' : this.key === 'needs-you' ? 'attention' : 'project' }
+  // Forward declared data answers. The immutable kind guards empty lists.
+  get worktreeIds() { return this.kind === 'project' ? sidebarRosterView(this.pool).groupIds(this.key) : EMPTY_IDS }
+  get openIds() { return this.kind === 'pinned' ? worklistGroups(this.pool).pinnedRootIds
+    : this.kind === 'project' ? worklistGroups(this.pool).rootOpen.lane(this.key) : EMPTY_IDS }
+  get snoozedIds() { return this.kind === 'project' ? worklistGroups(this.pool).rootSnoozed.lane(this.key) : EMPTY_IDS }
+  get closedIds() { return this.kind === 'project' ? worklistGroups(this.pool).rootClosed.lane(this.key) : EMPTY_IDS }
+  get allIds(): readonly string[] { return this.kind === 'attention' ? this.root.attentionIds : this.ids(this.query().get()) }
+  get attentionIds(): readonly string[] { return this.kind === 'attention' ? this.root.attentionIds : this.ids(this.query().getMatch(0)) }
+  get liveIds(): readonly string[] { return this.kind === 'project' ? this.ids(this.query().getMatch(1)) : this.allIds }
+  @lazy get pending(): number {
+    if (this.kind === 'attention') return 0
+    const value = this.query().total(0)
+    return value === LOADING || value === undefined ? 0 : value
   }
-
-  private display(section: MobileWorkSection): MobileWorkSection {
-    return this.displayed(section.key)
-  }
-
-  private sections(): MobileWorkSections {
-    const sections: MobileWorkSection[] = [], orderingSections: MobileWorkSection[] = []
-    const pinned = this.pinned.get(), attention = this.attention.get(), keys = this.projectKeys()
-    let issueCount = pinned.issueCount, pending = pinned.pending
-    if (pinned.section.total > 0) { sections.push(this.display(pinned.section)); orderingSections.push(pinned.ordering) }
-    if (attention.total > 0) sections.push(this.display(attention))
-    for (const key of keys) {
-      const project = this.project(key)
-      issueCount += project.issueCount; pending += project.pending
-      const { section, ordering } = project
-      if (ordering.total + ordering.snoozedIds.length + ordering.closedIds.length > 0) orderingSections.push(ordering)
-      if (section.total + section.snoozedIds.length + section.closedIds.length > 0) sections.push(this.display(section))
-    }
-    return { sections, orderingSections, issueCount, pinnedCount: pinned.section.total, attentionCount: attention.total, pending }
-  }
+  get foldKey() { return `podium:sidebar:work-group-fold:${this.key}` }
+  @lazy get collapsed() { return !this.root.state.searching && this.root.state.collapsed?.[this.foldKey] === true }
+  get data() { return this.collapsed ? EMPTY_IDS : this.liveIds }
+  @lazy get total() { return this.liveIds.length }
 }
 
-function sameSections(a: readonly MobileWorkSection[], b: readonly MobileWorkSection[]): boolean {
-  return a.length === b.length && a.every((section, index) => section === b[index])
+/** One section model owned by the always-on worklist. */
+export class MobileSectionsView implements MobileWorkSections {
+  readonly pinned: MobileSection
+  readonly attention: MobileSection
+  constructor(readonly pool: MobxPool, private readonly initialState?: MobileWorkState) {
+    this.pinned = new MobileSection(pool, 'pinned', this)
+    this.attention = new MobileSection(pool, 'needs-you', this)
+  }
+  get state(): MobileWorkState { return this.initialState ?? worklistView(this.pool).layout }
+  @lazy({ equals: compareShallow }) get projectKeys() { return sidebarView(this.pool).bandKeys(this.state) }
+  project(key: string): MobileSection { return worklistGroups(this.pool).group(key).workSection }
+  section(key: string): MobileSection { return key === 'pinned' ? this.pinned : key === 'needs-you' ? this.attention : this.project(key) }
+  @lazy get attentionIds() {
+    return concatQueryResults([this.pinned.attentionIds, ...this.projectKeys.map(key => this.project(key).attentionIds)])
+  }
+  sectionAsking(id: string, worktree: boolean): boolean {
+    const view = worklistView(this.pool)
+    if (!worktree) return view.knownRow(id)?.sectionAsking ?? false
+    const tree = here(this.pool.model('worktree', id))
+    return tree !== undefined && view.tree(tree).sectionAsking
+  }
+  pendingFor(id: string, worktree: boolean): number {
+    if (!worktree) {
+      const issue = worklistView(this.pool).knownRow(id)
+      return issue === undefined ? Number(omitGone(this.pool.row('issue', id)) === LOADING) : issue.aggregate.pending
+    }
+    return Number(worklistView(this.pool).mobileRow({ id, kind: 'worktree' }) === LOADING)
+  }
+  private keys(ordering: boolean) {
+    const sections: string[] = []
+    if (this.pinned.total) sections.push('pinned')
+    if (!ordering && this.attention.total) sections.push('needs-you')
+    for (const key of this.projectKeys) {
+      const row = this.project(key)
+      if ((ordering ? row.allIds.length : row.total) + row.snoozedIds.length + row.closedIds.length > 0) sections.push(key)
+    }
+    return sections
+  }
+  @lazy({ equals: compareShallow }) get sectionKeys() { return this.keys(false) }
+  @lazy({ equals: compareShallow }) get orderingSectionKeys() { return this.keys(true) }
+  @lazy get issueCount() { return this.pinned.openIds.length + this.projectKeys.reduce((total, key) => total + this.project(key).openIds.length, 0) }
+  @lazy get pinnedCount() { return this.pinned.openIds.length }
+  @lazy get attentionCount() { return this.attentionIds.length }
+  @lazy get pending() { return this.pinned.pending + this.projectKeys.reduce((total, key) => total + this.project(key).pending, 0) }
 }
-const EMPTY_STATE: MobileWorkState = Object.freeze({})

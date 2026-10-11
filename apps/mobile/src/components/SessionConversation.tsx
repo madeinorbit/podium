@@ -1,16 +1,18 @@
-import { sessionPaneView } from '@podium/client-graph/session-pane'
+import { MobileConversation } from '../lib/mobile-conversation'
+import { MobileChatViewModel } from '../lib/chat-view-model'
+import { currentMessageRecord, ingestMessageRecords } from '@podium/client-graph/message-models'
+import { here } from '@podium/client-graph/lookup'
 import {
-  type Conversation,
   PHONE_WARM_CONVERSATIONS,
   type ConversationPendingTurn,
   hubConnection,
 } from '@podium/client-core/conversation'
 import { randomUUID } from '@podium/client-core/id'
 import { useConversation, useStoreHandle } from '@podium/client-core/react'
-import type { IssueViewModel } from '@podium/client-core/replica'
+import { REPLICA_TRANSCRIPT_ITEM_CAP, type IssueViewModel } from '@podium/client-core/replica'
+import type { SessionModel } from '@podium/client-graph/models'
 import type { SessionView } from '@podium/client-core/session-values'
 import {
-  chatActivity,
   composerState,
   defaultChatCapable,
   matchesQuestionInteraction,
@@ -19,7 +21,6 @@ import {
 } from '@podium/client-core/values'
 import {
   asMutationId,
-  isAgentComputing,
   isMachineOfflineForLiveTerminal,
   type MessageDeliveryStatus,
 } from '@podium/model'
@@ -32,7 +33,6 @@ import { AppState, StyleSheet, Text, View } from 'react-native'
 import Svg, { Circle } from 'react-native-svg'
 import type { MobileTrpc } from '../client/trpc'
 import {
-  useSessionContextIssues as useIssues,
   useSessionContextIssue,
   useSessionContextMachine,
   useSessionContextMachineHome,
@@ -40,7 +40,6 @@ import {
   useSessionContextReferenceIssue,
   useSessionConversationPorts,
   mobileConversationPorts,
-  useSessionContextSessions as useSessions,
 } from '../client/use-session-context'
 import { useKeyboardLift } from '../hooks/useKeyboardHeight'
 import { useRefreshableList } from '../hooks/useRefreshableTab'
@@ -69,13 +68,6 @@ import { WORKING_MARK_DOTS, workingMarkRadius } from './WorkingMark.shared'
  * detail of sending. Keeping it here means a retry re-sends what was refused
  * instead of reconstructing it.
  */
-
-/** The session as the operator has just left it — the answered offer removed,
- *  so every derivation over it agrees with what is on screen. */
-function withoutOffer(session: SessionView): SessionView {
-  const { offer: _answered, ...rest } = session
-  return rest as SessionView
-}
 
 /** The working mark's dot grid at rest, drawn as SVG so device fonts cannot
  * replace the braille glyph with a missing-character box. */
@@ -127,7 +119,7 @@ const SessionComposer = observer(function SessionComposer({
   turnActive,
   canInterrupt,
 }: {
-  conversation: Conversation
+  conversation: MobileChatViewModel
   placeholder: string
   onSend: (text: string, files?: readonly SentAttachment[]) => void
   caption?: string | null
@@ -142,12 +134,12 @@ const SessionComposer = observer(function SessionComposer({
   const draft = conversation.draft
   const setDraft = useCallback(
     (text: string) => {
-      conversation.draft = text
+      conversation.setDraft(text)
     },
     [conversation],
   )
   const handleStop = useCallback(() => {
-    void conversation.sends.interrupt(conversation.draft)
+    void conversation.interrupt(conversation.draft)
   }, [conversation])
   const onStop = turnActive && canInterrupt ? handleStop : undefined
   return (
@@ -185,7 +177,7 @@ const SessionComposer = observer(function SessionComposer({
  * moved rather than rewritten.
  */
 export function SessionConversation(
-  props: Omit<Parameters<typeof SessionConversationBody>[0], 'model' | 'history'>,
+  props: Omit<Parameters<typeof SessionConversationBody>[0], 'model' | 'pool'>,
 ) {
   const owner = useStoreHandle<MobileTrpc>()
   const pool = useMobilePool()
@@ -195,7 +187,6 @@ export function SessionConversation(
     () => (pool ? mobileConversationPorts(pool, sessionId) : readiness),
     [pool, sessionId],
   )
-  const history = useRef({ following: true, searching: false })
   const recognized = useMemo(() => observable.box(!props.deferInitialTranscript), [sessionId])
   useLayoutEffect(
     () => action(() => recognized.set(!props.deferInitialTranscript))(),
@@ -203,10 +194,10 @@ export function SessionConversation(
   )
   const model = useConversation(
     sessionId,
-    (drafts) => ({
+    (drafts) => new MobileConversation({
       sessionId,
-      drafts,
-      readSession: () => (pool ? sessionPaneView(pool).session(sessionId) : undefined),
+      drafts: { get: id => pool!.sessionObject(id).messageDraft, set: (id, text) => pool!.sessionObject(id).setMessageDraft(text) },
+      readSession: () => (pool ? here(pool.model('session', sessionId)) : undefined),
       hub: owner.hub,
       connection: hubConnection(owner.hub),
       scheduler: {
@@ -218,7 +209,6 @@ export function SessionConversation(
         },
       },
       transcript: {
-        retainHistory: () => !history.current.following || history.current.searching,
         initialLimit: 80,
         pageLimit: 80,
         source: {
@@ -243,12 +233,17 @@ export function SessionConversation(
           },
         },
         cache: {
+          maxItems: REPLICA_TRANSCRIPT_ITEM_CAP,
           read: (id) => owner.replica.transcriptWindow(id),
           write: (id, items) => owner.replica.putTranscriptWindow(id, [...items]),
         },
       },
       sends: {
         records: ports.records,
+        messageRecords: {
+          read: id => pool ? here(pool.model('messageRecord', id)) : undefined,
+          ingest: records => { if (pool) ingestMessageRecords(pool, records, id => currentMessageRecord(pool, owner.replica, id)) },
+        },
         outbox: ports.outbox,
         initialPending: [
           ...(props.initialPendingText
@@ -293,7 +288,7 @@ export function SessionConversation(
             .then((answer) => answer.records),
         deliver: async (turn) => {
           try {
-            const session = (pool ? sessionPaneView(pool).session(sessionId) : undefined)
+            const session = (pool ? here(pool.model('session', sessionId)) : undefined)
             const composer = composerState({
               session: session ?? props.session,
               headless: false,
@@ -329,29 +324,31 @@ export function SessionConversation(
         interrupt: (id) => interruptSession(owner.access.trpc.sessions, sessionId, id),
         optimisticSendCeilingMs: OPTIMISTIC_SEND_CEILING_MS,
       },
-    }),
+    }, { hidePendingQuestion: true }),
     { warmLimit: PHONE_WARM_CONVERSATIONS, enabled: pool !== null && readiness.ready },
   )
-  return model ? (
-    <SessionConversationBody {...props} model={model} history={history.current} />
+  const view = useMemo(() => model && pool ? new MobileChatViewModel(model, pool) : undefined, [model, pool])
+  useEffect(() => view?.open(), [view])
+  return view ? (
+    <SessionConversationBody {...props} pool={pool} session={view.session ?? props.session} model={view} />
   ) : (
     <TranscriptSkeleton />
   )
 }
 
 const SessionConversationBody = observer(function SessionConversationBody({
+  pool,
   session,
   model,
-  history,
   issue,
   onOpenTerminalRef,
   findRequest = 0,
   initialPendingText,
   onInitialPendingSettled,
 }: {
-  session: SessionView
-  model: Conversation
-  history: { following: boolean; searching: boolean }
+  pool: ReturnType<typeof useMobilePool>
+  session: SessionView | SessionModel
+  model: MobileChatViewModel
   /** The task this session belongs to; drives task context and the plan bridge. */
   issue: IssueViewModel | undefined
   /** Where a tapped `POD-…` ref in the transcript should go when it is NOT this
@@ -383,8 +380,6 @@ const SessionConversationBody = observer(function SessionConversationBody({
   const [peekIssue, setPeekIssue] = useState<IssueViewModel | null>(null)
   const [requestedRef, setRequestedRef] = useState<string | undefined>(undefined)
   // Catalogs belong to the open inspector, not conversation startup.
-  const issues = useIssues(peekIssue !== null)
-  const allSessions = useSessions(peekIssue !== null)
   const referencedIssue = useSessionContextReferenceIssue(requestedRef)
   useEffect(() => {
     if (requestedRef === undefined || referencedIssue === undefined) return
@@ -419,23 +414,16 @@ const SessionConversationBody = observer(function SessionConversationBody({
     useRefreshableList()
   const keyboardLift = useKeyboardLift()
 
-  const followTranscript = useCallback(
-    (following: boolean) => (history.following = following),
-    [history],
-  )
-  const searchTranscript = useCallback(
-    (searching: boolean) => (history.searching = searching),
-    [history],
-  )
-  const transcript = model.transcript
-  const conversation = model.sends
+  const followTranscript = model.setFollowing
+  const searchTranscript = model.setSearching
+  const transcript = model
+  const conversation = model
   const loaded = transcript.initialLoaded
   const itemCount = transcript.ids.length
   const pendingTurns = useMemo<LocalPendingTurn[]>(
     () => conversation.bubbles.map(pendingTurnOf),
     [conversation.bubbles],
   )
-  const justSent = conversation.justSent
   const pendingSeedSession = useRef<SessionView['sessionId'] | null>(
     initialPendingText ? sessionId : null,
   )
@@ -539,7 +527,6 @@ const SessionConversationBody = observer(function SessionConversationBody({
    */
   // `!= null`, not `!== undefined`: a cleared offer arrives as an explicit null,
   // and reaching for `.createdAt` through it throws.
-  const answered = session.offer != null && conversation.offer === null
   const offer = conversation.offer
   // THE SHARED READING OF "JUST SENT", not a local one: `chatActivity` already
   // knows that a fresh send means "Sending" on a live session and "Waking the
@@ -552,14 +539,14 @@ const SessionConversationBody = observer(function SessionConversationBody({
   // decision". Leaving it would put the transcript's last line back on the
   // question the operator just answered, which is the same stale claim the
   // hidden card was.
-  const activity = chatActivity(answered ? withoutOffer(session) : session, justSent)
+  const activity = conversation.activity
   // A newly spawned process is working before its first agent-state frame.
   const warming = session.status === 'starting' || activity?.tone === 'working'
   // A parked or ended session is present but has no process. It gets the
   // recovery banner; when there is also no conversation to show, the banner is
   // the WHOLE screen rather than a header over an empty transcript [POD-1758].
   const hasTranscript = session.transcriptAvailable ?? defaultChatCapable(session.agentKind)
-  const composer = composerState({ session, headless: false, turnRunning: false, compact: false })
+  const composer = conversation.composer
   const readOnly = session.status === 'hibernated' || session.status === 'exited'
   /**
    * THE STOP CONTROL, ON THE DESKTOP'S TERMS [POD-4645]. Drawn while a turn is
@@ -573,7 +560,7 @@ const SessionConversationBody = observer(function SessionConversationBody({
    * The draft is read at press time inside the composer leaf, so this flag and
    * the interrupt capability stay stable across keystrokes (this issue).
    */
-  const turnActive = isAgentComputing(session) || justSent
+  const turnActive = conversation.turnActive
   // "Not stopped", not "Not sent": what failed is that the agent is STILL
   // running, and the phone has no other place that would say so.
   const composerCaption = conversation.interruptError
@@ -583,8 +570,8 @@ const SessionConversationBody = observer(function SessionConversationBody({
   // channel carries it from the moment the dialog opens, the transcript only
   // once the call resolves (POD-1273). The transcript stays the better source
   // the instant it has one, so this is consulted only while it has none.
-  const need = session.agentState?.need
-  const phase = session.agentState?.phase
+  const need = conversation.session?.agentNeed
+  const phase = conversation.session?.agentPhase
   const transcriptQuestion = transcript.pendingQuestion
   const pendingAsk = useMemo(
     () =>
@@ -597,7 +584,7 @@ const SessionConversationBody = observer(function SessionConversationBody({
     session.status === 'live' ||
     session.status === 'starting' ||
     session.status === 'reconnecting'
-  const pendingAskedAt = pendingQuestion?.ts ?? session.agentState?.since
+  const pendingAskedAt = pendingQuestion?.ts ?? conversation.session?.agentSince
   useEffect(() => {
     if (!pendingQuestion) setAskHeight(0)
   }, [pendingQuestion])
@@ -659,14 +646,14 @@ const SessionConversationBody = observer(function SessionConversationBody({
   )
   const tailState = useMemo(
     () => ({
-      label: activity?.label ?? (session.agentState?.phase === 'idle' ? 'Idle' : session.status),
+      label: activity?.label ?? (conversation.session?.agentPhase === 'idle' ? 'Idle' : session.status),
       tone: (activity?.tone === 'attention' ? 'attention' : activity ? 'working' : 'idle') as
         | 'working'
         | 'attention'
         | 'idle',
-      since: session.agentState?.since,
+      since: conversation.session?.agentSince,
     }),
-    [activity, session.agentState?.phase, session.agentState?.since, session.status],
+    [activity, conversation.session?.agentPhase, conversation.session?.agentSince, session.status],
   )
   const streamingActive = activity?.tone === 'working'
   const emptyState = useMemo(
@@ -722,6 +709,7 @@ const SessionConversationBody = observer(function SessionConversationBody({
           >
             <TranscriptList
               transcript={transcript}
+              presentation={model.presentation}
               transcriptQuestion={transcriptQuestion}
               live={session.status === 'live'}
               assetContext={assetContext}
@@ -745,6 +733,7 @@ const SessionConversationBody = observer(function SessionConversationBody({
               moreAbove={transcript.hasMoreOlder}
               loadingOlder={transcript.loadingOlder}
               onFollowChange={followTranscript}
+              find={model.find}
               onSearchChange={searchTranscript}
               onRefPress={setRequestedRef}
               footer={footerNode}
@@ -793,9 +782,8 @@ const SessionConversationBody = observer(function SessionConversationBody({
         </View>
       )}
       <TaskSheet
+        pool={pool}
         issue={livePeekIssue}
-        issues={issues}
-        sessions={allSessions}
         onClose={() => setPeekIssue(null)}
         onOpenSession={() => setPeekIssue(null)}
       />

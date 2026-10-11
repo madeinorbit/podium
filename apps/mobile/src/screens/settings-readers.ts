@@ -1,65 +1,70 @@
-import { headerEntities } from '@podium/client-graph/header-entities'
-import { settingsView } from '@podium/client-graph/settings-views'
-import type { Store } from '@podium/client-core/engine'
+import { createSettingsMachineReaders } from './settings-machine-readers'
+import { omitGone } from '@podium/client-graph/lookup'
+import { useSettingsOpening } from './settings-opening'
 import type { MobxPool } from '@podium/client-graph'
 import type { MobileSettingsDiagnostics } from '@podium/client-graph/mobile-settings'
-import type { HostMetricsWire } from '@podium/model'
+import { useCallback } from 'react'
 import { useMobilePoolProjection } from '../client/mobile-pool'
 
+export type { SettingsMachineStatus } from './settings-machine-readers'
+import type { SettingsMachineStatus } from './settings-machine-readers'
+
 export interface SettingsData extends MobileSettingsDiagnostics {
-  machines: Store['machines']
-  hosts: HostMetricsWire[]
+  machineIds: readonly string[]
+  machineCount: number
+  fleetLabel: string
+  updateLabel: string
   sessionCount: number
   outboxSize: number
-  outboxDeadLetters: Store['outboxDeadLetters']
+  outboxDeadLetterCount: number
 }
+const EMPTY_IDS: readonly string[] = []
 const EMPTY_SETTINGS: SettingsData = {
-  machines: [],
-  hosts: [],
+  machineIds: EMPTY_IDS,
+  machineCount: 0,
+  fleetLabel: 'No visible machines',
+  updateLabel: 'No visible machines',
   sessionCount: 0,
   issueCount: 0,
   conversationCount: 0,
   cursor: null,
   outboxSize: 0,
-  outboxDeadLetters: [],
+  outboxDeadLetterCount: 0,
 }
 const loaded = <T extends object>(row: T | symbol | undefined): row is T =>
   typeof row === 'object' && row !== null
 
-/** One retained projection per screen. Catalog rows and session summaries use
- * the same Settings source/views as web; diagnostics never escape to a replica
- * getter in React. Every payload comes through the pool's single row reader. */
-export function readSettingsData(pool: MobxPool): SettingsData {
-  const catalog = pool.row('settingsCatalog', 'catalog')
-  const diagnostics = pool.row('mobileSettingsDiagnostics', 'diagnostics')
-  const window = pool.row('window', 'window') as Pick<Store, 'outboxSize'> | undefined
-  const notices = pool.row('noticeCatalog', 'catalog')
+/** These lazy computeds belong to Settings. No host capacity is shown here;
+ * only the twelve displayed machine identities and the fleet's scalar labels
+ * leave this reader. Unrelated diagnostic changes do not rebuild the fleet. */
+export function readSettingsData(
+  pool: MobxPool,
+  machines = createSettingsMachineReaders(pool),
+): SettingsData {
+  const diagnostics = omitGone(pool.row('mobileSettingsDiagnostics', 'diagnostics'))
+  const window = omitGone(pool.row('window', 'window')) as { outboxSize: number } | undefined
+  const notices = omitGone(pool.row('noticeCatalog', 'catalog'))
   return {
-    machines: loaded(catalog)
-      ? catalog.machines.flatMap((id) => {
-          const row = pool.row('settingsMachine', id)
-          return loaded(row) ? [row] : []
-        })
-      : [],
-    hosts: (headerEntities(pool).orders.get('hostMetric') ?? []).flatMap((id) => {
-      const row = pool.row('hostMetric', id) as HostMetricsWire | undefined
-      return row ? [row] : []
-    }),
-    sessionCount: settingsView(pool).sessionCount(),
+    ...machines.summary(null),
+    machineIds: machines.shown(null),
+    sessionCount: pool.queries.setupSessionCount(),
     issueCount: loaded(diagnostics) ? diagnostics.issueCount : 0,
     conversationCount: loaded(diagnostics) ? diagnostics.conversationCount : 0,
     cursor: loaded(diagnostics) ? diagnostics.cursor : null,
     outboxSize: window?.outboxSize ?? 0,
-    outboxDeadLetters: loaded(notices)
-      ? notices.deadLetters.flatMap((id) => {
-          const row = pool.row('outboxDeadLetter', id)
-          return loaded(row) ? [row] : []
-        })
-      : [],
+    outboxDeadLetterCount: loaded(notices) ? notices.deadLetters.length : 0,
   }
 }
-
-/** Loading attachment yields the declared empty values until the pool is ready. */
+export function useSettingsMachineStatus(id: string): SettingsMachineStatus | null {
+  const view = useSettingsOpening()
+  const read = useCallback((_pool: MobxPool) => view?.machines.status(id) ?? null, [view, id])
+  return useMobilePoolProjection(read, null)
+}
 export function useSettingsData(): SettingsData {
-  return useMobilePoolProjection(readSettingsData, EMPTY_SETTINGS)
+  const view = useSettingsOpening()
+  const read = useCallback(
+    (pool: MobxPool) => (view ? readSettingsData(pool, view.machines) : EMPTY_SETTINGS),
+    [view],
+  )
+  return useMobilePoolProjection(read, EMPTY_SETTINGS)
 }

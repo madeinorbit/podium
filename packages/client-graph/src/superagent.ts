@@ -1,5 +1,6 @@
+import { omitGone } from './lookup'
 import { headerEntities } from './header-entities'
-import { sessionPaneView } from './session-pane'
+import { loadedPaneSession } from './session-pane'
 import type { ClientRuntime, Store } from '@podium/client-core/engine'
 import type { ReadPositionValue } from '@podium/client-core'
 import type { SuperagentSliceValue, SuperThreadView } from '@podium/client-core/values'
@@ -23,12 +24,13 @@ declare module './source-registry' { interface PoolSourceRows extends Superagent
 export const SUPERAGENT_ENTITIES = ['superThread', 'superThreadCatalog', 'superagentLocal',
   'superagentEvent', 'superagentEventTail', 'superagentReadPosition'] as const
 export const SUPERAGENT_SOURCE_KEY = 'superagent'
+export const SUPERAGENT_EVENT_TAIL = 40
 export const SUPERAGENT_SCHEMA = {
   superThread: { key: 'id', source: 'engine:superThreads (principal-scoped listThreads)', residency: 'resident-on-demand' },
   superThreadCatalog: { key: 'catalog', source: 'resident:superThread membership in RPC order' },
   superagentLocal: { key: 'local', source: 'engine:locals', fields: ['superThreadId', 'paneA', 'selectedWorktree', 'booting'] },
-  superagentEvent: { key: 'id', source: 'replica:issueEvents', residency: 'resident-on-demand' },
-  superagentEventTail: { key: 'tail', source: 'resident:issueEvents', order: 'eventId ascending', limit: 40 },
+  superagentEvent: { key: 'id', source: 'replica:issueEvents', residency: 'tail members only' },
+  superagentEventTail: { key: 'tail', source: 'replica:issueEvents ids (newest window)', order: 'eventId ascending', limit: SUPERAGENT_EVENT_TAIL },
   superagentReadPosition: { key: 'issueEvents', source: 'runtime:readPosition (principal-scoped)',
     visibilityContext: 'existing readPosition port: one get at the visibility edge to freeze presentation before pool attachment' },
   session: { source: 'pool:session', reader: 'sessionPanes.session', summary: ['sessionId', 'cwd', 'machineId'] },
@@ -67,6 +69,9 @@ export async function createSuperagentSource(owner: SuperagentOwner): Promise<Po
     private bootingDirty = true
     private booting = true
     private eventsDirty = true
+    /** The newest events, ascending. Only these rows are read and held; older
+     * retained history is never read or sorted. */
+    private window: TailEntry[] = []
     private readonly source = defineSource({
       readById: this.readById.bind(this),
       refresh: this.refresh.bind(this),
@@ -96,16 +101,15 @@ export async function createSuperagentSource(owner: SuperagentOwner): Promise<Po
           }
           if (this.booting || (replica.getCursor() === null && removed(batch.rows))) boot()
           runInAction(() => {
-            let events = false
+            let events = false, refill = false
             for (const address of batch.rows) {
               if (address.kind === 'issueEvents' && this.loaded.has('events')) {
-                const row = replica.row!('issueEvents', address.id)
-                if (row) this.set(`superagentEvent:${address.id}`, row)
-                else this.rows.delete(`superagentEvent:${address.id}`)
+                refill = this.event(address.id, replica.row!('issueEvents', address.id)) || refill
                 this.counts.addressedEvents++; events = true
               }
             }
-            if (events) this.tail()
+            if (refill) this.collect(false)
+            else if (events) this.tail()
           })
         })]
     }
@@ -180,9 +184,47 @@ export async function createSuperagentSource(owner: SuperagentOwner): Promise<Po
     }
 
     private tail() {
-      const events: IssueEventWire[] = []
-      for (const [key, value] of this.rows) if (key.startsWith('superagentEvent:')) events.push(value as IssueEventWire)
-      this.set('superagentEventTail:tail', { ids: events.sort((a, b) => a.eventId - b.eventId).slice(-40).map(row => row.id) })
+      this.set('superagentEventTail:tail', { ids: this.window.map(entry => entry.id) })
+    }
+
+    /** Choose the window from keyed membership, then read only its new rows. */
+    private collect(reread: boolean) {
+      const next = newestEvents(replica.ids?.('issueEvents') ?? replica.rows('issueEvents').map(row => row.id),
+        id => replica.row!('issueEvents', id)?.eventId)
+      const keep = new Set(next.map(entry => entry.id))
+      for (const key of [...this.rows.keys()]) {
+        if (key.startsWith('superagentEvent:') && (reread || !keep.has(key.slice(16)))) this.rows.delete(key)
+      }
+      this.window = []
+      for (const entry of next) {
+        if (this.rows.has(`superagentEvent:${entry.id}`)) { this.window.push(entry); continue }
+        const row = replica.row!('issueEvents', entry.id)
+        if (!row) continue
+        this.window.push({ id: row.id, eventId: row.eventId })
+        this.rows.set(`superagentEvent:${row.id}`, row)
+      }
+      this.tail()
+    }
+
+    /** One addressed event. True when a member left a full window, so an
+     * older retained event may now belong to it. */
+    private event(id: string, row: IssueEventWire | undefined): boolean {
+      const index = this.window.findIndex(entry => entry.id === id)
+      if (index >= 0) {
+        const full = this.window.length === SUPERAGENT_EVENT_TAIL
+        this.window.splice(index, 1)
+        if (!row) { this.rows.delete(`superagentEvent:${id}`); return full }
+      }
+      if (!row) return false
+      const entry = { id, eventId: row.eventId }
+      if (this.window.length === SUPERAGENT_EVENT_TAIL && compareTail(entry, this.window[0]!) < 0) {
+        this.rows.delete(`superagentEvent:${id}`)
+        return false
+      }
+      insertTail(this.window, entry)
+      this.set(`superagentEvent:${id}`, row)
+      if (this.window.length > SUPERAGENT_EVENT_TAIL) this.rows.delete(`superagentEvent:${this.window.shift()!.id}`)
+      return false
     }
 
     private schedule(): void {
@@ -218,10 +260,7 @@ export async function createSuperagentSource(owner: SuperagentOwner): Promise<Po
           this.loaded.add('threads')
         }
         if (this.demanded.has('events') && this.eventsDirty) {
-          const events = replica.rows('issueEvents'), keep = new Set(events.map(row => row.id))
-          for (const key of this.rows.keys()) if (key.startsWith('superagentEvent:') && !keep.has(key.slice(16))) this.rows.delete(key)
-          for (const row of events) this.set(`superagentEvent:${row.id}`, row)
-          this.tail(); this.eventsDirty = false; this.loaded.add('events'); this.counts.eventCollections++
+          this.collect(true); this.eventsDirty = false; this.loaded.add('events'); this.counts.eventCollections++
         }
         if (this.demanded.has('position')) {
           this.set('superagentReadPosition:issueEvents', owner.readPosition.get('issueEvents'))
@@ -239,28 +278,62 @@ export async function createSuperagentSource(owner: SuperagentOwner): Promise<Po
       for (const stop of this.stops) stop()
       this.addressedThreads.clear()
       this.demanded.clear()
-      queueMicrotask(() => runInAction(() => { this.rows.clear(); this.edges.clear(); this.loaded.clear() }))
+      queueMicrotask(() => runInAction(() => { this.rows.clear(); this.edges.clear(); this.loaded.clear(); this.window = [] }))
     }
   }
   return new Source()
 }
 
+interface TailEntry { readonly id: string; readonly eventId: number }
+const compareTail = (a: TailEntry, b: TailEntry): number =>
+  a.eventId - b.eventId || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+function insertTail(window: TailEntry[], entry: TailEntry): void {
+  let low = 0, high = window.length
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if (compareTail(window[middle]!, entry) < 0) low = middle + 1
+    else high = middle
+  }
+  window.splice(low, 0, entry)
+}
+/** A row ID starts with its durable event id (`issueEventRowId`), so the
+ * window is chosen from membership alone; only a malformed ID reads its row. */
+function eventIdOf(id: string, read: (id: string) => number | undefined): number | undefined {
+  const end = id.indexOf('\n'), head = end < 0 ? '' : id.slice(0, end)
+  return /^[1-9]\d*$/.test(head) ? Number(head) : read(id)
+}
+/** Bounded selection: at most SUPERAGENT_EVENT_TAIL entries are ever ordered. */
+export function newestEvents(ids: Iterable<string>, read: (id: string) => number | undefined): TailEntry[] {
+  const window: TailEntry[] = []
+  for (const id of ids) {
+    const eventId = eventIdOf(id, read)
+    if (eventId === undefined) continue
+    const entry = { id, eventId }
+    if (window.length === SUPERAGENT_EVENT_TAIL) {
+      if (compareTail(entry, window[0]!) < 0) continue
+      window.shift()
+    }
+    insertTail(window, entry)
+  }
+  return window
+}
+
 // Dependency-free readers: importing the OFF screen builds no graph or MobX.
 const pending = (row: unknown): boolean => typeof row === 'symbol'
 export function superagentThread(pool: MobxPool, id: string) {
-  const catalog = pool.row('superThreadCatalog', 'catalog')
+  const catalog = omitGone(pool.row('superThreadCatalog', 'catalog'))
   if (!catalog || typeof catalog === 'symbol') return { thread: undefined, loading: pending(catalog) }
   // A bare, guessed private id never becomes an addressed load or an RPC.
   if (!catalog.ids.includes(id)) return { thread: undefined, loading: false }
-  const thread = pool.row('superThread', id)
+  const thread = omitGone(pool.row('superThread', id))
   return { thread: typeof thread === 'symbol' ? undefined : thread, loading: pending(thread) }
 }
 export function superagentState(pool: MobxPool): SuperagentSliceValue & { loading: boolean; booting: boolean } {
-  const local = pool.row('superagentLocal', 'local'), catalog = pool.row('superThreadCatalog', 'catalog')
+  const local = omitGone(pool.row('superagentLocal', 'local')), catalog = omitGone(pool.row('superThreadCatalog', 'catalog'))
   const threads: SuperThreadView[] = []
   let loading = pending(local) || pending(catalog)
   if (catalog && typeof catalog !== 'symbol') for (const id of catalog.ids) {
-    const row = pool.row('superThread', id)
+    const row = omitGone(pool.row('superThread', id))
     if (typeof row === 'symbol') loading = true
     else if (row) threads.push(row)
   }
@@ -269,39 +342,39 @@ export function superagentState(pool: MobxPool): SuperagentSliceValue & { loadin
     booting: !local || typeof local === 'symbol' || local.booting }
 }
 export function superagentFeed(pool: MobxPool) {
-  const tail = pool.row('superagentEventTail', 'tail')
+  const tail = omitGone(pool.row('superagentEventTail', 'tail'))
   const events: { id: number; ts: string; kind: string; subject: string; repoPath: string | null; payload: unknown }[] = []
   let loading = pending(tail)
   if (tail && typeof tail !== 'symbol') for (const id of tail.ids) {
-    const row = pool.row('superagentEvent', id)
+    const row = omitGone(pool.row('superagentEvent', id))
     if (typeof row === 'symbol') loading = true
     else if (row) events.push({ id: row.eventId, ts: row.ts, kind: row.kind, subject: row.subject, repoPath: row.repoPath, payload: row.payload })
   }
   return { events, loading }
 }
 export function superagentCursor(pool: MobxPool) {
-  const row = pool.row('superagentReadPosition', 'issueEvents')
+  const row = omitGone(pool.row('superagentReadPosition', 'issueEvents'))
   return { cursor: !row || typeof row === 'symbol' ? { lastEventId: 0, seenAt: null } : row, loading: pending(row) }
 }
 export function superagentQuestion(pool: MobxPool, sessionId: SessionId | undefined) {
   if (!sessionId) return { question: undefined, loading: false }
-  const membership = pool.row('noticeSession', sessionId)
+  const membership = omitGone(pool.row('noticeSession', sessionId))
   let loading = pending(membership)
   if (membership && typeof membership !== 'symbol') for (const id of membership.interactions) {
-    const row = pool.row('pendingInteraction', id)
+    const row = omitGone(pool.row('pendingInteraction', id))
     if (typeof row === 'symbol') { loading = true; continue }
     if (row?.sessionId === sessionId && row.kind === 'question' && row.status === 'asked') return { question: row, loading }
   }
   return { question: undefined as Extract<PendingInteractionWire, { kind: 'question' }> | undefined, loading }
 }
 export function superagentFocus(pool: MobxPool) {
-  const local = pool.row('superagentLocal', 'local')
+  const local = omitGone(pool.row('superagentLocal', 'local'))
   const repos: GitRepositoryWire[] = []
   for (const id of headerEntities(pool).orders.get('repository') ?? []) {
-    const row = pool.row('repository', id)
+    const row = omitGone(pool.row('repository', id))
     if (row && typeof row !== 'symbol') repos.push(row as GitRepositoryWire)
   }
   if (!local || typeof local === 'symbol') return { repos, selectedWorktree: null, paneA: null, sessions: [], loading: true }
-  const session = sessionPaneView(pool).session((local.paneA ?? undefined) as SessionId | undefined)
+  const session = loadedPaneSession(pool, (local.paneA ?? undefined) as SessionId | undefined)
   return { repos, selectedWorktree: local.selectedWorktree, paneA: local.paneA, sessions: session ? [session] : [], loading: false }
 }

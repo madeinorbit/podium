@@ -1,3 +1,5 @@
+import { useSettingsRecord } from '@/features/settings/record-readers'
+import { observer } from 'mobx-react-lite'
 import type { RepoView } from '@podium/client-core/values'
 import { LOADING } from '@podium/client-graph'
 import {
@@ -10,13 +12,11 @@ import {
   machinePathBasename,
   machinesForRepoOrClone,
   onlineMachinesForRepoOrClone,
-  resolveTargetMachineForAgent,
 } from '@podium/model/browser'
-import { resolveRole } from '@podium/runtime'
 import { ArrowRight, ChevronDown, ChevronRight, FolderGit2, Server, X, Zap } from 'lucide-react'
 import type { ComponentProps, JSX, ReactNode } from 'react'
-import { forwardRef, useEffect, useMemo, useRef, useState } from 'react'
-import { useCommandLaunchActions, useCommandLaunchData, useCommandSessions } from '@/app/command-launch-data'
+import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCommandLaunchActions, useCommandLaunchCatalog, useCommandLaunchOrigin, useCommandTargetMachines } from '@/app/command-launch-data'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
@@ -51,6 +51,7 @@ import { MENU_HEADER, MENU_HEADER_REF, MENU_HINT, MENU_RULE } from '@/lib/menu-s
 import { modChord } from '@/lib/mod-chord'
 import { PropertyMenu, type PropertyOption } from '@/lib/PropertyMenu'
 import { cn } from '@/lib/utils'
+import { useNativeDraftText } from '@/lib/use-native-draft-text'
 import { STAGE_LABELS } from './issue-card'
 import { PriorityGlyph, StageGlyph } from './issue-glyphs'
 
@@ -206,7 +207,7 @@ function MachineMenu({
 export function NewIssueDialog(
   props: Omit<Parameters<typeof NewIssueDialogBody>[0], 'data'>,
 ): JSX.Element {
-  const data = useCommandLaunchData()
+  const data = useCommandLaunchCatalog()
   if (!data || data === LOADING)
     return (
       <Dialog open onOpenChange={(open) => !open && props.onClose()}>
@@ -219,12 +220,12 @@ export function NewIssueDialog(
   return <NewIssueDialogBody {...props} data={data} />
 }
 
-function NewIssueDialogBody({
+const NewIssueDialogBody = observer(function NewIssueDialogBody({
   data,
   onClose,
   initialStage,
 }: {
-  data: Exclude<ReturnType<typeof useCommandLaunchData>, typeof LOADING | undefined>
+  data: Exclude<ReturnType<typeof useCommandLaunchCatalog>, typeof LOADING | undefined>
   onClose: () => void
   /** Lane the composer was opened from. Presets the Stage pill; creation itself is
    *  always Backlog server-side, so a non-backlog stage is applied as a post-create
@@ -232,21 +233,23 @@ function NewIssueDialogBody({
   initialStage?: IssueStage
 }): JSX.Element {
   const { machines } = data
-  const choices = useCommandSessions()
-  const sessions = choices && choices !== LOADING ? choices : []
   const { trpc } = useCommandLaunchActions()
-  const repoViews = data.repoViews
   const isMobile = useIsMobile()
   const titleRef = useRef<HTMLInputElement>(null)
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
+  const descriptionRef = useRef<HTMLTextAreaElement>(null)
+  const initialTitle = useNativeDraftText(titleRef, title)
+  const initialDescription = useNativeDraftText(descriptionRef, description)
   const [stage, setStage] = useState<IssueStage>(initialStage ?? 'backlog')
   const [priority, setPriority] = useState(2)
   // Default repo = the most recently used one (mount-time snapshot).
   const [repoPath, setRepoPath] = useState(() => data.initialRepoPath)
   // Placeholder until settings load (line ~258 resolves the coding role):
   // the named product default, never a literal (POD-4737).
-  const [defaultAgent, setDefaultAgent] = useState(DEFAULT_HARNESS_AGENT)
+  const readSettings = useCallback(() => trpc.settings.get.query(), [trpc])
+  const settingsRequest = useSettingsRecord(readSettings)
+  const defaultAgent = settingsRequest?.model?.codingHarness ?? DEFAULT_HARNESS_AGENT
   // '' = use the configured default agent (no flag).
   const [agent, setAgent] = useState('')
   // 'auto' = inherit the settings default model/effort (no per-issue override).
@@ -259,29 +262,12 @@ function NewIssueDialogBody({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  useEffect(() => {
-    let cancelled = false
-    trpc.settings.get
-      .query()
-      .then((settings) => {
-        if (cancelled) return
-        setDefaultAgent(resolveRole(settings, 'coding').harness)
-      })
-      .catch(() => {
-        // Best-effort: creation still works with the server defaults.
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [trpc])
-
   // Most-recently-used repos first — matches the sidebar's New-agent menu.
-  const repoChoices = data.repoChoices
-  const repoOptions: PropertyOption[] = repoChoices.map((r) => ({
-    value: r.path,
-    label: machinePathBasename(r.path),
+  const repoOptions = useMemo<PropertyOption[]>(() => data.repoPaths.map(path => ({
+    value: path,
+    label: machinePathBasename(path),
     icon: <FolderGit2 size={13} aria-hidden="true" className="text-muted-foreground" />,
-  }))
+  })), [data.repoPaths])
   const stageOptions: PropertyOption[] = ISSUE_STAGES.map((s) => ({
     value: s,
     label: STAGE_LABELS[s],
@@ -305,10 +291,8 @@ function NewIssueDialogBody({
   // The cross-machine view of the selected repo. `machinesForRepoOrClone` reads
   // `machines` + `originUrl` off it, so a repo the replica has not merged into a
   // view yet simply offers no hosts rather than offering all of them.
-  const repoView = useMemo(
-    (): RepoView | undefined => repoViews.find((r) => r.path === repoPath),
-    [repoViews, repoPath],
-  )
+  const origin = useCommandLaunchOrigin(repoPath)
+  const repoView: RepoView | undefined = origin && origin !== LOADING ? origin.repo : undefined
   const repoMachines = repoView ? machinesForRepoOrClone(repoView, machines) : []
   const agentOptions = issueAgentOptions(defaultAgent).map((option) => {
     const kind = issueDefaultAgentKind(option.value || defaultAgent)
@@ -333,11 +317,8 @@ function NewIssueDialogBody({
       .filter((m) => agentCapabilityRejection(m, agentKind) === undefined)
       .map((m) => m.id),
   )
-  const autoMachine = useMemo(() => {
-    if (!repoView) return undefined
-    const resolved = resolveTargetMachineForAgent(repoView, sessions, machines, agentKind)
-    return machines.find((m) => m.id === resolved)
-  }, [repoView, sessions, machines, agentKind])
+  const targetMachines = useCommandTargetMachines(repoView, machines, [agentKind])
+  const autoMachine = machines.find(machine => machine.id === targetMachines[agentKind])
   const pinnedMachine = machineChoice ? repoMachines.find((m) => m.id === machineChoice) : undefined
   // A host pinned while it was up can go down before you press Create. The pin is
   // not silently honoured and not silently dropped either: the pill says so, and
@@ -499,15 +480,16 @@ function NewIssueDialogBody({
             autoFocus
             ref={titleRef}
             aria-label="Title"
-            value={title}
+            defaultValue={initialTitle}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Task title"
             className="h-auto border-none bg-transparent px-0 py-0 font-medium text-[17px] tracking-[-0.015em] shadow-none focus-visible:ring-0 dark:bg-transparent"
           />
 
           <Textarea
+            ref={descriptionRef}
             aria-label="Description"
-            value={description}
+            defaultValue={initialDescription}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Add description…"
             className="min-h-[104px] resize-none border-none bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent"
@@ -640,4 +622,4 @@ function NewIssueDialogBody({
       </DialogContent>
     </Dialog>
   )
-}
+})

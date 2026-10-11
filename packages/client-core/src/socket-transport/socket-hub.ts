@@ -1,8 +1,5 @@
 import { createLogger, getProcessContext } from '@podium/logger'
 import type {
-  AutomationRunWire,
-  AutomationWire,
-  ConversationSummaryWire,
   Geometry,
   HostMetricsWire,
   IssueDepProjection,
@@ -15,7 +12,6 @@ import type {
   ReadPositionWire,
   RepoProjection,
   SessionId,
-  SessionMeta,
   ShipLaneProjection,
   ShipOrderProjection,
   TranscriptItem,
@@ -265,8 +261,6 @@ export interface SocketHubOptions {
    * about to kill anyway.
    */
   heartbeatIntervalMs?: number
-  /** Called before this client leaves the old authority; web navigates its actual origin here. */
-  onServerRelocation?: (publicUrl: string, transferId: string, claimToken?: string) => void
 }
 
 /** The frames the v2 wire carries. Narrowed off the parsed union rather than
@@ -486,11 +480,6 @@ export interface WireSkew {
  * `on*`/`subscribe*` methods below are thin wrappers over it.
  */
 export interface HubEvents {
-  /** Full session list after any change (snapshot, delta, title/state patch). */
-  sessions: [sessions: SessionMeta[]]
-  conversations: [conversations: ConversationSummaryWire[]]
-  automations: [automations: AutomationWire[]]
-  automationRuns: [automationRuns: AutomationRunWire[]]
   hostMetrics: [hosts: HostMetricsWire[]]
   machines: [machines: MachineWire[]]
   /** A repo's worktrees changed on the daemon side (POD-665). No cached list —
@@ -572,6 +561,17 @@ export interface HubEvents {
   presenceRoomState: [frame: Extract<PresenceRoomServerFrame, { type: 'presenceRoomState' }>]
   presenceRoomDelta: [frame: Extract<PresenceRoomServerFrame, { type: 'presenceRoomDelta' }>]
   presenceRoomClosed: [frame: Extract<PresenceRoomServerFrame, { type: 'presenceRoomClosed' }>]
+  /**
+   * THE LINK ITSELF, for following a moved server (POD-5921). `lost` on every
+   * dial that failed and every socket that closed without being asked to —
+   * including a FIRST dial, which the health indicator deliberately stays
+   * quiet about; `welcomed` when the server accepted this client (its
+   * `welcome`, sent only to an authenticated connection). A wake or suspend
+   * is not a loss.
+   */
+  link: [state: 'lost' | 'welcomed']
+  /** The server announced a planned move over this live socket (a transfer). */
+  serverRelocation: [move: { publicUrl: string; transferId: string; claimToken?: string }]
 }
 
 export type HubEventKind = keyof HubEvents
@@ -620,10 +620,6 @@ export class SocketHub {
   private readonly invalidSockets = new WeakSet<WebSocketLike>()
   private connectedFlag = false
   private clientIdValue = ''
-  private sessionList: SessionMeta[] = []
-  private conversationList: ConversationSummaryWire[] = []
-  private automationList: AutomationWire[] = []
-  private automationRunList: AutomationRunWire[] = []
   private hostMetricsList: HostMetricsWire[] = []
   private machinesList: MachineWire[] = []
   private approvalsList: ApprovalWire[] = []
@@ -780,6 +776,31 @@ export class SocketHub {
   get connected(): boolean {
     return this.connectedFlag
   }
+  /** The socket URL this hub dials now. */
+  get url(): string {
+    return this.serverUrl
+  }
+
+  /**
+   * Dial another origin from now on (POD-5921): the one way a client that
+   * followed its server moves its socket. Keeps the path and the workspace
+   * query, swaps scheme and host; the current socket closes on purpose (not a
+   * `lost` link) and the new one opens at once.
+   */
+  retarget(origin: string): void {
+    const target = new URL(origin)
+    const endpoint = new URL(this.serverUrl)
+    endpoint.protocol = target.protocol === 'https:' || target.protocol === 'wss:' ? 'wss:' : 'ws:'
+    endpoint.host = target.host
+    endpoint.hash = ''
+    if (endpoint.toString() === this.serverUrl) return
+    this.serverUrl = endpoint.toString()
+    if (this.socket !== undefined) {
+      this.intentionalClose = true
+      this.forceClose({ cause: 'server-relocation' })
+    }
+    this.connectNow()
+  }
   get clientId(): string {
     return this.clientIdValue
   }
@@ -805,6 +826,7 @@ export class SocketHub {
       // A constructor throw before first contact is a config problem (bad URL) —
       // surface it; once we have connected successfully, retry like any other drop.
       log.warn('socket could not be opened', { err, everConnected: this.everConnected })
+      this.emit('link', 'lost')
       if (this.everConnected) this.scheduleReconnect()
       else this.opts.onError?.(errorMessage(err, 'WebSocket connection failed'), err)
       return
@@ -989,6 +1011,11 @@ export class SocketHub {
     this.legacyFeed?.disconnected()
     this.notifyConnections()
     if (!this.intentionalClose) this.evaluateHealth(true)
+    // A wake tears a possibly-dead socket down only to dial again at once: that
+    // is not evidence the server is gone, and must not send a client to Connect.
+    if (!this.intentionalClose && cause?.cause !== 'wake' && cause?.cause !== 'server-relocation') {
+      this.emit('link', 'lost')
+    }
     if (!this.intentionalClose) {
       const retryInMs = this.scheduleReconnect()
       // `warn`, so it forwards at the client's default threshold: a client that
@@ -1239,36 +1266,6 @@ export class SocketHub {
     }
   }
 
-  sessions(): SessionMeta[] {
-    return this.sessionList
-  }
-
-  /** @deprecated Use `on('sessions', cb)` (which does not replay — read `sessions()`). */
-  onSessions(cb: (s: SessionMeta[]) => void): () => void {
-    const off = this.on('sessions', cb)
-    cb(this.sessionList)
-    return off
-  }
-
-  conversations(): ConversationSummaryWire[] {
-    return this.conversationList
-  }
-
-  /** @deprecated Use `on('conversations', cb)` (no replay — read `conversations()`). */
-  onConversations(cb: (c: ConversationSummaryWire[]) => void): () => void {
-    const off = this.on('conversations', cb)
-    cb(this.conversationList)
-    return off
-  }
-
-  automations(): AutomationWire[] {
-    return this.automationList
-  }
-
-  automationRuns(): AutomationRunWire[] {
-    return this.automationRunList
-  }
-
   hostMetrics(): HostMetricsWire[] {
     return this.hostMetricsList
   }
@@ -1299,31 +1296,22 @@ export class SocketHub {
    * replica is a cache and never argues with the server (spec invariant 1).
    */
   seedMetadata(seed: {
-    sessions: SessionMeta[]
     issueProjections?: IssueProjection[]
     issueDeps?: IssueDepProjection[]
     repos?: RepoProjection[]
     shipOrders?: ShipOrderProjection[]
     shipLanes?: ShipLaneProjection[]
-    conversations: ConversationSummaryWire[]
-    automations?: AutomationWire[]
-    automationRuns?: AutomationRunWire[]
   }): void {
     if (this.legacyFeed !== undefined) {
       this.legacyFeed.seed({
-        sessions: seed.sessions,
         issueProjections: seed.issueProjections ?? [],
         issueDeps: seed.issueDeps ?? [],
         repos: seed.repos ?? [],
         shipOrders: seed.shipOrders ?? [],
         shipLanes: seed.shipLanes ?? [],
-        conversations: seed.conversations,
-        automations: seed.automations ?? [],
-        automationRuns: seed.automationRuns ?? [],
       })
       return
     }
-    this.sessionList = seed.sessions
     // The three POD-796/POD-822 kinds [POD-822]: seed the hub's in-memory lists
     // from the persisted replica so a warm-reload DELTA applies onto them rather
     // than onto empty lists. Optional + `?? []` so an embedder that predates them
@@ -1333,10 +1321,6 @@ export class SocketHub {
     this.repoList = seed.repos ?? []
     this.shipOrderList = seed.shipOrders ?? []
     this.shipLaneList = seed.shipLanes ?? []
-    this.conversationList = seed.conversations
-    this.automationList = seed.automations ?? []
-    this.automationRunList = seed.automationRuns ?? []
-    this.emit('sessions', this.sessionList)
     // Emit-only-when-non-empty, unlike sessions/issues above: consumers default
     // these three kinds to empty, so an empty seed emit is a no-op — and after a
     // server-side flag rollback a stale persisted replica gets its emptying
@@ -1346,9 +1330,6 @@ export class SocketHub {
     if (this.repoList.length > 0) this.emit('repos', this.repoList)
     if (this.shipOrderList.length > 0) this.emit('shipOrders', this.shipOrderList)
     if (this.shipLaneList.length > 0) this.emit('shipLanes', this.shipLaneList)
-    this.emit('conversations', this.conversationList)
-    this.emit('automations', this.automationList)
-    this.emit('automationRuns', this.automationRunList)
   }
 
   /**
@@ -1945,6 +1926,7 @@ export class SocketHub {
       this.inputBinaryAcknowledged =
         this.inputBinaryTransport && msg.caps?.includes(CAP_TERMINAL_INPUT_BINARY_V1) === true
       this.notifyConnections()
+      this.emit('link', 'welcomed')
     },
     // POD-1081: attach/requestControl refusal. Unauthorized is sticky so we do
     // not retry a principal that cannot see the session or use its machine.
@@ -1999,28 +1981,6 @@ export class SocketHub {
     presenceRoomClosed: (msg) => {
       this.emit('presenceRoomClosed', msg)
     },
-    sessionsChanged: (msg) => {
-      this.sessionList = msg.sessions
-      this.emit('sessions', this.sessionList)
-    },
-    sessionViewDelta: (msg) => {
-      const removed = new Set(msg.removedSessionIds)
-      this.sessionList = this.sessionList.filter((session) => !removed.has(session.sessionId))
-      this.emit('sessions', this.sessionList)
-    },
-
-    conversationsChanged: (msg) => {
-      this.conversationList = msg.conversations
-      this.emit('conversations', this.conversationList)
-    },
-    automationsChanged: (msg) => {
-      this.automationList = msg.automations
-      this.emit('automations', this.automationList)
-    },
-    automationRunsChanged: (msg) => {
-      this.automationRunList = msg.automationRuns
-      this.emit('automationRuns', this.automationRunList)
-    },
     hostMetricsChanged: (msg) => {
       this.hostMetricsList = msg.hosts
       this.emit('hostMetrics', this.hostMetricsList)
@@ -2029,21 +1989,20 @@ export class SocketHub {
       this.emit('attention', { sessionId: msg.sessionId, title: msg.title, body: msg.body })
     },
     serverRelocation: (msg) => {
-      if (this.opts.onServerRelocation) {
-        this.opts.onServerRelocation(msg.publicUrl, msg.transferId, msg.claimToken)
+      // Every client follows through its one adopt (POD-5921): `followHub` listens
+      // here. There is no built-in rewrite any more — dialling the target without
+      // the client's credentials is how a phone used to lose its login.
+      if (!this.eventObservers.get('serverRelocation')?.size) {
+        log.warn('server announced a move, but nothing here follows it', {
+          transferId: msg.transferId,
+        })
         return
       }
-      const endpoint = new URL(msg.publicUrl)
-      endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:'
-      endpoint.pathname = '/client'
-      endpoint.search = ''
-      // Workspace identity survives relocation; endpoint-specific credentials do not.
-      const workspace = new URL(this.serverUrl).searchParams.get('workspace')
-      if (workspace) endpoint.searchParams.set('workspace', workspace)
-      endpoint.hash = ''
-      this.serverUrl = endpoint.toString()
-      if (this.socket !== undefined) this.forceClose({ cause: 'server-relocation' })
-      this.connectNow()
+      this.emit('serverRelocation', {
+        publicUrl: msg.publicUrl,
+        transferId: msg.transferId,
+        ...(msg.claimToken ? { claimToken: msg.claimToken } : {}),
+      })
     },
     setLogLevel: (msg) => {
       // APPLIED HERE, not emitted for an app to wire (POD-1920). Every client
@@ -2076,15 +2035,6 @@ export class SocketHub {
       if (entry && msg.tail) entry.since = msg.tail
       this.emit('transcriptDelta', msg.sessionId, msg.items, { reset: msg.reset ?? false })
     },
-    sessionTitleChanged: (msg) => {
-      let changed = false
-      this.sessionList = this.sessionList.map((s) => {
-        if (s.sessionId !== msg.sessionId || s.title === msg.title) return s
-        changed = true
-        return { ...s, title: msg.title }
-      })
-      if (changed) this.emit('sessions', this.sessionList)
-    },
     sessionDraftChanged: (msg) => {
       // Forward the stamp only when the server actually made one. `rev` is the
       // load-bearing field; origin/editedAt ride along for diagnostics.
@@ -2097,15 +2047,6 @@ export class SocketHub {
         ...(msg.origin !== undefined ? { origin: msg.origin } : {}),
         ...(msg.editedAt !== undefined ? { editedAt: msg.editedAt } : {}),
       })
-    },
-    sessionAgentStateChanged: (msg) => {
-      let changed = false
-      this.sessionList = this.sessionList.map((s) => {
-        if (s.sessionId !== msg.sessionId) return s
-        changed = true
-        return { ...s, agentState: msg.state }
-      })
-      if (changed) this.emit('sessions', this.sessionList)
     },
     machinesChanged: (msg) => {
       this.machinesList = msg.machines
@@ -2138,37 +2079,25 @@ export class SocketHub {
 
   private metadataProjection(): LegacyMetadataProjection {
     return {
-      sessions: this.sessionList,
       issueProjections: this.issueProjectionList,
       issueDeps: this.issueDepList,
       repos: this.repoList,
       shipOrders: this.shipOrderList,
       shipLanes: this.shipLaneList,
-      conversations: this.conversationList,
-      automations: this.automationList,
-      automationRuns: this.automationRunList,
     }
   }
 
   private replaceMetadataSnapshot(result: LegacyMetadataProjection): void {
-    this.sessionList = result.sessions
     this.issueProjectionList = result.issueProjections
     this.issueDepList = result.issueDeps
     this.repoList = result.repos
     this.shipOrderList = result.shipOrders ?? []
     this.shipLaneList = result.shipLanes ?? []
-    this.conversationList = result.conversations
-    this.automationList = result.automations
-    this.automationRunList = result.automationRuns
-    this.emit('sessions', this.sessionList)
     this.emit('issueProjections', this.issueProjectionList)
     this.emit('issueDeps', this.issueDepList)
     this.emit('repos', this.repoList)
     this.emit('shipOrders', this.shipOrderList)
     this.emit('shipLanes', this.shipLaneList)
-    this.emit('conversations', this.conversationList)
-    this.emit('automations', this.automationList)
-    this.emit('automationRuns', this.automationRunList)
   }
 
   /** Fold wire changes into the entity lists and notify only touched observers.
@@ -2185,14 +2114,6 @@ export class SocketHub {
       }
       touched.add(c.entity)
       switch (c.entity) {
-        case 'session':
-          this.sessionList = applyChange(
-            this.sessionList,
-            c.op,
-            c.value,
-            (s) => s.sessionId === c.id,
-          )
-          break
         case 'issueProjection':
           this.issueProjectionList = applyChange(
             this.issueProjectionList,
@@ -2213,30 +2134,6 @@ export class SocketHub {
             c.op,
             c.value,
             (order) => order.id === c.id,
-          )
-          break
-        case 'conversation':
-          this.conversationList = applyChange(
-            this.conversationList,
-            c.op,
-            c.value,
-            (x) => x.id === c.id,
-          )
-          break
-        case 'automation':
-          this.automationList = applyChange(
-            this.automationList,
-            c.op,
-            c.value,
-            (x) => x.id === c.id,
-          )
-          break
-        case 'automationRun':
-          this.automationRunList = applyChange(
-            this.automationRunList,
-            c.op,
-            c.value,
-            (x) => x.id === c.id,
           )
           break
         case 'issueEvent':
@@ -2298,11 +2195,15 @@ export class SocketHub {
           )
           break
         case 'issueUserState':
+        case 'session':
+        case 'conversation':
+        case 'automation':
+        case 'automationRun':
         case 'issueGitState':
         case 'sessionUserState':
         case 'machine':
-          // The Replica owns these additive rows. Compatibility observers keep
-          // reading their values from the old issue/session records until cutover.
+          // These rows belong to the Replica. Session, conversation and
+          // automation consumers read synced data without a hub projection.
           break
         case 'shipLane':
           this.shipLaneList = applyChange(
@@ -2316,7 +2217,6 @@ export class SocketHub {
           c satisfies never
       }
     }
-    if (touched.has('session')) this.emit('sessions', this.sessionList)
     if (touched.has('issueProjection')) this.emit('issueProjections', this.issueProjectionList)
     if (touched.has('issueDep')) this.emit('issueDeps', this.issueDepList)
     if (touched.has('repo')) this.emit('repos', this.repoList)
@@ -2326,9 +2226,6 @@ export class SocketHub {
     if (touched.has('message')) this.emit('messageRecords', this.messageRecordList)
     if (touched.has('shipOrder')) this.emit('shipOrders', this.shipOrderList)
     if (touched.has('shipLane')) this.emit('shipLanes', this.shipLaneList)
-    if (touched.has('conversation')) this.emit('conversations', this.conversationList)
-    if (touched.has('automation')) this.emit('automations', this.automationList)
-    if (touched.has('automationRun')) this.emit('automationRuns', this.automationRunList)
     if (touched.has('userLayout')) this.emit('userLayouts', this.userLayoutList)
     if (touched.has('userReadPosition')) this.emit('userReadPositions', this.userReadPositionList)
   }

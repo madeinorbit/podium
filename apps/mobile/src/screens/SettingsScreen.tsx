@@ -1,8 +1,9 @@
-import {
-  connectedDeviceViews,
-  type MachineOperationsView,
-  visibleFleetOperations,
-} from '@podium/client-core/values'
+import { SettingsOpening } from './settings-opening'
+import { devicePlatformLabel, visibleFleetOperations } from '@podium/client-core/values'
+import { observer } from 'mobx-react-lite'
+import type { MobileClientSession } from '@podium/protocol'
+import { relativeTime } from '@podium/client-core/focus'
+import { useAgeNow } from '../lib/clock-hooks'
 import { useRouter } from 'expo-router'
 import { useMemo, useState } from 'react'
 import { Alert, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
@@ -21,7 +22,11 @@ import { SectionHeader } from '../components/ui'
 import { useContentBottomInset } from '../hooks/useContentBottomInset'
 import { useBuildStamp } from '../lib/build-stamp'
 import { color, font, leading, radius, sans, space } from '../theme/theme'
-import { useSettingsData } from './settings-readers'
+import {
+  useSettingsData,
+  useSettingsMachineStatus,
+  type SettingsMachineStatus,
+} from './settings-readers'
 
 function openDesktop() {
   // The web shell is the default at / for every device now [spec:SP-902c]; /desktop is
@@ -32,17 +37,27 @@ function openDesktop() {
 }
 
 export function SettingsScreen() {
+  return (
+    <SettingsOpening>
+      <SettingsScreenBody />
+    </SettingsOpening>
+  )
+}
+
+const SettingsScreenBody = observer(function SettingsScreenBody() {
   const router = useRouter()
   // The modal sheet reaches the physical bottom edge, so the last row still has
   // to clear the home indicator (the hook is the plain safe-area inset here).
   const bottomInset = useContentBottomInset()
   const {
-    machines,
-    hosts,
+    machineIds,
+    machineCount,
+    fleetLabel,
+    updateLabel,
     sessionCount,
     issueCount,
     conversationCount,
-    outboxDeadLetters,
+    outboxDeadLetterCount,
     outboxSize,
     cursor,
   } = useSettingsData()
@@ -66,18 +81,12 @@ export function SettingsScreen() {
   const deviceFeed = useConnectedDevices()
   const buildStamp = useBuildStamp()
   const demo = demoEnabled()
-  const fleet = useMemo(
+  const demoFleet = useMemo(
     () =>
-      visibleFleetOperations({
-        machines: demo ? DEMO_MACHINES : machines,
-        hosts: demo ? DEMO_HOST_METRICS : hosts,
-      }),
-    [demo, hosts, machines],
+      demo ? visibleFleetOperations({ machines: DEMO_MACHINES, hosts: DEMO_HOST_METRICS }) : null,
+    [demo],
   )
-  const devices = useMemo(
-    () => connectedDeviceViews(deviceFeed.sessions ?? [], Date.now()),
-    [deviceFeed.sessions],
-  )
+  const devices = deviceFeed.sessions ?? []
 
   const finishLocalLogout = async () => {
     await eraseLocalData()
@@ -218,13 +227,18 @@ export function SettingsScreen() {
         <SectionHeader label="Operations" />
         <View style={styles.panel}>
           <Row label="Server build" value={buildStamp.text.replace(/\n/g, ' · ')} />
-          <Row label="Visible fleet" value={fleet.fleetLabel} />
-          <Row label="Updates" value={fleet.updateLabel} />
-          {fleet.machines.slice(0, 12).map((machine) => (
-            <MachineStatusRow key={machine.id} machine={machine} />
-          ))}
-          {fleet.machines.length > 12 ? (
-            <Row label="More machines" value={`${fleet.machines.length - 12} · see Pulse`} />
+          <Row label="Visible fleet" value={demoFleet?.fleetLabel ?? fleetLabel} />
+          <Row label="Updates" value={demoFleet?.updateLabel ?? updateLabel} />
+          {demoFleet
+            ? demoFleet.machines
+                .slice(0, 12)
+                .map((machine) => <MachineStatusRow key={machine.id} machine={machine} />)
+            : machineIds.map((id) => <SettingsMachineRow key={id} id={id} />)}
+          {(demoFleet?.visibleCount ?? machineCount) > 12 ? (
+            <Row
+              label="More machines"
+              value={`${(demoFleet?.visibleCount ?? machineCount) - 12} · see Pulse`}
+            />
           ) : null}
         </View>
         <Text style={styles.hintCompact}>
@@ -241,19 +255,7 @@ export function SettingsScreen() {
           ) : devices.length === 0 ? (
             <Row label="Devices" value="none" />
           ) : (
-            devices.map((device) => (
-              <View key={device.sessionId} style={styles.deviceRow}>
-                <View style={styles.deviceIdentity}>
-                  <Text style={styles.deviceName} numberOfLines={1}>
-                    {device.name}
-                  </Text>
-                  <Text style={styles.deviceDetail} numberOfLines={1}>
-                    {device.platform} · {device.activityLabel}
-                  </Text>
-                </View>
-                {device.current ? <Text style={styles.currentDevice}>CURRENT</Text> : null}
-              </View>
-            ))
+            devices.map(device => <ConnectedDeviceRow key={device.sessionId} device={device} />)
           )}
           {deviceFeed.failed && devices.length > 0 ? (
             <Row label="Refresh" value="failed · showing prior list" />
@@ -353,7 +355,7 @@ export function SettingsScreen() {
           <Row label="Tasks" value={String(issueCount)} />
           <Row label="Conversations" value={String(conversationCount)} />
           <Row label="Queued sends" value={String(outboxSize)} />
-          <Row label="Needs recovery" value={String(outboxDeadLetters.length)} />
+          <Row label="Needs recovery" value={String(outboxDeadLetterCount)} />
         </View>
 
         <SectionHeader label="Account" />
@@ -378,9 +380,27 @@ export function SettingsScreen() {
       </ScrollView>
     </Screen>
   )
+})
+
+const ConnectedDeviceRow = observer(function ConnectedDeviceRow({ device }: { device: MobileClientSession }) {
+  const now = useAgeNow(device.lastSeenAt ?? device.createdAt, 0, !device.current && !!device.lastSeenAt)
+  const activity = device.current ? 'This device · active now' : device.lastSeenAt
+    ? `Active ${relativeTime(device.lastSeenAt, now)}` : 'No activity reported'
+  return <View style={styles.deviceRow}>
+    <View style={styles.deviceIdentity}>
+      <Text style={styles.deviceName} numberOfLines={1}>{device.deviceName}</Text>
+      <Text style={styles.deviceDetail} numberOfLines={1}>{devicePlatformLabel(device.platform)} · {activity}</Text>
+    </View>
+    {device.current ? <Text style={styles.currentDevice}>CURRENT</Text> : null}
+  </View>
+})
+
+function SettingsMachineRow({ id }: { id: string }) {
+  const machine = useSettingsMachineStatus(id)
+  return machine ? <MachineStatusRow machine={machine} /> : null
 }
 
-function MachineStatusRow({ machine }: { machine: MachineOperationsView }) {
+function MachineStatusRow({ machine }: { machine: SettingsMachineStatus }) {
   return (
     <View style={styles.machineStatusRow}>
       <View style={styles.machineStatusIdentity}>

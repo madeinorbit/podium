@@ -2,6 +2,7 @@ import type { IssueViewModel } from '@podium/client-core/replica'
 import type { SessionView } from '@podium/client-core/session-values'
 import type {
   BoardFilter,
+  BoardRowIssue,
   IssueRow,
   IssuesOrdering,
   TaskProgress,
@@ -118,26 +119,18 @@ export interface BoardQuery {
   tab?: BoardExplorerTab
   query?: string
 }
-export interface BoardCardData {
-  issue: IssueViewModel
-  sessions: SessionView[]
-  fleet: SessionView[]
-  byId: Map<string, IssueViewModel>
-  stageCounts: { stage: IssueStage; count: number }[]
-  progress: TaskProgress | null
-}
 export interface IssueBoardSourceRows {
   issueBoardWindow: { openIssueId: IssueId | null }
   issueBoardQuery: { ids: string[] }
   issueBoardCatalog: BoardCatalog
   issueBoardModel: PoolBoardData
+  issueBoardPosition: BoardRowIssue & { closedReason?: string | null }
   issueBoardColumn: IssueId[]
   issueBoardOpenIds: IssueId[]
   issueBoardMenu: MissionActionInputs
   issueBoardDropIndex: { index: number }
   issueExplorerModel: PoolExplorerData
   issueBoardRow: IssueViewModel
-  issueBoardCard: BoardCardData
   issueBoardSessions: SessionView[]
 }
 declare module './source-registry' {
@@ -149,82 +142,15 @@ export const ISSUE_BOARD_ENTITIES = [
   'issueBoardQuery',
   'issueBoardCatalog',
   'issueBoardModel',
+  'issueBoardPosition',
   'issueBoardColumn',
   'issueBoardOpenIds',
   'issueBoardMenu',
   'issueBoardDropIndex',
   'issueExplorerModel',
   'issueBoardRow',
-  'issueBoardCard',
   'issueBoardSessions',
 ] as const
-export const ISSUE_BOARD_SOURCE_SCHEMA = {
-  issueBoardWindow: {
-    key: 'windowId',
-    source: 'runtime:openIssueId',
-    fields: ['openIssueId'],
-    residency: 'window-scalar',
-  },
-  issueBoardQuery: {
-    key: 'serializedFilter',
-    source: 'pool:resident-index+declared-cold-summaries',
-    fields: ['ids'],
-    residency: 'mounted-demand-ids',
-  },
-  issueBoardCatalog: {
-    key: 'showAgentTasks',
-    source: 'pool:issue-summaries+treeParent',
-    fields: ['scope', 'projectPaths', 'assignees', 'labels'],
-    residency: 'mounted-demand',
-  },
-  issueBoardModel: {
-    key: 'serializedDisplayAndFilter',
-    source: 'pool:issueBoardColumn+issue-tree',
-    residency: 'mounted-view',
-  },
-  issueBoardColumn: {
-    key: 'serializedColumnAndFilter',
-    source: 'pool:boardIssues+issue-scope+issue-sort-key',
-    fields: ['ids'],
-    residency: 'mounted-column-ids',
-  },
-  issueBoardOpenIds: {
-    key: 'serializedFilterAndOpenedId',
-    source: 'pool:issueBoardQuery+issue-tree',
-    residency: 'open-detail-navigation',
-  },
-  issueBoardMenu: {
-    key: 'addressedIdsAndScope',
-    source: 'pool:issueBoardRow+issueBoardSessions+issueBoardCatalog',
-    residency: 'open-menu',
-  },
-  issueBoardDropIndex: {
-    key: 'serializedColumnAndMovedId',
-    source: 'pool:issueBoardColumn+issue-sort-key',
-    fields: ['index'],
-    residency: 'drag-gesture',
-  },
-  issueExplorerModel: {
-    key: 'serializedTabAndQuery',
-    source: 'pool:issueBoardQuery+issue-relations+session-summaries',
-    residency: 'mounted-view',
-  },
-  issueBoardRow: {
-    key: 'issueId',
-    source: 'pool:issue-summary+repo+treeChildren+pageDependents+pageSessions',
-    residency: 'observed-row',
-  },
-  issueBoardCard: {
-    key: 'issueIdAndDisplay',
-    source: 'pool:issueBoardRow+issue-relations+session-summaries',
-    residency: 'virtual-row',
-  },
-  issueBoardSessions: {
-    key: 'issueId',
-    source: 'pool:missionSessions+session-summaries',
-    residency: 'addressed-read',
-  },
-} as const
 /** Core already declares repo, treeParent/treeChildren, pageDependencies,
  * pageDependents and pageSessions. This screen uses those exact relations.
  * Cold cards/filtering need these projection fields, never a document panel. */

@@ -1,3 +1,4 @@
+import { omitGone } from './lookup'
 import { headerEntities } from './header-entities'
 import { settingsView } from './settings-views'
 import { headerView } from './header-views'
@@ -6,7 +7,7 @@ import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
 
 import { autorun, runInAction } from 'mobx'
 import { describe, expect, it, vi } from 'vitest'
-import { compareSidebarSnapshots, type SidebarSnapshot } from '../diagnostics/sidebar-check'
+import { compareSidebarSnapshots, type SidebarSnapshot } from '../../../tests/worklist/diagnostics/sidebar-check'
 import { automationViews } from './automation-views'
 import { chatMentionIssues, chatReferenceSessions } from './chat-context'
 import { CHAT_CONTEXT_SUMMARIES } from './chat-context-schema'
@@ -20,7 +21,7 @@ import { ISSUE_PAGE_SUMMARIES } from './issue-page-schema'
 import { MISSION_VIEW_SUMMARIES } from './mission-view-schema'
 import { MOBILE_INBOX_SUMMARIES } from './mobile-inbox-schema'
 import { MobileInboxSource } from './mobile-inbox-source'
-import { createMobileInboxViews } from './mobile-inbox-views'
+import { createMobileInboxSnapshotViews as createMobileInboxViews } from '../../../tests/worklist/diagnostics/mobile-inbox'
 import { createMobileSessionReader } from './mobile-session-context'
 import { MobxPool } from './pool'
 import { paneHasSessions } from './session-pane'
@@ -35,6 +36,60 @@ import { LOADING } from './worklist/rollup'
 
 const now = Date.parse('2026-10-03T12:00:00Z'),
   old = '2020-01-01T00:00:00Z'
+
+it('hydrates normalized issue facets without reading the repository companion', () => {
+  const issue = {
+    id: 'cold', seq: 7, repoId: 'repo', title: 'Cold issue', stage: 'done',
+    archived: true, audience: 'agent', createdAt: old, updatedAt: old, deps: [],
+  }
+  const lane = {
+    path: '/repo/checkout', repoId: 'repo', repoPath: '/repo', prefix: 'SYN', repoName: 'Repo',
+  }
+  const fields: PropertyKey[] = []
+  const countedLane = new Proxy(lane, {
+    get(row, field, receiver) {
+      fields.push(field)
+      return Reflect.get(row, field, receiver)
+    },
+  })
+  const pool = new MobxPool({ selectedIssueId: null, coarseNow: now }, undefined, {
+    load: () => issue, schedule: () => () => {},
+  })
+  let stop: (() => void) | undefined
+  try {
+    pool.apply({ type: 'replace', rows: [
+      { kind: 'worktree', id: lane.path, value: countedLane },
+      { kind: 'issue', id: issue.id, value: issue },
+    ] as RowRecord[] })
+    expect(omitGone(pool.row('issue', issue.id))).toBe(LOADING)
+    fields.length = 0
+    expect(pool.hydrate()).toBe(1)
+    expect(fields).toEqual([])
+    expect(pool.queries.linkedIssueId('SYN-7')).toBe(issue.id)
+    const query = { kind: 'boardIssues', archived: true, projectPaths: ['/repo'] } as const
+    expect(pool.queries.ids(query)).toEqual([issue.id])
+
+    const shownPaths: unknown[] = []
+    stop = autorun(() => {
+      const row = omitGone(pool.row('issue', issue.id)) as { repoPath: string }
+      shownPaths.push(row.repoPath)
+    })
+    expect(shownPaths).toEqual(['/repo'])
+    pool.apply({ type: 'update', rows: [
+      { kind: 'worktree', id: lane.path, value: { ...lane, repoPath: '/renamed' } },
+    ] as RowRecord[] })
+    expect(shownPaths).toEqual(['/repo', '/renamed'])
+    expect(pool.queries.ids(query)).toEqual([])
+    expect(pool.queries.ids({ ...query, projectPaths: ['/renamed'] })).toEqual([issue.id])
+
+    // Painted fields remain authoritative even before the source catches up.
+    runInAction(() => pool.tables.issue.set(issue.id, { ...issue, deletedAt: old }))
+    expect(pool.queries.ids({ ...query, projectPaths: ['/renamed'] })).toEqual([])
+  } finally {
+    stop?.()
+    pool.dispose()
+  }
+})
 
 it('addresses ancestor scope independently of presentation, resident overlays and source replacement', () => {
   const issue = (patch: object = {}): RowRecord =>
@@ -207,7 +262,8 @@ function fixture(scale = 1, bootOnly = false) {
         lastActiveAt: old,
         createdAt: old,
         refRepoId: 'query-repo',
-        refSeq: id === 'z-twin' ? 1 : sessionSequences.get(id) ?? (sessionSequences.set(id, sessionSequences.size + 2), sessionSequences.size + 1),
+        refSeq: id === 'z-twin' ? 1 : (sessionSequences.get(id) ??
+              (sessionSequences.set(id, sessionSequences.size + 2), sessionSequences.size + 1)),
         refLetter: 'A',
         ...extra,
       },
@@ -344,7 +400,7 @@ function snapshot(name: string, value: unknown): SidebarSnapshot {
   return { pending: 0, sections: [{ key: name, fields: { value }, rows: [] }] }
 }
 const readers: { name: string; bootOnly?: boolean; read(pool: MobxPool): unknown }[] = [
-  { name: 'phone launcher', read: (pool) => pool.row('commandCatalog', 'catalog') },
+  { name: 'phone launcher', read: (pool) => omitGone(pool.row('commandCatalog', 'catalog')) },
   {
     name: 'phone inbox',
     read: (pool) => {
@@ -385,7 +441,6 @@ const readers: { name: string; bootOnly?: boolean; read(pool: MobxPool): unknown
       working: headerView(pool).working(),
       occupancy: headerView(pool).occupancyKey(),
       shipping: headerView(pool).shipping(),
-      reclaim: headerView(pool).reclaimCounts(1),
     }),
   },
   {
@@ -393,7 +448,10 @@ const readers: { name: string; bootOnly?: boolean; read(pool: MobxPool): unknown
     read: (pool) => ({
       issues: issuePages(pool).issues(),
       explorer: issuePages(pool).explorer(),
-      panel: issuePages(pool).panel({ cwd: '/query/cold/file' }),
+      panel: (() => {
+        const issue = issuePages(pool).panelIssue({ cwd: '/query/cold/file' })
+        return issue && issue !== LOADING ? issue.id : issue
+      })(),
     }),
   },
   {
@@ -493,7 +551,7 @@ describe('readers behind declared cold questions', () => {
     try {
       publish(rows)
       // An unrelated resident must not be unioned into the requested roster.
-      f.pool.row('session', 'host', 'summary')
+      omitGone(f.pool.row('session', 'host', 'summary'))
       f.pool.hydrate()
       const roster = () => f.pool.queries.ids(question).sort()
       expect(roster()).toEqual([
@@ -724,8 +782,8 @@ describe('readers behind declared cold questions', () => {
     const f = fixture()
     const missing = vi.spyOn(f.pool.residency!, 'summary').mockReturnValue(undefined)
     try {
-      expect(f.pool.row('session', 'cold-session-0', 'summary')).toBe(LOADING)
-      expect(f.pool.row('session', 'cold-session-0', 'summary')).toBe(LOADING)
+      expect(omitGone(f.pool.row('session', 'cold-session-0', 'summary'))).toBe(LOADING)
+      expect(omitGone(f.pool.row('session', 'cold-session-0', 'summary'))).toBe(LOADING)
       expect(f.load).not.toHaveBeenCalled()
       expect(f.pool.hydrate()).toBeGreaterThan(0)
       expect(f.load.mock.calls.filter(([, id]) => id === 'cold-session-0')).toHaveLength(1)
@@ -861,7 +919,6 @@ describe('readers behind declared cold questions', () => {
       { kind: 'commandIssues' },
       { kind: 'commandSessions' },
       { kind: 'proposedIssues' },
-      { kind: 'reclaimIssues' },
       { kind: 'inboxSessions' },
       { kind: 'headerSessions' },
       { kind: 'headerOccupancy' },

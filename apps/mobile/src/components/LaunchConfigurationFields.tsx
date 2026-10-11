@@ -1,5 +1,6 @@
+import { observer } from 'mobx-react-lite'
 import { useHarnessDescriptors, useModelCatalogState } from '@podium/client-core/react'
-import { shallowEqual } from '@podium/client-core/store'
+import { shallowEqual } from '@podium/client-core/shallow-equal'
 import {
   agentCapabilityRejection,
   isMachineOfflineForLiveTerminal,
@@ -13,7 +14,8 @@ import { useLaunchInputs } from '../client/use-launch-inputs'
 import {
   AUTO,
   allConnectorModelLabel,
-  allConnectorModelOptions,
+  modelOptions as agentModelOptions,
+  encodeModelPick,
   decodeModelPick,
   effortOptionsForModel,
   ISSUE_AGENT_KINDS,
@@ -41,7 +43,7 @@ import { PressableScale } from './PressableScale'
 type Picker = 'agent' | 'model' | 'effort' | 'machine' | null
 
 /** Native Where/How controls shared by task creation and deferred task launch. */
-export function LaunchConfigurationFields({
+export const LaunchConfigurationFields = observer(function LaunchConfigurationFields({
   repoPath,
   value,
   onChange,
@@ -57,10 +59,8 @@ export function LaunchConfigurationFields({
   const store = useLaunchInputs(repoPath)
   const [fallback, setFallback] = useState<Picker>(null)
   const repo = store.repo
-  const machines = useMemo(
-    () => (repo ? machinesForRepoOrClone(repo, store.machines) : []),
-    [repo, store.machines],
-  )
+  const machines = (
+    () => (repo ? machinesForRepoOrClone(repo, store.machines) : []))()
   // An unpinned launch is validated by the server's own authority/default
   // catalog. Never substitute the first eligible repo machine: it may expose a
   // different harness or model set than the host that validates the spawn.
@@ -72,7 +72,7 @@ export function LaunchConfigurationFields({
   const { served } = useHarnessDescriptors<MobileTrpc>(
     value.machineId ? (value.machineId as MachineId) : undefined,
   )
-  const machineOptions = useMemo<LaunchMachineOption[]>(() => {
+  const machineOptions = (() => {
     const explicit = machines.map((machine) => {
       const rejection = agentCapabilityRejection(machine, value.agentKind)
       const reason =
@@ -94,7 +94,7 @@ export function LaunchConfigurationFields({
       autoLaunchMachineOption(explicit, issueAgentLabel(value.agentKind, served)),
       ...explicit,
     ]
-  }, [machines, value.agentKind, served])
+  })()
   const plan = useMemo(
     () => normalizeLaunchConfiguration(value, catalog, machineOptions, catalogStatus),
     [catalog, catalogStatus, machineOptions, value],
@@ -123,13 +123,14 @@ export function LaunchConfigurationFields({
       label: issueAgentLabel(kind, served),
     })),
   ]
+  const liveModels = catalog[effective.agentKind]
   const modelOptions = useMemo<NativePickerOption[]>(() => {
     if (!hasLiveAgentCatalog) return [{ value: AUTO, label: 'Auto' }]
-    const group = issueAgentLabel(effective.agentKind, served)
-    return allConnectorModelOptions(catalog, served)
-      .filter((option) => option.value === AUTO || option.group === group)
-      .map(({ value: optionValue, label }) => ({ value: optionValue, label }))
-  }, [catalog, effective.agentKind, hasLiveAgentCatalog, served])
+    return agentModelOptions(effective.agentKind, liveModels, served)
+      .map(({ value: optionValue, label }) => ({
+        value: optionValue === AUTO ? AUTO : encodeModelPick(effective.agentKind, optionValue), label,
+      }))
+  }, [liveModels, effective.agentKind, hasLiveAgentCatalog, served])
   const decoded = decodeModelPick(effective.modelPick)
   const effortOptions = hasLiveAgentCatalog
     ? effortOptionsForModel(
@@ -248,7 +249,7 @@ export function LaunchConfigurationFields({
       )}
     </>
   )
-}
+})
 
 const styles = StyleSheet.create({
   group: {

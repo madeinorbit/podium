@@ -1,20 +1,19 @@
+import { observer } from 'mobx-react-lite'
+import { useMobilePool } from '../client/mobile-pool'
+import type { SessionModel } from '@podium/client-graph/models'
 import { isFinished } from '@podium/model/browser'
 import { useHarnessDescriptors } from '@podium/client-core/react'
 import type { IssueViewModel } from '@podium/client-core/replica'
 import type { SessionView } from '@podium/client-core/session-values'
-import {
-  isSessionWorking,
-  type MissionProgress,
-  missionCrewLabel,
-  sessionNeedsHuman,
-} from '@podium/client-core/values'
+import { type MissionProgress, missionCrewLabel } from '@podium/client-core/values'
 import { asIssueId, type SessionId } from '@podium/model'
 import { issueDisplayRef } from '@podium/protocol'
 import * as Haptics from 'expo-haptics'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { LOADING } from '@podium/client-graph/worklist/rollup'
 import { StyleSheet, Text, View } from 'react-native'
-import { useMissionScreenData, useStoreActions } from '../client/hooks'
+import { useMissionOpening, useStoreActions } from '../client/hooks'
 import type { MobileTrpc } from '../client/trpc'
 import { ActionSheet, type SheetAction } from '../components/ActionSheet'
 import { HarnessChip } from '../components/AgentMark'
@@ -52,7 +51,11 @@ import { color, font, mono, monoLabel, space } from '../theme/theme'
  * dismissal, focus containment, and keyboard behavior.
  */
 
-export function MissionScreen() {
+const NO_SESSIONS: readonly SessionView[] = []
+const NO_PROGRESS: MissionProgress = { total: 0, done: 0, run: 0, review: 0, stall: 0, block: 0, wait: 0 }
+
+export const MissionScreen = observer(function MissionScreen() {
+  const pool = useMobilePool()
   const params = useLocalSearchParams<{
     missionId: string | string[]
     sessionId?: string | string[]
@@ -65,8 +68,12 @@ export function MissionScreen() {
   // The mission is the whole subtree above and below the selected task, exactly
   // as the desktop resolves it — open a child from a notification and you land
   // on the same deck the sidebar would have given you.
-  const { root, issues, sessions, missionSessions, progress, resolved } =
-    useMissionScreenData(selectedId)
+  const { screen, resolved } = useMissionOpening(selectedId)
+  const ready = resolved && screen?.ready === true
+  const rootValue = ready ? screen.reader.issue(screen.rootId) : undefined
+  const root = rootValue && rootValue !== LOADING ? rootValue : undefined
+  const missionSessions = ready ? (screen.crew as unknown as readonly SessionView[]) : NO_SESSIONS
+  const progress = ready ? screen.progress : NO_PROGRESS
 
   const requestedSessionId = Array.isArray(params.sessionId)
     ? params.sessionId[0]
@@ -84,7 +91,7 @@ export function MissionScreen() {
   // An explicit pick from the deck outranks the automatic one, but only while it
   // still names a session on THIS mission — a mission you return to hours later
   // must not open on an agent that has since been archived.
-  const auto = useMemo(() => mostRelevantSession(missionSessions), [missionSessions])
+  const auto = mostRelevantSession(missionSessions)
   const current =
     missionSessions.find((s) => s.sessionId === pinnedSessionId) ??
     missionSessions.find((s) => s.sessionId === auto?.sessionId) ??
@@ -92,15 +99,18 @@ export function MissionScreen() {
   useEffect(() => {
     if (requestedSessionId) setPinnedSessionId(requestedSessionId as SessionId)
   }, [requestedSessionId])
-  const currentIssue = useMemo(
-    () => issues.find((i) => i.id === current?.issueId) ?? root,
-    [current?.issueId, issues, root],
-  )
+  // The header names the task the shown session works on, when it is one of
+  // this mission's members; otherwise the mission itself.
+  const currentValue =
+    ready && current?.issueId && screen.members.has(current.issueId)
+      ? screen.reader.issue(current.issueId)
+      : undefined
+  const currentIssue = currentValue && currentValue !== LOADING ? currentValue : root
   const headerIssue = currentIssue ?? root
 
-  const attention = missionSessions.filter(sessionNeedsHuman).length
-  const live = missionSessions.filter((s) => !s.archived && s.status !== 'exited').length
-  const working = missionSessions.filter(isSessionWorking).length
+  const attention = missionSessions.filter((s) => (s as SessionModel).asking).length
+  const live = missionSessions.filter((s) => (s as SessionModel).open).length
+  const working = missionSessions.filter((s) => (s as SessionModel).executing).length
 
   const openSession = useCallback((session: SessionView) => {
     setPinnedSessionId(session.sessionId)
@@ -234,9 +244,8 @@ export function MissionScreen() {
       </BootstrapCrossfade>
 
       <TaskSheet
+        pool={pool}
         issue={peek}
-        issues={issues}
-        sessions={sessions}
         onClose={() => setPeek(null)}
         onOpenSession={(session) => {
           setPeek(null)
@@ -269,7 +278,7 @@ export function MissionScreen() {
       ) : null}
     </Screen>
   )
-}
+})
 
 function MissionBody({
   current,

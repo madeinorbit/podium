@@ -1,4 +1,4 @@
-import { referenceState } from '@podium/client-graph/diagnostics/reference-state'
+import { referenceState } from '../../../../tests/worklist/diagnostics/reference-state'
 import type { ClientRuntime } from '@podium/client-core/engine'
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider, useStoreHandle } from '@podium/client-core/react'
@@ -7,7 +7,7 @@ import { createMemoryRouterWindow } from '@podium/client-core/router'
 import type { SessionCardModel } from '@podium/client-core/values'
 import type { MobxPool } from '@podium/client-graph'
 import { chatContextReadStats } from '@podium/client-graph/chat-context'
-import { noticeFixture } from '@podium/client-graph/diagnostics/notice-fixture'
+import { noticeFixture } from '../../../../tests/worklist/diagnostics/notice-fixture'
 import {
   MOBILE_SESSION_ENTITIES,
   MOBILE_SESSION_SOURCE_KEY,
@@ -434,41 +434,8 @@ async function mount(
   }
 }
 
-it('opens a conversation with zero mention reads, then matches the accepted reference and open-sheet catalogs', async () => {
-  // Recorded after the accepted OFF/ON control passed at b4d0134f17.
-  const expected = {
-    issue: { id: 'synthetic-1', title: 'Synthetic task 1' },
-    issues: [
-      'synthetic-0',
-      'synthetic-1',
-      'synthetic-10',
-      'synthetic-11',
-      'synthetic-2',
-      'synthetic-3',
-      'synthetic-4',
-      'synthetic-5',
-      'synthetic-6',
-      'synthetic-7',
-      'synthetic-8',
-      'synthetic-9',
-    ],
-    sessions: [
-      'synthetic-guest-0',
-      'synthetic-guest-1',
-      'synthetic-session-0',
-      'synthetic-session-1',
-      'synthetic-session-10',
-      'synthetic-session-11',
-      'synthetic-session-2',
-      'synthetic-session-3',
-      'synthetic-session-4',
-      'synthetic-session-5',
-      'synthetic-session-6',
-      'synthetic-session-7',
-      'synthetic-session-8',
-      'synthetic-session-9',
-    ],
-  }
+it('opens the addressed conversation inspector without either catalog', async () => {
+  const expected = { id: 'synthetic-1', title: 'Synthetic task 1' }
   const enabled = await mount('conversation')
   const counts = chatContextReadStats(enabled.pool())
   expect(counts).toEqual({
@@ -479,14 +446,15 @@ it('opens a conversation with zero mention reads, then matches the accepted refe
   })
   await act(async () => seams.transcriptInputs.at(-1)!.onRefPress!('SYN-1001'))
   await waitFor(() => expect(seams.sheet?.issue?.id).toBe('synthetic-1'))
-  expect({
-    issue: { id: seams.sheet!.issue!.id, title: seams.sheet!.issue!.title },
-    issues: seams.sheet!.issues.map((row) => row.id),
-    sessions: seams.sheet!.sessions.map((row) => row.sessionId),
-  }).toEqual(expected)
-  expect(counts.mentionBuilds).toBeGreaterThan(0)
-  expect(counts.mentionIssueReads).toBeGreaterThan(0)
-  expect(counts.referenceSessionReads).toBeGreaterThan(0)
+  expect({ id: seams.sheet!.issue!.id, title: seams.sheet!.issue!.title }).toEqual(expected)
+  expect('issues' in seams.sheet!).toBe(false)
+  expect('sessions' in seams.sheet!).toBe(false)
+  expect(counts).toEqual({
+    mentionBuilds: 0,
+    mentionIssueReads: 0,
+    referenceBuilds: 0,
+    referenceSessionReads: 0,
+  })
   await act(async () => seams.sheet!.onClose())
   const closedCounts = { ...counts }
   await act(async () =>
@@ -518,6 +486,13 @@ it('resolves a cold terminal reference without building either conversation cata
 
 it('renders the same six phone readers through real late attachment with no React errors', async () => {
   const enabled = await mount()
+  const roster = () => {
+    const screen = enabled.view.getByRole('heading', { name: 'Agents' }).closest('section')!
+    return [...screen.querySelectorAll('[data-session]')].map((row) => row.getAttribute('data-session'))
+  }
+  expect(roster()[0]).toBe('synthetic-session-1')
+  // 54fc47e122 enlarged the initial list batch; the snapshot now includes
+  // the full roster while the assertions keep draft recency live.
   expect(rendered(enabled.view.container)).toMatchSnapshot('last green pilot-ON session readers')
   expect(enabled.errors).toEqual([])
   expect(enabled.seen[0]).toBeNull()
@@ -528,6 +503,18 @@ it('renders the same six phone readers through real late attachment with no Reac
     initialGeometry: { cols: 80, rows: 24 },
   })
   expect(seams.nativeInputs.at(-1)).toMatchObject({ spawnPending: false, cols: 80, rows: 24 })
+  await act(async () =>
+    enabled.data.patch('session', 'synthetic-session-2', {
+      draftUpdatedAt: '2026-10-03T00:02:00Z',
+    }),
+  )
+  await waitFor(() =>
+    expect(roster().slice(0, 2)).toEqual(['synthetic-session-2', 'synthetic-session-1']),
+  )
+  await act(async () =>
+    enabled.data.patch('session', 'synthetic-session-2', { draftUpdatedAt: undefined }),
+  )
+  await waitFor(() => expect(roster()[0]).toBe('synthetic-session-1'))
 })
 
 it('updates conversation ports without a whole-record store or whole-kind reads', async () => {

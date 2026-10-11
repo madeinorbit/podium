@@ -2294,7 +2294,6 @@ html[data-density="balanced"] .header-machine-meters > .header-readout {
    spinner runs on, which is what licenses motion here at all (DESIGN §5). */
 .cmdk-field-spinner {
   flex: none;
-  color: var(--text-dim);
 }
 .cmdk-list {
   min-height: 0;
@@ -2524,6 +2523,7 @@ html[data-density="balanced"] .header-machine-meters > .header-readout {
 /* Folded, the rail is rigid — it was a `0 0 58px` child of the row before this
    wrapper existed, and a rail that can be squeezed to 40px is not a rail. */
 .sidebar-shell[data-sidebar-shell="folded"] {
+  width: 58px;
   flex: none;
 }
 /* CLIP, DON'T SQUEEZE. While the width is being driven, the column inside must
@@ -2646,6 +2646,10 @@ html[data-density="balanced"] .header-machine-meters > .header-readout {
      not paint over it (#41, POD-1178). */
   z-index: 10;
   display: flex;
+  /* Flex basis alone leaves the shell sizing from the rail's labels. Keep the
+     settled rail and the fold ghost at the same explicit width. */
+  width: 58px;
+  min-width: 0;
   flex: 0 0 58px;
   min-height: 0;
   flex-direction: column;
@@ -3808,6 +3812,8 @@ html[data-setup-only="true"] [data-testid="update-panel"] {
   background: var(--card);
   box-shadow: 0 14px 30px -18px var(--chat-shadow);
   pointer-events: auto;
+  /* Clicking the shelf scrolls the feed back to the prompt it carries. */
+  cursor: pointer;
   /* THE BRIEF'S LINE BOX, PUBLISHED WHERE THE SIDE COLUMN CAN SEE IT (POD-1213).
      The time stamps the words but lives in a different column from them, and the
      two were only ever aligned at their TOPS — a 23px line box beside an 11px
@@ -4094,7 +4100,7 @@ html[data-density="compact"] .brief-shelf {
 }
 /* The first mark sits at the top of the mounted window, where the air above it
    would only pad the scrollport. */
-.transcript-daymark:first-child {
+.feed-column > .transcript-daymark:first-child {
   margin-top: 2px;
 }
 
@@ -6435,12 +6441,8 @@ html[data-density="compact"] .brief-shelf {
   gap: 11px;
   min-width: 0;
 }
-/* THE MARK IS BIG HERE (POD-993 round 2). It used to sit in a 13px cell, which
-   is the size of a glyph in a mono line — and it is not a glyph, it is the one
-   object in the window a reader watches while waiting. At a 22px cell the wave
-   travelling down the dots is actually separable and the whole thing reads as
-   the system thinking rather than as a smudge. The other marks keep the cell
-   they had; only the tail needed the room. */
+/* The feed gives the tetrahedron a full 24px square; compact rows keep their
+   smaller marks. Reserve its width so it cannot crowd the label. */
 .feed-tail-mark {
   display: flex;
   flex: none;
@@ -6451,7 +6453,7 @@ html[data-density="compact"] .brief-shelf {
 }
 .feed-tail[data-tail="working"] .feed-tail-mark,
 .feed-tail[data-tail="sending"] .feed-tail-mark {
-  width: 16px;
+  width: 24px;
 }
 .feed-tail-dot {
   width: 5px;
@@ -10557,6 +10559,16 @@ button.waterfall-fold:hover {
 .waterfall-offscreen:hover {
   background: var(--muted);
   color: var(--text-strong);
+}
+/* The clock leaf changes only the open final stretch; retained segments keep
+   their coordinates and are scaled inside a growing live bar. */
+.waterfall-seg[data-live-tail] {
+  width: calc(100% - var(--waterfall-segment-start) * var(--waterfall-duration-ratio, 1)) !important;
+}
+.waterfall-offscreen[hidden],
+[data-waterfall-bar][hidden],
+.waterfall-now-line[hidden] {
+  display: none;
 }
 .waterfall-session-bar {
   position: absolute;

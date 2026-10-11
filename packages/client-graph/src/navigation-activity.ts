@@ -1,3 +1,4 @@
+import { omitGone } from './lookup'
 import { cachedKey } from './cached'
 import { MISSION_SCHEMA } from './mission-schema'
 import type { MobxPool } from './pool'
@@ -29,20 +30,13 @@ export function createNavigationActivity(pool: MobxPool): NavigationActivity {
   const seats = sessionSeats(pool)
   /** A session's stamp read from its row: the declared summary, else the row. */
   const rowStamp = (sessionId: string): Loaded<string> => {
-    let session = pool.row('session', sessionId, 'summary')
-    if (session && session !== LOADING && !Object.hasOwn(session, 'lastActiveAt')) {
-      session = pool.row('session', sessionId)
-    }
-    if (session === LOADING) return LOADING
-    return (session as { lastActiveAt?: string } | undefined)?.lastActiveAt || undefined
+    try { return pool.sessionObject(sessionId).lastActivity || undefined }
+    catch (error) { if (error === LOADING) return LOADING; throw error }
   }
-  /** An archived session's stamp from its shared seat: a read marker on it
-   * changes its row, never the history maximum. */
+  /** The shared scalar stamp ignores a read marker on an archived sender. */
   const retiredStamp = (sessionId: string): Loaded<string> => {
-    const seat = seats.seat(sessionId)
-    if (seat === LOADING || seat === undefined) return seat
-    if (seat.seat !== 'retired' || !seat.stamped) return rowStamp(sessionId)
-    return seat.lastActiveAt || undefined
+    try { return pool.sessionObject(sessionId).lastActivity || undefined }
+    catch (error) { if (error === LOADING) return LOADING; throw error }
   }
   const history = cachedKey('NavigationActivity', 'history', (id): Loaded<string> => {
     const partition = seats.partition(MISSION_SCHEMA.members.sessions, id)
@@ -58,11 +52,11 @@ export function createNavigationActivity(pool: MobxPool): NavigationActivity {
   })
   /** The issue's own stamp; undefined when the issue is unknown (its subtree is not read). */
   const own = cachedKey('NavigationActivity', 'own', (id): Loaded<{ at: string | undefined }> => {
-    let issue = pool.row('issue', id, 'summary')
+    let issue = omitGone(pool.row('issue', id, 'summary'))
     if (issue && issue !== LOADING && !Object.hasOwn(issue, 'updatedAt'))
-      issue = pool.row('issue', id)
+      issue = omitGone(pool.row('issue', id))
     if (issue === LOADING || issue === undefined) return issue
-    let latest: string | undefined = (issue as { updatedAt: string }).updatedAt
+    let latest: string | undefined = pool.issueObject(id).updatedAt
     const partition = seats.partition(MISSION_SCHEMA.members.sessions, id)
     if (partition === LOADING) return LOADING
     // Seated sessions heartbeat: their stamps are read here, with the issue.

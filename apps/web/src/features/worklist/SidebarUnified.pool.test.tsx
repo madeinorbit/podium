@@ -1,10 +1,11 @@
+import { refreshClocks } from '@podium/mobx-helpers'
 import { sidebarView } from '@podium/client-graph/worklist/sidebar'
-import { referenceState } from '@podium/client-graph/diagnostics/reference-state'
+import { referenceState } from '../../../../../tests/worklist/diagnostics/reference-state'
 import type { ClientRuntime } from '@podium/client-core/engine'
 import { beginSwitch } from '@podium/client-core/perf'
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider, useStoreHandle } from '@podium/client-core/react'
-import { worklistSlice } from '@podium/client-graph/diagnostics/reference/worklist'
+import { worklistSlice } from '../../../../../tests/worklist/diagnostics/reference/worklist'
 import { sessionUserStateRowId } from '@podium/model'
 import {
   asIssueId,
@@ -18,7 +19,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CommandPalette } from '@/app/CommandPalette'
 import { attachWorklistPool, useWorklistPool } from '@/app/store-worklist-pool'
 import { ConfirmProvider } from '@/lib/hooks/use-confirm'
-import { expectPoolOutput } from '../../../../../packages/worklist-proto/harness/src/oracle/pool-output'
+import { expectPoolOutput } from '../../../../../tests/worklist/harness/src/oracle/pool-output'
 import { createSidebarFixture } from '../../../test/sidebar-fixture'
 import { SidebarRail } from './SidebarRail'
 import { SidebarUnified } from './SidebarUnified'
@@ -42,34 +43,30 @@ vi.mock('./UnifiedWorktreeRow', async (importOriginal) => {
     ...original,
     UnifiedWorktreeRow: (props: Parameters<typeof original.UnifiedWorktreeRow>[0]) => {
       useLayoutEffect(() => {
-        const path = props.row.worktree.path
+        const path = (props.model?.worktree ?? props.row!.worktree).path
         mode.worktrees.set(path, {
           onSelect: props.onSelect,
           onSelectPanel: props.onSelectPanel,
           commits: (mode.worktrees.get(path)?.commits ?? 0) + 1,
         })
       })
-      return original.UnifiedWorktreeRow(props)
+      return <original.UnifiedWorktreeRow {...props} />
     },
   }
 })
 
-vi.mock('./UnifiedIssueRow', async (importOriginal) => {
-  const original = await importOriginal<typeof import('./UnifiedIssueRow')>()
-  const React = await import('react')
-  const { memo, useLayoutEffect } = React
-  const Counted = memo((props: Parameters<typeof original.UnifiedIssueRow>[0]) => {
-    // Props carry the issue model under different keys depending on the caller.
-    const record = props as unknown as Record<string, unknown>
-    const row = record['row'] as { issue?: { id: string } } | undefined
-    const issue = (record['issue'] as { id: string } | undefined) ?? row?.issue
-    const id = issue?.id ?? (record['issueId'] as string | undefined)
+// Count the actual rendered shell: a companion now updates inside its observer,
+// so a wrapper around the old copied-props boundary no longer sees those renders.
+vi.mock('./WorkRowShell', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./WorkRowShell')>()
+  const { useLayoutEffect } = await import('react')
+  return { ...original, WorkRowShell: (props: Parameters<typeof original.WorkRowShell>[0]) => {
+    const id = props.domMark
     useLayoutEffect(() => {
       if (id) mode.commits.set(id, (mode.commits.get(id) ?? 0) + 1)
     })
-    return React.createElement(original.UnifiedIssueRow, props)
-  })
-  return { ...original, UnifiedIssueRow: Counted }
+    return <original.WorkRowShell {...props} />
+  } }
 })
 vi.mock('./sidebar-common', async (importOriginal) => {
   const original = await importOriginal<typeof import('./sidebar-common')>()
@@ -87,10 +84,12 @@ vi.mock('./sidebar-common', async (importOriginal) => {
 vi.mock('./work-folds', async (importOriginal) => {
   const original = await importOriginal<typeof import('./work-folds')>()
   const { useLayoutEffect } = await import('react')
+  const { observer } = await import('@podium/client-graph/react')
   const CountedFolded = (props: Parameters<typeof original.FoldedWorkRow>[0]) => {
     const record = props as unknown as Record<string, unknown>
     const row = record['row'] as { issue?: { id: string } } | undefined
-    const issue = (record['issue'] as { id: string } | undefined) ?? row?.issue
+    const model = record['model'] as { issue?: { id: string } } | undefined
+    const issue = model?.issue ?? (record['issue'] as { id: string } | undefined) ?? row?.issue
     const session = record['session'] as { sessionId: string } | undefined
     const id = issue?.id ?? session?.sessionId
     useLayoutEffect(() => {
@@ -98,7 +97,7 @@ vi.mock('./work-folds', async (importOriginal) => {
     })
     return original.FoldedWorkRow(props)
   }
-  return { ...original, FoldedWorkRow: CountedFolded }
+  return { ...original, FoldedWorkRow: CountedFolded, WorklistFoldedRow: observer(CountedFolded) }
 })
 vi.mock('@/features/mobile-handoff/MobilePromoCard', () => ({ MobilePromoCard: () => null }))
 
@@ -189,8 +188,7 @@ async function advanceClock(byMs: number) {
   const now = referenceState(runtime).coarseNow + byMs
   await act(async () => {
     vi.setSystemTime(now)
-    const clockPublisher = runtime as unknown as { apply(patch: { coarseNow: number }): void }
-    clockPublisher.apply({ coarseNow: now })
+    refreshClocks()
   })
 }
 
@@ -200,25 +198,23 @@ afterEach(() => {
 })
 
 describe('real sidebar pool cutover', () => {
-  it('reuses visited group rows without reading hidden changes or rebuilding an unchanged reveal', async () => {
+  it('retires collapsed group rows and reveals current data on expansion', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(NOW)
     const fixture = await mount('pool')
     const row = document.querySelector('[data-issue-row="synthetic-11"]')!
     const group = row.closest('[data-testid="project-group"]')!
     const button = group.querySelector('[data-testid="project-group-label"]')!
-    const panel = group.querySelector<HTMLElement>('[data-testid="project-group-rows"]')!
-    const guest = group.querySelector('[data-session="synthetic-guest-0"]')!
     const reads = vi.spyOn(sidebarView(pool!), 'row')
     const trees = vi.spyOn(sidebarView(pool!), 'worktree')
     try {
       await act(async () => {
         fireEvent.click(button)
       })
-      await waitFor(() => expect(panel.style.display).toBe('none'))
-      expect(panel.getAttribute('inert')).not.toBeNull()
-      expect(panel.getAttribute('aria-hidden')).toBe('true')
-      expect(group.querySelector('[data-issue-row="synthetic-11"]')).toBe(row)
+      await waitFor(() =>
+        expect(group.querySelector('[data-testid="project-group-rows"]')).toBeNull(),
+      )
+      expect(row.isConnected).toBe(false)
       reads.mockClear()
       trees.mockClear()
       mode.commits.clear()
@@ -229,31 +225,27 @@ describe('real sidebar pool cutover', () => {
       await advanceClock(60_000)
       expect(reads.mock.calls.filter(([id]) => id === 'synthetic-11')).toEqual([])
       expect(trees.mock.calls.filter(([path]) => path === '/synthetic/project/guests')).toEqual([])
-      expect(mode.commits.get('synthetic-11')).toBeUndefined()
-      expect(mode.commits.get('synthetic-guest-0')).toBeUndefined()
       await act(async () => {
         fireEvent.click(button)
       })
-      expect(panel.style.display).toBe('')
-      expect(panel.getAttribute('inert')).toBeNull()
-      expect(group.querySelector('[data-issue-row="synthetic-11"]')).toBe(row)
-      expect(row.textContent).toContain('Changed while folded')
-      expect(group.querySelector('[data-session="synthetic-guest-0"]')).toBe(guest)
-      expect(guest.textContent).toContain('Guest changed while folded')
-      // An unchanged reveal must also preserve the physical row, rather than
-      // hiding a repeated mount behind a fast test machine.
+      await waitFor(() =>
+        expect(group.querySelector('[data-issue-row="synthetic-11"]')?.textContent).toContain(
+          'Changed while folded',
+        ),
+      )
+      expect(group.querySelector('[data-session="synthetic-guest-0"]')!.textContent).toContain(
+        'Guest changed while folded',
+      )
       await act(async () => {
         fireEvent.click(button)
       })
-      await waitFor(() => expect(panel.style.display).toBe('none'))
-      reads.mockClear()
-      mode.commits.clear()
+      await waitFor(() => expect(group.querySelector('[data-issue-row="synthetic-11"]')).toBeNull())
       await act(async () => {
         fireEvent.click(button)
       })
-      expect(group.querySelector('[data-issue-row="synthetic-11"]')).toBe(row)
-      expect(reads.mock.calls.filter(([id]) => id === 'synthetic-11')).toEqual([])
-      expect(mode.commits.get('synthetic-11')).toBeUndefined()
+      expect(group.querySelector('[data-issue-row="synthetic-11"]')?.textContent).toContain(
+        'Changed while folded',
+      )
     } finally {
       reads.mockRestore()
       trees.mockRestore()

@@ -1,14 +1,15 @@
-import { referenceState } from '@podium/client-graph/diagnostics/reference-state'
+import { omitGone } from '@podium/client-graph/lookup'
+import { referenceState } from '../../../tests/worklist/diagnostics/reference-state'
 import type { ClientRuntime } from '@podium/client-core/engine'
 
-import { allIssueViewModels } from '@podium/client-graph/diagnostics/reference/issue-view-models'
+import { allIssueViewModels } from '../../../tests/worklist/diagnostics/reference/issue-view-models'
 import type { MobxPool } from '@podium/client-graph'
 import {
   boardSnapshot,
   compareBoardValues,
   explorerSnapshot,
   readBoardSnapshot,
-} from '@podium/client-graph/diagnostics/issue-board-check'
+} from '../../../tests/worklist/diagnostics/issue-board-check'
 import type {
   BoardOptions,
   BoardSnapshotData,
@@ -81,7 +82,7 @@ export function checkExplorer(
     byId: new Map(issues.map((row) => [row.id, row])),
     total: EXPLORER_TABS.reduce((n, entry) => n + (entry.id === 'needs' ? 0 : counts[entry.id]), 0),
   }
-  const actual = pool.row('issueExplorerModel', JSON.stringify({ tab: pickedTab, query }))
+  const actual = omitGone(pool.row('issueExplorerModel', JSON.stringify({ tab: pickedTab, query })))
   return !actual || typeof actual === 'symbol'
     ? { differences: 0, pending: 1, first: null }
     : compareBoardValues(explorerSnapshot(expected), explorerSnapshot(actual))

@@ -12,8 +12,8 @@ import { machinePathKey } from '@podium/model/browser'
  * phone's 11k rows were cold, each linked at attach), and kept plain twins
  * and summaries for the cold ones (POD-5417 finding 14). Now this reader
  * stores nothing per row: a read answers from the index, and observes one
- * atom for the slot it read, made on that first read inside a derivation and
- * dropped when no derivation observes it ("observable on first access",
+ * atom and a lazy ID-list field for the slot it read, made on first demand and
+ * dropped when no derivation observes them ("observable on first access",
  * applied to the relations themselves). A bucket therefore holds its hot and
  * cold members alike with no seeding step and no copy; a slot nobody reads
  * costs nothing.
@@ -29,13 +29,13 @@ import { machinePathKey } from '@podium/model/browser'
  *
  * THE READER. `one` = the forward slot + the target's presence (the caller's
  * tracked presence, or the `alsoRoots` union); `many` = the bucket's members,
- * unordered (M3 F1), tracked when iterated; `size` = the bucket's size;
+ * unordered (M3 F1), as a shallow-equal lazy list; `size` = the bucket's size;
  * `subset` = a declared subset's members. Derivations resolve every relation
  * through this reader and never themselves.
  */
 
-import { createDemandAtoms } from '@podium/mobx-helpers'
-import { observable } from 'mobx'
+import { createDemandAtoms, lazy } from '@podium/mobx-helpers'
+import { compareShallow, observable } from 'mobx'
 import { debugName } from './debug-name'
 import { relationRef } from './shared/links'
 import type { RelationDelta, RelationQueries } from './shared/relation-index'
@@ -74,17 +74,20 @@ export interface PoolRelationsOptions {
 }
 
 const NONE: ReadonlySet<string> = Object.freeze(new Set<string>())
+const EMPTY_IDS: readonly string[] = Object.freeze([])
 
-/** A slot's members, tracked when read: iterating one observes its atom. */
-class TrackedIds implements Iterable<string> {
+/** One demand-scoped list field for an indexed relation slot. Models and
+ * unloaded records both use IDs here; payload changes cannot change the list. */
+class RelationList {
   constructor(
     private readonly read: () => ReadonlySet<string>,
     private readonly observe: () => void,
   ) {}
 
-  [Symbol.iterator](): Iterator<string> {
+  @lazy({ equals: compareShallow })
+  get ids(): readonly string[] {
     this.observe()
-    return this.read()[Symbol.iterator]()
+    return [...this.read()]
   }
 }
 
@@ -93,8 +96,12 @@ export class PoolRelations implements RelationReader, RelationMaintenance {
   private readonly index: () => RelationQueries
   private readonly present: (entity: EntityName, id: string) => boolean
   private readonly onBucket: (collection: string, target: string, member: string, added: boolean) => void
-  /** One atom per slot a derivation has read, while observed. */
-  private readonly atoms = createDemandAtoms<string>((key) => debugName(() => `pool.relation.${key}`) ?? 'Atom')
+  /** List holders and atoms belong to the same demand-scoped slot index. */
+  private readonly lists = new Map<string, RelationList>()
+  private readonly atoms = createDemandAtoms<string>(
+    (key) => debugName(() => `pool.relation.${key}`) ?? 'Atom',
+    { onUnobserved: (key) => this.lists.delete(key) },
+  )
   /** Collections by name, and which outgoing links are many-valued (`from.relation`). */
   private readonly collections = new Set<string>()
   private readonly singles = new Set<string>()
@@ -134,10 +141,9 @@ export class PoolRelations implements RelationReader, RelationMaintenance {
     return this.present(to, target) ? target : null
   }
 
-  many(from: EntityName, id: string, relation: string): Iterable<string> {
+  many(from: EntityName, id: string, relation: string): readonly string[] {
     const slot = this.slot(from, id, relation)
-    this.observe(slot.key)
-    return new TrackedIds(slot.read, () => this.observe(slot.key))
+    return this.list(slot.key, slot.read)
   }
 
   size(from: EntityName, id: string, relation: string): number {
@@ -146,7 +152,7 @@ export class PoolRelations implements RelationReader, RelationMaintenance {
     return slot.read().size
   }
 
-  subset(from: EntityName, id: string, relation: string, subset: string): Iterable<string> {
+  subset(from: EntityName, id: string, relation: string, subset: string): readonly string[] {
     id = machinePathKey(id)
     const key = `${from}.${relation}`
     if (!this.collections.has(key)) {
@@ -154,10 +160,14 @@ export class PoolRelations implements RelationReader, RelationMaintenance {
       throw new Error(`[pool] ${from}.${relation} is single-valued; read it with one()`)
     }
     const slot = `s:${key}.${subset}:${id}`
-    this.observe(slot)
-    const read = () => this.index().subset(from, id, relation, subset)
-    read()
-    return new TrackedIds(read, () => this.observe(slot))
+    return this.list(slot, () => this.index().subset(from, id, relation, subset))
+  }
+
+  /** A declared subset count borrows its maintained bucket, without a walk. */
+  subsetSize(from: EntityName, id: string, relation: string, subset: string): number {
+    id = machinePathKey(id)
+    this.observe(`s:${from}.${relation}.${subset}:${id}`)
+    return this.index().subset(from, id, relation, subset).size
   }
 
   /**
@@ -226,6 +236,7 @@ export class PoolRelations implements RelationReader, RelationMaintenance {
   clear(): void {
     this.reset()
     this.atoms.clear()
+    this.lists.clear()
   }
 
   // ------------------------------------------------------------------ slots
@@ -239,6 +250,28 @@ export class PoolRelations implements RelationReader, RelationMaintenance {
       throw new Error(`[pool] ${from}.${relation} is single-valued; read it with one()`)
     }
     return { key: `b:${key}:${id}`, read: () => this.index().members(from, id, relation) ?? NONE }
+  }
+
+  /** Slot holders are part of the data-layer index, retained only while
+   * their lazy field observes the slot (including a synchronous action read). */
+  private list(key: string, read: () => ReadonlySet<string>): readonly string[] {
+    // The index already answers an empty membership. Observe its slot so the
+    // first join is live, without allocating a computed for an empty answer.
+    if (read().size === 0) {
+      this.observe(key)
+      return EMPTY_IDS
+    }
+    let list = this.lists.get(key)
+    if (!list) {
+      list = new RelationList(read, () => this.observe(key))
+      this.lists.set(key, list)
+    }
+    try {
+      return list.ids
+    } catch (error) {
+      this.lists.delete(key)
+      throw error
+    }
   }
 
   private spec(from: EntityName, relation: string): void {

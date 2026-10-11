@@ -1,21 +1,21 @@
-import { referenceState } from '@podium/client-graph/diagnostics/reference-state'
+import { referenceState } from '../../../../tests/worklist/diagnostics/reference-state'
 import type { PodiumClientApi } from '@podium/client-core/api'
 import { ClientRuntime } from '@podium/client-core/engine'
 import { asClientPrincipal, type ClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider } from '@podium/client-core/react'
 import { createKernelReplica, createSideCache, memoryStorage } from '@podium/client-core/replica'
 import type { MobxPool } from '@podium/client-graph'
-import { POOL_OWNED_KINDS, screenOptions } from '@podium/client-graph/host'
+import { screenOptions } from '@podium/client-graph/host'
 import * as runtimePool from '@podium/client-graph/runtime-pool'
 import { asUserId } from '@podium/model'
 import { act, StrictMode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildCorpus } from '../../../../packages/worklist-proto/harness/src/fixture'
+import { buildCorpus } from '../../../../tests/worklist/harness/src/fixture'
 import {
   pickTargets,
   ScenarioCache,
-} from '../../../../packages/worklist-proto/shared/src/scenarios'
+} from '../../../../tests/worklist/shared/src/scenarios'
 import { poolBackedScreens } from './pool-screens'
 import { attachWorklistPool, useWorklistPool } from './store-worklist-pool'
 
@@ -112,7 +112,6 @@ describe('StoreProvider owns the sidebar pool', () => {
     expect(create).toHaveBeenCalledTimes(1)
     // Both client transaction kinds belong to the pool.
     expect(create).toHaveBeenCalledExactlyOnceWith(runtime, {
-      owns: POOL_OWNED_KINDS,
       ...screenOptions(poolBackedScreens, runtime!),
     })
     expect(replicaFactory).toHaveBeenCalledTimes(1)
@@ -130,7 +129,9 @@ describe('StoreProvider owns the sidebar pool', () => {
     try {
       render()
       await ready()
-      expect(create.mock.calls[0]?.[1]?.owns).toEqual(POOL_OWNED_KINDS)
+      const attached = create.mock.results[0]!.value
+      expect(attached.transactions.pending.byRow('sessions')).toBeDefined()
+      expect(attached.transactions.pending.byRow('issueProjections')).toBeDefined()
       expect(errors).toEqual([])
     } finally {
       history.replaceState(null, '', previous)

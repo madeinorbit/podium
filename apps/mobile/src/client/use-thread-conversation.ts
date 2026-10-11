@@ -1,72 +1,48 @@
-import { sessionPaneView } from '@podium/client-graph/session-pane'
+import { MobileConversation } from '../lib/mobile-conversation'
+import { here } from '@podium/client-graph/lookup'
+import { MobileChatViewModel } from '../lib/chat-view-model'
 import { hubConnection, PHONE_WARM_CONVERSATIONS } from '@podium/client-core/conversation'
 import { randomUUID } from '@podium/client-core/id'
+import { REPLICA_TRANSCRIPT_ITEM_CAP } from '@podium/client-core/replica'
 import { useConversation, useStoreHandle } from '@podium/client-core/react'
 import { superagentState } from '@podium/client-graph/superagent'
 import { asSessionId, asThreadId, type SessionId } from '@podium/model'
 import { action, observable, reaction } from 'mobx'
-import { useLayoutEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { AppState } from 'react-native'
 import { humanizeSendFailure } from '../lib/send-failure'
-import { superagentTurnChoice, type SuperagentBackend } from '../lib/superagent-backend'
+import { superagentTurnChoice, resolveSuperagentBackend } from '../lib/superagent-backend'
 import { useMobilePool } from './mobile-pool'
 import type { MobileTrpc } from './trpc'
 
 const THREAD_ID = asThreadId('global')
 const CONVERSATION_ID = asSessionId('superagent:global')
-const bindings = new WeakMap<
-  object,
-  {
-    acked: SessionId | undefined
-    cleared: SessionId | undefined
-    backend: SuperagentBackend
-    history: { following: boolean; searching: boolean }
-  }
->()
+class ThreadBinding {
+  @observable accessor acked: SessionId | undefined = undefined
+  @observable accessor cleared: SessionId | undefined = undefined
+}
+// Runtime service identity; only acknowledged routing facts live here.
+const bindings = new WeakMap<object, ThreadBinding>()
 
 /** Thread identity stays stable when its first send learns the headless session. */
-export function useThreadConversation(
-  backend: SuperagentBackend,
-  history: { following: boolean; searching: boolean },
-) {
+export function useThreadConversation() {
   const owner = useStoreHandle<MobileTrpc>()
   const pool = useMobilePool()
   let binding = bindings.get(owner)
-  if (!binding) {
-    binding = observable(
-      {
-        acked: undefined as SessionId | undefined,
-        cleared: undefined as SessionId | undefined,
-        backend,
-        history,
-      },
-      {},
-      { deep: false },
-    )
-    bindings.set(owner, binding)
-  }
+  if (!binding) { binding = new ThreadBinding(); bindings.set(owner, binding) }
   const thread = binding
-  // Backend choice is a host input, read at dispatch; it does not own send state.
-  useLayoutEffect(
-    () =>
-      action(() => {
-        thread.backend = backend
-        thread.history = history
-      })(),
-    [thread, backend, history],
-  )
   const readSid = () => {
     const published = pool ? superagentState(pool).activeSessionId : undefined
     return thread.acked ?? (published === thread.cleared ? undefined : published)
   }
   const conversation = useConversation(
     CONVERSATION_ID,
-    (drafts) => ({
+    (drafts) => new MobileConversation({
       sessionId: CONVERSATION_ID,
-      drafts,
+      drafts: { get: id => pool!.sessionObject(id).messageDraft, set: (id, text) => pool!.sessionObject(id).setMessageDraft(text) },
       headless: true,
       streamSessionId: readSid,
-      readSession: () => (pool ? sessionPaneView(pool).session(readSid()) : undefined),
+      readSession: () => (pool && readSid() ? here(pool.model('session', readSid()!)) : undefined),
       readTurnRunning: () => (pool ? superagentState(pool).active?.turnRunning : undefined),
       initialTurnRunning: pool ? superagentState(pool).active?.turnRunning : false,
       hub: owner.hub,
@@ -86,7 +62,6 @@ export function useThreadConversation(
       transcript: {
         initialLimit: 80,
         pageLimit: 80,
-        retainHistory: () => !thread.history.following || thread.history.searching,
         source: {
           read: (request) => {
             const sid = readSid()
@@ -133,6 +108,7 @@ export function useThreadConversation(
           },
         },
         cache: {
+          maxItems: REPLICA_TRANSCRIPT_ITEM_CAP,
           read: () => {
             const sid = readSid()
             return sid ? owner.replica.transcriptWindow(sid) : undefined
@@ -151,7 +127,7 @@ export function useThreadConversation(
             const ack = await owner.access.trpc.superagent.sendTurn.mutate({
               threadId: THREAD_ID,
               text: turn.wire,
-              ...superagentTurnChoice(thread.backend),
+              ...superagentTurnChoice(resolveSuperagentBackend(pool ? superagentState(pool).active : undefined, turn.backend ?? {})),
             })
             if (ack?.podiumSessionId)
               action(() => {
@@ -165,12 +141,14 @@ export function useThreadConversation(
         interrupt: () =>
           owner.access.trpc.superagent.interruptTurn.mutate({ threadId: THREAD_ID }).then(() => {}),
       },
-    }),
+    }, { collapseContext: true }),
     {
       warmLimit: PHONE_WARM_CONVERSATIONS,
       enabled: pool !== null && !superagentState(pool).loading,
     },
   )
+  const view = useMemo(() => conversation && pool ? new MobileChatViewModel(conversation, pool) : undefined, [conversation, pool])
+  useEffect(() => view?.open(), [view])
   const podiumSid = readSid()
-  return { conversation, podiumSid, binding: thread }
+  return { conversation: view, podiumSid, binding: thread }
 }

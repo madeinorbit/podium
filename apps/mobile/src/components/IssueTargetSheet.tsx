@@ -1,3 +1,4 @@
+import { omitGone } from '@podium/client-graph/lookup'
 import type { IssueViewModel } from '@podium/client-core/replica'
 import type { MobxPool } from '@podium/client-graph/pool'
 import { LOADING } from '@podium/client-graph/worklist/rollup'
@@ -10,6 +11,7 @@ import { useMobilePoolProjection } from '../client/mobile-pool'
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight'
 import { color, font, mono, radius, sans, space } from '../theme/theme'
 import { BottomSheet } from './BottomSheet'
+import { listWindow } from './list-window'
 import { PressableScale } from './PressableScale'
 import { StageGlyph } from './StageGlyph'
 
@@ -81,9 +83,7 @@ export function IssueTargetSheet({
           style={styles.listFrame}
           data={ids}
           keyExtractor={(id) => id}
-          initialNumToRender={14}
-          maxToRenderPerBatch={12}
-          windowSize={7}
+          {...listWindow}
           onEndReached={onEndReached}
           onEndReachedThreshold={0.2}
           scrollEnabled={scrollEnabled}
@@ -113,13 +113,13 @@ function IssueTargetRow({
 }) {
   const read = useCallback(
     (pool: MobxPool): IssueTarget | typeof LOADING | undefined => {
-      const row = pool.row('issue', id, 'summary-fields') as
+      const row = omitGone(pool.row('issue', id, 'summary-fields')) as
         | Pick<IssueViewModel, 'seq' | 'title' | 'stage' | 'repoId'>
         | typeof LOADING
         | undefined
       if (!row || row === LOADING) return row
       const repo = row.repoId
-        ? (pool.row('repo', row.repoId) as { prefix?: string } | typeof LOADING | undefined)
+        ? (omitGone(pool.row('repo', row.repoId)) as { prefix?: string } | typeof LOADING | undefined)
         : undefined
       if (repo === LOADING) return LOADING
       return {

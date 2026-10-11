@@ -60,10 +60,10 @@
       "types": "./src/outbox-recovery-copy.ts",
       "import": "./src/outbox-recovery-copy.ts"
     },
-    "./store": {
-      "@podium/source": "./src/store.ts",
-      "types": "./src/store.ts",
-      "import": "./src/store.ts"
+    "./shallow-equal": {
+      "@podium/source": "./src/shallow-equal.ts",
+      "types": "./src/shallow-equal.ts",
+      "import": "./src/shallow-equal.ts"
     },
     "./values": {
       "@podium/source": "./src/values/index.ts",
@@ -185,6 +185,11 @@
       "types": "./src/live-connection/index.ts",
       "import": "./src/live-connection/index.ts"
     },
+    "./server-follow": {
+      "@podium/source": "./src/live-connection/server-follow.ts",
+      "types": "./src/live-connection/server-follow.ts",
+      "import": "./src/live-connection/server-follow.ts"
+    },
     "./test-support/local-store": {
       "@podium/source": "./test-support/local-store.ts",
       "types": "./test-support/local-store.ts",
@@ -235,6 +240,7 @@
     "@podium/harness": "workspace:*",
     "@podium/logger": "workspace:*",
     "@podium/model": "workspace:*",
+    "@podium/mobx-helpers": "workspace:*",
     "@podium/protocol": "workspace:*",
     "@podium/runtime": "workspace:*",
     "@podium/sync": "workspace:*",

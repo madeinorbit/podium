@@ -1,4 +1,4 @@
-import type { SessionView } from '@podium/client-core/session-values'
+import { observer } from 'mobx-react-lite'
 /**
  * Shared building blocks for the settings sections (P5d, issue #264): the
  * Section/Row layout primitives, the account/provider label helpers, and the
@@ -8,7 +8,7 @@ import type { SessionView } from '@podium/client-core/session-values'
 import {
   type AccountId,
   asAccountId,
-  type MachineId} from '@podium/model/browser'
+} from '@podium/model/browser'
 import type { ApiProvider, HarnessAgent, RoleBackend } from '@podium/runtime'
 import type { JSX } from 'react'
 import { Input } from '@/components/ui/input'
@@ -94,37 +94,8 @@ export function Row({
 }
 
 /** One row from `accounts.list` — a native CLI login or a managed API key. */
-export interface AccountView {
-  id: string
-  provider: string
-  source: 'native' | 'managed'
-  kind?: 'api-key' | 'oauth'
-  harness?: HarnessAgent
-  identity?: string
-  machines?: string[]
-  identityFingerprint?: string
-  status: 'connected' | 'not-configured' | 'unknown'
-  /**
-   * Native Codex only (POD-4750): the machine whose login the viewer's server
-   * AI runs on. Absent when no login is usable for the viewer.
-   *
-   * `lastError` is the background role's last refusal text (POD-4805). It is
-   * present even when no machine could be picked, so Settings says why the
-   * server AI is failing instead of looking fine.
-   */
-  serverAi?: { machineId?: MachineId; machineName?: string; lastError?: string }
-  /** Managed only: 'stored' = the accounts table (Podium injects it, and can drop
-   *  it again); 'legacy' = a pre-hub Settings → API keys value the server has no
-   *  row for, so it cannot be disconnected from here. */
-  credentialSource?: 'stored' | 'legacy'
-  loginRequired?: boolean
-  loginMachines?: { id: MachineId; name: string }[]
-  loginAttempt?: Pick<SessionView, 'sessionId'> &
-    Required<Pick<SessionView, 'machineId' | 'machineName'>> & {
-      status: 'running' | 'refreshing' | 'succeeded' | 'failed'
-      error?: string
-    }
-}
+export type { AccountView } from '@podium/model'
+import type { AccountView } from '@podium/model'
 
 export function providerLabel(p: ApiProvider): string {
   switch (p) {
@@ -288,7 +259,7 @@ export function accountOptions(
  * "Provider backend (API key or local login)"), then model + effort. Includes
  * the billing explainer the spec demands when picking a harness.
  */
-export function RoleBackendEditor({
+export const RoleBackendEditor = observer(function RoleBackendEditor({
   role,
   backend,
   accounts,
@@ -487,4 +458,4 @@ export function RoleBackendEditor({
       )}
     </>
   )
-}
+})

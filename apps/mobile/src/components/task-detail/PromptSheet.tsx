@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { StyleSheet, Text, TextInput, View } from 'react-native'
 import { color, font, leading, monoLabel, radius, sans, space } from '../../theme/theme'
 import { BottomSheet } from '../BottomSheet'
@@ -21,6 +21,7 @@ export function PromptSheet({
   placeholder,
   confirmLabel,
   initialValue = '',
+  preserveEdits = false,
   multiline = true,
   onConfirm,
   onClose,
@@ -32,16 +33,25 @@ export function PromptSheet({
   confirmLabel: string
   /** Seed editable prompts such as Rename; omitted for compose-new prompts. */
   initialValue?: string
+  /** Live record updates may reseed untouched text, but keep the operator's draft. */
+  preserveEdits?: boolean
   multiline?: boolean
   onConfirm: (value: string) => void
   onClose: () => void
 }) {
-  const [value, setValue] = useState('')
+  const [value, setValue] = useState(initialValue)
   // A reopened compose prompt must not carry its prior text; an edit prompt
-  // starts from the current value each time it opens.
-  useEffect(() => {
-    if (visible) setValue(initialValue)
-  }, [initialValue, visible])
+  // starts from the current value each time it opens. Seed synchronously
+  // during render (not in an effect) so the first committed frame already
+  // shows the seeded text: an effect leaves one empty frame that a fast
+  // confirm — autofill, a test driver, a double-tap — can observe and submit.
+  const [seed, setSeed] = useState({ visible, initial: initialValue })
+  if (visible && (!seed.visible || seed.initial !== initialValue)) {
+    setSeed({ visible: true, initial: initialValue })
+    if (!seed.visible || !preserveEdits || value === seed.initial) setValue(initialValue)
+  } else if (visible !== seed.visible) {
+    setSeed({ visible, initial: initialValue })
+  }
 
   return (
     <BottomSheet

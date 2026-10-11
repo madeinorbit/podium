@@ -1,12 +1,15 @@
+import { here } from '@podium/client-graph/lookup'
 import type { IssueViewModel } from '@podium/client-core/replica'
+import { MobileTasksBoard, type MobileTaskIssue } from '@podium/client-graph/mobile-tasks'
+import type { BoardListRow } from '@podium/client-graph/issue-board-schema'
+import { LOADING } from '@podium/client-graph/worklist/rollup'
+import { observer } from 'mobx-react-lite'
 import { ISSUES_DISPLAY_KEY } from '@podium/client-core/ui-state'
 import {
   type BoardFilter,
-  clearChip,
   filterChips,
-  type IssueRow,
   readSharedIssuesDisplay as readMobileTaskDisplay,
-  type TaskProgress,
+  type RankedTaskIssue,
   taskStateWord,
   writeSharedIssuesDisplay as writeMobileTaskDisplay,
 } from '@podium/client-core/values'
@@ -24,7 +27,9 @@ import { issueDisplayRef } from '@podium/protocol'
 import { Stack, useRouter } from 'expo-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Animated, SectionList, StyleSheet, Text, TextInput, View } from 'react-native'
-import { useStoreActions, useTaskScreenData } from '../client/hooks'
+import { listWindow } from '../components/list-window'
+import { useBooting, useStoreActions } from '../client/hooks'
+import { useMobilePool } from '../client/mobile-pool'
 import { useIssueCloseGuard } from '../client/use-issue-close'
 import { ActionSheet } from '../components/ActionSheet'
 import { Icon } from '../components/Icon'
@@ -55,7 +60,8 @@ import { stageColor } from '../theme/stage'
 import { color, font, leading, mono, monoLabel, radius, sans, space, spring } from '../theme/theme'
 
 const usesNativeHeader = process.env.EXPO_OS !== 'web'
-const CLOSED_STATUSES = new Set(['done', 'cancelled', 'duplicate', 'superseded'])
+const NO_CHIPS: ReturnType<typeof filterChips> = []
+const NO_FILTER: BoardFilter = {}
 
 /**
  * THE TASKS TAB — high-level work, plus proposals that need a call [POD-947].
@@ -67,35 +73,18 @@ const CLOSED_STATUSES = new Set(['done', 'cancelled', 'duplicate', 'superseded']
  * This file owns the two things that are genuinely the phone's: what a row looks
  * like at 390pt, and the sticky collapsible section header.
  */
-export function IssuesScreen() {
+export const IssuesScreen = observer(function IssuesScreen() {
   const router = useRouter()
   const store = useStoreActions()
   const hasCloseBlockers = useIssueCloseGuard()
-  const [showDone, setShowDone] = useState(false)
-  /**
-   * Which parents are showing their children — local, exactly as the desktop
-   * board holds it (`IssuesView`'s own `expanded` state). Not replicated
-   * ui-state: expanding an epic is a look, not a preference, and the desk and
-   * the phone are looking at different things at the same moment.
-   */
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
-  const toggleExpanded = useCallback((id: string) => {
-    setExpanded((current) => {
-      const next = new Set(current)
-      if (!next.delete(id)) next.add(id)
-      return next
-    })
-  }, [])
-  const [query, setQuery] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
-  const [filter, setFilter] = useState<BoardFilter>({})
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [rowMenu, setRowMenu] = useState<{
-    issue: IssueViewModel
+    issue: MobileTaskIssue
     kind: 'actions' | 'status'
   } | null>(null)
   const [closeIntent, setCloseIntent] = useState<{
-    issue: IssueViewModel
+    issue: MobileTaskIssue
     reason: IssueCloseReason
   } | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -109,33 +98,30 @@ export function IssuesScreen() {
   const bottomInset = useContentBottomInset()
   const minimizeOnScroll = useMinimizeTabBarOnScroll()
 
-  const effectiveFilter = useMemo<BoardFilter>(
-    () => ({ ...filter, ...(query.trim() ? { text: query } : {}) }),
-    [filter, query],
+  const pool = useMobilePool()
+  const booting = useBooting() || !pool
+  // The board holds the view's options (show done, open parents, filter and
+  // search) and its lists; it is built once per pool.
+  const board = useMemo(
+    () =>
+      pool
+        ? new MobileTasksBoard(pool, {
+            showDone: false,
+            expanded: [],
+            filter: {},
+            ordering: display.ordering,
+            showAgentTasks: display.showAgentTasks,
+          })
+        : null,
+    [pool],
   )
-  const filterShowsDone =
-    effectiveFilter.status === 'closed' ||
-    (effectiveFilter.stage !== undefined && CLOSED_STATUSES.has(effectiveFilter.stage))
-  const options = useMemo(
-    () => ({
-      showDone: showDone || filterShowsDone,
-      expanded: [...expanded],
-      filter: effectiveFilter,
-      ordering: display.ordering,
-      showAgentTasks: display.showAgentTasks,
-    }),
-    [
-      display.ordering,
-      display.showAgentTasks,
-      effectiveFilter,
-      expanded,
-      filterShowsDone,
-      showDone,
-    ],
-  )
-  const { issues, booting, board, workingByIssue, progressByIssue, proposals } =
-    useTaskScreenData(options)
-  const chips = useMemo(() => filterChips(filter), [filter])
+  // The display preference stays saved in ui-state until the UiStore (POD-5797)
+  // holds it; the board follows it from here.
+  useEffect(() => {
+    board?.showDisplay(display)
+  }, [board, display])
+  const chips = board?.chips ?? NO_CHIPS
+  const showDone = board?.showDone ?? false
 
   // Proposals are inert until the operator decides [spec:SP-6144] — the deck
   // flow is the fast way through them, so the board leads with it whenever any
@@ -152,7 +138,7 @@ export function IssuesScreen() {
               label={searchOpen ? 'Close task search' : 'Search tasks'}
               onPress={() => {
                 setSearchOpen((open) => !open)
-                if (searchOpen) setQuery('')
+                if (searchOpen) board?.search('')
               }}
             >
               <Icon as={searchOpen ? X : Search} size={18} color={color.textDim} />
@@ -167,7 +153,7 @@ export function IssuesScreen() {
           <PressableScale
             accessibilityRole="button"
             accessibilityLabel={showDone ? 'Hide done tasks' : 'Show done tasks'}
-            onPress={() => setShowDone((v) => !v)}
+            onPress={() => board?.toggleShowDone()}
             hitSlop={8}
           >
             <Text style={styles.toggle}>{showDone ? 'Hide done' : 'Show done'}</Text>
@@ -182,8 +168,8 @@ export function IssuesScreen() {
         <Stack.SearchBar
           placeholder="Search tasks or ID"
           hideWhenScrolling
-          onChangeText={(event) => setQuery(event.nativeEvent.text)}
-          onCancelButtonPress={() => setQuery('')}
+          onChangeText={(event) => board?.search(event.nativeEvent.text)}
+          onCancelButtonPress={() => board?.search('')}
         />
       ) : null}
       {!usesNativeHeader && searchOpen ? (
@@ -192,8 +178,8 @@ export function IssuesScreen() {
           <TextInput
             autoFocus
             accessibilityLabel="Search tasks"
-            value={query}
-            onChangeText={setQuery}
+            value={board?.query ?? ''}
+            onChangeText={(text) => board?.search(text)}
             placeholder="Search tasks or ID…"
             placeholderTextColor={color.textFaint}
             style={styles.searchInput}
@@ -201,35 +187,28 @@ export function IssuesScreen() {
           />
         </View>
       ) : null}
-      <BootstrapCrossfade resolved={!booting} placeholder={<TasksSkeleton />}>
-        <PullToRefreshBoundary connected={connected} refreshing={refreshing} onRefresh={onRefresh}>
-          <StageSections
-            board={board}
-            issues={issues}
-            workingByIssue={workingByIssue}
-            progressByIssue={progressByIssue}
-            listRef={listRef}
-            refreshControl={refreshControl}
-            refreshAccessibilityProps={refreshAccessibilityProps}
-            minimizeOnScroll={minimizeOnScroll}
-            bottomInset={bottomInset}
-            booting={booting}
-            proposals={proposals}
-            chips={chips}
-            onScreenProposals={() => router.push('/screen-proposed')}
-            onOpen={(id) => router.push(`/issue/${encodeURIComponent(id)}`)}
-            onToggleExpanded={toggleExpanded}
-            onRemoveFilter={(key) => setFilter((current) => clearChip(current, key))}
-            onOpenActions={(issue) => setRowMenu({ issue, kind: 'actions' })}
-          />
-        </PullToRefreshBoundary>
-      </BootstrapCrossfade>
+      <PullToRefreshBoundary connected={connected} refreshing={refreshing} onRefresh={onRefresh}>
+        <StageSections
+          board={board}
+          listRef={listRef}
+          refreshControl={refreshControl}
+          refreshAccessibilityProps={refreshAccessibilityProps}
+          minimizeOnScroll={minimizeOnScroll}
+          bottomInset={bottomInset}
+          booting={booting}
+          chips={chips}
+          onScreenProposals={() => router.push('/screen-proposed')}
+          onOpen={(id) => router.push(`/issue/${encodeURIComponent(id)}`)}
+          onRemoveFilter={(key) => board?.clearFilter(key)}
+          onOpenActions={(issue) => setRowMenu({ issue, kind: 'actions' })}
+        />
+      </PullToRefreshBoundary>
       <TaskFiltersSheet
         visible={filtersOpen}
-        filter={filter}
+        filter={board?.filter ?? NO_FILTER}
         ordering={display.ordering}
         showAgentTasks={display.showAgentTasks}
-        onFilter={setFilter}
+        onFilter={(filter) => board?.setFilter(filter)}
         onOrdering={(ordering) => setDisplay({ ...display, ordering })}
         onShowAgentTasks={(showAgentTasks) => setDisplay({ ...display, showAgentTasks })}
         onClose={() => setFiltersOpen(false)}
@@ -287,7 +266,7 @@ export function IssuesScreen() {
       />
       {closeIntent ? (
         <IssueCloseSheet
-          issue={closeIntent.issue}
+          issue={closeIntent.issue as unknown as IssueViewModel}
           reason={closeIntent.reason}
           busy={false}
           onConfirm={(reason) => {
@@ -314,7 +293,7 @@ export function IssuesScreen() {
     )
   }
 
-  function selectStatus(issue: IssueViewModel, value: string): void {
+  function selectStatus(issue: MobileTaskIssue, value: string): void {
     const intent = parseIssueStatusValue(value)
     if (!intent) return
     if (intent.kind === 'stage') {
@@ -326,7 +305,7 @@ export function IssuesScreen() {
     }
     setRowMenu(null)
   }
-}
+})
 
 /** The tab-wiring hook's own return shape — the list's ref, its pull-to-refresh
  *  control, and the accessibility props that go with it. */
@@ -338,7 +317,7 @@ interface Section {
   title: string
   /** How many TASKS this stage holds — its roots, not its rendered rows. */
   total: number
-  data: IssueRow<IssueViewModel>[]
+  data: readonly BoardListRow[]
 }
 
 /**
@@ -348,29 +327,21 @@ interface Section {
  * key. There are exactly six lifecycle stages and there always will be — the
  * lane set is the product's vocabulary, not data.
  */
-function StageSections({
+const StageSections = observer(function StageSections({
   board,
-  issues,
-  workingByIssue,
-  progressByIssue,
   listRef,
   refreshControl,
   refreshAccessibilityProps,
   minimizeOnScroll,
   bottomInset,
   booting,
-  proposals,
   chips,
   onScreenProposals,
   onOpen,
-  onToggleExpanded,
   onRemoveFilter,
   onOpenActions,
 }: {
-  board: { stage: IssueBoardStage; title: string; rows: IssueRow<IssueViewModel>[] }[]
-  issues: readonly IssueViewModel[]
-  workingByIssue: ReadonlyMap<string, number>
-  progressByIssue: ReadonlyMap<string, TaskProgress | null>
+  board: MobileTasksBoard | null
   listRef: RefreshableTab['listRef']
   // Typed from the hook rather than restated: a hand-written `ReactElement` here
   // drops the RefreshControlProps generic the list actually requires.
@@ -379,13 +350,11 @@ function StageSections({
   minimizeOnScroll: ReturnType<typeof useMinimizeTabBarOnScroll>
   bottomInset: number
   booting: boolean
-  proposals: number
   chips: ReturnType<typeof filterChips>
   onScreenProposals: () => void
   onOpen: (id: string) => void
-  onToggleExpanded: (id: string) => void
   onRemoveFilter: (key: keyof BoardFilter) => void
-  onOpenActions: (issue: IssueViewModel) => void
+  onOpenActions: (issue: MobileTaskIssue) => void
 }) {
   // Keys come from `../lib/fold-keys` — the ui-state classifier is default-closed
   // and THROWS on an unregistered key, so an invented `tasks.stage.<stage>` took
@@ -404,14 +373,17 @@ function StageSections({
     done: useCollapsed(stageFoldKey('done'), true),
   }
 
-  const sections: Section[] = board.map((s) => ({
+  const onToggleExpanded = useCallback((id: string) => board?.toggleExpanded(id), [board])
+  const membership = board?.sections ?? LOADING
+  const pending = booting || membership === LOADING
+  const sections: Section[] = (membership === LOADING ? [] : membership).map((s) => ({
     key: s.stage,
     stage: s.stage,
     title: s.title,
     // The lane's own work — roots and promoted proposals. Revealed children are
     // not counted here: they belong to the parent, and a count that grew when
     // an epic was opened would read as new work arriving.
-    total: s.rows.filter((row) => row.depth === 0).length,
+    total: s.total,
     // A folded section keeps its header (and therefore its count) and drops its
     // rows — the compression the operator asked for, with nothing hidden that
     // they did not choose to hide.
@@ -419,96 +391,113 @@ function StageSections({
   }))
 
   return (
-    <SectionList
-      ref={listRef as never}
-      sections={sections}
-      keyExtractor={(row) => row.issue.id}
-      stickySectionHeadersEnabled
-      contentInsetAdjustmentBehavior="automatic"
-      keyboardDismissMode="interactive"
-      refreshControl={refreshControl}
-      contentContainerStyle={[styles.listContent, { paddingBottom: bottomInset + space.lg }]}
-      {...refreshAccessibilityProps}
-      {...minimizeOnScroll}
-      ListHeaderComponent={
-        <>
-          <StorageNoticeAlert />
-          <RefreshOffer />
-          {chips.length > 0 ? (
-            <View style={styles.filterSummary} accessibilityRole="summary">
-              {chips.map((chip) => (
-                <PressableScale
-                  key={chip.key}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Remove ${chip.label} filter`}
-                  onPress={() => onRemoveFilter(chip.key)}
-                  style={({ pressed }) => [styles.filterChip, pressed && styles.filterChipPressed]}
-                >
-                  <Text style={styles.filterChipText}>{chip.label}</Text>
-                  <Icon as={X} size={11} color={color.textDim} />
-                </PressableScale>
-              ))}
-            </View>
-          ) : null}
-          {proposals === 0 ? null : (
-            <PressableScale
-              accessibilityRole="button"
-              accessibilityLabel="Screen proposed"
-              accessibilityHint={`Decide on ${proposals} proposal${proposals === 1 ? '' : 's'} one at a time`}
-              onPress={onScreenProposals}
-              style={({ pressed }) => [styles.screenRow, pressed && styles.screenRowPressed]}
-            >
-              <View style={styles.screenIcon}>
-                <Icon as={Layers} size={16} color={color.accentTint} />
+    <BootstrapCrossfade resolved={!pending} placeholder={<TasksSkeleton />}>
+      <SectionList
+        {...listWindow}
+        ref={listRef as never}
+        sections={sections}
+        keyExtractor={(row) => row.id}
+        stickySectionHeadersEnabled
+        contentInsetAdjustmentBehavior="automatic"
+        keyboardDismissMode="interactive"
+        refreshControl={refreshControl}
+        contentContainerStyle={[styles.listContent, { paddingBottom: bottomInset + space.lg }]}
+        {...refreshAccessibilityProps}
+        {...minimizeOnScroll}
+        scrollEventThrottle={listWindow.scrollEventThrottle}
+        ListHeaderComponent={
+          <>
+            <StorageNoticeAlert />
+            <RefreshOffer />
+            {chips.length > 0 ? (
+              <View style={styles.filterSummary} accessibilityRole="summary">
+                {chips.map((chip) => (
+                  <PressableScale
+                    key={chip.key}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${chip.label} filter`}
+                    onPress={() => onRemoveFilter(chip.key)}
+                    style={({ pressed }) => [
+                      styles.filterChip,
+                      pressed && styles.filterChipPressed,
+                    ]}
+                  >
+                    <Text style={styles.filterChipText}>{chip.label}</Text>
+                    <Icon as={X} size={11} color={color.textDim} />
+                  </PressableScale>
+                ))}
               </View>
-              <View style={styles.screenText}>
-                <Text style={styles.screenTitle}>Screen proposed</Text>
-                <Text style={styles.screenSub}>
-                  {`${proposals} proposal${proposals === 1 ? '' : 's'} waiting on your call`}
-                </Text>
-              </View>
-              <Icon as={ChevronRight} size={16} color={color.textFaint} />
-            </PressableScale>
-          )}
-        </>
-      }
-      renderSectionHeader={({ section }) => (
-        <StageHeader
-          stage={section.stage}
-          title={section.title}
-          count={section.total}
-          collapsed={folds[section.stage][0]}
-          onToggle={folds[section.stage][1]}
-        />
-      )}
-      renderItem={({ item }) => (
-        <TaskRow
-          row={item}
-          issues={issues}
-          workingAgents={workingByIssue.get(item.issue.id) ?? 0}
-          progress={progressByIssue.get(item.issue.id)}
-          onOpen={onOpen}
-          onToggleExpanded={onToggleExpanded}
-          onOpenActions={onOpenActions}
-        />
-      )}
-      // The inter-stage breath the header's marginTop used to (incorrectly)
-      // provide — footer space scrolls away with its section instead of
-      // travelling with the pinned bar.
-      renderSectionFooter={() => <View style={styles.sectionGap} />}
-      ListEmptyComponent={
-        // Guarded on `booting` even though the crossfade covers this screen:
-        // ListEmptyComponent is rendered whenever the data is empty, with no
-        // notion of whether loading has finished, so without this the empty
-        // state is CONSTRUCTED during bootstrap and sits in the tree — and in
-        // the accessibility tree — underneath an opaque placeholder.
-        booting ? null : (
-          <EmptyState title="No tasks" body="Tasks filed in your repos show up here." />
-        )
-      }
-    />
+            ) : null}
+            {board ? <ProposalsBanner board={board} onScreenProposals={onScreenProposals} /> : null}
+          </>
+        }
+        renderSectionHeader={({ section }) => (
+          <StageHeader
+            stage={section.stage}
+            title={section.title}
+            count={section.total}
+            collapsed={folds[section.stage][0]}
+            onToggle={folds[section.stage][1]}
+          />
+        )}
+        renderItem={({ item }) => (
+          <TaskRow
+            row={item}
+            issue={board!.issue(item.id)}
+            onOpen={onOpen}
+            onToggleExpanded={onToggleExpanded}
+            onOpenActions={onOpenActions}
+          />
+        )}
+        // The inter-stage breath the header's marginTop used to (incorrectly)
+        // provide — footer space scrolls away with its section instead of
+        // travelling with the pinned bar.
+        renderSectionFooter={() => <View style={styles.sectionGap} />}
+        ListEmptyComponent={
+          // Guarded on `booting` even though the crossfade covers this screen:
+          // ListEmptyComponent is rendered whenever the data is empty, with no
+          // notion of whether loading has finished, so without this the empty
+          // state is CONSTRUCTED during bootstrap and sits in the tree — and in
+          // the accessibility tree — underneath an opaque placeholder.
+          pending ? null : (
+            <EmptyState title="No tasks" body="Tasks filed in your repos show up here." />
+          )
+        }
+      />
+    </BootstrapCrossfade>
   )
-}
+})
+
+const ProposalsBanner = observer(function ProposalsBanner({
+  board,
+  onScreenProposals,
+}: {
+  board: MobileTasksBoard
+  onScreenProposals: () => void
+}) {
+  const proposals = board.proposals
+  if (proposals === LOADING || proposals === 0) return null
+  return (
+    <PressableScale
+      accessibilityRole="button"
+      accessibilityLabel="Screen proposed"
+      accessibilityHint={`Decide on ${proposals} proposal${proposals === 1 ? '' : 's'} one at a time`}
+      onPress={onScreenProposals}
+      style={({ pressed }) => [styles.screenRow, pressed && styles.screenRowPressed]}
+    >
+      <View style={styles.screenIcon}>
+        <Icon as={Layers} size={16} color={color.accentTint} />
+      </View>
+      <View style={styles.screenText}>
+        <Text style={styles.screenTitle}>Screen proposed</Text>
+        <Text style={styles.screenSub}>
+          {`${proposals} proposal${proposals === 1 ? '' : 's'} waiting on your call`}
+        </Text>
+      </View>
+      <Icon as={ChevronRight} size={16} color={color.textFaint} />
+    </PressableScale>
+  )
+})
 
 /**
  * THE SECTION HEADER — a solid ledge, not a transparent label.
@@ -600,30 +589,36 @@ function StageHeader({
  * A promoted proposal (a row that still has a parent) keeps a "from POD-…" mark
  * so the epic that spawned it is still in view.
  */
-function TaskRow({
+const TaskRow = observer(function TaskRow({
   row,
-  issues,
-  workingAgents,
-  progress,
+  issue,
   onOpen,
   onToggleExpanded,
   onOpenActions,
 }: {
-  row: IssueRow<IssueViewModel>
-  issues: readonly IssueViewModel[]
-  workingAgents: number
-  progress?: TaskProgress | null
+  row: BoardListRow
+  issue: MobileTaskIssue
   onOpen: (id: string) => void
   onToggleExpanded: (id: string) => void
-  onOpenActions: (issue: IssueViewModel) => void
+  onOpenActions: (issue: MobileTaskIssue) => void
 }) {
-  const issue = row.issue
+  // The shared load window resolves just this drawn row; membership stays live.
+  if (!here(issue.row)) return <View style={styles.rowWrap} />
+  let workingAgents: number, progress: MobileTaskIssue['taskProgress']
+  try {
+    workingAgents = issue.confirmedWorkingAgents
+    progress = issue.taskProgress
+  } catch (error) {
+    if (error === LOADING) return <View style={styles.rowWrap} />
+    throw error
+  }
   const hex = issueColorHex(issue.color)
   const resting = issue.stage === 'backlog' || issue.stage === 'proposed'
   const repo = machinePathBasename(issue.repoPath) ?? ''
-  const parent = issue.parentId ? issues.find((item) => item.id === issue.parentId) : undefined
+  const parent = issue.treeParent
+  const parentModel = parent === LOADING ? null : parent
   const childCount = row.childCount
-  const state = taskStateWord(issue, workingAgents, progress)
+  const state = taskStateWord(issue as unknown as RankedTaskIssue, workingAgents, progress)
   const stateColor =
     state?.tone === 'attention'
       ? color.needsYouText
@@ -719,7 +714,9 @@ function TaskRow({
               <Pill label={`${childCount} sub-task${childCount === 1 ? '' : 's'}`} />
             </PressableScale>
           ) : null}
-          {parent ? <Text style={styles.from}>from {issueDisplayRef(parent)}</Text> : null}
+          {parentModel ? (
+            <Text style={styles.from}>from {issueDisplayRef(parentModel)}</Text>
+          ) : null}
           <Text style={styles.repo} numberOfLines={1}>
             {repo}
           </Text>
@@ -727,7 +724,7 @@ function TaskRow({
       </PressableScale>
     </View>
   )
-}
+})
 
 /** How far a revealed child sits in from its parent — one step, and only one:
  *  deep decomposition is read on the task page, not at 390pt. */

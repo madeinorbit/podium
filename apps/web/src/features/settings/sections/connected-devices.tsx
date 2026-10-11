@@ -1,3 +1,7 @@
+import { useAgeNow } from '@/lib/clock-hooks'
+import { observer } from 'mobx-react-lite'
+import { deviceKey, useSettingsRecords } from '../record-readers'
+import { useWorklistPool } from '@/app/store-worklist-pool'
 import { workspaceFetch } from '@/lib/workspace-request'
 import { relativeTime } from '@podium/client-core/focus'
 import {
@@ -545,57 +549,39 @@ function ClaimRequest({
   )
 }
 
-function MobileSessions({
+const MobileSessions = observer(function MobileSessions({
   api,
   refreshKey,
 }: {
   api: MobilePairingApi
   refreshKey: number
 }): JSX.Element {
-  const [sessions, setSessions] = useState<MobileSessionView[] | null>(null)
-  const [loadError, setLoadError] = useState(false)
+  const pool = useWorklistPool()
+  const readDevices = useCallback(() => api.auth.mobileSessions.query(), [api])
+  const { request, reload } = useSettingsRecords('device', readDevices, deviceKey)
+  const sessions = request?.answer === undefined ? null : request.models
+  const loadError = Boolean(request?.error)
   const [confirming, setConfirming] = useState<string | null>(null)
   const [revoking, setRevoking] = useState<string | null>(null)
   const [revokeError, setRevokeError] = useState<string | null>(null)
-  const [now, setNow] = useState(() => Date.now())
-  const loadGeneration = useRef(0)
   const confirmationRef = useRef<HTMLDivElement>(null)
   const sessionsRegionRef = useRef<HTMLDivElement>(null)
 
-  const load = useCallback((): void => {
-    const generation = ++loadGeneration.current
-    setLoadError(false)
-    api.auth.mobileSessions
-      .query()
-      .then((nextSessions) => {
-        if (generation === loadGeneration.current) setSessions(nextSessions)
-      })
-      .catch(() => {
-        if (generation === loadGeneration.current) setLoadError(true)
-      })
-  }, [api])
-
-  useEffect(() => {
-    load()
-    return () => {
-      loadGeneration.current += 1
-    }
-  }, [load, refreshKey])
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 60_000)
-    return () => window.clearInterval(id)
-  }, [])
+  const load = useCallback(() => { void reload() }, [reload])
+  useEffect(() => { if (refreshKey > 0) load() }, [load, refreshKey])
   useEffect(() => {
     if (confirming) confirmationRef.current?.focus()
   }, [confirming])
 
-  const revoke = async (session: MobileSessionView): Promise<void> => {
-    setRevoking(session.sessionId)
+  const confirm = useCallback((id: string | null) => { setConfirming(id); setRevokeError(null) }, [])
+  const revoke = useCallback(async (session: MobileSessionView): Promise<void> => {
+    const id = session.sessionId
+    setRevoking(id)
     setRevokeError(null)
     try {
-      await api.auth.revokeMobileSession.mutate({ sessionId: session.sessionId })
-      loadGeneration.current += 1
-      setSessions((current) => current?.filter((row) => row.sessionId !== session.sessionId) ?? [])
+      await api.auth.revokeMobileSession.mutate({ sessionId: id })
+      request?.cancel()
+      if (pool) pool.apply({ type: 'update', rows: [{ kind: 'device', id, value: undefined }] })
       setConfirming(null)
       window.setTimeout(() => sessionsRegionRef.current?.focus(), 0)
     } catch {
@@ -603,7 +589,7 @@ function MobileSessions({
     } finally {
       setRevoking(null)
     }
-  }
+  }, [api, request, pool])
 
   return (
     <Subsection
@@ -634,102 +620,116 @@ function MobileSessions({
         )}
         {sessions && sessions.length > 0 && (
           <div className="divide-y divide-hairline-soft/70 border-y border-hairline-soft/70">
-            {sessions.map((session) => {
-              const isConfirming = confirming === session.sessionId
-              return (
-                <div key={session.sessionId} className="py-3.5">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex min-w-0 items-start gap-3">
-                      <Smartphone
-                        className="mt-0.5 size-4 flex-none text-muted-foreground"
-                        aria-hidden="true"
-                      />
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="settings-label truncate text-foreground">
-                            {session.deviceName}
-                          </p>
-                          {session.current && (
-                            <Badge variant="outline" className="h-4 px-1.5 text-[11px]">
-                              This device
-                            </Badge>
-                          )}
-                        </div>
-                        <p className="settings-micro mt-1">
-                          {displayPlatform(session.platform)} · Last active{' '}
-                          {formatActivity(session.lastSeenAt, now)}
-                        </p>
-                      </div>
-                    </div>
-                    {!isConfirming && (
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="destructive"
-                        className="self-start sm:self-auto"
-                        onClick={() => {
-                          setConfirming(session.sessionId)
-                          setRevokeError(null)
-                        }}
-                      >
-                        Revoke
-                      </Button>
-                    )}
-                  </div>
-                  {isConfirming && (
-                    <div
-                      ref={confirmationRef}
-                      className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 outline-none"
-                      role="group"
-                      aria-label={`Confirm revoking ${session.deviceName}`}
-                      tabIndex={-1}
-                    >
-                      <p className="settings-prose">
-                        Revoke <strong>{session.deviceName}</strong>?{' '}
-                        {session.current
-                          ? 'This is your current device, so this browser will be signed out immediately.'
-                          : 'It will lose access immediately; your other devices stay signed in.'}
-                      </p>
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="destructive"
-                          pending={revoking === session.sessionId}
-                          pendingLabel="Revoking…"
-                          onClick={() => void revoke(session)}
-                        >
-                          Revoke device
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={revoking !== null}
-                          onClick={() => {
-                            setConfirming(null)
-                            setRevokeError(null)
-                          }}
-                        >
-                          Cancel
-                        </Button>
-                      </div>
-                      {revokeError && (
-                        <p role="alert" className="settings-prose mt-2 text-destructive">
-                          {revokeError}
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )
-            })}
+            {sessions.map(session => <MobileDeviceRow key={session.sessionId} session={session}
+              confirming={confirming} revoking={revoking} revokeError={revokeError}
+              confirmationRef={confirmationRef} confirm={confirm} revoke={revoke} />)}
           </div>
         )}
       </div>
     </Subsection>
   )
-}
+})
+
+const MobileDeviceActivity = observer(function MobileDeviceActivity({ session }: { session: MobileSessionView }) {
+  const now = useAgeNow(session.lastSeenAt ?? session.createdAt, 0, session.lastSeenAt !== null)
+  return <>{formatActivity(session.lastSeenAt, now)}</>
+})
+const MobileDeviceRow = observer(function MobileDeviceRow({ session, confirming, revoking, revokeError, confirmationRef, confirm, revoke }: {
+  session: MobileSessionView
+  confirming: string | null
+  revoking: string | null
+  revokeError: string | null
+  confirmationRef: import('react').RefObject<HTMLDivElement | null>
+  confirm(id: string | null): void
+  revoke(session: MobileSessionView): Promise<void>
+}) {
+  const isConfirming = confirming === session.sessionId
+  return (
+    <div className="py-3.5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 items-start gap-3">
+          <Smartphone
+            className="mt-0.5 size-4 flex-none text-muted-foreground"
+            aria-hidden="true"
+          />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="settings-label truncate text-foreground">
+                {session.deviceName}
+              </p>
+              {session.current && (
+                <Badge variant="outline" className="h-4 px-1.5 text-[11px]">
+                  This device
+                </Badge>
+              )}
+            </div>
+            <p className="settings-micro mt-1">
+              {displayPlatform(session.platform)} · Last active{' '}
+              <MobileDeviceActivity session={session} />
+            </p>
+          </div>
+        </div>
+        {!isConfirming && (
+          <Button
+            type="button"
+            size="xs"
+            variant="destructive"
+            className="self-start sm:self-auto"
+            onClick={() => {
+              confirm(session.sessionId)
+            }}
+          >
+            Revoke
+          </Button>
+        )}
+      </div>
+      {isConfirming && (
+        <div
+          ref={confirmationRef}
+          className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 outline-none"
+          role="group"
+          aria-label={`Confirm revoking ${session.deviceName}`}
+          tabIndex={-1}
+        >
+          <p className="settings-prose">
+            Revoke <strong>{session.deviceName}</strong>?{' '}
+            {session.current
+              ? 'This is your current device, so this browser will be signed out immediately.'
+              : 'It will lose access immediately; your other devices stay signed in.'}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="xs"
+              variant="destructive"
+              pending={revoking === session.sessionId}
+              pendingLabel="Revoking…"
+              onClick={() => void revoke(session)}
+            >
+              Revoke device
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={revoking !== null}
+              onClick={() => {
+                confirm(null)
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+          {revokeError && (
+            <p role="alert" className="settings-prose mt-2 text-destructive">
+              {revokeError}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  )
+})
 
 /** Settings → Connected devices: mint, approve, and revoke mobile access. */
 export function ConnectedDevicesSection({

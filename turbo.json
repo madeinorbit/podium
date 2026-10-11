@@ -9,7 +9,9 @@
     "vitest.unit.config.ts",
     "vitest.smoke-requirements.ts",
     "test-hermetic-*.ts",
-    "scripts/package-vitest-config.ts"
+    "scripts/package-vitest-config.ts",
+    "scripts/vite-standard-decorators.ts",
+    "tests/worklist/harness/src/perf/**"
   ],
   "globalEnv": ["PODIUM_CHECK_ENV_HASH"],
   "globalPassThroughEnv": ["PODIUM_VALIDATION_RESOURCE_HELD"],
@@ -35,7 +37,6 @@
         "$TURBO_ROOT$/packages/mobx-helpers/src/**",
         "$TURBO_ROOT$/packages/client-graph/package.json",
         "$TURBO_ROOT$/packages/client-graph/src/**",
-        "$TURBO_ROOT$/packages/client-graph/diagnostics/**",
         "$TURBO_ROOT$/packages/commands/package.json",
         "$TURBO_ROOT$/packages/commands/src/**",
         "$TURBO_ROOT$/packages/harness/package.json",
@@ -70,6 +71,7 @@
     },
     "@podium/mobile#build": {
       "dependsOn": [],
+      "passThroughEnv": ["BUN_INSTALL_CACHE_DIR", "BUN_INSTALL"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "!dist/**",
@@ -164,7 +166,12 @@
       "dependsOn": ["^typecheck"],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/worklist-proto/harness/src/work-meter.ts"
+        "$TURBO_ROOT$/packages/client-graph/src/**",
+        "$TURBO_ROOT$/packages/client-graph/package.json",
+        "$TURBO_ROOT$/tests/worklist/harness/src/mobx-enforce.ts",
+        "$TURBO_ROOT$/tests/worklist/harness/src/mobx-trap.ts",
+        "$TURBO_ROOT$/tests/worklist/harness/src/work-meter.ts",
+        "$TURBO_ROOT$/tests/worklist/legacy-values/**"
       ],
       "outputs": ["*.tsbuildinfo"]
     },
@@ -182,27 +189,37 @@
       "dependsOn": ["^typecheck"],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/worklist-proto/harness/src/**",
-        "$TURBO_ROOT$/packages/worklist-proto/shared/src/**",
+        "$TURBO_ROOT$/tests/worklist/harness/src/**",
+        "$TURBO_ROOT$/tests/worklist/harness/src/perf/**",
+        "$TURBO_ROOT$/tests/worklist/shared/src/**",
+        "$TURBO_ROOT$/tests/worklist/diagnostics/**",
+        "$TURBO_ROOT$/tests/worklist/legacy-values/**",
         "$TURBO_ROOT$/apps/web/harness/header-scan-control.ts",
         "$TURBO_ROOT$/apps/mobile/src/lib/mission-session.ts",
-        "$TURBO_ROOT$/apps/web/src/app/mission-pane-reader.ts",
+        "$TURBO_ROOT$/apps/web/src/app/flight-deck-display.ts",
+        "$TURBO_ROOT$/apps/web/src/app/workspace-mission-reads.ts",
+        "$TURBO_ROOT$/apps/web/src/lib/issueColors.ts",
         "$TURBO_ROOT$/apps/web/node_modules/vite/dist/node/index.js"
       ],
       "outputs": ["*.tsbuildinfo"]
     },
-    "@podium/worklist-proto#typecheck": {
+    "@podium/worklist-tests#typecheck": {
       "dependsOn": ["^typecheck"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/mobile/src/lib/mission-session.ts",
+        "$TURBO_ROOT$/apps/web/harness/header-scan-control.ts",
         "$TURBO_ROOT$/apps/mobile/src/lib/work-sections.ts",
         "$TURBO_ROOT$/apps/mobile/src/lib/podium-route.ts",
         "$TURBO_ROOT$/apps/mobile/src/lib/screening.ts",
         "$TURBO_ROOT$/apps/mobile/src/lib/pool-work-menu.ts",
         "$TURBO_ROOT$/apps/mobile/src/lib/work-menu.ts",
         "$TURBO_ROOT$/apps/web/src/app/command-launch-readers.ts",
-        "$TURBO_ROOT$/apps/web/src/app/mission-pane-reader.ts",
-        "$TURBO_ROOT$/apps/web/src/app/pool-navigation-provider.ts"
+        "$TURBO_ROOT$/apps/web/src/app/flight-deck-display.ts",
+        "$TURBO_ROOT$/apps/web/src/app/pool-navigation-provider.ts",
+        "$TURBO_ROOT$/apps/web/src/app/workspace-mission-reads.ts",
+        "$TURBO_ROOT$/apps/web/src/features/worklist/pool-row-data.ts",
+        "$TURBO_ROOT$/apps/web/src/lib/issueColors.ts"
       ],
       "outputs": ["*.tsbuildinfo"]
     },
@@ -257,17 +274,21 @@
       "dependsOn": ["^typecheck"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/mobile/vite.conversation-stream.config.ts",
+        "$TURBO_ROOT$/apps/mobile/vite.inbox.config.ts",
+        "$TURBO_ROOT$/apps/mobile/resolve-package.ts",
+        "$TURBO_ROOT$/apps/mobile/src/screens/settings-machine-readers.ts",
         "$TURBO_ROOT$/docs/measurements/click-speed-baseline.json",
         "$TURBO_ROOT$/apps/server/src/features.ts",
         "$TURBO_ROOT$/apps/server/src/modules/issues/projection.ts",
         "$TURBO_ROOT$/apps/server/src/test-support/issue-row.ts",
         "$TURBO_ROOT$/scripts/web-bundle-boundaries.ts",
-        "$TURBO_ROOT$/packages/worklist-proto/**",
+        "$TURBO_ROOT$/tests/worklist/**",
         "$TURBO_ROOT$/packages/mobx-helpers/**",
         "!$TURBO_ROOT$/packages/mobx-helpers/node_modules/**",
         "$TURBO_ROOT$/packages/client-graph/**",
         "!$TURBO_ROOT$/packages/client-graph/node_modules/**",
-        "!$TURBO_ROOT$/packages/worklist-proto/node_modules/**",
+        "!$TURBO_ROOT$/tests/worklist/node_modules/**",
         "!$TURBO_ROOT$/**/.turbo/**"
       ],
       "outputs": ["*.tsbuildinfo"]
@@ -284,15 +305,20 @@
         "$TURBO_ROOT$/apps/web/harness/conversation-render-meter.ts",
         "$TURBO_ROOT$/apps/web/test/conversation-stream-driver.ts",
         "$TURBO_ROOT$/apps/web/src/features/setup/**",
-        "$TURBO_ROOT$/apps/web/src/features/superagent/fixture.ts",
-        "$TURBO_ROOT$/packages/worklist-proto/harness/src/fence-scenarios.ts",
-        "$TURBO_ROOT$/packages/worklist-proto/harness/src/fixture/**",
-        "$TURBO_ROOT$/packages/worklist-proto/harness/src/mobx-census.ts",
-        "$TURBO_ROOT$/packages/worklist-proto/harness/src/oracle/mobile.ts",
-        "$TURBO_ROOT$/packages/worklist-proto/harness/src/oracle/mobile-snapshot.ts",
-        "$TURBO_ROOT$/packages/worklist-proto/harness/src/refusal-fixture.ts",
-        "$TURBO_ROOT$/packages/worklist-proto/harness/src/work-meter.ts",
-        "$TURBO_ROOT$/packages/worklist-proto/shared/src/scenarios.ts"
+        "$TURBO_ROOT$/apps/web/test/superagent/fixture.ts",
+        "$TURBO_ROOT$/tests/worklist/diagnostics/mobile-screens-snapshot.ts",
+        "$TURBO_ROOT$/tests/worklist/diagnostics/mobile-task-snapshot.ts",
+        "$TURBO_ROOT$/tests/worklist/diagnostics/mission-session-fixture.ts",
+        "$TURBO_ROOT$/tests/worklist/diagnostics/notice-fixture.ts",
+        "$TURBO_ROOT$/tests/worklist/diagnostics/reference-state.ts",
+        "$TURBO_ROOT$/tests/worklist/harness/src/fence-scenarios.ts",
+        "$TURBO_ROOT$/tests/worklist/harness/src/fixture/**",
+        "$TURBO_ROOT$/tests/worklist/harness/src/mobx-census.ts",
+        "$TURBO_ROOT$/tests/worklist/harness/src/oracle/mobile.ts",
+        "$TURBO_ROOT$/tests/worklist/harness/src/oracle/mobile-snapshot.ts",
+        "$TURBO_ROOT$/tests/worklist/harness/src/refusal-fixture.ts",
+        "$TURBO_ROOT$/tests/worklist/harness/src/work-meter.ts",
+        "$TURBO_ROOT$/tests/worklist/shared/src/scenarios.ts"
       ],
       "outputs": ["*.tsbuildinfo"]
     },
@@ -300,6 +326,7 @@
       "dependsOn": [],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/mobile/src/screens/settings-machine-readers.ts",
         "$TURBO_ROOT$/apps/server/src/modules/issues/projection.ts",
         "$TURBO_ROOT$/apps/server/src/test-support/issue-row.ts",
         "$TURBO_ROOT$/vitest.config.ts",
@@ -348,6 +375,8 @@
         "$TURBO_ROOT$/test-hermetic-vitest-hooks.ts",
         "$TURBO_ROOT$/test-hermetic-state-guard.ts",
         "$TURBO_ROOT$/packages/commands/src/**",
+        "$TURBO_ROOT$/packages/client-graph/src/**",
+        "$TURBO_ROOT$/packages/client-graph/package.json",
         "$TURBO_ROOT$/packages/model/src/**",
         "$TURBO_ROOT$/packages/protocol/src/**",
         "$TURBO_ROOT$/packages/runtime/src/**",
@@ -608,7 +637,7 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/apps/server/src/modules/issues/projection.ts",
         "$TURBO_ROOT$/apps/server/src/test-support/issue-row.ts",
-        "$TURBO_ROOT$/apps/web/src/features/superagent/fixture.ts",
+        "$TURBO_ROOT$/apps/web/test/superagent/fixture.ts",
         "$TURBO_ROOT$/apps/web/test/header-fixture.ts",
         "$TURBO_ROOT$/apps/web/test/sidebar-fixture.ts",
         "$TURBO_ROOT$/apps/web/test/sidebar-actions-fixture.ts",
@@ -620,9 +649,9 @@
         "$TURBO_ROOT$/test-hermetic-vitest-hooks.ts",
         "$TURBO_ROOT$/test-hermetic-state-guard.ts",
         "$TURBO_ROOT$/packages/*/src/**",
-        "$TURBO_ROOT$/packages/client-graph/diagnostics/notice-fixture.ts",
-        "$TURBO_ROOT$/packages/worklist-proto/harness/src/fixture/**",
-        "$TURBO_ROOT$/packages/worklist-proto/harness/src/oracle/mobile.ts"
+        "$TURBO_ROOT$/tests/worklist/diagnostics/notice-fixture.ts",
+        "$TURBO_ROOT$/tests/worklist/harness/src/fixture/**",
+        "$TURBO_ROOT$/tests/worklist/harness/src/oracle/mobile.ts"
       ],
       "outputs": []
     },

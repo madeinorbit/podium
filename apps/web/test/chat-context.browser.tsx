@@ -1,4 +1,5 @@
-import { referenceState } from '@podium/client-graph/diagnostics/reference-state'
+import { omitGone } from '@podium/client-graph/lookup'
+import { referenceState } from '../../../tests/worklist/diagnostics/reference-state'
 /** Real provider/replica/outbox, synthetic rows, and actual composer/offer UI.
  * Reports counts only: this acceptance is not a timed benchmark. */
 import type { ClientRuntime } from '@podium/client-core/engine'
@@ -7,14 +8,14 @@ import { readRuntimeStoreStats, storeStats } from '@podium/client-core/perf'
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider, useStoreHandle } from '@podium/client-core/react'
 
-import { allIssueViewModels } from '@podium/client-graph/diagnostics/reference/issue-view-models'
-import { noticeFixture } from '@podium/client-graph/diagnostics/notice-fixture'
+import { allIssueViewModels } from '../../../tests/worklist/diagnostics/reference/issue-view-models'
+import { noticeFixture } from '../../../tests/worklist/diagnostics/notice-fixture'
 import { asSessionId, asUserId } from '@podium/model/browser'
 import { Profiler, StrictMode, useEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { attachWorklistPool, useWorklistPool } from '../src/app/store-worklist-pool'
 import { ChatComposer } from '../src/features/chat/ChatComposer'
-import { checkChatContext } from '../src/features/chat/chat-context-check'
+import { checkChatContext } from './chat/chat-context-check'
 import { OfferArtifactStrip } from '../src/features/chat/OfferArtifactStrip'
 import {
   useChatArtifactIssue,
@@ -25,7 +26,6 @@ import {
   useChatMachines,
   useChatMentions,
   useChatReferenceMachines,
-  useChatReferenceSessions,
   useChatRepositoryKey,
   useChatSession,
   useChatSessionExitKind,
@@ -125,14 +125,13 @@ const Surface = observer(function Surface() {
     window = useChatContextWindow(),
     seq = useChatIssueSeq()
   const threads = useChatThreads(),
-    sessions = useChatReferenceSessions(),
     refs = useChatReferenceMachines(),
     repos = useChatRepositoryKey()
   const artifact = useChatArtifactIssue({ sessionId: id, issueId: 'synthetic-0' as never })
   const actions = runtime.access
   const conversation = useConversation(id)
-  const held = pool?.row('chatHeld', id)
-  const reader = pool?.row('chatContextReader', 'reader')
+  const held = omitGone(pool?.row('chatHeld', id))
+  const reader = omitGone(pool?.row('chatContextReader', 'reader'))
   const taRef = useRef<HTMLTextAreaElement>(null),
     fileInputRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
@@ -156,7 +155,6 @@ const Surface = observer(function Surface() {
           attached: window.attachedSessionId,
           seq: seq('synthetic-0'),
           threads: threads.length,
-          sessions: sessions.map((row) => row.sessionId),
           refs: refs.length,
           repos,
           artifact: artifact?.id,

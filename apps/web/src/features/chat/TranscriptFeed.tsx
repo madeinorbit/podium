@@ -1,4 +1,5 @@
 import type { SessionView } from '@podium/client-core/session-values'
+import type { SessionModel } from '@podium/client-graph/models'
 import type {
   ChatActivity,
   ChatBlock,
@@ -18,10 +19,9 @@ import type { SessionId} from '@podium/model/browser'
 import { MESSAGE_ACCEPTED_LINE } from '@podium/model'
 import { ArrowUp, Image as ImageIcon, RotateCcw } from 'lucide-react'
 import type { JSX, RefCallback, UIEventHandler } from 'react'
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { observer, Observer } from 'mobx-react-lite'
 import type { ChatSurface } from './use-chat-layout'
-import { toolBatchTitle } from '@podium/client-core/values'
 import { renderMarkdown, sanitizeRenderedMarkdown } from '@/lib/markdown'
 import { renderMarkdownUnsafe } from '@/lib/markdown-renderer'
 import { cn } from '@/lib/utils'
@@ -30,6 +30,7 @@ import type { PendingItem } from './chat'
 import { MetaGlyph } from './MetaGlyph'
 import { ToolBatchView } from './ToolBatchView'
 import { TranscriptCold } from './TranscriptCold'
+import { TranscriptWindowRow, useTranscriptWindow } from './TranscriptWindow'
 import { TranscriptStandby } from './TranscriptStandby'
 import { TranscriptTail, trailingRunIsLive } from './TranscriptTail'
 import { transcriptComputeClient } from './transcript-compute-client'
@@ -157,8 +158,11 @@ export function turnPosition(row: ChatRow): TurnPosition | undefined {
   return undefined
 }
 
-export function queueIsBlocked(session: SessionView | undefined): boolean {
-  return session?.agentState?.phase === 'errored' && session.agentState.error?.retryable === false
+export function queueIsBlocked(session: SessionView | SessionModel | undefined): boolean {
+  const phase = session && 'agentPhase' in session ? session.agentPhase : session?.agentState?.phase
+  if (phase !== 'errored') return false
+  const error = session && 'agentError' in session ? session.agentError : session?.agentState?.error
+  return error?.retryable === false
 }
 export function queuePositionSuffix(position: number | undefined): string {
   return typeof position === 'number' && Number.isInteger(position) && position > 0
@@ -167,10 +171,12 @@ export function queuePositionSuffix(position: number | undefined): string {
 }
 
 export function queuedDeliveryLabel(
-  session: SessionView | undefined,
+  session: SessionView | SessionModel | undefined,
   position?: number,
 ): string {
-  const error = queueIsBlocked(session) ? session?.agentState?.error : undefined
+  const error = queueIsBlocked(session)
+    ? session && 'agentError' in session ? session.agentError : session?.agentState?.error
+    : undefined
   if (error) {
     const instruction = agentErrorRecoveryInstruction(error).replace(/\.$/, '')
     return `blocked · ${formatAgentError(error)} — ${instruction} to send${queuePositionSuffix(position)}`
@@ -256,7 +262,8 @@ export interface TranscriptFeedProps {
   superagent: boolean
   phase: TranscriptPhase
   rows: readonly RenderableRow[]
-  blocks: readonly ChatBlock[]
+  blocks?: readonly ChatBlock[]
+  blockCount?: number
   /** Unsafe HTML produced by the shared worker; ChatBlockView sanitizes it. */
   markdownHtml: ReadonlyMap<string, string>
   search: TranscriptSearchState
@@ -267,7 +274,7 @@ export interface TranscriptFeedProps {
   loadOlder: () => void
   sessionId: SessionId
   cwd: string
-  session: SessionView | undefined
+  session: SessionView | SessionModel | undefined
   httpOrigin: string
   openFile: (sessionId: SessionId, path: string) => void
   onOpenImage: (url: string) => void
@@ -333,6 +340,7 @@ export const TranscriptFeed = observer(function TranscriptFeed(props: Transcript
   phase,
   rows,
   blocks,
+  blockCount = blocks?.length ?? 0,
   markdownHtml,
   search,
   revealedRow,
@@ -372,7 +380,14 @@ export const TranscriptFeed = observer(function TranscriptFeed(props: Transcript
   // Which rows LANDED, as opposed to which rows merely rendered — see
   // use-feed-arrivals. Identity is per row and index-free, so paging older
   // messages in above does not read as the whole feed arriving at once.
-  const arriving = useFeedArrivals(useMemo(() => rows.map(({ row }) => rowIdentity(row)), [rows]))
+  const windowKeys = useMemo(() => rows.map(({ row }) => rowIdentity(row)), [rows])
+  const arriving = useFeedArrivals(windowKeys)
+  const windowScroller = useRef<HTMLDivElement | null>(null)
+  const setWindowScroller = useCallback<RefCallback<HTMLDivElement>>((element) => {
+    windowScroller.current = element
+    return setScrollerRef(element)
+  }, [setScrollerRef])
+  const windowing = useTranscriptWindow(windowKeys, windowScroller, `${compact}:${expandRuns}:${collapseContext}:${stickyEnabled}`)
   const searchMatches = useMemo(() => new Set(search.matches), [search.matches])
   // Recomputed with the rows rather than on a clock: "Today" only goes stale at
   // midnight, and by the time it does the next row to land refreshes it.
@@ -421,7 +436,7 @@ export const TranscriptFeed = observer(function TranscriptFeed(props: Transcript
           ? 'px-3.5 pt-3 pb-4'
           : 'px-[max(32px,calc((100%-var(--chat-reading-measure)-var(--chat-rail-w,0px))/2))] pt-[26px] pb-[14px]',
       )}
-      ref={setScrollerRef}
+      ref={setWindowScroller}
       onScroll={onScroll}
       onPointerUp={onPointerUp}
     >
@@ -466,7 +481,7 @@ export const TranscriptFeed = observer(function TranscriptFeed(props: Transcript
           above (windowed-out locally or still on disk). Scrolling here autoloads
           them (onScroll → loadOlder); this is also a manual fallback if the
           scroll trigger is missed. */}
-        {blocks.length > 0 && moreAbove && (
+        {blockCount > 0 && moreAbove && (
           <button
             data-pressable
             type="button"
@@ -491,13 +506,16 @@ export const TranscriptFeed = observer(function TranscriptFeed(props: Transcript
           </button>
         )}
         {rows.map(({ row, index }, pos) => (
-          <TranscriptRow key={rowIdentity(row)} props={props} template={row} index={index} pos={pos}
-            previous={rows[pos - 1]?.row} arrived={arriving.has(rowIdentity(row))}
-            dayMark={dayMarks.get(pos)} searchMatches={searchMatches} />
+          <TranscriptWindowRow key={rowIdentity(row)} window={windowing} rowKey={rowIdentity(row)} index={index}
+            geometryKey={`${dayMarks.get(pos) ?? ''}:${pos > 0 && isOperatorPromptRow(row) ? 'open' : turnPosition(row)}:${processPosition(row, rows[pos - 1]?.row)}`}>
+            {(remounted) => <TranscriptRow props={props} template={row} index={index} pos={pos}
+              previous={rows[pos - 1]?.row} arrived={!remounted && arriving.has(rowIdentity(row))}
+              dayMark={dayMarks.get(pos)} searchMatches={searchMatches} />}
+          </TranscriptWindowRow>
         ))}
         <Observer>{() => {
-          const pending = props.chat?.pending ?? props.pending ?? []
-          const session = props.chat?.session ?? props.session
+          const pending = props.chat?.view.pending ?? props.pending ?? []
+          const session = props.chat?.view.session ?? props.session
           return <>{pending.map((p) => {
           // Waiting on the server: behind the turn in flight, or for the
           // session to wake. Once handed on toward the agent the bubble keeps
@@ -676,10 +694,10 @@ export const TranscriptFeed = observer(function TranscriptFeed(props: Transcript
         })}</>
         }}</Observer>
         <Observer>{() => {
-          const turnPreview = props.chat?.conversation.preview ?? props.turnPreview
-          const overlay = props.chat?.headless ? props.chat.conversation.headless : props.overlay
+          const turnPreview = props.chat?.view.preview ?? props.turnPreview
+          const overlay = props.chat?.view.headless ? props.chat.view.overlay : props.overlay
           const previewHasText = turnPreview?.items.some(item => item.kind === 'text') === true
-          const lastRow = rows[rows.length - 1]?.row
+          const lastRow = props.chat?.view?.presentation.tailRow(rows[rows.length - 1]?.row) ?? rows[rows.length - 1]?.row
           return <>
       {/* Headless streaming overlay: the in-progress assistant text (or the
           driver's status label) below the last transcript row. Replaced by
@@ -784,18 +802,18 @@ export const TranscriptFeed = observer(function TranscriptFeed(props: Transcript
           phase changes and idle transitions move NO geometry — and as the
           feed's permanent last child it avoids bottom-geometry churn. */}
         <Observer>{() => {
-          const activity = props.chat?.activity ?? props.activity
-          const overlay = props.chat?.headless ? props.chat.conversation.headless : props.overlay
-          const tailActivity = overlay?.status ? { tone: 'working' as const, label: overlay.status } : activity ?? null
-          const session = props.chat?.session ?? props.session
-          const lastRow = rows[rows.length - 1]?.row
+          const activity = props.chat?.view.activity ?? props.activity
+          const overlayStatus = props.chat ? props.chat.view.overlayStatus : props.overlay?.status
+          const tailActivity = overlayStatus ? { tone: 'working' as const, label: overlayStatus } : activity ?? null
+          const session = props.chat?.view.session ?? props.session
+          const lastRow = props.chat?.view?.presentation.tailRow(rows[rows.length - 1]?.row) ?? rows[rows.length - 1]?.row
           const questionOwnsAttention = (livePendingAskIndex >= 0 || pendingAskBlock !== null) && activity?.tone === 'attention'
           return (
         <div className="feed-tail-slot" data-testid="feed-tail-slot">
           {(phase === 'ready' || tailActivity?.tone === 'working') && !questionOwnsAttention && (
             <TranscriptTail
               activity={tailActivity}
-              since={session?.agentState?.since}
+              since={props.chat ? props.chat.view.session?.agentSince : session?.agentState?.since}
               session={session}
               lastRow={lastRow}
             />
@@ -814,13 +832,13 @@ const TranscriptRow = observer(function TranscriptRow({ props, template, index: 
   const { search, revealedRow, expandRuns, sessionId, cwd, openFile, httpOrigin, onOpenImage,
     livePendingAskIndex, onAnswerAsk, answerInteractionId, collapseContext, compact,
     lastAnswerBlockIndex, stickyEnabled, isOperatorPromptRow, attribution, onQuote } = props
-  const ctxSeq = props.chat?.ctxSeq ?? props.ctxSeq ?? null
-  const markdownHtml = props.chat?.conversation.presentation.markdownHtml ?? props.markdownHtml
-  const presentation = props.chat?.conversation.presentation
+  const ctxSeq = props.chat?.view.ctxSeq ?? props.ctxSeq ?? null
+  const markdownHtml = props.chat?.view?.presentation.markdownHtml ?? props.markdownHtml
+  const presentation = props.chat?.view?.presentation
   const row: ChatRow = !presentation ? template : template.kind === 'block'
     ? { ...template, block: presentation.block(template.block.item.id) ?? template.block }
-    : { ...template, blocks: template.blocks.map(block => presentation.block(block.item.id) ?? block) }
-  if (row.kind === 'tools' && presentation) row.title = toolBatchTitle(row.blocks)
+    : template
+  const run = row.kind === 'tools' ? presentation?.run(row.blocks[0]!.item.id) : undefined
 
           // An operator prompt opens an exchange — except at the very top of the
           // mounted window, where the air would only pad the scrollport (and
@@ -843,16 +861,19 @@ const TranscriptRow = observer(function TranscriptRow({ props, template, index: 
                 // A tools row always folds ≥1 block, so [0] and blocks[bi] exist.
                 key={identity}
                 row={row}
+                run={run}
                 index={idx}
                 highlighted={idx === search.activeRow || idx === revealedRow}
                 forceOpen={expandRuns || idx === search.activeRow || idx === revealedRow}
-                dimmed={search.filtering && !row.blockIndices.some((bi) => searchMatches.has(bi))}
+                dimmed={search.filtering && !(presentation ? presentation.rowMatches(identity)
+                  : row.blockIndices.some((bi) => searchMatches.has(bi)))}
                 // The work line names an in-flight call only when it is the
                 // trailing row. The permanent tail below remains the one owner of
                 // live motion, so a tool-result commit cannot remove the working
                 // indicator. MOUNT POSITION, not `idx`: `rows` is the bounded
                 // trailing window while `idx` is the absolute index.
-                live={pos === props.rows.length - 1 && trailingRunIsLive(props.chat?.activity ?? props.activity ?? null, row)}
+                live={pos === props.rows.length - 1 && trailingRunIsLive(props.chat?.view.activity ?? props.activity ?? null,
+                  presentation?.tailRow(row) ?? row)}
                 ownsTail={false}
                 arrived={arrived}
                 turn={turn}

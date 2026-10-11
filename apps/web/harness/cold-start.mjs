@@ -15,6 +15,9 @@ const arg = (key, fallback) => process.argv.find(x => x.startsWith(`--${key}=`))
 const mode = arg('mode', 'probe'), scale = Number(arg('scale', '1')), surface = arg('surface', 'web')
 const arm = arg('arm', ''), round = Number(arg('round', '0')), samples = Number(arg('samples', '8'))
 const query = arg('query', '')
+// POD-5594: `--cell=h10a1` names a two-axis startup corpus (history x, active x)
+// written by old-vs-new-corpus.mjs; without it the together-grown `--scale` corpus.
+const cell = arg('cell', ''), corpusKey = cell || `${scale}x`
 const paired = process.argv.includes('--paired')
 const profileSamples = process.argv.includes('--no-profile') ? 0 : 1
 const variantQueries = {
@@ -41,12 +44,12 @@ const controlOnly=process.argv.includes('--control-only')
 const backgroundOnly=process.argv.includes('--background-only')
 const startupOnly=true
 if (hostname() !== 'flatblock' || (!process.argv.includes('--lease-confirmed') && !process.argv.includes('--external-lease'))) throw Error('flatblock with caller-owned bench (timing) or meter (probe/heap) lease required')
-if (!['probe', 'timing', 'memory'].includes(mode) || !['web', 'phone'].includes(surface) || ![1,4].includes(scale) || !arm) throw Error('Invalid capture arguments')
-const out = resolve(arg('out', `.artifacts/old-vs-new/${mode}-${arm}-${surface}-${scale}x-r${round}`))
+if (!['probe', 'timing', 'memory'].includes(mode) || !['web', 'phone'].includes(surface) || ![1,4].includes(scale) || (cell && !/^h\d+a[124]$/.test(cell)) || !arm) throw Error('Invalid capture arguments')
+const out = resolve(arg('out', `.artifacts/old-vs-new/${mode}-${arm}-${surface}-${corpusKey}-r${round}`))
 if (existsSync(resolve(out,'run.json'))) throw Error('Capture output already exists; use a fresh round')
 mkdirSync(out, { recursive: true })
-const corpusBytes = readFileSync(`.artifacts/old-vs-new/corpus-${scale}x.json`)
-const corpus = JSON.parse(corpusBytes), synthetic = controlOnly?[]:JSON.parse(readFileSync(`.artifacts/old-vs-new/rows-${scale}x.json`, 'utf8'))
+const corpusBytes = readFileSync(`.artifacts/old-vs-new/corpus-${corpusKey}.json`)
+const corpus = JSON.parse(corpusBytes), synthetic = controlOnly?[]:JSON.parse(readFileSync(`.artifacts/old-vs-new/rows-${corpusKey}.json`, 'utf8'))
 const issuesById=new Map(corpus.issues.map(issue=>[issue.id,issue])), descendantSessionCounts=new Map()
 for(const session of corpus.sessions) {
   let id=session.issueId;const seen=new Set()
@@ -71,7 +74,7 @@ const productTreeSha256 = createHash('sha256').update(execFileSync('git', ['ls-t
 const harnessBytes=readFileSync(new URL(import.meta.url))
 writeFileSync(resolve(out,'harness-source.mjs'),harnessBytes)
 writeFileSync(resolve(out,'browser-paint-source.ts'),readFileSync(new URL('./browser-paint.ts',import.meta.url)))
-const result = { version:1, mode, arm, comparisonArm:arg('comparison-arm',arm==='old'?'new':arm), round, surface, scale, sha, productTreeSha256,purpose:round>=100?'selector-calibration':'measurement',
+const result = { version:1, mode, arm, comparisonArm:arg('comparison-arm',arm==='old'?'new':arm), round, surface, scale, cell:cell||null, sha, productTreeSha256,purpose:round>=100?'selector-calibration':'measurement',
   harnessSha256:createHash('sha256').update(harnessBytes).digest('hex'),
   durationTimeDomain:'threadTicks',
   startupBoundary:surface==='web'?'sidebar-issue-row':'phone-issue-row',
@@ -79,7 +82,7 @@ const result = { version:1, mode, arm, comparisonArm:arg('comparison-arm',arm===
   warmStartup:'Reload with retained durable data and preferences; cursor resume without augmented snapshot',
   sameOriginTracePriming:true,
   semanticSha256:createHash('sha256').update(corpusBytes).digest('hex'),controlOnly,backgroundOnly,query,variants,paired,
-  build:JSON.parse(readFileSync('apps/web/dist/podium-build.json','utf8')),
+  build:JSON.parse(readFileSync(`apps/${surface === 'phone' ? 'mobile' : 'web'}/dist/podium-build.json`,'utf8')),
   diagnostic:existsSync('apps/web/dist/ablation-provenance.json'),
   corpus: { syntheticIssues:corpus.issues.length, syntheticSessions:corpus.sessions.length, extraLiveIssues:2, extraLiveSessions:2 },
   largeMissionTargets:largeMissionTargets.map(issue=>({id:issue.id,repoId:issue.repoId,assignedDescendantSessions:descendantSessionCounts.get(issue.id)})),
@@ -266,11 +269,11 @@ async function makePage() {
       const candidates=[...document.querySelectorAll(surface==='web'?'aside [data-issue-row]':'[role="button"][aria-label]')]
       const target=candidates.find(x=>{
         const label=x.getAttribute('aria-label')??'', rect=x.getBoundingClientRect()
-        return (x.hasAttribute('data-issue-row') || /^(?:[A-Z]+-\d+|#\d+) /.test(label)) && rect.width>0 && rect.height>0 && rect.y>=0 && rect.bottom<=innerHeight
+        if(!(x.hasAttribute('data-issue-row') || /^(?:[A-Z]+-\d+|#\d+) /.test(label)) || rect.width<=0 || rect.height<=0 || rect.y<0 || rect.bottom>innerHeight || rect.right<=0 || rect.x>=innerWidth)return false
+        const centerX=Math.max(0,Math.min(innerWidth-1,rect.x+rect.width/2)), centerY=rect.y+rect.height/2
+        return x.contains(document.elementFromPoint(centerX,centerY))
       })
       if(!target)return
-      const rect=target.getBoundingClientRect(), x=Math.max(0,Math.min(innerWidth-1,rect.x+rect.width/2)), y=Math.max(0,Math.min(innerHeight-1,rect.y+rect.height/2))
-      if(!target.contains(document.elementFromPoint(x,y)))return
       window.__comparisonStartup=true;performance.mark('comparison:startup-dom');startupObserver.disconnect()
     }
     const startupObserver=new MutationObserver(observeStartup)
@@ -280,14 +283,15 @@ async function makePage() {
   return {page,context,cdp}
 }
 const url=()=> (surface==='phone'?`${base}/mobile/work?server=${encodeURIComponent(relay)}&e2e=1`:`${base}/?server=${encodeURIComponent(relay)}&e2e=1`)+(activeQuery?'&'+activeQuery:'')
-async function ready(page,{controlById=false}={}) {
+async function ready(page,{controlById=false,firstRow=false}={}) {
   if(surface==='phone') {
     await page.waitForFunction(()=>!!document.querySelector('[aria-label="Search work"]') || document.body.innerText.includes('CANNOT START'),undefined,{timeout:120000})
     const failure=await page.evaluate(()=>document.body.innerText.includes('CANNOT START')?document.body.innerText.slice(0,700):null)
     if(failure)throw Error('Phone startup refused: '+failure)
   }
   else await page.locator('aside').first().waitFor({timeout:120000})
-  if(controlById && surface==='web')await page.locator(`aside [data-issue-row="${controls[0].issue.id}"]`).first().waitFor({timeout:120000})
+  if(firstRow)await page.waitForFunction(()=>window.__comparisonStartup===true,undefined,{timeout:120000})
+  else if(controlById && surface==='web')await page.locator(`aside [data-issue-row="${controls[0].issue.id}"]`).first().waitFor({timeout:120000})
   else if(controlById)await page.getByText(/Comparison target A/).first().waitFor({timeout:120000})
   else await page.getByText('Comparison target A',{exact:true}).first().waitFor({timeout:120000})
   await page.evaluate(()=>document.fonts.ready); await frames(page); await pause(1200)
@@ -316,7 +320,7 @@ let recordIndex=0
 async function startup(fixture,name,profile=false) {
   const stop=await trace(fixture.cdp), before=await metrics(fixture.cdp), load=loadavg(), began=new Date().toISOString()
   if(profile){await fixture.cdp.send('Profiler.enable');await fixture.cdp.send('Profiler.setSamplingInterval',{interval:100});await fixture.cdp.send('Profiler.start')}
-  await fixture.page.goto(url(),{waitUntil:'domcontentloaded',timeout:120000});await ready(fixture.page)
+  await fixture.page.goto(url(),{waitUntil:'domcontentloaded',timeout:120000});await ready(fixture.page,{firstRow:true})
   const cpu=profile?(await fixture.cdp.send('Profiler.stop')).profile:null
   const events=await stop(), after=await metrics(fixture.cdp)
   const stem=`${name}-${recordIndex++}`

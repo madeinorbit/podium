@@ -1,15 +1,20 @@
+import { omitGone } from '@podium/client-graph/lookup'
 import { attachPreferenceSource } from '@podium/client-graph/preference-source'
 import { headerView } from '@podium/client-graph/header-views'
 import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
+import { TranscriptLog } from '@podium/client-core/conversation'
+import type { SessionId } from '@podium/model/browser'
 // @vitest-environment happy-dom
 
-import { dedupeSessions } from '@podium/client-graph/diagnostics/reference-state'
+import { dedupeSessions } from '../../../../tests/worklist/diagnostics/reference-state'
 import { createKernelReplica, createSideCache, memoryStorage } from '@podium/client-core/replica'
-import { allIssueViewModels } from '@podium/client-graph/diagnostics/reference/issue-view-models'
+import { allIssueViewModels } from '../../../../tests/worklist/diagnostics/reference/issue-view-models'
 import { type SessionView, sessionViews } from '@podium/client-core/session-values'
 import type { RoutedUiState } from '@podium/client-core/ui-state'
 import { missionIndexStats, sessionOwnershipStats } from '@podium/client-core/values'
 import { missionView } from '@podium/client-graph/mission-view'
+import { MissionScreen } from '@podium/client-graph/mission-screen'
+import { spy } from 'mobx'
 import { MobxPool } from '@podium/client-graph/pool'
 import { screenOptions } from '@podium/client-graph/host'
 import { createPoolProjection, createRuntimeWorklistPool } from '@podium/client-graph/runtime-pool'
@@ -18,9 +23,9 @@ import { Profiler, type ProfilerOnRenderCallback, useMemo, useSyncExternalStore 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IssueExplorerProvider } from '@/features/issues/explorer/explorer-context'
 import { ConfirmProvider } from '@/lib/hooks/use-confirm'
-import { buildCorpus } from '../../../../packages/worklist-proto/harness/src/fixture/corpus'
-import { expectPoolOutput } from '../../../../packages/worklist-proto/harness/src/oracle/pool-output'
-import { seedCacheFromCorpus, startScenarioEngine } from '../../../../packages/worklist-proto/shared/src/scenarios'
+import { buildCorpus } from '../../../../tests/worklist/harness/src/fixture/corpus'
+import { expectPoolOutput } from '../../../../tests/worklist/harness/src/oracle/pool-output'
+import { seedCacheFromCorpus, startScenarioEngine } from '../../../../tests/worklist/shared/src/scenarios'
 import { FlightDeck, type FlightDeckView } from './FlightDeck'
 import { FoldedFlightDeckBar } from './FoldedFlightDeckBar'
 import { missionLegacyCountsFor, resetMissionLegacyCounts } from './mission-pane-perf'
@@ -58,6 +63,7 @@ const state = vi.hoisted(() => ({
   renameSession: vi.fn(),
 }))
 const owner = withKeyedInputs({ getSnapshot: () => state, subscribe: () => () => {} })
+const handoffLogs = new Map<SessionId, TranscriptLog>()
 vi.mock('./store', () => ({
   useRuntimeSelector: (read: (store: typeof state) => unknown) => read(state),
   useSessionDraft: () => '',
@@ -65,6 +71,27 @@ vi.mock('./store', () => ({
 vi.mock('@podium/client-core/react', async (original) => ({
   ...(await original<typeof import('@podium/client-core/react')>()),
   useStoreHandle: () => owner,
+  // This fixture's transcript endpoint returns an empty page. Keep a real
+  // retained log behind the conversation seam, as the handoff hook now reads
+  // that log rather than fetching the endpoint itself (POD-5652).
+  useConversation: (
+    sessionId: SessionId | undefined,
+    _factory: unknown,
+    options?: { enabled?: boolean },
+  ) => {
+    if (sessionId === undefined || options?.enabled === false) return undefined
+    let transcript = handoffLogs.get(sessionId)
+    if (!transcript) {
+      transcript = new TranscriptLog({
+        sessionId,
+        source: { read: async () => ({ items: [], hasMore: false }), subscribe: () => () => {} },
+        retainHistory: () => true,
+      })
+      handoffLogs.set(sessionId, transcript)
+      void transcript.start()
+    }
+    return { transcript }
+  },
 }))
 vi.mock('./store-worklist-pool', () => {
   const usePool = () => state.pool as MobxPool | null
@@ -150,6 +177,8 @@ beforeEach(() => {
 }, 60_000)
 afterEach(() => {
   cleanup()
+  for (const transcript of handoffLogs.values()) transcript.dispose()
+  handoffLogs.clear()
   pool.dispose()
   state.pool = null
   vi.useRealTimers()
@@ -209,14 +238,14 @@ async function settled() {
 }
 
 describe('rendered mission pane parity', () => {
-  it.each([1, 4] as const)('paints a cold runtime mission at %sx using the automatic loader', async (scale) => {
+  it.each([[1, 'i1766'], [4, 'i13916'], [4, 'i14941']] as const)('paints a cold runtime mission at %sx (%s) using the automatic loader', async (scale, id) => {
     const ctx = await startScenarioEngine(scale, { seed: 4443 })
     const handle = createRuntimeWorklistPool(ctx.engine, screenOptions(poolBackedScreens, ctx.engine))
     pool.dispose()
     pool = handle.pool
     state.pool = pool
     state.replica = ctx.engine.replica
-    state.selectedIssueId = scale === 1 ? 'i1766' : 'i13916'
+    state.selectedIssueId = id
     state.paneA = 's0'
     const errors = vi.spyOn(console, 'error')
     try {
@@ -262,7 +291,7 @@ describe('rendered mission pane parity', () => {
       })
     publishCatalog('before')
     vi.spyOn(headerView(pool), 'machines').mockImplementation(() => {
-      pool.row('worktree', '/catalog-only')
+      omitGone(pool.row('worktree', '/catalog-only'))
       return []
     })
     const committed = vi.fn()
@@ -299,17 +328,17 @@ describe('rendered mission pane parity', () => {
     )
     if (!root) throw new Error('Missing mission fixture')
     state.selectedIssueId = root.id
-    const reader = missionView(pool)
+    const opened = vi.spyOn(MissionScreen.prototype, 'open')
     const current = mount('full')
     await settled()
-    expect(reader.stats.values).toBe(1)
+    expect(opened).toHaveBeenCalledTimes(1)
     const before = renderedOutput(current.container)
     const selected = sessions.find((session) => session.issueId === root.id)
     if (!selected) throw new Error('Missing mission session fixture')
     state.paneA = selected.sessionId
     current.rerender(deck())
     await settled()
-    expect(reader.stats.values).toBe(1)
+    expect(opened).toHaveBeenCalledTimes(1)
     expect(current.container.querySelectorAll('[data-flight-issue]').length).toBeGreaterThan(1)
     expect(renderedOutput(current.container).map(({ class: _class, ...node }) => node)).toEqual(
       before.map(({ class: _class, ...node }) => node),
@@ -332,10 +361,10 @@ describe('rendered mission pane parity', () => {
     )
     if (!child?.parentId) throw new Error('Missing mission child fixture')
     state.selectedIssueId = child.parentId
-    const reader = missionView(pool)
+    const opened = vi.spyOn(MissionScreen.prototype, 'open')
     const current = mount('full')
     await settled()
-    expect(reader.stats.values).toBe(1)
+    expect(opened).toHaveBeenCalledTimes(1)
     const rows = () =>
       [...current.container.querySelectorAll('[data-flight-issue]')].map((node) =>
         node.getAttribute('data-flight-issue'),
@@ -348,8 +377,8 @@ describe('rendered mission pane parity', () => {
     state.selectedIssueId = mountedChild!
     current.rerender(deck())
     await settled()
-    // Review finding 2: the pane is cached per mission root, not per selection.
-    expect(reader.stats.values).toBe(1)
+    // Review finding 2: one opening per mission root, not per selection.
+    expect(opened).toHaveBeenCalledTimes(1)
     expect(rows()).toEqual(before)
   }, 120_000)
 
@@ -450,5 +479,58 @@ describe('rendered mission pane parity', () => {
     expectPoolOutput(renderedOutput(current.container), 'rendered output')
     expect(missionIndexStats()).toEqual(baseline)
     expect(sessionOwnershipStats()).toEqual(ownership)
+  }, 120_000)
+})
+
+describe('mission sections read their own fields', () => {
+  /** Observer reactions by component, while `change` runs. */
+  async function reactionsDuring(change: () => void) {
+    const counts = new Map<string, number>()
+    const stop = spy((event) => {
+      if (event.type === 'reaction' && event.name.startsWith('observer'))
+        counts.set(event.name, (counts.get(event.name) ?? 0) + 1)
+    })
+    try {
+      await act(async () => change())
+      await settled()
+    } finally {
+      stop()
+    }
+    return counts
+  }
+  const LABEL_PARTS = new Set(['observerRowTitle', 'observerFoldChevron', 'observerRowActionsButton'])
+
+  it('a title-only change redraws only that task\'s label, and the root\'s only the header title', async () => {
+    const root = issues.find(
+      (issue) =>
+        !issue.archived &&
+        !issue.deletedAt &&
+        !issue.parentId &&
+        issue.childCount >= 2 &&
+        issue.childCount < 12,
+    )
+    if (!root) throw new Error('Missing mission fixture')
+    state.selectedIssueId = root.id
+    const current = mount('full')
+    await settled()
+    const drawn = [...current.container.querySelectorAll('[data-flight-issue]')]
+      .map((node) => node.getAttribute('data-flight-issue'))
+      .filter((id): id is string => Boolean(id) && id !== root.id)
+    const childId = drawn[0]
+    if (!childId) throw new Error('Missing drawn task fixture')
+    const child = issues.find((issue) => issue.id === childId)!
+    const strips = current.container.querySelectorAll('[data-flight-issue]').length
+    const renamed = await reactionsDuring(() =>
+      pool.apply({ type: 'update', rows: [{ kind: 'issue', id: child.id, value: { ...child, title: 'Renamed task only' } }] }),
+    )
+    expect(current.container.querySelector(`[data-flight-issue="${child.id}"]`)?.textContent).toContain('Renamed task only')
+    expect(current.container.querySelectorAll('[data-flight-issue]').length).toBe(strips)
+    expect(renamed.get('observerRowTitle')).toBe(1)
+    expect([...renamed.keys()].filter((name) => !LABEL_PARTS.has(name))).toEqual([])
+    const header = await reactionsDuring(() =>
+      pool.apply({ type: 'update', rows: [{ kind: 'issue', id: root.id, value: { ...root, title: 'Renamed mission only' } }] }),
+    )
+    expect(current.container.querySelector('.deck-header')?.textContent).toContain('Renamed mission only')
+    expect([...header.keys()]).toEqual(['observerDeckTitle'])
   }, 120_000)
 })

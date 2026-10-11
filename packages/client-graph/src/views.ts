@@ -1,10 +1,11 @@
 import { isClosed, issueAbandoned } from './shared/predicates'
+import { machinePathKey } from '@podium/model/browser'
 /**
  * One issue's `RowView` (L1b, `shared/src/row-view.ts`) as a pure function of
  * its inputs.
  *
  * ONE RULE, TWO CALLERS. The live pool caches these parts in groups on the
- * one object per issue (`models.ts`, `IssueModel`), over tracked inputs; the
+ * worklist's companion per issue (`worklist/issue.ts`), over tracked inputs; the
  * harness-owned rebuild runs the same functions directly over plain maps
  * built from the feed's snapshot (`directParts`,
  * `harness/src/adapters/mobx-rebuild.ts`). Nothing here knows which: a
@@ -60,7 +61,7 @@ export const FINISHED_GRACE_MS = 24 * 60 * 60 * 1000
 /** The defer sentinel that never returns on its own (spec §3 R-ORDER). */
 export { DEFER_NEXT_MESSAGE }
 /** A draft's placeholder title (spec §3 R-SUM). */
-export const DRAFT_TITLE = 'Draft'
+const DRAFT_TITLE = 'Draft'
 
 /** A repo row as the feed spells it (a root lane, or the raw replicated row). */
 export interface RepoRow {
@@ -240,11 +241,12 @@ export function closedOf(
   issue: SliceIssue,
   waiting: boolean,
   input: Pick<ViewInputs, 'passed'>,
+  facts?: CloseFacts,
 ): boolean {
-  if (!isClosedTopLevel(issue) || issue.needsHuman === true || awaitingMergeOf(issue) || waiting) return false
+  if (!isClosedTopLevel(issue) || issue.needsHuman === true || (facts ? facts.awaitingMerge : awaitingMergeOf(issue)) || waiting) return false
   if (issueAbandoned(issue)) return true
   if (issue.tuckedAt != null) return true
-  const finishedAt = parseMs(issue.closedAt ?? issue.updatedAt) ?? 0
+  const finishedAt = facts ? facts.finishedMs : parseMs(issue.closedAt ?? issue.updatedAt) ?? 0
   return input.passed(finishedAt + FINISHED_GRACE_MS)
 }
 
@@ -260,23 +262,26 @@ export function foldAtOf(issue: SliceIssue): string {
  * the band and the fold verdict are computed for a row (the rank and the
  * group placement take them from here).
  */
-export function ownPartOfRow(issue: SliceIssue, input: Pick<ViewInputs, 'passed' | 'reached'>): OwnPart {
-  const closed = closedOf(issue, false, input)
+export interface CloseFacts { readonly awaitingMerge: boolean; readonly finishedMs: number }
+
+export function ownPartOfRow(issue: SliceIssue, input: Pick<ViewInputs, 'passed' | 'reached'>, facts?: CloseFacts): OwnPart {
+  // Keep the plain rule object narrow too: reading band or repoKey must
+  // not ask the model for its independent close/finished computeds.
   return {
-    band: bandOf(issue, input),
-    repoKey: issue.repoId ?? issue.repoPath,
-    closed,
-    dismissed: closed && (issueAbandoned(issue) || issue.tuckedAt != null),
-    pinned: issue.pinned === true,
-    sortKey: issue.sortKey ?? null,
-    createdAt: issue.createdAt,
-    seq: issue.seq,
-    foldAt: foldAtOf(issue),
+    get band() { return bandOf(issue, input) },
+    get repoKey() { return issue.repoId ?? machinePathKey(issue.repoPath) },
+    get closed() { return closedOf(issue, false, input, facts) },
+    get dismissed() { return this.closed && (issueAbandoned(issue) || issue.tuckedAt != null) },
+    get pinned() { return issue.pinned === true },
+    get sortKey() { return issue.sortKey ?? null },
+    get createdAt() { return issue.createdAt },
+    get seq() { return issue.seq },
+    get foldAt() { return foldAtOf(issue) },
   }
 }
 
 /** The row-only fields of issue `id`; undefined when it is not in memory. */
-export function ownPartOf(input: ViewInputs, id: string): OwnPart | undefined {
+function ownPartOf(input: ViewInputs, id: string): OwnPart | undefined {
   const issue = input.issue(id)
   return issue === undefined ? undefined : ownPartOfRow(issue, input)
 }
@@ -317,14 +322,14 @@ export function prefixPartOf(input: ViewInputs, repoTarget: string | null): stri
 }
 
 /** `prefix-seq`, else `#seq`, from the parts (spec §3 R-SUM). */
-export function displayRefPartOf(
+function displayRefPartOf(
   own: OwnPart | undefined,
   prefix: string | null,
 ): string | undefined {
   return own === undefined ? undefined : displayRefOf(own.seq, prefix)
 }
 
-export function displayTitlePartOf(
+function displayTitlePartOf(
   input: ViewInputs,
   id: string,
   sessionIds: readonly string[],
@@ -387,7 +392,7 @@ export function activityMsOf(session: SliceSession | undefined): number | null {
  * contribution (`ViewInputs.sessionActivity`): a seat's change re-reads that
  * seat only.
  */
-export function activityAtPartOf(input: ViewInputs, id: string): number {
+function activityAtPartOf(input: ViewInputs, id: string): number {
   return activityAtOf(input, input.retainedSeats(id), () => parseMs(input.issue(id)?.updatedAt))
 }
 

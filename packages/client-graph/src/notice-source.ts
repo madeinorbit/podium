@@ -1,7 +1,12 @@
+import './message-models'
+import { ingestMessageRecords } from './message-models'
+import { MobxPool } from './pool'
+import { omitGone } from './lookup'
+import type { RowRecord } from './shared/source'
 import { defineSource } from './source-registry'
 import type { ClientRuntime } from '@podium/client-core/engine'
 import type { OutboxDeadLetterEntry } from '@podium/client-core/outbox'
-import { isMessageRecordAttention, type MessageRecordWire } from '@podium/model'
+import { isMessageRecordAttention, parseMessageRecordRowId, parseInteractionRowId, type MessageRecordWire } from '@podium/model'
 import { createDemandAtoms } from '@podium/mobx-helpers'
 import { compareStructural, runInAction } from 'mobx'
 import { NOTICE_RELATIONS, type NoticeEntity, type NoticeRows } from './notice-schema'
@@ -15,7 +20,10 @@ type IdAnswer = ReturnType<typeof createKeyedAnswer<string>>
 type SessionMembers = { messages: IdAnswer; interactions: IdAnswer }
 interface Identity { sessionId: string | undefined; order: string; attentionAt: string | undefined }
 interface Recovery { ids: readonly string[]; rows: Map<string, OutboxDeadLetterEntry> }
-const RECORD_KINDS = { messageRecord: 'messageRecords', pendingInteraction: 'pendingInteractions' } as const
+function recordId(entity: RecordEntity, address: string): string {
+  if (!address.includes('\n')) return address
+  return entity === 'messageRecord' ? parseMessageRecordRowId(address).messageId : parseInteractionRowId(address).interactionId
+}
 const CATALOG = 'noticeCatalog:catalog', ATTENTION = 'noticeAttention:attention'
 const MESSAGES = 'noticeMessageCatalog:catalog', RECOVERY = 'noticeRecoveryCatalog:catalog'
 
@@ -48,6 +56,8 @@ export class NoticeSource {
   private attentionAnswer: IdAnswer | undefined
   private recoveryAnswer: Recovery | undefined
   private recoveryReaders = 0
+  private pool = new MobxPool({ selectedIssueId: null, coarseNow: 0 })
+  private ownsPool = true
   private loaded = false
   private imperativeLoad = false
   private outboxDirty = false
@@ -78,9 +88,13 @@ export class NoticeSource {
         for (const address of batch.rows) {
           if (address.kind !== 'messageRecords' && address.kind !== 'pendingInteractions') continue
           const entity = address.kind === 'messageRecords' ? 'messageRecord' : 'pendingInteraction'
-          this.change(entity, address.id, replica.row!(address.kind, address.id))
+          const row = replica.row!(address.kind, address.id)
+          // Kernel message/interaction changes use composite visibility addresses.
+          // The shared table and every reader are keyed by the record's own ID.
+          const id = row?.id ?? recordId(entity, address.id)
+          this.change(entity, id, row)
           this.counts.addressedRows++
-          this.wake(`${entity}:${address.id}`)
+          this.wake(`${entity}:${id}`)
         }
       })
     }), outbox.subscribe(() => {
@@ -88,6 +102,18 @@ export class NoticeSource {
       this.outboxDirty = true
       this.schedule()
     })]
+  }
+
+  attach(pool: MobxPool): void {
+    if (pool === this.pool) return
+    const rows: RowRecord[] = []
+    for (const [entity, kind] of [['messageRecord', 'messageRecord'], ['pendingInteraction', 'pendingInteraction']] as const)
+      for (const id of this.identities[entity].keys())
+        rows.push({ kind, id, value: omitGone(this.pool.row(kind, id)) as RowRecord['value'] })
+    pool.apply({ type: 'update', rows })
+    if (this.ownsPool) this.pool.dispose()
+    this.pool = pool
+    this.ownsPool = false
   }
 
   /** Display demand, independent of the ingestion identity index. */
@@ -111,7 +137,7 @@ export class NoticeSource {
     }
     if (entity === 'messageRecord' || entity === 'pendingInteraction') {
       this.counts.payloadReads++
-      return this.runtime.replica.row!(RECORD_KINDS[entity], id)
+      return omitGone(this.pool.row(entity, id)) as Loaded<NoticeRows[NoticeEntity]>
     }
     if (entity === 'noticeSession') {
       const members = this.sessions.get(id)
@@ -140,16 +166,29 @@ export class NoticeSource {
   private wake(key: string): void { this.watched.get(key)?.reportChanged() }
 
   private seed(): void {
+    // A replacement publishes new facts without replacing retained identities.
+    // Only IDs actually absent from the new replica lose their shared model.
+    const messages = this.runtime.replica.rows('messageRecords')
+    const interactions = this.runtime.replica.rows('pendingInteractions')
+    this.counts.collectionReads += 2
+    const replacement = { messageRecord: messages, pendingInteraction: interactions }
+    const removed: RowRecord[] = []
+    for (const entity of ['messageRecord', 'pendingInteraction'] as const) {
+      const retained = new Set(replacement[entity].map(row => row.id))
+      for (const id of this.identities[entity].keys())
+        if (!retained.has(id)) removed.push({ kind: entity, id, value: undefined })
+    }
+    this.pool.apply({ type: 'update', rows: removed })
     this.identities.messageRecord.clear(); this.identities.pendingInteraction.clear(); this.sessions.clear()
     this.positions.messageRecord = 0; this.positions.pendingInteraction = 0
     this.catalogAnswer = undefined; this.attentionAnswer = undefined
-    for (const entity of ['messageRecord', 'pendingInteraction'] as const) {
-      for (const row of this.runtime.replica.rows(RECORD_KINDS[entity])) this.change(entity, row.id, row)
-      this.counts.collectionReads++
-    }
+    for (const entity of ['messageRecord', 'pendingInteraction'] as const)
+      for (const row of replacement[entity]) this.change(entity, row.id, row)
   }
 
   private change(entity: RecordEntity, id: string, next: object | undefined): void {
+    if (entity === 'messageRecord' && next) ingestMessageRecords(this.pool, [next as MessageRecordWire])
+    else this.pool.apply({ type: 'update', rows: [{ kind: entity, id, value: next as RowRecord['value'] }] })
     const identities = this.identities[entity], previous = identities.get(id)
     if (!next && !previous) return
     const relation = NOTICE_RELATIONS.find(relation => relation.from === entity)!
@@ -255,6 +294,7 @@ export class NoticeSource {
 
   private release(): void {
     for (const stop of this.stops) stop()
+    if (this.ownsPool) this.pool.dispose()
     this.watched.clear(); this.sessions.clear(); this.identities.messageRecord.clear(); this.identities.pendingInteraction.clear()
     this.catalogAnswer = undefined; this.attentionAnswer = undefined; this.recoveryAnswer = undefined
   }

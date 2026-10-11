@@ -1,15 +1,17 @@
+import { omitGone } from './lookup'
 import { headerEntities } from './header-entities'
 import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
 import type { ClientRuntime } from '@podium/client-core/engine'
-import type { ReferenceState as Store } from '@podium/client-graph/diagnostics/reference-state'
+import type { ReferenceState as Store } from '../../../tests/worklist/diagnostics/reference-state'
 import type { SessionView } from '@podium/client-core/session-values'
 import type { MachineWire } from '@podium/model/browser'
 import { autorun, observable, runInAction } from 'mobx'
 import { expect, it, vi } from 'vitest'
-import { checkSessionPanes } from '../diagnostics/session-pane-check'
-import { sessionPaneFixture, SESSION_PANE_NOW } from '../diagnostics/session-pane-fixture'
+import { checkSessionPanes } from '../../../tests/worklist/diagnostics/session-pane-check'
+import { sessionPaneFixture, SESSION_PANE_NOW } from '../../../tests/worklist/diagnostics/session-pane-fixture'
 import { MobxPool } from './pool'
-import { paneSession, paneWindow, paneSpawnConfirmed, paneStampIssue, paneIssueColor } from './session-pane'
+import { paneSession, paneWindow, paneSpawnConfirmed, paneIssueColor } from './session-pane'
+import { sessionPaneView } from './session-pane-view'
 import { SessionPaneSource } from './session-pane-source'
 import { SESSION_PANE_ENTITIES, SESSION_PANE_SUMMARIES } from './session-pane-schema'
 import { LOADING } from './worklist/rollup'
@@ -42,7 +44,7 @@ it('follows a panel-mode change through the keyed locals (POD-5433)', () => {
   const f = fixture()
   try {
     f.change({ panelMode: { 'pane-0': 'native' } } as never)
-    const window = f.pool.row('sessionPaneWindow', 'window') as { panelMode: Record<string, string> }
+    const window = omitGone(f.pool.row('sessionPaneWindow', 'window')) as { panelMode: Record<string, string> }
     expect(window.panelMode).toEqual({ 'pane-0': 'native' })
   } finally { f.pool.dispose() }
 })
@@ -92,7 +94,7 @@ it('loads cold pane detail through one batched reader, with no full payload reta
     expect(paneSession(f.pool, cold.sessionId)).toBe(LOADING)
     expect(paneSession(f.pool, cold.sessionId)).toBe(LOADING)
     expect(f.load).not.toHaveBeenCalled()
-    expect(f.pool.row('session', cold.sessionId, 'summary')).not.toHaveProperty('configureFields')
+    expect(omitGone(f.pool.row('session', cold.sessionId, 'summary'))).not.toHaveProperty('configureFields')
     expect(f.pool.hydrate()).toBe(1)
     expect(f.load).toHaveBeenCalledTimes(1)
     expect(paneSession(f.pool, cold.sessionId)).toEqual(cold)
@@ -113,10 +115,15 @@ it('isolates addressed pane updates and releases the control source with its poo
     stop()
     f.pool.dispose()
     expect(f.listeners.size).toBe(0)
-    expect(f.pool.row('sessionPaneWindow', 'window')).toBe(LOADING)
+    expect(omitGone(f.pool.row('sessionPaneWindow', 'window'))).toBe(LOADING)
   } finally { f.pool.dispose() }
 })
 
+/** The pane's stamp for this session row, through its shared session. */
+function paneStampIssue(pool: MobxPool, session: SessionView) {
+  pool.apply({ type: 'update', rows: [{ kind: 'session', id: session.sessionId, value: session as never }] })
+  return sessionPaneView(pool).loaded(session.sessionId)?.stampIssue
+}
 function issue(id: string, path: string | null, patch: Record<string, unknown> = {}) {
   return { id, seq: 1, title: id, stage: 'in_progress', repoPath: '/synthetic', deps: [],
     createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z', archived: false, worktreePath: path, ...patch }

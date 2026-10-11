@@ -1,0 +1,200 @@
+[
+  {
+    "issue": "POD-5421",
+    "reason": "The separate navigation navigate-by-ref allowance remains engine republication work. All 32 mission/task and session-menu allowances were retired by POD-5672 after the complete fixed-source 1x/4x census; no menu allowance remains in this group.",
+    "readers": [
+      {
+        "reader": "consumer:navigation.navigate-by-ref",
+        "actions": {
+          "navigate-by-ref": ["elements"]
+        }
+      }
+    ]
+  },
+  {
+    "issue": "POD-5422",
+    "reason": "Review finding 7: always-mounted whole-list shell and launcher guard consumers.",
+    "readers": [
+      {
+        "reader": "consumer:shell.chrome/ComputedValue@#",
+        "actions": {
+          "pane-switch": ["rows", "elements"],
+          "navigate-by-ref": ["rows"],
+          "heartbeat": ["rows"],
+          "machine-flip": ["rows", "elements"]
+        }
+      },
+      {
+        "reader": "consumer:shell.dock/ComputedValue@#",
+        "actions": {
+          "stage-change": ["rows", "elements"],
+          "pane-switch": ["elements"],
+          "navigate-by-ref": ["elements"],
+          "heartbeat": ["rows", "elements"],
+          "lane-change": ["rows", "elements"]
+        }
+      },
+      {
+        "reader": "consumer:superagent",
+        "actions": {
+          "pane-switch": ["rows", "elements"],
+          "navigate-by-ref": ["rows", "elements"]
+        }
+      }
+    ]
+  },
+  {
+    "issue": "POD-5423",
+    "reason": "Remaining O(1) latchedOpenId attribution across mobile-work/sidebar; board session-roster work is tracked under POD-5454.",
+    "readers": [
+      {
+        "reader": "consumer:sidebar.sections/WorklistGroups@#.latchedOpenId",
+        "actions": {
+          "heartbeat": ["derivations", "elements"],
+          "lane-change": ["derivations", "elements"]
+        }
+      }
+    ]
+  },
+  {
+    "issue": "POD-5453",
+    "reason": "Remaining consumer aggregation walks after keyed declared-query maintenance (POD-5454). Primary summary/count/roster mechanisms have strict non-exception tests in declared-query-work.test.ts.",
+    "readers": [
+      {
+        "reader": "consumer:automations",
+        "actions": {
+          "heartbeat": ["elements"]
+        }
+      },
+      {
+        "reader": "consumer:board.card/IssueBoard@card:{\"id\":\"guard-root\",\"now\":#}",
+        "actions": {
+          "navigate-by-ref": ["elements"],
+          "heartbeat": ["elements"],
+          "machine-flip": ["elements"],
+          "lane-change": ["elements"]
+        }
+      },
+      {
+        "reader": "consumer:board.card/IssueBoard@row:guard-root",
+        "actions": {
+          "navigate-by-ref": ["rows", "elements"],
+          "machine-flip": ["rows", "elements"]
+        }
+      },
+      {
+        "reader": "consumer:board.model/IssueBoard@board:{\"display\":{\"layout\":\"board\",\"ordering\":\"priority\",\"showAgentTasks\":false},\"filter\":{},\"expanded\":[],\"isMobile\":false,\"openIssueId\":\"guard-child\",\"now\":#,\"windowed\":true}",
+        "actions": {
+          "select": ["elements"],
+          "stage-change": ["elements"]
+        }
+      },
+      {
+        "reader": "consumer:board.model/IssueBoard@board:{\"display\":{\"layout\":\"board\",\"ordering\":\"priority\",\"showAgentTasks\":false},\"filter\":{},\"expanded\":[],\"isMobile\":false,\"openIssueId\":\"guard-root\",\"now\":#,\"windowed\":true}",
+        "actions": {
+          "navigate-by-ref": ["elements"],
+          "heartbeat": ["elements"],
+          "machine-flip": ["elements"],
+          "lane-change": ["elements"]
+        }
+      },
+      {
+        "reader": "consumer:board.model/IssueBoard@catalog:false",
+        "actions": {
+          "stage-change": ["rows", "elements"],
+          "heartbeat": ["rows", "elements"],
+          "lane-change": ["rows", "elements"]
+        }
+      },
+      {
+        "reader": "consumer:board.model/IssueBoard@query:{\"kind\":\"board\",\"filter\":{},\"showAgentTasks\":false}",
+        "actions": {
+          "stage-change": ["elements"],
+          "heartbeat": ["elements"],
+          "lane-change": ["elements"]
+        }
+      },
+      {
+        "reader": "consumer:board.model/IssueBoard@row:guard-root",
+        "actions": {
+          "heartbeat": ["rows", "elements"],
+          "lane-change": ["rows", "elements"]
+        }
+      },
+      {
+        "reader": "consumer:board.query/IssueBoard@query:{\"kind\":\"board\",\"showAgentTasks\":false}",
+        "actions": {
+          "stage-change": ["elements"],
+          "heartbeat": ["elements"],
+          "lane-change": ["elements"]
+        }
+      },
+      {
+        "reader": "consumer:issue-page.detail/IssuePage@members:guard-root",
+        "actions": {
+          "navigate-by-ref": ["rows", "elements"],
+          "heartbeat": ["rows", "elements"],
+          "machine-flip": ["rows", "elements"]
+        }
+      },
+      {
+        "reader": "consumer:issue-page.detail/IssuePage@page:guard-child",
+        "actions": {
+          "select": ["rows", "elements"],
+          "stage-change": ["rows", "elements"],
+          "pane-switch": ["rows", "elements"]
+        }
+      },
+      {
+        "reader": "consumer:issue-page.detail/IssuePage@page:guard-root",
+        "actions": {
+          "navigate-by-ref": ["rows", "elements"],
+          "heartbeat": ["rows", "elements"],
+          "machine-flip": ["rows", "elements"],
+          "lane-change": ["rows", "elements"]
+        }
+      },
+      {
+        "reader": "consumer:launcher.launch/ComputedValue@#",
+        "actions": {
+          "navigate-by-ref": ["elements"]
+        }
+      },
+      {
+        "reader": "consumer:launcher.palette/ComputedValue@#",
+        "actions": {
+          "select": ["rows", "elements"],
+          "stage-change": ["rows", "elements"],
+          "pane-switch": ["rows", "elements"],
+          "open-menu": ["rows", "elements"],
+          "navigate-by-ref": ["rows", "elements"],
+          "heartbeat": ["rows", "elements"],
+          "machine-flip": ["rows", "elements"],
+          "lane-change": ["rows", "elements"]
+        }
+      },
+      {
+        "reader": "consumer:mobile-session",
+        "actions": {
+          "select": ["rows", "elements"],
+          "stage-change": ["rows", "elements"],
+          "pane-switch": ["rows", "elements"],
+          "navigate-by-ref": ["rows", "elements"],
+          "heartbeat": ["rows", "elements"],
+          "machine-flip": ["rows", "elements"],
+          "lane-change": ["rows", "elements"]
+        }
+      },
+      {
+        "reader": "consumer:workflows",
+        "actions": {
+          "select": ["elements"],
+          "pane-switch": ["elements"],
+          "navigate-by-ref": ["elements"],
+          "heartbeat": ["elements"],
+          "lane-change": ["elements"]
+        }
+      }
+    ]
+  }
+]

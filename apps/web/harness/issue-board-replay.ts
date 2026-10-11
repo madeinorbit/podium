@@ -4,21 +4,21 @@ import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
 import { dedupeSessions } from '@podium/client-core/engine'
 import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
-import type { ReferenceState as Store } from '@podium/client-graph/diagnostics/reference-state'
+import type { ReferenceState as Store } from '../../../tests/worklist/diagnostics/reference-state'
 import { createKernelReplica, createSideCache, memoryStorage } from '@podium/client-core/replica'
-import { allIssueViewModels } from '@podium/client-graph/diagnostics/reference/issue-view-models'
+import { allIssueViewModels } from '../../../tests/worklist/diagnostics/reference/issue-view-models'
 import { sessionViews } from '@podium/client-core/session-values'
 import { NdjsonLineReader, readSyncStream } from '@podium/client-core/sync-stream'
-import { inBoardCheck } from '@podium/client-graph/diagnostics/issue-board-check'
+import { inBoardCheck } from '../../../tests/worklist/diagnostics/issue-board-check'
 import {
   ISSUE_BOARD_ENTITIES,
   ISSUE_BOARD_SOURCE_KEY,
   ISSUE_BOARD_SUMMARIES,
 } from '@podium/client-graph/issue-board-schema'
 import { createIssueBoardSource } from '@podium/client-graph/issue-board-source'
-import { createRuntimeWorklistPool } from '@podium/client-graph/runtime-pool'
+import { createReadOnlyRuntimePool } from '../../../tests/worklist/shared/src/read-only-pool'
 import { CLIENT_WIRE_VERSION } from '@podium/protocol'
-import { ScenarioCache } from '../../../packages/worklist-proto/shared/src/scenarios'
+import { ScenarioCache } from '../../../tests/worklist/shared/src/scenarios'
 import { DEFAULT_DISPLAY } from '../src/features/issues/issues-display'
 import { checkBoard, checkExplorer } from './board-control'
 
@@ -91,7 +91,7 @@ async function main() {
     getSnapshot: () => state,
     subscribe: () => () => {},
   })
-  const handle = createRuntimeWorklistPool(runtime as never, { owns: [], summaries: ISSUE_BOARD_SUMMARIES })
+  const handle = createReadOnlyRuntimePool(runtime as never, ISSUE_BOARD_SUMMARIES)
   await handle.pool.sources.ensure(ISSUE_BOARD_SOURCE_KEY, ISSUE_BOARD_ENTITIES, () =>
     createIssueBoardSource(handle.pool, runtime),
   )

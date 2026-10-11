@@ -1,5 +1,10 @@
-import { allIssueViewModels } from '@podium/client-graph/diagnostics/reference/issue-view-models'
-import type { IssueViewModel } from '@podium/client-graph/diagnostics/reference/issue-view-models'
+import { issuePages } from '@podium/client-graph/issue-page'
+import { boardCards } from '@podium/client-graph/issue-board-cards'
+import { ISSUE_BOARD_ENTITIES } from '@podium/client-graph/issue-board-schema'
+import { syncPoolFixture } from './pool-fixture'
+import { omitGone } from '@podium/client-graph/lookup'
+import { allIssueViewModels } from '../../../../tests/worklist/diagnostics/reference/issue-view-models'
+import type { IssueViewModel } from '../../../../tests/worklist/diagnostics/reference/issue-view-models'
 import type { SliceIssue, SliceSession } from '@podium/client-graph/shared/slice-types'
 import { compareRank, type RowRank } from '@podium/client-graph/shared/row-view'
 import { issueAbandoned } from '@podium/client-graph/shared/predicates'
@@ -9,7 +14,7 @@ import type { SidebarSections } from '@podium/client-graph/worklist/sidebar'
 import type { SidebarRowValues } from '@podium/client-graph/worklist/sidebar-row'
 import { poolFixtureIssues } from './pool-issue-fixture'
 import { isDeepStrictEqual } from 'node:util'
-import type { ReferenceState } from '@podium/client-graph/diagnostics/reference-state'
+import type { ReferenceState } from '../../../../tests/worklist/diagnostics/reference-state'
 // Older provider-free fixtures carry saved documents as plain test data.
 type Store = ReferenceState & { drafts?: Record<string, string> }
 import type { MobxPool } from '@podium/client-graph'
@@ -24,7 +29,7 @@ import {
   rowPendingDecision,
   type UnifiedIssueRow,
 } from '@podium/client-core/values'
-import { createSettingsViews } from '@podium/client-graph/settings-views'
+import { settingsView } from '@podium/client-graph/settings-views'
 import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { computed, observable, reaction, runInAction } from 'mobx'
 import { afterEach, vi } from 'vitest'
@@ -46,6 +51,7 @@ afterEach(() => {
 })
 
 type Inputs = Partial<Store> & {
+  openIssueId?: string | null
   issues?: Store['issueProjections']
   chatSendsFor?: Store['chatSendsFor']
   /** The gesture context the suite declares for its selection (R-GROUP 5):
@@ -62,6 +68,7 @@ const useFixtureIssues = () => selectFixture(state => state.replica && state.iss
   ? allIssueViewModels(state.replica, state.issueProjections, state.issueUserStates ?? [])
   : poolFixtureIssues(state), isDeepStrictEqual)
 const selectInputs = (state: Store): Inputs => ({
+  openIssueId: (state as Inputs).openIssueId,
   sessions: state.sessions,
   machines: state.machines,
   repos: state.repos,
@@ -401,6 +408,9 @@ function useFixturePool(): MobxPool {
   live.current = input
   useLayoutEffect(() => {
     if (!isDeepStrictEqual(signal.get(), input)) runInAction(() => signal.set(input))
+    // Warm conversation services retain their first pool adapter. Publish the
+    // synthetic session rows into its canonical models after every fixture move.
+    syncPoolFixture({ ...input.state, issues: input.issues } as never, true)
   })
   const seenSelected = useRef<string | null>(null)
   // Stable across renders (a per-render closure would reset the counter on
@@ -427,9 +437,16 @@ function useFixturePool(): MobxPool {
   const version = useSyncExternalStore(subscribe, () => versionRef.current)
   return useMemo(() => {
     const current = () => live.current.state
+    // Board and detail readers use the real pool over these same synthetic
+    // records, including shared models, relations and source-owned rows.
+    const records = () => syncPoolFixture({
+      ...current(), issues: live.current.issues,
+    } as never, true)
     const sessions = () => current().sessions ?? []
     const machines = () => current().machines ?? []
-    const messages = () => current().messageRecords ?? []
+    // Warm conversations keep their first pool. Publish message replacements
+    // through the shared fixture signal so their observers see later receipts.
+    const messages = () => signal.get().state.messageRecords ?? []
     const interactions = () => current().pendingInteractions ?? []
     const threads = () => current().superThreads ?? []
     const repos = () => current().repos ?? []
@@ -440,6 +457,14 @@ function useFixturePool(): MobxPool {
     const seen = seenSelected
     const pool = {
       notSaved: () => false,
+      issueObject: (id: string) => records().issueObject(id),
+      sessionObject: (id: string) => records().sessionObject(id),
+      bindSessionDrafts: (drafts: Parameters<MobxPool['bindSessionDrafts']>[0]) => records().bindSessionDrafts(drafts),
+      // These provider-free fixtures already hand out their record objects.
+      // Real-pool observation tests cover shared model identity and field demand.
+      model: (entity: Parameters<MobxPool['row']>[0], id: string) => entity === 'session'
+        ? records().model(entity, id)
+        : omitGone(pool.row(entity, id)),
       selection: {
         // The selected row the fixture store names (the real pool's
         // selection local): rows read it for their selected weight, and the
@@ -475,7 +500,7 @@ function useFixturePool(): MobxPool {
             .filter((row) => row !== undefined) as unknown as SliceSession[]
           return fixtureSidebarRow(model, members, live.current.issues, sessions())
         },
-        selectionEvicted: (): boolean => {
+        selectionGone: (): boolean => {
           // The real gate answers true once a selected id is gone from the
           // resident rows (an evicted issue leaves without a deletion); the
           // caller clears the selection through its existing action. Like the
@@ -510,6 +535,10 @@ function useFixturePool(): MobxPool {
         }
       },
       row(entity: string, id: string): unknown {
+        if (entity === 'issueBoardWindow')
+          return { openIssueId: current().openIssueId ?? null }
+        if ((ISSUE_BOARD_ENTITIES as readonly string[]).includes(entity))
+          return records().row(entity as (typeof ISSUE_BOARD_ENTITIES)[number], id)
         switch (entity) {
           case 'session':
             return sessions().find((row) => row.sessionId === id)
@@ -650,13 +679,78 @@ function useFixturePool(): MobxPool {
       // The mission membership the gestures navigate (root + subtree): the
       // real missions view over the fixture's parent links.
       sources: {
+        // Fixture preferences read the synchronous UI owner directly; there is
+        // no separately attached PreferenceSource cache to refresh.
+        peekView: (name: string): unknown => {
+          if (name === 'preferences') return undefined
+          if (name === 'worklist.view')
+            return (pool as unknown as Record<string, unknown>)['worklistView'] ?? undefined
+          throw new Error(`Undeclared component fixture source: ${name}`)
+        },
         view: (name: string, _factory: unknown): unknown => {
           const fixture = pool as unknown as Record<string, unknown>
+          if (name === 'issue-activity')
+            return records().sources.view(name, _factory as () => object)
+          if (name === 'issue-page') return issuePages(records())
+          if (name === 'issueBoardCards') return boardCards(records())
           if (name === 'sidebar') return fixture.sidebar
           if (name === 'header.entities') return fixture.header
           if (name === 'header.views') return fixture.headerViews
           if (name === 'sessionPanes') return fixture.sessionPanes
-          if (name === 'settings.views') return fixture.settingsViews
+          if (name === 'settings.views') return fixture.settingsViews ?? (_factory as () => unknown)()
+          if (name === 'web.settings.machines') return (_factory as () => unknown)()
+          if (name === 'worklist.view') {
+            const cached = fixture['worklistView']
+            if (cached) return cached
+            const sidebar = () =>
+              fixture.sidebar as {
+                sections: () => SidebarSections
+                row: (id: string) => SidebarRowValues | undefined
+                selectionGone: () => boolean
+              }
+            const worklist = {
+              setLayout: (_state: unknown): void => {},
+              sections: (_state?: unknown): SidebarSections => sidebar().sections(),
+              knownRow: (id: string): unknown => {
+                const value = sidebar().row(id)
+                if (value === undefined) return undefined
+                const model = live.current.issues.find((row) => row.id === id)
+                const fields = (model ?? {}) as unknown as Record<string, unknown>
+                const finished =
+                  fields['stage'] === 'done' || fields['closedReason'] != null
+                return {
+                  id,
+                  get selected(): boolean {
+                    return live.current.state.selectedIssueId === id
+                  },
+                  ready: 'ready', issue: model,
+                  title: value.title, timing: value.timing, visibleWorking: value.working,
+                  visibleAsking: value.asking, origin: value.originTick, decision: value.decision,
+                  mergeCommits: value.mergeCommits, progress: value.progress,
+                  hasChildProgress: value.fromChildren, showsChildProgress: value.statusFromChildren,
+                  visibleUnread: value.unread, errorClass: value.errorClass,
+                  returnedFromDefer: value.unsnoozed, canTuck: value.awaitsTuck,
+                  canBringBack: value.canBringBack, sessionOnlyDraft: value.draftAgentOnly,
+                  firstSessionId: value.firstSessionId, continuation: value.continuation,
+                  visibleFleet: value.fleet, sessions: value.sessions,
+                  visibleSessionIds: value.aggregateSessionIds, awaitingFirstPrompt: value.awaitingFirstPrompt,
+                  foldAt: model
+                    ? foldAtOf(model as unknown as SliceIssue)
+                    : '',
+                  aggregate: {},
+                  ownFacts: { state: 'ready', finished },
+                }
+              },
+              desktop: fixture.sidebar,
+              get selectedId() { return live.current.state.selectedIssueId },
+              get selectionGone(): boolean {
+                return sidebar().selectionGone()
+              },
+              dispose: (): void => {},
+            }
+            fixture['worklistView'] = worklist
+            return worklist
+          }
           if (name !== 'missions') throw new Error(`Undeclared component fixture source: ${name}`)
           const byId = new Map<string, IssueViewModel>(
             live.current.issues.map((row) => [row.id as string, row]),
@@ -787,7 +881,7 @@ function useFixturePool(): MobxPool {
       },
     } as unknown as MobxPool
     const reader = createChatContextReader(pool)
-    Object.assign(pool, { settingsViews: createSettingsViews(pool) })
+    Object.assign(pool, { settingsViews: settingsView(pool) })
     return pool
   }, [version])
 }

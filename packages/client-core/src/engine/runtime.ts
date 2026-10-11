@@ -73,7 +73,7 @@ import type { ClientPrincipal } from '../principal'
 import { createReadPositionClient, type ReadPositionPort } from '../read-position'
 import type { Replica } from '../replica/kernel/facade'
 import type { FeedSinkPort, SocketHub } from '../socket-transport'
-import { NotificationSounder } from '../sound/notification-sounds'
+import { createNotificationSounds, type SessionPhaseChange } from '../sound/notification-sounds'
 
 import {
   createRouterUiState,
@@ -259,8 +259,6 @@ export interface ClientRuntimeInit<TApi extends PodiumClientApi> {
   heartbeatIntervalMs?: number
   /** Login carriage supplied by the authenticated platform owner. */
   makeSocket?: import('../socket-transport').SocketHubOptions['makeSocket']
-  /** Platform-owned persistence/navigation for a promoted server endpoint. */
-  onServerRelocation?: (publicUrl: string, transferId: string, claimToken?: string) => void
   /** Open the local runtime without contacting the configured authority. */
   networkEnabled?: boolean
   /** Test seam: overrides SPAWN_CONFIRM_GRACE_MS (#263 review finding 4). */
@@ -271,33 +269,7 @@ export interface ClientRuntimeInit<TApi extends PodiumClientApi> {
   draftSendDebounceMs?: number
   /** Test seam: overrides DRAFT_PERSIST_DEBOUNCE_MS (POD-2045). */
   draftPersistDebounceMs?: number
-  /** Test seam: the coarse clock's source (POD-331). Default: `Date.now()`
-   *  seeded at construction and re-read every COARSE_CLOCK_MS. A harness
-   *  injects its own to pin the clock and tick it on demand (POD-4550). */
-  coarseClock?: CoarseClock
 }
-
-/** Where the coarse clock reads time and when it ticks. */
-export interface CoarseClock {
-  now(): number
-  /** Calls `tick` with the new time on every tick; returns the unsubscribe. */
-  subscribe(tick: (now: number) => void): () => void
-}
-
-const wallCoarseClock: CoarseClock = {
-  now: () => Date.now(),
-  subscribe: (tick) => {
-    const timer = setInterval(() => tick(Date.now()), COARSE_CLOCK_MS)
-    return () => clearInterval(timer)
-  },
-}
-
-/**
- * Coarse-clock period (POD-331). Minute granularity, matching the `useNow(60_000)`
- * the sidebar surfaces used to each run privately — snoozes lapse on screen
- * without a server round-trip, and nothing here needs finer resolution.
- */
-export const COARSE_CLOCK_MS = 60_000
 
 const log = createLogger('client-core:runtime')
 
@@ -369,6 +341,21 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
   private workspaceKey: WorkspaceKey
   private connectTimer: ReturnType<typeof setTimeout> | null = null
   private offs: Array<() => void> = []
+  private sessionPhases: (() => readonly SessionPhaseChange[]) | undefined
+  private sounds: ReturnType<typeof createNotificationSounds> | undefined
+
+  /** The pool supplies only addressed phase edges; runtime owns the reaction. */
+  readonly attachSessionPhases = (read: () => readonly SessionPhaseChange[]): (() => void) => {
+    if (this.sessionPhases) throw new Error('Session phases already attached')
+    this.sounds?.stop()
+    this.sessionPhases = read
+    if (this.started) this.sounds?.start()
+    return () => {
+      if (this.sessionPhases !== read) return
+      this.sounds?.stop()
+      this.sessionPhases = undefined
+    }
+  }
   private lastMachinesMaterial: string | undefined
   private started = false
   /** Set by destroy(). The state choke point refuses everything after it, so a
@@ -397,7 +384,6 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
   private readonly onFeed: boolean
   readonly drafts: DraftStore
   private conversationCache: ConversationCache | undefined
-  private readonly coarseClock: CoarseClock
   private readonly networkEnabled: boolean
   /** One-time boot fetches (repos/pins/tab-orders/settings) — once per runtime,
    *  even across a StrictMode dispose/re-start cycle. */
@@ -411,7 +397,6 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
     this.onFatalError = init.onFatalError
     this.formatError = init.formatError ?? defaultFormatError
     this.httpOrigin = init.config.httpOrigin
-    this.coarseClock = init.coarseClock ?? wallCoarseClock
     this.networkEnabled = init.networkEnabled ?? true
     // The runtime type is only half the guard — an untyped caller omitting the
     // factory must fail LOUDLY here rather than quietly adopt ambient storage.
@@ -436,7 +421,6 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
       createHub: init.createHub,
       makeSocket: init.makeSocket,
       feed: init.feed,
-      ...(init.onServerRelocation ? { onServerRelocation: init.onServerRelocation } : {}),
       ...(init.heartbeatIntervalMs !== undefined
         ? { heartbeatIntervalMs: init.heartbeatIntervalMs }
         : {}),
@@ -525,7 +509,6 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
       // already restored its durable recovery home, so the first Store snapshot
       // must expose it without waiting for start() or a queue notification.
       outboxDeadLetters: this.outbox.deadLetters(),
-      now: this.coarseClock.now(),
     })
     this.workspaceKey = workspaceKeyForState(this.state)
     // Drafts are hydrate-first for the same reason the entity slices are, and
@@ -541,7 +524,7 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
       sendDebounceMs: init.draftSendDebounceMs,
       persistDebounceMs: init.draftPersistDebounceMs,
     })
-    this.inputs = createKeyedInputs(() => this.state)
+    this.inputs = createKeyedInputs(() => this.state, false, ['selectedIssueId'])
     this.services = this.buildStatics(actions)
     this.access = Object.defineProperties(
       { ...this.services },
@@ -617,9 +600,6 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
     const cur = this.router.current()
     if (cur !== this.prevRoute) this.onRouteChanged(cur)
     offs.push(this.replicatedLayout.subscribe(() => this.syncReplicatedUi()))
-
-    // One coarse clock per runtime; the pool follows this keyed local.
-    offs.push(this.coarseClock.subscribe((now) => this.apply({ coarseNow: now })))
 
     // The outbox publishes local recovery state; PoolTransactions owns paint.
     offs.push(
@@ -725,15 +705,15 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
       }),
     )
 
-    // Agent-state transitions → sound cues [POD-78]. Fed from 'sessions' (not
-    // 'attention'): the attention broadcast is gated on the web-notification
-    // setting and never fires for a clean "done"; sounds want both.
-    const sounder = new NotificationSounder({
+    this.sounds ??= createNotificationSounds({
       ui: this.ui,
+      phases: () => this.sessionPhases?.() ?? [],
       visibleSessionIds: () => this.getUserFocus().visibleSessionIds ?? [],
     })
-    offs.push(sounder.attach())
-    offs.push(this.hub.on('sessions', (list) => sounder.onSessions(list)))
+    // The provider starts the runtime before attaching the pool. Wait for its
+    // observable source; attachSessionPhases starts sounds when it arrives.
+    if (this.sessionPhases) this.sounds.start()
+    offs.push(() => this.sounds?.stop())
 
     // Presence feeds the server's smart router (skip mobile push while visible).
     // Re-report view-state too so hiding the tab clears it (and showing re-asserts).
@@ -1071,6 +1051,37 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
   /** Writes are immediate; subscribers see only the completed batch, including
    *  its reaction cascade. Reactions read state(), never the published snapshot.
    *  A destroyed runtime refuses every asynchronous writer at this boundary. */
+  /** Transfer the selection once; every legacy state read and write then
+   * delegates to the always-on worklist. Detach takes it back when that view
+   * disappears, before another principal or pool can attach. */
+  attachWorklistSelection(selection: {
+    readonly selectedId: string | null
+    select(id: string | null): void
+  }): () => void {
+    selection.select(this.state.selectedIssueId)
+    // Runtime navigation and teardown are imperative readers. The worklist
+    // remains the observable owner; UI derivations read its field directly.
+    const read = () => runInAction(() => selection.selectedId as IssueId | null)
+    const owner = this.state
+    Object.defineProperty(this.state, 'selectedIssueId', {
+      configurable: true, enumerable: true, get: read,
+      set(this: EngineState, id: IssueId | null) {
+        // Navigation plans inherit state. A speculative overlay owns its patch.
+        if (this !== owner) {
+          Object.defineProperty(this, 'selectedIssueId', {
+            configurable: true, enumerable: true, writable: true, value: id,
+          })
+        } else selection.select(id)
+      },
+    })
+    return () => {
+      if (Object.getOwnPropertyDescriptor(this.state, 'selectedIssueId')?.get !== read) return
+      Object.defineProperty(this.state, 'selectedIssueId', {
+        configurable: true, enumerable: true, writable: true, value: read(),
+      })
+    }
+  }
+
   private apply(patch: Partial<EngineState>): void {
     if (this.destroyed) return
     if ('machines' in patch) this.lastMachinesMaterial = undefined

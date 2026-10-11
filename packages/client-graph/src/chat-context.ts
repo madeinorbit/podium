@@ -1,10 +1,16 @@
+import type { MessageModel } from './message-models'
+import { omitGone } from './lookup'
+import { action, compareStructural, observable, observableRef, when } from 'mobx'
 import { headerEntities } from './header-entities'
 import type { IssueViewModel } from '@podium/client-core/replica'
 import type { SessionView } from '@podium/client-core/session-values'
-import type { MachineWire, MessageRecordWire } from '@podium/model'
+import type { MachineWire } from '@podium/model'
 import { dedupeSessionsByResume } from '@podium/model'
+import { companion, lazy } from '@podium/mobx-helpers'
 import type { PendingInteractionWire } from '@podium/protocol'
+import { CHAT_CONTEXT_SUMMARIES } from './chat-context-schema'
 import { headerIds } from './enumerate'
+import type { SessionModel } from './models'
 import type { MobxPool } from './pool'
 import type { Loaded } from './worklist/rollup'
 
@@ -20,7 +26,7 @@ type ChatReadCounts = {
   referenceSessionReads: number
 }
 function readerCounts(pool: MobxPool): ChatReadCounts | undefined {
-  const reader = pool.row('chatContextReader', 'reader')
+  const reader = omitGone(pool.row('chatContextReader', 'reader'))
   return reader && !loading(reader) ? reader.counts : undefined
 }
 export function chatContextReadStats(pool: MobxPool): Readonly<ChatReadCounts> {
@@ -34,19 +40,20 @@ export function chatContextReadStats(pool: MobxPool): Readonly<ChatReadCounts> {
   )
 }
 export function chatIssue(pool: MobxPool, id: string): Loaded<IssueViewModel> {
-  const row = pool.row('issue', id, 'summary-fields') as Loaded<IssueViewModel>
+  const row = omitGone(pool.row('issue', id, 'summary-fields')) as Loaded<IssueViewModel>
   if (!row || loading(row)) return row
   const repoId = pool.relations.one('issue', id, 'repo')
-  const repo = repoId ? (pool.row('repo', repoId) as { prefix?: string } | undefined) : undefined
+  const repo = repoId ? (omitGone(pool.row('repo', repoId)) as { prefix?: string } | undefined) : undefined
   return {
-    ...row,
+    id: row.id, seq: row.seq, title: row.title, linearIdentifier: row.linearIdentifier,
+    archived: row.archived, deletedAt: row.deletedAt, updatedAt: row.updatedAt, repoId: row.repoId,
     prefix: repo?.prefix,
     displayRef: repo?.prefix ? `${repo.prefix}-${row.seq}` : `#${row.seq}`,
-  }
+  } as IssueViewModel
 }
 export function chatMentionIssues(pool: MobxPool, counts = readerCounts(pool)) {
   if (counts) counts.mentionBuilds++
-  const order = pool.row('chatIssueOrder', 'order')
+  const order = omitGone(pool.row('chatIssueOrder', 'order'))
   const issues: IssueViewModel[] = []
   let pending = loading(order) ? 1 : 0
   if (!order || loading(order)) return { issues, pending }
@@ -70,7 +77,7 @@ export function chatMentionMatches(
   if (counts) counts.mentionBuilds++
   const prefixes: Record<string, string | undefined> = {}
   for (const id of pool.tables.repo.keys()) {
-    const repo = pool.row('repo', id)
+    const repo = omitGone(pool.row('repo', id))
     if (repo && !loading(repo)) prefixes[id] = (repo as { prefix?: string }).prefix
   }
   const ids = pool.queries.ids({ kind: 'issueMentionMatches', query, limit, prefixes })
@@ -85,12 +92,12 @@ export function chatMentionMatches(
   return { issues, pending }
 }
 export function chatInteractions(pool: MobxPool, sessionId: string) {
-  const membership = pool.row('noticeSession', sessionId)
+  const membership = omitGone(pool.row('noticeSession', sessionId))
   const rows: PendingInteractionWire[] = []
   let pending = loading(membership) ? 1 : 0
   if (membership && !loading(membership))
     for (const id of membership.interactions) {
-      const row = pool.row('pendingInteraction', id)
+      const row = omitGone(pool.model('pendingInteraction', id))
       if (loading(row)) pending++
       else if (row?.sessionId === sessionId && row.status === 'asked') rows.push(row)
     }
@@ -101,14 +108,14 @@ export function chatInteractions(pool: MobxPool, sessionId: string) {
   }
 }
 export function chatRecords(pool: MobxPool, sessionId: string) {
-  const membership = pool.row('noticeSession', sessionId)
-  const records: MessageRecordWire[] = []
+  const membership = omitGone(pool.row('noticeSession', sessionId))
+  const records: MessageModel[] = []
   let pending = loading(membership) ? 1 : 0
   if (membership && !loading(membership))
     for (const id of membership.messages) {
-      const row = pool.row('messageRecord', id)
+      const row = omitGone(pool.model('messageRecord', id))
       if (loading(row)) pending++
-      else if (row) records.push(row)
+      else if (row) { row.row; records.push(row) }
     }
   return { records, pending }
 }
@@ -117,34 +124,87 @@ export function chatArtifactIssue(
   session: Pick<SessionView, 'issueId' | 'sessionId'>,
 ): Loaded<IssueViewModel> {
   if (session.issueId) {
-    const direct = pool.row('issue', session.issueId)
+    const direct = omitGone(pool.row('issue', session.issueId))
     if (loading(direct)) return direct
     if (direct && !(direct as IssueViewModel).deletedAt) return direct as IssueViewModel
   }
   // Normalized membership is the declared raw non-shell attachment relation.
   const owner = pool.relations.one('session', session.sessionId, 'pageIssue')
-  const issue = owner ? (pool.row('issue', owner) as Loaded<IssueViewModel>) : undefined
+  const issue = owner ? (omitGone(pool.row('issue', owner)) as Loaded<IssueViewModel>) : undefined
   return issue && !loading(issue) && issue.deletedAt ? undefined : issue
 }
 export function chatReferenceSessions(pool: MobxPool, counts = readerCounts(pool)) {
-  if (counts) counts.referenceBuilds++
-  const order = pool.row('chatSessionOrder', 'order')
-  const sessions: SessionView[] = []
-  let pending = loading(order) ? 1 : 0
-  if (!order || loading(order)) return { sessions, pending }
-  const known = pool.queries.ids({ kind: 'referenceSessions' }),
-    present = new Set(known)
-  for (const id of new Set([...order.ids.filter((id) => present.has(id)), ...known])) {
-    if (counts) counts.referenceSessionReads++
-    const row = pool.row('session', id, 'summary-fields') as Loaded<SessionView>
-    if (loading(row)) pending++
-    else if (row) sessions.push({ ...row })
+  return pool.sources
+    .view('chat-reference-sessions', () =>
+      createReferenceSessionProjection(pool, CHAT_CONTEXT_SUMMARIES.session, counts),
+    )
+    .sessions()
+}
+
+/** The shared list and per-session companions are observed only while needed.
+ * A payload replacement compares its declared reference fields before the list
+ * can be invalidated. Imperative reads and reopening always see current data. */
+export function createReferenceSessionProjection(
+  pool: MobxPool,
+  fields?: readonly (keyof SessionView)[],
+  counts = readerCounts(pool),
+) {
+  return new ReferenceSessionProjection(pool, fields, counts)
+}
+
+class ReferenceSessionProjection {
+  private readonly session = companion((model: SessionModel) =>
+    new ReferenceSessionSummary(this.pool, model, this.fields, this.counts),
+  )
+  constructor(
+    private readonly pool: MobxPool,
+    private readonly fields: readonly (keyof SessionView)[] | undefined,
+    private readonly counts: ChatReadCounts | undefined,
+  ) {}
+  sessions() { return this.result }
+  @lazy private get result() {
+    if (this.counts) this.counts.referenceBuilds++
+    const order = omitGone(this.pool.row('chatSessionOrder', 'order'))
+    const sessions: SessionView[] = []
+    let pending = loading(order) ? 1 : 0
+    if (!order || loading(order)) return { sessions, pending }
+    const known = this.pool.queries.ids({ kind: 'referenceSessions' }),
+      present = new Set(known)
+    for (const id of new Set([...order.ids.filter((id) => present.has(id)), ...known])) {
+      const row = this.session(this.pool.sessionObject(id)).presentation
+      if (loading(row)) pending++
+      else if (row) sessions.push(row)
+    }
+    return { sessions: dedupeSessionsByResume(sessions), pending }
   }
-  return { sessions: dedupeSessionsByResume(sessions), pending }
+}
+
+/** Compatibility presentation for the existing SessionView reader contract.
+ * The companion borrows the pool's shared model; only its small declared field
+ * projection is compared, never the complete reference list. */
+class ReferenceSessionSummary {
+  constructor(
+    private readonly pool: MobxPool,
+    private readonly model: SessionModel,
+    private readonly fields: readonly (keyof SessionView)[] | undefined,
+    private readonly counts: ChatReadCounts | undefined,
+  ) {}
+  @lazy({ equals: compareStructural }) get presentation(): Loaded<SessionView> {
+    if (this.counts) this.counts.referenceSessionReads++
+    const row = omitGone(this.pool.row('session', this.model.id, 'summary-fields')) as Loaded<SessionView>
+    if (!row || loading(row)) return row
+    // Reference cards name their fields; the phone roster preserves the
+    // richer declared summary and resident metadata it already consumed.
+    const projected = Object.fromEntries((this.fields ?? CHAT_CONTEXT_SUMMARIES.session)
+      .map(key => [key, this.model.storedField(key)])) as unknown as SessionView
+    if (projected.resume)
+      projected.resume = { kind: projected.resume.kind, value: projected.resume.value }
+    return projected
+  }
 }
 export function chatReferenceMachines(pool: MobxPool): MachineWire[] {
   return headerIds(pool, 'machine').flatMap((id) => {
-    const row = pool.row('machine', id)
+    const row = omitGone(pool.row('machine', id))
     return row && !loading(row) ? [row as MachineWire] : []
   })
 }
@@ -173,16 +233,17 @@ export function createChatContextReader(pool: MobxPool) {
     records: (id: string) => chatRecords(pool, id),
     artifactIssue: (session: Pick<SessionView, 'sessionId' | 'issueId'>) =>
       chatArtifactIssue(pool, session),
+    referencePicker: () => createReferencePicker(pool),
     sessions: () => chatReferenceSessions(pool, counts),
     machines: () => chatReferenceMachines(pool),
     repositoryKey: () => chatRepositoryKey(pool),
     threads() {
-      const catalog = pool.row('superThreadCatalog', 'catalog')
+      const catalog = omitGone(pool.row('superThreadCatalog', 'catalog'))
       const threads: import('@podium/client-core/values').SuperThreadView[] = []
       let pending = loading(catalog) ? 1 : 0
       if (catalog && !loading(catalog))
         for (const id of catalog.ids) {
-          const row = pool.row('superThread', id)
+          const row = omitGone(pool.row('superThread', id))
           if (loading(row)) pending++
           else if (row) threads.push(row)
         }
@@ -190,3 +251,23 @@ export function createChatContextReader(pool: MobxPool) {
     },
   }
 }
+
+/** The open mention menu. A search asks the source for a bounded window of
+ * identities; each shown entry reads its own row by id. */
+export class ReferencePicker {
+  @observableRef accessor issueIds: string[] = []
+  @observable accessor pending = 0
+  private stopLoading: (() => void) | undefined
+  constructor(private readonly pool: MobxPool) {}
+  @action close() { this.stopLoading?.(); this.stopLoading = undefined }
+  @action search(query: string, limit = 5) {
+    this.close()
+    const result = chatMentionMatches(this.pool, query, limit)
+    this.issueIds = result.issues.map(issue => issue.id)
+    this.pending = result.pending
+    if (this.pending) this.stopLoading = when(() => chatMentionMatches(this.pool, query, limit).pending === 0,
+      () => this.search(query, limit))
+  }
+  issue(id: string) { return chatIssue(this.pool, id) }
+}
+export const createReferencePicker = (pool: MobxPool) => new ReferencePicker(pool)

@@ -1,4 +1,10 @@
-import { type RepoLocksState, useRepoLocks } from '@podium/client-core/react'
+import { here } from '@podium/client-graph/lookup'
+import { observer } from '@podium/client-graph/react'
+import type { IssueModel } from '@podium/client-graph/models'
+import { useWorklistPool } from '@/app/store-worklist-pool'
+import { useStoreHandle } from '@podium/client-core/react'
+import { MergeQueueView } from './merge-queue-view'
+import { type RepoLocksState } from '@podium/client-core/react'
 import {
   FlaskConical,
   GitMerge,
@@ -26,20 +32,23 @@ import {
 } from './merge-queue-model'
 import { formatReleasedAgo, type ReleasedLane, useReleasedLanes } from './released-lanes'
 
+type QueueIssue = Pick<IssueViewModel, 'id' | 'seq' | 'title' | 'displayRef'> | IssueModel
+
 interface MergeQueuePanelViewProps {
+  model?: MergeQueueView
   state: QueuePanelState
   issues: readonly IssueViewModel[]
   scope: MergeQueueRepoScope
   /** Lanes this client watched leave; the live adapter owns the memory. */
   released?: readonly ReleasedLane[]
   onRefresh: () => void
-  onSelectIssue: (issue: IssueViewModel) => void
+  onSelectIssue: (issue: QueueIssue) => void
 }
 
 interface MergeQueuePanelProps {
   issues: readonly IssueViewModel[]
   scope: MergeQueueRepoScope | null
-  onSelectIssue: (issue: IssueViewModel) => void
+  onSelectIssue: (issue: QueueIssue) => void
 }
 
 /** Project one authoritative whole-repo lock query into the panel's display seam. */
@@ -69,31 +78,42 @@ export function queuePanelState(state: RepoLocksState): QueuePanelState {
   }
 }
 
-/** Live adapter mounted only by the feature-gated queue dock path. */
-export function MergeQueuePanel({
+/** Root opening owns its lock answer and canonical candidate list. */
+export const MergeQueuePanel = observer(function MergeQueuePanel({
   issues,
   scope,
   onSelectIssue,
 }: MergeQueuePanelProps): JSX.Element {
-  const locks = useRepoLocks(scope?.repoPath ?? null)
-  const state = queuePanelState(locks)
+  const pool = useWorklistPool()
+  const { trpc } = useStoreHandle().access
+  const view = useMemo(
+    () => (pool && scope ? new MergeQueueView(pool, scope, trpc) : null),
+    [pool, scope?.repoPath, scope?.repoId, trpc],
+  )
+  useEffect(() => {
+    if (!view) return
+    view.open()
+    return () => view.close()
+  }, [view])
+  useEffect(() => {
+    view?.setIssues(issues.map((issue) => issue.id))
+  }, [view, issues])
+  const state = view?.state ?? { status: 'loading' as const }
   const released = useReleasedLanes(state)
-
-  if (!scope) {
+  if (!scope)
     return <div className="p-3 text-xs text-muted-foreground/70">No active repository.</div>
-  }
-
   return (
     <MergeQueuePanelView
+      model={view ?? undefined}
       state={state}
       issues={issues}
       scope={scope}
       released={released}
-      onRefresh={locks.refresh}
+      onRefresh={() => view?.refresh()}
       onSelectIssue={onSelectIssue}
     />
   )
-}
+})
 
 function QueueSection({
   id,
@@ -129,7 +149,11 @@ function EmptyLine({ children }: { children: ReactNode }): JSX.Element {
   )
 }
 
-function IssueIdentity({ issue }: { issue: IssueViewModel }): JSX.Element {
+const IssueIdentity = observer(function IssueIdentity({
+  issue,
+}: {
+  issue: QueueIssue
+}): JSX.Element {
   return (
     <>
       <span className="flex-none font-mono shell-type-micro font-semibold text-info">
@@ -140,13 +164,13 @@ function IssueIdentity({ issue }: { issue: IssueViewModel }): JSX.Element {
       </span>
     </>
   )
-}
+})
 
 function CandidateRow({
   issue,
   onSelect,
 }: {
-  issue: IssueViewModel
+  issue: QueueIssue
   onSelect: () => void
 }): JSX.Element {
   return (
@@ -164,12 +188,12 @@ function CandidateRow({
 
 function ResolvedPrincipal({
   principal,
-  issuesById,
+  issueById,
 }: {
   principal: QueuePrincipal
-  issuesById: ReadonlyMap<string, IssueViewModel>
+  issueById: (id: string) => QueueIssue | undefined
 }): JSX.Element {
-  const issue = principal.issueId ? issuesById.get(principal.issueId) : undefined
+  const issue = principal.issueId ? issueById(principal.issueId) : undefined
   if (issue) return <IssueIdentity issue={issue} />
   return (
     <>
@@ -240,15 +264,15 @@ function QueueLoading({ id, activeLabel }: { id: string; activeLabel: string }):
 
 function ActiveLease({
   lock,
-  issuesById,
+  issueById,
   onSelectIssue,
 }: {
   lock: QueueLock | null
-  issuesById: ReadonlyMap<string, IssueViewModel>
-  onSelectIssue: (issue: IssueViewModel) => void
+  issueById: (id: string) => QueueIssue | undefined
+  onSelectIssue: (issue: QueueIssue) => void
 }): JSX.Element {
   if (!lock) return <EmptyLine>Nothing running now.</EmptyLine>
-  const issue = lock.holder.issueId ? issuesById.get(lock.holder.issueId) : undefined
+  const issue = lock.holder.issueId ? issueById(lock.holder.issueId) : undefined
   const content = (
     <>
       <span className="flex min-w-0 items-center gap-2">
@@ -257,7 +281,7 @@ function ActiveLease({
           className="flex-none text-info motion-safe:animate-spin"
           aria-label="Work in progress"
         />
-        <ResolvedPrincipal principal={lock.holder} issuesById={issuesById} />
+        <ResolvedPrincipal principal={lock.holder} issueById={issueById} />
       </span>
       <span className="mt-1.5 flex items-center gap-1.5 font-mono shell-type-micro tabular-nums text-info">
         <Timer size={11} aria-hidden="true" />
@@ -285,12 +309,12 @@ function ActiveLease({
 
 function Waiters({
   lock,
-  issuesById,
+  issueById,
   onSelectIssue,
 }: {
   lock: QueueLock | null
-  issuesById: ReadonlyMap<string, IssueViewModel>
-  onSelectIssue: (issue: IssueViewModel) => void
+  issueById: (id: string) => QueueIssue | undefined
+  onSelectIssue: (issue: QueueIssue) => void
 }): JSX.Element {
   const waiters = lock?.queue ?? []
   if (waiters.length === 0) return <EmptyLine>No sessions waiting.</EmptyLine>
@@ -298,7 +322,7 @@ function Waiters({
   return (
     <ol className="flex flex-col gap-1">
       {waiters.map((waiter) => {
-        const issue = waiter.issueId ? issuesById.get(waiter.issueId) : undefined
+        const issue = waiter.issueId ? issueById(waiter.issueId) : undefined
         const row = (
           <>
             <span className="sr-only">Queue position {waiter.position}: </span>
@@ -310,7 +334,7 @@ function Waiters({
             </span>
             <span className="flex min-w-0 flex-1 flex-col py-1.5">
               <span className="flex min-w-0 items-center gap-2">
-                <ResolvedPrincipal principal={waiter} issuesById={issuesById} />
+                <ResolvedPrincipal principal={waiter} issueById={issueById} />
               </span>
               <span className="mt-0.5 font-mono shell-type-micro tabular-nums text-text-dim">
                 <QueueWait enqueuedAt={waiter.enqueuedAt} />
@@ -355,18 +379,18 @@ const GROUP_ICON = {
  */
 function MergeGroup({
   group,
-  issuesById,
+  issueById,
   ready,
   readyCount,
   loading,
   onSelectIssue,
 }: {
   group: QueueGroupModel
-  issuesById: ReadonlyMap<string, IssueViewModel>
+  issueById: (id: string) => QueueIssue | undefined
   ready: ReactNode
   readyCount: number
   loading?: boolean
-  onSelectIssue: (issue: IssueViewModel) => void
+  onSelectIssue: (issue: QueueIssue) => void
 }): JSX.Element {
   const id = 'merge-queue'
   const Icon = GROUP_ICON[group.kind]
@@ -393,10 +417,10 @@ function MergeGroup({
       ) : (
         <>
           <QueueSection id={`${id}-active`} label={group.activeLabel} count={group.lock ? 1 : 0}>
-            <ActiveLease lock={group.lock} issuesById={issuesById} onSelectIssue={onSelectIssue} />
+            <ActiveLease lock={group.lock} issueById={issueById} onSelectIssue={onSelectIssue} />
           </QueueSection>
           <QueueSection id={`${id}-next`} label="NEXT UP" count={group.lock?.queue.length ?? 0}>
-            <Waiters lock={group.lock} issuesById={issuesById} onSelectIssue={onSelectIssue} />
+            <Waiters lock={group.lock} issueById={issueById} onSelectIssue={onSelectIssue} />
           </QueueSection>
           <QueueSection id={`${id}-ready`} label="READY" count={readyCount}>
             {ready}
@@ -414,12 +438,12 @@ function MergeGroup({
  */
 function LaneGroup({
   group,
-  issuesById,
+  issueById,
   onSelectIssue,
 }: {
   group: QueueGroupModel
-  issuesById: ReadonlyMap<string, IssueViewModel>
-  onSelectIssue: (issue: IssueViewModel) => void
+  issueById: (id: string) => QueueIssue | undefined
+  onSelectIssue: (issue: QueueIssue) => void
 }): JSX.Element {
   const id = groupId(group.name)
   const Icon = GROUP_ICON[group.kind]
@@ -443,11 +467,11 @@ function LaneGroup({
         </h3>
       </div>
       <div className="px-2.5 pb-2.5">
-        <ActiveLease lock={group.lock} issuesById={issuesById} onSelectIssue={onSelectIssue} />
+        <ActiveLease lock={group.lock} issueById={issueById} onSelectIssue={onSelectIssue} />
       </div>
       {waiters.length > 0 && (
         <QueueSection id={`${id}-next`} label="NEXT UP" count={waiters.length}>
-          <Waiters lock={group.lock} issuesById={issuesById} onSelectIssue={onSelectIssue} />
+          <Waiters lock={group.lock} issueById={issueById} onSelectIssue={onSelectIssue} />
         </QueueSection>
       )}
     </section>
@@ -544,14 +568,14 @@ function LiveLanes({
   lanes,
   released,
   loading,
-  issuesById,
+  issueById,
   onSelectIssue,
 }: {
   lanes: readonly QueueGroupModel[]
   released: readonly ReleasedLane[]
   loading: boolean
-  issuesById: ReadonlyMap<string, IssueViewModel>
-  onSelectIssue: (issue: IssueViewModel) => void
+  issueById: (id: string) => QueueIssue | undefined
+  onSelectIssue: (issue: QueueIssue) => void
 }): JSX.Element {
   return (
     <section
@@ -597,7 +621,7 @@ function LiveLanes({
             <LaneGroup
               key={lane.name}
               group={lane}
-              issuesById={issuesById}
+              issueById={issueById}
               onSelectIssue={onSelectIssue}
             />
           ))}
@@ -621,7 +645,8 @@ function groupId(name: string): string {
  * rest live in a band that carries its own explanation, so the region that is
  * legitimately empty most of the time never reads as a broken panel.
  */
-export function MergeQueuePanelView({
+export const MergeQueuePanelView = observer(function MergeQueuePanelView({
+  model,
   state,
   issues,
   scope,
@@ -629,13 +654,14 @@ export function MergeQueuePanelView({
   onRefresh,
   onSelectIssue,
 }: MergeQueuePanelViewProps): JSX.Element {
-  const issuesById = useMemo(
-    () => new Map<string, IssueViewModel>(issues.map((issue) => [issue.id, issue] as const)),
-    [issues],
-  )
+  const issueById = (id: string): QueueIssue | undefined =>
+    model ? here(model.pool.model('issue', id)) : issues.find((issue) => issue.id === id)
   const locks = state.status === 'ready' ? state.locks : []
   const { merge, lanes } = queueGroups(locks)
-  const candidates = state.status === 'ready' ? readyMergeCandidates(issues, scope, merge.lock) : []
+  const candidates: readonly QueueIssue[] =
+    state.status === 'ready'
+      ? (model?.candidates ?? readyMergeCandidates(issues, scope, merge.lock))
+      : []
   const refreshing = state.status === 'ready' && state.refreshing === true
 
   return (
@@ -691,7 +717,7 @@ export function MergeQueuePanelView({
 
           <MergeGroup
             group={merge}
-            issuesById={issuesById}
+            issueById={issueById}
             loading={state.status === 'loading'}
             onSelectIssue={onSelectIssue}
             ready={
@@ -716,13 +742,13 @@ export function MergeQueuePanelView({
             lanes={lanes}
             released={released}
             loading={state.status === 'loading'}
-            issuesById={issuesById}
+            issueById={issueById}
             onSelectIssue={onSelectIssue}
           />
         </>
       )}
     </section>
   )
-}
+})
 
 export type { MergeQueuePanelProps, MergeQueuePanelViewProps }

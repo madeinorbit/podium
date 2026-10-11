@@ -1,11 +1,17 @@
+import { useAgeNow } from '../lib/clock-hooks'
+import { here } from '@podium/client-graph/lookup'
 import { mobileWorkView } from '@podium/client-graph/worklist/mobile'
+import { worklistView } from '@podium/client-graph/worklist/view-model'
+import type { WorklistIssue } from '@podium/client-graph/worklist/issue'
+import type { WorklistWorktree } from '@podium/client-graph/worklist/worktree'
+import { useWorklistModel } from '@podium/client-graph/react'
 /** Native work-row paint from one addressed pool projection. */
 import type { IssueNavigationModel } from '@podium/client-core/values'
 import type { MobileWorkRef } from '@podium/client-graph/worklist/mobile'
-import type { SessionId } from '@podium/model'
-import { compareStructural, computed } from 'mobx'
+import { issueDisplayRef } from '@podium/protocol'
+import type { IssueGitState, SessionId } from '@podium/model'
 import { observer } from 'mobx-react-lite'
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useState } from 'react'
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native'
 import { useMobilePool } from '../client/mobile-pool'
 import { Icon } from '../components/Icon'
@@ -14,7 +20,7 @@ import { PressableScale } from '../components/PressableScale'
 import { NotSavedMark } from '../components/NotSavedMark'
 import { WorkingMark } from '../components/WorkingMark'
 import { FleetSummary, GitStampLine, RowProgressMeter } from '../components/WorkRowParts'
-import { type MobileRowPaint, mobilePaintNow, mobileRowPaint } from '../lib/work-sections'
+import { mobileRowStamp, worklistRowStatus } from '../lib/work-sections'
 import { flow, issueColorHex } from '../theme/issueColors'
 import { alpha } from '../theme/mix'
 import { color, font, mono, monoLabel, radius, sans, space } from '../theme/theme'
@@ -40,41 +46,43 @@ export function useDelayedFlag(active: boolean, delayMs: number): boolean {
 /** A row paints only the addressed pool projection. Gesture targets are read
  * from the same reader at the moment of the press. */
 export interface WorkListRowProps {
-  paint: MobileRowPaint
+  row: WorklistIssue | WorklistWorktree
   onTuck?: () => void
   navPending: boolean
   onOpen: () => void
   onLongPress: () => void
 }
 
-export const WorkRow = memo(function WorkRow({
-  paint,
+export const WorkRow = observer(function WorkRow({
+  row,
   onTuck,
   navPending,
   onOpen,
   onLongPress,
 }: WorkListRowProps) {
-  const {
-    kind,
-    ref,
-    color: issueColor,
-    internal,
-    pinned,
-    label,
-    progress,
-    originSeq,
-    statusLine,
-    stamp,
-    snoozed,
-    unsnoozed,
-    display,
-  } = paint
-  const isIssue = kind === 'issue'
+  const navLoader = useDelayedFlag(navPending, NAV_LOADER_DELAY_MS)
+  if (typeof row.ready === 'symbol') return <View accessibilityLabel="Loading work" />
+  if (!row.ready) return null
+  const isIssue = 'issue' in row
+  const issue = isIssue ? row.issue : undefined
+  const ref = issue ? issueDisplayRef(issue) : null
+  const issueColor = issue?.color
+  const internal = issue?.audience === 'agent'
+  const pinned = issue?.pinned === true
+  const label = row.title
+  const progressValue = isIssue ? row.progress : null
+  const progress = progressValue && typeof progressValue !== 'symbol' && progressValue.total >= 2 ? progressValue : null
+  const originSeq = isIssue ? row.origin?.seq ?? null : null
+  const statusLine = worklistRowStatus(row, row.worklist.pool.clock.peekNow())
+  const snoozed = issue?.deferred === true
+  const unsnoozed = isIssue && row.returnedFromDefer
   const hex = isIssue ? issueColorHex(issueColor) : undefined
   const rowBg = hex ? flow.rowBg(hex) : color.engraved
-  const { phase, working, waitingCount: waiting, decision, unread, draftOnly } = display
+  const phase = row.timing.phase, working = row.visibleWorking, waiting = row.waitingCount
+  const decision = isIssue ? row.decision : null
+  const unread = isIssue ? row.emphasizeUnread : row.visibleUnread
+  const draftOnly = isIssue && row.sessionOnlyDraft
   const attention = waiting > 0
-  const navLoader = useDelayedFlag(navPending, NAV_LOADER_DELAY_MS)
 
   return (
     <View
@@ -117,11 +125,11 @@ export const WorkRow = memo(function WorkRow({
             {unsnoozed ? <Text style={rowStyles.unsnoozed}>Unsnoozed</Text> : null}
           </View>
           <View style={rowStyles.rowStatusLine}>
-            {isIssue ? <NotSavedMark kind="issue" id={paint.id} /> : null}
+            {isIssue ? <NotSavedMark kind="issue" id={row.id} /> : null}
             {isIssue ? <Text style={rowStyles.rowRef}>{ref}</Text> : null}
             {attention ? <Text style={rowStyles.rowWaitCount}>{waiting}</Text> : null}
             {pinned ? <Icon as={Pin} size={9} color={color.textMicro} /> : null}
-            {draftOnly ? null : <FleetSummary display={display.fleet} />}
+            {draftOnly ? null : <FleetSummary display={row.visibleFleet} />}
             <Text
               style={[
                 rowStyles.status,
@@ -134,7 +142,7 @@ export const WorkRow = memo(function WorkRow({
               {statusLine}
             </Text>
             {originSeq !== null ? <Text style={rowStyles.origin}>{`⤷ ${originSeq}`}</Text> : null}
-            {isIssue ? <GitStampLine display={display.gitStamp} /> : null}
+            {isIssue ? <GitStampLine branch={issue?.branch} git={issue?.gitState as IssueGitState | undefined} suppressAhead={decision === 'merge'} /> : null}
             <View style={rowStyles.spacer} />
             <View style={rowStyles.rowDatum}>
               {navLoader ? (
@@ -146,11 +154,7 @@ export const WorkRow = memo(function WorkRow({
               ) : (
                 <>
                   {working ? <WorkingMark size={11} /> : null}
-                  {stamp ? (
-                    <Text style={rowStyles.stamp} numberOfLines={1}>
-                      {stamp}
-                    </Text>
-                  ) : null}
+                  <WorkStamp row={row} />
                 </>
               )}
             </View>
@@ -417,42 +421,34 @@ export const PoolWorkRowSlot = memo(
     onTuck: (id: string) => void
   }) {
     const pool = useMobilePool()
-    // This row owns one small paint computed. Hidden payload/navigation changes
-    // can refresh its inputs without publishing a new value to the observer.
-    const shown = useMemo(
-      () => computed((): MobileRowPaint | 'loading' | null => {
-        if (!pool) return 'loading'
-        const value = mobileWorkView(pool).row({ id: item.id, kind: item.kind })
-        return typeof value === 'symbol'
-          ? 'loading'
-          : value ? mobileRowPaint(value, mobilePaintNow(pool)) : null
-      }, { equals: compareStructural }),
-      [pool, item.id, item.kind],
-    )
-    const paint = shown.get()
+    const context = useWorklistModel()
+    const model = context ?? (pool ? worklistView(pool) : null)
+    const entity = pool && item.kind === 'worktree' ? here(pool.model('worktree', item.id)) : undefined
+    const row = item.kind === 'issue' ? model?.knownRow(item.id) : entity ? model?.tree(entity) : undefined
+    const value = row?.ready
     const reader = pool ? mobileWorkView(pool) : undefined
     const tuck = useCallback(() => onTuck(item.id), [item.id, onTuck])
     const openRow = useCallback(() => {
-      const current = reader?.row({ id: item.id, kind: item.kind })
+      const current = reader?.mobileRow({ id: item.id, kind: item.kind })
       if (!current || typeof current === 'symbol' || !current.navigation) return
       if (current.navigation.kind === 'session')
         callbacks.onOpenSession(current.navigation.id as SessionId, item.id)
-      else if (current.sidebar) callbacks.onOpenIssue(current.sidebar.issue as IssueNavigationModel)
+      else if ('issue' in current) callbacks.onOpenIssue(current.issue as unknown as IssueNavigationModel)
     }, [callbacks.onOpenIssue, callbacks.onOpenSession, item.id, item.kind, reader])
     const longPress = useCallback(() => {
-      const current = reader?.row({ id: item.id, kind: item.kind })
-      if (current && typeof current !== 'symbol' && current.sidebar)
-        callbacks.onLongPress(current.sidebar.issue as IssueNavigationModel)
+      const current = reader?.mobileRow({ id: item.id, kind: item.kind })
+      if (current && typeof current !== 'symbol' && 'issue' in current)
+        callbacks.onLongPress(current.issue as unknown as IssueNavigationModel)
     }, [callbacks.onLongPress, item.id, item.kind, reader])
-    if (paint === 'loading') return <View accessibilityLabel="Loading work" />
-    if (!paint) return null
+    if (!pool || typeof value === 'symbol') return <View accessibilityLabel="Loading work" />
+    if (!row || !value) return null
     return (
       <WorkRow
-        paint={paint}
+        row={row}
         navPending={callbacks.navPending}
         onOpen={openRow}
         onLongPress={longPress}
-        onTuck={paint.tuckable ? tuck : undefined}
+        onTuck={'issue' in row && row.canTuck ? tuck : undefined}
       />
     )
   }),
@@ -466,3 +462,10 @@ export const PoolWorkRowSlot = memo(
     a.onOpenSession === b.onOpenSession &&
     a.onLongPress === b.onLongPress,
 )
+
+const WorkStamp = observer(function WorkStamp({ row }: { row: WorklistIssue | WorklistWorktree }) {
+  const timing = row.timing
+  const now = useAgeNow(timing.sinceMs, timing.baseMs ?? 0, timing.phase === 'working' || timing.phase === 'waiting')
+  const stamp = mobileRowStamp(timing, now)
+  return stamp ? <Text style={rowStyles.stamp} numberOfLines={1}>{stamp}</Text> : null
+})

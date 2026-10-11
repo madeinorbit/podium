@@ -1,6 +1,12 @@
+import { here } from '../lookup'
+import { spliceQueryResult } from '../query-result'
+import { sidebarRosterView } from './sidebar-roster'
+import { lazy } from '@podium/mobx-helpers'
+import { MobileSection } from './mobile'
 import { machinePathBasename } from '@podium/model/browser'
 import { debugName } from '../debug-name'
 import type { MobxPool } from '../pool'
+import { worklistView } from './view-model'
 /**
  * The worklist's groups and closed folds, over the ordered
  * visible ids (`visible.ts`).
@@ -38,7 +44,7 @@ import type { MobxPool } from '../pool'
  * A READER READS MEMBERS, NOT FILINGS. A lane is the order; anything else
  * about a member (the head's label, the latched row's rank) is read from the
  * member's own cached values, tracked, never from what was filed. A reader
- * gets a copy of a lane, cached until that lane moves, never the live list.
+ * gets a persistent snapshot from the lane; publication edits only tree paths.
  *
  * THE SNAPSHOT'S LAYOUT HAS NO SELECTION (spec §7: the oracle projects the
  * unselected baseline). The UI's lanes add the R-GROUP 5 latch
@@ -48,7 +54,7 @@ import type { MobxPool } from '../pool'
  * latch is one computed, so a click on any other row re-runs nothing here.
  */
 
-import { compareShallow, compareStructural, computed, type IObservableValue, makeObservable, observable } from 'mobx'
+import { compareShallow, compareStructural, observable } from 'mobx'
 import { compareRank, type RowRank } from '../shared/row-view'
 import type { SliceGroup, SliceOrder } from '../shared/slice-types'
 import type { OwnPart } from '../views'
@@ -175,6 +181,7 @@ export function sliceOrderOf(layout: Layout): SliceOrder {
 
 /** What the groups read from the pool. */
 export interface GroupsHost {
+  readonly pool?: MobxPool;
   /** TRACKED: a known issue's cached rank, placement and visibility; undefined when unknown. */
   node(id: string):
     | {
@@ -186,8 +193,8 @@ export interface GroupsHost {
     | undefined
   /** TRACKED: the selected issue id, or null. */
   selectedId(): string | null
-  /** TRACKED: `SliceLocals.selectedIssueWasFolded`. */
-  foldLatch(): boolean
+  /** TRACKED: whether the worklist selection came from the closed fold. */
+  selectedWasFolded(): boolean
   /** Every lane read: the lanes are filed only while read or held (POD-5423). */
   demand?(): void
 }
@@ -210,18 +217,13 @@ function compareFold(a: FoldSort, b: FoldSort): number {
   return b.foldMs - a.foldMs || compareRank(a.rank, b.rank)
 }
 
-/** The first index in `lane` (rank order) whose member ranks after `rank`. */
-function rankInsertionPoint(
-  lane: readonly string[],
-  rank: RowRank,
-  rankOfId: (id: string) => RowRank | undefined,
-): number {
+/** Binary search visits only the lane positions needed for one latch edit. */
+function insertionPoint(lane: readonly string[], before: (id: string) => boolean): number {
   let lo = 0
   let hi = lane.length
   while (lo < hi) {
     const mid = (lo + hi) >>> 1
-    const at = rankOfId(lane[mid] as string)
-    if (at !== undefined && compareRank(at, rank) < 0) lo = mid + 1
+    if (before(lane[mid]!)) lo = mid + 1
     else hi = mid
   }
   return lo
@@ -233,25 +235,23 @@ export class GroupNode {
     readonly key: string,
     private readonly groups: WorklistGroups,
   ) {
-    makeObservable<GroupNode, 'groups' | 'latchedHere'>(this, {
-      key: false,
-      groups: false,
-      latchedHere: false,
-      headRank: computed({ equals: compareStructural }),
-      metadata: computed({ equals: compareStructural }),
-      sidebarMetadata: computed({ equals: compareStructural }),
-      label: false,
-      repoPath: false,
-      sidebarRows: computed({ equals: compareStructural }),
-      baseRowIds: computed,
-      baseClosedIds: computed,
-      rowIds: computed({ equals: compareShallow }),
-      closedIds: computed({ equals: compareShallow }),
-    })
+  }
+
+  @lazy get rosterBand() {
+    const pool = this.groups.pool, ids = sidebarRosterView(pool).groupIds(this.key)
+    const head = ids[0] === undefined ? undefined : here(pool.model('worktree', ids[0]))
+    return { ids, label: head?.repoName ?? this.key, repoPath: head?.repoPath ?? this.key }
+  }
+  private section?: MobileSection
+  // Some non-phone group owners have no pool. Create this constant part only
+  // when the phone asks; its lazy answers own all changing data.
+  get workSection() {
+    const pool = this.groups.pool
+    return this.section ??= new MobileSection(pool, this.key, worklistView(pool).mobileSectionsView)
   }
 
   /** The rank-first member's rank (open or closed), or undefined once the group is empty. */
-  get headRank(): RowRank | undefined {
+  @lazy({ equals: compareStructural }) get headRank(): RowRank | undefined {
     const head = this.groups.members.lane(this.key)[0]
     return head === undefined ? undefined : this.groups.rankOf(head)
   }
@@ -266,7 +266,7 @@ export class GroupNode {
   }
 
   /** Label and path share the existing head cache; renames never read its row. */
-  get metadata(): { readonly label: string; readonly repoPath: string } {
+  @lazy({ equals: compareStructural }) get metadata(): { readonly label: string; readonly repoPath: string } {
     const head = this.groups.members.lane(this.key)[0]
     const placement = head === undefined ? undefined : this.groups.placementOf(head)
     return { label: placement?.label ?? '', repoPath: placement?.repoPath ?? this.key }
@@ -274,64 +274,51 @@ export class GroupNode {
 
   /** The real sidebar groups root rows, including folded roots, before nesting.
    * Use the existing rank lane and cached placement; retain no new cold-id index. */
-  get sidebarMetadata(): { readonly label: string; readonly repoPath: string; readonly headBand: RowRank['band'] | undefined } {
-    const head = this.groups.members.lane(this.key).find(id => this.groups.isRoot(id))
+  @lazy({ equals: compareStructural }) get sidebarMetadata(): { readonly label: string; readonly repoPath: string; readonly headBand: RowRank['band'] | undefined } {
+    const head = this.groups.rootMembers.lane(this.key)[0]
     const placement = head === undefined ? undefined : this.groups.placementOf(head)
     const headBand = head === undefined ? undefined : this.groups.rankOf(head)?.band
     return { label: placement?.label ?? '', repoPath: placement?.repoPath ?? this.key, headBand }
   }
 
-  /** Root rows only, cached per band rather than per issue or list render. */
-  get sidebarRows(): { readonly rowIds: readonly string[]; readonly snoozedIds: readonly string[]; readonly closedIds: readonly string[] } {
-    const rowIds = this.groups.rootOpen.lane(this.key).slice()
-    const snoozedIds = this.groups.rootSnoozed.lane(this.key).slice()
-    const closedIds = this.groups.rootClosed.lane(this.key).slice()
-    const latched = this.latchedHere()
-    if (latched !== null && this.groups.isRoot(latched)) {
-      const rank = this.groups.rankOf(latched)
-      if (rank !== undefined) {
-        const lane = rank.band === 2 ? snoozedIds : rowIds
-        lane.splice(rankInsertionPoint(lane, rank, id => this.groups.rankOf(id)), 0, latched)
-        const at = closedIds.indexOf(latched)
-        if (at >= 0) closedIds.splice(at, 1)
-      }
-    }
-    return { rowIds, snoozedIds, closedIds }
-  }
+  /** These are the data layer's persistent lane answers. A latch edits one
+   * slot; no group membership is copied or structurally compared. */
+  @lazy get sidebarRowIds(): readonly string[] { return this.withLatch(this.groups.rootOpen.lane(this.key), true, false) }
+  @lazy get sidebarSnoozedIds(): readonly string[] { return this.withLatch(this.groups.rootSnoozed.lane(this.key), true, true) }
+  @lazy get sidebarClosedIds(): readonly string[] { return this.withoutLatch(this.groups.rootClosed.lane(this.key), true) }
+  get baseRowIds(): readonly string[] { return this.groups.open.lane(this.key) }
+  get baseClosedIds(): readonly string[] { return this.groups.closed.lane(this.key) }
+  @lazy get rowIds(): readonly string[] { return this.withLatch(this.baseRowIds, false) }
+  @lazy get closedIds(): readonly string[] { return this.withoutLatch(this.baseClosedIds, false) }
 
-  /** The open lane in rank order, no selection (the snapshot's lane): a copy of the maintained list. */
-  get baseRowIds(): readonly string[] {
-    return this.groups.open.lane(this.key).slice()
+  private withLatch(lane: readonly string[], root: boolean, snoozed?: boolean): readonly string[] {
+    const id = this.latchedHere(root)
+    if (id === null) return lane
+    const rank = this.groups.rankOf(id)
+    if (!rank || (snoozed !== undefined && (rank.band === 2) !== snoozed)) return lane
+    const at = insertionPoint(lane, member => {
+      const memberRank = this.groups.rankOf(member)
+      return memberRank !== undefined && compareRank(memberRank, rank) < 0
+    })
+    return spliceQueryResult(lane, at, 0, id)
   }
-
-  /** The closed fold, newest first, no selection: a copy of the maintained list. */
-  get baseClosedIds(): readonly string[] {
-    return this.groups.closed.lane(this.key).slice()
-  }
-
-  /** The open lane plus a latched selected row at its rank. */
-  get rowIds(): readonly string[] {
-    const lane = this.baseRowIds
-    const latched = this.latchedHere()
-    if (latched === null) return lane
-    const rank = this.groups.rankOf(latched)
-    if (rank === undefined) return lane
-    const open = [...lane]
-    open.splice(rankInsertionPoint(lane, rank, (id) => this.groups.rankOf(id)), 0, latched)
-    return open
-  }
-
-  /** The closed fold less a latched selected row. */
-  get closedIds(): readonly string[] {
-    const lane = this.baseClosedIds
-    const latched = this.latchedHere()
-    return latched === null ? lane : lane.filter((id) => id !== latched)
+  private withoutLatch(lane: readonly string[], root: boolean): readonly string[] {
+    const id = this.latchedHere(root)
+    if (id === null) return lane
+    const rank = this.groups.rankOf(id), placement = this.groups.placementOf(id)
+    if (!rank || !placement) return lane
+    const wanted = { foldMs: placement.foldMs, rank }
+    const at = insertionPoint(lane, member => {
+      const memberRank = this.groups.rankOf(member)!, memberPlacement = this.groups.placementOf(member)!
+      return compareFold({ foldMs: memberPlacement.foldMs, rank: memberRank }, wanted) < 0
+    })
+    return lane[at] === id ? spliceQueryResult(lane, at, 1) : lane
   }
 
   /** The latched row when it is filed in this group's fold, else null. */
-  private latchedHere(): string | null {
+  private latchedHere(root: boolean): string | null {
     const latched = this.groups.latchedOpenId
-    if (latched === null) return null
+    if (latched === null || (root && !this.groups.isRoot(latched))) return null
     return this.groups.placementOf(latched)?.repoKey === this.key ? latched : null
   }
 }
@@ -361,36 +348,15 @@ export class WorklistGroups {
   readonly open = new SortedLanes<string, RowRank>(compareRank, 'pool.groups.open', this.demand)
   /** Each group's closed fold, newest first. */
   readonly closed = new SortedLanes<string, FoldSort>(compareFold, 'pool.groups.closed', this.demand)
+  readonly rootMembers = new SortedLanes<string, RowRank>(compareRank, 'pool.groups.rootMembers', this.demand)
   readonly rootPinned = new SortedLanes<string, RowRank>(compareRank, 'pool.groups.rootPinned', this.demand)
   readonly rootOpen = new SortedLanes<string, RowRank>(compareRank, 'pool.groups.rootOpen', this.demand)
   readonly rootSnoozed = new SortedLanes<string, RowRank>(compareRank, 'pool.groups.rootSnoozed', this.demand)
   readonly rootClosed = new SortedLanes<string, FoldSort>(compareFold, 'pool.groups.rootClosed', this.demand)
 
+  get pool(): MobxPool { if (!this.host.pool) throw new Error('Group has no pool'); return this.host.pool }
+
   constructor(private readonly host: GroupsHost) {
-    makeObservable<WorklistGroups, 'nodes' | 'host' | 'demand'>(this, {
-      nodes: false,
-      host: false,
-      demand: false,
-      pinned: false,
-      members: false,
-      open: false,
-      closed: false,
-      rootPinned: false,
-      rootOpen: false,
-      rootSnoozed: false,
-      rootClosed: false,
-      pinnedIds: computed,
-      pinnedRootIds: computed({ equals: compareShallow }),
-      isRoot: false,
-      keys: computed({ equals: compareShallow }),
-      latchedOpenId: computed,
-      layout: false,
-      rankOf: false,
-      placementOf: false,
-      file: false,
-      group: false,
-      clear: false,
-    })
   }
 
   /**
@@ -412,6 +378,7 @@ export class WorklistGroups {
       placement === undefined || rank === undefined ? undefined : { foldMs: placement.foldMs, rank },
     )
     const root = filing !== undefined && filing.root !== false
+    this.rootMembers.file(id, root ? group : undefined, rank)
     this.rootPinned.file(id, root && placement?.pinned ? PINNED : undefined, rank)
     this.rootOpen.file(id, root && placement?.closed === false && rank?.band !== 2 ? group : undefined, rank)
     this.rootSnoozed.file(id, root && placement?.closed === false && rank?.band === 2 ? group : undefined, rank)
@@ -420,13 +387,9 @@ export class WorklistGroups {
   }
 
   /** The pinned ids in rank order (the PINNED section): a copy of the maintained list. */
-  get pinnedIds(): readonly string[] {
-    return this.pinned.lane(PINNED).slice()
-  }
+  get pinnedIds(): readonly string[] { return this.pinned.lane(PINNED) }
 
-  get pinnedRootIds(): readonly string[] {
-    return this.rootPinned.lane(PINNED).slice()
-  }
+  get pinnedRootIds(): readonly string[] { return this.rootPinned.lane(PINNED) }
 
   isRoot(id: string): boolean {
     const node = this.host.node(id)
@@ -434,7 +397,7 @@ export class WorklistGroups {
   }
 
   /** The group keys in spec order: each group's head rank, sorted (ranks are total, L1b). */
-  get keys(): readonly string[] {
+  @lazy({ equals: compareShallow }) get keys(): readonly string[] {
     const heads: { key: string; rank: RowRank }[] = []
     for (const key of this.members.keys()) {
       const rank = this.group(key).headRank
@@ -449,9 +412,9 @@ export class WorklistGroups {
    * it is visible, the grace window folded it and it was open when clicked;
    * else null. Reads the selection and that one row.
    */
-  get latchedOpenId(): string | null {
+  @lazy get latchedOpenId(): string | null {
     const id = this.host.selectedId()
-    if (id === null || this.host.foldLatch()) return null
+    if (id === null || this.host.selectedWasFolded()) return null
     const node = this.host.node(id)
     const placement = node?.placement
     if (
@@ -508,6 +471,7 @@ export class WorklistGroups {
     this.members.clear()
     this.open.clear()
     this.closed.clear()
+    this.rootMembers.clear()
     this.rootPinned.clear()
     this.rootOpen.clear()
     this.rootSnoozed.clear()
@@ -516,20 +480,27 @@ export class WorklistGroups {
 }
 
 export type WorklistGroupView = WorklistGroups & {
-  readonly foldLatch: IObservableValue<boolean>
   dispose(): void
 }
 
 /** Screen-local fold state and grouping share the existing view lifetime. */
 export function worklistGroups(pool: MobxPool, initiallyFolded = false): WorklistGroupView {
   return pool.sources.view('worklist.groups', () => {
-    const foldLatch = observable.box(initiallyFolded, { name: debugName(() => 'pool.foldLatch') })
+    const view = worklistView(pool)
+    if (initiallyFolded) view.setFolded(true)
     const groups = new WorklistGroups({
-      node: id => pool.knownIssue(id),
-      selectedId: () => pool.selection.keys().next().value ?? null,
-      foldLatch: () => foldLatch.get(),
+      pool,
+      node: id => {
+        const issue = pool.knownIssue(id)
+        return issue && {
+          get rank() { return issue.rank }, get placement() { return issue.placement },
+          get visible() { return issue.placed }, get nestParent() { return issue.nestParent },
+        }
+      },
+      selectedId: () => view.selectedId,
+      selectedWasFolded: () => view.selectedWasFolded,
       demand: () => pool.worklist.need(),
     })
-    return Object.assign(groups, { foldLatch, dispose: () => groups.clear() })
+    return Object.assign(groups, { dispose: () => groups.clear() })
   })
 }

@@ -1,3 +1,4 @@
+import { observer } from 'mobx-react-lite'
 import { type PodiumSettings, resolveRole } from '@podium/runtime'
 import type { JSX } from 'react'
 import {
@@ -12,8 +13,8 @@ import { ModelPicker } from '@/lib/ModelEffortPicker'
 import { type AccountView, RoleBackendEditor, Row, Section } from './shared'
 
 /** New-session defaults (which account/model/effort coding agents start with,
- *  subagent strategy, start screen) + the auto-continue toggle. */
-export function SessionsSection({
+ *  subagent model, start screen) + the auto-continue toggle. */
+export const SessionsSection = observer(function SessionsSection({
   settings,
   accounts,
   patch,
@@ -58,37 +59,6 @@ export function SessionsSection({
               })
             }
           />
-        </Row>
-        <Row
-          label="Subagents"
-          description="Built-in subagents share the harness and are the best choice today. Podium-coordinated subagents (for cross-harness work) are coming soon."
-        >
-          <Select
-            value={settings.roles.coding.subagentStrategy}
-            onValueChange={(value) => {
-              if (value !== 'builtin') return // 'podium' is coming soon
-              patch({
-                roles: {
-                  ...settings.roles,
-                  coding: { ...settings.roles.coding, subagentStrategy: 'builtin' },
-                },
-              })
-            }}
-          >
-            <SelectTrigger className="w-full flex-1">
-              <SelectValue>
-                {settings.roles.coding.subagentStrategy === 'builtin'
-                  ? "Built-in (the harness's own)"
-                  : 'Coordinate via Podium'}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="builtin">Built-in (the harness's own)</SelectItem>
-              <SelectItem value="podium" disabled>
-                Coordinate via Podium — coming soon
-              </SelectItem>
-            </SelectContent>
-          </Select>
         </Row>
         <Row label="New session opens on">
           <Select
@@ -162,4 +132,4 @@ export function SessionsSection({
       </Section>
     </>
   )
-}
+})

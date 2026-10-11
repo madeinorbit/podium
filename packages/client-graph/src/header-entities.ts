@@ -1,8 +1,12 @@
+import type { PoolRows } from './pool'
+declare module './source-registry' { interface PoolSourceRows { repository: PoolRows['repository'] } }
 import type { MobxPool } from './pool'
+import type { PoolTables } from './tables'
 import { isMachineOfflineForLiveTerminal } from '@podium/model/browser'
 import { compareStructural, computed, observable, runInAction } from 'mobx'
 import { debugName } from './debug-name'
 import { createHeaderRepositoryRelations } from './header-repositories'
+import { createShippingIndex } from './header-shipping-index'
 import { RelationBuckets } from './relations'
 import {
   HEADER_RELATIONS,
@@ -23,14 +27,14 @@ interface OfflineMachine {
 
 /** Storage and metadata-driven edges owned by MobxPool, never a second runtime
  * or feed. Product reads call pool.row; get is the pool reader's storage seam. */
-export function createHeaderEntities() {
+export function createHeaderEntities(shared?: Pick<PoolTables, 'machine' | 'repository'>) {
   // Approved applying-action indexes (POD-5542): these reverse lookups and
   // scalar totals avoid rebuilding all rows for each header question.
   const repositories = createHeaderRepositoryRelations()
   const tables = Object.fromEntries(
     Object.keys(HEADER_SCHEMA).map((entity) => [
       entity,
-      observable.map<string, object>(undefined, {
+      (entity === 'machine' || entity === 'repository') && shared ? shared[entity] : observable.map<string, object>(undefined, {
         deep: false,
         name: debugName(() => `pool.${entity}`),
       }),
@@ -40,6 +44,7 @@ export function createHeaderEntities() {
   const relations = new RelationBuckets({ trackedForward: true })
   const sessionIds = observable.map<string, true>(undefined, { deep: false })
   const shipping = observable.map<string, ShippingCounts>(undefined, { deep: false })
+  const shippingIndex = createShippingIndex()
   const idleCapUnmet = observable.box(0)
   const repositoryPathsRevision = observable.box(0)
   // Scalar source membership, including expired candidates. Window reads skip
@@ -164,10 +169,15 @@ export function createHeaderEntities() {
     members: (entity: string, id: string, relation: string) =>
       relations.many(`${entity}:${id}:${relation}`),
     shippingCounts: (repoId: string | null) => (repoId && shipping.get(repoId)) || EMPTY_SHIPPING,
+    shippingUnfinished: shippingIndex.unfinished,
+    recentShipped: shippingIndex.recentShipped,
     idleCapUnmetCount: () => idleCapUnmet.get(),
     repositoryPathsRevision: () => repositoryPathsRevision.get(),
     repositoryGroup: (path: string) => repositories.group(path),
     repositoryRootIds: () => repositories.rootIds(),
+    repositoryGroupIds: () => repositories.groupIds(),
+    repositoryGroupRoots: (id: string) => repositories.groupRoots(id),
+    repositoryGroupId: (id: string) => repositories.groupId(id),
     shippingScope: (cwd: string, machineId?: string) => repositories.shippingScope(cwd, machineId),
     offlineMachineIds: function* (now: number): Generator<string> {
       let value = offlineOrder.firstBounded(-now, 'atMost')
@@ -229,6 +239,11 @@ export function createHeaderEntities() {
               adjustShipping(before, -1)
               adjustShipping(after, 1)
             }
+            shippingIndex.move(
+              record.id,
+              previous as HeaderRows['shipOrder'] | undefined,
+              record.value as HeaderRows['shipOrder'] | undefined,
+            )
           }
           if (record.kind === 'hostMetric') {
             const beforeMachine = (previous as HeaderRows['hostMetric'] | undefined)?.machineId
@@ -270,6 +285,7 @@ export function createHeaderEntities() {
       orders.clear()
       sessionIds.clear()
       shipping.clear()
+      shippingIndex.clear()
       idleCapUnmet.set(0)
       repositories.clear()
       offline.clear()
@@ -287,7 +303,8 @@ export function createHeaderEntities() {
 /** The screen registry owns creation and teardown of this view. */
 export function headerEntities(pool: MobxPool): ReturnType<typeof createHeaderEntities> & { dispose(): void } {
   return pool.sources.view('header.entities', () => {
-    const view = createHeaderEntities()
+    const view = createHeaderEntities(pool.tables)
+    pool.sources.register(['repository'], { read: (_entity, id) => view.get('repository', id) as PoolRows['repository'] | undefined, dispose() {} })
     return Object.assign(view, { dispose: () => view.clear() })
   })
 }

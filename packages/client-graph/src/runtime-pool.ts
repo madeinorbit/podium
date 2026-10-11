@@ -1,4 +1,10 @@
+import { DeadlineClock } from './clock'
+import { omitGone } from './lookup'
+import { worklistView } from './worklist/view-model'
+import { sessionPaneView } from './session-pane-view'
+import { shellViews } from './shell-views'
 import { attachPreferenceSource } from './preference-source'
+import type { SessionPhaseChange } from '@podium/client-core/sound'
 import { attachSettingsSource } from './settings-source'
 import { optimisticDraftSortKey } from '@podium/client-core/values'
 import type { IssueViewModel } from '@podium/client-core/replica'
@@ -13,7 +19,6 @@ import type { SettingsOwner } from './settings-source'
 import { createEngineLocals, type LocalsEngine } from './shared/engine-locals'
 import {
   createRowSource,
-  type PoolOwnedKind,
   type RowSourceReplica,
   type RowSourceRuntime,
 } from './shared/row-source'
@@ -220,7 +225,14 @@ function releaseProjection<T>(state: ProjectionState<T>): void {
 
 /** Structural seam satisfied by the app's StoreProvider runtime. */
 export type WorklistRuntime = RowSourceRuntime &
-  LocalsEngine & { readonly replica: RowSourceReplica; readonly ui?: RoutedUiState }
+  LocalsEngine & {
+    /** Historical corpus harness only; production supplies no manual clock. */
+    fixtureClock?: { now(): number; subscribe(tick: (now: number) => void): () => void }
+    readonly replica: RowSourceReplica
+    readonly ui?: RoutedUiState
+    attachWorklistSelection?(selection: { readonly selectedId: string | null; select(id: string | null): void }): () => void
+    attachSessionPhases?(read: () => readonly SessionPhaseChange[]): () => void
+  }
 
 const spawnPools = new WeakMap<object, MobxPool>()
 
@@ -233,8 +245,7 @@ type TransactionsRuntime = WorklistRuntime & {
   readonly attachPoolWriter: (writer: PoolTransactions) => () => void
 }
 
-/** The transaction log over the app's runtime, as `owns` builds it (harnesses
- * reuse this exact wiring). */
+/** The transaction log over the app's runtime; fixtures reuse this wiring. */
 export function createRuntimeTransactions(runtime: WorklistRuntime): PoolTransactions {
   const rt = runtime as Partial<TransactionsRuntime>
   const subscribeAddressed = runtime.replica.subscribeAddressedBatch?.bind(runtime.replica)
@@ -259,7 +270,7 @@ export function createRuntimeTransactions(runtime: WorklistRuntime): PoolTransac
         if (!pool) throw new Error('Pool spawn placement is not attached')
         const issues = pool.queries.indexed({ kind: 'spawnIssues', repoPath: target.repoPath, ...(target.repoId ? { repoId: target.repoId } : {}) })
           // untracked-read: spawn-sort-peek
-          .map(id => pool.row('issue', id, 'peek')).filter(row => row && typeof row !== 'symbol')
+          .map(id => omitGone(pool.row('issue', id, 'peek'))).filter(row => row && typeof row !== 'symbol')
         return optimisticDraftSortKey(issues as unknown as IssueViewModel[], target.repoPath, target.repoId)
       }),
     },
@@ -279,27 +290,29 @@ export function attachRuntimeWriter(
 export function createRuntimeWorklistPool(
   runtime: WorklistRuntime,
   options: {
+    sessionPane?: boolean
+    shell?: boolean
     preferences?: boolean
     settings?: boolean
     header?: boolean
     summaries?: PoolSummaryFields
-    owns?: readonly PoolOwnedKind[]
   } = {},
-): WorklistPoolHandle & { readonly transactions?: PoolTransactions } {
-  const owned = new Set<PoolOwnedKind>(options.owns ?? ['issue', 'session'])
-  const transactions = owned.size > 0 ? createRuntimeTransactions(runtime) : null
+): WorklistPoolHandle & { readonly transactions: PoolTransactions } {
+  const transactions = createRuntimeTransactions(runtime)
   let rows: ReturnType<typeof createRowSource>
   try {
     rows = createRowSource(runtime, runtime.replica,
-      transactions === null ? { mode: 'truth' } : { mode: 'pooled', pending: transactions.pending })
+      { pending: transactions.pending })
   } catch (error) {
-    transactions?.dispose()
+    transactions.dispose()
     throw error
   }
   let stopWriter: (() => void) | undefined
   let locals: ReturnType<typeof createEngineLocals> | undefined
   let handle: WorklistPoolHandle | undefined
+  let stopSelection: (() => void) | undefined
   let stopHeader: (() => void) | undefined
+  let stopSounds: (() => void) | undefined
   try {
     locals = createEngineLocals(runtime)
     handle = createWorklistPool(
@@ -320,8 +333,15 @@ export function createRuntimeWorklistPool(
         settings: options.settings,
         summaries: options.summaries,
         worklist: 'demand',
+        ...(runtime.fixtureClock ? { clock: new DeadlineClock(runtime.fixtureClock.now()) } : {}),
       },
+      runtime.attachWorklistSelection ? 'worklist' : 'locals',
     )
+    stopSelection = runtime.attachWorklistSelection?.(worklistView(handle.pool))
+    // This module loads behind the host's graph import. Register the screen
+    // companions before it publishes the pool; eager hooks acquire only types.
+    if (options.sessionPane) sessionPaneView(handle.pool)
+    if (options.shell) shellViews(handle.pool)
     if (options.preferences || options.settings) {
       if (!runtime.ui) throw new Error('Preferences require the existing runtime UI owner')
       attachPreferenceSource(handle.pool, runtime.ui)
@@ -337,25 +357,32 @@ export function createRuntimeWorklistPool(
       }
       // The shared row-source seam exposes only its repo inputs. The provider
       // runtime also owns the catalog/window fields checked above.
-      attachSettingsSource(handle.pool, runtime as WorklistRuntime & SettingsOwner)
+      attachSettingsSource(handle.pool, runtime as WorklistRuntime & SettingsOwner, !options.header)
     }
     if (options.header)
       stopHeader = attachHeaderSource(
         handle.pool,
         runtime as Parameters<typeof attachHeaderSource>[1],
       )
-    if (transactions !== null) {
-      spawnPools.set(runtime, handle.pool)
-      transactions.bind(rows)
-      handle.pool.attachTransactions(transactions, owned.has('session'))
-      stopWriter = attachRuntimeWriter(runtime, transactions)
+    spawnPools.set(runtime, handle.pool)
+    const phasePool = handle.pool
+    stopSounds = runtime.attachSessionPhases?.(() => phasePool.sessionPhaseChanges.get())
+    if (runtime.fixtureClock) {
+      const stopClock = runtime.fixtureClock.subscribe(value => handle!.pool.clock.advance(value))
+      const previousStop = stopSounds
+      stopSounds = () => { stopClock(); previousStop?.() }
     }
+    transactions.bind(rows)
+    handle.pool.attachTransactions(transactions, true)
+    stopWriter = attachRuntimeWriter(runtime, transactions)
   } catch (error) {
+    stopSelection?.()
+    stopSounds?.()
     stopWriter?.()
     stopHeader?.()
     handle?.dispose()
     locals?.dispose()
-    transactions?.dispose()
+    transactions.dispose()
     rows.dispose()
     throw error
   }
@@ -363,18 +390,20 @@ export function createRuntimeWorklistPool(
   let disposed = false
   return {
     pool: attached.pool,
-    ...(transactions === null ? {} : { transactions }),
+    transactions,
     dispose(): void {
       if (disposed) return
       disposed = true
       // First: no action may reach a log that is going away.
       stopWriter?.()
+      stopSelection?.()
+      stopSounds?.()
       spawnPools.delete(runtime)
       stopHeader?.()
       try {
         attached.dispose()
       } finally {
-        transactions?.dispose()
+        transactions.dispose()
         locals?.dispose()
         rows.dispose()
       }

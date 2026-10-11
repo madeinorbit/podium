@@ -1,3 +1,11 @@
+import { useOpeningView } from '@podium/client-graph/react/opening-view'
+import type { MobxPool } from '@podium/client-graph'
+import { MessageLedger } from '@podium/client-graph/message-ledger'
+import { currentMessageRecord } from '@podium/client-graph/message-models'
+import type { LedgerEntry } from '@podium/client-graph/ledger-entry'
+import { LOADING, isGone } from '@podium/client-graph'
+import { observer } from 'mobx-react-lite'
+import { useWorklistPool } from '@/app/store-worklist-pool'
 /**
  * The message ledger panel (#237) [spec:SP-34d7 web]: who sent what to whom,
  * when, with the full delivery story — queued/delivered/expired/cancelled,
@@ -7,20 +15,17 @@
  */
 
 import type { IssueId, SessionId } from '@podium/model'
-import { relativeTime } from '@podium/client-core/focus'
 import { useStoreHandle } from '@podium/client-core/react'
 import { Mail as MailIcon, RefreshCw } from 'lucide-react'
 import type { JSX } from 'react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import type { Trpc } from '@/app/trpc'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { LedgerAge } from './LedgerAge'
+import { useLedgerVisibility } from './ledger-visibility'
 import {
-  clampSummary,
-  deliveryLine,
-  type LedgerMessage,
   type LedgerStatusTone,
-  ledgerStatusTone,
 } from './message-ledger'
 
 const STATUS_CHIP: Record<LedgerStatusTone, string> = {
@@ -29,9 +34,10 @@ const STATUS_CHIP: Record<LedgerStatusTone, string> = {
   dead: 'bg-muted text-muted-foreground line-through',
 }
 
-function LedgerRow({ m, now }: { m: LedgerMessage; now: number }): JSX.Element {
+const LedgerRow = observer(function LedgerRow({ row }: { row: LedgerEntry }): JSX.Element {
   const [open, setOpen] = useState(false)
-  const clamp = clampSummary(m)
+  const m = row.message
+  const clamp = row.clamp
   return (
     <div
       data-testid="ledger-row"
@@ -50,10 +56,10 @@ function LedgerRow({ m, now }: { m: LedgerMessage; now: number }): JSX.Element {
         <span
           className={cn(
             'rounded-full px-1.5 shell-type-micro font-semibold uppercase tracking-wide',
-            STATUS_CHIP[ledgerStatusTone(m.deliveryStatus)],
+            STATUS_CHIP[row.tone],
           )}
         >
-          {m.deliveryStatus}
+          {m.status}
         </span>
         {m.ackedBy && (
           <span className="rounded-full bg-success/15 px-1.5 shell-type-micro font-semibold uppercase tracking-wide text-success">
@@ -61,7 +67,7 @@ function LedgerRow({ m, now }: { m: LedgerMessage; now: number }): JSX.Element {
           </span>
         )}
         <span className="ml-auto flex-none text-[10px] text-muted-foreground/60">
-          {relativeTime(m.createdAt, now)}
+          <LedgerAge message={m} />
         </span>
       </button>
       <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-[10px] text-muted-foreground/70">
@@ -78,12 +84,12 @@ function LedgerRow({ m, now }: { m: LedgerMessage; now: number }): JSX.Element {
             clamped: {clamp.parts.join(', ')}
           </span>
         )}
-        {m.hop > 0 && <span>hop {m.hop}</span>}
+        {(m.hop ?? 0) > 0 && <span>hop {m.hop}</span>}
         <span className="ml-auto font-mono shell-type-micro text-muted-foreground/50">{m.id}</span>
       </div>
       {open && (
         <div className="mt-1 border-t border-border/40 pt-1">
-          <div className="text-[10px] text-muted-foreground/70">{deliveryLine(m)}</div>
+          <div className="text-[10px] text-muted-foreground/70">{row.line}</div>
           {m.inReplyTo && (
             <div className="font-mono shell-type-micro text-muted-foreground/50">
               in reply to {m.inReplyTo}
@@ -96,46 +102,26 @@ function LedgerRow({ m, now }: { m: LedgerMessage; now: number }): JSX.Element {
       )}
     </div>
   )
-}
+})
 
-/** Fetch + render the ledger for a session and/or issue scope. Poll every 15s
- *  while mounted (matches the dock's other lazy readers). */
-export function MessageLedgerView({
-  issueId,
-  sessionId,
-}: {
-  issueId?: IssueId
-  sessionId?: SessionId
-}): JSX.Element {
-  const trpc = useStoreHandle<Trpc>().access.trpc
-  const [rows, setRows] = useState<LedgerMessage[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const refresh = useCallback(() => {
-    if (!issueId && !sessionId) {
-      setRows([])
-      return
-    }
-    Promise.resolve()
-      .then(() =>
-        trpc.messages.ledger.query({
-          ...(issueId ? { issueId } : {}),
-          ...(sessionId ? { sessionId } : {}),
-        }),
-      )
-      .then((r) => {
-        setRows(r as LedgerMessage[])
-        setError(null)
-      })
-      .catch((e: unknown) => {
-        setError(e instanceof Error ? e.message : String(e))
-      })
-  }, [trpc, issueId, sessionId])
-  useEffect(() => {
-    refresh()
-    const t = setInterval(refresh, 15_000)
-    return () => clearInterval(t)
-  }, [refresh])
-  const now = Date.now()
+/** Document and deck visibility both suspend polling while this view is hidden. */
+export const MessageLedgerView = observer(function MessageLedgerView({
+  issueId, sessionId,
+}: { issueId?: IssueId; sessionId?: SessionId }): JSX.Element {
+  const { trpc, replica } = useStoreHandle<Trpc>().access
+  const pool = useWorklistPool()
+  const createLedger = useCallback((pool: MobxPool) => new MessageLedger(pool, {
+    ledger: () => issueId || sessionId ? trpc.messages.ledger.query({
+      ...(issueId ? { issueId } : {}), ...(sessionId ? { sessionId } : {}),
+    }) : Promise.resolve([]),
+    records: ids => trpc.messages.records.query({ ids: [...ids] }).then(answer => answer.records),
+    currentRecord: id => currentMessageRecord(pool, replica, id),
+  }), [trpc, replica, issueId, sessionId])
+  const ledger = useOpeningView(pool, createLedger)
+  useLedgerVisibility(ledger)
+  const rows = ledger?.ids ?? null
+  const error = ledger?.error
+  const refresh = () => { void ledger?.refresh() }
   return (
     <div
       className="flex min-h-0 flex-1 flex-col overflow-y-auto p-2.5"
@@ -163,11 +149,16 @@ export function MessageLedgerView({
         </div>
       ) : (
         <div className="flex flex-col gap-1.5">
-          {rows.map((m) => (
-            <LedgerRow key={m.id} m={m} now={now} />
-          ))}
+          {rows.map(id => <PooledLedgerRow key={id} ledger={ledger!} id={id} />)}
         </div>
       )}
     </div>
   )
-}
+})
+
+const PooledLedgerRow = observer(function PooledLedgerRow({ ledger, id }: { ledger: MessageLedger; id: string }) {
+  const message = ledger.pool.model('messageRecord', id)
+  if (message === LOADING) return <div className="text-xs">Loading…</div>
+  if (isGone(message)) return null
+  return <LedgerRow row={ledger.row(message)} />
+})

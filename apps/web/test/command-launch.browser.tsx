@@ -1,4 +1,5 @@
-import { referenceState } from '@podium/client-graph/diagnostics/reference-state'
+import { omitGone } from '@podium/client-graph/lookup'
+import { referenceState } from '../../../tests/worklist/diagnostics/reference-state'
 /** Actual menus, one existing offline runtime/replica/outbox. Synthetic data only. */
 import type { ClientRuntime } from '@podium/client-core/engine'
 import { storeStats } from '@podium/client-core/perf'
@@ -161,7 +162,7 @@ root.render(
 )
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 const driver = {
-  ready: () => booted && pool !== null && typeof pool.row('commandWindow', 'window') === 'object',
+  ready: () => booted && pool !== null && typeof omitGone(pool.row('commandWindow', 'window')) === 'object',
   reset() {
     storeStats.reset()
     commits = 0
@@ -191,7 +192,7 @@ const driver = {
   async check() {
     if (!pool) return null
     const { checkCommandLaunch, poolCommandLaunchSnapshot } = await import(
-      '@podium/client-graph/diagnostics/command-launch-check'
+      '../../../tests/worklist/diagnostics/command-launch-check'
     )
     for (let round = 0; round < 32; round++) {
       poolCommandLaunchSnapshot(pool)

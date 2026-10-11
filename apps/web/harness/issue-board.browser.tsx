@@ -1,8 +1,10 @@
-import { referenceState } from '@podium/client-graph/diagnostics/reference-state'
+import { omitGone } from '@podium/client-graph/lookup'
+import { referenceState } from '../../../tests/worklist/diagnostics/reference-state'
 /** Real components and their sole offline runtime, with the fixed 4x corpus. */
 import type { PodiumClientApi } from '@podium/client-core/api'
 import { type ClientRuntime, openKernelEngineOutbox } from '@podium/client-core/engine'
-import { issueBoardStats, storeStats } from '@podium/client-core/perf'
+import { storeStats } from '@podium/client-core/perf'
+import { issueBoardStats } from '../../../tests/worklist/harness/src/perf/issue-board'
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider, useStoreHandle } from '@podium/client-core/react'
 import {
@@ -14,7 +16,7 @@ import { asUserId } from '@podium/model/browser'
 import { IndexedDbSyncStore } from '@podium/sync/adapters/indexeddb'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { buildCorpus, FIXED_NOW } from '../../../packages/worklist-proto/harness/src/fixture'
+import { buildCorpus, FIXED_NOW } from '../../../tests/worklist/harness/src/fixture'
 import { OperatorFocusProvider } from '../src/app/operator-focus'
 import { attachWorklistPool, useWorklistPool } from '../src/app/store-worklist-pool'
 import { ToolbarSlotProvider, ToolbarSlotTarget } from '../src/app/ToolbarSlot'
@@ -139,7 +141,7 @@ function Fixture() {
 
 Object.assign(window, {
   __boardHarness: {
-    ready: () => ready && !!pool && typeof pool.row('issueBoardWindow', 'current') !== 'symbol',
+    ready: () => ready && !!pool && typeof omitGone(pool.row('issueBoardWindow', 'current')) !== 'symbol',
     errors: () => [...errors],
     corpus: corpus.stats,
     now: FIXED_NOW,

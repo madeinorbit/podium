@@ -38,8 +38,11 @@ export interface SessionQuestionFacts {
   setupOrder: number
 }
 interface Bucket<T> { id: string; answer: KeyedAnswer<T> }
+interface FiledSessionFacts extends SessionQuestionFacts {
+  activityPaths: readonly string[]
+}
 interface Seed {
-  facts: KeyedAnswer<SessionQuestionFacts>
+  facts: KeyedAnswer<FiledSessionFacts>
   triage: KeyedAnswer<TriageSession>
   recent: KeyedAnswer<RecentSession>
   machines: KeyedAnswer<Bucket<MachineSession>>
@@ -57,8 +60,10 @@ interface Seed {
   replacement: number
 }
 export interface SessionQuestions {
+  readonly updates: Readonly<Record<'close' | 'setupCount' | 'setupAgent' | 'reference' | 'triage' | 'recent' | 'machine' | 'activity', number>>
   readonly visits: number
   readonly activityVisits: number
+  readonly activityPathsBuilt: number
   clear(): void
   /** Replace unpublished bootstrap facts, then expose ordinary persistent answers. */
   replace(rows: Iterable<readonly [string, Row | undefined]>): void
@@ -67,6 +72,8 @@ export interface SessionQuestions {
   setFacts(id: string, value: SessionQuestionFacts | undefined): void
   fact(id: string): SessionQuestionFacts | undefined
   visibilityChanged(id: string): void
+  /** Refresh source order inputs without re-filing unchanged visibility. */
+  orderChanged(id: string): void
   triageFact(id: string, now: number): TriageSession | undefined
   machineFact(id: string): MachineSession | undefined
   machineRevision(ids: readonly string[]): number
@@ -120,7 +127,7 @@ export function createSessionQuestions(
   seed?: Seed,
   setupOrder: (id: string) => number = () => 0,
 ): SessionQuestions {
-  let facts = seed?.facts.fork() ?? createKeyedAnswer<SessionQuestionFacts>()
+  let facts = seed?.facts.fork() ?? createKeyedAnswer<FiledSessionFacts>()
   let triage = seed?.triage.fork() ?? createKeyedAnswer<TriageSession>(compareTriageSessions)
   let recent = seed?.recent.fork() ?? createKeyedAnswer<RecentSession>(compareRecent)
   let machines = seed?.machines.fork() ?? createKeyedAnswer<Bucket<MachineSession>>()
@@ -135,7 +142,8 @@ export function createSessionQuestions(
   let setupMembers = seed?.setupMembers.fork() ?? createKeyedAnswer<boolean>()
   let setupCount = seed?.setupCount ?? 0
   let version = seed?.version ?? 0, replacement = seed?.replacement ?? 0
-  let visits = 0, activityVisits = 0
+  let visits = 0, activityVisits = 0, activityPathsBuilt = 0
+  const updates = { close: 0, setupCount: 0, setupAgent: 0, reference: 0, triage: 0, recent: 0, machine: 0, activity: 0 }
   let building = false
   let builders: (() => unknown)[] = []
   function newAnswer<T>(compare?: (a: T, b: T) => number, point?: (value: T) => number): KeyedAnswer<T> {
@@ -145,14 +153,17 @@ export function createSessionQuestions(
     return builder.answer
   }
   const touch = (key: string) => revisions.set(key, key, ++version)
-  function fileSetup(id: string, value: SessionQuestionFacts | undefined) {
-    const visible = value !== undefined && !collapsed(id)
+  function fileSetupCount(id: string, visible: boolean) {
+    updates.setupCount++
     if (setupMembers.has(id) !== visible) {
       if (visible) { setupMembers.set(id, id, true); setupCount++ }
       else { setupMembers.delete(id); setupCount-- }
       touch('setup:count')
     }
-    const next = visible && value.agentKind !== 'shell' && !value.headless
+  }
+  function fileSetupAgent(id: string, value: SessionQuestionFacts | undefined, visible: boolean) {
+    updates.setupAgent++
+    const next = visible && value && value.agentKind !== 'shell' && !value.headless
       ? { id, at: value.activity, setupOrder: value.setupOrder, agentKind: value.agentKind } : undefined
     const before = setupAgents.get(id)
     if (before && next && compareSetupAgent(before, next) === 0 && before.agentKind === next.agentKind) return
@@ -164,10 +175,13 @@ export function createSessionQuestions(
     if (winner?.agentKind !== after?.agentKind) touch('setup:agent')
   }
   function activityPaths(value: SessionQuestionFacts): string[] {
-    const keys = paths(value.cwd).map(path => `activity:${path}`)
-    return value.agentKind === 'shell' ? keys : [...keys, ...paths(value.cwd).map(path => `agentActivity:${path}`)]
+    activityPathsBuilt++
+    const cwdPaths = paths(value.cwd)
+    const keys = cwdPaths.map(path => `activity:${path}`)
+    return value.agentKind === 'shell' ? keys : [...keys, ...cwdPaths.map(path => `agentActivity:${path}`)]
   }
   function fileClose(id: string, value: SessionQuestionFacts | undefined) {
+    updates.close++
     const previous = closeMembers.get(id)
     const next = value?.issueId && !collapsed(id) && (value.closeOffers || value.closeWorking)
       ? { issueId: value.issueId, offers: Number(value.closeOffers), working: Number(value.closeWorking) }
@@ -195,63 +209,93 @@ export function createSessionQuestions(
     else collection.delete(key)
     touch(key)
   }
-  function file(value: SessionQuestionFacts) {
-    fileClose(value.id, value)
-    fileSetup(value.id, value)
-    const visible = !collapsed(value.id)
-    if (value.referenceKey) bucket(references, `ref:${value.referenceKey}`, value.id,
-      visible ? { id: value.id, order: value.order } : undefined, compareReference)
-    const next = value.rank === null || !visible ? undefined : {
-      id: value.id, rank: value.rank, createdAt: value.createdAt, at: value.at,
+  /** Each declared answer reads only these scalar inputs. Presence and source
+   * visibility changes re-file their contributions; payload edits do not. */
+  function file(id: string, value: FiledSessionFacts | undefined, before?: FiledSessionFacts, visibilityChanged = false) {
+    const presence = !before || !value
+    const membership = presence || visibilityChanged
+    const visible = value !== undefined && !collapsed(id)
+    if (membership || before.issueId !== value.issueId ||
+      before.closeOffers !== value.closeOffers || before.closeWorking !== value.closeWorking)
+      fileClose(id, value)
+    if (membership) fileSetupCount(id, visible)
+    if (membership || before.activity !== value.activity || before.agentKind !== value.agentKind ||
+      before.headless !== value.headless || before.setupOrder !== value.setupOrder)
+      fileSetupAgent(id, value, visible)
+    if (membership || before.referenceKey !== value.referenceKey || before.order !== value.order) {
+      updates.reference++
+      if (before?.referenceKey && before.referenceKey !== value?.referenceKey)
+        bucket(references, `ref:${before.referenceKey}`, id, undefined, compareReference)
+      if (value?.referenceKey) bucket(references, `ref:${value.referenceKey}`, id,
+        visible ? { id, order: value.order } : undefined, compareReference)
     }
-    const timed = value.snooze > value.at && Number.isFinite(value.deadline)
-    if (next && timed) {
-      triage.delete(value.id)
-      future.set(value.id, '', { ...next, deadline: value.deadline })
-      expired.set(value.id, '', { ...next, at: value.snooze, deadline: value.deadline })
-    } else {
-      future.delete(value.id)
-      expired.delete(value.id)
-      if (next) triage.set(value.id, '', next)
-      else triage.delete(value.id)
+    if (membership || before.rank !== value.rank || before.at !== value.at ||
+      before.createdAt !== value.createdAt || before.snooze !== value.snooze ||
+      !Object.is(before.deadline, value.deadline)) {
+      updates.triage++
+      const next = !value || value.rank === null || !visible ? undefined : {
+        id, rank: value.rank, createdAt: value.createdAt, at: value.at,
+      }
+      const timed = value && value.snooze > value.at && Number.isFinite(value.deadline)
+      if (next && timed) {
+        triage.delete(id)
+        future.set(id, '', { ...next, deadline: value.deadline })
+        expired.set(id, '', { ...next, at: value.snooze, deadline: value.deadline })
+      } else {
+        future.delete(id)
+        expired.delete(id)
+        if (next) triage.set(id, '', next)
+        else triage.delete(id)
+      }
     }
-    const recency = value.archived ? undefined : { id: value.id, at: value.activity }
-    const beforeRecent = recent.get(value.id)
-    if (beforeRecent !== recency && !(beforeRecent && recency && compareRecent(beforeRecent, recency) === 0)) {
-      if (recency) recent.set(value.id, '', recency)
-      else recent.delete(value.id)
-      touch('recent')
+    if (presence || before.archived !== value.archived || before.activity !== value.activity) {
+      updates.recent++
+      const recency = !value || value.archived ? undefined : { id, at: value.activity }
+      const beforeRecent = recent.get(id)
+      if (beforeRecent !== recency && !(beforeRecent && recency && compareRecent(beforeRecent, recency) === 0)) {
+        if (recency) recent.set(id, '', recency)
+        else recent.delete(id)
+        touch('recent')
+      }
     }
-    if (value.machineId) bucket(machines, `machine:${value.machineId}`, value.id,
-      visible ? { id: value.id, machineId: value.machineId, createdAt: value.createdAt, order: value.order } : undefined,
-      compareMachineSessions)
-    for (const path of activityPaths(value)) bucket(activities, path, value.id,
-      visible ? { id: value.id, at: Date.parse(value.activity) || 0 } : undefined, compareActivity)
+    if (membership || before.machineId !== value.machineId ||
+      before.createdAt !== value.createdAt || before.order !== value.order) {
+      updates.machine++
+      if (before?.machineId && before.machineId !== value?.machineId)
+        bucket(machines, `machine:${before.machineId}`, id, undefined, compareMachineSessions)
+      if (value?.machineId) bucket(machines, `machine:${value.machineId}`, id,
+        visible ? { id, machineId: value.machineId, createdAt: value.createdAt, order: value.order } : undefined,
+        compareMachineSessions)
+    }
+    if (membership || before.activity !== value.activity || before.activityPaths !== value.activityPaths) {
+      updates.activity++
+      if (before && before.activityPaths !== value?.activityPaths) {
+        const remaining = new Set(value?.activityPaths)
+        for (const path of before.activityPaths)
+          if (!remaining.has(path)) bucket(activities, path, id, undefined, compareActivity)
+      }
+      const at = Date.parse(value?.activity ?? '') || 0
+      for (const path of value?.activityPaths ?? []) bucket(activities, path, id,
+        visible ? { id, at } : undefined, compareActivity)
+    }
   }
   function setFacts(id: string, next: SessionQuestionFacts | undefined) {
     const before = facts.get(id)
     if (same(before, next)) return
-    if (before?.referenceKey && before.referenceKey !== next?.referenceKey)
-      bucket(references, `ref:${before.referenceKey}`, id, undefined, compareReference)
-    if (before?.machineId && before.machineId !== next?.machineId)
-      bucket(machines, `machine:${before.machineId}`, id, undefined, compareMachineSessions)
-    const nextPaths = next ? new Set(activityPaths(next)) : undefined
-    if (before) for (const path of activityPaths(before))
-      if (!nextPaths?.has(path)) bucket(activities, path, id, undefined, compareActivity)
-    future.delete(id)
-    expired.delete(id)
+    const samePaths = before && next && before.cwd === next.cwd &&
+      (before.agentKind === 'shell') === (next.agentKind === 'shell')
+    const nextPaths = next ? samePaths ? before.activityPaths : activityPaths(next) : []
     if (!next) {
-      fileClose(id, undefined)
-      fileSetup(id, undefined)
       facts.delete(id)
-      triage.delete(id)
-      if (recent.has(id)) { recent.delete(id); touch('recent') }
+      file(id, undefined, before)
       return
     }
-    facts.set(id, id, next)
-    file(next)
+    const filed = { ...next, activityPaths: nextPaths }
+    facts.set(id, id, filed)
+    file(id, filed, before)
   }
   const api: SessionQuestions = {
+    updates,
     hasWithin: path => activities.get(`activity:within:${machinePathKey(path)}`)?.answer.first() !== undefined,
     present(id) {
       return setupMembers.has(id)
@@ -261,11 +305,12 @@ export function createSessionQuestions(
     setupRevision: kind => Math.max(replacement, revisions.get(`setup:${kind}`) ?? 0),
     get visits() { return visits },
     get activityVisits() { return activityVisits },
+    get activityPathsBuilt() { return activityPathsBuilt },
     fork: (isCollapsed, orderKey) => createSessionQuestions(isCollapsed, orderKey,
       { facts, triage, recent, machines, activities, revisions, future, expired, closeMembers, closeCounts, references,
         setupAgents, setupMembers, setupCount, version, replacement }, setupOrder),
     clear() {
-      facts = newAnswer<SessionQuestionFacts>()
+      facts = newAnswer<FiledSessionFacts>()
       triage = newAnswer<TriageSession>(compareTriageSessions)
       recent = newAnswer<RecentSession>(compareRecent)
       machines = newAnswer<Bucket<MachineSession>>()
@@ -329,7 +374,11 @@ export function createSessionQuestions(
       if (!value) return
       const next = { ...value, order: order(id), setupOrder: setupOrder(id) }
       facts.set(id, id, next)
-      file(next)
+      file(id, next, value, true)
+    },
+    orderChanged(id) {
+      const value = facts.get(id)
+      if (value) setFacts(id, { ...value, order: order(id), setupOrder: setupOrder(id) })
     },
     triageFact(id, now) {
       const value = facts.get(id)

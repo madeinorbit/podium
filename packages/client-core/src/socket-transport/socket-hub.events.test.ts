@@ -76,13 +76,6 @@ describe('SocketHub dispatch exhaustiveness (type-level)', () => {
     controllerChanged: noop,
     geometry: noop,
     agentExit: noop,
-    sessionsChanged: noop,
-    sessionViewDelta: noop,
-    conversationsChanged: noop,
-    automationsChanged: noop,
-    automationRunsChanged: noop,
-    sessionTitleChanged: noop,
-    sessionAgentStateChanged: noop,
     sessionDraftChanged: noop,
     hostMetricsChanged: noop,
     machinesChanged: noop,
@@ -134,28 +127,10 @@ describe('SocketHub dispatch exhaustiveness (type-level)', () => {
 })
 
 describe('SocketHub subscription seam (on/emit)', () => {
-  it('routes a metadata message through the seam to a legacy on* wrapper unchanged', () => {
-    const { sock, hub } = setup()
-    const viaWrapper: SessionMeta[][] = []
-    const viaSeam: SessionMeta[][] = []
-    hub.onSessions((s) => viaWrapper.push(s)) // legacy wrapper (replays immediately)
-    hub.on('sessions', (s) => viaSeam.push(s)) // new seam (no replay)
-    hub.connect()
-    sock.open()
-    const m = meta(asSessionId('s1'))
-    sock.recv({ type: 'sessionsChanged', sessions: [m] })
-    // Wrapper: synchronous replay of the empty list + the update — timing unchanged.
-    expect(viaWrapper).toEqual([[], [m]])
-    // Seam: the update only, and the very same array the wrapper saw.
-    expect(viaSeam).toEqual([[m]])
-    expect(viaSeam[0]).toBe(viaWrapper[1])
-    expect(viaSeam[0]).toBe(hub.sessions())
-  })
-
   it.each([
     undefined,
     'anna/team',
-  ])('retains workspace %s through relocation and reconnect', (workspace) => {
+  ])('retains workspace %s through a retarget and reconnect (POD-5921)', (workspace) => {
     vi.useFakeTimers()
     const sockets: FakeSocket[] = []
     const urls: string[] = []
@@ -173,13 +148,9 @@ describe('SocketHub subscription seam (on/emit)', () => {
     try {
       hub.connect()
       sockets[0]!.open()
-      sockets[0]!.recv({
-        type: 'serverRelocation',
-        transferId: '00000000-0000-4000-8000-000000000001',
-        publicUrl: 'https://target.example/path?workspace=other&token=target#fragment',
-      })
-      const expected = new URL('wss://target.example/client')
-      if (workspace) expected.searchParams.set('workspace', workspace)
+      hub.retarget('https://target.example')
+      const expected = new URL(source.toString())
+      expected.host = 'target.example'
       expect(urls).toEqual([source.toString(), expected.toString()])
       sockets[1]!.open()
       sockets[1]!.close()
@@ -191,26 +162,56 @@ describe('SocketHub subscription seam (on/emit)', () => {
     }
   })
 
-  it('delivers the promoted origin and one-time claim to the platform relocation boundary', () => {
-    const sock = new FakeSocket()
-    const relocations: Array<[string, string, string | undefined]> = []
+  it('hands the promoted origin and one-time claim to the follower, and never dials it itself', () => {
+    const sockets: FakeSocket[] = []
+    const relocations: Array<{ publicUrl: string; transferId: string; claimToken?: string }> = []
     const hub = new SocketHub({
       url: 'ws://source.example/client',
-      makeSocket: () => sock,
-      onServerRelocation: (publicUrl, transferId, claimToken) =>
-        relocations.push([publicUrl, transferId, claimToken]),
+      makeSocket: () => {
+        const socket = new FakeSocket()
+        sockets.push(socket)
+        return socket
+      },
     })
+    hub.on('serverRelocation', (move) => relocations.push(move))
     hub.connect()
-    sock.open()
-    sock.recv({
+    sockets[0]!.open()
+    sockets[0]!.recv({
       type: 'serverRelocation',
       transferId: '00000000-0000-4000-8000-000000000001',
       publicUrl: 'https://target.example',
       claimToken: 'c'.repeat(64),
     })
     expect(relocations).toEqual([
-      ['https://target.example', '00000000-0000-4000-8000-000000000001', 'c'.repeat(64)],
+      {
+        publicUrl: 'https://target.example',
+        transferId: '00000000-0000-4000-8000-000000000001',
+        claimToken: 'c'.repeat(64),
+      },
     ])
+    expect(sockets).toHaveLength(1)
+    hub.dispose()
+  })
+
+  it('without a follower, a move is logged and ignored: no unauthenticated dial', () => {
+    const sockets: FakeSocket[] = []
+    const hub = new SocketHub({
+      url: 'ws://source.example/client',
+      makeSocket: () => {
+        const socket = new FakeSocket()
+        sockets.push(socket)
+        return socket
+      },
+    })
+    hub.connect()
+    sockets[0]!.open()
+    sockets[0]!.recv({
+      type: 'serverRelocation',
+      transferId: '00000000-0000-4000-8000-000000000001',
+      publicUrl: 'https://target.example',
+    })
+    expect(sockets).toHaveLength(1)
+    hub.dispose()
   })
 
   it('carries multi-argument payloads (sessionDraft) to legacy subscribers unchanged', () => {
@@ -226,18 +227,14 @@ describe('SocketHub subscription seam (on/emit)', () => {
     expect(seam).toEqual([['s1', 'draft…']])
   })
 
-  it('keeps approval-broker and durable automation-run flows on typed transport events', () => {
+  it('keeps approval-broker flows on typed transport events', () => {
     const { sock, hub } = setup()
     const approvals: unknown[] = []
-    const runs: unknown[] = []
     hub.on('approvals', (pending) => approvals.push(pending))
-    hub.on('automationRuns', (items) => runs.push(items))
     hub.connect()
     sock.open()
     sock.recv({ type: 'approvalsChanged', pending: [] })
-    sock.recv({ type: 'automationRunsChanged', automationRuns: [] })
     expect(approvals).toEqual([[]])
-    expect(runs).toEqual([[]])
     hub.dispose()
   })
 

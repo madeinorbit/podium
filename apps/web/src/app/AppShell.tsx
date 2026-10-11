@@ -1,9 +1,5 @@
 import { cookieCredentials } from '@podium/client-core/accounts'
-import {
-  browserServerRelocation,
-  createSocketLogin,
-  observeLiveConnection,
-} from '@podium/client-core/live-connection'
+import { createSocketLogin, observeLiveConnection } from '@podium/client-core/live-connection'
 import {
   FLIGHT_DECK_DISPLAY_KEY,
   FLIGHT_DECK_EXPANDED_WIDTH_KEY,
@@ -22,6 +18,7 @@ import { IssueExplorerProvider } from '@/features/issues/explorer/explorer-conte
 import {
   hasActivationState,
   isActivationEligible,
+  shouldStartBrowserAtProjectIntake,
   shouldStartRemoteClientAtHandoff,
 } from '@/features/setup/activation-route'
 import { restartPodiumShell } from '@/features/setup/restart-shell'
@@ -65,7 +62,6 @@ import { CommandPaletteBoundary } from './CommandPaletteBoundary'
 import { DesktopMenuHost } from './DesktopMenuHost'
 import { DensityProvider } from './density'
 import { ErrorBoundary } from './ErrorBoundary'
-import { FoldedFlightDeckBar } from './FoldedFlightDeckBar'
 import {
   FLIGHT_DECK_COMPACT_WIDTH,
   FLIGHT_DECK_EXPANDED_WIDTH,
@@ -133,6 +129,11 @@ const UsageView = lazy(() =>
 // state changes no subscriptions or retained component state.
 const FlightDeck = lazy(() =>
   throughRestarts(() => import('./FlightDeck')).then((module) => ({ default: module.FlightDeck })),
+)
+const FoldedFlightDeckBar = lazy(() =>
+  throughRestarts(() => import('./FoldedFlightDeckBar')).then((module) => ({
+    default: module.FoldedFlightDeckBar,
+  })),
 )
 const OnboardingWizard = lazy(() =>
   throughRestarts(() => import('@/features/setup/OnboardingWizard')).then((module) => ({
@@ -216,6 +217,36 @@ function KernelWireSkewObserver({ httpOrigin }: { httpOrigin: string }): null {
       }),
     [hub, httpOrigin],
   )
+  return null
+}
+
+/**
+ * FOLLOW THE SERVER WHEN ITS ADDRESS CHANGES (POD-5921). A lost link asks
+ * Connect where the server went and moves only to an address that proves it
+ * holds the installation key; a transfer frame moves at once.
+ */
+function ServerFollowObserver(): null {
+  const hub = useRuntimeSelector((s) => s.hub)
+  useEffect(() => {
+    let stop: (() => void) | undefined
+    let cancelled = false
+    void import('./server-follow')
+      .then(({ startWebFollowing }) => {
+        if (cancelled) return
+        stop = startWebFollowing(hub, {
+          bridge: nativeDesktopBridge(),
+          location: window.location,
+          notify: (message) => toast(message),
+        })
+      })
+      .catch(() => {
+        // No follower this session: the client keeps retrying its server, as before.
+      })
+    return () => {
+      cancelled = true
+      stop?.()
+    }
+  }, [hub])
   return null
 }
 
@@ -335,9 +366,9 @@ export function AppShell({
                 feed={kernel.assembly.feed}
                 createOutboxFn={kernel.assembly.createOutboxFn}
                 makeSocket={makeSocket}
-                onServerRelocation={browserServerRelocation(window.location)}
               >
                 <KernelWireSkewObserver httpOrigin={config.httpOrigin} />
+                <ServerFollowObserver />
                 <ReplicaReadyPodiumLinkHost
                   syncProgress={kernel.assembly.progress}
                   initialHref={pendingInitialPodiumHref.current}
@@ -403,7 +434,7 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
     worktreeCount,
     sessionCount,
     colorIssue,
-    colors,
+    colorById,
     selectedIssueId,
     missionRoot: flightDeckMission,
   } = useShellChrome()
@@ -433,6 +464,17 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
     vpsActivation.ready &&
     shouldStartRemoteClientAtHandoff({
       launchMode: nativeDesktopBridge()?.launchMode,
+      loaded: reposLoaded,
+      repoCount,
+      sessionCount,
+      route: activationState.route,
+      hasActivationCheckpoint,
+      hasVpsCheckpoint: vpsActivation.state !== null,
+    })
+  const shouldStartBrowserAtIntake =
+    vpsActivation.ready &&
+    shouldStartBrowserAtProjectIntake({
+      nativeShell: nativeDesktopBridge() !== undefined,
       loaded: reposLoaded,
       repoCount,
       sessionCount,
@@ -486,6 +528,10 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
   useEffect(() => {
     if (shouldContinueRemoteActivation) reconcileActivation('server-connected')
   }, [reconcileActivation, shouldContinueRemoteActivation])
+
+  useEffect(() => {
+    if (shouldStartBrowserAtIntake) reconcileActivation('local-project')
+  }, [reconcileActivation, shouldStartBrowserAtIntake])
 
   // A durable setup checkpoint may arrive after the URL; reconstruct the route it names.
   useEffect(() => {
@@ -902,9 +948,7 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
   // sub-issue runs its parent's context) — scoped as --issue on the shell
   // root. data-issue-colored drives the quieter slate percentages, and
   // .issue-scope derives the text ramp and the .4s crossfade (index.css).
-  const effectiveHex = effectiveIssueColorHex(colorIssue, (id) =>
-    colors.find((issue) => issue.id === id),
-  )
+  const effectiveHex = effectiveIssueColorHex(colorIssue, colorById)
   const issueAccent = effectiveHex ?? FLOW_CSS
   const issueStyle = { '--issue': issueAccent } as CSSProperties
 
@@ -993,7 +1037,9 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
                 style={{ width: flightDeckWidth ?? (flightDeckCollapsed ? 44 : undefined) }}
               >
                 {flightDeckCollapsed ? (
-                  <FoldedFlightDeckBar onExpand={expandFlightDeck} />
+                  <Suspense fallback={null}>
+                    <FoldedFlightDeckBar onExpand={expandFlightDeck} />
+                  </Suspense>
                 ) : (
                   <ResizableColumn
                     key={flightDeckDisplay}

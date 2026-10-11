@@ -62,7 +62,13 @@ export interface IssueEventLine {
 // particular, read/unread belongs in the audit log because it drives per-user
 // attention, but viewing an issue is not activity ON that issue. Keep all of
 // these out of the human timeline so they cannot displace comments or changes.
-const HIDDEN_KINDS = new Set(['issue.state', 'issue.panel', 'issue.read', 'issue.unread'])
+export const HIDDEN_ISSUE_EVENT_KINDS: readonly string[] = [
+  'issue.state',
+  'issue.panel',
+  'issue.read',
+  'issue.unread',
+]
+const HIDDEN_KINDS = new Set(HIDDEN_ISSUE_EVENT_KINDS)
 
 function asRecord(payload: unknown): Record<string, unknown> {
   return payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
@@ -178,6 +184,8 @@ export type ActivityItem =
  * chronological; the sort is stable, so equal-timestamp ties keep insertion
  * order (comments before events).
  */
+const commentId = (c: ActivityComment) => `c|${c.author}|${c.createdAt}|${c.body}`
+
 export function buildActivityFeed(
   comments: ActivityComment[],
   events: IssueEvent[],
@@ -186,7 +194,7 @@ export function buildActivityFeed(
   for (const c of comments) {
     items.push({
       kind: 'comment',
-      id: `c|${c.author}|${c.createdAt}|${c.body}`,
+      id: commentId(c),
       ts: c.createdAt,
       author: c.author,
       body: c.body,
@@ -199,6 +207,129 @@ export function buildActivityFeed(
   }
   items.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))
   return items
+}
+
+/** One issue's owned history: a CONTIGUOUS window of its event log, from the
+ * oldest page loaded (`floor`) up to the newest event seen (`since`), merged
+ * with the comment thread. Event deduplication remembers IDs at ingress;
+ * appending a page never visits, copies or sorts the retained event history.
+ * Out-of-order timestamps use binary insertion; equal stamps keep comments
+ * before events, then event IDs in log order, even when pages arrive backward. */
+export class IssueActivityHistory {
+  readonly events: IssueEvent[] = []
+  readonly items: ActivityItem[] = []
+  private readonly seen = new Set<number>()
+  private cursor = 0
+  private lowest = 0
+  private shown = 0
+  /** Newest event id loaded: the forward cursor. */
+  get since(): number {
+    return this.cursor
+  }
+  /** Oldest event id loaded (0 when none): the backward cursor. */
+  get floor(): number {
+    return this.lowest
+  }
+  /** Event lines in `items` (hidden kinds excluded). */
+  get visibleEvents(): number {
+    return this.shown
+  }
+
+  appendEvents(rows: readonly IssueEvent[]): number {
+    let added = 0
+    for (const event of rows) {
+      this.cursor = Math.max(this.cursor, event.id)
+      this.lowest = this.lowest === 0 ? event.id : Math.min(this.lowest, event.id)
+      if (this.seen.has(event.id)) continue
+      this.seen.add(event.id)
+      this.events.push(event)
+      added++
+      const line = formatIssueEvent(event)
+      if (!line) continue
+      this.shown++
+      this.insert({ kind: 'event', id: `e|${event.id}`, ts: event.ts, line })
+    }
+    return added
+  }
+
+  /** Bring the thread to `comments`. A comment the thread already holds keeps
+   * its item (same object, same place); only gone and new ones move. Returns
+   * whether anything changed. */
+  replaceComments(comments: readonly ActivityComment[]): boolean {
+    const remaining = new Map<string, number>()
+    for (const comment of comments) {
+      const id = commentId(comment)
+      remaining.set(id, (remaining.get(id) ?? 0) + 1)
+    }
+    let changed = false
+    for (let index = this.items.length - 1; index >= 0; index--) {
+      const item = this.items[index]
+      if (item?.kind !== 'comment') continue
+      const count = remaining.get(item.id) ?? 0
+      if (count > 0) {
+        remaining.set(item.id, count - 1)
+        continue
+      }
+      this.items.splice(index, 1)
+      changed = true
+    }
+    for (const comment of comments) {
+      const id = commentId(comment), count = remaining.get(id) ?? 0
+      if (count === 0) continue
+      this.appendComment(comment)
+      remaining.set(id, count - 1)
+      changed = true
+    }
+    return changed
+  }
+
+  appendComment(comment: ActivityComment): void {
+    const id = commentId(comment)
+    this.insert({
+      kind: 'comment',
+      id,
+      ts: comment.createdAt,
+      author: comment.author,
+      body: comment.body,
+    })
+  }
+
+  reset(): void {
+    this.events.length = 0
+    this.items.length = 0
+    this.seen.clear()
+    this.cursor = 0
+    this.lowest = 0
+    this.shown = 0
+  }
+
+  private insert(item: ActivityItem): void {
+    const compare = (other: ActivityItem) =>
+      other.ts < item.ts
+        ? -1
+        : other.ts > item.ts
+          ? 1
+          : other.kind === item.kind
+            ? other.kind === 'event'
+              ? Number(other.id.slice(2)) - Number(item.id.slice(2))
+              : 0
+            : other.kind === 'comment'
+              ? -1
+              : 1
+    const last = this.items[this.items.length - 1]
+    if (!last || compare(last) <= 0) {
+      this.items.push(item)
+      return
+    }
+    let lower = 0,
+      upper = this.items.length
+    while (lower < upper) {
+      const mid = (lower + upper) >>> 1
+      if (compare(this.items[mid]!) <= 0) lower = mid + 1
+      else upper = mid
+    }
+    this.items.splice(lower, 0, item)
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -263,7 +394,9 @@ export function eventStamp(ts: string): string {
   return Number.isNaN(at.getTime()) ? ts : at.toLocaleString()
 }
 
-function dayLabelOf(key: string, at: Date, now: number): string {
+export function activityDayLabel(key: string, stamp: string, now: number): string {
+  const at = new Date(stamp)
+  if (Number.isNaN(at.getTime())) return key
   const today = new Date(now)
   if (key === dayKeyOf(today)) return 'Today'
   if (key === dayKeyOf(new Date(now - 86_400_000))) return 'Yesterday'
@@ -346,10 +479,9 @@ export function groupActivityFeed(items: ActivityItem[], now: number): ActivityD
 
 function finishDay(day: { key: string; items: ActivityItem[] }, now: number): ActivityDay {
   const first = day.items[0]
-  const at = first ? new Date(first.ts) : new Date(now)
   return {
     key: day.key,
-    label: Number.isNaN(at.getTime()) ? day.key : dayLabelOf(day.key, at, now),
+    label: activityDayLabel(day.key, first?.ts ?? new Date(now).toString(), now),
     entries: collapseMinor(day.items),
   }
 }

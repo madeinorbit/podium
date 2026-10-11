@@ -1,11 +1,15 @@
-import { settingsView } from '@podium/client-graph/settings-views'
-import type { MobxPool } from '@podium/client-graph'
+import { useOpeningView } from '@podium/client-graph/react'
+import { useSettingsOpening } from './opening-context'
+import { omitGone } from '@podium/client-graph/lookup'
+import { createSettingsViews } from '@podium/client-graph/settings-views'
+import type { MachineModel, MobxPool } from '@podium/client-graph'
 import type { SettingsRows } from '@podium/client-graph/settings-schema'
 import type { GitRepositoryWire } from '@podium/model'
 import { DEFAULT_HARNESS_AGENT } from '@podium/model/browser'
 import { type Dispatch, type SetStateAction, useCallback, useMemo, useRef } from 'react'
 import type { Store } from '@/app/store'
-import { useWorklistPoolProjection } from '@/app/store-worklist-pool'
+import { useWorklistPool, useWorklistPoolProjection } from '@/app/store-worklist-pool'
+import { preferenceSource } from '@podium/client-graph/preference-source'
 import { useSettingsClient } from './stable-access'
 
 const EMPTY_CATALOG: Pick<Store, 'machines' | 'repos'> = { machines: [], repos: [] }
@@ -19,15 +23,15 @@ const loaded = <T extends object>(row: T | symbol | undefined): row is T =>
   typeof row === 'object' && row !== null
 
 function readCatalog(pool: MobxPool): Pick<Store, 'machines' | 'repos'> {
-  const catalog = pool.row('settingsCatalog', 'catalog')
+  const catalog = omitGone(pool.row('settingsCatalog', 'catalog'))
   if (!loaded(catalog)) return EMPTY_CATALOG
   return {
     machines: catalog.machines.flatMap((id) => {
-      const row = pool.row('settingsMachine', id)
+      const row = omitGone(pool.row('settingsMachine', id))
       return loaded(row) ? [row] : []
     }),
     repos: catalog.repositories.flatMap((id) => {
-      const row = pool.row('settingsRepository', id)
+      const row = omitGone(pool.row('settingsRepository', id))
       return loaded(row) ? [row] : []
     }),
   }
@@ -37,8 +41,47 @@ export function useSettingsCatalog(): Pick<Store, 'machines' | 'repos'> {
   return useWorklistPoolProjection(readCatalog, EMPTY_CATALOG)
 }
 
+const EMPTY_MACHINE_IDS: readonly string[] = []
+const EMPTY_MACHINES: MachineModel[] = []
+const EMPTY_TARGETS: Record<string, string> = {}
+export function useSettingsMachineIds(): readonly string[] {
+  const view = useSettingsOpening()
+  const read = useCallback(
+    (_pool: MobxPool) => view?.machines.ids(null) ?? EMPTY_MACHINE_IDS,
+    [view],
+  )
+  return useWorklistPoolProjection(read, EMPTY_MACHINE_IDS)
+}
+export function useSettingsMachines(): MachineModel[] {
+  const view = useSettingsOpening()
+  const read = useCallback(
+    (_pool: MobxPool) => view?.machines.models.values ?? EMPTY_MACHINES,
+    [view],
+  )
+  return useWorklistPoolProjection(read, EMPTY_MACHINES)
+}
+export function useSettingsMachine(id: string | null): MachineModel | null {
+  const read = useCallback(
+    (pool: MobxPool) => {
+      if (id === null) return null
+      const row = omitGone(pool.model('machine', id))
+      return loaded(row) ? row : null
+    },
+    [id],
+  )
+  return useWorklistPoolProjection(read, null)
+}
+export function useSettingsMachineTargets(channel: string | null): Record<string, string> {
+  const view = useSettingsOpening()
+  const read = useCallback(
+    (_pool: MobxPool) => view?.machines.targets(channel) ?? EMPTY_TARGETS,
+    [view, channel],
+  )
+  return useWorklistPoolProjection(read, EMPTY_TARGETS)
+}
+
 const readTab = (pool: MobxPool) => {
-  const row = pool.row('settingsWindow', 'window')
+  const row = omitGone(pool.row('settingsWindow', 'window'))
   return loaded(row) ? row.settingsTab : 'sessions'
 }
 export function useSettingsTab(): SettingsRows['settingsWindow']['settingsTab'] {
@@ -47,15 +90,27 @@ export function useSettingsTab(): SettingsRows['settingsWindow']['settingsTab'] 
 
 export function useSettingsSessionPresent(id: string | null): boolean {
   const read = useCallback(
-    (pool: MobxPool) => id !== null && settingsView(pool).sessionPresent(id) === true,
+    (pool: MobxPool) => id !== null && pool.queries.setupSessionPresent(id) === true,
     [id],
   )
   return useWorklistPoolProjection(read, false)
 }
 
 export function useSettingsSetupSummary(repos: readonly GitRepositoryWire[]) {
-  const paths = useMemo(() => [...new Set(repos.flatMap(repo => [repo.path, ...repo.worktrees.map(row => row.path)]))], [repos])
-  const readSetup = useCallback((pool: MobxPool) => settingsView(pool).setup(paths), [paths])
+  const paths = useMemo(
+    () => [
+      ...new Set(repos.flatMap((repo) => [repo.path, ...repo.worktrees.map((row) => row.path)])),
+    ],
+    [repos],
+  )
+  const pool = useWorklistPool()
+  const inherited = useSettingsOpening()
+  const own = useOpeningView(pool, createSettingsViews, !inherited)
+  const view = inherited?.settings ?? own
+  const readSetup = useCallback(
+    (_pool: MobxPool) => view?.setup(paths) ?? EMPTY_SETUP,
+    [view, paths],
+  )
   return useWorklistPoolProjection(readSetup, EMPTY_SETUP)
 }
 
@@ -65,9 +120,10 @@ function usePoolPreference<T>(
   serialize: (value: T) => string | null,
 ): [T, Dispatch<SetStateAction<T>>] {
   const { uiState } = useSettingsClient()
+  const pool = useWorklistPool()
   const read = useCallback(
     (pool: MobxPool) => {
-      const row = pool.row('preference', key)
+      const row = omitGone(pool.row('preference', key))
       return loaded(row) ? row.value : null
     },
     [key],
@@ -82,8 +138,9 @@ function usePoolPreference<T>(
         typeof next === 'function' ? (next as (previous: T) => T)(current.current) : next
       current.current = resolved
       uiState.set(key, serialize(resolved))
+      if (pool) preferenceSource(pool)?.refreshKey(key)
     },
-    [uiState, key, serialize],
+    [uiState, pool, key, serialize],
   )
   return [value, set]
 }
@@ -124,7 +181,7 @@ function usePoolSettingsDraftSeed<T>(
   const read = useCallback(
     (pool: MobxPool) => {
       if (key === null) return { raw: null, loading: false }
-      const row = pool.row('preference', key)
+      const row = omitGone(pool.row('preference', key))
       return loaded(row) ? { raw: row.value, loading: false } : { raw: null, loading: true }
     },
     [key],

@@ -1,9 +1,11 @@
+import { omitGone } from '@podium/client-graph/lookup'
+import { observer } from '@podium/client-graph/react'
 import { headerEntities } from '@podium/client-graph/header-entities'
-import { DraftStore } from '@podium/client-core/conversation'
+import { ConversationCache, DraftStore, type ConversationCacheOptions } from '@podium/client-core/conversation'
 import { createPoolTransactions } from '@podium/client-graph/write/transactions'
-import { setFixtureSpawnPrompt } from '@podium/client-graph/diagnostics/session-pane-fixture'
+import { setFixtureSpawnPrompt } from '../../../../../tests/worklist/diagnostics/session-pane-fixture'
 import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
-import type { ReferenceState } from '@podium/client-graph/diagnostics/reference-state'
+import type { ReferenceState } from '../../../../../tests/worklist/diagnostics/reference-state'
 type Store = ReferenceState<import('@/app/trpc').Trpc>
 
 import {
@@ -18,13 +20,14 @@ import { MobxPool } from '@podium/client-graph'
 import {
   SESSION_PANE_NOW,
   sessionPaneFixture,
-} from '@podium/client-graph/diagnostics/session-pane-fixture'
+} from '../../../../../tests/worklist/diagnostics/session-pane-fixture'
 import { createPoolProjection } from '@podium/client-graph/runtime-pool'
 import {
   SESSION_PANE_ENTITIES,
   SESSION_PANE_SUMMARIES,
 } from '@podium/client-graph/session-pane-schema'
 import { SessionPaneSource } from '@podium/client-graph/session-pane-source'
+import { sessionPaneView } from '@podium/client-graph/session-pane-view'
 import { asIssueId, asRepoId } from '@podium/model/browser'
 import type { RefLinkConfig } from '@podium/terminal-client'
 import type { MountedSession } from '@podium/terminal-client/session-mount'
@@ -32,7 +35,7 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 // @vitest-environment happy-dom
 import { useMemo, useSyncExternalStore } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { expectPoolOutput } from '../../../../../packages/worklist-proto/harness/src/oracle/pool-output'
+import { expectPoolOutput } from '../../../../../tests/worklist/harness/src/oracle/pool-output'
 
 const f = vi.hoisted(() => ({
   state: {} as Store,
@@ -51,7 +54,10 @@ const f = vi.hoisted(() => ({
   confirm: vi.fn(async () => true),
 }))
 const paneDrafts = new DraftStore({ storage: { get: () => null, set: () => {} }, hub: { on: () => () => {}, sendDraftEdit: () => {}, connectionHealth: () => ({ status: 'ok' }) } as never })
+let paneConversations: ConversationCache | undefined
 const paneStoreHandle = withKeyedInputs({
+  ownConversations: (options: ConversationCacheOptions) =>
+    paneConversations ??= new ConversationCache(options),
   drafts: paneDrafts,
   getSnapshot: () => f.state,
   subscribe: (_listener: () => void) => () => {},
@@ -82,9 +88,17 @@ vi.mock('@/app/store-worklist-pool', () => ({
     )
   },
 }))
-vi.mock('@podium/client-core/react', async () => ({
-  ...(await import('./test-support/presence-mock')).presenceSeamStub(),
+vi.mock('../../../../../packages/client-core/src/react/provider', async (original) => ({
+  ...(await original<typeof import('../../../../../packages/client-core/src/react/provider')>()),
   useStoreHandle: () => paneStoreHandle,
+}))
+vi.mock('@podium/client-core/react', async (original) => ({
+  ...(await original<typeof import('@podium/client-core/react')>()),
+  useStoreHandle: () => paneStoreHandle,
+  usePresenceRoom: () => ({ status: 'unknown' as const }),
+  useCurrentPrincipal: () => null,
+  useModelCatalog: () => ({}),
+  useHarnessDescriptors: () => ({ served: undefined, status: 'unavailable' as const }),
 }))
 vi.mock('@/lib/hooks/use-confirm', () => ({ useConfirm: () => f.confirm }))
 vi.mock('@podium/terminal-client-react', () => ({
@@ -143,7 +157,7 @@ vi.mock('@/lib/SnoozeControl', () => ({
 vi.mock('./use-terminal-appearance', () => ({
   useTerminalAppearance: () => ({ settings: {}, appearance: { theme: { background: '#000' } } }),
 }))
-vi.mock('@/lib/useNow', () => ({ useNow: () => SESSION_PANE_NOW }))
+vi.mock('@/lib/clock-hooks', () => ({ useClock: () => SESSION_PANE_NOW, useDeadlineNow: () => SESSION_PANE_NOW, useAgeNow: () => SESSION_PANE_NOW }))
 
 const useFixtureIssues = () => f.issues
 import { useChatSession } from '../chat/use-chat-context'
@@ -154,10 +168,12 @@ import { DockShellPanel } from './DockShellPanel'
 import {
   useDockPaneInputs,
   usePaneMachines,
-  usePaneOwnership,
+  usePaneIssueHex,
   usePanePanelModes,
+  usePaneSelectedIssueId,
   usePaneSession,
   usePaneSpawnConfirmed,
+  usePaneStampIssue,
 } from './use-session-pane-inputs'
 
 let paneTransactions: ReturnType<typeof createPoolTransactions>
@@ -229,11 +245,12 @@ beforeEach(() => {
     'machine',
     state.machines.map((row) => row.id),
   )
+  sessionPaneView(f.pool)
   f.pool.sources.register(
     SESSION_PANE_ENTITIES,
     new SessionPaneSource(withKeyedInputs({ getSnapshot: () => state, subscribe: () => () => {} })),
   )
-  for (const row of sessions) f.pool.row('session', row.sessionId)
+  for (const row of sessions) omitGone(f.pool.row('session', row.sessionId))
   f.pool.hydrate()
   bindStoreStatsOwner(f.owner, f.owner)
   bindStoreStatsOwner(paneStoreHandle, f.owner)
@@ -242,6 +259,8 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  paneConversations?.dispose()
+  paneConversations = undefined
   paneTransactions.dispose()
   f.pool?.dispose()
   f.pool = null
@@ -267,6 +286,9 @@ const view = (container: HTMLElement) => ({
 it('renders the same real AgentPanel header, lifecycle text and controls for every corpus state', async () => {
   for (const row of sessions) {
     const actual = render(<AgentPanel sessionId={row.sessionId} />)
+    // The logged-out fixture now uses the Codex kind (a13d968e31), so its
+    // brand and native key hints differ from the original Claude fixture.
+    // Draining addressed loads leaves the pane-13 paint unchanged.
     expectPoolOutput(view(actual.container), row.sessionId)
     actual.unmount()
   }
@@ -437,14 +459,15 @@ it('never accesses legacy session, machine or window collections on the pool inp
       return Reflect.get(target, key)
     },
   })
-  function Inputs() {
+  const Inputs = observer(function Inputs() {
     const id = sessions[0]!.sessionId
     const row = usePaneSession(id),
       machines = usePaneMachines(),
       modes = usePanePanelModes()
     const confirmed = usePaneSpawnConfirmed(id),
       dock = useDockPaneInputs('/synthetic/w19', null)
-    const ownership = usePaneOwnership(row)
+    const ownership = { selectedIssueId: usePaneSelectedIssueId(), stampIssue: usePaneStampIssue(id),
+      issueHex: usePaneIssueHex() }
     expect(ownership).toMatchObject({
       selectedIssueId: null,
       stampIssue: undefined,
@@ -455,25 +478,43 @@ it('never accesses legacy session, machine or window collections on the pool inp
         {row?.title} {machines.length} {modes[id]} {String(confirmed)} {dock.session?.sessionId}
       </div>
     )
-  }
+  })
   expect(render(<Inputs />).container.textContent).toBe('Synthetic pane 0 2 chat true pane-19')
 })
 
 it('uses pool facts in the real chat header while leaving transcript reads on the original transport', async () => {
   const row = sessions.find((row) => row.machineId === 'machine-b' && row.condition === undefined)!
-  function Header() {
-  const chatSession = useChatSession(row.sessionId)
-  const chatMachine = usePoolMachine(chatSession?.machineId)
-  const chat = { session: chatSession, presenceOfflineMachineName: chatMachine && isMachineOfflineForLiveTerminal(chatMachine) ? chatMachine.name : null }
-
+  // POD-5622 moved transport ownership from the header to the conversation.
+  // Keep the chrome-only mocks above; mount the real lifecycle hook here.
+  const { useConversation } = await vi.importActual<typeof import('../chat/use-conversation')>(
+    '../chat/use-conversation',
+  )
+  const held = { sends: [] }
+  const reader = { records: () => ({ records: [], pending: 0 }) }
+  f.pool!.sources.register(['chatHeld', 'chatContextReader'], {
+    read: (kind: string) => kind === 'chatHeld' ? held : reader,
+    dispose() {},
+  } as never)
+  function Header({ transcript = false }: { transcript?: boolean }) {
+    const chatSession = useChatSession(row.sessionId)
+    const chatMachine = usePoolMachine(chatSession?.machineId)
+    useConversation(row.sessionId, { deferInitialTranscript: !transcript })
     return (
       <div>
-        {chat.session?.title} {chat.presenceOfflineMachineName}
+        {chatSession?.title}{' '}
+        {chatMachine && isMachineOfflineForLiveTerminal(chatMachine) ? chatMachine.name : null}
       </div>
     )
   }
   const mounted = render(<Header />)
-  await waitFor(() => expect(f.transcriptRead).toHaveBeenCalled())
+  expect(mounted.container.textContent).toBe(`${row.title} Offline host`)
+  expect(f.transcriptRead).not.toHaveBeenCalled()
+  expect(f.transcript).not.toHaveBeenCalled()
+  mounted.rerender(<Header transcript />)
+  await waitFor(() => {
+    expect(f.transcriptRead).toHaveBeenCalled()
+    expect(f.transcript).toHaveBeenCalled()
+  })
   expect(mounted.container.textContent).toBe(`${row.title} Offline host`)
   expect(f.transcriptRead.mock.calls[0]?.[0]).toMatchObject({ sessionId: row.sessionId })
   expect(f.transcript.mock.calls[0]?.[0]).toBe(row.sessionId)

@@ -1,6 +1,7 @@
+import { worklistView } from '@podium/client-graph/worklist/view-model'
 import { sidebarView } from '@podium/client-graph/worklist/sidebar'
 import { worklistGroups } from '@podium/client-graph/worklist/groups'
-import { referenceState } from '@podium/client-graph/diagnostics/reference-state'
+import { referenceState } from '../../../../../tests/worklist/diagnostics/reference-state'
 import {
   type ClientRuntime,
   createEngineOutbox,
@@ -10,11 +11,11 @@ import { beginSwitch } from '@podium/client-core/perf'
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider, useStoreHandle } from '@podium/client-core/react'
 
-import { allIssueViewModels } from '@podium/client-graph/diagnostics/reference/issue-view-models'
+import { allIssueViewModels } from '../../../../../tests/worklist/diagnostics/reference/issue-view-models'
 import { missionIssueIds, missionRootFor, pickPaneSession, planReorderKeys, sessionsForIssueNav } from '@podium/client-core/values'
-import { worklistSlice } from '@podium/client-graph/diagnostics/reference/worklist'
+import { worklistSlice } from '../../../../../tests/worklist/diagnostics/reference/worklist'
 import { LOADING, type MobxPool } from '@podium/client-graph'
-import { poolSidebarSnapshot } from '@podium/client-graph/diagnostics/sidebar-check'
+import { poolSidebarSnapshot } from '../../../../../tests/worklist/diagnostics/sidebar-check'
 import type { SliceIssue } from '@podium/client-graph/shared/slice-types'
 import { spreadSortKeys } from '@podium/model'
 import { asIssueId, asSessionId, asUserId } from '@podium/model/browser'
@@ -25,7 +26,7 @@ import { OperatorFocusProvider, useOperatorFocus } from '@/app/operator-focus'
 import { attachWorklistPool, useWorklistPool } from '@/app/store-worklist-pool'
 import { IssueContextMenu } from '@/features/issues/IssueContextMenu'
 import { ConfirmProvider } from '@/lib/hooks/use-confirm'
-import { expectPoolOutput } from '../../../../../packages/worklist-proto/harness/src/oracle/pool-output'
+import { expectPoolOutput } from '../../../../../tests/worklist/harness/src/oracle/pool-output'
 import { createSidebarActionsFixture } from '../../../test/sidebar-actions-fixture'
 import { SidebarUnified } from './SidebarUnified'
 import {
@@ -282,6 +283,19 @@ afterEach(() => {
 })
 
 describe('pool navigation uses the existing gesture semantics', () => {
+  it('borrows immutable full drag order across heartbeat and selection changes', async () => {
+    const fixture = await mount()
+    const band = sidebarView(pool!).sections().bands.find((band) => band.rowIds.includes(TARGET))!
+    const scope = `group:${band.key}`
+    const order = drag.options!.virtualOrder!(scope)
+    expect(order).toBe(band.rowIds)
+    await act(async () => {
+      fixture.patch('session', value().firstSessionId!, { lastActiveAt: new Date(NOW + 1000).toISOString() })
+    })
+    expect(drag.options!.virtualOrder!(scope)).toBe(order)
+    await act(async () => { actions.selectIssue(TARGET) })
+    expect(drag.options!.virtualOrder!(scope)).toBe(order)
+  })
   it('selects the mission root, traces the explicit pane and batches read/defer before focus once', async () => {
     await mount((fixture) =>
       patchIssue(fixture, 'synthetic-3', { deferUntil: new Date(NOW - 1000).toISOString() }),
@@ -462,7 +476,7 @@ describe('pool navigation uses the existing gesture semantics', () => {
         'synthetic-8',
       )
       expect(pool!.row('issue', 'synthetic-8')).not.toBe(LOADING)
-      expect(actions.resolveMenuData('synthetic-8').single[0]?.memberSessionIds).toEqual([
+      expect(pool!.issueObject('synthetic-8').memberSessionIds).toEqual([
         'synthetic-session-8',
       ])
       expect(pool!.row('session', 'synthetic-session-8')).toMatchObject({
@@ -482,7 +496,7 @@ describe('pool navigation uses the existing gesture semantics', () => {
         members: [...members.keys()],
         issueSessions: [...mission].map((id) => [
           id,
-          actions.resolveMenuData(id).single[0]?.memberSessionIds,
+          pool!.issueObject(id).memberSessionIds,
         ]),
         reads: [...pool!.tables.session.keys()].map((id) => pool!.row('session', id)),
       }),
@@ -817,7 +831,7 @@ describe('real pool row mutations and receipts', () => {
     })
     fireEvent.click(folded)
     await parity()
-    expect(worklistGroups(pool!).foldLatch.get()).toBe(true)
+    expect(worklistView(pool!).selectedWasFolded).toBe(true)
     for (const queued of runtime.outbox.pending().filter((entry) => entry.kind === 'issueMarkRead'))
       await accept(await request('issues.markRead', (queued.input as { id: string }).id))
     fireEvent.contextMenu(folded, { clientX: 30, clientY: 40 })
@@ -927,7 +941,7 @@ describe('real pool row mutations and receipts', () => {
     await mount()
     const resolved = actions.resolveMenuData('synthetic-1').single[0]!
     expect(resolved.childCount).toBe(2)
-    expect(resolved.memberSessionIds).toEqual(['synthetic-session-1'])
+    expect(pool!.issueObject(resolved.id).memberSessionIds).toEqual(['synthetic-session-1'])
     await menu()
     for (const name of [
       'Open in tasks',
@@ -975,7 +989,7 @@ describe('real pool row mutations and receipts', () => {
     fireEvent.click(await item('Snooze / defer'))
     fireEvent.click(await item('Unsnooze'))
     const unsnooze = await request('issues.undefer')
-    expect(value().deferred).toBe(false)
+    expect(value().issue.deferred).toBe(false)
     await parity()
     await refuse(unsnooze)
     await menu()
@@ -1114,10 +1128,10 @@ describe('real pool row mutations and receipts', () => {
     const deleteDialog = await screen.findByRole('alertdialog')
     fireEvent.click(within(deleteDialog).getByRole('button', { name: 'Delete' }))
     const deletion = await request('issues.delete')
-    expect(value().issue.deletedAt).toBeTruthy()
+    expect(pool!.issueObject(TARGET).deletedAt).toBeTruthy()
     await parity()
     await refuse(deletion)
-    expect(value().issue.deletedAt).toBeFalsy()
+    expect(pool!.issueObject(TARGET).deletedAt).toBeFalsy()
   })
 
   it('treats eviction as absence, never requests the evicted row, and accepts readmission', async () => {

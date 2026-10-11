@@ -1,22 +1,25 @@
+import { here } from '@podium/client-graph/lookup'
 import { sidebarView } from '@podium/client-graph/worklist/sidebar'
+import { worklistView } from '@podium/client-graph/worklist/view-model'
 import type { SessionView } from '@podium/client-core/session-values'
-import { shallowEqual } from '@podium/client-core/store'
-import { agentBadge, type MotionPhase, mostUrgentSession } from '@podium/client-core/values'
+import { shallowEqual } from '@podium/client-core/shallow-equal'
+import { agentBadge, type MotionPhase, mostUrgentSession, STALE_INACTIVE_MS } from '@podium/client-core/values'
 import { LOADING, type MobxPool } from '@podium/client-graph'
-import { compareStructural, computed, observer } from '@podium/client-graph/react'
+import { compareStructural, computed, observer, WorklistProvider, useWorklistModel } from '@podium/client-graph/react'
 import { motionPhase } from '@podium/client-graph/worklist/rollup'
 import type { SidebarWorktree } from '@podium/client-graph/worklist/sidebar'
 import type { SidebarRowValues } from '@podium/client-graph/worklist/sidebar-row'
+import { machinePathBasename, machinePathsEqual } from '@podium/model/browser'
 
 import { FolderPlus, GitBranch, Plus, Search } from 'lucide-react'
-import { Fragment, type JSX, useMemo, useState } from 'react'
+import { Fragment, type JSX, useEffect, useMemo, useState } from 'react'
 import { openAddProject } from '@/app/desktop-menu'
 import { useRuntimeSelector } from '@/app/store'
 import { useWorklistPool } from '@/app/store-worklist-pool'
 import { IdSquare, idSquareLabel } from '@/components/IdSquare'
 import { useFeature } from '@/lib/use-feature'
 import { useNewTask } from './new-task'
-import { navigationIssue, poolIssueStatus } from './pool-row-data'
+import { navigationIssue, worklistIssueStatus } from './pool-row-data'
 import { usePoolLayoutState } from './pool-sidebar'
 import { RowShortcutBadge } from './RowShortcutBadge'
 import { RailProgressMeter } from './row-progress'
@@ -26,12 +29,33 @@ import { type PoolWorkActions, usePoolUnifiedWork } from './use-pool-unified-wor
 
 export function PoolSidebarRail(): JSX.Element | null {
   const pool = useWorklistPool()
-  return pool ? <PoolRail pool={pool} /> : null
+  return pool ? <WorklistProvider model={worklistView(pool)}><PoolRail pool={pool} /></WorklistProvider> : null
+}
+
+/** The rail's waiting pick shows no time: read the clock untracked and pair it
+ * with the exact per-seat rank deadlines, so a minute tick wakes the tile only
+ * when the pick can change. Snooze expiry flips `isSnoozed` at `until`
+ * (`reached`); the 16 h stale line flips recency past `lastActiveAt + 16 h`
+ * (`passed`). Anything else that moves the pick is a row-field change, tracked
+ * through the session rows themselves. */
+export function railWaitingNow(pool: MobxPool, waiting: readonly SessionView[]): number {
+  const now = pool.clock.peekNow()
+  for (const seat of waiting) {
+    if (typeof seat.snoozedUntil === 'string') {
+      const until = Date.parse(seat.snoozedUntil)
+      if (Number.isFinite(until)) pool.clock.reached(until)
+    }
+    const active = Date.parse(seat.lastActiveAt)
+    if (Number.isFinite(active)) pool.clock.passed(active + STALE_INACTIVE_MS)
+  }
+  return now
 }
 
 const PoolRail = observer(function PoolRail({ pool }: { pool: MobxPool }): JSX.Element {
   const layout = usePoolLayoutState()
-  const sections = sidebarView(pool).sections(layout)
+  const model = useWorklistModel()!
+  useEffect(() => model.setLayout(layout), [model, layout])
+  const sections = model.sections(layout)
   const actions = usePoolUnifiedWork(pool)
   const { startNewTask } = useNewTask({ bindChord: true })
   const setPaletteOpen = useRuntimeSelector((s) => s.setPaletteOpen)
@@ -163,64 +187,28 @@ const PoolRailTile = observer(function PoolRailTile({
 }): JSX.Element | null {
   const local = useRuntimeSelector(
     (s) => ({
-      selected: kind === 'worktree' && s.selectedIssueId === null && s.selectedWorktree === id,
+      selected: kind === 'worktree' && s.selectedIssueId === null && s.selectedWorktree !== null && machinePathsEqual(s.selectedWorktree, id),
     }),
     shallowEqual,
   )
-  const draw = useMemo(
-    () =>
-      computed<{
-        value: SidebarRowValues | typeof LOADING | undefined
-        tree: SidebarWorktree | undefined
-        count: number
-        paint: unknown
-      }>(
-        () => {
-          const value = kind === 'issue' ? sidebarView(pool).row(id) : undefined
-          const tree = kind === 'worktree' ? sidebarView(pool).worktree(id) : undefined
-          let count = 0
-          if (value !== undefined && value !== LOADING) {
-            const model = pool.issue(id)!
-            const waiting = model.aggregate.railWaiting
-            count =
-              ((model.ownFacts.state === 'ready' && model.ownFacts.finished
-                ? waiting?.finished
-                : waiting?.open) ?? 0) + (waiting?.decisions ?? 0)
-          }
-          const paint =
-            value !== undefined && value !== LOADING
-              ? {
-                  count,
-                  phase: value.timing.phase,
-                  title: value.issue.title,
-                  ref: value.issue.displayRef,
-                  seq: value.issue.seq,
-                  color: value.issue.color,
-                  status: poolIssueStatus(value),
-                  progress: value.progress,
-                }
-              : (tree ?? value)
-          return { value, tree, count, paint }
-        },
-        { equals: (a, b) => compareStructural(a.paint, b.paint) },
-      ),
-    [pool, id, kind],
-  ).get()
-  const { value, tree } = draw
+  const value = kind === 'issue' ? sidebarView(pool).row(id) : undefined
+  const entity = kind === 'worktree' ? here(pool.model('worktree', id)) : undefined
+  const tree = entity ? worklistView(pool).tree(entity) : undefined
   if (
     (kind === 'issue' && (value === undefined || value === LOADING)) ||
     (kind === 'worktree' && !tree)
   )
     return null
   let phase: MotionPhase, count: number, title: string, status: string
-  const selected = kind === 'issue' ? pool.selection.has(id) : local.selected
+  const selected = kind === 'issue' ? worklistView(pool).row(pool.issueObject(id)).selected : local.selected
   let mark: JSX.Element
   if (value !== undefined && value !== LOADING) {
     const issue = navigationIssue(value.issue)
     phase = value.timing.phase
-    count = draw.count
+    const waiting = value.aggregate.railWaiting
+    count = ((value.ownFacts.state === 'ready' && value.ownFacts.finished ? waiting?.finished : waiting?.open) ?? 0) + (waiting?.decisions ?? 0)
     title = `${idSquareLabel(issue).full} ${issue.title}`
-    status = poolIssueStatus(value)
+    status = worklistIssueStatus(value)
     mark = (
       <>
         <IdSquare
@@ -237,13 +225,13 @@ const PoolRailTile = observer(function PoolRailTile({
           onPrimary={() => actions.selectIssue(id)}
           onColorChange={(color) => actions.setIssueColor(id, color)}
         />
-        <RailProgressMeter progress={value.progress} />
+        <RailProgressMeter progress={value.progress === LOADING ? { total: 0, done: 0, run: 0, review: 0, stall: 0, block: 0, wait: 0 } : value.progress} />
         {digit !== undefined && <RowShortcutBadge digit={digit} size={32} radius={9} />}
       </>
     )
   } else {
     const sessions = tree!.sessions
-    const phases = sessions.map((session) => motionPhase(session, false))
+    const phases = sessions.map(session => worklistView(pool).session(session).phase)
     phase = phases.includes('waiting')
       ? 'waiting'
       : phases.includes('working')
@@ -252,13 +240,11 @@ const PoolRailTile = observer(function PoolRailTile({
           ? 'done'
           : 'queued'
     count = phases.filter((p) => p === 'waiting').length
-    title = tree!.worktree.branch ?? id.split('/').pop() ?? id
+    title = tree!.worktree.branch ?? (machinePathBasename(id) || id)
     const head = sessions.length > 1 ? `${sessions.length} agents · ` : ''
     const working = phases.filter((p) => p === 'working').length
-    const urgent = mostUrgentSession(
-      sessions.filter((_, index) => phases[index] === 'waiting') as SessionView[],
-      pool.clock.trackedNow(),
-    )
+    const waiting = sessions.filter((_, index) => phases[index] === 'waiting') as SessionView[]
+    const urgent = mostUrgentSession(waiting, railWaitingNow(pool, waiting))
     status =
       phase === 'waiting'
         ? head + (urgent ? (agentBadge(urgent as SessionView)?.label ?? 'needs you') : 'needs you')

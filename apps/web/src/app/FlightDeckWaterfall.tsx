@@ -1,4 +1,4 @@
-import { isFinished } from '@podium/model/browser'
+import { asIssueId, isFinished } from '@podium/model/browser'
 import { Tooltip as TooltipPrimitive } from '@base-ui/react/tooltip'
 import { useStoreHandle } from '@podium/client-core/react'
 import type { SessionView } from '@podium/client-core/session-values'
@@ -7,17 +7,13 @@ import {
   FLIGHT_DECK_WATERFALL_TASK_WIDTH_KEY,
 } from '@podium/client-core/ui-state'
 import {
-  deckSessions,
-  type FlightDeckMode,
   type FlightDeckRow,
   isCoordinatorSession,
   nativeSubagentRows,
   sessionAsksOnIssue,
-  sessionSettled,
   sessionUnreadEmphasized,
 } from '@podium/client-core/values'
 import type { IssueId } from '@podium/model/browser'
-import { issueDisplayRef } from '@podium/protocol'
 import {
   ChevronDown,
   ChevronLeft,
@@ -34,8 +30,31 @@ import type {
   MouseEvent as ReactMouseEvent,
   ReactNode,
   PointerEvent as ReactPointerEvent,
+  RefObject,
 } from 'react'
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useLayoutEffect,
+} from 'react'
+import { observer } from 'mobx-react-lite'
+import type { MissionScreen } from '@podium/client-graph/mission-screen'
+import type { MissionDeckIssueModel } from '@podium/client-graph/mission-view'
+import { settled } from '@podium/client-graph/mission-view'
+import { LOADING } from '@podium/client-graph/loading'
+import { WaterfallLiveEdge } from './waterfall-live-edge'
+import {
+  WaterfallView,
+  type WaterfallRow,
+  type WaterfallSession,
+  type WaterfallSessionModel,
+} from './waterfall-view'
+import { useBoundedVirtualList } from '@/features/issues/use-bounded-virtual-list'
 import { Tooltip, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { IssueStatusPicker } from '@/features/issues/IssueStatusPicker'
 import { PoolSessionContextMenu } from '@/lib/PoolSessionContextMenu'
@@ -48,25 +67,20 @@ import type { FlightDeckDisplay } from './flight-deck-display'
 import {
   fitWaterfallViewport,
   foldWaterfallSegments,
-  followWaterfallViewport,
+  followWaterfallSessionViewport,
   formatWaterfallClock,
   formatWaterfallDuration,
   panWaterfallViewport,
   summarizeWaterfallSegments,
   WATERFALL_MIN_SPAN_MS,
-  type WaterfallActivitySample,
   type WaterfallSegment,
   type WaterfallSessionState,
-  type WaterfallTick,
   type WaterfallViewport,
   waterfallBarGeometry,
   waterfallLabelPlacement,
   waterfallPercent,
-  waterfallSegments,
   waterfallSessionEnd,
   waterfallSessionStart,
-  waterfallSessionState,
-  waterfallTicks,
   waterfallTimelineStart,
   zoomWaterfallViewport,
 } from './flight-deck-waterfall'
@@ -174,13 +188,6 @@ export function defaultWaterfallTaskWidth(
   return clampWaterfallTaskWidth(desired, rootWidth || fallbackRootWidth)
 }
 
-interface WaterfallIssueRow {
-  row: FlightDeckRow
-  displayTitle: string
-  sessions: SessionView[]
-  root: boolean
-}
-
 interface WaterfallFuture {
   label: string
   detail?: string
@@ -188,7 +195,7 @@ interface WaterfallFuture {
 }
 
 /** Everything a lane needs to project time onto pixels, computed once. */
-interface WaterfallFrame {
+export interface WaterfallFrame {
   viewport: WaterfallViewport
   now: number
   trackPx: number
@@ -197,10 +204,8 @@ interface WaterfallFrame {
 }
 
 interface FlightDeckWaterfallProps {
-  rootRow: FlightDeckRow
-  rows: readonly FlightDeckRow[]
-  displayTitles: ReadonlyMap<string, string>
-  mode: FlightDeckMode
+  screen: MissionScreen
+  scrollRef: RefObject<HTMLElement | null>
   display: FlightDeckDisplay
   focusedIssueId: string | null
   activeSessionId: string | null
@@ -217,6 +222,20 @@ interface FlightDeckWaterfallProps {
   onStatusPick: (issueId: string, value: string) => void
   onRenameIssue: (issueId: string, title: string, openedTitle: string) => void
   onRenameDone: () => void
+}
+
+function WaterfallLoading({ issueId }: { issueId?: string }): JSX.Element {
+  return (
+    <div
+      className="waterfall-issue-row"
+      data-flight-issue={issueId}
+      role="status"
+      aria-busy="true"
+      style={{ minHeight: 48 }}
+    >
+      <span className="waterfall-issue-cell">Loading timeline…</span>
+    </div>
+  )
 }
 
 function issueFuture(row: FlightDeckRow): WaterfallFuture | null {
@@ -241,84 +260,7 @@ function sessionReason(row: FlightDeckRow, session: SessionView): string | null 
   return row.issue.asked?.question?.trim() || 'Waiting for operator'
 }
 
-/**
- * Per-crew phase history behind the segmented bars. Poll-based on purpose: the
- * store replicates no per-session history (see activity-history.ts server-side)
- * and a fetch keyed on the crew's phase fingerprint refreshes exactly when a
- * bar's shape could have changed. Absence — old servers, unreadable ids,
- * pruned history — degrades to the solid single-color bar.
- */
-export function useWaterfallActivity(
-  sessions: readonly SessionView[],
-): ReadonlyMap<string, WaterfallActivitySample[]> {
-  const trpc = useStoreHandle<Trpc>().access.trpc as {
-    sessions?: {
-      activityHistory?: {
-        query: (input: {
-          sessionIds: string[]
-        }) => Promise<{ sessions?: Record<string, Array<{ at: string; phase: string }>> }>
-      }
-    }
-  }
-  const idsKey = useMemo(
-    () => [...new Set(sessions.map((session) => session.sessionId))].sort().join('\n'),
-    [sessions],
-  )
-  const fingerprint = useMemo(
-    () =>
-      sessions
-        .map((session) => `${session.sessionId}:${session.agentState?.phase ?? session.status}`)
-        .sort()
-        .join('\n'),
-    [sessions],
-  )
-  const [samples, setSamples] = useState<ReadonlyMap<string, WaterfallActivitySample[]>>(
-    () => new Map(),
-  )
-  // The 60s poll usually returns exactly what it returned last time; replacing
-  // the Map identity anyway would re-render every bar for nothing. A cheap
-  // signature (id : count : last transition) catches the no-op case.
-  const signatureRef = useRef('')
-  const query = trpc.sessions?.activityHistory?.query
-  // biome-ignore lint/correctness/useExhaustiveDependencies(fingerprint): a phase flip anywhere in the crew must refetch even though the ids are unchanged.
-  useEffect(() => {
-    if (!query || idsKey.length === 0) return
-    let cancelled = false
-    const load = async (): Promise<void> => {
-      try {
-        const result = await query({ sessionIds: idsKey.split('\n') })
-        if (cancelled) return
-        const next = new Map<string, WaterfallActivitySample[]>()
-        for (const [sessionId, list] of Object.entries(result.sessions ?? {})) {
-          const parsed = list
-            .map((sample) => ({ at: Date.parse(sample.at), phase: sample.phase }))
-            .filter((sample) => Number.isFinite(sample.at))
-          if (parsed.length > 0) next.set(sessionId, parsed)
-        }
-        const signature = [...next.entries()]
-          .map(([id, list]) => `${id}:${list.length}:${list[list.length - 1]?.at ?? 0}`)
-          .sort()
-          .join('|')
-        if (signature === signatureRef.current) return
-        signatureRef.current = signature
-        setSamples(next)
-      } catch {
-        // History is an enhancement; the solid bar remains truthful without it.
-      }
-    }
-    void load()
-    const timer = setInterval(() => void load(), 60_000)
-    return () => {
-      cancelled = true
-      clearInterval(timer)
-    }
-  }, [query, idsKey, fingerprint])
-  return samples
-}
-
 const WaterfallAxis = memo(function WaterfallAxis({
-  frame,
-  ticks,
   following,
   hasCurrentWork,
   rowZoom,
@@ -330,8 +272,6 @@ const WaterfallAxis = memo(function WaterfallAxis({
   onFit,
   onFollow,
 }: {
-  frame: WaterfallFrame
-  ticks: readonly WaterfallTick[]
   following: boolean
   hasCurrentWork: boolean
   rowZoom: number
@@ -343,8 +283,6 @@ const WaterfallAxis = memo(function WaterfallAxis({
   onFit: () => void
   onFollow: () => void
 }): JSX.Element {
-  const nowVisible = frame.nowPct >= 0 && frame.nowPct <= 100
-  const nowAtEdge = (frame.nowPct / 100) * frame.trackPx > frame.trackPx - 26
   const rowDragRef = useRef<{ y: number; zoom: number; pointerId: number } | null>(null)
   const setSteppedRowZoom = (direction: number): void => {
     onRowZoomCommit(clampWaterfallRowZoom(rowZoom + direction * WATERFALL_ROW_ZOOM_STEP))
@@ -441,22 +379,7 @@ const WaterfallAxis = memo(function WaterfallAxis({
             <Maximize size={10} aria-hidden="true" />
           </button>
         </span>
-        <div className="waterfall-axis-labels" aria-hidden="true">
-          {ticks.map((tick) => (
-            <span key={tick.at} className="waterfall-axis-tick" style={{ left: `${tick.pct}%` }}>
-              {tick.label}
-            </span>
-          ))}
-          {nowVisible ? (
-            <span
-              className="waterfall-axis-now"
-              data-edge={nowAtEdge || undefined}
-              style={{ left: `${frame.nowPct}%` }}
-            >
-              now
-            </span>
-          ) : null}
-        </div>
+        <div className="waterfall-axis-labels" aria-hidden="true" />
         {!following ? (
           <button
             data-pressable
@@ -586,45 +509,68 @@ function WaterfallHoverCard({
   )
 }
 
-const WaterfallSessionBar = memo(function WaterfallSessionBar({
+const WaterfallSessionBar = observer(function WaterfallSessionBar({
   row,
   session,
   frame,
-  samples,
+  fact,
   selected,
   flashed,
   onOpen,
   onOpenNative,
   onLocalPick,
 }: {
-  row: FlightDeckRow
-  session: SessionView
+  row: MissionDeckIssueModel
+  session: WaterfallSessionModel
   frame: WaterfallFrame
-  samples: readonly WaterfallActivitySample[] | undefined
+  fact: WaterfallSession
   selected: boolean
   flashed: boolean
   onOpen: (permanent: boolean) => void
   onOpenNative: () => void
   onLocalPick: () => void
 }): JSX.Element {
+  const laneRef = useRef<HTMLDivElement | null>(null)
+  useLayoutEffect(() => {
+    const lane = laneRef.current
+    lane?.dispatchEvent(new CustomEvent('waterfall-geometry', { bubbles: true, detail: lane }))
+  })
   const intent = useClickIntent()
   const renameSession = useRuntimeSelector((store) => store.renameSession)
-  const startMs = waterfallSessionStart(session, frame.now)
-  const endMs = Math.max(startMs, waterfallSessionEnd(session, frame.now))
+  const startMs = fact.startMs
+  const endMs = fact.historyEndMs
+  const phase = fact.phase
+  const settled = fact.settled
+
   const state = (() => {
     const asking = sessionAsksOnIssue(row.issue, session)
-    return asking ? 'attention' : waterfallSessionState(session)
+    return asking
+      ? 'attention'
+      : session.settled
+        ? 'finished'
+        : session.workingMotion
+          ? 'working'
+          : 'live'
   })()
   const live = state !== 'finished'
   const geometry = waterfallBarGeometry(startMs, endMs, frame.viewport)
+  // The clock leaf may have shifted the live viewport since this row last
+  // rendered. Its mounted pixels are the authority for horizontal demand.
+  useEffect(() => {
+    const content = laneRef.current?.querySelector<HTMLElement>('[data-waterfall-bar]')
+    return content && !content.hidden ? fact.demand() : undefined
+  }, [fact, frame, geometry.visible])
+  useEffect(() => {
+    const content = laneRef.current?.querySelector<HTMLElement>('[data-waterfall-bar]')
+    if (content && !content.hidden) fact.load()
+  }, [fact, phase, settled, frame, geometry.visible])
   const segments = useMemo(() => {
-    if (!samples || samples.length === 0) return []
-    return foldWaterfallSegments(waterfallSegments(samples, startMs, endMs), frame.msPerPx)
-  }, [samples, startMs, endMs, frame.msPerPx])
+    return foldWaterfallSegments(fact.segments, frame.msPerPx)
+  }, [fact.segments, frame.msPerPx])
   const reason = sessionReason(row, session)
   const name = sessionDisplayName(session)
   const coordinator = isCoordinatorSession(row.issue, session.sessionId)
-  const workers = useMemo(() => nativeSubagentRows(session), [session])
+  const workers = nativeSubagentRows(session)
   const pointed = useSessionHovered(session.sessionId)
   const unread = sessionUnreadEmphasized(session)
   const [nativeOpen, setNativeOpen] = useState(false)
@@ -662,181 +608,193 @@ const WaterfallSessionBar = memo(function WaterfallSessionBar({
     .filter(Boolean)
     .join(' · ')
 
-  if (!geometry.visible) {
-    // The bar lies entirely outside the zoomed frame: keep the lane and leave
-    // an edge marker that names and reveals it instead of silently dropping it.
-    const side = geometry.clippedStart && geometry.widthPct === 0 && geometry.leftPct === 0
-    return (
-      <div className="waterfall-session-lane" data-offscreen="true">
-        <button
-          data-pressable
-          type="button"
-          className="waterfall-offscreen"
-          data-side={side ? 'start' : 'end'}
-          data-flight-session={session.sessionId}
-          title={`${name} · outside the current zoom`}
-          aria-label={`${name} is outside the visible time range`}
-          onClick={() => {
-            onLocalPick()
-            onOpen(false)
-          }}
-        >
-          {side ? (
-            <ChevronLeft size={10} aria-hidden="true" />
-          ) : (
-            <ChevronRight size={10} aria-hidden="true" />
-          )}
-        </button>
-      </div>
-    )
-  }
-
   const geometryStyle = {
     '--waterfall-left': `${geometry.leftPct}%`,
     '--waterfall-width': `${geometry.widthPct}%`,
+    '--waterfall-base-start': waterfallPercent(frame.viewport, startMs),
+    '--waterfall-base-end': waterfallPercent(frame.viewport, endMs),
   } as CSSProperties
 
   return (
     <div
+      ref={laneRef}
       className="waterfall-session-lane"
+      data-offscreen={!geometry.visible || undefined}
       data-pointed={pointed || undefined}
       data-unread={unread || undefined}
       data-has-native={workers.length > 0 || undefined}
+      data-waterfall-live={live || undefined}
+      data-waterfall-start={startMs}
+      data-waterfall-end={endMs}
       style={geometryStyle}
     >
-      {editing ? (
-        <div className="waterfall-session-editor">
-          <SessionNameEditor
-            value={name}
-            onCommit={(next) => {
-              void renameSession(session.sessionId, next)
-              setEditing(false)
-            }}
-            onCancel={() => setEditing(false)}
-          />
-        </div>
-      ) : (
-        <>
-          <Tooltip>
-            <TooltipTrigger
-              render={
+      <button
+        data-pressable
+        type="button"
+        className="waterfall-offscreen"
+        hidden={geometry.visible}
+        data-side={geometry.leftPct === 0 ? 'start' : 'end'}
+        data-flight-session={geometry.visible ? undefined : session.id}
+        title={`${name} · outside the current zoom`}
+        aria-label={`${name} is outside the visible time range`}
+        onClick={() => {
+          onLocalPick()
+          onOpen(false)
+        }}
+      >
+        {geometry.leftPct === 0 ? (
+          <ChevronLeft size={10} aria-hidden="true" />
+        ) : (
+          <ChevronRight size={10} aria-hidden="true" />
+        )}
+      </button>
+      <div data-waterfall-bar hidden={!geometry.visible}>
+        {editing ? (
+          <div className="waterfall-session-editor">
+            <SessionNameEditor
+              value={name}
+              onCommit={(next) => {
+                void renameSession(session.sessionId, next)
+                setEditing(false)
+              }}
+              onCancel={() => setEditing(false)}
+            />
+          </div>
+        ) : (
+          <>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    data-pressable
+                    type="button"
+                    className="waterfall-session-bar"
+                    data-flight-session={session.sessionId}
+                    data-state={state}
+                    data-selected={selected || undefined}
+                    data-flash={flashed || undefined}
+                    data-clipped-start={geometry.clippedStart || undefined}
+                    data-pointed={pointed || undefined}
+                    data-unread={unread || undefined}
+                    data-coordinator={coordinator || undefined}
+                    data-segmented={segments.length > 0 || undefined}
+                    data-live={live || undefined}
+                    aria-label={label}
+                    aria-pressed={selected}
+                    onPointerEnter={() => setHoveredSession(session.sessionId)}
+                    onPointerLeave={() => clearHoveredSession(session.sessionId)}
+                    onClick={() => {
+                      onLocalPick()
+                      intent.press(
+                        () => onOpen(false),
+                        () => onOpen(true),
+                      )
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                        event.preventDefault()
+                        openMenuFromKeyboard(event.currentTarget)
+                        return
+                      }
+                      if (event.key !== 'Enter') return
+                      event.preventDefault()
+                      onLocalPick()
+                      intent.commit(() => onOpen(true))
+                    }}
+                    onContextMenu={openMenu}
+                  />
+                }
+              >
+                {segments.length > 0 ? (
+                  <span className="waterfall-seg-layer" aria-hidden="true">
+                    {segmentSpans(segments, startMs, endMs).map((span) => (
+                      <span
+                        key={span.key}
+                        className="waterfall-seg"
+                        data-kind={span.kind}
+                        data-live-tail={
+                          (live &&
+                            span.key === segments.at(-1)?.start &&
+                            segments.at(-1)?.end === endMs) ||
+                          undefined
+                        }
+                        style={
+                          {
+                            left: `calc(${span.leftPct}% * var(--waterfall-duration-ratio, 1))`,
+                            width: `calc(${span.widthPct}% * var(--waterfall-duration-ratio, 1))`,
+                            '--waterfall-segment-start': `${span.leftPct}%`,
+                          } as CSSProperties
+                        }
+                      />
+                    ))}
+                  </span>
+                ) : null}
+                {placement === 'inside' ? (
+                  <span className="waterfall-bar-content">
+                    <KindIcon kind={session.agentKind} compact dimmed={state === 'finished'} />
+                    <span className="waterfall-session-name">{name}</span>
+                    {showDuration ? (
+                      <span className="waterfall-session-time font-mono tabular-nums">
+                        {formatWaterfallDuration(endMs - startMs)}
+                      </span>
+                    ) : null}
+                  </span>
+                ) : null}
+                {/* The unread mark survives every label ladder rung: a bar too
+                  narrow for its name still owes the operator this one bit. */}
+                {unread ? (
+                  <>
+                    <span className="waterfall-unread-dot" aria-hidden="true" />
+                    <span className="sr-only">unread</span>
+                  </>
+                ) : null}
+              </TooltipTrigger>
+              <WaterfallHoverPopup>
+                <WaterfallHoverCard
+                  session={session}
+                  state={state}
+                  startMs={startMs}
+                  endMs={endMs}
+                  live={live}
+                  segments={segments}
+                  reason={reason}
+                  workers={workers.length}
+                  coordinator={coordinator}
+                  unread={unread}
+                />
+              </WaterfallHoverPopup>
+            </Tooltip>
+            {placement === 'after' || placement === 'before' ? (
+              <span
+                className="waterfall-bar-tag"
+                data-side={placement}
+                data-state={state}
+                aria-hidden="true"
+              >
+                {name}
+                <span className="waterfall-bar-tag-time font-mono tabular-nums">
+                  {formatWaterfallDuration(endMs - startMs)}
+                </span>
+              </span>
+            ) : null}
+            {workers.length > 0 ? (
+              <div className="waterfall-session-tools">
                 <button
                   data-pressable
                   type="button"
-                  className="waterfall-session-bar"
-                  data-flight-session={session.sessionId}
-                  data-state={state}
-                  data-selected={selected || undefined}
-                  data-flash={flashed || undefined}
-                  data-clipped-start={geometry.clippedStart || undefined}
-                  data-pointed={pointed || undefined}
-                  data-unread={unread || undefined}
-                  data-coordinator={coordinator || undefined}
-                  data-segmented={segments.length > 0 || undefined}
-                  data-live={live || undefined}
-                  aria-label={label}
-                  aria-pressed={selected}
-                  onPointerEnter={() => setHoveredSession(session.sessionId)}
-                  onPointerLeave={() => clearHoveredSession(session.sessionId)}
-                  onClick={() => {
-                    onLocalPick()
-                    intent.press(
-                      () => onOpen(false),
-                      () => onOpen(true),
-                    )
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-                      event.preventDefault()
-                      openMenuFromKeyboard(event.currentTarget)
-                      return
-                    }
-                    if (event.key !== 'Enter') return
-                    event.preventDefault()
-                    onLocalPick()
-                    intent.commit(() => onOpen(true))
-                  }}
-                  onContextMenu={openMenu}
-                />
-              }
-            >
-              {segments.length > 0 ? (
-                <span className="waterfall-seg-layer" aria-hidden="true">
-                  {segmentSpans(segments, startMs, endMs).map((span) => (
-                    <span
-                      key={span.key}
-                      className="waterfall-seg"
-                      data-kind={span.kind}
-                      style={{ left: `${span.leftPct}%`, width: `${span.widthPct}%` }}
-                    />
-                  ))}
-                </span>
-              ) : null}
-              {placement === 'inside' ? (
-                <span className="waterfall-bar-content">
-                  <KindIcon kind={session.agentKind} compact dimmed={state === 'finished'} />
-                  <span className="waterfall-session-name">{name}</span>
-                  {showDuration ? (
-                    <span className="waterfall-session-time font-mono tabular-nums">
-                      {formatWaterfallDuration(endMs - startMs)}
-                    </span>
-                  ) : null}
-                </span>
-              ) : null}
-              {/* The unread mark survives every label ladder rung: a bar too
-                  narrow for its name still owes the operator this one bit. */}
-              {unread ? (
-                <>
-                  <span className="waterfall-unread-dot" aria-hidden="true" />
-                  <span className="sr-only">unread</span>
-                </>
-              ) : null}
-            </TooltipTrigger>
-            <WaterfallHoverPopup>
-              <WaterfallHoverCard
-                session={session}
-                state={state}
-                startMs={startMs}
-                endMs={endMs}
-                live={live}
-                segments={segments}
-                reason={reason}
-                workers={workers.length}
-                coordinator={coordinator}
-                unread={unread}
-              />
-            </WaterfallHoverPopup>
-          </Tooltip>
-          {placement === 'after' || placement === 'before' ? (
-            <span
-              className="waterfall-bar-tag"
-              data-side={placement}
-              data-state={state}
-              aria-hidden="true"
-            >
-              {name}
-              <span className="waterfall-bar-tag-time font-mono tabular-nums">
-                {formatWaterfallDuration(endMs - startMs)}
-              </span>
-            </span>
-          ) : null}
-          {workers.length > 0 ? (
-            <div className="waterfall-session-tools">
-              <button
-                data-pressable
-                type="button"
-                className="waterfall-native-toggle"
-                aria-label={`${nativeOpen ? 'Hide' : 'Show'} ${workers.length} native worker${workers.length === 1 ? '' : 's'} for ${name}`}
-                aria-expanded={nativeOpen}
-                aria-controls={nativeListId}
-                onClick={() => setNativeOpen((open) => !open)}
-              >
-                +{workers.length}
-              </button>
-            </div>
-          ) : null}
-        </>
-      )}
+                  className="waterfall-native-toggle"
+                  aria-label={`${nativeOpen ? 'Hide' : 'Show'} ${workers.length} native worker${workers.length === 1 ? '' : 's'} for ${name}`}
+                  aria-expanded={nativeOpen}
+                  aria-controls={nativeListId}
+                  onClick={() => setNativeOpen((open) => !open)}
+                >
+                  +{workers.length}
+                </button>
+              </div>
+            ) : null}
+          </>
+        )}
+      </div>
       {nativeOpen && workers.length > 0 ? (
         <div id={nativeListId} className="waterfall-native-list" data-testid="flight-native-agents">
           {workers.map((worker) => {
@@ -877,38 +835,34 @@ const WaterfallSessionBar = memo(function WaterfallSessionBar({
   )
 })
 
-const WaterfallHistorySummary = memo(function WaterfallHistorySummary({
-  sessions,
+const WaterfallHistorySummary = observer(function WaterfallHistorySummary({
+  row,
   frame,
   expanded,
   onToggle,
 }: {
-  sessions: readonly SessionView[]
+  row: WaterfallRow
   frame: WaterfallFrame
   expanded: boolean
   onToggle: () => void
 }): JSX.Element {
-  const bounds = useMemo(() => {
-    let startedAt = frame.now
-    let endedAt = frame.viewport.start
-    for (const session of sessions) {
-      startedAt = Math.min(startedAt, waterfallSessionStart(session, frame.now))
-      endedAt = Math.max(endedAt, waterfallSessionEnd(session, frame.now))
-    }
-    return { startedAt, endedAt }
-  }, [frame.now, frame.viewport.start, sessions])
+  const bounds = row.historyBounds
   const geometry = waterfallBarGeometry(bounds.startedAt, bounds.endedAt, frame.viewport)
-  const count = sessions.length
+  const count = row.finishedIds.length
   const label = `${count} completed session${count === 1 ? '' : 's'} · ${formatWaterfallDuration(
     Math.max(0, bounds.endedAt - bounds.startedAt),
   )} span`
   return (
     <div
       className="waterfall-session-lane waterfall-history-lane"
+      data-waterfall-start={bounds.startedAt}
+      data-waterfall-end={bounds.endedAt}
       style={
         {
           '--waterfall-left': `${geometry.leftPct}%`,
           '--waterfall-width': `${Math.max(geometry.widthPct, 2)}%`,
+          '--waterfall-base-start': waterfallPercent(frame.viewport, bounds.startedAt),
+          '--waterfall-base-end': waterfallPercent(frame.viewport, bounds.endedAt),
         } as CSSProperties
       }
     >
@@ -936,10 +890,9 @@ const WaterfallHistorySummary = memo(function WaterfallHistorySummary({
   )
 })
 
-const WaterfallIssue = memo(function WaterfallIssue({
+const WaterfallIssue = observer(function WaterfallIssue({
   item,
   frame,
-  activity,
   focused,
   activeSessionId,
   flashSessionId,
@@ -955,9 +908,8 @@ const WaterfallIssue = memo(function WaterfallIssue({
   onRenameDone,
   onLocalPick,
 }: {
-  item: WaterfallIssueRow
+  item: WaterfallRow
   frame: WaterfallFrame
-  activity: ReadonlyMap<string, WaterfallActivitySample[]>
   focused: boolean
   activeSessionId: string | null
   flashSessionId: string | null
@@ -974,174 +926,179 @@ const WaterfallIssue = memo(function WaterfallIssue({
   onLocalPick: (sessionId: string) => void
 }): JSX.Element {
   const intent = useClickIntent()
-  const [historyOpen, setHistoryOpen] = useState(false)
-  const future = issueFuture(item.row)
-  const foldable = !item.root && (item.row.descendantIds.length > 0 || item.row.sessions.length > 0)
-  const indent = item.root ? 0 : Math.max(0, item.row.depth - 1)
-  const issueRef = issueDisplayRef(item.row.issue)
-  const coordinator = item.sessions.find((session) =>
-    isCoordinatorSession(item.row.issue, session.sessionId),
-  )
-  const sessionCount = item.sessions.length
-  const issueTitle =
-    item.root && item.row.descendantIds.length > 0 ? 'Mission coordination' : item.displayTitle
-  const issueMeta = [
-    issueRef,
-    sessionCount > 0 ? `${sessionCount} session${sessionCount === 1 ? '' : 's'}` : null,
-    coordinator ? sessionDisplayName(coordinator) : null,
-  ]
-    .filter(Boolean)
-    .join(' · ')
-  const foldedHistory = useMemo(
-    () =>
-      item.sessions.filter(
-        (session) =>
-          waterfallSessionState(session) === 'finished' &&
-          !isCoordinatorSession(item.row.issue, session.sessionId) &&
-          session.sessionId !== activeSessionId,
-      ),
-    [activeSessionId, item.row.issue, item.sessions],
-  )
-  const historyCollapsed = foldedHistory.length > 3
-  const foldedIds = useMemo(
-    () => new Set(foldedHistory.map((session) => session.sessionId)),
-    [foldedHistory],
-  )
-  const visibleSessions =
-    historyCollapsed && !historyOpen
-      ? item.sessions.filter((session) => !foldedIds.has(session.sessionId))
-      : item.sessions
-  const attention =
-    future?.state === 'attention' ||
-    item.sessions.some((session) => sessionAsksOnIssue(item.row.issue, session))
-  return (
-    <div
-      className="waterfall-issue-row"
-      data-flight-issue={item.row.issue.id}
-      data-depth={item.row.depth}
-      data-focused={focused || undefined}
-      data-attention={attention || undefined}
-      style={{ '--waterfall-depth': indent } as CSSProperties}
-    >
-      {/* The task and status are the visible controls. Advanced actions stay on
-          the platform context gesture instead of occupying every row. */}
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: context-click convenience; Shift+F10 is handled by the task button. */}
+  const content = settled(() => {
+    const historyOpen = item.historyOpen
+    const root = item.row.id === item.view.screen.rootId
+    const future = issueFuture(item.row)
+    const foldable = !root && item.row.hasPayload
+    const indent = root ? 0 : Math.max(0, item.row.depth - 1)
+    const issueRef = item.row.displayRef
+    const coordinator = item.coordinatorId
+      ? item.sessions.find((session) => session.id === item.coordinatorId)
+      : undefined
+    const sessionCount = item.sessionIds.length
+    const issueTitle =
+      root && item.row.descendantIds.length > 0 ? 'Mission coordination' : item.row.title
+    const issueMeta = [
+      issueRef,
+      sessionCount > 0 ? `${sessionCount} session${sessionCount === 1 ? '' : 's'}` : null,
+      coordinator ? sessionDisplayName(coordinator) : null,
+    ]
+      .filter(Boolean)
+      .join(' · ')
+    const historyCollapsed = item.historyCollapsed
+    const drawn = new Set(item.drawnSessionIds)
+    const visibleSessions = item.sessions.filter((session) => drawn.has(session.id))
+    const attention =
+      future?.state === 'attention' ||
+      item.sessions.some((session) => sessionAsksOnIssue(item.row.issue, session))
+    return (
       <div
-        className="waterfall-issue-cell"
-        onContextMenu={(event) => {
-          event.preventDefault()
-          onIssueMenu({ x: event.clientX, y: event.clientY })
-        }}
+        className="waterfall-issue-row"
+        data-flight-issue={item.row.id}
+        data-depth={item.row.depth}
+        data-focused={focused || undefined}
+        data-attention={attention || undefined}
+        style={{ '--waterfall-depth': indent } as CSSProperties}
       >
-        <span className="waterfall-tree-guides" aria-hidden="true" />
-        {foldable ? (
-          <button
-            data-pressable
-            type="button"
-            className="waterfall-fold"
-            aria-label={folded ? `Expand ${item.displayTitle}` : `Collapse ${item.displayTitle}`}
-            aria-expanded={!folded}
-            onClick={onToggle}
-          >
-            {folded ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
-          </button>
-        ) : (
-          <span className="waterfall-fold" aria-hidden="true" />
-        )}
-        <IssueStatusPicker issue={item.row.issue} size={12} onPick={onStatusPick} />
-        {renameSeed !== null ? (
-          <span className="min-w-0 flex-1 py-0.5">
-            <SessionNameEditor
-              value={renameSeed}
-              onCommit={(title) => {
-                onRenameIssue(title)
-                onRenameDone()
-              }}
-              onCancel={onRenameDone}
-            />
-          </span>
-        ) : (
-          <button
-            data-pressable
-            type="button"
-            className="waterfall-issue-open"
-            aria-current={focused ? 'true' : undefined}
-            title={`${issueRef} · ${item.displayTitle}`}
-            onClick={() =>
-              intent.press(
-                () => onSelectIssue(false),
-                () => onSelectIssue(true),
-              )
-            }
-            onKeyDown={(event) => {
-              if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-                event.preventDefault()
-                const rect = event.currentTarget.getBoundingClientRect()
-                onIssueMenu({ x: rect.left + Math.min(rect.width, 24), y: rect.bottom })
-                return
+        {/* The task and status are the visible controls. Advanced actions stay on
+            the platform context gesture instead of occupying every row. */}
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: context-click convenience; Shift+F10 is handled by the task button. */}
+        <div
+          className="waterfall-issue-cell"
+          onContextMenu={(event) => {
+            event.preventDefault()
+            onIssueMenu({ x: event.clientX, y: event.clientY })
+          }}
+        >
+          <span className="waterfall-tree-guides" aria-hidden="true" />
+          {foldable ? (
+            <button
+              data-pressable
+              type="button"
+              className="waterfall-fold"
+              aria-label={folded ? `Expand ${item.row.title}` : `Collapse ${item.row.title}`}
+              aria-expanded={!folded}
+              onClick={onToggle}
+            >
+              {folded ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
+            </button>
+          ) : (
+            <span className="waterfall-fold" aria-hidden="true" />
+          )}
+          <IssueStatusPicker issue={item.row.issue} size={12} onPick={onStatusPick} />
+          {renameSeed !== null ? (
+            <span className="min-w-0 flex-1 py-0.5">
+              <SessionNameEditor
+                value={renameSeed}
+                onCommit={(title) => {
+                  onRenameIssue(title)
+                  onRenameDone()
+                }}
+                onCancel={onRenameDone}
+              />
+            </span>
+          ) : (
+            <button
+              data-pressable
+              type="button"
+              className="waterfall-issue-open"
+              aria-current={focused ? 'true' : undefined}
+              title={`${issueRef} · ${item.row.title}`}
+              onClick={() =>
+                intent.press(
+                  () => onSelectIssue(false),
+                  () => onSelectIssue(true),
+                )
               }
-              if (event.key !== 'Enter') return
-              event.preventDefault()
-              intent.commit(() => onSelectIssue(true))
-            }}
-          >
-            <span className="waterfall-issue-title">{issueTitle}</span>
-            <span className="waterfall-issue-meta font-mono">{issueMeta}</span>
-          </button>
-        )}
+              onKeyDown={(event) => {
+                if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                  event.preventDefault()
+                  const rect = event.currentTarget.getBoundingClientRect()
+                  onIssueMenu({ x: rect.left + Math.min(rect.width, 24), y: rect.bottom })
+                  return
+                }
+                if (event.key !== 'Enter') return
+                event.preventDefault()
+                intent.commit(() => onSelectIssue(true))
+              }}
+            >
+              <span className="waterfall-issue-title">{issueTitle}</span>
+              <span className="waterfall-issue-meta font-mono">{issueMeta}</span>
+            </button>
+          )}
+        </div>
+        <div className="waterfall-track-cell">
+          {item.sessions.length > 0 ? (
+            <>
+              {historyCollapsed ? (
+                <WaterfallHistorySummary
+                  row={item}
+                  frame={frame}
+                  expanded={historyOpen}
+                  onToggle={() => item.toggleHistory()}
+                />
+              ) : null}
+              {visibleSessions.map((session) => (
+                <WaterfallSessionBar
+                  key={session.sessionId}
+                  row={item.row}
+                  session={session}
+                  frame={frame}
+                  fact={item.view.seat(session)}
+                  selected={session.sessionId === activeSessionId}
+                  flashed={session.sessionId === flashSessionId}
+                  onOpen={(permanent) => onSelectSession(session, permanent)}
+                  onOpenNative={() => onSelectNative(session)}
+                  onLocalPick={() => onLocalPick(session.sessionId)}
+                />
+              ))}
+            </>
+          ) : future ? (
+            <span
+              role="note"
+              className="waterfall-future-label"
+              data-state={future.state}
+              title={[future.label, future.detail].filter(Boolean).join(': ')}
+              aria-label={[future.label, future.detail].filter(Boolean).join(': ')}
+            >
+              {future.state === 'attention' ? (
+                <span className="waterfall-attention-mark" aria-hidden="true" />
+              ) : (
+                <strong>{future.label}</strong>
+              )}
+              {future.detail ? <span>{future.detail}</span> : null}
+            </span>
+          ) : null}
+        </div>
       </div>
-      <div className="waterfall-track-cell">
-        {item.sessions.length > 0 ? (
-          <>
-            {historyCollapsed ? (
-              <WaterfallHistorySummary
-                sessions={foldedHistory}
-                frame={frame}
-                expanded={historyOpen}
-                onToggle={() => setHistoryOpen((open) => !open)}
-              />
-            ) : null}
-            {visibleSessions.map((session) => (
-              <WaterfallSessionBar
-                key={session.sessionId}
-                row={item.row}
-                session={session}
-                frame={frame}
-                samples={activity.get(session.sessionId)}
-                selected={session.sessionId === activeSessionId}
-                flashed={session.sessionId === flashSessionId}
-                onOpen={(permanent) => onSelectSession(session, permanent)}
-                onOpenNative={() => onSelectNative(session)}
-                onLocalPick={() => onLocalPick(session.sessionId)}
-              />
-            ))}
-          </>
-        ) : future ? (
-          <span
-            role="note"
-            className="waterfall-future-label"
-            data-state={future.state}
-            title={[future.label, future.detail].filter(Boolean).join(': ')}
-            aria-label={[future.label, future.detail].filter(Boolean).join(': ')}
-          >
-            {future.state === 'attention' ? (
-              <span className="waterfall-attention-mark" aria-hidden="true" />
-            ) : (
-              <strong>{future.label}</strong>
-            )}
-            {future.detail ? <span>{future.detail}</span> : null}
-          </span>
-        ) : null}
-      </div>
-    </div>
+    )
+  })
+  return content === LOADING ? <WaterfallLoading issueId={item.row.id} /> : content
+})
+
+/** Read the mission spine at the reader seam, before mounting its geometry.
+ * Header readiness does not guarantee folded membership or search has settled. */
+export const FlightDeckWaterfall = observer(function FlightDeckWaterfall(
+  props: FlightDeckWaterfallProps,
+): JSX.Element {
+  const query = useStoreHandle<Trpc>().access.trpc.sessions?.activityHistory?.query
+  const view = useMemo(() => new WaterfallView(props.screen, query), [props.screen, query])
+  useLayoutEffect(() => {
+    view.resume()
+    return () => view.close()
+  }, [view])
+  useLayoutEffect(() => view.focus(props.activeSessionId), [view, props.activeSessionId])
+  return !props.screen.rowsReady || settled(() => view.rows) === LOADING ? (
+    <WaterfallLoading />
+  ) : (
+    <WaterfallContent {...props} view={view} />
   )
 })
 
-export function FlightDeckWaterfall({
-  rootRow,
-  rows,
-  displayTitles,
-  mode,
+const WaterfallContent = observer(function WaterfallContent({
+  view,
+  scrollRef,
   display,
   focusedIssueId,
   activeSessionId,
@@ -1154,33 +1111,31 @@ export function FlightDeckWaterfall({
   onStatusPick,
   onRenameIssue,
   onRenameDone,
-}: FlightDeckWaterfallProps): JSX.Element {
-  const now = useRuntimeSelector((store) => store.coarseNow)
-  const projected = useMemo<WaterfallIssueRow[]>(
-    () => [
-      {
-        row: rootRow,
-        displayTitle: displayTitles.get(rootRow.issue.id) ?? rootRow.issue.title,
-        sessions: deckSessions(rootRow, mode),
-        root: true,
-      },
-      ...rows.map((row) => ({
-        row,
-        displayTitle: displayTitles.get(row.issue.id) ?? row.issue.title,
-        sessions: deckSessions(row, mode),
-        root: false,
-      })),
-    ],
-    [displayTitles, mode, rootRow, rows],
+}: FlightDeckWaterfallProps & { view: WaterfallView }): JSX.Element {
+  const now = view.openedNow ?? 0
+  const rowsRef = useRef<HTMLDivElement | null>(null)
+  const virtual = useBoundedVirtualList({
+    keys: view.rowIds,
+    scrollRef,
+    containerRef: rowsRef,
+    estimateSize: 48,
+    overscan: 0,
+    viewportBuffer: 0,
+    initialItems: scrollRef.current?.clientHeight === 0 ? 8 : 0,
+    revealKey:
+      activeSessionId && settled(() => view.followed?.issueLink) !== LOADING
+        ? (view.followed?.issueLink ?? focusedIssueId)
+        : focusedIssueId,
+    pinnedKeys: [],
+  })
+  const projected = virtual.items.map((item) => view.row(view.rows[item.index]!))
+  useLayoutEffect(() => {
+    if (view.openedNow !== null) settled(() => view.seed(projected.map((item) => item.row)))
+  }, [view, view.openedNow, projected])
+  const hasFuture = projected.some(
+    (item) =>
+      settled(() => item.sessionIds.length === 0 && issueFuture(item.row) !== null) === true,
   )
-  const sessions = useMemo(() => projected.flatMap((item) => item.sessions), [projected])
-  const activity = useWaterfallActivity(sessions)
-  const timelineStart = useMemo(() => waterfallTimelineStart(sessions), [sessions])
-  const hasFuture = useMemo(
-    () => projected.some((item) => item.sessions.length === 0 && issueFuture(item.row) !== null),
-    [projected],
-  )
-
   const [manual, setManual] = useState<WaterfallViewport | null>(null)
   const [flashSessionId, setFlashSessionId] = useState<string | null>(null)
   const [savedRowZoom, setSavedRowZoom] = usePersistedUiState<number | null>(
@@ -1190,21 +1145,10 @@ export function FlightDeckWaterfall({
   )
   const [rowZoomPreview, setRowZoomPreview] = useState<number | null>(null)
   const [availableHeight, setAvailableHeight] = useState(0)
-  const initialLaneCounts = useMemo(
-    () =>
-      projected.map((item) => {
-        const collapsedFinished = item.sessions.filter(
-          (session) =>
-            waterfallSessionState(session) === 'finished' &&
-            !isCoordinatorSession(item.row.issue, session.sessionId) &&
-            session.sessionId !== activeSessionId,
-        ).length
-        return collapsedFinished > 3
-          ? Math.max(1, item.sessions.length - collapsedFinished + 1)
-          : Math.max(1, item.sessions.length)
-      }),
-    [activeSessionId, projected],
-  )
+  const initialLaneCounts = projected.map((item) => {
+    const count = settled(() => item.laneCount)
+    return count === LOADING ? 1 : count
+  })
   const automaticRowZoom = useMemo(
     () => defaultWaterfallRowZoom(availableHeight, initialLaneCounts),
     [availableHeight, initialLaneCounts],
@@ -1236,7 +1180,10 @@ export function FlightDeckWaterfall({
   const automaticTaskWidth = useMemo(
     () =>
       defaultWaterfallTaskWidth(
-        projected.map((item) => item.displayTitle),
+        projected.map((item) => {
+          const title = settled(() => item.row.title)
+          return title === LOADING ? '' : title
+        }),
         rootPx,
         display === 'expanded',
       ),
@@ -1247,8 +1194,17 @@ export function FlightDeckWaterfall({
     rootPx,
   )
   const autoViewport = useMemo(
-    () => followWaterfallViewport(sessions, now, trackPx, { future: hasFuture }),
-    [hasFuture, now, sessions, trackPx],
+    () => followWaterfallSessionViewport(view.followed, now, trackPx, { future: hasFuture }),
+    [
+      hasFuture,
+      now,
+      view.followed,
+      view.followed?.createdAt,
+      view.followed?.stoppedAt,
+      view.followed?.lastActiveAt,
+      view.followed?.settled,
+      trackPx,
+    ],
   )
   const viewport = manual ?? autoViewport
   useEffect(() => {
@@ -1418,11 +1374,15 @@ export function FlightDeckWaterfall({
   }, [])
   const fitAll = useCallback((): void => {
     setManual(
-      fitWaterfallViewport(timelineStart, frameRef.current.now, {
-        future: hasFuture,
-      }),
+      fitWaterfallViewport(
+        waterfallTimelineStart(view.rows.flatMap((row) => view.row(row).sessions)),
+        frameRef.current.now,
+        {
+          future: hasFuture,
+        },
+      ),
     )
-  }, [hasFuture, timelineStart])
+  }, [hasFuture, view])
 
   const onKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>): void => {
@@ -1520,8 +1480,6 @@ export function FlightDeckWaterfall({
   const onLocalPick = useCallback((sessionId: string): void => {
     localPickRef.current = sessionId
   }, [])
-  const sessionsRef = useRef(sessions)
-  sessionsRef.current = sessions
   const manualRef = useRef(manual)
   manualRef.current = manual
   useEffect(() => {
@@ -1530,7 +1488,7 @@ export function FlightDeckWaterfall({
       localPickRef.current = null
       return
     }
-    const session = sessionsRef.current.find((item) => item.sessionId === activeSessionId)
+    const session = view.followed
     if (!session) return
     const current = manualRef.current
     if (current) {
@@ -1563,7 +1521,7 @@ export function FlightDeckWaterfall({
       clearTimeout(timer)
       clearTimeout(flashTimer)
     }
-  }, [activeSessionId])
+  }, [activeSessionId, view])
 
   useEffect(() => {
     if (!focusedIssueId) return
@@ -1573,22 +1531,8 @@ export function FlightDeckWaterfall({
     row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [focusedIssueId])
 
-  const nowInFrame = frame.nowPct >= 0 && frame.nowPct <= 100
-  // Ticks live at the root so the axis labels and the gridlines running down
-  // the rows come from the same array — a ruler whose lines drift from its
-  // labels is worse than no lines at all.
-  const ticks = useMemo(() => {
-    // Half a label of clearance at either edge; centred labels clip otherwise.
-    const edgePct = 1_500 / Math.max(1, frame.trackPx)
-    const all = waterfallTicks(frame.viewport, frame.trackPx).filter(
-      (tick) => tick.pct > edgePct && tick.pct < 100 - edgePct,
-    )
-    if (!nowInFrame) return all
-    // The NOW chip outranks any wall-clock label it would sit on.
-    return all.filter((tick) => (Math.abs(tick.pct - frame.nowPct) / 100) * frame.trackPx > 26)
-  }, [frame.nowPct, frame.trackPx, frame.viewport, nowInFrame])
   const rowMetrics = waterfallRowMetrics(rowZoom)
-  const hasCurrentWork = sessions.some((session) => !sessionSettled(session))
+  const hasCurrentWork = Boolean(view.followed && !view.followed.settled)
   const taskWidthMax = clampWaterfallTaskWidth(WATERFALL_TASK_WIDTH_MAX, rootPx)
   return (
     <TooltipProvider delay={140}>
@@ -1617,9 +1561,16 @@ export function FlightDeckWaterfall({
         onPointerCancel={onTrackPointerUp}
         onDoubleClick={onTrackDoubleClick}
       >
-        <WaterfallAxis
+        <WaterfallLiveEdge
+          view={view}
+          rootRef={rootRef}
+          frameRef={frameRef}
           frame={frame}
-          ticks={ticks}
+          following={manual === null}
+          future={hasFuture}
+          window={virtual.items}
+        />
+        <WaterfallAxis
           following={manual === null}
           hasCurrentWork={hasCurrentWork}
           rowZoom={rowZoom}
@@ -1652,44 +1603,74 @@ export function FlightDeckWaterfall({
           onKeyDown={onTaskWidthKeyDown}
         />
         <div className="waterfall-gridlines" aria-hidden="true">
-          <div className="waterfall-gridlines-track">
-            {ticks.map((tick) => (
-              <span key={tick.at} style={{ left: `${tick.pct}%` }} />
-            ))}
-          </div>
+          <div className="waterfall-gridlines-track" />
         </div>
-        {nowInFrame ? <div className="waterfall-now-line" aria-hidden="true" /> : null}
-        <div className="waterfall-rows" data-testid="flight-deck-rows">
-          {projected.map((item) => (
-            <WaterfallIssue
-              key={item.row.issue.id}
-              item={item}
-              frame={frame}
-              activity={activity}
-              focused={focusedIssueId === item.row.issue.id}
-              activeSessionId={activeSessionId}
-              flashSessionId={flashSessionId}
-              renameSeed={renameTarget?.id === item.row.issue.id ? renameTarget.seed : null}
-              folded={isFolded(item.row)}
-              onToggle={() => onToggle(item.row)}
-              onSelectIssue={(permanent) => onSelectIssue(item.row, permanent)}
-              onSelectSession={(session, permanent) =>
-                onSelectSession(item.row.issue.id, session, { permanent })
-              }
-              onSelectNative={(session) =>
-                onSelectSession(item.row.issue.id, session, { permanent: false, native: true })
-              }
-              onIssueMenu={(anchor) => onIssueMenu(item.row.issue.id, anchor)}
-              onStatusPick={(value) => onStatusPick(item.row.issue.id, value)}
-              onRenameIssue={(title) =>
-                onRenameIssue(item.row.issue.id, title, renameTarget?.seed ?? item.displayTitle)
-              }
-              onRenameDone={onRenameDone}
-              onLocalPick={onLocalPick}
-            />
-          ))}
+        <div className="waterfall-now-line" aria-hidden="true" />
+        <div ref={rowsRef} className="waterfall-rows" data-testid="flight-deck-rows">
+          {virtual.items.map((virtualItem, index) => {
+            const item = projected[index]!
+            const previous = virtual.items[index - 1]
+            const gap = virtualItem.start - (previous ? previous.start + previous.size : 0)
+            return (
+              <div key={virtualItem.key}>
+                {gap > 0 ? <div aria-hidden="true" style={{ height: gap }} /> : null}
+                <div ref={virtual.measureRef(virtualItem.key)}>
+                  {view.openedNow !== null
+                    ? (() => {
+                        const row = settled(() => (
+                          <WaterfallIssue
+                            key={item.row.id}
+                            item={item}
+                            frame={frame}
+                            focused={focusedIssueId === item.row.id}
+                            activeSessionId={activeSessionId}
+                            flashSessionId={flashSessionId}
+                            renameSeed={renameTarget?.id === item.row.id ? renameTarget.seed : null}
+                            folded={isFolded(item.row)}
+                            onToggle={() => onToggle(item.row)}
+                            onSelectIssue={(permanent) => onSelectIssue(item.row, permanent)}
+                            onSelectSession={(session, permanent) =>
+                              onSelectSession(asIssueId(item.row.id), session, { permanent })
+                            }
+                            onSelectNative={(session) =>
+                              onSelectSession(asIssueId(item.row.id), session, {
+                                permanent: false,
+                                native: true,
+                              })
+                            }
+                            onIssueMenu={(anchor) => onIssueMenu(asIssueId(item.row.id), anchor)}
+                            onStatusPick={(value) => onStatusPick(item.row.id, value)}
+                            onRenameIssue={(title) =>
+                              onRenameIssue(
+                                item.row.id,
+                                title,
+                                renameTarget?.seed ?? item.row.title,
+                              )
+                            }
+                            onRenameDone={onRenameDone}
+                            onLocalPick={onLocalPick}
+                          />
+                        ))
+                        return row === LOADING ? <WaterfallLoading issueId={item.row.id} /> : row
+                      })()
+                    : null}
+                </div>
+              </div>
+            )
+          })}
+          <div
+            aria-hidden="true"
+            style={{
+              height: Math.max(
+                0,
+                virtual.totalSize -
+                  (virtual.items.at(-1)?.start ?? 0) -
+                  (virtual.items.at(-1)?.size ?? 0),
+              ),
+            }}
+          />
         </div>
       </div>
     </TooltipProvider>
   )
-}
+})

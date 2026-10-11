@@ -1,3 +1,4 @@
+import type { IssueType } from '@podium/model/browser'
 import type { SessionValues } from '@podium/client-core/session-values'
 /**
  * POD-4442 — the frozen worklist slice all three round-two arms build.
@@ -37,6 +38,8 @@ export interface SliceIssue {
   deletedAt?: string | null
   archived?: boolean
   stage: string
+  /** Stored IssueProjection.type, used by shell mission complexity. */
+  type?: IssueType
   closedReason?: string | null
   audience?: 'human' | 'agent'
   isDraftVessel?: boolean
@@ -68,9 +71,6 @@ export interface SliceIssue {
   asked?: { question?: string; options?: readonly string[]; at?: string; by?: string }
   supersededBy?: string | null
   duplicateOf?: string | null
-  /** Declared small summary over the raw normalized session lane (resume
-   * twins can disappear from the roster while still contributing unread). */
-  sessionFacts?: { replicaActivityAt?: string; tipActivityAt?: string; headlessStaffed?: boolean; headlessOccupied?: boolean }
 }
 
 export interface SliceAgentState {
@@ -130,16 +130,15 @@ export interface SliceWorktree {
 }
 
 /**
- * Locals (spec §5). Selection is a local, never a row field; the coarse clock
- * is data, never `Date.now()`. Arms receive them through a `LocalsSource`
- * (`arm.ts`, POD-4608), never as a value fixed at creation.
+ * Selection locals (spec §5), published through a keyed LocalsSource.
+ * Wall time is an observed clock/deadline, never a runtime local.
  */
 export interface SliceLocals {
   selectedIssueId: string | null
   /** Whether the selected row was inside the closed fold when clicked (lane latch). */
   selectedIssueWasFolded?: boolean
-  /** Epoch ms. Arms re-derive time-dependent outputs only from this value. */
-  coarseNow: number
+  /** Historical corpus fixture seed only; runtime locals never publish time. */
+  coarseNow?: number
 }
 
 /** One local, as a `LocalsSource` notification names it. */

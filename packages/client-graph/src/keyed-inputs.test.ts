@@ -1,5 +1,6 @@
+import { omitGone } from './lookup'
 import { headerEntities } from './header-entities'
-import { referenceState } from '@podium/client-graph/diagnostics/reference-state'
+import { referenceState } from '../../../tests/worklist/diagnostics/reference-state'
 // @vitest-environment happy-dom
 
 import type { GitRepositoryWire } from '@podium/model'
@@ -17,7 +18,7 @@ import {
   startScenarioEngine,
   writeHeartbeat,
   writeTitleRename,
-} from '../../worklist-proto/shared/src/scenarios'
+} from '../../../tests/worklist/shared/src/scenarios'
 import { ChatContextSource } from './chat-context-source'
 import { COMMAND_SUMMARIES } from './command-launch-schema'
 import { CommandLaunchSource } from './command-launch-source'
@@ -284,13 +285,13 @@ describe('keyed adapter inputs (POD-5433)', () => {
         expect(other).not.toBe('')
         let runs = 0
         const off = autorun(() => {
-          f.pool.row('issueExit', other)
+          omitGone(f.pool.row('issueExit', other))
           runs++
         })
         cleanups.push(off)
         const named = { runs: 0 }
         const offNamed = autorun(() => {
-          f.pool.row('issueExit', renamed)
+          omitGone(f.pool.row('issueExit', renamed))
           named.runs++
         })
         cleanups.push(offNamed)

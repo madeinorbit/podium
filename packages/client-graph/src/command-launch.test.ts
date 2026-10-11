@@ -1,4 +1,5 @@
-import { referenceState } from '@podium/client-graph/diagnostics/reference-state'
+import { omitGone } from './lookup'
+import { referenceState } from '../../../tests/worklist/diagnostics/reference-state'
 // @vitest-environment happy-dom
 
 import { storeStats } from '@podium/client-core/perf'
@@ -23,16 +24,18 @@ import {
   writeSelectionClick,
   writeStageMove,
   writeTitleRename,
-} from '../../worklist-proto/shared/src/scenarios'
+} from '../../../tests/worklist/shared/src/scenarios'
 import {
   checkCommandLaunch,
   compareCommandLaunchSnapshots,
   legacyCommandLaunchSnapshot,
   poolCommandLaunchSnapshot,
-} from '../diagnostics/command-launch-check'
+} from '../../../tests/worklist/diagnostics/command-launch-check'
 import { COMMAND_SUMMARIES } from './command-launch-schema'
 import { attachCommandLaunchSource } from './command-launch-source'
-import { commandLaunchViews, createCommandLaunchViews } from './command-launch-views'
+import { attachHeaderSource } from './header-source'
+import { createLaunchCatalogPicker } from './launch-option-views'
+import { commandLaunchViews } from './command-launch-views'
 import { createRuntimeWorklistPool } from './runtime-pool'
 import { LOADING } from './worklist/rollup'
 
@@ -48,7 +51,16 @@ async function fixture() {
   for (let turn = 0; turn < 32 && handle.pool.hydrate(); turn++) {
     /* baseline boot */
   }
+  // Writer attachment exposes fixture navigation and queues the runtime's
+  // navigation wake on microtasks; the worktree fallback it carries is boot
+  // work, so flush it (then drain what it publishes) before the source seeds —
+  // otherwise the fallback lands inside the first awaited activity instead.
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  for (let turn = 0; turn < 32 && handle.pool.hydrate(); turn++) {
+    /* navigation wake */
+  }
   const source = attachCommandLaunchSource(handle.pool, ctx.engine)
+  const detachHeader = attachHeaderSource(handle.pool, ctx.engine)
   function settle() {
     for (let turn = 0; turn < 32; turn++) {
       runInAction(() => poolCommandLaunchSnapshot(handle.pool))
@@ -75,6 +87,7 @@ async function fixture() {
     settle,
     parity,
     close() {
+      detachHeader()
       handle.dispose()
       ctx.dispose()
     },
@@ -83,7 +96,8 @@ async function fixture() {
 
 describe('declared command and launch targets', () => {
   it('derives each session inside the applying action without waking catalog or other rows', async () => {
-    const f = await fixture(), views = commandLaunchViews(f.pool)
+    const f = await fixture(), views = commandLaunchViews(f.pool), launcher = createLaunchCatalogPicker(f.pool)
+    launcher.open()
     const ids = runInAction(() => views.sessionIds())
     if (!ids || ids === LOADING) throw new Error('Session catalog did not settle')
     const target = f.ctx.targets.phaseSessionId,
@@ -93,14 +107,15 @@ describe('declared command and launch targets', () => {
     const runs = { ids: 0, launch: 0, target: 0, other: 0 }
     const stops = [
       autorun(() => { views.sessionIds(); runs.ids++ }),
-      autorun(() => { views.launch(); runs.launch++ }),
-      autorun(() => { views.session(target); runs.target++ }),
-      autorun(() => { views.session(other); runs.other++ }),
+      autorun(() => { launcher.catalog(); runs.launch++ }),
+      autorun(() => { const row = views.session(target); if (row && row !== LOADING) { row.name; row.displayRef }; runs.target++ }),
+      autorun(() => { const row = views.session(other); if (row && row !== LOADING) { row.name; row.displayRef }; runs.other++ }),
     ]
     try {
+      expect(launcher.catalog().repoPaths.length).toBeGreaterThan(0)
       const before = { ...runs }
       const beforeIds = views.sessionIds()
-      const row = views.session(target)
+      const row = omitGone(f.pool.row('session', target)) as import('@podium/client-core/session-values').SessionView | typeof LOADING | undefined
       if (!row || row === LOADING) throw new Error('Target session did not settle')
       runInAction(() => {
         f.pool.apply({ type: 'update', rows: [{ kind: 'session', id: target, value: { ...row, name: 'Addressed title' } }] })
@@ -220,13 +235,13 @@ describe('declared command and launch targets', () => {
     const f = await fixture()
     try {
       const before = { ...f.source.counts }
-      const window = f.pool.row('commandWindow', 'window')
+      const window = omitGone(f.pool.row('commandWindow', 'window'))
       await writePhaseChange(f.ctx)
       await Promise.resolve()
       expect(f.source.counts.repoChanges).toBe(before.repoChanges)
       expect(f.source.counts.windowChanges).toBe(before.windowChanges)
       expect(f.source.counts.sessionChanges).toBeGreaterThan(before.sessionChanges)
-      expect(f.pool.row('commandWindow', 'window')).toBe(window)
+      expect(omitGone(f.pool.row('commandWindow', 'window'))).toBe(window)
       f.parity('heartbeat relations')
       const id = f.ctx.targets.phaseSessionId,
         row = f.ctx.cache.read('session', id)!.value as { issueId: string }
@@ -270,7 +285,7 @@ describe('declared command and launch targets', () => {
           resume,
         })
       await new Promise((resolve) => setTimeout(resolve, f.ctx.settleMs))
-      const catalog = f.pool.row('commandCatalog', 'catalog')
+      const catalog = omitGone(f.pool.row('commandCatalog', 'catalog'))
       expect(
         catalog && catalog !== LOADING
           ? catalog.sessions.filter((id) => id.startsWith('command-'))
@@ -308,10 +323,12 @@ describe('declared command and launch targets', () => {
   it('keeps global catalogs and field readers stable on mission, small issue and session clicks', async () => {
     const f = await fixture(),
       views = commandLaunchViews(f.pool)
+    const launcher = createLaunchCatalogPicker(f.pool)
+    launcher.open()
     const fieldRuns = { open: 0, files: 0, sessions: 0 }
     const stops = [
       autorun(() => {
-        views.launch()
+        launcher.catalog()
         views.palette()
       }),
       autorun(() => {
@@ -323,7 +340,8 @@ describe('declared command and launch targets', () => {
         fieldRuns.files++
       }),
       autorun(() => {
-        views.sessions()
+        const sessions = views.sessions()
+        if (sessions && sessions !== LOADING) for (const session of sessions) void session.readAt
         fieldRuns.sessions++
       }),
     ]
@@ -402,8 +420,8 @@ describe('declared command and launch targets', () => {
     try {
       f.parity()
       const state = referenceState(f.ctx.engine),
-        views = createCommandLaunchViews(f.pool),
-        data = views.launch()
+        views = commandLaunchViews(f.pool),
+        data = views.palette()
       expect(data && data !== LOADING).toBeTruthy()
       if (!data || data === LOADING) throw new Error('Launcher did not settle')
       const expected = Object.fromEntries(
@@ -414,12 +432,17 @@ describe('declared command and launch targets', () => {
       )
       expect(data.usage).toEqual(expected)
       expect(Object.values(expected).some((at) => at > 0)).toBe(true)
-      const fault = vi.spyOn(f.pool.queries, 'activity').mockReturnValue(0)
+      // A fresh owner reaches the planted query before any launcher value is cached.
+      const faulty = await fixture()
+      const fault = vi.spyOn(faulty.pool.queries, 'activity').mockReturnValue(0)
       try {
-        const broken = createCommandLaunchViews(f.pool).launch()
+        faulty.settle()
+        const broken = commandLaunchViews(faulty.pool).palette()
+        expect(broken && broken !== LOADING).toBeTruthy()
         expect(broken && broken !== LOADING ? broken.usage : undefined).not.toEqual(expected)
       } finally {
         fault.mockRestore()
+        faulty.close()
       }
     } finally {
       f.close()

@@ -20,9 +20,9 @@ export const nodeTestExclude = [
   'apps/mobile/**',
   // The G4 native lane (POD-4445) renders the legacy control in React Native
   // primitives: same hazard, same remedy. Those suites run under the
-  // worklist-proto package config, which carries the react-native-web alias;
+  // worklist test workspace config, which carries the react-native-web alias;
   // the node lane must not collect them.
-  'packages/worklist-proto/harness/native/**',
+  'tests/worklist/harness/native/**',
 ]
 
 // Keep forked test runs below the shared development host resource ceiling by default.
@@ -221,6 +221,14 @@ export const sharedVitestConfig = {
       {
         find: /^@podium\/protocol\/daemon$/,
         replacement: fileURLToPath(new URL('./packages/protocol/src/daemon.ts', import.meta.url)),
+      },
+      // The locate proof (POD-5921): its own entry, outside the barrel, for the
+      // same reason as daemon.ts — anchored so it never falls to the unbuilt dist.
+      {
+        find: /^@podium\/protocol\/server-locate$/,
+        replacement: fileURLToPath(
+          new URL('./packages/protocol/src/server-locate.ts', import.meta.url),
+        ),
       },
       // ANCHORED, and added by POD-736 after it cost a real defect. `@podium/sync`
       // was absent from this list, so a `scripts/` test importing it took the

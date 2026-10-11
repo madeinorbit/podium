@@ -1,4 +1,4 @@
-import { countIssueBoard } from '@podium/client-core/perf'
+import { omitGone } from './lookup'
 import type { IssueViewModel } from '@podium/client-core/replica'
 import type { BoardFilterIssue, BoardRowIssue, IssuesOrdering } from '@podium/client-core/values'
 import { filterBoardIssues, filterChips, issueRowsByStage } from '@podium/client-core/values'
@@ -25,7 +25,7 @@ const questionOf = (query: BoardQuery) => {
  * reverse index, reaction writes, rich issue facts, or session catalog. */
 export function createBoardLayout(pool: MobxPool) {
   type Scalars = Pick<IssueViewModel, 'parentId' | 'stage' | 'priority' | 'seq' | 'createdAt' | 'updatedAt' | 'deferUntil' | 'blocked' | 'closedReason'>
-  const raw = (id: string) => pool.row('issue', id, 'summary-fields') as Loaded<Scalars>
+  const raw = (id: string) => omitGone(pool.row('issue', id, 'summary-fields')) as Loaded<Scalars>
   const scope = keyedComputed('IssueBoard.inScope', (key: string): boolean => {
     const [id, agents] = JSON.parse(key) as [string, boolean]
     const row = pool.queries.issueScope(id)
@@ -64,7 +64,7 @@ export function createBoardLayout(pool: MobxPool) {
   const matchesFacet = keyedComputed('IssueBoard.matchesFacet', (key: string): Loaded<boolean> => {
     const [id, queryKey] = JSON.parse(key) as [string, string]
     const query = JSON.parse(queryKey) as BoardQuery
-    const row = pool.row('issue', id, 'summary-fields') as Loaded<BoardFilterIssue>
+    const row = omitGone(pool.row('issue', id, 'summary-fields')) as Loaded<BoardFilterIssue>
     if (!row || row === LOADING) return row
     const { text: _text, status, ...filter } = query.filter ?? {}
     // Facets narrow the candidates; this per-issue scalar answer also keeps
@@ -78,7 +78,7 @@ export function createBoardLayout(pool: MobxPool) {
     // while typing, instead of rebuilding it for every matching issue.
     const { text: _text, ...filter } = query.filter ?? {}
     const facetKey = JSON.stringify({ kind: 'board', filter, showAgentTasks: query.showAgentTasks })
-    countIssueBoard('queries')
+
     const needle = query.filter?.text?.trim() ?? ''
     const text = needle ? textIds(needle) : undefined
     const ids: string[] = []
@@ -95,7 +95,7 @@ export function createBoardLayout(pool: MobxPool) {
       }
       ids.push(id)
     }
-    countIssueBoard('matchedIds', ids.length)
+
     return ids.sort(byId)
   }, { equals: equalIds })
   const members = keyedComputed('IssueBoard.members', (key: string) => {
@@ -157,7 +157,7 @@ export function createBoardLayout(pool: MobxPool) {
   }
   const columnIds = keyedComputed('IssueBoard.columnIds', (key: string): Loaded<ReturnType<typeof asIssueId>[]> => {
     const options = JSON.parse(key) as BoardColumnOptions
-    countIssueBoard(`column.${options.stage}`)
+
     const query: BoardQuery = { kind: 'board', filter: options.filter, showAgentTasks: options.showAgentTasks }
     const queryKey = JSON.stringify(query)
     // The terminal lane includes all closed reasons. Filters still refer to
@@ -233,12 +233,13 @@ export function createBoardLayout(pool: MobxPool) {
     }
     return result
   })
-  const position = keyedComputed('IssueBoard.listPosition', (key: string): Loaded<BoardRowIssue> => {
+  const position = keyedComputed('IssueBoard.listPosition', (key: string): Loaded<BoardRowIssue & { closedReason?: string | null }> => {
     const [id, ordering] = JSON.parse(key) as [string, IssuesOrdering]
     const stage = column(id), parentId = parent(id), sort = sortKey(key)
-    if (stage === LOADING || parentId === LOADING || sort === LOADING) return LOADING
+    const row = raw(id)
+    if (stage === LOADING || parentId === LOADING || sort === LOADING || row === LOADING) return LOADING
     if (!stage || !sort) return undefined
-    return { id, parentId, stage, priority: sort[0], seq: sort[1],
+    return { id, parentId, stage, closedReason: row?.closedReason, priority: sort[0], seq: sort[1],
       createdAt: ordering === 'created' ? sort[2] : '', updatedAt: ordering === 'updated' ? sort[2] : '' }
   }, { equals: compareStructural })
   const rows = keyedComputed('IssueBoard.listRows', (key: string): Loaded<PoolBoardData['view']['rowGroups']> => {
@@ -293,6 +294,7 @@ export function createBoardLayout(pool: MobxPool) {
       const ids = matching(JSON.stringify({ kind: 'board', filter: query.filter ?? {}, showAgentTasks: query.showAgentTasks ?? false }))
       return ids === LOADING ? LOADING : { ids: ids ?? [] }
     },
+    position: (id: string, ordering: IssuesOrdering) => position(JSON.stringify([id, ordering])),
     board: (options: BoardOptions) => board(boardKey(options)),
     columnIds: (options: BoardColumnOptions) => columnIds(columnKey(options)),
     dropIndex(options: BoardColumnOptions & { id: string }) {

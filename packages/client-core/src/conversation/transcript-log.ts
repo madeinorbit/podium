@@ -1,6 +1,10 @@
 import type { SessionId, TranscriptItem } from '@podium/model'
-import { action, makeObservable, observable, observableRef, observableShallow } from 'mobx'
+import { action, observable, observableRef } from 'mobx'
 import { isAskUserQuestion } from '../values/ask-question'
+import { MACHINE_CONTEXT_RE } from '../values/chat'
+import type { HandoffTranscriptPair } from '../values/handoff'
+import { cursorInsertionIndex } from '../values/cursor-order'
+import { parseEnvelopeBatch } from '../values/message-envelope'
 import type {
   TranscriptSourceOptions,
   TranscriptFreshness,
@@ -15,7 +19,6 @@ import {
 } from '../transcript/contracts'
 import {
   LatestTranscriptId,
-  mergeIndexedTranscriptFrame,
   mergeTranscriptFrame,
   reconcileTranscriptSnapshot,
   freshOlderTranscriptPage,
@@ -23,36 +26,47 @@ import {
   sameTranscriptItems,
 } from '../transcript/merge'
 import { freezePlain } from './frozen'
+import type { TranscriptGraphChange, TranscriptGraphInsertion } from './transcript-graph'
 
-export interface TranscriptChange {
+export interface TranscriptChange extends TranscriptGraphChange {
   readonly changed: readonly TranscriptItem[]
   readonly added: readonly TranscriptItem[]
   readonly rebuild: boolean
+  readonly orderChanged?: boolean
 }
 
 export interface TranscriptLogOptions extends TranscriptSourceOptions {
   /** The conversation owns real-time scheduling; a standalone log merges immediately. */
   enqueueFrame?: (items: TranscriptItem[], meta: { reset: boolean }) => void
   onChange?: (change: TranscriptChange) => void
+  /** Headless threads prepend machine-authored seed/delta blocks; those are
+   *  not operator prompts. Mirrors the handoff prompt predicate. */
+  collapseMachineContext?: boolean
 }
 
 export class TranscriptLog {
   readonly ids = observable.array<string>([], { deep: false })
   readonly byId = observable.map<string, TranscriptItem>(undefined, { deep: false })
   private orderedItems: TranscriptItem[] = []
-  latestOperatorPrompt: string | null = null
-  pendingQuestion: TranscriptItem | null = null
-  latestRecordedAt: number | null = null
+  private snapshotItems: TranscriptItem[] | undefined
+  /** Prefix pages shift ranks without re-indexing every retained item. */
+  private positionOffset = 0
+  @observable accessor latestOperatorPrompt: string | null = null
+  @observableRef accessor pendingQuestion: TranscriptItem | null = null
+  /** Latest operator prompt with its final answer, maintained per ingested
+   *  item (POD-5652). Readers observe this fact; nothing re-scans held rows. */
+  @observableRef accessor latestHandoffPair: HandoffTranscriptPair | null = null
+  @observable accessor latestRecordedAt: number | null = null
   latestUserId: string | null = null
-  head: string | undefined = undefined
-  tail: string | undefined = undefined
-  hasMoreOlder = true
-  loadingOlder = false
-  initialLoaded = false
-  subscriptionHealthy = false
-  freshness: TranscriptFreshness = null
-  offlineAsOf: number | null = null
-  offlineMachineName: string | null = null
+  @observable accessor head: string | undefined = undefined
+  @observable accessor tail: string | undefined = undefined
+  @observable accessor hasMoreOlder = true
+  @observable accessor loadingOlder = false
+  @observable accessor initialLoaded = false
+  @observable accessor subscriptionHealthy = false
+  @observable accessor freshness: TranscriptFreshness = null
+  @observable accessor offlineAsOf: number | null = null
+  @observable accessor offlineMachineName: string | null = null
   private readonly initialLimit: number
   private readonly pageLimit: number
   private started = false
@@ -71,11 +85,10 @@ export class TranscriptLog {
   private settleTimer: ReturnType<typeof setTimeout> | null = null
   private heartbeat: ReturnType<typeof setInterval> | null = null
   private probing: Promise<boolean> | null = null
-  private indexedItems: readonly TranscriptItem[] = []
   private readonly itemPositions = new Map<string, number>()
-  private readonly userItems = new LatestTranscriptId((id) => this.itemPositions.get(id) ?? -1)
-  private readonly userPrompts = new LatestTranscriptId((id) => this.itemPositions.get(id) ?? -1)
-  private readonly questions = new LatestTranscriptId((id) => this.itemPositions.get(id) ?? -1)
+  private readonly userItems = new LatestTranscriptId((id) => this.position(id) ?? -1)
+  private readonly userPrompts = new LatestTranscriptId((id) => this.position(id) ?? -1)
+  private readonly questions = new LatestTranscriptId((id) => this.position(id) ?? -1)
   private readonly recordedAt = new Map<string, number>()
   private readonly recordedItems = new LatestTranscriptId(
     (id) => this.recordedAt.get(id) ?? -Infinity,
@@ -83,6 +96,23 @@ export class TranscriptLog {
   private readonly userEchoes = new Map<string, { text: string; paths: string }>()
   private readonly userTexts = observable.map<string, number>(undefined, { deep: false })
   private readonly userPaths = observable.map<string, number>(undefined, { deep: false })
+  private readonly handoffPrompts = new LatestTranscriptId((id) => this.position(id) ?? -1)
+  private readonly handoffAnswers = new LatestTranscriptId((id) => this.position(id) ?? -1)
+  private readonly handoffAssistants = new LatestTranscriptId((id) => this.position(id) ?? -1)
+  /** Operator text per prompt item, parsed once at ingest and never re-parsed on read. */
+  private readonly handoffOperatorText = new Map<string, string | undefined>()
+  private readonly handoffMarkedAnswers = new Set<string>()
+  /** Identity of the published pair. Compared by reference: a re-filed item
+   *  version swaps its frozen reference, so the pair reforms exactly when
+   *  its content can have changed — and unrelated frames keep it quiet. */
+  private handoffPairIds:
+    | {
+        prompt: TranscriptItem
+        answer: TranscriptItem | undefined
+        legacy: boolean
+        operatorText: string | undefined
+      }
+    | undefined
   private readonly trackEchoes: boolean
   private readonly trackRecordedTime: boolean
 
@@ -91,25 +121,7 @@ export class TranscriptLog {
     this.pageLimit = options.pageLimit ?? 400
     this.trackEchoes = options.questions?.includes('userEcho') ?? true
     this.trackRecordedTime = options.questions?.includes('latestRecordedAt') ?? true
-    makeObservable<this, 'patch'>(this, {
-      ids: observableShallow,
-      byId: observableShallow,
-      latestOperatorPrompt: observable,
-      pendingQuestion: observableRef,
-      latestRecordedAt: observable,
-      head: observable,
-      tail: observable,
-      hasMoreOlder: observable,
-      loadingOlder: observable,
-      initialLoaded: observable,
-      subscriptionHealthy: observable,
-      freshness: observable,
-      offlineAsOf: observable,
-      offlineMachineName: observable,
-      merge: action,
-      patch: action,
-      markRendered: action,
-    })
+
     // Seed before start() and before any network read or first render.
     const cached = options.cache?.read(options.sessionId)
     if (cached?.items.length) this.patch({ items: cached.items, freshness: 'checking' })
@@ -121,7 +133,7 @@ export class TranscriptLog {
 
   /** Materialization seam for the existing transcript worker. Rows observe byId. */
   get items(): TranscriptItem[] {
-    return this.orderedItems
+    return (this.snapshotItems ??= this.orderedItems.slice())
   }
 
   getItem(id: string | undefined): TranscriptItem | undefined {
@@ -129,7 +141,8 @@ export class TranscriptLog {
   }
 
   position(id: string): number | undefined {
-    return this.itemPositions.get(id)
+    const rank = this.itemPositions.get(id)
+    return rank === undefined ? undefined : rank + this.positionOffset
   }
 
   hasUserEcho(text: string, paths: readonly string[] = []): boolean {
@@ -174,6 +187,43 @@ export class TranscriptLog {
       if (next) this.userEchoes.set(item.id, next)
       else this.userEchoes.delete(item.id)
     }
+    this.fileHandoffFacts(item)
+  }
+
+  /** Handoff prompt/answer predicates per ingested item version (POD-5652).
+   *
+   *  The prompt predicate mirrors `isOperatorPrompt`: user role, no
+   *  interrupt, non-blank operator text after one envelope parse. The parse
+   *  runs once here per ingested item and its result is retained; pair reads
+   *  never re-parse. Answer tracking mirrors `pairLatestPromptAndAnswer`: a
+   *  marked final answer wins, else the trailing non-blank assistant turn
+   *  when no marker is held anywhere.
+   */
+  private fileHandoffFacts(item: TranscriptItem): void {
+    let prompt = false
+    if (item.role === 'user' && item.event !== 'interrupt' && item.text.trim().length > 0) {
+      const machineSeed =
+        this.options.collapseMachineContext === true && MACHINE_CONTEXT_RE.test(item.text)
+      if (!machineSeed) {
+        const operatorText = parseEnvelopeBatch(item.text)?.operatorText
+        prompt = operatorText === undefined || operatorText !== ''
+        if (prompt) this.handoffOperatorText.set(item.id, operatorText)
+        else this.handoffOperatorText.delete(item.id)
+      } else {
+        this.handoffOperatorText.delete(item.id)
+      }
+    } else {
+      this.handoffOperatorText.delete(item.id)
+    }
+    this.handoffPrompts.set(item.id, prompt)
+    const marked = item.answer === true
+    if (marked) this.handoffMarkedAnswers.add(item.id)
+    else this.handoffMarkedAnswers.delete(item.id)
+    this.handoffAnswers.set(item.id, marked)
+    this.handoffAssistants.set(
+      item.id,
+      item.role === 'assistant' && item.text.trim().length > 0,
+    )
   }
 
   async start(): Promise<void> {
@@ -198,11 +248,11 @@ export class TranscriptLog {
       if (!this.accepts(generation, serial)) return
       const fallback = this.options.cache?.read(this.options.sessionId)
       this.patch({
-        ...(this.items.length === 0 && fallback ? { items: fallback.items } : {}),
+        ...(this.orderedItems.length === 0 && fallback ? { items: fallback.items } : {}),
         hasMoreOlder: false,
         initialLoaded: true,
         subscriptionHealthy: false,
-        freshness: this.items.length > 0 || fallback ? 'saved' : null,
+        freshness: this.orderedItems.length > 0 || fallback ? 'saved' : null,
         offlineAsOf: fallback?.savedAt ?? null,
       })
       this.attachSubscription(undefined)
@@ -219,7 +269,7 @@ export class TranscriptLog {
     // controller first) takes the row as of its completion instead, rather
     // than paying a second read on every mount.
     const signal = this.activity?.signal
-    if (options.disclose && this.items.length > 0) this.patch({ freshness: 'checking' })
+    if (options.disclose && this.orderedItems.length > 0) this.patch({ freshness: 'checking' })
     try {
       const page = await this.options.source.read({
         sessionId: this.options.sessionId,
@@ -230,20 +280,12 @@ export class TranscriptLog {
       const retainHistory =
         !page.reset &&
         this.initialLoaded &&
-        this.items.length > 0 &&
+        this.orderedItems.length > 0 &&
         this.options.retainHistory?.() === true
       if (!retainHistory) this.windowEpoch += 1
       this.reconciledSignal = signal ?? this.activity?.signal ?? null
       if (!retainHistory) this.pagedBack = false
-      const reconciled = page.reset
-        ? mergeTranscriptFrame([], page.items)
-        : retainHistory
-          ? mergeTranscriptFrame(this.items, page.items)
-          : reconcileTranscriptSnapshot(this.items, page.items, page.items.at(-1)?.cursor)
-      const bounded = this.boundFollowingWindow(reconciled)
-      const items = sameTranscriptItems(this.items, bounded.items) ? this.items : bounded.items
-      this.patch({
-        items,
+      const status: Partial<TranscriptState> = {
         head: retainHistory ? (this.head ?? page.head) : page.head,
         tail: page.tail,
         hasMoreOlder: retainHistory ? this.hasMoreOlder : page.hasMore,
@@ -253,9 +295,20 @@ export class TranscriptLog {
         freshness: this.freshness === null ? null : page.items.length > 0 ? 'rendering' : 'saved',
         offlineAsOf: null,
         offlineMachineName: page.offline?.machineName ?? null,
-        ...bounded.paging,
-      })
-      if (items.length > 0) this.options.cache?.write(this.options.sessionId, items)
+      }
+      if (retainHistory) {
+        this.applyFrame(page.items, status)
+      } else {
+        const reconciled = page.reset
+          ? mergeTranscriptFrame([], page.items)
+          : reconcileTranscriptSnapshot(this.orderedItems, page.items, page.items.at(-1)?.cursor)
+        const bounded = this.boundFollowingWindow(reconciled)
+        const items = sameTranscriptItems(this.orderedItems, bounded.items)
+          ? this.orderedItems
+          : bounded.items
+        this.patch({ items, ...status, ...bounded.paging })
+        if (items.length > 0) this.writeCache()
+      }
       // Stream catch-up anchors on the newest NATIVE item cursor (POD-4300:
       // page head/tail live in history-cursor space and never match the
       // server's replay buffer). An empty page has no native cursor, so fall
@@ -265,7 +318,7 @@ export class TranscriptLog {
       this.scheduleSettle()
       return true
     } catch (error) {
-      if (this.accepts(generation, serial) && this.items.length > 0) {
+      if (this.accepts(generation, serial) && this.orderedItems.length > 0) {
         this.patch({ freshness: 'saved' })
       }
       throw error
@@ -276,7 +329,7 @@ export class TranscriptLog {
     if (this.disposed) return false
     const generation = this.generation
     const serial = ++this.readSerial
-    if (options.disclose && this.items.length > 0) this.patch({ freshness: 'checking' })
+    if (options.disclose && this.orderedItems.length > 0) this.patch({ freshness: 'checking' })
     let page: TranscriptPage
     try {
       page = await this.options.source.read({
@@ -285,7 +338,7 @@ export class TranscriptLog {
         limit: 1,
       })
     } catch (error) {
-      if (this.accepts(generation, serial) && this.items.length > 0) {
+      if (this.accepts(generation, serial) && this.orderedItems.length > 0) {
         this.patch({ freshness: 'saved' })
       }
       throw error
@@ -297,11 +350,10 @@ export class TranscriptLog {
     }
     const remote = page.items.at(-1)
     if (!remote) {
-      if (this.items.length > 0) this.patch({ freshness: 'saved' })
+      if (this.orderedItems.length > 0) this.patch({ freshness: 'saved' })
       return true
     }
-    const position = this.itemPositions.get(remote.id)
-    const held = position === undefined ? undefined : this.items[position]
+    const held = this.byId.get(remote.id)
     if (held && sameTranscriptItem(held, remote)) {
       if (this.freshness !== null) this.patch({ freshness: null })
       return true
@@ -331,25 +383,25 @@ export class TranscriptLog {
         this.pagedBack = true
         const items = mergeTranscriptFrame([], page.items)
         this.patch({ items, head: page.head, tail: page.tail, hasMoreOlder: page.hasMore })
-        this.options.cache?.write(this.options.sessionId, items)
+        this.writeCache()
         return true
       }
-      const fresh = freshOlderTranscriptPage(page.items, this.items)
+      const fresh = freshOlderTranscriptPage(page.items, this.orderedItems, this.itemPositions)
       if (fresh.length > 0) this.pagedBack = true
-      const items = fresh.length > 0 ? [...fresh, ...this.items] : this.items
       const head = page.head ?? fresh[0]?.cursor ?? anchor
-      this.patch({
-        items,
+      const status = {
         head,
         hasMoreOlder: page.items.length > 0 && fresh.length === 0 ? false : page.hasMore,
-      })
+      }
+      if (fresh.length > 0) this.prepend(fresh, status)
+      else this.patch(status)
       return fresh.length > 0
     } finally {
       if (!this.disposed && generation === this.generation) this.patch({ loadingOlder: false })
     }
   }
 
-  markRendered(): void {
+  @action markRendered(): void {
     if (this.freshness === 'rendering') this.patch({ freshness: null })
   }
 
@@ -473,7 +525,7 @@ export class TranscriptLog {
     )
   }
 
-  merge(frame: TranscriptItem[], meta: { reset: boolean } = { reset: false }): void {
+  @action merge(frame: TranscriptItem[], meta: { reset: boolean } = { reset: false }): void {
     if (this.disposed) return
     if (meta.reset) {
       this.windowEpoch += 1
@@ -490,27 +542,210 @@ export class TranscriptLog {
         subscriptionHealthy: false,
         ...bounded.paging,
       })
-      this.options.cache?.write(this.options.sessionId, items)
+      this.writeCache()
       void this.refresh({ disclose: true }).catch(() => {})
       return
     }
-    const merged = mergeIndexedTranscriptFrame(this.items, frame, this.itemPositions)
-    this.indexedItems = merged
-    if (merged === this.items) return
-    for (const item of frame) this.fileFacts(item)
-    const bounded = this.boundFollowingWindow(merged)
-    const items = bounded.items
-    const tail = items.at(-1)?.cursor ?? this.tail
-    this.patch(
-      {
-        items,
-        ...(tail === undefined ? {} : { tail }),
-        freshness: this.freshness === null ? null : 'rendering',
-        ...bounded.paging,
-      },
-      frame,
+    this.applyFrame(frame)
+  }
+
+  @action private applyFrame(frame: readonly TranscriptItem[], status?: Partial<TranscriptState>): void {
+    const changed: TranscriptItem[] = []
+    const added: TranscriptItem[] = []
+    const insertions: TranscriptGraphInsertion[] = []
+    // The source action owns mutable order; immutable array snapshots are
+    // materialized only by a reader that actually requests the whole window.
+    for (const item of new Map(frame.map((item) => [item.id, item])).values()) {
+      const position = this.position(item.id)
+      if (position !== undefined) {
+        if (sameTranscriptItem(this.orderedItems[position]!, item)) continue
+        this.orderedItems[position] = item
+      } else {
+        const insertion = cursorInsertionIndex(this.orderedItems, item)
+        const at = insertion < 0 ? this.orderedItems.length : insertion
+        insertions.push({ id: item.id, before: this.ids[at] })
+        this.orderedItems.splice(at, 0, item)
+        this.ids.splice(at, 0, item.id)
+        for (let index = at; index < this.orderedItems.length; index++)
+          this.itemPositions.set(this.orderedItems[index]!.id, index - this.positionOffset)
+        added.push(item)
+      }
+      const frozen = freezePlain(item)
+      this.byId.set(item.id, frozen)
+      this.fileFacts(frozen)
+      changed.push(frozen)
+    }
+    if (changed.length === 0) {
+      if (status) {
+        this.patch(status)
+        if (status.freshness === 'rendering') this.publishChanges([], [], false, false)
+        if (this.orderedItems.length > 0) this.writeCache()
+      }
+      return
+    }
+    this.snapshotItems = undefined
+    const retainHistory = this.options.retainHistory ? this.options.retainHistory() : this.pagedBack
+    const limit = this.initialLimit * 2
+    let trimmed = false
+    const removed: string[] = []
+    if (!retainHistory && !this.loadingOlder && this.orderedItems.length > limit) {
+      const drop = this.orderedItems.length - limit
+      const head = this.orderedItems[drop]?.cursor
+      if (head) {
+        for (const item of this.orderedItems.splice(0, drop)) {
+          removed.push(item.id)
+          this.removeFacts(item.id)
+        }
+        this.positionOffset -= drop
+        this.ids.splice(0, drop)
+        this.head = head
+        this.hasMoreOlder = true
+        trimmed = true
+      }
+    }
+    this.tail = this.orderedItems.at(-1)?.cursor ?? this.tail
+    this.freshness = this.freshness === null ? null : 'rendering'
+    if (status) this.patch(status)
+    this.publishChanges(
+      changed.filter((item) => this.byId.has(item.id)),
+      added.filter((item) => this.byId.has(item.id)),
+      false,
+      added.length > 0 || trimmed,
+      insertions.filter(insertion => this.byId.has(insertion.id)),
+      removed,
     )
-    this.options.cache?.write(this.options.sessionId, items)
+    this.writeCache()
+  }
+
+  private writeCache(): void {
+    const cache = this.options.cache
+    if (!cache) return
+    cache.write(
+      this.sessionId,
+      cache.maxItems === undefined
+        ? this.items
+        : this.orderedItems.slice(Math.max(0, this.orderedItems.length - cache.maxItems)),
+    )
+  }
+
+  private removeFacts(id: string): void {
+    this.userItems.set(id, false)
+    this.userPrompts.set(id, false)
+    this.questions.set(id, false)
+    this.handoffPrompts.set(id, false)
+    this.handoffAnswers.set(id, false)
+    this.handoffAssistants.set(id, false)
+    this.handoffOperatorText.delete(id)
+    this.handoffMarkedAnswers.delete(id)
+    this.recordedItems.set(id, false)
+    this.recordedAt.delete(id)
+    const echo = this.userEchoes.get(id)
+    this.moveEchoCount(this.userTexts, echo?.text, undefined)
+    this.moveEchoCount(this.userPaths, echo?.paths, undefined)
+    this.userEchoes.delete(id)
+    this.byId.delete(id)
+    this.itemPositions.delete(id)
+  }
+
+  private publishChanges(
+    changed: readonly TranscriptItem[],
+    added: readonly TranscriptItem[],
+    rebuild: boolean,
+    orderChanged = rebuild,
+    insertions?: readonly TranscriptGraphInsertion[],
+    removed?: readonly string[],
+  ): void {
+    this.latestOperatorPrompt = this.getItem(this.userPrompts.latest())?.text ?? null
+    const question = this.getItem(this.questions.latest())
+    this.pendingQuestion = question && !question.toolResult ? question : null
+    this.maintainHandoffPair()
+    const recorded = this.recordedItems.latest()
+    this.latestRecordedAt = recorded === undefined ? null : (this.recordedAt.get(recorded) ?? null)
+    this.latestUserId = this.userItems.latest() ?? null
+    this.options.onChange?.({ changed, added, rebuild, orderChanged, insertions, removed })
+  }
+
+  /** Recompute the handoff pair from retained per-item facts (POD-5652).
+   *
+   *  Tracker heads plus point lookups only: no scan of held rows, no
+   *  re-parse. The published reference is replaced only when the pair's
+   *  identity changes, so frames that cannot move the pair cost a key
+   *  compare and keep every observer quiet.
+   */
+  private maintainHandoffPair(): void {
+    const promptId = this.handoffPrompts.latest()
+    const prompt = promptId === undefined ? undefined : this.getItem(promptId)
+    if (prompt === undefined || promptId === undefined) {
+      this.handoffPairIds = undefined
+      if (this.latestHandoffPair !== null) this.latestHandoffPair = null
+      return
+    }
+    const promptPos = this.position(promptId)
+    let answer: TranscriptItem | undefined
+    let legacy = false
+    if (promptPos !== undefined) {
+      const markedId = this.handoffAnswers.latest()
+      if (markedId !== undefined) {
+        const markedPos = this.position(markedId)
+        if (markedPos !== undefined && markedPos > promptPos) {
+          answer = this.getItem(markedId)
+        }
+      }
+      if (answer === undefined && this.handoffMarkedAnswers.size === 0) {
+        const assistantId = this.handoffAssistants.latest()
+        if (assistantId !== undefined) {
+          const assistantPos = this.position(assistantId)
+          if (assistantPos !== undefined && assistantPos > promptPos) {
+            answer = this.getItem(assistantId)
+            legacy = answer !== undefined
+          }
+        }
+      }
+    }
+    const operatorText = this.handoffOperatorText.get(promptId)
+    const prev = this.handoffPairIds
+    if (
+      prev &&
+      prev.prompt === prompt &&
+      prev.answer === answer &&
+      prev.legacy === legacy &&
+      prev.operatorText === operatorText
+    ) {
+      return
+    }
+    this.handoffPairIds = { prompt, answer, legacy, operatorText }
+    const itemKey = (item: TranscriptItem): string => item.cursor ?? item.id
+    this.latestHandoffPair = {
+      sessionId: this.sessionId,
+      prompt: {
+        item: operatorText === undefined ? prompt : { ...prompt, text: operatorText },
+        anchor: { sessionId: this.sessionId, itemKey: itemKey(prompt) },
+      },
+      ...(answer
+        ? {
+            answer: {
+              item: answer,
+              anchor: { sessionId: this.sessionId, itemKey: itemKey(answer) },
+              legacy,
+            },
+          }
+        : {}),
+    }
+  }
+
+  @action private prepend(fresh: TranscriptItem[], status: Partial<TranscriptState>): void {
+    const before = this.ids[0]
+    this.positionOffset += fresh.length
+    this.orderedItems.unshift(...fresh)
+    this.snapshotItems = undefined
+    fresh.forEach((item, index) => {
+      this.itemPositions.set(item.id, index - this.positionOffset)
+      this.byId.set(item.id, freezePlain(item))
+      this.fileFacts(item)
+    })
+    this.ids.splice(0, 0, ...fresh.map((item) => item.id))
+    this.patch(status)
+    this.publishChanges(fresh, fresh, false, true, fresh.map(item => ({ id: item.id, before })))
   }
 
   private boundFollowingWindow(items: TranscriptItem[]): {
@@ -528,53 +763,53 @@ export class TranscriptLog {
     return { items: tail, paging: { head: tail[0].cursor, hasMoreOlder: true } }
   }
 
-  private patch(patch: Partial<TranscriptState>, frame?: readonly TranscriptItem[]): void {
+  @action private patch(patch: Partial<TranscriptState>): void {
     const next = patch.items
     let change: TranscriptChange | undefined
     if (next && next !== this.orderedItems) {
-      const rebuild = next !== this.indexedItems
-      const changed = rebuild
-        ? next
-        : [...new Map((frame ?? next).map((item) => [item.id, item])).values()]
+      const changed = next
       const added = changed.filter((item) => !this.byId.has(item.id))
-      if (rebuild) {
-        this.itemPositions.clear()
-        this.userPrompts.clear()
-        this.userItems.clear()
-        this.questions.clear()
-        this.recordedAt.clear()
-        this.recordedItems.clear()
-        this.userEchoes.clear()
-        this.userTexts.clear()
-        this.userPaths.clear()
-        const retained = new Set(next.map((item) => item.id))
-        for (const id of this.byId.keys()) if (!retained.has(id)) this.byId.delete(id)
-        next.forEach((item, index) => {
-          this.itemPositions.set(item.id, index)
-          this.fileFacts(item)
-        })
-        this.indexedItems = next
-      }
+      this.itemPositions.clear()
+      this.positionOffset = 0
+      this.userPrompts.clear()
+      this.userItems.clear()
+      this.questions.clear()
+      this.handoffPrompts.clear()
+      this.handoffAnswers.clear()
+      this.handoffAssistants.clear()
+      this.handoffOperatorText.clear()
+      this.handoffMarkedAnswers.clear()
+      this.recordedAt.clear()
+      this.recordedItems.clear()
+      this.userEchoes.clear()
+      this.userTexts.clear()
+      this.userPaths.clear()
+      const retained = new Set(next.map((item) => item.id))
+      for (const id of this.byId.keys()) if (!retained.has(id)) this.byId.delete(id)
+      next.forEach((item, index) => {
+        this.itemPositions.set(item.id, index)
+        this.fileFacts(item)
+      })
       for (const item of changed) {
         freezePlain(item)
         const held = this.byId.get(item.id)
         if (!held || !sameTranscriptItem(held, item)) this.byId.set(item.id, freezePlain(item))
       }
-      if (rebuild || next.length !== this.orderedItems.length) {
-        const ids = next.map((item) => item.id)
-        if (ids.length !== this.ids.length || ids.some((id, index) => this.ids[index] !== id))
-          this.ids.replace(ids)
-      }
-      this.orderedItems = next
+      const ids = next.map((item) => item.id)
+      if (ids.length !== this.ids.length || ids.some((id, index) => this.ids[index] !== id))
+        this.ids.replace(ids)
+      this.orderedItems = next.slice()
+      this.snapshotItems = next
       this.latestOperatorPrompt = this.getItem(this.userPrompts.latest())?.text ?? null
       const question = this.getItem(this.questions.latest())
       this.pendingQuestion = question && !question.toolResult ? question : null
+      this.maintainHandoffPair()
       const recorded = this.recordedItems.latest()
       this.latestRecordedAt =
         recorded === undefined ? null : (this.recordedAt.get(recorded) ?? null)
       this.latestUserId = this.userItems.latest() ?? null
       // The owning conversation retires sends inside this same action.
-      change = { changed, added, rebuild }
+      change = { changed, added, rebuild: true, orderChanged: true }
     }
     const { items: _items, sessionId: _sessionId, ...status } = patch
     Object.assign(this, status)

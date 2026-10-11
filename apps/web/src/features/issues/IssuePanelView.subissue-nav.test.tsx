@@ -81,18 +81,23 @@ const FINISHED = makeIssue({
 // than the mock below.
 vi.mock('@/lib/use-model-catalog', () => ({ useModelCatalog: () => ({}) }))
 
+// A provider retains one API object; history view dependencies do too.
+const trpc = {
+  issues: {
+    comments: { query: vi.fn(async () => []) },
+    events: { query: vi.fn(async () => []) },
+    mailInbox: { mutate: vi.fn(async () => []) },
+  },
+}
+
 vi.mock('@/app/store', () => {
+  let fixture: unknown
   const state = () =>
-    ({
-      trpc: {
-        issues: {
-          comments: { query: vi.fn(async () => []) },
-          events: { query: vi.fn(async () => []) },
-        },
-      },
+    (fixture ??= {
+      trpc,
       httpOrigin: '',
       openFileInWorktree: vi.fn(),
-      uiState: { get: () => null, set: vi.fn() },
+      uiState: { get: () => null, set: vi.fn(), subscribe: () => () => {} },
       issues: [PARENT, CHILD, RELATED, EMPTY_DRAFT, FINISHED],
       sessions: [CHILD_SESSION],
       machines: [],

@@ -12,10 +12,20 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 
-def fixture_noise(message):
+PHONE_WEB_ANIMATION_WARNING = (
+    'warning: Animated: `useNativeDriver` is not supported because the native animated module is missing. '
+    'Falling back to JS-based animation. To resolve this, add `RCTAnimation` module to this app, '
+    'or remove `useNativeDriver`. Make sure to run `bundle exec pod install` first. '
+    'Read more about autolinking: https://github.com/react-native-community/cli/blob/master/docs/autolinking.md'
+)
+
+
+def fixture_noise(message, surface='web'):
     # Both fixtures deliberately block service workers. The PWA wrapper logs
     # the resulting registration rejection; it is retained in the raw ledger.
-    return message == 'warning: Service Worker registration blocked by Playwright' or (
+    # The phone web build has no native animation module. React Native emits
+    # this exact warning and uses its normal JS fallback; keep it in evidence.
+    return (surface == 'phone' and message == PHONE_WEB_ANIMATION_WARNING) or message == 'warning: Service Worker registration blocked by Playwright' or (
         message.startswith('error: ')
         and 'ERROR web:sw service worker registration failed available=true' in message
         and "Cannot read properties of undefined (reading 'waiting')" in message
@@ -36,6 +46,11 @@ def aborted_rpc_outside_cold(message, windows):
     return True
 
 
+# POD-5594: the phone surface draws the Work tab; a cell names the two-axis
+# startup corpus. Both arms must match surface, scale and cell (provenance).
+BOUNDARIES = {'web': 'sidebar-issue-row', 'phone': 'phone-issue-row'}
+
+
 def cold_samples(paths):
     samples = []
     provenance = []
@@ -45,15 +60,15 @@ def cold_samples(paths):
         run = json.loads(Path(path).read_text())
         if run.get('status') != 'complete' or run.get('controlOnly') or run.get('variants') or run.get('diagnostic'):
             raise ValueError(f'{path}: incomplete or diagnostic capture')
-        if run.get('host') != 'flatblock' or run.get('surface') != 'web' or run.get('scale') != 1:
-            raise ValueError(f'{path}: expected matched flatblock web 1x')
-        if run.get('startupBoundary') != 'sidebar-issue-row':
-            raise ValueError(f'{path}: startup must paint a visible sidebar issue row')
+        if run.get('host') != 'flatblock' or run.get('surface') not in BOUNDARIES:
+            raise ValueError(f'{path}: expected a flatblock web or phone capture')
+        if run.get('startupBoundary') != BOUNDARIES[run['surface']]:
+            raise ValueError(f'{path}: startup must paint a visible {BOUNDARIES[run["surface"]]}')
         cold_windows = [(row['startedAt'], row['inputToPaintMs']) for row in run['actions']
                         if row['action'] == 'app-cold-start' and not row.get('profiled')]
         unexpected = []
         for message in run.get('errors', []):
-            if fixture_noise(message):
+            if fixture_noise(message, run['surface']):
                 continue
             # Navigation aborts the preceding document's pending boot RPCs.
             # A warning outside every cold measurement is not cold evidence.
@@ -77,7 +92,8 @@ def cold_samples(paths):
         if max(count.get('issue', 0), count.get('issueProjection', 0)) < expected['syntheticIssues'] or count.get('session', 0) < expected['syntheticSessions']:
             raise ValueError(f'{path}: complete corpus did not hydrate')
         provenance.append((run['semanticSha256'], run['browser'], run.get('httpCache'),
-                           run['lease']['cohort'], run['harnessSha256']))
+                           run['lease']['cohort'], run['harnessSha256'],
+                           run['surface'], run.get('scale'), run.get('cell')))
         for row in run['actions']:
             if row['action'] != 'app-cold-start' or row.get('profiled'):
                 continue
@@ -99,7 +115,7 @@ def compare(old_paths, candidate_paths, max_ms=2500):
     old, old_provenance = cold_samples(old_paths)
     candidate, candidate_provenance = cold_samples(candidate_paths)
     if old_provenance != candidate_provenance:
-        raise ValueError('OLD and candidate must use the same corpus, Chromium, collector and paired lease')
+        raise ValueError('OLD and candidate must use the same corpus, surface, Chromium, collector and paired lease')
     old_median = statistics.median(old)
     candidate_median = statistics.median(candidate)
     return {
@@ -112,6 +128,7 @@ def compare(old_paths, candidate_paths, max_ms=2500):
         'oldMaxMs': max(old), 'candidateMaxMs': max(candidate),
         'semanticSha256': old_provenance[0], 'browser': old_provenance[1],
         'cohort': old_provenance[3], 'collectorSha256': old_provenance[4],
+        'surface': old_provenance[5], 'scale': old_provenance[6], 'cell': old_provenance[7],
     }
 
 

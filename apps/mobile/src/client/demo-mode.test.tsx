@@ -66,8 +66,8 @@ function DemoProbe() {
 
 function readRowCount(pool: MobxPool) {
   return mobileWorkView(pool)
-    .sections()
-    .sections.reduce((count, section) => count + section.data.length, 0)
+    .mobileSections()
+    .sectionKeys.map(key => mobileWorkView(pool).mobileSections().section(key)).reduce((count, section) => count + section.data.length, 0)
 }
 
 async function mountDemo() {

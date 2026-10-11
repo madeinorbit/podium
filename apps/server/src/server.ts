@@ -1,6 +1,6 @@
 import { bootStage } from './boot-timing'
 import { readNewestTargetPromotionMetadata } from './modules/server-transfer/target-status'
-import { completePreauthorizedSetup } from './setup-enrollment'
+import { adoptLegacyHostMachine, completePreauthorizedSetup } from './setup-enrollment'
 import { requestParentEnrollment } from '@podium/runtime/parent-control'
 import { loadSupervisorState } from '@podium/runtime/machine-supervisor'
 import { readLegacyInstancePasswordHash, deleteLegacyInstancePasswordFile, hashPassword } from '@podium/runtime/auth-store'
@@ -118,11 +118,12 @@ import { adoptStagedFirstAdminPassword, applyEnvFirstAdminPassword } from './fir
 import { IssueToolProvider } from './issue-mcp'
 import { registerMcpRoute } from './mcp-route'
 import { MobilePairingManager } from './mobile-pairing'
-import { registerMobilePairingRoutes } from './mobile-pairing-route'
+import { clientAddressForRequest, registerMobilePairingRoutes } from './mobile-pairing-route'
 import { connectClient } from './modules/connect/client'
 import { ConnectPublisher } from './modules/connect/publisher'
 import { controlSocketHandler } from './control-socket'
 import { applyPublicUrl } from '@podium/runtime/setup'
+import { TunnelHealthStore } from './tunnel-health'
 import { listenUserSocket, serverControlSocketPath } from '@podium/runtime/user-socket'
 import { registerMaintenanceRoute } from './modules/maintenance/route'
 import { MaintenanceService } from './modules/maintenance/service'
@@ -197,6 +198,7 @@ import {
   servedWebSourceDigest,
 } from './web-bundle-stamp'
 import { registerWellKnownRoute } from './well-known-route'
+import { registerLocateProofRoute } from './locate-proof-route'
 
 const log = createLogger('server:http')
 // Separate namespaces so an operator can turn the loop profiler up
@@ -340,6 +342,12 @@ export function registerVersionRoute(
      * id; an old caller passing only the id answers exactly as before.
      */
     installationPublicKey?: string
+    /**
+     * The Connect link that always lands on this server (POD-5921), while
+     * Connect publishing is on. Public like the id it is built from; `podium
+     * status` and setup print it for the operator to bookmark.
+     */
+    stableLink?: () => string | undefined
     /**
      * The grade of the visibility policy this server actually runs (POD-376).
      * ON THE PRE-BOOT PROBE, and that placement is the decision. The client must
@@ -509,6 +517,7 @@ export function registerVersionRoute(
         ? { installationPublicKey: deps.installationPublicKey }
         : {}),
       ...(deps.appUrl?.() ? { appUrl: deps.appUrl() } : {}),
+      ...(deps.stableLink?.() ? { stableLink: deps.stableLink() } : {}),
       feedScoping: deps.visibilityGrade?.() ?? 'device-unscoped',
       daemonConnected,
       components,
@@ -659,16 +668,22 @@ export async function startServer(
   // Keeps Connect's record of where this server is reachable current. Started
   // once the listener is up (below); reads PODIUM_CONNECT and the public URL
   // per tick, so both land without a restart. The base URL is a boot fact.
+  // The address this server claims: what the Connect publisher sends and what
+  // the locate proof signs over (POD-5921) — one reader, so the two never differ.
+  const claimedPublicUrl = (): string | undefined =>
+    serverMoveDataPlaneDeferred ? undefined : resolvePublicUrl(loadConfig(), process.env)
+  const tunnelHealth = new TunnelHealthStore()
+  const readTunnelHealth = () => tunnelHealth.read(claimedPublicUrl())
   const connectPublisher = new ConnectPublisher({
     client: connectClient({
       baseUrl: resolveConnectBaseUrl(config, process.env),
       identity: () => installation,
     }),
     identity: () => installation,
-    publicUrl: () =>
-      serverMoveDataPlaneDeferred ? undefined : resolvePublicUrl(loadConfig(), process.env),
+    publicUrl: claimedPublicUrl,
     enabled: () => store.settings.resolve('connectEnabled').value,
     log: createLogger('server:connect'),
+    baseUrl: resolveConnectBaseUrl(config, process.env),
   })
   const updateSigningKey = readOrCreateUpdateSigningKey(stateDir(), {
     allowCreate: !recoveryOnly && (await store.machines.listMachines()).length === 0,
@@ -813,6 +828,8 @@ export async function startServer(
       const stagedHash = readLegacyInstancePasswordHash()
       const passwordHash = stagedHash ?? (process.env.PODIUM_PASSWORD ? await hashPassword(process.env.PODIUM_PASSWORD) : undefined)
       const receipt = await completePreauthorizedSetup(store, installation.installationId, setupRequest, passwordHash)
+        // A host upgraded from 0.1.0 staged this request to re-key its legacy row (POD-5931).
+        ?? await adoptLegacyHostMachine(store, installation.installationId, setupRequest)
       if (receipt) {
         // Credential activation and enrollment committed together. Files and parent RPC happen afterwards.
         if (stagedHash && receipt.actor && (await store.users.credentialFor(receipt.actor))?.passwordHash === stagedHash) deleteLegacyInstancePasswordFile()
@@ -845,10 +862,13 @@ export async function startServer(
   // parked, not discarded: `reportParkedUpstreamMutations` is the operator-visible
   // half of that (ADR 5 D8: "silent discard of poison/pending work is forbidden").
   if (!recoveryOnly) await reportParkedUpstreamMutations(store.sync, store.events)
-  // Opt-in telemetry [spec:SP-f933]. The server is the sole emitter (D10).
-  // Wiring is unconditional and consent is read fresh per record/flush (D4/D9),
-  // so this collects NOTHING until a tier is explicitly on — and takes effect
-  // without a restart when it is.
+  // Telemetry [spec:SP-f933]. The server is the sole emitter (D10). Usage is on
+  // unless turned off, crash is off unless turned on (POD-5922). Wiring is
+  // unconditional and consent is read fresh per record/flush (D4/D9), so a tier
+  // that is off collects NOTHING, and a change takes effect without a restart.
+  // The install id is minted here, once, when a tier is on by default (never on
+  // a query-only recovery boot); a failure must never stop the server booting.
+  if (!recoveryOnly) await store.settings.ensureTelemetryIdentity().catch(() => false)
   let telemetryMachineCount = (await registry.modules.machines.listMachines()).length
   const refreshTelemetryMachineCount = (): void => {
     void registry.modules.machines
@@ -1405,6 +1425,15 @@ export async function startServer(
       ...resolveConnectProbeKeys(loadConfig(), process.env),
     ],
   })
+  // The locate proof (POD-5921): a client that found this address through
+  // Connect checks it is this installation before it reconnects here. Public,
+  // wildcard-CORS, rate-limited; beside the reachability answer, before auth.
+  registerLocateProofRoute(app, {
+    identity: () => installation,
+    publicUrl: claimedPublicUrl,
+    clientAddress: (request) =>
+      clientAddressForRequest(request, requestPeerAddresses.get(request), trustedProxyHops),
+  })
   devPublisher.registerRoute(app)
   let janitorHost: Awaited<ReturnType<typeof import('./janitor-host').startJanitorHost>> | undefined
   let syncWorker: SyncWorkerClient | undefined
@@ -1432,6 +1461,7 @@ export async function startServer(
     instanceId,
     installationId: installation.installationId,
     installationPublicKey,
+    stableLink: () => connectPublisher.stableLink(),
     appUrl: () => resolveAppUrl(loadConfig(), process.env),
     appVersion: () => appVersion,
     sourceDigest: serverBuildSourceDigest,
@@ -1840,6 +1870,7 @@ export async function startServer(
           // that is not activation-pending, so it never becomes a bounce lever.
           readiness,
           connect: connectPublisher,
+          tunnelHealth: readTunnelHealth,
           // The web build is the server's own step now, not a systemd unit to
           // restart (POD-1985) — but the context shape is unchanged, so the
           // Update panel's "the website is behind" path still just calls this.
@@ -1928,11 +1959,12 @@ export async function startServer(
     if (bundle) log.warn(bundle, { webDir })
   }
 
-  // If we're reachable off-box but no login password is set, the data plane is wide open
-  // to anyone who can route to this host. Surface that loudly rather than failing silently.
+  // Reachable off-box with no login password: open mode serves this machine only
+  // (isHostLocalRequest), so every other device is refused. Say so, rather than leave an
+  // operator wondering why nothing else can log in.
   if (!isLoopbackHost(host) && !(await credentialsRequired())) {
     log.warn(
-      'server is network-reachable with NO login required — anyone who can reach this host can control your agents and shell; set a password in setup, or bind to 127.0.0.1',
+      'server is network-reachable but has no login password, so only this machine can use it; set one with `podium setup`',
       { host },
     )
   }
@@ -2470,10 +2502,38 @@ export async function startServer(
           : await listenUserSocket(
               serverControlSocketPath({ instanceId }),
               controlSocketHandler({
+                tunnelHealth: (report) => tunnelHealth.report(report),
+                diagnostics: () => ({
+                  connect: connectPublisher.diagnostics(),
+                  tunnelHealth: readTunnelHealth(),
+                }),
+                publishConnect: () => connectPublisher.republish(),
                 setPublicUrl: (url, opts) => {
                   const result = applyPublicUrl(url, opts)
                   if (result.ok && result.changed) connectPublisher.publicUrlChanged()
                   return result
+                },
+                // `podium setup` sets the first admin's password on the running server
+                // (POD-3274): auth.json is only read by a first boot.
+                loginPassword: {
+                  isSet: async () => {
+                    const admin = await store.users.earliestAdmin()
+                    if (!admin) return false
+                    const credential = await store.users.credentialFor(asUserId(admin.id))
+                    return credential?.source === 'per-user-scrypt' && !!credential.passwordHash
+                  },
+                  set: async (password) => {
+                    const admin = await store.users.earliestAdmin()
+                    if (!admin) return { ok: false, error: 'this instance has no admin account' }
+                    const userId = asUserId(admin.id)
+                    await store.users.setPasswordHash(
+                      userId,
+                      await hashPassword(password),
+                      new Date().toISOString(),
+                    )
+                    await registry.modules.machines.grantHostMachineIfUnowned(userId)
+                    return { ok: true }
+                  },
                 },
               }),
               'server control socket',

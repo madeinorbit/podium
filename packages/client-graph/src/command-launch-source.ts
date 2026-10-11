@@ -1,4 +1,9 @@
+import './requested-models'
+import { commandLaunchViews } from './command-launch-views'
+import { headerEntities } from './header-entities'
+import { omitGone } from './lookup'
 import type { PodiumClientApi } from '@podium/client-core/api'
+import { discoveryRepoId } from '@podium/client-core/engine'
 import type { ClientRuntime, Store } from '@podium/client-core/engine'
 import { machinePathKey } from '@podium/model'
 import { normalizeOriginUrl } from '@podium/model/browser'
@@ -55,6 +60,9 @@ export class CommandLaunchSource implements PoolSource<CommandEntity> {
     private readonly pool: MobxPool,
     runtime: ClientRuntime<PodiumClientApi>,
   ) {
+    // The optional source owns its reader registration. Startup consumers use
+    // the registry without pulling launcher derivations into the eager bundle.
+    commandLaunchViews(pool)
     this.catalog = computed(
       (): CommandLaunchRows['commandCatalog'] => ({
         repositories: this.orders.get('commandRepository') ?? [],
@@ -99,12 +107,13 @@ export class CommandLaunchSource implements PoolSource<CommandEntity> {
     }
     const machines = () => {
       if (this.disposed) return
+      this.pool.ingestLiveMachines(runtime.listIds('machines').map(id => ({ id, value: runtime.listRow('machines', id) })))
       runInAction(() =>
         this.replace(
           'commandMachine',
           runtime.listIds('machines').flatMap((id) => {
             const row = runtime.listRow('machines', id)
-            return row ? [[id, row] as const] : []
+            return row ? [[id, { id }] as const] : []
           }),
         ),
       )
@@ -130,7 +139,7 @@ export class CommandLaunchSource implements PoolSource<CommandEntity> {
             change.name,
             change.type === 'delete'
               ? undefined
-              : (pool.row('session', change.name) as object | undefined),
+              : (omitGone(pool.row('session', change.name)) as object | undefined),
           ),
         )
       }),
@@ -179,12 +188,13 @@ export class CommandLaunchSource implements PoolSource<CommandEntity> {
     const add = (index: Map<string, string[]>, key: string, value: string) =>
       index.set(key, [...(index.get(key) ?? []), value])
     for (const discovery of repos) {
-      const id = JSON.stringify([discovery.machineId ?? '', machinePathKey(discovery.path)])
+      const id = discoveryRepoId(discovery)
       const origin = normalizeOriginUrl(discovery.originUrl)
       const groupId =
         discovery.repoId ??
-        (origin || `__no_remote__:${discovery.machineId ?? ''}:${machinePathKey(discovery.path)}`)
-      scans.push([id, { ...discovery, groupId, linked: linked.has(machinePathKey(discovery.path)) }])
+        (origin || `local:${discovery.machineId ?? ''}:${machinePathKey(discovery.path)}`)
+      headerEntities(this.pool).apply([{ kind: 'repository', id, value: discovery }])
+      scans.push([id, { path: discovery.path, machineId: discovery.machineId, groupId, linked: linked.has(machinePathKey(discovery.path)) }])
       for (const root of [discovery.path, ...discovery.worktrees.map((tree) => tree.path)])
         add(repositoriesByRoot, root, id)
       if (linked.has(machinePathKey(discovery.path))) continue
@@ -201,11 +211,6 @@ export class CommandLaunchSource implements PoolSource<CommandEntity> {
           treeId,
           {
             path: tree.path,
-            ...(tree.branch !== undefined ? { branch: tree.branch } : {}),
-            repoPath: discovery.path,
-            isMain: tree.isMain,
-            ...(discovery.machineId ? { machineId: discovery.machineId } : {}),
-            ...(discovery.repoId ? { repoId: discovery.repoId } : {}),
             repositoryId: id,
             groupId,
           },
@@ -224,6 +229,10 @@ export class CommandLaunchSource implements PoolSource<CommandEntity> {
     }
     this.worktreesByPath = worktreesByPath
     this.repositoriesByRoot = repositoriesByRoot
+    const scanIds = scans.map(([id]) => id)
+    const currentIds = new Set(scanIds)
+    for (const id of this.orders.get('commandRepository') ?? []) if (!currentIds.has(id)) headerEntities(this.pool).apply([{ kind: 'repository', id, value: undefined }])
+    headerEntities(this.pool).order('repository', scanIds)
     this.replace('commandRepository', scans)
     this.replace('commandRepo', groups)
     this.replace('commandWorktree', trees)
@@ -231,7 +240,7 @@ export class CommandLaunchSource implements PoolSource<CommandEntity> {
     for (const path of moved) for (const id of this.sessionsByPath.get(path) ?? []) affected.add(id)
     for (const id of affected) {
       this.counts.sessionLinks++
-      this.change('session', id, this.pool.row('session', id) as object | undefined)
+      this.change('session', id, omitGone(this.pool.row('session', id)) as object | undefined)
     }
   }
 
@@ -298,7 +307,7 @@ export class CommandLaunchSource implements PoolSource<CommandEntity> {
 
   private readById<K extends CommandEntity>(entity: K, id: string): Loaded<PoolSourceRows[K]> {
     if (entity === 'commandIssue')
-      return this.pool.row('issue', id, 'summary') as Loaded<PoolSourceRows[K]>
+      return omitGone(this.pool.row('issue', id, 'summary')) as Loaded<PoolSourceRows[K]>
     return (
       entity === 'commandCatalog' && id === 'catalog'
         ? this.catalog.get()

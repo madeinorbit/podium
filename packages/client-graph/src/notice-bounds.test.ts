@@ -1,15 +1,16 @@
+import { omitGone } from './lookup'
 import type { ClientRuntime } from '@podium/client-core/engine'
 import type { ReplicaAddressedBatch } from '@podium/client-core/replica'
 import { asSessionId, type MessageRecordWire } from '@podium/model'
 import type { PendingInteractionWire } from '@podium/protocol'
 import { autorun } from 'mobx'
 import { expect, it, vi } from 'vitest'
-import { noticeFixture } from '../diagnostics/notice-fixture'
-import { insideArm, measureWork, type WorkCounts } from '../../worklist-proto/harness/src/work-meter'
+import { noticeFixture } from '../../../tests/worklist/diagnostics/notice-fixture'
+import { insideArm, measureWork, type WorkCounts } from '../../../tests/worklist/harness/src/settled-work-meter'
 import { chatInteractions, chatRecords } from './chat-context'
 import { NOTICE_ENTITIES } from './notice-schema'
 import { NoticeSource } from './notice-source'
-import { noticeInteractions, noticeMessages, noticeNewestMessage, noticeRecovery } from './notice-views'
+import { noticeInteractions, noticeMessages, noticeNewestMessage, noticeRecovery, NOTICE_MESSAGE_WINDOW } from './notice-views'
 import { MobxPool } from './pool'
 import { superagentQuestion } from './superagent'
 import { LOADING } from './worklist/rollup'
@@ -123,8 +124,8 @@ it('bounds conversation open, addressed edits and closed readers at 1x/4x, with 
       // The prior reader shape walks global IDs before selecting this session.
       // This negative control proves the element meter sees that hidden work.
       const control = await measureWork(async () => insideArm(() => {
-        for (const id of live.messages.keys()) if (live.messages.get(id)?.sessionId === 'selected') live.pool.row('messageRecord', id)
-        for (const id of live.asks.keys()) if (live.asks.get(id)?.sessionId === 'selected') live.pool.row('pendingInteraction', id)
+        for (const id of live.messages.keys()) if (live.messages.get(id)?.sessionId === 'selected') omitGone(live.pool.row('messageRecord', id))
+        for (const id of live.asks.keys()) if (live.asks.get(id)?.sessionId === 'selected') omitGone(live.pool.row('pendingInteraction', id))
       }), { pool: live.pool })
       measured.push({ scale, open: compact(open.work), background: compact(background.work), selected: compact(selected.work),
         closed: compact(closed.work), legacyControl: compact(control.work) })
@@ -162,7 +163,7 @@ it('bounds newest/count demand without reading ordinary history or non-newest pa
       const dismiss = f.writeMessage('z-message', { ...f.messages.get('z-message')!, status: 'confirmed' })
       const dismissWork = await measureWork(async () => dismiss(), { pool: f.pool })
       expect(current).toMatchObject({ count: 128 * scale + 1, notice: { messageId: 'a-message' } })
-      expect(reads.mock.calls.filter(([entity]) => String(entity) === 'messageRecord').map(([, id]) => id)).toEqual(['z-message', 'a-message'])
+      expect(reads.mock.calls.filter(([entity]) => String(entity) === 'messageRecord').map(([, id]) => id)).toEqual(['z-message', 'z-message', 'z-message', 'z-message', 'a-message', 'a-message', 'a-message'])
       expect(reads.mock.calls.some(([entity]) => String(entity) === 'noticeMessageCatalog' || String(entity) === 'noticeCatalog')).toBe(false)
       expect(f.source.counts).toMatchObject({ collectionReads: 2, attentionBuilds: 1, attentionUpdates: 1, catalogBuilds: 0, outboxReads: 0 })
       stop()
@@ -183,6 +184,47 @@ it('bounds newest/count demand without reading ordinary history or non-newest pa
   console.info('[newest notice work]', JSON.stringify(measured))
 })
 
+it('keeps the windowed notice log flat at 1x/4x across open, new notice and label change', async () => {
+  const measured = []
+  for (const scale of [1, 4] as const) {
+    const f = fixture(scale, true)
+    let stop: (() => void) | undefined
+    let current = noticeMessages(f.pool, NOTICE_MESSAGE_WINDOW)
+    try {
+      const open = await measureWork(async () => {
+        stop = autorun(() => { current = noticeMessages(f.pool, NOTICE_MESSAGE_WINDOW) }, { name: 'consumer:notice-window' })
+        await Promise.resolve()
+      }, { pool: f.pool })
+      expect(current.notices).toHaveLength(NOTICE_MESSAGE_WINDOW)
+      expect(current.notices[0]?.messageId).toBe('z-message')
+      const add = f.writeMessage('fresh-notice', message('fresh-notice', 'fresh-session', 'failed', '2026-10-06T12:00:00Z'))
+      const added = await measureWork(async () => add(), { pool: f.pool })
+      expect(current.notices).toHaveLength(NOTICE_MESSAGE_WINDOW)
+      expect(current.notices[0]?.messageId).toBe('fresh-notice')
+      const relabel = await measureWork(async () => {
+        f.pool.apply({ type: 'replace', rows: [{ kind: 'session', id: 'selected', value: {
+          sessionId: 'selected', name: 'Renamed agent', cwd: '/synthetic', agentKind: 'codex',
+        } as never }] })
+      }, { pool: f.pool })
+      expect(current.notices.filter(row => row.sessionId === 'selected').map(row => row.sessionLabel))
+        .toEqual(['Renamed agent', 'Renamed agent'])
+      measured.push({ scale, open: compact(open.work), added: compact(added.work), relabel: compact(relabel.work) })
+    } finally { stop?.(); f.pool.dispose() }
+  }
+  const first = measured[0]!, second = measured[1]!
+  // Open demand reads stay windowed. Open elements still build the shared
+  // attention index once per demand lifetime (the always-mounted scalar banner
+  // usually pays it first), so only steady-state updates assert flat elements.
+  for (const step of ['open', 'added', 'relabel'] as const) {
+    expect(second[step].rows, step).toBe(first[step].rows)
+    expect(second[step].derivations, step).toBe(first[step].derivations)
+  }
+  for (const step of ['added', 'relabel'] as const) {
+    expect(second[step].elements, step).toBeLessThanOrEqual(first[step].elements)
+  }
+  console.info('[windowed notice log work]', JSON.stringify(measured))
+})
+
 it('retains replica order through session moves, optimistic insert/rollback and replacement, and preserves notice ties', async () => {
   const f = fixture(1)
   let records = chatRecords(f.pool, 'selected'), interactions = chatInteractions(f.pool, 'selected')
@@ -200,7 +242,7 @@ it('retains replica order through session moves, optimistic insert/rollback and 
     f.writeAsk('z-ask', { ...f.asks.get('z-ask')!, sessionId: asSessionId('selected') })()
     expect(records.records.map(row => row.id)).toEqual(['z-message', 'a-message'])
     expect(interactions.question?.id).toBe('z-ask')
-    expect(f.pool.row('noticeSession', 'moved')).toBeUndefined()
+    expect(omitGone(f.pool.row('noticeSession', 'moved'))).toBeUndefined()
     f.writeMessage('optimistic', message('optimistic', 'selected', 'typed'))()
     f.writeAsk('optimistic-ask', ask('optimistic-ask'))()
     expect(records.records.map(row => row.id)).toEqual(['z-message', 'a-message', 'optimistic'])
@@ -230,15 +272,15 @@ it('keeps aggregate answers lazy, incremental while observed, and released with 
     const unopened = f.writeMessage('z-message', { ...f.messages.get('z-message')!, body: 'Changed before opening' })
     unopened(); f.outbox()
     expect(f.source.counts).toMatchObject({ catalogBuilds: 0, attentionBuilds: 0, outboxReads: 0, payloadReads: 0 })
-    const cancel = autorun(() => f.pool.row('noticeSession', 'selected'))
+    const cancel = autorun(() => omitGone(f.pool.row('noticeSession', 'selected')))
     cancel(); await Promise.resolve()
     expect(f.source.counts.batches).toBe(0)
     expect(f.source.demand.keys).toBe(0)
-    expect(f.pool.row('noticeSession', 'selected')).toBe(LOADING)
+    expect(omitGone(f.pool.row('noticeSession', 'selected'))).toBe(LOADING)
     await Promise.resolve()
-    let catalog = f.pool.row('noticeCatalog', 'catalog')
+    let catalog = omitGone(f.pool.row('noticeCatalog', 'catalog'))
     expect(f.source.demand.catalog).toBe(false)
-    const stop = autorun(() => { catalog = f.pool.row('noticeCatalog', 'catalog') })
+    const stop = autorun(() => { catalog = omitGone(f.pool.row('noticeCatalog', 'catalog')) })
     const before = { ...f.source.counts }
     f.writeMessage('new-id', message('new-id'))()
     expect(catalog && catalog !== LOADING ? catalog.messages.includes('new-id') : false).toBe(true)

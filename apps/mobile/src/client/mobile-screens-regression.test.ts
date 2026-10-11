@@ -1,31 +1,36 @@
-import { referenceState } from '@podium/client-graph/diagnostics/reference-state'
+import { attachMissionTestPreferences } from '@podium/client-graph/mission-screen.test.fixture'
+import { referenceState } from '../../../../tests/worklist/diagnostics/reference-state'
 /** Exact pool-only phone outputs frozen after the accepted parity controls.
  * Synthetic fixture roots select the same questions and publication gates. */
 
 import { createHash } from 'node:crypto'
-import type { ReferenceState as Store } from '@podium/client-graph/diagnostics/reference-state'
-import { missionRootFor } from '@podium/client-core/values'
+import type { ReferenceState as Store } from '../../../../tests/worklist/diagnostics/reference-state'
+import { type IssueNavigationModel, missionRootFor } from '@podium/client-core/values'
 import { createWorklistPool } from '@podium/client-graph/create'
 import {
   type MobileScreenInput,
   observeMobileScreens,
   poolMobileScreensSnapshot,
   trackMobileScreenRead as tracked,
-} from '@podium/client-graph/diagnostics/mobile-screens-snapshot'
+} from '../../../../tests/worklist/diagnostics/mobile-screens-snapshot'
 import { attachMobileScreens } from '@podium/client-graph/mobile-screens'
 import { MOBILE_SCREEN_SUMMARIES } from '@podium/client-graph/mobile-screens-schema'
-import type { MobxPool } from '@podium/client-graph/pool'
+import { MobxPool } from '@podium/client-graph/pool'
+import { MissionScreen } from '@podium/client-graph/mission-screen'
+import { settled } from '@podium/client-graph/mission-view'
+import { LOADING } from '@podium/client-graph/worklist/rollup'
+import { autorun } from 'mobx'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   FENCE_SCENARIOS,
   openFenceFeeds,
-} from '../../../../packages/worklist-proto/harness/src/fence-scenarios'
-import { FIXED_NOW } from '../../../../packages/worklist-proto/harness/src/fixture/corpus'
+} from '../../../../tests/worklist/harness/src/fence-scenarios'
+import { FIXED_NOW } from '../../../../tests/worklist/harness/src/fixture/corpus'
 import {
   startScenarioEngine,
   writeRescopeBack,
   writeRescopeGrow,
-} from '../../../../packages/worklist-proto/shared/src/scenarios'
+} from '../../../../tests/worklist/shared/src/scenarios'
 import { mostRelevantSession } from '../lib/mission-session'
 
 function fingerprint(value: unknown) {
@@ -61,6 +66,98 @@ function settle(pool: MobxPool, input: MobileScreenInput) {
   }
   throw new Error('Phone batched loads did not settle')
 }
+
+it.each([
+  { selectedId: 'i100', header: { id: 'i100', archived: true, startedBySession: 's4048' }, hash: 'd96ff48b3da330f4bd8b8783fb43a8e93d84154c89fcd728218cc105ca96397e' },
+  { selectedId: 'i1157', header: { id: 'i1321', archived: true }, hash: '4ffc0f9ff59ee6fc4c40417d6d432967503d349abc3002307d8b74ce92a5e5b5' },
+])('archived corpus $selectedId retains its full header and frozen phone output', async ({ selectedId, header, hash }) => {
+  const ctx = await startScenarioEngine(1), feeds = openFenceFeeds(ctx, 'pooled')
+  const handle = createWorklistPool(feeds.rows.source, feeds.locals.source, {
+    summaries: MOBILE_SCREEN_SUMMARIES,
+  })
+  await attachMobileScreens(handle.pool)
+  try {
+    for (const mode of ['full', 'working', 'needs-you'] as const) {
+      const input: MobileScreenInput = {
+        selectSession: mostRelevantSession, tasks: null, selectedId, mode,
+      }
+      const stop = observeMobileScreens(handle.pool, input)
+      try {
+        settle(handle.pool, input)
+        const output = tracked(() => poolMobileScreensSnapshot(handle.pool, input))
+        if (typeof output === 'symbol') throw new Error('Archived root is still loading')
+        expect(output.sections.find(section => section.key === 'mission')?.fields).toMatchObject({
+          root: selectedId, header,
+        })
+        // The existing corpus snapshots freeze these hashes in all three modes.
+        expect(fingerprint(output)).toBe(hash)
+      } finally {
+        stop()
+      }
+    }
+  } finally {
+    handle.dispose()
+    feeds.dispose()
+    ctx.dispose()
+  }
+})
+
+it('phone mission batches cold spin-offs and their dependency targets together', () => {
+  const stamp = new Date(FIXED_NOW).toISOString()
+  const old = new Date(FIXED_NOW - 30 * 86_400_000).toISOString()
+  const issue = (id: string, patch: Record<string, unknown> = {}) => ({
+    id, seq: 1, title: id, description: '', stage: 'in_progress', deps: [], parentId: null,
+    repoPath: '/synthetic', createdAt: old, updatedAt: stamp, readAt: stamp, ...patch,
+  }) as unknown as IssueNavigationModel
+  const width = 80
+  const cold = { stage: 'done', closedAt: old, updatedAt: old, readAt: old }
+  const rows = [
+    issue('root'),
+    ...Array.from({ length: width }, (_, index) => issue(`branch-${index}`, {
+      ...cold,
+      deps: [{ id: 'root', type: 'discovered-from' }, { id: `target-${index}`, type: 'blocks' }],
+    })),
+    ...Array.from({ length: width }, (_, index) => issue(`target-${index}`, cold)),
+    issue('unrelated-history', cold),
+  ]
+  const byId = new Map(rows.map(row => [row.id as string, row]))
+  const load = vi.fn((_entity: string, id: string) => byId.get(id))
+  const pool = new MobxPool({ selectedIssueId: null, coarseNow: FIXED_NOW }, undefined, {
+    load, summaries: MOBILE_SCREEN_SUMMARIES, schedule: () => () => {},
+  })
+  attachMissionTestPreferences(pool)
+  const screen = new MissionScreen(pool, 'root')
+  let stop = () => {}
+  try {
+    pool.apply({ type: 'replace', rows: rows.map(value => ({ kind: 'issue' as const, id: value.id, value })) })
+    // The phone's opening draws where the work went: every cold spin-off and
+    // the dependency each one waits on. A cold sibling must not prevent the
+    // remaining siblings from requesting their rows.
+    const read = () => settled(() => screen.ready
+      ? [screen.rootId, ...screen.departures.map(departure => departure.issue.id), ...screen.departures.flatMap(departure =>
+        departure.issue.deps.filter(dep => dep.type === 'blocks').map(dep => dep.id))]
+      : LOADING)
+    // Keep the opening mounted while hydration publishes the next load wave.
+    stop = autorun(() => { read() })
+    expect(read()).toBe(LOADING)
+    expect(load).not.toHaveBeenCalled()
+    let batches = 0
+    while (pool.hydrate() > 0) batches++
+    const addressed = read()
+    expect(addressed).not.toBe(LOADING)
+    if (addressed === LOADING) throw new Error('Phone mission is still loading')
+    expect(new Set(addressed)).toEqual(new Set(rows.slice(0, -1).map(row => row.id)))
+    expect(batches).toBeLessThanOrEqual(2)
+    expect(load).toHaveBeenCalledTimes(width * 2)
+    expect(pool.hydrate()).toBe(0)
+    expect(pool.tables.issue.has('unrelated-history')).toBe(false)
+  } finally {
+    stop()
+    screen.close()
+    pool.dispose()
+  }
+})
+
 function compare(pool: MobxPool, store: Store, label: string, all: boolean) {
   const issues = store.issueProjections
   const roots = [

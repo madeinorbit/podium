@@ -1,7 +1,8 @@
+import type { SessionMeta } from '@podium/model'
 import type { SessionView } from '@podium/client-core/session-values'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import '@/test-support/model-catalog-mock'
-import { asIssueId, asSessionId, asUserId } from '@podium/model'
+import { asIssueId, asRepoId, asSessionId, asUserId } from '@podium/model'
 import { parseAnyRef } from '@podium/protocol'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -23,7 +24,7 @@ const hostStore = vi.hoisted(() => ({
   ],
   replicaIssues: [] as RefIssueLike[],
   legacyIssues: [] as RefIssueLike[],
-  sessions: [] as RefSessionLike[],
+  sessions: [] as (RefSessionLike & Pick<SessionMeta, 'refRepoId' | 'refSeq' | 'refLetter'>)[],
   referenceReads: vi.fn(),
   activeReferenceReaders: 0,
   setOpenIssueId: vi.fn(),
@@ -103,23 +104,10 @@ vi.mock('@/app/store-worklist-pool', async () => {
   }
 })
 
-vi.mock('@/features/chat/use-chat-context', async () => {
-  const { useEffect } = await import('react')
-  return {
-    useChatReferenceSessions: () => {
-      hostStore.referenceReads()
-      useEffect(() => {
-        hostStore.activeReferenceReaders++
-        return () => {
-          hostStore.activeReferenceReaders--
-        }
-      }, [])
-      return hostStore.sessions
-    },
-    useChatReferenceMachines: () => hostStore.machines,
-    useChatRepositoryKey: () => '',
-  }
-})
+vi.mock('@/features/chat/use-chat-context', () => ({
+  useChatReferenceMachines: () => hostStore.machines,
+  useChatRepositoryKey: () => '',
+}))
 
 vi.mock('@/app/operator-focus', () => ({
   useOperatorFocus: () => ({
@@ -242,9 +230,17 @@ describe('RefMiniviewHost issue resolution', () => {
   })
 
   it('resolves direct session activation from the latest addressed row without a roster', () => {
+    // The repository supplies the prefix; session identity comes from birth facts.
+    hostStore.replicaIssues = [rich]
     act(() => root.render(<RefMiniviewHost />))
     hostStore.sessions = [
-      { sessionId: asSessionId('s_late'), displayRef: 'POD-517-A', cwd: '/repo' },
+      {
+        sessionId: asSessionId('s_late'),
+        refRepoId: asRepoId('fixture-repo'),
+        refSeq: 517,
+        refLetter: 'A',
+        cwd: '/repo',
+      },
     ]
     act(() => { publishPoolFixture(); activateRef('POD-517-A', { metaKey: true }) })
     expect(hostStore.navigateToSession).toHaveBeenCalledWith('POD-517-A')
@@ -300,7 +296,6 @@ function renderCard(root: Root, issue: RefIssueLike): void {
       <RefCard
         refToken={issue.displayRef ?? ''}
         target={issueTarget(issue)}
-        issues={issues}
         onClose={() => {}}
         onOpenFull={() => {}}
       />,
@@ -377,8 +372,7 @@ describe('RefCard issue summary (#517)', () => {
         <RefCard
           refToken="POD-517"
           target={issueTarget({ ...issue, updatedAt })}
-          issues={issues}
-          onClose={() => {}}
+            onClose={() => {}}
           onOpenFull={() => {}}
           loadComments={loadComments}
         />,
@@ -417,8 +411,7 @@ describe('RefCard issue summary (#517)', () => {
         <RefCard
           refToken="POD-517"
           target={issueTarget(issue)}
-          issues={issues}
-          onClose={() => {}}
+            onClose={() => {}}
           onOpenFull={() => {}}
           loadComments={loadComments}
         />,
@@ -460,8 +453,7 @@ describe('RefCard run now (POD-110)', () => {
         <RefCard
           refToken={issue.displayRef ?? ''}
           target={issueTarget(issue)}
-          issues={issues}
-          onClose={() => {}}
+            onClose={() => {}}
           onOpenFull={() => {}}
           onStart={onStart}
         />,
@@ -538,8 +530,7 @@ describe('RefCard proposal decisions', () => {
         <RefCard
           refToken="POD-517"
           target={issueTarget(proposal)}
-          issues={issues}
-          onClose={() => {}}
+            onClose={() => {}}
           onOpenFull={() => {}}
           onStart={onStart}
           onPromote={onPromote}
@@ -602,8 +593,7 @@ describe('RefCard proposal decisions', () => {
             stage: 'in_progress',
             worktreePath: '/r/.worktrees/issue-517',
           })}
-          issues={issues}
-          onClose={() => {}}
+            onClose={() => {}}
           onOpenFull={() => {}}
         />,
       )
@@ -639,8 +629,7 @@ describe('RefCard planned agent settings', () => {
         <RefCard
           refToken="POD-517"
           target={issueTarget(issue)}
-          issues={issues}
-          machines={hostStore.machines}
+            machines={hostStore.machines}
           onClose={onClose}
           onOpenFull={vi.fn()}
           onStart={onStart}
@@ -736,8 +725,7 @@ describe('RefCard outside-click dismissal', () => {
         <RefCard
           refToken={rich.displayRef ?? ''}
           target={issueTarget(rich)}
-          issues={issues}
-          onClose={onClose}
+            onClose={onClose}
           onOpenFull={() => {}}
         />,
       )
@@ -798,8 +786,7 @@ describe('RefCard is not draggable (POD-799)', () => {
           refToken={rich.displayRef ?? ''}
           anchor={{ x: 300, y: 200 }}
           target={target}
-          issues={issues}
-          onClose={() => {}}
+            onClose={() => {}}
           onOpenFull={() => {}}
         />,
       )
@@ -905,13 +892,12 @@ describe('RefCard escalations (POD-786)', () => {
     sessions: RefSessionLike[],
     handlers: { onOpenFull?: () => void; onGoToSession?: (id: string) => void } = {},
   ): void {
+    hostStore.sessions = sessions
     act(() => {
       root.render(
         <RefCard
           refToken={issue.displayRef ?? ''}
           target={issueTarget(issue)}
-          issues={issues}
-          sessions={sessions}
           onClose={() => {}}
           onOpenFull={handlers.onOpenFull ?? (() => {})}
           onGoToSession={handlers.onGoToSession ?? (() => {})}

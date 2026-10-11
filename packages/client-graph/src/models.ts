@@ -1,182 +1,72 @@
+import type { AccountModel, MemberModel, DeviceModel, PodiumSettingsModel, RepositoryModel } from './requested-models'
+import type { MessageModel, PendingInteractionModel } from './message-models'
+import { type Lookup, omitGone, isGone } from './lookup'
+import { issuePendingDecision, type IssueNavigationModel } from '@podium/client-core/values'
+import type { IssueGitState, IssueProjection } from '@podium/model'
+import type { AutomationModel, AutomationRunModel, MachineModel } from './synced-models'
+export type { AutomationModel, AutomationRunModel, MachineModel } from './synced-models'
+import type { IssueSessionFactReader } from './shared/issue-session-facts'
+import { attentionGroup, effectiveRecency } from '@podium/client-core/focus'
 import type { SessionView } from '@podium/client-core/session-values'
+import { asSessionId, isFinished, isExcluded } from '@podium/model/browser'
+import { groupRelations, type IssueCloseMemberCounts, type IssueCloseScalarSubject, type ReferentExit, type TaskProgress } from '@podium/client-core/values'
+import type { ReaderQueries } from './reader-queries'
+import { motionPhase as sessionMotion } from '@podium/client-core/values'
 
-/**
- * The pool's models: ONE object per row, one class per schema entity, built
- * by the pool the first time anything asks for it (Linear's "observable on
- * first access"; audit §7). Ingest never builds one. The worklist asks for
- * the issues it holds (`worklist/visible.ts`), a drawn row for its own, and
- * both get the same object: an issue has no second, parallel object.
- *
- * A MODEL HOLDS NO ROW. It reads its row through the pool's one reader on
- * every access (`row`, `MobxPool.row`: the server row with pending edits
- * overlaid), a tracked read of exactly that table slot and its overlay entry,
- * so a model cannot go stale, needs no write-through, shows the same value as
- * its row view, and a replaced or re-added row reaches the same model.
- *
- * FIELDS FROM THE SCHEMA. Every declared field of the entity
- * (`SCHEMA[entity].fields`) is a getter on the model's prototype, installed
- * by `installFields` below from the schema itself: no field list is typed
- * here. The key field answers the model's id; every other field reads the
- * row's property of the same name, or its feed spelling (`FEED_SPELLING` in
- * `shared/src/repo-from-lane.ts`). `models.test.ts` iterates the schema and
- * reads every field off a model.
- *
- * RELATIONS FROM THE SCHEMA (POD-4758). Every declared relation is a getter
- * too, installed by `installRelations` from `SCHEMA[entity].relations` and
- * typed from the declared schema (`RelationGetters`, `shared/src/links.ts`):
- * a misspelled relation does not compile. A single relation answers the
- * target's object, `LOADING` while a cold target loads (only a lazy relation
- * can, Rule L, and its type says so), or null (no target, or a known one
- * with no row: an issue's own checkout that no scan reported). A collection
- * answers a `LazyCollection`: its members in memory, as objects, and how
- * many are loading; each subset it declares is a collection of its own
- * (`worktree.sessions.issueless`). They read through the pool's
- * relation reader. Part functions do not navigate objects: the rebuild runs them
- * over plain maps, where there are none, so they read the same typed names
- * by id (`ViewInputs.links`, `VisibleInputs.links`).
- *
- * THE ISSUE IS ITS ROW (POD-4756). `IssueModel` implements `RowView` (L1b):
- * a drawn row receives the issue object itself and is an `observer` reading
- * its fields (`react/row.tsx`); no row view object is built. Each field is
- * its own cached value, so a row redraws exactly when a field it shows
- * changes. Five of the row's fields are also schema fields (`title`, `seq`,
- * `createdAt`, `pinned`, `sortKey`): the ROW's getter answers them
- * (`IssueModel.answers`), so `issue.title` is the title as the row shows it (a
- * draft's derived name; any other issue's own title, pending edit included)
- * and `issue.pinned` a boolean. The row as fed stays at `issue.row`. The
- * setters stay the schema's: `issue.title = x` edits the title.
- *
- * EDITS, LINEAR'S SHAPE. Every field the write contract declares editable
- * (`FIELD_COVERAGE`, `shared/src/write-contract.ts`) also has a setter:
- * `issue.title = x` is `issue.update({ title: x })`, and `update(patch)` is
- * ONE transaction of the write layer's edit log (`write/edit.ts`: paint at
- * once, remember the prior values, send). Reading the field afterwards shows
- * the pending value, because the getter reads the one reader. Without a write
- * layer the pool refuses the edit.
- *
- * DERIVED VALUES ARE CACHED IN GROUPS. Each group is one cached value (a
- * structural computed: an unchanged group keeps its identity and stops the
- * propagation), built the first time a reaction reads it and dropped when
- * nothing observes it (`cached.ts`), so an object costs nothing until its
- * groups are read, and only the groups that are. A group holds several parts
- * computed by the pure part functions
- * (`views.ts`, `worklist/visible.ts`, `worklist/rollup.ts`), which the
- * rebuild runs directly. Every other getter is a plain read of a group, or a
- * part function run inside the one group that needs it. The cut follows the
- * readers (`visible.ts` has the rules): the rank is its own group because
- * the order and the lanes read every visible row's rank; groups read each
- * other's issues one way only (children up, ancestors down, spin-offs
- * across), so no two groups wait on each other.
- */
+/** One shared object per server record. Schema fields and relations are installed
+ * once; derived entity facts use @lazy. Views own their per-record companions. */
 
-import { compareStructural, untracked } from 'mobx'
-import { cachedGroup } from './cached'
-import { headerDockSession, headerHostSession, headerWorkingSession } from './header-session'
+import { compareShallow, compareStructural, observable, runInAction, action } from 'mobx'
+import { lazy } from '@podium/mobx-helpers'
 import type { Residence } from './pool'
+import type { SeatRelation } from './session-seats'
 import type { CollectionName, IsLazy, SingleName, SubsetName, TargetOf } from './shared/links'
-import { createRowOverlay } from './shared/overlay-row'
 import type { RelationReader } from './shared/relation-reader'
 import { FEED_SPELLING } from './shared/repo-from-lane'
-import {
-  plainRowView,
-  ROW_VIEW_FIELDS,
-  type RowOriginTick,
-  type RowRank,
-  type RowView,
-  type RowViewField,
-} from './shared/row-view'
-
-const overlayRow = createRowOverlay()
-
-import { type EntityName, SCHEMA } from './shared/schema'
-import type { SliceIssue, SlicePhase, SliceSession, SliceWorktree } from './shared/slice-types'
-import {
-  type EditableStage,
-  type EditPatch,
-  FIELD_COVERAGE,
-  type TxId,
-  type WritableKind,
-} from './shared/write-contract'
+import { type EntityName, type ModelSchema, SCHEMA, awaitingMergeOf } from './shared/schema'
+import { computingDeadlineOf } from './shared/session-facts'
+import type { SliceIssue, SliceSession, SliceWorktree } from './shared/slice-types'
+import { type EditableStage, type EditPatch, EDITABLE_FIELDS, type TxId, type WritableKind } from './write/commands'
 import type { StoredRow } from './tables'
-import {
-  activityAtOf,
-  activityMsOf,
-  type Label,
-  labelOfRow,
-  loadingPartOf,
-  NO_ROLLUP,
-  type OwnPart,
-  originIdPartOf,
-  originRefPartOf,
-  originTickPartOf,
-  prefixPartOf,
-  type RepoRow,
-  rankOfPart,
-  repoTargetPartOf,
-  rowActivityAtOf,
-  rowLoadingOf,
-  sessionIdsPartOf,
-  unlessWaiting,
-  type ViewInputs,
-} from './views'
-import { type Placement, withWaiting } from './worklist/groups'
-import {
-  type Aggregate,
-  type Attention,
-  attentionOf,
-  LOADING,
-  type Loaded as LoadedRow,
-  type OwnAttention,
-  type OwnFacts,
-  ownFactsOf,
-  type Rollup,
-  type RollupInputs,
-  rollupPartOf,
-  type SeatVerdict,
-  seatActivityPartOf,
-  tipPartOf,
-  type UnitOwn,
-  type Units,
-  unitOwnPartOf,
-  unitsBelowPartOf,
-  waitingPartOf,
-} from './worklist/rollup'
-import { type SidebarRoster, sidebarRosterOf } from './worklist/sidebar'
-import {
-  childIdsPartOf,
-  type HeldIssue,
-  type HiddenIssue,
-  hiddenPresenceOf,
-  type IssueFacts,
-  issueFactsPartOf,
-  keptBelowPartOf,
-  laneMemberIdsPartOf,
-  type MemberVerdicts,
-  memberIdsPartOf,
-  memberVerdictsOf,
-  type Nesting,
-  nestBelowPartOf,
-  nestCandidatePartOf,
-  nestedPartOf,
-  nestingOf,
-  type Presence,
-  presenceOf,
-  type Retention,
-  retentionOf,
-  type SessionLinks,
-  type SessionVisibility,
-  type Standing,
-  sessionLinksOf,
-  spinOffIdsPartOf,
-  unreadPartOf,
-  type VisibleInputs,
-  verdictPartOf,
-} from './worklist/visible'
+import { DEFER_NEXT_MESSAGE } from './views'
+import { activityMsOf, displayRefOf, parseMs, type RepoRow, repoTargetPartOf, prefixPartOf, originRefPartOf, type ViewInputs } from './views'
+import { LOADING, type Loaded as LoadedRow, type OwnFacts, ownFactsOf, type RollupInputs, isSessionWorking } from './worklist/rollup'
+import type { VisibleInputs } from './worklist/visible'
+import { fleetOf, unstarted, type SidebarSessionFacts } from './worklist/sidebar-row'
+
+const EMPTY_DEPENDENTS: readonly { id: string; type: string }[] = Object.freeze([])
+
+// Direct work-row paint readers need scalar equality when an unrelated stored
+// field changes. Other installed stored getters stay plain.
+const ISSUE_PAINT_FIELDS: ReadonlySet<string> = new Set([
+  'title', 'color', 'audience', 'pinned', 'linearIdentifier', 'seq',
+  'stage', 'closedReason', 'blocked', 'branch', 'gitState', 'parentBranch',
+])
 
 /** What a model reads from its pool. */
+/** Borrow the session document's existing sync/arbitration owner; never copy its text. */
+export interface SessionDrafts {
+  get(sessionId: import('@podium/model').SessionId): string
+  set(sessionId: import('@podium/model').SessionId, text: string): void
+}
 export interface ModelHost {
+  readonly sessionDrafts?: SessionDrafts
+
+  readonly issueSessionFact: IssueSessionFactReader
   /** The pool's one row reader (`MobxPool.row`): pending edits overlaid, `LOADING` when not in memory. */
-  row(entity: EntityName, id: string, absent?: 'mark' | 'summary'): LoadedRow<object>
+  row(entity: EntityName, id: string, absent?: 'mark' | 'summary' | 'summary-fields'): Lookup<object>
+  /** The pool's shared session object, including an addressed cold session. */
+  sessionObject(id: string): SessionModel
+  issueObject(id: string): IssueModel
+  /** Addressed raw archived field, independent of payload/residency. */
+  sessionArchiveField(id: string): boolean | undefined
+  /** Whether the cutoff declares a stored session field, even when optional. */
+  sessionSummaryField(property: string): boolean
+  issueSummaryField(property: string): boolean
+  issueExitKind(id: string): ReferentExit | undefined
+  readonly queries: Pick<ReaderQueries, 'issueCloseCounts' | 'issueChildCounts' | 'collapsed' | 'orderKey'>
+  /** Borrow the data layer's archive partition without copying its IDs. */
+  sessionSeatIds(relation: SeatRelation, issueId: string, archived: boolean): readonly string[] | typeof LOADING
   /** The declared parent key, tracked without reading the source or target payload. */
   formalParent(id: string): string | null
   /** What the row view's parts read. */
@@ -189,18 +79,25 @@ export interface ModelHost {
   edit<K extends WritableKind>(entity: K, id: string, patch: EditPatch<K>): TxId
   /** The pool's relation reader: what the relation getters follow. */
   readonly relations: RelationReader
-  /** The object of a row in memory, built on first request; undefined when not in memory. */
-  model<E extends EntityName>(entity: E, id: string): ModelOf[E] | undefined
+  /** The addressed model: here, loading, or gone. */
+  model<E extends EntityName>(entity: E, id: string): Lookup<ModelOf[E]>
   /** Where a row stands; a cold one answers `loading` and is queued (first access). */
-  resident(entity: EntityName, id: string): Residence
+  resident(entity: EntityName, id: string, absent?: 'load' | 'summary-fields'): Residence
   /** Resident fallback seats; cold rows are requested from a declared lane summary. */
   rosterCandidates(path: string): Iterable<string>
 }
 
+function documentText(value: unknown): string {
+  return typeof value === 'string'
+    ? value
+    : ((value as { value?: string } | undefined)?.value ?? '')
+}
+
+
 export class EntityModel {
   /**
    * The schema fields this class answers with its own getter (`installFields`
-   * keeps it and adds only the setter). None, but the issue's row fields.
+   * keeps it and adds only the setter).
    */
   static readonly answers: ReadonlySet<string> = new Set<string>()
 
@@ -211,9 +108,16 @@ export class EntityModel {
   ) {}
 
   /** The row as the pool shows it (the one reader: tracked, pending edits overlaid). */
-  get row(): StoredRow | undefined {
-    const row = this.host.row(this.entity, this.id)
-    return row === LOADING ? undefined : (row as StoredRow | undefined)
+  get row(): Lookup<Readonly<Record<string, unknown>>> {
+    return this.host.row(this.entity, this.id) as Lookup<Readonly<Record<string, unknown>>>
+  }
+
+  /** Schema-installed fields use the same reader, with no copied row. */
+  storedField(property: string): unknown {
+    const row = this.row
+    if (row === LOADING) throw LOADING
+    if (isGone(row)) return undefined
+    return (row as Readonly<Record<string, unknown>>)[property]
   }
 }
 
@@ -232,7 +136,7 @@ const INSTANCE_MEMBERS: readonly string[] = Object.freeze(
 /**
  * Install one getter per declared field of `entity` on `prototype`, and a
  * setter per editable one. A field the class already answers is an error,
- * unless the class names it in `answers` (the issue's row fields): then the
+ * unless the class names it in `answers`: then the
  * class's getter stays and only the setter is added. A key field named like an
  * instance member (`id`) is the instance's own; any other such field collides.
  */
@@ -244,7 +148,7 @@ function installFields(
   const spec = SCHEMA[entity]
   const spelling = FEED_SPELLING[entity] ?? {}
   const editable: Readonly<Record<string, unknown>> =
-    (FIELD_COVERAGE as Readonly<Record<string, Readonly<Record<string, unknown>>>>)[entity] ?? {}
+    (EDITABLE_FIELDS as Readonly<Record<string, Readonly<Record<string, unknown>>>>)[entity] ?? {}
   for (const field of Object.keys(spec.fields)) {
     if (INSTANCE_MEMBERS.includes(field)) {
       if (field === spec.key && !Object.hasOwn(editable, field)) continue
@@ -257,16 +161,20 @@ function installFields(
       throw new Error(`[pool] ${entity}.${field} collides with a model member; rename one`)
     }
     const property = spelling[field] ?? field
+    const stored = function (this: EntityModel): unknown {
+      if (field === spec.key) return this.id
+      return this.storedField(property)
+    }
+    // Only direct paint readers need another scalar equality boundary.
+    const get = answered ?? ((entity === 'session' || entity === 'issue' && ISSUE_PAINT_FIELDS.has(field)) ? (entity === 'session' && spec.fields[field]?.type === 'object' ? lazy({ equals: compareStructural }) : lazy)(stored, {
+      kind: 'getter', name: field, static: false, private: false,
+      access: { has: target => field in target, get: target => stored.call(target) },
+      addInitializer() {}, metadata: {},
+    }) : stored)
     Object.defineProperty(prototype, field, {
       configurable: false,
       enumerable: false,
-      get:
-        answered ??
-        function (this: EntityModel): unknown {
-          if (field === spec.key) return this.id
-          const row = this.row as Readonly<Record<string, unknown>> | undefined
-          return row === undefined ? undefined : row[property]
-        },
+      get,
       ...(Object.hasOwn(editable, field)
         ? {
             set(this: IssueModel, value: unknown): void {
@@ -300,26 +208,38 @@ function installRelations(prototype: EntityModel, entity: EntityName): void {
     }
     // One collection class per relation, with a getter per declared subset.
     class Members extends ModelCollection {}
+    const members = (host: ModelHost, owner: string) => host.relations.many(entity, owner, name)
     for (const subset of spec.kind === 'hasMany' ? Object.keys(spec.subsets ?? {}) : []) {
+      const subsetMembers = (host: ModelHost, owner: string) => host.relations.subset(entity, owner, name, subset)
       Object.defineProperty(Members.prototype, subset, {
         configurable: false,
         enumerable: false,
-        get(this: Members): ModelCollection {
-          return new ModelCollection(this.host, spec.to, this.owner, () =>
-            this.host.relations.subset(entity, this.owner, name, subset),
-          )
-        },
+        get: collectionGetter(subset, function (this: Members): ModelCollection {
+          subsetMembers(this.host, this.owner)
+          return new ModelCollection(this.host, spec.to, this.owner, subsetMembers)
+        }),
       })
     }
     Object.defineProperty(prototype, name, {
       configurable: false,
       enumerable: false,
-      get(this: EntityModel): ModelCollection {
+      get: collectionGetter(name, function (this: EntityModel): ModelCollection {
         const host = hostOf(this)
-        return new Members(host, spec.to, this.id, () => host.relations.many(entity, this.id, name))
-      },
+        members(host, this.id)
+        return new Members(host, spec.to, this.id, members)
+      }),
     })
   }
+}
+
+/** Schema-installed collection handles use the same lifetime as @lazy
+ * class fields. The handle reads live lists, rather than storing its first answer. */
+function collectionGetter<T extends object, V>(name: string, get: (this: T) => V): (this: T) => V {
+  return lazy<V>({ equals: compareShallow })(get, {
+    kind: 'getter', name, static: false, private: false,
+    access: { has: target => name in target, get: target => get.call(target) },
+    addInitializer() {}, metadata: {},
+  })
 }
 
 export function hostOf(model: EntityModel): ModelHost {
@@ -332,51 +252,44 @@ function objectOrLoading(
   to: EntityName,
   id: string,
 ): EntityModel | typeof LOADING | null {
-  return host.model(to, id) ?? (host.resident(to, id) === 'loading' ? LOADING : null)
+  const answer = host.model(to, id)
+  return isGone(answer) ? null : answer
 }
 
-/**
- * A lazy collection read (Rule L): the members in memory, as objects, and
- * how many are still loading, every cold one queued. `ready` is in bucket
- * order, which is unordered (M3 F1). It is a READ, not a live view: the
- * first of `ready` or `loading` reads the members, once, where it is asked;
- * a reader that holds a collection across runs re-reads the getter.
- */
+/** A live collection (Rule L). `ready` is the shallow-equal list of shared
+ * models in bucket order (unordered, M3 F1); `loading` counts cold members and
+ * queues their loads. Retaining the handle never retains a stale answer. */
 export interface LazyCollection<M> {
   readonly ready: readonly M[]
   readonly loading: number
 }
 
 class ModelCollection implements LazyCollection<EntityModel> {
-  private read: { readonly ready: readonly EntityModel[]; readonly loading: number } | null = null
-
   constructor(
     readonly host: ModelHost,
     private readonly to: EntityName,
     /** The id of the row the collection belongs to (its subsets read under it). */
     readonly owner: string,
-    private readonly members: () => Iterable<string>,
+    private readonly members: (host: ModelHost, owner: string) => Iterable<string>,
   ) {}
 
+  @lazy({ equals: compareShallow })
   get ready(): readonly EntityModel[] {
-    return this.settle().ready
-  }
-
-  get loading(): number {
-    return this.settle().loading
-  }
-
-  private settle(): { readonly ready: readonly EntityModel[]; readonly loading: number } {
-    if (this.read !== null) return this.read
     const ready: EntityModel[] = []
-    let loading = 0
-    for (const id of this.members()) {
+    for (const id of this.members(this.host, this.owner)) {
       const found = objectOrLoading(this.host, this.to, id)
-      if (found === LOADING) loading += 1
-      else if (found !== null) ready.push(found)
+      if (found !== LOADING && found !== null) ready.push(found)
     }
-    this.read = { ready, loading }
-    return this.read
+    return ready
+  }
+
+  @lazy
+  get loading(): number {
+    let loading = 0
+    for (const id of this.members(this.host, this.owner)) {
+      if (objectOrLoading(this.host, this.to, id) === LOADING) loading += 1
+    }
+    return loading
   }
 }
 
@@ -401,197 +314,9 @@ export type RelationGetters<E extends EntityName> = {
   readonly [R in CollectionName<E>]: ObjectMany<E, R>
 }
 
-/** The own row's in-memory read, cached (`IssueModel.loaded`). */
-export interface Loaded {
-  readonly facts: OwnFacts
-  readonly label: Label
-  /** `issue.discoveredFrom`, resolved by the engine: a known origin, or null. */
-  readonly originRef: string | null
-}
-
-/**
- * One row field as a cached value of the issue: built when a drawn row (or
- * any reaction) first reads it, dropped when none does. Its value compares
- * by identity (the object-valued origin tick opts into structural equality),
- * so a field whose inputs moved but whose value did not
- * notifies no row.
- */
-function rowField<V>(
-  field: RowViewField,
-  compute: (issue: IssueModel) => V,
-  equals?: (before: V, next: V) => boolean,
-): (issue: IssueModel) => V {
-  return cachedGroup(field, (issue: IssueModel) => compute(issue), equals)
-}
-
-/**
- * THE issue: its row, its visibility, its roll-ups and its edits. The groups
- * (cached values) are `facts`, `rank`, `members`, `presence`, `nesting`,
- * `nestBelow`, `nested`, `tip`, `attention`, `activity`, `unitOwn`, `unitsBelow`,
- * `loaded`, `inMemory` and `rowRollup`, and
- * one per field of the row (`fields`); each is a cached group
- * (`cachedGroup`), built on first reactive read.
- */
-/** Roll-ups carry seat ids and plain facts (POD-5423): compared by value. */
-function sameAttention(a: Attention, b: Attention): boolean {
-  return compareStructural(a.ownAttention, b.ownAttention) && compareStructural(a.aggregate, b.aggregate)
-}
-
-function sameVerdict(a: LoadedRow<SeatVerdict>, b: LoadedRow<SeatVerdict>): boolean {
-  if (a === b) return true
-  if (a === LOADING || b === LOADING || a === undefined || b === undefined) return false
-  return compareStructural(a, b)
-}
-
-
-export class IssueModel extends EntityModel implements HeldIssue, RowView {
-  /** The schema fields the row answers (`installFields`): the row's value of them, not the fed row's. */
-  static override readonly answers: ReadonlySet<string> = new Set<string>(ROW_VIEW_FIELDS)
-
-  // These rule groups construct fresh records/arrays; compare values explicitly.
-  // Screen payloads are owned by their view modules.
-  private static readonly groups = {
-    /** The own row, hot or cold, and the clock: standing, own part, settled placement. */
-    facts: cachedGroup('facts', (issue: IssueModel) =>
-      issueFactsPartOf(issue.host.visibleInputs, issue.id), compareStructural,
-    ),
-    rank: cachedGroup('rank', (issue: IssueModel) => {
-      const part = issue.facts?.part
-      return part === undefined ? undefined : rankOfPart(issue.id, part)
-    }, compareStructural),
-    /**
-     * The members' verdicts at the clock. The explicit seats come judged per
-     * seat change (`seat-verdicts.ts`, POD-5423), so a re-run (a heartbeat
-     * moving the standing, one seat's mark-read) never walks the seat history.
-     */
-    members: cachedGroup('members', (issue: IssueModel) =>
-      memberVerdictsOf(issue.host.visibleInputs, issue.id, issue.standing, issue), compareStructural,
-    ),
-    /** A hidden issue's from its summary (POD-4753): its row and its sessions are not read. */
-    presence: cachedGroup('presence', (issue: IssueModel) => {
-      const hidden = issue.hidden
-      return hidden === undefined
-        ? presenceOf(issue.host.visibleInputs, issue.id, issue)
-        : hiddenPresenceOf(issue.host.visibleInputs, issue.id, hidden, issue)
-    }, compareStructural),
-    /** Independent of nesting: cycle rejection can follow candidates without recursion. */
-    nestCandidate: cachedGroup('nestCandidate', (issue: IssueModel) => {
-      const present = issue.present
-      return nestCandidatePartOf(
-        issue.host.visibleInputs,
-        issue.id,
-        present ? issue.standing : undefined,
-        present,
-      )
-    }, compareStructural),
-    /** Presence first: a row that is not present (a hidden one among them) reads no standing. */
-    nesting: cachedGroup('nesting', (issue: IssueModel) => {
-      const present = issue.present
-      return nestingOf(
-        issue.host.visibleInputs,
-        issue.id,
-        present ? issue.standing : undefined,
-        present,
-        issue.nestCandidate,
-      )
-    }, compareStructural),
-    /** The nest candidates down the raw parent edge (read by the parent's `nestBelow` and `nested`). */
-    nestBelow: cachedGroup('nestBelow', (issue: IssueModel) =>
-      nestBelowPartOf(issue.host.visibleInputs, issue.id), compareStructural,
-    ),
-    /** The present rows nested under this one: the attention roll-up composes over them. */
-    nested: cachedGroup('nested', (issue: IssueModel) =>
-      nestedPartOf(issue.host.visibleInputs, issue.id, issue), compareStructural,
-    ),
-    tip: cachedGroup('tip', (issue: IssueModel) => tipPartOf(issue.host.rollupInputs, issue.id), compareStructural),
-    attention: cachedGroup(
-      'attention',
-      (issue: IssueModel) => attentionOf(issue.host.rollupInputs, issue.id, issue),
-      sameAttention,
-    ),
-    /**
-     * The latest seat activity of the visible subtree (POD-5423, review
-     * finding 9): a number composed over the nest children's, apart from the
-     * attention group, so a heartbeat re-runs this chain and nothing else.
-     */
-    activity: cachedGroup('activity', (issue: IssueModel) =>
-      seatActivityPartOf(issue.host.rollupInputs, issue.id, issue),
-    ),
-    /** Its own contribution to its formal ancestors' progress (its own row, and whether it is vacated). */
-    unitOwn: cachedGroup('unitOwn', (issue: IssueModel) =>
-      unitOwnPartOf(issue.host.rollupInputs, issue.id, issue), compareStructural,
-    ),
-    /**
-     * The formal closure's counts, composed over its formal children's cached
-     * units: apart from `unitOwn`, so a change to its own row (a rename) walks
-     * no child.
-     */
-    unitsBelow: cachedGroup('unitsBelow', (issue: IssueModel) =>
-      unitsBelowPartOf(issue.host.rollupInputs, issue.id), compareStructural,
-    ),
-    /**
-     * What the IN-MEMORY row gives (one read of it, which queues a cold row's
-     * load): its decision facts for the roll-up (`state` says whether it is in
-     * memory), its label for the view and a spin-off's origin tick, and its
-     * origin. Cached, so a view or a composition re-running reads no row and
-     * resolves no relation.
-     */
-    loaded: cachedGroup('loaded', (issue: IssueModel): Loaded => {
-      const row = issue.host.rollupInputs.loadedIssue(issue.id)
-      return {
-        facts: ownFactsOf(row),
-        label: labelOfRow(issue.host.inputs, issue.id, row === LOADING ? undefined : row),
-        originRef: originRefPartOf(issue.host.inputs, issue.id),
-      }
-    }, compareStructural),
-    /** Whether the row is in memory: a row is drawn only then (else its load is queued, or it is gone). */
-    inMemory: cachedGroup('inMemory', (issue: IssueModel) => issue.loaded.facts.state === 'ready'),
-    /** The roll-up as the row reads it: the worklist's (`ViewInputs.rollup`), else none. */
-    rowRollup: cachedGroup(
-      'rowRollup',
-      (issue: IssueModel): Rollup => issue.host.inputs.rollup(issue.id) ?? NO_ROLLUP, compareStructural,
-    ),
-  }
-
-  /**
-   * The row's fields (L1b `RowView`), one cached value each, from the groups
-   * above and the rules the rebuild's plain view uses (`views.ts`). `id` is
-   * the object's own and `selected` a keyed read of the selection: neither
-   * needs one.
-   */
-  private static readonly fields = {
-    displayRef: rowField('displayRef', (issue) => issue.label.displayRef ?? ''),
-    title: rowField('title', (issue) => issue.label.displayTitle ?? ''),
-    phase: rowField('phase', (issue) => issue.rowRollup.phase),
-    progressDone: rowField('progressDone', (issue) => issue.rowRollup.progressDone),
-    progressTotal: rowField('progressTotal', (issue) => issue.rowRollup.progressTotal),
-    working: rowField('working', (issue) => issue.rowRollup.working),
-    asking: rowField('asking', (issue) => issue.rowRollup.asking),
-    workingSince: rowField('workingSince', (issue) => issue.rowRollup.workingSince),
-    band: rowField('band', (issue) => issue.own?.band ?? 1),
-    repoKey: rowField('repoKey', (issue) => issue.own?.repoKey ?? ''),
-    closed: rowField('closed', (issue) =>
-      unlessWaiting(issue.own?.closed === true, issue.rowRollup),
-    ),
-    dismissed: rowField('dismissed', (issue) =>
-      unlessWaiting(issue.own?.dismissed === true, issue.rowRollup),
-    ),
-    pinned: rowField('pinned', (issue) => issue.own?.pinned === true),
-    sortKey: rowField('sortKey', (issue) => issue.own?.sortKey ?? null),
-    createdAt: rowField('createdAt', (issue) => issue.own?.createdAt ?? ''),
-    seq: rowField('seq', (issue) => issue.own?.seq ?? 0),
-    foldAt: rowField('foldAt', (issue) => issue.own?.foldAt ?? ''),
-    originTick: rowField('originTick', (issue) =>
-      originTickPartOf(issue.host.inputs, issue.originId), compareStructural,
-    ),
-    activityAt: rowField('activityAt', (issue) =>
-      rowActivityAtOf(issue.ownActivityAt, issue.rowRollup),
-    ),
-    loading: rowField('loading', (issue) => rowLoadingOf(issue.lazyLoading, issue.rowRollup)),
-  } satisfies {
-    readonly [F in Exclude<RowViewField, 'id' | 'selected'>]: (issue: IssueModel) => RowView[F]
-  }
-
+/** The one shared issue record. Worklist presentation belongs to WorklistIssue. */
+export class IssueModel extends EntityModel {
+  static override readonly answers: ReadonlySet<string> = new Set(['description', 'notes'])
   constructor(id: string, host: ModelHost) {
     super('issue', id, host)
   }
@@ -602,463 +327,716 @@ export class IssueModel extends EntityModel implements HeldIssue, RowView {
   }
 
 
-  // ------------------------------------------------------------- the groups
-
-  get facts(): IssueFacts | undefined {
-    return IssueModel.groups.facts(this)
-  }
-
-  get rank(): RowRank | undefined {
-    return IssueModel.groups.rank(this)
-  }
-
-  get members(): MemberVerdicts {
-    return IssueModel.groups.members(this)
-  }
-
-  get presence(): Presence {
-    return IssueModel.groups.presence(this)
-  }
-
-  get nesting(): Nesting {
-    // An absent row has no placement or candidate to cache. Keep the
-    // presence dependency so a later rescue starts the ordinary walk.
-    if (!this.present) {
-      return nestingOf(this.host.visibleInputs, this.id, undefined, false, null)
+  // Stored fields: display summaries never promote an undisplayed child.
+  override storedField(property: string): unknown {
+    if (property === 'readAt') return this.host.visibleInputs.issueRead(this.id)
+    const resident = omitGone(this.host.row('issue', this.id, 'mark'))
+    if (resident !== LOADING) return (resident as Record<string, unknown> | undefined)?.[property]
+    if (this.host.issueSummaryField(property)) {
+      const summary = omitGone(this.host.row('issue', this.id, 'summary-fields'))
+      if (summary !== LOADING) return (summary as Record<string, unknown> | undefined)?.[property]
     }
-    // A present root with no provenance has no candidate or cycle to resolve.
-    // Keep tracking presence and standing so a later parent/starter builds
-    // the ordinary cached walk, without two memo entries for every root.
-    const standing = this.standing
-    if (standing === undefined || (standing.parentId === null && standing.startedBy === null)) {
-      return nestingOf(this.host.visibleInputs, this.id, standing, true, null)
-    }
-    return IssueModel.groups.nesting(this)
-  }
-
-  get nestBelow(): readonly string[] {
-    return IssueModel.groups.nestBelow(this)
-  }
-
-  get nested(): readonly string[] {
-    return IssueModel.groups.nested(this)
-  }
-
-  get tip(): import('./worklist/rollup').Tip {
-    return IssueModel.groups.tip(this)
-  }
-
-  get attention(): Attention {
-    return IssueModel.groups.attention(this)
-  }
-
-  get loaded(): Loaded {
-    return IssueModel.groups.loaded(this)
-  }
-
-  get inMemory(): boolean {
-    return IssueModel.groups.inMemory(this)
-  }
-
-  get rowRollup(): Rollup {
-    return IssueModel.groups.rowRollup(this)
-  }
-
-  // ------------------------------------------ the row (RowView, L1b): the fields
-
-  get displayRef(): string {
-    return IssueModel.fields.displayRef(this)
-  }
-
-  get title(): string {
-    return IssueModel.fields.title(this)
-  }
-
-  get phase(): SlicePhase {
-    return IssueModel.fields.phase(this)
-  }
-
-  get progressDone(): number {
-    return IssueModel.fields.progressDone(this)
-  }
-
-  get progressTotal(): number {
-    return IssueModel.fields.progressTotal(this)
-  }
-
-  get working(): boolean {
-    return IssueModel.fields.working(this)
-  }
-
-  get asking(): boolean {
-    return IssueModel.fields.asking(this)
-  }
-
-  get workingSince(): number | null {
-    return IssueModel.fields.workingSince(this)
-  }
-
-  get band(): 0 | 1 | 2 {
-    return IssueModel.fields.band(this)
-  }
-
-  get repoKey(): string {
-    return IssueModel.fields.repoKey(this)
-  }
-
-  get closed(): boolean {
-    return IssueModel.fields.closed(this)
-  }
-
-  get dismissed(): boolean {
-    return IssueModel.fields.dismissed(this)
-  }
-
-  get pinned(): boolean {
-    return IssueModel.fields.pinned(this)
-  }
-
-  get sortKey(): string | null {
-    return IssueModel.fields.sortKey(this)
-  }
-
-  get createdAt(): string {
-    return IssueModel.fields.createdAt(this)
-  }
-
-  get seq(): number {
-    return IssueModel.fields.seq(this)
-  }
-
-  get foldAt(): string {
-    return IssueModel.fields.foldAt(this)
-  }
-
-  get originTick(): RowOriginTick | null {
-    return IssueModel.fields.originTick(this)
-  }
-
-  get activityAt(): number {
-    return IssueModel.fields.activityAt(this)
-  }
-
-  get loading(): true | undefined {
-    return IssueModel.fields.loading(this)
-  }
-
-  /** The selection local (a keyed read: only a change of THIS row's selection notifies). */
-  get selected(): boolean {
-    return this.host.inputs.selected(this.id)
-  }
-
-  // --------------------------------------------------- reads of the groups
-
-  get standing(): Standing | undefined {
-    return this.facts?.standing
-  }
-
-  /** The raw parent the nesting walk follows; a hidden issue's from its summary (POD-4753). */
-  get parentRef(): string | null {
-    // untracked-read: issue-parent-presence
-    if (untracked(() => this.host.row('issue', this.id, 'mark')) !== LOADING) return this.standing?.parentId ?? null
-    const summary = this.host.row('issue', this.id, 'summary') as HiddenIssue | typeof LOADING | undefined
-    return summary === LOADING ? null : summary?.parentId || null
-  }
-
-  /**
-   * R2's seats: the maintained sorted list itself (tracked, never copied; a
-   * membership change yields one element). POD-5423: no cached copy, so a
-   * heartbeat or one seat's change walks no history to rebuild it.
-   */
-  get seatIds(): readonly string[] {
-    return this.host.visibleInputs.seatList(this.id)
-  }
-
-  get laneMemberIds(): readonly string[] {
-    return laneMemberIdsPartOf(this.host.visibleInputs, this.id)
-  }
-
-  get memberIds(): readonly string[] {
-    return memberIdsPartOf(this.seatIds, this.laneMemberIds)
-  }
-
-  get retainedSeatIds(): readonly string[] {
-    return this.members.retainedSeatIds
-  }
-
-  get rosterIds(): readonly string[] {
-    return this.members.rosterIds
-  }
-
-  get retained(): boolean {
-    return this.members.retained
-  }
-
-  get liveRoster(): boolean {
-    return this.members.liveRoster
-  }
-
-  get openOwn(): boolean {
-    return this.members.openOwn
-  }
-
-  get flat(): boolean {
-    return this.presence.flat
-  }
-
-  get hidden(): HiddenIssue | undefined {
-    // untracked-read: issue-hidden-presence
-    const resident = untracked(() => this.host.row('issue', this.id, 'mark'))
-    if (resident !== LOADING) {
-      // Unknown ids must still follow a later cold publication through the reader.
-      if (resident === undefined) void this.host.row('issue', this.id, 'summary')
-      return undefined
-    }
-    const summary = this.host.row('issue', this.id, 'summary')
-    return summary === LOADING ? {} : summary as HiddenIssue | undefined
-  }
-
-  get keeps(): boolean {
-    return this.presence.keeps
-  }
-
-  get present(): boolean {
-    return this.presence.present
-  }
-
-  get nestCandidate(): string | null {
-    // Cycle walks can ask a root or an absent row for its candidate without
-    // going through `nesting`. Their constant null needs no memo either.
-    if (!this.present) return null
-    const standing = this.standing
-    if (standing === undefined || (standing.parentId === null && standing.startedBy === null)) {
-      return null
-    }
-    return IssueModel.groups.nestCandidate(this)
-  }
-
-  get nestParent(): string | null {
-    return this.nesting.nestParent
-  }
-
-  get placed(): boolean {
-    return this.nesting.placed
-  }
-
-  get visible(): boolean {
-    return this.nesting.visible
-  }
-
-  get ownAttention(): OwnAttention {
-    return this.attention.ownAttention
-  }
-
-  get aggregate(): Aggregate {
-    return this.attention.aggregate
-  }
-
-  get seatActivity(): number | null {
-    return IssueModel.groups.activity(this)
-  }
-
-  get unitOwn(): UnitOwn {
-    return IssueModel.groups.unitOwn(this)
-  }
-
-  get unitsBelow(): Units {
-    return IssueModel.groups.unitsBelow(this)
-  }
-
-  get label(): Label {
-    return this.loaded.label
-  }
-
-  /** The row's own-row fields; undefined when the issue is unknown. */
-  get own(): OwnPart | undefined {
-    return this.facts?.part
-  }
-
-  // ------------------------------------ parts computed where they are read
-
-  get finished(): boolean | undefined {
-    return this.standing?.finished
-  }
-
-  /** Cycle walks need only the tracked parent key, including on cold ancestors. */
-  get formalParent(): string | null {
-    return this.host.formalParent(this.id)
-  }
-
-  /** R-GROUP 3's "nothing in the subtree waits". */
-  get waiting(): boolean {
-    return waitingPartOf(this)
-  }
-
-  /** The row's roll-up fields; undefined when the issue is unknown. */
-  get rollup(): Rollup | undefined {
-    return rollupPartOf(this)
-  }
-
-  /**
-   * Where the row goes (R-GROUP, `groups.ts`): read by the groups' layout for
-   * visible rows only. The waiting roll-up is read only for a row the fold
-   * would take, so a row that could never fold never reads its aggregate.
-   */
-  get placement(): Placement | undefined {
-    const settled = this.facts?.placement
-    return settled === undefined || !settled.closed || !this.waiting
-      ? settled
-      : withWaiting(settled)
-  }
-
-  get ownFacts(): OwnFacts {
-    return this.loaded.facts
-  }
-
-  get childIds(): readonly string[] {
-    return childIdsPartOf(this.host.visibleInputs, this.id)
-  }
-
-  get spinOffIds(): readonly string[] {
-    return spinOffIdsPartOf(this.host.visibleInputs, this.id)
-  }
-
-  get keptBelow(): boolean {
-    return keptBelowPartOf(this.host.visibleInputs, this.id, this.childIds, this)
-  }
-
-  get unread(): boolean {
-    return unreadPartOf(this.host.visibleInputs, this.id, this.standing, this.seatIds)
-  }
-
-  get repoTarget(): string | null {
-    return repoTargetPartOf(this.host.inputs, this.id)
-  }
-
-  get prefix(): string | null {
-    return prefixPartOf(this.host.inputs, this.repoTarget)
-  }
-
-  get originRef(): string | null {
-    return this.loaded.originRef
-  }
-
-  get originId(): string | null {
-    return originIdPartOf(this.host.inputs, this.originRef)
-  }
-
-  get sessionIds(): readonly string[] {
-    return sessionIdsPartOf(this.host.inputs, this.id)
-  }
-
-  /** The own-row activity stamp, before the roll-up's latest seat raises it (`activityAt`). */
-  get ownActivityAt(): number {
-    const inputs = this.host.inputs
-    return activityAtOf(
-      inputs,
-      inputs.retainedSeats(this.id),
-      () => this.standing?.updatedMs ?? null,
+    const row = omitGone(this.host.row('issue', this.id))
+    if (row === LOADING) throw LOADING
+    return (row as Record<string, unknown> | undefined)?.[property]
+  }
+
+  @lazy get authoredTitle(): string {
+    return String(this.storedField('title') ?? '')
+  }
+  @lazy get description(): string {
+    return documentText(this.storedField('description'))
+  }
+  @lazy get notes(): string | undefined {
+    const value = this.storedField('notes')
+    return value === undefined ? undefined : documentText(value)
+  }
+
+  // Activity and headless presence: raw ownership maxima/counters include
+  // cold history and never replace the stored issue record.
+  @lazy get lastActivityAt(): string | undefined { return this.host.issueSessionFact(this.id, 'replicaActivityAt') }
+  @lazy get tipActivityAt(): string | undefined { return this.host.issueSessionFact(this.id, 'tipActivityAt') }
+  @lazy get headlessStaffed(): boolean { return this.host.issueSessionFact(this.id, 'headlessStaffed') }
+  @lazy get headlessOccupied(): boolean { return this.host.issueSessionFact(this.id, 'headlessOccupied') }
+
+  // Links: exit evidence is an addressed source read, never a neighbour map.
+  @lazy get exitKind(): ReferentExit | undefined {
+    return this.host.issueExitKind(this.id)
+  }
+  @lazy get relationGroups() {
+    return groupRelations({
+      deps: (this.storedField('deps') ?? []) as Parameters<typeof groupRelations>[0]['deps'],
+      dependents: this.dependents as Parameters<typeof groupRelations>[0]['dependents'],
+    })
+  }
+
+  // Readiness: only the defer deadline depends on the pool clock.
+  @lazy get deferred(): boolean {
+    const until = this.storedField('deferUntil')
+    if (until === DEFER_NEXT_MESSAGE) return true
+    const deadline = Date.parse(String(until ?? ''))
+    return Number.isFinite(deadline) && !this.host.inputs.reached(deadline)
+  }
+  @lazy get ready(): boolean {
+    return (
+      !this.storedField('blocked') &&
+      !this.deferred &&
+      !isFinished({
+        stage: this.storedField('stage') as string,
+        closedReason: this.storedField('closedReason') as string | null | undefined,
+      })
     )
   }
 
-  /** A lazy input of the row's own parts (the origin, a member session) is not resident yet. */
-  get lazyLoading(): boolean {
-    return loadingPartOf(this.host.inputs, this.originRef, this.sessionIds)
+  // Close: one question per field; counts borrow the maintained data layer.
+  @lazy get closeNeedsHuman(): boolean {
+    return Boolean(this.storedField('needsHuman'))
   }
+  @lazy get closeQuestion(): string | undefined {
+    return (this.storedField('asked') as { question?: string } | undefined)?.question
+  }
+  @lazy get closeGit(): IssueCloseScalarSubject['git'] {
+    const git = this.storedField(
+      'gitState',
+    ) as import('@podium/client-core/values').IssueCloseSubject['gitState']
+    return git
+      ? {
+          dirty: git.dirtyOwn ?? (!git.shared && !git.fallback ? git.dirtyFiles : 0),
+          delivery: git.shared ? (git.commits?.length ?? 0) : (git.ahead ?? 0),
+          shared: !!git.shared,
+          merged: git.merged,
+        }
+      : undefined
+  }
+  get closeMembers(): IssueCloseMemberCounts {
+    return this.host.queries.issueCloseCounts(this.id)
+  }
+  get closeChildren() {
+    return this.host.queries.issueChildCounts(this.id)
+  }
+  /** Existing scalar consumers share the raw member fact, without another cache. */
+  get sessionSummary() {
+    return this.memberSummary
+  }
+
+
+
+  // Stored fields and presence
+  /** Declared issue facts, usable without loading a historical payload. */
+  private readFacts(): SliceIssue | undefined {
+    const resident = omitGone(this.host.row('issue', this.id, 'mark'))
+    if (resident !== LOADING) return resident as SliceIssue | undefined
+    const summary = omitGone(this.host.row('issue', this.id, 'summary-fields'))
+    return summary === LOADING ? undefined : summary as SliceIssue | undefined
+  }
+
+  @lazy get excluded(): boolean {
+    const row = this.readFacts()
+    return row !== undefined && isExcluded(row)
+  }
+
+  @lazy get inMemory(): boolean { return this.host.resident('issue', this.id) === 'resident' }
+  /** Availability of the declared summary, without promoting a historical payload. */
+  @lazy get summaryResidence(): Residence { return this.host.resident('issue', this.id, 'summary-fields') }
+  @lazy get finished(): boolean | undefined {
+    const row = this.readFacts()
+    return row === undefined ? undefined : isFinished(row)
+  }
+  @lazy get awaitingMerge(): boolean {
+    const row = this.readFacts()
+    return row !== undefined && awaitingMergeOf(row)
+  }
+  @lazy get pendingDecision(): 'merge' | 'review' | null {
+    const row = this.readFacts()
+    return row ? issuePendingDecision(row as unknown as IssueNavigationModel) : null
+  }
+  @lazy get updatedMs(): number | null { return parseMs(this.readFacts()?.updatedAt) }
+  @lazy get finishedMs(): number {
+    const row = this.readFacts()
+    return parseMs(row?.closedAt ?? row?.updatedAt) ?? 0
+  }
+
+  // Links and reference: independent of any screen's row label or nesting
+  /** The declared `seq` answers a cold row too, without loading its payload. */
+  @lazy get displayRef(): string {
+    const seq = this.readFacts()?.seq
+    return seq === undefined ? '' : displayRefOf(seq, this.prefix)
+  }
+  @lazy get repoTarget(): string | null { return repoTargetPartOf(this.host.inputs, this.id) }
+  @lazy get prefix(): string | null { return prefixPartOf(this.host.inputs, this.repoTarget) }
+  @lazy get originRef(): string | null { return originRefPartOf(this.host.inputs, this.id) }
+  @lazy get parentRef(): string | null { return this.readFacts()?.parentId || null }
+  get formalParent(): string | null { return this.host.formalParent(this.id) }
+
+  private readOwnFacts(): OwnFacts { return ownFactsOf(this.host.rollupInputs.loadedIssue(this.id)) }
+
+  // Presence: archive/deletion is independent of the sidebar's `placed` rule.
+  @lazy
+  get visible(): boolean {
+    const row = omitGone(this.host.row('issue', this.id))
+    if (row === LOADING) throw LOADING
+    return Boolean(row && !(row as SliceIssue).archived && !(row as SliceIssue).deletedAt)
+  }
+
+  @lazy
+  get live(): boolean {
+    let live = false, pending = false
+    for (const id of this.host.relations.many('issue', this.id, 'missionSessions')) {
+      try { live ||= this.host.sessionObject(id).open }
+      catch (error) { if (error !== LOADING) throw error; pending = true }
+    }
+    if (!live && pending) throw LOADING
+    return live
+  }
+
+  @lazy
+  get hasLead(): boolean {
+    const row = omitGone(this.host.row('issue', this.id))
+    if (row === LOADING) throw LOADING
+    const id = (row as { coordinatorSessionId?: string } | undefined)?.coordinatorSessionId
+    if (!id) return false
+    for (const member of this.host.relations.many('issue', this.id, 'missionSessions')) {
+      if (member === id) {
+        const session = this.host.sessionObject(id)
+        return session.onRoster && session.open
+      }
+    }
+    return false
+  }
+
+  // Launch history: a stage, checkout, or present agent proves work has begun.
+  @lazy
+  get workBegun(): boolean {
+    if (this.worktreePath || this.stage === 'planning' || this.stage === 'in_progress' ||
+      this.stage === 'review' || this.stage === 'shipping') return true
+    const ids = this.host.sessionSeatIds('pageSessions', this.id, false)
+    if (ids === LOADING) throw LOADING
+    let pending = false
+    for (const id of ids) {
+      try { if (this.host.sessionObject(id).open) return true }
+      catch (error) { if (error !== LOADING) throw error; pending = true }
+    }
+    if (pending) throw LOADING
+    return false
+  }
+
+  // Session target: where "go to session" lands for this task.
+  /** This task's own visible live seat, in the dock roster's contract order:
+   * the coordinator when it is one of them, else the most recently active
+   * (ties keep the collapse order). Headless seats cannot be opened; a seat
+   * still loading is skipped until it lands. Undefined without a visible seat. */
+  @lazy
+  get liveSeatId(): string | undefined {
+    const coordinator = this.storedField('coordinatorSessionId')
+    let best: { id: string; at: string } | null = null
+    for (const id of this.host.relations.subset('issue', this.id, 'pageSessions', 'unarchived')) {
+      if (this.host.queries.collapsed(id)) continue
+      const session = this.host.sessionObject(id)
+      let at: string
+      try {
+        if (session.headless || session.status === 'exited') continue
+        if (id === coordinator) return id
+        at = session.lastActiveAt ?? ''
+      } catch (error) { if (error !== LOADING) throw error; continue }
+      const order = best ? at.localeCompare(best.at) : 1
+      if (order > 0 || (order === 0 && best &&
+        this.host.queries.orderKey(id).localeCompare(this.host.queries.orderKey(best.id)) < 0))
+        best = { id, at }
+    }
+    return best?.id
+  }
+
+  /** The nearest task up the raw parent chain, this one first, whose live seat
+   * covers it: a subtask is usually worked in its parent's session. The walk
+   * stops at an ancestor that is not loaded, and on a cyclic chain. */
+  @lazy
+  get seatHolderId(): string | null {
+    const seen = new Set<string>()
+    for (let id: string | null = this.id; id && !seen.has(id); id = this.host.relations.one('issue', id, 'treeParent')) {
+      seen.add(id)
+      if (this.host.resident('issue', id) !== 'resident') return null
+      if (this.host.issueObject(id).liveSeatId) return id
+    }
+    return null
+  }
+
+  // Links: raw page membership includes headless, history and resume twins.
+  get memberCount(): number { return this.host.relations.size('issue', this.id, 'pageSessions') }
+
+  @lazy({ equals: compareStructural })
+  get memberSessionIds(): ReturnType<typeof asSessionId>[] {
+    return [...this.host.relations.many('issue', this.id, 'pageSessions')].sort().map(asSessionId)
+  }
+
+  // History: scalar session fields stop display-only changes at each member.
+  @lazy({ equals: compareStructural })
+  get memberSummary(): { total: number; byPhase: Record<string, number> } {
+    const present = this.presentMemberPhases, archived = this.archivedMemberPhases
+    if (present === LOADING || archived === LOADING) throw LOADING
+    const phases = new Map(present)
+    for (const [phase, value] of archived) {
+      const previous = phases.get(phase)
+      phases.set(phase, previous ? { count: previous.count + value.count,
+        first: previous.first < value.first ? previous.first : value.first } : value)
+    }
+    const byPhase: Record<string, number> = {}
+    let total = 0
+    for (const [phase, value] of [...phases].sort((a, b) => a[1].first < b[1].first ? -1 : 1)) {
+      byPhase[phase] = value.count
+      total += value.count
+    }
+    return { total, byPhase }
+  }
+
+  /** Present non-shell members, by session id: unarchived, known from a
+   * resident row or declared summary (no payload load), and not folded into a
+   * resumed twin. A heartbeat never re-sorts this list. */
+  @lazy({ equals: compareShallow })
+  get presentMembers(): readonly SessionModel[] {
+    const present: SessionModel[] = []
+    for (const id of [...this.livePageSessionIds()].sort()) {
+      const session = this.host.sessionObject(id)
+      if (session.known && !this.host.queries.collapsed(id)) present.push(session)
+    }
+    return present
+  }
+
+  // Read state: the replica rollup. Updated, or a non-shell member (archived
+  // included) active, after this user's read cursor; a deleted issue reads as read.
+  @lazy get unread(): boolean {
+    const row = this.readFacts()
+    if (row === undefined || row.deletedAt) return false
+    const read = parseMs(this.host.visibleInputs.issueRead(this.id))
+    if (read === null) return true
+    const updated = this.updatedMs, active = parseMs(this.lastActivityAt)
+    if ((updated !== null && updated > read) || (active !== null && active > read)) return true
+    // Standalone row feeds can omit replica metadata. Borrow the maintained
+    // non-shell member activity, as the old raw unread answer did.
+    const inputs = this.host.visibleInputs
+    const memberActivity = inputs.seatSummary
+      ? inputs.seatList(this.id).length === 0 ? null : inputs.seatSummary(this.id).activity
+      : this.memberLatestActivity
+    return memberActivity !== null && memberActivity > read
+  }
+
+  @lazy
+  get memberLatestActivity(): number {
+    const present = this.presentMemberActivity, archived = this.archivedMemberActivity
+    if (present === LOADING || archived === LOADING) throw LOADING
+    return Math.max(present, archived)
+  }
+
+  // Archive contributions stay observed independently: a live heartbeat or
+  // phase change never walks the issue's unchanged historical members.
+  @lazy private get presentMemberPhases() { return this.readMemberPhases(false) }
+  @lazy private get archivedMemberPhases() { return this.readMemberPhases(true) }
+  @lazy private get presentMemberActivity() { return this.readMemberActivity(false) }
+  @lazy private get archivedMemberActivity() { return this.readMemberActivity(true) }
+
+  private readMemberPhases(archived: boolean): ReadonlyMap<string, { count: number; first: string }> | typeof LOADING {
+    const ids = this.host.sessionSeatIds('pageSessions', this.id, archived)
+    if (ids === LOADING) return LOADING
+    const phases = new Map<string, { count: number; first: string }>()
+    let pending = false
+    for (const id of ids) {
+      const session = this.host.sessionObject(id)
+      try {
+        if (!session.exists) continue
+        const phase = session.phase
+        const previous = phases.get(phase)
+        phases.set(phase, previous ? { count: previous.count + 1,
+          first: previous.first < id ? previous.first : id } : { count: 1, first: id })
+      } catch (error) { if (error !== LOADING) throw error; pending = true }
+    }
+    return pending ? LOADING : phases
+  }
+
+  private readMemberActivity(archived: boolean): number | typeof LOADING {
+    const ids = this.host.sessionSeatIds('pageSessions', this.id, archived)
+    if (ids === LOADING) return LOADING
+    let latest = -Infinity, pending = false
+    for (const id of ids) {
+      try {
+        const at = this.host.sessionObject(id).activityMs
+        if (at !== null && at > latest) latest = at
+      } catch (error) { if (error !== LOADING) throw error; pending = true }
+    }
+    return pending ? LOADING : latest
+  }
+
+  // Task progress: formal descendants, independent of sidebar/mission placement.
+  get childCount(): number { return this.host.relations.size('issue', this.id, 'treeChildren') }
+
+  get childDoneCount(): number { return this.childCount ? this.finishedChildren : 0 }
+
+  @lazy
+  private get finishedChildren(): number {
+    return this.host.queries.issueChildCounts(this.id).childDoneCount
+  }
+
+  get confirmedWorkingAgents(): number {
+    return this.memberCount ? this.confirmedWorkerCount : 0
+  }
+
+  @lazy
+  private get confirmedWorkerCount(): number {
+    let count = 0
+    for (const id of this.livePageSessionIds()) if (this.host.sessionObject(id).confirmedWorking) count++
+    return count
+  }
+
+  /** Unarchived page members from the declared live subset: archived history
+   * is never visited, however long it grows. */
+  private livePageSessionIds(): Iterable<string> {
+    return this.host.relations.subset('issue', this.id, 'pageSessions', 'unarchived')
+  }
+
+  get taskProgress(): TaskProgress | null { return this.childCount ? this.descendantTaskProgress : null }
+
+  @lazy({ equals: compareStructural })
+  private get descendantTaskProgress(): TaskProgress | null {
+    let total = 0, done = 0, liveAgents = 0
+    const seen = new Set([this.id]), stack = [...this.host.relations.many('issue', this.id, 'treeChildren')]
+    while (stack.length) {
+      const id = stack.pop()!
+      if (seen.has(id)) continue
+      seen.add(id)
+      const row = omitGone(this.host.row('issue', id, 'summary')) as LoadedRow<SliceIssue>
+      if (row === LOADING) throw LOADING
+      if (!row || row.archived || row.deletedAt || row.isDraftVessel) continue
+      total++
+      if (isFinished(row)) done++
+      liveAgents += this.host.issueObject(id).confirmedWorkingAgents
+      stack.push(...this.host.relations.many('issue', id, 'treeChildren'))
+    }
+    return total ? { total, done, liveAgents } : null
+  }
+
+  // Links: all reverse dependency edges, including their declared type.
+  get dependents(): readonly { id: string; type: string }[] {
+    return this.host.relations.size('issue', this.id, 'pageDependents') ? this.dependencySources : EMPTY_DEPENDENTS
+  }
+
+  @lazy({ equals: compareStructural })
+  private get dependencySources(): readonly { id: string; type: string }[] {
+    const result: { id: string; type: string }[] = []
+    for (const id of [...this.host.relations.many('issue', this.id, 'pageDependents')].sort()) {
+      const row = omitGone(this.host.row('issue', id, 'summary')) as LoadedRow<SliceIssue>
+      if (row === LOADING) throw LOADING
+      for (const dep of row?.deps ?? []) if (dep.id === this.id) result.push({ id, type: dep.type })
+    }
+    return result
+  }
+
+  // ------------------------------------------------------ resident decision facts
+
+  get ownFacts(): Omit<OwnFacts, 'order'> {
+    const model = this
+    return {
+      get state() { return model.ownState },
+      get finished() { return model.ownFactFinished },
+      get decision() { return model.ownFactDecision },
+      get continuedByField() { return model.ownFactContinuedByField },
+      get updatedAt() { return model.ownFactUpdatedAt },
+      get closedAt() { return model.ownFactClosedAt },
+      get coordinatorSessionId() { return model.ownFactCoordinatorSessionId },
+    }
+  }
+
+  @lazy
+  private get ownState(): OwnFacts['state'] {
+    const state = this.host.resident('issue', this.id)
+    return state === 'resident' ? 'ready' : state === 'loading' ? 'cold' : 'unknown'
+  }
+
+  @lazy
+  private get ownFactFinished(): OwnFacts['finished'] {
+    return this.ownState === 'ready' && (this.finished ?? false)
+  }
+
+  @lazy
+  private get ownFactDecision(): OwnFacts['decision'] {
+    return this.readOwnFacts().decision
+  }
+
+  @lazy
+  private get ownFactContinuedByField(): OwnFacts['continuedByField'] {
+    return this.readOwnFacts().continuedByField
+  }
+
+  @lazy
+  private get ownFactUpdatedAt(): OwnFacts['updatedAt'] {
+    const row = this.host.rollupInputs.loadedIssue(this.id)
+    return row === LOADING || row === undefined ? undefined : row.updatedAt
+  }
+
+  @lazy
+  private get ownFactClosedAt(): OwnFacts['closedAt'] {
+    const row = this.host.rollupInputs.loadedIssue(this.id)
+    return row === LOADING || row === undefined ? undefined : row.closedAt
+  }
+
+  @lazy
+  private get ownFactCoordinatorSessionId(): OwnFacts['coordinatorSessionId'] {
+    const row = this.host.rollupInputs.loadedIssue(this.id)
+    return row === LOADING || row === undefined ? undefined : row.coordinatorSessionId
+  }
+
 }
 
 /** THE session: its row, and what its issues read of it. */
-export class SessionModel extends EntityModel implements SessionVisibility {
-  private static readonly headerWorking = cachedGroup('headerWorking', (session: SessionModel) =>
-    headerWorkingSession(session.row as SessionView | undefined, session.host.inputs.passed), compareStructural,
-  )
-  private static readonly headerHost = cachedGroup('headerHost', (session: SessionModel) =>
-    headerHostSession(session.row as SessionView | undefined), compareStructural,
-  )
-  get headerWorking() {
-    return SessionModel.headerWorking(this)
-  }
-  get headerHost() {
-    return SessionModel.headerHost(this)
-  }
-  private static readonly headerDock = cachedGroup('headerDock', (session: SessionModel) =>
-    headerDockSession(session.row as SessionView | undefined), compareStructural,
-  )
-  get headerDock() {
-    return SessionModel.headerDock(this)
-  }
-  private static readonly groups = {
-    retention: cachedGroup('retention', (session: SessionModel) =>
-      retentionOf(session.host.visibleInputs.sessionRow(session.id)), compareStructural,
-    ),
-    activityMs: cachedGroup('activityMs', (session: SessionModel) =>
-      activityMsOf(session.host.visibleInputs.sessionRow(session.id)),
-    ),
-    links: cachedGroup('links', (session: SessionModel) =>
-      sessionLinksOf(session.host.visibleInputs, session.id), compareStructural,
-    ),
-    verdict: cachedGroup(
-      'verdict',
-      (session: SessionModel) => verdictPartOf(session.host.visibleInputs, session.id),
-      sameVerdict,
-    ),
-  }
+export class SessionModel extends EntityModel {
+  static override readonly answers = new Set(['archived', 'unread', 'cwd', 'issueId', 'machineId', 'status', 'geometry', 'messageDraft'])
 
   constructor(id: string, host: ModelHost) {
     super('session', id, host)
   }
 
-  /** Its part in its issue's visibility, hot or cold. */
-  get retention(): Retention | null {
-    return SessionModel.groups.retention(this)
+  // Chat facts: each reader observes only the field it shows.
+  @lazy get agentPhase() {
+    return this.agentState?.phase
+  }
+  @lazy get agentSince(): string | undefined { return this.agentState?.since }
+  @lazy({ equals: compareStructural }) get agentError() { return this.agentState?.error }
+  @lazy({ equals: compareStructural }) get agentNeed() { return this.agentState?.need }
+  @lazy get agentNativeSubagentCount(): number {
+    return this.agentState?.nativeSubagentCount ?? this.agentState?.nativeSubagents?.length ?? 1
   }
 
-  /** Its `lastActiveAt`, hot or cold: the unread rollup's and the row's activity stamp. */
+  // Stored session document, published by Draft Sync v2 rather than the meta feed.
+  @lazy get messageDraft(): string { return this.host.sessionDrafts?.get(asSessionId(this.id)) ?? '' }
+  @action setMessageDraft(text: string): void { this.host.sessionDrafts?.set(asSessionId(this.id), text) }
+
+  // Placement and lifecycle: one scalar per question. A heartbeat replaces the
+  // row with only activity changed; these answers stay equal, so their readers
+  // (pane stamp, dock routing, dock shell lifecycle) do not run again.
+  @lazy get cwd(): string { return this.storedField('cwd') as string }
+  @lazy get issueId(): SessionView['issueId'] { return this.storedField('issueId') as SessionView['issueId'] }
+  @lazy get machineId(): SessionView['machineId'] { return this.storedField('machineId') as SessionView['machineId'] }
+  @lazy get status(): SessionView['status'] { return this.storedField('status') as SessionView['status'] }
+  @lazy({ equals: compareStructural }) get geometry(): SessionView['geometry'] {
+    return this.storedField('geometry') as SessionView['geometry']
+  }
+
+  // Stored fields: declared summaries can answer a field without promoting it.
+  @lazy private get residentRow(): StoredRow | typeof LOADING | undefined {
+    return omitGone(this.host.row('session', this.id, 'mark')) as StoredRow | typeof LOADING | undefined
+  }
+
+  @lazy
+  private get declaredRow(): StoredRow | typeof LOADING | undefined {
+    return this.residentRow === LOADING
+      ? omitGone(this.host.row('session', this.id, 'summary-fields')) as StoredRow | typeof LOADING | undefined
+      : this.residentRow
+  }
+
+  /** A resident record or its declared summary, without requesting its payload. */
+  @lazy get known(): boolean { return this.declaredRow !== undefined && this.declaredRow !== LOADING }
+
+  override storedField(property: string): unknown {
+    if (this.residentRow !== LOADING) return (this.residentRow as Readonly<Record<string, unknown>> | undefined)?.[property]
+    const summary = this.declaredRow
+    if (summary !== LOADING && this.host.sessionSummaryField(property)) {
+      return (summary as Readonly<Record<string, unknown>> | undefined)?.[property]
+    }
+    const row = omitGone(this.host.row('session', this.id))
+    if (row === LOADING) throw LOADING
+    return (row as Record<string, unknown> | undefined)?.[property]
+  }
+
+  @lazy
+  get exists(): boolean {
+    const resident = omitGone(this.host.row('session', this.id, 'mark'))
+    if (resident !== LOADING) return resident !== undefined
+    const summary = omitGone(this.host.row('session', this.id, 'summary'))
+    // A complete declared display summary is a usable session object; a
+    // partial cutoff still spends the shared batched load window.
+    if (summary && summary !== LOADING && ['sessionId', 'cwd', 'status', 'lastActiveAt', 'title'].every(field => Object.hasOwn(summary, field))) return true
+    const row = omitGone(this.host.row('session', this.id))
+    if (row === LOADING) throw LOADING
+    return row !== undefined
+  }
+
+  // Presence: open means present on the task, including a hibernated session.
+  @lazy
+  get archived(): boolean | undefined {
+    const flag = this.host.sessionArchiveField(this.id)
+    if (flag !== undefined) return flag
+    const row = omitGone(this.host.row('session', this.id, 'mark'))
+    if (row === undefined) return undefined
+    return Boolean(this.storedField('archived'))
+  }
+
+  @lazy
+  get open(): boolean { return !this.archived && this.exists && this.status !== 'exited' }
+
+  @lazy
+  get onRoster(): boolean { return !this.archived && this.rosterEligible }
+
+  @lazy
+  get rosterEligible(): boolean { return this.exists && !this.headless && this.agentKind !== 'shell' }
+
+  // Unlike verdict.working, atWork includes starting/reconnecting before motion.
+  @lazy
+  get atWork(): boolean {
+    return this.open && (this.status === 'starting' || this.status === 'reconnecting' || this.workingMotion)
+  }
+
+  @lazy
+  // Motion lets an offer/question override execution; verdict.working reports execution alone.
+  get motion(): ReturnType<typeof sessionMotion> { return this.exists ? sessionMotion(this as SessionView) : 'queued' }
+
+  @lazy
+  get workingMotion(): boolean { return this.motion === 'working' }
+
+  @lazy
+  get settled(): boolean { return !this.open || this.motion === 'done' }
+
+  @lazy
+  // Execution can read a declared cold summary; the sidebar verdict still waits for residency.
+  get executing(): boolean { return this.exists && isSessionWorking(this as unknown as SliceSession) }
+
+  @lazy
+  get stateSinceMs(): number { return Date.parse(this.agentState?.since ?? this.lastActivity) }
+
+  @lazy
+  get executionSinceMs(): number | null {
+    return this.executing && Number.isFinite(this.stateSinceMs) ? this.stateSinceMs : null
+  }
+
+  // Timing and fleet: one session's contribution, shared by every owner row.
+  @lazy({ equals: compareStructural })
+  get fleet(): SidebarSessionFacts['fleet'] {
+    return fleetOf([this as unknown as SliceSession], () => this.open)
+  }
+
+  @lazy get workingMsTotal(): number | undefined { return this.agentState?.workingMsTotal }
+
+  @lazy get unread(): SessionView['unread'] { return this.storedField('unread') as SessionView['unread'] }
+
+  @lazy({ equals: compareStructural })
+  get workingTimer(): SidebarSessionFacts['working'] {
+    if (!this.executing) return undefined
+    return { stateSince: this.stateSinceMs, sinceMs: this.stateSinceMs,
+      ...(this.workingMsTotal !== undefined ? { baseMs: this.workingMsTotal } : {}) }
+  }
+
+  @lazy({ equals: compareStructural })
+  get waitingTimer(): NonNullable<SidebarSessionFacts['waitingOpen']> {
+    return { stateSince: this.stateSinceMs,
+      sinceMs: Date.parse(this.offer?.createdAt ?? '') || this.stateSinceMs }
+  }
+
+  @lazy get doneSinceMs(): number { return this.stateSinceMs || 0 }
+
+  @lazy get errorClass(): string | null {
+    return this.open && this.phase === 'errored' ? this.agentState?.error?.class ?? 'unknown' : null
+  }
+
+  @lazy get unstarted(): boolean { return unstarted(this as unknown as SliceSession) }
+
+  @lazy
+  get asking(): boolean {
+    return !this.archived && this.exists && (this.phase === 'needs_user' || this.phase === 'errored' || Boolean(this.offer))
+  }
+
+  /** Fresh execution evidence is a session fact; views decide which agents to show. */
+  @lazy
+  get computingDeadline(): number | undefined {
+    const row = this.declaredRow
+    return computingDeadlineOf(row === LOADING ? undefined : row as SessionView | undefined)
+  }
+
+  @lazy
+  get computingFresh(): boolean {
+    return this.computingDeadline !== undefined && !this.host.inputs.passed(this.computingDeadline)
+  }
+
+  /** Formal task progress counts confirmed non-shell, non-headless agents. */
+  @lazy
+  get confirmedWorking(): boolean {
+    return !this.headless && this.agentKind !== 'shell' && this.computingFresh
+  }
+
+  // History: one scalar per question, shared by navigation and every mission.
+  @lazy
+  get phase(): string { return this.exists ? this.agentState?.phase ?? 'unknown' : 'unknown' }
+
+  @lazy
+  get moved(): boolean { return Boolean(this.handoffTarget) }
+
+  @lazy
+  get lastActivity(): string { return this.lastActiveAt ?? '' }
+
+  @lazy
+  get lastInput(): string | undefined { return this.lastInputAt }
+
+  @lazy
+  get transcript(): boolean | undefined { return this.transcriptAvailable }
+
+  @lazy
+  get historyKind(): SessionView['agentKind'] { return this.agentKind }
+
+  // Display joins: these are resolved from linked rows, not stored SessionMeta fields.
+  @lazy
+  get machineName(): SessionView['machineName'] { return this.storedField('machineName') as SessionView['machineName'] }
+
+  @lazy
+  get condition(): SessionView['condition'] { return this.storedField('condition') as SessionView['condition'] }
+
+  // Attention and ordering are session facts shared by the phone inbox and roster.
+  @lazy get attentionGroup() { return attentionGroup(this as SessionView) }
+
+  @lazy get recency(): string {
+    const deadline = Date.parse(this.snoozedUntil ?? '')
+    return effectiveRecency(this as SessionView,
+      Number.isFinite(deadline) && this.host.inputs.reached(deadline) ? deadline : -Infinity)
+  }
+
+  // Activity: the same timestamp answers activityMs and raw member history.
+  @lazy
   get activityMs(): number | null {
-    return SessionModel.groups.activityMs(this)
+    return activityMsOf({ lastActiveAt: this.lastActivity } as SliceSession)
   }
 
-  get links(): SessionLinks {
-    return SessionModel.groups.links(this)
-  }
-
-  /** The seat's roll-up verdict, from the RESIDENT row; `LOADING` while it is cold. */
-  get verdict(): LoadedRow<SeatVerdict> {
-    return SessionModel.groups.verdict(this)
-  }
-
+  // Links
+  @lazy
   get issueLink(): string | null {
-    return this.links.issueLink
+    return this.host.visibleInputs.links.session.issue(this.id)
   }
 
+  @lazy
   get worktreeLink(): string | null {
-    return this.links.worktreeLink
+    return this.host.visibleInputs.links.session.worktree(this.id)
   }
+
+
 }
 
 export class WorktreeModel extends EntityModel {
-  private static readonly roster = cachedGroup('roster', (worktree: WorktreeModel) =>
-    sidebarRosterOf(worktree.host, worktree.id), compareStructural,
-  )
-
+  @lazy get repoName(): string { return String(this.storedField('repoName') ?? '') }
+  @lazy get branch(): string | null | undefined { return this.storedField('branch') as string | null | undefined }
   constructor(id: string, host: ModelHost) {
     super('worktree', id, host)
   }
 
-  get roster(): SidebarRoster {
-    return WorktreeModel.roster(this)
-  }
+
 }
 
-export class RepoModel extends EntityModel {
+class RepoModel extends EntityModel {
   constructor(id: string, host: ModelHost) {
     super('repo', id, host)
+  }
+
+  /** One addressed facade for every join. Its fields still track independently. */
+  @lazy override get row(): Lookup<Readonly<Record<string, unknown>>> {
+    return super.row
   }
 }
 
 /**
  * The issue's editable fields as setters take them (`issue.stage = 'review'`).
- * `title` reads as the row shows it (`IssueModel.title`) and sets the title.
+ * `title` reads and edits the stored title; a worklist row derives its own label.
  */
 interface IssueEdits {
   get title(): string
@@ -1074,42 +1052,83 @@ interface IssueEdits {
  * schema at runtime (`installFields`); their TYPES come from the slice types
  * the feed rows already carry, so no field list is written here.
  */
+// Schema-installed session fields are typed by their wire contract. Derived
+// presence fields above keep their scalar types, and no row is stored here.
+export interface SessionModel extends Readonly<Omit<SessionView, 'archived' | 'condition' | 'messageDraft'>>, RelationGetters<'session'> {}
+
+export interface IssueModel extends Readonly<Pick<IssueProjection, 'priority'>>, Readonly<Omit<SliceIssue, 'title' | 'stage' | 'readAt' | 'description' | 'notes' | 'gitState'>>, IssueEdits, RelationGetters<'issue'> {
+  /** The stored projection uses the full wire contract; summaries only gate loading. */
+  readonly gitState?: IssueGitState | null
+}
+
 export type ModelOf = {
+  account: AccountModel
+  member: MemberModel
+  device: DeviceModel
+  podiumSettings: PodiumSettingsModel
+  repository: RepositoryModel
+  messageRecord: MessageModel
+  pendingInteraction: PendingInteractionModel
+  machine: MachineModel
+  automation: AutomationModel
+  automationRun: AutomationRunModel
   issue: IssueModel &
-    Readonly<Omit<SliceIssue, 'unread' | 'title' | 'stage' | 'readAt' | keyof RowView>> &
+    Readonly<Omit<SliceIssue, 'title' | 'stage' | 'readAt' | 'description' | 'notes'>> &
     IssueEdits &
     RelationGetters<'issue'>
-  session: SessionModel & Readonly<SliceSession> & RelationGetters<'session'>
+  session: SessionModel
   worktree: WorktreeModel &
     Readonly<Pick<SliceWorktree, 'path' | 'repoId' | 'repoPath'>> &
     RelationGetters<'worktree'>
   repo: RepoModel & Readonly<RepoRow> & { readonly path?: string } & RelationGetters<'repo'>
 }
 
-/** The model class of each schema entity. */
-export const MODEL_CLASSES: {
-  readonly [E in EntityName]: (new (
-    id: string,
-    host: ModelHost,
-  ) => EntityModel) &
-    Pick<typeof EntityModel, 'answers'>
-} = {
-  issue: IssueModel,
-  session: SessionModel,
-  worktree: WorktreeModel,
-  repo: RepoModel,
+/** The installed class registry. Deferred kinds join it before their first model
+ * is constructed; generic tables can already ingest all schema entities. */
+export type ModelClass = (new (id: string, host: ModelHost) => EntityModel) & Pick<typeof EntityModel, 'answers'>
+export const MODEL_CLASSES: Readonly<Partial<Record<EntityName, ModelClass>>> = {
+  issue: IssueModel, session: SessionModel, worktree: WorktreeModel, repo: RepoModel,
 }
 
-for (const entity of Object.keys(MODEL_CLASSES) as EntityName[]) {
-  installFields(MODEL_CLASSES[entity].prototype, entity, MODEL_CLASSES[entity].answers)
-  installRelations(MODEL_CLASSES[entity].prototype, entity)
+for (const [entity, Model] of Object.entries(MODEL_CLASSES) as [EntityName, ModelClass][]) {
+  installFields(Model.prototype, entity, Model.answers)
+  installRelations(Model.prototype, entity)
 }
 
-/**
- * The issue's row as ONE plain `RowView` (the projection through the
- * interface, `plainRowView`): what a gate or a test compares with the
- * rebuild. Undefined while the row is not in memory. Drawing never calls it.
- */
-export function rowViewOf(issue: IssueModel | undefined): RowView | undefined {
-  return issue === undefined || !issue.inMemory ? undefined : plainRowView(issue)
+// Registration contains class metadata only, never rows or per-record objects.
+const deferredClasses = observable.map<EntityName, ModelClass | Error>(undefined, { deep: false })
+let deferredRequest: Promise<unknown> | undefined
+export function loadSyncedModels(): Promise<unknown> {
+  return deferredRequest ??= Promise.all([import('./synced-models'), import('./message-models'), import('./requested-models')]).catch(cause => {
+    const error = cause instanceof Error ? cause : new Error(String(cause))
+    runInAction(() => {
+      for (const entity of Object.keys(SCHEMA) as EntityName[])
+        if (!MODEL_CLASSES[entity]) deferredClasses.set(entity, error)
+    })
+  })
+}
+
+/** A deferred model read subscribes to its kind until the import settles. No
+ * record ingestion happens here: it already happened on the source receipt. */
+export function modelClass(entity: EntityName): ModelClass | typeof LOADING {
+  const Model = MODEL_CLASSES[entity] ?? deferredClasses.get(entity)
+  if (Model instanceof Error) throw Model
+  if (Model) return Model
+  void loadSyncedModels()
+  return LOADING
+}
+
+/** Install complete schema fields using the same generic installer as the
+ * startup kinds, then wake pending model readers together. */
+export function registerModels(schema: Partial<ModelSchema>, models: Partial<Record<EntityName, ModelClass>>): void {
+  Object.assign(SCHEMA, schema)
+  const entries = Object.entries(models) as [EntityName, ModelClass][]
+  for (const [entity, Model] of entries) {
+    installFields(Model.prototype, entity, Model.answers)
+    installRelations(Model.prototype, entity)
+  }
+  Object.assign(MODEL_CLASSES, models)
+  runInAction(() => {
+    for (const [entity, Model] of entries) deferredClasses.set(entity, Model)
+  })
 }

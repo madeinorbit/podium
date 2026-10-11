@@ -44,6 +44,7 @@ vi.mock('./IssuesFilters', async (importOriginal) => {
 
 const working: SessionMeta = {
   sessionId: asSessionId('agent'),
+  issueId: 'a',
   agentKind: 'claude-code',
   title: 'POD-1126-A',
   cwd: '/r/wt',
@@ -78,6 +79,7 @@ vi.mock('@/app/store', () => {
     setIssueLabels: vi.fn(async () => {}),
     deleteIssue: vi.fn(async () => {}),
     closeIssue,
+    issues,
     sessions: [working],
     // Display options are replicated; a client without the collection falls back
     // to the defaults, which is the board layout this test selects cards on.

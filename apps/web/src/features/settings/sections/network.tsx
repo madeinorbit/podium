@@ -1,20 +1,12 @@
+import { observer } from '@podium/client-graph/react'
 import type { JSX } from 'react'
-import { useCallback, useEffect, useState } from 'react'
-import { useSettingsTrpc } from '@/features/settings/stable-access'
+import { useEffect, useMemo } from 'react'
 import { Button } from '@/components/ui/button'
+import { useSettingsTrpc } from '@/features/settings/stable-access'
 import { type NetworkSaveController, NetworkStep } from '@/features/setup/network-step'
+import { NetworkSettingsView } from '../network-view'
 import { forcedNotice, useForcedSetting } from '../use-forced-setting'
 import { Row, Section } from './shared'
-
-interface NetworkInfo {
-  mode: string | null
-  publicUrl: string | null
-  serverUrl: string | null
-  /** Where the web UI is served from, when it is not this server (PDM-26). */
-  appUrl?: string | null
-  /** Credentialed cross-site origins this deployment allows. */
-  allowedOrigins?: string[]
-}
 
 /**
  * Network — view + change how this server is reached (its `publicUrl`) after first-run setup.
@@ -23,7 +15,7 @@ interface NetworkInfo {
  * (`daemon`) / viewer (`client`) boxes show which server they connect to instead (change = re-run
  * setup). Fills the gap where the CLI's `podium setup → change URL` had no web equivalent.
  */
-export function NetworkSection({
+export const NetworkSection = observer(function NetworkSection({
   onSaveStateChange,
 }: {
   onSaveStateChange?: (state: NetworkSaveController | null) => void
@@ -32,23 +24,17 @@ export function NetworkSection({
   const forcedPublicUrl = useForcedSetting('publicUrl')
   const forcedAppUrl = useForcedSetting('appUrl')
   const forcedOrigins = useForcedSetting('allowedOrigins')
-  // undefined = loading, null = failed. Do not guess that this is a host until mode is known:
-  // the host form can change topology, so briefly showing it on a worker is unsafe.
-  const [info, setInfo] = useState<NetworkInfo | null | undefined>(undefined)
+  const view = useMemo(() => new NetworkSettingsView(trpc), [trpc])
+  useEffect(() => {
+    view.open()
+    return () => view.close()
+  }, [view])
+  const load = (showLoading = false): void => {
+    void view.refresh(showLoading)
+  }
+  const info = view.answer
 
-  const load = useCallback(
-    (showLoading = false): void => {
-      if (showLoading) setInfo(undefined)
-      trpc.setup.info
-        .query()
-        .then(setInfo)
-        .catch(() => setInfo(null))
-    },
-    [trpc],
-  )
-  useEffect(() => load(true), [load])
-
-  if (info === undefined) {
+  if (info === undefined && !view.error) {
     return (
       <Section title="Network" hint="Loading the network configuration for this machine.">
         <p role="status" className="settings-prose">
@@ -58,7 +44,7 @@ export function NetworkSection({
     )
   }
 
-  if (info === null) {
+  if (!info) {
     return (
       <Section title="Network" hint="Choose how this machine connects to Podium.">
         <div className="flex items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 p-3">
@@ -99,6 +85,13 @@ export function NetworkSection({
       title="Network"
       hint="Choose how phones, browsers, and other machines reach this Podium server."
     >
+      {info.networkOption === 'cloudflare-tunnel' && (
+        <Row label="Tunnel">
+          <span role="status" className="text-[13.5px] text-foreground">
+            {view.tunnelHealthLabel}
+          </span>
+        </Row>
+      )}
       {forcedPublicUrl.forced ? (
         <>
           <Row label="Public URL">
@@ -110,6 +103,26 @@ export function NetworkSection({
         </>
       ) : (
         <NetworkStep embedded trpc={trpc} onSaved={load} onSaveStateChange={onSaveStateChange} />
+      )}
+      {/*
+        THE ADDRESS THAT DOES NOT CHANGE (POD-5921). A quick tunnel's URL moves on
+        every restart; this Connect link always lands wherever the server is now.
+        Shown only while Connect publishing is on, when the link actually works.
+      */}
+      {info.stableLink && (
+        <Row
+          label="Stable link (bookmark this)"
+          description="Always opens this server, even after its address changes."
+        >
+          <a
+            href={info.stableLink}
+            target="_blank"
+            rel="noreferrer"
+            className="min-w-0 flex-1 truncate font-mono text-[13.5px] text-foreground underline-offset-2 hover:underline"
+          >
+            {info.stableLink}
+          </a>
+        </Row>
       )}
       {/*
         WHERE THE UI IS, when it is not here. Read-only and shown only when set:
@@ -155,4 +168,4 @@ export function NetworkSection({
       )}
     </Section>
   )
-}
+})

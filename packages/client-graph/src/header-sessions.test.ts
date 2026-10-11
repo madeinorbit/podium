@@ -1,3 +1,4 @@
+import { omitGone } from './lookup'
 import { headerEntities } from './header-entities'
 import { headerView } from './header-views'
 import type { SessionView } from '@podium/client-core/session-values'
@@ -9,7 +10,7 @@ import {
 } from '@podium/model/browser'
 import { autorun, observe, runInAction } from 'mobx'
 import { describe, expect, it, vi } from 'vitest'
-import { insideReader, measureWork } from '../../worklist-proto/harness/src/work-meter'
+import { insideReader, measureWork } from '../../../tests/worklist/harness/src/work-meter'
 import { EMPTY_HOST_AGGREGATE } from './header-session'
 import { HeaderSessions } from './header-sessions'
 import { MobxPool } from './pool'
@@ -83,7 +84,7 @@ function fixture(coldCount = 0) {
       change.name,
       change.type === 'delete'
         ? undefined
-        : (pool.row('session', change.name) as object | undefined),
+        : (omitGone(pool.row('session', change.name)) as object | undefined),
     ),
   )
   runInAction(() => {
@@ -287,7 +288,7 @@ describe('incremental header sessions', () => {
       cold.mockClear()
       f.change('cold-0', { status: 'live', agentState: state('working') })
       f.change('resident-0', { agentState: state('working') })
-      f.pool.applyLocals({ selectedIssueId: null, coarseNow: NOW + 1000 }, new Set(['coarseNow']))
+      f.pool.clock.advance(NOW + 1000)
       expect(cold).not.toHaveBeenCalled()
       const stop = autorun(() => { expect(headerView(f.pool).workingCount()).toBe(2) })
       stop()
@@ -369,7 +370,7 @@ describe('incremental header sessions', () => {
       expect(working).toEqual(['cold-0', 'resident-0'])
       expect(f.load).not.toHaveBeenCalled()
       check('cold-0', () => {
-        expect(f.pool.row('session', 'cold-0')).toBe(LOADING)
+        expect(omitGone(f.pool.row('session', 'cold-0'))).toBe(LOADING)
         expect(f.pool.hydrate()).toBe(1)
       })
       expect(working).toEqual(['cold-0', 'resident-0'])
@@ -417,7 +418,7 @@ describe('incremental header sessions', () => {
       expect(first.count).toBe(32)
       expect(second).toMatchObject({ count: 1, idleSplit: { protected: 1 } })
       check('cold-0', () => {
-        f.pool.row('session', 'cold-0')
+        omitGone(f.pool.row('session', 'cold-0'))
         f.pool.hydrate()
       })
       expect(second.count).toBe(1)
@@ -483,7 +484,7 @@ describe('incremental header sessions', () => {
       parity()
       f.change('resident-0', { archived: false, machineId: HOSTS[1] })
       parity()
-      f.pool.row('session', 'cold-0')
+      omitGone(f.pool.row('session', 'cold-0'))
       f.pool.hydrate()
       parity()
       f.apply('resident-0', undefined)
@@ -522,7 +523,7 @@ describe('incremental header sessions', () => {
     })
     const count = visits(f.pool)
     const tick = (ms: number) =>
-      f.pool.applyLocals({ selectedIssueId: null, coarseNow: ms }, new Set(['coarseNow']))
+      f.pool.clock.advance(ms)
     try {
       count.reset()
       tick(NOW + 60_000)

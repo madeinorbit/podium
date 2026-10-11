@@ -1,3 +1,4 @@
+import { omitGone } from '@podium/client-graph/lookup'
 import type { IssueViewModel } from '@podium/client-core/replica'
 import type { SessionView } from '@podium/client-core/session-values'
 import { chatContextReadStats } from '@podium/client-graph/chat-context'
@@ -155,7 +156,7 @@ async function openMenu(issue: IssueViewModel) {
 }
 
 const readVesselDeletedAt = (pool: MobxPool) => {
-  const issue = pool.row('issue', vesselId) as IssueViewModel | undefined | symbol
+  const issue = omitGone(pool.row('issue', vesselId)) as IssueViewModel | undefined | symbol
   return issue && typeof issue !== 'symbol' ? issue.deletedAt : undefined
 }
 /** Inspect the addressed optimistic row: mention catalogs exclude tombstones. */
@@ -367,7 +368,7 @@ describe('addressed phone menu demand', () => {
     )
     const attached = pool as MobxPool | null
     if (!attached) throw new Error('Pool did not attach')
-    const reader = attached.row('mobileSessionReader', 'reader')
+    const reader = omitGone(attached.row('mobileSessionReader', 'reader'))
     if (!reader || typeof reader === 'symbol') throw new Error('Reader did not attach')
     const count = vi.spyOn(reader, 'issueAgentCount')
     const rows = vi.spyOn(attached, 'row')

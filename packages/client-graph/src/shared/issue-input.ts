@@ -15,7 +15,6 @@ export function issueInput(
   gitState: Input | undefined,
   deps: readonly SliceDepEdge[],
   blocked: boolean,
-  sessionFacts: SliceIssue['sessionFacts'],
 ): SliceIssue | undefined {
   if (!projection) return undefined
   let memo = composed
@@ -24,7 +23,6 @@ export function issueInput(
     userState ?? NONE,
     gitState ?? NONE,
     deps,
-    sessionFacts ?? NONE,
   ]) {
     let next = memo.next.get(key)
     if (!next) {
@@ -37,7 +35,9 @@ export function issueInput(
   // The git kind's identity is an issue id; its updatedAt is a probe timestamp.
   // Neither is the issue's durable identity or activity timestamp.
   const git = gitState && (({ id: _id, ...observation }) => observation)(gitState)
-  const { repoPath: _repoPath, prefix: _prefix, displayRef: _displayRef, ...own } = projection
+  // Server concurrency bookkeeping has no client reader. Keep it in replica
+  // truth for command settlement, outside the observable issue record.
+  const { revision: _revision, repoPath: _repoPath, prefix: _prefix, displayRef: _displayRef, ...own } = projection
   memo.value = {
     ...own,
     readAt: userState?.readAt ?? null,
@@ -46,7 +46,6 @@ export function issueInput(
     gitState: git,
     deps,
     blocked,
-    sessionFacts,
   } as unknown as SliceIssue
   return memo.value
 }

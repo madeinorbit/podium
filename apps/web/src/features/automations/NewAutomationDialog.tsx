@@ -1,7 +1,15 @@
+import { AutomationOpening } from '@/app/automation-readers'
 import type { AutomationSessionMode, MachineId } from '@podium/model/browser'
 import type { JSX } from 'react'
-import { useState } from 'react'
-import { useAutomationTargets } from '@/app/automation-readers'
+import { memo, useMemo, useState } from 'react'
+import { observer } from 'mobx-react-lite'
+import { AutomationEditDraft, localDateTimeValue } from './automation-edit-draft'
+import {
+  useAutomationTarget,
+  useAutomationTargetForPath,
+  useAutomationTargetMachine,
+  useAutomationTargets,
+} from '@/app/automation-readers'
 import type { Trpc } from '@/app/trpc'
 import { Button } from '@/components/ui/button'
 import {
@@ -49,35 +57,25 @@ import {
 } from './automation-form'
 import type { Frequency } from './cron-format'
 
-const localDateTimeValue = (iso?: string | null): string => {
-  const fallback = new Date(Date.now() + 60 * 60_000)
-  fallback.setSeconds(0, 0)
-  const date = iso ? new Date(iso) : fallback
-  if (Number.isNaN(date.getTime())) return ''
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
-  return local.toISOString().slice(0, 16)
-}
 
-function initialState(automation: Automation | null, defaultTarget: string): AutomationFormState {
+function initialState(defaultTarget: string): AutomationFormState {
   return {
-    name: automation?.name ?? '',
+    name: '',
     kind: 'schedule',
-    // Existing recurring schedules open as custom cron so their exact expression
-    // is preserved.
-    freq: automation ? (automation.scheduleKind === 'once' ? 'once' : 'cron') : 'daily',
+    freq: 'daily',
     time: '09:00',
     weekday: 1, // Monday
-    rawCron: automation?.cron ?? '',
-    runAt: localDateTimeValue(automation?.runAt),
+    rawCron: '',
+    runAt: localDateTimeValue(),
     reactive: 'merge-main',
     glob: '',
-    target: automation ? (automation.repoPath ?? GLOBAL_TARGET) : defaultTarget,
-    prompt: automation?.prompt ?? '',
-    agent: issueDefaultAgentKind(automation?.agentKind),
-    model: automation?.model ?? AUTO,
-    effort: automation?.effort ?? AUTO,
-    enabled: automation?.enabled ?? true,
-    sessionMode: automation?.sessionMode ?? 'fresh',
+    target: defaultTarget,
+    prompt: '',
+    agent: issueDefaultAgentKind(undefined),
+    model: AUTO,
+    effort: AUTO,
+    enabled: true,
+    sessionMode: 'fresh',
   }
 }
 
@@ -93,7 +91,17 @@ function initialState(automation: Automation | null, defaultTarget: string): Aut
  * behind it yet, and a composer that silently discards its input is exactly what
  * POD-470 removed.
  */
-export function NewAutomationDialog({
+export function NewAutomationDialog(
+  props: Parameters<typeof NewAutomationDialogBody>[0],
+): JSX.Element {
+  return (
+    <AutomationOpening>
+      <NewAutomationDialogBody {...props} />
+    </AutomationOpening>
+  )
+}
+
+export const NewAutomationDialogBody = observer(function NewAutomationDialogBody({
   trpc,
   automation,
   onClose,
@@ -107,39 +115,71 @@ export function NewAutomationDialog({
   const targets = useAutomationTargets(automation?.repoPath ?? null)
   // Mount the form only after batched catalogs/summaries settle, so its initial
   // target is the most recently used usable repository on the first render.
-  if (targets.pending) return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent><DialogHeader><DialogTitle>{automation ? 'Edit automation' : 'New automation'}</DialogTitle></DialogHeader>
-        <p role="status">Loading automation targets…</p>
-      </DialogContent>
-    </Dialog>
+  if (targets.pending)
+    return (
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open) onClose()
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{automation ? 'Edit automation' : 'New automation'}</DialogTitle>
+          </DialogHeader>
+          <p role="status">Loading automation targets…</p>
+        </DialogContent>
+      </Dialog>
+    )
+  return (
+    <AutomationForm
+      key={automation?.id ?? 'new'}
+      trpc={trpc}
+      automation={automation}
+      onClose={onClose}
+      onSaved={onSaved}
+      targets={targets}
+    />
   )
-  return <AutomationForm trpc={trpc} automation={automation} onClose={onClose} onSaved={onSaved} targets={targets} />
-}
+})
 
-function AutomationForm({ trpc, automation, onClose, onSaved, targets }: {
-  trpc: Trpc; automation: Automation | null; onClose: () => void; onSaved: () => void
+const AutomationForm = observer(function AutomationForm({
+  trpc,
+  automation,
+  onClose,
+  onSaved,
+  targets,
+}: {
+  trpc: Trpc
+  automation: Automation | null
+  onClose: () => void
+  onSaved: () => void
   targets: ReturnType<typeof useAutomationTargets>
 }): JSX.Element {
-  const { repos, choices, excluded } = targets
+  const { ids, excluded } = targets
+  const firstTarget = useAutomationTarget(ids[0])
   const editing = automation !== null
-  const ctx: AutomationFormContext = { targets: choices, excluded }
+  const ctx: AutomationFormContext = { targets: [], excluded }
 
-  const [state, setState] = useState<AutomationFormState>(() =>
-    initialState(automation, choices.find((c) => !c.opaque)?.value ?? GLOBAL_TARGET),
+  const [newState, setNewState] = useState<AutomationFormState>(() =>
+    initialState(firstTarget?.value ?? GLOBAL_TARGET),
   )
+  const edits = useMemo(() => automation ? new AutomationEditDraft(automation, patch =>
+    trpc.automations.update.mutate({ id: automation.id, patch }),
+  ) : null, [automation, trpc])
+  const state = edits ?? newState
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const targetMachineId = repos.find((repo) => repo.path === state.target)?.machineId
+  const targetMachineId = useAutomationTargetMachine(state.target)
+  const selectedTarget = useAutomationTargetForPath(state.target, automation?.repoPath ?? null)
 
-  const patch = (next: Partial<AutomationFormState>): void =>
-    setState((prev) => ({ ...prev, ...next }))
+  const patch = (next: Partial<AutomationFormState>): void => {
+    if (edits) edits.patch(next)
+    else setNewState(prev => ({ ...prev, ...next }))
+  }
 
   // One rights evaluation, the same predicate the automation cards use.
-  const right = automationRight(
-    editing ? 'edit' : 'create',
-    NEW_AUTOMATION_RIGHTS(choices.some((c) => !c.opaque)),
-  )
+  const right = automationRight(editing ? 'edit' : 'create', NEW_AUTOMATION_RIGHTS(ids.length > 0))
   const subform = automationSubform(state.kind)
   const canSave = canSaveAutomation(state, right) && !saving
   const blockedReason = !right.allowed
@@ -183,6 +223,8 @@ function AutomationForm({ trpc, automation, onClose, onSaved, targets }: {
         field={field}
         state={state}
         ctx={ctx}
+        targetIds={ids}
+        targetLabel={selectedTarget?.label}
         machineId={targetMachineId}
         onChange={patch}
         onAgentChange={(agent) => patch({ agent, model: AUTO, effort: AUTO })}
@@ -193,10 +235,9 @@ function AutomationForm({ trpc, automation, onClose, onSaved, targets }: {
     if (!canSave) return
     setSaving(true)
     setError('')
-    const input = automationInput(state, automation)
-    const request = automation
-      ? trpc.automations.update.mutate({ id: automation.id, patch: input })
-      : trpc.automations.create.mutate(input)
+    const request = edits
+      ? Promise.resolve(edits.submit())
+      : trpc.automations.create.mutate(automationInput(state, null))
     request
       .then(() => onSaved())
       // A denial is surfaced and the dialog stays exactly as the user left it —
@@ -261,6 +302,11 @@ function AutomationForm({ trpc, automation, onClose, onSaved, targets }: {
         </div>
 
         <DialogFooter>
+          {edits?.isDirty && (
+            <Button type="button" variant="ghost" disabled={saving} onClick={() => { edits.reset(); setError('') }}>
+              Discard
+            </Button>
+          )}
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
           </Button>
@@ -271,14 +317,16 @@ function AutomationForm({ trpc, automation, onClose, onSaved, targets }: {
       </DialogContent>
     </Dialog>
   )
-}
+})
 
 /** One config entry, rendered. The only place in this feature that knows which
  *  control kind maps to which component. */
-function AutomationField({
+const AutomationField = observer(function AutomationField({
   field,
   state,
   ctx,
+  targetIds,
+  targetLabel,
   machineId,
   onChange,
   onAgentChange,
@@ -286,6 +334,8 @@ function AutomationField({
   field: AutomationFieldConfig
   state: AutomationFormState
   ctx: AutomationFormContext
+  targetIds: readonly string[]
+  targetLabel: string | undefined
   machineId?: MachineId
   onChange: (next: Partial<AutomationFormState>) => void
   onAgentChange: (agent: ReturnType<typeof issueDefaultAgentKind>) => void
@@ -381,7 +431,21 @@ function AutomationField({
   return (
     <div className="flex flex-col gap-1.5">
       {field.label && <Label htmlFor={field.id}>{field.label}</Label>}
-      {field.control === 'select' ? (
+      {field.field === 'target' ? (
+        <Select
+          value={state.target}
+          onValueChange={(target) => onChange({ target: target ?? state.target })}
+        >
+          <SelectTrigger id={field.id} className="w-full">
+            <SelectValue>{targetLabel}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {targetIds.map((id) => (
+              <AutomationTargetOption key={id} id={id} />
+            ))}
+          </SelectContent>
+        </Select>
+      ) : field.control === 'select' ? (
         <SelectField field={field} state={state} ctx={ctx} onChange={onChange} />
       ) : field.control === 'textarea' ? (
         <Textarea
@@ -417,9 +481,22 @@ function AutomationField({
       {hint && <span className="text-[11px] text-muted-foreground">{hint}</span>}
     </div>
   )
-}
+})
 
-function SelectField({
+const AutomationTargetOption = memo(function AutomationTargetOption({
+  id,
+}: {
+  id: string
+}): JSX.Element | null {
+  const choice = useAutomationTarget(id)
+  return choice ? (
+    <SelectItem value={choice.value} disabled={choice.opaque === true}>
+      {choice.label}
+    </SelectItem>
+  ) : null
+})
+
+const SelectField = observer(function SelectField({
   field,
   state,
   ctx,
@@ -448,7 +525,7 @@ function SelectField({
       </SelectContent>
     </Select>
   )
-}
+})
 
 /** Select values arrive as strings; `weekday` is the one numeric binding. */
 function coerce(key: keyof AutomationFormState, value: string): Partial<AutomationFormState> {

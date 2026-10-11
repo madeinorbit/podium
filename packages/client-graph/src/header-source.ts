@@ -1,3 +1,5 @@
+import { ingestSettings } from './requested-records'
+import { omitGone } from './lookup'
 import { headerEntities } from './header-entities'
 import type { PodiumClientApi } from '@podium/client-core/api'
 import type { ClientRuntime, HeaderInputKey, KeyedListChange } from '@podium/client-core/engine'
@@ -25,12 +27,14 @@ export function attachHeaderSource<TApi extends PodiumClientApi>(
     if (disposed) return
     const next = new Set(entries.map(([id]) => id))
     const records = entries.map(([id, value]) => ({ kind: entity, id, value })) as HeaderRecord[]
-    // A previous apply may have thrown after writing some rows. Reconcile
-    // the actual table so its next successful sample removes those leftovers.
-    for (const id of headerEntities(pool).tables[entity].keys()) {
-      if (!next.has(id)) records.push({ kind: entity, id, value: undefined })
-    }
     runInAction(() => {
+      // A previous apply may have thrown after writing some rows. Reconcile
+      // the actual table so its next successful sample removes those leftovers.
+      // The keys() read is observable state: it stays inside this action so
+      // the strict diagnostic trap (observableRequiresReaction) stays quiet.
+      for (const id of headerEntities(pool).tables[entity].keys()) {
+        if (!next.has(id)) records.push({ kind: entity, id, value: undefined })
+      }
       headerEntities(pool).apply(records)
       headerEntities(pool).order(entity, [...next])
     })
@@ -52,7 +56,7 @@ export function attachHeaderSource<TApi extends PodiumClientApi>(
       value: runtime.listRow(name, id),
     })) as HeaderRecord[]
     runInAction(() => {
-      // Live machine rows merge under their feed companions (POD-5661);
+      // Live machine rows win over their feed companions (POD-5661, POD-5704);
       // repositories have no companions and apply directly.
       if (entity === 'machine') pool.ingestLiveMachines(records)
       else headerEntities(pool).apply(records)
@@ -97,6 +101,7 @@ export function attachHeaderSource<TApi extends PodiumClientApi>(
       } else {
         const settings = runtime.headerInputs.read('lifecycle')
         if (!settings) return
+        ingestSettings(pool, settings)
         replace('lifecycle', [['hosts', settings]])
         headerEntities(pool).received.lifecycle = settings
       }
@@ -113,7 +118,7 @@ export function attachHeaderSource<TApi extends PodiumClientApi>(
       change.name,
       change.type === 'delete'
         ? undefined
-        : (pool.row('session', change.name) as object | undefined),
+        : (omitGone(pool.row('session', change.name)) as object | undefined),
     )
   })
   keyed('machine', 'machines')

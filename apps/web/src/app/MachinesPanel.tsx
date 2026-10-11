@@ -3,6 +3,7 @@ import { type FailureReason, MachineFailureReason } from '@/features/updates/Mac
 
 import { relativeTime } from '@podium/client-core/focus'
 import { observer } from '@podium/client-graph/react'
+import type { MachineModel } from '@podium/client-graph'
 import { asMachineId } from '@podium/model'
 import type { MachineWire, UpdateChannel } from '@podium/model/browser'
 import type { Operation } from '@podium/protocol'
@@ -39,6 +40,7 @@ import {
 } from '@/features/machines/server-move'
 import { sourceUnavailableProse } from '@/features/settings/sections/updates-view'
 import { useSettingsClient } from '@/features/settings/stable-access'
+import { useSettingsMachine, useSettingsMachines } from '@/features/settings/readers'
 import { NetworkStep } from '@/features/setup/network-step'
 import { RepoScanFlow } from '@/features/setup/RepoScanFlow'
 import { errorMessage } from '@/features/updates/operations-client'
@@ -48,7 +50,6 @@ import { nativeDesktopBridge } from '@/lib/nativeDesktop'
 import { useFeature } from '@/lib/use-feature'
 import { cn } from '@/lib/utils'
 import { useServerAppVersion } from '@/lib/version-skew'
-import { useShellMachines } from './shell-data'
 
 export function ServerMoveProgress({
   operation,
@@ -152,19 +153,20 @@ function useFleetConvergence(trpc: Store['trpc']): {
  * flow that mints a pairing code and shows the daemon command to run.
  */
 function MachinesPanelView({
+  machines,
   showOwnershipTransfer = false,
 }: {
+  machines: readonly MachineModel[]
   /** Dormant until multi-user machine ownership ships. */
   showOwnershipTransfer?: boolean
-} = {}): JSX.Element {
+}): JSX.Element {
   const { trpc, setSettingsTab } = useSettingsClient()
-  const useRead = useShellMachines
-  const machines = useRead()
   const [now, setNow] = useState(() => Date.now())
   const [addOpen, setAddOpen] = useState(false)
   const [recommendServer, setRecommendServer] = useState(false)
   const [makeServerAfterPair, setMakeServerAfterPair] = useState(false)
-  const [serverMoveTarget, setServerMoveTarget] = useState<MachineWire | null>(null)
+  const [serverMoveTargetId, setServerMoveTargetId] = useState<string | null>(null)
+  const serverMoveTarget = useSettingsMachine(serverMoveTargetId)
 
   // [spec:SP-3701] Hosting affordances (desktop shell, client mode only). A device that
   // paired before gets the inline "Enable" action on its own machine row; the standalone
@@ -289,7 +291,7 @@ function MachinesPanelView({
               onReviewPairedMachine={() => {
                 if (newlyPairedMachine) {
                   closeAddMachine()
-                  setServerMoveTarget(newlyPairedMachine)
+                  setServerMoveTargetId(newlyPairedMachine.id)
                 }
               }}
             />
@@ -345,7 +347,7 @@ function MachinesPanelView({
                 variant="outline"
                 size="sm"
                 className="flex-none"
-                onClick={() => setServerMoveTarget(activeTransferMachine)}
+                onClick={() => setServerMoveTargetId(activeTransferMachine.id)}
               >
                 View transfer
               </Button>
@@ -369,7 +371,7 @@ function MachinesPanelView({
                   trpc={trpc}
                   isThisMachine={m.id === thisMachineId}
                   onMoveServer={
-                    eligibleTransferTargets.has(m.id) ? () => setServerMoveTarget(m) : null
+                    eligibleTransferTargets.has(m.id) ? () => setServerMoveTargetId(m.id) : null
                   }
                   serverMoveUnsupported={unsupportedTransferTargets.has(m.id)}
                   showOwnershipTransfer={showOwnershipTransfer}
@@ -420,7 +422,7 @@ function MachinesPanelView({
           onChanged={serverMoves.refresh}
           open
           onOpenChange={(open) => {
-            if (!open) setServerMoveTarget(null)
+            if (!open) setServerMoveTargetId(null)
           }}
         />
       )}
@@ -446,9 +448,10 @@ function MachinesPanelView({
  * Settings sheet away mid-pairing".
  */
 const PoolMachinesPanel = observer(MachinesPanelView)
-export function MachinesPanel(props: Parameters<typeof MachinesPanelView>[0] = {}) {
+export function MachinesPanel(props: { showOwnershipTransfer?: boolean } = {}) {
+  const machines = useSettingsMachines()
   const Surface = PoolMachinesPanel
-  return <Surface {...props} />
+  return <Surface {...props} machines={machines} />
 }
 
 function AddMachineFlow({
@@ -761,7 +764,7 @@ function PairingCodeDisplay({
   )
 }
 
-function ServerMoveDialog({
+const ServerMoveDialog = observer(function ServerMoveDialog({
   machine,
   sourceName,
   operation,
@@ -962,9 +965,9 @@ function ServerMoveDialog({
       </DialogContent>
     </Dialog>
   )
-}
+})
 
-function MachineRow({
+const MachineRow = observer(function MachineRow({
   machine,
   replacementMachines = [],
   now,
@@ -1727,7 +1730,7 @@ function MachineRow({
       )}
     </div>
   )
-}
+})
 
 const UPDATE_CHANNEL_LABELS: Record<UpdateChannel, string> = {
   dev: 'Development',
@@ -1856,7 +1859,7 @@ const FLEET_DEFAULT_VALUE = '__fleet__'
  * is deliberately separate: it issues one convergence grant after the selected
  * authority has resolved a concrete trusted target.
  */
-function MachineUpdateControls({
+const MachineUpdateControls = observer(function MachineUpdateControls({
   machine,
   trpc,
   convergence,
@@ -2137,4 +2140,4 @@ function MachineUpdateControls({
       )}
     </div>
   )
-}
+})

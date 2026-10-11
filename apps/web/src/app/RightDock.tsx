@@ -1,4 +1,6 @@
+import { asIssueId } from '@podium/model/browser'
 import { observer } from '@podium/client-graph/react'
+import { LOADING, type Loaded } from '@podium/client-graph/worklist/rollup'
 import {
   FolderTree,
   GitBranch,
@@ -10,7 +12,7 @@ import {
   SquareTerminal,
   X,
 } from 'lucide-react'
-import type { JSX } from 'react'
+import type { ComponentProps, JSX } from 'react'
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { WaitingForServer } from '@/components/WaitingForServer'
@@ -19,7 +21,7 @@ import type { ShippingPanelCommands } from '@/features/shipping/ShippingPanel'
 import { throughRestarts } from '@/lib/chunk-recovery'
 import { DockHeaderSlotProvider } from './DockHeaderSlot'
 import { useOperatorFocus } from './operator-focus'
-import { useShellActions, useShellDock } from './shell-data'
+import { useShellActions, useShellDock, useShellDockCatalogs, useShellWindow } from './shell-data'
 import type { RightPanelTab } from './shell-state'
 
 const WorktreeFileTree = lazy(() =>
@@ -56,7 +58,7 @@ const MergeQueuePanel = lazy(() =>
 )
 const ShippingPanel = lazy(() =>
   throughRestarts(() => import('@/features/shipping/ShippingPanel')).then((module) => ({
-    default: module.ShippingPanel,
+    default: module.ShippingDockPanel,
   })),
 )
 const MessageLedgerView = lazy(() =>
@@ -69,6 +71,18 @@ const SuperagentView = lazy(() =>
     default: module.SuperagentView,
   })),
 )
+
+/** A routing field still loading shows as absent, exactly as the panel's empty state. */
+function shown<T>(value: Loaded<T> | undefined): T | undefined {
+  return value === LOADING ? undefined : value
+}
+
+/** Time belongs to the mounted wait labels inside the shipping panel. */
+const ShippingDockPanel = observer(function ShippingDockPanel(
+  props: Omit<ComponentProps<typeof ShippingPanel>, 'now'>,
+): JSX.Element {
+  return <ShippingPanel {...props} now={0} />
+})
 
 function DockPanelFallback(): JSX.Element {
   return <WaitingForServer className="flex min-h-0 flex-1" />
@@ -106,16 +120,11 @@ export const RightDock = observer(function RightDock({
   onClose: () => void
 }): JSX.Element {
   const { trpc, setSelectedIssueId } = useShellActions()
-  const {
-    active,
-    scope: mergeQueueScope,
-    gitIssue,
-    mailIssueId,
-    issues,
-    shipOrders,
-    shipLanes,
-    coarseNow,
-  } = useShellDock(tab === 'merge-queue' || tab === 'shipping')
+  // The dock's routing fields, each read where a panel shows it.
+  const dock = useShellDock()
+  const active = shown(dock?.active) ?? null
+  // Shipping owns its request windows; only the queue reads the catalog.
+  const { issues } = useShellDockCatalogs(tab === 'merge-queue')
   const { setFocusedIssueId } = useOperatorFocus()
   const shippingCommands = useMemo<ShippingPanelCommands>(
     () => ({
@@ -189,7 +198,7 @@ export const RightDock = observer(function RightDock({
                 key={active.cwd}
                 cwd={active.cwd}
                 machineId={active.machineId}
-                issue={gitIssue}
+                issue={shown(dock?.gitIssue)}
               />
             ) : (
               <div className="p-3 text-xs text-muted-foreground/70">No active session.</div>
@@ -199,7 +208,7 @@ export const RightDock = observer(function RightDock({
               <MessageLedgerView
                 key={active.sessionId ?? active.cwd}
                 sessionId={active.sessionId}
-                issueId={mailIssueId}
+                issueId={shown(dock?.mailIssueId)}
               />
             ) : (
               <div className="p-3 text-xs text-muted-foreground/70">No active session.</div>
@@ -223,24 +232,20 @@ export const RightDock = observer(function RightDock({
           {tab === 'merge-queue' && (
             <MergeQueuePanel
               issues={issues}
-              scope={mergeQueueScope}
+              scope={shown(dock?.scope) ?? null}
               // A queue entry can be any issue in the repo, including one outside
               // the mission on screen — so this moves the MISSION, not just the
               // focus inside it. Focusing alone would be discarded by
               // `resolveFocus` as not-in-mission and silently snap back.
               onSelectIssue={(issue) => {
-                setSelectedIssueId(issue.id)
-                setFocusedIssueId(issue.id)
+                setSelectedIssueId(asIssueId(issue.id))
+                setFocusedIssueId(asIssueId(issue.id))
               }}
             />
           )}
           {tab === 'shipping' && (
-            <ShippingPanel
-              orders={shipOrders}
-              lanes={shipLanes}
-              issues={issues}
-              repoId={mergeQueueScope?.repoId ?? null}
-              now={coarseNow}
+            <ShippingDockPanel
+              repoId={shown(dock?.scope)?.repoId ?? null}
               commands={shippingCommands}
             />
           )}

@@ -1,14 +1,15 @@
 import type { RefCallback, RefObject } from 'react'
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 
 /**
  * Hard retention limits for issue indexes [spec:SP-d562]. A viewport mounts no
- * more than 36 ordinary rows, plus a focused row and an active drag source
+ * more than 72 ordinary rows, plus a focused row and an active drag source
  * while either is outside the window. Measurements are LRU-bounded separately:
  * dynamic heights do not turn a trip through a 674-task list into 674 retained
  * element records.
  */
-export const ISSUE_VIRTUAL_MAX_ITEMS = 36
+export const ISSUE_VIRTUAL_MAX_ITEMS = 72
 export const ISSUE_VIRTUAL_SIZE_CACHE = 128
 const DEFAULT_OVERSCAN = 4
 const DEFAULT_INITIAL_ITEMS = 16
@@ -38,10 +39,13 @@ interface BoundedVirtualListOptions {
   estimateSize: number
   gap?: number
   overscan?: number
+  viewportBuffer?: number
   maxItems?: number
   initialItems?: number
   /** Kept mounted across the one render needed to scroll keyboard focus/drag. */
   pinnedKeys?: readonly (string | null | undefined)[]
+  /** Reveal independently of retention (a drag source must not pull scroll back). */
+  revealKey?: string | null
 }
 
 interface BoundedVirtualList {
@@ -64,7 +68,8 @@ function offsetAt(layout: Layout, index: number): number {
   return index * (layout.estimateSize + layout.gap) + (layout.corrections[low - 1]?.delta ?? 0)
 }
 
-const sizeAt = (layout: Layout, index: number): number => layout.sizes.get(index) ?? layout.estimateSize
+const sizeAt = (layout: Layout, index: number): number =>
+  layout.sizes.get(index) ?? layout.estimateSize
 
 function itemAt(layout: Layout, offset: number): number {
   if (layout.keys.length === 0) return 0
@@ -85,9 +90,27 @@ function localScrollTop(
 ): number {
   if (!scroll) return 0
   if (!container || container === scroll) return scroll.scrollTop
-  const scrollRect = scroll.getBoundingClientRect()
-  const containerRect = container.getBoundingClientRect()
-  return scrollRect.top - containerRect.top
+  return scroll.scrollTop - containerOffset(scroll, container)
+}
+
+/** Virtual rows occupy layout space, before Motion's transient transforms.
+ * Bounding rectangles can leave a filtered group apparently offscreen after
+ * scrollTop clamps, with only its spacer mounted and no later resize to wake it.
+ * Offset parents may skip the scroller (or stop at a contained fold), so put
+ * both elements in the same layout coordinate system before subtracting. */
+function containerOffset(scroll: HTMLElement, container: HTMLElement): number {
+  const top = (element: HTMLElement): number => {
+    let result = 0
+    for (
+      let node: HTMLElement | null = element;
+      node;
+      node = node.offsetParent as HTMLElement | null
+    ) {
+      result += node.offsetTop + (node.offsetParent?.clientTop ?? 0)
+    }
+    return result
+  }
+  return top(container) - top(scroll)
 }
 
 /**
@@ -102,17 +125,28 @@ export function useBoundedVirtualList({
   estimateSize,
   gap = 0,
   overscan = DEFAULT_OVERSCAN,
+  viewportBuffer = 1,
   maxItems = ISSUE_VIRTUAL_MAX_ITEMS,
   initialItems = DEFAULT_INITIAL_ITEMS,
   pinnedKeys = [],
+  revealKey,
 }: BoundedVirtualListOptions): BoundedVirtualList {
   const sizesRef = useRef(new Map<string, number>())
   const nodesRef = useRef(new Map<string, HTMLElement>())
   const callbacksRef = useRef(new Map<string, RefCallback<HTMLElement>>())
   const observerRef = useRef<ResizeObserver | null>(null)
-  const emptyLayout: Layout = { keys: [], indexes: new Map(), sizes: new Map(), corrections: [], estimateSize, gap, totalSize: 0 }
+  const emptyLayout: Layout = {
+    keys: [],
+    indexes: new Map(),
+    sizes: new Map(),
+    corrections: [],
+    estimateSize,
+    gap,
+    totalSize: 0,
+  }
   const layoutRef = useRef<Layout>(emptyLayout)
   const priorLayoutRef = useRef<Layout>(emptyLayout)
+  const priorViewportRef = useRef<{ top: number; scrollTop: number } | null>(null)
   const [revision, setRevision] = useState(0)
   const [viewport, setViewport] = useState({ top: 0, height: 0 })
   const viewportFrameRef = useRef<number | null>(null)
@@ -134,10 +168,12 @@ export function useBoundedVirtualList({
       if (index !== undefined) sizes.set(index, size)
     }
     let delta = 0
-    const corrections = [...sizes].sort(([a], [b]) => a - b).map(([index, size]) => {
-      delta += size - estimateSize
-      return { index, delta }
-    })
+    const corrections = [...sizes]
+      .sort(([a], [b]) => a - b)
+      .map(([index, size]) => {
+        delta += size - estimateSize
+        return { index, delta }
+      })
     return {
       keys,
       indexes: keyIndexes,
@@ -145,7 +181,10 @@ export function useBoundedVirtualList({
       corrections,
       estimateSize,
       gap,
-      totalSize: Math.max(0, keys.length * (estimateSize + gap) + delta - (keys.length > 0 ? gap : 0)),
+      totalSize: Math.max(
+        0,
+        keys.length * (estimateSize + gap) + delta - (keys.length > 0 ? gap : 0),
+      ),
     }
   }, [keys, keyIndexes, estimateSize, gap, revision])
   layoutRef.current = layout
@@ -157,13 +196,21 @@ export function useBoundedVirtualList({
       const scroll = scrollRef.current
       const top = localScrollTop(scroll, containerRef?.current)
       const height = scroll?.clientHeight ?? 0
-      setViewport((current) =>
-        current.top === top && current.height === height ? current : { top, height },
+      priorViewportRef.current = { top, scrollTop: scroll?.scrollTop ?? 0 }
+      // The browser is about to paint the new scroll offset. A deferred React
+      // commit can expose the spacer for a frame even though the rows are ready.
+      // Still coalesce events to one publication per animation frame.
+      flushSync(() =>
+        setViewport((current) =>
+          current.top === top && current.height === height ? current : { top, height },
+        ),
       )
     })
   }, [scrollRef, containerRef])
 
-  useLayoutEffect(() => {
+  // A grouped window may mount before its parent's scroller ref is attached.
+  // Passive setup sees every ref from the commit and cannot miss scroll events.
+  useEffect(() => {
     if (viewportFrameRef.current !== null) {
       window.cancelAnimationFrame(viewportFrameRef.current)
       viewportFrameRef.current = null
@@ -193,15 +240,8 @@ export function useBoundedVirtualList({
       const oldSize = sizesRef.current.get(key) ?? estimateSize
       if (Math.abs(oldSize - measured) < 0.5) return
 
-      const currentLayout = layoutRef.current
-      const index = currentLayout.indexes.get(key) ?? -1
-      const itemStart = index < 0 ? 0 : offsetAt(currentLayout, index)
-      const scroll = scrollRef.current
-      const beforeTop = localScrollTop(scroll, containerRef?.current)
-
       sizesRef.current.delete(key)
       sizesRef.current.set(key, measured)
-      let anchorDelta = itemStart < beforeTop ? measured - oldSize : 0
 
       while (sizesRef.current.size > ISSUE_VIRTUAL_SIZE_CACHE) {
         const evicted = sizesRef.current.keys().next().value as string | undefined
@@ -217,18 +257,11 @@ export function useBoundedVirtualList({
           }
           continue
         }
-        const evictedSize = sizesRef.current.get(evicted) as number
-        const evictedIndex = currentLayout.indexes.get(evicted) ?? -1
-        const evictedStart =
-          evictedIndex < 0 ? Number.POSITIVE_INFINITY : offsetAt(currentLayout, evictedIndex)
-        if (evictedStart < beforeTop) anchorDelta += estimateSize - evictedSize
         sizesRef.current.delete(evicted)
       }
-
-      if (scroll && anchorDelta !== 0) scroll.scrollTop += anchorDelta
       setRevision((value) => value + 1)
     },
-    [containerRef, estimateSize, scrollRef],
+    [estimateSize],
   )
 
   useLayoutEffect(() => {
@@ -283,9 +316,11 @@ export function useBoundedVirtualList({
     // layoutRef already points at the current render, so retain the prior
     // render's geometry separately.
     const prior = priorLayoutRef.current
-    if (prior.keys !== layout.keys && prior.keys.length > 0) {
+    if (prior.keys.length > 0) {
       const scroll = scrollRef.current
-      const top = localScrollTop(scroll, containerRef?.current)
+      const currentTop = localScrollTop(scroll, containerRef?.current)
+      const saved = priorViewportRef.current
+      const top = saved && scroll ? saved.top + scroll.scrollTop - saved.scrollTop : currentTop
       // Only the section intersecting a shared grouped-list viewport may move
       // that viewport. Offscreen sections update their geometry silently.
       if (scroll && top < prior.totalSize && top + scroll.clientHeight > 0) {
@@ -293,18 +328,26 @@ export function useBoundedVirtualList({
         const anchorKey = prior.keys[anchorIndex]
         const currentIndex = anchorKey ? (previous.indexes.get(anchorKey) ?? -1) : -1
         if (currentIndex >= 0) {
-          const delta = offsetAt(previous, currentIndex) - offsetAt(prior, anchorIndex)
+          const delta =
+            offsetAt(previous, currentIndex) - offsetAt(prior, anchorIndex) + top - currentTop
           if (delta !== 0) scroll.scrollTop += delta
         }
       }
     }
     priorLayoutRef.current = previous
+    priorViewportRef.current = {
+      top: localScrollTop(scrollRef.current, containerRef?.current),
+      scrollTop: scrollRef.current?.scrollTop ?? 0,
+    }
     publishViewport()
   }, [layout, scrollRef, containerRef, publishViewport])
 
-  const focusKey = pinnedKeys.find((candidate): candidate is string =>
-    Boolean(candidate && layout.indexes.has(candidate)),
-  )
+  const focusKey =
+    revealKey === undefined
+      ? pinnedKeys.find((candidate): candidate is string =>
+          Boolean(candidate && layout.indexes.has(candidate)),
+        )
+      : revealKey
   useLayoutEffect(() => {
     if (!focusKey) return
     const index = layout.indexes.get(focusKey) ?? -1
@@ -312,11 +355,7 @@ export function useBoundedVirtualList({
     if (index < 0 || !scroll) return
     const container = containerRef?.current
     const containerStart =
-      !container || container === scroll
-        ? 0
-        : container.getBoundingClientRect().top -
-          scroll.getBoundingClientRect().top +
-          scroll.scrollTop
+      !container || container === scroll ? 0 : containerOffset(scroll, container)
     const start = containerStart + offsetAt(layout, index)
     const end = start + sizeAt(layout, index)
     const viewStart = scroll.scrollTop
@@ -328,16 +367,32 @@ export function useBoundedVirtualList({
 
   let start = 0
   let end = 0
+  const buffer = Math.max(viewport.height * viewportBuffer, overscan * (estimateSize + gap))
   if (keys.length > 0) {
     if (viewport.height <= 0) {
       start = Math.max(0, itemAt(layout, Math.max(0, viewport.top)) - overscan)
       end = Math.min(keys.length, start + Math.min(initialItems, maxItems))
-    } else if (viewport.top < layout.totalSize && viewport.top + viewport.height > 0) {
+    } else if (
+      viewport.top - buffer < layout.totalSize &&
+      viewport.top + viewport.height + buffer > 0
+    ) {
       const first = itemAt(layout, Math.max(0, viewport.top))
       const last = itemAt(layout, Math.max(0, viewport.top + viewport.height))
-      start = Math.max(0, first - overscan)
-      end = Math.min(keys.length, last + overscan + 1)
-      if (end - start > maxItems) end = start + maxItems
+      // One viewport in each direction covers wheel bursts independently of
+      // row height. Neighbouring grouped sections enter this buffer too.
+      start = itemAt(layout, Math.max(0, viewport.top - buffer))
+      end = Math.min(
+        keys.length,
+        itemAt(layout, Math.max(0, viewport.top + viewport.height + buffer)) + 1,
+      )
+      if (end - start > maxItems) {
+        // Spend the limit on visible rows first, then split the spare capacity
+        // between the buffers. Truncating from the overscanned start can omit
+        // the bottom of a tall viewport.
+        const spare = Math.max(0, maxItems - (last - first + 1))
+        start = Math.max(start, first - Math.ceil(spare / 2))
+        end = Math.min(keys.length, start + maxItems)
+      }
     }
   }
 
@@ -361,6 +416,7 @@ export function useBoundedVirtualList({
     items,
     totalSize: layout.totalSize,
     measureRef,
-    offsetForIndex: (index) => index >= keys.length ? layout.totalSize : offsetAt(layout, Math.max(0, index)),
+    offsetForIndex: (index) =>
+      index >= keys.length ? layout.totalSize : offsetAt(layout, Math.max(0, index)),
   }
 }
