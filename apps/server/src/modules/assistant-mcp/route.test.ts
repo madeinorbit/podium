@@ -4,6 +4,7 @@
  * the official MCP SDK client where a protocol exchange is the point.
  */
 
+import type { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
 import { registerMcpRoute } from '../../mcp-route'
 import { DEFAULT_ASSISTANT_MCP_LIMITS } from './limits'
@@ -236,9 +237,7 @@ describe('the token check (acceptance 2)', () => {
 
 describe('internal and external credentials do not cross (acceptance 3)', () => {
   const INTERNAL = 'internal-mcp-token'
-  const before = (
-    app: Parameters<NonNullable<Parameters<typeof assistantMcpHarness>[0]>['before']>[0],
-  ) =>
+  const before = (app: Hono) =>
     registerMcpRoute(
       app,
       {
