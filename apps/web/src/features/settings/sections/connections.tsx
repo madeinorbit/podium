@@ -436,6 +436,7 @@ const ConnectionEditor = observer(function ConnectionEditor({
         <label className="flex items-center gap-2 text-[13px]">
           <input
             type="radio"
+            className="accent-primary"
             name={`${id}-repos`}
             checked={allRepos}
             onChange={() => setAllRepos(true)}
@@ -445,6 +446,7 @@ const ConnectionEditor = observer(function ConnectionEditor({
         <label className="flex items-center gap-2 text-[13px]">
           <input
             type="radio"
+            className="accent-primary"
             name={`${id}-repos`}
             checked={!allRepos}
             onChange={() => setAllRepos(false)}
