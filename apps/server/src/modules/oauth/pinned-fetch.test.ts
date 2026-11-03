@@ -7,12 +7,13 @@
  * would connect, and prove a refused address never reaches a socket.
  */
 
-import { EventEmitter } from 'node:events'
 import type { LookupAddress } from 'node:dns'
+import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
 import {
   createPinnedFetch,
+  FetchDeadlineError,
   type HttpsRequest,
   isRefusedAddress,
   RefusedFetchError,
@@ -217,6 +218,128 @@ describe('createPinnedFetch connects to the address it checked', () => {
     controller.abort(new Error('timeout'))
     await expect(pending).rejects.toThrow('timeout')
     expect(fake.destroyed).toHaveLength(1)
-    expect(fake.calls[0]?.signal).toBe(controller.signal)
+    expect((fake.calls[0]?.signal as AbortSignal | undefined)?.aborted).toBe(true)
+  })
+})
+
+/** A resolver that answers only when the test says so, and counts its calls. */
+function controllableResolver() {
+  const pending: Array<(addresses: LookupAddress[]) => void> = []
+  const resolve = vi.fn(() => new Promise<LookupAddress[]>((answer) => pending.push(answer)))
+  const answerAll = (address = '93.184.215.14') => {
+    for (const answer of pending.splice(0)) answer([{ address, family: 4 }])
+  }
+  return { resolve, pending, answerAll }
+}
+
+const settledWithin = async (promise: Promise<unknown>, ms: number) =>
+  await Promise.race([
+    promise.then(
+      () => 'resolved',
+      (error: unknown) => error,
+    ),
+    new Promise((r) => setTimeout(() => r('still pending'), ms)),
+  ])
+
+describe('createPinnedFetch: one deadline covers DNS (POD-6333)', () => {
+  it('rejects when the deadline passes while DNS never answers, and opens no socket afterwards', async () => {
+    const fake = fakeRequest({ status: 200, body: '{}' })
+    const dns = controllableResolver()
+    const fetch = createPinnedFetch({ resolve: dns.resolve, request: fake.request, deadlineMs: 20 })
+    const started = Date.now()
+    const outcome = await settledWithin(fetch('https://slow-dns.example/client.json'), 1_000)
+    expect(outcome).toBeInstanceOf(FetchDeadlineError)
+    expect(Date.now() - started).toBeLessThan(500)
+    expect(dns.resolve).toHaveBeenCalledTimes(1)
+    // DNS answers late: nothing connects.
+    dns.answerAll()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(fake.calls).toEqual([])
+  })
+
+  it("rejects at once when the caller's signal aborts while DNS is pending", async () => {
+    const fake = fakeRequest({ status: 200, body: '{}' })
+    const dns = controllableResolver()
+    const fetch = createPinnedFetch({ resolve: dns.resolve, request: fake.request })
+    const controller = new AbortController()
+    const pending = fetch('https://slow-dns.example/client.json', { signal: controller.signal })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(dns.resolve).toHaveBeenCalledTimes(1)
+    controller.abort(new Error('provider timeout'))
+    const outcome = await settledWithin(pending, 100)
+    expect(outcome).toBeInstanceOf(Error)
+    expect((outcome as Error).message).toBe('provider timeout')
+    dns.answerAll()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(fake.calls).toEqual([])
+  })
+
+  it('an already-aborted signal does not start a lookup', async () => {
+    const fake = fakeRequest({ status: 200 })
+    const dns = controllableResolver()
+    const fetch = createPinnedFetch({ resolve: dns.resolve, request: fake.request })
+    const controller = new AbortController()
+    controller.abort(new Error('gone'))
+    await expect(
+      fetch('https://client.example/client.json', { signal: controller.signal }),
+    ).rejects.toThrow('gone')
+    expect(dns.resolve).not.toHaveBeenCalled()
+    expect(fake.calls).toEqual([])
+  })
+
+  it('the deadline also bounds a request that connected but never answers', async () => {
+    const fake = fakeRequest('hang')
+    const fetch = createPinnedFetch({
+      resolve: resolvesTo('93.184.215.14'),
+      request: fake.request,
+      deadlineMs: 20,
+    })
+    const outcome = await settledWithin(fetch('https://client.example/client.json'), 1_000)
+    expect(outcome).toBeInstanceOf(FetchDeadlineError)
+    expect(fake.destroyed).toHaveLength(1)
+  })
+
+  it('caps lookups still running, abandoned ones included, and frees a slot when one settles', async () => {
+    const fake = fakeRequest({ status: 200, body: '{}' })
+    const dns = controllableResolver()
+    const fetch = createPinnedFetch({
+      resolve: dns.resolve,
+      request: fake.request,
+      deadlineMs: 20,
+      maxPendingLookups: 2,
+    })
+    // Two fetches time out; their lookups stay pending and keep their slots.
+    await expect(fetch('https://a.example/x')).rejects.toBeInstanceOf(FetchDeadlineError)
+    await expect(fetch('https://b.example/x')).rejects.toBeInstanceOf(FetchDeadlineError)
+    expect(dns.pending).toHaveLength(2)
+    // The third is refused without a lookup.
+    await expect(fetch('https://c.example/x')).rejects.toBeInstanceOf(RefusedFetchError)
+    expect(dns.resolve).toHaveBeenCalledTimes(2)
+    // Once the abandoned lookups settle, lookups are admitted again.
+    dns.answerAll()
+    await new Promise((r) => setTimeout(r, 0))
+    const next = fetch('https://d.example/x')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(dns.resolve).toHaveBeenCalledTimes(3)
+    dns.answerAll()
+    const res = await next
+    expect(res.status).toBe(200)
+    expect(fake.calls).toHaveLength(1)
+  })
+
+  it('a lookup that fails also frees its slot', async () => {
+    const fake = fakeRequest({ status: 200, body: '{}' })
+    let calls = 0
+    const fetch = createPinnedFetch({
+      resolve: async () => {
+        calls++
+        throw new Error('ENOTFOUND')
+      },
+      request: fake.request,
+      maxPendingLookups: 1,
+    })
+    await expect(fetch('https://a.example/x')).rejects.toThrow('ENOTFOUND')
+    await expect(fetch('https://b.example/x')).rejects.toThrow('ENOTFOUND')
+    expect(calls).toBe(2)
   })
 })

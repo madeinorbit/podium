@@ -18,8 +18,12 @@
  *  - TLS still verifies the certificate against the host NAME (`servername`);
  *  - redirects are never followed: a 3xx comes back as it is and the provider
  *    refuses any status but 200;
- *  - the provider's own 2.5 s timeout (`signal`) and body-size limit (it reads
- *    `response.body` and stops past the limit) are kept.
+ *  - one end-to-end deadline covers DNS, connect, response and body, and the
+ *    provider's own 2.5 s timeout (`signal`) cuts it shorter; either one
+ *    rejects the fetch at once, even while DNS is still pending, and no socket
+ *    opens afterwards (POD-6333). Lookups still running are capped in number;
+ *  - the provider's body-size limit (it reads `response.body` and stops past
+ *    the limit) is kept.
  */
 
 import type { LookupAddress } from 'node:dns'
@@ -122,6 +126,11 @@ export class RefusedFetchError extends Error {
   override readonly name = 'RefusedFetchError'
 }
 
+/** The fetch's own end-to-end deadline passed (POD-6333). */
+export class FetchDeadlineError extends Error {
+  override readonly name = 'TimeoutError'
+}
+
 /** How the fetch resolves a host name: every address, as `dns.lookup(all)` answers. */
 export type ResolveHost = (hostname: string) => Promise<LookupAddress[]>
 
@@ -131,18 +140,80 @@ export type HttpsRequest = typeof httpsRequest
 export interface PinnedFetchOptions {
   resolve?: ResolveHost
   request?: HttpsRequest
+  /** The end-to-end deadline: DNS, connect, response and body. */
+  deadlineMs?: number
+  /** Host-name lookups that may be outstanding at once, abandoned ones included. */
+  maxPendingLookups?: number
 }
+
+/**
+ * The provider's own timeout is 2.5 s; the fetch keeps the same bound itself, so
+ * a caller that passes no signal still cannot hold it longer.
+ */
+export const PINNED_FETCH_DEADLINE_MS = 2_500
+/**
+ * `dns.lookup` cannot be cancelled: an abandoned lookup keeps its resolver
+ * thread until the OS gives up. So lookups still running, whether a fetch still
+ * waits on them or not, are capped; past the cap a fetch is refused at once.
+ */
+export const MAX_PENDING_LOOKUPS = 8
 
 const defaultResolve: ResolveHost = async (hostname) =>
   await dnsLookup(hostname, { all: true, verbatim: true })
 
+/** `promise`, or a rejection as soon as `signal` aborts; the listener never outlives it. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason)
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
 /**
  * Build the provider's `fetch`. The signature is the subset of `fetch` the
  * provider calls: `(url, { method, headers, signal, redirect, body? })`.
+ *
+ * One deadline covers the whole fetch, DNS included (POD-6333): it starts
+ * before the lookup, and when it passes or the caller's signal aborts, the
+ * fetch rejects at once, even with the lookup still pending, and never opens a
+ * socket afterwards. Once the response is out, the deadline still bounds its
+ * body: past it the request is torn down.
  */
 export function createPinnedFetch(opts: PinnedFetchOptions = {}) {
   const resolve = opts.resolve ?? defaultResolve
   const request = opts.request ?? httpsRequest
+  const deadlineMs = opts.deadlineMs ?? PINNED_FETCH_DEADLINE_MS
+  const maxPendingLookups = opts.maxPendingLookups ?? MAX_PENDING_LOOKUPS
+  let pendingLookups = 0
+
+  /** Resolve `hostname`, counted until the lookup itself settles, not the wait for it. */
+  const lookup = (hostname: string): Promise<LookupAddress[]> => {
+    if (pendingLookups >= maxPendingLookups) {
+      return Promise.reject(new RefusedFetchError('refused: too many host-name lookups pending'))
+    }
+    pendingLookups++
+    let settled: Promise<LookupAddress[]>
+    try {
+      settled = resolve(hostname)
+    } catch (error) {
+      settled = Promise.reject(error)
+    }
+    return settled.finally(() => {
+      pendingLookups--
+    })
+  }
+
   return async function pinnedFetch(
     input: string | URL,
     init: RequestInit = {},
@@ -153,23 +224,55 @@ export function createPinnedFetch(opts: PinnedFetchOptions = {}) {
     if (url.username || url.password) throw new RefusedFetchError('refused: credentials in URL')
     const hostname = url.hostname.startsWith('[') ? url.hostname.slice(1, -1) : url.hostname
     const literal = isIP(hostname) !== 0
-    const addresses: LookupAddress[] = literal
-      ? [{ address: hostname, family: isIP(hostname) }]
-      : await resolve(hostname)
-    if (addresses.length === 0) throw new RefusedFetchError(`refused: ${hostname} did not resolve`)
+
+    // The one deadline, armed before DNS. `signal` aborts on the deadline or
+    // on the caller's own signal, whichever comes first.
+    const callerSignal = init.signal ?? undefined
+    const controller = new AbortController()
+    const { signal } = controller
+    const timer = setTimeout(
+      () => controller.abort(new FetchDeadlineError(`fetch deadline of ${deadlineMs} ms passed`)),
+      deadlineMs,
+    )
+    const onCallerAbort = () => controller.abort(callerSignal?.reason ?? new Error('aborted'))
+    if (callerSignal?.aborted) onCallerAbort()
+    else callerSignal?.addEventListener('abort', onCallerAbort, { once: true })
+    const done = () => {
+      clearTimeout(timer)
+      callerSignal?.removeEventListener('abort', onCallerAbort)
+    }
+
+    let addresses: LookupAddress[]
+    try {
+      if (signal.aborted) throw signal.reason
+      addresses = literal
+        ? [{ address: hostname, family: isIP(hostname) }]
+        : await untilAborted(lookup(hostname), signal)
+    } catch (error) {
+      done()
+      throw error
+    }
+    if (addresses.length === 0) {
+      done()
+      throw new RefusedFetchError(`refused: ${hostname} did not resolve`)
+    }
     const refused = addresses.find((a) => isRefusedAddress(a.address))
     if (refused) {
+      done()
       throw new RefusedFetchError(`refused: ${hostname} resolves to special-use ${refused.address}`)
     }
     const pinned = addresses[0]!
-    const signal = init.signal ?? undefined
-    if (signal?.aborted) throw signal.reason ?? new Error('aborted')
+    if (signal.aborted) {
+      done()
+      throw signal.reason
+    }
     const headers: Record<string, string> = {}
     new Headers(init.headers).forEach((value, key) => {
       headers[key] = value
     })
 
     return await new Promise<Response>((resolveResponse, reject) => {
+      let res: IncomingMessage | undefined
       const req = request(
         {
           protocol: 'https:',
@@ -191,25 +294,40 @@ export function createPinnedFetch(opts: PinnedFetchOptions = {}) {
           }) as never,
           signal,
         },
-        (res: IncomingMessage) => {
+        (incoming: IncomingMessage) => {
+          res = incoming
+          // The deadline holds until the body is read or torn down.
+          incoming.once('close', () => {
+            done()
+            signal.removeEventListener('abort', onAbort)
+          })
           const responseHeaders = new Headers()
-          for (const [key, value] of Object.entries(res.headers)) {
+          for (const [key, value] of Object.entries(incoming.headers)) {
             if (value === undefined) continue
             for (const v of Array.isArray(value) ? value : [value]) responseHeaders.append(key, v)
           }
-          const status = res.statusCode ?? 502
+          const status = incoming.statusCode ?? 502
           const body =
             status === 204 || status === 304 || init.method === 'HEAD'
               ? null
-              : (Readable.toWeb(res) as unknown as ReadableStream<Uint8Array>)
-          if (body === null) res.resume()
+              : (Readable.toWeb(incoming) as unknown as ReadableStream<Uint8Array>)
+          if (body === null) incoming.resume()
           resolveResponse(new Response(body, { status, headers: responseHeaders }))
         },
       )
-      req.on('error', reject)
-      signal?.addEventListener('abort', () => req.destroy(signal.reason ?? new Error('aborted')), {
-        once: true,
+      const onAbort = () => {
+        const reason = signal.reason ?? new Error('aborted')
+        req.destroy(reason)
+        res?.destroy(reason)
+      }
+      req.on('error', (error) => {
+        if (res === undefined) {
+          done()
+          signal.removeEventListener('abort', onAbort)
+        }
+        reject(error)
       })
+      signal.addEventListener('abort', onAbort, { once: true })
       if (init.body !== undefined && init.body !== null) req.write(String(init.body))
       req.end()
     })
