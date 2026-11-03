@@ -177,7 +177,10 @@ async function callWith(h: Harness, token: string) {
     },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
   })
-  return (await response.json()) as {
+  // A served call streams one SSE event; a refusal is plain JSON.
+  const text = await response.text()
+  const data = text.startsWith('event:') ? /^data: (.*)$/m.exec(text)?.[1] : text
+  return JSON.parse(data ?? 'null') as {
     result?: unknown
     error?: { message: string; data?: { reason?: string } }
   }
