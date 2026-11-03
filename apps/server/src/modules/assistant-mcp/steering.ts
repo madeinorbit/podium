@@ -41,10 +41,28 @@
  * and the current repo allowlist, the same decision `stop_task` gets. The
  * principal is resolved live for each request, so a repo removed from the
  * connection refuses the next reply.
+ *
+ * AND AGAIN WHEN A QUEUED SEND IS TYPED (POD-6337). A send to a busy session
+ * waits for its next turn, and the person may revoke the connection or narrow
+ * its repos meanwhile. So the send names the connection on its row (the
+ * message's delegation ref, `connection:<id>`; the attribution stays the
+ * person's), and {@link connectionSendAtApply} re-runs the same live checks
+ * at every apply of that row: the connection resolved again, then the guard's
+ * write on the task the row addresses. A refusal fails the message, untyped,
+ * and its sender is told, as any queued send refused at apply is.
  */
 
-import type { Capability, IssueId, SessionId } from '@podium/model'
+import {
+  asIssueId,
+  asSessionId,
+  type Capability,
+  type IssueId,
+  parseSpawnedBy,
+  type SessionId,
+} from '@podium/model'
 import type { ConnectionCommandPrincipal, UserCommandPrincipal } from '../../command-principal'
+import type { MessageRow } from '../../store'
+import type { AssistantConnectionService } from '../assistant-connections/service'
 import { INTERACTION_COMMANDS_TRPC } from '../interactions/registry'
 import type { InteractionService } from '../interactions/service'
 import type { IssueCaller } from '../issues/command-ctx'
@@ -92,6 +110,7 @@ export interface AssistantSteeringDeps {
       proc: string,
       input: unknown,
       transport?: 'relay',
+      opts?: { viaConnection?: ConnectionCommandPrincipal['connectionId'] },
     ): Promise<unknown | undefined>
   }
   interactions: Pick<InteractionService, 'answer'>
@@ -134,6 +153,9 @@ export function assistantSteering(deps: AssistantSteeringDeps): AssistantSteerin
           ...(input.messageId ? { messageId: input.messageId } : {}),
         },
         'relay',
+        // The row names the connection, so a queued send is re-checked at
+        // delivery (connectionSendAtApply, POD-6337).
+        { viaConnection: principal.connectionId },
       )) as PersonSendOutcome | undefined
       if (!outcome) throw new Error('mail sending is not available on this server')
       return outcome
@@ -158,5 +180,55 @@ export function assistantSteering(deps: AssistantSteeringDeps): AssistantSteerin
         { id: input.task, answer: input.answer, askedBy: input.askedBy, askedAt: input.askedAt },
       )
     },
+  }
+}
+
+export interface ConnectionSendAtApplyDeps {
+  connections: Pick<AssistantConnectionService, 'resolvePrincipal'>
+  issueCommands: Pick<AssistantSteeringDeps['issueCommands'], 'guardWrite'>
+  /** The issue a session is on now, read at this apply. */
+  sessionIssue(sessionId: SessionId): Promise<IssueId | undefined>
+}
+
+/**
+ * The apply-time half of {@link AssistantSteering.sendAsPerson} (POD-6337),
+ * wired as the mail policy's `delegationAtApply`: for a row sent through an
+ * assistant connection, the connection's live checks again, at every apply.
+ *
+ * `undefined` for any other row. Otherwise the connection is resolved again
+ * (revoked, member disabled, home issue closed refuse), and the guard's write
+ * decides the task the row addresses NOW: the issue it names, or the issue its
+ * session is on. That is the subtree, the home issue, the member's current
+ * rights and the current repo allowlist, the decision `reply` got at send.
+ */
+export function connectionSendAtApply(
+  deps: ConnectionSendAtApplyDeps,
+): (
+  message: Pick<MessageRow, 'delegationRef' | 'toKind' | 'toId'>,
+) => Promise<{ ok: true } | { ok: false; reason: string } | undefined> {
+  const refused = (why: string) =>
+    ({ ok: false, reason: `refused: the assistant may no longer send this. ${why}` }) as const
+  return async (message) => {
+    const ref = parseSpawnedBy(message.delegationRef)
+    if (ref?.kind !== 'connection') return undefined
+    const resolved = await deps.connections.resolvePrincipal(ref.id)
+    if (!resolved.ok) return refused(resolved.message)
+    const task =
+      message.toKind === 'issue' && message.toId
+        ? asIssueId(message.toId)
+        : message.toKind === 'session' && message.toId
+          ? await deps.sessionIssue(asSessionId(message.toId))
+          : undefined
+    if (!task) return refused('The session it was sent to is no longer on a task.')
+    try {
+      await deps.issueCommands.guardWrite(
+        { capability: resolved.principal.capability, principal: resolved.principal },
+        'reply',
+        task,
+      )
+    } catch (error) {
+      return refused(error instanceof Error ? error.message : String(error))
+    }
+    return { ok: true }
   }
 }

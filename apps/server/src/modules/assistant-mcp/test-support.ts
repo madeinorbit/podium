@@ -16,8 +16,10 @@
  */
 
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import { SINGLE_USER_CEILING } from '@podium/commands'
 import {
   asSessionId,
+  asUserId,
   firstAdminMemberId,
   newMemberId,
   type SessionId,
@@ -36,7 +38,11 @@ import {
   SignJWT,
 } from 'jose'
 import { expect, vi } from 'vitest'
-import { resolvePrincipalAsync } from '../../command-principal'
+import {
+  resolvePrincipalAsync,
+  systemPrincipal,
+  userCommandPrincipal,
+} from '../../command-principal'
 import { isMemberCwd, sessionsForIssue } from '../../issue-util'
 import { openTestStore } from '../../test-support/open-test-store'
 import { metaAsFacts, sessionReadPorts } from '../../test-support/session-facts'
@@ -47,6 +53,8 @@ import { type IssueDeps, IssueService } from '../issues/service'
 import { issueTestPlumbing } from '../issues/service/test-plumbing'
 import { readMessageRecords } from '../message-feed/records'
 import { MessageGate } from '../messages/gate'
+import { principalMailPolicy, SINGLE_USER_MACHINE_ACCESS } from '../messages/handlers/context'
+import { QueuedMessageApply } from '../messages/queued-apply'
 import { MessageDeliveryService } from '../messages/service'
 import { makeSpawnOnWake } from '../messages/spawn'
 import {
@@ -62,7 +70,7 @@ import {
   type AssistantIssuerSeam,
   registerAssistantMcpRoute,
 } from './route'
-import { assistantSteering } from './steering'
+import { assistantSteering, connectionSendAtApply } from './steering'
 import type { AssistantReads, AssistantTool } from './tools'
 
 export const TEST_ORIGIN = 'https://podium.test'
@@ -238,6 +246,17 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
     text: string
     inputOrigin?: string
   }> = []
+  /** A person's send clears the session's standing offer when the inbox admits it. */
+  const admitted = (i: { sessionId: SessionId; inputOrigin?: string }) => {
+    if (i.inputOrigin === 'controller' || i.inputOrigin === 'human') {
+      const at = fleet.findIndex((s) => s.sessionId === i.sessionId)
+      const seated = fleet[at]
+      if (seated?.offer) {
+        const { offer: _cleared, ...rest } = seated
+        fleet[at] = rest as SessionMeta
+      }
+    }
+  }
   const push =
     (fn: 'sendText' | 'queueText' | 'interruptText') =>
     async (i: { sessionId: SessionId; text: string; inputOrigin?: string }) => {
@@ -247,20 +266,67 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
         text: i.text,
         ...(i.inputOrigin ? { inputOrigin: i.inputOrigin } : {}),
       })
-      if (i.inputOrigin === 'controller' || i.inputOrigin === 'human') {
-        const at = fleet.findIndex((s) => s.sessionId === i.sessionId)
-        const seated = fleet[at]
-        if (seated?.offer) {
-          const { offer: _cleared, ...rest } = seated
-          fleet[at] = rest as SessionMeta
-        }
-      }
+      admitted(i)
       return { ok: true }
     }
+  /**
+   * BUSY SESSIONS (POD-6337). A queued push to a session in `busy` waits in its
+   * inbox for the next turn instead of being typed; {@link nextTurn} drains it
+   * through the inbox's apply-time check, as production does.
+   */
+  const busy = new Set<string>()
+  const waiting: Array<{
+    sessionId: SessionId
+    text: string
+    inputOrigin?: string
+    messageId: string
+  }> = []
+  const queuePush = push('queueText')
+  const queueText = async (i: {
+    sessionId: SessionId
+    text: string
+    inputOrigin?: string
+    sourceMessageId: string
+  }) => {
+    if (!busy.has(i.sessionId)) return await queuePush(i)
+    waiting.push({
+      sessionId: i.sessionId,
+      text: i.text,
+      ...(i.inputOrigin ? { inputOrigin: i.inputOrigin } : {}),
+      messageId: i.sourceMessageId,
+    })
+    admitted(i)
+    return { ok: true, queued: true }
+  }
   /** Sessions the issue-addressed wake started (the spawn-on-wake seam). */
   const wakeSpawns: Array<Record<string, unknown>> = []
+  /**
+   * The apply-time mail policy, wired as relay.ts wires it: the single-user
+   * ceiling for the person, and the connection's live checks again for a row
+   * an assistant connection sent (POD-6337). Late-bound: the connection service
+   * and the dispatcher are built below.
+   */
+  const mail = principalMailPolicy({
+    principalForCapability: async (capability) =>
+      await resolvePrincipalAsync(capability, { parentSessionOf: async () => undefined }),
+    principalForMessage: async (message) => {
+      if (message.fromKind === 'system') return systemPrincipal(message.fromName ?? 'message')
+      if (!message.attribution?.onBehalfOf) return undefined
+      const userId = asUserId(message.attribution.onBehalfOf)
+      const role = await store.users.roleOf(userId)
+      return role ? userCommandPrincipal(userId, role) : undefined
+    },
+    policyFor: () => ({ ceiling: SINGLE_USER_CEILING, machines: SINGLE_USER_MACHINE_ACCESS }),
+    delegationAtApply: async (message) =>
+      await connectionSendAtApply({
+        connections,
+        issueCommands,
+        sessionIssue: async (sessionId) => fleet.find((s) => s.sessionId === sessionId)?.issueId,
+      })(message),
+  })
   const messages: MessageDeliveryService = new MessageDeliveryService({
     firstAdminMemberId: () => firstAdminMemberId(store),
+    authorizeAtApply: mail.authorizeAtApply,
     messages: store.messages,
     notificationFacts: store.notificationFacts,
     events: store.events,
@@ -274,7 +340,7 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
       listSessionsForIssue: async (worktreePath, issueId) =>
         sessionsForIssue(worktreePath, fleet, issueId),
       sendText: push('sendText'),
-      queueText: push('queueText'),
+      queueText,
       interruptText: push('interruptText'),
       retractQueuedMessage: async () => 'cancelled',
     },
@@ -431,6 +497,41 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
     createdBy: async (issueId) => (await svc.reports.getMeta(issueId))?.createdByActor ?? null,
     interaction: async (id) => await interactions.get(id),
   }
+  /** The inbox's apply-time guard over the message ledger, as relay.ts wires it. */
+  const queuedApply = new QueuedMessageApply({
+    messages: store.messages,
+    authorize: mail.authorizeAtApply,
+    applied: async (id, sessionId) => await messages.onQueuedInputApplied(id, sessionId),
+    injected: async (id, sessionId) => await messages.onQueuedInputInjected(id, sessionId),
+    unconfirmed: async (id, sessionId, reason) =>
+      await messages.onQueuedInputUnknown(id, sessionId, reason),
+    rejected: async (id, reason, cause) => await messages.rejectQueuedInput(id, reason, cause),
+  })
+  /**
+   * A busy session's next turn: it is no longer busy, and each row waiting for
+   * it is re-authorized at apply (`authorizeQueuedInputAtApply` →
+   * `QueuedMessageApply.authorize`), then typed and settled, or refused and
+   * failed untyped (sessions/inbox.ts drain).
+   */
+  const nextTurn = async (sessionId: string) => {
+    busy.delete(sessionId)
+    const rows = waiting.filter((row) => row.sessionId === sessionId)
+    waiting.splice(0, waiting.length, ...waiting.filter((row) => row.sessionId !== sessionId))
+    for (const row of rows) {
+      const allowed = await queuedApply.authorize(row.messageId)
+      if (!allowed.ok) {
+        await queuedApply.reject(row.messageId, allowed.reason)
+        continue
+      }
+      pushes.push({
+        fn: 'queueText',
+        sessionId: row.sessionId,
+        text: row.text,
+        ...(row.inputOrigin ? { inputOrigin: row.inputOrigin } : {}),
+      })
+      await queuedApply.applied(row.messageId, row.sessionId)
+    }
+  }
   /** reply's person paths, wired as server.ts wires them. */
   const steering = assistantSteering({ messageGate, interactions, issueCommands })
   const self = await createTestIssuer(TEST_ORIGIN, { jwksPath: SELF_JWKS_PATH })
@@ -478,6 +579,9 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
     messages,
     messageGate,
     pushes,
+    busy,
+    waiting,
+    nextTurn,
     wakeSpawns,
     menuAnswers,
     deliverAnswer,

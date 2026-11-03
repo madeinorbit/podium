@@ -650,6 +650,171 @@ describe("the connection's repo policy holds for every reply form (POD-6328)", (
   })
 })
 
+describe('a send queued for a busy session is re-checked when it is typed (POD-6337)', () => {
+  /**
+   * The task's working session is busy, so an offer choice (to that session)
+   * and free text (to the task) both wait for its next turn. `change` runs
+   * between the reply and that turn.
+   */
+  async function queuedThen(change: (h: Awaited<ReturnType<typeof setup>>) => Promise<void>) {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_busy', task.id, { offer: OFFER })
+    h.busy.add('ses_busy')
+    const askId = `offer:ses_busy@${OFFER_AT}`
+    const choice = await h.ok('reply', {
+      task: task.task,
+      choice: { askId, option: 'Merge' },
+      requestId: 'req-choice',
+    })
+    const text = await h.ok('reply', {
+      task: task.task,
+      text: 'Use Postgres instead.',
+      requestId: 'req-text',
+    })
+    const ids = [choice.delivered.messageId, text.delivered.messageId] as string[]
+    // Both wait: nothing typed yet, each held for the session's next turn.
+    expect(h.pushes).toEqual([])
+    expect(h.waiting.map((row) => row.messageId)).toEqual(ids)
+    expect(choice.delivered.disposition).toBe('queued')
+    expect(text.delivered.disposition).toBe('queued')
+    await change(h)
+    await h.nextTurn('ses_busy')
+    const rows = await Promise.all(ids.map(async (id) => await h.store.messages.getMessage(id)))
+    const deadLetters = (
+      await h.store.events.listEventsSince(0, { kinds: ['message.dead_letter'] })
+    ).filter((e) => ids.includes(e.subject as string))
+    return { h, task, ids, rows, deadLetters }
+  }
+
+  it('names the connection on the row and keeps the attribution the person’s', async () => {
+    const { h, rows } = await queuedThen(async () => {})
+    for (const row of rows) {
+      expect(row).toMatchObject({
+        fromKind: 'operator',
+        delegationRef: `connection:${h.connection.id}`,
+      })
+      expect(row?.attribution).toEqual({
+        actor: { kind: 'user', id: h.admin },
+        onBehalfOf: h.admin,
+      })
+    }
+  })
+
+  it('a revoke before the next turn: neither is typed, each is refused (acceptance 1)', async () => {
+    const { h, ids, rows, deadLetters } = await queuedThen(async (h) => {
+      await h.connections.revoke(h.admin, h.connection.id as AssistantConnectionId)
+    })
+    expect(h.pushes).toEqual([])
+    expect(rows.map((row) => row?.deliveryStatus)).toEqual(['failed', 'failed'])
+    expect(deadLetters.map((e) => e.subject)).toEqual(ids)
+    for (const e of deadLetters) {
+      expect((e.payload as { reason: string }).reason).toMatch(
+        /^refused: the assistant may no longer send this\. .*revoked/,
+      )
+    }
+  })
+
+  for (const [policy, repos] of [
+    ['the task repo is removed', ['/different-allowed-repo']],
+    ['the allowlist is emptied', []],
+  ] as const) {
+    it(`${policy} before the next turn: neither is typed, each is refused (acceptance 2)`, async () => {
+      const { h, ids, rows, deadLetters } = await queuedThen(async (h) => {
+        await h.connections.updateRepos(h.admin, h.connection.id as AssistantConnectionId, repos)
+      })
+      expect(h.pushes).toEqual([])
+      expect(rows.map((row) => row?.deliveryStatus)).toEqual(['failed', 'failed'])
+      expect(deadLetters.map((e) => e.subject)).toEqual(ids)
+      for (const e of deadLetters) {
+        expect((e.payload as { reason: string }).reason).toMatch(
+          /^refused: the assistant may no longer send this\. .*may not use/,
+        )
+      }
+    })
+  }
+
+  it('an offer choice whose session left the task before the next turn is refused', async () => {
+    const { h, rows } = await queuedThen(async (h) => {
+      const elsewhere = (
+        await h.op('create', { title: 'Elsewhere', repoPath: '/r', startNow: false })
+      ).id as string
+      const at = h.fleet.findIndex((s) => s.sessionId === 'ses_busy')
+      h.fleet[at] = { ...h.fleet[at], issueId: elsewhere as IssueId } as SessionMeta
+    })
+    // The offer choice addressed the session, which is no longer on any of the
+    // assistant's tasks: refused at apply, never typed.
+    expect(h.pushes.map((p) => p.text)).not.toContain('Merge it onto main.')
+    expect(rows[0]?.deliveryStatus).toBe('failed')
+  })
+
+  it('with no change in between, both are typed in order as the person’s turn (acceptance 3)', async () => {
+    const { h, ids, rows, deadLetters } = await queuedThen(async () => {})
+    expect(h.pushesTo('ses_busy')).toEqual([
+      {
+        fn: 'queueText',
+        sessionId: 'ses_busy',
+        text: 'Merge it onto main.',
+        inputOrigin: 'controller',
+      },
+      {
+        fn: 'queueText',
+        sessionId: 'ses_busy',
+        text: 'Use Postgres instead.\n\n(via ChatGPT)',
+        inputOrigin: 'controller',
+      },
+    ])
+    expect(rows.map((row) => row?.deliveryStatus)).toEqual(['confirmed', 'confirmed'])
+    expect(deadLetters).toEqual([])
+    // The person spoke, so the standing offer cleared when the send was admitted.
+    expect(h.fleetSession('ses_busy')?.offer).toBeUndefined()
+    expect(ids).toHaveLength(2)
+  })
+
+  it("the person's own send carries no connection and is typed after a revoke (acceptance 4)", async () => {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_busy', task.id)
+    h.busy.add('ses_busy')
+    const sent = (await h.messageGate.dispatch(
+      { role: 'admin', scope: { kind: 'all' }, actorUser: h.admin, onBehalfOf: h.admin },
+      false,
+      'send',
+      { to: 'ses_busy', body: 'Rename the flag.', urgency: 'next-turn' },
+      'relay',
+    )) as { id: string; disposition: string }
+    expect(sent.disposition).toBe('queued')
+    const row = await h.store.messages.getMessage(sent.id)
+    expect(row).toMatchObject({ fromKind: 'operator', delegationRef: null })
+    await h.connections.revoke(h.admin, h.connection.id as AssistantConnectionId)
+    await h.nextTurn('ses_busy')
+    expect(h.pushesTo('ses_busy').map((p) => [p.text, p.inputOrigin])).toEqual([
+      ['Rename the flag.', 'controller'],
+    ])
+    expect((await h.store.messages.getMessage(sent.id))?.deliveryStatus).toBe('confirmed')
+  })
+
+  it('only a person’s own call can name a connection', async () => {
+    const h = await setup()
+    const task = await h.start()
+    await expect(
+      h.messageGate.dispatch(
+        {
+          role: 'worker',
+          scope: { kind: 'subtree', rootId: task.id as IssueId },
+          actorSessionId: asSessionId('ses_agent'),
+          onBehalfOf: h.admin,
+        },
+        false,
+        'send',
+        { to: task.id, body: 'x' },
+        'relay',
+        { viaConnection: h.connection.id as AssistantConnectionId },
+      ),
+    ).rejects.toThrow(/only a person/)
+  })
+})
+
 describe('ask ids are never trusted (condition 1)', () => {
   it('an offer, interaction or question of ANOTHER task the member owns is refused and nothing is delivered', async () => {
     const h = await setup()

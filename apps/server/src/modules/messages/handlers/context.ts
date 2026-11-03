@@ -158,6 +158,16 @@ export interface PrincipalMailPolicy {
    *  asks nothing of machines: without it that check builds the machine half
    *  too, a fleet ownership read per queued row (POD-6229). */
   ceilingFor?(principal: CommandPrincipal): HumanCeiling | Promise<HumanCeiling>
+  /**
+   * THE DELEGATION THAT SENT THE ROW, CHECKED LIVE AT EVERY APPLY (POD-6337).
+   * A row whose delegation ref names a delegation with checks of its own (an
+   * assistant connection: revoked, repo allowlist, subtree) re-runs them here,
+   * on every row whatever it addresses, before the person's ceiling. Absent,
+   * or `undefined` for a row it does not concern, = no further check.
+   */
+  delegationAtApply?(
+    message: MessageRow,
+  ): Promise<{ ok: true } | { ok: false; reason: string } | undefined>
 }
 
 export function principalMailPolicy(opts: PrincipalMailPolicy): {
@@ -172,6 +182,8 @@ export function principalMailPolicy(opts: PrincipalMailPolicy): {
 } {
   const authorizeAtApply = Object.assign(
     async (message: MessageRow) => {
+      const delegation = await opts.delegationAtApply?.(message)
+      if (delegation && !delegation.ok) return delegation
       if (message.toKind !== 'issue' || !message.toId) return { ok: true } as const
       const principal = await opts.principalForMessage(message)
       if (!principal)

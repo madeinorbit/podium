@@ -95,6 +95,11 @@ export interface UserCommandPrincipal {
   readonly kind: 'user'
   readonly user: UserId
   readonly capability: Capability
+  /** The person's own path run for them by this ASSISTANT CONNECTION (POD-6337):
+   *  set only by the steering port (assistant-mcp/steering.ts). Mail stamps it
+   *  as the row's delegation ref, so delivery re-runs the connection's live
+   *  checks before typing a queued message. The authority stays the person's. */
+  readonly via?: AssistantConnectionId
 }
 
 /**

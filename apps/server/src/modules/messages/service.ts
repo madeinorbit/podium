@@ -70,7 +70,11 @@ import type {
   RuntimeAttachmentRef,
   TurnReceipt,
 } from '@podium/protocol/daemon'
-import { type CommandPrincipal, connectionAgentIdentity } from '../../command-principal'
+import {
+  type CommandPrincipal,
+  connectionActor,
+  connectionAgentIdentity,
+} from '../../command-principal'
 import { selectMailNudgeSession, sessionsForIssue } from '../../issue-util'
 import { failureNoticeId, spawnPromptMessageId } from '../../message-ids'
 import type {
@@ -465,7 +469,9 @@ export function senderFromPrincipal(principal: CommandPrincipal): MessageSender 
     return {
       kind: 'operator',
       attribution: { actor: actorUser(principal.user), onBehalfOf: principal.user },
-      delegationRef: null,
+      // The person's own send, made for them by their assistant connection
+      // (POD-6337): the row names the connection, so delivery re-checks it.
+      delegationRef: principal.via ? connectionActor(principal.via) : null,
     }
   }
   if (principal.kind === 'system') {

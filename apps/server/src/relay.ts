@@ -110,6 +110,7 @@ import { IssueAuthorityArbitration } from './modules/issues/authority-arbitratio
 import { IssueAutoArchive } from './modules/issues/auto-archive'
 import { IssueCommandDispatcher } from './modules/issues/dispatcher'
 import { AssistantConnectionService } from './modules/assistant-connections/service'
+import { connectionSendAtApply } from './modules/assistant-mcp/steering'
 import { IssueGitWatch } from './modules/issues/git-watch'
 import { PENDING_UPLOAD_SWEEP_MS, PendingUploadStore } from './modules/issues/pending-uploads'
 import { repoProjectionRows } from './modules/issues/projection'
@@ -1449,6 +1450,17 @@ export class SessionRegistry {
         return role ? userCommandPrincipal(userId, role) : undefined
       },
       ceilingFor: (principal) => mailCeiling(principal),
+      // A person's send made through an assistant connection (POD-6337): the
+      // connection's live checks again at every apply, so a revoke or a
+      // narrowed repo allowlist stops a send still queued for a busy session.
+      // Late-bound: both services are built below; this runs only at delivery.
+      delegationAtApply: async (message) =>
+        await connectionSendAtApply({
+          connections: assistantConnections,
+          issueCommands,
+          sessionIssue: async (sessionId) =>
+            (await sessionsSvc.readSessionFactsById(sessionId))?.issueId,
+        })(message),
       policyFor: async (principal) => {
         const ownership = await ownershipSnapshotFromMachines(machines)
         return {

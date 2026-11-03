@@ -33,6 +33,7 @@ import type {
   ThreadId,
   HarnessRefEntry,
   TranscriptItemRef,
+  AssistantConnectionId,
 } from '@podium/model'
 import { type MessageDeliveryStatus, spawnedByParentSessionId } from '@podium/model'
 import type { Capability } from '../../issue-authz'
@@ -278,10 +279,17 @@ export class MessageGate {
     proc: string,
     input: unknown,
     transport: TransportTag = 'relay',
+    opts?: {
+      /** IN-PROCESS ONLY, never from a wire (POD-6337): the person's own call,
+       *  made for them by this assistant connection. The capability must
+       *  resolve to that person; their mail then names the connection as its
+       *  delegation ref, and delivery re-checks the connection before typing. */
+      viaConnection?: AssistantConnectionId
+    },
   ): Promise<unknown | undefined> {
     if (!isMailProcExposedOn(proc, transport)) return undefined
     return await withReadScope(async () =>
-      await this.dispatchInScope(capability, overrideScope, proc, input),
+      await this.dispatchInScope(capability, overrideScope, proc, input, opts?.viaConnection),
     )
   }
 
@@ -290,8 +298,9 @@ export class MessageGate {
     overrideScope: boolean | undefined,
     proc: string,
     input: unknown,
+    viaConnection: AssistantConnectionId | undefined,
   ): Promise<unknown> {
-    const principal =
+    const resolved =
       (await this.principalForCapability?.(capability)) ??
       // THE ASYNC TWIN, not a widened sync resolver. `resolvePrincipalAsync` is
       // the existing sanctioned shape for a delegation walk whose parent lookup
@@ -304,6 +313,13 @@ export class MessageGate {
         parentSessionOf: async (sessionId) =>
           spawnedByParentSessionId((await this.deps.sessionById(sessionId))?.spawnedBy),
       }))
+    if (viaConnection !== undefined && resolved.kind !== 'user') {
+      throw new Error('MessageGate: only a person’s own call can be made via a connection')
+    }
+    const principal: CommandPrincipal =
+      viaConnection !== undefined && resolved.kind === 'user'
+        ? { ...resolved, via: viaConnection }
+        : resolved
     const policy = await this.policyFor?.(principal)
     const access = policy ? new MailAccess(this.deps, policy.ceiling, policy.machines) : this.access
     const caller = {
