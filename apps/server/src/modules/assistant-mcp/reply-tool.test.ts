@@ -485,6 +485,87 @@ describe('scope (acceptance 6)', () => {
   })
 })
 
+describe("the connection's repo policy holds for every reply form (POD-6328)", () => {
+  /**
+   * A task with one standing ask of each kind, then the person narrows the
+   * connection so the task's repo is no longer allowed. stop_task is refused by
+   * the guard's write path; every reply form must be refused the same way,
+   * before anything reaches Podium with the member's authority.
+   */
+  async function narrowed(repos: readonly string[]) {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_offer', task.id, { offer: OFFER })
+    h.seat('ses_plan', task.id)
+    await h.store.interactions.insert({
+      id: 'int_plan',
+      sessionId: asSessionId('ses_plan'),
+      kind: 'plan-approval',
+      payload: { v: 1, plan: 'Plan.', autoAcceptOffered: false },
+      source: 'hook',
+      answerable: 'keystroke-emulated',
+      fingerprint: 'fp-plan',
+      askedAt: '2026-11-03T02:01:00.000Z',
+    })
+    h.seat('ses_q', task.id)
+    await h.op('setNeedsHuman', { id: task.id, question: 'Proceed?', askedBy: 'ses_q' })
+    const asks: Array<{ id: string; kind: string }> = (await h.ok('get_task', { task: task.task }))
+      .asks
+    expect(asks.map((a) => a.kind).sort()).toEqual(['interaction', 'needs-human', 'offer'])
+    await h.connections.updateRepos(h.admin, h.connection.id as AssistantConnectionId, repos)
+    // The web's answer handler holds no capability; it is the member's path all the same.
+    const interactionAnswers = vi.spyOn(h.interactions, 'answer')
+    return { h, task, asks, interactionAnswers }
+  }
+
+  for (const [policy, repos] of [
+    ['the task repo is removed', ['/different-allowed-repo']],
+    ['the allowlist is empty', []],
+  ] as const) {
+    it(`refuses text, offer, interaction and needs-human when ${policy}; nothing is delivered`, async () => {
+      const { h, task, asks, interactionAnswers } = await narrowed(repos)
+      expect(await h.refused('stop_task', { task: task.task })).toMatch(/may not use/)
+
+      expect(
+        await h.refused('reply', { task: task.task, text: 'Run another command.' }),
+      ).toMatch(/may not use/)
+      for (const ask of asks) {
+        const option = ask.kind === 'offer' ? 'Merge' : 'yes'
+        expect(
+          await h.refused('reply', { task: task.task, choice: { askId: ask.id, option } }),
+        ).toMatch(/may not use/)
+      }
+
+      expect(h.memberCalls()).toEqual([])
+      expect(interactionAnswers).not.toHaveBeenCalled()
+      expect(h.deliverAnswer).not.toHaveBeenCalled()
+      expect(h.pushes).toEqual([])
+      expect(h.fleetSession('ses_offer')?.offer).toBeDefined()
+      expect((await h.interactions.get('int_plan'))?.status).toBe('asked')
+      expect((await h.op('get', { id: task.id })).needsHuman).toBe(true)
+      expect(h.replyAudit().map((line) => line.result)).toEqual([
+        'refused',
+        'refused',
+        'refused',
+        'refused',
+      ])
+    })
+  }
+
+  it('every form works again once the repo is allowed again', async () => {
+    const { h, task, asks } = await narrowed([])
+    await h.connections.updateRepos(h.admin, h.connection.id as AssistantConnectionId, ['/r'])
+    for (const ask of asks) {
+      const option = ask.kind === 'offer' ? 'Merge' : 'yes'
+      const sent = await h.ok('reply', { task: task.task, choice: { askId: ask.id, option } })
+      expect(sent.outcome).toBe('delivered')
+    }
+    expect((await h.ok('reply', { task: task.task, text: 'Also add tests.' })).outcome).toBe(
+      'delivered',
+    )
+  })
+})
+
 describe('ask ids are never trusted (condition 1)', () => {
   it('an offer, interaction or question of ANOTHER task the member owns is refused and nothing is delivered', async () => {
     const h = await setup()
