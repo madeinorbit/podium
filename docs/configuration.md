@@ -89,6 +89,13 @@ replacing a URL that is already set, and `--confirm-url-change` answers that
 ahead of time for a run that cannot show a prompt. Re-saving the *same* URL is
 idempotent and is never questioned.
 
+**It also switches on the assistant MCP.** Outside assistants (ChatGPT, Claude,
+Grok, any MCP client) connect to `<publicUrl>/assistant/mcp` with an OAuth
+access token, and that URL is the token's required audience, so the endpoint
+and its RFC 9728 metadata (`/.well-known/oauth-protected-resource/assistant/mcp`)
+answer 404 until a public URL is set. Changing the URL invalidates every
+assistant's token. The route is `apps/server/src/modules/assistant-mcp/`.
+
 ### `PODIUM_APP_URL`
 
 Where the web UI is served from **when it is not this server** — the hosted

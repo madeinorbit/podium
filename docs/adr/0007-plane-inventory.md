@@ -297,6 +297,7 @@ Framing + role-specific auth strategy modules are ADR 5 / POD-317.
 | Bulk over HTTP | B | `sessions.transcriptRead`, large `files.read`, `GET /files/asset`, `GET /files/artifact/...` |
 | Auth / ops | C/h or ops | `/auth/*`, `/setup/*`, `/health`, `/version` |
 | MCP | C/c | `POST /mcp` |
+| Assistant MCP (outside assistants, OAuth) | C/c | `POST /assistant/mcp`, `GET /.well-known/oauth-protected-resource[/assistant/mcp]` — own token, own tool registry; off without `publicUrl` (POD-6314) |
 | Agent relay HTTP | C/c | Daemon loopback `/session/<sid>` only (legacy `/agent/`, `/issue/` still accepted) — **not** browser |
 
 `features.state` is control-plane query (not stream). Durable writes use the sync
