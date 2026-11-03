@@ -1,6 +1,6 @@
 // Generated from apps/server/src/router.ts. Run bun run api:types. Do not edit.
 import * as _podium_model from '@podium/model';
-import { MachineId, UserId, SessionId, IssueId, ArtifactId, UpdateChannel, MachinePresenceSource, GitRepositoryWire, GitDiscoveryDiagnosticWire, TranscriptItem, AgentKind, AccountId, AgentPhase } from '@podium/model';
+import { MachineId, UserId, SessionId, IssueId, ArtifactId, UpdateChannel, MachinePresenceSource, GitRepositoryWire, GitDiscoveryDiagnosticWire, TranscriptItem, AgentKind, AccountId, AgentPhase, AssistantConnectionId } from '@podium/model';
 import { z } from 'zod';
 import * as Protocol from '@podium/protocol';
 import { ModelChoiceWire, ConvergenceState, MobileWebIdentity, FeatureState, FeatureVisibility } from '@podium/protocol';
@@ -1620,6 +1620,23 @@ interface FeatureStateWire extends FeatureState {
     visibility: FeatureVisibility;
 }
 
+/**
+ * One connection as Settings shows it. The row minus what the page has no use
+ * for (`memberId` is always the caller, `revokedAt` is always null: a revoked
+ * connection is not listed). The home issue is an id; the page reads the issue
+ * itself from the pool, so its title and state are never copied here.
+ */
+interface AssistantConnectionView {
+    readonly id: AssistantConnectionId;
+    readonly clientId: string;
+    readonly clientName: string;
+    readonly homeIssueId: string;
+    readonly repos: readonly string[] | null;
+    readonly agentProfileId: string | null;
+    readonly createdAt: string;
+    readonly lastUsedAt: string | null;
+}
+
 type Input_agentProfiles_create = {
     candidates?: undefined | {
         effort?: string | undefined;
@@ -2717,6 +2734,10 @@ type Output_agentProfiles_list = Array<{
 } & {
     machineName: null | string;
 }>;
+type Output_assistantConnections_list = {
+    connections: AssistantConnectionView[];
+    repoPaths: string[];
+};
 type Output_auth_status = {
     canManageInstance: boolean;
     hasOwnCredential: boolean;
@@ -6580,6 +6601,34 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 [k: string]: unknown;
             } & {});
             output: Array<Protocol.ApprovalWire>;
+            meta: unknown;
+        }>;
+    };
+    "assistantConnections": {
+        "list": TRPC.TRPCQueryProcedure<{
+            input: (undefined) | ({
+                [k: string]: unknown;
+            } & {});
+            output: Output_assistantConnections_list;
+            meta: unknown;
+        }>;
+        "revoke": TRPC.TRPCMutationProcedure<{
+            input: {
+                id: string;
+            };
+            output: {
+                id: _podium_model.AssistantConnectionId;
+                revokedAt: null | string;
+            };
+            meta: unknown;
+        }>;
+        "update": TRPC.TRPCMutationProcedure<{
+            input: {
+                agentProfile?: null | string | undefined;
+                id: string;
+                repos?: null | string[] | undefined;
+            };
+            output: AssistantConnectionView;
             meta: unknown;
         }>;
     };
