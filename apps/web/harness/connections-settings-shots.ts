@@ -19,13 +19,18 @@ const answers = async () => {
 }
 let server: ReturnType<typeof Bun.spawn> | null = null
 if (!(await answers())) {
-  server = Bun.spawn(['bunx', 'vite', '--config', 'vite.connections-settings-harness.config.ts'], {
+  // vite itself, not through bunx, so the kill below reaches the server.
+  server = Bun.spawn(['node_modules/.bin/vite', '--config', 'vite.connections-settings-harness.config.ts'], {
     stdout: 'ignore',
-    stderr: 'inherit',
+    stderr: 'ignore',
   })
+  process.on('exit', () => server?.kill())
   const deadline = Date.now() + 90_000
   while (!(await answers())) {
-    if (Date.now() > deadline) throw new Error('harness server did not start in 90 s')
+    if (Date.now() > deadline) {
+      server.kill()
+      throw new Error('harness server did not start in 90 s')
+    }
     await new Promise((resolve) => setTimeout(resolve, 500))
   }
 }
@@ -71,16 +76,18 @@ for (const shot of shots) {
   const page = await browser.newPage({ viewport: { width, height: 760 }, deviceScaleFactor: 2 })
   page.on('pageerror', (e) => errors.push(`${shot.name}: ${String(e.stack ?? e)}`))
   page.on('console', (m) => m.type() === 'error' && errors.push(`${shot.name}: ${m.text()}`))
-  await page.goto(`${ORIGIN}/harness/connections-settings.html?${shot.query}`)
-  await page.getByTestId('connections-harness').waitFor({ timeout: 60_000 })
-  await page
-    .locator('[data-testid="assistant-connections"], [data-testid="assistant-connections-empty"]')
-    .first()
-    .waitFor({ timeout: 30_000 })
   try {
+    await page.goto(`${ORIGIN}/harness/connections-settings.html?${shot.query}`)
+    await page.getByTestId('connections-harness').waitFor({ timeout: 60_000 })
+    await page
+      .locator('[data-testid="assistant-connections"], [data-testid="assistant-connections-empty"]')
+      .first()
+      .waitFor({ timeout: 30_000 })
     await shot.act?.(page)
   } catch (e) {
-    errors.push(`${shot.name}: act failed: ${String(e)}`)
+    errors.push(`${shot.name}: failed: ${String(e).split('\n')[0]}`)
+    console.log('errors so far', JSON.stringify(errors.slice(0, 12)))
+    if (errors.length > 6) break
   }
   await page.waitForTimeout(400)
   await page.screenshot({ path: `${out}/connections-${shot.name}.png`, fullPage: true })
