@@ -1,5 +1,6 @@
 import { asUserId, newMemberId, userIdFromMemberId, type UserRole } from '@podium/model'
 import { MemberInvites } from './member-invites'
+import type { AssistantIssuerSeam } from './modules/assistant-mcp/route'
 import type { UsersRepository } from './store/users'
 
 /** A workspace member identity; future workspace and run scopes can extend this object. */
@@ -48,6 +49,17 @@ export function createPluginAuth(users: UsersRepository) {
     maintainPrincipal: undefined as
       | ((request: PrincipalRequest, principal: Principal) => Promise<boolean>)
       | undefined,
+    /**
+     * WHO MAY SIGN AN ASSISTANT'S ACCESS TOKEN (POD-6314, design §3.3).
+     *
+     * The assistant MCP (`/assistant/mcp`) trusts this server's own issuer (its
+     * public origin) by default. A composition adds its authorization server
+     * here during `register` — Podium Cloud pushes its Better Auth issuer, maps
+     * `sub` with {@link findMemberByAccount} below, and requires `podium_ws` to
+     * equal its workspace id — and may set `trustSelfIssuer` to false when only
+     * its own issuer should be listed. Read on every request.
+     */
+    assistant: { issuers: [], trustSelfIssuer: true } as AssistantIssuerSeam,
     async createMemberForAccount(
       accountId: string,
       role: UserRole,

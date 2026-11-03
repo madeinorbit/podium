@@ -109,6 +109,14 @@ export function homeIssueDescription(clientName: string): string {
   )
 }
 
+function revokedRefusal(): ConnectionRefusal {
+  return {
+    ok: false,
+    reason: 'revoked',
+    message: 'This assistant’s connection to Podium was revoked. Connect it again to continue.',
+  }
+}
+
 function closed(row: { stage: string; closedReason?: string | null }): boolean {
   return row.stage === 'done' || row.closedReason != null
 }
@@ -197,6 +205,32 @@ export class AssistantConnectionService {
     return record
   }
 
+  /**
+   * The connection an access token for (member, client) acts through — the MCP
+   * endpoint's call (POD-6314, design §3.1 step 4).
+   *
+   * REVOKING STOPS ITS TOKENS. {@link getOrCreate} makes a fresh connection
+   * after a revoke, which is right for a NEW authorization but would let a token
+   * minted before the revoke (still valid for up to an hour) quietly reconnect.
+   * So a token issued at or before the client's latest revocation is refused as
+   * `revoked`; one issued after it (the person connected again) gets the new
+   * connection. `issuedAtSeconds` is the token's verified `iat`.
+   */
+  async connectForToken(
+    member: UserId,
+    clientId: string,
+    clientName: string,
+    issuedAtSeconds: number,
+  ): Promise<{ ok: true; connection: AssistantConnectionRecord } | ConnectionRefusal> {
+    let latestRevokedMs = Number.NEGATIVE_INFINITY
+    for (const row of await this.repo.listForMember(member)) {
+      if (row.clientId !== clientId || row.revokedAt === null) continue
+      latestRevokedMs = Math.max(latestRevokedMs, Date.parse(row.revokedAt))
+    }
+    if (issuedAtSeconds * 1000 <= latestRevokedMs) return revokedRefusal()
+    return { ok: true, connection: await this.getOrCreate(member, clientId, clientName) }
+  }
+
   async get(id: AssistantConnectionId): Promise<AssistantConnectionRecord | undefined> {
     return await this.repo.get(id)
   }
@@ -268,13 +302,7 @@ export class AssistantConnectionService {
       typeof connection === 'string'
         ? await this.repo.get(connection)
         : await this.repo.get(connection.id)
-    if (!record || record.revokedAt !== null) {
-      return {
-        ok: false,
-        reason: 'revoked',
-        message: 'This assistant’s connection to Podium was revoked. Connect it again to continue.',
-      }
-    }
+    if (!record || record.revokedAt !== null) return revokedRefusal()
     const name = record.clientName
     const account = await this.deps.store.users.get(record.memberId)
     if (!account) {

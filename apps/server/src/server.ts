@@ -122,6 +122,8 @@ import { PairingManager } from './hub/pairing'
 import { adoptStagedFirstAdminPassword, applyEnvFirstAdminPassword } from './first-admin-password'
 import { IssueToolProvider } from './issue-mcp'
 import { registerMcpRoute } from './mcp-route'
+import { registerAssistantMcpRoute } from './modules/assistant-mcp/route'
+import { ASSISTANT_TOOLS } from './modules/assistant-mcp/tools'
 import { MobilePairingManager } from './mobile-pairing'
 import { clientAddressForRequest, registerMobilePairingRoutes } from './mobile-pairing-route'
 import { OAuthServer, registerOAuthRoutes } from './modules/oauth/routes'
@@ -1827,6 +1829,29 @@ export async function startServer(
     // The per-thread token each harness invocation's mcp-config carries (issue #67).
     { resolveThread: (token) => superagent.threadForMcpToken(token) },
   )
+  // The PUBLIC assistant MCP (POD-6314): outside assistants (ChatGPT, Claude,
+  // Grok) with an OAuth access token. A different route, credential and tool
+  // registry from the internal /mcp above; each refuses the other's token. Off
+  // (404) until a public URL is set, since that URL is the token audience.
+  app.use('/assistant/*', boundary)
+  registerAssistantMcpRoute(app, {
+    publicUrl: () => resolvePublicUrl(loadConfig(), process.env),
+    // Plugins (Podium Cloud) add their issuer here during register (plugin-auth.ts).
+    issuers: auth.assistant,
+    // The self-hosted issuer's JWKS is read in-process, never over the network.
+    selfFetch: async (url, init) => await app.fetch(new Request(url, init)),
+    users: store.users,
+    connections: registry.modules.assistantConnections,
+    issueCommands: registry.modules.issueCommands,
+    tools: ASSISTANT_TOOLS,
+    clientIp: (request) =>
+      clientAddressForRequest(
+        request,
+        request.headers.get('x-podium-peer-address') ?? requestPeerAddresses.get(request),
+        trustedProxyHops,
+      ),
+    allowedOrigins,
+  })
   app.use('/sync/*', cors())
   app.use('/sync/*', boundary)
   app.use('/sync/*', guard)
