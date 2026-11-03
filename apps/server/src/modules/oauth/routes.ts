@@ -36,12 +36,8 @@ import { oauthAdapter } from './adapter'
 import { type OAuthSecretStore, resolveCookieKeys, resolveSigningKeys } from './keys'
 import { pageCsp, renderConsentPage, renderErrorPage } from './pages'
 import { createPinnedFetch } from './pinned-fetch'
-import {
-  assistantMcpResource,
-  clientDisplayName,
-  createProvider,
-  PODIUM_TASKS_SCOPE,
-} from './provider'
+import { ASSISTANT_SCOPE, assistantMcpResource, publicOriginOf } from '../assistant-mcp/resource'
+import { clientDisplayName, createProvider } from './provider'
 
 /** Who is signed in to Podium on a request, as the interaction routes need it. */
 export type OAuthPerson = { kind: 'member'; memberId: UserId } | { kind: 'disabled' } | undefined
@@ -134,10 +130,8 @@ export class OAuthServer {
 
   /** The issuer (public origin without a path), or undefined when OAuth is off. */
   issuer(): string | undefined {
-    const configured = this.deps.publicOrigin()
-    if (!configured) return undefined
-    const parsed = URL.parse(configured)
-    return parsed ? parsed.origin : undefined
+    // The same derivation the assistant MCP uses for the issuer it trusts.
+    return publicOriginOf(this.deps.publicOrigin())
   }
 
   /**
@@ -377,9 +371,9 @@ export class OAuthServer {
     const grant = new current.provider.Grant({ accountId: person.memberId, clientId })
     const requested = String(details.params.scope ?? '')
       .split(' ')
-      .filter((s) => s === 'openid' || s === 'offline_access' || s === PODIUM_TASKS_SCOPE)
+      .filter((s) => s === 'openid' || s === 'offline_access' || s === ASSISTANT_SCOPE)
     if (requested.length > 0) grant.addOIDCScope(requested.join(' '))
-    grant.addResourceScope(resource, PODIUM_TASKS_SCOPE)
+    grant.addResourceScope(resource, ASSISTANT_SCOPE)
     const grantId = await grant.save()
     return await this.finish(current, c.req.raw, {
       login: { accountId: person.memberId },

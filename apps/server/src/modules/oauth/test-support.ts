@@ -10,6 +10,7 @@ import type { UserId } from '@podium/model'
 import { Hono } from 'hono'
 import type { SessionStore } from '../../store'
 import { openTestStore } from '../../test-support/open-test-store'
+import { assistantMcpResource } from '../assistant-mcp/resource'
 import {
   type OAuthConnectionSeam,
   OAuthServer,
@@ -18,7 +19,7 @@ import {
 } from './routes'
 
 export const ISSUER = 'https://podium.test'
-export const RESOURCE = `${ISSUER}/assistant/mcp`
+export const RESOURCE = assistantMcpResource(ISSUER)
 export const CIMD_ID = 'https://assistant.example/oauth/client.json'
 export const REDIRECT = 'https://assistant.example/callback'
 export const ALICE = 'user:alice' as UserId

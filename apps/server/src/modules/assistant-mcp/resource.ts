@@ -15,8 +15,15 @@
  * origin has exactly one protected resource.
  */
 
-/** The endpoint's path. Final (POD-6314); POD-6318's provider uses the same value. */
+/**
+ * The endpoint's path. Final (POD-6314). This file is the ONE home of the
+ * resource's identity: the route (resource server) and the self-hosted
+ * authorization server (modules/oauth, POD-6318) both import from here.
+ */
 export const ASSISTANT_MCP_PATH = '/assistant/mcp'
+
+/** Where the self-hosted authorization server publishes its signing keys (its `jwks_uri`). */
+export const SELF_JWKS_PATH = '/oauth/jwks'
 
 /** RFC 9728 §3.1: the metadata URL inserts the well-known segment before the resource path. */
 export const PROTECTED_RESOURCE_METADATA_PATH = `/.well-known/oauth-protected-resource${ASSISTANT_MCP_PATH}`
@@ -30,7 +37,9 @@ export const ASSISTANT_SCOPE = 'podium.tasks'
 /**
  * The public origin (scheme, host, port; no path) a configured public URL names,
  * or undefined when none is set or it does not parse. The endpoint is OFF
- * without one: the token audience cannot be known.
+ * without one: the token audience cannot be known. It is also the self-hosted
+ * ISSUER, so the `iss` the authorization server signs and the issuer this
+ * route trusts are derived by the same function.
  */
 export function publicOriginOf(publicUrl: string | undefined | null): string | undefined {
   if (!publicUrl) return undefined

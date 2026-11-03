@@ -21,12 +21,9 @@
  */
 
 import Provider, { type ClientRecord, errors } from 'oidc-provider'
+// The resource's identity (path, scope, JWKS path) has one home: the resource server's.
+import { ASSISTANT_SCOPE, assistantMcpResource, SELF_JWKS_PATH } from '../assistant-mcp/resource'
 import { renderErrorPage } from './pages'
-
-/** The assistant MCP endpoint's path; its URL on the issuer is the only resource. */
-export const ASSISTANT_MCP_PATH = '/assistant/mcp'
-/** The one scope Podium grants. */
-export const PODIUM_TASKS_SCOPE = 'podium.tasks'
 
 export const ACCESS_TOKEN_TTL_S = 3600
 export const AUTHORIZATION_CODE_TTL_S = 60
@@ -36,10 +33,6 @@ export const PROVIDER_SESSION_TTL_S = 3600
 /** Body limits for the stranger-chosen fetches (the provider's defaults are 5 KiB and none). */
 export const CIMD_BODY_LIMIT = 5 * 1024
 export const CLIENT_JWKS_BODY_LIMIT = 64 * 1024
-
-export function assistantMcpResource(issuer: string): string {
-  return `${issuer}${ASSISTANT_MCP_PATH}`
-}
 
 export interface ProviderOptions {
   issuer: string
@@ -121,7 +114,7 @@ export function createProvider(opts: ProviderOptions): Provider {
     routes: {
       authorization: '/oauth/authorize',
       token: '/oauth/token',
-      jwks: '/oauth/jwks',
+      jwks: SELF_JWKS_PATH,
       registration: '/oauth/register',
       revocation: '/oauth/revoke',
       userinfo: '/oauth/me',
@@ -134,7 +127,7 @@ export function createProvider(opts: ProviderOptions): Provider {
       challenge: '/oauth/challenge',
       credential: '/oauth/credential',
     },
-    scopes: ['openid', 'offline_access', PODIUM_TASKS_SCOPE],
+    scopes: ['openid', 'offline_access', ASSISTANT_SCOPE],
     claims: { openid: ['sub'] },
     pkce: { required: () => true },
     rotateRefreshToken: true,
@@ -212,7 +205,7 @@ export function createProvider(opts: ProviderOptions): Provider {
         getResourceServerInfo: async (_ctx: unknown, indicator: string) => {
           if (indicator !== resource) throw new errors.InvalidTarget('unknown resource')
           return {
-            scope: PODIUM_TASKS_SCOPE,
+            scope: ASSISTANT_SCOPE,
             audience: resource,
             accessTokenTTL: ACCESS_TOKEN_TTL_S,
             accessTokenFormat: 'jwt',

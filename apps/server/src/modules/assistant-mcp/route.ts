@@ -66,6 +66,7 @@ import {
   protectedResourceMetadata,
   protectedResourceMetadataUrl,
   publicOriginOf,
+  SELF_JWKS_PATH,
 } from './resource'
 import {
   type AssistantTrustedIssuer,
@@ -80,9 +81,6 @@ const log = createLogger('server:assistant-mcp')
 
 /** JSON-RPC error code for a refusal by Podium's own policy (not a protocol error). */
 export const ASSISTANT_REFUSED = -32003
-
-/** The JWKS path of the self-hosted authorization server (POD-6318). */
-export const SELF_JWKS_PATH = '/oauth/jwks'
 
 /** Why a call with a valid token was refused. The connection reasons come from the connection service. */
 export type AssistantRefusalReason =
