@@ -7,8 +7,8 @@
  * adding a tool there can never expose it here. A call naming any other tool is
  * refused by the MCP server ("Tool X not found").
  *
- * The task tools are in task-tools.ts (POD-6315); the steering reply joins
- * them with POD-6316. Each runs as the connection: its context carries the connection's
+ * The task tools are in task-tools.ts (POD-6315); the steering `reply` is in
+ * reply-tool.ts (POD-6316). Each runs as the connection: its context carries the connection's
  * live principal and a helper that dispatches an issue command under it, over
  * the same dispatcher every transport uses, so the connection guard
  * (modules/assistant-connections/guard.ts) scopes every call.
@@ -22,6 +22,8 @@ import type { SessionId } from '@podium/model'
 import type { PendingInteractionWire } from '@podium/protocol'
 import type { ConnectionCommandPrincipal } from '../../command-principal'
 import type { AssistantConnectionRecord } from '../assistant-connections/service'
+import { REPLY_TOOL } from './reply-tool'
+import type { AssistantSteering } from './steering'
 import { TASK_TOOLS } from './task-tools'
 
 /**
@@ -40,6 +42,11 @@ export interface AssistantReads {
    * issue reports leave provenance out; start_task's retry check needs it.
    */
   createdBy(issueId: string): Promise<string | null>
+  /**
+   * One pending interaction by id, open or not (POD-6316): reply checks that
+   * the ask belongs to a session seated on the task before answering it.
+   */
+  interaction(id: string): Promise<PendingInteractionWire | null>
 }
 
 /** What a tool sees of the call it serves. */
@@ -58,6 +65,11 @@ export interface AssistantToolContext {
   /** This server's public origin, for links into Podium. */
   readonly origin: string
   readonly reads: AssistantReads
+  /**
+   * The person's own steering paths (steering.ts), run as the connection's
+   * member. Only `reply` uses it, and only after the guard admitted the task.
+   */
+  readonly steering: AssistantSteering
   /** Milliseconds since the epoch (tests move it). */
   now(): number
 }
@@ -73,5 +85,5 @@ export interface AssistantTool {
   run(args: Record<string, unknown>, ctx: AssistantToolContext): Promise<CallToolResult>
 }
 
-/** The production registry: the task tools (POD-6315); steering (POD-6316) joins it. */
-export const ASSISTANT_TOOLS: readonly AssistantTool[] = [...TASK_TOOLS]
+/** The production registry: the task tools (POD-6315) and steering (POD-6316). */
+export const ASSISTANT_TOOLS: readonly AssistantTool[] = [...TASK_TOOLS, REPLY_TOOL]

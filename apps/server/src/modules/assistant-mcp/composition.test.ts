@@ -77,13 +77,15 @@ describe('a composition adds its issuer through the plugin seam (acceptance 6, w
     const token = await cloud.mint('acct_cloud', { claims: { podium_ws: WORKSPACE } })
     for (const era of ['legacy', 'modern'] as const) {
       const client = await mcpClient(fetch, token, era, url('/assistant/mcp'))
-      // The production registry (POD-6315's task tools), served by the real server.
+      // The production registry (POD-6315's task tools and POD-6316's reply),
+      // served by the real server.
       expect((await client.listTools()).tools.map((t) => t.name)).toEqual([
         'list_repos',
         'start_task',
         'list_tasks',
         'get_task',
         'stop_task',
+        'reply',
       ])
       // Reads through server.ts's own wiring: the repo registry and the home deck.
       const repos = await client.callTool({ name: 'list_repos', arguments: {} })

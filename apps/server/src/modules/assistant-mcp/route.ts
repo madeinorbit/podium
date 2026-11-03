@@ -68,6 +68,7 @@ import {
   publicOriginOf,
   SELF_JWKS_PATH,
 } from './resource'
+import type { AssistantSteering } from './steering'
 import {
   type AssistantTrustedIssuer,
   JwksCache,
@@ -136,6 +137,8 @@ export interface AssistantMcpRouteDeps {
   tools: readonly AssistantTool[]
   /** The reads the tools need beyond the issue commands (tools.ts). */
   reads: AssistantReads
+  /** The person's steering paths `reply` runs as the member (steering.ts). */
+  steering: AssistantSteering
   /** The client IP, resolved through the server's trustedProxyHops. */
   clientIp(request: Request): string | undefined
   /** Browser origins allowed besides the public origin (config `allowedOrigins`). */
@@ -523,6 +526,7 @@ export function registerAssistantMcpRoute(app: Hono, deps: AssistantMcpRouteDeps
       },
       origin,
       reads: deps.reads,
+      steering: deps.steering,
       now,
     }
     let response: Response

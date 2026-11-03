@@ -20,6 +20,7 @@ import {
   asSessionId,
   firstAdminMemberId,
   newMemberId,
+  type SessionId,
   type SessionMeta,
   type UserId,
 } from '@podium/model'
@@ -35,13 +36,25 @@ import {
   SignJWT,
 } from 'jose'
 import { vi } from 'vitest'
+import { resolvePrincipalAsync } from '../../command-principal'
+import { isMemberCwd, sessionsForIssue } from '../../issue-util'
 import { openTestStore } from '../../test-support/open-test-store'
-import { sessionReadPorts } from '../../test-support/session-facts'
+import { metaAsFacts, sessionReadPorts } from '../../test-support/session-facts'
 import { AssistantConnectionService } from '../assistant-connections/service'
 import { InteractionService } from '../interactions/service'
 import { IssueCommandDispatcher } from '../issues/dispatcher'
 import { type IssueDeps, IssueService } from '../issues/service'
 import { issueTestPlumbing } from '../issues/service/test-plumbing'
+import { readMessageRecords } from '../message-feed/records'
+import { MessageGate } from '../messages/gate'
+import { MessageDeliveryService } from '../messages/service'
+import { makeSpawnOnWake } from '../messages/spawn'
+import {
+  type AnswerChoice,
+  type InboxPrincipalReference,
+  inboxPrincipalFromCommand,
+} from '../sessions/inbox'
+import { type AnswerDeliveryDeps, deliverAnswerToSession } from '../superagent/answer-delivery'
 import type { AssistantMcpLimits } from './limits'
 import { ASSISTANT_SCOPE, assistantMcpResource, SELF_JWKS_PATH } from './resource'
 import {
@@ -49,6 +62,7 @@ import {
   type AssistantIssuerSeam,
   registerAssistantMcpRoute,
 } from './route'
+import { assistantSteering } from './steering'
 import type { AssistantReads, AssistantTool } from './tools'
 
 export const TEST_ORIGIN = 'https://podium.test'
@@ -198,6 +212,147 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
     ...issueTestPlumbing(),
     now: nowIso,
   })
+  // ---- The person's paths reply steers through (POD-6316) ----------------
+  /**
+   * Every push at the session transport seam, text verbatim, with the input
+   * origin delivery stamped on it. A person's send (`controller`) clears the
+   * session's standing offer here, as the inbox does before it admits the send
+   * (sessions/session-meta-ops.ts `prepareInboxSend`); agent mail does not.
+   */
+  const pushes: Array<{
+    fn: 'sendText' | 'queueText' | 'interruptText'
+    sessionId: SessionId
+    text: string
+    inputOrigin?: string
+  }> = []
+  const push =
+    (fn: 'sendText' | 'queueText' | 'interruptText') =>
+    async (i: { sessionId: SessionId; text: string; inputOrigin?: string }) => {
+      pushes.push({
+        fn,
+        sessionId: i.sessionId,
+        text: i.text,
+        ...(i.inputOrigin ? { inputOrigin: i.inputOrigin } : {}),
+      })
+      if (i.inputOrigin === 'controller' || i.inputOrigin === 'human') {
+        const at = fleet.findIndex((s) => s.sessionId === i.sessionId)
+        const seated = fleet[at]
+        if (seated?.offer) {
+          const { offer: _cleared, ...rest } = seated
+          fleet[at] = rest as SessionMeta
+        }
+      }
+      return { ok: true }
+    }
+  /** Sessions the issue-addressed wake started (the spawn-on-wake seam). */
+  const wakeSpawns: Array<Record<string, unknown>> = []
+  const messages: MessageDeliveryService = new MessageDeliveryService({
+    firstAdminMemberId: () => firstAdminMemberId(store),
+    messages: store.messages,
+    notificationFacts: store.notificationFacts,
+    events: store.events,
+    issues: svc,
+    sessions: {
+      readSessionFactsByIssue: async (worktreePath, issueId) =>
+        sessionsForIssue(worktreePath, fleet.map(metaAsFacts), issueId),
+      readSessionFactsByWorktree: async (worktreePath) =>
+        worktreePath ? fleet.map(metaAsFacts).filter((s) => isMemberCwd(worktreePath, s.cwd)) : [],
+      sessionById: async (sessionId) => fleet.find((s) => s.sessionId === sessionId),
+      listSessionsForIssue: async (worktreePath, issueId) =>
+        sessionsForIssue(worktreePath, fleet, issueId),
+      sendText: push('sendText'),
+      queueText: push('queueText'),
+      interruptText: push('interruptText'),
+      retractQueuedMessage: async () => 'cancelled',
+    },
+    mirrorIssueMail: async (row) => await store.issues.addIssueMessage(row),
+    mirrorMarkIssueMailRead: async (issueId, ids) =>
+      await store.issues.markIssueMessagesRead(firstAdminMemberId(), issueId, ids, nowIso()),
+    transact: async (fn) => await store.transact(fn),
+    spawnOnWake: makeSpawnOnWake({
+      issues: svc,
+      createSession: (input) => {
+        wakeSpawns.push(input as unknown as Record<string, unknown>)
+        const sessionId = asSessionId(`ses_woken${wakeSpawns.length}`)
+        fleet.push({
+          sessionId,
+          agentKind: 'claude-code',
+          title: sessionId,
+          cwd: input.cwd,
+          status: 'starting',
+          controllerId: null,
+          geometry: { cols: 80, rows: 24 },
+          epoch: 0,
+          clientCount: 0,
+          createdAt: nowIso(),
+          lastActiveAt: nowIso(),
+          origin: { kind: 'spawn' },
+          archived: false,
+          ...(input.issueId ? { issueId: input.issueId } : {}),
+          ...(input.spawnedBy ? { spawnedBy: input.spawnedBy } : {}),
+        } as SessionMeta)
+        return { sessionId }
+      },
+    }),
+    now: nowIso,
+  })
+  const messageGate = new MessageGate({
+    messages,
+    issues: svc,
+    sessionById: async (sessionId) => fleet.find((s) => s.sessionId === sessionId),
+    messageRecords: async (userId, ids, transcriptSessionId) =>
+      await readMessageRecords(
+        { messages: store.messages, sessions: store.sessions },
+        userId,
+        ids,
+        transcriptSessionId,
+      ),
+    createIssue: async (input) => await svc.crud.create({ ...input, startNow: false }),
+    appendEvent: async (e) => {
+      await store.events.appendEvent(e)
+    },
+    sleep: async () => {},
+    awaitPollMs: 1,
+    now: nowIso,
+    retireNotificationFact: async (factKey, target) =>
+      await store.notificationFacts.retire(factKey, target, nowIso()),
+  })
+  /** Digits typed into a live native menu (deliverAnswerToSession's menu arm). */
+  const menuAnswers = vi.fn(
+    async (_input: {
+      interactionId?: string
+      sessionId: SessionId
+      choices?: AnswerChoice[]
+      skip?: boolean
+      principal: InboxPrincipalReference
+    }) => ({ ok: true }),
+  )
+  /** The ports deliverAnswerToSession reads, wired as relay.ts wires them. */
+  const answerPorts: AnswerDeliveryDeps = {
+    getSession: async (id) => fleet.find((s) => s.sessionId === id),
+    sessions: {
+      pendingQuestion: async (id) =>
+        (await interactions.listOpen(id)).find((row) => row.kind === 'question') ?? null,
+      answerAskUserQuestion: menuAnswers,
+    },
+    messages,
+    rpc: { readTranscript: async () => ({ items: [] }) },
+  }
+  /** Sessions with a bound runtime driver: their menu asks are the driver's to answer. */
+  const driverBound = new Set<string>()
+  /** The driver's own answer (relay.ts `deliverStructured`). */
+  const driverAnswers = vi.fn(
+    async (_input: {
+      sessionId: SessionId
+      interactionId: string
+      principal: InboxPrincipalReference
+      answer: unknown
+    }) => ({ ok: true as const }),
+  )
+  const deliverAnswer = vi.fn(
+    async (input: Parameters<typeof deliverAnswerToSession>[1]) =>
+      await deliverAnswerToSession(answerPorts, input),
+  )
   const notUsed = async (): Promise<never> => {
     throw new Error('not used')
   }
@@ -222,6 +377,14 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
     listSessionsForIssue: sessionReads.listSessionsForIssue,
     repoPaths: () => ['/r'],
     inferRepoFromPath: () => undefined,
+    // The Tray answer, as relay.ts wires it (issues.answerQuestion).
+    answerSessionQuestion: async (sessionId, answer, caller) => {
+      const principal = inboxPrincipalFromCommand(
+        await resolvePrincipalAsync(caller.capability, { parentSessionOf: async () => undefined }),
+      )
+      const r = await deliverAnswer({ sessionId, answer, principal, textFallback: true })
+      return r.ok ? { ok: true, via: r.via } : r
+    },
   })
   const connections = new AssistantConnectionService({
     store,
@@ -230,11 +393,15 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
     now: nowIso,
   })
   // The real interaction aggregate over the store (the deck counts the same rows).
-  const interactions = new InteractionService({
+  const interactions: InteractionService = new InteractionService({
     store: store.interactions,
     now: nowIso,
     publish: async () => {},
-    deliver: async () => ({ ok: false, reason: 'not used' }) as never,
+    // The answer's delivery, as relay.ts wires it: a driver-bound session's
+    // menu goes to its driver; everything else through deliverAnswerToSession.
+    deliver: async (input) => await deliverAnswer(input),
+    contractRouted: async (sessionId) => driverBound.has(sessionId),
+    deliverStructured: async (input) => await driverAnswers(input),
     readTranscript: async () => ({ items: [] }),
     policyPrincipal: () => ({
       kind: 'system',
@@ -249,7 +416,10 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
     openInteractions: async (sessionIds) =>
       (await Promise.all(sessionIds.map(async (id) => await interactions.listOpen(id)))).flat(),
     createdBy: async (issueId) => (await svc.reports.getMeta(issueId))?.createdByActor ?? null,
+    interaction: async (id) => await interactions.get(id),
   }
+  /** reply's person paths, wired as server.ts wires them. */
+  const steering = assistantSteering({ messageGate, interactions, issueCommands })
   const self = await createTestIssuer(TEST_ORIGIN, { jwksPath: SELF_JWKS_PATH })
   const issuers: AssistantIssuerSeam = { issuers: [], trustSelfIssuer: true }
   const audit: AssistantAuditLine[] = []
@@ -264,6 +434,7 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
       issueCommands,
       tools: opts.tools ?? [],
       reads,
+      steering,
       clientIp: (request) => request.headers.get('x-test-ip') ?? '203.0.113.7',
       ...(opts.allowedOrigins ? { allowedOrigins: opts.allowedOrigins } : {}),
       ...(opts.limits ? { limits: opts.limits } : {}),
@@ -290,6 +461,14 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
     fleet,
     interactions,
     onIssueClosed,
+    messages,
+    messageGate,
+    pushes,
+    wakeSpawns,
+    menuAnswers,
+    deliverAnswer,
+    driverBound,
+    driverAnswers,
     fetch: appFetch(app),
     /** Mount the same route (same services, issuers, audit) on another app, e.g. POD-6318's. */
     mountOn,

@@ -106,6 +106,16 @@ as the applied-mutation receipt is kept (30 days, pruned at boot). Without a
 return the open task already filed. `stop_task` closes the task as cancelled
 through the ordinary close, so the branch is always kept.
 
+`reply` (`reply-tool.ts`) steers a task the way its person would in Podium. A
+choice on an offer sends that action's prompt as the person's turn, which clears
+the offer. A choice on a pending question answers it through the same path as the
+web. Free text goes to the task's issue as the person's message, ending with
+"(via <assistant>)", and wakes or starts a session when none is running. These
+sends run as the connection's member, after the connection has reached the task
+(`steering.ts`). While a task is in `review`, choices are refused with a link to
+Podium, so landing stays with the person; free text still goes through. A
+`requestId` becomes the message's own id, so a retry is not sent twice.
+
 ### `PODIUM_APP_URL`
 
 Where the web UI is served from **when it is not this server** — the hosted

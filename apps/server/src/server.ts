@@ -123,6 +123,7 @@ import { adoptStagedFirstAdminPassword, applyEnvFirstAdminPassword } from './fir
 import { IssueToolProvider } from './issue-mcp'
 import { registerMcpRoute } from './mcp-route'
 import { registerAssistantMcpRoute } from './modules/assistant-mcp/route'
+import { assistantSteering } from './modules/assistant-mcp/steering'
 import { ASSISTANT_TOOLS } from './modules/assistant-mcp/tools'
 import { MobilePairingManager } from './mobile-pairing'
 import { clientAddressForRequest, registerMobilePairingRoutes } from './mobile-pairing-route'
@@ -1854,7 +1855,15 @@ export async function startServer(
         ).flat(),
       createdBy: async (issueId) =>
         (await registry.modules.issues.reports.getMeta(issueId))?.createdByActor ?? null,
+      interaction: async (id) => await registry.modules.interactions.get(id),
     },
+    // reply's person paths (steering.ts): mail.send, interactions.answer and
+    // issues.answerQuestion, run as the connection's member.
+    steering: assistantSteering({
+      messageGate: registry.modules.messageGate,
+      interactions: registry.modules.interactions,
+      issueCommands: registry.modules.issueCommands,
+    }),
     clientIp: (request) =>
       clientAddressForRequest(
         request,

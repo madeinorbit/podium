@@ -1,0 +1,474 @@
+/**
+ * POD-6316 acceptance: the steering tool `reply`, called through the MCP route
+ * with the official SDK client and a token from the test issuer, over the real
+ * store, issue service, command dispatcher, connection service, interaction
+ * aggregate, message delivery service and mail gate (test-support.ts).
+ *
+ * The session transport is the one fake: `h.pushes` records what delivery typed
+ * and the input origin it stamped, and a person's send (`controller`) clears the
+ * session's offer there as the inbox's `prepareInboxSend` does.
+ */
+
+import {
+  type AssistantConnectionId,
+  asSessionId,
+  type IssueDeckNode,
+  type IssueId,
+  type SessionMeta,
+} from '@podium/model'
+import { describe, expect, it } from 'vitest'
+import type { IssueCaller } from '../issues/command-ctx'
+import { senderFromPrincipal } from '../messages/service'
+import { bindingPrincipalFor } from '../sessions/command-plane'
+import { exportedIdentity } from '../sessions/handoff/attribution'
+import { inboxPrincipalFromCommand } from '../sessions/inbox'
+import { controlSubjectFromCommand } from '../sessions/session-control-policy'
+import { replyMessageId } from './reply-tool'
+import { assistantMcpHarness, mcpClient, TEST_ORIGIN } from './test-support'
+import { ASSISTANT_TOOLS } from './tools'
+
+type Result = {
+  isError?: boolean
+  content?: Array<{ type: string; text?: string }>
+  structuredContent?: Record<string, any>
+}
+
+const OFFER_AT = '2026-11-03T02:00:00Z'
+
+async function setup() {
+  const h = await assistantMcpHarness({ tools: ASSISTANT_TOOLS })
+  const token = await h.self.mint(h.admin)
+  const client = await mcpClient(h.fetch, token, 'legacy')
+  const [connection] = await h.connections.listForMember(h.admin)
+  if (!connection) throw new Error('the first call made no connection')
+  const home = connection.homeIssueId
+  const operator: IssueCaller = {
+    capability: { role: 'admin', scope: { kind: 'all' }, actorUser: h.admin, onBehalfOf: h.admin },
+  }
+  /** One issue command as the person (scope 'all'). */
+  const op = async (proc: string, input: unknown): Promise<any> =>
+    await h.issueCommands.dispatch(operator, 'issues', proc, input)
+  const call = async (name: string, args: Record<string, unknown> = {}): Promise<Result> =>
+    (await client.callTool({ name, arguments: args })) as Result
+  const ok = async (name: string, args: Record<string, unknown> = {}): Promise<any> => {
+    const result = await call(name, args)
+    if (result.isError) throw new Error(`${name} failed: ${result.content?.[0]?.text}`)
+    return result.structuredContent
+  }
+  const refused = async (name: string, args: Record<string, unknown>): Promise<string> => {
+    const result = await call(name, args)
+    expect(result.isError).toBe(true)
+    return result.content?.[0]?.text ?? ''
+  }
+  /** A session on `issueId` in the fleet the deck, `get` and delivery read. */
+  const seat = (id: string, issueId: string, patch: Partial<SessionMeta> = {}): SessionMeta => {
+    const session: SessionMeta = {
+      sessionId: asSessionId(id),
+      issueId: issueId as IssueId,
+      agentKind: 'claude-code',
+      title: id,
+      cwd: '/r',
+      machineId: h.store.hostMachineId,
+      status: 'live',
+      controllerId: null,
+      geometry: { cols: 80, rows: 24 },
+      epoch: 0,
+      clientCount: 0,
+      createdAt: '2026-11-03T00:00:00Z',
+      lastActiveAt: '2026-11-03T00:00:00Z',
+      origin: { kind: 'spawn' },
+      archived: false,
+      ...patch,
+    }
+    h.fleet.push(session)
+    return session
+  }
+  const fleetSession = (id: string) => h.fleet.find((s) => s.sessionId === id)
+  const start = async (instructions = 'Add a dark mode.') => {
+    const line = await ok('start_task', { repo: '/r', instructions })
+    const id = (await op('get', { id: line.task })).id as string
+    return { ...line, id }
+  }
+  /** The task's node as the person's deck of the home issue draws it. */
+  const deckNode = async (id: string): Promise<IssueDeckNode> => {
+    const deck = await op('deck', { id: home })
+    const flat = (n: IssueDeckNode): IssueDeckNode[] => [n, ...n.children.flatMap(flat)]
+    const node = flat(deck.root).find((n) => n.id === id)
+    if (!node) throw new Error(`${id} is not on the deck`)
+    return node
+  }
+  const pushesTo = (sessionId: string) => h.pushes.filter((p) => p.sessionId === sessionId)
+  return {
+    ...h,
+    client,
+    connection,
+    home,
+    op,
+    call,
+    ok,
+    refused,
+    seat,
+    fleetSession,
+    start,
+    deckNode,
+    pushesTo,
+  }
+}
+
+const OFFER = {
+  message: 'Login fix ready to merge.',
+  actions: [
+    { label: 'Merge', prompt: 'Merge it onto main.' },
+    { label: 'Send back', prompt: 'Send it back with this feedback:', input: true },
+  ],
+  createdAt: OFFER_AT,
+}
+
+describe('an offer choice (acceptance 1)', () => {
+  it("delivers the action's prompt with the input to the session once, as the person's turn, and clears the offer", async () => {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_offer', task.id, { offer: OFFER })
+    const askId = `offer:ses_offer@${OFFER_AT}`
+    expect(
+      (await h.ok('get_task', { task: task.task })).asks.map((a: { id: string }) => a.id),
+    ).toEqual([askId])
+
+    const first = await h.ok('reply', {
+      task: task.task,
+      choice: { askId, option: 'Send back', input: '  Add tests for the empty password.  ' },
+      requestId: 'req-offer',
+    })
+    expect(first).toMatchObject({ task: task.task, outcome: 'delivered' })
+    expect(first.delivered).toMatchObject({ kind: 'offer', askId })
+
+    // Typed once, the web offer bar's composition, stamped as a person's turn.
+    expect(h.pushesTo('ses_offer')).toEqual([
+      {
+        fn: 'queueText',
+        sessionId: 'ses_offer',
+        text: 'Send it back with this feedback:\n\nAdd tests for the empty password.',
+        inputOrigin: 'controller',
+      },
+    ])
+    // The message ledger holds the person's message under the requestId's id.
+    const messageId = replyMessageId(h.connection.id, 'req-offer')
+    expect(first.delivered.messageId).toBe(messageId)
+    const row = await h.store.messages.getMessage(messageId)
+    expect(row).toMatchObject({ fromKind: 'operator', toKind: 'session', toId: 'ses_offer' })
+    expect(row?.attribution?.actor).toEqual({ kind: 'user', id: h.admin })
+    // The person spoke, so the standing offer is gone and so is the ask.
+    expect(h.fleetSession('ses_offer')?.offer).toBeUndefined()
+    expect((await h.ok('get_task', { task: task.task })).asks).toEqual([])
+
+    // A retry with the same requestId sends nothing more.
+    const again = await h.ok('reply', {
+      task: task.task,
+      choice: { askId, option: 'Send back', input: 'Add tests for the empty password.' },
+      requestId: 'req-offer',
+    })
+    expect(again.outcome).toBe('already-answered')
+    expect(h.pushesTo('ses_offer')).toHaveLength(1)
+  })
+
+  it("sends a plain action's prompt exactly, picked by number; an input action needs input", async () => {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_offer', task.id, { offer: OFFER })
+    const askId = `offer:ses_offer@${OFFER_AT}`
+    expect(
+      await h.refused('reply', { task: task.task, choice: { askId, option: 'Send back' } }),
+    ).toMatch(/takes the person's words/)
+    expect(
+      await h.refused('reply', { task: task.task, choice: { askId, option: 'Ship it' } }),
+    ).toMatch(/no action "Ship it".*1\) Merge, 2\) Send back/)
+    expect(h.pushes).toEqual([])
+    await h.ok('reply', { task: task.task, choice: { askId, option: '1' } })
+    expect(h.pushesTo('ses_offer').map((p) => [p.text, p.inputOrigin])).toEqual([
+      ['Merge it onto main.', 'controller'],
+    ])
+  })
+})
+
+describe('a stale offer id (acceptance 9)', () => {
+  it('naming an older offer from the same session is refused as stale and delivers nothing', async () => {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_offer', task.id, { offer: { ...OFFER, createdAt: '2026-11-03T03:00:00Z' } })
+    const text = await h.refused('reply', {
+      task: task.task,
+      choice: { askId: `offer:ses_offer@${OFFER_AT}`, option: 'Merge' },
+    })
+    expect(text).toMatch(/is stale/)
+    expect(text).toContain('offer:ses_offer@2026-11-03T03:00:00Z')
+    expect(h.pushes).toEqual([])
+    expect(h.fleetSession('ses_offer')?.offer).toBeDefined()
+  })
+})
+
+describe('an interaction choice (acceptance 2)', () => {
+  it('answers it once through deliverAnswerToSession; the same askId again is already-answered and types nothing', async () => {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_plan', task.id)
+    // The agent wrote a plan and stopped for a verdict: a prose ask, which the
+    // interaction service hands to deliverAnswerToSession.
+    await h.store.interactions.insert({
+      id: 'int_plan',
+      sessionId: asSessionId('ses_plan'),
+      kind: 'plan-approval',
+      payload: { v: 1, plan: 'Add a dark mode toggle to settings.', autoAcceptOffered: false },
+      source: 'hook',
+      answerable: 'keystroke-emulated',
+      fingerprint: 'fp-plan',
+      askedAt: '2026-11-03T02:01:00.000Z',
+    })
+    const askId = 'interaction:int_plan'
+    expect(
+      (await h.ok('get_task', { task: task.task })).asks.map((a: { id: string }) => a.id),
+    ).toEqual([askId])
+
+    const first = await h.ok('reply', { task: task.task, choice: { askId, option: 'yes' } })
+    expect(first).toMatchObject({ outcome: 'delivered', delivered: { kind: 'interaction', askId } })
+    expect(h.deliverAnswer).toHaveBeenCalledTimes(1)
+    expect(h.deliverAnswer.mock.calls[0]?.[0]).toMatchObject({
+      sessionId: 'ses_plan',
+      answer: 'Approved — go ahead with the plan.',
+      textFallback: true,
+    })
+    // The web's answer path: the verdict reaches the agent once, as Podium's prose.
+    expect(h.pushesTo('ses_plan')).toHaveLength(1)
+    expect(h.pushesTo('ses_plan')[0]?.text).toContain('Approved — go ahead with the plan.')
+    expect((await h.interactions.get('int_plan'))?.status).toBe('answered')
+    expect((await h.ok('get_task', { task: task.task })).asks).toEqual([])
+
+    const again = await h.ok('reply', { task: task.task, choice: { askId, option: 'yes' } })
+    expect(again).toMatchObject({ outcome: 'already-answered' })
+    expect(h.deliverAnswer).toHaveBeenCalledTimes(1)
+    expect(h.pushesTo('ses_plan')).toHaveLength(1)
+  })
+
+  it("answers a menu question on a driver-bound session through its driver, by the option's label", async () => {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_menu', task.id)
+    h.driverBound.add('ses_menu')
+    await h.store.interactions.insert({
+      id: 'int_db',
+      sessionId: asSessionId('ses_menu'),
+      kind: 'question',
+      payload: {
+        v: 1,
+        questions: [
+          {
+            question: 'Which database?',
+            multiSelect: false,
+            previewLayout: false,
+            options: [{ label: 'Postgres' }, { label: 'SQLite' }],
+          },
+        ],
+      },
+      source: 'hook',
+      answerable: 'keystroke-emulated',
+      fingerprint: 'fp-db',
+      askedAt: '2026-11-03T02:01:00.000Z',
+    })
+    const askId = 'interaction:int_db'
+    expect(
+      (await h.ok('reply', { task: task.task, choice: { askId, option: 'SQLite' } })).outcome,
+    ).toBe('delivered')
+    expect(h.driverAnswers).toHaveBeenCalledTimes(1)
+    expect(h.driverAnswers.mock.calls[0]?.[0]).toMatchObject({
+      sessionId: 'ses_menu',
+      interactionId: 'int_db',
+      answer: { kind: 'question', selections: [{ optionIndices: [2] }] },
+    })
+    expect(
+      (await h.ok('reply', { task: task.task, choice: { askId, option: 'SQLite' } })).outcome,
+    ).toBe('already-answered')
+    expect(h.driverAnswers).toHaveBeenCalledTimes(1)
+    expect(h.deliverAnswer).not.toHaveBeenCalled()
+  })
+
+  it("an interaction of a session not on the task is not the task's ask", async () => {
+    const h = await setup()
+    const task = await h.start()
+    const other = await h.start('Something else.')
+    h.seat('ses_elsewhere', other.id)
+    await h.store.interactions.insert({
+      id: 'int_other',
+      sessionId: asSessionId('ses_elsewhere'),
+      kind: 'question',
+      payload: { v: 1, questions: [] },
+      source: 'hook',
+      answerable: 'keystroke-emulated',
+      fingerprint: 'fp-other',
+      askedAt: '2026-11-03T02:01:00.000Z',
+    })
+    expect(
+      await h.refused('reply', {
+        task: task.task,
+        choice: { askId: 'interaction:int_other', option: '1' },
+      }),
+    ).toMatch(/not one of .*'s asks/)
+    expect(h.deliverAnswer).not.toHaveBeenCalled()
+  })
+})
+
+describe('a needs-human choice (acceptance 8)', () => {
+  it('is answered once through issues.answerQuestion, and the word leaves needs-you', async () => {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_q', task.id)
+    await h.op('setNeedsHuman', {
+      id: task.id,
+      question: 'Ship it on Friday?',
+      options: ['Yes', 'No'],
+      askedBy: 'ses_q',
+    })
+    const got = await h.ok('get_task', { task: task.task })
+    expect(got.word).toBe('needs-you')
+    const ask = got.asks.find((a: { kind: string }) => a.kind === 'needs-human')
+    expect(ask.id).toMatch(new RegExp(`^needs-human:${task.id}@`))
+
+    const first = await h.ok('reply', { task: task.task, choice: { askId: ask.id, option: 'Yes' } })
+    expect(first.outcome).toBe('delivered')
+    // No live menu: the Tray's text fallback, the person's own words.
+    expect(h.pushesTo('ses_q').map((p) => [p.text, p.inputOrigin])).toEqual([['Yes', 'controller']])
+    expect((await h.op('get', { id: task.id })).needsHuman).toBe(false)
+    expect((await h.deckNode(task.id)).word).not.toBe('needs-you')
+    expect(first.word).not.toBe('needs-you')
+
+    const again = await h.ok('reply', { task: task.task, choice: { askId: ask.id, option: 'Yes' } })
+    expect(again.outcome).toBe('already-answered')
+    expect(h.pushesTo('ses_q')).toHaveLength(1)
+  })
+})
+
+describe('free text (acceptance 3)', () => {
+  it('reaches the working session once under a retried requestId, shows its origin, and clears a standing offer', async () => {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_work', task.id, { offer: OFFER })
+    const args = { task: task.task, text: 'Use Postgres instead.', requestId: 'req-text' }
+    const first = await h.ok('reply', args)
+    const second = await h.ok('reply', args)
+    expect(first).toMatchObject({ outcome: 'delivered', delivered: { kind: 'text', askId: null } })
+    expect(second.delivered.messageId).toBe(first.delivered.messageId)
+    expect(first.delivered.messageId).toBe(replyMessageId(h.connection.id, 'req-text'))
+    expect(h.pushesTo('ses_work')).toEqual([
+      {
+        fn: 'queueText',
+        sessionId: 'ses_work',
+        text: 'Use Postgres instead.\n\n(via ChatGPT)',
+        inputOrigin: 'controller',
+      },
+    ])
+    // The person's message to the task's issue, in the ledger once.
+    const row = await h.store.messages.getMessage(first.delivered.messageId)
+    expect(row).toMatchObject({ fromKind: 'operator', toKind: 'issue', toId: task.id })
+    expect(row?.body).toBe('Use Postgres instead.\n\n(via ChatGPT)')
+    expect(h.fleetSession('ses_work')?.offer).toBeUndefined()
+  })
+})
+
+describe('free text with no live session (acceptance 4)', () => {
+  it('wakes the parked session through the issue wake', async () => {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_parked', task.id, { status: 'hibernated', resumable: true } as Partial<SessionMeta>)
+    const out = await h.ok('reply', { task: task.task, text: 'Pick it back up.' })
+    expect(out.outcome).toBe('delivered')
+    expect(h.pushesTo('ses_parked').map((p) => [p.fn, p.text])).toEqual([
+      ['queueText', 'Pick it back up.\n\n(via ChatGPT)'],
+    ])
+    const row = await h.store.messages.getMessage(out.delivered.messageId)
+    expect(row?.lifecycle).toBe('wake')
+  })
+
+  it('starts a session through spawn-on-wake when the task has none', async () => {
+    const h = await setup()
+    const task = await h.start()
+    const out = await h.ok('reply', { task: task.task, text: 'Begin with the schema.' })
+    expect(out.outcome).toBe('delivered')
+    expect(h.wakeSpawns).toHaveLength(1)
+    expect(h.wakeSpawns[0]).toMatchObject({ issueId: task.id })
+    expect(h.pushesTo('ses_woken1').map((p) => p.text)).toEqual([
+      'Begin with the schema.\n\n(via ChatGPT)',
+    ])
+  })
+})
+
+describe('the review stage (acceptance 5)', () => {
+  it('refuses a choice with a link to Podium and delivers nothing; text is delivered', async () => {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_offer', task.id, { offer: OFFER })
+    await h.op('update', { id: task.id, patch: { stage: 'review' } })
+    const refusal = await h.refused('reply', {
+      task: task.task,
+      choice: { askId: `offer:ses_offer@${OFFER_AT}`, option: 'Merge' },
+    })
+    expect(refusal).toMatch(/in review/)
+    expect(refusal).toContain(`${TEST_ORIGIN}/`)
+    expect(refusal).toContain(task.task)
+    expect(h.pushes).toEqual([])
+    expect(h.fleetSession('ses_offer')?.offer).toBeDefined()
+
+    const sent = await h.ok('reply', {
+      task: task.task,
+      text: 'Not yet: the button is misaligned.',
+    })
+    expect(sent.outcome).toBe('delivered')
+    expect(h.pushesTo('ses_offer').map((p) => [p.text, p.inputOrigin])).toEqual([
+      ['Not yet: the button is misaligned.\n\n(via ChatGPT)', 'controller'],
+    ])
+  })
+})
+
+describe('scope (acceptance 6)', () => {
+  it("a task outside the connection's subtree is refused and nothing is sent", async () => {
+    const h = await setup()
+    const outside = await h.op('create', {
+      repoPath: '/r',
+      title: 'Not the assistant’s',
+      startNow: false,
+    })
+    h.seat('ses_outside', outside.id, { offer: OFFER })
+    expect(await h.refused('reply', { task: outside.displayRef, text: 'Hello.' })).toBeTruthy()
+    expect(
+      await h.refused('reply', {
+        task: outside.displayRef,
+        choice: { askId: `offer:ses_outside@${OFFER_AT}`, option: 'Merge' },
+      }),
+    ).toBeTruthy()
+    // The home issue itself is not a task.
+    const home = await h.op('get', { id: h.home })
+    expect(await h.refused('reply', { task: home.displayRef, text: 'Hello.' })).toMatch(
+      /home issue/,
+    )
+    expect(h.pushes).toEqual([])
+  })
+})
+
+describe('the session plane still refuses a connection outright', () => {
+  it('inbox queueing, session control, spawn binding and handoff throw; its own mail stays agent mail', async () => {
+    const h = await setup()
+    const resolved = await h.connections.resolvePrincipal(h.connection.id as AssistantConnectionId)
+    if (!resolved.ok) throw new Error(resolved.message)
+    const principal = resolved.principal
+    expect(() => inboxPrincipalFromCommand(principal)).toThrow(/cannot queue session input/)
+    expect(() => controlSubjectFromCommand(principal)).toThrow(/cannot control a session/)
+    expect(() => bindingPrincipalFor(principal)).toThrow(/cannot spawn a session/)
+    expect(() => exportedIdentity({ principal } as never)).toThrow(/cannot hand off/)
+    // Mail a connection sends itself is an agent's, which never consumes an offer.
+    expect(senderFromPrincipal(principal).kind).toBe('agent')
+    // And the mail gate does not take a connection's capability as a person's.
+    await expect(
+      h.messageGate.dispatch(principal.capability, false, 'send', {
+        to: h.home,
+        body: 'hi',
+      }),
+    ).rejects.toThrow()
+  })
+})
