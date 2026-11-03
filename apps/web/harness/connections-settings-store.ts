@@ -13,7 +13,10 @@
 import { MobxPool } from '@podium/client-graph/pool'
 import { createPoolProjection } from '@podium/client-graph/runtime-pool'
 import { useMemo, useSyncExternalStore } from 'react'
-import type { AssistantConnectionsApi, ConnectionRow } from '@/features/settings/sections/connections'
+import type {
+  AssistantConnectionsApi,
+  ConnectionRow,
+} from '@/features/settings/sections/connections'
 import { makeIssue } from '@/lib/test-issue'
 
 export type SceneName = 'list' | 'empty'

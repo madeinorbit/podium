@@ -20,10 +20,13 @@ const answers = async () => {
 let server: ReturnType<typeof Bun.spawn> | null = null
 if (!(await answers())) {
   // vite itself, not through bunx, so the kill below reaches the server.
-  server = Bun.spawn(['node_modules/.bin/vite', '--config', 'vite.connections-settings-harness.config.ts'], {
-    stdout: 'ignore',
-    stderr: 'ignore',
-  })
+  server = Bun.spawn(
+    ['node_modules/.bin/vite', '--config', 'vite.connections-settings-harness.config.ts'],
+    {
+      stdout: 'ignore',
+      stderr: 'ignore',
+    },
+  )
   process.on('exit', () => server?.kill())
   const deadline = Date.now() + 90_000
   while (!(await answers())) {
@@ -66,7 +69,11 @@ const scenes: { name: string; query: string; act?: Act }[] = [
 const shots = [
   ...scenes.flatMap((scene) => [
     { ...scene, name: `${scene.name}-dark` },
-    { ...scene, name: `${scene.name}-light`, query: [scene.query, 'theme=light'].filter(Boolean).join('&') },
+    {
+      ...scene,
+      name: `${scene.name}-light`,
+      query: [scene.query, 'theme=light'].filter(Boolean).join('&'),
+    },
   ]),
   { name: 'edit-narrow-dark', query: 'width=430', act: editClaude },
 ]
