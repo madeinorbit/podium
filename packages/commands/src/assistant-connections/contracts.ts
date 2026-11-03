@@ -1,0 +1,164 @@
+/**
+ * ASSISTANT CONNECTIONS — `assistantConnections.update · revoke` (POD-6317,
+ * design §2.1, on POD-6313's connection service).
+ *
+ * A connection is one member's link to one outside assistant (ChatGPT, Claude,
+ * Grok): ADR 9's delegation record, matrix row `delegation-record`. The member
+ * manages it from Settings → Assistants: which repos its tasks may be filed in,
+ * which agent profile those tasks start with, and the kill switch.
+ *
+ * The rows are the member's OWN. The input names a connection id and never a
+ * member: the handler asks the service as the authenticated caller, and the
+ * service refuses another member's connection exactly as it refuses an unknown
+ * id, so an outsider learns nothing from the error.
+ *
+ * PEOPLE ONLY. An agent session acting for the member is refused, like the
+ * agent-profile writes (POD-6107 D4): widening what an assistant may reach is
+ * the person's decision, never something an agent does on their behalf.
+ *
+ * The read (`list`) is a query table on the server, not a contract: a
+ * visibility class describes what a command WRITES.
+ */
+
+import { AssistantConnectionIdField } from '@podium/model'
+import { z } from 'zod'
+import type {
+  AttributionPolicy,
+  CommandContract,
+  CreationOwnership,
+  DeliveryPolicy,
+  ErrorConsistency,
+  RedactionPolicy,
+  TransportTag,
+} from '../contract'
+
+const SERVED_ON: readonly TransportTag[] = ['trpc']
+
+/** A registered repo path, as an issue's `repoPath` names it. */
+const RepoPath = z.string().trim().min(1).max(4_096)
+
+export const assistantConnectionUpdateInput = z.object({
+  id: AssistantConnectionIdField,
+  /** The repo allowlist; `null` = every repo the member can use. Omit to keep it. */
+  repos: z.array(RepoPath).max(500).nullable().optional(),
+  /** An agent profile id or name; `null` = the member's default. Omit to keep it. */
+  agentProfile: z.string().trim().min(1).max(100).nullable().optional(),
+})
+
+export const assistantConnectionRevokeInput = z.object({ id: AssistantConnectionIdField })
+
+const POLICY_RATIONALE =
+  'A member edits their OWN connection. `resource: "none"`: the row is keyed by its member, the ' +
+  'service compares that member with the caller and refuses anything else as unknown, so there is ' +
+  'no shared entity to gate and nothing to grant (the matrix row says a delegation record is not ' +
+  'grantable). Role floor `member`: every member may connect an assistant. No machineVerb: changing ' +
+  'the policy places no work on a machine; a task the assistant starts is checked when it spawns. ' +
+  'People only: an agent session is refused, so an agent cannot widen an assistant’s reach.'
+
+const CONFLICT_RULE =
+  'ROW.delegationRecord declared rule; one member edits their own connection online, and the later Authority commit wins outright'
+
+const DELIVERY: DeliveryPolicy = {
+  class: 'online-only',
+  outboxReconciliation:
+    'NEVER queued. The policy is read live on every assistant call, so a queued edit would leave ' +
+    'the person believing a repo was removed, or a connection revoked, while the assistant kept ' +
+    'working. Offline, the screen says so and the person runs it again.',
+  applyTimeReauthorization:
+    'Applied inline on an authenticated call: the connection is read and its member compared with ' +
+    'the caller at that moment, and there is no enqueue/drain gap to re-authorize across.',
+}
+
+const REDACTION: RedactionPolicy = {
+  reviewed: true,
+  inputPaths: [],
+  outputPaths: [],
+  note:
+    'Nothing redacted. The input is a connection id, repo paths and a profile name; the output is ' +
+    'the connection row (client name, home issue id, dates). No token or credential is stored on ' +
+    'the row, so none can be returned.',
+}
+
+const OWNERSHIP: CreationOwnership = {
+  creates: [],
+  note:
+    'Mints nothing. The connection and its home issue are created at consent (POD-6313 ' +
+    '`getOrCreate`); these commands change the policy of an existing one or end it. A revoke keeps ' +
+    'the row and the home issue, and the next consent makes a new connection.',
+}
+
+const ATTRIBUTION: AttributionPolicy = {
+  actor: 'from-capability',
+  onBehalfOf: 'from-delegation',
+  wirePlacement: 'separate-field',
+  reservedWireKeys: ['actor', 'onBehalfOf'],
+  rationale:
+    'Both halves from the transport principal, never from the payload. The input has no member ' +
+    'field, so naming someone else’s connection is a lookup the service refuses, not a field to check.',
+}
+
+const ERRORS: ErrorConsistency = {
+  callerSuppliedTargetId: true,
+  invisibleFailsAs: 'nonexistent',
+  distinguishesUnauthorizedFromUnreachable: false,
+  note:
+    'Another member’s connection fails exactly as an unknown id ("unknown assistant connection"), ' +
+    'so the error cannot tell an outsider that the id exists.',
+}
+
+export const assistantConnectionUpdateContract = {
+  name: 'assistantConnections.update',
+  version: 1,
+  visibility: 'personal',
+  input: assistantConnectionUpdateInput,
+  policy: {
+    action: 'write',
+    roleFloor: 'member',
+    resource: 'none',
+    confirmation: 'none',
+    rationale: POLICY_RATIONALE,
+  },
+  exposure: SERVED_ON,
+  delivery: DELIVERY,
+  redaction: REDACTION,
+  ownership: OWNERSHIP,
+  attribution: ATTRIBUTION,
+  errorConsistency: ERRORS,
+  conflict: 'cmd',
+  conflictRule: CONFLICT_RULE,
+} as const satisfies CommandContract<typeof assistantConnectionUpdateInput>
+
+export const assistantConnectionRevokeContract = {
+  name: 'assistantConnections.revoke',
+  version: 1,
+  visibility: 'personal',
+  input: assistantConnectionRevokeInput,
+  policy: {
+    action: 'manage',
+    roleFloor: 'member',
+    resource: 'none',
+    confirmation: 'confirm',
+    rationale:
+      `${POLICY_RATIONALE} A revoke is \`manage\` and confirmed: the assistant is refused from its ` +
+      'next call and cannot be resumed; connecting again makes a new connection.',
+  },
+  exposure: SERVED_ON,
+  delivery: DELIVERY,
+  redaction: REDACTION,
+  ownership: OWNERSHIP,
+  attribution: ATTRIBUTION,
+  errorConsistency: ERRORS,
+  conflict: 'cmd',
+  conflictRule: CONFLICT_RULE,
+} as const satisfies CommandContract<typeof assistantConnectionRevokeInput>
+
+export const ASSISTANT_CONNECTION_CONTRACTS = {
+  update: assistantConnectionUpdateContract,
+  revoke: assistantConnectionRevokeContract,
+} as const
+
+export type AssistantConnectionContractName = keyof typeof ASSISTANT_CONNECTION_CONTRACTS
+
+export const ASSISTANT_CONNECTION_CONTRACT_NAMES = Object.keys(
+  ASSISTANT_CONNECTION_CONTRACTS,
+).sort() as AssistantConnectionContractName[]

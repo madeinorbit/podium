@@ -80,6 +80,7 @@ export const GOVERNED: readonly { table: string; module: string }[] = [
   { table: 'PERF_COMMANDS_TRPC', module: 'perf' },
   { table: 'MODEL_COMMANDS_TRPC', module: 'models' },
   { table: 'AGENT_PROFILE_COMMANDS_TRPC', module: 'agent-profiles' },
+  { table: 'ASSISTANT_CONNECTION_COMMANDS_TRPC', module: 'assistant-connections' },
   { table: 'FILE_COMMANDS_TRPC', module: 'files' },
   { table: 'HOST_COMMANDS_TRPC', module: 'hosts' },
   { table: 'ACCOUNT_COMMANDS_TRPC', module: 'accounts' },

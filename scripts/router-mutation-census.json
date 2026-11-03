@@ -25,6 +25,7 @@
       "logs",
       "models",
       "agentProfiles",
+      "assistantConnections",
       "hosts",
       "files",
       "setup",

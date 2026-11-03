@@ -45,7 +45,9 @@ import {
 import { getFeatureStates } from './features'
 import { buildJoinCommand } from './hub/machines-join'
 import { accountFamilyProcedures } from './modules/accounts/trpc'
+import { agentProfileFamilyProcedures } from './modules/agent-profiles/trpc'
 import { approvalFamilyProcedures } from './modules/approvals/trpc'
+import { assistantConnectionFamilyProcedures } from './modules/assistant-connections/trpc'
 import { automationProcedures } from './modules/automations/trpc'
 import { cloudFamilyProcedures } from './modules/cloud/trpc'
 import { conversationFamilyProcedures } from './modules/conversations/trpc'
@@ -78,11 +80,9 @@ import {
   USAGE_QUERIES,
 } from './modules/misc-queries'
 import { modelFamilyProcedures } from './modules/models/trpc'
-import { agentProfileFamilyProcedures } from './modules/agent-profiles/trpc'
 import { operationProcedures } from './modules/operations/trpc'
 import { perfFamilyProcedures } from './modules/perf/trpc'
 import { readPositionFamilyProcedures } from './modules/read-position/trpc'
-import { shellFamilyProcedures } from './modules/shells/trpc'
 import {
   PIN_QUERIES,
   SESSION_QUERIES,
@@ -92,6 +92,7 @@ import {
 } from './modules/sessions/queries'
 import { settingsAuthzDeps, settingsCommandsPermitted } from './modules/settings/authz'
 import { settingsFamilyProcedures } from './modules/settings/trpc'
+import { shellFamilyProcedures } from './modules/shells/trpc'
 import { specsInputs } from './modules/specs/service'
 import { specFamilyProcedures } from './modules/specs/trpc'
 import { superagentFamilyProcedures } from './modules/superagent/trpc'
@@ -396,6 +397,7 @@ export const appRouter = t.router({
   models: t.router(modelFamilyProcedures()),
   /** Named agent setups (POD-6107): people edit them, agents pick them. */
   agentProfiles: t.router(agentProfileFamilyProcedures()),
+  assistantConnections: t.router(assistantConnectionFamilyProcedures()),
   /**
    * THE HOST SURFACE IS DERIVED (POD-314) — who owns the used memory right now.
    * Roots are derived SERVER-SIDE from the target machine's registered repos plus
@@ -446,8 +448,8 @@ export const appRouter = t.router({
      * costs four lines. When POD-1075 lands a real principal this is where it
      * belongs.
      */
-    list: t.procedure.query(async ({ ctx }) =>
-      await visibleMachinesFor(familyState(ctx).modules, ctx.capability),
+    list: t.procedure.query(
+      async ({ ctx }) => await visibleMachinesFor(familyState(ctx).modules, ctx.capability),
     ),
     /**
      * Served harness descriptors for one machine (POD-4475): the daemon's
