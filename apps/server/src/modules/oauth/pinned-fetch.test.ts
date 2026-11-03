@@ -7,8 +7,8 @@
  * would connect, and prove a refused address never reaches a socket.
  */
 
-import type { LookupAddress } from 'node:dns'
 import { EventEmitter } from 'node:events'
+import type { LookupAddress } from 'node:dns'
 import { PassThrough } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
 import {
