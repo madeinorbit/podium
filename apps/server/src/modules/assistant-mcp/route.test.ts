@@ -317,11 +317,13 @@ describe('connection refusals (acceptance 4)', () => {
     expect((await listTools(h, token)).status).toBe(200)
   })
 
-  it('a token whose subject is no member is refused, and no member is created', async () => {
+  it('a self-issued token for a member id that does not exist is refused, and no member is created', async () => {
     const h = await assistantMcpHarness()
     const before = (await h.store.users.list()).length
+    // Self-hosted `sub` IS the member id: a removed member reads like a disabled one.
     const refused = await refusalOf(await listTools(h, await h.self.mint('usr_nobody')))
-    expect(refused.reason).toBe('not-a-member')
+    expect(refused.reason).toBe('member-disabled')
+    expect(refused.message).toMatch(/disabled or was removed/)
     expect((await h.store.users.list()).length).toBe(before)
     expect(await h.connections.listForMember('usr_nobody' as never)).toEqual([])
   })

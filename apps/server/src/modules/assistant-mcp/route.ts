@@ -466,7 +466,7 @@ export function registerAssistantMcpRoute(app: Hono, deps: AssistantMcpRouteDeps
     if (!(await deps.users.get(member))) {
       return refuse(
         'member-disabled',
-        `The Podium account ${claims.clientName} acts for is disabled, so ${claims.clientName} cannot act.`,
+        `The Podium account ${claims.clientName} acts for is disabled or was removed, so ${claims.clientName} cannot act.`,
       )
     }
 

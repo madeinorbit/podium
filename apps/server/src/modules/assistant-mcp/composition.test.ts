@@ -1,0 +1,127 @@
+/**
+ * The assistant MCP mounted by the real server (POD-6314), with a TEST
+ * COMPOSITION standing in for Podium Cloud: a plugin that, during `register`,
+ * adds its own issuer through `auth.assistant`, maps `sub` with the server's
+ * own `findMemberByAccount`, requires `podium_ws`, and turns the self-hosted
+ * issuer off. Requests go over a real socket, so Host, the readiness boundary
+ * and the route order are the production ones.
+ */
+
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+import { noJanitorWorkerForTests } from '../../janitor-host'
+import { startServer } from '../../server'
+import { PROTECTED_RESOURCE_METADATA_PATH } from './resource'
+import { createTestIssuer, mcpClient, type TestIssuer } from './test-support'
+
+const PUBLIC_URL = 'https://podium.example'
+const WORKSPACE = 'ws_test_composition'
+const prior = process.env.PODIUM_STATE_DIR
+let dir: string
+let handle: Awaited<ReturnType<typeof startServer>>
+let cloud: TestIssuer
+let memberId: string
+const url = (path: string) => `http://127.0.0.1:${handle.port}${path}`
+
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'podium-assistant-mcp-'))
+  process.env.PODIUM_STATE_DIR = dir
+  writeFileSync(
+    join(dir, 'config.json'),
+    JSON.stringify({
+      configVersion: 2,
+      mode: 'all-in-one',
+      persistence: 'systemd',
+      publicUrl: PUBLIC_URL,
+    }),
+  )
+  cloud = await createTestIssuer('https://auth.cloud.test', {
+    resource: `${PUBLIC_URL}/assistant/mcp`,
+    jwksPath: '/api/auth/jwks',
+  })
+  handle = await startServer({
+    port: 0,
+    janitorWorkerForTests: noJanitorWorkerForTests,
+    plugins: [
+      {
+        name: 'test-cloud-composition',
+        async register({ auth }) {
+          memberId = (await auth.createMemberForAccount('acct_cloud', 'member', 'Robin', null)).id
+          auth.assistant.issuers.push({
+            issuer: cloud.issuer,
+            jwksUri: cloud.jwksUri,
+            fetch: cloud.fetch,
+            memberForSubject: async (sub) => (await auth.findMemberByAccount(sub))?.id,
+            requiredClaims: { podium_ws: WORKSPACE },
+          })
+          auth.assistant.trustSelfIssuer = false
+        },
+      },
+    ],
+  })
+  const store = handle.registry.sessionStore
+  await store.repos.addRepo(dir, store.hostMachineId)
+})
+
+afterAll(async () => {
+  await handle?.close()
+  if (prior === undefined) delete process.env.PODIUM_STATE_DIR
+  else process.env.PODIUM_STATE_DIR = prior
+  rmSync(dir, { recursive: true, force: true })
+})
+
+describe('a composition adds its issuer through the plugin seam (acceptance 6, wired)', () => {
+  test('its token, mapped through findMemberByAccount, serves both eras and makes one connection', async () => {
+    const token = await cloud.mint('acct_cloud', { claims: { podium_ws: WORKSPACE } })
+    for (const era of ['legacy', 'modern'] as const) {
+      const client = await mcpClient(fetch, token, era, url('/assistant/mcp'))
+      expect((await client.listTools()).tools).toEqual([])
+      await client.close()
+    }
+    const connections = await handle.registry.modules.assistantConnections.listForMember(
+      memberId as never,
+    )
+    expect(connections.map((c) => c.clientName)).toEqual(['ChatGPT'])
+  })
+
+  test('its token without the workspace claim is refused with the challenge', async () => {
+    const response = await fetch(url('/assistant/mcp'), {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        authorization: `Bearer ${await cloud.mint('acct_cloud')}`,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    })
+    expect(response.status).toBe(401)
+    expect(response.headers.get('www-authenticate')).toContain(
+      `resource_metadata="${PUBLIC_URL}${PROTECTED_RESOURCE_METADATA_PATH}"`,
+    )
+  })
+
+  test('the metadata names only the composition issuer once it turns the self issuer off', async () => {
+    const doc = (await (await fetch(url(PROTECTED_RESOURCE_METADATA_PATH))).json()) as {
+      resource: string
+      authorization_servers: string[]
+    }
+    expect(doc).toMatchObject({
+      resource: `${PUBLIC_URL}/assistant/mcp`,
+      authorization_servers: [cloud.issuer],
+    })
+  })
+
+  test('the internal /mcp refuses a valid assistant token (acceptance 3, wired)', async () => {
+    const response = await fetch(url('/mcp'), {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${await cloud.mint('acct_cloud', { claims: { podium_ws: WORKSPACE } })}`,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    })
+    expect(response.status).toBe(401)
+  })
+})
