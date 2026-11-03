@@ -16,6 +16,8 @@
  *
  * Register, authorize (with the interaction routes) and token/revoke each draw
  * on a request budget before the provider sees them (`limits.ts`, POD-6331).
+ * Every request body is read under a byte bound and a deadline before anything
+ * parses it (`body.ts`, POD-6332).
  *
  * WHO THE PERSON IS comes from Podium's existing login, on every interaction
  * request: `resolvePerson` is the composition root's resolver over the login
@@ -37,6 +39,7 @@ import type { ClientRecord, InteractionDetails } from 'oidc-provider'
 import type { OAuthRecordsRepository } from '../../store/oauth-records'
 import { ASSISTANT_SCOPE, assistantMcpResource, publicOriginOf } from '../assistant-mcp/resource'
 import { oauthAdapter, retainClient } from './adapter'
+import { BodyRefused, DEFAULT_BODY_READ_TIMEOUT_MS, readBoundedBody } from './body'
 import { type OAuthSecretStore, resolveCookieKeys, resolveSigningKeys } from './keys'
 import {
   DEFAULT_OAUTH_LIMITS,
@@ -94,12 +97,17 @@ export interface OAuthServerDeps {
   fetch?: (url: string | URL, init?: RequestInit) => Promise<Response>
   /** Request budgets per endpoint group (`limits.ts`); tests shrink them. */
   limits?: OAuthLimits
+  /** How long reading one request body may take (`body.ts`); tests shrink it. */
+  bodyReadTimeoutMs?: number
   now?: () => number
   log?: (message: string, fields?: Record<string, unknown>) => void
 }
 
 /** The largest request body handed to the provider (token, register, revoke). */
 const MAX_PROVIDER_BODY = 64 * 1024
+
+/** The largest consent form: a decision and a CSRF token, well under 1 KiB. */
+const MAX_CONSENT_BODY = 8 * 1024
 
 /** How often the key ring is re-read (and rotated when due). */
 const KEY_CHECK_INTERVAL_MS = 60_000
@@ -145,9 +153,11 @@ export class OAuthServer {
   private readonly now: () => number
   private readonly fetchImpl: NonNullable<OAuthServerDeps['fetch']>
   private readonly budgets: OAuthBudgets
+  private readonly bodyReadTimeoutMs: number
 
   constructor(private readonly deps: OAuthServerDeps) {
     this.now = deps.now ?? Date.now
+    this.bodyReadTimeoutMs = deps.bodyReadTimeoutMs ?? DEFAULT_BODY_READ_TIMEOUT_MS
     this.fetchImpl = deps.fetch ?? createPinnedFetch()
     this.budgets = new OAuthBudgets(deps.limits ?? DEFAULT_OAUTH_LIMITS, this.now)
   }
@@ -271,10 +281,13 @@ export class OAuthServer {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       // Koa only parses a body that declares its length (or is chunked), so a
       // POST (token, register, revoke: all small) is buffered and its length set.
-      const declared = Number(request.headers.get('content-length') ?? '0')
-      if (declared > MAX_PROVIDER_BODY) return tooLarge()
-      const body = new Uint8Array(await target.arrayBuffer())
-      if (body.byteLength > MAX_PROVIDER_BODY) return tooLarge()
+      let body: Uint8Array
+      try {
+        body = await readBoundedBody(target, MAX_PROVIDER_BODY, this.bodyReadTimeoutMs)
+      } catch (error) {
+        if (error instanceof BodyRefused) return bodyRefused(error)
+        throw error
+      }
       const headers = new Headers(target.headers)
       headers.set('content-length', String(body.byteLength))
       headers.delete('transfer-encoding')
@@ -387,12 +400,24 @@ export class OAuthServer {
     if (!this.sameOrigin(c, current.issuer)) {
       return htmlResponse(renderErrorPage('That request did not come from this Podium page.'), 403)
     }
-    // The form first: the provider calls below only read cookies, and get a
+    // The form first, under its small bound and before any cookie, person or
+    // CSRF work: the provider calls below only read cookies, and get a
     // body-less copy of the request.
-    let form: Record<string, string | File>
+    let form: FormData
     try {
-      form = await c.req.parseBody()
-    } catch {
+      const bytes = await readBoundedBody(c.req.raw, MAX_CONSENT_BODY, this.bodyReadTimeoutMs)
+      form = await formOf(c.req.raw, bytes)
+    } catch (error) {
+      if (error instanceof BodyRefused) {
+        return htmlResponse(
+          renderErrorPage(
+            error.reason === 'too-large'
+              ? 'The consent form was too large.'
+              : 'The consent form took too long to arrive.',
+          ),
+          error.reason === 'too-large' ? 413 : 408,
+        )
+      }
       return htmlResponse(renderErrorPage('The consent form could not be read.'), 400)
     }
     const details = await this.details(current, c.req.raw)
@@ -405,13 +430,13 @@ export class OAuthServer {
         error_description: 'this Podium member is disabled',
       })
     }
-    if (!this.csrfValid(current.cookieKeys, details.uid, person.memberId, form.csrf)) {
+    if (!this.csrfValid(current.cookieKeys, details.uid, person.memberId, form.get('csrf'))) {
       return htmlResponse(
         renderErrorPage('The consent form expired. Start again from your assistant.'),
         403,
       )
     }
-    if (form.decision !== 'allow') {
+    if (form.get('decision') !== 'allow') {
       return await this.finish(current, c.req.raw, {
         error: 'access_denied',
         error_description: 'the person declined the connection',
@@ -468,10 +493,26 @@ function expiredInteraction(): Response {
   )
 }
 
-function tooLarge(): Response {
+/**
+ * The consent form from its already-read bytes: urlencoded or multipart, as a
+ * browser form posts it; any other type carries no fields (CSRF then fails).
+ */
+async function formOf(request: Request, bytes: Uint8Array): Promise<FormData> {
+  const type = request.headers.get('content-type') ?? ''
+  if (!/^(application\/x-www-form-urlencoded|multipart\/form-data)\b/i.test(type)) {
+    return new FormData()
+  }
+  return await new Request(request.url, {
+    method: 'POST',
+    headers: { 'content-type': type },
+    body: bytes,
+  }).formData()
+}
+
+function bodyRefused(error: BodyRefused): Response {
   return Response.json(
-    { error: 'invalid_request', error_description: 'request body too large' },
-    { status: 413 },
+    { error: 'invalid_request', error_description: error.message },
+    { status: error.reason === 'too-large' ? 413 : 408, headers: { 'cache-control': 'no-store' } },
   )
 }
 
