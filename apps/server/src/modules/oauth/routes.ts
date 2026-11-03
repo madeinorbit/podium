@@ -32,11 +32,11 @@ import type { Context, Hono } from 'hono'
 import type Provider from 'oidc-provider'
 import type { ClientRecord, InteractionDetails } from 'oidc-provider'
 import type { OAuthRecordsRepository } from '../../store/oauth-records'
+import { ASSISTANT_SCOPE, assistantMcpResource, publicOriginOf } from '../assistant-mcp/resource'
 import { oauthAdapter } from './adapter'
 import { type OAuthSecretStore, resolveCookieKeys, resolveSigningKeys } from './keys'
 import { pageCsp, renderConsentPage, renderErrorPage } from './pages'
 import { createPinnedFetch } from './pinned-fetch'
-import { ASSISTANT_SCOPE, assistantMcpResource, publicOriginOf } from '../assistant-mcp/resource'
 import { clientDisplayName, createProvider } from './provider'
 
 /** Who is signed in to Podium on a request, as the interaction routes need it. */

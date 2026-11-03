@@ -121,7 +121,9 @@ describe('a token from the self-hosted authorization server (acceptance 11)', ()
     const resource = await (
       await h.app.request(`${ISSUER}/.well-known/oauth-protected-resource/assistant/mcp`)
     ).json()
-    const server = await (await h.app.request(`${ISSUER}/.well-known/oauth-authorization-server`)).json()
+    const server = await (
+      await h.app.request(`${ISSUER}/.well-known/oauth-authorization-server`)
+    ).json()
     expect(resource.resource).toBe(RESOURCE)
     expect(resource.authorization_servers).toEqual([server.issuer])
     expect(server.jwks_uri).toBe(`${ISSUER}/oauth/jwks`)
@@ -148,7 +150,9 @@ describe('a token from the self-hosted authorization server (acceptance 11)', ()
       },
       body: JSON.stringify(INITIALIZE_2025),
     })
-    const body = (await refused.json()) as { error?: { message: string; data?: { reason?: string } } }
+    const body = (await refused.json()) as {
+      error?: { message: string; data?: { reason?: string } }
+    }
     expect(body.error?.data?.reason).toBe('revoked')
     expect(body.error?.message).toMatch(/revoked\. Connect it again/)
     // No connection came back to life.

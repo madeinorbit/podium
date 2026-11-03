@@ -37,7 +37,11 @@ import { type IssueDeps, IssueService } from '../issues/service'
 import { issueTestPlumbing } from '../issues/service/test-plumbing'
 import type { AssistantMcpLimits } from './limits'
 import { ASSISTANT_SCOPE, assistantMcpResource, SELF_JWKS_PATH } from './resource'
-import { type AssistantAuditLine, type AssistantIssuerSeam, registerAssistantMcpRoute } from './route'
+import {
+  type AssistantAuditLine,
+  type AssistantIssuerSeam,
+  registerAssistantMcpRoute,
+} from './route'
 import type { AssistantTool } from './tools'
 
 export const TEST_ORIGIN = 'https://podium.test'
