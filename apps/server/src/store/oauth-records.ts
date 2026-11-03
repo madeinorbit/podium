@@ -11,7 +11,7 @@
  * expiry index for the janitor's sweep. Each method is one statement.
  */
 
-import { and, asc, eq, inArray, lt, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, lt, sql } from 'drizzle-orm'
 import { oauthRecords } from '../migrations/schema'
 import type { StoreDrizzle, StoreQueries, TransactionRunner } from './executor/sync-drizzle'
 import { param, prepared } from './executor/sync-drizzle'
@@ -80,6 +80,14 @@ const consumeRecord = prepared((db: StoreDrizzle) =>
     .prepare(),
 )
 
+const retainRecord = prepared((db: StoreDrizzle) =>
+  db
+    .update(oauthRecords)
+    .set({ expiresAt: null })
+    .where(and(modelIs(), keyIs(), isNotNull(oauthRecords.expiresAt)))
+    .prepare(),
+)
+
 const deleteRecord = prepared((db: StoreDrizzle) =>
   db.delete(oauthRecords).where(and(modelIs(), keyIs())).prepare(),
 )
@@ -144,6 +152,11 @@ export class OAuthRecordsRepository {
 
   async consume(model: string, key: string, consumedAt: number): Promise<void> {
     await consumeRecord(this.db).run({ model, key, consumedAt })
+  }
+
+  /** Clear a record's expiry: it is kept until destroyed (a client that obtained a token). */
+  async retain(model: string, key: string): Promise<void> {
+    await retainRecord(this.db).run({ model, key })
   }
 
   async destroy(model: string, key: string): Promise<void> {

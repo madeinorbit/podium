@@ -14,6 +14,9 @@
  *  - `POST /oauth/interaction/:uid`: the consent decision (CSRF-checked);
  *  - `/oauth/*`: authorize, token, jwks, register, revoke (the provider).
  *
+ * Register, authorize (with the interaction routes) and token/revoke each draw
+ * on a request budget before the provider sees them (`limits.ts`, POD-6331).
+ *
  * WHO THE PERSON IS comes from Podium's existing login, on every interaction
  * request: `resolvePerson` is the composition root's resolver over the login
  * cookie. Nobody signed in → the browser goes to Podium's login with a
@@ -33,8 +36,15 @@ import type Provider from 'oidc-provider'
 import type { ClientRecord, InteractionDetails } from 'oidc-provider'
 import type { OAuthRecordsRepository } from '../../store/oauth-records'
 import { ASSISTANT_SCOPE, assistantMcpResource, publicOriginOf } from '../assistant-mcp/resource'
-import { oauthAdapter } from './adapter'
+import { oauthAdapter, retainClient } from './adapter'
 import { type OAuthSecretStore, resolveCookieKeys, resolveSigningKeys } from './keys'
+import {
+  DEFAULT_OAUTH_LIMITS,
+  type OAuthBudget,
+  OAuthBudgets,
+  type OAuthLimits,
+  oauthBudgetFor,
+} from './limits'
 import { pageCsp, renderConsentPage, renderErrorPage } from './pages'
 import { createPinnedFetch } from './pinned-fetch'
 import { clientDisplayName, createProvider } from './provider'
@@ -82,6 +92,8 @@ export interface OAuthServerDeps {
   loginRequired: () => boolean | Promise<boolean>
   /** The provider's outbound fetch; defaults to the SSRF-safe pinned fetch. */
   fetch?: (url: string | URL, init?: RequestInit) => Promise<Response>
+  /** Request budgets per endpoint group (`limits.ts`); tests shrink them. */
+  limits?: OAuthLimits
   now?: () => number
   log?: (message: string, fields?: Record<string, unknown>) => void
 }
@@ -132,10 +144,12 @@ export class OAuthServer {
   private checkedAt = 0
   private readonly now: () => number
   private readonly fetchImpl: NonNullable<OAuthServerDeps['fetch']>
+  private readonly budgets: OAuthBudgets
 
   constructor(private readonly deps: OAuthServerDeps) {
     this.now = deps.now ?? Date.now
     this.fetchImpl = deps.fetch ?? createPinnedFetch()
+    this.budgets = new OAuthBudgets(deps.limits ?? DEFAULT_OAUTH_LIMITS, this.now)
   }
 
   /** The issuer (public origin without a path), or undefined when OAuth is off. */
@@ -184,6 +198,15 @@ export class OAuthServer {
     if (log) {
       provider.on('server_error', (_ctx, err) => log('oauth server error', { error: String(err) }))
     }
+    // A registered client that obtains a token is kept; one that never does
+    // expires (UNUSED_CLIENT_TTL_S) and the janitor deletes it.
+    provider.on('grant.success', (ctx) => {
+      const clientId = (ctx as { oidc?: { client?: ClientRecord } }).oidc?.client?.clientId
+      if (!clientId) return
+      retainClient(this.deps.records, clientId).catch((err: unknown) =>
+        log?.('oauth client retention failed', { error: String(err) }),
+      )
+    })
     this.current = { issuer, fingerprint, provider, callback: provider.callback(), cookieKeys }
     return this.current
   }
@@ -222,6 +245,22 @@ export class OAuthServer {
         ? 'This Podium has no public URL configured, so assistants cannot connect to it.'
         : 'This Podium does not sign assistants in itself. Connect your assistant through the sign-in this Podium is hosted with.',
     )
+  }
+
+  /**
+   * Run `handle` within the request budget its path draws on (`limits.ts`).
+   * While OAuth is off every path keeps answering its 404 instead.
+   */
+  async budgeted(request: Request, handle: () => Promise<Response>): Promise<Response> {
+    const budget = oauthBudgetFor(new URL(request.url).pathname)
+    if (!budget || !this.issuer()) return await handle()
+    const admission = this.budgets.admit(budget, this.deps.clientAddress(request))
+    if (!admission.ok) return tooManyRequests(budget, admission.retryAfterSeconds)
+    try {
+      return await handle()
+    } finally {
+      admission.release()
+    }
   }
 
   /** Hand a request to the provider, optionally at another path. */
@@ -436,6 +475,21 @@ function tooLarge(): Response {
   )
 }
 
+function tooManyRequests(budget: OAuthBudget, retryAfterSeconds: number): Response {
+  const message = `Too many requests. Try again in ${retryAfterSeconds} seconds.`
+  const retryAfter = { 'retry-after': String(retryAfterSeconds) }
+  if (budget === 'authorize') {
+    // A person's browser: the same page as every other refusal here.
+    const page = htmlResponse(renderErrorPage(message), 429)
+    page.headers.set('retry-after', retryAfter['retry-after'])
+    return page
+  }
+  return Response.json(
+    { error: 'temporarily_unavailable', error_description: message },
+    { status: 429, headers: { ...retryAfter, 'cache-control': 'no-store' } },
+  )
+}
+
 function notConfigured(message: string): Response {
   return htmlResponse(renderErrorPage(message), 404)
 }
@@ -446,9 +500,11 @@ export function registerOAuthRoutes(app: Hono, server: OAuthServer): void {
     server.toProvider(c.req.raw, '/.well-known/openid-configuration'),
   )
   app.get('/.well-known/openid-configuration', (c) => server.toProvider(c.req.raw))
-  app.get('/oauth/interaction/:uid', (c) => server.showInteraction(c))
-  app.post('/oauth/interaction/:uid', (c) => server.decide(c))
-  app.all('/oauth/*', (c) => server.toProvider(c.req.raw))
+  app.get('/oauth/interaction/:uid', (c) =>
+    server.budgeted(c.req.raw, () => server.showInteraction(c)),
+  )
+  app.post('/oauth/interaction/:uid', (c) => server.budgeted(c.req.raw, () => server.decide(c)))
+  app.all('/oauth/*', (c) => server.budgeted(c.req.raw, () => server.toProvider(c.req.raw)))
 }
 
 export type { ClientRecord }

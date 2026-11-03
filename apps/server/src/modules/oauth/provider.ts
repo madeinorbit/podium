@@ -36,6 +36,12 @@ export const AUTHORIZATION_CODE_TTL_S = 60
 export const REFRESH_TOKEN_TTL_S = 30 * 24 * 3600
 export const INTERACTION_TTL_S = 600
 export const PROVIDER_SESSION_TTL_S = 3600
+/**
+ * How long a dynamically registered client, and its registration access token,
+ * is kept when it never obtains a token (POD-6331). Registering and connecting
+ * take minutes; after this the janitor deletes the registration.
+ */
+export const UNUSED_CLIENT_TTL_S = 24 * 3600
 /** Body limits for the stranger-chosen fetches (the provider's defaults are 5 KiB and none). */
 export const CIMD_BODY_LIMIT = 5 * 1024
 export const CLIENT_JWKS_BODY_LIMIT = 64 * 1024
@@ -165,6 +171,7 @@ export function createProvider(opts: ProviderOptions): Provider {
       Grant: REFRESH_TOKEN_TTL_S,
       Interaction: INTERACTION_TTL_S,
       Session: PROVIDER_SESSION_TTL_S,
+      RegistrationAccessToken: UNUSED_CLIENT_TTL_S,
     },
     cookies: {
       keys: opts.cookieKeys,

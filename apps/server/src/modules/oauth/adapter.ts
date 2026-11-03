@@ -15,16 +15,28 @@
  * only ever found by id, a grant id or a session uid, so hashing costs nothing
  * and nobody has to keep a list of which ids are secret.
  *
+ * UNUSED REGISTRATIONS EXPIRE (POD-6331). The provider stores a dynamically
+ * registered client with no expiry. Here it gets one, `UNUSED_CLIENT_TTL_S`
+ * after registration, so the janitor's expiry sweep deletes a registration
+ * nobody used. The first token issued to the client clears it again
+ * ({@link retainClient}): a client a member has connected is kept.
+ *
  * Device flow and CIBA are not enabled, so `findByUserCode` never matches.
  */
 
 import { createHash } from 'node:crypto'
 import type { OAuthRecordsRepository } from '../../store/oauth-records'
+import { UNUSED_CLIENT_TTL_S } from './provider'
 
 type Payload = Record<string, unknown>
 
 export function recordKey(id: string): string {
   return createHash('sha256').update(id).digest('base64url')
+}
+
+/** Keep a registered client: it has obtained a token. One statement; no-op for CIMD clients. */
+export async function retainClient(records: OAuthRecordsRepository, clientId: string) {
+  await records.retain('Client', recordKey(clientId))
 }
 
 /** Build the adapter class the provider instantiates once per model. */
@@ -48,11 +60,13 @@ export function oauthAdapter(records: OAuthRecordsRepository, now: () => number 
 
     async upsert(id: string, payload: Payload, expiresIn?: number): Promise<void> {
       const { jti: _jti, ...stored } = payload
+      // Only a registered client arrives without a lifetime: it gets the unused one.
+      const lifetime = expiresIn || (this.model === 'Client' ? UNUSED_CLIENT_TTL_S : undefined)
       await records.upsert({
         model: this.model,
         key: recordKey(id),
         payload: JSON.stringify(stored),
-        expiresAt: expiresIn ? nowSeconds() + expiresIn : null,
+        expiresAt: lifetime ? nowSeconds() + lifetime : null,
         grantId: typeof payload.grantId === 'string' ? payload.grantId : null,
         uid: typeof payload.uid === 'string' ? payload.uid : null,
       })
