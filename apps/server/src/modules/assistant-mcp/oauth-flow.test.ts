@@ -164,3 +164,65 @@ describe('a token from the self-hosted authorization server (acceptance 11)', ()
     expect(afterRevoke.body.error).toBe('invalid_grant')
   })
 })
+
+/** One raw tools/list call over the shared app: its JSON-RPC body. */
+async function callWith(h: Harness, token: string) {
+  const response = await appFetch(h.app)(TEST_RESOURCE, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      'mcp-protocol-version': '2025-11-25',
+      authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+  })
+  return (await response.json()) as {
+    result?: unknown
+    error?: { message: string; data?: { reason?: string } }
+  }
+}
+
+describe('revoking survives clock skew (POD-6327, security review F1)', () => {
+  it('a token issued before the revoke stays refused when the issuer clock runs ahead, and no connection is made', async () => {
+    const { oauth: h, mcp, admin } = await openBoth()
+    const { accessToken } = await signInAndGetTokens(h, admin)
+    // The issuer's clock is 20 s AHEAD of the resource server's, inside the
+    // 30 s tolerance: the token's iat is 20 s in the route's future.
+    mcp.advance(-20_000)
+    expect((await callWith(h, accessToken)).result).toBeDefined()
+    const [connection] = await mcp.connections.listForMember(admin)
+    await mcp.connections.updateRepos(admin, connection!.id, [])
+    await mcp.connections.revoke(admin, connection!.id)
+
+    // The same bearer, replayed at once: its iat is LATER than the revoke on
+    // the route's clock, yet it was minted before the revoke.
+    const replay = await callWith(h, accessToken)
+    expect(replay.error?.data?.reason).toBe('revoked')
+    const rows = await mcp.connections.listForMember(admin)
+    expect(rows.map((c) => c.id)).toEqual([connection!.id])
+    expect(rows.every((c) => c.revokedAt !== null)).toBe(true)
+  })
+
+  it('a fresh consent after the revoke reconnects, with a new connection the old token cannot reach', async () => {
+    const { oauth: h, mcp, admin } = await openBoth()
+    const { accessToken: old } = await signInAndGetTokens(h, admin)
+    mcp.advance(-20_000)
+    expect((await callWith(h, old)).result).toBeDefined()
+    const [revoked] = await mcp.connections.listForMember(admin)
+    await mcp.connections.revoke(admin, revoked!.id)
+
+    // The person connects again: consent makes the new connection.
+    const { accessToken: fresh } = await signInAndGetTokens(h, admin)
+    const active = (await mcp.connections.listForMember(admin)).filter((c) => c.revokedAt === null)
+    expect(active).toHaveLength(1)
+    expect(active[0]!.id).not.toBe(revoked!.id)
+    expect(active[0]!.homeIssueId).not.toBe(revoked!.homeIssueId)
+    expect((await callWith(h, fresh)).result).toBeDefined()
+    expect(mcp.audit.at(-1)?.connection).toBe(active[0]!.id)
+
+    // The pre-revoke token still does not reach the new connection.
+    expect((await callWith(h, old)).error?.data?.reason).toBe('revoked')
+    expect((await mcp.connections.listForMember(admin)).length).toBe(2)
+  })
+})
