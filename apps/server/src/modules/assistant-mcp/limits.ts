@@ -64,7 +64,10 @@ export class FixedWindowLimiter {
     if (window.count >= this.limit.limit) {
       return {
         ok: false,
-        retryAfterSeconds: Math.max(1, Math.ceil((window.start + this.limit.windowMs - now) / 1000)),
+        retryAfterSeconds: Math.max(
+          1,
+          Math.ceil((window.start + this.limit.windowMs - now) / 1000),
+        ),
       }
     }
     window.count += 1

@@ -34,8 +34,6 @@
  * and clientInfo the design asks to log until 2025-era clients are gone.
  */
 
-import { asUserId, type UserId } from '@podium/model'
-import { createLogger, describeError } from '@podium/logger'
 import {
   type AuthInfo,
   bearerAuthChallengeResponse,
@@ -46,10 +44,12 @@ import {
   validateHostHeader,
   verifyBearerToken,
 } from '@modelcontextprotocol/server'
-import type { FetchImplementation } from 'jose'
+import { createLogger, describeError } from '@podium/logger'
+import { asUserId, type UserId } from '@podium/model'
 import type { Hono } from 'hono'
-import type { IssueCaller } from '../issues/command-ctx'
+import type { FetchImplementation } from 'jose'
 import type { AssistantConnectionService } from '../assistant-connections/service'
+import type { IssueCaller } from '../issues/command-ctx'
 import {
   type AssistantMcpLimits,
   BodyTooLarge,
@@ -230,7 +230,9 @@ function factsOf(message: unknown, request: Request): CallFacts {
       shortString(meta[META_PROTOCOL_VERSION], 20) ??
       (method === 'initialize' ? shortString(params.protocolVersion, 20) : undefined) ??
       shortString(request.headers.get('mcp-protocol-version'), 20),
-    clientInfo: clientInfoOf(meta[META_CLIENT_INFO] ?? (method === 'initialize' ? params.clientInfo : undefined)),
+    clientInfo: clientInfoOf(
+      meta[META_CLIENT_INFO] ?? (method === 'initialize' ? params.clientInfo : undefined),
+    ),
   }
 }
 
@@ -273,14 +275,11 @@ export function registerAssistantMcpRoute(app: Hono, deps: AssistantMcpRouteDeps
   const jwks = new JwksCache(deps.jwks)
   const audit =
     deps.audit ?? ((line: AssistantAuditLine) => log.info('assistant mcp call', { ...line }))
-  const handler = createMcpHandler(
-    () => buildServer(deps.tools, deps.serverVersion ?? '1'),
-    {
-      legacy: 'stateless',
-      maxRequestBodySize: limits.maxBodyBytes,
-      onerror: (error) => log.warn('assistant mcp handler error', { error: describeError(error) }),
-    },
-  )
+  const handler = createMcpHandler(() => buildServer(deps.tools, deps.serverVersion ?? '1'), {
+    legacy: 'stateless',
+    maxRequestBodySize: limits.maxBodyBytes,
+    onerror: (error) => log.warn('assistant mcp handler error', { error: describeError(error) }),
+  })
 
   const selfIssuers = new Map<string, AssistantTrustedIssuer>()
   /** This server's own issuer: its public origin, keys from its own JWKS. */
@@ -360,9 +359,16 @@ export function registerAssistantMcpRoute(app: Hono, deps: AssistantMcpRouteDeps
     if (!ipBudget.ok) {
       return finish(
         'rate-limited:ip',
-        jsonRpcError(null, ASSISTANT_REFUSED, 'Too many requests. Try again shortly.', 429, {
-          reason: 'rate-limited',
-        }, { 'retry-after': String(ipBudget.retryAfterSeconds) }),
+        jsonRpcError(
+          null,
+          ASSISTANT_REFUSED,
+          'Too many requests. Try again shortly.',
+          429,
+          {
+            reason: 'rate-limited',
+          },
+          { 'retry-after': String(ipBudget.retryAfterSeconds) },
+        ),
       )
     }
 
@@ -398,7 +404,10 @@ export function registerAssistantMcpRoute(app: Hono, deps: AssistantMcpRouteDeps
 
     if (request.method !== 'POST') {
       // Stateless Streamable HTTP has no GET stream and no session to DELETE.
-      return finish('ok', new Response('Method Not Allowed', { status: 405, headers: { allow: 'POST' } }))
+      return finish(
+        'ok',
+        new Response('Method Not Allowed', { status: 405, headers: { allow: 'POST' } }),
+      )
     }
 
     // 5. Body bound and parse.
@@ -409,7 +418,12 @@ export function registerAssistantMcpRoute(app: Hono, deps: AssistantMcpRouteDeps
       if (error instanceof BodyTooLarge) {
         return finish(
           'refused:too-large',
-          jsonRpcError(null, -32600, `Request body is larger than ${limits.maxBodyBytes} bytes`, 413),
+          jsonRpcError(
+            null,
+            -32600,
+            `Request body is larger than ${limits.maxBodyBytes} bytes`,
+            413,
+          ),
         )
       }
       return finish('refused:parse', jsonRpcError(null, -32700, 'Parse error', 400))

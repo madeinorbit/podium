@@ -24,15 +24,15 @@
  * member/connection checks run after, per request, in the route.
  */
 
-import { OAuthError, OAuthErrorCode, type AuthInfo } from '@modelcontextprotocol/server'
+import { type AuthInfo, OAuthError, OAuthErrorCode } from '@modelcontextprotocol/server'
 import {
   createRemoteJWKSet,
   customFetch,
   decodeJwt,
-  errors as joseErrors,
   type FetchImplementation,
   type JWTPayload,
   type JWTVerifyGetKey,
+  errors as joseErrors,
   jwtVerify,
 } from 'jose'
 
@@ -129,7 +129,9 @@ export class JwksCache {
       set = createRemoteJWKSet(new URL(issuer.jwksUri), {
         ...(this.opts.cooldownMs !== undefined ? { cooldownDuration: this.opts.cooldownMs } : {}),
         ...(this.opts.cacheMaxAgeMs !== undefined ? { cacheMaxAge: this.opts.cacheMaxAgeMs } : {}),
-        ...((issuer.fetch ?? this.opts.fetch) ? { [customFetch]: issuer.fetch ?? this.opts.fetch } : {}),
+        ...((issuer.fetch ?? this.opts.fetch)
+          ? { [customFetch]: issuer.fetch ?? this.opts.fetch }
+          : {}),
       })
       this.sets.set(issuer.jwksUri, set)
     }
@@ -152,9 +154,11 @@ function joseReason(error: unknown): string {
     if (error.claim === 'typ') return 'token is not an access token (typ must be at+jwt)'
     return `token claim ${error.claim} is invalid`
   }
-  if (error instanceof joseErrors.JWSSignatureVerificationFailed) return 'token signature is invalid'
+  if (error instanceof joseErrors.JWSSignatureVerificationFailed)
+    return 'token signature is invalid'
   if (error instanceof joseErrors.JWKSNoMatchingKey) return 'token signing key is unknown'
-  if (error instanceof joseErrors.JOSEAlgNotAllowed) return 'token signature algorithm is not allowed'
+  if (error instanceof joseErrors.JOSEAlgNotAllowed)
+    return 'token signature algorithm is not allowed'
   if (error instanceof joseErrors.JWKSTimeout) return 'token issuer keys could not be fetched'
   if (error instanceof joseErrors.JOSEError) return `token is invalid (${error.code})`
   return 'token is invalid'
@@ -231,7 +235,9 @@ export async function verifyAssistantToken(
   for (const [claim, expected] of Object.entries(issuer.requiredClaims ?? {})) {
     if (payload[claim] !== expected)
       throw invalid(
-        claim === 'podium_ws' ? 'token is for another workspace' : `token claim ${claim} does not match`,
+        claim === 'podium_ws'
+          ? 'token is for another workspace'
+          : `token claim ${claim} does not match`,
       )
   }
   const claims: AssistantTokenClaims = {
