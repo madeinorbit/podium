@@ -1,4 +1,4 @@
-import { asUserId, newMemberId, type UserRole, userIdFromMemberId } from '@podium/model'
+import { asUserId, newMemberId, userIdFromMemberId, type UserRole } from '@podium/model'
 import { MemberInvites } from './member-invites'
 import type { AssistantIssuerSeam } from './modules/assistant-mcp/route'
 import type { UsersRepository } from './store/users'
@@ -19,7 +19,9 @@ export function createPluginAuth(users: UsersRepository) {
   const invites = new MemberInvites(users)
   return {
     /** Renew external sessions only where the response can deliver provider cookies. */
-    sessionResponseHeaders: undefined as ((request: Request) => Promise<Headers>) | undefined,
+    sessionResponseHeaders: undefined as
+      | ((request: Request) => Promise<Headers>)
+      | undefined,
     principalSource: undefined as
       | ((request: PrincipalRequest) => Promise<Principal | null>)
       | undefined,
