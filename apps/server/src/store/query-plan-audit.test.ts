@@ -166,6 +166,7 @@ const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = new Map
   ['apps/server/src/store/sessions.ts:readAtOfUserSessions', SIZES],
   ['apps/server/src/store/sessions.ts:snoozesOfUserSessions', SIZES],
   ['apps/server/src/store/events.ts:turnStatesOfIds', SIZES],
+  ['apps/server/src/store/assistant-connections.ts:connectionOfAnyHomeIssue', SIZES],
   ['apps/server/src/store/events.ts:relationshipSubscriptionFor', SIZES],
   ['apps/server/src/store/events.ts:matchingSubscriptions', ['r|1', 'a|1', 'ra|4']],
   ['apps/server/src/store/sessions.ts:upsertSessionsOfShape', ['2|0|id', '4|1|id', '4|31|id']],

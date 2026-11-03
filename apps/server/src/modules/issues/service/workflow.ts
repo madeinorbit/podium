@@ -45,6 +45,10 @@ import { parseGitWorktreeList, sameWorktreePath } from './worktree-safety'
 
 const log = createLogger('server:issues')
 
+/** The refusal an agent, connection or system job gets for landing delegated work. */
+export const DELEGATED_LANDING_REFUSAL =
+  "Landing work an assistant delegated needs the person's Merge in Podium; ask them in your offer."
+
 /** What `start` takes beyond the issue and an explicit harness. */
 export interface IssueStartOptions {
   spawnedBy?: string
@@ -740,6 +744,41 @@ export class IssueGitWorkflowModule {
     }
   }
 
+  /**
+   * LANDING WORK AN ASSISTANT DELEGATED IS THE PERSON'S OWN ACT (POD-6330,
+   * design §2.4a "landing stays with the person in Podium").
+   *
+   * An issue in an assistant connection's home subtree (the home issue or any
+   * issue under it, for an active OR a revoked connection) lands (`merge`) or
+   * opens a pull request (`pr`) only for a `user` principal: the person pressing
+   * Merge on the issue page. Agent sessions, the connection itself and system
+   * jobs are refused, whatever text reached the agent first. Text cannot be told
+   * apart from an approval (an outside assistant's `reply` reaches the agent as
+   * the person speaking), so the decision rests on WHO calls this boundary, not
+   * on what was said. Ordinary issues are unchanged.
+   *
+   * Asked BEFORE any git op, so a refusal leaves nothing half done. A `user`
+   * principal pays no read at all.
+   */
+  private async requirePersonForDelegatedLanding(
+    ref: string,
+    principal: CommandPrincipal,
+  ): Promise<void> {
+    if (principal.kind === 'user') return
+    const id = await this.store.resolveRef(ref)
+    const chain: string[] = [id]
+    const seen = new Set<string>(chain)
+    let cur = (await this.store.row(id))?.parentId ?? null
+    while (cur && !seen.has(cur)) {
+      seen.add(cur)
+      chain.push(cur)
+      cur = (await this.store.row(cur))?.parentId ?? null
+    }
+    if (await this.store.d.store.assistantConnections.anyIsHomeIssue(chain)) {
+      throw new IssueRefusal(DELEGATED_LANDING_REFUSAL)
+    }
+  }
+
   async createAndMaybeStart(
     input: CreateIssueInput,
     opts?: { spawnedBy?: string },
@@ -756,7 +795,9 @@ export class IssueGitWorkflowModule {
   async action(
     ref: string,
     kind: 'rebase' | 'pr' | 'merge',
+    principal: CommandPrincipal,
   ): Promise<{ ok: boolean; output: string; issue: IssueProjection }> {
+    if (kind !== 'rebase') await this.requirePersonForDelegatedLanding(ref, principal)
     /**
      * NO DRAFT SPANS A GIT OP HERE [POD-3375].
      *

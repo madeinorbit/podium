@@ -2551,7 +2551,7 @@ describe('IssueService.action', () => {
 
   it('rebase calls repoOp on the worktree with the parent branch', async () => {
     const { svc, deps, id } = await started()
-    const r = await svc.gitWorkflow.action(id, 'rebase')
+    const r = await svc.gitWorkflow.action(id, 'rebase', AS_OPERATOR)
     expect(r.ok).toBe(true)
     expect(deps.repoOp).toHaveBeenCalledWith('rebase', '/r/.worktrees/issue-1-x', {
       parentBranch: 'main',
@@ -2564,7 +2564,7 @@ describe('IssueService.action', () => {
       ok: true,
       output: 'https://github.com/o/r/pull/42',
     })
-    const r = await svc.gitWorkflow.action(id, 'pr')
+    const r = await svc.gitWorkflow.action(id, 'pr', AS_OPERATOR)
     expect(r.issue.prUrl).toBe('https://github.com/o/r/pull/42')
   })
 
@@ -2575,7 +2575,7 @@ describe('IssueService.action', () => {
       calls.push(op)
       return { ok: true, output: op === 'status' ? '## main...origin/main' : '' }
     })
-    await svc.gitWorkflow.action(id, 'merge')
+    await svc.gitWorkflow.action(id, 'merge', AS_OPERATOR)
     // revParseVerify reads the tip we are about to land, for the POD-1085 stamp.
     expect(calls).toEqual(['rebase', 'status', 'revParseVerify', 'mergeFfOnly'])
     expect(deps.repoOp).toHaveBeenCalledWith('mergeFfOnly', '/r', { branch: 'issue/1-x' })
@@ -2603,7 +2603,7 @@ describe('IssueService.action', () => {
       ok: op !== 'isMergedInto',
       output: mergeProbeOutput(op),
     }))
-    await svc.gitWorkflow.action(id, 'merge')
+    await svc.gitWorkflow.action(id, 'merge', AS_OPERATOR)
     await svc.gitWorkflow.refreshGitState(id)
     expect((await svc.reports.get(id))?.gitState?.merged).toBe(true)
   })
@@ -2614,7 +2614,7 @@ describe('IssueService.action', () => {
       ok: op !== 'mergeFfOnly' && op !== 'isMergedInto',
       output: mergeProbeOutput(op),
     }))
-    await svc.gitWorkflow.action(id, 'merge')
+    await svc.gitWorkflow.action(id, 'merge', AS_OPERATOR)
     await svc.gitWorkflow.refreshGitState(id)
     // The stamp must record a landing that HAPPENED, never one that was refused.
     expect((await svc.reports.get(id))?.gitState?.merged).toBeUndefined()
@@ -2634,7 +2634,7 @@ describe('IssueService.action', () => {
       ahead: 1,
       dirtyFiles: 0,
     })
-    await svc.gitWorkflow.action(id, 'merge')
+    await svc.gitWorkflow.action(id, 'merge', AS_OPERATOR)
     // Closing frees the worktree before the post-merge probe runs.
     const row = await svc.reports.store.deps.store.issues.getIssue(id)
     if (!row) throw new Error('row missing')
@@ -2666,7 +2666,7 @@ describe('IssueService.action', () => {
     // The CLI passes what the operator typed (`--id 2254`), not the issue id.
     const ref = refOf((await svc.reports.get(id))!)
     expect(ref).not.toBe(id)
-    await svc.gitWorkflow.action(ref, 'merge')
+    await svc.gitWorkflow.action(ref, 'merge', AS_OPERATOR)
     expect(svc.reports.store.gitStates.has(ref)).toBe(false)
     // The landed state carries no pre-merge dirt the freed worktree cannot correct.
     expect((await svc.reports.get(id))?.gitState).toMatchObject({
@@ -2697,7 +2697,7 @@ describe('IssueService.action', () => {
       seen.push(svc.reports.store.gitStates.get(id))
       return await close(...args)
     })
-    await svc.gitWorkflow.action(id, 'merge')
+    await svc.gitWorkflow.action(id, 'merge', AS_OPERATOR)
     expect(seen).toHaveLength(1)
     expect(seen[0]).toMatchObject({ branch: 'issue/1-x', shared: false, merged: true, ahead: 0 })
   })
@@ -2727,7 +2727,7 @@ describe('IssueService.action', () => {
     })
     const refresh = svc.gitWorkflow.refreshGitState(id)
     await probeStarted
-    await svc.gitWorkflow.action(id, 'merge')
+    await svc.gitWorkflow.action(id, 'merge', AS_OPERATOR)
     // Closing freed the worktree; the merge's own refresh coalesces into this one.
     const row = await svc.reports.store.deps.store.issues.getIssue(id)
     if (!row) throw new Error('row missing')
@@ -2747,7 +2747,7 @@ describe('IssueService.action', () => {
       calls.push({ op, cwd })
       return { ok: true, output: mergeProbeOutput(op) }
     })
-    await svc.gitWorkflow.action(id, 'merge')
+    await svc.gitWorkflow.action(id, 'merge', AS_OPERATOR)
     const row = await svc.reports.store.deps.store.issues.getIssue(id)
     if (!row) throw new Error('row missing')
     const freed = row.worktreePath as string
@@ -2769,7 +2769,7 @@ describe('IssueService.action', () => {
       ok: true,
       output: op === 'status' ? '## main...origin/main' : '',
     }))
-    const res = await svc.gitWorkflow.action(id, 'merge')
+    const res = await svc.gitWorkflow.action(id, 'merge', AS_OPERATOR)
     expect(res.ok).toBe(true)
     expect(res.issue.stage).toBe('done')
     expect(res.issue.closedReason).toBe('done')
@@ -2781,7 +2781,7 @@ describe('IssueService.action', () => {
       ok: op !== 'mergeFfOnly', // rebase/status ok, mergeFfOnly fails
       output: op === 'status' ? '## main...origin/main' : 'merge conflict',
     }))
-    const res = await svc.gitWorkflow.action(id, 'merge')
+    const res = await svc.gitWorkflow.action(id, 'merge', AS_OPERATOR)
     expect(res.ok).toBe(false)
     expect(res.issue.stage).not.toBe('done')
   })
@@ -2794,7 +2794,7 @@ describe('IssueService.action', () => {
       if (op === 'rebase') return { ok: false, output: 'CONFLICT' }
       return { ok: true, output: '' }
     })
-    const r = await svc.gitWorkflow.action(id, 'merge')
+    const r = await svc.gitWorkflow.action(id, 'merge', AS_OPERATOR)
     expect(r.ok).toBe(false)
     expect(r.output).toBe('CONFLICT')
     expect(calls).toEqual(['rebase'])
@@ -2808,7 +2808,7 @@ describe('IssueService.action', () => {
       calls.push(op)
       return { ok: true, output: op === 'status' ? '## some-other-branch' : '' }
     })
-    const r = await svc.gitWorkflow.action(id, 'merge')
+    const r = await svc.gitWorkflow.action(id, 'merge', AS_OPERATOR)
     expect(r.ok).toBe(false)
     expect(r.output).toContain("is on 'some-other-branch'")
     expect(r.output).toContain("not the parent branch 'main'")
@@ -2823,7 +2823,7 @@ describe('IssueService.action', () => {
       calls.push(op)
       return { ok: true, output: op === 'status' ? '## HEAD (no branch)' : '' }
     })
-    const r = await svc.gitWorkflow.action(id, 'merge')
+    const r = await svc.gitWorkflow.action(id, 'merge', AS_OPERATOR)
     expect(r.ok).toBe(false)
     expect(r.output).toContain("is on 'null'")
     expect(calls).not.toContain('mergeFfOnly')
@@ -2848,7 +2848,7 @@ describe('IssueService.parseCurrentBranch', () => {
       calls.push(op)
       return { ok: true, output: op === 'status' ? statusOutput : '' }
     })
-    const r = await svc.gitWorkflow.action(id, 'merge')
+    const r = await svc.gitWorkflow.action(id, 'merge', AS_OPERATOR)
     return { ok: r.ok, output: r.output, calls }
   }
 
@@ -6398,7 +6398,7 @@ describe('IssueService surfaces daemon argv-hardening rejections (issue #81)', (
       const cmd = repoOpCommand(op as never, args as never)
       return 'error' in cmd ? { ok: false, output: cmd.error } : { ok: true, output: '' }
     })
-    const r = await svc.gitWorkflow.action(c.id, 'pr')
+    const r = await svc.gitWorkflow.action(c.id, 'pr', AS_OPERATOR)
     expect(r.ok).toBe(false)
     expect(r.output).toBe("unsafe branch: must not start with '-' (got '-D')")
   })
@@ -7056,7 +7056,7 @@ describe('landing verdict over real git (POD-2151)', () => {
     }
     const land = async (message: string) => {
       const sha = commit(await worktree(), 'a.txt', message)
-      const merged = await svc.gitWorkflow.action(id, 'merge')
+      const merged = await svc.gitWorkflow.action(id, 'merge', AS_OPERATOR)
       expect(merged.ok).toBe(true)
       expect((await svc.reports.store.row(id))?.landedSha).toBe(sha)
       return sha

@@ -193,6 +193,8 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
     sessionId: asSessionId('ses_spawned'),
     machine: 'machine-under-test',
   }))
+  /** The daemon's git ops (rebase, status, merge, …); tests script their answers. */
+  const repoOp = vi.fn<IssueDeps['repoOp']>(async () => ({ ok: true, output: '' }))
   const svc = await IssueService.create({
     store,
     ...sessionReads,
@@ -207,7 +209,7 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
         sessionDefaults: { agent: 'claude-code' },
       }),
     spawnSession,
-    repoOp: vi.fn(async () => ({ ok: true, output: '' })),
+    repoOp,
     resolveMachine: vi.fn(async () => store.hostMachineId),
     ...issueTestPlumbing(),
     now: nowIso,
@@ -458,6 +460,7 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
     audit,
     admin,
     spawnSession,
+    repoOp,
     fleet,
     interactions,
     onIssueClosed,

@@ -16,7 +16,14 @@ import type { AssistantConnectionId, IssueId, UserId } from '@podium/model'
 import { and, desc, eq, isNull, sql } from 'drizzle-orm'
 import { assistantConnections } from '../migrations/schema'
 import type { StoreDrizzle, StoreQueries } from './executor/sync-drizzle'
-import { param, prepared } from './executor/sync-drizzle'
+import {
+  inListOf,
+  inListSize,
+  inListValues,
+  param,
+  prepared,
+  preparedFamily,
+} from './executor/sync-drizzle'
 
 type ConnectionRow = typeof assistantConnections.$inferSelect
 
@@ -137,6 +144,16 @@ const activeConnectionOfHomeIssue = prepared((db: StoreDrizzle) =>
     .prepare(),
 )
 
+/** Any connection, revoked ones included, whose home issue is one of these. */
+const connectionOfAnyHomeIssue = preparedFamily((db: StoreDrizzle, size: number) =>
+  db
+    .select({ id: assistantConnections.id })
+    .from(assistantConnections)
+    .where(inListOf(assistantConnections.homeIssueId, size))
+    .limit(1)
+    .prepare(),
+)
+
 const setRepos = prepared((db: StoreDrizzle) =>
   db
     .update(assistantConnections)
@@ -226,6 +243,21 @@ export class AssistantConnectionsRepository {
   /** Whether `issueId` is the home issue of a connection that is not revoked. */
   async isActiveHomeIssue(issueId: string): Promise<boolean> {
     return (await activeConnectionOfHomeIssue(this.db).get({ homeIssueId: issueId })) !== undefined
+  }
+
+  /**
+   * Whether any of `issueIds` is the home issue of a connection, REVOKED ONES
+   * INCLUDED: work an assistant delegated stays delegated after the person
+   * revokes the connection. One statement per 500 ids.
+   */
+  async anyIsHomeIssue(issueIds: readonly string[]): Promise<boolean> {
+    for (let at = 0; at < issueIds.length; at += 500) {
+      const chunk = issueIds.slice(at, at + 500)
+      const size = inListSize(chunk.length)
+      if ((await connectionOfAnyHomeIssue(this.db, size).all(inListValues(chunk, size))).length > 0)
+        return true
+    }
+    return false
   }
 
   async setRepos(
