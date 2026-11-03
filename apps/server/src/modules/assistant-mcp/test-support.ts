@@ -147,14 +147,20 @@ export interface HarnessOptions {
   allowedOrigins?: ReadonlySet<string>
   /** Extra setup on the app before the route (e.g. the internal /mcp). */
   before?(app: Hono): void
+  /**
+   * Build over this store instead of a fresh one, e.g. the store a POD-6318
+   * OAuth harness opened, so its consent and this route share connections.
+   */
+  store?: Awaited<ReturnType<typeof openTestStore>>
 }
 
 /** The route over the real connection + issue services, on an in-memory store. */
 export async function assistantMcpHarness(opts: HarnessOptions = {}) {
   let clock = Date.now()
   const nowIso = () => new Date(clock).toISOString()
-  const store = await openTestStore(':memory:')
-  await store.repos.addRepo('/r', store.hostMachineId)
+  const store = opts.store ?? (await openTestStore(':memory:'))
+  if (!(await store.repos.listRepoPaths()).includes('/r'))
+    await store.repos.addRepo('/r', store.hostMachineId)
   const spawnSession = vi.fn<IssueDeps['spawnSession']>(async () => ({
     sessionId: asSessionId('ses_spawned'),
     machine: 'machine-under-test',
@@ -212,24 +218,27 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
   const self = await createTestIssuer(TEST_ORIGIN, { jwksPath: SELF_JWKS_PATH })
   const issuers: AssistantIssuerSeam = { issuers: [], trustSelfIssuer: true }
   const audit: AssistantAuditLine[] = []
+  /** Mount the route on `app`, reading the self issuer's JWKS through `selfFetch`. */
+  const mountOn = (app: Hono, selfFetch: FetchImplementation) =>
+    registerAssistantMcpRoute(app, {
+      publicUrl: () => `${TEST_ORIGIN}/`,
+      issuers,
+      selfFetch,
+      users: store.users,
+      connections,
+      issueCommands,
+      tools: opts.tools ?? [],
+      clientIp: (request) => request.headers.get('x-test-ip') ?? '203.0.113.7',
+      ...(opts.allowedOrigins ? { allowedOrigins: opts.allowedOrigins } : {}),
+      ...(opts.limits ? { limits: opts.limits } : {}),
+      // Refetch on an unknown key id at once, so rotation is observable in a test.
+      jwks: { cooldownMs: 0 },
+      audit: (line) => audit.push(line),
+      now: () => clock,
+    })
   const app = new Hono()
   opts.before?.(app)
-  registerAssistantMcpRoute(app, {
-    publicUrl: () => `${TEST_ORIGIN}/`,
-    issuers,
-    selfFetch: self.fetch,
-    users: store.users,
-    connections,
-    issueCommands,
-    tools: opts.tools ?? [],
-    clientIp: (request) => request.headers.get('x-test-ip') ?? '203.0.113.7',
-    ...(opts.allowedOrigins ? { allowedOrigins: opts.allowedOrigins } : {}),
-    ...(opts.limits ? { limits: opts.limits } : {}),
-    // Refetch on an unknown key id at once, so rotation is observable in a test.
-    jwks: { cooldownMs: 0 },
-    audit: (line) => audit.push(line),
-    now: () => clock,
-  })
+  mountOn(app, self.fetch)
   const admin = firstAdminMemberId() as unknown as UserId
   return {
     app,
@@ -243,6 +252,8 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
     admin,
     spawnSession,
     fetch: appFetch(app),
+    /** Mount the same route (same services, issuers, audit) on another app, e.g. POD-6318's. */
+    mountOn,
     /** Move the route's and the services' clock (rate-limit windows, revoke times). */
     advance: (ms: number) => {
       clock += ms
