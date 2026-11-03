@@ -75,7 +75,7 @@ import {
   tokenClaimsOf,
   verifyAssistantToken,
 } from './token'
-import type { AssistantTool, AssistantToolContext } from './tools'
+import type { AssistantReads, AssistantTool, AssistantToolContext } from './tools'
 
 const log = createLogger('server:assistant-mcp')
 
@@ -134,6 +134,8 @@ export interface AssistantMcpRouteDeps {
     dispatch(caller: IssueCaller, router: string, proc: string, input: unknown): Promise<unknown>
   }
   tools: readonly AssistantTool[]
+  /** The reads the tools need beyond the issue commands (tools.ts). */
+  reads: AssistantReads
   /** The client IP, resolved through the server's trustedProxyHops. */
   clientIp(request: Request): string | undefined
   /** Browser origins allowed besides the public origin (config `allowedOrigins`). */
@@ -519,6 +521,9 @@ export function registerAssistantMcpRoute(app: Hono, deps: AssistantMcpRouteDeps
       noteTask: (taskId) => {
         line.task = taskId
       },
+      origin,
+      reads: deps.reads,
+      now,
     }
     let response: Response
     try {

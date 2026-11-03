@@ -16,7 +16,13 @@
  */
 
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
-import { asSessionId, firstAdminMemberId, newMemberId, type UserId } from '@podium/model'
+import {
+  asSessionId,
+  firstAdminMemberId,
+  newMemberId,
+  type SessionMeta,
+  type UserId,
+} from '@podium/model'
 import { normalizeSettings } from '@podium/runtime'
 import { MutationLedger } from '@podium/sync'
 import { Hono } from 'hono'
@@ -32,6 +38,7 @@ import { vi } from 'vitest'
 import { openTestStore } from '../../test-support/open-test-store'
 import { sessionReadPorts } from '../../test-support/session-facts'
 import { AssistantConnectionService } from '../assistant-connections/service'
+import { InteractionService } from '../interactions/service'
 import { IssueCommandDispatcher } from '../issues/dispatcher'
 import { type IssueDeps, IssueService } from '../issues/service'
 import { issueTestPlumbing } from '../issues/service/test-plumbing'
@@ -42,7 +49,7 @@ import {
   type AssistantIssuerSeam,
   registerAssistantMcpRoute,
 } from './route'
-import type { AssistantTool } from './tools'
+import type { AssistantReads, AssistantTool } from './tools'
 
 export const TEST_ORIGIN = 'https://podium.test'
 export const TEST_RESOURCE = assistantMcpResource(TEST_ORIGIN)
@@ -160,13 +167,22 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
   const store = opts.store ?? (await openTestStore(':memory:'))
   if (!(await store.repos.listRepoPaths()).includes('/r'))
     await store.repos.addRepo('/r', store.hostMachineId)
+  /**
+   * The session fleet the issue service and dispatcher read (deck seats, the
+   * issue's sessions and their offers). Tests push `SessionMeta` literals.
+   */
+  const fleet: SessionMeta[] = []
+  const sessionReads = sessionReadPorts(() => fleet)
+  /** Podium's close hook (relay.ts: closing stops the issue's sessions). */
+  const onIssueClosed = vi.fn<NonNullable<IssueDeps['onIssueClosed']>>(async () => {})
   const spawnSession = vi.fn<IssueDeps['spawnSession']>(async () => ({
     sessionId: asSessionId('ses_spawned'),
     machine: 'machine-under-test',
   }))
   const svc = await IssueService.create({
     store,
-    ...sessionReadPorts(() => []),
+    ...sessionReads,
+    onIssueClosed,
     getSettings: async () =>
       normalizeSettings({
         gitWorkflow: {
@@ -199,12 +215,11 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
     deleteIssue: () => undefined,
     attachSession: async (_caller, input) => await svc.attention.attachSession(input),
     restoreIssue: () => undefined,
-    mutations: new MutationLedger(
-      { getAppliedMutation: () => undefined, recordAppliedMutation: () => {} },
-      () => 0,
-    ),
-    sessionById: async () => undefined,
-    listSessionsForIssue: async () => [],
+    // The store's own applied-mutations ledger, as production wires it, so a
+    // replayed mutationId returns the recorded result.
+    mutations: new MutationLedger(store.sync, () => clock),
+    sessionById: sessionReads.sessionById,
+    listSessionsForIssue: sessionReads.listSessionsForIssue,
     repoPaths: () => ['/r'],
     inferRepoFromPath: () => undefined,
   })
@@ -214,6 +229,27 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
     defaultHomeRepoPath: async () => (await store.repos.listRepoPaths())[0],
     now: nowIso,
   })
+  // The real interaction aggregate over the store (the deck counts the same rows).
+  const interactions = new InteractionService({
+    store: store.interactions,
+    now: nowIso,
+    publish: async () => {},
+    deliver: async () => ({ ok: false, reason: 'not used' }) as never,
+    readTranscript: async () => ({ items: [] }),
+    policyPrincipal: () => ({
+      kind: 'system',
+      attribution: { actor: { kind: 'system', job: 'assistant-mcp-test' }, onBehalfOf: null },
+      principalRef: 'assistant-mcp-test',
+      delegation: null,
+    }),
+  })
+  /** The tools' reads, wired as server.ts wires them. */
+  const reads: AssistantReads = {
+    repoPaths: async () => await store.repos.listRepoPaths(),
+    openInteractions: async (sessionIds) =>
+      (await Promise.all(sessionIds.map(async (id) => await interactions.listOpen(id)))).flat(),
+    createdBy: async (issueId) => (await svc.reports.getMeta(issueId))?.createdByActor ?? null,
+  }
   const self = await createTestIssuer(TEST_ORIGIN, { jwksPath: SELF_JWKS_PATH })
   const issuers: AssistantIssuerSeam = { issuers: [], trustSelfIssuer: true }
   const audit: AssistantAuditLine[] = []
@@ -227,6 +263,7 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
       connections,
       issueCommands,
       tools: opts.tools ?? [],
+      reads,
       clientIp: (request) => request.headers.get('x-test-ip') ?? '203.0.113.7',
       ...(opts.allowedOrigins ? { allowedOrigins: opts.allowedOrigins } : {}),
       ...(opts.limits ? { limits: opts.limits } : {}),
@@ -250,6 +287,9 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
     audit,
     admin,
     spawnSession,
+    fleet,
+    interactions,
+    onIssueClosed,
     fetch: appFetch(app),
     /** Mount the same route (same services, issuers, audit) on another app, e.g. POD-6318's. */
     mountOn,

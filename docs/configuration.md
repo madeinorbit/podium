@@ -96,6 +96,16 @@ and its RFC 9728 metadata (`/.well-known/oauth-protected-resource/assistant/mcp`
 answer 404 until a public URL is set. Changing the URL invalidates every
 assistant's token. The route is `apps/server/src/modules/assistant-mcp/`.
 
+An assistant's tasks are sub-issues of its connection's home issue. The tools
+are `list_repos`, `start_task`, `list_tasks`, `get_task` and `stop_task`
+(`task-tools.ts`). They report Podium's own task word and stage from the deck,
+and they reach only the home issue's subtree. A `start_task` with a `requestId`
+reuses the issue-create idempotency, so a retry returns the same task for as long
+as the applied-mutation receipt is kept (30 days, pruned at boot). Without a
+`requestId`, the same instructions from the same connection within 15 minutes
+return the open task already filed. `stop_task` closes the task as cancelled
+through the ordinary close, so the branch is always kept.
+
 ### `PODIUM_APP_URL`
 
 Where the web UI is served from **when it is not this server** — the hosted

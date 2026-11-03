@@ -1844,6 +1844,17 @@ export async function startServer(
     connections: registry.modules.assistantConnections,
     issueCommands: registry.modules.issueCommands,
     tools: ASSISTANT_TOOLS,
+    reads: {
+      repoPaths: async () => await store.repos.listRepoPaths(),
+      openInteractions: async (sessionIds) =>
+        (
+          await Promise.all(
+            sessionIds.map(async (id) => await registry.modules.interactions.listOpen(id)),
+          )
+        ).flat(),
+      createdBy: async (issueId) =>
+        (await registry.modules.issues.reports.getMeta(issueId))?.createdByActor ?? null,
+    },
     clientIp: (request) =>
       clientAddressForRequest(
         request,

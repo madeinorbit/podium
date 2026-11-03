@@ -651,6 +651,7 @@ describe('the endpoint is off without a public URL', () => {
       connections: {} as never,
       issueCommands: { dispatch: async () => undefined },
       tools: [],
+      reads: {} as never,
       clientIp: () => undefined,
     })
     expect((await app.fetch(new Request(TEST_RESOURCE, { method: 'POST' }))).status).toBe(404)
