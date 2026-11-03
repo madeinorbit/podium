@@ -11,6 +11,8 @@
  * `?scene=` picks the data: `list` (default) or `empty`.
  */
 import { MobxPool } from '@podium/client-graph/pool'
+import { createPoolProjection } from '@podium/client-graph/runtime-pool'
+import { useMemo, useSyncExternalStore } from 'react'
 import type { AssistantConnectionsApi, ConnectionRow } from '@/features/settings/sections/connections'
 import { makeIssue } from '@/lib/test-issue'
 
@@ -93,6 +95,12 @@ pool.apply({
 })
 
 export const useWorklistPool = (): MobxPool | null => pool
+
+/** The real module's other reader; shared components the section imports use it. */
+export function useWorklistPoolProjection<T>(read: (pool: MobxPool) => T): T {
+  const projection = useMemo(() => createPoolProjection(pool, read), [read])
+  return useSyncExternalStore(projection.subscribe, projection.getSnapshot)
+}
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, 300))
 
