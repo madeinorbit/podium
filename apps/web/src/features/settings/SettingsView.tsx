@@ -1,6 +1,6 @@
 import { ingestSettings } from '@podium/client-graph/requested-records'
 import type { SettingsWriteRefusal } from '@podium/commands/settings-write-plan'
-import type { ServerSecretKey } from '@podium/model/browser'
+import type { IssueId, ServerSecretKey } from '@podium/model/browser'
 import { DEFAULT_SETTINGS, type PodiumSettings } from '@podium/runtime'
 import { observer } from 'mobx-react-lite'
 import type { JSX } from 'react'
@@ -55,6 +55,12 @@ const MachinesPanel = lazy(() =>
     default: module.MachinesPanel,
   })),
 )
+// Assistant connections (POD-6317): only needed on the Connections tab.
+const ConnectionsSection = lazy(() =>
+  throughRestarts(() => import('./sections/connections')).then((module) => ({
+    default: module.ConnectionsSection,
+  })),
+)
 const ConnectedDevicesSection = lazy(() =>
   throughRestarts(() => import('./sections/connected-devices')).then((module) => ({
     default: module.ConnectedDevicesSection,
@@ -84,6 +90,7 @@ export type SettingsTab =
   | 'workflow'
   | 'network'
   | 'devices'
+  | 'connections'
   | 'repos'
   | 'machines'
   | 'members'
@@ -110,6 +117,7 @@ const TAB_LABEL: Record<SettingsTab, string> = {
   machines: 'Machines',
   network: 'Network',
   devices: 'Connected devices',
+  connections: 'Connections',
   members: 'Members',
   security: 'Profile & security',
   updates: 'Updates',
@@ -203,6 +211,8 @@ interface SectionContext {
   setSecret: (key: ServerSecretKey, value: string) => void
   clearSecret: (key: ServerSecretKey) => void
   setNetworkSaveState: (state: NetworkSaveController | null) => void
+  /** Leave Settings for one issue's page (a connection's home issue). */
+  openIssue: (id: IssueId) => void
 }
 
 /** The tab -> section lookup (P5d, issue #264 — replaces the JSX ladder). Most
@@ -238,6 +248,7 @@ const SECTION_VIEWS: Record<SettingsTab, (ctx: SectionContext) => JSX.Element> =
   devices: ({ trpc, openNetworkSettings }) => (
     <ConnectedDevicesSection trpc={trpc} onOpenNetwork={openNetworkSettings} />
   ),
+  connections: ({ trpc, openIssue }) => <ConnectionsSection trpc={trpc} onOpenIssue={openIssue} />,
   repos: ({ settings }) => (
     <ReposSection podiumDefault={settings.gitWorkflow?.defaultParentBranch ?? ''} />
   ),
@@ -300,7 +311,7 @@ const SettingsViewBody = observer(function SettingsViewBody({
   onClose: () => void
   settingsTab: ReturnType<typeof useSettingsTab>
 }): JSX.Element {
-  const { trpc, setSettingsTab } = useSettingsClient()
+  const { trpc, setSettingsTab, setOpenIssueId, setView } = useSettingsClient()
   const notificationsEnabled = useFeature('notifications')
   // The nav filter is experimental (off by default) — Settings → Experimental.
   const searchEnabled = useFeature('settings-search')
@@ -817,6 +828,10 @@ const SettingsViewBody = observer(function SettingsViewBody({
                       void writeSecret(() => trpc.settings.clearSecret.mutate({ key }))
                     },
                     setNetworkSaveState: setNetworkSave,
+                    openIssue: (id) => {
+                      setOpenIssueId(id)
+                      setView('issues')
+                    },
                   })}
                 </Suspense>
               ) : (

@@ -85,6 +85,9 @@ export const TAB_PATHS = {
   accounts: [],
   privacy: [],
   devices: [],
+  // Assistant connections (POD-6317) live in their own table, one row per
+  // (member, assistant); the member edits only their own.
+  connections: [],
 
   // — Instance ——————————————————————————————————————————————————————
   // Worktree GC sits here rather than on a tab of its own: it is the same
@@ -131,6 +134,7 @@ export const TAB_SURFACE = {
   accounts: 'your-preferences',
   privacy: 'your-preferences',
   devices: 'your-preferences',
+  connections: 'your-preferences',
 
   hibernation: 'instance',
   workflow: 'instance',
