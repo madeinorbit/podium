@@ -67,5 +67,9 @@ declare module 'oidc-provider' {
     class AccessDenied extends OIDCProviderError {
       constructor(description?: string)
     }
+    /** `invalid_grant`; the argument is the error's detail (shown to the client). */
+    class InvalidGrant extends OIDCProviderError {
+      constructor(detail?: string)
+    }
   }
 }
