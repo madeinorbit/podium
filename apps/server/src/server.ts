@@ -1738,7 +1738,8 @@ export async function startServer(
   })
   // The self-hosted OAuth authorization server for assistant connectors
   // (POD-6318): metadata, authorize, token, JWKS, CIMD + DCR, and Podium's own
-  // login + consent in between. Off (404 page) until a public URL is set. The
+  // login + consent in between. Off (404 page) until a public URL is set, and
+  // off while a composition turns the self issuer off (POD-6326). The
   // person is resolved from a REAL login credential only: open mode's
   // first-admin policy never mints an assistant's credential (same rule as
   // device pairing above).
@@ -1747,6 +1748,9 @@ export async function startServer(
     app,
     new OAuthServer({
       publicOrigin: () => resolvePublicUrl(loadConfig(), process.env),
+      // The same plugin seam the assistant MCP reads (plugin-auth.ts), per request:
+      // with Podium Cloud's sign-in in charge, no second authorization server runs.
+      enabled: () => auth.assistant.trustSelfIssuer,
       clientAddress: (request) =>
         clientAddressForRequest(
           request,

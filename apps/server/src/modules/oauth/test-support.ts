@@ -177,6 +177,7 @@ export async function openHarness(
   }
   const server = new OAuthServer({
     publicOrigin: () => ISSUER,
+    enabled: () => true,
     clientAddress: () => '203.0.113.9',
     resolvePerson: async (request) => {
       const cookie = request.headers.get('cookie') ?? ''

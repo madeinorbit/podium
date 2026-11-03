@@ -3,7 +3,8 @@
  * COMPOSITION standing in for Podium Cloud: a plugin that, during `register`,
  * adds its own issuer through `auth.assistant`, maps `sub` with the server's
  * own `findMemberByAccount`, requires `podium_ws`, and turns the self-hosted
- * issuer off. Requests go over a real socket, so Host, the readiness boundary
+ * issuer off, which also turns this server's own authorization server off
+ * (POD-6326). Requests go over a real socket, so Host, the readiness boundary
  * and the route order are the production ones.
  */
 
@@ -127,6 +128,50 @@ describe('a composition adds its issuer through the plugin seam (acceptance 6, w
       resource: `${PUBLIC_URL}/assistant/mcp`,
       authorization_servers: [cloud.issuer],
     })
+  })
+
+  test('its own authorization server is off: every OAuth path 404s and no connection is made (POD-6326)', async () => {
+    const before = await handle.registry.modules.assistantConnections.listForMember(
+      memberId as never,
+    )
+    const form = { 'content-type': 'application/x-www-form-urlencoded' }
+    const requests: Array<[string, RequestInit?]> = [
+      ['/.well-known/oauth-authorization-server'],
+      ['/.well-known/openid-configuration'],
+      [
+        `/oauth/authorize?client_id=${encodeURIComponent('https://assistant.example/client.json')}&response_type=code&redirect_uri=${encodeURIComponent('https://assistant.example/cb')}&code_challenge=x&code_challenge_method=S256&resource=${encodeURIComponent(`${PUBLIC_URL}/assistant/mcp`)}`,
+      ],
+      ['/oauth/token', { method: 'POST', headers: form, body: 'grant_type=authorization_code' }],
+      ['/oauth/jwks'],
+      [
+        '/oauth/register',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ redirect_uris: ['https://assistant.example/cb'] }),
+        },
+      ],
+      ['/oauth/interaction/any', { method: 'POST', headers: form, body: 'decision=allow' }],
+    ]
+    for (const [path, init] of requests) {
+      const response = await fetch(url(path), { ...init, redirect: 'manual' })
+      expect(response.status, path).toBe(404)
+      expect(await response.text(), path).toContain('does not sign assistants in itself')
+    }
+    const after = await handle.registry.modules.assistantConnections.listForMember(
+      memberId as never,
+    )
+    expect(after.map((c) => c.id)).toEqual(before.map((c) => c.id))
+    // The composition's issuer still serves the assistant MCP end to end.
+    const client = await mcpClient(
+      fetch,
+      await cloud.mint('acct_cloud', { claims: { podium_ws: WORKSPACE } }),
+      'modern',
+      url('/assistant/mcp'),
+    )
+    const tasks = await client.callTool({ name: 'list_tasks', arguments: {} })
+    expect(tasks.isError).toBeFalsy()
+    await client.close()
   })
 
   test('the internal /mcp refuses a valid assistant token (acceptance 3, wired)', async () => {

@@ -57,6 +57,13 @@ export interface OAuthConnectionSeam {
 export interface OAuthServerDeps {
   /** Podium's public origin, or undefined when none is configured (OAuth is then off). */
   publicOrigin: () => string | undefined
+  /**
+   * Is this authorization server on? Read on every request. A composition that
+   * brings its own sign-in (Podium Cloud) turns it off through the plugin seam
+   * (`auth.assistant.trustSelfIssuer`, POD-6326); off answers exactly as when
+   * no public URL is set: every OAuth path and both metadata documents 404.
+   */
+  enabled: () => boolean
   /** The client address under Podium's proxy rules (`clientAddressForRequest`). */
   clientAddress: (request: Request) => string | undefined
   /** Podium's login on this request: a real credential, never open mode. */
@@ -130,6 +137,7 @@ export class OAuthServer {
 
   /** The issuer (public origin without a path), or undefined when OAuth is off. */
   issuer(): string | undefined {
+    if (!this.deps.enabled()) return undefined
     // The same derivation the assistant MCP uses for the issuer it trusts.
     return publicOriginOf(this.deps.publicOrigin())
   }
@@ -204,10 +212,19 @@ export class OAuthServer {
     return pair as unknown as { req: IncomingMessage; res: ServerResponse }
   }
 
+  /** The 404 page every path answers while this server is off. */
+  private off(): Response {
+    return notConfigured(
+      this.deps.enabled()
+        ? 'This Podium has no public URL configured, so assistants cannot connect to it.'
+        : 'This Podium does not sign assistants in itself. Connect your assistant through the sign-in this Podium is hosted with.',
+    )
+  }
+
   /** Hand a request to the provider, optionally at another path. */
   async toProvider(request: Request, path?: string): Promise<Response> {
     const current = await this.provider()
-    if (!current) return notConfigured()
+    if (!current) return this.off()
     let target = path ? new Request(new URL(path, request.url), request) : request
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       // Koa only parses a body that declares its length (or is chunked), so a
@@ -294,7 +311,7 @@ export class OAuthServer {
 
   async showInteraction(c: Context): Promise<Response> {
     const current = await this.provider()
-    if (!current) return notConfigured()
+    if (!current) return this.off()
     const details = await this.details(current, c.req.raw)
     if (!details || details.uid !== c.req.param('uid')) return expiredInteraction()
     const person = await this.deps.resolvePerson(c.req.raw)
@@ -324,7 +341,7 @@ export class OAuthServer {
 
   async decide(c: Context): Promise<Response> {
     const current = await this.provider()
-    if (!current) return notConfigured()
+    if (!current) return this.off()
     if (!this.sameOrigin(c, current.issuer)) {
       return htmlResponse(renderErrorPage('That request did not come from this Podium page.'), 403)
     }
@@ -416,13 +433,8 @@ function tooLarge(): Response {
   )
 }
 
-function notConfigured(): Response {
-  return htmlResponse(
-    renderErrorPage(
-      'This Podium has no public URL configured, so assistants cannot connect to it.',
-    ),
-    404,
-  )
+function notConfigured(message: string): Response {
+  return htmlResponse(renderErrorPage(message), 404)
 }
 
 /** Mount the authorization server on `app`. */

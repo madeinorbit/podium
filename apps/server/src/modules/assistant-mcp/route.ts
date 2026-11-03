@@ -95,8 +95,9 @@ export type AssistantRefusalReason =
 
 /**
  * The plugin seam's shape (plugin-auth.ts `auth.assistant`): issuers a
- * composition adds, and whether this server's own issuer is trusted at all.
- * Read on every request, so a plugin's `register` may fill it after boot.
+ * composition adds, and whether this server's own issuer is trusted at all
+ * (false also turns its own authorization server off, POD-6326). Read on every
+ * request, so a plugin's `register` may fill it after boot.
  */
 export interface AssistantIssuerSeam {
   issuers: AssistantTrustedIssuer[]

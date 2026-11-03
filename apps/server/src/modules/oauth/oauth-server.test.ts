@@ -605,6 +605,71 @@ describe('without a public URL', () => {
   })
 })
 
+describe('turned off by a composition (POD-6326)', () => {
+  /** Every path the authorization server serves, with the method a client would use. */
+  const paths: Array<[string, RequestInit?]> = [
+    ['/.well-known/oauth-authorization-server'],
+    ['/.well-known/openid-configuration'],
+    [authorizeUrl({ challenge: pkce().challenge })],
+    [
+      '/oauth/token',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: 'grant_type=authorization_code&code=x',
+      },
+    ],
+    ['/oauth/jwks'],
+    [
+      '/oauth/register',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none' }),
+      },
+    ],
+    ['/oauth/interaction/some-uid'],
+  ]
+
+  it('answers 404 on every OAuth path and both metadata documents, and creates nothing', async () => {
+    await h.close()
+    h = await openHarness({ enabled: () => false })
+    const browser = await signedIn()
+    for (const [path, init] of paths) {
+      const res = await browser.request(path, init)
+      expect(res.status, path).toBe(404)
+      expect(await res.text(), path).toContain('does not sign assistants in itself')
+    }
+    expect(h.connectionCalls).toEqual([])
+    expect(allRecords(h)).toEqual([])
+  })
+
+  it('is read per request: an Allow posted after the switch turns off creates no connection', async () => {
+    await h.close()
+    let on = true
+    h = await openHarness({ enabled: () => on })
+    const browser = await signedIn()
+    const page = await browser.follow(
+      await browser.request(authorizeUrl({ challenge: pkce().challenge })),
+    )
+    expect(page.status).toBe(200)
+    const consentUrl = browser.lastUrl
+    const csrf = csrfFrom(await page.text())
+
+    on = false
+    const refused = await decide(browser, consentUrl, 'allow', csrf)
+    expect(refused.status).toBe(404)
+    expect(refused.headers.get('location')).toBeNull()
+    expect(h.connectionCalls).toEqual([])
+    expect((await h.app.request(`${ISSUER}/oauth/jwks`)).status).toBe(404)
+
+    on = true
+    expect((await h.app.request(`${ISSUER}/.well-known/oauth-authorization-server`)).status).toBe(
+      200,
+    )
+  })
+})
+
 /** Every row of `oauth_records`, read through a raw handle as an outside reader would. */
 function allRecords(harness: Harness): unknown[] {
   // @ts-expect-error private database: read the table as stored, not through the repository

@@ -57,7 +57,10 @@ export function createPluginAuth(users: UsersRepository) {
      * here during `register` — Podium Cloud pushes its Better Auth issuer, maps
      * `sub` with {@link findMemberByAccount} below, and requires `podium_ws` to
      * equal its workspace id — and may set `trustSelfIssuer` to false when only
-     * its own issuer should be listed. Read on every request.
+     * its own issuer should be listed. False also turns this server's own
+     * authorization server off (POD-6326): /oauth/* and both authorization-server
+     * metadata documents then 404, so a hosted workspace has one sign-in only.
+     * Read on every request.
      */
     assistant: { issuers: [], trustSelfIssuer: true } as AssistantIssuerSeam,
     async createMemberForAccount(
