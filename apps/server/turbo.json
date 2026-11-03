@@ -652,6 +652,7 @@
         "src/modules/oauth/fixtures/chatgpt-client.json",
         "src/modules/oauth/keys.test.ts",
         "src/modules/oauth/keys.ts",
+        "src/modules/oauth/oauth-connection.test.ts",
         "src/modules/oauth/oauth-server.test.ts",
         "src/modules/oauth/pages.ts",
         "src/modules/oauth/pinned-fetch.ts",

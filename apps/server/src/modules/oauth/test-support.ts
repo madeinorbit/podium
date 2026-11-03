@@ -10,7 +10,12 @@ import type { UserId } from '@podium/model'
 import { Hono } from 'hono'
 import type { SessionStore } from '../../store'
 import { openTestStore } from '../../test-support/open-test-store'
-import { OAuthServer, type OAuthServerDeps, registerOAuthRoutes } from './routes'
+import {
+  type OAuthConnectionSeam,
+  OAuthServer,
+  type OAuthServerDeps,
+  registerOAuthRoutes,
+} from './routes'
 
 export const ISSUER = 'https://podium.test'
 export const RESOURCE = `${ISSUER}/assistant/mcp`
@@ -127,8 +132,12 @@ export interface Harness {
   close(): Promise<void>
 }
 
-export async function openHarness(overrides: Partial<OAuthServerDeps> = {}): Promise<Harness> {
+export async function openHarness(
+  overrides: Partial<OAuthServerDeps> = {},
+  build: { connections?: (store: SessionStore) => Promise<OAuthConnectionSeam> } = {},
+): Promise<Harness> {
   const store = await openTestStore(':memory:')
+  const realConnections = build.connections ? await build.connections(store) : undefined
   const sessions = new Map<string, UserId>()
   const members = new Set<string>([ALICE, BOB])
   const disabled = new Set<string>()
@@ -177,7 +186,9 @@ export async function openHarness(overrides: Partial<OAuthServerDeps> = {}): Pro
     connections: {
       getOrCreate: async (member, clientId, clientName) => {
         connectionCalls.push([member, clientId, clientName])
-        return { id: `conn:${clientId}` }
+        return realConnections
+          ? await realConnections.getOrCreate(member, clientId, clientName)
+          : { id: `conn:${clientId}` }
       },
     },
     records: store.oauthRecords,

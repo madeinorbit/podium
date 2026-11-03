@@ -124,11 +124,7 @@ import { IssueToolProvider } from './issue-mcp'
 import { registerMcpRoute } from './mcp-route'
 import { MobilePairingManager } from './mobile-pairing'
 import { clientAddressForRequest, registerMobilePairingRoutes } from './mobile-pairing-route'
-import {
-  type OAuthConnectionSeam,
-  OAuthServer,
-  registerOAuthRoutes,
-} from './modules/oauth/routes'
+import { OAuthServer, registerOAuthRoutes } from './modules/oauth/routes'
 import { connectClient } from './modules/connect/client'
 import { ConnectPublisher } from './modules/connect/publisher'
 import { controlSocketHandler } from './control-socket'
@@ -1744,9 +1740,6 @@ export async function startServer(
   // first-admin policy never mints an assistant's credential (same rule as
   // device pairing above).
   app.use('/oauth/*', boundary)
-  // POD-6313 SEAM: until the assistant connection service is on this branch,
-  // Allow creates no connection. Replaced by its `getOrCreate` on rebase.
-  const oauthConnections: OAuthConnectionSeam = { getOrCreate: async () => undefined }
   registerOAuthRoutes(
     app,
     new OAuthServer({
@@ -1774,7 +1767,9 @@ export async function startServer(
         const account = await store.users.get(asUserId(memberId))
         return account !== undefined && !account.disabledAt
       },
-      connections: oauthConnections,
+      // Allow creates the connection and its home issue (POD-6313) before any
+      // authorization code exists.
+      connections: registry.modules.assistantConnections,
       records: store.oauthRecords,
       secrets: store.secrets,
       loginUrl: (returnTo) =>
