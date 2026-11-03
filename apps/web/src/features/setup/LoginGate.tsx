@@ -6,6 +6,7 @@ import { webAuth, webAccounts } from '@/lib/accounts'
 import { AccountContext } from '@/lib/account-context'
 import { nativeDesktopBridge } from '@/lib/nativeDesktop'
 import { InviteView } from './InviteView'
+import { oauthReturnPath } from './oauth-return'
 import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -645,6 +646,11 @@ export function LoginGate({
             () => credentialOwner === authGeneration.current,
           )
           if (credentialOwner !== authGeneration.current) return
+          const oauthReturn = oauthReturnPath(window.location.search)
+          if (oauthReturn) {
+            window.location.assign(`${httpOrigin}${oauthReturn}`)
+            return
+          }
           setAuth({ kind: 'principal', principal })
           setPhase('success')
         }}

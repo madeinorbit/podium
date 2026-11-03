@@ -596,6 +596,32 @@
       "encoded": "{\"messageId\":\"messageId\",\"deliveryStatus\":\"stored\",\"lifecycle\":\"wait\",\"createdAt\":\"2026-01-02T03:04:05.000Z\",\"expiresAt\":\"2026-01-02T03:04:05.000Z\"}"
     },
     {
+      "schema": "OAuthExpiryObservation",
+      "variant": "minimal",
+      "wire": {
+        "cutoffEpochSeconds": 1,
+        "batchSize": 1,
+        "batchIndex": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"cutoffEpochSeconds\":1,\"batchSize\":1,\"batchIndex\":1}"
+    },
+    {
+      "schema": "OAuthExpiryObservation",
+      "variant": "full",
+      "wire": {
+        "cutoffEpochSeconds": 1,
+        "batchSize": 1,
+        "batchIndex": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"cutoffEpochSeconds\":1,\"batchSize\":1,\"batchIndex\":1}"
+    },
+    {
       "schema": "SessionAutoArchiveObservation",
       "variant": "minimal",
       "wire": {

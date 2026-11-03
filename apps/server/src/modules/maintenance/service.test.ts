@@ -16,6 +16,8 @@ import {
   MAINTENANCE_SCHEMA_VERSION,
   maintenanceCommandsPruneRunKey,
   messageExpiryRunKey,
+  OAUTH_EXPIRY_BATCH_ROWS,
+  oauthExpiryRunKey,
   sessionAutoArchiveRunKey,
   stewardPollRunKey,
   worktreeGcRunKey,
@@ -489,6 +491,50 @@ describe('MaintenanceService [spec:SP-c29e]', () => {
     })
     expect(reply).toMatchObject({ status: 'stale', reason: 'precondition' })
     expect(await store.maintenance.getCommand('message-expiry', 'recent/1')).toBeDefined()
+  })
+
+  it('[POD-6318] oauth-expiry deletes expired OAuth records, never a live one', async () => {
+    const lease = await handshake('gen_a')
+    if (lease.status !== 'ready') throw new Error('expected lease')
+    const nowS = Math.floor(nowMs / 1000)
+    const record = (key: string, expiresAt: number | null) => ({
+      model: 'AuthorizationCode',
+      key,
+      payload: '{}',
+      expiresAt,
+      grantId: null,
+      uid: null,
+    })
+    await store.oauthRecords.upsert(record('expired', nowS - 10))
+    await store.oauthRecords.upsert(record('live', nowS + 30))
+    await store.oauthRecords.upsert(record('client', null))
+    // A janitor whose clock runs a minute ahead must not delete `live`.
+    const observed = {
+      cutoffEpochSeconds: nowS + 60,
+      batchSize: OAUTH_EXPIRY_BATCH_ROWS,
+      batchIndex: 0,
+    }
+    const command = {
+      protocolVersion: MAINTENANCE_PROTOCOL_VERSION,
+      schemaVersion: MAINTENANCE_SCHEMA_VERSION,
+      jobKind: 'oauth-expiry' as const,
+      runKey: oauthExpiryRunKey(observed),
+      fencingToken: lease.fencingToken,
+      observed,
+    }
+    expect(await service.apply(command)).toMatchObject({ status: 'applied', deleted: 1 })
+    expect(await store.oauthRecords.find('AuthorizationCode', 'expired')).toBeUndefined()
+    expect(await store.oauthRecords.find('AuthorizationCode', 'live')).toBeDefined()
+    expect(await store.oauthRecords.find('AuthorizationCode', 'client')).toBeDefined()
+    expect(await service.apply(command)).toMatchObject({ status: 'already-applied' })
+    const wrongBatch = { ...observed, batchSize: 7 }
+    expect(
+      await service.apply({
+        ...command,
+        runKey: oauthExpiryRunKey(wrongBatch),
+        observed: wrongBatch,
+      }),
+    ).toMatchObject({ status: 'stale', reason: 'precondition' })
   })
 
   it('[POD-925 B2] steward-poll rechecks fence after side effects before recording', async () => {

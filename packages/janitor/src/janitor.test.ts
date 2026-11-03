@@ -28,6 +28,7 @@ import {
   JanitorService,
   MaintenanceCompatibilityError,
   MessageExpiryReader,
+  OAuthExpiryPlanner,
   WorktreeGcReader,
   type WorktreeGcReadInput,
 } from './janitor'
@@ -436,6 +437,36 @@ describe('JanitorService [spec:SP-c29e]', () => {
     // flight rejection path increments failures
     await new Promise((r) => setTimeout(r, 0))
     expect(service.snapshotCounters()).toMatchObject({ ticks: 2, failures: 1 })
+  })
+
+  it('[POD-6318] OAuthExpiryPlanner plans one batch per batchSize expired OAuth records', () => {
+    const db = openDatabase(':memory:')
+    try {
+      db.exec(`CREATE TABLE oauth_records (
+        model TEXT NOT NULL, key TEXT NOT NULL, payload TEXT NOT NULL,
+        expires_at INTEGER, grant_id TEXT, uid TEXT, consumed_at INTEGER,
+        PRIMARY KEY (model, key)
+      )`)
+      const insert = db.prepare(
+        "INSERT INTO oauth_records (model, key, payload, expires_at) VALUES ('Session', ?, '{}', ?)",
+      )
+      const nowMs = Date.parse('2026-11-03T00:00:00.000Z')
+      const nowS = nowMs / 1000
+      for (let i = 0; i < 5; i++) insert.run(`old-${i}`, nowS - 1)
+      insert.run('live', nowS + 60)
+      insert.run('client', null)
+      const planner = new OAuthExpiryPlanner(db)
+      expect(planner.plan({ batchSize: 2, nowMs })).toEqual(
+        [0, 1, 2].map((batchIndex) => ({
+          cutoffEpochSeconds: nowS,
+          batchSize: 2,
+          batchIndex,
+        })),
+      )
+      expect(planner.plan({ batchSize: 2, nowMs: nowMs - 10_000 })).toEqual([])
+    } finally {
+      db.close()
+    }
   })
 
   it('[POD-925] EventLogPrunePlanner emits one observation per bounded batch', async () => {

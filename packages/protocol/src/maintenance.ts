@@ -37,8 +37,13 @@ import { z } from 'zod'
 // (`deliveryStatus: 'stored'`) instead of the legacy word (`status: 'queued'`).
 // A v4 janitor's observation fails a v5 server's parse, and the reverse, so the
 // handshake refuses the mismatch.
-export const MAINTENANCE_PROTOCOL_VERSION = 5
-export const MAINTENANCE_SCHEMA_VERSION = 'maintenance-v5'
+// v6 (POD-6318): the `oauth-expiry` job kind, which deletes the OAuth
+// authorization server's expired protocol records (`oauth_records`). Additive
+// for an old janitor, but a v6 janitor's oauth-expiry command fails a v5
+// server's parse and reads a table a v5 database lacks, so the handshake
+// refuses the mismatch. Same bump, same reason, as v4's worktree-gc.
+export const MAINTENANCE_PROTOCOL_VERSION = 6
+export const MAINTENANCE_SCHEMA_VERSION = 'maintenance-v6'
 export const MESSAGE_WAIT_TTL_MS = 7 * 24 * 60 * 60_000
 
 /** Shared retention constants the janitor and server both honor. */
@@ -51,6 +56,8 @@ export const CHANGE_PRUNE_BATCH_ROWS = 100
 /** Keep applied maintenance command rows long enough for overlap/replay proof. */
 export const MAINTENANCE_COMMAND_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000
 export const MAINTENANCE_COMMAND_PRUNE_BATCH_ROWS = 500
+/** Expired OAuth records deleted per oauth-expiry batch (POD-6318). */
+export const OAUTH_EXPIRY_BATCH_ROWS = 500
 /** Read-gated completion decay window [spec:SP-6144]. */
 export const AUTO_ARCHIVE_READ_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
 
@@ -143,6 +150,20 @@ export const MaintenanceCommandsPruneObservation = z.object({
 export type MaintenanceCommandsPruneObservation = z.infer<
   typeof MaintenanceCommandsPruneObservation
 >
+
+/**
+ * One batch of the OAuth authorization server's expired records (POD-6318).
+ * `cutoffEpochSeconds` is the janitor's "now"; the server deletes only rows
+ * that expired before the EARLIER of that and its own clock, so an observation
+ * from the future cannot delete a live record. `batchIndex` makes each batch of
+ * one run its own occurrence.
+ */
+export const OAuthExpiryObservation = z.object({
+  cutoffEpochSeconds: z.number().int().nonnegative(),
+  batchSize: z.number().int().positive(),
+  batchIndex: z.number().int().nonnegative(),
+})
+export type OAuthExpiryObservation = z.infer<typeof OAuthExpiryObservation>
 
 /**
  * DECLARED LEGITIMATE — do NOT compose this from the issue aggregate (POD-367,
@@ -326,6 +347,14 @@ const MaintenanceCommandsPruneCommand = z.object({
   observed: MaintenanceCommandsPruneObservation,
 })
 
+const OAuthExpiryCommand = z.object({
+  ...VersionClaim,
+  jobKind: z.literal('oauth-expiry'),
+  runKey: z.string().min(1).max(1024),
+  fencingToken: z.number().int().positive(),
+  observed: OAuthExpiryObservation,
+})
+
 const IssueAutoArchiveCommand = z.object({
   ...VersionClaim,
   jobKind: z.literal('issue-auto-archive'),
@@ -385,6 +414,7 @@ export const MaintenanceCommand = z.discriminatedUnion('jobKind', [
   StewardPollCommand,
   ConnectScanCommand,
   WorktreeGcCommand,
+  OAuthExpiryCommand,
 ])
 export type MaintenanceCommand = z.infer<typeof MaintenanceCommand>
 
@@ -399,6 +429,7 @@ export const MaintenanceJobKind = z.enum([
   'steward-poll',
   'connect-scan',
   'worktree-gc',
+  'oauth-expiry',
 ])
 export type MaintenanceJobKind = z.infer<typeof MaintenanceJobKind>
 
@@ -465,6 +496,15 @@ export function changeLogPruneRunKey(observed: ChangeLogPruneObservation): strin
     String(observed.thresholdSeq),
     String(observed.batchSize),
     String(observed.fromSeq),
+  ].join('/')
+}
+
+export function oauthExpiryRunKey(observed: OAuthExpiryObservation): string {
+  return [
+    'oauth-expiry',
+    String(observed.cutoffEpochSeconds),
+    String(observed.batchSize),
+    String(observed.batchIndex),
   ].join('/')
 }
 

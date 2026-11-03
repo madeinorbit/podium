@@ -3093,3 +3093,45 @@ export const userDockShell = sqliteTable(
     index('idx_user_dock_shell_worktree').on(table.worktreeKey),
   ],
 )
+
+/**
+ * THE SELF-HOSTED OAUTH AUTHORIZATION SERVER'S PROTOCOL STATE (POD-6318).
+ *
+ * Owned by `modules/oauth` only, and read and written only through
+ * `OAuthRecordsRepository` (the oidc-provider adapter sits on it). It is not a
+ * product concept: it is the state the protocol library needs between
+ * requests — interactions, provider sessions, authorization codes, refresh
+ * tokens, grants and dynamically registered clients — just as `client_sessions`
+ * is the state Podium's own login needs. One generic table, because every model
+ * has the same shape (an id, a JSON payload, an expiry) and the library asks
+ * the same seven questions of each.
+ *
+ * `key` is `sha256(id)` (base64url) for EVERY model, and the stored payload
+ * never carries the raw id (`jti`): a refresh token, a code or a session id read
+ * out of this table is useless. The adapter puts `jti` back from the id it was
+ * asked for. JWT access tokens are never stored.
+ *
+ * `expires_at` is epoch seconds (null only for a registered client); the
+ * janitor's `oauth-expiry` job deletes expired rows.
+ */
+export const oauthRecords = sqliteTable(
+  'oauth_records',
+  {
+    model: text().notNull(),
+    key: text().notNull(),
+    payload: text().notNull(),
+    expiresAt: integer('expires_at'),
+    grantId: text('grant_id'),
+    uid: text(),
+    consumedAt: integer('consumed_at'),
+  },
+  (table) => [
+    primaryKey({ columns: [table.model, table.key], name: 'oauth_records_pk' }),
+    // revokeByGrantId: every record of one grant, across models.
+    index('idx_oauth_records_grant').on(table.grantId),
+    // findByUid: a provider session by its uid.
+    index('idx_oauth_records_uid').on(table.model, table.uid),
+    // The janitor's expiry sweep.
+    index('idx_oauth_records_expires').on(table.expiresAt),
+  ],
+)

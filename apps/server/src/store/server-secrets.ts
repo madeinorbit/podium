@@ -51,6 +51,13 @@ import { meta, serverSecrets } from '../migrations/schema'
 import type { StoreQueries, StoreDrizzle, TransactionRunner } from './executor/sync-drizzle'
 import { param, prepared } from './executor/sync-drizzle'
 
+/** The OAuth authorization server's rows in `server_secrets` (POD-6318). */
+const OAUTH_SECRET_KEYS = {
+  signingKeys: 'oauth:signing-keys',
+  cookieKeys: 'oauth:cookie-keys',
+} as const
+export type OAuthSecretPurpose = keyof typeof OAUTH_SECRET_KEYS
+
 function nativeLoginTransferKey(principalUserId: UserId, transferId: string): string {
   const principal = createHash('sha256').update(principalUserId).digest('hex')
   return 'native-login-transfer:' + principal + ':' + transferId
@@ -202,6 +209,27 @@ export class ServerSecretsRepository {
     const row = await secretValue(this.db).get({ key: FINGERPRINT_SECRET_KEY })
     if (!row) throw new Error('secret fingerprint key is missing from the database')
     return Buffer.from(row.value, 'hex')
+  }
+
+  /**
+   * The OAuth authorization server's private material (POD-6318), one row per
+   * purpose, outside the settings-secret vocabulary and never in presence():
+   * `oauth:signing-keys` (the ordered ES256 key ring, JSON) and
+   * `oauth:cookie-keys` (the interaction-cookie signing keys, JSON). Only
+   * `modules/oauth/keys.ts` calls these.
+   */
+  async oauthMaterial(purpose: OAuthSecretPurpose): Promise<string | undefined> {
+    const row = await secretValue(this.db).get({ key: OAUTH_SECRET_KEYS[purpose] })
+    return row?.value
+  }
+
+  async setOauthMaterial(
+    purpose: OAuthSecretPurpose,
+    value: string,
+    updatedAt = new Date().toISOString(),
+  ): Promise<void> {
+    if (value === '') throw new Error('OAuth material must not be blank')
+    await upsertSecret(this.db).run({ key: OAUTH_SECRET_KEYS[purpose], value, updatedAt })
   }
 
   async get(key: ServerSecretKey): Promise<string | undefined> {

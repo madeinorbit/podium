@@ -43,6 +43,9 @@ import {
   MessageExpiryObservation,
   maintenanceCommandsPruneRunKey,
   messageExpiryRunKey,
+  OAUTH_EXPIRY_BATCH_ROWS,
+  type OAuthExpiryObservation,
+  oauthExpiryRunKey,
   type SessionAutoArchiveObservation,
   type StewardPollObservation,
   sessionAutoArchiveRunKey,
@@ -89,6 +92,11 @@ export interface ChangeLogPrunePlanInput {
 
 export interface MaintenanceCommandsPrunePlanInput {
   maxAgeMs: number
+  batchSize: number
+  nowMs: number
+}
+
+export interface OAuthExpiryPlanInput {
   batchSize: number
   nowMs: number
 }
@@ -142,6 +150,9 @@ export interface JanitorDeps {
   planMaintenanceCommandsPrune?(
     input: MaintenanceCommandsPrunePlanInput,
   ): MaintenanceCommandsPruneObservation[] | Promise<MaintenanceCommandsPruneObservation[]>
+  planOAuthExpiry?(
+    input: OAuthExpiryPlanInput,
+  ): OAuthExpiryObservation[] | Promise<OAuthExpiryObservation[]>
   readAutoArchiveCandidates?(
     input: AutoArchiveReadInput,
   ): IssueAutoArchiveObservation[] | Promise<IssueAutoArchiveObservation[]>
@@ -324,6 +335,7 @@ export class JanitorService {
       await this.runEventLogPrune(lease, nowMs)
       await this.runChangeLogPrune(lease, nowMs)
       await this.runMaintenanceCommandsPrune(lease, nowMs)
+      await this.runOAuthExpiry(lease, nowMs)
       await this.runAutoArchive(lease, nowMs)
       await this.runSessionAutoArchive(lease, nowMs)
       await this.runWorktreeGc(lease, nowMs)
@@ -428,6 +440,27 @@ export class JanitorService {
       if (!cont) break
     }
     this.markJobEnd('maintenance-commands-prune')
+  }
+
+  private async runOAuthExpiry(lease: ReadyLease, nowMs: number): Promise<void> {
+    if (!this.deps.planOAuthExpiry) return
+    this.markJobStart('oauth-expiry', nowMs)
+    const batches = await this.deps.planOAuthExpiry({
+      batchSize: OAUTH_EXPIRY_BATCH_ROWS,
+      nowMs,
+    })
+    for (const observed of batches) {
+      const cont = await this.applyOne({
+        protocolVersion: MAINTENANCE_PROTOCOL_VERSION,
+        schemaVersion: MAINTENANCE_SCHEMA_VERSION,
+        jobKind: 'oauth-expiry',
+        runKey: oauthExpiryRunKey(observed),
+        fencingToken: lease.fencingToken,
+        observed,
+      })
+      if (!cont) break
+    }
+    this.markJobEnd('oauth-expiry')
   }
 
   private async runAutoArchive(lease: ReadyLease, nowMs: number): Promise<void> {
@@ -821,6 +854,31 @@ export class MaintenanceCommandsPrunePlanner {
       return batches.length >= limit ? 'done' : 'continue'
     })
     return batches
+  }
+}
+
+/**
+ * Plan the OAuth authorization server's expiry batches (POD-6318): how many
+ * `oauth_records` rows have expired, in batches. The server deletes them; this
+ * only counts, through `idx_oauth_records_expires`.
+ */
+export class OAuthExpiryPlanner {
+  constructor(private readonly db: SqlDatabase) {}
+
+  plan(input: OAuthExpiryPlanInput): OAuthExpiryObservation[] {
+    const cutoffEpochSeconds = Math.floor(input.nowMs / 1000)
+    const expired = (
+      this.db
+        .prepare('SELECT COUNT(*) AS n FROM oauth_records WHERE expires_at < ?')
+        .get(cutoffEpochSeconds) as { n: number }
+    ).n
+    if (expired <= 0) return []
+    const batches = Math.min(Math.ceil(expired / input.batchSize), CANDIDATE_LIMIT)
+    return Array.from({ length: batches }, (_, batchIndex) => ({
+      cutoffEpochSeconds,
+      batchSize: input.batchSize,
+      batchIndex,
+    }))
   }
 }
 
@@ -1269,6 +1327,7 @@ export async function startJanitor(options: {
   const eventPlanner = new EventLogPrunePlanner(db)
   const changePlanner = new ChangeLogPrunePlanner(db)
   const commandPlanner = new MaintenanceCommandsPrunePlanner(db)
+  const oauthExpiryPlanner = new OAuthExpiryPlanner(db)
   const archiveReader = new IssueAutoArchiveReader(db)
   const sessionArchiveReader = new SessionAutoArchiveReader(db)
   const worktreeGcReader = new WorktreeGcReader(db)
@@ -1282,6 +1341,7 @@ export async function startJanitor(options: {
     planEventLogPrune: (input) => eventPlanner.plan(input),
     planChangeLogPrune: (input) => changePlanner.plan(input),
     planMaintenanceCommandsPrune: (input) => commandPlanner.plan(input),
+    planOAuthExpiry: (input) => oauthExpiryPlanner.plan(input),
     readAutoArchiveCandidates: (input) => archiveReader.read(input),
     readSessionAutoArchiveCandidates: (input) => sessionArchiveReader.read(input),
     readWorktreeGcCandidates: (input) => worktreeGcReader.read(input),

@@ -124,6 +124,11 @@ import { IssueToolProvider } from './issue-mcp'
 import { registerMcpRoute } from './mcp-route'
 import { MobilePairingManager } from './mobile-pairing'
 import { clientAddressForRequest, registerMobilePairingRoutes } from './mobile-pairing-route'
+import {
+  type OAuthConnectionSeam,
+  OAuthServer,
+  registerOAuthRoutes,
+} from './modules/oauth/routes'
 import { connectClient } from './modules/connect/client'
 import { ConnectPublisher } from './modules/connect/publisher'
 import { controlSocketHandler } from './control-socket'
@@ -1732,6 +1737,52 @@ export async function startServer(
       request.headers.get('x-podium-peer-address') ?? requestPeerAddresses.get(request),
     onCredentialRevoked: (tokenHash) => revokeConnectedMobileSession(tokenHash),
   })
+  // The self-hosted OAuth authorization server for assistant connectors
+  // (POD-6318): metadata, authorize, token, JWKS, CIMD + DCR, and Podium's own
+  // login + consent in between. Off (404 page) until a public URL is set. The
+  // person is resolved from a REAL login credential only: open mode's
+  // first-admin policy never mints an assistant's credential (same rule as
+  // device pairing above).
+  app.use('/oauth/*', boundary)
+  // POD-6313 SEAM: until the assistant connection service is on this branch,
+  // Allow creates no connection. Replaced by its `getOrCreate` on rebase.
+  const oauthConnections: OAuthConnectionSeam = { getOrCreate: async () => undefined }
+  registerOAuthRoutes(
+    app,
+    new OAuthServer({
+      publicOrigin: () => resolvePublicUrl(loadConfig(), process.env),
+      clientAddress: (request) =>
+        clientAddressForRequest(
+          request,
+          request.headers.get('x-podium-peer-address') ?? requestPeerAddresses.get(request),
+          trustedProxyHops,
+        ),
+      resolvePerson: async (request) => {
+        const supplied = await sourcePrincipal(request)
+        if (supplied === false) return { kind: 'disabled' }
+        const memberId = supplied
+          ? supplied.memberId
+          : (await requestCredential(request))?.session.userId
+        if (memberId === undefined) return undefined
+        const account = await store.users.get(asUserId(memberId))
+        if (!account) return undefined
+        return account.disabledAt
+          ? { kind: 'disabled' }
+          : { kind: 'member', memberId: asUserId(memberId) }
+      },
+      memberEnabled: async (memberId) => {
+        const account = await store.users.get(asUserId(memberId))
+        return account !== undefined && !account.disabledAt
+      },
+      connections: oauthConnections,
+      records: store.oauthRecords,
+      secrets: store.secrets,
+      loginUrl: (returnTo) =>
+        `${resolveAppUrl(loadConfig(), process.env) ?? ''}/?returnTo=${encodeURIComponent(returnTo)}`,
+      loginRequired: credentialsRequired,
+      log: (message, fields) => log.warn(message, fields),
+    }),
+  )
   // An <img src> or a download link from another origin needs no CORS, but a
   // fetch() of /files/asset does — and HtmlFilePanel and OpenInBrowserButton
   // both build asset URLs from the resolved httpOrigin expecting them to be

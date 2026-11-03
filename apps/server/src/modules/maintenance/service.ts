@@ -25,6 +25,8 @@ import {
   MESSAGE_WAIT_TTL_MS,
   maintenanceCommandsPruneRunKey,
   messageExpiryRunKey,
+  OAUTH_EXPIRY_BATCH_ROWS,
+  oauthExpiryRunKey,
   sessionAutoArchiveRunKey,
   stewardPollRunKey,
   worktreeGcRunKey,
@@ -210,6 +212,8 @@ export class MaintenanceService {
           return await this.applyChangeLogPrune(command, nowMs)
         case 'maintenance-commands-prune':
           return await this.applyMaintenanceCommandsPrune(command)
+        case 'oauth-expiry':
+          return await this.applyOAuthExpiry(command, nowMs)
         case 'issue-auto-archive':
           return await this.applyIssueAutoArchive(command, nowMs)
       }
@@ -362,6 +366,27 @@ export class MaintenanceService {
     }
     // Authoritative delete uses the server-derived cutoff (never the client's future).
     const deleted = await this.store.maintenance.pruneCommandsBatch(serverCutoff, observed.batchSize)
+    return await this.recordPrune(command, deleted)
+  }
+
+  /**
+   * Delete one batch of the OAuth authorization server's expired records
+   * (POD-6318). The cutoff is the EARLIER of the janitor's and the server's
+   * clock, so an observation from the future never deletes a live record.
+   */
+  private async applyOAuthExpiry(
+    command: Extract<MaintenanceCommand, { jobKind: 'oauth-expiry' }>,
+    nowMs: number,
+  ): Promise<MaintenanceCommandReply> {
+    const observed = command.observed
+    if (oauthExpiryRunKey(observed) !== command.runKey) {
+      return this.stale(command, 'invalid-run-key')
+    }
+    if (observed.batchSize !== OAUTH_EXPIRY_BATCH_ROWS) {
+      return this.stale(command, 'precondition')
+    }
+    const cutoff = Math.min(observed.cutoffEpochSeconds, Math.floor(nowMs / 1000))
+    const deleted = await this.store.oauthRecords.deleteExpiredBatch(cutoff, observed.batchSize)
     return await this.recordPrune(command, deleted)
   }
 
