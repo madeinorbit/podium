@@ -83,7 +83,8 @@ export async function createTestIssuer(
   issuer: string,
   opts: { resource?: string; jwksPath?: string } = {},
 ) {
-  const keys: SigningKey[] = [await newSigningKey('key-1')]
+  const first = await newSigningKey('key-1')
+  const keys: SigningKey[] = [first]
   let fetches = 0
   let next = 2
   const jwksUri = `${issuer}${opts.jwksPath ?? '/jwks'}`
@@ -110,7 +111,7 @@ export async function createTestIssuer(
     strayKey: async (kid = 'key-1') => await newSigningKey(kid),
     /** Mint an access token: design §3.1 claims, plus the overrides. */
     mint: async (sub: string, mint: MintOptions = {}) => {
-      const key = mint.key ?? keys[0]!
+      const key = mint.key ?? keys[0] ?? first
       const iat = mint.issuedAt ?? Math.floor(Date.now() / 1000)
       const payload: JWTPayload = {
         iss: issuer,

@@ -303,7 +303,7 @@ export function registerAssistantMcpRoute(app: Hono, deps: AssistantMcpRouteDeps
     ...(deps.issuers.trustSelfIssuer ? [selfIssuer(origin)] : []),
   ]
 
-  const metadata = (c: { req: { raw: Request } }) => {
+  const metadata = () => {
     const origin = publicOriginOf(deps.publicUrl())
     if (!origin) return new Response('Not Found', { status: 404 })
     return Response.json(
