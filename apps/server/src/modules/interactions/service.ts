@@ -1002,6 +1002,30 @@ export class InteractionService {
       answer = resolved.answer
     }
 
+    /**
+     * NO DRIVER, NO MENU — REFUSED BEFORE THE CLAIM (POD-6325).
+     *
+     * A menu answer that is not the driver's ({@link answeredByDriver}) and is
+     * not the screen-read route ({@link takesNativeMenuRoute}) would go to
+     * `deps.deliver`, whose menu arm presses the menu through
+     * `sessions.answerAskUserQuestion`. Since POD-4279 that inbox path types
+     * nothing itself: its only route is the contract answer, which is THIS
+     * aggregate's `answerChoices`. So the arm can only come back here and meet
+     * its own claim — first as "no authoritative pending question" (the claimed
+     * row is gone from `listOpen`), and with that lookup repaired as
+     * "already-answered". On a session without a bound driver nothing can press
+     * the menu, so the honest result is a typed refusal while the ask is still
+     * untouched, exactly as the unshipped paths above refuse.
+     *
+     * The routing decision is made ONCE and handed to {@link deliver}: a driver
+     * that drops between here and there gets the driver's own refusal rather than
+     * a fall-through into the same cycle.
+     */
+    const driverOwned = await this.answeredByDriver(row, answer)
+    if (!driverOwned && answer.kind === 'question' && !this.takesNativeMenuRoute(row, answer)) {
+      return { ok: false, reason: 'not-yet-supported', detail: NO_DRIVER_FOR_MENU }
+    }
+
     const claimed = await this.deps.store.answer({
       id: row.id,
       answer,
@@ -1015,7 +1039,7 @@ export class InteractionService {
     // Lost the race with a concurrent answer — the other one is the answer.
     if (!claimed) return { ok: false, reason: 'already-answered' }
 
-    const delivery = await this.deliver(row, answer, input.principal)
+    const delivery = await this.deliver(row, answer, input.principal, driverOwned)
     /**
      * THE DRIVER REFUSED, AND THE REASON DECIDES (POD-2414 re-verdict, P0/1).
      *
@@ -1139,10 +1163,28 @@ export class InteractionService {
     return await this.deps.contractRouted(row.sessionId)
   }
 
+  /**
+   * THE SCREEN-READ MENU ROUTE'S PREDICATE — one copy, read by {@link answer}
+   * to decide whether a menu answer has a route at all and by {@link deliver}
+   * to take it. See the block in {@link deliver} for why the route exists.
+   */
+  private takesNativeMenuRoute(row: InteractionRow, answer: InteractionAnswer): boolean {
+    const readOptions = questionOptionsOf(row)
+    return (
+      answer.kind === 'question' &&
+      readOptions.length > 0 &&
+      readOptions.some((question) => question.options.length > 0) &&
+      !hasTranscriptCard(row) &&
+      this.deps.deliverNativeMenu !== undefined
+    )
+  }
+
   private async deliver(
     row: InteractionRow,
     answer: InteractionAnswer,
     principal: InboxPrincipalReference,
+    /** {@link answer}'s routing decision, made before the claim. */
+    driverOwned: boolean,
   ): Promise<{
     ok: boolean
     via: NonNullable<PendingInteractionWire['deliveredVia']>
@@ -1164,7 +1206,7 @@ export class InteractionService {
      * session that has no terminal would be answering a menu that does not
      * exist.
      */
-    if (await this.answeredByDriver(row, answer)) {
+    if (driverOwned) {
       if (!this.deps.deliverStructured) return { ok: false, via: 'unverified',
         refusal: 'not-yet-supported', detail: 'the authoritative answer gateway is unavailable' }
       try {
@@ -1208,17 +1250,6 @@ export class InteractionService {
         }
       }
     }
-    // The stored payload is opaque by design — see {@link InteractionRow} — and
-    // the cast is the same one {@link unsupportedAnswerReason} makes for the
-    // one field it reads. An ask with no readable options falls THROUGH to the
-    // established route, which refuses it exactly as it did before: the
-    // optionless "go look" card is unchanged.
-    const readOptions =
-      row.kind === 'question'
-        ? ((row.payload as { questions?: readonly QuestionPrompt[] } | null | undefined)
-            ?.questions ?? [])
-        : []
-
     /**
      * THE MENU THIS ASK READ ITSELF (POD-2414).
      *
@@ -1239,14 +1270,12 @@ export class InteractionService {
      */
     if (
       answer.kind === 'question' &&
-      readOptions.length > 0 &&
-      readOptions.some((question) => question.options.length > 0) &&
-      !hasTranscriptCard(row) &&
+      this.takesNativeMenuRoute(row, answer) &&
       this.deps.deliverNativeMenu
     ) {
       const typed = await this.deps.deliverNativeMenu({
         sessionId: row.sessionId,
-        questions: readOptions,
+        questions: questionOptionsOf(row),
         selections: answer.selections,
         principal,
       })
@@ -1281,8 +1310,8 @@ export class InteractionService {
         principal,
         // A plan verdict and a login report are PROSE, not menu digits: there is
         // no native menu for them, and the durable resumeAndSend path is how
-        // they reach the agent. A permission or question answer must hit the
-        // live menu, so it gets no fallback — free text landing on top of an
+        // they reach the agent. A permission or question answer never gets
+        // here (see {@link deliverableText}) — free text landing on top of an
         // open menu is the failure the delivery gate exists to prevent.
         //
         // A `recovery` verdict joins them (POD-2414): a resume decision and a
@@ -1414,19 +1443,31 @@ export function unsupportedAnswerReason(
  * structural — see {@link unsupportedAnswerReason}. A permission answer never
  * reaches this function.
  */
+/** {@link InteractionService.answer}'s refusal for a menu nothing can press. */
+const NO_DRIVER_FOR_MENU =
+  'this session has no bound driver to answer its menu; answer it in the terminal'
+
+/**
+ * A question row's own options. The stored payload is opaque by design — see
+ * {@link InteractionRow} — and the cast is the same one
+ * {@link unsupportedAnswerReason} makes for the one field it reads. An ask with
+ * no readable options does not take the screen-read route.
+ */
+function questionOptionsOf(row: InteractionRow): readonly QuestionPrompt[] {
+  return row.kind === 'question'
+    ? ((row.payload as { questions?: readonly QuestionPrompt[] } | null | undefined)?.questions ??
+        [])
+    : []
+}
+
 function deliverableText(answer: InteractionAnswer): string | null {
   switch (answer.kind) {
+    // A menu has no text form. A question reaches the menu through its driver
+    // or the screen-read route, and is refused before the claim otherwise
+    // (POD-6325); a permission is refused before the claim by POD-707.
     case 'permission':
+    case 'question':
       return null
-    case 'question': {
-      // The digit path takes 1-based indices; `matchAnswerToOptions` reads a
-      // bare comma-separated list of them, which is the single form that works
-      // for both single- and multi-select.
-      const first = answer.selections[0]
-      if (!first) return null
-      if (first.text !== undefined) return first.text
-      return first.optionIndices.join(',')
-    }
     case 'plan-approval':
       return answer.decision === 'approve'
         ? 'Approved — go ahead with the plan.'

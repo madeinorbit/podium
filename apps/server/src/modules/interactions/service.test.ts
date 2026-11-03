@@ -166,6 +166,32 @@ function harness(
 const answerAs = async (svc: InteractionService, id: string, text: string) =>
   await svc.answer({ id, text, answeredBy: 'human', principal: PRINCIPAL })
 
+/** A transcript-backed menu ask, as the hook path records one. On a
+ *  driver-bound session the state shadow stands down (the driver reports its
+ *  own asks), so the row goes in through the public ingress. */
+const askTranscriptQuestion = async (svc: InteractionService) =>
+  (
+    await svc.ask({
+      interaction: {
+        sessionId: S,
+        kind: 'question',
+        payload: {
+          v: 1,
+          questions: [
+            {
+              question: 'Which database?',
+              multiSelect: false,
+              previewLayout: false,
+              options: [{ label: 'Postgres' }, { label: 'SQLite' }],
+            },
+          ],
+        },
+        source: 'hook',
+        answerable: 'keystroke-emulated',
+      },
+    })
+  ).row
+
 describe('InteractionService — synthesis', () => {
   it('a permission prompt produces one durable, enumerable row', async () => {
     const { svc, published } = harness()
@@ -385,14 +411,19 @@ describe('InteractionService — the public ask() ingress', () => {
 })
 
 describe('InteractionService — answering', () => {
-  it('drives the native menu through the existing delivery path', async () => {
-    const { svc, delivered } = harness({ transcript: [ASK_USER_QUESTION] })
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: questionState() })
-    const id = (await svc.listOpen())[0]!.id
+  it('hands the chosen answer to the driver that presses the menu', async () => {
+    const { svc, delivered, answeredThroughContract } = harness({
+      contractRouted: true,
+      structured: true,
+    })
+    const id = (await askTranscriptQuestion(svc)).id
     const outcome = await answerAs(svc, id, 'Postgres')
     expect(outcome).toEqual({ ok: true })
-    // 1-based index, which is what the digit path types.
-    expect(delivered).toEqual(['1'])
+    // The driver presses the menu; the server's text route is not touched.
+    expect(answeredThroughContract).toEqual([
+      { interactionId: id, answer: { kind: 'question', selections: [{ optionIndices: [1] }] } },
+    ])
+    expect(delivered).toEqual([])
     expect(await svc.get(id)).toMatchObject({
       status: 'answered',
       answeredBy: 'human',
@@ -402,14 +433,40 @@ describe('InteractionService — answering', () => {
   })
 
   it('answering twice returns the typed error and delivers once', async () => {
-    const { svc, delivered } = harness({ transcript: [ASK_USER_QUESTION] })
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: questionState() })
-    const id = (await svc.listOpen())[0]!.id
+    const { svc, answeredThroughContract } = harness({ contractRouted: true, structured: true })
+    const id = (await askTranscriptQuestion(svc)).id
     expect(await answerAs(svc, id, 'Postgres')).toEqual({ ok: true })
     expect(await answerAs(svc, id, 'SQLite')).toEqual({ ok: false, reason: 'already-answered' })
     // The whole point: a second delivery on a keystroke-emulated ask types
     // digits at a menu that has already moved.
-    expect(delivered).toEqual(['1'])
+    expect(answeredThroughContract).toHaveLength(1)
+  })
+
+  it('a menu on a session with NO bound driver is refused before the claim (POD-6325)', async () => {
+    // Nothing on the server types at a menu (POD-4279); the text route's menu
+    // arm would answer through the inbox, whose only route is this aggregate
+    // again, and meet its own claim. So the ask is refused untouched.
+    const { svc, delivered, published } = harness({ transcript: [ASK_USER_QUESTION] })
+    await svc.onStateChanged({
+      sessionId: S,
+      prev: undefined,
+      next: state({ phase: 'needs_user', stateSource: 'hook', need: { kind: 'question' } }),
+    })
+    const [row] = await svc.listOpen(S)
+    const announced = published.length
+    for (const text of ['Postgres', 'SQLite']) {
+      // biome-ignore lint/style/noNonNullAssertion: asserted by the read above.
+      expect(await answerAs(svc, row!.id, text)).toEqual({
+        ok: false,
+        reason: 'not-yet-supported',
+        detail: 'this session has no bound driver to answer its menu; answer it in the terminal',
+      })
+    }
+    expect(delivered).toEqual([])
+    // Never claimed: no answered row was announced, and the ask is still open.
+    expect(published).toHaveLength(announced)
+    // biome-ignore lint/style/noNonNullAssertion: asserted by the read above.
+    expect(await svc.get(row!.id)).toMatchObject({ status: 'asked' })
   })
 
   it('REFUSES to answer a permission prompt by keystroke, and leaves it open', async () => {
@@ -526,13 +583,18 @@ describe('InteractionService — answering', () => {
     // question, nothing matched — so nothing was typed, the session is still
     // sitting at the menu, and a card that disappears there is the exact lie
     // this issue exists to prevent.
+    // A login verdict is prose over the text route, which is where a refusal
+    // like this comes from.
     const { svc } = harness({
       delivery: () => ({ ok: false, message: 'session not running' }),
-      transcript: [ASK_USER_QUESTION],
     })
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: questionState() })
+    await svc.onStateChanged({
+      sessionId: S,
+      prev: undefined,
+      next: state({ phase: 'errored', error: { class: 'authentication', retryable: false } }),
+    })
     const id = (await svc.listOpen())[0]!.id
-    const outcome = await answerAs(svc, id, 'Postgres')
+    const outcome = await answerAs(svc, id, 'done')
     expect(outcome).toMatchObject({ ok: false, reason: 'delivery-failed' })
     expect(outcome.detail).toContain('session not running')
     // Still answerable, because nobody has answered it yet.
@@ -1342,15 +1404,9 @@ describe('InteractionService — answering a screen-drawn dialog (POD-2414)', ()
   })
 
   it('a build with NO menu route refuses rather than accepting what it cannot type', async () => {
-    // The honest fallback: without the route wired, the prose gate is asked and
-    // reports that it found no AskUserQuestion to match against — which is
-    // exactly what a screen-drawn dialog produces.
-    const { svc } = harness({
-      delivery: () => ({
-        ok: false,
-        message: 'no pending AskUserQuestion found in the transcript tail',
-      }),
-    })
+    // The honest fallback: without the route wired and with no driver bound,
+    // nothing can press the dialog, so the ask is refused before it is claimed.
+    const { svc, delivered } = harness()
     await svc.onStateChanged({ sessionId: S, prev: undefined, next: dialogState() })
     const [row] = await svc.listOpen(S)
     const outcome = await svc.answer({
@@ -1360,13 +1416,15 @@ describe('InteractionService — answering a screen-drawn dialog (POD-2414)', ()
       answeredBy: 'human',
       principal: PRINCIPAL,
     })
-    expect(outcome).toMatchObject({ ok: false, reason: 'delivery-failed' })
+    expect(outcome).toMatchObject({ ok: false, reason: 'not-yet-supported' })
+    expect(delivered).toEqual([])
     expect(await svc.listOpen(S)).toHaveLength(1)
   })
 
-  it('a TRANSCRIPT-backed question still goes the prose route', async () => {
+  it('a TRANSCRIPT-backed question never takes the screen-read route', async () => {
     // The route is chosen by provenance, and a hook-sourced AskUserQuestion has
-    // a real tool call behind it. Nothing about the established path changes.
+    // a real tool call behind it, so its menu is the driver's to press. With no
+    // driver bound it is refused (POD-6325) — never typed at the screen.
     const { svc, delivered, typedAtMenu } = harness({
       transcript: [ASK_USER_QUESTION],
       nativeMenu: () => ({ ok: true }),
@@ -1378,9 +1436,12 @@ describe('InteractionService — answering a screen-drawn dialog (POD-2414)', ()
     })
     const [row] = await svc.listOpen(S)
     // biome-ignore lint/style/noNonNullAssertion: asserted open above.
-    await answerAs(svc, row!.id, 'Postgres')
+    expect(await answerAs(svc, row!.id, 'Postgres')).toMatchObject({
+      ok: false,
+      reason: 'not-yet-supported',
+    })
     expect(typedAtMenu).toEqual([])
-    expect(delivered).toEqual(['1'])
+    expect(delivered).toEqual([])
   })
 })
 

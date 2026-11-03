@@ -1,7 +1,7 @@
 import { asThreadId, firstAdminMemberId } from '@podium/model'
 import type { AgentObservation } from '@podium/protocol'
-import type { DaemonMessage } from '@podium/protocol/daemon'
-import { describe, expect, it } from 'vitest'
+import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
+import { describe, expect, it, vi } from 'vitest'
 import { createTerminalRuntime, type TerminalHostPorts } from '../../../daemon/src/runtime/host'
 import { SessionRegistry as DaemonSessionRegistry } from '../../../daemon/src/session/registry.js'
 import { driverSlotsOver } from '../../../daemon/src/session/driver-slots.js'
@@ -91,6 +91,16 @@ describe('production terminal answer identity', () => {
       expect(await registry.modules.interactions.listOpen(sessionId)).toEqual([])
       const settled = (await registry.modules.interactions.listForSession(sessionId)).find((row) => row.id === first.id)
       expect(settled).toMatchObject({ status: 'answered', deliveredVia: 'menu', answeredBy: 'human' })
+      // The same answer again (POD-6325): already-answered, and the menu gets
+      // no second set of keys.
+      expect(await dispatchSessionCommand(ctx, 'answerAskUserQuestion', {
+        sessionId, interactionId: first.id, choices: [{ optionIndices: [1], previewLayout: true }],
+      })).toMatchObject({ ok: false, reason: 'already-answered' })
+      expect(await registry.modules.interactions.answer({ id: first.id, text: 'One',
+        principal: inboxPrincipalFromCommand(principal), answeredBy: 'human' }))
+        .toMatchObject({ ok: false, reason: 'already-answered' })
+      await ingress
+      expect(writes).toEqual(['1', '\r'])
       expect(frames.some((f) => f.type === 'runtimeEvent' && f.event.t === 'interaction' && f.event.ev.ev === 'answered' && f.event.ev.id === first.id && f.event.ev.answeredBy === 'human')).toBe(true)
 
       await observe('second')
@@ -159,6 +169,77 @@ describe('production terminal answer identity', () => {
     } finally {
       runtime.dispose()
       await ingress
+      await registry.dispose()
+      await store.close()
+    }
+  })
+
+  /**
+   * A MENU ON A SESSION WITH NO BOUND DRIVER (POD-6325).
+   *
+   * The ask comes from the producer that makes it in production — the state
+   * shadow of a `needs_user` question, hook-sourced so it carries a transcript
+   * card — on a session whose bind named no driver. Since POD-4279 nothing on
+   * the server types at a menu, and the inbox's only answer route is this
+   * aggregate again, so the answer must be refused BEFORE the row is claimed:
+   * the claim used to drop the row out of `listOpen`, and the delivery step
+   * then failed on its own claim ("no authoritative pending question").
+   */
+  it('refuses a menu answer on a driverless session before the claim, and a retry types nothing', async () => {
+    const store = await openTestStore(':memory:')
+    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    const frames: ControlMessage[] = []
+    const askItem = { id: 'tool-ask', role: 'tool' as const, toolName: 'AskUserQuestion', ts: new Date().toISOString(),
+      text: '', toolInputJson: JSON.stringify({ questions: [{ question: 'Pick', options: [{ label: 'One' }, { label: 'Two' }] }] }) }
+    try {
+      await store.machines.upsertMachine({ id: store.hostMachineId, name: 'Host', hostname: 'test',
+        tokenHash: 'test', ownerUserId: firstAdminMemberId(), assignment: { server: true, agentExecution: true } })
+      await registry.gateway.attachDaemon(store.hostMachineId, (msg) => {
+        frames.push(msg)
+        // The synthesis reads the live menu's options from the transcript tail.
+        if (msg.type === 'transcriptRead') {
+          void registry.gateway.routeDaemonFrame(store.hostMachineId, { type: 'transcriptReadResult',
+            requestId: msg.requestId, sessionId: msg.sessionId, items: [askItem], hasMore: false })
+        }
+      })
+      const { sessionId } = await registry.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/project' })
+      // No `driverId`: nothing on the daemon owns this session's menus.
+      await registry.gateway.routeDaemonFrame(store.hostMachineId, { type: 'bind', sessionId,
+        cmd: 'claude', cwd: '/project', agentKind: 'claude-code', geometry: { cols: 80, rows: 24 } })
+      expect(registry.modules.sessions.sessions.get(sessionId)?.hasBoundDriver).toBe(false)
+      const at = new Date().toISOString()
+      await registry.gateway.routeDaemonFrame(store.hostMachineId, { type: 'agentState', sessionId, state: {
+        phase: 'needs_user', since: at, stateObservedAt: at, stateSource: 'hook', nativeSubagentCount: 0,
+        need: { kind: 'question', summary: 'Pick' } } })
+      const opened = async () => {
+        for (let i = 0; i < 200; i++) {
+          const open = await registry.modules.interactions.listOpen(sessionId)
+          if (open.length > 0) return open
+          await new Promise((resolve) => setTimeout(resolve, 5))
+        }
+        throw new Error('the state shadow never opened the ask')
+      }
+      const [row] = await opened()
+      expect(row).toMatchObject({ kind: 'question', source: 'hook', answerable: 'keystroke-emulated', status: 'asked' })
+      const claims = vi.spyOn(store.interactions, 'answer')
+      const principal = userCommandPrincipal(firstAdminMemberId(), 'admin')
+      const sent = frames.length
+      const refused = { ok: false, reason: 'not-yet-supported',
+        detail: 'this session has no bound driver to answer its menu; answer it in the terminal' }
+      // The aggregate's own answer path, and its retry.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect(await registry.modules.interactions.answer({ id: row!.id, text: 'Two',
+          principal: inboxPrincipalFromCommand(principal), answeredBy: 'human' })).toEqual(refused)
+      }
+      // The web client's command, which reaches the same aggregate.
+      expect(await dispatchSessionCommand(await sessionCommandCtx(registry.modules, principal.capability),
+        'answerAskUserQuestion', { sessionId, interactionId: row!.id, choices: [{ optionIndices: [2] }] }))
+        .toMatchObject({ ok: false, reason: 'not-yet-supported' })
+      // Never claimed, still the open ask, and nothing went to the daemon.
+      expect(claims).not.toHaveBeenCalled()
+      expect(await registry.modules.interactions.listOpen(sessionId)).toMatchObject([{ id: row!.id, status: 'asked' }])
+      expect(frames.slice(sent).map((frame) => frame.type)).toEqual([])
+    } finally {
       await registry.dispose()
       await store.close()
     }
