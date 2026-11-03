@@ -35,7 +35,6 @@ import type { Trpc } from '@/app/trpc'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
@@ -454,17 +453,21 @@ const ConnectionEditor = observer(function ConnectionEditor({
         </label>
         {!allRepos && (
           <ul className="ml-6 space-y-1.5">
-            {view.repoPaths.map((path) => (
-              <li key={path}>
-                <Label className="flex items-center gap-2 font-normal text-[13px]">
-                  <Checkbox
-                    checked={picked.has(path)}
-                    onCheckedChange={(on) => toggle(path, on === true)}
-                    aria-label={machinePathBasename(path) || path}
-                  />
+            {view.repoPaths.map((path, i) => (
+              // The checkbox sits BESIDE its label, never inside it: a <label>
+              // wrapping a Base UI checkbox swallows a click on the box itself
+              // (RepoScanResults.tsx has the full story).
+              <li key={path} className="flex items-center gap-2 text-[13px]">
+                <Checkbox
+                  id={`${id}-repo-${i}`}
+                  checked={picked.has(path)}
+                  onCheckedChange={(on) => toggle(path, on === true)}
+                  aria-label={machinePathBasename(path) || path}
+                />
+                <label htmlFor={`${id}-repo-${i}`} className="flex min-w-0 cursor-pointer gap-2">
                   <span>{machinePathBasename(path) || path}</span>
                   <span className="settings-micro truncate">{path}</span>
-                </Label>
+                </label>
               </li>
             ))}
           </ul>
