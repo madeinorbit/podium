@@ -10,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { SessionStore } from '../../store'
 import { openTestStore } from '../../test-support/open-test-store'
 import { expectConstantStatements } from '../../test-support/statement-count'
-import { oauthAdapter, recordKey } from './adapter'
+import { oauthAdapter, recordKey, retainClient } from './adapter'
+import { UNUSED_CLIENT_TTL_S } from './provider'
 
 let store: SessionStore
 let clock: number
@@ -86,6 +87,26 @@ describe('oauthAdapter', () => {
     expect(rawRows().map((r) => r.model)).toEqual(['AuthorizationCode', 'Client'])
   })
 
+  it('[POD-6331] a registered client expires unless it obtained a token', async () => {
+    const clients = adapterFor('Client')
+    await clients.upsert('unused', { client_id: 'unused' })
+    await clients.upsert('used', { client_id: 'used' })
+    const registeredAt = Math.floor(clock / 1000)
+    expect(rawRows().map((r) => r.expires_at)).toEqual([
+      registeredAt + UNUSED_CLIENT_TTL_S,
+      registeredAt + UNUSED_CLIENT_TTL_S,
+    ])
+    await retainClient(store.oauthRecords, 'used')
+    // Retaining twice, or a client that is not stored (CIMD), changes nothing.
+    await retainClient(store.oauthRecords, 'used')
+    await retainClient(store.oauthRecords, 'https://assistant.example/client.json')
+    clock += (UNUSED_CLIENT_TTL_S + 1) * 1000
+    expect(await clients.find('unused')).toBeUndefined()
+    expect(await clients.find('used')).toEqual({ client_id: 'used', jti: 'used' })
+    expect(await store.oauthRecords.deleteExpiredBatch(Math.floor(clock / 1000), 10)).toBe(1)
+    expect(rawRows().map((r) => [r.key, r.expires_at])).toEqual([[recordKey('used'), null]])
+  })
+
   it('destroys one record', async () => {
     const sessions = adapterFor('Session')
     await sessions.upsert('sid', { kind: 'Session', uid: 'u1' }, 60)
@@ -146,6 +167,24 @@ describe('statement counts (server-data rule 8)', () => {
       )
     })
   }
+
+  it('[POD-6331] retainClient runs one statement at any table size', async () => {
+    await expectConstantStatements(
+      {
+        name: 'oauth retain client',
+        setup: async (size) => {
+          const s = await openTestStore(':memory:')
+          const adapter = adapterFor('Client', s)
+          for (let i = 0; i < size; i++) await adapter.upsert(`client-${i}`, {})
+          return { store: s }
+        },
+        target: (f) => f.store,
+        run: (f) => retainClient(f.store.oauthRecords, 'client-0'),
+        teardown: (f) => f.store.close(),
+      },
+      1,
+    )
+  })
 
   it('the janitor batch delete runs one statement at any table size', async () => {
     await expectConstantStatements(
