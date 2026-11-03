@@ -16,7 +16,7 @@ import {
   type IssueId,
   type SessionMeta,
 } from '@podium/model'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { IssueCaller } from '../issues/command-ctx'
 import { senderFromPrincipal } from '../messages/service'
 import { bindingPrincipalFor } from '../sessions/command-plane'
@@ -26,6 +26,9 @@ import { controlSubjectFromCommand } from '../sessions/session-control-policy'
 import { replyMessageId } from './reply-tool'
 import { assistantMcpHarness, mcpClient, TEST_ORIGIN } from './test-support'
 import { ASSISTANT_TOOLS } from './tools'
+
+/** The ledger's message id form (packages/model ids/brands.ts `MessageId`). */
+const MESSAGE_ID = /^msg_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 type Result = {
   isError?: boolean
@@ -98,6 +101,32 @@ async function setup() {
     return node
   }
   const pushesTo = (sessionId: string) => h.pushes.filter((p) => p.sessionId === sessionId)
+  /**
+   * Every call that reaches Podium with the MEMBER's authority: the mail gate
+   * (always under a capability) and issue commands dispatched as a person.
+   * The connection's own commands carry a `connection` principal and are not
+   * counted.
+   */
+  const gateCalls = vi.spyOn(h.messageGate, 'dispatch')
+  const commandCalls = vi.spyOn(h.issueCommands, 'dispatch')
+  const memberCalls = () => [
+    ...gateCalls.mock.calls.map(([capability, , proc, input]) => ({
+      via: 'mail' as const,
+      capability,
+      proc,
+      input: input as Record<string, unknown>,
+    })),
+    ...commandCalls.mock.calls
+      .filter(([caller]) => caller.principal?.kind === 'user' && caller !== operator)
+      .map(([caller, , proc, input]) => ({
+        via: 'issues' as const,
+        capability: caller.capability,
+        proc,
+        input: input as Record<string, unknown>,
+      })),
+  ]
+  /** The audit lines of reply calls. */
+  const replyAudit = () => h.audit.filter((line) => line.tool === 'reply')
   return {
     ...h,
     client,
@@ -112,6 +141,8 @@ async function setup() {
     start,
     deckNode,
     pushesTo,
+    memberCalls,
+    replyAudit,
   }
 }
 
@@ -413,6 +444,8 @@ describe('the review stage (acceptance 5)', () => {
     expect(refusal).toContain(`${TEST_ORIGIN}/`)
     expect(refusal).toContain(task.task)
     expect(h.pushes).toEqual([])
+    // Refused before anything ran with the member's authority (condition 3).
+    expect(h.memberCalls()).toEqual([])
     expect(h.fleetSession('ses_offer')?.offer).toBeDefined()
 
     const sent = await h.ok('reply', {
@@ -448,6 +481,202 @@ describe('scope (acceptance 6)', () => {
       /home issue/,
     )
     expect(h.pushes).toEqual([])
+  })
+})
+
+describe('ask ids are never trusted (condition 1)', () => {
+  it('an offer, interaction or question of ANOTHER task the member owns is refused and nothing is delivered', async () => {
+    const h = await setup()
+    const task = await h.start()
+    const other = await h.start('Another task of the same person.')
+    h.seat('ses_other', other.id, {
+      offer: OFFER,
+      agentState: undefined,
+    })
+    await h.store.interactions.insert({
+      id: 'int_other_plan',
+      sessionId: asSessionId('ses_other'),
+      kind: 'plan-approval',
+      payload: { v: 1, plan: 'Something.', autoAcceptOffered: false },
+      source: 'hook',
+      answerable: 'keystroke-emulated',
+      fingerprint: 'fp-other-plan',
+      askedAt: '2026-11-03T02:01:00.000Z',
+    })
+    await h.op('setNeedsHuman', { id: other.id, question: 'Go?', askedBy: 'ses_other' })
+    const otherAsks: Array<{ id: string }> = (await h.ok('get_task', { task: other.task })).asks
+    expect(otherAsks.map((a) => a.id.split(':')[0]).sort()).toEqual([
+      'interaction',
+      'needs-human',
+      'offer',
+    ])
+    // Each of the other task's own ask ids, aimed at this task.
+    for (const ask of otherAsks) {
+      const option = ask.id.startsWith('offer:') ? 'Merge' : 'yes'
+      expect(
+        await h.refused('reply', { task: task.task, choice: { askId: ask.id, option } }),
+      ).toMatch(/is not one of .*'s asks\. Nothing was sent/)
+    }
+    expect(h.pushes).toEqual([])
+    expect(h.memberCalls()).toEqual([])
+    expect(h.deliverAnswer).not.toHaveBeenCalled()
+    expect(h.fleetSession('ses_other')?.offer).toBeDefined()
+    expect((await h.interactions.get('int_other_plan'))?.status).toBe('asked')
+    expect((await h.op('get', { id: other.id })).needsHuman).toBe(true)
+  })
+})
+
+describe("the member's authority (condition 2)", () => {
+  it('reaches Podium only through the three operations, on the admitted task and its seats', async () => {
+    const h = await setup()
+    const task = await h.start()
+    const outside = await h.op('create', { repoPath: '/r', title: 'Outside', startNow: false })
+    h.seat('ses_offer', task.id, { offer: OFFER })
+    h.seat('ses_plan', task.id)
+    await h.store.interactions.insert({
+      id: 'int_plan',
+      sessionId: asSessionId('ses_plan'),
+      kind: 'plan-approval',
+      payload: { v: 1, plan: 'Plan.', autoAcceptOffered: false },
+      source: 'hook',
+      answerable: 'keystroke-emulated',
+      fingerprint: 'fp-plan',
+      askedAt: '2026-11-03T02:01:00.000Z',
+    })
+    h.seat('ses_q', task.id)
+    await h.op('setNeedsHuman', { id: task.id, question: 'Ship?', askedBy: 'ses_q' })
+    const asks: Array<{ id: string; kind: string }> = (await h.ok('get_task', { task: task.task }))
+      .asks
+
+    // Refusals first: none of them may reach Podium as the member.
+    await h.refused('reply', { task: outside.displayRef, text: 'Hello.' })
+    await h.refused('reply', {
+      task: task.task,
+      choice: { askId: 'offer:ses_offer@2020-01-01T00:00:00Z', option: 'Merge' },
+    })
+    await h.refused('reply', {
+      task: task.task,
+      choice: { askId: `offer:ses_offer@${OFFER_AT}`, option: 'Nope' },
+    })
+    await h.refused('reply', {
+      task: task.task,
+      choice: { askId: 'offer:ses_nobody@x', option: '1' },
+    })
+    await h.refused('reply', { task: task.task, choice: { askId: 'bogus', option: '1' } })
+    expect(h.memberCalls()).toEqual([])
+
+    // Then one of each operation.
+    for (const ask of asks) {
+      await h.ok('reply', {
+        task: task.task,
+        choice: { askId: ask.id, option: ask.kind === 'offer' ? 'Merge' : 'yes' },
+      })
+    }
+    await h.ok('reply', { task: task.task, text: 'Also add tests.' })
+
+    const resolved = await h.connections.resolvePrincipal(h.connection.id as AssistantConnectionId)
+    if (!resolved.ok) throw new Error(resolved.message)
+    const member = resolved.principal.memberCapability
+    const calls = h.memberCalls()
+    // The offer and the text through the mail gate; the needs-human answer
+    // through issues.answerQuestion (whose text fallback is that command's own
+    // send). The interaction is answered by the web's own handler, which holds
+    // no capability at all.
+    expect(calls.map((c) => `${c.via}:${c.proc}`).sort()).toEqual([
+      'issues:answerQuestion',
+      'mail:send',
+      'mail:send',
+    ])
+    for (const call of calls) expect(call.capability).toEqual(member)
+    const targets = calls.map((c) => (c.via === 'mail' ? c.input.to : c.input.id)).sort()
+    expect(targets).toEqual(['ses_offer', task.id, task.id].sort())
+  })
+})
+
+describe('the requestId is scoped by connection (condition 4)', () => {
+  it('hashes (connection, requestId) into the ledger id form', () => {
+    const a = replyMessageId('acn_a', 'same')
+    expect(a).toMatch(MESSAGE_ID)
+    expect(replyMessageId('acn_a', 'same')).toBe(a)
+    expect(replyMessageId('acn_b', 'same')).not.toBe(a)
+    expect(replyMessageId('acn_a', 'other')).not.toBe(a)
+  })
+
+  it('two connections of one person sending under the same requestId are two messages', async () => {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_a', task.id)
+    // A second assistant (another OAuth client) for the same person.
+    const token = await h.self.mint(h.admin, {
+      claims: { client_id: 'https://claude.ai/oauth/client.json', client_name: 'Claude' },
+    })
+    const second = await mcpClient(h.fetch, token, 'legacy')
+    const line = (await second.callTool({
+      name: 'start_task',
+      arguments: { repo: '/r', instructions: 'Second assistant task.' },
+    })) as Result
+    const otherTask = line.structuredContent?.task as string
+    const otherId = (await h.op('get', { id: otherTask })).id as string
+    h.seat('ses_b', otherId)
+
+    const first = await h.ok('reply', { task: task.task, text: 'One.', requestId: 'same' })
+    const otherReply = (await second.callTool({
+      name: 'reply',
+      arguments: { task: otherTask, text: 'Two.', requestId: 'same' },
+    })) as Result
+    expect(otherReply.isError).toBeFalsy()
+    expect(otherReply.structuredContent?.delivered.messageId).not.toBe(first.delivered.messageId)
+    expect(h.pushesTo('ses_a').map((p) => p.text)).toEqual(['One.\n\n(via ChatGPT)'])
+    expect(h.pushesTo('ses_b').map((p) => p.text)).toEqual(['Two.\n\n(via Claude)'])
+  })
+})
+
+describe('the audit line (condition 5)', () => {
+  it('records connection, tool, task, ask id and result for every reply', async () => {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_offer', task.id, { offer: OFFER })
+    const askId = `offer:ses_offer@${OFFER_AT}`
+    await h.ok('reply', { task: task.task, choice: { askId, option: 'Merge' } })
+    await h.ok('reply', { task: task.task, choice: { askId, option: 'Merge' } })
+    await h.refused('reply', { task: task.task, choice: { askId: 'offer:bogus', option: '1' } })
+    await h.ok('reply', { task: task.task, text: 'Hi.' })
+    const outside = await h.op('create', { repoPath: '/r', title: 'Outside', startNow: false })
+    await h.refused('reply', { task: outside.displayRef, text: 'Hi.' })
+
+    const base = { connection: h.connection.id, tool: 'reply', member: h.admin }
+    expect(h.replyAudit()).toEqual([
+      expect.objectContaining({
+        ...base,
+        task: task.id,
+        ask: askId,
+        result: 'delivered',
+        outcome: 'ok',
+      }),
+      expect.objectContaining({
+        ...base,
+        task: task.id,
+        ask: askId,
+        result: 'already-answered',
+        outcome: 'ok',
+      }),
+      expect.objectContaining({
+        ...base,
+        task: task.id,
+        ask: 'offer:bogus',
+        result: 'refused',
+        outcome: 'tool-error',
+      }),
+      expect.objectContaining({ ...base, task: task.id, result: 'delivered', outcome: 'ok' }),
+      expect.objectContaining({
+        ...base,
+        task: outside.displayRef,
+        result: 'refused',
+        outcome: 'tool-error',
+      }),
+    ])
+    // Free text names no ask.
+    expect(h.replyAudit()[3]?.ask).toBeUndefined()
   })
 })
 

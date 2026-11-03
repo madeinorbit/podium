@@ -62,6 +62,8 @@ export interface AssistantToolContext {
   issueCommand(proc: string, input: unknown): Promise<unknown>
   /** Name the task this call acted on, for the audit line. */
   noteTask(taskId: string): void
+  /** Record a steering call's ask and result on the audit line (`reply`). */
+  noteSteering(note: { ask?: string; result?: 'delivered' | 'already-answered' | 'refused' }): void
   /** This server's public origin, for links into Podium. */
   readonly origin: string
   readonly reads: AssistantReads

@@ -31,7 +31,7 @@
 
 import { createHash } from 'node:crypto'
 import type { CallToolResult, JsonSchemaType } from '@modelcontextprotocol/server'
-import { asIssueId, asSessionId } from '@podium/model'
+import { asIssueId } from '@podium/model'
 import {
   asksOf,
   isClosed,
@@ -115,6 +115,7 @@ async function answer(
   delivered: Delivered,
   note: string,
 ): Promise<CallToolResult> {
+  ctx.noteSteering({ result: outcome })
   const state = await taskState(ctx, report.id)
   const ref = report.displayRef
   const structured = {
@@ -146,10 +147,20 @@ function pickAction<T extends { label: string }>(actions: readonly T[], option: 
   )
 }
 
-/** The sessions the deck seats on this task, plus the issue's own members. */
-function sessionsOf(report: TaskReport, seats: readonly string[]): Set<string> {
-  return new Set([...seats, ...(report.sessions ?? []).map((s) => String(s.sessionId))])
+/**
+ * The sessions the deck seats on THIS task right now. Every session an ask
+ * names is checked against this set and never taken from the caller: an id from
+ * another task, even one the member owns, is not this task's ask.
+ */
+async function seatsOf(ctx: AssistantToolContext, report: TaskReport) {
+  const state = await taskState(ctx, report.id)
+  return { state, seats: state.node.sessions.map((s) => s.sessionId) }
 }
+
+const notThisTasksAsk = (askId: string, report: TaskReport): ToolRefusal =>
+  new ToolRefusal(
+    `${askId} is not one of ${report.displayRef}'s asks. Nothing was sent. Call get_task for its current asks.`,
+  )
 
 async function replyToOffer(
   ctx: AssistantToolContext,
@@ -160,15 +171,12 @@ async function replyToOffer(
   input: string | undefined,
   messageId: string | undefined,
 ): Promise<CallToolResult> {
-  const state = await taskState(ctx, report.id)
-  const seats = state.node.sessions.map((s) => String(s.sessionId))
-  if (!seats.includes(ask.sessionId)) {
-    throw new ToolRefusal(
-      `${askId} is not one of ${report.displayRef}'s asks. Call get_task for its current asks.`,
-    )
-  }
+  const { state, seats } = await seatsOf(ctx, report)
+  // The target is the deck's own seat, never the caller's string.
+  const seat = seats.find((id) => String(id) === ask.sessionId)
+  if (!seat) throw notThisTasksAsk(askId, report)
   const current = (await asksOf(ctx, report, state.node)).find(
-    (a) => a.kind === 'offer' && a.sessionId === ask.sessionId,
+    (a) => a.kind === 'offer' && a.sessionId === String(seat),
   )
   if (!current) {
     return await answer(
@@ -202,7 +210,7 @@ async function replyToOffer(
   }
   const body = action.input ? composeOfferPrompt(action.prompt, input ?? '') : action.prompt
   const sent = await ctx.steering.sendAsPerson(ctx.principal, {
-    to: { kind: 'session', sessionId: asSessionId(ask.sessionId) },
+    to: { kind: 'session', sessionId: seat },
     body,
     ...(messageId ? { messageId } : {}),
   })
@@ -227,13 +235,11 @@ async function replyToInteraction(
   ask: Extract<ParsedAsk, { kind: 'interaction' }>,
   option: string,
 ): Promise<CallToolResult> {
-  const state = await taskState(ctx, report.id)
+  const { seats } = await seatsOf(ctx, report)
   const row = await ctx.reads.interaction(ask.id)
-  const seats = state.node.sessions.map((s) => String(s.sessionId))
-  if (!row || !sessionsOf(report, seats).has(String(row.sessionId))) {
-    throw new ToolRefusal(
-      `${askId} is not one of ${report.displayRef}'s asks. Call get_task for its current asks.`,
-    )
+  // It must belong to a session the deck seats on this task.
+  if (!row || !seats.some((id) => String(id) === String(row.sessionId))) {
+    throw notThisTasksAsk(askId, report)
   }
   const done = { kind: 'interaction' as const, askId, messageId: null, disposition: null }
   if (row.status !== 'asked') {
@@ -245,7 +251,7 @@ async function replyToInteraction(
       'that question was already answered. Nothing was sent.',
     )
   }
-  const result = await ctx.steering.answerInteraction(ctx.principal, { id: ask.id, text: option })
+  const result = await ctx.steering.answerInteraction(ctx.principal, { id: row.id, text: option })
   if (result.ok) {
     return await answer(ctx, report, 'delivered', done, `answered "${option.trim()}".`)
   }
@@ -272,11 +278,7 @@ async function replyToNeedsHuman(
   ask: Extract<ParsedAsk, { kind: 'needs-human' }>,
   option: string,
 ): Promise<CallToolResult> {
-  if (ask.issueId !== report.id) {
-    throw new ToolRefusal(
-      `${askId} is not one of ${report.displayRef}'s asks. Call get_task for its current asks.`,
-    )
-  }
+  if (ask.issueId !== report.id) throw notThisTasksAsk(askId, report)
   const done = { kind: 'needs-human' as const, askId, messageId: null, disposition: null }
   if (!report.needsHuman) {
     return await answer(
@@ -410,59 +412,80 @@ const replyTool: AssistantTool = {
     openWorldHint: false,
   },
   async run(args, ctx) {
-    const report = await readTask(ctx, String(args.task ?? ''))
-    const text = typeof args.text === 'string' ? args.text : undefined
-    const choice = (args.choice ?? undefined) as
-      | { askId: string; option: string; input?: string }
-      | undefined
-    if (text !== undefined && choice !== undefined) {
-      throw new ToolRefusal('Pass either text or choice, not both.')
-    }
-    if (text === undefined && choice === undefined) {
-      throw new ToolRefusal(
-        "Pass text (new instructions) or choice (an answer to one of get_task's asks).",
-      )
-    }
-    if (isClosed(report)) {
-      throw new ToolRefusal(
-        `${report.displayRef} is closed; there is nothing to steer. Start a new task instead.`,
-      )
-    }
-    const requestId = typeof args.requestId === 'string' ? args.requestId : undefined
-    const messageId = requestId ? replyMessageId(ctx.connection.id, requestId) : undefined
-    if (text !== undefined) {
-      if (!text.trim()) throw new ToolRefusal('The text is empty.')
-      return await sendText(ctx, report, text, messageId)
-    }
-    const picked = choice as { askId: string; option: string; input?: string }
-    if (report.stage === 'review') {
-      throw new ToolRefusal(
-        `${report.displayRef} is in review: whether it lands is the person's decision, so its offer is answered in Podium, not here. Open ${issueUrl(ctx, report.displayRef)} to approve it. To send it back instead, reply with text.`,
-      )
-    }
-    const ask = parseAskId(picked.askId)
-    if (ask.kind !== 'offer' && picked.input !== undefined) {
-      throw new ToolRefusal(
-        'choice.input is only for an offer action that takes input; put the answer in choice.option.',
-      )
-    }
-    switch (ask.kind) {
-      case 'offer':
-        return await replyToOffer(
-          ctx,
-          report,
-          picked.askId,
-          ask,
-          picked.option,
-          picked.input,
-          messageId,
-        )
-      case 'interaction':
-        return await replyToInteraction(ctx, report, picked.askId, ask, picked.option)
-      case 'needs-human':
-        return await replyToNeedsHuman(ctx, report, picked.askId, ask, picked.option)
+    const named = (args.choice ?? undefined) as { askId?: unknown } | undefined
+    if (typeof named?.askId === 'string') ctx.noteSteering({ ask: named.askId })
+    try {
+      return await steer(args, ctx)
+    } catch (error) {
+      // The audit line says a refused reply was refused, whatever refused it.
+      ctx.noteSteering({ result: 'refused' })
+      throw error
     }
   },
+}
+
+/**
+ * One reply. The order is the guard: the task is reached as the connection
+ * first; nothing the member may do happens before the review rule and the
+ * ask's own checks have passed, and every target handed to the steering port
+ * is re-derived here from the task (its id, its deck seats), never the caller's.
+ */
+async function steer(
+  args: Record<string, unknown>,
+  ctx: AssistantToolContext,
+): Promise<CallToolResult> {
+  const report = await readTask(ctx, String(args.task ?? ''))
+  const text = typeof args.text === 'string' ? args.text : undefined
+  const choice = (args.choice ?? undefined) as
+    | { askId: string; option: string; input?: string }
+    | undefined
+  if (text !== undefined && choice !== undefined) {
+    throw new ToolRefusal('Pass either text or choice, not both.')
+  }
+  if (text === undefined && choice === undefined) {
+    throw new ToolRefusal(
+      "Pass text (new instructions) or choice (an answer to one of get_task's asks).",
+    )
+  }
+  if (isClosed(report)) {
+    throw new ToolRefusal(
+      `${report.displayRef} is closed; there is nothing to steer. Start a new task instead.`,
+    )
+  }
+  const requestId = typeof args.requestId === 'string' ? args.requestId : undefined
+  const messageId = requestId ? replyMessageId(ctx.connection.id, requestId) : undefined
+  if (text !== undefined) {
+    if (!text.trim()) throw new ToolRefusal('The text is empty.')
+    return await sendText(ctx, report, text, messageId)
+  }
+  const picked = choice as { askId: string; option: string; input?: string }
+  if (report.stage === 'review') {
+    throw new ToolRefusal(
+      `${report.displayRef} is in review: whether it lands is the person's decision, so its offer is answered in Podium, not here. Open ${issueUrl(ctx, report.displayRef)} to approve it. To send it back instead, reply with text.`,
+    )
+  }
+  const ask = parseAskId(picked.askId)
+  if (ask.kind !== 'offer' && picked.input !== undefined) {
+    throw new ToolRefusal(
+      'choice.input is only for an offer action that takes input; put the answer in choice.option.',
+    )
+  }
+  switch (ask.kind) {
+    case 'offer':
+      return await replyToOffer(
+        ctx,
+        report,
+        picked.askId,
+        ask,
+        picked.option,
+        picked.input,
+        messageId,
+      )
+    case 'interaction':
+      return await replyToInteraction(ctx, report, picked.askId, ask, picked.option)
+    case 'needs-human':
+      return await replyToNeedsHuman(ctx, report, picked.askId, ask, picked.option)
+  }
 }
 
 export const REPLY_TOOL: AssistantTool = replyTool

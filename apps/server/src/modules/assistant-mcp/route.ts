@@ -110,6 +110,10 @@ export interface AssistantAuditLine {
   method?: string
   tool?: string
   task?: string
+  /** The ask a steering call named (`reply`'s choice.askId), as given. */
+  ask?: string
+  /** What a steering call did: `delivered`, `already-answered` or `refused`. */
+  result?: string
   connection?: string
   member?: string
   client?: string
@@ -253,21 +257,95 @@ function jsonRpcError(
   )
 }
 
+/** The outcome word for one JSON-RPC response message. */
+function messageOutcome(body: unknown): string {
+  const message = body as { error?: { code?: number }; result?: { isError?: boolean } } | null
+  if (message?.error) return `error:${message.error.code ?? 'unknown'}`
+  if (message?.result?.isError) return 'tool-error'
+  return 'ok'
+}
+
 /** The outcome word for a response the MCP handler produced. */
 async function handledOutcome(response: Response): Promise<string> {
   if (response.status >= 400) return `error:http-${response.status}`
   if (!(response.headers.get('content-type') ?? '').includes('application/json')) return 'ok'
   try {
-    const body = (await response.clone().json()) as {
-      error?: { code?: number }
-      result?: { isError?: boolean }
-    }
-    if (body?.error) return `error:${body.error.code ?? 'unknown'}`
-    if (body?.result?.isError) return 'tool-error'
+    return messageOutcome(await response.clone().json())
   } catch {
     // not one JSON-RPC message: leave it as served
   }
   return 'ok'
+}
+
+/** Read at most this much of a streamed answer for its outcome word. */
+const SSE_OUTCOME_MAX_BYTES = 1024 * 1024
+
+/** The outcome word of a streamed (SSE) answer: its last JSON-RPC message's. */
+function streamedOutcome(text: string): string {
+  let outcome = 'ok'
+  for (const line of text.split('\n')) {
+    if (!line.startsWith('data:')) continue
+    try {
+      outcome = messageOutcome(JSON.parse(line.slice(5)))
+    } catch {
+      // a data line that is not JSON is not a JSON-RPC message
+    }
+  }
+  return outcome
+}
+
+/**
+ * THE AUDIT LINE OF A STREAMED ANSWER IS WRITTEN WHEN THE STREAM ENDS (POD-6316).
+ *
+ * A 2025-11-25 client accepts `text/event-stream`, and the SDK then answers
+ * with a stream whose tool call runs while the body is read: the Response
+ * exists before the tool has run. Writing the line on the Response alone left
+ * out what the tool noted (the task, a steering call's ask and result) and read
+ * every tool error as `ok`. So the body is passed through unchanged and the
+ * line is written once it ends, or once the client cancels it.
+ */
+function auditWhenStreamEnds(response: Response, write: (outcome: string) => void): Response {
+  const body = response.body
+  if (!body) {
+    write('ok')
+    return response
+  }
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let seen = ''
+  let written = false
+  const once = (outcome: string) => {
+    if (written) return
+    written = true
+    write(outcome)
+  }
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const chunk = await reader.read()
+        if (chunk.done) {
+          once(streamedOutcome(seen))
+          controller.close()
+          return
+        }
+        if (seen.length < SSE_OUTCOME_MAX_BYTES)
+          seen += decoder.decode(chunk.value, { stream: true })
+        controller.enqueue(chunk.value)
+      } catch (error) {
+        once('error:stream')
+        controller.error(error)
+      }
+    },
+    async cancel(reason) {
+      once('cancelled')
+      await reader.cancel(reason)
+    },
+  })
+  return new Response(stream, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  })
 }
 
 export function registerAssistantMcpRoute(app: Hono, deps: AssistantMcpRouteDeps): void {
@@ -524,6 +602,10 @@ export function registerAssistantMcpRoute(app: Hono, deps: AssistantMcpRouteDeps
       noteTask: (taskId) => {
         line.task = taskId
       },
+      noteSteering: (note) => {
+        if (note.ask !== undefined) line.ask = note.ask.slice(0, 200)
+        if (note.result !== undefined) line.result = note.result
+      },
       origin,
       reads: deps.reads,
       steering: deps.steering,
@@ -540,10 +622,22 @@ export function registerAssistantMcpRoute(app: Hono, deps: AssistantMcpRouteDeps
       return finish('error:internal', jsonRpcError(facts.id, -32603, 'Internal error', 500))
     }
     await deps.connections.touchLastUsed(connection.id)
-    if (!line.task && facts.args) {
-      const task = facts.args.taskId ?? facts.args.task_id ?? facts.args.issueId
+    /** The task the call named, when the tool noted none (it was refused first). */
+    const fillTask = () => {
+      if (line.task || !facts.args) return
+      const task = facts.args.task ?? facts.args.taskId ?? facts.args.task_id ?? facts.args.issueId
       if (typeof task === 'string') line.task = task.slice(0, 64)
     }
+    if (
+      response.status < 400 &&
+      (response.headers.get('content-type') ?? '').includes('text/event-stream')
+    ) {
+      return auditWhenStreamEnds(response, (outcome) => {
+        fillTask()
+        audit({ ...line, outcome, status: response.status, ms: now() - started })
+      })
+    }
+    fillTask()
     return finish(await handledOutcome(response), response)
   })
 }
