@@ -96,6 +96,27 @@ and its RFC 9728 metadata (`/.well-known/oauth-protected-resource/assistant/mcp`
 answer 404 until a public URL is set. Changing the URL invalidates every
 assistant's token. The route is `apps/server/src/modules/assistant-mcp/`.
 
+**The access-token contract** (`token.ts`), for this server's own issuer and for
+any issuer a composition adds (Podium Cloud). The token is a JWT with header
+`typ: at+jwt`, signed ES256 or EdDSA by a key in the issuer's JWKS. It carries
+`iss` (a trusted issuer), `aud` (the `/assistant/mcp` URL), `sub`, `client_id`,
+scope `podium.tasks`, `exp` and `iat` (at most an hour old; 30 s clock skew is
+tolerated), and optionally `client_name` and `jti`. Cloud adds `podium_ws`, the
+workspace id.
+
+`podium_connection` binds a token to the Podium connection its consent made
+(the connection id, a string). A bound token is served only through that
+connection, and only while it exists, belongs to the token's member and client,
+and is not revoked; it never creates a connection. This server's own issuer
+binds every access token, at code exchange and at refresh, to the active
+connection that Allow created. A token without the claim may create the
+connection on first use, but only while the member has never revoked a
+connection for that client. Without a binding, a token minted before the revoke
+cannot be told apart from one minted after it, and `iat` is not accepted as
+proof, because a clock that runs ahead makes an old token look new. So an issuer
+that does not bind its tokens cannot reconnect a client after a revoke. Such an
+issuer must emit `podium_connection`.
+
 An assistant's tasks are sub-issues of its connection's home issue. The tools
 are `list_repos`, `start_task`, `list_tasks`, `get_task` and `stop_task`
 (`task-tools.ts`). They report Podium's own task word and stage from the deck,

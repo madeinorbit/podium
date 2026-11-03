@@ -1,4 +1,4 @@
-import { asUserId, newMemberId, userIdFromMemberId, type UserRole } from '@podium/model'
+import { asUserId, newMemberId, type UserRole, userIdFromMemberId } from '@podium/model'
 import { MemberInvites } from './member-invites'
 import type { AssistantIssuerSeam } from './modules/assistant-mcp/route'
 import type { UsersRepository } from './store/users'
@@ -19,9 +19,7 @@ export function createPluginAuth(users: UsersRepository) {
   const invites = new MemberInvites(users)
   return {
     /** Renew external sessions only where the response can deliver provider cookies. */
-    sessionResponseHeaders: undefined as
-      | ((request: Request) => Promise<Headers>)
-      | undefined,
+    sessionResponseHeaders: undefined as ((request: Request) => Promise<Headers>) | undefined,
     principalSource: undefined as
       | ((request: PrincipalRequest) => Promise<Principal | null>)
       | undefined,
@@ -61,6 +59,12 @@ export function createPluginAuth(users: UsersRepository) {
      * authorization server off (POD-6326): /oauth/* and both authorization-server
      * metadata documents then 404, so a hosted workspace has one sign-in only.
      * Read on every request.
+     *
+     * Revocation (POD-6327): a token carrying `podium_connection` (the id of the
+     * connection its consent made) reaches only that live connection. A token
+     * without it may make the connection on first use, but never again after the
+     * member revoked one for that client, so an issuer that cannot bind its
+     * tokens cannot reconnect a revoked client (docs/configuration.md).
      */
     assistant: { issuers: [], trustSelfIssuer: true } as AssistantIssuerSeam,
     async createMemberForAccount(
