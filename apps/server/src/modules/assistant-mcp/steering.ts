@@ -28,6 +28,15 @@
  * instead these three operations, and only these, run as the person the
  * connection acts for, after the tool has reached the task through the guard.
  * Nothing else in the assistant MCP holds the member's authority.
+ *
+ * EACH ONE IS FIRST A WRITE BY THE CONNECTION (POD-6328). Reaching the task is
+ * a read, and a read is allowed outside the repo allowlist; steering it is not.
+ * So every operation names its task and passes the connection guard's write
+ * path on it ({@link AssistantSteeringDeps.issueCommands} `guardWrite`) before
+ * the member's call: the subtree, the home issue, the member's current rights
+ * and the current repo allowlist, the same decision `stop_task` gets. The
+ * principal is resolved live for each request, so a repo removed from the
+ * connection refuses the next reply.
  */
 
 import type { Capability, IssueId, SessionId } from '@podium/model'
@@ -55,17 +64,17 @@ export interface AssistantSteering {
   /** The member's own message to a session or an issue (`mail.send`). */
   sendAsPerson(
     principal: ConnectionCommandPrincipal,
-    input: { to: PersonSendTarget; body: string; messageId?: string },
+    input: { task: IssueId; to: PersonSendTarget; body: string; messageId?: string },
   ): Promise<PersonSendOutcome>
   /** Answer a pending interaction exactly as the web's answer does. */
   answerInteraction(
     principal: ConnectionCommandPrincipal,
-    input: { id: string; text: string },
+    input: { task: IssueId; id: string; text: string },
   ): Promise<InteractionAnswerResult>
   /** `issues.answerQuestion` as the member: answer the task's needs-human question. */
   answerQuestion(
     principal: ConnectionCommandPrincipal,
-    input: { issueId: IssueId; answer: string },
+    input: { task: IssueId; answer: string },
   ): Promise<unknown>
 }
 
@@ -83,6 +92,8 @@ export interface AssistantSteeringDeps {
   interactions: Pick<InteractionService, 'answer'>
   issueCommands: {
     dispatch(caller: IssueCaller, router: string, proc: string, input: unknown): Promise<unknown>
+    /** The guard's write decision on an issue, no command run (dispatcher.ts). */
+    guardWrite(caller: IssueCaller, name: string, target: string): Promise<void>
   }
 }
 
@@ -92,8 +103,16 @@ function memberOf(principal: ConnectionCommandPrincipal): UserCommandPrincipal {
 }
 
 export function assistantSteering(deps: AssistantSteeringDeps): AssistantSteering {
+  /** The connection's write on the task, decided before any member call. */
+  const writeTask = async (principal: ConnectionCommandPrincipal, task: IssueId) =>
+    await deps.issueCommands.guardWrite(
+      { capability: principal.capability, principal },
+      'reply',
+      task,
+    )
   return {
     async sendAsPerson(principal, input) {
+      await writeTask(principal, input.task)
       const member = memberOf(principal)
       // The chat send's own shape (command-plane.ts substrateSend): next-turn,
       // and `wake` so a parked session is resumed (sendText upgrades its `wait`
@@ -115,7 +134,8 @@ export function assistantSteering(deps: AssistantSteeringDeps): AssistantSteerin
       return outcome
     },
 
-    async answerInteraction(_principal, input) {
+    async answerInteraction(principal, input) {
+      await writeTask(principal, input.task)
       const outcome = (await INTERACTION_COMMANDS_TRPC.answer.handler(
         deps.interactions as InteractionService,
         { id: input.id, text: input.text },
@@ -124,12 +144,13 @@ export function assistantSteering(deps: AssistantSteeringDeps): AssistantSteerin
     },
 
     async answerQuestion(principal, input) {
+      await writeTask(principal, input.task)
       const member = memberOf(principal)
       return await deps.issueCommands.dispatch(
         { capability: member.capability, principal: member },
         'issues',
         'answerQuestion',
-        { id: input.issueId, answer: input.answer },
+        { id: input.task, answer: input.answer },
       )
     },
   }

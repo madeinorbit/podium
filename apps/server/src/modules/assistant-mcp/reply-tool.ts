@@ -25,8 +25,11 @@
  *
  * SCOPE is the connection guard's: the task is read with `issues.get` as the
  * connection first, so a ref outside the home issue's subtree is refused before
- * anything is sent. IDEMPOTENCY is the message ledger's: a `requestId` becomes
- * the message's own id, and a repeat under it is the same message (POD-4763).
+ * anything is sent, and every form is then decided as a WRITE on the task by
+ * the steering port before the member's call, so the connection's current repo
+ * allowlist and the member's write rights hold for replies too (POD-6328).
+ * IDEMPOTENCY is the message ledger's: a `requestId` becomes the message's own
+ * id, and a repeat under it is the same message (POD-4763).
  */
 
 import { createHash } from 'node:crypto'
@@ -210,6 +213,7 @@ async function replyToOffer(
   }
   const body = action.input ? composeOfferPrompt(action.prompt, input ?? '') : action.prompt
   const sent = await ctx.steering.sendAsPerson(ctx.principal, {
+    task: asIssueId(report.id),
     to: { kind: 'session', sessionId: seat },
     body,
     ...(messageId ? { messageId } : {}),
@@ -251,7 +255,11 @@ async function replyToInteraction(
       'that question was already answered. Nothing was sent.',
     )
   }
-  const result = await ctx.steering.answerInteraction(ctx.principal, { id: row.id, text: option })
+  const result = await ctx.steering.answerInteraction(ctx.principal, {
+    task: asIssueId(report.id),
+    id: row.id,
+    text: option,
+  })
   if (result.ok) {
     return await answer(ctx, report, 'delivered', done, `answered "${option.trim()}".`)
   }
@@ -295,7 +303,7 @@ async function replyToNeedsHuman(
     )
   }
   await ctx.steering.answerQuestion(ctx.principal, {
-    issueId: asIssueId(report.id),
+    task: asIssueId(report.id),
     answer: option.trim(),
   })
   return await answer(ctx, report, 'delivered', done, `answered "${option.trim()}".`)
@@ -308,6 +316,7 @@ async function sendText(
   messageId: string | undefined,
 ): Promise<CallToolResult> {
   const sent = await ctx.steering.sendAsPerson(ctx.principal, {
+    task: asIssueId(report.id),
     to: { kind: 'issue', issueId: asIssueId(report.id) },
     body: labelledText(text, ctx.connection.clientName),
     ...(messageId ? { messageId } : {}),

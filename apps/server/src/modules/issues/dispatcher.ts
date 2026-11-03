@@ -18,6 +18,7 @@
 import { ISSUE_COMMAND_NAMES, type IssueContractName } from '@podium/commands'
 import type { IssueProc, IssueTrpc } from '@podium/issue-client'
 import { spawnedByParentSessionId } from '@podium/model'
+import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
 import { resolvePrincipalAsync } from '../../command-principal'
 import type { Capability } from '../../issue-authz'
@@ -72,6 +73,30 @@ export class IssueCommandDispatcher {
         currentRevision: async () => (await this.deps.issues.reports.getMeta(issue.id))?.revision,
       },
       execute,
+    )
+  }
+
+  /**
+   * The guard's WRITE decision on one existing issue, with no command run
+   * (POD-6328). An assistant connection's `reply` acts on its task through the
+   * member's own paths (assistant-mcp/steering.ts), which no issue command
+   * guards as the connection; this decides that act as what it is, a write to
+   * the task by `caller`, with the checks a write command on it gets (for a
+   * connection: subtree, home issue, the member's current rights, the current
+   * repo allowlist). A target that no longer exists is refused here, since no
+   * command will run to answer it.
+   */
+  async guardWrite(caller: IssueCaller, name: string, target: string): Promise<void> {
+    const access = commandAccess(this.deps.issues)
+    if (!(await access.has(target))) {
+      throw new TRPCError({ code: 'NOT_FOUND', message: `unknown issue ${target}` })
+    }
+    await guardIssueCommand(
+      caller,
+      access,
+      name,
+      { kind: 'mutation', action: 'write', target: () => target },
+      {},
     )
   }
 

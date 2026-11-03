@@ -526,9 +526,9 @@ describe("the connection's repo policy holds for every reply form (POD-6328)", (
       const { h, task, asks, interactionAnswers } = await narrowed(repos)
       expect(await h.refused('stop_task', { task: task.task })).toMatch(/may not use/)
 
-      expect(
-        await h.refused('reply', { task: task.task, text: 'Run another command.' }),
-      ).toMatch(/may not use/)
+      expect(await h.refused('reply', { task: task.task, text: 'Run another command.' })).toMatch(
+        /may not use/,
+      )
       for (const ask of asks) {
         const option = ask.kind === 'offer' ? 'Merge' : 'yes'
         expect(
