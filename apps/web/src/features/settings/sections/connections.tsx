@@ -35,6 +35,7 @@ import type { Trpc } from '@/app/trpc'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
@@ -410,7 +411,7 @@ const ConnectionEditor = observer(function ConnectionEditor({
   )
   const [profile, setProfile] = useState(connection.agentProfileId ?? DEFAULT_PROFILE)
   const id = useId()
-  const ref = useRef<HTMLDivElement>(null)
+  const ref = useRef<HTMLElement>(null)
   useEffect(() => ref.current?.focus(), [])
   const busy = view.busyId === connection.id
   const nothingPicked = !allRepos && picked.size === 0
@@ -423,10 +424,9 @@ const ConnectionEditor = observer(function ConnectionEditor({
     })
 
   return (
-    <div
+    <section
       ref={ref}
       tabIndex={-1}
-      role="group"
       aria-label={`Edit ${connection.clientName}`}
       className="mt-3 space-y-4 rounded-md border border-hairline-soft bg-muted/30 p-3 outline-none"
       data-testid="connection-editor"
@@ -456,7 +456,7 @@ const ConnectionEditor = observer(function ConnectionEditor({
           <ul className="ml-6 space-y-1.5">
             {view.repoPaths.map((path) => (
               <li key={path}>
-                <label className="flex items-center gap-2 text-[13px]">
+                <Label className="flex items-center gap-2 font-normal text-[13px]">
                   <Checkbox
                     checked={picked.has(path)}
                     onCheckedChange={(on) => toggle(path, on === true)}
@@ -464,7 +464,7 @@ const ConnectionEditor = observer(function ConnectionEditor({
                   />
                   <span>{machinePathBasename(path) || path}</span>
                   <span className="settings-micro truncate">{path}</span>
-                </label>
+                </Label>
               </li>
             ))}
           </ul>
@@ -527,7 +527,7 @@ const ConnectionEditor = observer(function ConnectionEditor({
           {view.actionError}
         </p>
       )}
-    </div>
+    </section>
   )
 })
 
@@ -538,15 +538,14 @@ const RevokeConfirmation = observer(function RevokeConfirmation({
   view: ConnectionsView
   connection: ConnectionRow
 }): JSX.Element {
-  const ref = useRef<HTMLDivElement>(null)
+  const ref = useRef<HTMLElement>(null)
   useEffect(() => ref.current?.focus(), [])
   const busy = view.busyId === connection.id
   const name = connection.clientName
   return (
-    <div
+    <section
       ref={ref}
       className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 outline-none"
-      role="group"
       aria-label={`Confirm revoking ${name}`}
       tabIndex={-1}
       data-testid="connection-revoke-confirm"
@@ -584,6 +583,6 @@ const RevokeConfirmation = observer(function RevokeConfirmation({
           {view.actionError}
         </p>
       )}
-    </div>
+    </section>
   )
 })

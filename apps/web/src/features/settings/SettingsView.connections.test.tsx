@@ -23,7 +23,7 @@ const seam = vi.hoisted(() => ({
 vi.mock('@/app/store-worklist-pool', () => ({
   useWorklistPool: () => seam.pool,
   useWorklistPoolProjection: <T,>(read: (pool: MobxPool) => T) => {
-    const projection = useMemo(() => createPoolProjection(seam.pool!, read), [read])
+    const projection = useMemo(() => createPoolProjection(seam.pool as MobxPool, read), [read])
     return useSyncExternalStore(projection.subscribe, projection.getSnapshot)
   },
 }))
