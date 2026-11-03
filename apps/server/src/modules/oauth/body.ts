@@ -28,7 +28,7 @@ export async function readBoundedBody(
   request: Request,
   maxBytes: number,
   timeoutMs: number,
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
   const declared = Number(request.headers.get('content-length') ?? '')
   if (Number.isFinite(declared) && declared > maxBytes) {
     await request.body?.cancel().catch(() => undefined)

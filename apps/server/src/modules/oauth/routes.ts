@@ -281,7 +281,7 @@ export class OAuthServer {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       // Koa only parses a body that declares its length (or is chunked), so a
       // POST (token, register, revoke: all small) is buffered and its length set.
-      let body: Uint8Array
+      let body: Uint8Array<ArrayBuffer>
       try {
         body = await readBoundedBody(target, MAX_PROVIDER_BODY, this.bodyReadTimeoutMs)
       } catch (error) {
@@ -497,7 +497,7 @@ function expiredInteraction(): Response {
  * The consent form from its already-read bytes: urlencoded or multipart, as a
  * browser form posts it; any other type carries no fields (CSRF then fails).
  */
-async function formOf(request: Request, bytes: Uint8Array): Promise<FormData> {
+async function formOf(request: Request, bytes: Uint8Array<ArrayBuffer>): Promise<FormData> {
   const type = request.headers.get('content-type') ?? ''
   if (!/^(application\/x-www-form-urlencoded|multipart\/form-data)\b/i.test(type)) {
     return new FormData()
