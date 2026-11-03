@@ -85,7 +85,9 @@ export class IssueCommentsMailModule {
         return (
           (await this.store.deps.store.users.get(principal.user))?.displayName || principal.user
         )
-      case 'agent': {
+      // A connection is an agent bound to its home issue: same vocabulary.
+      case 'agent':
+      case 'connection': {
         const scope = principal.capability.scope
         if (scope.kind !== 'subtree') return 'agent'
         const root = await this.store.row(scope.rootId)

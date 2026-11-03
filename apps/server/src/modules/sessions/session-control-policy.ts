@@ -80,6 +80,10 @@ export const controlSubjectFromCommand = (principal: CommandPrincipal): ControlS
         role: null,
         agentSessionId: principal.agentSessionId,
       }
+    case 'connection':
+      // An assistant connection (POD-6313) never watches or drives a session's
+      // terminal; it works through issue commands only.
+      throw new Error('an assistant connection cannot control a session')
     case 'system':
       return { kind: 'system', human: null, role: null }
   }

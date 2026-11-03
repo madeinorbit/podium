@@ -606,6 +606,7 @@ export class IssueAttentionModule {
       // Only a row that clears the cheap gates asks for its sessions (POD-6160).
       const sessions = await this.store.deps.readSessionFactsByIssue(row.worktreePath, row.id)
       if (this.store.computeUnread(row, sessions, viewerReadAt)) continue
+      if (await this.isActiveConnectionHome(row.id)) continue
       out.push(await this.autoArchive(row, principal))
     }
     return out
@@ -661,8 +662,21 @@ export class IssueAttentionModule {
     if (readMs > nowMs - AUTO_ARCHIVE_READ_WINDOW_MS) return 'not-due'
     const sessions = await this.store.sessionsFor(row)
     if (this.store.computeUnread(row, sessions, viewerReadAt)) return 'precondition'
+    if (await this.isActiveConnectionHome(row.id)) return 'precondition'
     await this.autoArchive(row, principal)
     return 'applied'
+  }
+
+  /**
+   * THE HOME ISSUE OF AN ACTIVE ASSISTANT CONNECTION IS NEVER AUTO-ARCHIVED
+   * (POD-6313, design §2.1). A closed home issue means the connection is
+   * PAUSED, not finished: reopening it resumes the assistant. Archiving it
+   * would turn a pause into a refusal the person never chose. Asked last, after
+   * every cheap gate, so only a row about to be archived pays the point read;
+   * once the connection is revoked the issue ages out like any other.
+   */
+  private async isActiveConnectionHome(issueId: string): Promise<boolean> {
+    return await this.store.deps.store.assistantConnections.isActiveHomeIssue(issueId)
   }
 
   /** Archive `row` as the passive auto-archive sweep (issue #127). Reuses the same

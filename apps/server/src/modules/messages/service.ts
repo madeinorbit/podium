@@ -70,7 +70,7 @@ import type {
   RuntimeAttachmentRef,
   TurnReceipt,
 } from '@podium/protocol/daemon'
-import type { CommandPrincipal } from '../../command-principal'
+import { type CommandPrincipal, connectionAgentIdentity } from '../../command-principal'
 import { selectMailNudgeSession, sessionsForIssue } from '../../issue-util'
 import { failureNoticeId, spawnPromptMessageId } from '../../message-ids'
 import type {
@@ -473,6 +473,19 @@ export function senderFromPrincipal(principal: CommandPrincipal): MessageSender 
       kind: 'system',
       name: principal.job,
       attribution: { actor: actorSystem(principal.job), onBehalfOf: null },
+      delegationRef: null,
+    }
+  }
+  if (principal.kind === 'connection') {
+    // An assistant connection (POD-6313) sends as an agent on its home issue,
+    // attributed to `connection:<id>` for its member. It has no session, so no
+    // session delegation ref.
+    return {
+      ...senderFromCapability(principal.capability),
+      attribution: {
+        actor: actorAgent(connectionAgentIdentity(principal.connectionId)),
+        onBehalfOf: principal.onBehalfOf,
+      },
       delegationRef: null,
     }
   }

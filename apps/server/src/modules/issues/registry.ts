@@ -20,8 +20,9 @@ import {
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { z } from 'zod'
-import { attributionOf } from '../../command-principal'
+import { attributionOf, connectionAgentIdentity } from '../../command-principal'
 import { checkIssueAccess } from '../../issue-authz'
+import { guardConnectionCommand } from '../assistant-connections/guard'
 import { withReadScope } from '../../store/executor/read-scope'
 import { ShippingOrderAccessError } from '../shipping/service'
 import type { IssueCaller, IssueCommandAccess, IssueCommandCtx } from './command-ctx'
@@ -1158,7 +1159,12 @@ const defs = {
                 actor: actorAgent(asAgentIdentityId(principal.agentSessionId)),
                 onBehalfOf: principal.onBehalfOf,
               }
-            : { actor: actorSystem(principal.job), onBehalfOf: null }
+            : principal.kind === 'connection'
+              ? {
+                  actor: actorAgent(connectionAgentIdentity(principal.connectionId)),
+                  onBehalfOf: principal.onBehalfOf,
+                }
+              : { actor: actorSystem(principal.job), onBehalfOf: null }
       return await ctx.attention.setNeedsHuman(input.id, input.question ?? null, {
         ...(input.options ? { options: input.options } : {}),
         ...(askedBy ? { askedBy } : {}),
@@ -1630,9 +1636,17 @@ export async function guardIssueCommand(
   caller: IssueCaller,
   reports: IssueCommandAccess,
   name: string,
-  def: Pick<AnyIssueCommandDef, 'action' | 'target'>,
+  def: Pick<AnyIssueCommandDef, 'kind' | 'action' | 'target'>,
   rawInput: unknown,
 ): Promise<void> {
+  // An assistant connection (POD-6313) is bounded to its home issue's subtree
+  // for reads as well as writes, with no `--outside-scope`, and is intersected
+  // with its member's current rights: its own guard decides it, never the agent
+  // path below.
+  if (caller.principal?.kind === 'connection') {
+    await guardConnectionCommand(caller.principal, reports, name, def, rawInput)
+    return
+  }
   // Target extraction: only for constrained caps writing an existing target issue.
   const extract = caller.capability.scope.kind !== 'all' ? def.target : undefined
   let targetId: string | undefined

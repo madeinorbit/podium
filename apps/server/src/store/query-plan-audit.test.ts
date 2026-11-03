@@ -295,6 +295,7 @@ const SMALL_TABLES: ReadonlyMap<string, string> = new Map([
   ['user_credentials', 'One row per member credential.'],
   ['member_invites', 'Open invitations, a few per member.'],
   ['telegram_chat_bindings', 'One row per person who bound a chat.'],
+  ['assistant_connections', 'One row per assistant a person connected, a handful per person.'],
   ['workflows', 'Workflow definitions people write by hand.'],
   ['workflow_revisions', 'Revisions of the workflows people write by hand.'],
   ['workflow_bindings', 'One binding per workflow target, set by hand.'],

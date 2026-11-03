@@ -375,6 +375,9 @@ export const DURABLE_STORES: readonly DurableStore[] = [
   { store: 'user_credentials', kind: 'drizzle-table', row: 'account-credential' },
   { store: 'grants', kind: 'drizzle-table', row: 'grant-edge' },
   { store: 'telegram_chat_bindings', kind: 'drizzle-table', row: 'telegram-chat-binding' },
+  // POD-6313: an assistant connection IS a delegation record — agentIdentity
+  // `connection:<id>`, onBehalfOf its member, scope its home issue's subtree.
+  { store: 'assistant_connections', kind: 'drizzle-table', row: 'delegation-record' },
   // A bound chat's routing, extended per conversation (POD-6212): the same user's route.
   { store: 'messaging_session_attachments', kind: 'drizzle-table', row: 'telegram-chat-binding' },
   {

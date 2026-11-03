@@ -54,9 +54,15 @@
  * cached decision.
  */
 
-import { type Principal } from '@podium/protocol'
-import type { Capability, SessionId, UserRole } from '@podium/model'
-import { firstAdminMemberId, type UserId } from '@podium/model'
+import type { AssistantConnectionId, Capability, IssueId, SessionId, UserRole } from '@podium/model'
+import {
+  type AgentIdentityId,
+  asAgentIdentityId,
+  firstAdminMemberId,
+  spawnedByTag,
+  type UserId,
+} from '@podium/model'
+import type { Principal } from '@podium/protocol'
 
 /**
  * THE INSTANCE'S FIRST ADMIN — re-exported from `@podium/model`, which is its
@@ -118,7 +124,43 @@ export interface SystemCommandPrincipal {
   readonly job: string
 }
 
-export type CommandPrincipal = UserCommandPrincipal | AgentCommandPrincipal | SystemCommandPrincipal
+/**
+ * An outside assistant acting through its ASSISTANT CONNECTION (POD-6313,
+ * design §2.1) for exactly one member.
+ *
+ * ADR 9's agent shape, keyed by the connection rather than by a session: the
+ * actor is `connection:<id>`, `onBehalfOf` is the connection's member, and
+ * `capability` is the connection's OWN scope — role `worker`, `subtree` rooted
+ * at its home issue. `memberCapability` is the member's capability as resolved
+ * from the live account row AT THIS CALL; a command must pass both (the
+ * intersection of ADR 9 D5 A1). Neither is stored: the connection service
+ * mints this principal per request (`resolvePrincipal`), so a disabled member
+ * or a revoked connection takes effect on the next call.
+ *
+ * Unlike an agent session, a connection is bounded to its subtree for READS
+ * too and can never confirm `--outside-scope`: the D20.2 reason agents read
+ * outside their subtree (an agent addresses whatever its human can see) does
+ * not carry over to an assistant outside Podium. `guardConnectionCommand` in
+ * `modules/assistant-connections/guard.ts` enforces it.
+ */
+export interface ConnectionCommandPrincipal {
+  readonly kind: 'connection'
+  readonly connectionId: AssistantConnectionId
+  readonly onBehalfOf: UserId
+  readonly capability: Capability
+  readonly memberCapability: Capability
+  readonly homeIssueId: IssueId
+  /** Repo allowlist; `null` = no narrowing beyond the member's own rights. */
+  readonly repos: readonly string[] | null
+  /** Profile a task starts with; `null` = the member's default. */
+  readonly agentProfileId: string | null
+}
+
+export type CommandPrincipal =
+  | UserCommandPrincipal
+  | AgentCommandPrincipal
+  | ConnectionCommandPrincipal
+  | SystemCommandPrincipal
 
 /** Mint the live human principal from the authenticated account row. */
 export function userCommandPrincipal(user: UserId, role: UserRole): UserCommandPrincipal {
@@ -140,6 +182,7 @@ export function onBehalfOfUser(principal: CommandPrincipal): UserId | null {
     case 'user':
       return principal.user
     case 'agent':
+    case 'connection':
       return principal.onBehalfOf
     case 'system':
       // Representable "none", never defaulted to an operator or to a row's
@@ -155,7 +198,8 @@ export function onBehalfOfUser(principal: CommandPrincipal): UserId | null {
  */
 export interface CommandAttribution {
   /** The actor half. `session:<id>` for an agent, matching today's `spawnedBy`
-   *  vocabulary; `system:<job>` for a system job; the user id for a human. */
+   *  vocabulary; `connection:<id>` for an assistant connection; `system:<job>`
+   *  for a system job; the user id for a human. */
   readonly actor: string
   readonly onBehalfOf: UserId | null
 }
@@ -166,9 +210,23 @@ export function attributionOf(principal: CommandPrincipal): CommandAttribution {
       return { actor: principal.user, onBehalfOf: principal.user }
     case 'agent':
       return { actor: `session:${principal.agentSessionId}`, onBehalfOf: principal.onBehalfOf }
+    case 'connection':
+      return { actor: connectionActor(principal.connectionId), onBehalfOf: principal.onBehalfOf }
     case 'system':
       return { actor: `system:${principal.job}`, onBehalfOf: null }
   }
+}
+
+/** The actor string of an assistant connection: the same spelling as its
+ *  `spawnedBy` tag, so attribution and spawn provenance name it one way. */
+export function connectionActor(id: AssistantConnectionId): string {
+  return spawnedByTag({ kind: 'connection', id })
+}
+
+/** ADR 9's `agentIdentity` for a connection: `connection:<id>`, the value an
+ *  `ActorRef` of kind `agent` carries when the agent is a connection. */
+export function connectionAgentIdentity(id: AssistantConnectionId): AgentIdentityId {
+  return asAgentIdentityId(connectionActor(id))
 }
 
 /**

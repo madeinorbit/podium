@@ -69,6 +69,7 @@ import { capabilityPrincipalResolver } from './capability-principal'
 import { codexAuthorizerFor, createCodexTransport } from './codex-machine'
 import {
   type CommandPrincipal,
+  connectionAgentIdentity,
   onBehalfOfUser,
   resolvePrincipalAsync,
   systemPrincipal,
@@ -108,6 +109,7 @@ import { IssueArtifactStore } from './modules/issues/artifact-store'
 import { IssueAuthorityArbitration } from './modules/issues/authority-arbitration'
 import { IssueAutoArchive } from './modules/issues/auto-archive'
 import { IssueCommandDispatcher } from './modules/issues/dispatcher'
+import { AssistantConnectionService } from './modules/assistant-connections/service'
 import { IssueGitWatch } from './modules/issues/git-watch'
 import { PENDING_UPLOAD_SWEEP_MS, PendingUploadStore } from './modules/issues/pending-uploads'
 import { repoProjectionRows } from './modules/issues/projection'
@@ -359,6 +361,9 @@ export interface RegistryModules {
   /** Durable Shipping control plane; command registration is owned by POD-889. */
   shipping: ShippingService
   issueCommands: IssueCommandDispatcher
+  /** Outside assistants' connections (POD-6313): the record, the home issue and
+   *  the per-request principal an MCP route runs issue commands under. */
+  assistantConnections: AssistantConnectionService
   specs: SpecsService
   approvals: ApprovalService
   /** The PendingInteraction aggregate (POD-2020) — every blocking ask, durable
@@ -3024,6 +3029,14 @@ export class SessionRegistry {
       })
     })
     this.issueCommands = issueCommands
+    const assistantConnections = new AssistantConnectionService({
+      store: this.store,
+      issues,
+      // The oldest registered repo: the home issue never gets a worktree and its
+      // tasks may live in any repo, so this only numbers and groups it.
+      defaultHomeRepoPath: async () => (await this.store.repos.listRepoPaths())[0],
+      now: () => new Date(this.now()).toISOString(),
+    })
     const shippingWorkerIncarnation = randomUUID()
     const shippingLocks = new Map<string, Set<string>>()
     const shippingLockKey = (orderId: string, attemptId: string, generation: number) =>
@@ -3160,6 +3173,12 @@ export class SessionRegistry {
           if (principal.kind === 'agent') {
             return {
               actor: actorAgent(asAgentIdentityId(principal.agentSessionId)),
+              onBehalfOf: principal.onBehalfOf,
+            }
+          }
+          if (principal.kind === 'connection') {
+            return {
+              actor: actorAgent(connectionAgentIdentity(principal.connectionId)),
               onBehalfOf: principal.onBehalfOf,
             }
           }
@@ -3712,6 +3731,7 @@ export class SessionRegistry {
       shipping,
       issueSessionLifecycle,
       issueCommands,
+      assistantConnections,
       specs,
       approvals,
       interactions,

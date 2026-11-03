@@ -1,5 +1,5 @@
 import type { SessionId, UserId } from '@podium/model'
-import type { CommandPrincipal } from '../../command-principal'
+import { type CommandPrincipal, connectionActor } from '../../command-principal'
 
 export type DurableOperationActor =
   | { kind: 'user'; userId: UserId }
@@ -12,6 +12,11 @@ export function encodeOperationActor(principal: CommandPrincipal): string {
       return principal.user
     case 'agent':
       return `session:${principal.agentSessionId}`
+    case 'connection':
+      // Encoded for the record; `decodeOperationActor` does not read it back,
+      // so an operation authorized by a connection is refused where a
+      // decoded actor is required (fail closed).
+      return connectionActor(principal.connectionId)
     case 'system':
       return `system:${principal.job}`
   }

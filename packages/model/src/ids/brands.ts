@@ -363,6 +363,26 @@ export const newInviteId = (at?: Instant): InviteId =>
   asInviteId(mintBrandedId(INVITE_ID_PREFIX, at))
 
 /**
+ * An assistant connection (POD-6313) — `assistant_connections`, one per
+ * (member, OAuth client). It is ADR 9's delegation record for an outside
+ * assistant: the connection acts as `connection:<id>` on behalf of its member,
+ * scoped to its home issue's subtree. New, so it follows the section note above:
+ * one schema, no permissive field.
+ */
+export const ASSISTANT_CONNECTION_ID_PREFIX = ID_PREFIXES.assistantConnection
+export const AssistantConnectionId = brandedIdSchema(
+  ASSISTANT_CONNECTION_ID_PREFIX,
+).brand<'AssistantConnectionId'>()
+export type AssistantConnectionId = z.infer<typeof AssistantConnectionId>
+/** The same schema as {@link AssistantConnectionId} — see the section note above. */
+export const AssistantConnectionIdField = AssistantConnectionId
+export const asAssistantConnectionId = (s: string): AssistantConnectionId =>
+  s as AssistantConnectionId
+/** Mint one. Not a secret: a connection is reached only through its OAuth tokens. */
+export const newAssistantConnectionId = (at?: Instant): AssistantConnectionId =>
+  asAssistantConnectionId(mintBrandedId(ASSISTANT_CONNECTION_ID_PREFIX, at))
+
+/**
  * Brand widening: a workspace member id as the {@link UserId} the codebase
  * already carries for that row.
  *

@@ -317,6 +317,8 @@ function spawnedByRefFor(principal: CommandPrincipal): SpawnedByRef {
       return { kind: 'user' }
     case 'agent':
       return { kind: 'session', id: principal.agentSessionId }
+    case 'connection':
+      return { kind: 'connection', id: principal.connectionId }
     case 'system':
       return { kind: 'system', job: principal.job }
   }
@@ -329,6 +331,10 @@ export function bindingPrincipalFor(principal: CommandPrincipal): SessionBinding
       return { kind: 'user', userId: principal.user }
     case 'agent':
       return { kind: 'agent', parentBindingId: principal.agentSessionId }
+    case 'connection':
+      // An assistant connection (POD-6313) starts sessions only through its
+      // tasks' issue start, never through the session plane directly.
+      throw new Error('an assistant connection cannot spawn a session directly')
     case 'system':
       return { kind: 'system', job: principal.job }
   }

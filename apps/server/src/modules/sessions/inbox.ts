@@ -205,6 +205,11 @@ export const inboxPrincipalFromCommand = (principal: CommandPrincipal): InboxPri
         // a reference only; no role/scope/effective-rights snapshot is stored.
         delegation: asDelegationRef(principal.agentSessionId),
       }
+    case 'connection':
+      // An assistant connection (POD-6313) reaches a task's sessions through
+      // issue mail, offers and interactions (design §2.4a), not by queueing
+      // session input; refused here rather than stored as some other kind.
+      throw new Error('an assistant connection cannot queue session input directly')
     case 'system':
       return {
         kind: 'system',

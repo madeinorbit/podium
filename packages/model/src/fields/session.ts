@@ -63,7 +63,9 @@ import {
 } from '../entities/session'
 import {
   AccountIdField,
+  AssistantConnectionIdField,
   AutomationIdField,
+  asAssistantConnectionId,
   asAutomationId,
   asIssueId,
   asSessionId,
@@ -139,6 +141,9 @@ export const SpawnedByRef = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('superagent'), threadId: ThreadIdField.optional() }),
   /** A scheduled automation (ADR 9 D8 S6: runs as its creator, live rights). */
   z.object({ kind: z.literal('automation'), id: AutomationIdField }),
+  /** An assistant connection (POD-6313): an outside assistant acting through
+   *  its OAuth connection, on behalf of the connection's member. */
+  z.object({ kind: z.literal('connection'), id: AssistantConnectionIdField }),
 ])
 export type SpawnedByRef = z.infer<typeof SpawnedByRef>
 
@@ -162,6 +167,8 @@ export const spawnedByTag = (ref: SpawnedByRef): string => {
       return ref.threadId ? `superagent:${ref.threadId}` : 'superagent'
     case 'automation':
       return `automation:${ref.id}`
+    case 'connection':
+      return `connection:${ref.id}`
   }
 }
 
@@ -189,6 +196,8 @@ export const parseSpawnedBy = (tag: string | undefined | null): SpawnedByRef | n
       return { kind: 'superagent', threadId: asThreadId(value) }
     case 'automation':
       return { kind: 'automation', id: asAutomationId(value) }
+    case 'connection':
+      return { kind: 'connection', id: asAssistantConnectionId(value) }
     case 'system':
       return { kind: 'system', job: value }
     default:

@@ -119,7 +119,7 @@ describe('the prefix does not break creation order', () => {
 
 describe('the prefix registry', () => {
   it('holds the SQLite-side prefixes §9.1 assigns this repo', () => {
-    expect(ID_PREFIXES).toEqual({ member: 'mem_', invite: 'inv_' })
+    expect(ID_PREFIXES).toEqual({ member: 'mem_', invite: 'inv_', assistantConnection: 'acn_' })
   })
 
   it('gives every model a distinct prefix that obeys the shape rule', () => {

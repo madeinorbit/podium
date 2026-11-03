@@ -47,6 +47,10 @@ export function exportedIdentity(caller: HandoffCaller) {
         },
         owner: caller.principal.onBehalfOf,
       }
+    case 'connection':
+      // An assistant connection (POD-6313) works through issue commands only;
+      // moving a session between machines is not one of them.
+      throw new Error('an assistant connection cannot hand off a session')
     case 'system':
       // A handoff bundle is personal and must have a real owning human. A
       // system job has none; inventing one would violate ADR 3 D7/D21.

@@ -111,6 +111,7 @@ import { ShippingRepository } from './store/shipping'
 import { SuperagentRepository } from './store/superagent'
 import { TableWrites } from './store/table-writes'
 import { TelegramBindingsRepository } from './store/telegram-bindings'
+import { AssistantConnectionsRepository } from './store/assistant-connections'
 import { TranscriptCostsRepository } from './store/transcript-costs'
 import { UserDockShellRepository, UserLayoutRepository } from './store/user-layout'
 import { UserReadPositionRepository } from './store/user-read-position'
@@ -206,6 +207,9 @@ export class SessionStore {
    *  thing an inbound Telegram message may be resolved against. An unbound chat
    *  gets no principal and is refused; it never falls back to an operator. */
   readonly telegramBindings: TelegramBindingsRepository
+  /** Outside assistants' connections (POD-6313): ADR 9 delegation records,
+   *  one per (member, OAuth client). No stored rights; see the repository. */
+  readonly assistantConnections: AssistantConnectionsRepository
   readonly events: EventsRepository
   /** Cross-producer notification deduplication [spec:SP-ba61]. */
   readonly notificationFacts: NotificationFactsRepository
@@ -439,6 +443,7 @@ export class SessionStore {
     this.machines = new MachinesRepository(this.queries, this.grants)
     this.users = new UsersRepository(this.queries, this.machines, this.grants)
     this.telegramBindings = new TelegramBindingsRepository(this.queries)
+    this.assistantConnections = new AssistantConnectionsRepository(this.queries)
     this.events = new EventsRepository(this.queries)
     this.notificationFacts = new NotificationFactsRepository(this.queries)
     this.quotaHistory = new QuotaHistoryRepository(this.queries)

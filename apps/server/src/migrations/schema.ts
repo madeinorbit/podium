@@ -89,6 +89,7 @@
 
 import type {
   AccountId,
+  AssistantConnectionId,
   AutomationId,
   AutomationRunId,
   ConversationId,
@@ -996,6 +997,54 @@ export const memberInvites = sqliteTable('member_invites', {
   createdBy: text('created_by').$type<UserId>().notNull(),
   createdAt: text('created_at').notNull(),
 })
+
+// ASSISTANT CONNECTIONS (POD-6313, design §2.1; ADR 1 matrix row
+// `delegation-record`). One row per (member, OAuth client) that an outside
+// assistant (ChatGPT, Claude, Grok, any MCP client) connects with. The row is a
+// DELEGATION RECORD: who acts (`connection:<id>`), for whom (`member_id`), and
+// the narrow scope it was made for — the subtree of its home issue, a normal
+// open top-level issue the member owns. It stores NO effective rights (ADR 9 D5
+// A1): every call resolves the member's CURRENT rights and intersects them with
+// that scope (`modules/assistant-connections/service.ts#resolvePrincipal`).
+//
+// - `repos_json`: the repo allowlist as a JSON array of repo paths; NULL means
+//   every repo the member can use. A narrowing on top of the member's rights,
+//   never a widening.
+// - `home_issue_id`: deliberately NOT a foreign key. The issue may be closed
+//   (the connection is paused), archived or deleted (a refusal that tells the
+//   person to restore it); the connection row outlives all three, and nothing
+//   recreates the issue silently.
+// - `agent_profile_id`: the profile a task starts with; NULL = the member's
+//   default. Not a foreign key either: a deleted profile falls back to the
+//   default rather than taking the connection with it.
+// - `revoked_at`: the kill switch. Revoked rows are kept for audit, so "one
+//   connection per (member, client)" is a PARTIAL unique index over the
+//   unrevoked rows: reconnecting after a revoke makes a new row.
+export const assistantConnections = sqliteTable(
+  'assistant_connections',
+  {
+    id: text().$type<AssistantConnectionId>().primaryKey(),
+    memberId: text('member_id').$type<UserId>().notNull(),
+    /** UNBRANDED: the OAuth client id, minted by the authorization server. */
+    clientId: text('client_id').notNull(),
+    clientName: text('client_name').notNull(),
+    homeIssueId: text('home_issue_id').$type<IssueId>().notNull(),
+    reposJson: text('repos_json'),
+    agentProfileId: text('agent_profile_id'),
+    createdAt: text('created_at').notNull(),
+    lastUsedAt: text('last_used_at'),
+    revokedAt: text('revoked_at'),
+  },
+  (table) => [
+    uniqueIndex('assistant_connections_active_member_client')
+      .on(table.memberId, table.clientId)
+      .where(sql`${table.revokedAt} IS NULL`),
+    // A member's connections, newest first (Settings), and "is this issue the
+    // home of an active connection?" (the auto-archive sweep).
+    index('idx_assistant_connections_member').on(table.memberId, table.createdAt),
+    index('idx_assistant_connections_home_issue').on(table.homeIssueId),
+  ],
+)
 
 // ACCOUNT CREDENTIAL MATERIAL (ADR 1 matrix row `account-credential`):
 // `secret-value`, never replicated, never enqueued (ADR 1 D6 unchanged).

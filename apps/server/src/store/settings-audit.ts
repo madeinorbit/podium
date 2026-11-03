@@ -47,7 +47,7 @@ import type { RedactionReport } from '@podium/commands'
 import { asc, sql } from 'drizzle-orm'
 import { attributionOf, type CommandPrincipal } from '../command-principal'
 import { settingsAuditEvents } from '../migrations/schema'
-import type { StoreQueries, StoreDrizzle, TransactionRunner } from './executor/sync-drizzle'
+import type { StoreDrizzle, StoreQueries, TransactionRunner } from './executor/sync-drizzle'
 import { prepared } from './executor/sync-drizzle'
 
 /** Whether the command was carried out or refused. A refusal is an audit fact:
@@ -91,7 +91,9 @@ export function settingsAuditAttribution(principal: CommandPrincipal): {
 } {
   const { actor, onBehalfOf } = attributionOf(principal)
   return {
-    actorKind: principal.kind,
+    // ADR 9 D1 has four kinds; an assistant connection (POD-6313) is an agent
+    // whose identity is `connection:<id>`.
+    actorKind: principal.kind === 'connection' ? 'agent' : principal.kind,
     actorId: actor,
     // Read off `attributionOf`, which returns `null` for the system arm. NOT
     // re-derived here with a `?? something`: a second expression for "who is the

@@ -27,7 +27,7 @@ import { asSessionId, asUserId } from '@podium/model'
 import type { SessionId, SessionMeta, IssueId, MutationId } from '@podium/model'
 import type { MutationLedgerPort } from '@podium/sync'
 import { TRPCError } from '@trpc/server'
-import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
+import { type CommandPrincipal, connectionActor, onBehalfOfUser } from '../../command-principal'
 import { authorize, type Capability, type IssueAccessReader } from '../../issue-authz'
 import type { IssueAuthorityArbitration } from './authority-arbitration'
 import type { MessageSender, MessageSendInput, MessageSendResult } from '../messages/service'
@@ -330,6 +330,11 @@ export class IssueCommandCtx {
   }
 
   spawnProvenance(): string {
+    // An assistant connection (POD-6313): sessions its tasks start carry
+    // `connection:<id>`, the same spelling as its attribution actor.
+    if (this.caller.principal?.kind === 'connection') {
+      return connectionActor(this.caller.principal.connectionId)
+    }
     if (this.caller.capability.actorSessionId) {
       return `session:${this.caller.capability.actorSessionId}`
     }
