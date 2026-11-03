@@ -129,7 +129,7 @@ describe('Settings → Connections', () => {
       (within(editor).getByLabelText('All repos you can use') as HTMLInputElement).checked,
     ).toBe(true)
     fireEvent.click(within(editor).getByLabelText('Only these repos'))
-    fireEvent.click(within(editor).getByRole('checkbox', { name: 'site' }))
+    fireEvent.click(within(editor).getByRole('checkbox', { name: /^site/ }))
     choose(within(editor).getByTestId('connection-profile'), 'reviewer')
     fireEvent.click(within(editor).getByRole('button', { name: 'Save' }))
 
@@ -152,8 +152,8 @@ describe('Settings → Connections', () => {
     fireEvent.click(within(row).getByRole('button', { name: 'Edit' }))
     const editor = within(row).getByTestId('connection-editor')
     fireEvent.click(within(editor).getByLabelText('Only these repos'))
-    fireEvent.click(within(editor).getByRole('checkbox', { name: 'podium' }))
-    fireEvent.click(within(editor).getByRole('checkbox', { name: 'site' }))
+    fireEvent.click(within(editor).getByRole('checkbox', { name: /^podium/ }))
+    fireEvent.click(within(editor).getByRole('checkbox', { name: /^site/ }))
     expect(within(editor).getByText('Pick at least one repo.')).toBeTruthy()
     expect(
       (within(editor).getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled,
