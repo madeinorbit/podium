@@ -17,7 +17,11 @@
  *    `interactions.answer` handler (interactions/registry.ts), which answers
  *    through `InteractionService.answer` and `deliverAnswerToSession`.
  *  - {@link AssistantSteering.answerQuestion} is `issues.answerQuestion`, the
- *    Tray's answer, dispatched as the member.
+ *    Tray's answer, dispatched as the member and bound to the question `reply`
+ *    validated: its asker and its time. The command refuses at apply when that
+ *    question has been replaced or its asker is no longer on the task
+ *    (POD-6329), so a session that re-homed outside the subtree after `reply`
+ *    checked its seat is never answered.
  *
  * WHY THE MEMBER AND NOT THE CONNECTION. A connection is refused on the session
  * plane (POD-6313: inbox queueing, session control, spawn binding, handoff), and
@@ -71,10 +75,11 @@ export interface AssistantSteering {
     principal: ConnectionCommandPrincipal,
     input: { task: IssueId; id: string; text: string },
   ): Promise<InteractionAnswerResult>
-  /** `issues.answerQuestion` as the member: answer the task's needs-human question. */
+  /** `issues.answerQuestion` as the member: answer the task's needs-human
+   *  question, the one asked by `askedBy` at `askedAt` and no other. */
   answerQuestion(
     principal: ConnectionCommandPrincipal,
-    input: { task: IssueId; answer: string },
+    input: { task: IssueId; answer: string; askedBy: SessionId; askedAt: string },
   ): Promise<unknown>
 }
 
@@ -150,7 +155,7 @@ export function assistantSteering(deps: AssistantSteeringDeps): AssistantSteerin
         { capability: member.capability, principal: member },
         'issues',
         'answerQuestion',
-        { id: input.task, answer: input.answer },
+        { id: input.task, answer: input.answer, askedBy: input.askedBy, askedAt: input.askedAt },
       )
     },
   }

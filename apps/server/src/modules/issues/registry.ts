@@ -1201,6 +1201,28 @@ const defs = {
             'question has no asking session recorded — reply in the session, then clearNeedsHuman',
         })
       }
+      // A caller that validated the question (the assistant's reply, POD-6329)
+      // binds the answer to it: the same question, from the same asker, still
+      // on this issue. Otherwise an asker that re-homed since, or a newer
+      // question, would be answered by an act decided on the old one.
+      if (input.askedBy !== undefined || input.askedAt !== undefined) {
+        if (
+          (input.askedBy !== undefined && input.askedBy !== issue.humanQuestionAskedBy) ||
+          (input.askedAt !== undefined && input.askedAt !== issue.humanQuestionAskedAt)
+        ) {
+          throw new TRPCError({
+            code: 'PRECONDITION_FAILED',
+            message: 'the question changed since it was read; nothing was sent',
+          })
+        }
+        const asker = await ctx.deps.sessionById(issue.humanQuestionAskedBy)
+        if (asker?.issueId !== issue.id) {
+          throw new TRPCError({
+            code: 'PRECONDITION_FAILED',
+            message: 'the session that asked is no longer on this issue; nothing was sent',
+          })
+        }
+      }
       if (!ctx.deps.answerSessionQuestion) {
         throw new TRPCError({
           code: 'INTERNAL_SERVER_ERROR',

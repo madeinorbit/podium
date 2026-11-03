@@ -377,6 +377,84 @@ describe('a needs-human choice (acceptance 8)', () => {
   })
 })
 
+describe('a needs-human question whose asker left the task (POD-6329)', () => {
+  /** Task T asks a question from ses_q, then ses_q spins off top-level, outside the home subtree. */
+  async function askedThenLeft() {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_q', task.id)
+    await h.op('setNeedsHuman', {
+      id: task.id,
+      question: 'Ship it on Friday?',
+      options: ['Yes', 'No'],
+      askedBy: 'ses_q',
+    })
+    const ask = (await h.ok('get_task', { task: task.task })).asks.find(
+      (a: { kind: string }) => a.kind === 'needs-human',
+    )
+    expect(ask.id).toMatch(new RegExp(`^needs-human:${task.id}@`))
+    // The legitimate re-home: `podium issue attach --spinoff`, the real attach.
+    const spun = await h.op('attachSession', {
+      sessionId: 'ses_q',
+      newSpinoff: { title: 'Side work' },
+      confirmRehome: true,
+    })
+    expect(spun.parentId ?? null).toBeNull()
+    expect(h.fleetSession('ses_q')?.issueId).toBe(spun.id)
+    // The question stays on T, still naming ses_q as its asker.
+    const stored = await h.op('get', { id: task.id })
+    expect(stored).toMatchObject({ needsHuman: true, humanQuestionAskedBy: 'ses_q' })
+    // The spin-off is outside the connection's subtree.
+    expect(await h.refused('get_task', { task: spun.displayRef })).not.toBe('')
+    return { h, task, ask }
+  }
+
+  it('is refused with zero member calls and nothing delivered', async () => {
+    const { h, task, ask } = await askedThenLeft()
+    const refusal = await h.refused('reply', {
+      task: task.task,
+      choice: { askId: ask.id, option: 'CONTROLLER INPUT OUTSIDE SUBTREE' },
+    })
+    expect(refusal).toMatch(/no longer on .*Nothing was sent/)
+    expect(h.memberCalls()).toEqual([])
+    expect(h.deliverAnswer).not.toHaveBeenCalled()
+    expect(h.pushes).toEqual([])
+    expect((await h.op('get', { id: task.id })).needsHuman).toBe(true)
+    expect(h.replyAudit().map((line) => line.result)).toEqual(['refused'])
+  })
+
+  it('is no longer listed among the task asks', async () => {
+    const { h, task } = await askedThenLeft()
+    const got = await h.ok('get_task', { task: task.task })
+    expect(got.asks).toEqual([])
+  })
+
+  it('answerQuestion bound to the validated asker refuses at apply once the asker has left', async () => {
+    const { h, task } = await askedThenLeft()
+    const stored = await h.op('get', { id: task.id })
+    const bound = {
+      id: task.id,
+      answer: 'Yes',
+      askedBy: 'ses_q',
+      askedAt: stored.humanQuestionAskedAt,
+    }
+    await expect(h.op('answerQuestion', bound)).rejects.toThrow(/no longer on this issue/)
+    // A precondition naming another asker or another question is refused too.
+    h.fleetSession('ses_q')!.issueId = task.id as IssueId
+    await expect(h.op('answerQuestion', { ...bound, askedBy: 'ses_other' })).rejects.toThrow(
+      /question changed/,
+    )
+    await expect(
+      h.op('answerQuestion', { ...bound, askedAt: '2020-01-01T00:00:00.000Z' }),
+    ).rejects.toThrow(/question changed/)
+    expect(h.deliverAnswer).not.toHaveBeenCalled()
+    expect(h.pushes).toEqual([])
+    // Bound to the question as it stands, with its asker back on the task, it answers.
+    expect((await h.op('answerQuestion', bound)).deliveredVia).toBe('text')
+    expect(h.pushesTo('ses_q').map((p) => p.text)).toEqual(['Yes'])
+  })
+})
+
 describe('free text (acceptance 3)', () => {
   it('reaches the working session once under a retried requestId, shows its origin, and clears a standing offer', async () => {
     const h = await setup()

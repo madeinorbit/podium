@@ -532,7 +532,15 @@ export const setNeedsHumanInput = z.object({
   askedBy: SessionIdField.optional(),
 })
 
-export const answerQuestionInput = z.object({ id: IssueIdField, answer: z.string().trim().min(1) })
+export const answerQuestionInput = z.object({
+  id: IssueIdField,
+  answer: z.string().trim().min(1),
+  // The question the caller validated (POD-6329): when given, the answer goes
+  // only to that question from that asker, and only while the asker is still
+  // on the issue. Omitted, the stored question's asker is answered (the Tray).
+  askedBy: SessionIdField.optional(),
+  askedAt: z.string().min(1).optional(),
+})
 
 export const clearNeedsHumanInput = byIssueId
 

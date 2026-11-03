@@ -13,7 +13,8 @@
  *    the web's `interactions.answer` (InteractionService → deliverAnswerToSession).
  *    An ask somebody already answered comes back as the typed `already-answered`.
  *  - `choice` on the task's NEEDS-HUMAN question (`needs-human:<issueId>@<at>`):
- *    `issues.answerQuestion`, the Tray's answer.
+ *    `issues.answerQuestion`, the Tray's answer, while the session that asked
+ *    is still seated on the task, and bound to that question and that session.
  *  - `text` with no choice: the person's message to the task's issue, labelled
  *    with the assistant it came through ("via ChatGPT"). Podium delivers it to
  *    whoever works the issue and wakes or starts a session when none is live
@@ -297,14 +298,28 @@ async function replyToNeedsHuman(
       'that question was already answered. Nothing was sent.',
     )
   }
-  if ((report.humanQuestionAskedAt ?? '') !== ask.askedAt) {
+  const askedAt = report.humanQuestionAskedAt ?? ''
+  if (askedAt !== ask.askedAt) {
     throw new ToolRefusal(
       `${askId} is stale: the agent has asked a newer question. Nothing was sent. Call get_task and answer the current one.`,
+    )
+  }
+  // The answer goes to the session that asked, so that session must be one the
+  // deck seats on this task now, as an offer's or an interaction's must
+  // (POD-6329). One that has since moved to other work, perhaps outside this
+  // connection's subtree, is not this task's to answer.
+  const { seats } = await seatsOf(ctx, report)
+  const asker = seats.find((id) => String(id) === report.humanQuestionAskedBy)
+  if (!asker) {
+    throw new ToolRefusal(
+      `The session that asked ${askId} is no longer on ${report.displayRef}. Nothing was sent. Answer it in Podium (${issueUrl(ctx, report.displayRef)}), or reply with text to reach whoever works the task now.`,
     )
   }
   await ctx.steering.answerQuestion(ctx.principal, {
     task: asIssueId(report.id),
     answer: option.trim(),
+    askedBy: asker,
+    askedAt,
   })
   return await answer(ctx, report, 'delivered', done, `answered "${option.trim()}".`)
 }

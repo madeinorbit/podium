@@ -197,7 +197,12 @@ export async function asksOf(
 ): Promise<AskView[]> {
   const asks: AskView[] = []
   if (isClosed(report)) return asks
-  if (report.needsHuman && report.humanQuestion) {
+  // The deck's seats: the sessions whose asks make the task's word.
+  const seated = node.sessions.map((s) => s.sessionId)
+  // The question is answered into the session that asked it, so it is this
+  // task's ask only while that session is seated here (POD-6329).
+  const askerSeated = seated.some((id) => String(id) === report.humanQuestionAskedBy)
+  if (report.needsHuman && report.humanQuestion && askerSeated) {
     asks.push({
       id: askIdOf({
         kind: 'needs-human',
@@ -213,8 +218,6 @@ export async function asksOf(
       },
     })
   }
-  // The deck's seats: the sessions whose asks make the task's word.
-  const seated = node.sessions.map((s) => s.sessionId)
   const live = new Map((report.sessions ?? []).map((s) => [s.sessionId, s]))
   for (const sessionId of seated) {
     const offer = live.get(sessionId)?.offer

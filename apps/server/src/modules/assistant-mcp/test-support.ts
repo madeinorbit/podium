@@ -212,6 +212,17 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
     repoOp,
     resolveMachine: vi.fn(async () => store.hostMachineId),
     ...issueTestPlumbing(),
+    // The session registry's attachment, over the fleet, so `attachSession`
+    // (a spin-off or sub-issue re-home) moves a fleet session as it does live.
+    readSessionIssueId: async (sessionId) =>
+      fleet.find((s) => s.sessionId === sessionId)?.issueId ?? null,
+    setSessionIssueId: async (sessionId, issueId) => {
+      const at = fleet.findIndex((s) => s.sessionId === sessionId)
+      const seated = fleet[at]
+      if (!seated) return
+      const { issueId: _previous, ...rest } = seated
+      fleet[at] = issueId ? { ...rest, issueId } : rest
+    },
     now: nowIso,
   })
   // ---- The person's paths reply steers through (POD-6316) ----------------
