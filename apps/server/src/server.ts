@@ -1768,8 +1768,16 @@ export async function startServer(
         return account !== undefined && !account.disabledAt
       },
       // Allow creates the connection and its home issue (POD-6313) before any
-      // authorization code exists.
-      connections: registry.modules.assistantConnections,
+      // authorization code exists; code exchange and refresh need that
+      // connection still active, so revoking it ends its refresh tokens.
+      connections: {
+        getOrCreate: async (member, clientId, clientName) =>
+          await registry.modules.assistantConnections.getOrCreate(member, clientId, clientName),
+        activeSince: async (member, clientId) => {
+          const active = await store.assistantConnections.activeFor(member, clientId)
+          return active ? Math.floor(Date.parse(active.createdAt) / 1000) : undefined
+        },
+      },
       records: store.oauthRecords,
       secrets: store.secrets,
       loginUrl: (returnTo) =>

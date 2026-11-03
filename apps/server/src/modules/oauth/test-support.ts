@@ -144,6 +144,8 @@ export async function openHarness(
   const served = new Map<string, Served>([[CIMD_ID, { kind: 'json', body: CIMD_DOC }]])
   const fetchCalls: FetchCall[] = []
   const connectionCalls: Array<[UserId, string, string]> = []
+  /** The stub connection service: (member|client) → creation time in seconds. */
+  const stubConnections = new Map<string, number>()
   const stubFetch = async (input: string | URL, init: RequestInit = {}): Promise<Response> => {
     const url = String(input)
     fetchCalls.push({ url, init })
@@ -186,10 +188,15 @@ export async function openHarness(
     connections: {
       getOrCreate: async (member, clientId, clientName) => {
         connectionCalls.push([member, clientId, clientName])
-        return realConnections
-          ? await realConnections.getOrCreate(member, clientId, clientName)
-          : { id: `conn:${clientId}` }
+        if (realConnections) return await realConnections.getOrCreate(member, clientId, clientName)
+        const key = `${member}|${clientId}`
+        if (!stubConnections.has(key)) stubConnections.set(key, Math.floor(Date.now() / 1000))
+        return { id: `conn:${clientId}` }
       },
+      activeSince: async (member, clientId) =>
+        realConnections
+          ? await realConnections.activeSince(member, clientId)
+          : stubConnections.get(`${member}|${clientId}`),
     },
     records: store.oauthRecords,
     secrets: store.secrets,

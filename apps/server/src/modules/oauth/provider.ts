@@ -48,6 +48,14 @@ export interface ProviderOptions {
   cookieKeys: string[]
   /** Is `sub` an existing, enabled member? Called at code exchange and refresh. */
   memberEnabled: (memberId: string) => Promise<boolean>
+  /**
+   * When the member's ACTIVE connection for this client was created (epoch
+   * seconds), or undefined when it has none (never made, or revoked). A code or
+   * refresh token minted before that moment belongs to an older, revoked
+   * connection and is refused, so revoking a connection also ends its refresh
+   * tokens: a refresh can never mint a token for a revoked connection.
+   */
+  connectionActiveSince: (memberId: string, clientId: string) => Promise<number | undefined>
   /** The SSRF-safe fetch (`pinned-fetch.ts`); tests substitute a stub. */
   fetch: (url: string | URL, init?: RequestInit) => Promise<Response>
 }
@@ -92,10 +100,24 @@ export function createProvider(opts: ProviderOptions): Provider {
       requestObjectSigningAlgValues: ['RS256', 'PS256', 'ES256', 'EdDSA'],
     },
     allowOmittingSingleRegisteredRedirectUri: false,
-    findAccount: async (_ctx: unknown, sub: string) =>
-      (await opts.memberEnabled(sub))
-        ? { accountId: sub, claims: async () => ({ sub }) }
-        : undefined,
+    // `token` is the authorization code or refresh token at code exchange and
+    // refresh; absent when the provider resolves its own session at authorize,
+    // where Podium's interaction has already checked the person.
+    findAccount: async (
+      ctx: { oidc?: { client?: ClientRecord } } | undefined,
+      sub: string,
+      token?: { iat?: number },
+    ) => {
+      if (!(await opts.memberEnabled(sub))) return undefined
+      const clientId = ctx?.oidc?.client?.clientId
+      if (token && clientId) {
+        const since = await opts.connectionActiveSince(sub, clientId)
+        if (since === undefined || typeof token.iat !== 'number' || token.iat < since) {
+          return undefined
+        }
+      }
+      return { accountId: sub, claims: async () => ({ sub }) }
+    },
     routes: {
       authorization: '/oauth/authorize',
       token: '/oauth/token',

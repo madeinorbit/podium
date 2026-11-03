@@ -13,7 +13,14 @@ import { sessionReadPorts } from '../../test-support/session-facts'
 import { AssistantConnectionService } from '../assistant-connections/service'
 import { type IssueDeps, IssueService } from '../issues/service'
 import { issueTestPlumbing } from '../issues/service/test-plumbing'
-import { authorizeAndAllow, CIMD_ID, exchangeCode, type Harness, openHarness } from './test-support'
+import {
+  authorizeAndAllow,
+  CIMD_ID,
+  exchangeCode,
+  type Harness,
+  openHarness,
+  refresh,
+} from './test-support'
 
 let h: Harness | undefined
 
@@ -23,9 +30,9 @@ afterEach(async () => {
 })
 
 describe('Allow through the real connection service', () => {
-  it('files the home issue before the code is exchanged, and reuses it on reconnect', async () => {
+  it('files the home issue before the code is exchanged, reuses it, and a revoke ends its tokens', async () => {
     const admin = firstAdminMemberId()
-    const NOW = '2026-11-03T12:00:00.000Z'
+    const NOW = new Date().toISOString()
     let issues: IssueService | undefined
     let service: AssistantConnectionService | undefined
     h = await openHarness(
@@ -49,9 +56,18 @@ describe('Allow through the real connection service', () => {
             store,
             issues,
             defaultHomeRepoPath: async () => (await store.repos.listRepoPaths())[0],
-            now: () => NOW,
+            now: () => new Date().toISOString(),
           })
-          return service
+          const real = service
+          return {
+            getOrCreate: async (member, clientId, clientName) =>
+              await real.getOrCreate(member, clientId, clientName),
+            // The same reading server.ts wires: the active row's creation time.
+            activeSince: async (member, clientId) => {
+              const active = await store.assistantConnections.activeFor(member, clientId)
+              return active ? Math.floor(Date.parse(active.createdAt) / 1000) : undefined
+            },
+          }
         },
       },
     )
@@ -77,5 +93,28 @@ describe('Allow through the real connection service', () => {
     const after = await service!.listForMember(admin)
     expect(after).toHaveLength(1)
     expect(after[0]!.homeIssueId).toBe(connection!.homeIssueId)
+
+    // Revoking the connection ends its refresh tokens and unexchanged codes:
+    // a refresh can never mint a fresh token for a revoked connection.
+    const pending = await authorizeAndAllow(h, browser)
+    await service!.revoke(admin, connection!.id)
+    const refreshed = await refresh(h, exchanged.body.refresh_token as string)
+    expect(refreshed.status).toBe(400)
+    expect(refreshed.body.error).toBe('invalid_grant')
+    const late = await exchangeCode(h, pending.callback.searchParams.get('code')!, pending.verifier)
+    expect(late.status).toBe(400)
+    expect(late.body.error).toBe('invalid_grant')
+
+    // Connecting again makes a new connection and home issue, and works.
+    const again = await authorizeAndAllow(h, browser)
+    const reconnected = await exchangeCode(
+      h,
+      again.callback.searchParams.get('code')!,
+      again.verifier,
+    )
+    expect(reconnected.status).toBe(200)
+    const [fresh] = (await service!.listForMember(admin)).filter((c) => c.revokedAt === null)
+    expect(fresh!.id).not.toBe(connection!.id)
+    expect(fresh!.homeIssueId).not.toBe(connection!.homeIssueId)
   })
 })

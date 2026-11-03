@@ -54,6 +54,8 @@ export type OAuthPerson = { kind: 'member'; memberId: UserId } | { kind: 'disabl
  */
 export interface OAuthConnectionSeam {
   getOrCreate(member: UserId, clientId: string, clientName: string): Promise<unknown>
+  /** The active connection's creation time (epoch seconds), or undefined if none. */
+  activeSince(member: UserId, clientId: string): Promise<number | undefined>
 }
 
 export interface OAuthServerDeps {
@@ -169,6 +171,8 @@ export class OAuthServer {
       signingKeys: ring.map((k) => k.jwk),
       cookieKeys,
       memberEnabled: this.deps.memberEnabled,
+      connectionActiveSince: async (memberId, clientId) =>
+        await this.deps.connections.activeSince(memberId as UserId, clientId),
       fetch: this.fetchImpl,
     })
     const log = this.deps.log
