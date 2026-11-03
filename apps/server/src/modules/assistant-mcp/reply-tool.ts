@@ -40,6 +40,8 @@ import {
   asksOf,
   isClosed,
   issueUrl,
+  literal,
+  quoted,
   readTask,
   TASK_LINE_PROPERTIES,
   type TaskReport,
@@ -99,7 +101,7 @@ function parseAskId(askId: string): ParsedAsk {
       : { kind, issueId: head, askedAt: stamp }
   }
   throw new ToolRefusal(
-    `"${askId}" is not an ask id. Use an id from get_task's asks (offer:…, interaction:… or needs-human:…).`,
+    `${literal(askId)} is not an ask id. Use an id from get_task's asks (offer:…, interaction:… or needs-human:…).`,
   )
 }
 
@@ -147,7 +149,7 @@ function pickAction<T extends { label: string }>(actions: readonly T[], option: 
     if (byNumber) return byNumber
   }
   throw new ToolRefusal(
-    `The offer has no action "${wanted}". Its actions are: ${actions.map((a, i) => `${i + 1}) ${a.label}`).join(', ')}.`,
+    `The offer has no action ${literal(wanted)}. Its actions are: ${actions.map((a, i) => `${i + 1}) ${quoted(a.label, 80)}`).join(', ')}.`,
   )
 }
 
@@ -163,7 +165,7 @@ async function seatsOf(ctx: AssistantToolContext, report: TaskReport) {
 
 const notThisTasksAsk = (askId: string, report: TaskReport): ToolRefusal =>
   new ToolRefusal(
-    `${askId} is not one of ${report.displayRef}'s asks. Nothing was sent. Call get_task for its current asks.`,
+    `${literal(askId)} is not one of ${report.displayRef}'s asks. Nothing was sent. Call get_task for its current asks.`,
   )
 
 async function replyToOffer(
@@ -193,7 +195,7 @@ async function replyToOffer(
   }
   if (current.at !== ask.createdAt) {
     throw new ToolRefusal(
-      `${askId} is stale: the agent has made a newer offer (${current.id}). Nothing was sent. Call get_task and answer the current one.`,
+      `${literal(askId)} is stale: the agent has made a newer offer (${current.id}). Nothing was sent. Call get_task and answer the current one.`,
     )
   }
   const actions = current.agentText.actions as Array<{
@@ -204,12 +206,12 @@ async function replyToOffer(
   const action = pickAction(actions, option)
   if (action.input && !input?.trim()) {
     throw new ToolRefusal(
-      `"${action.label}" takes the person's words: pass them as choice.input. Nothing was sent.`,
+      `${quoted(action.label, 80)} takes the person's words: pass them as choice.input. Nothing was sent.`,
     )
   }
   if (!action.input && input?.trim()) {
     throw new ToolRefusal(
-      `"${action.label}" takes no input. Send it without choice.input, or send your words as text. Nothing was sent.`,
+      `${quoted(action.label, 80)} takes no input. Send it without choice.input, or send your words as text. Nothing was sent.`,
     )
   }
   const body = action.input ? composeOfferPrompt(action.prompt, input ?? '') : action.prompt
@@ -221,7 +223,7 @@ async function replyToOffer(
   })
   if (sent.disposition === 'dead_letter') {
     throw new ToolRefusal(
-      `"${action.label}" was not delivered: ${sent.reason ?? 'the session cannot take it'}.`,
+      `${quoted(action.label, 80)} was not delivered: ${sent.reason ? quoted(sent.reason) : 'the session cannot take it'}.`,
     )
   }
   return await answer(
@@ -229,7 +231,7 @@ async function replyToOffer(
     report,
     'delivered',
     { kind: 'offer', askId, messageId: sent.id, disposition: sent.disposition },
-    `"${action.label}" sent to the agent as the person's answer to its offer.`,
+    `${quoted(action.label, 80)} sent to the agent as the person's answer to its offer.`,
   )
 }
 
@@ -262,7 +264,7 @@ async function replyToInteraction(
     text: option,
   })
   if (result.ok) {
-    return await answer(ctx, report, 'delivered', done, `answered "${option.trim()}".`)
+    return await answer(ctx, report, 'delivered', done, `answered ${literal(option.trim())}.`)
   }
   if (result.reason === 'already-answered' || result.reason === 'expired') {
     return await answer(
@@ -276,7 +278,7 @@ async function replyToInteraction(
     )
   }
   throw new ToolRefusal(
-    `The answer was not delivered (${result.reason}${result.detail ? `: ${result.detail}` : ''}).`,
+    `The answer was not delivered (${quoted(result.reason, 80)}${result.detail ? `: ${literal(result.detail)}` : ''}).`,
   )
 }
 
@@ -301,7 +303,7 @@ async function replyToNeedsHuman(
   const askedAt = report.humanQuestionAskedAt ?? ''
   if (askedAt !== ask.askedAt) {
     throw new ToolRefusal(
-      `${askId} is stale: the agent has asked a newer question. Nothing was sent. Call get_task and answer the current one.`,
+      `${literal(askId)} is stale: the agent has asked a newer question. Nothing was sent. Call get_task and answer the current one.`,
     )
   }
   // The answer goes to the session that asked, so that session must be one the
@@ -312,7 +314,7 @@ async function replyToNeedsHuman(
   const asker = seats.find((id) => String(id) === report.humanQuestionAskedBy)
   if (!asker) {
     throw new ToolRefusal(
-      `The session that asked ${askId} is no longer on ${report.displayRef}. Nothing was sent. Answer it in Podium (${issueUrl(ctx, report.displayRef)}), or reply with text to reach whoever works the task now.`,
+      `The session that asked ${literal(askId)} is no longer on ${report.displayRef}. Nothing was sent. Answer it in Podium (${issueUrl(ctx, report.displayRef)}), or reply with text to reach whoever works the task now.`,
     )
   }
   await ctx.steering.answerQuestion(ctx.principal, {
@@ -321,7 +323,7 @@ async function replyToNeedsHuman(
     askedBy: asker,
     askedAt,
   })
-  return await answer(ctx, report, 'delivered', done, `answered "${option.trim()}".`)
+  return await answer(ctx, report, 'delivered', done, `answered ${literal(option.trim())}.`)
 }
 
 async function sendText(
@@ -338,7 +340,7 @@ async function sendText(
   })
   if (sent.disposition === 'dead_letter') {
     throw new ToolRefusal(
-      `The message was not delivered: ${sent.reason ?? 'the task cannot take it'}.`,
+      `The message was not delivered: ${sent.reason ? quoted(sent.reason) : 'the task cannot take it'}.`,
     )
   }
   const sentBack =

@@ -69,6 +69,7 @@ import {
   SELF_JWKS_PATH,
 } from './resource'
 import type { AssistantSteering } from './steering'
+import { oneLine } from './task-tools'
 import {
   type AssistantTrustedIssuer,
   JwksCache,
@@ -185,8 +186,16 @@ function buildServer(tools: readonly AssistantTool[], version: string): McpServe
         ...(tool.outputSchema ? { outputSchema: fromJsonSchema(tool.outputSchema) } : {}),
         ...(tool.annotations ? { annotations: tool.annotations } : {}),
       },
-      async (args: Record<string, unknown>, extra: { http?: { authInfo?: AuthInfo } }) =>
-        await tool.run(args ?? {}, callContextOf(extra.http?.authInfo)),
+      async (args: Record<string, unknown>, extra: { http?: { authInfo?: AuthInfo } }) => {
+        try {
+          return await tool.run(args ?? {}, callContextOf(extra.http?.authInfo))
+        } catch (error) {
+          // The SDK serves a thrown error's message as the tool's text; keep
+          // whatever it echoes on its one line (POD-6334).
+          if (error instanceof Error) error.message = oneLine(error.message)
+          throw error
+        }
+      },
     )
   }
   return server

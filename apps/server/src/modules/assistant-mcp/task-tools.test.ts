@@ -20,8 +20,21 @@ import {
 } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import type { IssueCaller } from '../issues/command-ctx'
-import { RETRY_WINDOW_MS, startMutationId, TASK_TOOLS } from './task-tools'
-import { assistantMcpHarness, mcpClient, TEST_ORIGIN } from './test-support'
+import {
+  literal,
+  oneLine,
+  quoted,
+  RETRY_WINDOW_MS,
+  startMutationId,
+  TASK_TOOLS,
+} from './task-tools'
+import {
+  assistantMcpHarness,
+  expectHostileContained,
+  HOSTILE,
+  mcpClient,
+  TEST_ORIGIN,
+} from './test-support'
 
 type Result = {
   isError?: boolean
@@ -399,7 +412,7 @@ describe('asks (acceptance 5)', () => {
     // The text rendering marks agent text as such.
     const text = (await h.call('get_task', { task: task.task })).content?.[0]?.text ?? ''
     expect(text).toMatch(
-      /Ask offer:ses_offer@.* \(offer, agent text\): "Login fix ready to merge."; actions: Merge, Send back/,
+      /Ask offer:ses_offer@.* \(offer, agent text\): "Login fix ready to merge."; actions: "Merge", "Send back"/,
     )
     // An answered interaction is no longer an ask.
     await h.store.interactions.answer({
@@ -556,5 +569,128 @@ describe('tools/list (acceptance 9)', () => {
       expect(byName[name].annotations.readOnlyHint).toBe(true)
     expect(byName.stop_task.annotations.destructiveHint).toBe(true)
     expect(byName.start_task.annotations.readOnlyHint).toBe(false)
+  })
+})
+
+describe('untrusted text stays on its marked line (POD-6334)', () => {
+  const text = (result: { content?: Array<{ text?: string }> }) => result.content?.[0]?.text ?? ''
+
+  it('an offer label or message cannot start a line in get_task', async () => {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_offer', task.id, {
+      offer: {
+        message: HOSTILE,
+        actions: [
+          { label: HOSTILE, prompt: 'Merge it.' },
+          { label: 'Send back', prompt: 'Send it back:', input: true },
+        ],
+        createdAt: '2026-11-03T02:00:00Z',
+      },
+    })
+    const result = await h.call('get_task', { task: task.task })
+    expectHostileContained(text(result), { shown: true })
+    // The exact label stays in the structured agent text.
+    expect(result.structuredContent?.asks[0].agentText.actions[0].label).toBe(HOSTILE)
+  })
+
+  it('a title cannot start a line in get_task or list_tasks', async () => {
+    const h = await setup()
+    const task = await h.start({ title: HOSTILE.slice(0, 200) })
+    await h.op('update', { id: task.id, patch: { title: HOSTILE } })
+    expect((await h.ok('get_task', { task: task.task })).title).toBe(HOSTILE)
+    expectHostileContained(text(await h.call('get_task', { task: task.task })), { shown: true })
+    expectHostileContained(text(await h.call('list_tasks')), { shown: true })
+  })
+
+  it('a summary cannot start a line in get_task', async () => {
+    const h = await setup()
+    const task = await h.start({ summary: HOSTILE })
+    await h.op('update', { id: task.id, patch: { description: HOSTILE } })
+    expect((await h.ok('get_task', { task: task.task })).summary).toBe(HOSTILE)
+    expectHostileContained(text(await h.call('get_task', { task: task.task })), { shown: false })
+  })
+
+  it('an artifact name or a status note cannot start a line in get_task', async () => {
+    const h = await setup()
+    const task = await h.start()
+    await h.svc.crud.panelApply(task.id, { op: 'artifact-add', path: HOSTILE, title: HOSTILE })
+    await h.op('setState', { id: task.id, text: HOSTILE })
+    const result = await h.call('get_task', { task: task.task })
+    expect(result.structuredContent?.artifacts[0].agentText.name).toBe(HOSTILE)
+    expectHostileContained(text(result), { shown: true })
+  })
+
+  it("an interaction's or the task's own question cannot start a line in get_task", async () => {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_menu', task.id)
+    await h.store.interactions.insert({
+      id: 'int_hostile',
+      sessionId: asSessionId('ses_menu'),
+      kind: 'question',
+      payload: {
+        v: 1,
+        questions: [
+          {
+            question: HOSTILE,
+            multiSelect: false,
+            previewLayout: false,
+            options: [{ label: HOSTILE }],
+          },
+        ],
+      },
+      source: 'protocol',
+      answerable: 'structured',
+      fingerprint: 'fp-hostile',
+      askedAt: '2026-11-03T02:01:00.000Z',
+    })
+    await h.op('setNeedsHuman', {
+      id: task.id,
+      question: HOSTILE,
+      options: [HOSTILE],
+      askedBy: 'ses_menu',
+    })
+    const result = await h.call('get_task', { task: task.task })
+    expect(result.structuredContent?.asks.map((a: { kind: string }) => a.kind)).toEqual([
+      'needs-human',
+      'interaction',
+    ])
+    expectHostileContained(text(result), { shown: true })
+  })
+
+  it('a repository path cannot start a line in list_repos or a refusal', async () => {
+    const h = await setup()
+    await h.store.repos.addRepo(`/r3/${HOSTILE}`, h.store.hostMachineId)
+    expectHostileContained(text(await h.call('list_repos')), { shown: true })
+    expectHostileContained(
+      await h.refused('start_task', {
+        repo: `${HOSTILE} (not registered)`,
+        instructions: 'Hello.',
+      }),
+      { shown: true },
+    )
+    expectHostileContained(await h.refused('get_task', { task: HOSTILE }), { shown: true })
+  })
+})
+
+describe('the text-output escapes (POD-6334)', () => {
+  it('oneLine leaves no line break or control raw, and keeps other text', () => {
+    const out = oneLine(HOSTILE)
+    const raw = [...out].filter((ch) => {
+      const c = ch.codePointAt(0) ?? 0
+      return c < 0x20 || (c >= 0x7f && c <= 0x9f) || (c >= 0x2028 && c <= 0x202e)
+    })
+    expect(raw).toEqual([])
+    for (const seq of ['\\u000a', '\\u000d', '\\u0085', '\\u2028', '\\u001b', '\\u202e'])
+      expect(out).toContain(seq)
+    expect(oneLine('Café — ok 👍')).toBe('Café — ok 👍')
+  })
+
+  it('literal decodes back to exactly the value; quoted collapses whitespace and cuts', () => {
+    expect(JSON.parse(literal(HOSTILE))).toBe(HOSTILE)
+    expectHostileContained(literal(HOSTILE), { shown: true })
+    expect(quoted('a\n\n  b')).toBe('"a b"')
+    expect(quoted('abcdef', 4)).toBe('"abc…"')
   })
 })

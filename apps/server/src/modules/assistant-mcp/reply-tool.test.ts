@@ -25,7 +25,13 @@ import { exportedIdentity } from '../sessions/handoff/attribution'
 import { inboxPrincipalFromCommand } from '../sessions/inbox'
 import { controlSubjectFromCommand } from '../sessions/session-control-policy'
 import { replyMessageId } from './reply-tool'
-import { assistantMcpHarness, mcpClient, TEST_ORIGIN } from './test-support'
+import {
+  assistantMcpHarness,
+  expectHostileContained,
+  HOSTILE,
+  mcpClient,
+  TEST_ORIGIN,
+} from './test-support'
 import { ASSISTANT_TOOLS } from './tools'
 
 /** The ledger's message id form (packages/model ids/brands.ts `MessageId`). */
@@ -213,7 +219,7 @@ describe('an offer choice (acceptance 1)', () => {
     ).toMatch(/takes the person's words/)
     expect(
       await h.refused('reply', { task: task.task, choice: { askId, option: 'Ship it' } }),
-    ).toMatch(/no action "Ship it".*1\) Merge, 2\) Send back/)
+    ).toMatch(/no action "Ship it".*1\) "Merge", 2\) "Send back"/)
     expect(h.pushes).toEqual([])
     await h.ok('reply', { task: task.task, choice: { askId, option: '1' } })
     expect(h.pushesTo('ses_offer').map((p) => [p.text, p.inputOrigin])).toEqual([
@@ -1002,5 +1008,98 @@ describe('landing delegated work is the person’s (POD-6330)', () => {
     const issue = await h.op('get', { id: task.id })
     expect(issue.stage).toBe('review')
     expect(issue.landedAt).toBeUndefined()
+  })
+})
+
+describe('untrusted text stays on its marked line in reply (POD-6334)', () => {
+  const HOSTILE_OFFER = {
+    message: HOSTILE,
+    actions: [
+      { label: HOSTILE, prompt: 'Merge it onto main.' },
+      { label: `${HOSTILE} (input)`, prompt: 'Send it back with this feedback:', input: true },
+    ],
+    createdAt: OFFER_AT,
+  }
+  const askId = `offer:ses_offer@${OFFER_AT}`
+
+  it("an offer label cannot start a line in reply's refusals", async () => {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_offer', task.id, { offer: HOSTILE_OFFER })
+    // No such action: the refusal lists every label, and echoes the option.
+    expectHostileContained(
+      await h.refused('reply', { task: task.task, choice: { askId, option: HOSTILE.slice(1) } }),
+      { shown: true },
+    )
+    // The input action without input, and the plain one with input.
+    expectHostileContained(
+      await h.refused('reply', { task: task.task, choice: { askId, option: '2' } }),
+      { shown: true },
+    )
+    expectHostileContained(
+      await h.refused('reply', { task: task.task, choice: { askId, option: '1', input: 'x' } }),
+      { shown: true },
+    )
+    // A hostile ask id is echoed quoted too.
+    expectHostileContained(
+      await h.refused('reply', {
+        task: task.task,
+        choice: { askId: `offer:${HOSTILE}@${OFFER_AT}`, option: '1' },
+      }),
+      { shown: true },
+    )
+    expect(h.pushes).toEqual([])
+  })
+
+  it("an offer label cannot start a line in reply's success text", async () => {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_offer', task.id, { offer: HOSTILE_OFFER })
+    const result = await h.call('reply', { task: task.task, choice: { askId, option: '1' } })
+    expect(result.isError).toBeFalsy()
+    expectHostileContained(result.content?.[0]?.text ?? '', { shown: true })
+    expect(h.pushesTo('ses_offer').map((p) => p.text)).toEqual(['Merge it onto main.'])
+  })
+
+  it("an interaction answer's text cannot start a line in reply's output", async () => {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_plan', task.id)
+    await h.store.interactions.insert({
+      id: 'int_plan',
+      sessionId: asSessionId('ses_plan'),
+      kind: 'plan-approval',
+      payload: { v: 1, plan: HOSTILE, autoAcceptOffered: false },
+      source: 'hook',
+      answerable: 'keystroke-emulated',
+      fingerprint: 'fp-plan',
+      askedAt: '2026-11-03T02:01:00.000Z',
+    })
+    const result = await h.call('reply', {
+      task: task.task,
+      choice: { askId: 'interaction:int_plan', option: HOSTILE },
+    })
+    expectHostileContained(result.content?.[0]?.text ?? '', { shown: true })
+  })
+
+  it("a needs-human answer's text cannot start a line in reply's output", async () => {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_q', task.id)
+    await h.op('setNeedsHuman', {
+      id: task.id,
+      question: HOSTILE,
+      options: [HOSTILE],
+      askedBy: 'ses_q',
+    })
+    const ask = (await h.ok('get_task', { task: task.task })).asks.find(
+      (a: { kind: string }) => a.kind === 'needs-human',
+    )
+    const result = await h.call('reply', {
+      task: task.task,
+      choice: { askId: ask.id, option: HOSTILE },
+    })
+    expect(result.structuredContent?.outcome).toBe('delivered')
+    expectHostileContained(result.content?.[0]?.text ?? '', { shown: true })
   })
 })

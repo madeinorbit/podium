@@ -65,7 +65,7 @@ const refuse = (message: string): TRPCError => new TRPCError({ code: 'FORBIDDEN'
 
 function outsideSubtree(id: string): TRPCError {
   return refuse(
-    `issue ${id} is outside this assistant's tasks; an assistant connection reaches only its home issue and the tasks under it`,
+    `issue ${JSON.stringify(id)} is outside this assistant's tasks; an assistant connection reaches only its home issue and the tasks under it`,
   )
 }
 
@@ -107,7 +107,9 @@ export async function guardConnectionCommand(
       principal.repos !== null &&
       (repoPath === undefined || !principal.repos.includes(repoPath))
     ) {
-      throw refuse(`repo ${repoPath ?? '(none)'} is not one this assistant may use`)
+      throw refuse(
+        `repo ${repoPath === undefined ? '(none)' : JSON.stringify(repoPath)} is not one this assistant may use`,
+      )
     }
     const rawParent = typeof input.parentId === 'string' ? input.parentId : undefined
     // Top-level: allowed, and forced into an inert proposal by the registry.
@@ -155,7 +157,7 @@ export async function guardConnectionCommand(
     const repoPath = (await access.getMeta(targetId))?.repoPath
     if (repoPath == null || !principal.repos.includes(repoPath)) {
       throw refuse(
-        `issue ${targetId} is in repo ${repoPath ?? '(none)'}, which this assistant may not use`,
+        `issue ${JSON.stringify(targetId)} is in repo ${repoPath == null ? '(none)' : JSON.stringify(repoPath)}, which this assistant may not use`,
       )
     }
   }
