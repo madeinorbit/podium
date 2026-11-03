@@ -24,28 +24,31 @@ export const sceneName = (): SceneName =>
 const HOURS = 60 * 60 * 1000
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
 
+// The repo row gives the home issues their `POD-` refs, as on a real board.
+const REPO = 'repo-podium'
+
 const HOME_ISSUES = [
   makeIssue({
     id: 'iss_home_chatgpt',
     seq: 6402,
-    displayRef: 'POD-6402',
     title: 'ChatGPT tasks',
     stage: 'in_progress',
+    repoId: REPO,
   } as never),
   makeIssue({
     id: 'iss_home_claude',
     seq: 6388,
-    displayRef: 'POD-6388',
     title: 'Claude tasks',
     stage: 'in_progress',
+    repoId: REPO,
   } as never),
   makeIssue({
     id: 'iss_home_cursor',
     seq: 6351,
-    displayRef: 'POD-6351',
     title: 'Cursor tasks',
     stage: 'done',
     closedReason: 'done',
+    repoId: REPO,
   } as never),
 ]
 
@@ -91,7 +94,14 @@ const CONNECTIONS = [
 const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.now() })
 pool.apply({
   type: 'replace',
-  rows: HOME_ISSUES.map((row) => ({ kind: 'issue', id: row.id, value: row as never })),
+  rows: [
+    {
+      kind: 'repo',
+      id: REPO,
+      value: { id: REPO, prefix: 'POD', path: '/home/mgw/src/other/podium' } as never,
+    },
+    ...HOME_ISSUES.map((row) => ({ kind: 'issue' as const, id: row.id, value: row as never })),
+  ],
 })
 
 export const useWorklistPool = (): MobxPool | null => pool
