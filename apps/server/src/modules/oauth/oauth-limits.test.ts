@@ -172,8 +172,9 @@ describe('authorize and token budgets (F5)', () => {
     const harness = await budgetHarness({
       token: { perIp: { limit: 2, windowMs: MINUTE }, global: { limit: 3, windowMs: MINUTE } },
     })
+    // An unknown client: the provider answers 401 invalid_client within budget.
     const bad = { grant_type: 'authorization_code', code: 'nope', client_id: 'x' }
-    expect((await token(harness, bad)).status).toBe(400)
+    expect((await token(harness, bad)).status).toBe(401)
     const revoke = await harness.app.request(`${ISSUER}/oauth/revoke`, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -189,7 +190,7 @@ describe('authorize and token budgets (F5)', () => {
         headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-test-ip': ip },
         body: new URLSearchParams(bad),
       })
-    expect((await elsewhere('198.51.100.1')).status).toBe(400)
+    expect((await elsewhere('198.51.100.1')).status).toBe(401)
     await expectRefusedJson(await elsewhere('198.51.100.2'))
   })
 
