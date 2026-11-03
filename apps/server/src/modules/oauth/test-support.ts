@@ -195,10 +195,11 @@ export async function openHarness(
         if (!stubConnections.has(key)) stubConnections.set(key, Math.floor(Date.now() / 1000))
         return { id: `conn:${clientId}` }
       },
-      activeSince: async (member, clientId) =>
-        realConnections
-          ? await realConnections.activeSince(member, clientId)
-          : stubConnections.get(`${member}|${clientId}`),
+      active: async (member, clientId) => {
+        if (realConnections) return await realConnections.active(member, clientId)
+        const since = stubConnections.get(`${member}|${clientId}`)
+        return since === undefined ? undefined : { id: `conn:${clientId}`, since }
+      },
     },
     records: store.oauthRecords,
     secrets: store.secrets,

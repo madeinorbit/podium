@@ -11,7 +11,8 @@
  *    `client_name` required, every redirect URI https) and DCR.
  *  - `resource` is REQUIRED at authorize and must equal the assistant MCP URL;
  *    access tokens are ES256 JWTs (`typ: at+jwt`) for that audience, 1 hour,
- *    carrying `client_name`.
+ *    carrying `client_name` and `podium_connection` (the connection consent
+ *    made; POD-6327).
  *  - Refresh tokens rotate; reuse of a rotated one revokes the grant (strict,
  *    accepted for now: see handoff watch item).
  *  - Every authorization goes through Podium's interaction (login re-checked,
@@ -22,7 +23,12 @@
 
 import Provider, { type ClientRecord, errors } from 'oidc-provider'
 // The resource's identity (path, scope, JWKS path) has one home: the resource server's.
-import { ASSISTANT_SCOPE, assistantMcpResource, SELF_JWKS_PATH } from '../assistant-mcp/resource'
+import {
+  ASSISTANT_SCOPE,
+  assistantMcpResource,
+  CONNECTION_CLAIM,
+  SELF_JWKS_PATH,
+} from '../assistant-mcp/resource'
 import { renderErrorPage } from './pages'
 
 export const ACCESS_TOKEN_TTL_S = 3600
@@ -42,13 +48,17 @@ export interface ProviderOptions {
   /** Is `sub` an existing, enabled member? Called at code exchange and refresh. */
   memberEnabled: (memberId: string) => Promise<boolean>
   /**
-   * When the member's ACTIVE connection for this client was created (epoch
-   * seconds), or undefined when it has none (never made, or revoked). A code or
-   * refresh token minted before that moment belongs to an older, revoked
-   * connection and is refused, so revoking a connection also ends its refresh
-   * tokens: a refresh can never mint a token for a revoked connection.
+   * The member's ACTIVE connection for this client: its id and when it was
+   * created (epoch seconds), or undefined when it has none (never made, or
+   * revoked). A code or refresh token minted before that moment belongs to an
+   * older, revoked connection and is refused, so revoking a connection also
+   * ends its refresh tokens: a refresh can never mint a token for a revoked
+   * connection. Every access token is bound to the id (`podium_connection`).
    */
-  connectionActiveSince: (memberId: string, clientId: string) => Promise<number | undefined>
+  activeConnection: (
+    memberId: string,
+    clientId: string,
+  ) => Promise<{ id: string; since: number } | undefined>
   /** The SSRF-safe fetch (`pinned-fetch.ts`); tests substitute a stub. */
   fetch: (url: string | URL, init?: RequestInit) => Promise<Response>
 }
@@ -104,8 +114,8 @@ export function createProvider(opts: ProviderOptions): Provider {
       if (!(await opts.memberEnabled(sub))) return undefined
       const clientId = ctx?.oidc?.client?.clientId
       if (token && clientId) {
-        const since = await opts.connectionActiveSince(sub, clientId)
-        if (since === undefined || typeof token.iat !== 'number' || token.iat < since) {
+        const active = await opts.activeConnection(sub, clientId)
+        if (!active || typeof token.iat !== 'number' || token.iat < active.since) {
           return undefined
         }
       }
@@ -164,9 +174,24 @@ export function createProvider(opts: ProviderOptions): Provider {
     interactions: {
       url: (_ctx: unknown, interaction: { uid: string }) => `/oauth/interaction/${interaction.uid}`,
     },
-    extraTokenClaims: async (ctx: { oidc?: { client?: ClientRecord } }) => {
+    // THE CONNECTION BINDING (POD-6327): every access token names the active
+    // connection it was minted for, and the resource server serves it through
+    // that connection only. A revoke therefore ends it for good, whatever the
+    // clocks say; reconnecting takes a fresh consent and a newly bound token.
+    extraTokenClaims: async (
+      ctx: { oidc?: { client?: ClientRecord } },
+      token: { accountId?: string; clientId?: string },
+    ) => {
       const client = ctx?.oidc?.client
-      return client ? { client_name: clientDisplayName(client) } : {}
+      const claims: Record<string, string> = client
+        ? { client_name: clientDisplayName(client) }
+        : {}
+      if (token.accountId && token.clientId) {
+        const active = await opts.activeConnection(token.accountId, token.clientId)
+        if (!active) throw new errors.InvalidGrant('the assistant connection was revoked')
+        claims[CONNECTION_CLAIM] = active.id
+      }
+      return claims
     },
     renderError: async (ctx: { type: string; body: string }, out: Record<string, string>) => {
       ctx.type = 'html'

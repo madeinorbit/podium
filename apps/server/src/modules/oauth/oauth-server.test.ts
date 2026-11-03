@@ -193,6 +193,8 @@ describe('tokens (acceptance 2)', () => {
     expect(claims.sub).toBe(ALICE)
     expect(claims.client_id).toBe(CIMD_ID)
     expect(claims.client_name).toBe('Test Assistant')
+    // Bound to the connection Allow made (POD-6327).
+    expect(claims.podium_connection).toBe(`conn:${CIMD_ID}`)
     expect(claims.scope).toBe('podium.tasks')
     expect(typeof claims.jti).toBe('string')
     const lifetime = (claims.exp as number) - (claims.iat as number)
@@ -209,6 +211,7 @@ describe('tokens (acceptance 2)', () => {
     const { claims } = await verifyJwt(next.body.access_token as string, await jwks(h))
     expect(claims.aud).toBe(RESOURCE)
     expect(claims.client_name).toBe('Test Assistant')
+    expect(claims.podium_connection).toBe(`conn:${CIMD_ID}`)
   })
 
   it('stores bearer values hashed: no code, refresh token or session id in the table', async () => {

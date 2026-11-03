@@ -18,6 +18,10 @@
  *    caller through the SDK's bearer helper, which answers 403 insufficient_scope;
  *  - any claim the issuer requires (Cloud: `podium_ws` = this workspace) matches.
  *
+ * The optional `podium_connection` claim ({@link CONNECTION_CLAIM}) is read
+ * here and enforced by the connection step: a bound token reaches only its own
+ * live connection. `iat` is never treated as proof of a new authorization.
+ *
  * Failures throw the SDK's `OAuthError(invalid_token)`, which
  * `bearerAuthChallengeResponse` turns into the 401 + `WWW-Authenticate` answer.
  * Nothing about the PERSON is decided here: mapping `sub` to a member and the
@@ -35,6 +39,7 @@ import {
   errors as joseErrors,
   jwtVerify,
 } from 'jose'
+import { CONNECTION_CLAIM } from './resource'
 
 /**
  * One authorization server the assistant MCP accepts tokens from.
@@ -79,6 +84,11 @@ export interface AssistantTokenClaims {
   /** The connection's display name: the `client_name` claim, else the client_id host. */
   readonly clientName: string
   readonly issuedAt: number
+  /**
+   * The connection this token was authorized for (`podium_connection`), when
+   * the issuer binds its tokens. Self-hosted tokens always carry it.
+   */
+  readonly connectionId?: string
   readonly jti?: string
   readonly podiumWs?: string
 }
@@ -232,6 +242,9 @@ export async function verifyAssistantToken(
   const clientId = payload.client_id
   if (typeof sub !== 'string' || sub === '') throw invalid('token has no subject')
   if (typeof clientId !== 'string' || clientId === '') throw invalid('token has no client_id')
+  const connectionId = payload[CONNECTION_CLAIM]
+  if (connectionId !== undefined && (typeof connectionId !== 'string' || connectionId === ''))
+    throw invalid(`token claim ${CONNECTION_CLAIM} is invalid`)
   for (const [claim, expected] of Object.entries(issuer.requiredClaims ?? {})) {
     if (payload[claim] !== expected)
       throw invalid(
@@ -246,6 +259,7 @@ export async function verifyAssistantToken(
     clientId,
     clientName: clientDisplayName(clientId, payload.client_name),
     issuedAt: payload.iat as number,
+    ...(connectionId !== undefined ? { connectionId } : {}),
     ...(typeof payload.jti === 'string' ? { jti: payload.jti } : {}),
     ...(typeof payload.podium_ws === 'string' ? { podiumWs: payload.podium_ws } : {}),
   }

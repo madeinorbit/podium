@@ -35,6 +35,17 @@ export const PROTECTED_RESOURCE_METADATA_ROOT_PATH = '/.well-known/oauth-protect
 export const ASSISTANT_SCOPE = 'podium.tasks'
 
 /**
+ * THE CONNECTION BINDING (POD-6327): the access-token claim naming the Podium
+ * connection (`AssistantConnectionId`) the authorization was granted to. The
+ * authorization server sets it on every access token it mints; the resource
+ * server then serves the token only through that connection, while it exists,
+ * belongs to the token's member and client, and is not revoked. A token never
+ * moves to another connection: reconnecting after a revoke takes a fresh
+ * consent, which makes the new connection and mints tokens bound to it.
+ */
+export const CONNECTION_CLAIM = 'podium_connection'
+
+/**
  * The public origin (scheme, host, port; no path) a configured public URL names,
  * or undefined when none is set or it does not parse. The endpoint is OFF
  * without one: the token audience cannot be known. It is also the self-hosted

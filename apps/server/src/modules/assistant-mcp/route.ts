@@ -552,14 +552,15 @@ export function registerAssistantMcpRoute(app: Hono, deps: AssistantMcpRouteDeps
       )
     }
 
-    // 7. The connection, made on first use; then its live principal.
+    // 7. The token's own connection (a bound token), or one made on first use
+    //    (an unbound token, never after a revoke); then its live principal.
     let connected: Awaited<ReturnType<AssistantMcpRouteDeps['connections']['connectForToken']>>
     try {
       connected = await deps.connections.connectForToken(
         member,
         claims.clientId,
         claims.clientName,
-        claims.issuedAt,
+        claims.connectionId !== undefined ? { connectionId: claims.connectionId } : {},
       )
     } catch (error) {
       log.warn('assistant connection could not be made', { error: describeError(error) })

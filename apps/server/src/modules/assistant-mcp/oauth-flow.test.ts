@@ -52,9 +52,11 @@ async function openBoth(): Promise<{ oauth: Harness; mcp: AssistantMcpHarness; a
         return {
           getOrCreate: async (member, clientId, clientName) =>
             await built.connections.getOrCreate(member, clientId, clientName),
-          activeSince: async (member, clientId) => {
+          active: async (member, clientId) => {
             const active = await store.assistantConnections.activeFor(member, clientId)
-            return active ? Math.floor(Date.parse(active.createdAt) / 1000) : undefined
+            return active
+              ? { id: active.id, since: Math.floor(Date.parse(active.createdAt) / 1000) }
+              : undefined
           },
         }
       },

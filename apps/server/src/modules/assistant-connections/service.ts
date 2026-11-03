@@ -209,25 +209,36 @@ export class AssistantConnectionService {
    * The connection an access token for (member, client) acts through — the MCP
    * endpoint's call (POD-6314, design §3.1 step 4).
    *
-   * REVOKING STOPS ITS TOKENS. {@link getOrCreate} makes a fresh connection
-   * after a revoke, which is right for a NEW authorization but would let a token
-   * minted before the revoke (still valid for up to an hour) quietly reconnect.
-   * So a token issued at or before the client's latest revocation is refused as
-   * `revoked`; one issued after it (the person connected again) gets the new
-   * connection. `issuedAtSeconds` is the token's verified `iat`.
+   * REVOKING STOPS ITS TOKENS, WHATEVER THE CLOCKS SAY (POD-6327). A token's
+   * `iat` is never taken as proof of a new authorization: the issuer's clock may
+   * run ahead of this server's inside the accepted skew, and then a token minted
+   * before a revoke looks newer than it.
+   *
+   *  - A BOUND token (`binding.connectionId`, the `podium_connection` claim)
+   *    acts only through that connection: it must exist, belong to this member
+   *    and client, and not be revoked. It never creates one. Only a fresh
+   *    consent makes the replacement connection, and the tokens minted after it
+   *    are bound to the new id.
+   *  - An UNBOUND token (an issuer that does not bind yet) may make the
+   *    connection on first use, but only while this (member, client) has never
+   *    had a connection revoked: with no binding, nothing can tell a token
+   *    minted before a revoke from one minted after it, so it is refused.
    */
   async connectForToken(
     member: UserId,
     clientId: string,
     clientName: string,
-    issuedAtSeconds: number,
+    binding: { readonly connectionId?: string } = {},
   ): Promise<{ ok: true; connection: AssistantConnectionRecord } | ConnectionRefusal> {
-    let latestRevokedMs = Number.NEGATIVE_INFINITY
-    for (const row of await this.repo.listForMember(member)) {
-      if (row.clientId !== clientId || row.revokedAt === null) continue
-      latestRevokedMs = Math.max(latestRevokedMs, Date.parse(row.revokedAt))
+    if (binding.connectionId !== undefined) {
+      const row = await this.repo.get(binding.connectionId as AssistantConnectionId)
+      if (!row || row.memberId !== member || row.clientId !== clientId || row.revokedAt !== null)
+        return revokedRefusal()
+      return { ok: true, connection: row }
     }
-    if (issuedAtSeconds * 1000 <= latestRevokedMs) return revokedRefusal()
+    for (const row of await this.repo.listForMember(member)) {
+      if (row.clientId === clientId && row.revokedAt !== null) return revokedRefusal()
+    }
     return { ok: true, connection: await this.getOrCreate(member, clientId, clientName) }
   }
 

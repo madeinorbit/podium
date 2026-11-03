@@ -25,6 +25,8 @@ import {
 import type { AssistantTool } from './tools'
 
 const METADATA_URL = `${TEST_ORIGIN}${PROTECTED_RESOURCE_METADATA_PATH}`
+/** The test issuer's default `client_id`. */
+const CHATGPT = 'https://chatgpt.com/oauth/client.json'
 
 /** A test tool: reports the connection the call runs as, and reads the home issue through the dispatcher. */
 const whoami: AssistantTool = {
@@ -271,7 +273,7 @@ describe('internal and external credentials do not cross (acceptance 3)', () => 
 })
 
 describe('connection refusals (acceptance 4)', () => {
-  it('a revoked connection is refused, and the token stays dead; a token issued after the revoke reconnects', async () => {
+  it('a revoked connection is refused, and the token stays dead; a fresh consent reconnects', async () => {
     const h = await assistantMcpHarness()
     const token = await h.self.mint(h.admin)
     expect((await listTools(h, token)).status).toBe(200)
@@ -283,13 +285,73 @@ describe('connection refusals (acceptance 4)', () => {
     expect(refused.message).toMatch(/revoked\. Connect it again/)
     // The old token never makes a fresh connection.
     expect((await h.connections.listForMember(h.admin)).length).toBe(1)
-    // The person connects again: a token minted after the revoke.
+    // An unbound token minted after the revoke cannot prove it is newer
+    // either: iat is no proof of a new authorization (POD-6327).
     h.advance(2000)
-    const fresh = await h.self.mint(h.admin, { issuedAt: Math.floor((Date.now() + 3500) / 1000) })
+    const later = await h.self.mint(h.admin, { issuedAt: Math.floor((Date.now() + 3500) / 1000) })
+    expect((await refusalOf(await listTools(h, later))).reason).toBe('revoked')
+    expect((await h.connections.listForMember(h.admin)).length).toBe(1)
+    // The person connects again: consent makes the connection, and the tokens
+    // minted for it are bound to it.
+    const consented = await h.connections.getOrCreate(h.admin, CHATGPT, 'ChatGPT')
+    expect(consented.id).not.toBe(connection!.id)
+    const fresh = await h.self.mint(h.admin, { claims: { podium_connection: consented.id } })
     expect((await listTools(h, fresh)).status).toBe(200)
+    expect(h.audit.at(-1)?.connection).toBe(consented.id)
     const after = await h.connections.listForMember(h.admin)
     expect(after.length).toBe(2)
-    expect(after.filter((c) => c.revokedAt === null)[0]!.id).not.toBe(connection!.id)
+    expect(after.filter((c) => c.revokedAt === null).map((c) => c.id)).toEqual([consented.id])
+  })
+
+  // Security review F1 (POD-6319): the issuer's clock 20 s ahead of this
+  // server's, inside the 30 s tolerance, so the pre-revoke token's iat is
+  // later than the revoke on this server's clock.
+  for (const bound of [true, false]) {
+    it(`a pre-revoke ${bound ? 'bound' : 'unbound'} token with an accepted future iat stays refused, and makes no connection`, async () => {
+      const h = await assistantMcpHarness()
+      const issuedAt = Math.floor(Date.now() / 1000) + 20
+      let token = await h.self.mint(h.admin, { issuedAt })
+      if (bound) {
+        const consented = await h.connections.getOrCreate(h.admin, CHATGPT, 'ChatGPT')
+        token = await h.self.mint(h.admin, {
+          issuedAt,
+          claims: { podium_connection: consented.id },
+        })
+      }
+      const first = await listTools(h, token)
+      expect(first.status).toBe(200)
+      await first.text()
+      const [before] = await h.connections.listForMember(h.admin)
+      await h.connections.updateRepos(h.admin, before!.id, [])
+      await h.connections.revoke(h.admin, before!.id)
+      expect(Date.parse((await h.connections.get(before!.id))!.revokedAt!)).toBeLessThan(
+        issuedAt * 1000,
+      )
+
+      const replay = await refusalOf(await listTools(h, token))
+      expect(replay.reason).toBe('revoked')
+      const rows = await h.connections.listForMember(h.admin)
+      expect(rows.map((c) => c.id)).toEqual([before!.id])
+      expect(rows[0]!.revokedAt).not.toBeNull()
+    })
+  }
+
+  it('a bound token reaches only its own connection: not a foreign, unknown or other-client one', async () => {
+    const h = await assistantMcpHarness()
+    const robin = await h.addMember()
+    const robins = await h.connections.getOrCreate(robin, CHATGPT, 'ChatGPT')
+    const claude = await h.connections.getOrCreate(h.admin, 'claude', 'Claude')
+    for (const podium_connection of [robins.id, claude.id, 'ac_unknown']) {
+      const token = await h.self.mint(h.admin, { claims: { podium_connection } })
+      expect((await refusalOf(await listTools(h, token))).reason).toBe('revoked')
+    }
+    // None of them made a connection for the admin's ChatGPT.
+    expect(
+      (await h.connections.listForMember(h.admin)).filter((c) => c.clientId === CHATGPT),
+    ).toEqual([])
+    // A malformed binding is not a token at all.
+    const bad = await h.self.mint(h.admin, { claims: { podium_connection: 42 } })
+    expect((await listTools(h, bad)).status).toBe(401)
   })
 
   it('a disabled member is refused, with words that say so', async () => {

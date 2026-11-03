@@ -63,9 +63,11 @@ describe('Allow through the real connection service', () => {
             getOrCreate: async (member, clientId, clientName) =>
               await real.getOrCreate(member, clientId, clientName),
             // The same reading server.ts wires: the active row's creation time.
-            activeSince: async (member, clientId) => {
+            active: async (member, clientId) => {
               const active = await store.assistantConnections.activeFor(member, clientId)
-              return active ? Math.floor(Date.parse(active.createdAt) / 1000) : undefined
+              return active
+                ? { id: active.id, since: Math.floor(Date.parse(active.createdAt) / 1000) }
+                : undefined
             },
           }
         },
