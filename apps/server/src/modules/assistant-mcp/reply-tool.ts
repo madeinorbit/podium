@@ -20,9 +20,8 @@
  *    whoever works the issue and wakes or starts a session when none is live
  *    (messages/service.ts, issue-addressed `wake`).
  *
- * REVIEW STAGE: a task in `review` waits for the person to decide on landing.
- * A choice there is refused with a link to Podium, so no assistant can press
- * "Merge"; free text still goes through and sends the work back with it.
+ * A task in `review` is steered like any other: a choice there is delivered
+ * as the person's click would be (POD-6342; the MCP is only an access layer).
  *
  * SCOPE is the connection guard's: the task is read with `issues.get` as the
  * connection first, so a ref outside the home issue's subtree is refused before
@@ -351,14 +350,12 @@ async function sendText(
       `The message was not delivered: ${sent.reason ? quoted(sent.reason) : 'the task cannot take it'}.`,
     )
   }
-  const sentBack =
-    report.stage === 'review' ? ' The task was in review; this sends it back with your words.' : ''
   return await answer(
     ctx,
     report,
     'delivered',
     { kind: 'text', askId: null, messageId: sent.id, disposition: sent.disposition },
-    `message sent to the task's agent as the person's.${sentBack}`,
+    "message sent to the task's agent as the person's.",
   )
 }
 
@@ -366,7 +363,7 @@ const replyTool: AssistantTool = {
   name: 'reply',
   title: 'Reply to a task',
   description:
-    "Steer a task the way the person would in Podium. Pass `choice` to answer one of get_task's asks: an offer's action (by label or number; add `input` when the action takes words), a pending question's option, or the task's own question. Or pass `text` to send the agent new instructions; it reaches whoever works the task and starts one if none is running. While a task is in review, choices are refused (landing stays with the person in Podium) but text still sends it back with your words. Pass a requestId so a retry never sends twice.",
+    "Steer a task the way the person would in Podium. Pass `choice` to answer one of get_task's asks: an offer's action (by label or number; add `input` when the action takes words), a pending question's option, or the task's own question. Or pass `text` to send the agent new instructions; it reaches whoever works the task and starts one if none is running. Pass a requestId so a retry never sends twice.",
   inputSchema: {
     type: 'object',
     properties: {
@@ -460,9 +457,9 @@ const replyTool: AssistantTool = {
 
 /**
  * One reply. The order is the guard: the task is reached as the connection
- * first; nothing the member may do happens before the review rule and the
- * ask's own checks have passed, and every target handed to the steering port
- * is re-derived here from the task (its id, its deck seats), never the caller's.
+ * first; nothing the member may do happens before the ask's own checks have
+ * passed, and every target handed to the steering port is re-derived here
+ * from the task (its id, its deck seats), never the caller's.
  */
 async function steer(
   args: Record<string, unknown>,
@@ -493,11 +490,6 @@ async function steer(
     return await sendText(ctx, report, text, messageId)
   }
   const picked = choice as { askId: string; option: string; input?: string }
-  if (report.stage === 'review') {
-    throw new ToolRefusal(
-      `${report.displayRef} is in review: whether it lands is the person's decision, so its offer is answered in Podium, not here. Open ${issueUrl(ctx, report.displayRef)} to approve it. To send it back instead, reply with text.`,
-    )
-  }
   const ask = parseAskId(picked.askId)
   if (ask.kind !== 'offer' && picked.input !== undefined) {
     throw new ToolRefusal(

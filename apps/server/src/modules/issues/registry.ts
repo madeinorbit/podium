@@ -885,10 +885,7 @@ const defs = {
   action: def('action', {
     kind: 'mutation',
     target: targetId,
-    // Landing work an assistant delegated refuses every principal but the
-    // person (POD-6330): the principal is the transport's, never the input's.
-    handler: async (ctx, input) =>
-      await ctx.gitWorkflow.action(input.id, input.kind, ctx.requirePrincipal()),
+    handler: async (ctx, input) => await ctx.gitWorkflow.action(input.id, input.kind),
   }),
   // Write, not manage: heavily guarded (closed + merged + clean only), so a
   // closing agent may clean up after itself. Acts on LOCAL git state — it removes a

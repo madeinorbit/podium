@@ -133,9 +133,8 @@ the offer. A choice on a pending question answers it through the same path as th
 web. Free text goes to the task's issue as the person's message, ending with
 "(via <assistant>)", and wakes or starts a session when none is running. These
 sends run as the connection's member, after the connection has reached the task
-(`steering.ts`). While a task is in `review`, choices are refused with a link to
-Podium, so landing stays with the person; free text still goes through. A
-`requestId` becomes the message's own id, so a retry is not sent twice.
+(`steering.ts`). A task in `review` is steered like any other. A `requestId`
+becomes the message's own id, so a retry is not sent twice.
 
 ### `PODIUM_APP_URL`
 

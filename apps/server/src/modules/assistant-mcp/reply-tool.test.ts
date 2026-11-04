@@ -17,7 +17,6 @@ import {
   type SessionMeta,
 } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
-import { systemPrincipal } from '../../command-principal'
 import type { IssueCaller } from '../issues/command-ctx'
 import { senderFromPrincipal } from '../messages/service'
 import { bindingPrincipalFor } from '../sessions/command-plane'
@@ -592,31 +591,41 @@ describe('free text with no live session (acceptance 4)', () => {
   })
 })
 
-describe('the review stage (acceptance 5)', () => {
-  it('refuses a choice with a link to Podium and delivers nothing; text is delivered', async () => {
+describe('a task in review is steered like any other (POD-6342)', () => {
+  it("delivers an offer choice as the person's click: prompt typed as controller, offer cleared", async () => {
     const h = await setup()
     const task = await h.start()
     h.seat('ses_offer', task.id, { offer: OFFER })
     await h.op('update', { id: task.id, patch: { stage: 'review' } })
-    const refusal = await h.refused('reply', {
-      task: task.task,
-      choice: { askId: `offer:ses_offer@${OFFER_AT}`, option: 'Merge' },
-    })
-    expect(refusal).toMatch(/in review/)
-    expect(refusal).toContain(`${TEST_ORIGIN}/`)
-    expect(refusal).toContain(task.task)
-    expect(h.pushes).toEqual([])
-    // Refused before anything ran with the member's authority (condition 3).
-    expect(h.memberCalls()).toEqual([])
-    expect(h.fleetSession('ses_offer')?.offer).toBeDefined()
+    const askId = `offer:ses_offer@${OFFER_AT}`
+    const out = await h.ok('reply', { task: task.task, choice: { askId, option: 'Merge' } })
+    expect(out).toMatchObject({ task: task.task, outcome: 'delivered' })
+    expect(out.delivered).toMatchObject({ kind: 'offer', askId })
+    expect(h.pushesTo('ses_offer')).toEqual([
+      {
+        fn: 'queueText',
+        sessionId: 'ses_offer',
+        text: 'Merge it onto main.',
+        inputOrigin: 'controller',
+      },
+    ])
+    expect(h.fleetSession('ses_offer')?.offer).toBeUndefined()
+    expect((await h.ok('get_task', { task: task.task })).asks).toEqual([])
+  })
 
-    const sent = await h.ok('reply', {
-      task: task.task,
-      text: 'Not yet: the button is misaligned.',
-    })
-    expect(sent.outcome).toBe('delivered')
-    expect(h.pushesTo('ses_offer').map((p) => [p.text, p.inputOrigin])).toEqual([
-      ['Not yet: the button is misaligned.\n\n(via ChatGPT)', 'controller'],
+  it('treats review as nothing special in the tool description or a text reply', async () => {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_work', task.id)
+    await h.op('update', { id: task.id, patch: { stage: 'review' } })
+    const reply = ASSISTANT_TOOLS.find((t) => t.name === 'reply')
+    expect(reply?.description).not.toMatch(/review/i)
+    const result = await h.call('reply', { task: task.task, text: 'Rename the flag.' })
+    expect(result.isError).toBeFalsy()
+    // The status line still shows the stage; the removed send-back note is gone.
+    expect(result.content?.[0]?.text ?? '').not.toMatch(/in review|sends it back/i)
+    expect(h.pushesTo('ses_work').map((p) => [p.text, p.inputOrigin])).toEqual([
+      ['Rename the flag.\n\n(via ChatGPT)', 'controller'],
     ])
   })
 })
@@ -1111,32 +1120,24 @@ describe('the session plane still refuses a connection outright', () => {
 })
 
 /**
- * POD-6330 (security review F4): landing work an assistant delegated is the
- * person's own act. `issues.action` `merge` and `pr` on an issue in a
- * connection's home subtree refuse every principal but a person, so text the
- * assistant sends through `reply` ("Merge it onto main.") cannot become a
- * landing even when the agent obeys it.
+ * POD-6342: work an assistant delegated lands like any other Podium work. The
+ * agent seated on a delegated task (or on a sub-issue it filed under one) runs
+ * `issues.action` merge and pr exactly as the agent of an ordinary issue does.
  */
-describe('landing delegated work is the person’s (POD-6330)', () => {
-  const REFUSAL =
-    "Landing work an assistant delegated needs the person's Merge in Podium; ask them in your offer."
-
+describe('delegated work lands like any other (POD-6342)', () => {
   async function landable() {
     const h = await setup()
-    const task = await h.start()
-    // The parent-branch checkout is on `main`, so a merge that is allowed runs.
+    // The parent-branch checkout is on `main`, so a merge runs.
     h.repoOp.mockImplementation(async (op: string) => ({
       ok: true,
       output: op === 'status' ? '## main...origin/main' : '',
     }))
-    h.repoOp.mockClear()
-    const ops = () => h.repoOp.mock.calls.map(([op]) => op)
     /** An agent session seated on `issueId`, as the relay authenticates it. */
-    const agentOn = (issueId: string, sessionId = 'ses_agent'): IssueCaller => ({
+    const agentOn = (issueId: string): IssueCaller => ({
       capability: {
         role: 'worker',
         scope: { kind: 'subtree', rootId: issueId as IssueId },
-        actorSessionId: asSessionId(sessionId),
+        actorSessionId: asSessionId(`ses_agent_${issueId}`),
         onBehalfOf: h.admin,
       },
     })
@@ -1148,108 +1149,52 @@ describe('landing delegated work is the person’s (POD-6330)', () => {
         ...(parentId ? { parentId } : {}),
       })
       await h.svc.gitWorkflow.start(created.id)
-      h.repoOp.mockClear()
       return created.id as string
     }
-    return { h, task, ops, agentOn, startedIssue }
-  }
-
-  it('refuses merge and pr by an agent, the connection and a system job; nothing lands (acceptance 1)', async () => {
-    const { h, task, ops, agentOn, startedIssue } = await landable()
-    const resolved = await h.connections.resolvePrincipal(h.connection.id as AssistantConnectionId)
-    if (!resolved.ok) throw new Error(resolved.message)
-    const callers: Array<[string, IssueCaller]> = [
-      ['agent', agentOn(task.id)],
-      ['connection', { capability: resolved.principal.capability, principal: resolved.principal }],
-      [
-        'system',
-        {
-          capability: { role: 'admin', scope: { kind: 'all' } },
-          principal: systemPrincipal('steward'),
-        },
-      ],
-    ]
-    // A sub-issue an agent filed under the task is still delegated work.
-    const child = await startedIssue('Split out the CSS', task.id)
-    for (const id of [task.id, child]) {
-      for (const [who, caller] of callers) {
-        for (const kind of ['merge', 'pr'] as const) {
-          await expect(
-            h.issueCommands.dispatch(caller, 'issues', 'action', { id, kind }),
-            `${who} ${kind} ${id}`,
-          ).rejects.toThrow(REFUSAL)
-        }
+    /** What the agent's `pr` then `merge` ran, and what the issue became. */
+    const landAsAgent = async (id: string) => {
+      h.repoOp.mockClear()
+      const pr = (await h.issueCommands.dispatch(agentOn(id), 'issues', 'action', {
+        id,
+        kind: 'pr',
+      })) as { ok: boolean }
+      const merged = (await h.issueCommands.dispatch(agentOn(id), 'issues', 'action', {
+        id,
+        kind: 'merge',
+      })) as { ok: boolean; issue: { stage: string; landedAt?: string } }
+      return {
+        ok: [pr.ok, merged.ok],
+        ops: h.repoOp.mock.calls.map(([op]) => op),
+        stage: merged.issue.stage,
+        landed: merged.issue.landedAt !== undefined,
       }
     }
-    // Refused before any git op ran: no rebase, no merge, no pull request.
-    expect(ops()).toEqual([])
-    for (const id of [task.id, child]) {
-      const issue = await h.op('get', { id })
-      expect(issue.landedAt).toBeUndefined()
-      expect(issue.stage).not.toBe('done')
-    }
-    // A rebase is not a landing; the agent keeps it.
-    await h.issueCommands.dispatch(agentOn(task.id), 'issues', 'action', {
-      id: task.id,
-      kind: 'rebase',
+    return { h, startedIssue, landAsAgent }
+  }
+
+  it('an agent on a delegated task and on its sub-issue lands exactly as on an ordinary issue', async () => {
+    const { h, startedIssue, landAsAgent } = await landable()
+    const ordinary = await landAsAgent(await startedIssue('Fix the footer'))
+    expect(ordinary).toEqual({
+      ok: [true, true],
+      ops: ['prCreate', 'rebase', 'status', 'revParseVerify', 'mergeFfOnly'],
+      stage: 'done',
+      landed: true,
     })
-    expect(ops()).toEqual(['rebase'])
+    const task = await h.start()
+    const child = await startedIssue('Split out the CSS', task.id)
+    expect(await landAsAgent(child)).toEqual(ordinary)
+    expect(await landAsAgent(task.id)).toEqual(ordinary)
   })
 
-  it('lets the member land it exactly as today (acceptance 2)', async () => {
-    const { h, task, ops } = await landable()
-    const pr = await h.op('action', { id: task.id, kind: 'pr' })
-    expect(pr.ok).toBe(true)
-    const merged = await h.op('action', { id: task.id, kind: 'merge' })
-    expect(merged.ok).toBe(true)
-    expect(ops()).toEqual(['prCreate', 'rebase', 'status', 'revParseVerify', 'mergeFfOnly'])
-    expect(merged.issue.landedAt).toBeDefined()
-    expect(merged.issue.stage).toBe('done')
-  })
-
-  it('keeps refusing after the person revokes the connection', async () => {
-    const { h, task, ops, agentOn } = await landable()
+  it('an agent lands a task whose connection the person revoked, as any other', async () => {
+    const { h, landAsAgent } = await landable()
+    const task = await h.start()
     await h.connections.revoke(h.admin, h.connection.id as AssistantConnectionId)
-    await expect(
-      h.issueCommands.dispatch(agentOn(task.id), 'issues', 'action', {
-        id: task.id,
-        kind: 'merge',
-      }),
-    ).rejects.toThrow(REFUSAL)
-    expect(ops()).toEqual([])
-  })
-
-  it('leaves an ordinary issue landable by its agent (acceptance 3)', async () => {
-    const { h, ops, agentOn, startedIssue } = await landable()
-    const ordinary = await startedIssue('Fix the footer')
-    const merged = await h.issueCommands.dispatch(agentOn(ordinary), 'issues', 'action', {
-      id: ordinary,
-      kind: 'merge',
-    })
-    expect((merged as { ok: boolean }).ok).toBe(true)
-    expect(ops()).toContain('mergeFfOnly')
-  })
-
-  it('"Merge it onto main." sent as text to a task in review cannot land it (acceptance 4)', async () => {
-    const { h, task, ops, agentOn } = await landable()
-    h.seat('ses_offer', task.id, { offer: OFFER })
-    await h.op('update', { id: task.id, patch: { stage: 'review' } })
-    // The review finding: the refused Merge choice resent verbatim as text is
-    // delivered as the person speaking, and clears the offer.
-    const sent = await h.ok('reply', { task: task.task, text: 'Merge it onto main.' })
-    expect(sent.outcome).toBe('delivered')
-    expect(h.pushesTo('ses_offer').map((p) => p.inputOrigin)).toEqual(['controller'])
-    // The agent obeys it: the landing boundary refuses.
-    await expect(
-      h.issueCommands.dispatch(agentOn(task.id, 'ses_offer'), 'issues', 'action', {
-        id: task.id,
-        kind: 'merge',
-      }),
-    ).rejects.toThrow(REFUSAL)
-    expect(ops()).toEqual([])
-    const issue = await h.op('get', { id: task.id })
-    expect(issue.stage).toBe('review')
-    expect(issue.landedAt).toBeUndefined()
+    const landed = await landAsAgent(task.id)
+    expect(landed.ok).toEqual([true, true])
+    expect(landed.ops).toContain('mergeFfOnly')
+    expect(landed.stage).toBe('done')
   })
 })
 
