@@ -195,6 +195,9 @@ interface AskView {
   /** For an interaction: whether anything can answer it from here (the
    *  interaction aggregate's own predicate; see AssistantReads.answerRefusal). */
   answerable?: boolean
+  /** For an interaction nothing can answer from here: why, in the aggregate's
+   *  own words, and where in Podium a person answers it (POD-6346). */
+  unanswerable?: { detail: string; url: string }
   agentText: Record<string, unknown>
 }
 
@@ -249,13 +252,22 @@ export async function asksOf(
   const interactions: PendingInteractionWire[] =
     seated.length > 0 ? await ctx.reads.openInteractions(seated) : []
   for (const ask of interactions) {
+    const refusal = await ctx.reads.answerRefusal(ask)
     asks.push({
       id: askIdOf({ kind: 'interaction', id: ask.id }),
       kind: 'interaction',
       sessionId: ask.sessionId,
       at: ask.askedAt,
       interactionKind: ask.kind,
-      answerable: (await ctx.reads.answerRefusal(ask)) === null,
+      answerable: refusal === null,
+      ...(refusal
+        ? {
+            unanswerable: {
+              detail: refusal.detail,
+              url: formatPodiumLink(ctx.origin, { kind: 'session', session: ask.sessionId }),
+            },
+          }
+        : {}),
       agentText: { payload: ask.payload as unknown },
     })
   }
@@ -816,6 +828,13 @@ const ASK_SCHEMA: JsonSchemaType = {
       type: 'boolean',
       description: 'For an interaction: false when nothing can answer it from here.',
     },
+    unanswerable: {
+      type: 'object',
+      description:
+        'Present when answerable is false: why, and the link where a person answers it in Podium.',
+      properties: { detail: { type: 'string' }, url: { type: 'string' } },
+      required: ['detail', 'url'],
+    },
     agentText: AGENT_TEXT,
   },
   required: ['id', 'kind', 'sessionId', 'at', 'agentText'],
@@ -960,7 +979,7 @@ const getTask: AssistantTool = {
             ? `${quoted(String(text.message ?? ''))}; actions: ${(text.actions as Array<{ label: string }>).map((a) => quoted(a.label, 80)).join(', ')}`
             : ask.kind === 'needs-human'
               ? quoted(String(text.question ?? ''))
-              : `${quoted(ask.interactionKind ?? 'question', 40)} waiting for an answer${ask.answerable === false ? ' (not answerable from here: it must be answered in the terminal)' : ''}`
+              : `${quoted(ask.interactionKind ?? 'question', 40)} waiting for an answer${ask.unanswerable ? ` (not answerable from here: ${ask.unanswerable.detail}: ${ask.unanswerable.url})` : ''}`
         return `Ask ${ask.id} (${ask.kind}, agent text): ${said}`
       }),
       ...(structured.latest ? [`Latest (agent text): ${quoted(report.activityNotes ?? '')}`] : []),

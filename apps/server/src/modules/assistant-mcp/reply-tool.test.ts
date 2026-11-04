@@ -404,6 +404,73 @@ describe('an interaction choice (acceptance 2)', () => {
     })
   })
 
+  /**
+   * A DELEGATED TASK STOPPED AT CLAUDE CODE'S FOLDER-TRUST PROMPT (POD-6346).
+   * The terminal driver reads the dialog off the screen and raises it as a
+   * question WITHOUT options on purpose (harness claude-code/state.ts,
+   * POD-4632): the menu is unnumbered and trust is the person's decision. The
+   * row below is what the driver's `askSpecFor` and the runtime ingress store
+   * for it. The session is driver-bound, which used to read as answerable
+   * although the driver refuses every answer to an option-less prompt.
+   */
+  it('shows a folder-trust prompt as answerable:false with the reason and the session link; reply refuses it', async () => {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_trust', task.id)
+    h.driverBound.add('ses_trust')
+    await h.store.interactions.insert({
+      id: 'ask:t1',
+      sessionId: asSessionId('ses_trust'),
+      kind: 'question',
+      payload: {
+        v: 1,
+        questions: [
+          {
+            question: 'Claude Code asks whether you trust this folder',
+            multiSelect: false,
+            previewLayout: false,
+            options: [],
+          },
+        ],
+      },
+      source: 'screen-classifier',
+      answerable: 'keystroke-emulated',
+      fingerprint: 'runtime:ask:t1',
+      askedAt: '2026-11-04T02:01:00.000Z',
+    })
+    const askId = 'interaction:ask:t1'
+    const shown = await h.ok('get_task', { task: task.task })
+    expect(shown.asks).toHaveLength(1)
+    const [ask] = shown.asks
+    expect(ask).toMatchObject({
+      id: askId,
+      kind: 'interaction',
+      interactionKind: 'question',
+      answerable: false,
+    })
+    expect(ask.unanswerable.detail).toContain('could not read the options of this prompt')
+    expect(ask.unanswerable.detail).toContain('terminal in Podium')
+    expect(ask.unanswerable.url).toMatch(/\/sessions\/ses_trust$/)
+    const text = (await h.call('get_task', { task: task.task })).content?.[0]?.text
+    expect(text).toContain('not answerable from here')
+    expect(text).toContain(ask.unanswerable.url)
+
+    const members = vi.spyOn(h.interactions, 'answer')
+    const claims = vi.spyOn(h.store.interactions, 'answer')
+    const refused = await h.refused('reply', {
+      task: task.task,
+      choice: { askId, option: 'Yes, I trust this folder' },
+    })
+    expect(refused).toContain('"not-yet-supported"')
+    expect(refused).toContain('could not read the options of this prompt')
+    expect(members).not.toHaveBeenCalled()
+    expect(claims).not.toHaveBeenCalled()
+    expect(h.driverAnswers).not.toHaveBeenCalled()
+    expect((await h.interactions.listOpen(asSessionId('ses_trust'))).map((r) => r.id)).toEqual([
+      'ask:t1',
+    ])
+  })
+
   it("an interaction of a session not on the task is not the task's ask", async () => {
     const h = await setup()
     const task = await h.start()

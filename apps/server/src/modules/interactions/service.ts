@@ -1141,6 +1141,14 @@ export class InteractionService {
    * elicitation has no keystroke form at all ({@link deliverableText}). Only
    * the prose kinds ({@link PROSE_ANSWER_KINDS}) go to a session without a
    * driver, as an ordinary turn.
+   *
+   * NO OPTIONS, NOTHING TO PRESS (POD-6346). A menu read off the screen
+   * without its options (Claude Code's folder-trust and auto-mode dialogs, or
+   * an AskUserQuestion whose transcript has not filled it in yet) has no row a
+   * keystroke answer could name. The terminal driver refuses every answer to
+   * it ("options are unreadable"), so this says so before the claim instead of
+   * reading as answerable. Once the driver reads the options it re-raises the
+   * ask with them, and it routes like any other menu.
    */
   private async routeOf(
     row: AnswerRouteRow,
@@ -1151,6 +1159,13 @@ export class InteractionService {
       structuredDelivery: this.deps.deliverStructured !== undefined,
     })
     if (unsupported) return { ok: false, reason: 'not-yet-supported', detail: unsupported }
+    if (
+      row.kind === 'question' &&
+      row.answerable === 'keystroke-emulated' &&
+      hasUnreadablePrompt(row)
+    ) {
+      return { ok: false, reason: 'not-yet-supported', detail: UNREADABLE_MENU }
+    }
     const driverOwned = await this.answeredByDriver(row)
     if (!driverOwned && !PROSE_ANSWER_KINDS.has(row.kind)) {
       return {
@@ -1402,6 +1417,23 @@ export function unsupportedAnswerReason(
 /** {@link InteractionService.answer}'s refusal for a menu nothing can press. */
 const NO_DRIVER_FOR_MENU =
   'this session has no bound driver to answer its menu; answer it in the terminal'
+
+/** {@link InteractionService.routeOf}'s refusal for a menu read without its options. */
+const UNREADABLE_MENU =
+  'Podium could not read the options of this prompt (a CLI dialog such as a folder-trust ' +
+  'prompt), so it cannot be answered from here; a person must answer it in the session’s ' +
+  'terminal in Podium'
+
+/** A question ask with a prompt that shows no options: nothing a keystroke answer can name. */
+function hasUnreadablePrompt(row: Pick<InteractionRow, 'payload'>): boolean {
+  const questions = (row.payload as { questions?: ReadonlyArray<{ options?: readonly unknown[] }> })
+    .questions
+  return (
+    !Array.isArray(questions) ||
+    questions.length === 0 ||
+    questions.some((q) => !Array.isArray(q.options) || q.options.length === 0)
+  )
+}
 
 /** The same refusal for an ask that is not a menu (an elicitation). */
 const noDriverFor = (kind: InteractionKind): string =>
