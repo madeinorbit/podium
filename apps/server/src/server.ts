@@ -1863,6 +1863,7 @@ export async function startServer(
       createdBy: async (issueId) =>
         (await registry.modules.issues.reports.getMeta(issueId))?.createdByActor ?? null,
       interaction: async (id) => await registry.modules.interactions.get(id),
+      answerRefusal: async (row) => await registry.modules.interactions.answerRefusal(row),
     },
     // reply's person paths (steering.ts): mail.send, interactions.answer and
     // issues.answerQuestion, run as the connection's member.

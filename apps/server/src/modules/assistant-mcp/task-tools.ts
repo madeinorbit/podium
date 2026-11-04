@@ -188,8 +188,9 @@ interface AskView {
   at: string | null
   /** For an interaction: Podium's own kind (`question`, `permission`, …). */
   interactionKind?: string
-  /** For an interaction: whether Podium can deliver an answer to it. */
-  answerable?: unknown
+  /** For an interaction: whether anything can answer it from here (the
+   *  interaction aggregate's own predicate; see AssistantReads.answerRefusal). */
+  answerable?: boolean
   agentText: Record<string, unknown>
 }
 
@@ -250,7 +251,7 @@ export async function asksOf(
       sessionId: ask.sessionId,
       at: ask.askedAt,
       interactionKind: ask.kind,
-      answerable: ask.answerable,
+      answerable: (await ctx.reads.answerRefusal(ask)) === null,
       agentText: { payload: ask.payload as unknown },
     })
   }
@@ -751,7 +752,10 @@ const ASK_SCHEMA: JsonSchemaType = {
     sessionId: NULLABLE_STRING,
     at: NULLABLE_STRING,
     interactionKind: { type: 'string' },
-    answerable: {},
+    answerable: {
+      type: 'boolean',
+      description: 'For an interaction: false when nothing can answer it from here.',
+    },
     agentText: AGENT_TEXT,
   },
   required: ['id', 'kind', 'sessionId', 'at', 'agentText'],
@@ -853,7 +857,7 @@ const getTask: AssistantTool = {
             ? `${quoted(String(text.message ?? ''))}; actions: ${(text.actions as Array<{ label: string }>).map((a) => quoted(a.label, 80)).join(', ')}`
             : ask.kind === 'needs-human'
               ? quoted(String(text.question ?? ''))
-              : `${quoted(ask.interactionKind ?? 'question', 40)} waiting for an answer`
+              : `${quoted(ask.interactionKind ?? 'question', 40)} waiting for an answer${ask.answerable === false ? ' (not answerable from here: it must be answered in the terminal)' : ''}`
         return `Ask ${ask.id} (${ask.kind}, agent text): ${said}`
       }),
       ...(structured.latest ? [`Latest (agent text): ${quoted(report.activityNotes ?? '')}`] : []),

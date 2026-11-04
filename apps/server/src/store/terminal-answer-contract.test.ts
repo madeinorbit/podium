@@ -244,4 +244,79 @@ describe('production terminal answer identity', () => {
       await store.close()
     }
   })
+
+  /**
+   * A SCREEN-READ MENU ON A SESSION WITH NO BOUND DRIVER (POD-6338).
+   *
+   * The same root cause on the other route: a dialog the CLI drew itself,
+   * which the classifier read off the screen, so the ask carries its own
+   * options and no transcript card. Its old route (`deliverNativeMenu`, removed)
+   * ended in the inbox, which since POD-4279 answers only through this
+   * aggregate and only with an interaction id. It used to claim the row and
+   * then come back refused, so it must be refused before the claim, like the
+   * question route.
+   */
+  it('refuses a screen-read menu answer on a driverless session before the claim, and types nothing', async () => {
+    const store = await openTestStore(':memory:')
+    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    const frames: ControlMessage[] = []
+    try {
+      await store.machines.upsertMachine({ id: store.hostMachineId, name: 'Host', hostname: 'test',
+        tokenHash: 'test', ownerUserId: firstAdminMemberId(), assignment: { server: true, agentExecution: true } })
+      await registry.gateway.attachDaemon(store.hostMachineId, (msg) => {
+        frames.push(msg)
+        // The synthesis looks in the transcript tail first; a CLI-drawn dialog is not there.
+        if (msg.type === 'transcriptRead') {
+          void registry.gateway.routeDaemonFrame(store.hostMachineId, { type: 'transcriptReadResult',
+            requestId: msg.requestId, sessionId: msg.sessionId, items: [], hasMore: false })
+        }
+      })
+      const { sessionId } = await registry.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/project' })
+      // No `driverId`: nothing on the daemon owns this session's menus.
+      await registry.gateway.routeDaemonFrame(store.hostMachineId, { type: 'bind', sessionId,
+        cmd: 'claude', cwd: '/project', agentKind: 'claude-code', geometry: { cols: 80, rows: 24 } })
+      expect(registry.modules.sessions.sessions.get(sessionId)?.hasBoundDriver).toBe(false)
+      const at = new Date().toISOString()
+      // A classifier-read dialog: its options ride on the state, not the transcript.
+      await registry.gateway.routeDaemonFrame(store.hostMachineId, { type: 'agentState', sessionId, state: {
+        phase: 'needs_user', since: at, stateObservedAt: at, stateSource: 'classifier', nativeSubagentCount: 0,
+        need: { kind: 'question', summary: 'Trust this folder?', interview: { questions: [
+          { question: 'Trust this folder?', options: [{ label: 'Yes, proceed' }, { label: 'No, exit' }] }] } } } })
+      const opened = async () => {
+        for (let i = 0; i < 200; i++) {
+          const open = await registry.modules.interactions.listOpen(sessionId)
+          if (open.length > 0) return open
+          await new Promise((resolve) => setTimeout(resolve, 5))
+        }
+        throw new Error('the state shadow never opened the ask')
+      }
+      const [row] = await opened()
+      expect(row).toMatchObject({ kind: 'question', source: 'screen-classifier',
+        answerable: 'keystroke-emulated', status: 'asked' })
+      const claims = vi.spyOn(store.interactions, 'answer')
+      const principal = userCommandPrincipal(firstAdminMemberId(), 'admin')
+      const sent = frames.length
+      const refused = { ok: false, reason: 'not-yet-supported',
+        detail: 'this session has no bound driver to answer its menu; answer it in the terminal' }
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect(await registry.modules.interactions.answer({ id: row!.id,
+          answer: { kind: 'question', selections: [{ optionIndices: [1] }] },
+          principal: inboxPrincipalFromCommand(principal), answeredBy: 'human' })).toEqual(refused)
+      }
+      // The web client's command, which reaches the same aggregate.
+      expect(await dispatchSessionCommand(await sessionCommandCtx(registry.modules, principal.capability),
+        'answerAskUserQuestion', { sessionId, interactionId: row!.id, choices: [{ optionIndices: [1] }] }))
+        .toMatchObject({ ok: false, reason: 'not-yet-supported' })
+      // The shared predicate get_task reads says the same thing (POD-6338).
+      expect(await registry.modules.interactions.answerRefusal(row!)).toEqual({
+        reason: refused.reason, detail: refused.detail })
+      // Never claimed, still the open ask, and nothing went to the daemon.
+      expect(claims).not.toHaveBeenCalled()
+      expect(await registry.modules.interactions.listOpen(sessionId)).toMatchObject([{ id: row!.id, status: 'asked' }])
+      expect(frames.slice(sent).map((frame) => frame.type)).toEqual([])
+    } finally {
+      await registry.dispose()
+      await store.close()
+    }
+  })
 })

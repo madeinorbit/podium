@@ -4389,6 +4389,53 @@ describe('answer script ownership', () => {
   })
 })
 
+/**
+ * AN ANSWER THE MENU ON SCREEN CANNOT EXPRESS IS REFUSED, AND NOTHING IS TYPED.
+ *
+ * These guards were pinned on the server's own copy of the mapping
+ * (`nativeMenuChoices`, removed with the screen-read route in POD-6338). The
+ * driver is now the only thing that presses a menu, and `menuScriptFor` holds
+ * the same rules. (The server's "no Other row" case does not carry over: this
+ * driver gives every non-preview menu an Other row one past its options.)
+ */
+describe('a menu answer the screen cannot express', () => {
+  const menu = (questions: Array<{ question: string; options: Array<{ label: string }> }>) =>
+    ({
+      phase: 'needs_user',
+      since: '2026-08-14T00:00:01.000Z',
+      nativeSubagentCount: 0,
+      need: { kind: 'question', summary: 'Pick', interview: { questions } },
+    }) as AgentRuntimeState
+  const pick = { question: 'Pick', options: [{ label: 'One' }, { label: 'Two' }] }
+
+  it.each([
+    // The screen shows two options; a third answers some other menu.
+    ['an index the screen does not have', [pick], [{ optionIndices: [3] }], 'beyond the 2 option(s)'],
+    // The closing CR commits every prompt the menu holds open.
+    ['a PARTIAL answer', [pick, { ...pick, question: 'Again' }], [{ optionIndices: [1] }], '2 prompt(s)'],
+    ['no option chosen', [pick], [{ optionIndices: [] }], 'no option chosen'],
+  ] as const)('refuses %s', async (_label, questions, selections, detail) => {
+    const world = makeWorld()
+    const handle = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
+    world.observe(handle.binding.sessionId, {
+      nextPhase: 'needs_user',
+      state: menu(questions.map((q) => ({ question: q.question, options: [...q.options] }))),
+    })
+    const [ask] = await handle.interactions()
+    expect(ask).toBeDefined()
+    const outcome = await handle.answer(ask?.id ?? '', {
+      kind: 'question',
+      selections: selections.map((s) => ({ ...s, optionIndices: [...s.optionIndices] })),
+    })
+    expect(outcome).toMatchObject({ ok: false, reason: 'not-yet-supported' })
+    expect((outcome as { detail?: string }).detail).toContain(detail)
+    expect(world.written).toEqual([])
+    // Refused, not answered: the ask stays open for a person.
+    expect(await handle.interactions()).toHaveLength(1)
+    world.runtime.dispose()
+  })
+})
+
 describe('driver-private mail hook intervention', () => {
   it.each(['stop', 'tool'] as const)('returns the %s veto through the real hook endpoint and preserves the active turn', async (kind) => {
     const world = makeWorld()

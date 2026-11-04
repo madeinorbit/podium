@@ -405,7 +405,7 @@ describe('asks (acceptance 5)', () => {
         sessionId: 'ses_menu',
         at: '2026-11-03T02:01:00.000Z',
         interactionKind: 'question',
-        answerable: 'structured',
+        answerable: true,
         agentText: { payload },
       },
     ])

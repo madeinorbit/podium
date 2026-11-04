@@ -496,6 +496,7 @@ export async function assistantMcpHarness(opts: HarnessOptions = {}) {
       (await Promise.all(sessionIds.map(async (id) => await interactions.listOpen(id)))).flat(),
     createdBy: async (issueId) => (await svc.reports.getMeta(issueId))?.createdByActor ?? null,
     interaction: async (id) => await interactions.get(id),
+    answerRefusal: async (row) => await interactions.answerRefusal(row),
   }
   /** The inbox's apply-time guard over the message ledger, as relay.ts wires it. */
   const queuedApply = new QueuedMessageApply({

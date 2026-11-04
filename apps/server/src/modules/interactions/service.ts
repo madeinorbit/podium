@@ -49,11 +49,9 @@ import type {
   InteractionKind,
   InteractionSource,
   PendingInteractionWire,
-  QuestionPrompt,
-  QuestionSelection,
   RecoveryAskReason,
 } from '@podium/protocol'
-import { hasTranscriptCard, isResumeTimeRecovery } from '@podium/protocol'
+import { isResumeTimeRecovery } from '@podium/protocol'
 import type { TurnEvent } from '@podium/protocol/daemon'
 import type { InteractionRow, InteractionsRepository } from '../../store/interactions'
 import { afterCommit } from '../../store/executor/executor'
@@ -234,28 +232,10 @@ export interface InteractionServiceDeps {
    * port the aggregate had only the ask's answerability to go on and reached
    * around the driver to write the PTY itself.
    *
-   * OPTIONAL, and absent means NO: a build that has not wired it behaves
-   * exactly as it did before, on the server keystroke routes.
+   * OPTIONAL, and absent means NO: on a build that has not wired it, a menu
+   * answer has no driver and is refused before the claim (POD-6338).
    */
   contractRouted?(sessionId: SessionId): boolean | Promise<boolean>
-  /**
-   * THE MENU THE ASK ITSELF READ — see {@link deliverToNativeMenu}.
-   *
-   * {@link deliver} answers a question by re-deriving its options from the
-   * transcript, which a screen-classified dialog has never been in. Bound at
-   * the composition root to the same keystroke path the transcript route ends
-   * in, differing only in where the options come from.
-   *
-   * OPTIONAL for the same reason {@link deliverStructured} is: a build that has
-   * not wired it falls through to the transcript route and refuses exactly as
-   * it did before, rather than accepting an answer it cannot type.
-   */
-  deliverNativeMenu?(input: {
-    sessionId: SessionId
-    questions: readonly QuestionPrompt[]
-    selections: readonly QuestionSelection[]
-    principal: InboxPrincipalReference
-  }): { ok: boolean; reason?: string } | Promise<{ ok: boolean; reason?: string }>
 }
 
 /** Everything a caller needs to answer, without knowing the payload union. */
@@ -972,17 +952,16 @@ export class InteractionService {
     if (row.status === 'superseded') return { ok: false, reason: 'already-answered' }
 
     // ---------------------------------------------------------------------
-    // THE UNSHIPPED PATHS REFUSE HERE — BEFORE THE ROW IS CLAIMED.
+    // AN ASK NOTHING CAN ANSWER IS REFUSED HERE — BEFORE THE ROW IS CLAIMED.
     // ---------------------------------------------------------------------
     // Order is the whole point. Refusing after the claim would mark the ask
     // ANSWERED and drop it out of `listOpen`, so a session that is still sitting
     // on a permission prompt would vanish from the one list whose promise is
     // that a blocked session appears in it. The ask stays open and the refusal
-    // is typed.
-    const unsupported = unsupportedAnswerReason(row, {
-      structuredDelivery: this.deps.deliverStructured !== undefined,
-    })
-    if (unsupported) return { ok: false, reason: 'not-yet-supported', detail: unsupported }
+    // is typed. {@link routeOf} is the one predicate; {@link answerRefusal}
+    // shows the same verdict to a reader before anyone answers.
+    const route = await this.routeOf(row)
+    if (!route.ok) return { ok: false, reason: route.reason, detail: route.detail }
 
     const spec = { kind: row.kind, payload: row.payload } as InteractionAskSpec
     let answer: InteractionAnswer
@@ -1002,30 +981,6 @@ export class InteractionService {
       answer = resolved.answer
     }
 
-    /**
-     * NO DRIVER, NO MENU — REFUSED BEFORE THE CLAIM (POD-6325).
-     *
-     * A menu answer that is not the driver's ({@link answeredByDriver}) and is
-     * not the screen-read route ({@link takesNativeMenuRoute}) would go to
-     * `deps.deliver`, whose menu arm presses the menu through
-     * `sessions.answerAskUserQuestion`. Since POD-4279 that inbox path types
-     * nothing itself: its only route is the contract answer, which is THIS
-     * aggregate's `answerChoices`. So the arm can only come back here and meet
-     * its own claim — first as "no authoritative pending question" (the claimed
-     * row is gone from `listOpen`), and with that lookup repaired as
-     * "already-answered". On a session without a bound driver nothing can press
-     * the menu, so the honest result is a typed refusal while the ask is still
-     * untouched, exactly as the unshipped paths above refuse.
-     *
-     * The routing decision is made ONCE and handed to {@link deliver}: a driver
-     * that drops between here and there gets the driver's own refusal rather than
-     * a fall-through into the same cycle.
-     */
-    const driverOwned = await this.answeredByDriver(row, answer)
-    if (!driverOwned && answer.kind === 'question' && !this.takesNativeMenuRoute(row, answer)) {
-      return { ok: false, reason: 'not-yet-supported', detail: NO_DRIVER_FOR_MENU }
-    }
-
     const claimed = await this.deps.store.answer({
       id: row.id,
       answer,
@@ -1039,7 +994,7 @@ export class InteractionService {
     // Lost the race with a concurrent answer — the other one is the answer.
     if (!claimed) return { ok: false, reason: 'already-answered' }
 
-    const delivery = await this.deliver(row, answer, input.principal, driverOwned)
+    const delivery = await this.deliver(row, answer, input.principal, route.driverOwned)
     /**
      * THE DRIVER REFUSED, AND THE REASON DECIDES (POD-2414 re-verdict, P0/1).
      *
@@ -1131,8 +1086,8 @@ export class InteractionService {
    *
    * `keystroke-emulated` ON A CONTRACT SESSION — the ask is a live MENU, and
    * the driver that owns the session's input is the thing that presses it. The
-   * server used to type those digits itself through `deliverNativeMenu` /
-   * `deliver`, both of which write PTY bytes with no contract gate in front of
+   * server used to type those digits itself through its screen-read route
+   * (removed in POD-6338) and `deliver`, both of which write PTY bytes with no contract gate in front of
    * them; on a contract-routed session that is the server reaching around the
    * driver. The driver refuses an answer it cannot type and nothing is sent —
    * see the terminal driver's `answer()`, whose refusal keeps the ask open.
@@ -1150,12 +1105,11 @@ export class InteractionService {
    * A `permission` answer never reaches this function at all — POD-707 refuses
    * it before the row is claimed, and that is unchanged.
    */
-  private async answeredByDriver(row: InteractionRow, answer: InteractionAnswer): Promise<boolean> {
+  private async answeredByDriver(row: AnswerRouteRow): Promise<boolean> {
     if (row.answerable === 'structured') return true
     if (row.answerable !== 'keystroke-emulated') return false
-    if (answer.kind === 'plan-approval' || answer.kind === 'login' || answer.kind === 'recovery') {
-      return false
-    }
+    // The answer's kind is the row's: {@link answer} refuses any other.
+    if (PROSE_ANSWER_KINDS.has(row.kind)) return false
     // Persisted provenance, independent of a later binding's delivery mode.
     // These fingerprints are minted only by the admitted runtime ingress.
     if (row.fingerprint === `runtime:${row.id}`) return true
@@ -1164,19 +1118,62 @@ export class InteractionService {
   }
 
   /**
-   * THE SCREEN-READ MENU ROUTE'S PREDICATE — one copy, read by {@link answer}
-   * to decide whether a menu answer has a route at all and by {@link deliver}
-   * to take it. See the block in {@link deliver} for why the route exists.
+   * CAN ANYTHING ANSWER THIS ASK, AND WHICH ROUTE (POD-6325, POD-6338)?
+   *
+   * The one predicate. {@link answer} reads it before the claim and hands the
+   * route to {@link deliver}; {@link answerRefusal} shows the same verdict to a
+   * reader (the assistant MCP's `get_task`) before anyone answers.
+   *
+   * Two refusals, both while the ask is untouched:
+   *
+   * THE UNSHIPPED PATHS — {@link unsupportedAnswerReason}.
+   *
+   * NO DRIVER, NO MENU. A `question` or `elicitation` answer that is not the
+   * driver's ({@link answeredByDriver}) has no route. Since POD-4279 the inbox
+   * types nothing at a menu itself: `sessions.answerAskUserQuestion` answers
+   * only through the contract, which is THIS aggregate's `answerChoices`, and
+   * only with an interaction id. Both server-side menu routes ended there:
+   * `deps.deliver`'s menu arm came back to meet its own claim ("no authoritative
+   * pending question", or "already-answered" with that lookup repaired), and
+   * the screen-read route (`deliverNativeMenu`, which carried no interaction
+   * id, removed in POD-6338) was refused `unknown-interaction`. Each claimed
+   * the row first. An
+   * elicitation has no keystroke form at all ({@link deliverableText}). Only
+   * the prose kinds ({@link PROSE_ANSWER_KINDS}) go to a session without a
+   * driver, as an ordinary turn.
    */
-  private takesNativeMenuRoute(row: InteractionRow, answer: InteractionAnswer): boolean {
-    const readOptions = questionOptionsOf(row)
-    return (
-      answer.kind === 'question' &&
-      readOptions.length > 0 &&
-      readOptions.some((question) => question.options.length > 0) &&
-      !hasTranscriptCard(row) &&
-      this.deps.deliverNativeMenu !== undefined
-    )
+  private async routeOf(
+    row: AnswerRouteRow,
+  ): Promise<
+    { ok: true; driverOwned: boolean } | { ok: false; reason: 'not-yet-supported'; detail: string }
+  > {
+    const unsupported = unsupportedAnswerReason(row, {
+      structuredDelivery: this.deps.deliverStructured !== undefined,
+    })
+    if (unsupported) return { ok: false, reason: 'not-yet-supported', detail: unsupported }
+    const driverOwned = await this.answeredByDriver(row)
+    if (!driverOwned && !PROSE_ANSWER_KINDS.has(row.kind)) {
+      return {
+        ok: false,
+        reason: 'not-yet-supported',
+        detail: row.kind === 'question' ? NO_DRIVER_FOR_MENU : noDriverFor(row.kind),
+      }
+    }
+    return { ok: true, driverOwned }
+  }
+
+  /**
+   * WHY NOTHING CAN ANSWER THIS ASK, or `null` when something can (POD-6338).
+   *
+   * {@link routeOf}'s verdict for a reader, so what it shows and what
+   * {@link answer} does cannot disagree. `null` says only that an answer has a
+   * route; delivery can still refuse it.
+   */
+  async answerRefusal(
+    row: AnswerRouteRow,
+  ): Promise<{ reason: 'not-yet-supported'; detail: string } | null> {
+    const route = await this.routeOf(row)
+    return route.ok ? null : { reason: route.reason, detail: route.detail }
   }
 
   private async deliver(
@@ -1248,47 +1245,6 @@ export class InteractionService {
           // operator gets to read about it [POD-3824].
           detail: describeError(err),
         }
-      }
-    }
-    /**
-     * THE MENU THIS ASK READ ITSELF (POD-2414).
-     *
-     * The route below answers a question by handing the delivery gate PROSE,
-     * which it matches back against the transcript's last AskUserQuestion to
-     * recover the digits. A screen-classified dialog has no such tool call —
-     * Claude's onboarding and trust prompts are drawn by the CLI — so that
-     * route refuses it with "no pending AskUserQuestion found in the transcript
-     * tail", and the session stays blocked on a menu the app can see and cannot
-     * press. {@link hasTranscriptCard} is the contract's own predicate for
-     * "does a transcript item exist behind this", and it is what both shells
-     * use to decide the same question about rendering.
-     *
-     * The options are taken from the ROW, which is the only place they exist
-     * and also the safer place: matching against the transcript here could
-     * resolve an answer against a stale AskUserQuestion whose menu has already
-     * been replaced by this dialog.
-     */
-    if (
-      answer.kind === 'question' &&
-      this.takesNativeMenuRoute(row, answer) &&
-      this.deps.deliverNativeMenu
-    ) {
-      const typed = await this.deps.deliverNativeMenu({
-        sessionId: row.sessionId,
-        questions: questionOptionsOf(row),
-        selections: answer.selections,
-        principal,
-      })
-      if (typed.ok) return { ok: true, via: 'menu' }
-      // PRE-SEND, ALL OF IT: the menu gate, the mapping, and the keystroke
-      // path's own deliverability check all refuse before a byte moves, and
-      // the keystroke path types nothing until every choice is expressible. So
-      // this is a refusal the ask can be reopened on, not an unprovable send.
-      return {
-        ok: false,
-        via: 'unverified',
-        detail: typed.reason ?? 'the session would not take the answer',
-        refusal: 'delivery-failed',
       }
     }
     const text = deliverableText(answer)
@@ -1447,24 +1403,32 @@ export function unsupportedAnswerReason(
 const NO_DRIVER_FOR_MENU =
   'this session has no bound driver to answer its menu; answer it in the terminal'
 
+/** The same refusal for an ask that is not a menu (an elicitation). */
+const noDriverFor = (kind: InteractionKind): string =>
+  `this session has no bound driver to answer its ${kind}; answer it in the terminal`
+
 /**
- * A question row's own options. The stored payload is opaque by design — see
- * {@link InteractionRow} — and the cast is the same one
- * {@link unsupportedAnswerReason} makes for the one field it reads. An ask with
- * no readable options does not take the screen-read route.
+ * The answers that are PROSE, delivered as an ordinary turn over the durable
+ * send path — see {@link InteractionService.answeredByDriver} for why these
+ * never go to a driver, and {@link deliverableText} for their text.
  */
-function questionOptionsOf(row: InteractionRow): readonly QuestionPrompt[] {
-  return row.kind === 'question'
-    ? ((row.payload as { questions?: readonly QuestionPrompt[] } | null | undefined)?.questions ??
-        [])
-    : []
-}
+const PROSE_ANSWER_KINDS: ReadonlySet<InteractionKind> = new Set([
+  'plan-approval',
+  'login',
+  'recovery',
+])
+
+/** What {@link InteractionService.routeOf} reads: a stored row or its wire form. */
+type AnswerRouteRow = Pick<
+  InteractionRow,
+  'id' | 'sessionId' | 'kind' | 'answerable' | 'payload' | 'fingerprint'
+>
 
 function deliverableText(answer: InteractionAnswer): string | null {
   switch (answer.kind) {
     // A menu has no text form. A question reaches the menu through its driver
-    // or the screen-read route, and is refused before the claim otherwise
-    // (POD-6325); a permission is refused before the claim by POD-707.
+    // and is refused before the claim otherwise (POD-6325, POD-6338); a
+    // permission is refused before the claim by POD-707.
     case 'permission':
     case 'question':
       return null

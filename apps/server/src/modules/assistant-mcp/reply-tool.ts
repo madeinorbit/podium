@@ -258,6 +258,14 @@ async function replyToInteraction(
       'that question was already answered. Nothing was sent.',
     )
   }
+  // The aggregate's own predicate (POD-6338), the one get_task shows as
+  // `answerable`: an ask nothing can answer is refused before the member acts.
+  const refusal = await ctx.reads.answerRefusal(row)
+  if (refusal) {
+    throw new ToolRefusal(
+      `The answer was not delivered (${quoted(refusal.reason, 80)}: ${literal(refusal.detail)}). Nothing was sent.`,
+    )
+  }
   const result = await ctx.steering.answerInteraction(ctx.principal, {
     task: asIssueId(report.id),
     id: row.id,

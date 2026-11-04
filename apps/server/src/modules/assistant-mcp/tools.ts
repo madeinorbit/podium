@@ -47,6 +47,14 @@ export interface AssistantReads {
    * the ask belongs to a session seated on the task before answering it.
    */
   interaction(id: string): Promise<PendingInteractionWire | null>
+  /**
+   * Why nothing can answer this interaction, or `null` when something can
+   * (POD-6338): the interaction aggregate's own predicate, the one its answer
+   * reads before the claim (`InteractionService.answerRefusal`).
+   */
+  answerRefusal(
+    row: PendingInteractionWire,
+  ): Promise<{ reason: 'not-yet-supported'; detail: string } | null>
 }
 
 /** What a tool sees of the call it serves. */

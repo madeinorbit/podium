@@ -328,6 +328,83 @@ describe('an interaction choice (acceptance 2)', () => {
     expect(h.deliverAnswer).not.toHaveBeenCalled()
   })
 
+  /**
+   * AN ASK NOTHING CAN ANSWER (POD-6338). On a session with no bound driver no
+   * menu route exists (interactions/service.ts `routeOf`), on either the
+   * transcript route or the screen-read one. get_task says so, and reply
+   * refuses with the aggregate's own typed reason before the member acts.
+   */
+  it('shows a menu nothing can answer as answerable:false and refuses a reply to it with the typed reason, no member call', async () => {
+    const h = await setup()
+    const task = await h.start()
+    h.seat('ses_menu', task.id)
+    const questions = [
+      {
+        question: 'Trust this folder?',
+        multiSelect: false,
+        previewLayout: false,
+        options: [{ label: 'Yes, proceed' }, { label: 'No, exit' }],
+      },
+    ]
+    // Both menu routes: a CLI-drawn dialog read off the screen, and a
+    // transcript-backed AskUserQuestion.
+    for (const [id, source] of [
+      ['int_screen', 'screen-classifier'],
+      ['int_hook', 'hook'],
+    ] as const) {
+      await h.store.interactions.insert({
+        id,
+        sessionId: asSessionId('ses_menu'),
+        kind: 'question',
+        payload: { v: 1, questions },
+        source,
+        answerable: 'keystroke-emulated',
+        fingerprint: `fp-${id}`,
+        askedAt: '2026-11-03T02:01:00.000Z',
+      })
+    }
+    const answerable = async () =>
+      Object.fromEntries(
+        (await h.ok('get_task', { task: task.task })).asks.map(
+          (a: { id: string; answerable?: boolean }) => [a.id, a.answerable],
+        ),
+      )
+    expect(await answerable()).toEqual({
+      'interaction:int_screen': false,
+      'interaction:int_hook': false,
+    })
+    expect((await h.call('get_task', { task: task.task })).content?.[0]?.text).toContain(
+      'not answerable from here',
+    )
+
+    const members = vi.spyOn(h.interactions, 'answer')
+    const claims = vi.spyOn(h.store.interactions, 'answer')
+    for (const askId of ['interaction:int_screen', 'interaction:int_hook']) {
+      const text = await h.refused('reply', {
+        task: task.task,
+        choice: { askId, option: 'Yes, proceed' },
+      })
+      expect(text).toContain('"not-yet-supported"')
+      expect(text).toContain('this session has no bound driver to answer its menu')
+    }
+    // No member call, no claim, nothing delivered; both asks stay open.
+    expect(members).not.toHaveBeenCalled()
+    expect(claims).not.toHaveBeenCalled()
+    expect(h.driverAnswers).not.toHaveBeenCalled()
+    expect(h.deliverAnswer).not.toHaveBeenCalled()
+    expect(h.menuAnswers).not.toHaveBeenCalled()
+    expect(
+      (await h.interactions.listOpen(asSessionId('ses_menu'))).map((r) => r.id).sort(),
+    ).toEqual(['int_hook', 'int_screen'])
+
+    // The same predicate, once a driver owns the session's menus.
+    h.driverBound.add('ses_menu')
+    expect(await answerable()).toEqual({
+      'interaction:int_screen': true,
+      'interaction:int_hook': true,
+    })
+  })
+
   it("an interaction of a session not on the task is not the task's ask", async () => {
     const h = await setup()
     const task = await h.start()

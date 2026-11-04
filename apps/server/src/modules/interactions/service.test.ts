@@ -14,8 +14,7 @@ import {
   type SessionId,
   type SessionMeta,
 } from '@podium/model'
-import type { QuestionPrompt, QuestionSelection } from '@podium/protocol'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { type InteractionRow, InteractionsRepository } from '../../store/interactions'
 import { openMigratedTestDatabase } from '../../test-support/migrated-database'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -100,19 +99,12 @@ function harness(
     causalSessions?: SessionId[]
     /** Declaration-resolved driver family for the state-synthesis edge. */
     driverFamily?: SessionMeta['driverFamily']
-    /** Wire the screen-read menu route, and say what the keystroke path
-     *  answers. Absent means the build has no such route (POD-2414). */
-    nativeMenu?: (input: {
-      questions: readonly QuestionPrompt[]
-      selections: readonly QuestionSelection[]
-    }) => { ok: boolean; reason?: string }
   } = {},
 ) {
   const db = openMigratedTestDatabase()
   const store = new InteractionsRepository(stageASeam(db))
   const published: InteractionRow[] = []
   const delivered: string[] = []
-  const typedAtMenu: Array<readonly QuestionSelection[]> = []
   const answeredThroughContract: Array<{ interactionId: string; answer: unknown }> = []
   let clock = 0
   const svc = new InteractionService({
@@ -147,20 +139,8 @@ function harness(
     ...(options.contractRouted !== undefined
       ? { contractRouted: () => options.contractRouted === true }
       : {}),
-    ...(options.nativeMenu
-      ? {
-          deliverNativeMenu: (input: {
-            questions: readonly QuestionPrompt[]
-            selections: readonly QuestionSelection[]
-          }) => {
-            typedAtMenu.push(input.selections)
-            // biome-ignore lint/style/noNonNullAssertion: guarded by the branch.
-            return options.nativeMenu!(input)
-          },
-        }
-      : {}),
   })
-  return { svc, store, published, delivered, typedAtMenu, answeredThroughContract }
+  return { svc, store, published, delivered, answeredThroughContract }
 }
 
 const answerAs = async (svc: InteractionService, id: string, text: string) =>
@@ -1357,38 +1337,28 @@ describe('InteractionService — answering a screen-drawn dialog (POD-2414)', ()
       },
     })
 
-  it('answers it at its own menu, never through the transcript', async () => {
-    // THE OPERATOR'S COMPLAINT, END TO END: a dialog that blocked every turn
-    // they sent, with no way to answer it from the app.
-    const { svc, delivered, typedAtMenu } = harness({ nativeMenu: () => ({ ok: true }) })
+  it('on a session with NO bound driver it is refused before the claim, and nothing is typed (POD-6338)', async () => {
+    // The screen-read route ended in the inbox, which since POD-4279 answers
+    // only through this aggregate and only with an interaction id, so it could
+    // only claim the row and then come back refused. Nothing can press this
+    // dialog without a driver; the honest answer is a refusal while the ask is
+    // still untouched.
+    const { svc, store, delivered } = harness()
     await svc.onStateChanged({ sessionId: S, prev: undefined, next: dialogState() })
     const [row] = await svc.listOpen(S)
     expect(row).toMatchObject({ kind: 'question', source: 'screen-classifier' })
-
-    const outcome = await svc.answer({
-      // biome-ignore lint/style/noNonNullAssertion: asserted open above.
-      id: row!.id,
-      answer: { kind: 'question', selections: [{ optionIndices: [1] }] },
-      answeredBy: 'human',
-      principal: PRINCIPAL,
-    })
-    expect(outcome).toEqual({ ok: true })
-    // It went to the menu the ask read, carrying the human's actual choice...
-    expect(typedAtMenu).toEqual([[{ optionIndices: [1] }]])
-    // ...and NOT to the prose route, which would have matched the answer against
-    // a transcript that has nothing to do with this dialog.
-    expect(delivered).toEqual([])
+    const claims = vi.spyOn(store, 'answer')
+    const refused = {
+      ok: false,
+      reason: 'not-yet-supported',
+      detail: 'this session has no bound driver to answer its menu; answer it in the terminal',
+    }
     // biome-ignore lint/style/noNonNullAssertion: asserted open above.
-    expect(await svc.get(row!.id)).toMatchObject({ status: 'answered', deliveredVia: 'menu' })
-    expect(await svc.listOpen(S)).toEqual([])
-  })
-
-  it('a REFUSED menu answer reopens the ask — nothing was typed', async () => {
-    const { svc } = harness({
-      nativeMenu: () => ({ ok: false, reason: 'no menu on screen (phase=working)' }),
+    expect(await svc.answerRefusal(row!)).toEqual({
+      reason: refused.reason,
+      detail: refused.detail,
     })
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: dialogState() })
-    const [row] = await svc.listOpen(S)
+
     const outcome = await svc.answer({
       // biome-ignore lint/style/noNonNullAssertion: asserted open above.
       id: row!.id,
@@ -1396,9 +1366,9 @@ describe('InteractionService — answering a screen-drawn dialog (POD-2414)', ()
       answeredBy: 'human',
       principal: PRINCIPAL,
     })
-    expect(outcome).toMatchObject({ ok: false, reason: 'delivery-failed' })
-    // The dialog is still on screen, so the card has to come back.
-    expect(await svc.listOpen(S)).toHaveLength(1)
+    expect(outcome).toEqual(refused)
+    expect(claims).not.toHaveBeenCalled()
+    expect(delivered).toEqual([])
     // biome-ignore lint/style/noNonNullAssertion: asserted open above.
     expect(await svc.get(row!.id)).toMatchObject({ status: 'asked' })
   })
@@ -1421,14 +1391,11 @@ describe('InteractionService — answering a screen-drawn dialog (POD-2414)', ()
     expect(await svc.listOpen(S)).toHaveLength(1)
   })
 
-  it('a TRANSCRIPT-backed question never takes the screen-read route', async () => {
-    // The route is chosen by provenance, and a hook-sourced AskUserQuestion has
-    // a real tool call behind it, so its menu is the driver's to press. With no
-    // driver bound it is refused (POD-6325) — never typed at the screen.
-    const { svc, delivered, typedAtMenu } = harness({
-      transcript: [ASK_USER_QUESTION],
-      nativeMenu: () => ({ ok: true }),
-    })
+  it('a TRANSCRIPT-backed question with no driver is refused too', async () => {
+    // A hook-sourced AskUserQuestion has a real tool call behind it, so its
+    // menu is the driver's to press. With no driver bound it is refused
+    // (POD-6325), and nothing is delivered.
+    const { svc, delivered } = harness({ transcript: [ASK_USER_QUESTION] })
     await svc.onStateChanged({
       sessionId: S,
       prev: undefined,
@@ -1440,7 +1407,6 @@ describe('InteractionService — answering a screen-drawn dialog (POD-2414)', ()
       ok: false,
       reason: 'not-yet-supported',
     })
-    expect(typedAtMenu).toEqual([])
     expect(delivered).toEqual([])
   })
 })
@@ -1672,10 +1638,9 @@ describe('InteractionService — a contract session answers through its driver (
     })
 
   it('sends a keystroke-emulated menu answer to the driver, not the server script', async () => {
-    const { svc, delivered, typedAtMenu, answeredThroughContract } = harness({
+    const { svc, delivered, answeredThroughContract } = harness({
       structured: true,
       contractRouted: true,
-      nativeMenu: () => ({ ok: true }),
     })
     await svc.onStateChanged({ sessionId: S, prev: undefined, next: menuState() })
     expect(await svc.listOpen(S)).toEqual([])
@@ -1702,19 +1667,19 @@ describe('InteractionService — a contract session answers through its driver (
       // biome-ignore lint/style/noNonNullAssertion: asserted open above.
       { interactionId: row!.id, answer: { kind: 'question', selections: [{ optionIndices: [2] }] } },
     ])
-    // And NOTHING went down either server-side keystroke route.
-    expect(typedAtMenu).toEqual([])
+    // And NOTHING went down the server-side delivery route.
     expect(delivered).toEqual([])
   })
 
-  it('leaves a non-contract session on the server keystroke route, unchanged', async () => {
-    const { svc, typedAtMenu, answeredThroughContract } = harness({
+  it("refuses a non-contract session's menu before the claim; the server never types it (POD-6338)", async () => {
+    const { svc, delivered, answeredThroughContract } = harness({
       structured: true,
       contractRouted: false,
-      nativeMenu: () => ({ ok: true }),
     })
     await svc.onStateChanged({ sessionId: S, prev: undefined, next: menuState() })
     const [row] = await svc.listOpen(S)
+    // biome-ignore lint/style/noNonNullAssertion: asserted open below.
+    expect(await svc.answerRefusal(row!)).toMatchObject({ reason: 'not-yet-supported' })
 
     const outcome = await svc.answer({
       // biome-ignore lint/style/noNonNullAssertion: asserted open above.
@@ -1724,9 +1689,10 @@ describe('InteractionService — a contract session answers through its driver (
       principal: PRINCIPAL,
     })
 
-    expect(outcome).toEqual({ ok: true })
+    expect(outcome).toMatchObject({ ok: false, reason: 'not-yet-supported' })
     expect(answeredThroughContract).toEqual([])
-    expect(typedAtMenu).toEqual([[{ optionIndices: [2] }]])
+    expect(delivered).toEqual([])
+    expect(await svc.listOpen(S)).toHaveLength(1)
   })
 
   /**
@@ -1765,7 +1731,7 @@ describe('InteractionService — a contract session answers through its driver (
 })
 
 it('keeps admitted runtime identity on the gateway after the session delivery mode changes', async () => {
-  const h = harness({ structured: true, contractRouted: false, nativeMenu: () => ({ ok: true }) })
+  const h = harness({ structured: true, contractRouted: false })
   await h.svc.onInteractionResolved({ sessionId: S, ev: { ev: 'asked', interaction: {
     id: 'ask:owned', sessionId: S, kind: 'question', source: 'screen-classifier',
     answerable: 'keystroke-emulated', askedAt: '2026-08-14T00:00:00.000Z',
@@ -1776,6 +1742,5 @@ it('keeps admitted runtime identity on the gateway after the session delivery mo
   expect(await h.svc.answerChoices({ sessionId: S, interactionId: 'ask:owned',
     choices: [{ optionIndices: [1] }], principal: PRINCIPAL })).toEqual({ ok: true })
   expect(h.answeredThroughContract).toHaveLength(1)
-  expect(h.typedAtMenu).toEqual([])
   expect(h.delivered).toEqual([])
 })

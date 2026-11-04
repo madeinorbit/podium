@@ -3384,8 +3384,8 @@ interface MenuScript {
 type MenuScriptResult = { ok: true; script: MenuScript } | { ok: false; detail: string }
 
 /** One question's answer once mapped onto the keystroke path's vocabulary —
- *  the same `AnswerChoice` shape `nativeMenuChoices` builds on the server, so
- *  the guards below read the same way on both routes. */
+ *  the server's `AnswerChoice` shape. Since POD-6338 this driver is the only
+ *  thing that presses a menu, so these guards are the only copy. */
 type MenuChoice = { multiSelect?: boolean; previewLayout?: boolean } & (
   | { optionIndices: number[] }
   | { freeText: string; otherIndex?: number }
