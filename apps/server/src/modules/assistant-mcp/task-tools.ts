@@ -31,15 +31,18 @@
 import { createHash } from 'node:crypto'
 import type { CallToolResult, JsonSchemaType, ToolAnnotations } from '@modelcontextprotocol/server'
 import {
+  awaitingMergeOf,
   type IssueDeck,
   type IssueDeckNode,
   type IssuePanelArtifact,
   type IssueReport,
+  issueLanding,
   type SessionId,
   type SessionOffer,
   TASK_WORD_LABEL,
   TASK_WORDS,
   type TaskWord,
+  unmergedDeliveryOf,
 } from '@podium/model'
 import { formatPodiumLink, type PendingInteractionWire } from '@podium/protocol'
 import { repoBaseName, repoNameAmong, repoNames } from '../assistant-connections/repo-names'
@@ -277,6 +280,58 @@ function artifactView(ctx: AssistantToolContext, ref: string, artifact: IssuePan
     addedAt: artifact.addedAt,
     agentText: { name: artifact.path, ...(artifact.title ? { title: artifact.title } : {}) },
   }
+}
+
+/**
+ * WHETHER THE TASK'S BRANCH LANDED (POD-6345), read from Podium's own merge
+ * axis and nothing else: the merge action's landing stamp (`landedAt`,
+ * `landedSha`), the issue's cached git probe (`gitState.ahead`,
+ * `gitState.merged`, the POD-576 ancestry verdict) and the model's
+ * "Ready to merge" verdict ({@link awaitingMergeOf}, what the sidebar and the
+ * row's voice read). A task closed as done is not landed by that alone: an
+ * agent's Close offer closes it with its branch still ahead of the parent.
+ *
+ * `merged` is true when Podium recorded or observed the landing, false when
+ * its probe saw the branch outside the parent, and null when Podium holds no
+ * merge axis for it (no branch, a shared checkout, or no probe since the
+ * server started).
+ */
+export function mergeView(report: TaskReport) {
+  const git = report.gitState
+  const axis = report.branch != null && git != null && !git.shared
+  const merged = unmergedDeliveryOf(report)
+    ? false
+    : issueLanding(report) != null || git?.merged === true
+      ? true
+      : axis
+        ? false
+        : null
+  return {
+    parentBranch: report.parentBranch || null,
+    ahead: axis && typeof git?.ahead === 'number' ? git.ahead : null,
+    merged,
+    awaitingMerge: awaitingMergeOf(report),
+    landedAt: report.landedAt ?? null,
+    landedSha: report.landedSha ?? null,
+    checkedAt: git?.updatedAt ?? null,
+  }
+}
+
+/** The merge view as one line of get_task's text, or none without a branch. */
+function mergeLine(report: TaskReport, merge: ReturnType<typeof mergeView>): string | null {
+  if (!report.branch) return null
+  const parent = merge.parentBranch ? literal(merge.parentBranch) : 'its parent branch'
+  if (merge.merged === true) {
+    return `Landed on ${parent}${merge.landedSha ? ` at ${literal(merge.landedSha.slice(0, 12))}` : ''}`
+  }
+  if (merge.merged === false) {
+    const count =
+      merge.ahead != null
+        ? `${merge.ahead} commit${merge.ahead === 1 ? '' : 's'} ahead of ${parent}`
+        : `not on ${parent}`
+    return `Not landed: the branch is ${count}${merge.awaitingMerge ? ' (Ready to merge)' : ''}`
+  }
+  return `Landing unknown: Podium holds no git probe of the branch against ${parent}`
 }
 
 /**
@@ -766,11 +821,48 @@ const ASK_SCHEMA: JsonSchemaType = {
   required: ['id', 'kind', 'sessionId', 'at', 'agentText'],
 }
 
+/** get_task's `merge`: whether the branch reached its parent (see {@link mergeView}). */
+const MERGE_SCHEMA: JsonSchemaType = {
+  type: 'object',
+  description:
+    "Whether the task's branch reached its parent branch, as Podium's git state records it. A task closed as done is not landed by that alone: check merged.",
+  properties: {
+    parentBranch: { ...NULLABLE_STRING, description: 'The branch the task lands on.' },
+    ahead: {
+      type: ['integer', 'null'],
+      description:
+        "Commits on the task's branch not on the parent branch; null when Podium has not measured it.",
+    },
+    merged: {
+      type: ['boolean', 'null'],
+      description:
+        'True when the branch landed on the parent, false when it has not, null when Podium holds no git probe of the branch.',
+    },
+    awaitingMerge: {
+      type: 'boolean',
+      description:
+        'Podium\'s "Ready to merge": the task is finished and its branch holds unlanded commits.',
+    },
+    landedAt: { ...NULLABLE_STRING, description: "When Podium's merge action landed it." },
+    landedSha: { ...NULLABLE_STRING, description: 'The tip that merge action landed.' },
+    checkedAt: { ...NULLABLE_STRING, description: 'When Podium last probed the branch.' },
+  },
+  required: [
+    'parentBranch',
+    'ahead',
+    'merged',
+    'awaitingMerge',
+    'landedAt',
+    'landedSha',
+    'checkedAt',
+  ],
+}
+
 const getTask: AssistantTool = {
   name: 'get_task',
   title: 'Get a task',
   description:
-    "One task exactly as Podium shows it: its task word and stage (with the close reason once closed), the open asks waiting on the person (an offer's message and actions, a pending question with its options), the latest status note, artifacts, branch and a link into Podium.",
+    "One task exactly as Podium shows it: its task word and stage (with the close reason once closed), the open asks waiting on the person (an offer's message and actions, a pending question with its options), the latest status note, artifacts, branch, whether the branch landed on its parent (merge.merged: a task closed as done may still be unlanded) and a link into Podium.",
   inputSchema: {
     type: 'object',
     properties: {
@@ -787,6 +879,7 @@ const getTask: AssistantTool = {
       closeReason: NULLABLE_STRING,
       repo: { type: 'string', description: 'The repository name (list_repos).' },
       branch: NULLABLE_STRING,
+      merge: MERGE_SCHEMA,
       summary: {
         type: 'string',
         description:
@@ -821,6 +914,7 @@ const getTask: AssistantTool = {
       'closeReason',
       'repo',
       'branch',
+      'merge',
       'summary',
       'asks',
       'latest',
@@ -834,6 +928,8 @@ const getTask: AssistantTool = {
     const ref = report.displayRef
     const asks = await asksOf(ctx, report, state.node)
     const artifacts = (report.panel?.artifacts ?? []).map((a) => artifactView(ctx, ref, a))
+    const merge = mergeView(report)
+    const landing = mergeLine(report, merge)
     const structured = {
       task: ref,
       url: issueUrl(ctx, ref),
@@ -844,6 +940,7 @@ const getTask: AssistantTool = {
       closeReason: report.closedReason ?? null,
       repo: repoNameAmong(report.repoPath, await ctx.reads.repoPaths()),
       branch: report.branch ?? null,
+      merge,
       summary: report.description,
       asks,
       latest: report.activityNotes
@@ -855,6 +952,7 @@ const getTask: AssistantTool = {
       `${ref} ${quoted(report.title, 100)}: ${state.wordLabel} · ${state.stage}${report.closedReason ? ` (${report.closedReason})` : ''}`,
       structured.url,
       ...(structured.branch ? [`Branch: ${literal(structured.branch)}`] : []),
+      ...(landing ? [landing] : []),
       ...asks.map((ask) => {
         const text = ask.agentText
         const said =

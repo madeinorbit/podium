@@ -233,7 +233,7 @@
   {
     "name": "get_task",
     "title": "Get a task",
-    "description": "One task exactly as Podium shows it: its task word and stage (with the close reason once closed), the open asks waiting on the person (an offer's message and actions, a pending question with its options), the latest status note, artifacts, branch and a link into Podium.",
+    "description": "One task exactly as Podium shows it: its task word and stage (with the close reason once closed), the open asks waiting on the person (an offer's message and actions, a pending question with its options), the latest status note, artifacts, branch, whether the branch landed on its parent (merge.merged: a task closed as done may still be unlanded) and a link into Podium.",
     "annotations": {
       "title": "Get a task",
       "readOnlyHint": true,
@@ -290,6 +290,49 @@
         },
         "branch": {
           "type": ["string", "null"]
+        },
+        "merge": {
+          "type": "object",
+          "description": "Whether the task's branch reached its parent branch, as Podium's git state records it. A task closed as done is not landed by that alone: check merged.",
+          "properties": {
+            "parentBranch": {
+              "type": ["string", "null"],
+              "description": "The branch the task lands on."
+            },
+            "ahead": {
+              "type": ["integer", "null"],
+              "description": "Commits on the task's branch not on the parent branch; null when Podium has not measured it."
+            },
+            "merged": {
+              "type": ["boolean", "null"],
+              "description": "True when the branch landed on the parent, false when it has not, null when Podium holds no git probe of the branch."
+            },
+            "awaitingMerge": {
+              "type": "boolean",
+              "description": "Podium's \"Ready to merge\": the task is finished and its branch holds unlanded commits."
+            },
+            "landedAt": {
+              "type": ["string", "null"],
+              "description": "When Podium's merge action landed it."
+            },
+            "landedSha": {
+              "type": ["string", "null"],
+              "description": "The tip that merge action landed."
+            },
+            "checkedAt": {
+              "type": ["string", "null"],
+              "description": "When Podium last probed the branch."
+            }
+          },
+          "required": [
+            "parentBranch",
+            "ahead",
+            "merged",
+            "awaitingMerge",
+            "landedAt",
+            "landedSha",
+            "checkedAt"
+          ]
         },
         "summary": {
           "type": "string",
@@ -372,6 +415,7 @@
         "closeReason",
         "repo",
         "branch",
+        "merge",
         "summary",
         "asks",
         "latest",

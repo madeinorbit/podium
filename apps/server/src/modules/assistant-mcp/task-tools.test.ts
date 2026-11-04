@@ -420,6 +420,81 @@ describe('status is Podium’s (acceptance 4)', () => {
   })
 })
 
+/**
+ * POD-6345: closing a task as done does not land its branch (an agent's Close
+ * offer closes it with the branch still ahead of its parent). get_task says
+ * which one it is, from Podium's own merge axis: the git probe and the merge
+ * action's landing stamp. Both states are produced by the real paths: the
+ * issue service's git probe over scripted daemon answers, and the merge action.
+ */
+describe('whether a done task landed (POD-6345)', () => {
+  /** The daemon's git as the probe reads it: the task's branch is `ahead`
+   *  commits past its parent, and contained in it only when `landed`. */
+  const daemonGit = (h: Awaited<ReturnType<typeof setup>>, ahead: number, landed: boolean) =>
+    h.repoOp.mockImplementation(async (op: string, _cwd: string, args?: Record<string, string>) => {
+      if (op === 'status' || op === 'statusProbe')
+        return { ok: true, output: '## main...origin/main' }
+      if (op === 'revListCount')
+        return args?.from === '@{u}'
+          ? { ok: false, output: '' }
+          : { ok: true, output: String(ahead) }
+      if (op === 'isMergedInto') return { ok: landed, output: '' }
+      return { ok: true, output: '' }
+    })
+
+  it('a task closed as done with its branch ahead of the parent reads done but not landed', async () => {
+    const h = await setup()
+    const task = await h.start({ instructions: 'Kelvin conversion.' })
+    const issue = await h.op('get', { id: task.id })
+    expect(issue.worktreePath).toBeTruthy()
+    // The agent committed twice; Podium's probe measures the branch.
+    daemonGit(h, 2, false)
+    await h.svc.gitWorkflow.refreshGitState(task.id)
+    // The assistant chose the agent's Close offer: the task closes as done.
+    await h.op('close', { id: task.id, reason: 'done' })
+    const got = await h.ok('get_task', { task: task.task })
+    expect([got.word, got.stage, got.closeReason]).toEqual(['done', 'done', 'done'])
+    expect(got.merge).toEqual({
+      parentBranch: issue.parentBranch,
+      ahead: 2,
+      merged: false,
+      awaitingMerge: true,
+      landedAt: null,
+      landedSha: null,
+      checkedAt: expect.any(String),
+    })
+    const text = (await h.call('get_task', { task: task.task })).content?.[0]?.text ?? ''
+    expect(text).toContain(
+      `Not landed: the branch is 2 commits ahead of ${JSON.stringify(issue.parentBranch)} (Ready to merge)`,
+    )
+  })
+
+  it('a task the merge action landed reads done and landed', async () => {
+    const h = await setup()
+    const task = await h.start({ instructions: 'Kelvin conversion.' })
+    daemonGit(h, 2, false)
+    await h.svc.gitWorkflow.refreshGitState(task.id)
+    // After the merge the branch is contained in its parent.
+    daemonGit(h, 0, true)
+    const merged = await h.op('action', { id: task.id, kind: 'merge' })
+    expect(merged.ok).toBe(true)
+    const got = await h.ok('get_task', { task: task.task })
+    expect([got.word, got.stage, got.closeReason]).toEqual(['done', 'done', 'done'])
+    expect(got.merge).toMatchObject({ ahead: 0, merged: true, awaitingMerge: false })
+    expect(got.merge.landedAt).toEqual(expect.any(String))
+    const text = (await h.call('get_task', { task: task.task })).content?.[0]?.text ?? ''
+    expect(text).toContain(`Landed on ${JSON.stringify(got.merge.parentBranch)}`)
+  })
+
+  it('without a probe of the branch, landing reads unknown, never landed', async () => {
+    const h = await setup()
+    const task = await h.start({ instructions: 'Kelvin conversion.' })
+    await h.op('close', { id: task.id, reason: 'done' })
+    const got = await h.ok('get_task', { task: task.task })
+    expect(got.merge).toMatchObject({ merged: null, ahead: null, awaitingMerge: false })
+  })
+})
+
 describe('asks (acceptance 5)', () => {
   it('get_task lists an open offer and an open pending interaction, with ids', async () => {
     const h = await setup()
