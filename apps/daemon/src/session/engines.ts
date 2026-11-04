@@ -50,6 +50,7 @@ import {
   type DurableProcess,
   type HostDurableAttachment,
 } from '@podium/process/durable'
+import { SERVER_ONLY_SECRET_ENV } from '@podium/runtime/config'
 import { SUN_PATH_MAX, unixSocketPathBytes, unixSocketPathFits } from '@podium/runtime/unix-socket'
 import { noDurableBackendRefusal } from '../durable-backend'
 import { createEngineJournal } from './journal.js'
@@ -175,8 +176,12 @@ export class SessionEngineScope implements EngineProcessOwner {
       }
     }
     const args = listen && address !== undefined ? [...spawn.args, ...listen.argv(address)] : spawn.args
+    // The host spawns the engine over the daemon's own environment, so the
+    // family's composed env alone cannot keep a server-only secret off the
+    // child: the strip must name it (POD-6344).
+    const stripEnv = [...new Set([...spawn.stripEnv, ...SERVER_ONLY_SECRET_ENV])]
     const attachment = toEngineAttachment(
-      await adapter.spawnHeadless({ ...spawn, args, ...retention }),
+      await adapter.spawnHeadless({ ...spawn, args, stripEnv, ...retention }),
     )
     return { attachment, ...(address !== undefined ? { address } : {}) }
   }

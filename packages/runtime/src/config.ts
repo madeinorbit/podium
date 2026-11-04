@@ -27,6 +27,7 @@
  * | PODIUM_ADOPT_STATE            | — (env-only flag)       | explicit adoption of named non-empty state roots       |
  * | PODIUM_HOST                   | config.bindHost → loopback | apps/server bindHost (promotion config is explicit)    |
  * | PODIUM_PASSWORD               | — (env-only, one-shot)  | apps/server applyEnvPassword (headless deploy seam)    |
+ *   (server-only: never reaches the daemon or a session, see SERVER_ONLY_SECRET_ENV)
  * | PODIUM_UPDATE_CHANNEL         | config.updateChannel    | `resolveUpdateChannel()`                               |
  * | PODIUM_AUTH_MODE | config.auth.mode | `resolveAuthMode()` — local or cloud |
  * | PODIUM_AUTH_SIGN_IN_URL | config.auth.signInUrl | `resolveAuthSignInUrl()` — hosted login destination |
@@ -175,6 +176,20 @@ import {
 export { resolveInstanceId, selectInstance } from './instance'
 
 const log = createLogger('runtime:config')
+
+/**
+ * SECRETS ONLY THE SERVER MAY HOLD (POD-6344). The parent hands its whole
+ * environment to its children, and the daemon hands its own to every session
+ * it starts, so a secret exported for the server's boot reached every agent
+ * — one prompt-injected `env` away from leaving the machine. These keys are
+ * consumed by apps/server alone: `PODIUM_PASSWORD` seeds the first admin's
+ * credential at boot (first-admin-password.ts), `PODIUM_CLOUD_INTERNAL_TOKEN`
+ * authenticates the hosted control plane (cloud-runtime.ts). The parent drops
+ * them from the daemon child, and every session spawn drops them again at the
+ * process boundary, which also covers all-in-one mode, where the daemon shares
+ * the server's process environment. A new server-only secret belongs here.
+ */
+export const SERVER_ONLY_SECRET_ENV = ['PODIUM_PASSWORD', 'PODIUM_CLOUD_INTERNAL_TOKEN'] as const
 
 /** Deployment mode chosen at setup. Unset = not yet configured. */
 export const PodiumMode = z.enum(['all-in-one', 'daemon', 'client', 'server', 'supervisor'])

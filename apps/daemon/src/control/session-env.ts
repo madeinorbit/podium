@@ -10,6 +10,7 @@
 import { delimiter, dirname, join } from 'node:path'
 import { harnessInstanceHomeEnv, manifestFor } from '@podium/harness'
 import type { AgentKind } from '@podium/model'
+import { SERVER_ONLY_SECRET_ENV } from '@podium/runtime/config'
 
 const HARNESS_COMPAT_ENV: Partial<Record<AgentKind, Record<string, string>>> = {
   codex: { CODEX_TUI_DISABLE_KEYBOARD_ENHANCEMENT: '1' },
@@ -60,13 +61,26 @@ export function foreignCredentialEnv(
   return (declared ?? []).filter((key) => !(sessionEnv && key in sessionEnv))
 }
 
-/** Parent-harness controls that must never describe a Podium-owned child. */
+/**
+ * Parent-harness controls that must never describe a Podium-owned child, and
+ * the server-only secrets no session may carry (POD-6344).
+ *
+ * The secrets are stripped for EVERY kind, shells included, and even when the
+ * session env names them: unlike a credential the server resolved for this
+ * session, nothing legitimate puts the first admin's password on a session.
+ */
 export function harnessChildStripEnv(
   agentKind: AgentKind | string | undefined,
   sessionEnv?: Readonly<Record<string, string>>,
 ): string[] {
   const controls = agentKind ? manifestFor(agentKind)?.environment.removeInherited : undefined
-  return [...new Set([...foreignCredentialEnv(agentKind, sessionEnv), ...(controls ?? [])])]
+  return [
+    ...new Set([
+      ...foreignCredentialEnv(agentKind, sessionEnv),
+      ...(controls ?? []),
+      ...SERVER_ONLY_SECRET_ENV,
+    ]),
+  ]
 }
 
 /**

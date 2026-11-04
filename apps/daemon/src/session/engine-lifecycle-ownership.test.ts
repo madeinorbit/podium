@@ -395,6 +395,37 @@ describe('the session layer mints, seals and removes the listener, and keeps the
     expect(sessions.get(SESSION)?.engine).toBeUndefined()
   })
 
+  it('starts every engine with the server-only secrets stripped, beside the family list (POD-6344)', async () => {
+    // The host spawns an engine over the daemon's own environment, so a secret
+    // the daemon carries reaches the child unless the strip names it.
+    const strips: Array<readonly string[]> = []
+    const hostAdapter = {
+      kind: 'host',
+      spawnHeadless: async (opts: { stripEnv: readonly string[] }) => {
+        strips.push(opts.stripEnv)
+        return heldEngine()
+      },
+    }
+    const durable = {
+      backend: 'host',
+      primary: hostAdapter,
+      all: [hostAdapter],
+    } as unknown as DurableProcess
+    const scope = createSessionEngineScope(durable, { sessions: new SessionRegistry() })
+    await scope.ownerFor('ns').startEngine({
+      sessionId: SESSION,
+      label: `podium-strip-${SESSION}`,
+      cmd: 'engine',
+      args: [],
+      cwd: '/tmp',
+      env: {},
+      stripEnv: ['ANTHROPIC_API_KEY'],
+    })
+    expect(strips).toEqual([
+      ['ANTHROPIC_API_KEY', 'PODIUM_PASSWORD', 'PODIUM_CLOUD_INTERNAL_TOKEN'],
+    ])
+  })
+
   it('with no podium-host a listener start refuses with the one sentence, minting and spawning nothing (POD-4617)', async () => {
     const sessions = new SessionRegistry()
     const { scope, spawned } = scopeOver(sessions, memoryStore(), () => false)

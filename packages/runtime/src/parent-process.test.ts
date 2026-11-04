@@ -570,6 +570,42 @@ describe('ParentProcess', () => {
     }
   })
 
+  it('hands the server-only secrets to the server and never to the daemon (POD-6344)', async () => {
+    // The daemon passes its environment to every agent session it starts, so a
+    // PODIUM_PASSWORD exported for the first-admin seed reached every agent.
+    const childEnvs = new Map<string, NodeJS.ProcessEnv>()
+    let nextPid = 380
+    const parent = track(
+      new ParentProcess({
+        port: 19099,
+        installBinary: '/opt/podium/podium',
+        env: {
+          PODIUM_APP_VERSION: '2.0.0',
+          PODIUM_PASSWORD: 'first-admin-seed',
+          PODIUM_CLOUD_INTERNAL_TOKEN: 'control-plane-token',
+        },
+        spawn: ((_cmd, args, options) => {
+          childEnvs.set(String(args[0]), options.env as NodeJS.ProcessEnv)
+          return channelChild(nextPid++, args, options) as unknown as ReturnType<SpawnChildFn>
+        }) as SpawnChildFn,
+        probeHealth: async () => healthy('2.0.0'),
+        notify: () => {},
+        sleep: async () => {},
+        now: () => 1_000,
+        exit: () => {},
+      }),
+    )
+
+    await parent.start()
+
+    expect(childEnvs.get('server')?.PODIUM_PASSWORD).toBe('first-admin-seed')
+    expect(childEnvs.get('server')?.PODIUM_CLOUD_INTERNAL_TOKEN).toBe('control-plane-token')
+    const daemonEnv = childEnvs.get('daemon')
+    expect(daemonEnv, 'daemon was spawned').toBeDefined()
+    expect(daemonEnv).not.toHaveProperty('PODIUM_PASSWORD')
+    expect(daemonEnv).not.toHaveProperty('PODIUM_CLOUD_INTERNAL_TOKEN')
+  })
+
   it('a child of a systemd parent still picks the journald sink (POD-3177)', async () => {
     // The parent deletes NOTIFY_SOCKET from the child env — only the parent may
     // pet the watchdog — and `resolveLoggingMode` used to read that same variable

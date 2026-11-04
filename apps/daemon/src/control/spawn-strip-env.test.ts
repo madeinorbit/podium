@@ -39,6 +39,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SpawnOptions } from '@podium/process/screen'
 import { afterAll, beforeEach, expect, it, vi } from 'vitest'
+import { SERVER_ONLY_SECRET_ENV } from '@podium/runtime/config'
 import { stubDurable, testSessions, testTerminalRuntime } from '../session/testing.js'
 import type { DaemonContext } from './context'
 
@@ -120,7 +121,8 @@ beforeEach(() => {
   captured = undefined
 })
 
-/** The full resolved list for a claude spawn: credentials, then parent controls. */
+/** The full resolved list for a claude spawn: credentials, parent controls,
+ *  then the server-only secrets every session drops (POD-6344). */
 const CLAUDE_STRIP = [
   'ANTHROPIC_API_KEY',
   'ANTHROPIC_AUTH_TOKEN',
@@ -128,6 +130,7 @@ const CLAUDE_STRIP = [
   'CLAUDE_CODE_SESSION_ID',
   'CLAUDE_CODE_ENTRYPOINT',
   'CLAUDE_CODE_EXECPATH',
+  ...SERVER_ONLY_SECRET_ENV,
 ]
 
 it('deletes what would outrank a claude session’s own login, and what would make it another session’s child', async () => {
@@ -148,9 +151,21 @@ it('deletes them for a NATIVE LOGIN pane, which is filed as a shell', async () =
   expect(opts.stripEnv).toEqual(CLAUDE_STRIP)
 })
 
-it('leaves a plain operator shell alone', async () => {
+it('leaves a plain operator shell its credentials, but never the server-only secrets', async () => {
   const opts = await spawnOptionsFor({ sessionId: 'strip-shell', agentKind: 'shell' })
-  expect(opts.stripEnv).toEqual([])
+  expect(opts.stripEnv).toEqual([...SERVER_ONLY_SECRET_ENV])
+})
+
+it('drops the server-only secrets even when the frame names them (POD-6344)', async () => {
+  // Unlike a managed credential, nothing legitimate puts the first admin's
+  // password on a session, so the frame exemption does not reach it.
+  const opts = await spawnOptionsFor({
+    sessionId: 'strip-server-secret',
+    agentKind: 'claude-code',
+    env: { PODIUM_PASSWORD: 'on-the-frame' },
+  })
+  expect(opts.stripEnv).toContain('PODIUM_PASSWORD')
+  expect(opts.stripEnv).toContain('PODIUM_CLOUD_INTERNAL_TOKEN')
 })
 
 it('never strips a subscription OAuth token the server put on the frame', async () => {

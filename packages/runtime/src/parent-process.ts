@@ -28,7 +28,7 @@ import { existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, 
 import { join } from 'node:path'
 import { describeGateFailure, rollbackRefusalCode, UpdateGateError, type GateRefusal, type UpdateFailure } from './update-failure'
 import { createLogger } from '@podium/logger'
-import { LOGGING_MODE_ENV, resolveInstallDir, resolveLoggingMode, stateDir } from './config'
+import { LOGGING_MODE_ENV, resolveInstallDir, resolveLoggingMode, SERVER_ONLY_SECRET_ENV, stateDir } from './config'
 import { readDaemonHealth } from './daemon-health'
 import {
   attachChildChannel,
@@ -1442,6 +1442,9 @@ export class ParentProcess {
     // Nor a channel descriptor a Node-hosted parent was itself handed: the
     // child's line is the one spawned below, and it must be the only one it has.
     delete childEnv[NODE_CHANNEL_FD_ENV]
+    // Only the server consumes the server's secrets. The daemon hands its env
+    // to every agent session, so it must never hold them (POD-6344).
+    if (child !== 'server') for (const key of SERVER_ONLY_SECRET_ENV) delete childEnv[key]
 
     log.info('spawning child', { child, command, args })
     const proc = this.deps.spawn(command, args, {

@@ -26,6 +26,7 @@ import { asSessionId, type SessionId } from '@podium/model'
 import { BUILTIN_HARNESS_KINDS } from '@podium/protocol'
 import type { AgentFrame, AgentPicture, DurableAttachment } from '@podium/process/screen'
 import { createDurableProcess, hostSocketPath, scopeUnitName } from '@podium/process/durable'
+import { SERVER_ONLY_SECRET_ENV } from '@podium/runtime/config'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { attributeMemory, type ProcSample } from '../memory-breakdown'
 import {
@@ -300,7 +301,10 @@ describe('the client terminal a server-family attach produces', () => {
     const spawn = state.spawns[0] as NonNullable<(typeof state.spawns)[number]>
     // REMOVED, not blanked: an empty ANTHROPIC_API_KEY is still a set one, and
     // the point is that the client resolves as if the daemon never carried it.
-    expect(spawn.stripEnv).toEqual(AGENT_MANIFESTS.opencode.inventory.foreignCredentialEnv)
+    expect(spawn.stripEnv).toEqual([
+      ...AGENT_MANIFESTS.opencode.inventory.foreignCredentialEnv,
+      ...SERVER_ONLY_SECRET_ENV,
+    ])
     expect(spawn.env?.ANTHROPIC_API_KEY).toBeUndefined()
   })
 
@@ -821,9 +825,10 @@ describe('the client terminal a server-family attach produces', () => {
     ] as const) {
       const { terminals, state } = harness()
       await terminals.attach({ sessionId: SESSION, target: launchTarget })
-      expect(state.spawns[0]?.stripEnv, `${kind} client strip list`).toEqual(
-        AGENT_MANIFESTS[kind].inventory.foreignCredentialEnv,
-      )
+      expect(state.spawns[0]?.stripEnv, `${kind} client strip list`).toEqual([
+        ...AGENT_MANIFESTS[kind].inventory.foreignCredentialEnv,
+        ...SERVER_ONLY_SECRET_ENV,
+      ])
     }
     // And the codex list is the reconciled one, named so a silent narrowing back
     // to the three it used to carry fails here rather than in a billing report.
@@ -883,7 +888,7 @@ describe('the client terminal a server-family attach produces', () => {
       label: requireClientTerminalLabel(SESSION, 'grok'),
       cmd: 'grok',
       args: ['--resume', 'grok-9'],
-      stripEnv: ['XAI_API_KEY'],
+      stripEnv: ['XAI_API_KEY', ...SERVER_ONLY_SECRET_ENV],
     })
   })
 })
