@@ -34,13 +34,15 @@
  * it and files tasks under it, and changes only the tasks.
  *
  * The repo allowlist narrows on top: a new issue must be in an allowed repo,
- * and a write to an existing task outside the allowlist is refused.
+ * and a write to an existing task outside the allowlist is refused. A refusal
+ * names the repo by its name, never its absolute path (POD-6348).
  */
 
 import { TRPCError } from '@trpc/server'
 import type { ConnectionCommandPrincipal } from '../../command-principal'
 import { authorize, checkIssueAccess, type IssueAction } from '../../issue-authz'
 import type { IssueCommandAccess } from '../issues/command-ctx'
+import { repoBaseName } from './repo-names'
 
 /** Reads that name exactly one issue by `id` and return that issue or its
  *  subtree. Anything else that is a query is refused for a connection. */
@@ -108,7 +110,7 @@ export async function guardConnectionCommand(
       (repoPath === undefined || !principal.repos.includes(repoPath))
     ) {
       throw refuse(
-        `repo ${repoPath === undefined ? '(none)' : JSON.stringify(repoPath)} is not one this assistant may use`,
+        `repo ${repoPath === undefined ? '(none)' : JSON.stringify(repoBaseName(repoPath))} is not one this assistant may use`,
       )
     }
     const rawParent = typeof input.parentId === 'string' ? input.parentId : undefined
@@ -157,7 +159,7 @@ export async function guardConnectionCommand(
     const repoPath = (await access.getMeta(targetId))?.repoPath
     if (repoPath == null || !principal.repos.includes(repoPath)) {
       throw refuse(
-        `issue ${JSON.stringify(targetId)} is in repo ${repoPath == null ? '(none)' : JSON.stringify(repoPath)}, which this assistant may not use`,
+        `issue ${JSON.stringify(targetId)} is in repo ${repoPath == null ? '(none)' : JSON.stringify(repoBaseName(repoPath))}, which this assistant may not use`,
       )
     }
   }

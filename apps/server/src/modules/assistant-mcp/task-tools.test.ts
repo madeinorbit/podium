@@ -258,7 +258,7 @@ describe('repos (acceptance 3)', () => {
   it('a repo outside the connection’s allowlist is refused', async () => {
     const h = await setup()
     await h.connections.updateRepos(h.admin, h.connection.id, ['/r'])
-    expect(await h.ok('list_repos')).toEqual({ repos: [{ name: 'r', path: '/r' }] })
+    expect(await h.ok('list_repos')).toEqual({ repos: [{ name: 'r' }] })
     const text = await h.refused('start_task', { repo: '/r2', instructions: 'Do it.' })
     expect(text).toMatch(/not one this assistant may use/)
     expect(await h.op('children', { id: h.home })).toHaveLength(0)
@@ -269,7 +269,7 @@ describe('repos (acceptance 3)', () => {
     const h = await setup()
     // Even when the connection's own list names it.
     await h.connections.updateRepos(h.admin, h.connection.id, ['/r', '/elsewhere'])
-    expect((await h.ok('list_repos')).repos).toEqual([{ name: 'r', path: '/r' }])
+    expect((await h.ok('list_repos')).repos).toEqual([{ name: 'r' }])
     const text = await h.refused('start_task', { repo: '/elsewhere', instructions: 'Do it.' })
     expect(text).toMatch(/not a repository this Podium member can use/)
     expect(await h.op('children', { id: h.home })).toHaveLength(0)
@@ -277,10 +277,84 @@ describe('repos (acceptance 3)', () => {
 
   it('list_repos lists every registered repo when the connection has no list', async () => {
     const h = await setup()
-    expect((await h.ok('list_repos')).repos).toEqual([
-      { name: 'r', path: '/r' },
-      { name: 'r2', path: '/r2' },
+    expect((await h.ok('list_repos')).repos).toEqual([{ name: 'r' }, { name: 'r2' }])
+  })
+})
+
+describe('a repo is named, never shown by its absolute path (POD-6348)', () => {
+  const HOME = '/home/alice'
+  const WORK = `${HOME}/src/work/tempconv`
+  const TRIAL = `${HOME}/trial-6320/repos/tempconv`
+  const OTHER = `${HOME}/src/notes`
+  /** Everything a tool answered: its text and its structured content. */
+  const shown = (result: Result): string =>
+    JSON.stringify([result.content ?? [], result.structuredContent ?? null])
+  const expectNoPath = (output: string) => {
+    expect(output).not.toContain(HOME)
+    for (const path of [WORK, TRIAL, OTHER, '/r', '/r2'])
+      expect(output).not.toMatch(new RegExp(`(?<![\\w.-])${path}(?![\\w.-])`))
+  }
+
+  it('list_repos, start_task, list_tasks, get_task and stop_task name repos', async () => {
+    const h = await setup()
+    for (const path of [WORK, TRIAL, OTHER])
+      await h.store.repos.addRepo(path, h.store.hostMachineId)
+    const outputs: Result[] = []
+    const keep = async (name: string, args: Record<string, unknown> = {}) => {
+      const result = await h.call(name, args)
+      expect(result.isError, result.content?.[0]?.text).toBeFalsy()
+      outputs.push(result)
+      return result.structuredContent as Record<string, any>
+    }
+    const listed = await keep('list_repos')
+    // Two repos share a directory name: each is named by its shortest unique tail.
+    expect(listed.repos.map((r: { name: string }) => r.name).sort()).toEqual([
+      'notes',
+      'r',
+      'r2',
+      'repos/tempconv',
+      'work/tempconv',
     ])
+    // A listed name is what start_task takes, and it files the task in that repo.
+    const byName = await keep('start_task', { repo: 'work/tempconv', instructions: 'Fix it.' })
+    expect((await h.op('get', { id: byName.task })).repoPath).toBe(WORK)
+    const single = await keep('start_task', { repo: 'notes', instructions: 'Tidy them.' })
+    // A path still works, for callers from before names; nothing echoes it.
+    const byPath = await keep('start_task', { repo: TRIAL, instructions: 'Port it.' })
+    expect((await h.op('get', { id: byPath.task })).repoPath).toBe(TRIAL)
+    expect((await keep('get_task', { task: byName.task })).repo).toBe('work/tempconv')
+    expect((await keep('get_task', { task: byPath.task })).repo).toBe('repos/tempconv')
+    expect((await keep('get_task', { task: single.task })).repo).toBe('notes')
+    await keep('list_tasks')
+    await keep('stop_task', { task: single.task })
+    for (const result of outputs) expectNoPath(shown(result))
+  })
+
+  it('every refusal names the repo, never its path', async () => {
+    const h = await setup()
+    for (const path of [WORK, TRIAL, OTHER])
+      await h.store.repos.addRepo(path, h.store.hostMachineId)
+    const task = await h.ok('start_task', { repo: 'notes', instructions: 'Tidy them.' })
+    await h.connections.updateRepos(h.admin, h.connection.id, [WORK])
+    const refusals = [
+      // The bare directory name of two repos: ambiguous, answered with their names.
+      await h.refused('start_task', { repo: 'tempconv', instructions: 'Do it.' }),
+      // Outside the allowlist, by name and by path.
+      await h.refused('start_task', { repo: 'notes', instructions: 'Do it.' }),
+      await h.refused('start_task', { repo: OTHER, instructions: 'Do it.' }),
+      await h.refused('start_task', { repo: 'repos/tempconv', instructions: 'Do it.' }),
+      // Not registered.
+      await h.refused('start_task', { repo: 'elsewhere', instructions: 'Do it.' }),
+      // A write to a task in a repo the connection may no longer use (the guard).
+      await h.refused('stop_task', { task: task.task }),
+    ]
+    expect(refusals[0]).toMatch(/more than one repo is named "tempconv"/)
+    expect(refusals[0]).toContain('"work/tempconv"')
+    expect(refusals[0]).toContain('"repos/tempconv"')
+    expect(refusals[1]).toMatch(/repo "notes" is not one this assistant may use/)
+    expect(refusals[2]).toMatch(/repo "notes" is not one this assistant may use/)
+    expect(refusals[5]).toMatch(/in repo "notes", which this assistant may not use/)
+    for (const text of refusals) expectNoPath(text)
   })
 })
 

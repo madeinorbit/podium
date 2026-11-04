@@ -42,6 +42,7 @@ import {
   type TaskWord,
 } from '@podium/model'
 import { formatPodiumLink, type PendingInteractionWire } from '@podium/protocol'
+import { repoBaseName, repoNameAmong, repoNames } from '../assistant-connections/repo-names'
 import type { AssistantTool, AssistantToolContext } from './tools'
 
 // ---------------------------------------------------------------------------
@@ -347,12 +348,6 @@ export async function taskState(ctx: AssistantToolContext, taskId: string) {
 // Repos
 // ---------------------------------------------------------------------------
 
-const repoName = (path: string): string =>
-  path
-    .replace(/[/\\]+$/, '')
-    .split(/[/\\]/)
-    .pop() || path
-
 /** The repos this connection may use: its allowlist (or every repo when it has
  *  none), intersected with the repos registered in Podium. */
 async function allowedRepos(ctx: AssistantToolContext): Promise<string[]> {
@@ -361,25 +356,32 @@ async function allowedRepos(ctx: AssistantToolContext): Promise<string[]> {
   return allow === null ? [...registered] : registered.filter((path) => allow.includes(path))
 }
 
+/**
+ * The repo `start_task` names: by its name (list_repos), or by its path for
+ * callers from before names (POD-6348). Every refusal names repos by name only;
+ * it echoes nothing but what the caller passed.
+ */
 async function resolveRepo(ctx: AssistantToolContext, repo: string): Promise<string> {
   const registered = await ctx.reads.repoPaths()
-  const allowed = await allowedRepos(ctx)
+  const names = repoNames(registered)
   const byPath = registered.find((path) => path === repo)
-  const byName = registered.filter((path) => repoName(path) === repo)
+  const byName = registered.filter((path) => names.get(path) === repo)
   const match = byPath ?? (byName.length === 1 ? byName[0] : undefined)
   if (!match) {
-    if (byName.length > 1) {
+    const sameDir = registered.filter((path) => repoBaseName(path) === repo)
+    if (byName.length > 1 || sameDir.length > 1) {
+      const which = (byName.length > 1 ? byName : sameDir).map((path) => names.get(path) ?? '')
       throw new ToolRefusal(
-        `more than one repo is named ${literal(repo)}; pass its path (list_repos shows them)`,
+        `more than one repo is named ${literal(repo)}; pass one of ${which.map(literal).join(', ')} (list_repos shows them)`,
       )
     }
     throw new ToolRefusal(
       `repo ${literal(repo)} is not a repository this Podium member can use; list_repos shows the ones this assistant may use`,
     )
   }
-  if (!allowed.includes(match)) {
+  if (!(await allowedRepos(ctx)).includes(match)) {
     throw new ToolRefusal(
-      `repo ${literal(match)} is not one this assistant may use; the person can allow it in Podium Settings › Connections`,
+      `repo ${literal(names.get(match) ?? repoBaseName(match))} is not one this assistant may use; the person can allow it in Podium Settings › Connections`,
     )
   }
   return match
@@ -523,7 +525,7 @@ const listRepos: AssistantTool = {
   name: 'list_repos',
   title: 'List repositories',
   description:
-    'The repositories this assistant may start Podium tasks in. Pass one of them (its name or path) as start_task\'s "repo".',
+    'The repositories this assistant may start Podium tasks in, by name. Pass a name as start_task\'s "repo".',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   outputSchema: {
     type: 'object',
@@ -532,8 +534,8 @@ const listRepos: AssistantTool = {
         type: 'array',
         items: {
           type: 'object',
-          properties: { name: { type: 'string' }, path: { type: 'string' } },
-          required: ['name', 'path'],
+          properties: { name: { type: 'string' } },
+          required: ['name'],
         },
       },
     },
@@ -541,11 +543,14 @@ const listRepos: AssistantTool = {
   },
   annotations: { title: 'List repositories', ...READ_ONLY },
   async run(_args, ctx) {
-    const repos = (await allowedRepos(ctx)).map((path) => ({ name: repoName(path), path }))
+    const names = repoNames(await ctx.reads.repoPaths())
+    const repos = (await allowedRepos(ctx)).map((path) => ({
+      name: names.get(path) ?? repoBaseName(path),
+    }))
     const text =
       repos.length === 0
         ? 'No repositories are available to this assistant.'
-        : repos.map((r) => `${literal(r.name)} (${literal(r.path)})`).join('\n')
+        : repos.map((r) => literal(r.name)).join('\n')
     return textResult(text, { repos })
   },
 }
@@ -558,7 +563,7 @@ const startTask: AssistantTool = {
   inputSchema: {
     type: 'object',
     properties: {
-      repo: { type: 'string', minLength: 1, description: 'Repository name or path (list_repos).' },
+      repo: { type: 'string', minLength: 1, description: 'Repository name (list_repos).' },
       instructions: {
         type: 'string',
         minLength: 1,
@@ -780,7 +785,7 @@ const getTask: AssistantTool = {
       ...TASK_LINE_PROPERTIES,
       title: UNTRUSTED_TITLE,
       closeReason: NULLABLE_STRING,
-      repo: { type: 'string' },
+      repo: { type: 'string', description: 'The repository name (list_repos).' },
       branch: NULLABLE_STRING,
       summary: {
         type: 'string',
@@ -837,7 +842,7 @@ const getTask: AssistantTool = {
       stage: state.stage,
       title: report.title,
       closeReason: report.closedReason ?? null,
-      repo: report.repoPath,
+      repo: repoNameAmong(report.repoPath, await ctx.reads.repoPaths()),
       branch: report.branch ?? null,
       summary: report.description,
       asks,

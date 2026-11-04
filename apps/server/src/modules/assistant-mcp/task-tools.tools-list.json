@@ -2,7 +2,7 @@
   {
     "name": "list_repos",
     "title": "List repositories",
-    "description": "The repositories this assistant may start Podium tasks in. Pass one of them (its name or path) as start_task's \"repo\".",
+    "description": "The repositories this assistant may start Podium tasks in, by name. Pass a name as start_task's \"repo\".",
     "annotations": {
       "title": "List repositories",
       "readOnlyHint": true,
@@ -25,12 +25,9 @@
             "properties": {
               "name": {
                 "type": "string"
-              },
-              "path": {
-                "type": "string"
               }
             },
-            "required": ["name", "path"]
+            "required": ["name"]
           }
         }
       },
@@ -54,7 +51,7 @@
         "repo": {
           "type": "string",
           "minLength": 1,
-          "description": "Repository name or path (list_repos)."
+          "description": "Repository name (list_repos)."
         },
         "instructions": {
           "type": "string",
@@ -288,7 +285,8 @@
           "type": ["string", "null"]
         },
         "repo": {
-          "type": "string"
+          "type": "string",
+          "description": "The repository name (list_repos)."
         },
         "branch": {
           "type": ["string", "null"]

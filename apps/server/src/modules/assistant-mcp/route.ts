@@ -48,6 +48,7 @@ import { createLogger, describeError } from '@podium/logger'
 import { asUserId, type UserId } from '@podium/model'
 import type { Hono } from 'hono'
 import type { FetchImplementation } from 'jose'
+import { withRepoNames } from '../assistant-connections/repo-names'
 import type { AssistantConnectionService } from '../assistant-connections/service'
 import type { IssueCaller } from '../issues/command-ctx'
 import {
@@ -187,12 +188,17 @@ function buildServer(tools: readonly AssistantTool[], version: string): McpServe
         ...(tool.annotations ? { annotations: tool.annotations } : {}),
       },
       async (args: Record<string, unknown>, extra: { http?: { authInfo?: AuthInfo } }) => {
+        const ctx = callContextOf(extra.http?.authInfo)
         try {
-          return await tool.run(args ?? {}, callContextOf(extra.http?.authInfo))
+          return await tool.run(args ?? {}, ctx)
         } catch (error) {
           // The SDK serves a thrown error's message as the tool's text; keep
-          // whatever it echoes on its one line (POD-6334).
-          if (error instanceof Error) error.message = oneLine(error.message)
+          // whatever it echoes on its one line (POD-6334), naming a repo by its
+          // name rather than its absolute path (POD-6348).
+          if (error instanceof Error) {
+            const paths = await ctx.reads.repoPaths().catch(() => [])
+            error.message = oneLine(withRepoNames(error.message, paths))
+          }
           throw error
         }
       },
