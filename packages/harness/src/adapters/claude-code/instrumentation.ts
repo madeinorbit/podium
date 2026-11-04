@@ -36,6 +36,22 @@ function httpHook(url: string): { hooks: { type: 'http'; url: string }[] } {
   return { hooks: [{ type: 'http', url }] }
 }
 
+/**
+ * The one permission Podium grants its Claude sessions: the agent's own
+ * `podium` CLI (issue update, offer, mail, session title, ...). Under Claude
+ * Code's auto mode every Bash call without an allow rule goes to a model
+ * classifier, and that classifier reads a delegated agent's tracker writes as
+ * outbound posts to a shared system without the user's own consent, so it
+ * refused them intermittently and the task stopped without its offer
+ * (POD-6347). An allow rule skips the classifier for matching commands only:
+ * Claude splits compound commands and checks each part, so `podium x; other`,
+ * `podium x && other`, `podium x | sh`, `podium "$(other)"`, a look-alike like
+ * `podiumx` and a path-qualified `/usr/bin/env podium` all still go to the
+ * classifier (measured on Claude Code 2.1.318). Settings arrays merge, so the
+ * user's own allow/deny rules stay as they are, and a deny rule still wins.
+ */
+export const PODIUM_CLI_ALLOW_RULE = 'Bash(podium *)'
+
 export function claudeHookSettings(endpointUrl: string, opts?: { seedTheme?: boolean }): string {
   const h = httpHook(endpointUrl)
   return JSON.stringify(
@@ -45,6 +61,7 @@ export function claudeHookSettings(endpointUrl: string, opts?: { seedTheme?: boo
       // scheme. Per-session --settings only; the user's global config is never
       // touched, and with seeding off the key is absent entirely [spec:SP-a04d].
       ...(opts?.seedTheme ? { theme: 'auto' } : {}),
+      permissions: { allow: [PODIUM_CLI_ALLOW_RULE] },
       hooks: {
         SessionStart: [h],
         UserPromptSubmit: [h],
