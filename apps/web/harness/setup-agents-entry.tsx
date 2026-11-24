@@ -80,8 +80,9 @@ function fleet(): AgentInventory[] {
     login: { state: 'unknown' },
     management: {
       installable: false,
-      reasonCode: 'managed-install-unsupported',
-      manualInstall: 'https://x.ai/cli/install.sh',
+      reasonCode: 'platform-unsupported',
+      manualInstall: 'curl -fsSL https://x.ai/cli/install.sh | bash',
+      manualInstallKind: 'command',
     },
   }
   const pi: AgentInventory = {
@@ -101,7 +102,7 @@ function fleet(): AgentInventory[] {
     management: {
       installable: false,
       reasonCode: 'managed-install-unsupported',
-      manualInstall: 'https://antigravity.google/cli/install.sh',
+      manualInstall: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
     },
   }
   if (scene === 'installing' || scene === 'signin') {
@@ -138,7 +139,7 @@ class FixtureMachine {
   readonly use = 'granted' as const
   @observableRef accessor inventory: Inventory = {
     os: 'linux',
-    arch: 'x64',
+    arch: 'arm64',
     agents: fleet(),
     tools: [],
   }
@@ -153,6 +154,7 @@ const defaults = observable.object<Partial<Record<BuiltinHarnessKind, string>>>(
 const view = new AgentSetupView({
   machine,
   client: {
+    machines: { reprobe: { mutate: async () => ({ requested: true }) } },
     harnessInstalls: {
       action: { mutate: async () => ({ ok: true, outcome: 'confirmed' }) as never },
     },
@@ -222,7 +224,7 @@ createRoot(document.getElementById('root')!).render(
       <div className="settings-page-section mx-auto max-w-4xl">
         <p className="text-xs text-muted-foreground">Settings / Machines</p>
         <h1 className="mt-6 text-xl font-medium">Research machine</h1>
-        <p className="mt-1 text-xs text-muted-foreground">Linux · x86-64</p>
+        <p className="mt-1 text-xs text-muted-foreground">Linux · arm64</p>
         <Section title="Machine" list={false}>
           <p className="settings-prose">Online · Looked after by you</p>
         </Section>

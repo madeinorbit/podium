@@ -19,9 +19,15 @@ import type {
   HarnessRelease,
 } from '../../manifest.js'
 
+const INSTALL_SCRIPT_URL = 'https://antigravity.google/cli/install.sh'
+
 export const antigravityInstall: HarnessInstallScript = {
   binary: 'agy',
-  url: () => 'https://antigravity.google/cli/install.sh',
+  url: () => INSTALL_SCRIPT_URL,
+  manualInstall: {
+    command: `curl -fsSL ${INSTALL_SCRIPT_URL} | bash`,
+    downloadUrl: 'https://antigravity.google/download',
+  },
   runInstaller: (script, binDir, ports) => {
     ports.runTool('bash', [script, '--dir', binDir], ports.env)
   },

@@ -43,6 +43,8 @@ export async function installAgents(
       const result = await (deps.install ?? requestManagedInstall)(raw, own, {
         harnessesDir: deps.harnessesDir ?? defaultHarnessesDir(),
         commandEnv: snapshot.commandEnvironment.env,
+        platform: snapshot.inventory.os,
+        arch: snapshot.inventory.arch,
         requestedBy: 'machine-setup',
         note: (message) => {
           spin.stop(message)

@@ -146,7 +146,7 @@ export class MachineHarness {
     return this.installBlock?.reason
   }
   @lazy({ equals: compareShallow }) get installBlock(): HarnessInstallBlock | undefined {
-    return harnessInstallBlock(this.kind, this.inventory?.management)
+    return harnessInstallBlock(this.kind, this.inventory?.management, this.machine.inventory)
   }
   @lazy get updateNotice(): string | undefined {
     return this.managed ? this.inventory?.management?.updateNotice : undefined

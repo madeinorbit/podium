@@ -28,6 +28,7 @@ export const cursorDescriptor: HarnessDescriptorData = {
   },
   brand: null,
   manualInstall: 'curl -fsSL https://cursor.com/install | bash',
+  manualInstallWindows: 'https://cursor.com/downloads',
   login: {
     command: 'cursor-agent login',
     installHint: null,

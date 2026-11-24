@@ -1921,9 +1921,15 @@ export class MachinesService {
           bundledDescriptorFor(agentKind)?.label ??
           agentKind
         const harness = machine.inventory?.agents.find((agent) => agent.kind === agentKind)
-        const installBlock = harnessInstallBlock(agentKind, harness?.management)
+        const installBlock = harnessInstallBlock(agentKind, harness?.management, machine.inventory)
         const blockers = [
-          ...(installBlock ? [installBlock.reason, installBlock.fix] : []),
+          ...(installBlock
+            ? [
+                installBlock.reason,
+                installBlock.fix,
+                ...(installBlock.install ? [installBlock.install.value] : []),
+              ]
+            : []),
           ...(harness?.missingPrerequisites?.map((prerequisite) => prerequisite.message) ?? []),
         ]
         const guidance =

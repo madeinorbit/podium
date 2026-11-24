@@ -15,20 +15,21 @@ describe('person-facing install refusals', () => {
         manualInstall: 'curl -fsSL https://cursor.com/install | bash',
       }),
     ).toEqual({
-      reason: 'Podium can’t install Cursor for you yet.',
-      fix: 'Install it yourself: curl -fsSL https://cursor.com/install | bash, then Check again.',
+      reason: 'Podium can’t install Cursor on this machine.',
+      fix: 'Install it yourself.',
+      install: { kind: 'command', value: 'curl -fsSL https://cursor.com/install | bash' },
     })
   })
 
-  it('uses the version floor for an own install that Podium cannot install alongside', () => {
+  it('explains the Cursor alongside-install refusal', () => {
     expect(
-      harnessInstallBlock('opencode', {
+      harnessInstallBlock('cursor', {
         installable: false,
         reasonCode: 'own-install-present',
       }),
     ).toEqual({
-      reason: 'Podium can’t keep its own OpenCode next to yours yet.',
-      fix: 'Update your own install to 1.18.0 or newer, then Check again.',
+      reason: 'Podium can’t keep its own Cursor next to yours yet.',
+      fix: 'Update your own Cursor install.',
     })
   })
 
@@ -38,7 +39,7 @@ describe('person-facing install refusals', () => {
         installable: false,
         reasonCode: 'own-install-unknown',
       })?.fix,
-    ).toBe('Choose Check again before installing.')
+    ).toBe('Check this machine again before installing.')
     expect(
       harnessInstallBlock('cursor', {
         installable: true,
@@ -46,5 +47,23 @@ describe('person-facing install refusals', () => {
         reason: 'old diagnostic',
       }),
     ).toBeUndefined()
+  })
+
+  it('keeps a platform refusal separate from a globally unsupported harness', () => {
+    const management = {
+      installable: false as const,
+      reasonCode: 'platform-unsupported',
+      manualInstall: 'curl -fsSL https://x.ai/cli/install.sh | bash',
+      manualInstallKind: 'command' as const,
+    }
+    expect(harnessInstallBlock('grok', management, { os: 'linux', arch: 'arm64' })).toEqual({
+      reason: 'Podium can’t install Grok on Linux arm64 yet.',
+      fix: 'Install it yourself.',
+      install: { kind: 'command', value: management.manualInstall },
+    })
+    expect(
+      harnessInstallBlock('grok', { installable: false, reasonCode: 'managed-install-unsupported' })
+        ?.reason,
+    ).toBe('Podium can’t install Grok for you yet.')
   })
 })

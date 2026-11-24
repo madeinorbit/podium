@@ -641,13 +641,11 @@ describe('MachinesService.requireAgent refuses rather than falling through (POD-
   test.each([
     {
       management: { installable: false, reason: 'adapter unsupported() implementation details' },
-      explanation:
-        'Podium can’t install Codex for you yet. Install Codex yourself, then Check again.',
+      explanation: 'Podium can’t install Codex on this machine. Install it yourself.',
     },
     {
       management: { installable: false },
-      explanation:
-        'Podium can’t install Codex for you yet. Install Codex yourself, then Check again.',
+      explanation: 'Podium can’t install Codex on this machine. Install it yourself.',
     },
     {
       management: {
@@ -657,7 +655,7 @@ describe('MachinesService.requireAgent refuses rather than falling through (POD-
         manualInstall: 'https://chatgpt.com/codex',
       },
       explanation:
-        'Podium can’t install Codex for you yet. Install it yourself: https://chatgpt.com/codex, then Check again.',
+        'Podium can’t install Codex for you yet. Install it yourself. https://chatgpt.com/codex',
     },
   ])('explains why Podium cannot install a missing harness: $explanation', async ({
     management,

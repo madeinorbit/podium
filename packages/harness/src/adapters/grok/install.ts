@@ -10,9 +10,15 @@ import { chmodSync } from 'node:fs'
 import { join } from 'node:path'
 import type { HarnessCheckPorts, HarnessInstall, HarnessInstallScript } from '../../manifest.js'
 
+const INSTALL_SCRIPT_URL = 'https://x.ai/cli/install.sh'
+
 export const grokInstall: HarnessInstallScript = {
   binary: 'grok',
-  url: (env) => env.PODIUM_GROK_INSTALL_URL ?? 'https://x.ai/cli/install.sh',
+  url: (env) => env.PODIUM_GROK_INSTALL_URL ?? INSTALL_SCRIPT_URL,
+  manualInstall: {
+    command: `curl -fsSL ${INSTALL_SCRIPT_URL} | bash`,
+    downloadUrl: 'https://x.ai/cli',
+  },
   runInstaller(scriptPath, binDir, ports) {
     // Without GROK_BIN_DIR the vendor script installs to the wrong directory.
     ports.runTool('bash', [scriptPath], { ...ports.env, GROK_BIN_DIR: binDir })

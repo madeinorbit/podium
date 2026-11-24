@@ -726,6 +726,12 @@ export interface HarnessInstallScript {
   binary: string
   /** Vendor installer URL — after this harness's own env override. */
   url(env: NodeJS.ProcessEnv): string
+  /** Vendor-owned manual steps. Never present a shell-script URL as a download page. */
+  manualInstall?: {
+    command: string
+    windowsCommand?: string
+    downloadUrl: string
+  }
   /**
    * Run the fetched installer script. Must leave `binary` behind under
    * `binDir`; throw with the vendor's own output on failure.

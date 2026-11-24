@@ -85,6 +85,8 @@ export interface HarnessDescriptorData {
   /** Vendor URL or command when no installer script is declared. Inventory
    * exposes this only for refused installs. */
   manualInstall?: string
+  /** Vendor download page or PowerShell command when the Unix command does not apply. */
+  manualInstallWindows?: string
   login: HarnessLoginCopy
   defaults: { model: string | null; effort: string | null; panelMode: 'native' | 'chat' | null }
 }

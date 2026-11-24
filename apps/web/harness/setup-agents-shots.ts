@@ -96,6 +96,17 @@ try {
       await page.evaluate(() => document.fonts.ready)
       await page.waitForTimeout(150)
       if (state === 'embedded') {
+        const firstGap = await page
+          .getByRole('heading', { name: 'Machine', exact: true })
+          .evaluate((heading) => {
+            const section = heading.closest('section')
+            const previous = section?.previousElementSibling
+            if (!section || !previous) throw new Error('Missing first Machine section')
+            return section.getBoundingClientRect().top - previous.getBoundingClientRect().bottom
+          })
+        console.log(`Machine settings at ${width}px: first-section gap ${firstGap}px`)
+        if (process.argv.includes('--expect-gap') && firstGap < 30)
+          throw new Error(`Machine subtitle lost its section gap: ${firstGap}px`)
         const gap = await page
           .getByRole('heading', { name: 'Who else can run agents here' })
           .evaluate((heading) => {

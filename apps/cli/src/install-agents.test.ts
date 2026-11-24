@@ -64,7 +64,7 @@ describe('managed --agents requests', () => {
     })
     expect(result?.ok).toBe(false)
     expect(result?.detail).toContain('next to yours yet')
-    expect(result?.detail).toContain('Check again')
+    expect(result?.detail).toContain('Update your own Cursor install.')
     expect(result?.detail).not.toContain('folder variable')
   })
   it('keeps going after a failure and exposes its cause', async () => {

@@ -13,6 +13,7 @@
  * a method a person's press calls.
  */
 
+import type { HarnessInstallBlock } from '@podium/harness/browser'
 import { companion, lazy } from '@podium/mobx-helpers'
 import type { BuiltinHarnessKind, SessionId } from '@podium/model'
 import type { HarnessActionResult, HarnessInstallAction } from '@podium/protocol'
@@ -34,6 +35,7 @@ export interface AgentSetupOrigin {
 
 /** `credentials.login`: a terminal session on the machine where the harness signs in. */
 export interface AgentSignInClient {
+  machines?: { reprobe: { mutate(input: { id: MachineModel['id'] }): Promise<unknown> } }
   credentials: {
     login: {
       mutate(input: {
@@ -189,6 +191,7 @@ export type AgentSignInState =
 export interface AgentSetupBlock {
   readonly reason: string
   readonly fix?: string
+  readonly install?: HarnessInstallBlock['install']
 }
 
 // ---------------------------------------------------------------------------
@@ -706,6 +709,9 @@ export class AgentSetupDetail {
     const block = this.row.installBlock
     return block ? `${block.reason} ${block.fix}` : undefined
   }
+  @lazy get installBlock(): HarnessInstallBlock | undefined {
+    return this.row.managed ? undefined : this.row.installBlock
+  }
   @lazy get sharingWarning(): string | undefined {
     return this.row.sharing
       ? 'Both installs are sharing one folder for settings and conversations.'
@@ -873,6 +879,9 @@ export class AgentSetupView {
   /** Kinds the person ticked; only not-installed harnesses count (see {@link selectedKinds}). */
   readonly selection = observable.set<BuiltinHarnessKind>()
   @observable accessor detailKind: BuiltinHarnessKind | null = null
+  @observable accessor checkingAgain = false
+  @observable accessor checkError: string | null = null
+  private checkSequence = 0
 
   readonly item = companion((row: MachineHarness) => new AgentSetupItem(row, this))
   readonly detailOf = companion((item: AgentSetupItem) => new AgentSetupDetail(item))
@@ -895,6 +904,26 @@ export class AgentSetupView {
   /** The machine can take actions now (online and the person may use it). */
   @lazy get reachable(): boolean {
     return this.machine.online && this.machine.use === 'granted'
+  }
+  @lazy get canCheckAgain(): boolean {
+    return this.reachable && !!this.client.machines && !this.checkingAgain
+  }
+  @action async checkAgain(): Promise<void> {
+    if (!this.canCheckAgain || !this.client.machines) return
+    const sequence = ++this.checkSequence
+    this.checkingAgain = true
+    this.checkError = null
+    try {
+      await this.client.machines.reprobe.mutate({ id: this.machine.id })
+    } catch (cause) {
+      runInAction(() => {
+        if (sequence === this.checkSequence) this.checkError = answerError(cause)
+      })
+    } finally {
+      runInAction(() => {
+        if (sequence === this.checkSequence) this.checkingAgain = false
+      })
+    }
   }
   /** No inventory yet: the panel says it is checking instead of showing groups. */
   @lazy get checking(): boolean {
@@ -1011,6 +1040,9 @@ export class AgentSetupView {
 
   /** The panel closed: drop every answer and pending sign-in of this opening. */
   @action close(): void {
+    ++this.checkSequence
+    this.checkingAgain = false
+    this.checkError = null
     for (const item of this.items) item.close()
     this.selection.clear()
     this.detailKind = null

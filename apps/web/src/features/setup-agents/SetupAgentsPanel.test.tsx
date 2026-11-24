@@ -19,7 +19,10 @@ vi.mock('@/app/SetupLoginTerminalDialog', () => ({
     sessionId ? <div data-testid="login-terminal">{sessionId}</div> : null,
 }))
 
+import { copyToClipboard } from '@/lib/clipboard'
 import { SetupAgentsPanel } from './SetupAgentsPanel'
+
+vi.mock('@/lib/clipboard', () => ({ copyToClipboard: vi.fn() }))
 
 class Machine {
   readonly id = asMachineId('test-machine')
@@ -95,17 +98,28 @@ function setup(
     variant?: 'dialog' | 'embedded'
     handBackKind?: 'select' | 'start'
     saved?: { id: string; label: string }[]
+    platform?: Pick<Inventory, 'os' | 'arch'>
   } = {},
 ) {
   const machine = new Machine()
   machine.setAgents(agents)
+  const platform = options.platform
+  if (platform)
+    runInAction(() => {
+      machine.inventory = { ...platform, agents, tools: [] }
+    })
   const mutate = vi.fn(
     async (_input: { harness: BuiltinHarnessKind; action: string }) => ({ ok: true }) as never,
   )
   const login = vi.fn(async () => ({ sessionId: asSessionId('login-session') }))
+  const reprobe = vi.fn(async () => ({ requested: true }))
   const view = new AgentSetupView({
     machine: machine as unknown as MachineModel,
-    client: { harnessInstalls: { action: { mutate } }, credentials: { login: { mutate: login } } },
+    client: {
+      machines: { reprobe: { mutate: reprobe } },
+      harnessInstalls: { action: { mutate } },
+      credentials: { login: { mutate: login } },
+    },
     preferences: {
       credentialDefaults: () => ({}),
       saveCredentialDefaults: () => {},
@@ -128,7 +142,7 @@ function setup(
     if (!found) throw new Error(`no row for ${kind}`)
     return found
   }
-  return { machine, view, mutate, login, onClose, row }
+  return { machine, view, mutate, login, reprobe, onClose, row }
 }
 
 afterEach(cleanup)
@@ -156,7 +170,9 @@ describe('Set up agents list', () => {
       'Download stopped: connection reset.',
     )
     expect(within(row('pi')).getAllByRole('button')).toHaveLength(2)
-    expect(within(row('cursor')).getByText('Podium can’t install Cursor for you yet.')).toBeTruthy()
+    expect(
+      within(row('cursor')).getByText('Podium can’t install Cursor on this machine.'),
+    ).toBeTruthy()
     expect(screen.queryByText('Not here.')).toBeNull()
   })
 
@@ -209,46 +225,91 @@ describe('Set up agents list', () => {
           installable: false,
           reasonCode: 'managed-install-unsupported',
           reason: diagnostic,
-          manualInstall: 'https://antigravity.google/cli/install.sh',
+          manualInstall: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
         },
       },
     ])
     expect(
       within(row('antigravity')).getByText('Podium can’t install Antigravity for you yet.'),
     ).toBeTruthy()
-    expect(
-      within(row('antigravity')).getByText(
-        'Install it yourself: https://antigravity.google/cli/install.sh, then Check again.',
-      ),
-    ).toBeTruthy()
+    expect(within(row('antigravity')).getByText('Install it yourself.')).toBeTruthy()
     expect(document.body.textContent).not.toContain(diagnostic)
     fireEvent.click(screen.getByRole('button', { name: 'Open Antigravity' }))
     expect(document.body.textContent).not.toContain(diagnostic)
     expect(screen.getByText('Podium can’t install Antigravity for you yet.')).toBeTruthy()
   })
 
-  it('gives an old own install the minimum version to update to', () => {
-    const { row } = setup([
+  it('explains why Podium cannot keep Cursor alongside the person’s usable copy', () => {
+    setup([
       {
-        ...notInstalled('opencode'),
+        ...notInstalled('cursor'),
         installed: true,
-        version: '1.0.0',
+        version: '2026.11.19',
         management: {
           installable: false,
           reasonCode: 'own-install-present',
-          reason: 'this harness has no folder variable; developer details',
+          reason: 'no folder variable; developer details',
         },
       },
     ])
-    expect(
-      within(row('opencode')).getByText('Podium can’t keep its own OpenCode next to yours yet.'),
-    ).toBeTruthy()
-    expect(
-      within(row('opencode')).getByText(
-        'Update your own install to 1.18.0 or newer, then Check again.',
-      ),
-    ).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Cursor' }))
+    expect(screen.getByText('Podium can’t keep its own Cursor next to yours yet.')).toBeTruthy()
+    expect(screen.getByText('Update your own Cursor install.')).toBeTruthy()
     expect(document.body.textContent).not.toContain('folder variable')
+  })
+
+  it('names the platform, copies the adapter command, and asks the machine to check again', async () => {
+    const command = 'curl -fsSL https://x.ai/cli/install.sh | bash'
+    const { row, reprobe, machine, view } = setup(
+      [
+        {
+          ...notInstalled('grok'),
+          management: {
+            installable: false,
+            reasonCode: 'platform-unsupported',
+            manualInstall: command,
+            manualInstallKind: 'command',
+          },
+        },
+      ],
+      { platform: { os: 'linux', arch: 'arm64' } },
+    )
+    expect(
+      within(row('grok')).getByText('Podium can’t install Grok on Linux arm64 yet.'),
+    ).toBeTruthy()
+    expect(within(row('grok')).getByText('Install it yourself.').className).not.toContain(
+      'font-mono',
+    )
+    expect(within(row('grok')).getByText(command).tagName).toBe('CODE')
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Grok install command' }))
+    expect(copyToClipboard).toHaveBeenCalledWith(command, 'Install command copied')
+    expect(view.detail).toBeUndefined()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    })
+    expect(reprobe).toHaveBeenCalledExactlyOnceWith({ id: machine.id })
+  })
+
+  it('offers the vendor download page when the machine has no native command', () => {
+    setup(
+      [
+        {
+          ...notInstalled('cursor'),
+          management: {
+            installable: false,
+            reasonCode: 'platform-unsupported',
+            manualInstall: 'https://cursor.com/downloads',
+            manualInstallKind: 'url',
+          },
+        },
+      ],
+      { platform: { os: 'win32', arch: 'x64' } },
+    )
+    expect(screen.getByText('Podium can’t install Cursor on Windows x64 yet.')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Open Cursor downloads' }).getAttribute('href')).toBe(
+      'https://cursor.com/downloads',
+    )
+    expect(screen.queryByRole('button', { name: 'Copy Cursor install command' })).toBeNull()
   })
 
   it('never moves the bar backwards when a second file starts downloading', () => {

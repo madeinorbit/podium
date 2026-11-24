@@ -16159,14 +16159,12 @@ button.waterfall-fold:hover {
   font: 500 10.5px / 1 var(--font-sans);
   letter-spacing: 0;
 }
-/* One gap for both page sections and nested detail pages. The container rule
-   also covers raw sections, so an embedded component cannot erase the next
-   section's gap by omitting the Section primitive. Keep primitive adjacency
-   for sections hosted outside these page containers. */
+/* One gap after a page header and between sections, including nested detail
+   pages and raw embedded sections. The first section also needs a gap when a
+   title or subtitle precedes it. Keep primitive adjacency for other hosts. */
 :is(.settings-section, .settings-page-section) + :is(.settings-section, .settings-page-section),
-:where(.settings-measure, .settings-page-section, .settings-takeover)
-  > :is(section, .settings-page-section)
-  ~ :is(section, .settings-page-section) {
+:is(.settings-measure, .settings-page-section, .settings-takeover)
+  > :is(section, .settings-page-section):not(:first-child) {
   margin-top: 30px;
 }
 .settings-segmented {

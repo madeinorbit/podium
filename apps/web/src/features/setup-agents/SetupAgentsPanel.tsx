@@ -14,6 +14,7 @@ import { MachinePresenceDot } from '@/components/machine-presence'
 
 import { relativeTime } from '@podium/client-core/focus'
 import type {
+  AgentSetupBlock,
   AgentSetupDetail,
   AgentSetupGroup,
   AgentSetupItem,
@@ -29,6 +30,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleCheck,
+  Copy,
   X,
 } from 'lucide-react'
 import { createElement, type ReactNode, useEffect, useRef, useState } from 'react'
@@ -42,6 +44,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
 import { agentIconFor } from '@/lib/agent-tone'
+import { copyToClipboard } from '@/lib/clipboard'
 import { useAgeNow } from '@/lib/clock-hooks'
 import { cn } from '@/lib/utils'
 import type { SetupAgentsRequest } from './open-setup-agents'
@@ -272,6 +275,7 @@ export const SetupAgentsPanel = observer(function SetupAgentsPanel({
           onSwitchMachine={onSwitchMachine}
         />
       )}
+      <MachineRecheck view={view} />
       <SetupLoginTerminalDialog
         sessionId={loginItem?.signIn.loginSessionId ?? null}
         onClose={() => loginItem?.signIn.closeLogin()}
@@ -495,6 +499,7 @@ function statusLine(item: AgentSetupItem): {
   tone: 'muted' | 'warn'
   role?: 'status' | 'alert'
   fix?: string
+  install?: AgentSetupBlock['install']
 } {
   switch (item.status) {
     case 'installing':
@@ -507,6 +512,7 @@ function statusLine(item: AgentSetupItem): {
         text: block?.reason ?? `Podium can’t install ${item.label} here.`,
         tone: 'warn',
         ...(block?.fix ? { fix: block.fix } : {}),
+        ...(block?.install ? { install: block.install } : {}),
       }
     }
     case 'not-installed': {
@@ -651,9 +657,7 @@ const Row = observer(function Row({
             {item.signIn.stateLabel}
           </p>
         )}
-        {line.fix && (
-          <p className="m-0 mt-0.5 font-mono text-[11.5px] text-warning break-words">{line.fix}</p>
-        )}
+        <InstallNextStep label={item.label} fix={line.fix} install={line.install} />
         {step && <ProgressBar {...(step.percent !== undefined ? { percent: step.percent } : {})} />}
       </div>
       <RowControl item={item} onSignIn={onSignIn} />
@@ -758,6 +762,71 @@ const ListFooter = observer(function ListFooter({
   )
 })
 
+function InstallNextStep({
+  label,
+  fix,
+  install,
+}: {
+  label: string
+  fix?: string
+  install?: AgentSetupBlock['install']
+}) {
+  return (
+    <>
+      {fix && <p className="m-0 mt-1 text-xs leading-snug text-muted-foreground">{fix}</p>}
+      {install?.kind === 'command' && (
+        <div className="mt-1 flex max-w-full items-start gap-1 rounded-md bg-muted px-2 py-1">
+          <code className="min-w-0 flex-1 whitespace-pre-wrap font-mono text-xs break-words">
+            {install.value}
+          </code>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="size-11 flex-none sm:size-8"
+            aria-label={`Copy ${label} install command`}
+            onClick={() => copyToClipboard(install.value, 'Install command copied')}
+          >
+            <Copy size={14} aria-hidden="true" />
+          </Button>
+        </div>
+      )}
+      {install?.kind === 'url' && (
+        <a
+          className="mt-1 inline-block text-xs text-primary underline"
+          href={install.value}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Open {label} downloads
+        </a>
+      )}
+    </>
+  )
+}
+
+const MachineRecheck = observer(function MachineRecheck({ view }: { view: AgentSetupView }) {
+  if (!view.client.machines) return null
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-2 sm:px-[22px]">
+      {view.checkError && (
+        <p className="m-0 text-xs text-destructive" role="alert">
+          {view.checkError}
+        </p>
+      )}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={!view.canCheckAgain}
+        onClick={() => void view.checkAgain()}
+      >
+        {view.checkingAgain ? 'Checking…' : 'Check again'}
+      </Button>
+    </div>
+  )
+})
+
 // ---------------------------------------------------------------------------
 // One harness
 // ---------------------------------------------------------------------------
@@ -806,7 +875,7 @@ function Fact({
 
 function Notice({ children, tone = 'muted' }: { children: ReactNode; tone?: 'muted' | 'warn' }) {
   return (
-    <p
+    <div
       className={cn(
         'm-0 mx-4 mt-2 rounded-md px-3 py-2 text-xs leading-snug sm:mx-[22px]',
         tone === 'warn' ? 'bg-warning/10 text-warning' : 'bg-muted text-muted-foreground',
@@ -814,7 +883,7 @@ function Notice({ children, tone = 'muted' }: { children: ReactNode; tone?: 'mut
       {...(tone === 'warn' ? { role: 'alert' } : {})}
     >
       {children}
-    </p>
+    </div>
   )
 }
 
@@ -911,9 +980,11 @@ const DetailPage = observer(function DetailPage({
         {item.blocked && (
           <Notice tone="warn">
             {item.blocked.reason}
-            {item.blocked.fix && (
-              <span className="mt-1 block font-mono text-[11.5px]">{item.blocked.fix}</span>
-            )}
+            <InstallNextStep
+              label={item.label}
+              fix={item.blocked.fix}
+              install={item.blocked.install}
+            />
           </Notice>
         )}
         {item.prerequisites.map((prerequisite) => (
@@ -921,7 +992,16 @@ const DetailPage = observer(function DetailPage({
             {prerequisite.reason}
           </Notice>
         ))}
-        {detail.installReason && !item.blocked && <Notice>{detail.installReason}</Notice>}
+        {detail.installBlock && !item.blocked && (
+          <Notice>
+            {detail.installBlock.reason}
+            <InstallNextStep
+              label={item.label}
+              fix={detail.installBlock.fix}
+              install={detail.installBlock.install}
+            />
+          </Notice>
+        )}
         {detail.updateNotice && <Notice>{detail.updateNotice}</Notice>}
         {detail.sharingWarning && <Notice tone="warn">{detail.sharingWarning}</Notice>}
         {detail.ledgerNotice && <Notice tone="warn">{detail.ledgerNotice}</Notice>}

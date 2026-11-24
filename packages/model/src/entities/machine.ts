@@ -191,6 +191,7 @@ export const AgentInventory = z.object({
       reasonCode: z.string().optional(),
       /** Vendor install URL or command, declared by the adapter. */
       manualInstall: z.string().optional(),
+      manualInstallKind: z.enum(['command', 'url']).optional(),
       /** Old daemon diagnostic; clients must not display it. */
       reason: z.string().optional(),
       homeVariable: z.string().optional(),

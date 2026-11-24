@@ -97,7 +97,7 @@ export function setupAgents(): AgentInventory[] {
       management: {
         installable: false,
         reasonCode: 'managed-install-unsupported',
-        manualInstall: 'https://antigravity.google/cli/install.sh',
+        manualInstall: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
       },
     },
   ]
@@ -115,7 +115,16 @@ export function setupFixture(
   }[] = []
   const logins: { resolve: (value: { sessionId: SessionId }) => void }[] = []
   const saves: Partial<Record<BuiltinHarnessKind, string>>[] = []
+  const reprobes: unknown[] = []
   const client: AgentSetupOptions['client'] = {
+    machines: {
+      reprobe: {
+        mutate: async (input) => {
+          reprobes.push(input)
+          return { requested: true }
+        },
+      },
+    },
     harnessInstalls: {
       action: {
         mutate: (input) => new Promise((resolve) => actions.push({ ...input, resolve })),
@@ -136,5 +145,5 @@ export function setupFixture(
     origin: options.origin ?? { kind: 'settings' },
     ...(options.focus ? { focus: options.focus } : {}),
   })
-  return { machine, view, actions, logins, saves }
+  return { machine, view, actions, logins, saves, reprobes }
 }

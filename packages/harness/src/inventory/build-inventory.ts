@@ -35,7 +35,7 @@ import {
 } from '../registry.js'
 import { AGENT_VERSION_PROBE_TIMEOUT_MS } from '../version-probe.js'
 import { installerEnvFor, managedInstallEnv } from './managed-install.js'
-import { managedInstallRefusal } from './requested-install.js'
+import { managedInstallRefusal, manualInstallFacts } from './requested-install.js'
 
 const log = createLogger('harness:inventory')
 const execFileAsync = promisify(execFile)
@@ -733,8 +733,6 @@ export async function buildResolvedInventory(
         const refusal = managedInstallRefusal(agent.kind, own)
         const section = manifest.managedInstall
         const reasonCode = !section.supported ? 'managed-install-unsupported' : refusal
-        const manualInstall =
-          manifest.descriptor.manualInstall ?? declaredValue(manifest.install)?.url({})
         // The wire field says a Podium home exists; clients read it as that.
         const homeVariable = harnessHomeVariables(agent.kind).join(' ') || undefined
         const updateNotice = agent.install?.managed?.vendorUpdated
@@ -745,7 +743,7 @@ export async function buildResolvedInventory(
           management: {
             installable: !reasonCode,
             ...(reasonCode ? { reasonCode } : {}),
-            ...(reasonCode && manualInstall ? { manualInstall } : {}),
+            ...(reasonCode ? manualInstallFacts(agent.kind, hostPlatform) : {}),
             ...(homeVariable ? { homeVariable } : {}),
             ...(updateNotice ? { updateNotice } : {}),
           },

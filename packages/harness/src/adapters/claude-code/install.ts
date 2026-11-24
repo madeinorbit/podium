@@ -98,9 +98,16 @@ async function releasePlatform(ports: HarnessCheckPorts): Promise<string> {
   return `${ports.platform}-${arch}${musl}`
 }
 
+const INSTALL_SCRIPT_URL = 'https://claude.ai/install.sh'
+
 export const claudeCodeInstall: HarnessInstallScript = {
   binary: 'claude',
-  url: (env) => env.PODIUM_CLAUDE_INSTALL_URL ?? 'https://claude.ai/install.sh',
+  url: (env) => env.PODIUM_CLAUDE_INSTALL_URL ?? INSTALL_SCRIPT_URL,
+  manualInstall: {
+    command: `curl -fsSL ${INSTALL_SCRIPT_URL} | bash`,
+    windowsCommand: 'irm https://claude.ai/install.ps1 | iex',
+    downloadUrl: 'https://code.claude.com/docs/en/setup',
+  },
   runInstaller(scriptPath, binDir, ports) {
     try {
       ports.runTool('bash', [scriptPath, 'stable'], ports.env)

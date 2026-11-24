@@ -4,6 +4,28 @@ import { declaredValue } from '../manifest.js'
 import { AGENT_MANIFESTS, harnessHasPodiumHome } from '../registry.js'
 import { type InstallReleaseOptions, installRelease } from './managed-install.js'
 
+/** Adapter-owned instructions, selected for the machine rather than the viewing device. */
+export function manualInstallFacts(kind: BuiltinHarnessKind, platform?: NodeJS.Platform) {
+  const manifest = AGENT_MANIFESTS[kind]
+  const manual = declaredValue(manifest.install)?.manualInstall
+  const fallback =
+    platform === 'win32' || platform === undefined
+      ? (manifest.descriptor.manualInstallWindows ?? manifest.descriptor.manualInstall)
+      : manifest.descriptor.manualInstall
+  const value = manual
+    ? platform === 'win32'
+      ? (manual.windowsCommand ?? manual.downloadUrl)
+      : platform === undefined
+        ? manual.downloadUrl
+        : manual.command
+    : fallback
+  if (!value) return {}
+  return {
+    manualInstall: value,
+    manualInstallKind: value.startsWith('https://') ? ('url' as const) : ('command' as const),
+  }
+}
+
 /**
  * Section 4.7, shared by the install action and machine setup for every
  * adapter: a harness with a Podium home may be installed beside the person's
@@ -32,9 +54,9 @@ export async function requestManagedInstall(
     const block = harnessInstallBlock(kind, {
       installable: false,
       reasonCode,
-      manualInstall: manifest.descriptor.manualInstall ?? declaredValue(manifest.install)?.url({}),
+      ...manualInstallFacts(kind, options.platform),
     })
-    throw new Error(`${block.reason} ${block.fix}`)
+    throw new Error([block.reason, block.fix, block.install?.value].filter(Boolean).join(' '))
   }
   return await installRelease(kind, options)
 }

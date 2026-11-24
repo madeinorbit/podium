@@ -13,9 +13,15 @@ import { join } from 'node:path'
 import { extractReleaseBundle } from '../../inventory/release-archive.js'
 import type { HarnessCheckPorts, HarnessInstall, HarnessInstallScript } from '../../manifest.js'
 
+const INSTALL_SCRIPT_URL = 'https://chatgpt.com/codex/install.sh'
+
 export const codexInstall: HarnessInstallScript = {
   binary: 'codex',
-  url: (env) => env.PODIUM_CODEX_INSTALL_URL ?? 'https://chatgpt.com/codex/install.sh',
+  url: (env) => env.PODIUM_CODEX_INSTALL_URL ?? INSTALL_SCRIPT_URL,
+  manualInstall: {
+    command: `curl -fsSL ${INSTALL_SCRIPT_URL} | sh`,
+    downloadUrl: 'https://github.com/openai/codex/releases',
+  },
   runInstaller(scriptPath, binDir, ports) {
     // Codex exits non-zero without CODEX_NON_INTERACTIVE, and installs to the
     // wrong directory without CODEX_INSTALL_DIR — getting these wrong is silent.

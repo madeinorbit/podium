@@ -1,9 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import * as Clipboard from 'expo-clipboard'
 import { runInAction } from 'mobx'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { installed, setupFixture } from '../../harness/agent-setup-fixture'
 import { AgentSetupPanel } from './AgentSetupPanel'
 
+vi.mock('expo-clipboard', () => ({ setStringAsync: vi.fn(async () => true) }))
 vi.mock('expo-haptics', () => ({
   ImpactFeedbackStyle: { Light: 'light' },
   impactAsync: async () => {},
@@ -49,6 +51,43 @@ function mount(options: Parameters<typeof setupFixture>[0] = {}) {
 }
 
 describe('phone agent setup', () => {
+  it('keeps the platform reason and copies a command while Check again probes this machine', async () => {
+    const command = 'curl -fsSL https://x.ai/cli/install.sh | bash'
+    const fixture = setupFixture({
+      agents: [
+        {
+          kind: 'grok',
+          installed: false,
+          login: { state: 'unknown' },
+          management: {
+            installable: false,
+            reasonCode: 'platform-unsupported',
+            manualInstall: command,
+            manualInstallKind: 'command',
+          },
+        },
+      ],
+    })
+    runInAction(() => {
+      fixture.machine.inventory = {
+        os: 'linux',
+        arch: 'arm64',
+        tools: [],
+        agents: fixture.machine.inventory?.agents ?? [],
+      }
+    })
+    render(<AgentSetupPanel view={fixture.view} onClose={() => {}} />)
+    expect(screen.getByText('Podium can’t install Grok on Linux arm64 yet.')).toBeTruthy()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Copy Grok install command' }))
+    })
+    expect(Clipboard.setStringAsync).toHaveBeenCalledWith(command)
+    expect(fixture.view.detail).toBeUndefined()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    })
+    expect(fixture.reprobes).toEqual([{ id: fixture.machine.id }])
+  })
   it('groups unknown sign-in as Installed and becomes Ready when a login is reported', () => {
     const { machine, view } = mount({
       agents: [installed('cursor', 'unknown'), installed('claude-code')],
@@ -76,17 +115,13 @@ describe('phone agent setup', () => {
             installable: false,
             reasonCode: 'managed-install-unsupported',
             reason: diagnostic,
-            manualInstall: 'https://antigravity.google/cli/install.sh',
+            manualInstall: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
           },
         },
       ],
     })
     expect(screen.getByText('Podium can’t install Antigravity for you yet.')).toBeTruthy()
-    expect(
-      screen.getByText(
-        'Install it yourself: https://antigravity.google/cli/install.sh, then Check again.',
-      ),
-    ).toBeTruthy()
+    expect(screen.getByText('Install it yourself.')).toBeTruthy()
     expect(document.body.textContent).not.toContain(diagnostic)
     fireEvent.click(screen.getByRole('button', { name: 'Antigravity, details' }))
     expect(document.body.textContent).not.toContain(diagnostic)

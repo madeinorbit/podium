@@ -376,28 +376,26 @@ describe('machine installs verbs', () => {
       use: 'granted',
       inventory: {
         os: 'linux',
-        arch: 'x64',
+        arch: 'arm64',
         tools: [],
         agents: [
           {
-            kind: 'cursor',
+            kind: 'grok',
             installed: false,
             login: { state: 'unknown' },
             management: {
               installable: false,
-              reasonCode: 'managed-install-unsupported',
+              reasonCode: 'platform-unsupported',
               reason: 'this harness has no folder variable; adapter implementation note',
-              manualInstall: 'curl -fsSL https://cursor.com/install | bash',
+              manualInstall: 'curl -fsSL https://x.ai/cli/install.sh | bash',
             },
           },
         ],
       },
     }
     const result = await runMachineCli(['installs', 'list', 'Build box'], fakeClient([machine], []))
-    expect(result).toContain('Podium can’t install Cursor for you yet.')
-    expect(result).toContain(
-      'Install it yourself: curl -fsSL https://cursor.com/install | bash, then Check again.',
-    )
+    expect(result).toContain('Podium can’t install Grok on Linux arm64 yet.')
+    expect(result).toContain('Run: curl -fsSL https://x.ai/cli/install.sh | bash')
     expect(result).not.toContain('folder variable')
     expect(result).not.toContain('implementation note')
   })
