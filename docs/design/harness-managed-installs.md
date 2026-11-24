@@ -645,9 +645,21 @@ bounded lab runs in POD-7267.
 | OpenCode 1.19.6 | `OPENCODE_DISABLE_AUTOUPDATE=1` | The loopback turn wrote its database, cache, logs, config and state under the supplied XDG roots. It also created `~/.opencode/.gitignore` and temporary files. Both executables stayed byte-identical. |
 | Pi 1.6.0 | `PI_SKIP_VERSION_CHECK=1` | The flag skips the version request. A loopback turn wrote the model store and transcript under `PI_CODING_AGENT_DIR`. The release and vendor install stayed byte-identical. Pi's explicit updater is `pi update`. |
 | Cursor 2026.11.19-f005e9d | `--disable-auto-update` on agent launch, or `"channel":"static"` in `cli-config.json` | The released CLI accepts the hidden flag and its updater guard recognizes both controls. Normal startup still writes the compile cache and `~/.cursor/agent-cli-state.json`. An explicit update of the July build installed the November release under `~/.local/share/cursor-agent/versions/`, repointed the `agent` and `cursor-agent` links and wrote a `cursor` shim under `~/.local/bin`. |
+| Antigravity 1.5.16 | `AGY_CLI_DISABLE_AUTO_UPDATE=true` in the launch environment, for every command Podium runs on a managed release | Without the switch, a `--print` turn, a terminal start and `agy models` each read the release manifest and replaced the running executable inside the release folder within seconds, keeping the old one as `agy.<n>.old` beside it, and wrote `updater/update.lock`, `update_status.json` and `last_check.timestamp` under the selected `--gemini_dir`. With the switch, the same three runs made no request and left the release byte-identical. `--version`, `--help` and `acp --login` never start the updater. An explicit `agy update` ignores the switch; Podium never runs it. |
 
 For the person's own install, posture takes care of update menus while the
 person retains their update policy.
+
+**Antigravity's updater (POD-7512).** agy's background updater checks once
+per start, at most every 15 minutes per `--gemini_dir`. It downloads the
+manifest's archive, checks the SHA-512 and renames the new binary over the
+running one. To measure it without a vendor release, the hidden
+`--release_base_url` flag pointed agy at a local server that offered 1.5.99.
+Sessions already carry the switch through the adapter's `environment.set`.
+The model listing and other account commands do not go through that layer,
+so the account command adds the switch whenever the installation is
+managed. The person's own install keeps its updater outside Podium's
+sessions.
 
 **Codex's copy in the home.** On both versions, `codex app-server` over stdio
 served a complete turn from the invoking release and created no daemon
@@ -826,6 +838,7 @@ that names the conversations stored there.
 
 These are the stable release and archive observations on 2026-11-20. The
 POD-7267 report has the exact fetch commands, hashes and launch results.
+Antigravity was measured on 2026-11-24 (POD-7512).
 
 | Harness | Stable pointer | File and integrity | Home and managed install implications |
 |---|---|---|---|
@@ -835,6 +848,7 @@ POD-7267 report has the exact fetch commands, hashes and launch results.
 | **OpenCode** | [GitHub releases/latest](https://api.github.com/repos/anomalyco/opencode/releases/latest) → v1.19.6 | `opencode-linux-x64.tar.gz` opens to a top-level `opencode`. The GitHub API asset `digest` matches the archive SHA-256. | One override for all state was not found. `OPENCODE_CONFIG_DIR` is config only. Together the XDG config, data, state and cache variables redirected the session database and file-backed key. The personal `~/.opencode/.gitignore` write remained. The `--version` probe alone creates empty default XDG config, data, state and cache folders (POD-7277). |
 | **Pi** | `pi.dev/api/installer/releases/latest` → 1.6.0, also present in [GitHub Releases](https://github.com/earendil-works/pi/releases/tag/v1.6.0) | `pi-linux-x64.tar.gz` contains `pi/pi` and its assets. GitHub publishes `SHA256SUMS` and per-asset digests. The installer API separately publishes npm package integrity. | Direct download of the complete standalone bundle. `PI_CODING_AGENT_DIR` moves `auth.json`, settings, model state and sessions. The managed install's version and identity probes create empty `auth.json` and `models-store.json` under the default `~/.pi/agent` when absent (POD-7278); they run in a throwaway home. Pi's Podium home uses the variable (4.7). |
 | **Cursor** | `DashboardService/GetCliDownloadUrl` at `api2.cursor.sh`, with `channel=prod`, returned 2026.11.19-f005e9d and its download prefix. | `linux/x64/agent-cli-package.tar.gz` strips one `dist-package/` directory. Keep the launcher, Node and its assets together. The adjacent `agent-cli-package.tar.gz.sha256` matched the archive. | No single variable found. `CURSOR_CONFIG_DIR` moved config, `CURSOR_DATA_DIR` directed project storage, and Linux file auth uses XDG config. Agent CLI state still used `~/.cursor` with both dedicated variables. See 4.7. |
+| **Antigravity** | `antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/<platform>.json` → 1.5.16 on 2026-11-24. The platforms are install.sh's names: `linux_amd64`, `linux_arm64`, the two `_musl` variants, `darwin_amd64`, `darwin_arm64`, `windows_amd64` and `windows_arm64`. One manifest per platform, always the newest release ("Stable Version: 1.5.16. Rolled out to 100%"). There is no per-version URL, so a pointer that moves during an install fails it and the next check installs the newer release. | The manifest gives `version`, `url` and `sha512`. The archive is at `storage.googleapis.com/antigravity-public/antigravity-cli/<version>-<build>/<dir>/<file>`. Unix archives are `.tar.gz` with a single top-level `antigravity` file (275 MB on Linux x64, 231 MB on macOS arm64), and install.sh copies it to `agy`. Windows gets a bare `.exe`. The published SHA-512 matched both archives that were fetched. The receipt records it as `sha512`. | The binary runs from any folder and `--version` prints `1.5.16`. A managed session uses `PODIUM_ANTIGRAVITY_HOME` and passes it to agy as `--gemini_dir`. install.sh itself appends a `PATH` line to `.bashrc`, `.profile`, `.zshrc` and fish's `config.fish`, and leaves an empty `~/.cache/antigravity/staging`, so the managed install does not run it. Measured on a lab VM: the person's own install via install.sh, then the managed download, `--version`, `--help`, `--print`, terminal starts, `agy models` and `acp --login` from a release folder, all with `--gemini_dir` in a Podium home. The person's home, their `agy` and their shell profiles hash-listed byte-identical before and after. The updater's own files landed in the Podium home. See 6.3 for the updater switch. |
 
 **Model lists (POD-7390).** The first model catalog read after Podium starts
 comes from a client opening the app. It makes the daemon run each harness's

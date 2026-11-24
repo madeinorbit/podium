@@ -19,8 +19,14 @@ import {
 } from './credentials.js'
 import { antigravityDescriptor } from './descriptor.js'
 import { createAntigravityConversationProvider } from './discovery.js'
+import { antigravityInstall, antigravityManagedInstall } from './install.js'
 import { antigravityInstrumentation } from './instrumentation.js'
-import { ANTIGRAVITY_HOME, antigravityAccountCommand, antigravityRoots } from './paths.js'
+import {
+  ANTIGRAVITY_DISABLE_AUTO_UPDATE,
+  ANTIGRAVITY_HOME,
+  antigravityAccountCommand,
+  antigravityRoots,
+} from './paths.js'
 import { antigravityPosture } from './posture.js'
 import { antigravityState, observeAntigravity } from './state.js'
 import { antigravityTranscript } from './transcript.js'
@@ -79,7 +85,9 @@ export const antigravityManifest: AgentManifest = {
       'ANTIGRAVITY_APP_DATA_DIR',
       'ANTIGRAVITY_GEMINI_DIR',
     ],
-    set: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
+    // agy replaces its own executable in place (a managed release folder
+    // included) unless this is set, on every start (POD-7512).
+    set: { [ANTIGRAVITY_DISABLE_AUTO_UPDATE]: 'true' },
   },
   inventory: {
     executable: {
@@ -127,18 +135,10 @@ export const antigravityManifest: AgentManifest = {
   },
   credentials: supported(antigravityCredentials),
   usage: supported(antigravityUsage),
-  install: supported({
-    binary: 'agy',
-    url: () => 'https://antigravity.google/cli/install.sh',
-    runInstaller: (script, binDir, ports) => {
-      ports.runTool('bash', [script, '--dir', binDir], ports.env)
-    },
-  }),
-  // Managed installs (POD-6865): Antigravity's release channel, archive and
-  // updater were never measured, so Podium does not keep its own copy yet.
-  managedInstall: unsupported(
-    'Antigravity releases and updater not yet measured for a Podium-managed install',
-  ),
+  install: supported(antigravityInstall),
+  // Managed installs (POD-7512): the release manifest's archive, checked
+  // against its SHA-512. `environment.set` stops agy's own updater.
+  managedInstall: supported(antigravityManagedInstall),
   conversationFile: unsupported(
     'antigravity declares no conversation file to move between its homes',
   ),

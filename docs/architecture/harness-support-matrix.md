@@ -13,7 +13,7 @@ The `descriptor` and `catalog` Adapter sections (spec §4.1/§4.5) are NOT rows 
 | `credentials` | supported | supported | supported | declined | declined | supported | supported |
 | `usage` | supported | supported | supported | declined | declined | declined | supported |
 | `install` | supported | supported | supported | declined | declined | declined | supported |
-| `managedInstall` | supported | supported | supported | supported | supported | supported | declined |
+| `managedInstall` | supported | supported | supported | supported | supported | supported | supported |
 | `exec` | supported | supported | supported | supported | supported | supported | supported |
 | `headless` | supported | supported | supported | supported | supported | supported | supported |
 | `state` | supported | supported | supported | supported | supported | supported | supported |
@@ -171,9 +171,8 @@ The `descriptor` and `catalog` Adapter sections (spec §4.1/§4.5) are NOT rows 
 - `transcript.sqliteLocator`: this harness stores transcripts in files — there is no database to locate
 - `credentials.transfer`: Pi credentials live in a plain file; no platform transfer applies
 
-## antigravity — supported 18/38
+## antigravity — supported 19/38
 
-- `managedInstall`: Antigravity releases and updater not yet measured for a Podium-managed install
 - `composer`: Antigravity composer rendering varies by terminal; submit receipt verification uses native transcript echoes
 - `handoffTranscript`: The native conversation SQLite/protobuf stores have no verified portable export contract
 - `conversationFile`: antigravity declares no conversation file to move between its homes
