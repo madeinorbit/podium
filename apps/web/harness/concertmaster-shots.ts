@@ -11,7 +11,7 @@ for (const [name, query, width] of [
   ['dock-dark', 'theme=dark&view=dock&width=360', 360],
   ['dock-light', 'theme=light&view=dock&width=360', 360],
 ] as const) {
-  const page = await browser.newPage({ viewport: { width, height: 900 }, deviceScaleFactor: 2 })
+  const page = await browser.newPage({ viewport: { width, height: 1150 }, deviceScaleFactor: 2 })
   await page.goto(`${base}/harness/concertmaster.html?${query}`)
   await page.waitForSelector('[data-testid="scene"]')
   await page.waitForTimeout(400)

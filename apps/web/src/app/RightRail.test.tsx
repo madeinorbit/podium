@@ -6,6 +6,12 @@ vi.mock('./shell-data', () => ({
   useShellShipping: () => shipping,
 }))
 
+// The Concertmaster cell reads the session on screen from the pool; it has
+// tests of its own concern, and a rail with no Concertmaster on screen draws none.
+vi.mock('@/features/concertmaster/dock/ConcertmasterRailCell', () => ({
+  ConcertmasterRailCell: () => null,
+}))
+
 import { RightRail } from './RightRail'
 
 const featureEnabled = vi.hoisted(() => ({ value: true }))

@@ -6,6 +6,7 @@
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
 import type { ConcertmasterEntryModel } from '@podium/client-graph/models'
+import { CheckCheck, Monitor, Music2 } from 'lucide-react'
 import { createRoot } from 'react-dom/client'
 import {
   ConcertmasterAskCard,
@@ -128,6 +129,17 @@ function Chat() {
         <span className="transcript-daymark-label">Today</span>
       </div>
       <You time="10:02">Take over the sidebar rework and keep me posted.</You>
+      <div className="transcript-row cm-ack">
+        <div className="transcript-body">
+          <p className="cm-ack-line">
+            <CheckCheck className="cm-ack-glyph" size={13} strokeWidth={2} aria-hidden="true" />
+            <span className="cm-ack-text">
+              On it: taking over the sidebar rework, with helpers on layout and tests.
+            </span>
+            <time className="chat-clk">10:02</time>
+          </p>
+        </div>
+      </div>
       <Said time="10:06">
         On it. Two agents are on the layout and the tests; I will tell you when there is something
         to look at.
@@ -142,27 +154,82 @@ function Chat() {
   )
 }
 
+const TASKS: { title: string; word: string; label: string; tone: string; nested?: boolean }[] = [
+  { title: 'Sidebar layout', word: 'working', label: 'Working', tone: 'cm-dot--live' },
+  { title: 'Phone breakpoints', word: 'working', label: 'Working', tone: 'cm-dot--live', nested: true },
+  { title: 'Sidebar tests', word: 'needs-you', label: 'Needs you', tone: 'cm-dot--signal' },
+  { title: 'Release notes', word: 'not-started', label: 'Not started', tone: 'cm-dot--quiet' },
+]
+
 function Dock() {
   return (
-    <div className="flex flex-col gap-2 bg-engraved px-[18px] pt-3 pb-5" data-testid="scene">
-      <div className="flex items-baseline gap-2 text-[11.5px]">
-        <span className="font-semibold text-muted-foreground">Needs you</span>
-        <span className="text-text-faint tabular-nums">3</span>
-        <span className="flex-1" />
-        <span className="text-text-dim">Settled · 2</span>
-      </div>
-      {[decision, question, todo].map((entry) => (
-        <ConcertmasterAskCard key={entry.id} entry={entry} dock onRespond={respond} />
-      ))}
-      <div className="flex flex-col gap-1.5 border-t border-hairline-soft pt-2">
-        {[answered, withdrawn].map((entry) => (
-          <ConcertmasterAskCard key={entry.id} entry={entry} dock onRespond={respond} />
-        ))}
-      </div>
+    <div className="cm-dock bg-engraved" data-testid="scene">
+      <section className="cm-dock-now">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="cm-dock-avatar" aria-hidden="true">
+            <Music2 size={15} strokeWidth={1.8} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13.5px] font-semibold text-text-strong">
+              Sidebar rework
+            </span>
+            <span className="block truncate text-[12px] text-live">Working…</span>
+          </span>
+        </div>
+        <p className="cm-dock-notes cm-dock-notes--clamped mt-2.5">
+          The rework is merged on the branch and desktop tests pass. Two helpers are on the phone
+          layout and the remaining tests; I need your call on shipping before the phone check.
+        </p>
+      </section>
+      <section className="cm-dock-section">
+        <header className="cm-dock-section-head">
+          <h3 className="cm-dock-section-title">Needs you</h3>
+          <span className="cm-dock-count cm-dock-count--signal">3</span>
+          <span className="flex-1" />
+          <span className="cm-dock-aside">Settled · 2</span>
+        </header>
+        <div className="flex flex-col gap-2">
+          {[decision, question, todo].map((entry) => (
+            <ConcertmasterAskCard key={entry.id} entry={entry} dock onRespond={respond} />
+          ))}
+        </div>
+      </section>
+      <section className="cm-dock-section">
+        <header className="cm-dock-section-head">
+          <h3 className="cm-dock-section-title">Working on</h3>
+          <span className="cm-dock-count">2</span>
+          <span className="flex-1" />
+          <span className="cm-dock-aside">Done · 3</span>
+        </header>
+        <ul className="cm-task-list">
+          {TASKS.map((task) => (
+            <li key={task.title} className={task.nested ? 'ml-[15px] border-l border-hairline-soft pl-2' : ''}>
+              <span className={`cm-task${task.nested ? ' cm-task--nested' : ''}`}>
+                <span className={`cm-dot ${task.tone}`} aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">{task.title}</span>
+                <span className="cm-task-word">{task.label}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section className="cm-dock-section">
+        <header className="cm-dock-section-head">
+          <h3 className="cm-dock-section-title">Desktop</h3>
+        </header>
+        <div className="cm-desktop-empty">
+          <Monitor size={16} strokeWidth={1.6} aria-hidden="true" />
+          <p className="cm-dock-empty m-0">
+            No desktop yet. When your Concertmaster opens one, you watch it here and can take over.
+          </p>
+        </div>
+      </section>
     </div>
   )
 }
 
 createRoot(document.getElementById('root') as HTMLElement).render(
-  <main style={{ width: `${width}px` }}>{dock ? <Dock /> : <Chat />}</main>,
+  <main style={{ width: `${width}px`, height: dock ? '1100px' : undefined, display: 'flex' }}>
+    {dock ? <Dock /> : <Chat />}
+  </main>,
 )

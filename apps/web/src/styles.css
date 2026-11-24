@@ -16360,6 +16360,178 @@ button.waterfall-fold:hover {
   padding-top: 8px;
   padding-bottom: 8px;
 }
+/* THE CONCERTMASTER TAB (POD-7524). One scroll of four sections: now, needs
+   you, working on, desktop. Sections are separated by space and a hairline,
+   not boxes; the only filled colour is the signal on what needs the person. */
+.cm-dock {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 18px;
+  overflow-y: auto;
+  padding: 14px 16px 22px;
+}
+.cm-dock-now {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--hairline-soft);
+}
+.cm-dock-avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--text-strong);
+}
+.cm-dock-notes {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--foreground);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cm-dock-notes--clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.cm-dock-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cm-dock-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+.cm-dock-section-title {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--muted-foreground);
+}
+.cm-dock-count {
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+.cm-dock-count--signal {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 600;
+}
+.cm-dock-aside {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  transition: color 120ms ease;
+}
+.cm-dock-aside:hover {
+  color: var(--foreground);
+}
+.cm-dock-empty {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+.cm-task-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cm-task-list .cm-task-list {
+  margin-left: 15px;
+  padding-left: 8px;
+  border-left: 1px solid var(--hairline-soft);
+}
+.cm-task-list--done {
+  opacity: 0.8;
+}
+.cm-task {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px;
+  margin: 0 -6px;
+  border-radius: var(--radius-md);
+  font-size: 12.5px;
+  line-height: 18px;
+  text-align: left;
+  color: var(--foreground);
+}
+.cm-task:hover {
+  background: var(--accent);
+}
+.cm-task--nested {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.cm-task--done {
+  color: var(--muted-foreground);
+}
+.cm-task-word {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.cm-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--text-faint);
+}
+.cm-dot--live {
+  background: var(--live);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--live) 18%, transparent);
+}
+.cm-dot--signal {
+  background: var(--primary);
+}
+.cm-dot--error {
+  background: var(--destructive);
+}
+.cm-dot--blocked {
+  background: var(--warning);
+}
+.cm-dot--idle {
+  background: var(--text-dim);
+}
+.cm-dot--quiet {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--text-faint);
+}
+.cm-dot--done {
+  background: var(--success);
+}
+.cm-desktop-empty {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-dim);
+}
 /* The agent's receipt of a message (POD-7525): one quiet line under it. */
 .cm-ack {
   padding-top: 2px;

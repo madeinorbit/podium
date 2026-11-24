@@ -14,6 +14,7 @@ import { observer } from '@podium/client-graph/react'
 import { paneHandingOffTo } from '@podium/client-graph/session-pane'
 import { observe, reaction } from 'mobx'
 import { readSessions } from '@/app/command-launch-readers'
+import { OPEN_RIGHT_PANEL_EVENT } from '@/app/shell-state'
 import { useWorklistPool, useWorklistPoolProjection } from '@/app/store-worklist-pool'
 import type { Trpc } from '@/app/trpc'
 import { useConversation } from '@/features/chat/use-conversation'
@@ -911,11 +912,23 @@ export const AgentPanel = observer(function AgentPanel({
                       <DropdownMenuItem
                         data-testid="concertmaster-toggle"
                         onClick={() => {
+                          const on = !curated
                           void assignConcertmaster(
                             trpc as unknown as SyncSubmitTransport,
                             sessionId,
-                            !curated,
-                          ).catch((error: unknown) =>
+                            on,
+                          )
+                            // A new Concertmaster opens its own panel (POD-7524).
+                            .then(() => {
+                              if (on) {
+                                window.dispatchEvent(
+                                  new CustomEvent(OPEN_RIGHT_PANEL_EVENT, {
+                                    detail: 'concertmaster',
+                                  }),
+                                )
+                              }
+                            })
+                            .catch((error: unknown) =>
                             toast.error(
                               error instanceof Error
                                 ? error.message

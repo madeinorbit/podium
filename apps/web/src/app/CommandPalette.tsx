@@ -289,6 +289,7 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
   const gitPanelEnabled = useFeature('git-panel')
   const messagesPanelEnabled = useFeature('messages-panel')
   const shippingEnabled = useFeature('shipping')
+  const concertmasterEnabled = useFeature('concertmaster')
   const [query, setQuery] = useState('')
   const [highlight, setHighlight] = useState(0)
   const listRef = useRef<HTMLDivElement | null>(null)
@@ -686,6 +687,7 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
         git: gitPanelEnabled,
         messages: messagesPanelEnabled,
         shipping: shippingEnabled,
+        concertmaster: concertmasterEnabled,
       })
     for (const panel of RIGHT_PANELS) {
       if (!panelAllowed(panel.id)) continue

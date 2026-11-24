@@ -731,11 +731,13 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
   const gitPanelEnabled = useFeature('git-panel')
   const messagesPanelEnabled = useFeature('messages-panel')
   const shippingEnabled = useFeature('shipping')
+  const concertmasterEnabled = useFeature('concertmaster')
   const panelAllowed = (panel: RightPanelTab | null): boolean =>
     rightPanelAllowed(panel, {
       git: gitPanelEnabled,
       messages: messagesPanelEnabled,
       shipping: shippingEnabled,
+      concertmaster: concertmasterEnabled,
     })
   const visibleRightPanel = panelAllowed(responsiveRightPanel) ? responsiveRightPanel : null
   // What the dock RENDERS, which outlives what the rail says is open: the panel

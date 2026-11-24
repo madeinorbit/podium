@@ -1,5 +1,6 @@
 import { observer } from '@podium/client-graph/react'
 import type { JSX } from 'react'
+import { ConcertmasterRailCell } from '@/features/concertmaster/dock/ConcertmasterRailCell'
 import { FirstArtifactDot, FirstArtifactMoment } from '@/features/issues/first-artifact-tip'
 import { useFeature } from '@/lib/use-feature'
 import { RIGHT_PANELS } from './RightDock'
@@ -33,16 +34,27 @@ export const RightRail = observer(function RightRail({
   const messagesPanelEnabled = useFeature('messages-panel')
   const shippingEnabled = useFeature('shipping')
   const shipping = useShellShipping()
+  const concertmasterEnabled = useFeature('concertmaster')
   const panelAllowed = (panel: RightPanelTab): boolean =>
     rightPanelAllowed(panel, {
       git: gitPanelEnabled,
       messages: messagesPanelEnabled,
       shipping: shippingEnabled,
+      concertmaster: concertmasterEnabled,
     })
   return (
     <nav aria-label="Panels" className="right-rail" data-testid="right-rail">
       <FirstArtifactMoment />
       {RIGHT_PANELS.filter((panel) => panelAllowed(panel.id)).map((panel) => {
+        if (panel.id === 'concertmaster') {
+          return (
+            <ConcertmasterRailCell
+              key={panel.id}
+              open={rightPanel === 'concertmaster'}
+              onToggle={() => onPanelChange(rightPanel === panel.id ? null : panel.id)}
+            />
+          )
+        }
         const isShipping = panel.id === 'shipping'
         const shippingLabel =
           shipping.unfinishedCount === 0

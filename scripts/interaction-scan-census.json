@@ -40084,58 +40084,6 @@
       "guard": "assembly.test.ts \"chat history database (POD-5801)\" opens one database per user and erases it on sign-out; transcript-log.stored.test.ts drives the wired cache end to end."
     },
     {
-      "file": "apps/web/src/app/RightDock.tsx",
-      "holder": "RightDock/RightDock/concertmasterSessionId",
-      "rule": "reader-summary",
-      "tokens": "f324156225a854a72df548e3e95414bfd8895b0130a23738d5fd517ded73f9b9",
-      "gate": [
-        "then:5bfb576f7b5f205dbe5fa7e5f4da409913dfb58eb9a29cc750b07693e1f376e7",
-        "then:44d5d1563deb9ffca38aa0aefe0969599385545be3a842a2be5aafb2db2e7fa3"
-      ],
-      "origin": [
-        "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
-        "25dbf408a8d1f423c5d36d156eee8147255f8061fa080c5d02772c3886ceb24b",
-        "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
-        "5ac8c2052ffe18ceeedb0d32f307b6092b6a667bf768249b43c2dc76112824b6",
-        "b62af815f9048d102aca17f2695d460f40e618bcc845d7a0d3bc1c8b90140c10",
-        "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
-      ],
-      "fingerprint": "0759c4f65d396cb5cc5133f24424632c50fca9a40d17213bbdb678d09a445781",
-      "count": 1,
-      "classification": "bounded local work",
-      "owner": "POD-7211",
-      "trigger": "A change to a shown Concertmaster conversation's entries, or a reader of its chat or dock panel (RightDock/RightDock/concertmasterSessionId)",
-      "bound": "One Concertmaster session's curated conversation: a device holds a session's entries only while its chat or dock panel reads them (the concertmasterEntry.ofSession collection), and the rows are that session's messages and asks (POD-7211).",
-      "reason": "The curated chat and the Needs-you list read the resident concertmasterEntry rows and keep one session's; the table holds only the conversations on screen, so the work follows the shown conversation, not history or other sessions. Paging a very long conversation is a declared follow-up.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "apps/web/src/app/RightDock.tsx",
-      "holder": "RightDock/RightDock/concertmasterSessionId",
-      "rule": "reader-summary",
-      "tokens": "44d5d1563deb9ffca38aa0aefe0969599385545be3a842a2be5aafb2db2e7fa3",
-      "gate": [
-        "then:5bfb576f7b5f205dbe5fa7e5f4da409913dfb58eb9a29cc750b07693e1f376e7",
-        "then:44d5d1563deb9ffca38aa0aefe0969599385545be3a842a2be5aafb2db2e7fa3"
-      ],
-      "origin": [
-        "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
-        "25dbf408a8d1f423c5d36d156eee8147255f8061fa080c5d02772c3886ceb24b",
-        "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
-        "5ac8c2052ffe18ceeedb0d32f307b6092b6a667bf768249b43c2dc76112824b6",
-        "b62af815f9048d102aca17f2695d460f40e618bcc845d7a0d3bc1c8b90140c10",
-        "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
-      ],
-      "fingerprint": "de7b2e4854e0e779664f5a12c6b97898bc3872d974740fd1df2f43d57dee27ec",
-      "count": 1,
-      "classification": "bounded local work",
-      "owner": "POD-7211",
-      "trigger": "A change to a shown Concertmaster conversation's entries, or a reader of its chat or dock panel (RightDock/RightDock/concertmasterSessionId)",
-      "bound": "One Concertmaster session's curated conversation: a device holds a session's entries only while its chat or dock panel reads them (the concertmasterEntry.ofSession collection), and the rows are that session's messages and asks (POD-7211).",
-      "reason": "The curated chat and the Needs-you list read the resident concertmasterEntry rows and keep one session's; the table holds only the conversations on screen, so the work follows the shown conversation, not history or other sessions. Paging a very long conversation is a declared follow-up.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
       "file": "apps/web/src/features/chat/concertmaster/ConcertmasterFeed.tsx",
       "holder": "ConcertmasterFeed/ConcertmasterFeed/held",
       "rule": "reader-summary",
@@ -40149,24 +40097,6 @@
       "classification": "bounded local work",
       "owner": "POD-7211",
       "trigger": "A change to a shown Concertmaster conversation's entries, or a reader of its chat or dock panel (ConcertmasterFeed/ConcertmasterFeed/held)",
-      "bound": "One Concertmaster session's curated conversation: a device holds a session's entries only while its chat or dock panel reads them (the concertmasterEntry.ofSession collection), and the rows are that session's messages and asks (POD-7211).",
-      "reason": "The curated chat and the Needs-you list read the resident concertmasterEntry rows and keep one session's; the table holds only the conversations on screen, so the work follows the shown conversation, not history or other sessions. Paging a very long conversation is a declared follow-up.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "apps/web/src/features/chat/concertmaster/ConcertmasterNeedsYou.tsx",
-      "holder": "ConcertmasterNeedsYou/ConcertmasterNeedsYou/held",
-      "rule": "reader-summary",
-      "tokens": "673ed384283be90e424852b5901061712a89d33e90e8efd7f586ae508d54db82",
-      "gate": [],
-      "origin": [
-        "72dd44bc660db7ea38e17fbe346b98a8e1b68b6b8098ade3b846bc01a7814fd7"
-      ],
-      "fingerprint": "369242d23947d6ef4c7c1a65b78fa2e197b1b64a4bbd42cfd60741a60fbd6048",
-      "count": 1,
-      "classification": "bounded local work",
-      "owner": "POD-7211",
-      "trigger": "A change to a shown Concertmaster conversation's entries, or a reader of its chat or dock panel (ConcertmasterNeedsYou/ConcertmasterNeedsYou/held)",
       "bound": "One Concertmaster session's curated conversation: a device holds a session's entries only while its chat or dock panel reads them (the concertmasterEntry.ofSession collection), and the rows are that session's messages and asks (POD-7211).",
       "reason": "The curated chat and the Needs-you list read the resident concertmasterEntry rows and keep one session's; the table holds only the conversations on screen, so the work follows the shown conversation, not history or other sessions. Paging a very long conversation is a declared follow-up.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
@@ -40319,6 +40249,38 @@
       "bound": "The palette's existing instance machine fleet and registered repository views, the same sources used by POD-7475; no session or issue history is acquired.",
       "reason": "Filters the already acquired machine fleet by the issue's pin or repository and selects one setup target. Work is over the instance's machines and repositories, not its historical issue/session catalogues; capability rules reuse the issue agent submenu.",
       "guard": "CommandPalette.tsx mounts PaletteDialog only while paletteOpen. issue-menu-config.test.ts covers pinned and repository host filtering plus one unfocused setup command; header-source.test.ts and command-launch-data.pool.test.tsx guard the existing record sources."
+    },
+    {
+      "file": "apps/web/src/features/concertmaster/dock/ConcertmasterNeedsYou.tsx",
+      "holder": "ConcertmasterNeedsYou/ConcertmasterNeedsYou/held",
+      "rule": "reader-summary",
+      "tokens": "673ed384283be90e424852b5901061712a89d33e90e8efd7f586ae508d54db82",
+      "gate": [],
+      "origin": ["72dd44bc660db7ea38e17fbe346b98a8e1b68b6b8098ade3b846bc01a7814fd7"],
+      "fingerprint": "bd93d69ad09f9f2037f7d465aec7294fd6f348b3056c0e984b15299653c66438",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-7524",
+      "trigger": "A change to a shown Concertmaster conversation's entries, or a reader of its chat, its tab or its rail cell (ConcertmasterNeedsYou/ConcertmasterNeedsYou/held)",
+      "bound": "One Concertmaster session's curated conversation: a device holds a session's entries only while its chat or dock panel reads them (the concertmasterEntry.ofSession collection), and the rows are that session's messages and asks (POD-7211).",
+      "reason": "The curated chat and the Needs-you list read the resident concertmasterEntry rows and keep one session's; the table holds only the conversations on screen, so the work follows the shown conversation, not history or other sessions. Paging a very long conversation is a declared follow-up. POD-7524: moved into the Concertmaster tab.",
+      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
+    },
+    {
+      "file": "apps/web/src/features/concertmaster/dock/ConcertmasterRailCell.tsx",
+      "holder": "ConcertmasterRailCell/ConcertmasterRailCell",
+      "rule": "reader-summary",
+      "tokens": "673ed384283be90e424852b5901061712a89d33e90e8efd7f586ae508d54db82",
+      "gate": ["then:79c5928474f87a04d0e911c458d1af8c047157ff0f44a9123ad863bbd140b987"],
+      "origin": ["72dd44bc660db7ea38e17fbe346b98a8e1b68b6b8098ade3b846bc01a7814fd7"],
+      "fingerprint": "e0a75556e006815f3802b9e063416a5329c3b1fe25223cddff2edfa48d7a3f41",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-7524",
+      "trigger": "A change to a shown Concertmaster conversation's entries, or a reader of its chat, its tab or its rail cell (ConcertmasterRailCell/ConcertmasterRailCell)",
+      "bound": "One Concertmaster session's curated conversation: a device holds a session's entries only while its chat or dock panel reads them (the concertmasterEntry.ofSession collection), and the rows are that session's messages and asks (POD-7211).",
+      "reason": "The curated chat and the Needs-you list read the resident concertmasterEntry rows and keep one session's; the table holds only the conversations on screen, so the work follows the shown conversation, not history or other sessions. Paging a very long conversation is a declared follow-up. POD-7524: the rail cell counts the open asks of the session on screen, only while it is a Concertmaster.",
+      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     }
   ]
 }

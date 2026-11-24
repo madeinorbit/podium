@@ -5,12 +5,22 @@ export {
   SUPERAGENT_MODE_KEY,
 } from '@podium/client-core/ui-state'
 
-export type RightPanelTab = 'issue' | 'superagent' | 'git' | 'files' | 'shell' | 'mail' | 'shipping'
+export type RightPanelTab =
+  | 'issue'
+  | 'concertmaster'
+  | 'superagent'
+  | 'git'
+  | 'files'
+  | 'shell'
+  | 'mail'
+  | 'shipping'
 
 export interface RightPanelFeatures {
   git: boolean
   messages: boolean
   shipping: boolean
+  /** The `concertmaster` feature (POD-7524); a caller that does not say hides the tab. */
+  concertmaster?: boolean
 }
 
 export function rightPanelAllowed(
@@ -20,6 +30,7 @@ export function rightPanelAllowed(
   if (panel === 'git') return features.git
   if (panel === 'mail') return features.messages
   if (panel === 'shipping') return features.shipping
+  if (panel === 'concertmaster') return features.concertmaster === true
   return true
 }
 
@@ -68,6 +79,7 @@ export function readFlightDeckCollapsed(value: string | null): boolean {
 
 export function readRightPanel(value: string | null): RightPanelTab | null {
   return value === 'issue' ||
+    value === 'concertmaster' ||
     value === 'superagent' ||
     value === 'git' ||
     value === 'files' ||

@@ -1,7 +1,7 @@
 /**
- * WHAT A CONCERTMASTER NEEDS FROM ITS PERSON (POD-7211): the open asks of one
- * session, oldest first, and under a fold the ones already settled. The dock
- * panel draws it above the task's own details, so what needs you stays in view
+ * WHAT A CONCERTMASTER NEEDS FROM ITS PERSON (POD-7211, POD-7524): the open
+ * asks of one session, oldest first, and under a fold the ones already settled.
+ * The Concertmaster tab draws it under "Now", so what needs you stays in view
  * after the chat has moved on. The cards are the chat's ({@link
  * ConcertmasterAskCard}), over the same records.
  */
@@ -18,7 +18,10 @@ import { observer } from '@podium/client-graph/react'
 import type { SessionId } from '@podium/model/browser'
 import type { SyncSubmitTransport } from '@podium/protocol'
 import { type JSX, useCallback, useState } from 'react'
-import { ConcertmasterAskCard, type RespondToAsk } from './ConcertmasterAskCard'
+import {
+  ConcertmasterAskCard,
+  type RespondToAsk,
+} from '@/features/chat/concertmaster/ConcertmasterAskCard'
 
 const Ask = observer(function Ask({
   pool,
@@ -58,10 +61,12 @@ export const ConcertmasterNeedsYou = observer(function ConcertmasterNeedsYou({
     [transport, sessionId],
   )
   return (
-    <section className="flex flex-col gap-2" data-testid="concertmaster-needs-you">
-      <div className="flex items-baseline gap-2 text-[11.5px]">
-        <h3 className="font-semibold text-muted-foreground">Needs you</h3>
-        {open.length > 0 && <span className="text-text-faint tabular-nums">{open.length}</span>}
+    <section className="cm-dock-section" data-testid="concertmaster-needs-you">
+      <header className="cm-dock-section-head">
+        <h3 className="cm-dock-section-title">Needs you</h3>
+        {open.length > 0 && (
+          <span className="cm-dock-count cm-dock-count--signal">{open.length}</span>
+        )}
         <span className="flex-1" />
         {settled.length > 0 && (
           <button
@@ -69,24 +74,24 @@ export const ConcertmasterNeedsYou = observer(function ConcertmasterNeedsYou({
             type="button"
             aria-expanded={showSettled}
             onClick={() => setShowSettled((shown) => !shown)}
-            className="text-text-dim transition-colors hover:text-foreground"
+            className="cm-dock-aside"
           >
             {showSettled ? 'Hide settled' : `Settled · ${settled.length}`}
           </button>
         )}
-      </div>
+      </header>
       {open.length === 0 && (
-        <p className="text-[12px] leading-[1.5] text-muted-foreground">
-          {held
-            ? 'Nothing right now. Questions, decisions and to-dos from this agent show up here.'
-            : 'Loading…'}
+        <p className="cm-dock-empty">
+          {held ? 'Nothing needs you. Its questions, decisions and to-dos land here.' : 'Loading…'}
         </p>
       )}
-      {open.map((id) => (
-        <Ask key={id} pool={pool} id={id} onRespond={respond} />
-      ))}
+      <div className="flex flex-col gap-2">
+        {open.map((id) => (
+          <Ask key={id} pool={pool} id={id} onRespond={respond} />
+        ))}
+      </div>
       {showSettled && (
-        <div className="flex flex-col gap-1.5 border-t border-hairline-soft pt-2">
+        <div className="mt-2 flex flex-col gap-1.5 border-t border-hairline-soft pt-2">
           {settled.map((id) => (
             <Ask key={id} pool={pool} id={id} onRespond={respond} />
           ))}
