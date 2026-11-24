@@ -246,7 +246,7 @@ export function murmurOf(
   options?: MurmurOptions,
 ): Murmur | null {
   const tone = STATE_TONE[state]
-  if (tone === null) return null
+  if (tone === null || state === 'idle') return null
   const activity: MurmurActivity =
     tool !== undefined && (state === 'working' || state === 'thinking') ? toolActivity(tool) : state
   const [phrase, gesture] = PHRASES[activity]
