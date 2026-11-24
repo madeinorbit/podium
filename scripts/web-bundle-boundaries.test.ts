@@ -10,6 +10,7 @@ describe('browser bundle boundary', () => {
         '../../../../packages/harness/src/store/stream-identity.ts',
         '../../../../packages/harness/src/store/cursor-codec.ts',
         '../../../../packages/harness/src/transcript-types.ts',
+        '../../../../packages/harness/src/install-copy.ts',
         'C:\\repo\\packages\\harness\\src\\transcript-types.ts',
       ]),
     ).toEqual([])
@@ -22,6 +23,7 @@ describe('browser bundle boundary', () => {
       'packages/harness/src/driver/families/terminal/runtime.ts',
       'packages/harness/src/transcript-reader.ts',
       'packages/harness/src/transcript-types.ts.host.ts',
+      'packages/harness/src/install-copy.ts.host.ts',
       'C:\\repo\\packages\\runtime\\src\\sqlite\\database.ts',
       'apps/web/src/file-viewer-replay.ts',
     ]
