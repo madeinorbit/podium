@@ -370,6 +370,8 @@ describe('machine installs verbs', () => {
     const machine: MachineWire = {
       id: asMachineId('setup-machine'),
       name: 'Build box',
+      hostname: 'build-box.example.com',
+      lastSeenAt: '2026-11-24T00:00:00Z',
       online: true,
       use: 'granted',
       inventory: {

@@ -766,6 +766,7 @@ const STATUS_CHIP: Readonly<
   Record<AgentSetupItem['status'], { label: string; tone: 'ok' | 'muted' | 'warn' }>
 > = {
   ready: { label: 'Ready', tone: 'ok' },
+  installed: { label: 'Installed', tone: 'muted' },
   'needs-sign-in': { label: 'Needs sign-in', tone: 'muted' },
   'not-installed': { label: 'Not installed', tone: 'muted' },
   installing: { label: 'Installing', tone: 'muted' },

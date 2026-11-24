@@ -189,6 +189,14 @@ describe('Set up agents list', () => {
     act(() => view.itemFor('codex')?.signIn.chooseLater())
     expect(within(row('codex')).getByText('Sign in later')).toBeTruthy()
     expect(within(row('claude-code')).getByText('Signed in')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Pi' }))
+    expect(view.detail?.item.status).toBe('installed')
+    expect(screen.getByText('Installed')).toBeTruthy()
+    expect(
+      screen.getByText(
+        'Podium can’t see whether you’re signed in to Pi; the first session asks if needed.',
+      ),
+    ).toBeTruthy()
   })
 
   it('shows coded refusal copy and a vendor next step in the row and detail, never adapter unsupported text', () => {
