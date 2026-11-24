@@ -55,7 +55,7 @@ function fakeDesktop() {
 function manager(options: { xvfb?: string; platform?: NodeJS.Platform } = {}) {
   const sent: DaemonMessage[] = []
   const { desktop, calls } = fakeDesktop()
-  const start = vi.fn(async () => desktop as unknown as VirtualDesktop)
+  const start = vi.fn(async (_options: unknown) => desktop as unknown as VirtualDesktop)
   const m = new DesktopManager({
     send: (frame) => sent.push(frame),
     env: (sessionId) => ({ PODIUM_SESSION_ID: sessionId }),

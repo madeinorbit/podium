@@ -37,6 +37,7 @@ function fixture(use = true) {
     'machine.processes': {},
     'session.terminalState': {},
     'session.condition': {},
+    'session.desktop': {},
   }
   const topics = new TopicRouting({
     subscriptions,
@@ -218,7 +219,12 @@ describe('daemon topic ingress', () => {
         ...f.producers,
         'checkout.changed': { machineOf: (id) => parseCheckoutTopicId(id)?.machineId },
       },
-      sinks: { 'machine.metrics': vi.fn(), 'machine.processes': vi.fn(), 'checkout.changed': sink },
+      sinks: {
+        'machine.metrics': vi.fn(),
+        'machine.processes': vi.fn(),
+        'checkout.changed': sink,
+        'session.desktop': vi.fn(),
+      },
     })
     const id = checkoutTopicId(M1, '/repo')
     ingress.onTopicPublish(M2, {
@@ -240,7 +246,12 @@ describe('daemon topic ingress', () => {
     const sink = vi.fn()
     const ingress = createDaemonTopicIngress({
       producers: f.producers,
-      sinks: { 'machine.metrics': sink, 'checkout.changed': vi.fn(), 'machine.processes': vi.fn() },
+      sinks: {
+        'machine.metrics': sink,
+        'checkout.changed': vi.fn(),
+        'machine.processes': vi.fn(),
+        'session.desktop': vi.fn(),
+      },
     })
     const sample = {
       hostname: 'h',
@@ -292,6 +303,7 @@ describe('revocation', () => {
         'machine.processes': {},
         'session.terminalState': {},
         'session.condition': {},
+        'session.desktop': {},
       },
     })
     const sent: ServerMessage[] = []

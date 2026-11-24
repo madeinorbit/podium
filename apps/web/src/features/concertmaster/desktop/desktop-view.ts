@@ -19,7 +19,7 @@ import type {
   DesktopState,
   DesktopTopicPayload,
 } from '@podium/protocol'
-import { action, makeObservable, observable } from 'mobx'
+import { action, observable, observableRef } from 'mobx'
 
 export type DesktopFrame = NonNullable<DesktopTopicPayload['frame']>
 
@@ -32,11 +32,11 @@ export type DesktopPhase = 'loading' | 'stopped' | 'starting' | 'live' | 'unavai
 const BATCH_MAX = 48
 
 export class DesktopView {
-  state: DesktopState | undefined = undefined
-  frame: DesktopFrame | undefined = undefined
+  @observableRef accessor state: DesktopState | undefined = undefined
+  @observableRef accessor frame: DesktopFrame | undefined = undefined
   /** The action in flight from a button ('start', 'stop', 'takeover'…), for its spinner. */
-  busy: string | undefined = undefined
-  error: string | undefined = undefined
+  @observable accessor busy: string | undefined = undefined
+  @observable accessor error: string | undefined = undefined
   private release?: () => void
   private readonly queue: DesktopInputEvent[] = []
   private sending = false
@@ -45,17 +45,7 @@ export class DesktopView {
     private readonly hub: Pick<SocketHub, 'subscribeTopic'>,
     private readonly act: DesktopAct,
     readonly sessionId: string,
-  ) {
-    makeObservable<DesktopView, 'apply' | 'settle'>(this, {
-      state: observable.ref,
-      frame: observable.ref,
-      busy: observable,
-      error: observable,
-      apply: action,
-      settle: action,
-      run: action,
-    })
-  }
+  ) {}
 
   get phase(): DesktopPhase {
     return this.state?.state ?? 'loading'
@@ -78,7 +68,7 @@ export class DesktopView {
     this.queue.length = 0
   }
 
-  private apply(state: TopicState<DesktopTopicPayload>): void {
+  @action private apply(state: TopicState<DesktopTopicPayload>): void {
     if (state.status !== 'value') {
       if (state.status === 'closed') {
         this.state = { state: 'unavailable', reason: `The desktop is ${state.reason}.` }
@@ -93,7 +83,7 @@ export class DesktopView {
     else if (frame && this.frame && frame.cursor !== this.frame.cursor) this.frame = frame
   }
 
-  private settle(result: DesktopActionResult | undefined, error?: string): void {
+  @action private settle(result: DesktopActionResult | undefined, error?: string): void {
     this.busy = undefined
     if (result) {
       this.state = result.desktop
@@ -105,8 +95,7 @@ export class DesktopView {
   /** A button's action: one at a time; its answer is the new state. */
   async run(kind: 'start' | 'stop' | 'takeover' | 'handback'): Promise<void> {
     if (this.busy) return
-    this.busy = kind
-    this.error = undefined
+    this.begin(kind)
     const desktopAction: DesktopAction =
       kind === 'takeover'
         ? { kind: 'takeover', on: true }
@@ -118,6 +107,11 @@ export class DesktopView {
     } catch (error) {
       this.settle(undefined, error instanceof Error ? error.message : String(error))
     }
+  }
+
+  @action private begin(kind: string): void {
+    this.busy = kind
+    this.error = undefined
   }
 
   /** The person's input while they have taken over. */

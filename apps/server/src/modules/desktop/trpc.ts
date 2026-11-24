@@ -1,47 +1,19 @@
 /**
- * `desktop.act` — the person's side of a Concertmaster's desktop (POD-7526):
- * start, stop, take over, hand back, and their input while they have taken
- * over. Only the session's own human (`mayReachSession`); the agent's side is
- * the relay's `desktop.act` arm (`issues/relay-dispatch.ts`).
+ * The `desktop` router's procedures (POD-7526): `desktop.act`, generated from
+ * its plain family (`plain-family.ts`).
  */
 
-import { SessionIdField } from '@podium/model'
-import { DesktopAction, type DesktopActionResult } from '@podium/protocol'
-import { TRPCError } from '@trpc/server'
-import { z } from 'zod'
-import type { Capability } from '../../issue-authz'
-import type { RegistryModules } from '../../relay'
-import { DesktopRefusal } from './service'
+import type { FamilyProcedures } from '../derived-family'
+import { plainFamilyProcedures } from '../plain-command/family'
+import { type DESKTOP_COMMANDS_TRPC, DESKTOP_PLAIN_FAMILY } from './plain-family'
 
-export const DesktopActInput = z.object({ sessionId: SessionIdField, action: DesktopAction })
+const DESKTOP_QUERIES = {} as const
 
-export async function desktopAct(
-  modules: RegistryModules,
-  capability: Capability,
-  input: z.infer<typeof DesktopActInput>,
-): Promise<DesktopActionResult> {
-  const service = modules.desktop
-  if (service === undefined) {
-    throw new TRPCError({ code: 'NOT_FOUND', message: 'Desktop control is not available.' })
-  }
-  try {
-    return await service.person(
-      input.sessionId,
-      input.action,
-      async (sessionId) => await modules.sessions.mayReachSession(capability, sessionId),
-    )
-  } catch (error) {
-    if (error instanceof DesktopRefusal) {
-      throw new TRPCError({
-        code:
-          error.kind === 'not-found'
-            ? 'NOT_FOUND'
-            : error.kind === 'invalid'
-              ? 'BAD_REQUEST'
-              : 'FORBIDDEN',
-        message: error.message,
-      })
-    }
-    throw error
-  }
-}
+export type DesktopProcedures = FamilyProcedures<
+  typeof DESKTOP_COMMANDS_TRPC,
+  typeof DESKTOP_QUERIES
+>
+
+/** `desktop.act`, spread into `router.ts`'s `desktop` router. */
+export const desktopFamilyProcedures = (): DesktopProcedures =>
+  plainFamilyProcedures(DESKTOP_PLAIN_FAMILY, DESKTOP_QUERIES)

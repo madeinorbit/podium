@@ -150,6 +150,13 @@ export {
   credentialsUseOnMyMachinesInput,
 } from './credentials/native-login-contracts'
 export {
+  DESKTOP_CONTRACTS,
+  type DesktopActInput,
+  type DesktopContractName,
+  desktopActContract,
+  desktopActInput,
+} from './desktop/contracts'
+export {
   EFFECT_CONFLICT_RULE,
   EFFECT_CONTRACTS,
   EFFECT_MAX_DEADLINE_MS,

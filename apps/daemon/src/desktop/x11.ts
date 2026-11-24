@@ -272,7 +272,7 @@ export class Body {
 export class X11Connection {
   private seq = 0
   private readonly pending: Pending[] = []
-  private buffer = Buffer.alloc(0)
+  private buffer: Buffer = Buffer.alloc(0)
   private closed = false
   private nextId = 0
   private readonly closeListeners = new Set<(error?: Error) => void>()

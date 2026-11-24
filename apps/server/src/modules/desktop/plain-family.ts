@@ -1,0 +1,68 @@
+/**
+ * `desktop.act` on the plain path, declared (POD-7526): the person's side of a
+ * Concertmaster's desktop:
+ * start, stop, take over, hand back, and their input while they have taken
+ * over. On the plain command path (ADR 12 D8): it asks the session's daemon
+ * and writes nothing synced. The gate is the session's own person
+ * (`mayReachSession`), checked in the service on every call. The agent's side
+ * is the relay's `desktop.act` arm (`issues/relay-dispatch.ts`).
+ */
+
+import { DESKTOP_CONTRACTS, type DesktopActInput } from '@podium/commands'
+import type { DesktopActionResult } from '@podium/protocol'
+import { TRPCError } from '@trpc/server'
+import type { CommandPrincipal } from '../../command-principal'
+import type { RegistryModules } from '../../relay'
+import { definePlainFamily } from '../plain-command/declare'
+import { DesktopRefusal } from './service'
+
+interface DesktopState {
+  readonly modules: RegistryModules
+  readonly principal?: CommandPrincipal
+}
+
+async function act(state: DesktopState, input: DesktopActInput): Promise<DesktopActionResult> {
+  const service = state.modules.desktop
+  const principal = state.principal
+  if (service === undefined) {
+    throw new TRPCError({ code: 'NOT_FOUND', message: 'Desktop control is not available.' })
+  }
+  if (principal === undefined || principal.kind !== 'user') {
+    throw new TRPCError({ code: 'FORBIDDEN', message: 'Only a person drives a desktop from here.' })
+  }
+  try {
+    return await service.person(
+      input.sessionId,
+      input.action,
+      async (sessionId) =>
+        await state.modules.sessions.mayReachSession(principal.capability, sessionId),
+    )
+  } catch (error) {
+    if (error instanceof DesktopRefusal) {
+      throw new TRPCError({
+        code:
+          error.kind === 'not-found'
+            ? 'NOT_FOUND'
+            : error.kind === 'invalid'
+              ? 'BAD_REQUEST'
+              : 'FORBIDDEN',
+        message: error.message,
+      })
+    }
+    throw error
+  }
+}
+
+export const DESKTOP_COMMANDS_TRPC = {
+  act: { contract: DESKTOP_CONTRACTS.act, handler: act },
+} as const
+
+/** The desktop writes on the plain path: their declaration. */
+export const DESKTOP_PLAIN_FAMILY = definePlainFamily({
+  family: 'desktop',
+  service: (state, principal): DesktopState => ({
+    modules: state.modules,
+    ...(principal ? { principal } : {}),
+  }),
+  commands: DESKTOP_COMMANDS_TRPC,
+})

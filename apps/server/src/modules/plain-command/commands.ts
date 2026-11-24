@@ -17,6 +17,7 @@ import { HARNESS_INSTALL_FAMILY } from '../machines/install-actions'
 
 import { CLOUD_PLAIN_FAMILY } from '../cloud/plain-family'
 import { CREDENTIALS_PLAIN_FAMILY } from '../credentials/plain-family'
+import { DESKTOP_PLAIN_FAMILY } from '../desktop/plain-family'
 import { FLEET_PLAIN_REGISTRATIONS } from '../fleet/plain-family'
 import { HOST_PLAIN_FAMILY } from '../hosts/plain-family'
 import {
@@ -41,6 +42,7 @@ const registrations = (): readonly PlainRegistration[] => [
   ...plainFamilyRegistrations(AUTH_PLAIN_FAMILY),
   ...plainFamilyRegistrations(HARNESS_INSTALL_FAMILY),
   ...plainFamilyRegistrations(CLOUD_PLAIN_FAMILY),
+  ...plainFamilyRegistrations(DESKTOP_PLAIN_FAMILY),
   ...FLEET_PLAIN_REGISTRATIONS,
   ...plainFamilyRegistrations(HOST_PLAIN_FAMILY),
   ...LOCK_PLAIN_REGISTRATIONS,
