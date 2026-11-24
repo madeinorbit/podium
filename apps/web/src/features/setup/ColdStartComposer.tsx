@@ -33,7 +33,6 @@ import {
   agentControlHelp,
   launchAgentKind,
   machineViewsFromWire,
-  sessionInterfaceHelp,
 } from '@podium/client-core/values'
 import { asIssueId, asMutationId, asSessionId } from '@podium/model'
 import {
@@ -81,11 +80,7 @@ import { EffortPicker, ModelPicker } from '@/lib/ModelEffortPicker'
 import { modChord } from '@/lib/mod-chord'
 import { useMyCodingHarness } from '@/lib/my-preferences'
 import { PropertyMenu } from '@/lib/PropertyMenu'
-import {
-  headlessRuntimeDrivers,
-  runtimeDriverLabel,
-  terminalRuntimeDriver,
-} from '@/lib/runtime-driver-options'
+import { headlessRuntimeDrivers, terminalRuntimeDriver } from '@/lib/runtime-driver-options'
 import { useFeature } from '@/lib/use-feature'
 import { useModelCatalog } from '@/lib/use-model-catalog'
 import { useNativeDraftText } from '@/lib/use-native-draft-text'
@@ -99,6 +94,8 @@ import {
   serializeFirstTaskDraft,
   withoutCreateReservation,
 } from './first-task-draft'
+import { RunModeMenu } from './RunModeMenu'
+import { type RunMode, runModeChoice } from './run-mode'
 import { SetupError } from './SetupFeedback'
 
 function repoLabel(repo: { path: string; name?: string }): string {
@@ -206,8 +203,7 @@ export function ColdStartComposer({
   const agentSetting = useMyCodingHarness()
   const [busy, setBusy] = useState(false)
   const runtimeDriversEnabled = useFeature('runtime-drivers')
-  const HEADED_DRIVER = 'headed'
-  const [pickedDriverId, setPickedDriverId] = useState<string>()
+  const [pickedRunMode, setPickedRunMode] = useState<RunMode>()
   // Durable launch failures belong to the draft, not component lifetime. The
   // recovery composer can mount one microtask before the outcome writes its
   // error; reading the subscribed draft lets that late value appear. Local
@@ -293,17 +289,23 @@ export function ColdStartComposer({
   const availableHeadedDriver = runtimeDriversEnabled
     ? terminalRuntimeDriver(selectedMachine, agent)
     : undefined
-  const availableHeadlessDrivers =
+  // CHAT OR CLI (POD-7516). One Chat driver per harness: the first headless
+  // driver the machine reports. The default follows inventory updates until the
+  // person picks a way to run.
+  const chatDriver =
     runtimeDriversEnabled && selectedMachine
-      ? headlessRuntimeDrivers(selectedMachine, agent).filter(
-          (driver) => agentLoginCondition(selectedMachine, driver.harness) !== 'logged-out',
-        )
-      : []
-  // The default follows inventory updates until the person picks a driver.
-  const driverChoice = runtimeDriversEnabled
-    ? (pickedDriverId ?? availableHeadlessDrivers[0]?.id ?? HEADED_DRIVER)
-    : HEADED_DRIVER
-  const headedLaunch = driverChoice === HEADED_DRIVER
+      ? headlessRuntimeDrivers(selectedMachine, agent)[0]
+      : undefined
+  const runMode = runModeChoice({
+    chatDriverId: chatDriver?.id,
+    chatSignedOut:
+      selectedMachine !== undefined &&
+      chatDriver !== undefined &&
+      agentLoginCondition(selectedMachine, chatDriver.harness) === 'logged-out',
+    cliAvailable: availableHeadedDriver !== undefined,
+    picked: pickedRunMode,
+  })
+  const headedLaunch = runMode.mode === 'cli'
   /**
    * SIGNED OUT IS NOT A DEAD END FOR A HEADED LAUNCH (POD-3911).
    *
@@ -316,10 +318,7 @@ export function ColdStartComposer({
   const ready = agentCanLaunch(readiness, { headed: headedLaunch })
   const signInFirst = ready && readiness.state === 'logged-out'
   // Omitting the override lets the daemon bind the harness's terminal driver.
-  const requestedDriverId = headedLaunch
-    ? undefined
-    : availableHeadlessDrivers.find((driver) => driver.id === driverChoice)?.id
-  const driverUnavailable = !headedLaunch && requestedDriverId === undefined
+  const requestedDriverId = runMode.driverId
   // THE CREDENTIAL (credential management §9): the default for this harness,
   // or what the person picked for this harness on this machine. Sent as shown;
   // nothing is sent until the list has loaded, and the server applies the default.
@@ -786,7 +785,7 @@ export function ColdStartComposer({
     !selectedMachine ||
     machineDenied ||
     !ready ||
-    driverUnavailable ||
+    runMode.unavailable ||
     // The promptless path has no way to deliver uploaded files to the agent.
     (!draft.pendingIssueId && !hasPrompt && attachments.attachments.length > 0)
 
@@ -985,7 +984,7 @@ export function ColdStartComposer({
                   selectedValue={agent}
                   onSelect={(nextAgent) => {
                     const kind = issueAgentKind(nextAgent) ?? agent
-                    if (kind !== agent) setPickedDriverId(undefined)
+                    if (kind !== agent) setPickedRunMode(undefined)
                     setDraft(
                       withoutCreateReservation({
                         ...draft,
@@ -1029,6 +1028,22 @@ export function ColdStartComposer({
                   }
                 />
               </span>
+              {/* HOW THE AGENT RUNS (POD-7516), next to the harness it qualifies. */}
+              {runMode.offered ? (
+                <RunModeMenu
+                  mode={runMode.mode}
+                  harness={issueAgentLabel(agent)}
+                  machine={selectedMachine?.name}
+                  chatBlocked={runMode.chatBlocked}
+                  onSelect={setPickedRunMode}
+                  className={chip}
+                />
+              ) : null}
+              {runMode.unavailable && (
+                <span role="status" className="px-1 text-[11px] text-text-dim">
+                  Chat is not available here. Pick CLI to start.
+                </span>
+              )}
               <PropertyMenu
                 typeahead
                 trigger={
@@ -1060,39 +1075,6 @@ export function ColdStartComposer({
                   className={chip}
                 />
               ) : null}
-              {runtimeDriversEnabled &&
-              (availableHeadedDriver !== undefined || availableHeadlessDrivers.length > 0) ? (
-                <PropertyMenu
-                  typeahead
-                  trigger={
-                    <HelpButton
-                      type="button"
-                      data-pressable
-                      aria-label="Session interface"
-                      help={sessionInterfaceHelp(headedLaunch)}
-                      className={chip}
-                    >
-                      {driverChoice === HEADED_DRIVER ? 'Headed' : runtimeDriverLabel(driverChoice)}
-                    </HelpButton>
-                  }
-                  options={[
-                    ...(availableHeadedDriver ? [{ value: HEADED_DRIVER, label: 'Headed' }] : []),
-                    ...availableHeadlessDrivers.map((driver) => ({
-                      value: driver.id,
-                      label: runtimeDriverLabel(driver.id),
-                      group: 'Headless drivers',
-                    })),
-                  ]}
-                  selectedValue={driverChoice}
-                  placeholder="Choose a driver…"
-                  onSelect={setPickedDriverId}
-                />
-              ) : null}
-              {driverUnavailable && (
-                <span role="status" className="px-1 text-[11px] text-danger">
-                  This session interface is unavailable. Choose another interface to start.
-                </span>
-              )}
               <button
                 type="button"
                 data-pressable
