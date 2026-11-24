@@ -164,6 +164,12 @@ export const RELAY_ARMS: Readonly<Record<string, RelayArm>> = {
   'concertmaster.resolve': entry('concertmaster.resolve'),
   'concertmaster.retract': entry('concertmaster.retract'),
   'concertmaster.list': READ,
+  // A Concertmaster's desktop (POD-7526): the calling session's own desktop on
+  // its machine. Nothing synced: each call is a request to that daemon.
+  'desktop.act': {
+    kind: 'not-synced',
+    reason: "drives the calling session's desktop on its machine; stores nothing",
+  },
   // The human's own issue pin, from `podium issue update --pinned` (POD-6692).
   // Reached only inside a `sync.submit` envelope: there is no direct arm.
   'records.pin.create': entry('records.pin.create'),

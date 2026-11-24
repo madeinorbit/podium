@@ -149,6 +149,7 @@ import {
   restartAfterGrant,
 } from './convergence'
 import type { DaemonOptions } from './daemon-options'
+import { DesktopManager } from './desktop/manager'
 import { createDiscoveryLoop, DEFAULT_DISCOVERY_SCAN_INTERVAL_MS } from './discovery-loop'
 import { noDurableBackendDiagnostic, selectDurableBackend } from './durable-backend'
 import { createFrameGuard, type FrameGuard } from './frame-guards'
@@ -1205,6 +1206,17 @@ export async function createDaemonHostRuntime(args: {
 
   // THE ONE WATCH REGISTRY (ADR 7 Amendment 2 D22). Producers register below.
   const topicWatches = new TopicWatchRegistry()
+  // Concertmaster desktops (POD-7526): none at boot; each starts on demand.
+  // Their processes carry the session's ownership stamps, so the session
+  // reaper takes them with the session.
+  const desktops = new DesktopManager({
+    send,
+    env: (sessionId) => ({
+      PODIUM_SESSION_ID: sessionId,
+      ...(instance.instanceUuid ? { PODIUM_INSTANCE_UUID: instance.instanceUuid } : {}),
+    }),
+  })
+  desktops.registerTopic(topicWatches)
   registerCheckoutWatch({ machineId, watches: topicWatches, send })
   registerProcessesWatch({
     machineId,
@@ -1256,6 +1268,7 @@ export async function createDaemonHostRuntime(args: {
     agentRelayEndpointFor: (sessionId) => agentRelay.endpointFor(sessionId),
     agentRelayHub,
     browserOpen,
+    desktops,
     workerClient,
     refreshAndPublishConversations: (full) => discoveryLoop.refreshAndPublishConversations(full),
     // The ACCOUNT's quota (POD-6534, F08): the credential home, with the
@@ -2234,6 +2247,7 @@ export async function createDaemonHostRuntime(args: {
     disposed = true
     if (recoveryRetry) clearTimeout(recoveryRetry)
     observers.stopAllTails()
+    await desktops.stopAll().catch(() => {})
     logForwarding.dispose()
     await ingest.close()
     await agentRelay.close()

@@ -1,5 +1,6 @@
 import { handleCredentialExport, handleCredentialInstall } from '@podium/harness/inventory'
 import { createLogger } from '@podium/logger'
+import type { DesktopResultMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { resolveManagementCredentialHome } from '../harness-management.js'
 import { conversationHandlers } from '../homes/conversation'
@@ -160,6 +161,21 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...shippingHandlers,
   ...uninstallHandlers,
   agentRelayResult: (ctx, msg) => ctx.agentRelayHub.onResult(msg),
+  // A Concertmaster's desktop (POD-7526): always answered, so the server never
+  // waits for its timeout.
+  desktopRequest: (ctx, msg) => {
+    const reply = (result: Omit<DesktopResultMessage, 'type' | 'requestId'>) =>
+      ctx.send({ type: 'desktopResult', requestId: msg.requestId, ...result })
+    if (!ctx.desktops) {
+      reply({
+        ok: false,
+        error: 'This daemon runs no desktops.',
+        desktop: { state: 'unavailable', reason: 'This daemon runs no desktops.' },
+      })
+      return
+    }
+    void ctx.desktops.handle(msg.sessionId, msg.action, msg.cwd).then(reply)
+  },
   // A live session's credential again after a reconnect (credential
   // management §8): memory only. A start that waited for it goes on now.
   sessionAccessRefresh: (ctx, msg) => ctx.access.remember(msg.sessionId, msg.access),

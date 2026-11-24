@@ -50,6 +50,7 @@ import { cloudFamilyProcedures } from './modules/cloud/trpc'
 import { conversationFamilyProcedures } from './modules/conversations/trpc'
 import { credentialFamilyProcedures } from './modules/credentials/trpc'
 import { familyState, queryProcedures } from './modules/derived-family'
+import { desktopFamilyProcedures } from './modules/desktop/trpc'
 import { fileFamilyProcedures } from './modules/files/trpc'
 import { REPO_QUERIES } from './modules/fleet/queries'
 import { hostFamilyProcedures } from './modules/hosts/trpc'
@@ -282,6 +283,11 @@ export const appRouter = t.router({
    * tRPC caller.
    */
   cloud: t.router(cloudFamilyProcedures()),
+  /**
+   * A Concertmaster's desktop, the person's side (POD-7526): start, stop, take
+   * over and input. The live screen is the `session.desktop` topic.
+   */
+  desktop: t.router(desktopFamilyProcedures()),
   sessions: t.router({
     // WRITES — THE DERIVED SURFACE (POD-382). create · resume · kill · handoff ·
     // continue · sendText · answerAskUserQuestion · resumeAndSend · hibernate ·

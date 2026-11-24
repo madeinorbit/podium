@@ -14,7 +14,7 @@
  *  3. WORKING ON: the work it has handed out, a flight deck cut down to one
  *     line per task (its state word, its title, whether an agent is on it).
  *  4. DESKTOP: the Linux desktop it controls, which the person can watch and
- *     take over (POD-7526 fills this section).
+ *     take over (POD-7526).
  *
  * Everything here is read from records the device already syncs; the panel
  * holds the session's conversation while it is shown.
@@ -30,9 +30,10 @@ import { chatActivity } from '@podium/client-core/values'
 import type { SessionId } from '@podium/model/browser'
 import { TASK_WORD_LABEL, type TaskWord } from '@podium/model/browser'
 import type { SyncSubmitTransport } from '@podium/protocol'
-import { Monitor, Music2 } from 'lucide-react'
+import { Music2 } from 'lucide-react'
 import { type JSX, type ReactNode, useState } from 'react'
 import { cn } from '@/lib/utils'
+import { ConcertmasterDesktopSection } from '../desktop/ConcertmasterDesktopSection'
 import { ConcertmasterNeedsYou } from './ConcertmasterNeedsYou'
 
 /** One section: a quiet label, an optional count, and its body. */
@@ -254,16 +255,20 @@ const WorkingOn = observer(function WorkingOn({
   )
 })
 
-/** DESKTOP: the desktop it controls. Desktop control (POD-7526) fills it. */
-function Desktop(): JSX.Element {
+/** DESKTOP: the Linux desktop it controls, live, which the person can take
+ *  over (POD-7526). */
+function Desktop({
+  pool,
+  transport,
+  sessionId,
+}: {
+  pool: MobxPool
+  transport: SyncSubmitTransport
+  sessionId: SessionId
+}): JSX.Element {
   return (
     <Section title="Desktop" testId="concertmaster-dock-desktop">
-      <div className="cm-desktop-empty">
-        <Monitor size={16} strokeWidth={1.6} aria-hidden="true" />
-        <p className="cm-dock-empty m-0">
-          No desktop yet. When your Concertmaster opens one, you watch it here and can take over.
-        </p>
-      </div>
+      <ConcertmasterDesktopSection pool={pool} transport={transport} sessionId={sessionId} />
     </Section>
   )
 }
@@ -294,7 +299,7 @@ export const ConcertmasterDock = observer(function ConcertmasterDock({
       <Now pool={pool} sessionId={sessionId} />
       <ConcertmasterNeedsYou pool={pool} transport={transport} sessionId={sessionId} />
       <WorkingOn pool={pool} sessionId={sessionId} onOpenIssue={onOpenIssue} />
-      <Desktop />
+      <Desktop pool={pool} transport={transport} sessionId={sessionId} />
     </div>
   )
 })

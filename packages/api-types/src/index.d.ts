@@ -1894,6 +1894,80 @@ type Input_credentials_useOnMyMachines = {
     fingerprint: string;
     harness: "antigravity" | "claude-code" | "codex" | "cursor" | "grok" | "opencode" | "pi";
 };
+type Input_desktop_act = {
+    action: {
+        amount?: number | undefined;
+        direction: "down" | "left" | "right" | "up";
+        kind: "scroll";
+        x: number;
+        y: number;
+    } | {
+        button?: "left" | "middle" | "right" | undefined;
+        count?: number | undefined;
+        kind: "click";
+        modifiers?: string | undefined;
+        x: number;
+        y: number;
+    } | {
+        button?: "left" | "middle" | "right" | undefined;
+        fromX: number;
+        fromY: number;
+        kind: "drag";
+        toX: number;
+        toY: number;
+    } | {
+        command: string;
+        kind: "open";
+    } | {
+        events: ({
+            button: number;
+            down: boolean;
+            type: "button";
+            x: number;
+            y: number;
+        } | {
+            down: boolean;
+            key: string;
+            type: "key";
+        } | {
+            dx: number;
+            dy: number;
+            type: "wheel";
+            x: number;
+            y: number;
+        } | {
+            type: "move";
+            x: number;
+            y: number;
+        })[];
+        kind: "input";
+    } | {
+        keys: string;
+        kind: "key";
+        repeat?: number | undefined;
+    } | {
+        kind: "cursor";
+    } | {
+        kind: "move";
+        x: number;
+        y: number;
+    } | {
+        kind: "screenshot";
+    } | {
+        kind: "start";
+    } | {
+        kind: "status";
+    } | {
+        kind: "stop";
+    } | {
+        kind: "takeover";
+        on: boolean;
+    } | {
+        kind: "type";
+        text: string;
+    };
+    sessionId: string;
+};
 type Input_files_read = ({
     artifactId: string;
     issueId: string;
@@ -7647,6 +7721,13 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 enabled: boolean;
                 ok: true;
             };
+            meta: unknown;
+        }>;
+    };
+    "desktop": {
+        "act": TRPC.TRPCMutationProcedure<{
+            input: Input_desktop_act;
+            output: Protocol.DesktopActionResult;
             meta: unknown;
         }>;
     };

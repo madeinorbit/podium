@@ -53,6 +53,7 @@ import { userClientPrincipal } from '../gateway/client-principal'
 import { type ClientConn, ClientRegistry } from '../gateway/client-registry'
 import { createDaemonTopicIngress } from '../gateway/topic-ingress'
 import { daemonTopicProducer, type TopicProducers, TopicRouting } from '../gateway/topic-routing'
+import { DesktopTopic } from '../modules/desktop/topic'
 import { MachineConditionTopic } from '../modules/machines/condition-topic'
 import { AccountQuotaTopic, AccountUsageTopic } from '../modules/quota-history/quota-topic'
 import { type SessionLiveKind, SessionLiveTopics } from '../modules/sessions/live-topics'
@@ -99,6 +100,21 @@ export const hostSample = (n: number): HostMetricsWire => ({
  * watch: it survives a link loss (reporting nothing while no link is up) and
  * stops only with the process.
  */
+/** A desktop frame per host sample: each sample is a new screen. */
+const desktopSample = (
+  sample: HostMetricsWire,
+): import('@podium/protocol').DesktopTopicPayload => ({
+  state: 'live',
+  width: 1280,
+  height: 800,
+  frame: {
+    seq: sample.memory.totalBytes - sample.memory.availableBytes,
+    width: 1280,
+    height: 800,
+    png: `frame-${sample.memory.availableBytes}`,
+  },
+})
+
 export class FakeDaemon {
   connected = false
   /** Every topicWatch the server sent, in order. */
@@ -463,7 +479,23 @@ export async function createTopicWorld(
     stop: (id) => sessionLive.stop(kind, asSessionId(id)),
     snapshot: (id) => sessionLive.snapshot(kind, asSessionId(id)),
   })
+  // POD-7526: a session's desktop, produced by the session's machine.
+  const desktopTopic = new DesktopTopic({
+    machineOf: (id) => (id === SESSION || id === OTHER_SESSION ? MACHINE : undefined),
+    online: () => daemon.connected,
+    supports: () => daemon.topics,
+    send: (_machine, frame) => daemon.receive(frame),
+    publish: (id, value) => topics.publish('session.desktop', id, value),
+  })
   const producers: TopicProducers = {
+    // A class producer: its methods live on the prototype, which `counted`'s
+    // spread would drop, so the table names each one.
+    'session.desktop': counted('session.desktop', {
+      start: (id) => desktopTopic.start(id),
+      stop: (id) => desktopTopic.stop(id),
+      snapshot: (id) => desktopTopic.snapshot(id),
+      machineOf: (id) => desktopTopic.machineOf(id),
+    }),
     'session.terminalState': counted(
       'session.terminalState',
       sessionProducer('session.terminalState'),
@@ -534,6 +566,8 @@ export async function createTopicWorld(
     sinks: {
       'checkout.changed': (_machine, payload, id) =>
         topics.publish('checkout.changed', id, payload),
+      'session.desktop': (_machine, payload, id) =>
+        desktopTopic.receive(id, payload as import('@podium/protocol').DesktopTopicPayload),
       'machine.processes': (_machine, payload, id) => {
         const value = { breakdown: payload as import('@podium/protocol').HostMemoryBreakdown }
         latestProcesses.set(id, value)
@@ -555,7 +589,9 @@ export async function createTopicWorld(
               ? null
               : parseTopicKey(key ?? '')?.kind === 'machine.processes'
                 ? { ...sample, supported: true, agents: [], projects: [], otherBytes: 0 }
-                : sample,
+                : parseTopicKey(key ?? '')?.kind === 'session.desktop'
+                  ? desktopSample(sample)
+                  : sample,
         })
       } else {
         // The pre-topics `hostMetrics` frame: the same sink, the old envelope.

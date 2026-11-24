@@ -132,6 +132,7 @@ const HELP_DELEGATED = new Set([
   'mail',
   'offer',
   'concertmaster',
+  'desktop',
   'agent',
   'workflow',
   'telemetry',
@@ -266,6 +267,7 @@ export type LaunchPlan =
   | { kind: 'mail'; args: string[] }
   | { kind: 'offer'; args: string[] }
   | { kind: 'concertmaster'; args: string[] }
+  | { kind: 'desktop'; args: string[] }
   | { kind: 'agent'; args: string[] }
   | { kind: 'auth'; args: string[] }
   | { kind: 'worktree'; args: string[] }
@@ -866,6 +868,7 @@ export function resolvePlan(
   if (argv[0] === 'mail') return { kind: 'mail', args: argv.slice(1) }
   if (argv[0] === 'offer') return { kind: 'offer', args: argv.slice(1) }
   if (argv[0] === 'concertmaster') return { kind: 'concertmaster', args: argv.slice(1) }
+  if (argv[0] === 'desktop') return { kind: 'desktop', args: argv.slice(1) }
   if (argv[0] === 'agent') return { kind: 'agent', args: argv.slice(1) }
   if (argv[0] === 'auth') return { kind: 'auth', args: argv.slice(1) }
   if (argv[0] === 'worktree') return { kind: 'worktree', args: argv.slice(1) }
@@ -1078,7 +1081,10 @@ export function helpText(enabledFeatures: ReadonlySet<FeatureId> = new Set()): s
     '                        Request a one-off session wake (agent sessions only)',
     '  mail <command>        Send/read/reply to agent messages (unified substrate)',
     ...(enabledFeatures.has('concertmaster')
-      ? ['  concertmaster <command>  A Concertmaster session: say to its person, keep its asks']
+      ? [
+          '  concertmaster <command>  A Concertmaster session: say to its person, keep its asks',
+          '  desktop <command>     A Concertmaster session: its Linux desktop (screenshot, click, type)',
+        ]
       : []),
     '  agent <command>       Spawn cross-harness subagents; bounded await on a child',
     '  profile <command>     Named agent setups (harness, model, effort, instructions)',
@@ -2356,6 +2362,12 @@ export async function main(
     case 'concertmaster': {
       const { concertmasterCliMain } = await import('./concertmaster-cli')
       await concertmasterCliMain(plan.args)
+      return
+    }
+    // `podium desktop <command>`: a Concertmaster session's own desktop (POD-7526).
+    case 'desktop': {
+      const { desktopCliMain } = await import('./desktop-cli')
+      await desktopCliMain(plan.args)
       return
     }
     case 'mail': {

@@ -9,6 +9,7 @@ import {
   CAP_CONVERSATION_PREPARE,
   CAP_CREDENTIAL_IDENTITY_GUARD,
   CAP_DAEMON_GEOMETRY_APPLIED,
+  CAP_DESKTOP_V1,
   CAP_HARNESS_HOMES,
   CAP_HARNESS_HOMES_GROK,
   CAP_HARNESS_HOMES_PI,
@@ -1158,6 +1159,8 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         CAP_HARNESS_INSTALLS,
         // POD-7471: this daemon reports install progress and cancels a running install.
         CAP_HARNESS_INSTALL_CANCEL,
+        // POD-7526: this daemon runs Concertmaster desktops and answers `desktopRequest`.
+        CAP_DESKTOP_V1,
         // Credential management §9: this daemon places a conversation for
         // another credential's home before a resume (`conversationPrepareRequest`).
         CAP_CONVERSATION_PREPARE,

@@ -37,6 +37,7 @@ import * as conversation from '../messages/conversation'
 import * as credentials from '../messages/credentials'
 import * as daemon from '../messages/daemon'
 import * as daemonHandshake from '../messages/daemon-handshake'
+import * as desktop from '../messages/desktop'
 import * as discovery from '../messages/discovery'
 import * as dispatch from '../messages/dispatch'
 import * as feed from '../messages/feed'
@@ -81,6 +82,7 @@ const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, un
   ['model', model],
   ['binary-envelope', binaryEnvelope],
   ['browser-open', browserOpen],
+  ['desktop', desktop],
   ['client', client],
   ['codex', codex],
   ['control', control],

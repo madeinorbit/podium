@@ -45,8 +45,10 @@ import type {
 } from '@podium/protocol'
 import {
   CAP_CHECKOUT_CHANGED_V1,
+  CAP_DESKTOP_V1,
   CAP_MACHINE_PROCESSES_V1,
   CAP_TOPICS_V1,
+  type DesktopTopicPayload,
   formatIssueRef,
   type HostMemoryBreakdown,
   parseCheckoutTopicId,
@@ -150,6 +152,8 @@ import { NativeLoginService } from './modules/credentials/native-login'
 import { Placements } from './modules/credentials/placements'
 import { HomeSignInService } from './modules/credentials/sign-in'
 import { DaemonRequestBroker } from './modules/daemon-request'
+import { DesktopService } from './modules/desktop/service'
+import { DesktopTopic } from './modules/desktop/topic'
 import { awaitEffectSettled } from './modules/effects/await'
 import { makeEffectFeedCapture } from './modules/effects/feed'
 import { EffectExecutorRegistry } from './modules/effects/registry'
@@ -608,6 +612,8 @@ export interface RegistryModules {
    * without it is a server with no Concertmasters, not a broken one.
    */
   concertmaster?: ConcertmasterService
+  /** Concertmaster desktops (POD-7526); optional for the reason `concertmaster` gives. */
+  desktop?: DesktopService
   issues: IssueService
   /** Named agent setups (POD-6107): the library and the launch resolver. */
   agentProfiles: AgentProfileService
@@ -1536,6 +1542,13 @@ export class SessionRegistry {
       publish: (id, value) => this.bus.emit('machine.processesChanged', { id, value }),
       onError: (err) => log.warn('process topic failed', { err }),
     })
+    const desktopTopic = new DesktopTopic({
+      machineOf: (id) => liveSessions.get(asSessionId(id))?.machineId,
+      online: (machineId) => machines.hasDaemon(machineId),
+      supports: (machineId) => machines.daemonSupports(machineId, CAP_DESKTOP_V1),
+      send: (machineId, frame) => machines.toMachine(machineId, frame),
+      publish: (id, value) => topics.publish('session.desktop', id, value),
+    })
     const topicProducers: TopicProducers = {
       'machine.condition': { snapshot: (id) => machineConditions.snapshot(asMachineId(id)) },
       'machine.metrics': daemonTopicProducer({
@@ -1566,6 +1579,9 @@ export class SessionRegistry {
       },
       'session.terminalState': sessionLiveProducer('session.terminalState'),
       'session.condition': sessionLiveProducer('session.condition'),
+      // A Concertmaster's desktop (POD-7526): produced by the live session's
+      // machine while someone watches.
+      'session.desktop': desktopTopic,
       'account.events': {},
     }
     const topics: TopicRouting = new TopicRouting({
@@ -3498,6 +3514,20 @@ export class SessionRegistry {
       send: async (writer, from, input) => await messagesSvc.send(writer, from, input),
       message: async (id) => await messagesSvc.message(id),
     })
+    // A Concertmaster's desktop (POD-7526): who may act on it, routed to the
+    // live session's machine.
+    const desktop = new DesktopService({
+      enabled: () => featureEnabled('concertmaster'),
+      isConcertmaster: async (sessionId) => await concertmaster.isConcertmaster(sessionId),
+      live: (sessionId) => {
+        const session = liveSessions.get(sessionId)
+        return session
+          ? { sessionId: session.sessionId, machineId: session.machineId, cwd: session.cwd }
+          : undefined
+      },
+      supports: (machineId) => machines.daemonSupports(machineId, CAP_DESKTOP_V1),
+      run: async (session, action) => await rpc.desktop(session, action),
+    })
     // A person's message joins that conversation once its delivery is
     // confirmed, after the delivery's commit and never inside it.
     this.concertmasterDelivered = new DeliveredMessageWatch({
@@ -5229,6 +5259,7 @@ export class SessionRegistry {
       notify,
       notices,
       concertmaster,
+      desktop,
       issues,
       agentProfiles,
       shipping,
@@ -5756,6 +5787,8 @@ export class SessionRegistry {
               topics.publish('checkout.changed', id, payload),
             'machine.processes': (_machine, payload, id) =>
               processTopic.receive(id, payload as HostMemoryBreakdown),
+            'session.desktop': (_machine, payload, id) =>
+              desktopTopic.receive(id, payload as DesktopTopicPayload),
             'machine.metrics': (machineId, payload) => {
               const sample = payload as import('@podium/model').HostMetricsWire
               void Promise.resolve(hosts.onHostMetrics(machineId, sample)).catch((err: unknown) => {

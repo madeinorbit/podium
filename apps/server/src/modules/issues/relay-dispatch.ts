@@ -42,7 +42,7 @@ import {
   type SessionMeta,
   spawnedByParentSessionId,
 } from '@podium/model'
-import { SyncSubmitInput, sessionTitleRule } from '@podium/protocol'
+import { DesktopAction, SyncSubmitInput, sessionTitleRule } from '@podium/protocol'
 import { resolvePrincipalAsync } from '../../command-principal'
 import type { getFeatureStates, isFeatureEnabled } from '../../features'
 import { type Capability, checkIssueAccess } from '../../issue-authz'
@@ -54,6 +54,7 @@ import {
   ConcertmasterRefusal,
   CONCERTMASTER_NOT_SERVED as NOT_SERVED,
 } from '../concertmaster/service'
+import { DesktopRefusal } from '../desktop/service'
 import type { LockCommandDispatcher } from '../lock/registry'
 import type { MessageGate } from '../messages/gate'
 import {
@@ -378,6 +379,26 @@ export function makeAgentRelayDispatch(
       } catch (error) {
         // The service's refusal reaches the agent in its own sentence.
         if (error instanceof ConcertmasterRefusal) throw new Error(error.message)
+        throw error
+      }
+    }
+    // A Concertmaster's desktop (POD-7526): `podium desktop …` acts on the
+    // CALLING session's desktop, never one named in the input.
+    if (router === 'desktop') {
+      if (proc !== 'act') return NO_SUCH_PROCEDURE
+      const actor = capability.actorSessionId
+      if (!actor) throw new Error('`podium desktop` is only callable by an agent session')
+      const service = modules().desktop
+      if (service === undefined) throw new Error('Desktop control is not available on this server.')
+      const parsed = DesktopAction.safeParse((input as { action?: unknown } | undefined)?.action)
+      if (!parsed.success) {
+        throw new Error(`invalid desktop action: ${parsed.error.issues[0]?.message ?? 'malformed'}`)
+      }
+      try {
+        return await service.agent(actor, parsed.data)
+      } catch (error) {
+        // The service's refusal reaches the agent in its own sentence.
+        if (error instanceof DesktopRefusal) throw new Error(error.message)
         throw error
       }
     }

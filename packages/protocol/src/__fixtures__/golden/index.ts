@@ -10,6 +10,7 @@ import conversation from './conversation.json' with { type: 'json' }
 import credentials from './credentials.json' with { type: 'json' }
 import daemon from './daemon.json' with { type: 'json' }
 import daemonHandshake from './daemon-handshake.json' with { type: 'json' }
+import desktop from './desktop.json' with { type: 'json' }
 import discovery from './discovery.json' with { type: 'json' }
 import featureState from './feature-state.json' with { type: 'json' }
 import feed from './feed.json' with { type: 'json' }
@@ -58,6 +59,7 @@ export const GOLDEN: Record<string, unknown> = {
   credentials: credentials,
   daemon: daemon,
   'daemon-handshake': daemonHandshake,
+  desktop: desktop,
   discovery: discovery,
   'feature-state': featureState,
   feed: feed,
