@@ -155,6 +155,20 @@ describe('normalized context measurements', () => {
     expect(ports.query).toHaveBeenCalledTimes(1)
   })
 
+  it('visibly qualifies occupancy when its accuracy differs from the percentage', async () => {
+    fixture.publish({
+      ...measured,
+      occupancy: { ...measured.occupancy, usedTokens: quantity(84_000, 'estimated') },
+    })
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    const used = within(panel).getByText('Used tokens', { selector: 'dt' }).parentElement
+    if (!used) throw new Error('Missing used token row')
+    expect(within(used).getByText('(estimated)').className).not.toContain('sr-only')
+    expect(rowText(panel, 'Usage')).toContain('42% (reported)')
+    expect(rowText(panel, 'Used tokens')).toContain('84,000 (estimated)')
+  })
+
   it('groups shared request accuracy while retaining inclusive subsets and measured zero', async () => {
     fixture.publish(contextStates.redesign)
     render(<ContextUsageIndicator session={fixture.session} />)

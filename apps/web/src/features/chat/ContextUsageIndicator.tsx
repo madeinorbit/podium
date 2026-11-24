@@ -426,6 +426,7 @@ const ContextSummary = observer(function ContextSummary({ session }: { session: 
   const percent = session.contextPercent
   const accuracy =
     occupancy?.percent?.accuracy ??
+    occupancy?.usedTokens?.accuracy ??
     (session.contextProvenance === 'legacy-percent' ? 'reported' : undefined)
   const remaining = occupancy?.remainingTokens
   return (
@@ -460,7 +461,10 @@ const ContextSummary = observer(function ContextSummary({ session }: { session: 
           <div>
             <dt className="sr-only">Used tokens</dt>
             <dd>
-              <Quantity value={occupancy?.usedTokens} showAccuracy={false} />{' '}
+              <Quantity
+                value={occupancy?.usedTokens}
+                showAccuracy={occupancy?.usedTokens?.accuracy !== accuracy}
+              />{' '}
               <span className="text-text-dim">used</span>
             </dd>
           </div>
