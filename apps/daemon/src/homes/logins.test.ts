@@ -40,7 +40,7 @@ const inventory = (): Inventory =>
         },
       },
       { kind: 'codex', installed: true, login: { state: 'out' } },
-      { kind: 'opencode', installed: true, login: { state: 'unknown' } },
+      { kind: 'cursor', installed: true, login: { state: 'unknown' } },
     ],
     tools: [],
   }) as unknown as Inventory
@@ -101,7 +101,7 @@ describe('withHomeLogins', () => {
     // A fresh home holds no login: whatever the detector calls it, never `in`.
     expect(codex?.logins?.[1]?.state).not.toBe('in')
     // A harness without homes is reported as before.
-    expect(out.agents.find((agent) => agent.kind === 'opencode')).not.toHaveProperty('logins')
+    expect(out.agents.find((agent) => agent.kind === 'cursor')).not.toHaveProperty('logins')
     // The inventory's own `login` is untouched.
     expect(claude?.login).toEqual(inventory().agents[0]?.login)
   })

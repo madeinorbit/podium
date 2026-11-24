@@ -60,7 +60,7 @@ import {
   type HarnessRelease,
   type InstalledRelease,
 } from '../manifest.js'
-import { AGENT_MANIFESTS, harnessHomeVariable, manifestFor } from '../registry.js'
+import { AGENT_MANIFESTS, harnessHomeVariables, manifestFor } from '../registry.js'
 import {
   gateHarnessVersion,
   type HarnessVersionPolicy,
@@ -163,8 +163,7 @@ function harnessFolderVariables(): Set<string> {
     const { environment } = manifest
     if (environment.instanceHome) names.add(environment.instanceHome.variable)
     for (const name of environment.operatorSelectors ?? []) names.add(name)
-    const homeVariable = harnessHomeVariable(manifest.kind)
-    if (homeVariable) names.add(homeVariable)
+    for (const name of harnessHomeVariables(manifest.kind)) names.add(name)
     const credentials = declaredValue(manifest.credentials)
     for (const file of credentials?.files ?? []) if (file.homeEnvVar) names.add(file.homeEnvVar)
   }

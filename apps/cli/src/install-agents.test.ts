@@ -1,4 +1,4 @@
-import { harnessHomeVariable } from '@podium/harness'
+import { harnessHasPodiumHome } from '@podium/harness'
 import type { ResolvedHarnessInventory } from '@podium/harness/inventory'
 import { BUILTIN_HARNESS_KINDS } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
@@ -55,7 +55,7 @@ describe('managed --agents requests', () => {
     )
   })
   it.each(
-    BUILTIN_HARNESS_KINDS.filter((kind) => !harnessHomeVariable(kind)),
+    BUILTIN_HARNESS_KINDS.filter((kind) => !harnessHasPodiumHome(kind)),
   )('refuses %s alongside the person’s own install through the shared mechanism', async (kind) => {
     const { io } = scriptedIO([])
     const [result] = await installAgents(io, [kind], {

@@ -267,16 +267,16 @@ describe('which home a session runs in (§4.2, §4.3)', () => {
     expect(after.homeIdOf(sessionId, { managedInstall: (k) => k === 'codex' })).toBe('podium:codex')
   })
 
-  it('a harness with no home variable is never sent to a Podium home', () => {
+  it('a harness with no Podium home is never sent to one', () => {
     const access = new SessionAccessStore({ markers: memoryMarkers() })
-    const sessionId = asSessionId('s-opencode')
+    const sessionId = asSessionId('s-cursor')
     access.remember(
       sessionId,
       {
         credentialId: KEY_CRED,
-        delivery: { kind: 'env', variable: 'OPENROUTER_API_KEY', secret: 'x' },
+        delivery: { kind: 'env', variable: 'CURSOR_API_KEY', secret: 'x' },
       },
-      'opencode',
+      'cursor',
     )
     expect(access.homeIdOf(sessionId, { managedInstall: () => true })).toBeUndefined()
   })
@@ -945,7 +945,7 @@ describe('Grok in a Podium-made home (§4.7)', () => {
     )
     const signIn = context.harnessHome?.dir as string
     expect(context.harnessHome?.id).toBe(`${SIGNED_IN}:grok`)
-    expect(context.harnessHome?.variable).toBe('GROK_HOME')
+    expect(context.harnessHome?.env).toEqual({ GROK_HOME: signIn })
     expect(context.env.GROK_HOME).toBe(signIn)
     expect(context.roots.state).toBe(signIn)
     expect(context.installation.executable).toBe(GROK_MANAGED_BIN)
@@ -1145,7 +1145,7 @@ describe('Pi in a Podium-made home (§4.7)', () => {
     expect(context.harnessHome).toEqual({
       id: podiumHomeId('pi'),
       dir: podium,
-      variable: 'PI_CODING_AGENT_DIR',
+      env: { PI_CODING_AGENT_DIR: podium },
     })
     expect(context.installation.executable).toBe(PI_MANAGED_BIN)
     expect(context.roots.state).toBe(podium)
@@ -1369,5 +1369,235 @@ describe('Pi in a Podium-made home (§4.7)', () => {
       ).toMatchObject({ ok: true, placed: 'in-place', path: join(podium, sessionRel) })
       expect(listing(person)).toEqual(personBefore)
     })
+  })
+})
+
+describe('OpenCode in a Podium-made home (§4.7, POD-7511)', () => {
+  const OC_PERSON_BIN = '/usr/local/bin/opencode'
+  const OC_MANAGED_BIN = '/state/harnesses/opencode/1-1.19.6/opencode'
+  const ocSnapshot = (managed: boolean, personal = true): ResolvedHarnessInventory => {
+    const snap = testHarnessSnapshot(
+      { opencode: OC_PERSON_BIN },
+      1,
+      managed ? { opencode: OC_MANAGED_BIN } : {},
+    )
+    if (personal) return snap
+    const executables = new Map(snap.executables)
+    executables.delete('opencode')
+    return { ...snap, executables }
+  }
+  const xdgOf = (dir: string) => ({
+    XDG_CONFIG_HOME: join(dir, 'config'),
+    XDG_DATA_HOME: join(dir, 'data'),
+    XDG_STATE_HOME: join(dir, 'state'),
+    XDG_CACHE_HOME: join(dir, 'cache'),
+  })
+
+  /** The person's three OpenCode folders, filled with what a real setup has. */
+  function personOpencode(): { config: string; folders: string[] } {
+    const config = join(person, '.config', 'opencode')
+    write(
+      join(config, 'opencode.jsonc'),
+      `{
+  // the person's own setup
+  "$schema": "https://opencode.ai/config.json",
+  "model": "anthropic/claude-sonnet-4-5",
+  "autoupdate": false,
+  "permission": { "bash": "allow" },
+  "plugin": ["${join(config, 'plugins', 'local.ts')}", "opencode-wakatime"],
+  "provider": {
+    "local": {
+      "npm": "@ai-sdk/openai-compatible",
+      "options": { "baseURL": "http://127.0.0.1:1234/v1", "apiKey": "person-secret", "headers": { "Authorization": "Bearer x" } },
+    },
+  },
+  "agent": { "review": { "model": "openai/gpt-5", "permission": { "edit": "deny" } } },
+  "mcp": { "docs": { "type": "local", "command": ["docs-mcp"] } },
+}
+`,
+    )
+    write(join(config, 'AGENTS.md'), 'person rules')
+    write(join(config, 'agents', 'review.md'), 'an agent')
+    write(join(config, 'command', 'ship.md'), 'a command')
+    write(join(config, 'modes', 'plan.md'), 'a mode')
+    write(join(config, 'plugins', 'local.ts'), 'export const Local = async () => ({})')
+    write(join(config, 'tools', 'hello.ts'), 'export default {}')
+    write(join(config, 'skills', 'review', 'SKILL.md'), 'a skill')
+    write(join(config, 'themes', 'dusk.json'), '{}')
+    write(join(config, 'package.json'), '{"dependencies":{"@opencode-ai/plugin":"1.19.6"}}')
+    write(join(config, 'tui.json'), '{"theme":"dusk"}')
+    // Never copied.
+    write(join(config, 'node_modules', 'pkg', 'index.js'), '')
+    write(join(config, 'bun.lock'), '')
+    write(join(config, '.gitignore'), 'node_modules\n')
+    const data = join(person, '.local', 'share', 'opencode')
+    write(join(data, 'auth.json'), '{"anthropic":{"type":"api","key":"person-secret"}}')
+    write(join(data, 'opencode.db'), 'sqlite')
+    const state = join(person, '.local', 'state', 'opencode')
+    write(join(state, 'model.json'), '{}')
+    return { config, folders: [config, data, state] }
+  }
+
+  async function keySession(access: SessionAccessStore): Promise<SessionId> {
+    const sessionId = asSessionId('s-opencode-api-key')
+    access.remember(sessionId, apiKeyAccess('opencode'), 'opencode')
+    return sessionId
+  }
+
+  it('a passed-in key runs Podium’s OpenCode with its four XDG folders in the Podium home', async () => {
+    const own = personOpencode()
+    const before = own.folders.map((dir) => listing(dir, true))
+    const access = new SessionAccessStore({ markers: memoryMarkers() })
+    const sessionId = await keySession(access)
+    const context = await buildSessionHarnessContext(
+      contextSource(access, ocSnapshot(true)),
+      'opencode',
+      sessionId,
+    )
+    const podium = join(root, 'state', 'homes', 'podium', 'opencode')
+    expect(context.harnessHome?.id).toBe(podiumHomeId('opencode'))
+    expect(context.harnessHome?.env).toMatchObject(xdgOf(podium))
+    expect(context.installation.executable).toBe(OC_MANAGED_BIN)
+    expect(context.roots.state).toBe(join(podium, 'data', 'opencode'))
+    expect(context.roots.config).toBe(join(podium, 'config', 'opencode'))
+    const child = harnessChildEnv(context, { sessionEnv: { ANTHROPIC_API_KEY: ANTHROPIC_KEY } })
+    expect(child.env).toMatchObject({
+      ...xdgOf(podium),
+      ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+      // The agent's commands get the person's own folders back.
+      PODIUM_PERSON_XDG_CONFIG_HOME: join(person, '.config'),
+      PODIUM_PERSON_XDG_DATA_HOME: join(person, '.local', 'share'),
+    })
+    // The launch wrote the plugin that hands them back, and nothing else.
+    const plugin = readFileSync(
+      join(podium, 'config', 'opencode', 'plugins', 'podium-person-folders.js'),
+      'utf8',
+    )
+    expect(plugin).toContain("'shell.env'")
+    expect(plugin).toContain('PODIUM_PERSON_')
+    expect(own.folders.map((dir) => listing(dir, true))).toEqual(before)
+  })
+
+  it('with only Podium’s OpenCode, the machine’s own login lives in the Podium home', async () => {
+    const context = await buildSessionHarnessContext(
+      contextSource(new SessionAccessStore({ markers: memoryMarkers() }), ocSnapshot(true, false)),
+      'opencode',
+      undefined,
+    )
+    expect(context.harnessHome?.id).toBe(podiumHomeId('opencode'))
+    expect(context.installation.executable).toBe(OC_MANAGED_BIN)
+  })
+
+  it('the person’s own login stays in their folders on their binary', async () => {
+    const access = new SessionAccessStore({ markers: memoryMarkers() })
+    const sessionId = asSessionId('s-opencode-own-login')
+    access.remember(
+      sessionId,
+      { credentialId: OWN_LOGIN, delivery: { kind: 'home', homeId: 'default' } },
+      'opencode',
+    )
+    const context = await buildSessionHarnessContext(
+      contextSource(access, ocSnapshot(true)),
+      'opencode',
+      sessionId,
+    )
+    expect(context.harnessHome).toBeUndefined()
+    expect(context.installation.executable).toBe(OC_PERSON_BIN)
+    expect(context.roots.state).toBe(join(person, '.local', 'share', 'opencode'))
+  })
+
+  it('Podium’s OpenCode is never started in the person’s own folders', async () => {
+    const access = new SessionAccessStore({ markers: memoryMarkers() })
+    const context = await buildSessionHarnessContext(
+      contextSource(access, ocSnapshot(true)),
+      'opencode',
+      await keySession(access),
+    )
+    const { harnessHome: _home, ...outside } = context
+    expect(() => harnessChildEnv(outside as HarnessContext, {})).toThrow(
+      /never in your own opencode folder/,
+    )
+  })
+
+  it('the fill copies the settings into config/opencode, never the login, keys or permissions', () => {
+    const own = personOpencode()
+    const before = own.folders.map((dir) => listing(dir, true))
+    const home = homes.ensurePodiumHome('opencode').home
+    const report = fillPodiumHome(
+      'opencode',
+      personFolderOf('opencode', { home: person, env: {} }),
+      home.dir,
+    )
+    expect(report.left).toEqual([])
+    const config = join(home.dir, 'config', 'opencode')
+    expect(Object.keys(listing(home.dir)).sort()).toEqual(
+      [
+        FILLED_RECORD,
+        'config',
+        'config/opencode',
+        'config/opencode/AGENTS.md',
+        'config/opencode/agents',
+        'config/opencode/agents/review.md',
+        'config/opencode/command',
+        'config/opencode/command/ship.md',
+        'config/opencode/modes',
+        'config/opencode/modes/plan.md',
+        'config/opencode/opencode.jsonc',
+        'config/opencode/package.json',
+        'config/opencode/plugins',
+        'config/opencode/plugins/local.ts',
+        'config/opencode/skills',
+        'config/opencode/skills/review',
+        'config/opencode/skills/review/SKILL.md',
+        'config/opencode/themes',
+        'config/opencode/themes/dusk.json',
+        'config/opencode/tools',
+        'config/opencode/tools/hello.ts',
+        'config/opencode/tui.json',
+      ].sort(),
+    )
+    expect(readJson(join(config, 'opencode.jsonc'))).toEqual({
+      $schema: 'https://opencode.ai/config.json',
+      model: 'anthropic/claude-sonnet-4-5',
+      // A plugin path into the person's folder names the home's copy.
+      plugin: [join(config, 'plugins', 'local.ts'), 'opencode-wakatime'],
+      provider: {
+        local: {
+          npm: '@ai-sdk/openai-compatible',
+          options: { baseURL: 'http://127.0.0.1:1234/v1' },
+        },
+      },
+      agent: { review: { model: 'openai/gpt-5' } },
+      mcp: { docs: { type: 'local', command: ['docs-mcp'] } },
+    })
+    // A second fill writes nothing; the person's folders are untouched.
+    const filled = listing(home.dir, true)
+    expect(
+      fillPodiumHome('opencode', personFolderOf('opencode', { home: person, env: {} }), home.dir)
+        .copied,
+    ).toEqual([])
+    expect(listing(home.dir, true)).toEqual(filled)
+    expect(own.folders.map((dir) => listing(dir, true))).toEqual(before)
+  })
+
+  it('a conversation moves between the homes without a copy: it lives in neither', async () => {
+    const personBefore = listing(person)
+    const placed = await prepareConversation(
+      {
+        account: { home: person, env: {} },
+        homes,
+        machine: { managedInstall: (harness: string) => harness === 'opencode' },
+      },
+      {
+        agentKind: 'opencode',
+        cwd: '/work',
+        resume: { kind: 'opencode-session', value: 'ses_0123456789abcdef' },
+        toHomeId: 'default',
+        toDelivery: 'env',
+        account: KEY_CRED,
+      },
+    )
+    expect(placed).toEqual({ ok: true, placed: 'in-place', droppedReasoning: false })
+    expect(listing(person)).toEqual(personBefore)
   })
 })

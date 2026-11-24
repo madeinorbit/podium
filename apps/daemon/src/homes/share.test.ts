@@ -62,6 +62,8 @@ describe('linkShared', () => {
         'npm',
         'git',
       ],
+      // OpenCode has no sign-in folders; its home is the Podium home (POD-7511).
+      opencode: [],
       antigravity: [],
     })
   })

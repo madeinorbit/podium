@@ -114,7 +114,13 @@ export function placementHomeId(
 }
 
 export type ConversationPrepared =
-  | { ok: true; placed: ConversationPlacement; droppedReasoning: boolean; path: string }
+  | {
+      ok: true
+      placed: ConversationPlacement
+      droppedReasoning: boolean
+      /** The placed file; absent for a harness that keeps conversations outside its homes. */
+      path?: string
+    }
   | { ok: false; error: string }
 
 interface HomeRoot {
@@ -151,6 +157,9 @@ export async function prepareConversation(
   if (!transcript) {
     return { ok: false, error: `${request.agentKind} does not say where its conversations are` }
   }
+  // Kept outside every home (OpenCode's per-session store): a resume in the
+  // target home finds it where it is.
+  if (transcript.outsideHomes) return { ok: true, placed: 'in-place', droppedReasoning: false }
   const toHomeId = placementHomeId(deps, request)
   const roots = rootsFor(request.agentKind, deps)
   const target = roots.find((root) => root.homeId === toHomeId)

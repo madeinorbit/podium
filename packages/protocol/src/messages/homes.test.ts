@@ -4,6 +4,7 @@ import { DaemonMessage } from './daemon'
 import {
   CAP_HARNESS_HOMES,
   CAP_HARNESS_HOMES_GROK,
+  CAP_HARNESS_HOMES_OPENCODE,
   CAP_HARNESS_HOMES_PI,
   CredentialRemoveRequestMessage,
   CredentialRemoveResultMessage,
@@ -37,7 +38,7 @@ describe('home ids', () => {
     for (const bad of [
       '../x:codex',
       'cred_../..:codex',
-      `${CRED}:opencode`,
+      `${CRED}:cursor`,
       `${CRED}:codex:extra`,
       `${CRED}/codex`,
       'cred_:codex',
@@ -48,8 +49,21 @@ describe('home ids', () => {
     expect(() => homeIdFor('../x', 'codex')).toThrow()
   })
 
-  it('holds homes for the harnesses that name their directory by a variable', () => {
-    expect([...HOME_HARNESSES]).toEqual(['claude-code', 'codex', 'grok', 'pi'])
+  it('holds homes for the harnesses whose folders Podium can move', () => {
+    expect([...HOME_HARNESSES]).toEqual([
+      'claude-code',
+      'codex',
+      'grok',
+      'pi',
+      'antigravity',
+      'opencode',
+    ])
+  })
+
+  it('asks for an OpenCode home only from a daemon that offers OpenCode homes', () => {
+    expect(homeCapabilities('opencode')).toEqual([CAP_HARNESS_HOMES, CAP_HARNESS_HOMES_OPENCODE])
+    expect(podiumHomeId('opencode')).toBe('podium:opencode')
+    expect(parsePodiumHomeId('podium:opencode')).toBe('opencode')
   })
 
   it('asks for a Pi home only from a daemon that offers Pi homes', () => {
@@ -119,7 +133,7 @@ describe('home messages', () => {
         type: 'homeEnsureRequest',
         requestId: 'r',
         credentialId: CRED,
-        harness: 'opencode',
+        harness: 'cursor',
       }),
     ).toThrow()
     expect(() =>

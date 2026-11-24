@@ -27,6 +27,8 @@ import {
   type AgentManifest,
   applyTerms,
   assertDeclinedReasonsValid,
+  harnessHasPodiumHome,
+  harnessHomeVariables,
   LAUNCH_MODES,
   type LaunchMode,
   launchTerms,
@@ -78,7 +80,8 @@ function render(manifests: Record<string, AgentManifest>): string {
       )
       return {
         supported: false,
-        reason: parentRow && !parentRow.supported ? `(via ${parent}) ${parentRow.reason}` : undefined,
+        reason:
+          parentRow && !parentRow.supported ? `(via ${parent}) ${parentRow.reason}` : undefined,
       }
     }
     return found
@@ -94,9 +97,9 @@ function render(manifests: Record<string, AgentManifest>): string {
   lines.push('')
   lines.push(
     'Spec §4.7: this page is the FIRST of the three capability inputs — what the ' +
-      'adapter declares as implemented. It is never a session\'s capability on its own: ' +
+      "adapter declares as implemented. It is never a session's capability on its own: " +
       'whether this machine can provide it (inventory + admission) and what this session ' +
-      'can do now (the selected driver\'s live handle) are answered separately. ' +
+      "can do now (the selected driver's live handle) are answered separately. " +
       'The served descriptor derives its "implemented" flags from the same registry rows ' +
       'this page renders (`sectionStatusesOf` in `packages/harness/src/registry.ts`).',
   )
@@ -126,7 +129,7 @@ function render(manifests: Record<string, AgentManifest>): string {
     lines.push(`## ${kind} — supported ${supportedCount}/${rows.length}`)
     lines.push('')
     if (declined.length === 0) {
-      lines.push('Declines nothing.');
+      lines.push('Declines nothing.')
       lines.push('')
       continue
     }
@@ -135,6 +138,7 @@ function render(manifests: Record<string, AgentManifest>): string {
     }
     lines.push('')
   }
+  lines.push(...podiumHomeSection(kinds))
   lines.push(...postureSection(manifests, kinds))
   return lines.join('\n')
 }
@@ -211,6 +215,35 @@ function postureSection(
     lines.push(...reasons)
     lines.push('')
   }
+  return lines
+}
+
+/**
+ * Which harnesses have a Podium home (managed installs §4.3, §4.7), and the
+ * variables it sets. Only a harness with one may be installed by Podium beside
+ * the person's own copy; read from the registry (`harnessHomeVariables`).
+ */
+function podiumHomeSection(kinds: readonly string[]): string[] {
+  const lines: string[] = []
+  lines.push('## Podium home')
+  lines.push('')
+  lines.push(
+    'Managed installs §4.7: the variables that run a harness in its Podium home ' +
+      '(`<state>/homes/podium/<harness>`). A harness with a Podium home may be installed ' +
+      "beside the person's own copy; one without only where the person has none.",
+  )
+  lines.push('')
+  lines.push('| harness | Podium home | variables |')
+  lines.push('| --- | --- | --- |')
+  for (const kind of kinds) {
+    const variables = harnessHomeVariables(kind)
+    lines.push(
+      `| ${kind} | ${harnessHasPodiumHome(kind) ? 'yes' : 'no'} | ${
+        variables.length ? variables.map((name) => `\`${name}\``).join(', ') : '—'
+      } |`,
+    )
+  }
+  lines.push('')
   return lines
 }
 

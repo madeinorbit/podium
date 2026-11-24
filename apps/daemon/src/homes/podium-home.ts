@@ -112,13 +112,17 @@ export class PodiumHomes {
 /**
  * The person's own folder of `harness` for an account HOME and machine env:
  * the adapter's state root (`~/.claude` or `CLAUDE_CONFIG_DIR`, `~/.codex` or
- * `CODEX_HOME`) and, for Claude Code, the state file beside it.
+ * `CODEX_HOME`), OpenCode's config folder, and, for Claude Code, the state
+ * file beside it.
  */
 export function personFolderOf(
   harness: HomeHarness,
   account: { home: string; env: HarnessEnvironment },
 ): PersonFolder {
   const scope = harnessAccount(harness, account.home, account.env)
+  // OpenCode's settings are its config folder; its state root is the data
+  // folder, which holds the login and the conversations.
+  if (harness === 'opencode') return { dir: scope.roots.config ?? scope.roots.state }
   if (harness !== 'claude-code') return { dir: scope.roots.state }
   const configDir = scope.env.CLAUDE_CONFIG_DIR?.trim()
   return {

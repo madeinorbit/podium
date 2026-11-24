@@ -25,7 +25,7 @@ import {
   harnessContext,
   harnessContextOn,
   harnessDriverContext,
-  harnessHomeVariable,
+  harnessHasPodiumHome,
   harnessLoginReadEnv,
   harnessRoots,
   withHarnessHome,
@@ -194,7 +194,7 @@ export function sessionHomeSide(
     : defaultFolderSide(ctx, sessionId, kind, machine ?? settledHomeFacts(ctx))
 }
 
-/** Section 4.7: without a directory variable an admitted install uses the default folder.
+/** Section 4.7: a harness without a Podium home runs an admitted install in the default folder.
  * If a personal copy appeared later, its own login still selects its own binary. */
 function defaultFolderSide(
   ctx: HomeSource,
@@ -202,7 +202,7 @@ function defaultFolderSide(
   kind: AgentKind,
   machine: MachineHomeFacts,
 ): HarnessHomeSide {
-  if (!isBuiltinHarnessKind(kind) || harnessHomeVariable(kind) || !machine.managedInstall(kind))
+  if (!isBuiltinHarnessKind(kind) || harnessHasPodiumHome(kind) || !machine.managedInstall(kind))
     return 'person'
   const passedIn = sessionId && ctx.access?.current(sessionId)?.delivery.kind === 'env'
   return passedIn || !machine.externalInstall?.(kind) ? 'podium' : 'person'

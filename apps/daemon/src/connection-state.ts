@@ -11,6 +11,7 @@ import {
   CAP_DAEMON_GEOMETRY_APPLIED,
   CAP_HARNESS_HOMES,
   CAP_HARNESS_HOMES_GROK,
+  CAP_HARNESS_HOMES_OPENCODE,
   CAP_HARNESS_HOMES_PI,
   CAP_HARNESS_INSTALL_CANCEL,
   CAP_HARNESS_INSTALLS,
@@ -1156,6 +1157,8 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         CAP_HARNESS_HOMES_GROK,
         // And Pi homes (PI_CODING_AGENT_DIR).
         CAP_HARNESS_HOMES_PI,
+        // And OpenCode homes (its XDG folder variables, POD-7511).
+        CAP_HARNESS_HOMES_OPENCODE,
         CAP_HARNESS_INSTALLS,
         // POD-7471: this daemon reports install progress and cancels a running install.
         CAP_HARNESS_INSTALL_CANCEL,

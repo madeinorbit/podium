@@ -1,13 +1,17 @@
 import type { BuiltinHarnessKind } from '@podium/model'
-import { harnessHomeVariable } from '../registry.js'
+import { harnessHasPodiumHome } from '../registry.js'
 import { type InstallReleaseOptions, installRelease } from './managed-install.js'
 
-/** Section 4.7, shared by the install action and machine setup for every adapter. */
+/**
+ * Section 4.7, shared by the install action and machine setup for every
+ * adapter: a harness with a Podium home may be installed beside the person's
+ * own copy; one without may be installed only where the person has none.
+ */
 export function managedInstallRefusal(
   kind: BuiltinHarnessKind,
   externalInstalled: boolean | null,
 ): string | undefined {
-  if (harnessHomeVariable(kind)) return undefined
+  if (harnessHasPodiumHome(kind)) return undefined
   if (externalInstalled === null)
     return `Podium could not check whether your own ${kind} install is present. Check the machine again before installing.`
   if (externalInstalled)

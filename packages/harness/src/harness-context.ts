@@ -19,9 +19,15 @@ import type {
   HarnessHomeRef,
   HarnessInstallation,
 } from './harness-context-types.js'
-import type { HarnessAccountScope, HarnessEnvironment, HarnessRoots } from './manifest.js'
+import type {
+  AgentManifest,
+  HarnessAccountScope,
+  HarnessEnvironment,
+  HarnessRoots,
+} from './manifest.js'
 import {
-  harnessHomeVariable,
+  harnessHasPodiumHome,
+  harnessHomeEnv,
   harnessInstanceHomeEnv,
   harnessLoginReadEnv,
   manifestFor,
@@ -264,10 +270,10 @@ export function withHomeScope<
   scope: Scope,
   dir: string,
 ): Scope & { readonly roots: HarnessRoots } {
-  const variable = harnessHomeVariable(kind)
+  const homeEnv = harnessHomeEnv(kind, dir, scope)
   const manifest = manifestFor(kind)
-  if (!variable || !manifest) throw new Error(`${kind} keeps no login in a home Podium can make`)
-  const env = Object.freeze({ ...scope.env, [variable]: dir }) as Scope['env']
+  if (!homeEnv || !manifest) throw new Error(`${kind} keeps no login in a home Podium can make`)
+  const env = Object.freeze({ ...scope.env, ...homeEnv }) as Scope['env']
   return Object.freeze({ ...scope, env, roots: Object.freeze(manifest.roots(scope.home, env)) })
 }
 
@@ -283,9 +289,25 @@ export function withHarnessHome(
 ): HarnessContext {
   const kind = context.installation.kind
   const scoped = withHomeScope(kind, context, home.dir)
-  const variable = harnessHomeVariable(kind) as string
-  const harnessHome: HarnessHomeRef = Object.freeze({ id: home.id, dir: home.dir, variable })
+  const env = Object.freeze(harnessHomeEnv(kind, home.dir, context) as Record<string, string>)
+  const harnessHome: HarnessHomeRef = Object.freeze({ id: home.id, dir: home.dir, env })
   return Object.freeze({ ...scoped, harnessHome })
+}
+
+/**
+ * The home's variables as the last word on a child's folders, except one a
+ * harness lets a launch point at a folder of its own session
+ * (`homeFolders.sessionMayMove`) when the launch's wiring did.
+ */
+function homeLayer(
+  home: HarnessHomeRef,
+  manifest: AgentManifest | undefined,
+  wiringEnv: Readonly<Record<string, string>> | undefined,
+): Record<string, string> {
+  const movable = manifest?.environment.homeFolders?.sessionMayMove ?? []
+  const env: Record<string, string> = { ...home.env }
+  for (const variable of movable) if (wiringEnv?.[variable]) delete env[variable]
+  return env
 }
 
 function definedEnv(env: Record<string, string | undefined>): Record<string, string> {
@@ -381,7 +403,7 @@ export function harnessChildEnv(
   const kind = context.installation.kind
   if (
     context.installation.provenance === 'managed' &&
-    harnessHomeVariable(kind) &&
+    harnessHasPodiumHome(kind) &&
     !context.harnessHome
   ) {
     // Managed installs M9: a binary Podium installed never runs in the
@@ -412,7 +434,7 @@ export function harnessChildEnv(
     // The session's home outranks every layer above it: a spawn frame, a
     // driver's pinned directory or the instance selector never move a
     // session out of the home its credential lives in.
-    ...(context.harnessHome ? { [context.harnessHome.variable]: context.harnessHome.dir } : {}),
+    ...(context.harnessHome ? homeLayer(context.harnessHome, manifest, layers.wiringEnv) : {}),
     ...podiumVars,
     ...(podiumCliPath ? { PODIUM_CLI_PATH: podiumCliPath } : {}),
   }

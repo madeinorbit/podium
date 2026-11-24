@@ -104,7 +104,9 @@ describe('personal harness home records', () => {
         await seed(e)
         const context = {
           ...testHarnessContext({ kind: 'codex', home: dir }),
-          ...(!personal ? { harnessHome: { id: 'podium-test', dir, variable: 'CODEX_HOME' } } : {}),
+          ...(!personal
+            ? { harnessHome: { id: 'podium-test', dir, env: { CODEX_HOME: dir } } }
+            : {}),
         }
         const command = harnessCommand(
           context,
@@ -497,7 +499,13 @@ describe('Podium’s hook files in the person’s own folder (POD-7388)', () => 
     const result = await ensurePodiumGrokHooks({ homeDir: dir })
     await recordInstrumentationHookFile(
       'grok',
-      { harnessHome: { id: 'podium-test', dir: join(dir, '.grok'), variable: 'GROK_HOME' } },
+      {
+        harnessHome: {
+          id: 'podium-test',
+          dir: join(dir, '.grok'),
+          env: { GROK_HOME: join(dir, '.grok') },
+        },
+      },
       result.hookFile,
       harnessesDir,
     )

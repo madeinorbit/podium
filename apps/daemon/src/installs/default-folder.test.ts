@@ -1,10 +1,10 @@
-import { harnessChildEnv, harnessContext, harnessHomeVariable } from '@podium/harness'
+import { harnessChildEnv, harnessContext, harnessHasPodiumHome } from '@podium/harness'
 import { asSessionId, BUILTIN_HARNESS_KINDS } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { inSessionHome } from '../session-harness-context'
 import { testHarnessSnapshot } from '../test-support/harness-snapshot'
 
-const kinds = BUILTIN_HARNESS_KINDS.filter((kind) => !harnessHomeVariable(kind))
+const kinds = BUILTIN_HARNESS_KINDS.filter((kind) => !harnessHasPodiumHome(kind))
 describe('section 4.7 default-folder managed launches', () => {
   it.each(
     kinds,

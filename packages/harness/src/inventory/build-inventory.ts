@@ -29,7 +29,7 @@ import {
 } from '../manifest.js'
 import {
   AGENT_MANIFESTS,
-  harnessHomeVariable,
+  harnessHomeVariables,
   harnessLoginReadEnv,
   unmetHideFromCommandsPrerequisites,
 } from '../registry.js'
@@ -733,7 +733,8 @@ export async function buildResolvedInventory(
         const refusal = managedInstallRefusal(agent.kind, own)
         const section = manifest.managedInstall
         const reason = !section.supported ? section.reason : refusal
-        const homeVariable = harnessHomeVariable(agent.kind)
+        // The wire field says a Podium home exists; clients read it as that.
+        const homeVariable = harnessHomeVariables(agent.kind).join(' ') || undefined
         const updateNotice = agent.install?.managed?.vendorUpdated
           ? `${manifest.descriptor.label} updates itself. Podium installed it once and leaves updates to the vendor.`
           : declaredValue(section)?.updateNotice

@@ -5,7 +5,8 @@
  * login on one machine. The daemon keeps Podium's homes under its state
  * directory, one per credential and harness, and a session on that credential
  * starts with the harness's directory variable (`CLAUDE_CONFIG_DIR`,
- * `CODEX_HOME`, `GROK_HOME`, `PI_CODING_AGENT_DIR`) pointed at it. The harness's own directory is the home Podium
+ * `CODEX_HOME`, `GROK_HOME`, `PI_CODING_AGENT_DIR`) pointed at it, or for
+ * OpenCode its four XDG folder variables pointed inside it. The harness's own directory is the home Podium
  * did not create: {@link DEFAULT_HOME_ID}.
  *
  * Nothing in these messages is secret. A home holds a login, but the login
@@ -24,7 +25,8 @@ export const CAP_HARNESS_HOMES = 'harness.homes.v1'
 /** The harness's own directory: not created, never removed by Podium. */
 export const DEFAULT_HOME_ID = 'default'
 
-/** The harnesses whose login lives in a directory a variable can move. */
+/** The harnesses whose login lives in a directory Podium can move: by one
+ *  variable, or by several folder variables together (OpenCode). */
 export const HOME_HARNESSES = HOME_HARNESS_KINDS
 export const HomeHarness = z.enum(HOME_HARNESSES)
 export type HomeHarness = z.infer<typeof HomeHarness>
@@ -39,10 +41,16 @@ export const CAP_HARNESS_HOMES_GROK = 'harness.homes.grok.v1'
  *  `pi`, so it is never asked for one. */
 export const CAP_HARNESS_HOMES_PI = 'harness.homes.pi.v1'
 
+/** A daemon that offers this also keeps OpenCode homes (its four XDG folder
+ *  variables pointed inside the home, managed installs §4.7). An older daemon
+ *  cannot read a request that names `opencode`, so it is never asked for one. */
+export const CAP_HARNESS_HOMES_OPENCODE = 'harness.homes.opencode.v1'
+
 /** The capabilities a daemon must offer before it is asked for a home of `harness`. */
 export function homeCapabilities(harness: HomeHarness): readonly string[] {
   if (harness === 'grok') return [CAP_HARNESS_HOMES, CAP_HARNESS_HOMES_GROK]
   if (harness === 'pi') return [CAP_HARNESS_HOMES, CAP_HARNESS_HOMES_PI]
+  if (harness === 'opencode') return [CAP_HARNESS_HOMES, CAP_HARNESS_HOMES_OPENCODE]
   return [CAP_HARNESS_HOMES]
 }
 

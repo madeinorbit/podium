@@ -39,6 +39,8 @@ import {
   type ConversationPrepareResultMessage,
   DEFAULT_HOME_ID,
   HOME_HARNESSES,
+  type HomeHarness,
+  homeCapabilities,
 } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
 import { type AccessDeps, resolveSessionAccess } from '../credentials/access'
@@ -97,6 +99,12 @@ export async function placeConversation(
   if (!(HOME_HARNESSES as readonly string[]).includes(session.agentKind)) return { kind: 'skipped' }
   if (!session.resume) return { kind: 'skipped' }
   if (!port.daemonSupports(session.machineId, CAP_CONVERSATION_PREPARE)) return { kind: 'skipped' }
+  // A daemon that keeps no homes of this harness keeps its conversations
+  // where they always were; it is not asked to move one.
+  const homeCaps = homeCapabilities(session.agentKind as HomeHarness)
+  if (!homeCaps.every((cap) => port.daemonSupports(session.machineId, cap))) {
+    return { kind: 'skipped' }
+  }
   const result = await port.conversationPrepare(
     {
       sessionId: session.sessionId,
