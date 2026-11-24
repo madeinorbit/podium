@@ -35,7 +35,6 @@ export interface AgentSetupOrigin {
 
 /** `credentials.login`: a terminal session on the machine where the harness signs in. */
 export interface AgentSignInClient {
-  machines?: { reprobe: { mutate(input: { id: MachineModel['id'] }): Promise<unknown> } }
   credentials: {
     login: {
       mutate(input: {
@@ -879,9 +878,6 @@ export class AgentSetupView {
   /** Kinds the person ticked; only not-installed harnesses count (see {@link selectedKinds}). */
   readonly selection = observable.set<BuiltinHarnessKind>()
   @observable accessor detailKind: BuiltinHarnessKind | null = null
-  @observable accessor checkingAgain = false
-  @observable accessor checkError: string | null = null
-  private checkSequence = 0
 
   readonly item = companion((row: MachineHarness) => new AgentSetupItem(row, this))
   readonly detailOf = companion((item: AgentSetupItem) => new AgentSetupDetail(item))
@@ -904,26 +900,6 @@ export class AgentSetupView {
   /** The machine can take actions now (online and the person may use it). */
   @lazy get reachable(): boolean {
     return this.machine.online && this.machine.use === 'granted'
-  }
-  @lazy get canCheckAgain(): boolean {
-    return this.reachable && !!this.client.machines && !this.checkingAgain
-  }
-  @action async checkAgain(): Promise<void> {
-    if (!this.canCheckAgain || !this.client.machines) return
-    const sequence = ++this.checkSequence
-    this.checkingAgain = true
-    this.checkError = null
-    try {
-      await this.client.machines.reprobe.mutate({ id: this.machine.id })
-    } catch (cause) {
-      runInAction(() => {
-        if (sequence === this.checkSequence) this.checkError = answerError(cause)
-      })
-    } finally {
-      runInAction(() => {
-        if (sequence === this.checkSequence) this.checkingAgain = false
-      })
-    }
   }
   /** No inventory yet: the panel says it is checking instead of showing groups. */
   @lazy get checking(): boolean {
@@ -1040,9 +1016,6 @@ export class AgentSetupView {
 
   /** The panel closed: drop every answer and pending sign-in of this opening. */
   @action close(): void {
-    ++this.checkSequence
-    this.checkingAgain = false
-    this.checkError = null
     for (const item of this.items) item.close()
     this.selection.clear()
     this.detailKind = null

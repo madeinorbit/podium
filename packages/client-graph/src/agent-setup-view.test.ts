@@ -151,7 +151,6 @@ function setup(
   }[] = []
   const logins: { harness: BuiltinHarnessKind; reply: Deferred<{ sessionId: SessionId }> }[] = []
   const client = {
-    machines: { reprobe: { mutate: vi.fn(async () => ({ requested: true })) } },
     harnessInstalls: {
       action: {
         mutate: vi.fn(
@@ -212,24 +211,6 @@ const ok = (over: Partial<HarnessActionResult> = {}): HarnessActionResult => ({ 
 // ---------------------------------------------------------------------------
 
 describe('agent setup groups', () => {
-  it('rechecks the selected machine once, reports failure, and waits while offline', async () => {
-    const { view, client, machine } = setup()
-    const reply = deferred<{ requested: boolean }>()
-    client.machines.reprobe.mutate.mockImplementationOnce(() => reply.promise)
-    const pending = view.checkAgain()
-    expect(view.checkingAgain).toBe(true)
-    await view.checkAgain()
-    expect(client.machines.reprobe.mutate).toHaveBeenCalledExactlyOnceWith({ id: machine.id })
-    reply.reject(new Error('The machine could not be reached.'))
-    await pending
-    expect(view.checkError).toBe('The machine could not be reached.')
-    expect(view.checkingAgain).toBe(false)
-    runInAction(() => {
-      machine.online = false
-    })
-    await view.checkAgain()
-    expect(client.machines.reprobe.mutate).toHaveBeenCalledTimes(1)
-  })
   it('puts each harness in one group, in panel order, and counts them in the summary', () => {
     const { view } = setup()
     expect(view.groups.map((group) => [group.title, group.items.map((item) => item.kind)])).toEqual(
@@ -290,7 +271,7 @@ describe('agent setup groups', () => {
     expect(item('pi').installLabel).toBe('Try again')
     expect(item('antigravity').blocked).toEqual({
       reason: 'Podium can’t install Antigravity for you yet.',
-      fix: 'Install it yourself.',
+      fix: 'Install it yourself. Podium notices it within a minute.',
     })
     expect(item('opencode').blocked).toBeUndefined()
 

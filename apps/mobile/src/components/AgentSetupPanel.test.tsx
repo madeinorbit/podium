@@ -51,7 +51,7 @@ function mount(options: Parameters<typeof setupFixture>[0] = {}) {
 }
 
 describe('phone agent setup', () => {
-  it('keeps the platform reason and copies a command while Check again probes this machine', async () => {
+  it('keeps the platform reason and copies a command separately from opening details', async () => {
     const command = 'curl -fsSL https://x.ai/cli/install.sh | bash'
     const fixture = setupFixture({
       agents: [
@@ -83,10 +83,8 @@ describe('phone agent setup', () => {
     })
     expect(Clipboard.setStringAsync).toHaveBeenCalledWith(command)
     expect(fixture.view.detail).toBeUndefined()
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
-    })
-    expect(fixture.reprobes).toEqual([{ id: fixture.machine.id }])
+    expect(document.querySelector('button button')).toBeNull()
+    expect(screen.getByText('Install it yourself. Podium notices it within a minute.')).toBeTruthy()
   })
   it('groups unknown sign-in as Installed and becomes Ready when a login is reported', () => {
     const { machine, view } = mount({
@@ -121,7 +119,7 @@ describe('phone agent setup', () => {
       ],
     })
     expect(screen.getByText('Podium can’t install Antigravity for you yet.')).toBeTruthy()
-    expect(screen.getByText('Install it yourself.')).toBeTruthy()
+    expect(screen.getByText('Install it yourself. Podium notices it within a minute.')).toBeTruthy()
     expect(document.body.textContent).not.toContain(diagnostic)
     fireEvent.click(screen.getByRole('button', { name: 'Antigravity, details' }))
     expect(document.body.textContent).not.toContain(diagnostic)

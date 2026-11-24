@@ -28,15 +28,15 @@ const INSTALL_COPY: Record<
 > = {
   'managed-install-unsupported': ({ label }) => ({
     reason: `Podium can’t install ${label} for you yet.`,
-    fix: 'Install it yourself.',
+    fix: 'Install it yourself. Podium notices it within a minute.',
   }),
   'platform-unsupported': ({ label, platform }) => ({
     reason: `Podium can’t install ${label} on ${platform} yet.`,
-    fix: 'Install it yourself.',
+    fix: 'Install it yourself. Podium notices it within a minute.',
   }),
   'install-unavailable': ({ label }) => ({
     reason: `Podium can’t install ${label} on this machine.`,
-    fix: 'Install it yourself.',
+    fix: 'Install it yourself. Podium notices it within a minute.',
   }),
   'own-install-present': ({ label, minimum }) => ({
     reason: `Podium can’t keep its own ${label} next to yours yet.`,
@@ -46,7 +46,7 @@ const INSTALL_COPY: Record<
   }),
   'own-install-unknown': ({ label }) => ({
     reason: `Podium couldn’t check whether you have your own ${label} install.`,
-    fix: 'Check this machine again before installing.',
+    fix: 'Podium checks again within a minute.',
   }),
 }
 

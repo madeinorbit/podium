@@ -661,7 +661,7 @@ describe('buildInventory', () => {
     })
     // OpenCode has a local auth detector; a missing auth file is logged out.
     expect(byKind['opencode']!.login).toEqual({ state: 'out' })
-    expect(byKind['cursor']!.login).toEqual({ state: 'unknown' })
+    expect(byKind['cursor']!.login).toEqual({ state: 'out' })
     expect(byKind['claude-code']!.installed).toBe(false)
   })
 

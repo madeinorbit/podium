@@ -131,24 +131,6 @@ export const AgentSetupContent = observer(function AgentSetupContent({
           </Text>
         </>
       )}
-      {view.client.machines ? (
-        <View>
-          {view.checkError ? (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {view.checkError}
-            </Text>
-          ) : null}
-          <PressableScale
-            accessibilityRole="button"
-            accessibilityLabel="Check again"
-            disabled={!view.canCheckAgain}
-            onPress={() => void view.checkAgain()}
-            style={styles.rowAction}
-          >
-            <Text style={styles.link}>{view.checkingAgain ? 'Checking…' : 'Check again'}</Text>
-          </PressableScale>
-        </View>
-      ) : null}
     </>
   )
 })
@@ -210,7 +192,6 @@ const SetupRow = observer(function SetupRow({ item }: { item: AgentSetupItem }) 
               .join(' · ')}
         </Text>
         {item.installing ? <InstallProgress item={item} /> : null}
-        {item.blocked ? <ManualInstallStep label={item.label} block={item.blocked} /> : null}
       </View>
     </>
   )
@@ -264,6 +245,27 @@ const SetupRow = observer(function SetupRow({ item }: { item: AgentSetupItem }) 
         >
           <Text style={styles.link}>Sign in</Text>
         </PressableScale>
+      </View>
+    )
+  }
+  if (item.blocked) {
+    return (
+      <View>
+        <PressableScale
+          accessibilityRole="button"
+          accessibilityLabel={`${item.label}, details`}
+          onPress={() => {
+            item.view.setFocus(item.kind)
+            item.view.openDetail(item.kind)
+          }}
+          style={[styles.row, styles.blockedRow]}
+        >
+          {content}
+          <Text style={styles.chevron}>›</Text>
+        </PressableScale>
+        <View style={styles.blockedStep}>
+          <ManualInstallStep label={item.label} block={item.blocked} />
+        </View>
       </View>
     )
   }
@@ -780,6 +782,14 @@ const styles = StyleSheet.create({
   actionRow: { minHeight: 44 },
   pauseSwitch: { height: 31, width: 51 },
   rowText: { flex: 1, minWidth: 0, gap: 3 },
+  blockedRow: { borderBottomWidth: 0 },
+  blockedStep: {
+    paddingLeft: space.md + 32 + space.md,
+    paddingRight: space.md,
+    paddingBottom: space.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: color.hairline,
+  },
   rowTitle: { ...sans(500), color: color.text, fontSize: font.body },
   body: { ...sans(), color: color.body, fontSize: font.body, lineHeight: leading(font.body) },
   caption: { ...sans(), color: color.textDim, fontSize: font.tiny, lineHeight: leading(font.tiny) },

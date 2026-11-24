@@ -275,7 +275,6 @@ export const SetupAgentsPanel = observer(function SetupAgentsPanel({
           onSwitchMachine={onSwitchMachine}
         />
       )}
-      <MachineRecheck view={view} />
       <SetupLoginTerminalDialog
         sessionId={loginItem?.signIn.loginSessionId ?? null}
         onClose={() => loginItem?.signIn.closeLogin()}
@@ -804,28 +803,6 @@ function InstallNextStep({
     </>
   )
 }
-
-const MachineRecheck = observer(function MachineRecheck({ view }: { view: AgentSetupView }) {
-  if (!view.client.machines) return null
-  return (
-    <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-2 sm:px-[22px]">
-      {view.checkError && (
-        <p className="m-0 text-xs text-destructive" role="alert">
-          {view.checkError}
-        </p>
-      )}
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        disabled={!view.canCheckAgain}
-        onClick={() => void view.checkAgain()}
-      >
-        {view.checkingAgain ? 'Checking…' : 'Check again'}
-      </Button>
-    </div>
-  )
-})
 
 // ---------------------------------------------------------------------------
 // One harness

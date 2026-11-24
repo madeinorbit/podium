@@ -16,7 +16,7 @@ describe('person-facing install refusals', () => {
       }),
     ).toEqual({
       reason: 'Podium can’t install Cursor on this machine.',
-      fix: 'Install it yourself.',
+      fix: 'Install it yourself. Podium notices it within a minute.',
       install: { kind: 'command', value: 'curl -fsSL https://cursor.com/install | bash' },
     })
   })
@@ -39,7 +39,7 @@ describe('person-facing install refusals', () => {
         installable: false,
         reasonCode: 'own-install-unknown',
       })?.fix,
-    ).toBe('Check this machine again before installing.')
+    ).toBe('Podium checks again within a minute.')
     expect(
       harnessInstallBlock('cursor', {
         installable: true,
@@ -58,7 +58,7 @@ describe('person-facing install refusals', () => {
     }
     expect(harnessInstallBlock('grok', management, { os: 'linux', arch: 'arm64' })).toEqual({
       reason: 'Podium can’t install Grok on Linux arm64 yet.',
-      fix: 'Install it yourself.',
+      fix: 'Install it yourself. Podium notices it within a minute.',
       install: { kind: 'command', value: management.manualInstall },
     })
     expect(

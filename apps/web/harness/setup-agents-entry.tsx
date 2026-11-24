@@ -154,7 +154,6 @@ const defaults = observable.object<Partial<Record<BuiltinHarnessKind, string>>>(
 const view = new AgentSetupView({
   machine,
   client: {
-    machines: { reprobe: { mutate: async () => ({ requested: true }) } },
     harnessInstalls: {
       action: { mutate: async () => ({ ok: true, outcome: 'confirmed' }) as never },
     },

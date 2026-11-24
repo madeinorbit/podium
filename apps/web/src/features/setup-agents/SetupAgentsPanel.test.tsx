@@ -112,11 +112,9 @@ function setup(
     async (_input: { harness: BuiltinHarnessKind; action: string }) => ({ ok: true }) as never,
   )
   const login = vi.fn(async () => ({ sessionId: asSessionId('login-session') }))
-  const reprobe = vi.fn(async () => ({ requested: true }))
   const view = new AgentSetupView({
     machine: machine as unknown as MachineModel,
     client: {
-      machines: { reprobe: { mutate: reprobe } },
       harnessInstalls: { action: { mutate } },
       credentials: { login: { mutate: login } },
     },
@@ -142,7 +140,7 @@ function setup(
     if (!found) throw new Error(`no row for ${kind}`)
     return found
   }
-  return { machine, view, mutate, login, reprobe, onClose, row }
+  return { machine, view, mutate, login, onClose, row }
 }
 
 afterEach(cleanup)
@@ -232,7 +230,11 @@ describe('Set up agents list', () => {
     expect(
       within(row('antigravity')).getByText('Podium can’t install Antigravity for you yet.'),
     ).toBeTruthy()
-    expect(within(row('antigravity')).getByText('Install it yourself.')).toBeTruthy()
+    expect(
+      within(row('antigravity')).getByText(
+        'Install it yourself. Podium notices it within a minute.',
+      ),
+    ).toBeTruthy()
     expect(document.body.textContent).not.toContain(diagnostic)
     fireEvent.click(screen.getByRole('button', { name: 'Open Antigravity' }))
     expect(document.body.textContent).not.toContain(diagnostic)
@@ -258,9 +260,9 @@ describe('Set up agents list', () => {
     expect(document.body.textContent).not.toContain('folder variable')
   })
 
-  it('names the platform, copies the adapter command, and asks the machine to check again', async () => {
+  it('names the platform, copies the adapter command, and explains automatic detection', () => {
     const command = 'curl -fsSL https://x.ai/cli/install.sh | bash'
-    const { row, reprobe, machine, view } = setup(
+    const { row, view } = setup(
       [
         {
           ...notInstalled('grok'),
@@ -277,17 +279,14 @@ describe('Set up agents list', () => {
     expect(
       within(row('grok')).getByText('Podium can’t install Grok on Linux arm64 yet.'),
     ).toBeTruthy()
-    expect(within(row('grok')).getByText('Install it yourself.').className).not.toContain(
-      'font-mono',
-    )
+    expect(
+      within(row('grok')).getByText('Install it yourself. Podium notices it within a minute.')
+        .className,
+    ).not.toContain('font-mono')
     expect(within(row('grok')).getByText(command).tagName).toBe('CODE')
     fireEvent.click(screen.getByRole('button', { name: 'Copy Grok install command' }))
     expect(copyToClipboard).toHaveBeenCalledWith(command, 'Install command copied')
     expect(view.detail).toBeUndefined()
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
-    })
-    expect(reprobe).toHaveBeenCalledExactlyOnceWith({ id: machine.id })
   })
 
   it('offers the vendor download page when the machine has no native command', () => {
