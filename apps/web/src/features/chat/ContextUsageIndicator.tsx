@@ -581,9 +581,7 @@ const ContextMeasurementDetails = observer(function ContextMeasurementDetails({
           className="group mt-3 border-t border-hairline-soft pt-2.5"
           aria-label="Compaction policy"
         >
-          <summary
-            className="flex cursor-pointer list-none items-center justify-between gap-2 rounded text-[11px] font-medium text-text-strong focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"
-          >
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded text-[11px] font-medium text-text-strong focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
             <span>Compaction policy</span>
             <ChevronDown className="size-3 -rotate-90 text-text-dim group-open:rotate-0" />
           </summary>
@@ -801,9 +799,7 @@ const RequestAccounting = observer(function RequestAccounting({
       className="group mt-3 border-t border-hairline-soft pt-3"
       aria-label="Last-request accounting"
     >
-      <summary
-        className="flex cursor-pointer list-none items-center justify-between gap-2 rounded font-medium text-text-strong focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"
-      >
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded font-medium text-text-strong focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
         <span>Last request</span>
         <span className="flex items-center gap-2">
           <AccuracyBadge accuracy={accuracy} />
