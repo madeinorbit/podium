@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import type { VirtualDesktop } from './desktop'
@@ -60,7 +63,7 @@ function manager(options: { xvfb?: string; platform?: NodeJS.Platform } = {}) {
     send: (frame) => sent.push(frame),
     env: (sessionId) => ({ PODIUM_SESSION_ID: sessionId }),
     platform: options.platform ?? 'linux',
-    root: '/tmp/podium-desktop-test',
+    root: join(mkdtempSync(join(tmpdir(), 'podium-desktop-mgr-')), 'root'),
     findXvfb: () => ('xvfb' in options ? options.xvfb : '/usr/bin/Xvfb'),
     startDesktop: start,
   })

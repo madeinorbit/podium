@@ -1,8 +1,11 @@
+import { chmodSync, mkdtempSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { inflateSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { xauthorityEntry } from './desktop'
 import { keysymForChar, keysymForName, parseChord } from './keysyms'
-import { capturesDiffer, desktopUnavailableReason } from './manager'
+import { capturesDiffer, desktopUnavailableReason, ownPrivateFolder } from './manager'
 import { BGRX, crc32, encodePng } from './png'
 import { Body, encodeRequest, pad4, parseSetup, setupRequest } from './x11'
 
@@ -193,5 +196,20 @@ describe('availability', () => {
       'Xvfb is not installed on this machine. Install it with: sudo apt install xvfb',
     )
     expect(desktopUnavailableReason('linux', '/usr/bin/Xvfb')).toBeUndefined()
+  })
+})
+
+describe('the desktops folder', () => {
+  it('is made private, and a shared or linked one is refused', () => {
+    const base = mkdtempSync(join(tmpdir(), 'podium-desktop-root-'))
+    const fresh = join(base, 'fresh')
+    ownPrivateFolder(fresh)
+    const open = join(base, 'open')
+    ownPrivateFolder(open)
+    chmodSync(open, 0o777)
+    expect(() => ownPrivateFolder(open)).toThrow(/not a private folder/)
+    const link = join(base, 'link')
+    symlinkSync(fresh, link)
+    expect(() => ownPrivateFolder(link)).toThrow(/not a private folder/)
   })
 })

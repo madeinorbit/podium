@@ -19,7 +19,7 @@
  * longer a Concertmaster (a `stop` action), and when the daemon closes.
  */
 
-import { accessSync, constants } from 'node:fs'
+import { accessSync, constants, lstatSync, mkdirSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { createLogger } from '@podium/logger'
@@ -110,6 +110,21 @@ export function desktopUnavailableReason(
     return 'Xvfb is not installed on this machine. Install it with: sudo apt install xvfb'
   }
   return undefined
+}
+
+/**
+ * The desktops' root, in a shared temp folder: made 0700 if missing, and
+ * refused when it exists but is not this user's own private folder (another
+ * user could have made it, or put a link there, to read the cookies and
+ * screenshots inside).
+ */
+export function ownPrivateFolder(path: string): void {
+  mkdirSync(path, { recursive: true, mode: 0o700 })
+  const stat = lstatSync(path)
+  const uid = typeof process.getuid === 'function' ? process.getuid() : stat.uid
+  if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o077) !== 0) {
+    throw new Error(`${path} is not a private folder of this user; remove it and try again.`)
+  }
 }
 
 /** Whether two captures differ; `previous` undefined counts as different. */
@@ -289,6 +304,13 @@ export class DesktopManager {
     if (reason || xvfb === undefined) {
       this.setState(sessionId, { state: 'unavailable', reason: reason ?? 'Xvfb is missing' })
       throw new Error(reason ?? 'Xvfb is missing')
+    }
+    try {
+      ownPrivateFolder(this.root)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      this.setState(sessionId, { state: 'failed', reason: message })
+      throw error
     }
     this.setState(sessionId, { state: 'starting' })
     const starting = this.startDesktop({
