@@ -61,6 +61,11 @@ describe.skipIf(xvfb === undefined)('VirtualDesktop on Xvfb', () => {
     await desktop.type('Hello, wörld €')
   })
 
+  it("runs an app even when the session's folder is gone", () => {
+    const started = desktop.open('true', '/no/such/folder')
+    expect(started.pid).toBeGreaterThan(0)
+  })
+
   it('saves a screenshot as a PNG', async () => {
     const shot = await desktop.screenshot()
     expect(shot).toMatchObject({ width: 640, height: 400 })
