@@ -12,6 +12,7 @@ import {
 } from '@podium/model'
 import { z } from 'zod'
 import { SessionOpenUrlMessage, SessionOpenUrlResultMessage } from '../messages/browser-open'
+import { DesktopTopicPayload } from '../messages/desktop'
 import { AttentionEventMessage, MemoryBreakdownResultMessage } from '../messages/host'
 import { SetLogLevelMessage } from '../messages/logs'
 import { ServerRelocationMessage } from '../messages/server-transfer'
@@ -261,6 +262,20 @@ export const TOPIC_KINDS = {
     minIntervalMs: 1_000,
     id: SessionId,
     payload: SessionConditionPayload,
+  },
+  /**
+   * A Concertmaster's desktop (POD-7526): its state and, while live, the screen
+   * as a PNG. The daemon samples only while someone watches and publishes when
+   * the screen changed; the newest frame wins.
+   */
+  'session.desktop': {
+    style: 'value',
+    producer: 'daemon',
+    visibility: 'session',
+    minIntervalMs: 150,
+    id: SessionId,
+    payload: DesktopTopicPayload,
+    publish: DesktopTopicPayload,
   },
   'account.events': {
     style: 'event',

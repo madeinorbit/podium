@@ -8,6 +8,7 @@ import type { ConversationDeltaWire } from '../active-refresh'
 import type { AgentRelayHub } from '../agent-relay'
 import type { BindingStore } from '../binding-store'
 import type { BrowserOpenManager } from '../browser-open'
+import type { DesktopManager } from '../desktop/manager'
 import type { DaemonHarnessRuntime } from '../harness-runtime.js'
 import type { HarnessUpdater } from '../installs/updater'
 import type { OutputScheduler } from '../output-scheduler'
@@ -169,6 +170,8 @@ export interface DaemonContext {
   agentRelayHub: AgentRelayHub
   /** Expiring, redirect-bound browser-open callback capabilities. */
   browserOpen: BrowserOpenManager
+  /** Concertmaster desktops (POD-7526); absent in hand-built test contexts. */
+  desktops?: DesktopManager
   /** Runs /proc walks + discovery scans off the interactive loop. */
   workerClient: DiscoveryWorkerClient
   /** Discovery scan + publish; `full` requests the entire conversation list. */

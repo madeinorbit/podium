@@ -5,6 +5,7 @@ import { SessionOpenUrlCallbackMessage, SessionOpenUrlDismissMessage } from './b
 import { CodexCompleteRequestMessage } from './codex'
 import { ConversationPrepareRequestMessage } from './conversation'
 import { CredentialExportRequestMessage, CredentialInstallRequestMessage } from './credentials'
+import { DesktopRequestMessage } from './desktop'
 import {
   BrowseDirsRequestMessage,
   DirOpRequestMessage,
@@ -268,6 +269,9 @@ export const ControlMessage = z.discriminatedUnion('type', [
   /** Stop a running harness install (POD-7471). Appended at the END for index
    *  stability; sent only to a daemon that accepted `CAP_HARNESS_INSTALL_CANCEL`. */
   HarnessCancelInstallRequestMessage,
+  /** Run one action on a Concertmaster's desktop (POD-7526). Appended at the END
+   *  for index stability; sent only to a daemon that accepted `CAP_DESKTOP_V1`. */
+  DesktopRequestMessage,
 ])
 export type ControlMessage = z.infer<typeof ControlMessage>
 

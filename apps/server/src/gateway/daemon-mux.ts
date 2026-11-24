@@ -248,6 +248,7 @@ const DISPATCH: Dispatcher = {
   harnessChangesResult: toRpc,
   harnessRemoveResult: toRpc,
   harnessCancelInstallResult: toRpc,
+  desktopResult: toRpc,
   conversationPrepareResult: toRpc,
   machineUninstallResult: toRpc,
   homeRemoveResult: toRpc,

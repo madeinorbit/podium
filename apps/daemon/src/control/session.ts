@@ -3059,6 +3059,8 @@ async function stopSessionProcessOnce(
   let measured = false
   const owned = ctx.sessions.get(msg.sessionId)
   ctx.observers.clearSession(msg.sessionId)
+  // A Concertmaster's desktop ends with its session (POD-7526).
+  void ctx.desktops?.stopSession(msg.sessionId).catch(() => {})
   ctx.agentRuntime?.clearTerminal(msg.sessionId)
   if (owned) {
     owned.nativeRequested = false

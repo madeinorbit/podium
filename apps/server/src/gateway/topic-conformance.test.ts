@@ -134,6 +134,19 @@ const VALUE_CASES = [
     },
     describeValue: (value) => `${value.busy}/${value.contextUsagePercent}`,
   } satisfies TopicConformanceCase<'session.condition'>,
+  {
+    // POD-7526: a Concertmaster's desktop, sampled by the session's machine.
+    kind: 'session.desktop',
+    id: SESSION,
+    hiddenId: OTHER_SESSION,
+    revocable: true,
+    prepare: async (world) => await world.attachDaemon(),
+    produce: async (world) => {
+      world.daemon.sample()
+      await settle()
+    },
+    describeValue: (value) => value.frame?.png ?? value.state,
+  } satisfies TopicConformanceCase<'session.desktop'>,
 ] as const
 
 for (const c of VALUE_CASES) describeTopicConformance(c as TopicConformanceCase<TopicKind>)
