@@ -53,6 +53,9 @@
 import type { AgentKind, BuiltinHarnessKind } from '@podium/model'
 import type { HarnessDescriptorWire, ModelChoiceWire } from '@podium/protocol'
 
+export type { HarnessInstallBlock, HarnessInstallReasonCode } from './install-copy'
+export { harnessInstallBlock } from './install-copy'
+
 /**
  * Which harnesses have a NATIVE all-tools-off mechanism.
  *

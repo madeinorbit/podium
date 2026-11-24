@@ -3,6 +3,7 @@ import {
   bundledDescriptorFor,
   gateHarnessVersion,
   HARNESS_VERSION_POLICIES,
+  harnessInstallBlock,
 } from '@podium/harness/browser'
 import { createLogger, describeError } from '@podium/logger'
 import type { DaemonReadiness, SessionId } from '@podium/model'
@@ -1920,18 +1921,14 @@ export class MachinesService {
           bundledDescriptorFor(agentKind)?.label ??
           agentKind
         const harness = machine.inventory?.agents.find((agent) => agent.kind === agentKind)
+        const installBlock = harnessInstallBlock(agentKind, harness?.management)
         const blockers = [
-          ...(harness?.management?.installable === false
-            ? [
-                harness.management.reason?.trim() ||
-                  'Installation through Podium is not supported on this machine.',
-              ]
-            : []),
+          ...(installBlock ? [installBlock.reason, installBlock.fix] : []),
           ...(harness?.missingPrerequisites?.map((prerequisite) => prerequisite.message) ?? []),
         ]
         const guidance =
           blockers.length > 0
-            ? `Podium can't install it here. ${blockers.join(' ')}`
+            ? `${installBlock ? '' : "Podium can't install it here. "}${blockers.join(' ')}`
             : `Install it from Set up agents… in any harness menu, or in Settings › Machines › ${machine.name}.`
         throw new TRPCError({
           code: 'PRECONDITION_FAILED',

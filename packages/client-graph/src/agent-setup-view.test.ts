@@ -219,7 +219,9 @@ describe('agent setup groups', () => {
         ['Can’t install here', ['antigravity']],
       ],
     )
-    expect(view.groups.map((group) => group.status)).toEqual(AGENT_SETUP_GROUP_ORDER)
+    expect(view.groups.map((group) => group.status)).toEqual(
+      AGENT_SETUP_GROUP_ORDER.filter((status) => status !== 'installed'),
+    )
     expect(view.summary).toBe(
       '1 ready · 1 installing · 1 needs sign-in · 2 not installed · 1 didn’t install · 1 can’t install here',
     )
@@ -243,10 +245,13 @@ describe('agent setup groups', () => {
     expect(view.groups.map((group) => group.status)).toEqual([
       'installing',
       'ready',
+      'installed',
       'needs-sign-in',
       'not-installed',
     ])
-    expect(view.summary).toBe('2 ready · 1 installing · 1 needs sign-in · 3 not installed')
+    expect(view.summary).toBe(
+      '1 ready · 1 installed · 1 installing · 1 needs sign-in · 3 not installed',
+    )
   })
 
   it('carries version, source, sign-in, blocked reason and install label per item', () => {
@@ -260,7 +265,10 @@ describe('agent setup groups', () => {
     expect(item('grok').progressLabel).toBe('Installing 3.0.0…')
     expect(item('pi').failure).toBe('Download failed: 503')
     expect(item('pi').installLabel).toBe('Try again')
-    expect(item('antigravity').blocked).toEqual({ reason: 'Not available for linux arm64.' })
+    expect(item('antigravity').blocked).toEqual({
+      reason: 'Podium can’t install Antigravity for you yet.',
+      fix: 'Install Antigravity yourself, then Check again.',
+    })
     expect(item('opencode').blocked).toBeUndefined()
 
     machine.patchAgent('claude-code', {
@@ -339,7 +347,7 @@ describe('agent setup selection and installs', () => {
     actions[0]?.reply.resolve(ok())
     machine.patchAgent('opencode', managed('opencode', 'unknown'))
     await settle()
-    expect(item('opencode').status).toBe('ready')
+    expect(item('opencode').status).toBe('installed')
     expect(item('opencode').source).toBe('podium')
   })
 
@@ -570,6 +578,46 @@ describe('agent setup detail', () => {
 // ---------------------------------------------------------------------------
 
 describe('agent setup sign-in', () => {
+  it('keeps unknown sign-in installed, and becomes ready only with a reported login or applicable credential', () => {
+    const { view, item, machine, defaults } = setup({
+      agents: [own('cursor', 'unknown'), managed('pi', 'unknown')],
+      origin: { kind: 'menu', onStart: () => {} },
+      focus: 'cursor',
+      saved: {
+        cursor: [{ id: 'cred_work', label: 'Work key' }],
+        pi: [{ id: 'cred_work', label: 'Work key' }],
+      },
+    })
+    const signIn = item('cursor').signIn
+    expect(signIn.ready).toBe(false)
+    expect(item('cursor').status).toBe('installed')
+    expect(item('pi').status).toBe('installed')
+    expect(signIn.stateLabel).toBe(
+      'Podium can’t see whether you’re signed in to Cursor; the first session asks if needed.',
+    )
+    expect(view.summary).toContain('2 installed')
+    expect(view.summary).not.toContain('ready')
+    expect(view.canStart).toBe(true)
+
+    runInAction(() => {
+      defaults.value = { cursor: 'cred_deleted' }
+    })
+    expect(signIn.ready).toBe(false)
+    runInAction(() => {
+      defaults.value = { cursor: 'cred_work' }
+    })
+    expect(signIn.ready).toBe(true)
+    expect(item('cursor').status).toBe('ready')
+    expect(signIn.state).toBe('saved-credential')
+    runInAction(() => {
+      defaults.value = {}
+    })
+    machine.patchAgent('cursor', { login: { state: 'out' } })
+    expect(item('cursor').status).toBe('needs-sign-in')
+    machine.patchAgent('cursor', { login: { state: 'in' } })
+    expect(item('cursor').status).toBe('ready')
+  })
+
   it('opens the browser sign-in on this machine and follows the machine’s report', async () => {
     const { item, logins, machine } = setup()
     const signIn = item('claude-code').signIn

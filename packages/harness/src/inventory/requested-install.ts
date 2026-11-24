@@ -1,5 +1,7 @@
 import type { BuiltinHarnessKind } from '@podium/model'
-import { harnessHasPodiumHome } from '../registry.js'
+import { type HarnessInstallReasonCode, harnessInstallBlock } from '../install-copy.js'
+import { declaredValue } from '../manifest.js'
+import { AGENT_MANIFESTS, harnessHasPodiumHome } from '../registry.js'
 import { type InstallReleaseOptions, installRelease } from './managed-install.js'
 
 /**
@@ -10,12 +12,10 @@ import { type InstallReleaseOptions, installRelease } from './managed-install.js
 export function managedInstallRefusal(
   kind: BuiltinHarnessKind,
   externalInstalled: boolean | null,
-): string | undefined {
+): HarnessInstallReasonCode | undefined {
   if (harnessHasPodiumHome(kind)) return undefined
-  if (externalInstalled === null)
-    return `Podium could not check whether your own ${kind} install is present. Check the machine again before installing.`
-  if (externalInstalled)
-    return `Podium cannot install ${kind} alongside your own install: this harness has no folder variable, so both copies would share your settings and conversations.`
+  if (externalInstalled === null) return 'own-install-unknown'
+  if (externalInstalled) return 'own-install-present'
   return undefined
 }
 
@@ -26,6 +26,15 @@ export async function requestManagedInstall(
   options: InstallReleaseOptions,
 ) {
   const refusal = managedInstallRefusal(kind, externalInstalled)
-  if (refusal) throw new Error(refusal)
+  const manifest = AGENT_MANIFESTS[kind]
+  const reasonCode = !manifest.managedInstall.supported ? 'managed-install-unsupported' : refusal
+  if (reasonCode) {
+    const block = harnessInstallBlock(kind, {
+      installable: false,
+      reasonCode,
+      manualInstall: manifest.descriptor.manualInstall ?? declaredValue(manifest.install)?.url({}),
+    })
+    throw new Error(`${block.reason} ${block.fix}`)
+  }
   return await installRelease(kind, options)
 }

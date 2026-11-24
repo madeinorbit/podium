@@ -56,9 +56,8 @@ export function Section({
   list?: boolean
   children: React.ReactNode
 }): JSX.Element {
-  // The separating rule and its spacing live in `.settings-measure > section`
-  // (styles.css): the `first:` guard that used to be here could never fire,
-  // because the class banner — not this section — is the pane's first child.
+  // Page containers own the gap between sections, including embedded sections
+  // that do not use this primitive (styles.css).
   return (
     <section id={id} className="settings-section" tabIndex={id ? -1 : undefined}>
       {(title || hint || action) && (

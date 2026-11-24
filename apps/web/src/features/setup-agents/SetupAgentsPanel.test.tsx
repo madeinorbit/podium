@@ -156,7 +156,8 @@ describe('Set up agents list', () => {
       'Download stopped: connection reset.',
     )
     expect(within(row('pi')).getAllByRole('button')).toHaveLength(2)
-    expect(within(row('cursor')).getByText('Not here.')).toBeTruthy()
+    expect(within(row('cursor')).getByText('Podium can’t install Cursor for you yet.')).toBeTruthy()
+    expect(screen.queryByText('Not here.')).toBeNull()
   })
 
   it('shows an installing row’s step and percent when the machine reports progress, else an indeterminate bar', () => {
@@ -176,10 +177,70 @@ describe('Set up agents list', () => {
       managed('codex', 'out'),
       managed('claude-code', 'in'),
     ])
-    expect(within(row('pi')).getByText('Ready')).toBeTruthy()
+    expect(within(row('pi')).getByText('Installed')).toBeTruthy()
+    expect(within(row('pi')).queryByText('Ready')).toBeNull()
+    expect(
+      within(row('pi')).getByText(
+        'Podium can’t see whether you’re signed in to Pi; the first session asks if needed.',
+      ),
+    ).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Installed' }).contains(row('pi'))).toBe(true)
+    expect(view.summary).toContain('1 ready · 1 installed')
     act(() => view.itemFor('codex')?.signIn.chooseLater())
     expect(within(row('codex')).getByText('Sign in later')).toBeTruthy()
     expect(within(row('claude-code')).getByText('Signed in')).toBeTruthy()
+  })
+
+  it('shows coded refusal copy and a vendor next step in the row and detail, never adapter unsupported text', () => {
+    const diagnostic =
+      'Antigravity releases and updater not yet measured for a Podium-managed install'
+    const { row } = setup([
+      {
+        ...notInstalled('antigravity'),
+        management: {
+          installable: false,
+          reasonCode: 'managed-install-unsupported',
+          reason: diagnostic,
+          manualInstall: 'https://antigravity.google/cli/install.sh',
+        },
+      },
+    ])
+    expect(
+      within(row('antigravity')).getByText('Podium can’t install Antigravity for you yet.'),
+    ).toBeTruthy()
+    expect(
+      within(row('antigravity')).getByText(
+        'Install it yourself: https://antigravity.google/cli/install.sh, then Check again.',
+      ),
+    ).toBeTruthy()
+    expect(document.body.textContent).not.toContain(diagnostic)
+    fireEvent.click(screen.getByRole('button', { name: 'Open Antigravity' }))
+    expect(document.body.textContent).not.toContain(diagnostic)
+    expect(screen.getByText('Podium can’t install Antigravity for you yet.')).toBeTruthy()
+  })
+
+  it('gives an old own install the minimum version to update to', () => {
+    const { row } = setup([
+      {
+        ...notInstalled('opencode'),
+        installed: true,
+        version: '1.0.0',
+        management: {
+          installable: false,
+          reasonCode: 'own-install-present',
+          reason: 'this harness has no folder variable; developer details',
+        },
+      },
+    ])
+    expect(
+      within(row('opencode')).getByText('Podium can’t keep its own OpenCode next to yours yet.'),
+    ).toBeTruthy()
+    expect(
+      within(row('opencode')).getByText(
+        'Update your own install to 1.18.0 or newer, then Check again.',
+      ),
+    ).toBeTruthy()
+    expect(document.body.textContent).not.toContain('folder variable')
   })
 
   it('never moves the bar backwards when a second file starts downloading', () => {

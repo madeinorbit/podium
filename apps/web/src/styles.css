@@ -16159,11 +16159,14 @@ button.waterfall-fold:hover {
   font: 500 10.5px / 1 var(--font-sans);
   letter-spacing: 0;
 }
-/* THE ONE GAP between settings sections. It belongs to the Section primitive,
-   not to a container: it used to hang off .settings-page-section (the search
-   anchor wrapper), so every page opened inside a page (a member, a key, a
-   machine, the privacy report) rendered its sections with no gap at all. */
-:is(.settings-section, .settings-page-section) + :is(.settings-section, .settings-page-section) {
+/* One gap for both page sections and nested detail pages. The container rule
+   also covers raw sections, so an embedded component cannot erase the next
+   section's gap by omitting the Section primitive. Keep primitive adjacency
+   for sections hosted outside these page containers. */
+:is(.settings-section, .settings-page-section) + :is(.settings-section, .settings-page-section),
+:where(.settings-measure, .settings-page-section, .settings-takeover)
+  > :is(section, .settings-page-section)
+  ~ :is(section, .settings-page-section) {
   margin-top: 30px;
 }
 .settings-segmented {

@@ -45,7 +45,8 @@ describe('local install requests', () => {
     })
     const result = await service.run('install', kind)
     expect(result.ok).toBe(false)
-    expect(result.error).toContain('no folder variable')
+    expect(result.error).toContain('next to yours yet')
+    expect(result.error).toContain('Check again')
   })
   it('makes the home ready and publishes inventory before acknowledging a successful install', async () => {
     let finishReport: () => void = () => {}

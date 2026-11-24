@@ -732,7 +732,9 @@ export async function buildResolvedInventory(
         const own = result.executable ? true : agent.installed === null ? null : false
         const refusal = managedInstallRefusal(agent.kind, own)
         const section = manifest.managedInstall
-        const reason = !section.supported ? section.reason : refusal
+        const reasonCode = !section.supported ? 'managed-install-unsupported' : refusal
+        const manualInstall =
+          manifest.descriptor.manualInstall ?? declaredValue(manifest.install)?.url({})
         // The wire field says a Podium home exists; clients read it as that.
         const homeVariable = harnessHomeVariables(agent.kind).join(' ') || undefined
         const updateNotice = agent.install?.managed?.vendorUpdated
@@ -741,8 +743,9 @@ export async function buildResolvedInventory(
         const row = {
           ...agent,
           management: {
-            installable: !reason,
-            ...(reason ? { reason } : {}),
+            installable: !reasonCode,
+            ...(reasonCode ? { reasonCode } : {}),
+            ...(reasonCode && manualInstall ? { manualInstall } : {}),
             ...(homeVariable ? { homeVariable } : {}),
             ...(updateNotice ? { updateNotice } : {}),
           },

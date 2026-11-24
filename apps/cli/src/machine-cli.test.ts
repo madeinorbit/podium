@@ -366,6 +366,40 @@ describe('explicit machine supersession', () => {
 })
 
 describe('machine installs verbs', () => {
+  it('prints shared person-facing reasons and fixes instead of adapter notes', async () => {
+    const machine: MachineWire = {
+      id: asMachineId('setup-machine'),
+      name: 'Build box',
+      online: true,
+      use: 'granted',
+      inventory: {
+        os: 'linux',
+        arch: 'x64',
+        tools: [],
+        agents: [
+          {
+            kind: 'cursor',
+            installed: false,
+            login: { state: 'unknown' },
+            management: {
+              installable: false,
+              reasonCode: 'managed-install-unsupported',
+              reason: 'this harness has no folder variable; adapter implementation note',
+              manualInstall: 'curl -fsSL https://cursor.com/install | bash',
+            },
+          },
+        ],
+      },
+    }
+    const result = await runMachineCli(['installs', 'list', 'Build box'], fakeClient([machine], []))
+    expect(result).toContain('Podium can’t install Cursor for you yet.')
+    expect(result).toContain(
+      'Install it yourself: curl -fsSL https://cursor.com/install | bash, then Check again.',
+    )
+    expect(result).not.toContain('folder variable')
+    expect(result).not.toContain('implementation note')
+  })
+
   it('lists an install whose updates belong to the vendor', async () => {
     const machine: MachineWire = {
       ...ludovico,

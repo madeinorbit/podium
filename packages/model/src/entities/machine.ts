@@ -187,6 +187,11 @@ export const AgentInventory = z.object({
   management: z
     .object({
       installable: z.boolean(),
+      /** Stable copy key. Unknown keys use generic person-facing copy. */
+      reasonCode: z.string().optional(),
+      /** Vendor install URL or command, declared by the adapter. */
+      manualInstall: z.string().optional(),
+      /** Old daemon diagnostic; clients must not display it. */
       reason: z.string().optional(),
       homeVariable: z.string().optional(),
       updateNotice: z.string().optional(),

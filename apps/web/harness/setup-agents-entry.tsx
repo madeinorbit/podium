@@ -16,6 +16,8 @@ import {
 } from '@podium/model'
 import { observable, observableRef, runInAction } from 'mobx'
 import { createRoot } from 'react-dom/client'
+import { Section } from '@/features/settings/sections/shared'
+import { MachineAgentSetupSection } from '@/features/setup-agents/MachineAgentSetup'
 import { SetupAgentsPanel } from '@/features/setup-agents/SetupAgentsPanel'
 import '@/index.css'
 import '@/styles.css'
@@ -78,7 +80,8 @@ function fleet(): AgentInventory[] {
     login: { state: 'unknown' },
     management: {
       installable: false,
-      reason: 'Podium can’t install Grok on Linux arm64 yet.',
+      reasonCode: 'managed-install-unsupported',
+      manualInstall: 'https://x.ai/cli/install.sh',
     },
   }
   const pi: AgentInventory = {
@@ -95,7 +98,11 @@ function fleet(): AgentInventory[] {
     version: '1.11.3',
     path: '/person/bin/agy',
     login: { state: 'in' },
-    management: { installable: false, reason: 'Podium can’t install Antigravity yet.' },
+    management: {
+      installable: false,
+      reasonCode: 'managed-install-unsupported',
+      manualInstall: 'https://antigravity.google/cli/install.sh',
+    },
   }
   if (scene === 'installing' || scene === 'signin') {
     codex.install = {
@@ -212,18 +219,21 @@ if (theme === 'dark') document.documentElement.classList.add('dark')
 createRoot(document.getElementById('root')!).render(
   scene === 'embedded' ? (
     <main className="min-h-screen bg-background p-4 text-foreground sm:p-10">
-      <div className="mx-auto max-w-4xl">
+      <div className="settings-page-section mx-auto max-w-4xl">
         <p className="text-xs text-muted-foreground">Settings / Machines</p>
         <h1 className="mt-6 text-xl font-medium">Research machine</h1>
         <p className="mt-1 text-xs text-muted-foreground">Linux · x86-64</p>
-        <section aria-label="Harnesses" className="mt-6">
-          <h3 className="text-sm font-medium">Harnesses</h3>
-          <p className="settings-prose mt-1 mb-3 max-w-prose">
-            The agents Podium can run on this machine. Open one for its versions, updates and
-            sign-in. This is the same panel as Set up agents in the harness menus.
-          </p>
-          <SetupAgentsPanel view={view} variant="embedded" />
-        </section>
+        <Section title="Machine" list={false}>
+          <p className="settings-prose">Online · Looked after by you</p>
+        </Section>
+        <MachineAgentSetupSection view={view} />
+        <Section
+          title="Who else can run agents here"
+          hint="People here share this machine’s operating-system account with whoever looks after it: their agents can read each other’s files."
+          list
+        >
+          <p className="settings-list-note settings-prose">Only the person who looks after it.</p>
+        </Section>
       </div>
     </main>
   ) : (

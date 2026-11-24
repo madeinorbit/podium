@@ -2,6 +2,7 @@ import {
   gateHarnessVersion,
   HARNESS_VERSION_POLICIES,
   type HarnessVersionPolicy,
+  harnessInstallBlock,
 } from '@podium/harness/browser'
 import { type HarnessActionResult, HarnessInstallAction, InstallHarness } from '@podium/protocol'
 /**
@@ -515,7 +516,8 @@ function installDescription(agent: AgentInventory): string {
     lines.push(
       agent.installed === null ? '  Installation unknown; check again.' : '  Not installed',
     )
-  if (agent.management?.reason) lines.push(`  ${agent.management.reason}`)
+  const block = harnessInstallBlock(agent.kind, agent.management)
+  if (block) lines.push(`  ${block.reason}`, `  ${block.fix}`)
   if (managed?.lastError) lines.push(`  ${managed.lastError.message}`)
   return lines.join('\n')
 }

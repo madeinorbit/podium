@@ -249,7 +249,7 @@ const SetupRow = observer(function SetupRow({ item }: { item: AgentSetupItem }) 
   return (
     <PressableScale
       accessibilityRole="button"
-      accessibilityLabel={`${item.label}, ${item.status === 'ready' ? 'ready' : (item.progressLabel ?? 'details')}`}
+      accessibilityLabel={`${item.label}, ${item.status === 'ready' ? 'ready' : item.status === 'installed' ? 'installed' : (item.progressLabel ?? 'details')}`}
       onPress={() => {
         item.view.setFocus(item.kind)
         item.view.openDetail(item.kind)

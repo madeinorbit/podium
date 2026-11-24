@@ -574,6 +574,8 @@ function RowControl({
           Sign in
         </Button>
       )
+    case 'installed':
+      return <Chip>Installed</Chip>
     case 'ready':
       if (item.signIn.state === 'signed-in') return <Chip tone="ok">Signed in</Chip>
       if (item.signIn.state === 'later') return <Chip>Sign in later</Chip>
@@ -644,6 +646,11 @@ const Row = observer(function Row({
         >
           {line.text}
         </p>
+        {item.status === 'installed' && (
+          <p className="m-0 mt-0.5 text-[12.5px] leading-snug text-muted-foreground">
+            {item.signIn.stateLabel}
+          </p>
+        )}
         {line.fix && (
           <p className="m-0 mt-0.5 font-mono text-[11.5px] text-warning break-words">{line.fix}</p>
         )}

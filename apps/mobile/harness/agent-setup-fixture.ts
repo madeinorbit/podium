@@ -54,7 +54,10 @@ export function missing(kind: BuiltinHarnessKind): AgentInventory {
     management: { installable: true, homeVariable: 'AGENT_HOME' },
   }
 }
-export function installed(kind: BuiltinHarnessKind, login: 'in' | 'out' = 'in'): AgentInventory {
+export function installed(
+  kind: BuiltinHarnessKind,
+  login: 'in' | 'out' | 'unknown' = 'in',
+): AgentInventory {
   return {
     ...missing(kind),
     installed: true,
@@ -91,7 +94,11 @@ export function setupAgents(): AgentInventory[] {
     missing('cursor'),
     {
       ...missing('antigravity'),
-      management: { installable: false, reason: 'This agent is not available for this platform.' },
+      management: {
+        installable: false,
+        reasonCode: 'managed-install-unsupported',
+        manualInstall: 'https://antigravity.google/cli/install.sh',
+      },
     },
   ]
 }

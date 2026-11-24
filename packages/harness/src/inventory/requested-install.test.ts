@@ -1,9 +1,24 @@
 import { BUILTIN_HARNESS_KINDS } from '@podium/model'
 import { describe, expect, it } from 'vitest'
-import { harnessHasPodiumHome } from '../registry'
+import { AGENT_MANIFESTS, harnessHasPodiumHome } from '../registry'
 import { managedInstallRefusal, requestManagedInstall } from './requested-install'
 
 describe('section 4.7 install admission over the registry', () => {
+  it('maps unsupported installs to a person-facing next step before writing anything', async () => {
+    for (const manifest of Object.values(AGENT_MANIFESTS)) {
+      if (manifest.managedInstall.supported) continue
+      const error = await requestManagedInstall(manifest.kind, false, {
+        harnessesDir: '/not-written',
+      }).catch((error: Error) => error)
+      expect(error).toBeInstanceOf(Error)
+      expect((error as Error).message).toContain(
+        `Podium can’t install ${manifest.descriptor.label} for you yet.`,
+      )
+      expect((error as Error).message).toContain('Install it yourself:')
+      expect((error as Error).message).not.toContain(manifest.managedInstall.reason)
+    }
+  })
+
   it.each(
     BUILTIN_HARNESS_KINDS,
   )('%s allows an empty machine and requires a Podium home alongside a personal copy', async (kind) => {
@@ -12,11 +27,11 @@ describe('section 4.7 install admission over the registry', () => {
       expect(managedInstallRefusal(kind, true)).toBeUndefined()
       expect(managedInstallRefusal(kind, null)).toBeUndefined()
     } else {
-      expect(managedInstallRefusal(kind, true)).toContain('no folder variable')
-      expect(managedInstallRefusal(kind, null)).toContain('could not check')
+      expect(managedInstallRefusal(kind, true)).toBe('own-install-present')
+      expect(managedInstallRefusal(kind, null)).toBe('own-install-unknown')
       await expect(
         requestManagedInstall(kind, true, { harnessesDir: '/not-written' }),
-      ).rejects.toThrow('no folder variable')
+      ).rejects.toThrow('next to yours yet')
     }
   })
 

@@ -640,15 +640,27 @@ describe('MachinesService.requireAgent refuses rather than falling through (POD-
 
   test.each([
     {
-      reason: 'This harness requires a desktop application. Install it on the machine first.',
-      explanation: 'This harness requires a desktop application. Install it on the machine first.',
+      management: { installable: false, reason: 'adapter unsupported() implementation details' },
+      explanation:
+        'Podium can’t install Codex for you yet. Install Codex yourself, then Check again.',
     },
     {
-      reason: undefined,
-      explanation: 'Installation through Podium is not supported on this machine.',
+      management: { installable: false },
+      explanation:
+        'Podium can’t install Codex for you yet. Install Codex yourself, then Check again.',
     },
-  ])('explains why Podium cannot install a missing harness: $reason', async ({
-    reason,
+    {
+      management: {
+        installable: false,
+        reasonCode: 'managed-install-unsupported',
+        reason: 'releases and updater not yet measured',
+        manualInstall: 'https://chatgpt.com/codex',
+      },
+      explanation:
+        'Podium can’t install Codex for you yet. Install it yourself: https://chatgpt.com/codex, then Check again.',
+    },
+  ])('explains why Podium cannot install a missing harness: $explanation', async ({
+    management,
     explanation,
   }) => {
     expect(
@@ -658,15 +670,13 @@ describe('MachinesService.requireAgent refuses rather than falling through (POD-
           name: 'build-box',
           online: true,
           inventory: {
-            agents: [
-              { kind: 'codex', installed: false, management: { installable: false, reason } },
-            ],
+            agents: [{ kind: 'codex', installed: false, management }],
           },
         },
       ]),
     ).toMatchObject({
       code: 'PRECONDITION_FAILED',
-      message: `Codex isn't installed on machine 'build-box'. Podium can't install it here. ${explanation}`,
+      message: `Codex isn't installed on machine 'build-box'. ${explanation}`,
     })
   })
 

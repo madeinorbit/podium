@@ -52,21 +52,28 @@ try {
     ...(executablePath ? { executablePath } : {}),
     args: ['--no-sandbox'],
   })
-  const shots: [state: string, theme: string, width: number][] = [
-    ['list', 'light', 1100],
-    ['list', 'dark', 1100],
-    ['list', 'light', 390],
-    ['installing', 'light', 1100],
-    ['failed', 'light', 1100],
-    ['detail', 'light', 1100],
-    ['detail', 'dark', 390],
-    ['signin', 'light', 1100],
-    ['signin', 'dark', 390],
-    ['signin-select', 'light', 1100],
-    ['signin-select', 'light', 390],
-    ['embedded', 'light', 1280],
-    ['embedded', 'dark', 390],
-  ]
+  const shots: [state: string, theme: string, width: number][] = process.argv.includes(
+    '--machine-settings',
+  )
+    ? [
+        ['embedded', 'light', 1440],
+        ['embedded', 'light', 390],
+      ]
+    : [
+        ['list', 'light', 1100],
+        ['list', 'dark', 1100],
+        ['list', 'light', 390],
+        ['installing', 'light', 1100],
+        ['failed', 'light', 1100],
+        ['detail', 'light', 1100],
+        ['detail', 'dark', 390],
+        ['signin', 'light', 1100],
+        ['signin', 'dark', 390],
+        ['signin-select', 'light', 1100],
+        ['signin-select', 'light', 390],
+        ['embedded', 'light', 1280],
+        ['embedded', 'dark', 390],
+      ]
   try {
     for (const [state, theme, width] of shots) {
       const page = await browser.newPage({ viewport: { width, height: 900 } })
@@ -88,6 +95,35 @@ try {
       }
       await page.evaluate(() => document.fonts.ready)
       await page.waitForTimeout(150)
+      if (state === 'embedded') {
+        const gap = await page
+          .getByRole('heading', { name: 'Who else can run agents here' })
+          .evaluate((heading) => {
+            const section = heading.closest('section')
+            const previous = section?.previousElementSibling
+            if (!section || !previous) throw new Error('Missing Machine settings sections')
+            return section.getBoundingClientRect().top - previous.getBoundingClientRect().bottom
+          })
+        console.log(`Machine settings at ${width}px: section gap ${gap}px`)
+        if (process.argv.includes('--expect-gap') && gap < 30)
+          throw new Error(`Machine settings lost its section gap: ${gap}px`)
+        if (process.argv.includes('--expect-gap')) {
+          await page
+            .getByRole('heading', { name: 'Who else can run agents here' })
+            .evaluate((heading) => {
+              const section = heading.closest('section')
+              const previous = section?.previousElementSibling
+              if (!section || !previous) throw new Error('Missing Machine settings sections')
+              previous.classList.remove('settings-section')
+              section.classList.remove('settings-section')
+              const rawGap =
+                section.getBoundingClientRect().top - previous.getBoundingClientRect().bottom
+              previous.classList.add('settings-section')
+              section.classList.add('settings-section')
+              if (rawGap < 30) throw new Error(`Raw settings sections lost their gap: ${rawGap}px`)
+            })
+        }
+      }
       await page.screenshot({
         path: join(out, `${state}-${theme}-${width}.png`),
         fullPage: true,
