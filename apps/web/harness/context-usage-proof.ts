@@ -243,7 +243,9 @@ try {
   for (const theme of ['light', 'dark']) {
     for (const width of [960, 360]) {
       await page.setViewportSize({ width, height: 820 })
-      await page.goto(`${origin}/harness/context-usage.html?state=redesign&theme=${theme}${width === 360 ? '&compact' : ''}`)
+      await page.goto(
+        `${origin}/harness/context-usage.html?state=redesign&theme=${theme}${width === 360 ? '&compact' : ''}`,
+      )
       await page.getByRole('textbox').focus()
       await ring.hover()
       await expect(panel).toContainText('Last request')
@@ -271,7 +273,14 @@ try {
       await expect(panel).not.toBeVisible()
     }
   }
-  report.redesign = { wholePercent: 55, nativeCount: 262313, nativeWindow: 475000, requestDisclosures: 'Enter closes; Space opens', extraReads: 0, submissions: 0 }
+  report.redesign = {
+    wholePercent: 55,
+    nativeCount: 262313,
+    nativeWindow: 475000,
+    requestDisclosures: 'Enter closes; Space opens',
+    extraReads: 0,
+    submissions: 0,
+  }
 
   const touch = await browser.newContext({
     viewport: { width: 360, height: 820 },

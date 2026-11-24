@@ -58,7 +58,9 @@ async function open() {
   return await screen.findByTestId('context-usage-panel')
 }
 const rowText = (panel: HTMLElement, label: string) =>
-  Array.from(panel.querySelectorAll('dt')).find((term) => (term.getAttribute('aria-label') ?? term.textContent) === label)?.parentElement?.textContent
+  Array.from(panel.querySelectorAll('dt')).find(
+    (term) => (term.getAttribute('aria-label') ?? term.textContent) === label,
+  )?.parentElement?.textContent
 const close = () => fireEvent.click(screen.getByRole('button', { name: 'Close context usage' }))
 function requestSignal(index: number): AbortSignal {
   const signal = ports.query.mock.calls[index]?.[1]?.signal
@@ -112,8 +114,11 @@ describe('normalized context measurements', () => {
     expect(screen.getByTestId('context-usage').getAttribute('data-determinate')).toBe(
       String(determinate),
     )
-    expect(screen.getByTestId('context-usage').textContent).toBe(percent === 'Unknown' ? '—' : percent.split(' ')[0])
-    if (state === 'zero') expect(screen.getByTestId('context-usage').querySelector('[pathLength]')).toBeNull()
+    expect(screen.getByTestId('context-usage').textContent).toBe(
+      percent === 'Unknown' ? '—' : percent.split(' ')[0],
+    )
+    if (state === 'zero')
+      expect(screen.getByTestId('context-usage').querySelector('[pathLength]')).toBeNull()
     if (state === 'over') {
       expect(within(panel).getByText('Over capacity')).toBeTruthy()
       expect(
@@ -143,7 +148,10 @@ describe('normalized context measurements', () => {
     expect(rowText(panel, 'Remaining tokens')).toContain('212,687 (estimated)')
     expect(rowText(panel, 'Threshold usage')).toContain('90% (reported)')
     expect(fixture.session.contextPercent).toBe(55.223789473684214)
-    expect(fixture.session.context?.status === 'available' && fixture.session.context.compaction?.thresholdPercent?.value).toBe(89.75)
+    expect(
+      fixture.session.context?.status === 'available' &&
+        fixture.session.context.compaction?.thresholdPercent?.value,
+    ).toBe(89.75)
     expect(ports.query).toHaveBeenCalledTimes(1)
   })
 
@@ -166,7 +174,14 @@ describe('normalized context measurements', () => {
   it('keeps mixed request accuracy visible and a different request model separate', async () => {
     ports.query.mockResolvedValue({
       intent: 'breakdown',
-      result: { ...detailFor(measured, true), lastRequest: { ...redesignRequest, output: quantity(39, 'estimated'), model: { modelId: 'different-request-model' } } },
+      result: {
+        ...detailFor(measured, true),
+        lastRequest: {
+          ...redesignRequest,
+          output: quantity(39, 'estimated'),
+          model: { modelId: 'different-request-model' },
+        },
+      },
     })
     render(<ContextUsageIndicator session={fixture.session} />)
     const panel = await open()

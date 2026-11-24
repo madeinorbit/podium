@@ -241,7 +241,9 @@ export function detailFor(context: ContextSummary, requestOnly = false): Context
     version: 1,
     status: 'available',
     sample: 'sample' in context ? context.sample : sample,
-    ...(full || requestOnly || redesign ? { lastRequest: redesign ? redesignRequest : requestDetail } : {}),
+    ...(full || requestOnly || redesign
+      ? { lastRequest: redesign ? redesignRequest : requestDetail }
+      : {}),
     ...(requestOnly || redesign
       ? {}
       : {

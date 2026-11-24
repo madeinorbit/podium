@@ -23,7 +23,10 @@ import { cn } from '@/lib/utils'
 
 const numbers = new Intl.NumberFormat('en-US', { maximumFractionDigits: 20 })
 const percentages = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
-const compactNumbers = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 0 })
+const compactNumbers = new Intl.NumberFormat('en-US', {
+  notation: 'compact',
+  maximumFractionDigits: 0,
+})
 const measuredTime = new Intl.DateTimeFormat('en-US', {
   dateStyle: 'medium',
   timeStyle: 'short',
@@ -187,7 +190,10 @@ const ContextCircle = observer(function ContextCircle({ session }: { session: Se
           {percent === undefined ? '—' : `${percentages.format(percent)}%`}
         </span>
         {session.contextState === 'stale' && (
-          <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-1 rounded-full bg-current" />
+          <span
+            aria-hidden="true"
+            className="absolute right-0.5 top-0.5 size-1 rounded-full bg-current"
+          />
         )}
       </Popover.Trigger>
       <Popover.Portal>
@@ -202,6 +208,11 @@ const ContextCircle = observer(function ContextCircle({ session }: { session: Se
             ref={popup}
             data-testid="context-usage-panel"
             initialFocus={false}
+            onKeyDown={(event) => {
+              // Native disclosures and buttons keep their default activation,
+              // without forwarding Enter/Space into composer submit handlers.
+              if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+            }}
             finalFocus={() => (returnFocus.current ? trigger.current : false)}
             className={cn(
               MENU_HOVER_CARD,
@@ -211,16 +222,18 @@ const ContextCircle = observer(function ContextCircle({ session }: { session: Se
             )}
           >
             <div className="mb-4 flex items-center justify-between gap-3">
-              <Popover.Title className="text-[12px] font-medium text-text-strong">Context usage</Popover.Title>
+              <Popover.Title className="text-[12px] font-medium text-text-strong">
+                Context usage
+              </Popover.Title>
               <div className="flex items-center gap-2">
                 <ContextReadingBadge session={session} />
-              <Popover.Close
-                type="button"
-                aria-label="Close context usage"
-                className="inline-flex size-6 shrink-0 items-center justify-center rounded text-text-dim hover:bg-hairline-soft focus-visible:outline-2 focus-visible:outline-ring"
-              >
-                ×
-              </Popover.Close>
+                <Popover.Close
+                  type="button"
+                  aria-label="Close context usage"
+                  className="inline-flex size-6 shrink-0 items-center justify-center rounded text-text-dim hover:bg-hairline-soft focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  ×
+                </Popover.Close>
               </div>
             </div>
             <ContextSummary session={session} />
@@ -325,36 +338,85 @@ function AccuracyBadge({ accuracy }: { accuracy: ContextQuantity['accuracy'] | u
   ) : null
 }
 
-function commonAccuracy(values: (ContextQuantity | undefined)[]): ContextQuantity['accuracy'] | undefined {
+function commonAccuracy(
+  values: (ContextQuantity | undefined)[],
+): ContextQuantity['accuracy'] | undefined {
   const known = values.filter((value) => value !== undefined)
   const first = known[0]?.accuracy
   return first && known.every((value) => value.accuracy === first) ? first : undefined
 }
 
-const ContextReadingBadge = observer(function ContextReadingBadge({ session }: { session: SessionModel }) {
-  const accuracy = session.contextOccupancy?.percent?.accuracy ?? session.contextOccupancy?.usedTokens?.accuracy ?? (session.contextProvenance === 'legacy-percent' ? 'reported' : undefined)
-  return <>
-    {session.contextState !== 'available' && <span className="rounded-[4px] border border-hairline-bar px-1.5 py-0.5 text-[9px] text-text-dim">{{ stale: 'Stale', pending: 'Pending', unavailable: 'Unavailable', unsupported: 'Unsupported', unknown: 'Unknown' }[session.contextState]}</span>}
-    <AccuracyBadge accuracy={accuracy} />
-  </>
+const ContextReadingBadge = observer(function ContextReadingBadge({
+  session,
+}: {
+  session: SessionModel
+}) {
+  const accuracy =
+    session.contextOccupancy?.percent?.accuracy ??
+    session.contextOccupancy?.usedTokens?.accuracy ??
+    (session.contextProvenance === 'legacy-percent' ? 'reported' : undefined)
+  return (
+    <>
+      {session.contextState !== 'available' && (
+        <span className="rounded-[4px] border border-hairline-bar px-1.5 py-0.5 text-[9px] text-text-dim">
+          {
+            {
+              stale: 'Stale',
+              pending: 'Pending',
+              unavailable: 'Unavailable',
+              unsupported: 'Unsupported',
+              unknown: 'Unknown',
+            }[session.contextState]
+          }
+        </span>
+      )}
+      <AccuracyBadge accuracy={accuracy} />
+    </>
+  )
 })
 
-function Quantity({ value, suffix = '', showAccuracy = true }: { value: ContextQuantity | undefined; suffix?: string; showAccuracy?: boolean }) {
+function Quantity({
+  value,
+  suffix = '',
+  showAccuracy = true,
+}: {
+  value: ContextQuantity | undefined
+  suffix?: string
+  showAccuracy?: boolean
+}) {
   return (
     <span className="min-w-0 text-right">
       <span className="font-mono tabular-nums text-text-strong">
-        {value === undefined ? 'Unknown' : `${(suffix === '%' ? percentages : numbers).format(value.value)}${suffix}`}
+        {value === undefined
+          ? 'Unknown'
+          : `${(suffix === '%' ? percentages : numbers).format(value.value)}${suffix}`}
       </span>
-      {value && <span className={showAccuracy ? 'text-[9px] text-text-dim' : 'sr-only'}>{` (${value.accuracy})`}</span>}
+      {value && (
+        <span
+          className={showAccuracy ? 'text-[9px] text-text-dim' : 'sr-only'}
+        >{` (${value.accuracy})`}</span>
+      )}
     </span>
   )
 }
 
-function Row({ label, value, suffix, showAccuracy = true }: { label: string; value: ContextQuantity | undefined; suffix?: string; showAccuracy?: boolean }) {
+function Row({
+  label,
+  value,
+  suffix,
+  showAccuracy = true,
+}: {
+  label: string
+  value: ContextQuantity | undefined
+  suffix?: string
+  showAccuracy?: boolean
+}) {
   return (
     <div className="flex items-baseline justify-between gap-3 py-0.5">
       <dt className="text-text-dim">{label}</dt>
-      <dd className="min-w-0"><Quantity value={value} suffix={suffix} showAccuracy={showAccuracy} /></dd>
+      <dd className="min-w-0">
+        <Quantity value={value} suffix={suffix} showAccuracy={showAccuracy} />
+      </dd>
     </div>
   )
 }
@@ -362,85 +424,192 @@ function Row({ label, value, suffix, showAccuracy = true }: { label: string; val
 const ContextSummary = observer(function ContextSummary({ session }: { session: SessionModel }) {
   const occupancy = session.contextOccupancy
   const percent = session.contextPercent
-  const accuracy = occupancy?.percent?.accuracy ?? (session.contextProvenance === 'legacy-percent' ? 'reported' : undefined)
+  const accuracy =
+    occupancy?.percent?.accuracy ??
+    (session.contextProvenance === 'legacy-percent' ? 'reported' : undefined)
   const remaining = occupancy?.remainingTokens
   return (
     <>
-      {session.contextState !== 'available' && <p className="mb-2 text-text-dim">{stateLabel[session.contextState]}</p>}
-      {session.contextReason && <p className="mb-3 text-text-dim">{session.contextReason.message}</p>}
+      {session.contextState !== 'available' && (
+        <p className="mb-2 text-text-dim">{stateLabel[session.contextState]}</p>
+      )}
+      {session.contextReason && (
+        <p className="mb-3 text-text-dim">{session.contextReason.message}</p>
+      )}
       <div className="flex items-center justify-between gap-3">
         <dl>
           <div>
             <dt className="sr-only">Usage</dt>
             <dd className="text-[36px] leading-none tracking-[-1.5px] tabular-nums text-text-strong">
-              {percent === undefined ? <><span aria-hidden="true">—</span><span className="sr-only">Unknown</span></> : <>{percentages.format(percent)}<span className="text-[20px]">%</span><span className="sr-only">{accuracy && ` (${accuracy})`}</span></>}
+              {percent === undefined ? (
+                <>
+                  <span aria-hidden="true">—</span>
+                  <span className="sr-only">Unknown</span>
+                </>
+              ) : (
+                <>
+                  {percentages.format(percent)}
+                  <span className="text-[20px]">%</span>
+                  <span className="sr-only">{accuracy && ` (${accuracy})`}</span>
+                </>
+              )}
             </dd>
           </div>
         </dl>
         <dl className="min-w-0 text-right">
           <div>
             <dt className="sr-only">Used tokens</dt>
-            <dd><Quantity value={occupancy?.usedTokens} showAccuracy={false} /> <span className="text-text-dim">used</span></dd>
+            <dd>
+              <Quantity value={occupancy?.usedTokens} showAccuracy={false} />{' '}
+              <span className="text-text-dim">used</span>
+            </dd>
           </div>
           <div className="mt-1 text-[10px] text-text-dim">
             <dt className="sr-only">Available context</dt>
-            <dd>of <Quantity value={session.contextCapacity} showAccuracy={false} /> tokens</dd>
+            <dd>
+              of <Quantity value={session.contextCapacity} showAccuracy={false} /> tokens
+            </dd>
           </div>
         </dl>
       </div>
-      <div aria-hidden="true" className="mt-4 flex h-[5px] overflow-hidden rounded-full bg-foreground/10">
-        {session.contextCapacity !== undefined && session.contextRatio !== undefined && <span className={cn('h-full rounded-full bg-muted-foreground', percent !== undefined && percent >= 80 && 'bg-warning')} style={{ width: `${session.contextRatio * 100}%` }} />}
+      <div
+        aria-hidden="true"
+        className="mt-4 flex h-[5px] overflow-hidden rounded-full bg-foreground/10"
+      >
+        {session.contextCapacity !== undefined && session.contextRatio !== undefined && (
+          <span
+            className={cn(
+              'h-full rounded-full bg-muted-foreground',
+              percent !== undefined && percent >= 80 && 'bg-warning',
+            )}
+            style={{ width: `${session.contextRatio * 100}%` }}
+          />
+        )}
       </div>
       <dl className="mt-2 flex items-baseline justify-between gap-3 text-[10px] text-text-dim">
         <div>
           <dt className="sr-only">Remaining tokens</dt>
           <dd title={remaining ? `${quantityText(remaining)} tokens remaining` : undefined}>
-            <span aria-hidden="true">{remaining === undefined ? 'Remaining unknown' : remaining.value >= 1000 ? `≈ ${compactNumbers.format(remaining.value).toLowerCase()} remaining` : `${numbers.format(remaining.value)} remaining`}</span>
-            <span className="sr-only"><Quantity value={remaining} /> tokens remaining</span>
+            <span aria-hidden="true">
+              {remaining === undefined
+                ? 'Remaining unknown'
+                : remaining.value >= 1000
+                  ? `≈ ${compactNumbers.format(remaining.value).toLowerCase()} remaining`
+                  : `${numbers.format(remaining.value)} remaining`}
+            </span>
+            <span className="sr-only">
+              <Quantity value={remaining} /> tokens remaining
+            </span>
           </dd>
         </div>
         <div className="min-w-0 text-right">
           <dt className="sr-only">Capacity basis</dt>
-          <dd>{session.contextCapacityBasis ? capacityBasis[session.contextCapacityBasis] : 'Window unknown'}</dd>
+          <dd>
+            {session.contextCapacityBasis
+              ? capacityBasis[session.contextCapacityBasis]
+              : 'Window unknown'}
+          </dd>
         </div>
       </dl>
-      {percent !== undefined && percent > 100 && <p className="mt-2 font-medium text-warning">Over capacity</p>}
-      {session.contextProvenance === 'legacy-percent' && <p className="mt-2 text-[10px] text-text-dim">Percentage-only report. Token counts and capacity are unknown.</p>}
+      {percent !== undefined && percent > 100 && (
+        <p className="mt-2 font-medium text-warning">Over capacity</p>
+      )}
+      {session.contextProvenance === 'legacy-percent' && (
+        <p className="mt-2 text-[10px] text-text-dim">
+          Percentage-only report. Token counts and capacity are unknown.
+        </p>
+      )}
     </>
   )
 })
 
-const ContextBasisNote = observer(function ContextBasisNote({ session }: { session: SessionModel }) {
+const ContextBasisNote = observer(function ContextBasisNote({
+  session,
+}: {
+  session: SessionModel
+}) {
   const occupancy = session.contextOccupancy
   if (!occupancy) return null
-  return <p className="mt-1.5 text-[9px] text-text-dim">
-    {occupancy.basis === 'last-request' ? 'Based on last request' : occupancy.basis === 'native-estimate' ? 'Native estimate' : 'Current context'}
-    {session.contextCapacity && ` · window ${session.contextCapacity.accuracy}`}
-  </p>
+  return (
+    <p className="mt-1.5 text-[9px] text-text-dim">
+      {occupancy.basis === 'last-request'
+        ? 'Based on last request'
+        : occupancy.basis === 'native-estimate'
+          ? 'Native estimate'
+          : 'Current context'}
+      {session.contextCapacity && ` · window ${session.contextCapacity.accuracy}`}
+    </p>
+  )
 })
 
-const ContextMeasurementDetails = observer(function ContextMeasurementDetails({ session }: { session: SessionModel }) {
+const ContextMeasurementDetails = observer(function ContextMeasurementDetails({
+  session,
+}: {
+  session: SessionModel
+}) {
   const context = session.context
   const known = context?.status === 'unsupported' ? undefined : context
-  if (!known || (!known.model && !known.modelCapacity && !known.compaction && !('sample' in known))) return null
+  if (!known || (!known.model && !known.modelCapacity && !known.compaction && !('sample' in known)))
+    return null
   return (
     <div className="mt-3 border-t border-hairline-soft pt-2.5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-[9px] text-text-dim">
-        {session.contextObservedModel && <p className="min-w-0 break-words"><span className="sr-only">Measured model: </span>{[session.contextObservedModel.providerId, session.contextObservedModel.modelId].filter(Boolean).join(' / ')}</p>}
-        {(context?.status === 'available' || context?.status === 'stale') && <p><span className="sr-only">Measured </span><time dateTime={context.sample.at}>{measuredTime.format(new Date(context.sample.at))} UTC</time></p>}
+        {session.contextObservedModel && (
+          <p className="min-w-0 break-words">
+            <span className="sr-only">Measured model: </span>
+            {[session.contextObservedModel.providerId, session.contextObservedModel.modelId]
+              .filter(Boolean)
+              .join(' / ')}
+          </p>
+        )}
+        {(context?.status === 'available' || context?.status === 'stale') && (
+          <p>
+            <span className="sr-only">Measured </span>
+            <time dateTime={context.sample.at}>
+              {measuredTime.format(new Date(context.sample.at))} UTC
+            </time>
+          </p>
+        )}
       </div>
-      {known.modelCapacity && <dl className="mt-2"><Row label="Model maximum" value={known.modelCapacity} /></dl>}
+      {known.modelCapacity && (
+        <dl className="mt-2">
+          <Row label="Model maximum" value={known.modelCapacity} />
+        </dl>
+      )}
       {known.compaction && (
-        <details className="group mt-3 border-t border-hairline-soft pt-2.5" aria-label="Compaction policy">
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded text-[11px] font-medium text-text-strong focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden" onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation() }}>
-            <span>Compaction policy</span><ChevronDown className="size-3 -rotate-90 text-text-dim group-open:rotate-0" />
+        <details
+          className="group mt-3 border-t border-hairline-soft pt-2.5"
+          aria-label="Compaction policy"
+        >
+          <summary
+            className="flex cursor-pointer list-none items-center justify-between gap-2 rounded text-[11px] font-medium text-text-strong focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"
+          >
+            <span>Compaction policy</span>
+            <ChevronDown className="size-3 -rotate-90 text-text-dim group-open:rotate-0" />
           </summary>
-          <p className="mt-2 text-[10px] text-text-dim">Separate from occupied context · {known.compaction.source}</p>
+          <p className="mt-2 text-[10px] text-text-dim">
+            Separate from occupied context · {known.compaction.source}
+          </p>
           <dl className="mt-1">
-            <div className="flex justify-between gap-3 py-0.5"><dt>Auto-compaction</dt><dd>{known.compaction.enabled === undefined ? 'Unknown' : known.compaction.enabled ? 'Enabled' : 'Disabled'}</dd></div>
-            {known.compaction.thresholdTokens && <Row label="Threshold tokens" value={known.compaction.thresholdTokens} />}
-            {known.compaction.thresholdPercent && <Row label="Threshold usage" value={known.compaction.thresholdPercent} suffix="%" />}
-            {known.compaction.reserveTokens && <Row label="Compaction reserve" value={known.compaction.reserveTokens} />}
+            <div className="flex justify-between gap-3 py-0.5">
+              <dt>Auto-compaction</dt>
+              <dd>
+                {known.compaction.enabled === undefined
+                  ? 'Unknown'
+                  : known.compaction.enabled
+                    ? 'Enabled'
+                    : 'Disabled'}
+              </dd>
+            </div>
+            {known.compaction.thresholdTokens && (
+              <Row label="Threshold tokens" value={known.compaction.thresholdTokens} />
+            )}
+            {known.compaction.thresholdPercent && (
+              <Row label="Threshold usage" value={known.compaction.thresholdPercent} suffix="%" />
+            )}
+            {known.compaction.reserveTokens && (
+              <Row label="Compaction reserve" value={known.compaction.reserveTokens} />
+            )}
           </dl>
         </details>
       )}
@@ -462,11 +631,7 @@ const ContextBreakdown = observer(function ContextBreakdown({
   }, [detail])
   const answer = detail.answer
   return (
-    <section
-      className="mt-3"
-      aria-label="Context breakdown"
-      aria-busy={detail.loading}
-    >
+    <section className="mt-3" aria-label="Context breakdown" aria-busy={detail.loading}>
       {detail.loading && <p role="status">Loading breakdown…</p>}
       {detail.error && (
         <>
@@ -487,9 +652,13 @@ const ContextBreakdown = observer(function ContextBreakdown({
           {answer.composition ? (
             <Composition composition={answer.composition} />
           ) : !answer.lastRequest ? (
-            <p className="text-[10px] text-text-dim">No composition available for this measurement.</p>
+            <p className="text-[10px] text-text-dim">
+              No composition available for this measurement.
+            </p>
           ) : null}
-          {answer.lastRequest && <RequestAccounting request={answer.lastRequest} session={session} />}
+          {answer.lastRequest && (
+            <RequestAccounting request={answer.lastRequest} session={session} />
+          )}
         </>
       )}
       {!detail.loading &&
@@ -521,13 +690,23 @@ const kindLabel: Record<ContextCompositionRow['kind'], string> = {
 }
 
 function Composition({ composition }: { composition: ContextComposition }) {
-  const accuracy = commonAccuracy([composition.usedTokens, ...composition.rows.map((row) => row.tokens)])
+  const accuracy = commonAccuracy([
+    composition.usedTokens,
+    ...composition.rows.map((row) => row.tokens),
+  ])
   return (
     <section className="border-t border-hairline-soft pt-3" aria-label="Semantic composition">
-      <div className="mb-2 flex items-center justify-between gap-2"><h3 className="font-medium text-text-strong">Context composition</h3><AccuracyBadge accuracy={accuracy} /></div>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h3 className="font-medium text-text-strong">Context composition</h3>
+        <AccuracyBadge accuracy={accuracy} />
+      </div>
       {composition.usedTokens && (
         <dl>
-          <Row label="Composition occupied total" value={composition.usedTokens} showAccuracy={accuracy === undefined} />
+          <Row
+            label="Composition occupied total"
+            value={composition.usedTokens}
+            showAccuracy={accuracy === undefined}
+          />
         </dl>
       )}
       <p className="text-text-faint">
@@ -583,7 +762,12 @@ function CompositionRows({
                 <p className="text-[10px] text-text-faint">
                   Within this category · {row.childrenCoverage} attribution
                 </p>
-                <CompositionRows composition={composition} kind={kind} parentId={row.id} accuracy={accuracy} />
+                <CompositionRows
+                  composition={composition}
+                  kind={kind}
+                  parentId={row.id}
+                  accuracy={accuracy}
+                />
               </>
             )}
           </li>
@@ -592,29 +776,101 @@ function CompositionRows({
   )
 }
 
-const RequestAccounting = observer(function RequestAccounting({ request, session }: { request: ContextLastRequest; session: SessionModel }) {
-  const accuracy = commonAccuracy([request.input, request.output, request.cacheRead, request.cacheWrite, request.reasoning])
+const RequestAccounting = observer(function RequestAccounting({
+  request,
+  session,
+}: {
+  request: ContextLastRequest
+  session: SessionModel
+}) {
+  const accuracy = commonAccuracy([
+    request.input,
+    request.output,
+    request.cacheRead,
+    request.cacheWrite,
+    request.reasoning,
+  ])
   const observed = session.contextObservedModel
-  const separateModel = request.model && (request.model.modelId !== observed?.modelId || request.model.providerId !== observed?.providerId)
+  const separateModel =
+    request.model &&
+    (request.model.modelId !== observed?.modelId ||
+      request.model.providerId !== observed?.providerId)
   return (
-    <details open className="group mt-3 border-t border-hairline-soft pt-3" aria-label="Last-request accounting">
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded font-medium text-text-strong focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden" onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation() }}>
+    <details
+      open
+      className="group mt-3 border-t border-hairline-soft pt-3"
+      aria-label="Last-request accounting"
+    >
+      <summary
+        className="flex cursor-pointer list-none items-center justify-between gap-2 rounded font-medium text-text-strong focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"
+      >
         <span>Last request</span>
-        <span className="flex items-center gap-2"><AccuracyBadge accuracy={accuracy} /><ChevronDown className="size-3 -rotate-90 text-text-dim group-open:rotate-0" /></span>
+        <span className="flex items-center gap-2">
+          <AccuracyBadge accuracy={accuracy} />
+          <ChevronDown className="size-3 -rotate-90 text-text-dim group-open:rotate-0" />
+        </span>
       </summary>
       <div className="mt-3 grid grid-cols-[1.35fr_1fr] gap-4">
         <dl className="min-w-0">
-          <div><dt aria-label="Input (inclusive)" className="text-[10px] text-text-dim">Input</dt><dd className="mt-1 text-[14px]"><Quantity value={request.input} showAccuracy={accuracy === undefined} /></dd></div>
-          {request.cacheRead && <div className="mt-2 flex items-baseline justify-between gap-2 text-[9px]"><dt aria-label="Cache read (input subset)" className="text-text-dim">Cache read</dt><dd><Quantity value={request.cacheRead} showAccuracy={accuracy === undefined} /></dd></div>}
-          {request.cacheWrite && <div className="mt-2 flex items-baseline justify-between gap-2 text-[9px]"><dt aria-label="Cache write (input subset)" className="text-text-dim">Cache write</dt><dd><Quantity value={request.cacheWrite} showAccuracy={accuracy === undefined} /></dd></div>}
+          <div>
+            <dt className="text-[10px] text-text-dim">
+              Input<span className="sr-only"> (inclusive)</span>
+            </dt>
+            <dd className="mt-1 text-[14px]">
+              <Quantity value={request.input} showAccuracy={accuracy === undefined} />
+            </dd>
+          </div>
+          {request.cacheRead && (
+            <div className="mt-2 flex items-baseline justify-between gap-2 text-[9px]">
+              <dt className="text-text-dim">
+                Cache read<span className="sr-only"> (input subset)</span>
+              </dt>
+              <dd>
+                <Quantity value={request.cacheRead} showAccuracy={accuracy === undefined} />
+              </dd>
+            </div>
+          )}
+          {request.cacheWrite && (
+            <div className="mt-2 flex items-baseline justify-between gap-2 text-[9px]">
+              <dt className="text-text-dim">
+                Cache write<span className="sr-only"> (input subset)</span>
+              </dt>
+              <dd>
+                <Quantity value={request.cacheWrite} showAccuracy={accuracy === undefined} />
+              </dd>
+            </div>
+          )}
         </dl>
         <dl className="min-w-0 border-l border-hairline-soft pl-4">
-          <div><dt aria-label="Output (inclusive)" className="text-[10px] text-text-dim">Output</dt><dd className="mt-1 text-[14px]"><Quantity value={request.output} showAccuracy={accuracy === undefined} /></dd></div>
-          {request.reasoning && <div className="mt-2 flex items-baseline justify-between gap-2 text-[9px]"><dt aria-label="Reasoning (output subset)" className="text-text-dim">Reasoning</dt><dd><Quantity value={request.reasoning} showAccuracy={accuracy === undefined} /></dd></div>}
+          <div>
+            <dt className="text-[10px] text-text-dim">
+              Output<span className="sr-only"> (inclusive)</span>
+            </dt>
+            <dd className="mt-1 text-[14px]">
+              <Quantity value={request.output} showAccuracy={accuracy === undefined} />
+            </dd>
+          </div>
+          {request.reasoning && (
+            <div className="mt-2 flex items-baseline justify-between gap-2 text-[9px]">
+              <dt className="text-text-dim">
+                Reasoning<span className="sr-only"> (output subset)</span>
+              </dt>
+              <dd>
+                <Quantity value={request.reasoning} showAccuracy={accuracy === undefined} />
+              </dd>
+            </div>
+          )}
         </dl>
       </div>
-      <p className="mt-3 text-[9px] text-text-dim">Cache is included in input; reasoning in output.</p>
-      {separateModel && request.model && <p className="mt-1 text-[9px] text-text-dim">Request model: {[request.model.providerId, request.model.modelId].filter(Boolean).join(' / ')}</p>}
+      <p className="mt-3 text-[9px] text-text-dim">
+        Cache is included in input; reasoning in output.
+      </p>
+      {separateModel && request.model && (
+        <p className="mt-1 text-[9px] text-text-dim">
+          Request model:{' '}
+          {[request.model.providerId, request.model.modelId].filter(Boolean).join(' / ')}
+        </p>
+      )}
     </details>
   )
 })
