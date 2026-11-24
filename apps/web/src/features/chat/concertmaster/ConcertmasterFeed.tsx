@@ -7,6 +7,8 @@
  *  - what the agent chose to send (`podium concertmaster say`), as prose on the
  *    sheet at the reading measure;
  *  - what its person sent, as the same right-hand card the transcript uses;
+ *  - the agent's acknowledgement of a message (`podium concertmaster ack`), a
+ *    one-line receipt under it: it understood, and says what it will do;
  *  - the agent's asks, inline where they were asked: an open one is a card to
  *    act on, a settled one a line that keeps the question and its answer.
  *
@@ -30,7 +32,7 @@ import { observer } from '@podium/client-graph/react'
 import type { SessionId } from '@podium/model/browser'
 import { concertmasterMessageIdOf, isConcertmasterResponseMessageId } from '@podium/model/browser'
 import type { SyncSubmitTransport } from '@podium/protocol'
-import { ArrowDownToLine } from 'lucide-react'
+import { ArrowDownToLine, CheckCheck } from 'lucide-react'
 import { type JSX, memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { renderMarkdown } from '@/lib/markdown'
 import { useKnownRefPrefixesVersion } from '@/lib/use-known-ref-prefixes'
@@ -170,6 +172,30 @@ const UserEntry = observer(function UserEntry({
   )
 })
 
+/**
+ * The agent's receipt of a message: one quiet line, not a message of its own.
+ * It sits under the person's card it answers, so it reads as "seen, and this is
+ * what I took from it" rather than as the start of a reply.
+ */
+const AckEntry = observer(function AckEntry({
+  entry,
+}: {
+  entry: ConcertmasterEntryModel
+}): JSX.Element {
+  return (
+    <div className="transcript-row cm-ack" data-testid="concertmaster-ack">
+      <div className="transcript-body">
+        <p className="cm-ack-line">
+          <CheckCheck className="cm-ack-glyph" size={13} strokeWidth={2} aria-hidden="true" />
+          <span className="sr-only">Acknowledged: </span>
+          <span className="cm-ack-text">{entry.body}</span>
+          <Clock iso={entry.createdAt} />
+        </p>
+      </div>
+    </div>
+  )
+})
+
 /** One entry by its pool id; a row that left the pool draws nothing. */
 const Entry = observer(function Entry({
   id,
@@ -194,6 +220,7 @@ const Entry = observer(function Entry({
       </div>
     )
   }
+  if (entry.kind === 'ack') return <AckEntry entry={entry} />
   if (entry.kind === 'user') {
     return (
       <UserEntry

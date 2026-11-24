@@ -1259,7 +1259,7 @@ export const NOT_YET_GENERIC: Readonly<
   },
   concertmasterEntry: {
     reason:
-      'A conversation, never edited as a record: its agent writes it with `concertmaster.say` / `ask` / `update` / `resolve` / `retract`, its person settles an ask with `concertmaster.respond`, and the server records the person’s delivered messages (POD-7211).',
+      'A conversation, never edited as a record: its agent writes it with `concertmaster.say` / `ack` / `ask` / `update` / `resolve` / `retract`, its person settles an ask with `concertmaster.respond`, and the server records the person’s delivered messages (POD-7211).',
     by: 'never (concertmaster.*)',
   },
   issueGitState: {

@@ -77,7 +77,7 @@ const mark = async (o: Oracle, sessionId: SessionId, on = true) =>
 describe('the concertmaster commands on the entry point', () => {
   it('are registered sync writes', async () => {
     const o = await makeOracle()
-    for (const name of ['say', 'ask', 'update', 'resolve', 'retract', 'assign', 'respond']) {
+    for (const name of ['say', 'ack', 'ask', 'update', 'resolve', 'retract', 'assign', 'respond']) {
       expect(o.reg.modules.syncWrite.registry.names()).toContain(`concertmaster.${name}`)
       expect(FAMILY_COMMAND_NAMES).toContain(`concertmaster.${name}`)
     }
@@ -123,6 +123,8 @@ describe('the concertmaster commands on the entry point', () => {
       body: 'The fix is merged.',
     })
     expect(said).toMatchObject({ outcome: 'applied', result: { ok: true } })
+    const acked = await agentSubmit(o, sessionId, 'concertmaster.ack', { body: 'On it.' })
+    expect(acked).toMatchObject({ outcome: 'applied', result: { ok: true } })
     const asked = await agentSubmit(o, sessionId, 'concertmaster.ask', {
       kind: 'decision',
       title: 'Ship today?',
@@ -137,10 +139,17 @@ describe('the concertmaster commands on the entry point', () => {
     expect(bad.refusal?.message).toMatch(/two options/)
 
     const conversation = await o.reg.modules.concertmaster?.conversation(sessionId)
-    expect(conversation?.map((entry) => [entry.kind, entry.body, entry.status])).toEqual([
-      ['say', 'The fix is merged.', undefined],
-      ['ask', 'Ship today?', 'open'],
-    ])
+    // Entries said within one millisecond order by their minted ids, so the
+    // three are compared as a set; conversation order has its own unit test.
+    const said3 = conversation?.map((entry) => [entry.kind, entry.body, entry.status])
+    expect(said3).toHaveLength(3)
+    expect(said3).toEqual(
+      expect.arrayContaining([
+        ['say', 'The fix is merged.', undefined],
+        ['ack', 'On it.', undefined],
+        ['ask', 'Ship today?', 'open'],
+      ]),
+    )
     // The entries are on the change log as `concertmasterEntry` records.
     expect((await changeRows(o)).map((row) => row.entity)).toContain('concertmasterEntry')
 

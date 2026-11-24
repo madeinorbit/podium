@@ -1,7 +1,7 @@
 /**
  * THE CONCERTMASTER COMMANDS ON THE SYNC WRITE ENTRY POINT (POD-7211).
  *
- * THE AGENT'S (`say`, `ask`, `update`, `resolve`, `retract`) write the CALLING
+ * THE AGENT'S (`say`, `ack`, `ask`, `update`, `resolve`, `retract`) write the CALLING
  * session's conversation: the target is the session behind the capability,
  * never a value in the input, so an agent reaches no conversation but its own
  * (the `offer` commands' rule, `sessions/offer-sync-write.ts`). A caller with
@@ -99,6 +99,16 @@ export function registerConcertmasterCommands(
       await refusing(async () => ({
         ok: true,
         ...(await service().say(actor(ctx.principal), input)),
+      })),
+  })
+  registry.register({
+    name: 'concertmaster.ack',
+    def: concertmasterCommands.defs.ack,
+    target: agentTarget,
+    handle: async (ctx, input) =>
+      await refusing(async () => ({
+        ok: true,
+        ...(await service().ack(actor(ctx.principal), input)),
       })),
   })
   registry.register({

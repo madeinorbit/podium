@@ -53,6 +53,18 @@ describe('podium concertmaster', () => {
     })
   })
 
+  it('acknowledges a message in one line', async () => {
+    const c = client()
+    expect(await runConcertmasterCli(['ack', 'On it: fixing the login redirect'], c.value, io)).toBe(
+      'acknowledged',
+    )
+    expect(sentOf(c)).toMatchObject({
+      command: 'concertmaster.ack',
+      input: { body: 'On it: fixing the login redirect' },
+    })
+    await expect(runConcertmasterCli(['ack'], c.value, io)).rejects.toThrow(ConcertmasterCliError)
+  })
+
   it('reads a message from stdin', async () => {
     const c = client()
     await runConcertmasterCli(['say', '-'], c.value, io)
@@ -110,7 +122,7 @@ describe('podium concertmaster', () => {
 
   it('documents every command the agent briefing names', () => {
     const help = helpText()
-    for (const verb of ['say', 'ask', 'update', 'resolve', 'retract', 'list']) {
+    for (const verb of ['ack', 'say', 'ask', 'update', 'resolve', 'retract', 'list']) {
       expect(help).toContain(`  ${verb} `)
     }
   })

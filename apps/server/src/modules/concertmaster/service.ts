@@ -276,6 +276,30 @@ export class ConcertmasterService {
     return { entryId: row.id }
   }
 
+  /**
+   * Acknowledge a message from the person: one line, sent first thing, saying
+   * what the agent understood and will do. The chat draws it as a receipt
+   * under the person's message, not as a message of its own.
+   */
+  async ack(sessionId: SessionId, input: { body?: unknown }): Promise<{ entryId: string }> {
+    await this.requireConcertmaster(sessionId)
+    const body = text(input.body)
+    if (!body || body.length > CONCERTMASTER_LIMITS.ack || body.includes('\n')) {
+      invalid(
+        `an acknowledgement is one line of 1..${CONCERTMASTER_LIMITS.ack} characters; send anything longer with \`podium concertmaster say\``,
+      )
+    }
+    const createdAt = this.at()
+    const row = await this.deps.entries.addSay({
+      id: concertmasterEntryId(createdAt, this.deps.mint()),
+      sessionId,
+      body,
+      createdAt,
+      kind: 'ack',
+    })
+    return { entryId: row.id }
+  }
+
   /** Open an ask; answers its number, the handle every later command names. */
   async ask(
     sessionId: SessionId,

@@ -293,6 +293,8 @@ export interface NewConcertmasterSay {
   readonly body: string
   readonly artifacts?: readonly string[]
   readonly createdAt: string
+  /** `say`, or `ack`: the one-line receipt of a message from the person. */
+  readonly kind?: 'say' | 'ack'
 }
 
 /** A message the person sent, as the agent received it. */
@@ -401,7 +403,7 @@ export class ConcertmasterRepository {
           ...NO_ASK,
           id: say.id,
           sessionId: say.sessionId,
-          kind: 'say',
+          kind: say.kind ?? 'say',
           body: say.body,
           createdAt: say.createdAt,
           artifactsJson: jsonOrNull(say.artifacts),

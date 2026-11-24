@@ -158,6 +158,7 @@ export const RELAY_ARMS: Readonly<Record<string, RelayArm>> = {
   // A Concertmaster's own conversation (POD-7211). The writes are reached only
   // inside a `sync.submit` envelope: there is no direct arm.
   'concertmaster.say': entry('concertmaster.say'),
+  'concertmaster.ack': entry('concertmaster.ack'),
   'concertmaster.ask': entry('concertmaster.ask'),
   'concertmaster.update': entry('concertmaster.update'),
   'concertmaster.resolve': entry('concertmaster.resolve'),

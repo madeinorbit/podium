@@ -6,6 +6,8 @@
  * terminal there; they read this timeline, one entry per thing that was said:
  *
  *  - `say`: a message the agent chose to send, with `podium concertmaster say`;
+ *  - `ack`: the agent's one-line receipt of a message from the person, sent
+ *    first thing with `podium concertmaster ack` (what it understood and will do);
  *  - `user`: a message the person sent into the session, once the agent has it;
  *  - `ask`: something the agent needs from the person (a question, a decision
  *    or a to-do of theirs). An ask stays `open` until the person settles it or
@@ -21,7 +23,7 @@ import { asSessionId, type SessionId, SessionIdField } from '../ids/brands'
 import { joinKeyParts, splitKeyParts } from '../ids/keys'
 import { MessageRecordAttachment } from './message-record'
 
-export const CONCERTMASTER_ENTRY_KINDS = ['say', 'user', 'ask'] as const
+export const CONCERTMASTER_ENTRY_KINDS = ['say', 'ack', 'user', 'ask'] as const
 export type ConcertmasterEntryKind = (typeof CONCERTMASTER_ENTRY_KINDS)[number]
 
 /** What an ask wants: an answer in words, a choice, or an action of the person's own. */
@@ -57,6 +59,8 @@ export type ConcertmasterSettler = 'user' | 'agent'
 export const CONCERTMASTER_LIMITS = {
   /** A `say` message, or a person's answer. */
   body: 16_000,
+  /** An `ack`: one line. */
+  ack: 280,
   /** An ask's one-line title. */
   title: 240,
   /** An ask's supporting text. */
@@ -74,7 +78,7 @@ export const ConcertmasterEntryWire = z.object({
   /** The entry's own id. The feed id also names the session ({@link concertmasterEntryRowId}). */
   entryId: z.string().min(1),
   sessionId: SessionIdField,
-  /** `say` | `user` | `ask`; open, so an older client still lists a new kind. */
+  /** `say` | `ack` | `user` | `ask`; open, so an older client still lists a new kind. */
   kind: z.string(),
   /** The message text (Markdown for `say`), or an ask's title. */
   body: z.string(),

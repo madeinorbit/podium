@@ -16360,6 +16360,34 @@ button.waterfall-fold:hover {
   padding-top: 8px;
   padding-bottom: 8px;
 }
+/* The agent's receipt of a message (POD-7525): one quiet line under it. */
+.cm-ack {
+  padding-top: 2px;
+  padding-bottom: 6px;
+}
+.cm-ack-line {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin: 0;
+  max-width: 62ch;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--muted-foreground);
+}
+.cm-ack-glyph {
+  flex: none;
+  align-self: center;
+  color: var(--primary);
+}
+.cm-ack-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cm-ack-line .chat-clk {
+  flex: none;
+  margin-left: 2px;
+}
 .cm-ask {
   box-sizing: border-box;
   min-width: 0;

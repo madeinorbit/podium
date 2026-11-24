@@ -45,8 +45,9 @@ function memoryEntries() {
       body: string
       artifacts?: readonly string[]
       createdAt: string
+      kind?: 'say' | 'ack'
     }) => {
-      const row = { ...blank, ...say, kind: 'say', artifacts: say.artifacts ?? null }
+      const row = { ...blank, ...say, kind: say.kind ?? 'say', artifacts: say.artifacts ?? null }
       rows.push(row)
       return row
     },
@@ -163,6 +164,15 @@ describe('ConcertmasterService', () => {
     })
     await expect(h.service.say(S, { body: '   ' })).rejects.toThrow(/1\.\.16000/)
     await expect(h.service.say(S, { body: 'x', artifacts: 'shot.png' })).rejects.toThrow(/list/)
+  })
+
+  it('records an acknowledgement as one line, and refuses anything longer', async () => {
+    await h.service.ack(S, { body: '  On it: moving the deploy to Friday.  ' })
+    expect(h.entries.rows[0]).toMatchObject({ kind: 'ack', body: 'On it: moving the deploy to Friday.' })
+    await expect(h.service.ack(S, { body: '' })).rejects.toThrow(/one line/)
+    await expect(h.service.ack(S, { body: 'a\nb' })).rejects.toThrow(/concertmaster say/)
+    await expect(h.service.ack(S, { body: 'x'.repeat(281) })).rejects.toThrow(/1\.\.280/)
+    await expect(h.service.ack(OTHER, { body: 'hi' })).rejects.toThrow(/not a Concertmaster/)
   })
 
   it('numbers asks per session and holds each kind to its shape', async () => {
