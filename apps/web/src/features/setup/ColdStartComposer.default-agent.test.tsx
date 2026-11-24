@@ -282,6 +282,12 @@ describe('cold-start run mode: Chat or CLI (POD-7516)', () => {
   const server = { harness: 'opencode', id: 'opencode-server', family: 'server' } as const
   const second = { harness: 'opencode', id: 'opencode2-server', family: 'server' } as const
   const runChip = () => screen.getByTestId('cold-start-run-mode')
+  // A pick closes the menu; reopening before it has gone is ignored.
+  const pick = async (mode: 'chat' | 'cli') => {
+    fireEvent.click(runChip())
+    fireEvent.click(await screen.findByTestId(`cold-start-run-mode-${mode}`))
+    await waitFor(() => expect(screen.queryByTestId(`cold-start-run-mode-${mode}`)).toBeNull())
+  }
 
   it('keeps the CLI default and shows no run chip with the experiment disabled', async () => {
     state.accountId = 'native:opencode'
@@ -338,16 +344,16 @@ describe('cold-start run mode: Chat or CLI (POD-7516)', () => {
     )
 
     fireEvent.click(screen.getByTestId('cold-start-run-mode-cli'))
-    await waitFor(() => expect(runChip().textContent).toContain('CLI'))
+    await waitFor(() => expect(screen.queryByTestId('cold-start-run-mode-cli')).toBeNull())
+    expect(runChip().textContent).toContain('CLI')
     fireEvent.click(screen.getByTestId('cold-start-launch'))
     expect(store.spawnDraftAgent).toHaveBeenLastCalledWith(
       expect.not.objectContaining({ requestedDriverId: expect.anything() }),
     )
     expect(store.setPanelMode).toHaveBeenLastCalledWith(asSessionId('session-new'), 'native')
 
-    fireEvent.click(runChip())
-    fireEvent.click(await screen.findByTestId('cold-start-run-mode-chat'))
-    await waitFor(() => expect(runChip().textContent).toContain('Chat'))
+    await pick('chat')
+    expect(runChip().textContent).toContain('Chat')
     fireEvent.click(screen.getByTestId('cold-start-launch'))
     expect(store.spawnDraftAgent).toHaveBeenLastCalledWith(
       expect.objectContaining({ agentKind: 'opencode', requestedDriverId: 'opencode-server' }),
@@ -361,16 +367,15 @@ describe('cold-start run mode: Chat or CLI (POD-7516)', () => {
     state.installed = ['opencode']
     state.runtimeDrivers = [terminal, server]
     render(<ColdStartComposer first={false} />)
-    fireEvent.click(await screen.findByTestId('cold-start-run-mode'))
-    fireEvent.click(await screen.findByTestId('cold-start-run-mode-chat'))
+    await screen.findByTestId('cold-start-run-mode')
+    await pick('chat')
     publishDrivers([terminal])
     expect((await screen.findByRole('status')).textContent).toContain('Chat is not available')
     expect((screen.getByTestId('cold-start-launch') as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(screen.getByTestId('cold-start-launch'))
     expect(store.spawnDraftAgent).not.toHaveBeenCalled()
 
-    fireEvent.click(runChip())
-    fireEvent.click(await screen.findByTestId('cold-start-run-mode-cli'))
+    await pick('cli')
     await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
     expect((screen.getByTestId('cold-start-launch') as HTMLButtonElement).disabled).toBe(false)
     fireEvent.click(screen.getByTestId('cold-start-launch'))
