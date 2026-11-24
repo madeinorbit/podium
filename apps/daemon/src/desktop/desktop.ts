@@ -19,7 +19,7 @@
 
 import { type ChildProcess, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { closeSync, existsSync, mkdirSync, openSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, statSync, writeFileSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createLogger } from '@podium/logger'
@@ -79,6 +79,14 @@ const BUTTON: Record<MouseButton, number> = { left: 1, middle: 2, right: 3 }
 
 /** A raw capture of the whole screen. */
 export interface Capture extends PixelSource {}
+
+const isDirectory = (path: string): boolean => {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -651,13 +659,17 @@ export class VirtualDesktop {
   // Apps
   // -------------------------------------------------------------------------
 
-  /** Run a shell command on the desktop, detached; its output goes to a log in the desktop's folder. */
-  open(command: string): { pid: number; log: string } {
+  /**
+   * Run a shell command on the desktop, detached, in `cwd` (the session's
+   * folder; the desktop's own when that is gone). Its output goes to a log in
+   * the desktop's folder.
+   */
+  open(command: string, cwd: string = this.options.cwd): { pid: number; log: string } {
     if (command.trim() === '') throw new Error('a command is required, e.g. `open firefox`')
     const logPath = join(this.options.dir, 'apps.log')
     const fd = openSync(logPath, 'a', 0o600)
     const child = spawn('/bin/sh', ['-c', command], {
-      cwd: this.options.cwd,
+      cwd: isDirectory(cwd) ? cwd : this.options.dir,
       env: { ...process.env, ...this.options.env, ...this.appEnv },
       stdio: ['ignore', fd, fd],
       detached: true,
@@ -666,7 +678,7 @@ export class VirtualDesktop {
     this.apps.add(child)
     child.once('exit', () => this.apps.delete(child))
     child.once('error', () => this.apps.delete(child))
-    if (child.pid === undefined) throw new Error(`could not run: ${command}`)
+    if (child.pid === undefined) throw new Error(`could not start /bin/sh to run: ${command}`)
     return { pid: child.pid, log: logPath }
   }
 

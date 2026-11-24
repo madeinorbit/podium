@@ -260,7 +260,7 @@ export class DesktopManager {
         await desktop.scroll(action.x, action.y, action.direction, action.amount)
         return done()
       case 'open': {
-        const started = desktop.open(action.command)
+        const started = desktop.open(action.command, this.entry(sessionId).cwd ?? homedir())
         return done({ pid: started.pid, log: started.log })
       }
     }
