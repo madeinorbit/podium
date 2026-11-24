@@ -14,8 +14,9 @@
  *
  * A message the person just sent is the chat's own pending bubble
  * ({@link PendingBubbles}) until the agent has it; then the conversation holds
- * its entry and the bubble steps aside for it. The tail is the transcript's:
- * the working mark while the agent computes, and stillness otherwise.
+ * its entry and the bubble steps aside for it. The tail is the agent's murmur
+ * ({@link ConcertmasterMurmur}): what it is doing, in plain words, beside its
+ * mark, and nothing while it is idle.
  *
  * The transcript still loads behind this view (the conversation service owns
  * that); it is not drawn. Clearing the mark shows it again.
@@ -42,10 +43,10 @@ import { ItemAttachments } from '../ChatUploadThumb'
 import { OfferArtifactStrip } from '../OfferArtifactStrip'
 import { TranscriptCold } from '../TranscriptCold'
 import { PendingBubbles } from '../TranscriptFeed'
-import { TranscriptTail } from '../TranscriptTail'
 import { clockLabel, dayKey, dayLabel, fullTimeLabel } from '../transcript-time'
 import type { ChatSurface } from '../use-chat-layout'
 import { ConcertmasterAskCard, type RespondToAsk } from './ConcertmasterAskCard'
+import { ConcertmasterMurmur } from './ConcertmasterMurmur'
 
 /** Within this of the end, the feed counts as at the end and follows new entries. */
 const PINNED_SLACK_PX = 56
@@ -404,11 +405,7 @@ export const ConcertmasterFeed = observer(function ConcertmasterFeed({
           {/* The slot stands whether or not a tail is due, so a phase change at
               the end of a pinned feed moves no geometry (the transcript's rule). */}
           <div className="feed-tail-slot" data-testid="feed-tail-slot">
-            <TranscriptTail
-              activity={chat.view.activity}
-              since={session?.agentState?.since}
-              session={session}
-            />
+            <ConcertmasterMurmur chat={chat} sessionId={sessionId} />
           </div>
         </div>
       </div>

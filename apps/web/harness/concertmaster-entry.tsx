@@ -2,23 +2,28 @@
 // materials (POD-7211): the ask card in every state, between the agent's
 // messages and the person's card.
 // bun --bun x vite --config harness/vite.concertmaster.config.ts
-// /harness/concertmaster.html?theme=light|dark&width=760|390&view=chat|dock
+// /harness/concertmaster.html?theme=light|dark&width=760|390&view=chat|dock|murmur|murmur-live
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
+import { type MurmurState, type MurmurTool, murmurOf } from '@podium/client-core/values'
 import type { ConcertmasterEntryModel } from '@podium/client-graph/models'
 import { CheckCheck, Monitor, Music2 } from 'lucide-react'
+import { type JSX, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ConcertmasterAskCard,
   type RespondToAsk,
 } from '@/features/chat/concertmaster/ConcertmasterAskCard'
+import { MurmurLine } from '@/features/chat/concertmaster/ConcertmasterMurmur'
+import { MurmurBot } from '@/lib/motion/MurmurBot'
 import '@/index.css'
 import '@/styles.css'
 
 const params = new URLSearchParams(location.search)
 document.documentElement.dataset.theme = 'podium'
 document.documentElement.classList.toggle('dark', params.get('theme') === 'dark')
-const dock = params.get('view') === 'dock'
+const view = params.get('view') ?? 'chat'
+const dock = view === 'dock'
 const width = Number(params.get('width') ?? (dock ? 360 : 760))
 
 const at = (minute: number): string => `2026-11-20T09:${String(minute).padStart(2, '0')}:00.000Z`
@@ -228,8 +233,127 @@ function Dock() {
   )
 }
 
+// The murmur at the end of the chat (POD-7527): every state, and the calls
+// that refine the working one.
+const MURMURS: readonly [string, MurmurState, MurmurTool?][] = [
+  ['sending', 'sending'],
+  ['waking', 'waking'],
+  ['thinking', 'thinking'],
+  ['compacting', 'compacting'],
+  ['Read src/ChatView.tsx', 'working', { name: 'Read', paths: ['/repo/src/ChatView.tsx'] }],
+  ['Edit chat.test.ts', 'working', { name: 'Edit', paths: ['/repo/src/chat.test.ts'] }],
+  ['Bash bun run test', 'working', { name: 'Bash', input: 'bun run test' }],
+  ['Bash git commit', 'working', { name: 'Bash', input: 'git commit -m "x"' }],
+  ['Grep', 'working', { name: 'Grep', input: 'murmur' }],
+  ['WebSearch', 'working', { name: 'WebSearch', input: 'x' }],
+  ['podium agent spawn', 'working', { name: 'Bash', input: 'podium agent spawn --issue 7' }],
+  ['Task (subagent)', 'working', { name: 'Task' }],
+  ['podium concertmaster say', 'working', { name: 'Bash', input: 'podium concertmaster say hi' }],
+  ['desktop control', 'working', { name: 'mcp__computer-use__left_click' }],
+  ['awaiting helpers', 'awaiting-helpers'],
+  ['needs answer', 'needs-answer'],
+  ['needs approval', 'needs-approval'],
+  ['open ask / decision', 'needs-you'],
+  ['hibernated', 'hibernated'],
+  ['offline', 'offline'],
+  ['error', 'error'],
+  ['interrupted', 'interrupted'],
+]
+
+function Slot({ state, tool }: { state: MurmurState; tool?: MurmurTool }) {
+  const murmur = murmurOf(state, tool)
+  return <div className="feed-tail-slot">{murmur && <MurmurLine murmur={murmur} />}</div>
+}
+
+function MurmurScene() {
+  return (
+    <div className="bg-card px-8 pt-6 pb-4" data-testid="scene">
+      <You time="10:02">Take over the sidebar rework and keep me posted.</You>
+      <Said time="10:06">
+        On it. Two agents are on the layout and the tests; I will tell you when there is something
+        to look at.
+      </Said>
+      <Slot state="working" tool={{ name: 'Bash', input: 'bun run test' }} />
+      <div className="mt-6 grid grid-cols-[180px_1fr] items-center gap-x-4 border-t border-hairline-soft pt-3">
+        {MURMURS.map(([label, state, tool]) => (
+          <div key={label} className="contents">
+            <span className="font-mono text-[10.5px] text-text-dim">{label}</span>
+            <Slot state={state} tool={tool} />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** The murmur as it moves: one slot walking through a turn. */
+const SEQUENCE: readonly [string, MurmurState, MurmurTool?][] = [
+  ...MURMURS.filter(([, state]) => state === 'working' || state === 'thinking'),
+  ['needs answer', 'needs-answer'],
+]
+
+function MurmurLive() {
+  const [index, setIndex] = useState(0)
+  useEffect(() => {
+    const timer = setInterval(() => setIndex((i) => (i + 1) % SEQUENCE.length), 2400)
+    return () => clearInterval(timer)
+  }, [])
+  const [, state, tool] = SEQUENCE[index]!
+  return (
+    <div className="bg-card px-8 pt-6 pb-4" data-testid="scene">
+      <Said time="10:06">The rework is merged on the branch and the desktop tests pass.</Said>
+      <You time="10:07">Great. Can you check the phone layout too?</You>
+      <Slot state={state} tool={tool} />
+    </div>
+  )
+}
+
+/** The mark large, one face per gesture, for judging the drawing itself. */
+const FACES = [
+  ['think', 'live'],
+  ['read', 'live'],
+  ['search', 'live'],
+  ['write', 'live'],
+  ['run', 'live'],
+  ['talk', 'live'],
+  ['delegate', 'live'],
+  ['wake', 'live'],
+  ['wait', 'waiting'],
+  ['rest', 'resting'],
+  ['stop', 'stopped'],
+] as const
+
+function Faces() {
+  return (
+    <div className="flex flex-wrap gap-6 bg-card px-8 py-6" data-testid="scene">
+      {FACES.map(([gesture, tone]) => (
+        <div key={gesture} className="flex flex-col items-center gap-2">
+          <MurmurBot gesture={gesture} tone={tone} size={72} />
+          <span className="font-mono text-[10.5px] text-text-dim">{gesture}</span>
+        </div>
+      ))}
+      <div className="flex items-end gap-4">
+        {[11, 15, 22].map((size) => (
+          <MurmurBot key={size} gesture="think" tone="live" size={size} />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+const scenes: Record<string, () => JSX.Element> = {
+  chat: Chat,
+  dock: Dock,
+  murmur: MurmurScene,
+  faces: Faces,
+  'murmur-live': MurmurLive,
+}
+const Scene = scenes[view] ?? Chat
+
 createRoot(document.getElementById('root') as HTMLElement).render(
-  <main style={{ width: `${width}px`, height: dock ? '1100px' : undefined, display: 'flex' }}>
-    {dock ? <Dock /> : <Chat />}
+  <main
+    style={{ width: `${width}px`, ...(dock ? { height: '1100px', display: 'flex' } : {}) }}
+  >
+    <Scene />
   </main>,
 )

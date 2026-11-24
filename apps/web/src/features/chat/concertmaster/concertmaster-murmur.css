@@ -1,0 +1,106 @@
+/* The Concertmaster's murmur (POD-7527): the mark and a plain phrase at the
+   end of the curated chat. It sits inside .feed-tail-slot, whose min-height
+   (51px) already holds it, so nothing here may grow the slot. */
+
+.cm-murmur {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 12px 0 5px;
+  color: var(--muted-foreground);
+  animation: cm-murmur-arrive 260ms ease-out both;
+}
+@keyframes cm-murmur-arrive {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.cm-murmur-mark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+}
+
+/* One line, one height: phrases swap inside it without moving anything. */
+.cm-murmur-words {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 20px;
+  overflow: hidden;
+}
+.cm-murmur-phrase {
+  position: absolute;
+  inset: 0 auto 0 0;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  animation: cm-murmur-in 280ms ease-out both;
+}
+.cm-murmur-phrase.is-leaving {
+  animation: cm-murmur-out 280ms ease-in both;
+}
+@keyframes cm-murmur-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes cm-murmur-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+/* Live: the words in the reading ink, a step quieter than the conversation. */
+.cm-murmur[data-tone="live"] .cm-murmur-phrase {
+  color: var(--muted-foreground);
+}
+/* Waiting on the reader: the attention ink, and the weight to be read. */
+.cm-murmur[data-tone="waiting"] .cm-murmur-phrase {
+  color: var(--attention, var(--warning));
+  font-weight: 600;
+}
+.cm-murmur[data-tone="resting"] .cm-murmur-phrase,
+.cm-murmur[data-tone="stopped"] .cm-murmur-phrase {
+  color: var(--text-dim, var(--muted-foreground));
+}
+/* An error is the one stop the reader may need to act on. */
+.cm-murmur[data-activity="error"] .cm-murmur-phrase,
+.cm-murmur[data-activity="error"] .murmur-bot {
+  color: var(--destructive);
+}
+
+.chat-compact .cm-murmur {
+  padding: 9px 0 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-murmur,
+  .cm-murmur-phrase {
+    animation: none;
+  }
+  .cm-murmur-phrase.is-leaving {
+    display: none;
+  }
+}
