@@ -7,12 +7,15 @@
  * refused meanwhile). Every state says what it is: not started, starting,
  * live, unavailable on this machine (with the reason), failed.
  *
- * Mounted by the dock's Concertmaster tab with the session's id; it reaches the
- * socket hub and the request client itself.
+ * Mounted by the dock's Concertmaster tab, under the dock's own "Desktop"
+ * heading (this draws the body only); it reaches the socket hub and the request
+ * client itself.
  */
 
 import { useRequestClient, useSocketHub } from '@podium/client-core/react'
-import type { DesktopInputEvent } from '@podium/protocol'
+import type { MobxPool } from '@podium/client-graph/pool'
+import type { SessionId } from '@podium/model/browser'
+import type { DesktopInputEvent, SyncSubmitTransport } from '@podium/protocol'
 import { observer } from 'mobx-react-lite'
 import {
   type JSX,
@@ -30,8 +33,13 @@ import { Button } from '@/components/ui/button'
 import { type DesktopFrame, DesktopView, screenPoint } from './desktop-view'
 
 export interface ConcertmasterDesktopSectionProps {
+  /** The pool and sync transport the dock's sections share; the desktop needs
+   *  neither today (its screen is a topic, its actions `desktop.act`), and takes
+   *  them so every dock section mounts alike. */
+  readonly pool: MobxPool
+  readonly transport: SyncSubmitTransport
   /** The Concertmaster session whose desktop this shows. */
-  readonly sessionId: string
+  readonly sessionId: SessionId
 }
 
 const DEFAULT_SIZE = { width: 1280, height: 800 }
@@ -208,7 +216,6 @@ export const ConcertmasterDesktopSection = observer(function ConcertmasterDeskto
   return (
     <section className="flex flex-col gap-2" data-testid="concertmaster-desktop" data-phase={phase}>
       <div className="flex items-center gap-2 text-[11.5px]">
-        <h3 className="font-semibold text-muted-foreground">Desktop</h3>
         <StatusDot tone={tone} />
         <span className="text-text-dim" data-testid="concertmaster-desktop-status">
           {label}
