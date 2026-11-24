@@ -94,6 +94,8 @@ function RunModeRow({
     <MenuPrimitive.RadioItem
       value={value}
       disabled={disabled}
+      // Radio rows keep their menu open by default; a pick here is the whole job.
+      closeOnClick
       data-pressable
       data-testid={`cold-start-run-mode-${value}`}
       className={cn(
