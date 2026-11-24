@@ -488,7 +488,14 @@ export async function createTopicWorld(
     publish: (id, value) => topics.publish('session.desktop', id, value),
   })
   const producers: TopicProducers = {
-    'session.desktop': counted('session.desktop', desktopTopic),
+    // A class producer: its methods live on the prototype, which `counted`'s
+    // spread would drop, so the table names each one.
+    'session.desktop': counted('session.desktop', {
+      start: (id) => desktopTopic.start(id),
+      stop: (id) => desktopTopic.stop(id),
+      snapshot: (id) => desktopTopic.snapshot(id),
+      machineOf: (id) => desktopTopic.machineOf(id),
+    }),
     'session.terminalState': counted(
       'session.terminalState',
       sessionProducer('session.terminalState'),

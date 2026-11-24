@@ -318,7 +318,12 @@ describe('machine scope and the writer class', () => {
       ]),
     )
     // The context read reply uses this same authenticated correlator.
-    expect(rpcFrames.length).toBe(61)
+    // 63 with `desktopResult` (POD-7526). The base stood one behind its table at
+    // 62: `harnessCancelInstallResult` (POD-7471) was routed without the bump.
+    expect(rpcFrames).toEqual(
+      expect.arrayContaining(['harnessCancelInstallResult', 'desktopResult']),
+    )
+    expect(rpcFrames.length).toBe(63)
     expect(rpcFrames).not.toContain('runtimeDraftResult')
     for (const type of rpcFrames) {
       const { ports, calls } = fakePorts()
