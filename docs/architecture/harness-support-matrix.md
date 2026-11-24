@@ -26,7 +26,7 @@ The `descriptor` and `catalog` Adapter sections (spec §4.1/§4.5) are NOT rows 
 | `classifyBrowserOpen` | supported | supported | declined | declined | declined | declined | supported |
 | `inventory.loginCommand` | supported | supported | supported | supported | declined | declined | supported |
 | `inventory.loginCommandProbe` | supported | declined | declined | declined | declined | declined | declined |
-| `inventory.loginIdentity` | supported | supported | supported | declined | declined | supported | supported |
+| `inventory.loginIdentity` | supported | supported | supported | declined | supported | supported | supported |
 | `inventory.portableCredential` | supported | supported | supported | declined | declined | declined | declined |
 | `runtime.server` | declined | supported | supported | supported | declined | declined | declined |
 | `runtime.embedded` | supported | declined | declined | declined | declined | declined | declined |
@@ -121,7 +121,7 @@ The `descriptor` and `catalog` Adapter sections (spec §4.1/§4.5) are NOT rows 
 - `transcript.recordColor`: opencode has no identity-colour record
 - `transcript.chainPaths`: opencode stores transcripts in SQLite — there are no files to chain
 
-## cursor — supported 9/34
+## cursor — supported 10/34
 
 - `credentials`: Cursor credential portability is not supported yet
 - `usage`: Cursor exposes no declared quota endpoint or transcript harvest layout yet
@@ -132,8 +132,7 @@ The `descriptor` and `catalog` Adapter sections (spec §4.1/§4.5) are NOT rows 
 - `conversationFile`: cursor declares no conversation file to move between its homes
 - `classifyBrowserOpen`: no catalogued cursor login/link domains yet — the daemon generic redirect_uri heuristic decides (POD-738)
 - `inventory.loginCommand`: Cursor does not expose a supported native login command yet
-- `inventory.loginCommandProbe`: Cursor has no supported native login-status command
-- `inventory.loginIdentity`: Cursor does not expose a stable local account identity yet
+- `inventory.loginCommandProbe`: Cursor status/whoami fetches account details over the network; inventory reads the local auth.json token pair
 - `inventory.portableCredential`: Cursor credential portability is not supported yet
 - `runtime.server`: no verified server mode: the public ACP registry lists Cursor as an agent, but nobody has probed cursor-agent the way POD-2025 probed grok — verify before turning this into a spec
 - `runtime.embedded`: cursor-agent ships no library to host in-process
