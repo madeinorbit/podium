@@ -51,6 +51,19 @@ export const contextStates = {
       remainingTokens: quantity(157_250, 'estimated'),
     },
   },
+  redesign: {
+    version: 1,
+    status: 'available',
+    sample,
+    model: { modelId: 'observed-model' },
+    occupancy: {
+      basis: 'native-estimate',
+      usedTokens: quantity(262_313, 'estimated'),
+      percent: quantity(55.223789473684214, 'estimated'),
+      remainingTokens: quantity(212_687, 'estimated'),
+    },
+    effectiveCapacity: { ...quantity(475_000), basis: 'native' },
+  },
   zero: {
     ...measured,
     occupancy: {
@@ -130,6 +143,14 @@ export const requestDetail = {
   cacheWrite: quantity(2_000),
   reasoning: quantity(1_000),
   model: { modelId: 'request-model' },
+}
+export const redesignRequest = {
+  input: quantity(262_274),
+  output: quantity(39),
+  cacheRead: quantity(262_144),
+  cacheWrite: quantity(0),
+  reasoning: quantity(0),
+  model: { modelId: 'observed-model' },
 }
 export const compositionDetail = {
   coverage: 'partial' as const,
@@ -215,12 +236,13 @@ export function detailFor(context: ContextSummary, requestOnly = false): Context
   const occupancy =
     context.status === 'available' || context.status === 'stale' ? context.occupancy : undefined
   const full = occupancy?.usedTokens?.value === 84_000
+  const redesign = occupancy?.usedTokens?.value === 262_313
   return ContextDetailResult.parse({
     version: 1,
     status: 'available',
     sample: 'sample' in context ? context.sample : sample,
-    ...(full || requestOnly ? { lastRequest: requestDetail } : {}),
-    ...(requestOnly
+    ...(full || requestOnly || redesign ? { lastRequest: redesign ? redesignRequest : requestDetail } : {}),
+    ...(requestOnly || redesign
       ? {}
       : {
           composition: full

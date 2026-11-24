@@ -234,9 +234,44 @@ try {
   await expect(page.getByTestId('context-usage')).toBeVisible()
   await expect(page.getByTestId('session-model')).toHaveCount(0)
   await page.getByTestId('context-usage').hover()
-  await expect(page.getByTestId('context-usage-panel')).toContainText('21.375% (estimated)')
+  await expect(page.getByTestId('context-usage-panel')).toContainText('21% (estimated)')
   await shot('unknown-harness')
   report.unknownHarness = 'Same normalized fixture and component; no model chip required'
+
+  // Selected mini donut and shared request popup, using the reference-sized
+  // invented sample. Native <details> must fold without submitting or reloading.
+  for (const theme of ['light', 'dark']) {
+    for (const width of [960, 360]) {
+      await page.setViewportSize({ width, height: 820 })
+      await page.goto(`${origin}/harness/context-usage.html?state=redesign&theme=${theme}${width === 360 ? '&compact' : ''}`)
+      await page.getByRole('textbox').focus()
+      await ring.hover()
+      await expect(panel).toContainText('Last request')
+      await expect(ring).toHaveText('55%')
+      await expect(panel).toContainText('262,313')
+      await expect(panel).toContainText('475,000')
+      await expect(panel).toContainText('≈ 213k remaining')
+      await expect(panel).not.toContainText('55.223')
+      const request = panel.getByRole('group', { name: 'Last-request accounting' })
+      const disclosure = request.locator('summary')
+      await disclosure.focus()
+      await page.keyboard.press('Enter')
+      await expect(request).not.toHaveAttribute('open')
+      await page.keyboard.press('Space')
+      await expect(request).toHaveAttribute('open', '')
+      await expect(request).toContainText('262,144')
+      assert.equal((await data()).reads.length, 1)
+      assert.deepEqual((await data()).counts, { sends: 0, interrupts: 0, globalEscapes: 0 })
+      const bounds = await panel.boundingBox()
+      assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width)
+      assert.equal(await panel.evaluate((el) => el.scrollWidth > el.clientWidth), false)
+      await disclosure.evaluate((el) => (el as HTMLElement).blur())
+      await shot(`mini-donut-${theme}-${width}`)
+      await page.keyboard.press('Escape')
+      await expect(panel).not.toBeVisible()
+    }
+  }
+  report.redesign = { wholePercent: 55, nativeCount: 262313, nativeWindow: 475000, requestDisclosures: 'Enter closes; Space opens', extraReads: 0, submissions: 0 }
 
   const touch = await browser.newContext({
     viewport: { width: 360, height: 820 },

@@ -11,6 +11,7 @@ import {
   detailFor,
   measured,
   quantity,
+  redesignRequest,
   sample,
 } from '../../../harness/context-usage-fixture'
 import { ContextUsageIndicator } from './ContextUsageIndicator'
@@ -57,7 +58,7 @@ async function open() {
   return await screen.findByTestId('context-usage-panel')
 }
 const rowText = (panel: HTMLElement, label: string) =>
-  within(panel).getByText(label, { selector: 'dt' }).parentElement?.textContent
+  Array.from(panel.querySelectorAll('dt')).find((term) => (term.getAttribute('aria-label') ?? term.textContent) === label)?.parentElement?.textContent
 const close = () => fireEvent.click(screen.getByRole('button', { name: 'Close context usage' }))
 function requestSignal(index: number): AbortSignal {
   const signal = ports.query.mock.calls[index]?.[1]?.signal
@@ -80,12 +81,12 @@ describe('normalized context measurements', () => {
       '42,750 (estimated)',
       '200,000 (reported)',
       '157,250 (estimated)',
-      '21.375% (estimated)',
+      '21% (estimated)',
       true,
     ],
     ['zero', '0 (reported)', '200,000 (reported)', '200,000 (reported)', '0% (reported)', true],
     ['over', '250,000 (reported)', '200,000 (reported)', '0 (reported)', '125% (reported)', true],
-    ['percentOnly', 'Unknown', 'Unknown', 'Unknown', '13.25% (reported)', false],
+    ['percentOnly', 'Unknown', 'Unknown', 'Unknown', '13% (reported)', false],
     ['countOnly', '13,000 (estimated)', 'Unknown', 'Unknown', 'Unknown', false],
     ['countCapacity', '647 (estimated)', '200,000 (reported)', 'Unknown', 'Unknown', false],
     ['remainingOnly', 'Unknown', 'Unknown', '500 (reported)', 'Unknown', false],
@@ -100,7 +101,7 @@ describe('normalized context measurements', () => {
       true,
     ],
     ['unsupported', 'Unknown', 'Unknown', 'Unknown', 'Unknown', false],
-  ] as const)('%s preserves quantities and precision without reconstruction', async (state, used, capacity, remaining, percent, determinate) => {
+  ] as const)('%s preserves native quantities while rounding displayed percentages', async (state, used, capacity, remaining, percent, determinate) => {
     fixture.publish(contextStates[state])
     render(<ContextUsageIndicator session={fixture.session} />)
     const panel = await open()
@@ -111,6 +112,8 @@ describe('normalized context measurements', () => {
     expect(screen.getByTestId('context-usage').getAttribute('data-determinate')).toBe(
       String(determinate),
     )
+    expect(screen.getByTestId('context-usage').textContent).toBe(percent === 'Unknown' ? '—' : percent.split(' ')[0])
+    if (state === 'zero') expect(screen.getByTestId('context-usage').querySelector('[pathLength]')).toBeNull()
     if (state === 'over') {
       expect(within(panel).getByText('Over capacity')).toBeTruthy()
       expect(
@@ -120,6 +123,58 @@ describe('normalized context measurements', () => {
           ?.getAttribute('stroke-dasharray'),
       ).toBe('100 100')
     }
+  })
+
+  it('rounds the mini donut, hero and policy percentages without changing the native sample', async () => {
+    fixture.publish({
+      ...contextStates.redesign,
+      compaction: { source: 'Synthetic policy', thresholdPercent: quantity(89.75) },
+    })
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    await waitFor(() => expect(panel.textContent).toContain('Last request'))
+    const trigger = screen.getByTestId('context-usage')
+    expect(trigger.textContent).toBe('55%')
+    expect(trigger.getAttribute('aria-label')).toContain('55% (estimated)')
+    expect(trigger.getAttribute('aria-label')).not.toContain('55.223')
+    expect(rowText(panel, 'Usage')).toContain('55% (estimated)')
+    expect(rowText(panel, 'Used tokens')).toContain('262,313 (estimated)')
+    expect(rowText(panel, 'Available context')).toContain('475,000 (reported)')
+    expect(rowText(panel, 'Remaining tokens')).toContain('212,687 (estimated)')
+    expect(rowText(panel, 'Threshold usage')).toContain('90% (reported)')
+    expect(fixture.session.contextPercent).toBe(55.223789473684214)
+    expect(fixture.session.context?.status === 'available' && fixture.session.context.compaction?.thresholdPercent?.value).toBe(89.75)
+    expect(ports.query).toHaveBeenCalledTimes(1)
+  })
+
+  it('groups shared request accuracy while retaining inclusive subsets and measured zero', async () => {
+    fixture.publish(contextStates.redesign)
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    const request = await within(panel).findByRole('group', { name: 'Last-request accounting' })
+    expect(within(request).getByText('reported', { selector: 'summary span span' })).toBeTruthy()
+    expect(rowText(request, 'Input (inclusive)')).toContain('262,274 (reported)')
+    expect(rowText(request, 'Cache read (input subset)')).toContain('262,144 (reported)')
+    expect(rowText(request, 'Cache write (input subset)')).toContain('0 (reported)')
+    expect(rowText(request, 'Output (inclusive)')).toContain('39 (reported)')
+    expect(rowText(request, 'Reasoning (output subset)')).toContain('0 (reported)')
+    expect(request.textContent).toContain('Cache is included in input; reasoning in output.')
+    expect(panel.textContent).not.toContain('Request model:')
+    expect(panel.textContent).not.toContain('Semantic composition unavailable')
+  })
+
+  it('keeps mixed request accuracy visible and a different request model separate', async () => {
+    ports.query.mockResolvedValue({
+      intent: 'breakdown',
+      result: { ...detailFor(measured, true), lastRequest: { ...redesignRequest, output: quantity(39, 'estimated'), model: { modelId: 'different-request-model' } } },
+    })
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    const request = await within(panel).findByRole('group', { name: 'Last-request accounting' })
+    expect(rowText(request, 'Input (inclusive)')).toContain('262,274 (reported)')
+    expect(rowText(request, 'Output (inclusive)')).toContain('39 (estimated)')
+    expect(request.querySelector('dd .sr-only')).toBeNull()
+    expect(request.textContent).toContain('Request model: different-request-model')
   })
 
   it('keeps legacy percent and unknown telemetry honest', async () => {
@@ -174,8 +229,8 @@ describe('normalized context measurements', () => {
     })
     render(<ContextUsageIndicator session={fixture.session} />)
     const panel = await open()
-    await waitFor(() => expect(panel.textContent).toContain('Last-request accounting'))
-    expect(panel.textContent).toContain('Semantic composition unavailable')
+    await waitFor(() => expect(panel.textContent).toContain('Last request'))
+    expect(panel.textContent).not.toContain('Semantic composition unavailable')
     expect(rowText(panel, 'Input (inclusive)')).toContain('Unknown')
     expect(rowText(panel, 'Output (inclusive)')).toContain('Unknown')
     expect(rowText(panel, 'Reasoning (output subset)')).toContain('0 (reported)')
@@ -208,7 +263,7 @@ describe('normalized context measurements', () => {
     )
     expect(rowText(panel, 'Used tokens')).toContain('Unknown')
     expect(rowText(panel, 'Available context')).toContain('Unknown')
-    expect(rowText(panel, 'Usage')).toContain('13.25% (reported)')
+    expect(rowText(panel, 'Usage')).toContain('13% (reported)')
     expect(fixture.session.contextOccupancy?.usedTokens).toBeUndefined()
     expect(fixture.session.contextCapacity).toBeUndefined()
   })
