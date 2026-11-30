@@ -838,12 +838,20 @@ export function createClaudeSdkRuntime(
           : failure.retryable
             ? ('retryable' as const)
             : ('fatal' as const)
-      const change: AgentStateEvent = {
-        kind: 'turn_failed',
-        errorClass: failure.errorClass,
-        retryable: failure.retryable,
-        ...(detail ? { detail } : {}),
-      }
+      // AN OPERATOR STOP IS NOT A FAILED TURN, even when the SDK ends it by
+      // throwing. Folded as `turn_failed` it left the session `errored`, which
+      // the delivery queue never types into: every later message, a continue
+      // included, failed as "agent not accepting input". The turn event below
+      // still says how the turn ended; the state says the agent is at rest,
+      // the same fold grok-acp and opencode make for an interrupted failure.
+      const change: AgentStateEvent = interrupted
+        ? { kind: 'turn_completed', verdict: { kind: 'interrupted' } }
+        : {
+            kind: 'turn_failed',
+            errorClass: failure.errorClass,
+            retryable: failure.retryable,
+            ...(detail ? { detail } : {}),
+          }
       // Causal fold before the turn-close event: the durable gate rejects any
       // non-process event once the epoch is closed, so the error class has to
       // land on state (and the transcript) first.
