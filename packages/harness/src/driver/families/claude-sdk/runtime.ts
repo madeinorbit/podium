@@ -1586,6 +1586,10 @@ export function createClaudeSdkRuntime(
       undefined,
       () => core.alive,
       slots.deliveryJournal?.(core.sessionId),
+      undefined,
+      // A failed turn leaves the program at rest: the next row opens a new
+      // turn over the protocol (POD-7624).
+      true,
     )
     const send = queued.send.bind(queued)
     queued.send = (input, options) =>

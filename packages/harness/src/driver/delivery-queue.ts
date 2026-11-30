@@ -16,7 +16,7 @@ import type { SendOptions, TurnInput, TurnReceipt } from './turns.js'
  * it. Only the daemon decides when to type, so the queue waits for the turn
  * boundary however long that takes — except for a steer row into a program
  * that queues mid-turn input itself (POD-5855). Every other phase (`unknown`: no signal
- * at all; `errored`: the turn stopped and a continue is a new send; `ended`)
+ * at all; `errored` on a terminal driver; `ended`)
  * and a composer that never reports ready get the short
  * {@link STUCK_CEILING_MS}, so a row that cannot land is reported as
  * `agent not accepting input` rather than held forever. (A never-ready
@@ -27,11 +27,23 @@ import type { SendOptions, TurnInput, TurnReceipt } from './turns.js'
  * wrong reading after a long wait behind a busy turn must not fail the row.
  * Any reading of a live turn, or of an idle agent whose composer is ready,
  * ends the stretch.
+ *
+ * `errored` IS AT REST FOR A HEADLESS DRIVER (POD-7624). Nothing is typed into
+ * a screen there: the next row opens a new turn through the program's own
+ * protocol, which works after a failed turn exactly as after a finished one,
+ * and that new turn is the only thing that ever leaves `errored`. Held back,
+ * every row (a continue included) failed a minute later and the session was
+ * stranded. A driver says so with `erroredTakesTurn`; the terminal driver,
+ * which reads `errored` off a screen, keeps the short ceiling.
  */
 const ENDS_ON_ITS_OWN: ReadonlySet<string> = new Set(['working', 'compacting', 'needs_user'])
 const STUCK_CEILING_MS = 60_000
 const EXACT_HISTORY_IDS: ReadonlySet<string> = new Set([
-  'claude-uuid', 'codex-client-message', 'grok-prompt', 'opencode-message', 'opencode-part',
+  'claude-uuid',
+  'codex-client-message',
+  'grok-prompt',
+  'opencode-message',
+  'opencode-part',
 ])
 
 export type DeliveryOutcome = Extract<RuntimeEventBody, { t: 'delivery' }>
@@ -73,6 +85,7 @@ export function withDeliveryQueue(
   alive: () => boolean = () => true,
   journal?: DeliveryJournal,
   steersBusyTurn: () => boolean = () => false,
+  erroredTakesTurn = false,
 ): AgentSessionHandle {
   type Row = {
     input: TurnInput
@@ -101,8 +114,13 @@ export function withDeliveryQueue(
   const contradictionsReported = new Set<string>()
   // Terminal hooks may lend ids to a text match. Only the protocol drivers
   // bind these ids to their own history records; they all use family server.
-  const isExactHistoryMatch = (item: TranscriptItemRef | undefined, refs: HarnessRef | undefined): boolean =>
-    handle.binding?.family === 'server' && !!item && !!refs?.some((ref) => EXACT_HISTORY_IDS.has(ref.kind))
+  const isExactHistoryMatch = (
+    item: TranscriptItemRef | undefined,
+    refs: HarnessRef | undefined,
+  ): boolean =>
+    handle.binding?.family === 'server' &&
+    !!item &&
+    !!refs?.some((ref) => EXACT_HISTORY_IDS.has(ref.kind))
 
   function forwardContradiction(
     id: string,
@@ -110,8 +128,13 @@ export function withDeliveryQueue(
     transcriptItem: TranscriptItemRef | undefined,
     harnessRef: HarnessRef | undefined,
   ): void {
-    if (prior.outcome !== 'failed' || prior.cause === 'unconfirmed' ||
-        !isExactHistoryMatch(transcriptItem, harnessRef) || contradictionsReported.has(id)) return
+    if (
+      prior.outcome !== 'failed' ||
+      prior.cause === 'unconfirmed' ||
+      !isExactHistoryMatch(transcriptItem, harnessRef) ||
+      contradictionsReported.has(id)
+    )
+      return
     contradictionsReported.add(id)
     // Report the observed history, preserving the final failed replay. The
     // server records the contradiction instead of changing its final status.
@@ -273,7 +296,13 @@ export function withDeliveryQueue(
     harnessRef?: HarnessRef,
   ): void {
     const prior = finished.get(id)
-    if (prior) forwardContradiction(id, prior, transcriptItem, mergeHarnessRefs(prior.harnessRef, harnessRef))
+    if (prior)
+      forwardContradiction(
+        id,
+        prior,
+        transcriptItem,
+        mergeHarnessRefs(prior.harnessRef, harnessRef),
+      )
     if (prior?.outcome !== 'failed' || prior.cause !== 'unconfirmed') return
     const ids = mergeHarnessRefs(prior.harnessRef, harnessRef)
     const event: Outcome = {
@@ -301,7 +330,8 @@ export function withDeliveryQueue(
     }
     const entries = [...rows]
     const at = entries.findIndex(([, waiting]) =>
-      row.interrupt ? !waiting.interrupt : !waiting.interrupt && !waiting.steer)
+      row.interrupt ? !waiting.interrupt : !waiting.interrupt && !waiting.steer,
+    )
     entries.splice(at < 0 ? entries.length : at, 0, [id, row])
     rows.clear()
     for (const [key, value] of entries) rows.set(key, value)
@@ -356,15 +386,16 @@ export function withDeliveryQueue(
           // busy/lease boundary for deliveryAttempt instead of creating a second queue.
           const state = await handle.state()
           if (row.abort.signal.aborted) continue
-          const accepting = state.phase === 'idle' && ready()
+          const accepting =
+            (state.phase === 'idle' || (erroredTakesTurn && state.phase === 'errored')) && ready()
           // A STEER INTO A RUNNING TURN (POD-5855): the program takes input
           // mid-turn into its own queue and fits it in itself — at its next
           // step, or as the next turn — so holding the row for the boundary
           // would only make the person wait. A compaction or an open question
           // still waits, and so does every program the driver does not vouch
           // for.
-          const steering = row.steer && !accepting && state.phase === 'working' && ready() &&
-            steersBusyTurn()
+          const steering =
+            row.steer && !accepting && state.phase === 'working' && ready() && steersBusyTurn()
           if (accepting || ENDS_ON_ITS_OWN.has(state.phase)) delete row.stuckSince
           if (row.interrupt && !row.interruptRequested && ENDS_ON_ITS_OWN.has(state.phase)) {
             // CUT THE RUNNING TURN, ONCE, then wait for its boundary below
@@ -426,10 +457,13 @@ export function withDeliveryQueue(
           if (receipt.outcome === 'accepted') {
             const transcriptItem = receipt.transcriptItem ?? namedEarly.get(id)
             const harnessRef = mergeHarnessRefs(idsOf.get(id), receipt.harnessRef)
-            journal?.record({ t: 'delivery', rowId: id,
+            journal?.record({
+              t: 'delivery',
+              rowId: id,
               outcome: receipt.held && !transcriptItem ? 'accepted' : 'delivered',
               ...(receipt.held && !transcriptItem ? { held: receipt.held } : {}),
-              ...(transcriptItem ? { transcriptItem } : {}), ...(harnessRef ? { harnessRef } : {}),
+              ...(transcriptItem ? { transcriptItem } : {}),
+              ...(harnessRef ? { harnessRef } : {}),
             })
           }
           continue
@@ -590,13 +624,26 @@ export function withDeliveryQueue(
     // Durable delivery drains as when-ready, cuts in as an interrupt, or is
     // handed to a running turn as a steer. Never erase a boundary request.
     if (options.delivery === 'at-boundary') {
-      return { outcome: 'refused', refusal: { reason: 'unsupported', detail: 'boundary delivery does not support durable rows' } }
+      return {
+        outcome: 'refused',
+        refusal: {
+          reason: 'unsupported',
+          detail: 'boundary delivery does not support durable rows',
+        },
+      }
     }
-    if (input.deliveryRecovery === false && !finished.has(input.rowId) && !rows.has(input.rowId) && !held.has(input.rowId) &&
-        !journal?.read(input.rowId)) journal?.store(input.rowId)
+    if (
+      input.deliveryRecovery === false &&
+      !finished.has(input.rowId) &&
+      !rows.has(input.rowId) &&
+      !held.has(input.rowId) &&
+      !journal?.read(input.rowId)
+    )
+      journal?.store(input.rowId)
     const recovered = journal?.read(input.rowId)
     const recorded = recovered?.outcome
-    const prior = finished.get(input.rowId) ?? (recorded?.outcome !== 'accepted' ? recorded : undefined)
+    const prior =
+      finished.get(input.rowId) ?? (recorded?.outcome !== 'accepted' ? recorded : undefined)
     if (prior) finished.set(input.rowId, prior)
     if (prior) emit(prior)
     if (!prior && !rows.has(input.rowId) && !held.has(input.rowId)) {
@@ -604,10 +651,15 @@ export function withDeliveryQueue(
       // RPC window, never after the turn the row waits on.
       admit(input.rowId, {
         input: journal
-          ? { ...input,
-              deliveryRecovery: recovered?.typingStarted === true || recorded?.outcome === 'accepted' ||
+          ? {
+              ...input,
+              deliveryRecovery:
+                recovered?.typingStarted === true ||
+                recorded?.outcome === 'accepted' ||
                 (input.deliveryRecovery !== false && (!recovered || input.held === 'durable')),
-              ...(recorded?.outcome === 'accepted' && recorded.held === 'durable' ? { held: 'durable' } : {}),
+              ...(recorded?.outcome === 'accepted' && recorded.held === 'durable'
+                ? { held: 'durable' }
+                : {}),
             }
           : input,
         options,
@@ -648,7 +700,8 @@ export function withDeliveryQueue(
     const recovered = journal?.read(id)
     const recorded = recovered?.outcome
     const prior = finished.get(id) ?? (recorded?.outcome !== 'accepted' ? recorded : undefined)
-    if (!prior && recovered && (recovered.typingStarted || recorded)) return { reason: 'busy', detail: 'typing already started', tooLate: 'typing' }
+    if (!prior && recovered && (recovered.typingStarted || recorded))
+      return { reason: 'busy', detail: 'typing already started', tooLate: 'typing' }
     if (!prior) {
       settle(id, 'dropped')
       return { ok: true }

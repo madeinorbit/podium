@@ -1,27 +1,52 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { withDeliveryQueue, type DeliveryJournal } from './delivery-queue.js'
+import { type DeliveryJournal, withDeliveryQueue } from './delivery-queue.js'
 import type { AgentSessionHandle } from './driver.js'
-import type { SendOptions, TurnInput } from './turns.js'
 import type { RuntimeEventBody } from './events.js'
+import type { SendOptions, TurnInput } from './turns.js'
 
 afterEach(() => vi.useRealTimers())
 
 describe('daemon restart before typing (POD-5556)', () => {
   const options = { origin: 'mail', delivery: 'when-ready' } as const
-  const input = { id: 'held-mail', rowId: 'held-mail', text: 'send after the turn', deliveryRecovery: false }
+  const input = {
+    id: 'held-mail',
+    rowId: 'held-mail',
+    text: 'send after the turn',
+    deliveryRecovery: false,
+  }
 
   function owner(journal: DeliveryJournal) {
     let phase = 'working'
     const emit = vi.fn<(event: RuntimeEventBody) => void>()
     const send = vi.fn(async (_input: TurnInput, options: SendOptions) => {
       options.onTypingStarted?.()
-      return { outcome: 'accepted', turnEpoch: 1, deliveredAs: 'when-ready',
-        provenBy: 'protocol-ack', at: new Date().toISOString() }
+      return {
+        outcome: 'accepted',
+        turnEpoch: 1,
+        deliveredAs: 'when-ready',
+        provenBy: 'protocol-ack',
+        at: new Date().toISOString(),
+      }
     })
-    const handle = withDeliveryQueue({
-      send, state: async () => ({ phase }), stop: async () => {},
-    } as unknown as AgentSessionHandle, emit, undefined, undefined, journal)
-    return { handle, send, emit, idle: () => { phase = 'idle' } }
+    const handle = withDeliveryQueue(
+      {
+        send,
+        state: async () => ({ phase }),
+        stop: async () => {},
+      } as unknown as AgentSessionHandle,
+      emit,
+      undefined,
+      undefined,
+      journal,
+    )
+    return {
+      handle,
+      send,
+      emit,
+      idle: () => {
+        phase = 'idle'
+      },
+    }
   }
 
   it('holds an untyped row again after a new owner receives deliveryRecovery, then types it exactly once', async () => {
@@ -29,10 +54,16 @@ describe('daemon restart before typing (POD-5556)', () => {
     const started = new Set<string>()
     const stored = new Set<string>()
     const journal = {
-      read: (id: string) => stored.has(id) ? { typingStarted: started.has(id) } : undefined,
-      store: (id: string) => { stored.add(id) },
-      start: (id: string) => { started.add(id) },
-      clear: (id: string) => { started.delete(id) },
+      read: (id: string) => (stored.has(id) ? { typingStarted: started.has(id) } : undefined),
+      store: (id: string) => {
+        stored.add(id)
+      },
+      start: (id: string) => {
+        started.add(id)
+      },
+      clear: (id: string) => {
+        started.delete(id)
+      },
       record: vi.fn(),
     }
     const before = owner(journal)
@@ -53,43 +84,77 @@ describe('daemon restart before typing (POD-5556)', () => {
     await vi.advanceTimersByTimeAsync(200)
     expect(before.send).not.toHaveBeenCalled()
     expect(after.send).toHaveBeenCalledTimes(1)
-    expect(after.emit.mock.calls.map(([event]) => event.t === 'delivery' && event.outcome)).toEqual(['delivered', 'delivered'])
+    expect(after.emit.mock.calls.map(([event]) => event.t === 'delivery' && event.outcome)).toEqual(
+      ['delivered', 'delivered'],
+    )
     await after.handle.stop()
   })
 
   it('keeps a started write on the confirm-or-unconfirmed path after restart', async () => {
     vi.useFakeTimers()
-    const after = owner({ read: () => ({ typingStarted: true }), store: vi.fn(), start: vi.fn(), clear: vi.fn(), record: vi.fn() })
+    const after = owner({
+      read: () => ({ typingStarted: true }),
+      store: vi.fn(),
+      start: vi.fn(),
+      clear: vi.fn(),
+      record: vi.fn(),
+    })
     after.idle()
     await after.handle.send({ ...input, deliveryRecovery: true }, options)
     await vi.advanceTimersByTimeAsync(200)
     expect(after.send).not.toHaveBeenCalled()
-    expect(after.emit).toHaveBeenCalledWith(expect.objectContaining({ rowId: input.rowId, outcome: 'failed', cause: 'unconfirmed' }))
+    expect(after.emit).toHaveBeenCalledWith(
+      expect.objectContaining({ rowId: input.rowId, outcome: 'failed', cause: 'unconfirmed' }),
+    )
     await after.handle.stop()
   })
 })
 
 describe('exact history proof contradicting a final failure (POD-4894)', () => {
   it.each([
-    ['entry', 'server'], ['late', 'server'], ['direct', 'server'],
-    ['entry', 'terminal'], ['late', 'terminal'],
+    ['entry', 'server'],
+    ['late', 'server'],
+    ['direct', 'server'],
+    ['entry', 'terminal'],
+    ['late', 'terminal'],
   ] as const)('keeps failed final after %s proof on a %s driver', async (via, family) => {
     vi.useFakeTimers()
     let onEntry: ((item: { id: string }, refs?: { kind: string; id: string }[]) => void) | undefined
-    let onLate: ((proof: { transcriptItem?: { id: string }; harnessRef?: { kind: string; id: string }[] }) => void) | undefined
+    let onLate:
+      | ((proof: {
+          transcriptItem?: { id: string }
+          harnessRef?: { kind: string; id: string }[]
+        }) => void)
+      | undefined
     let onNo: ((reason: string, cause?: 'agent-exited') => void) | undefined
     const emit = vi.fn()
     const send = vi.fn(async (_input: TurnInput, options: SendOptions) => {
       onEntry = options.onTranscriptItem
       onLate = options.onLateProof
       onNo = options.onUnrecorded
-      return { outcome: 'accepted', held: 'memory', turnEpoch: 1, deliveredAs: 'when-ready', provenBy: 'protocol-ack', at: new Date().toISOString() }
+      return {
+        outcome: 'accepted',
+        held: 'memory',
+        turnEpoch: 1,
+        deliveredAs: 'when-ready',
+        provenBy: 'protocol-ack',
+        at: new Date().toISOString(),
+      }
     })
-    const handle = withDeliveryQueue({
-      send, state: async () => ({ phase: 'idle' }), lease: { state: async () => null },
-      binding: { family },
-    } as unknown as AgentSessionHandle, emit)
-    const input = { id: 'msg_one', ...(via === 'direct' ? {} : { rowId: 'msg_one' }), text: 'private prompt' }
+    const handle = withDeliveryQueue(
+      {
+        send,
+        state: async () => ({ phase: 'idle' }),
+        lease: { state: async () => null },
+        binding: { family },
+      } as unknown as AgentSessionHandle,
+      emit,
+    )
+    const input = {
+      id: 'msg_one',
+      ...(via === 'direct' ? {} : { rowId: 'msg_one' }),
+      text: 'private prompt',
+    }
     const options = { origin: 'human', delivery: 'when-ready' } as const
     await handle.send(input, options)
     await vi.advanceTimersByTimeAsync(0)
@@ -100,14 +165,17 @@ describe('exact history proof contradicting a final failure (POD-4894)', () => {
       transcriptItem: { id: 'entry-1' },
       harnessRef: [{ kind: 'codex-client-message', id: input.id }],
     }
-    const prove = () => via !== 'late'
-      ? onEntry?.(proof.transcriptItem, proof.harnessRef)
-      : onLate?.(proof)
+    const prove = () =>
+      via !== 'late' ? onEntry?.(proof.transcriptItem, proof.harnessRef) : onLate?.(proof)
     prove()
     prove()
-    expect(emit.mock.calls.map(([event]) => event).filter((event) => event.outcome === 'delivered')).toEqual(family === 'server' ? [
-      { t: 'delivery', rowId: input.id, outcome: 'delivered', ...proof },
-    ] : [])
+    expect(
+      emit.mock.calls.map(([event]) => event).filter((event) => event.outcome === 'delivered'),
+    ).toEqual(
+      family === 'server'
+        ? [{ t: 'delivery', rowId: input.id, outcome: 'delivered', ...proof }]
+        : [],
+    )
     if (via !== 'direct') {
       await handle.send(input, options)
       expect(emit.mock.calls.at(-1)![0]).toEqual(failed)
@@ -117,7 +185,7 @@ describe('exact history proof contradicting a final failure (POD-4894)', () => {
 })
 
 describe('durable row delivery', () => {
-  const fixture = () => {
+  const fixture = (options: { erroredTakesTurn?: boolean } = {}) => {
     vi.useFakeTimers()
     let phase = 'working'
     let composerReady = true
@@ -139,6 +207,10 @@ describe('durable row delivery', () => {
       } as unknown as AgentSessionHandle,
       emit,
       () => composerReady,
+      undefined,
+      undefined,
+      undefined,
+      options.erroredTakesTurn,
     )
     return {
       handle,
@@ -160,7 +232,8 @@ describe('durable row delivery', () => {
   it('refuses durable boundary delivery without rewriting it to when-ready', async () => {
     const f = fixture()
     const receipt = await f.handle.send(
-      { rowId: 'mail', text: 'mail' }, { origin: 'mail', delivery: 'at-boundary' },
+      { rowId: 'mail', text: 'mail' },
+      { origin: 'mail', delivery: 'at-boundary' },
     )
     expect(receipt).toMatchObject({ outcome: 'refused', refusal: { reason: 'unsupported' } })
     expect(f.send).not.toHaveBeenCalled()
@@ -303,8 +376,10 @@ describe('durable row delivery', () => {
     const f = fixture()
     f.ready()
     f.send.mockResolvedValue({ outcome: 'unverified' } as never)
-    await f.handle.send({ rowId: 'initial', initialPrompt: true, text: 'create' },
-      { origin: 'human', delivery: 'when-ready' })
+    await f.handle.send(
+      { rowId: 'initial', initialPrompt: true, text: 'create' },
+      { origin: 'human', delivery: 'when-ready' },
+    )
     await vi.advanceTimersByTimeAsync(60_000)
     expect(f.send).toHaveBeenCalledTimes(1)
     expect(f.emit).toHaveBeenCalledWith(
@@ -319,8 +394,10 @@ describe('durable row delivery', () => {
   it('imports attempted rows as recoverable ambiguity, without a second turn', async () => {
     const f = fixture()
     f.ready()
-    await f.handle.send({ rowId: 'old', deliveryRecovery: true, text: 'already typed' },
-      { origin: 'human', delivery: 'when-ready' })
+    await f.handle.send(
+      { rowId: 'old', deliveryRecovery: true, text: 'already typed' },
+      { origin: 'human', delivery: 'when-ready' },
+    )
     await vi.advanceTimersByTimeAsync(60_000)
     expect(f.send).not.toHaveBeenCalled()
     expect(f.emit).toHaveBeenCalledWith(
@@ -353,26 +430,44 @@ describe('durable row delivery', () => {
     await f.handle.send({ rowId: 'repeat', text: 'same text twice' }, options)
     await vi.advanceTimersByTimeAsync(0)
     expect(f.send).toHaveBeenCalledTimes(1)
-    expect(f.emit).toHaveBeenCalledExactlyOnceWith({ t: 'delivery', rowId: 'repeat', outcome: 'delivered' })
+    expect(f.emit).toHaveBeenCalledExactlyOnceWith({
+      t: 'delivery',
+      rowId: 'repeat',
+      outcome: 'delivered',
+    })
     // The server restarts and re-forwards the row whose outcome never came back.
     f.emit.mockClear()
-    await f.handle.send({ rowId: 'repeat', deliveryRecovery: true, text: 'same text twice' }, options)
+    await f.handle.send(
+      { rowId: 'repeat', deliveryRecovery: true, text: 'same text twice' },
+      options,
+    )
     await vi.advanceTimersByTimeAsync(0)
     expect(f.send).toHaveBeenCalledTimes(1)
-    expect(f.emit).toHaveBeenCalledExactlyOnceWith({ t: 'delivery', rowId: 'repeat', outcome: 'delivered' })
+    expect(f.emit).toHaveBeenCalledExactlyOnceWith({
+      t: 'delivery',
+      rowId: 'repeat',
+      outcome: 'delivered',
+    })
   })
 
   it('replays completed acceptance when cancellation cannot retract it', async () => {
     const f = fixture()
     f.ready()
-    await f.handle.send({ rowId: 'accepted', text: 'once' }, { origin: 'human', delivery: 'when-ready' })
+    await f.handle.send(
+      { rowId: 'accepted', text: 'once' },
+      { origin: 'human', delivery: 'when-ready' },
+    )
     await vi.advanceTimersByTimeAsync(0)
     f.emit.mockClear()
     expect(await f.handle.cancelDelivery!('accepted')).toMatchObject({
       reason: 'busy',
       tooLate: 'delivered',
     })
-    expect(f.emit).toHaveBeenCalledExactlyOnceWith({ t: 'delivery', rowId: 'accepted', outcome: 'delivered' })
+    expect(f.emit).toHaveBeenCalledExactlyOnceWith({
+      t: 'delivery',
+      rowId: 'accepted',
+      outcome: 'delivered',
+    })
     expect(f.send).toHaveBeenCalledTimes(1)
   })
 
@@ -380,7 +475,10 @@ describe('durable row delivery', () => {
     const f = fixture()
     f.ready()
     await f.handle.cancelDelivery!('late')
-    await f.handle.send({ rowId: 'late', text: 'late' }, { origin: 'human', delivery: 'when-ready' })
+    await f.handle.send(
+      { rowId: 'late', text: 'late' },
+      { origin: 'human', delivery: 'when-ready' },
+    )
     await vi.advanceTimersByTimeAsync(0)
     expect(f.send).not.toHaveBeenCalled()
     expect(f.emit.mock.calls.every(([event]) => event.outcome === 'dropped')).toBe(true)
@@ -393,7 +491,10 @@ describe('durable row delivery', () => {
     it(`waits out a ${phase} turn past the old ceiling, then delivers`, async () => {
       const f = fixture()
       f.setPhase(phase)
-      await f.handle.send({ rowId: `long-${phase}`, text: 'wait' }, { origin: 'mail', delivery: 'when-ready' })
+      await f.handle.send(
+        { rowId: `long-${phase}`, text: 'wait' },
+        { origin: 'mail', delivery: 'when-ready' },
+      )
       await vi.advanceTimersByTimeAsync(45 * 60_000)
       expect(f.send).not.toHaveBeenCalled()
       expect(f.emit).not.toHaveBeenCalled()
@@ -413,14 +514,19 @@ describe('durable row delivery', () => {
   it('waits through a needs_user question like a running turn, then delivers', async () => {
     const f = fixture()
     f.setPhase('needs_user')
-    await f.handle.send({ rowId: 'asked', text: 'after the answer' }, { origin: 'mail', delivery: 'when-ready' })
+    await f.handle.send(
+      { rowId: 'asked', text: 'after the answer' },
+      { origin: 'mail', delivery: 'when-ready' },
+    )
     await vi.advanceTimersByTimeAsync(10 * 60_000)
     expect(f.send).not.toHaveBeenCalled()
     expect(f.emit).not.toHaveBeenCalled()
     f.ready()
     await vi.advanceTimersByTimeAsync(400)
     expect(f.send).toHaveBeenCalledTimes(1)
-    expect(f.emit).toHaveBeenCalledWith(expect.objectContaining({ rowId: 'asked', outcome: 'delivered' }))
+    expect(f.emit).toHaveBeenCalledWith(
+      expect.objectContaining({ rowId: 'asked', outcome: 'delivered' }),
+    )
   })
 
   // These phases do not end on their own, so a short ceiling reports the stuck
@@ -429,7 +535,10 @@ describe('durable row delivery', () => {
     it(`keeps the short ceiling for a ${phase} agent`, async () => {
       const f = fixture()
       f.setPhase(phase)
-      await f.handle.send({ rowId: phase, text: 'wait' }, { origin: 'mail', delivery: 'when-ready' })
+      await f.handle.send(
+        { rowId: phase, text: 'wait' },
+        { origin: 'mail', delivery: 'when-ready' },
+      )
       await vi.advanceTimersByTimeAsync(60_200)
       expect(f.send).not.toHaveBeenCalled()
       expect(f.emit).toHaveBeenCalledWith(
@@ -443,6 +552,39 @@ describe('durable row delivery', () => {
       )
     })
   }
+
+  // A HEADLESS PROGRAM IS AT REST AFTER A FAILED TURN (POD-7624). Nothing is
+  // typed into a screen there: the next message opens a new turn through the
+  // program's protocol, which works after a provider error as well as after a
+  // clean finish. Holding it for an `idle` that only a new turn would bring
+  // stranded the session: every message, a continue included, failed a minute
+  // later as "agent not accepting input".
+  it('delivers into an errored agent whose driver takes a new turn after a failure', async () => {
+    const f = fixture({ erroredTakesTurn: true })
+    f.setPhase('errored')
+    await f.handle.send(
+      { rowId: 'after-error', text: 'try again' },
+      { origin: 'human', delivery: 'when-ready' },
+    )
+    await vi.advanceTimersByTimeAsync(400)
+    expect(f.send).toHaveBeenCalledTimes(1)
+    expect(f.emit).toHaveBeenCalledWith(
+      expect.objectContaining({ rowId: 'after-error', outcome: 'delivered' }),
+    )
+  })
+
+  it('still waits through a running turn for a driver that takes a turn after a failure', async () => {
+    const f = fixture({ erroredTakesTurn: true })
+    await f.handle.send(
+      { rowId: 'busy', text: 'later' },
+      { origin: 'human', delivery: 'when-ready' },
+    )
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(f.send).not.toHaveBeenCalled()
+    f.setPhase('errored')
+    await vi.advanceTimersByTimeAsync(400)
+    expect(f.send).toHaveBeenCalledTimes(1)
+  })
 
   // The ceiling counts a CONTINUOUS not-accepting stretch, never the time
   // since arrival (POD-4826): after twenty minutes behind a busy turn, one
@@ -526,9 +668,15 @@ describe('durable row delivery', () => {
     vi.useFakeTimers()
     const send = vi.fn()
     const emit = vi.fn()
-    const handle = withDeliveryQueue({ send, state: async () => ({ phase: 'idle' }) } as unknown as AgentSessionHandle,
-      emit, () => false)
-    await handle.send({ rowId: 'starting', text: 'first' }, { origin: 'human', delivery: 'when-ready' })
+    const handle = withDeliveryQueue(
+      { send, state: async () => ({ phase: 'idle' }) } as unknown as AgentSessionHandle,
+      emit,
+      () => false,
+    )
+    await handle.send(
+      { rowId: 'starting', text: 'first' },
+      { origin: 'human', delivery: 'when-ready' },
+    )
     await vi.advanceTimersByTimeAsync(60_200)
     expect(send).not.toHaveBeenCalled()
     expect(emit).toHaveBeenCalledWith(
@@ -545,7 +693,10 @@ describe('durable row delivery', () => {
     const f = fixture()
     f.ready()
     f.send.mockResolvedValue({ outcome: 'queued' } as never)
-    await f.handle.send({ rowId: 'queued', text: 'once' }, { origin: 'mail', delivery: 'when-ready' })
+    await f.handle.send(
+      { rowId: 'queued', text: 'once' },
+      { origin: 'mail', delivery: 'when-ready' },
+    )
     await vi.advanceTimersByTimeAsync(60_000)
     expect(f.send).toHaveBeenCalledTimes(1)
     expect(f.emit).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'failed' }))
@@ -555,8 +706,16 @@ describe('durable row delivery', () => {
     const f = fixture()
     f.ready()
     let finish!: (receipt: Awaited<ReturnType<typeof f.send>>) => void
-    f.send.mockImplementation(() => new Promise((resolve) => { finish = resolve }))
-    await f.handle.send({ rowId: 'ambiguous', text: 'once' }, { origin: 'human', delivery: 'when-ready' })
+    f.send.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    await f.handle.send(
+      { rowId: 'ambiguous', text: 'once' },
+      { origin: 'human', delivery: 'when-ready' },
+    )
     await vi.advanceTimersByTimeAsync(0)
     expect(await f.handle.cancelDelivery!('ambiguous')).toMatchObject({
       reason: 'busy',
@@ -568,7 +727,6 @@ describe('durable row delivery', () => {
       expect.objectContaining({ outcome: 'failed', cause: 'unconfirmed' }),
     )
   })
-
 })
 
 describe('interrupt rows (POD-4795)', () => {
@@ -760,7 +918,10 @@ describe('steer rows (POD-5855)', () => {
     ])
     f.setPhase('idle')
     await vi.advanceTimersByTimeAsync(1000)
-    expect(f.log).toEqual(['type from the person as steer', 'type mail for the boundary as when-ready'])
+    expect(f.log).toEqual([
+      'type from the person as steer',
+      'type mail for the boundary as when-ready',
+    ])
   })
 
   it('waits for the boundary where the driver does not steer a running turn', async () => {
@@ -774,7 +935,10 @@ describe('steer rows (POD-5855)', () => {
     expect(f.log).toEqual(['type from the person as when-ready'])
   })
 
-  it.each(['compacting', 'needs_user'])('never types a steer while the agent is %s', async (phase) => {
+  it.each([
+    'compacting',
+    'needs_user',
+  ])('never types a steer while the agent is %s', async (phase) => {
     const f = fixture(true)
     f.setPhase(phase)
     await f.handle.send({ rowId: 'chat', text: 'from the person' }, steering)
@@ -821,7 +985,11 @@ describe('steer rows (POD-5855)', () => {
     f.refuseBusy(false)
     await vi.advanceTimersByTimeAsync(500)
     expect(f.log.at(-1)).toBe('type from the person as steer')
-    expect(f.emit).toHaveBeenCalledExactlyOnceWith({ t: 'delivery', rowId: 'chat', outcome: 'delivered' })
+    expect(f.emit).toHaveBeenCalledExactlyOnceWith({
+      t: 'delivery',
+      rowId: 'chat',
+      outcome: 'delivered',
+    })
   })
 })
 
@@ -974,7 +1142,9 @@ describe('a receipt held in memory (POD-4849)', () => {
     await vi.advanceTimersByTimeAsync(1000)
     // The program has it: the server hears `accepted`, and how it is held
     // (POD-4886), so the person no longer sees `typed` for the whole hold.
-    expect(f.events()).toEqual([{ t: 'delivery', rowId: 'row', outcome: 'accepted', held: 'memory' }])
+    expect(f.events()).toEqual([
+      { t: 'delivery', rowId: 'row', outcome: 'accepted', held: 'memory' },
+    ])
     f.name({ id: 'entry-1' })
     expect(f.events()).toEqual([
       { t: 'delivery', rowId: 'row', outcome: 'accepted', held: 'memory' },
@@ -1044,7 +1214,9 @@ describe('a receipt held in memory (POD-4849)', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(again.outcome).toBe('queued')
     expect(f.send).toHaveBeenCalledTimes(1)
-    expect(f.events()).toEqual([{ t: 'delivery', rowId: 'row', outcome: 'accepted', held: 'memory' }])
+    expect(f.events()).toEqual([
+      { t: 'delivery', rowId: 'row', outcome: 'accepted', held: 'memory' },
+    ])
   })
 
   it('teardown discards a row waiting for its record, like every other row', async () => {
@@ -1055,7 +1227,9 @@ describe('a receipt held in memory (POD-4849)', () => {
     f.unrecorded('the session ended')
     f.name({ id: 'entry-late' })
     // A new owner receives the durable row again and settles it by recovery.
-    expect(f.events()).toEqual([{ t: 'delivery', rowId: 'row', outcome: 'accepted', held: 'memory' }])
+    expect(f.events()).toEqual([
+      { t: 'delivery', rowId: 'row', outcome: 'accepted', held: 'memory' },
+    ])
   })
 })
 
@@ -1207,13 +1381,18 @@ describe('a receipt held durably (POD-4886)', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(after.send).not.toHaveBeenCalled()
     expect(after.watched).toEqual([])
-    expect(after.events()).toMatchObject([{ rowId: 'row', outcome: 'failed', cause: 'unconfirmed' }])
+    expect(after.events()).toMatchObject([
+      { rowId: 'row', outcome: 'failed', cause: 'unconfirmed' },
+    ])
   })
 
   it('teardown ends the watch; the next owner is given the row again', async () => {
     vi.useFakeTimers()
     const d = daemon()
-    await d.handle.send({ id: 'row', rowId: 'row', text: 'a', deliveryRecovery: true, held: 'durable' }, options)
+    await d.handle.send(
+      { id: 'row', rowId: 'row', text: 'a', deliveryRecovery: true, held: 'durable' },
+      options,
+    )
     await vi.advanceTimersByTimeAsync(0)
     await d.handle.stop!()
     expect(d.watched[0]!.watch.signal?.aborted).toBe(true)
@@ -1328,8 +1507,11 @@ describe('late proof of an unconfirmed row (POD-4840)', () => {
  * conversation passes the cause with `onUnrecorded`; the row ends `failed`
  * with it — safe to resend — never `unknown`. Without one, nothing changes.
  */
-describe("the program's own proven \"no\" (POD-4887)", () => {
-  type Unrecorded = (reason: string, proof?: 'dropped-by-agent' | 'not-recorded' | 'agent-exited') => void
+describe('the program\'s own proven "no" (POD-4887)', () => {
+  type Unrecorded = (
+    reason: string,
+    proof?: 'dropped-by-agent' | 'not-recorded' | 'agent-exited',
+  ) => void
   type LateProof = (seen: { transcriptItem?: { id: string } }) => void
   const fixture = (receipt: Record<string, unknown>) => {
     vi.useFakeTimers()
@@ -1417,7 +1599,13 @@ describe("the program's own proven \"no\" (POD-4887)", () => {
     await f.handle.send({ rowId: 'row', text: 'a' }, options)
     await vi.advanceTimersByTimeAsync(0)
     expect(f.settlements()).toEqual([
-      { t: 'delivery', rowId: 'row', outcome: 'failed', reason: 'the program exited', cause: 'agent-exited' },
+      {
+        t: 'delivery',
+        rowId: 'row',
+        outcome: 'failed',
+        reason: 'the program exited',
+        cause: 'agent-exited',
+      },
     ])
   })
 
@@ -1434,7 +1622,11 @@ describe("the program's own proven \"no\" (POD-4887)", () => {
     }
     expect(f.settlements()).toEqual([unconfirmed])
     f.disprove('a', 'the program exited without it', 'agent-exited')
-    const exited = { ...unconfirmed, reason: 'the program exited without it', cause: 'agent-exited' }
+    const exited = {
+      ...unconfirmed,
+      reason: 'the program exited without it',
+      cause: 'agent-exited',
+    }
     expect(f.settlements()).toEqual([unconfirmed, exited])
     // `failed` stays final: a second "no" or a late record moves nothing.
     f.disprove('a', 'again', 'not-recorded')
@@ -1463,7 +1655,10 @@ describe("the program's own proven \"no\" (POD-4887)", () => {
   })
 
   it('a row refused before typing keeps its refusal', async () => {
-    const f = fixture({ outcome: 'refused', refusal: { reason: 'staging_failed', detail: 'no upload' } })
+    const f = fixture({
+      outcome: 'refused',
+      refusal: { reason: 'staging_failed', detail: 'no upload' },
+    })
     await f.handle.send({ rowId: 'row', text: 'a' }, options)
     await vi.advanceTimersByTimeAsync(0)
     f.disprove('a', 'the program exited', 'agent-exited')
@@ -1472,7 +1667,7 @@ describe("the program's own proven \"no\" (POD-4887)", () => {
     ])
   })
 
-  it("fails a direct send under its turn id only on a proof", async () => {
+  it('fails a direct send under its turn id only on a proof', async () => {
     const f = fixture(unverified)
     await f.handle.send({ id: 'msg_direct', text: 'a' }, options)
     f.disprove('a', 'the watch closed')
@@ -1562,7 +1757,10 @@ describe('a refusal is a proven "no" (POD-4839)', () => {
   })
 
   it('waits for a live session whose process is not running, then fails it as never typed', async () => {
-    const f = fixture({ reason: 'not_running', detail: 'the opencode server for this session is gone' })
+    const f = fixture({
+      reason: 'not_running',
+      detail: 'the opencode server for this session is gone',
+    })
     await f.handle.send({ rowId: 'row', text: 'a' }, options)
     await vi.advanceTimersByTimeAsync(59_000)
     expect(f.send.mock.calls.length).toBeGreaterThan(1)
@@ -1591,7 +1789,11 @@ describe('a refusal is a proven "no" (POD-4839)', () => {
     await f.handle.send({ rowId: 'row', text: 'a' }, options)
     await vi.advanceTimersByTimeAsync(1_000)
     expect(await f.handle.cancelDelivery?.('row')).toEqual({ ok: true })
-    expect(f.emit).toHaveBeenCalledExactlyOnceWith({ t: 'delivery', rowId: 'row', outcome: 'dropped' })
+    expect(f.emit).toHaveBeenCalledExactlyOnceWith({
+      t: 'delivery',
+      rowId: 'row',
+      outcome: 'dropped',
+    })
   })
 })
 
@@ -1653,7 +1855,11 @@ describe("the program's own ids for a row (POD-4841)", () => {
   const options = { origin: 'human', delivery: 'when-ready' } as const
 
   it("carries the receipt's ids on the delivered outcome, and replays them", async () => {
-    const f = fixture({ outcome: 'accepted', transcriptItem: { id: 'entry-1' }, harnessRef: [turn] })
+    const f = fixture({
+      outcome: 'accepted',
+      transcriptItem: { id: 'entry-1' },
+      harnessRef: [turn],
+    })
     await f.handle.send({ rowId: 'row', text: 'a' }, options)
     await vi.advanceTimersByTimeAsync(0)
     const delivered = {
@@ -1690,7 +1896,13 @@ describe("the program's own ids for a row (POD-4841)", () => {
     await recorded.handle.send({ id: 'row', rowId: 'row', text: 'a' }, options)
     await vi.advanceTimersByTimeAsync(0)
     // The hold is reported with the ids known so far (POD-4886).
-    const accepted = { t: 'delivery', rowId: 'row', outcome: 'accepted', held: 'memory', harnessRef: [turn] }
+    const accepted = {
+      t: 'delivery',
+      rowId: 'row',
+      outcome: 'accepted',
+      held: 'memory',
+      harnessRef: [turn],
+    }
     expect(recorded.events()).toEqual([accepted])
     recorded.name({ id: 'entry-1' }, [echo])
     expect(recorded.events()).toEqual([
