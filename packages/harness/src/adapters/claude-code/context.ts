@@ -21,6 +21,7 @@ import type {
 import { canonicalDriverId, supported, unsupported } from '../../manifest.js'
 import {
   CLAUDE_INITIALIZATION_READ,
+  claudeAggregateIterations,
   claudeComposition,
   claudeContextVersion,
   claudeRequestAccounting,
@@ -362,8 +363,7 @@ function bindClaudeContext(input: ContextStrategyInput, mode: Mode): ContextSess
         if (model?.startsWith('<')) return undefined
         const accounting = claudeRequestAccounting(message.usage)
         if (mode === 'headless') {
-          const iterations = object(message.usage)?.iterations
-          if (Array.isArray(iterations) && iterations.length)
+          if (claudeAggregateIterations(message.usage))
             return unavailable(
               'unverified-request-iterations',
               'The native iteration ledger cannot establish one verified main request',
