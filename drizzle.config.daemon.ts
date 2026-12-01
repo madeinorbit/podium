@@ -5,8 +5,8 @@ import { defineConfig } from 'drizzle-kit'
 // schema file; the runtime applier is apps/daemon/src/db/open.ts (drizzle's own bun:sqlite
 // migrator over the bundled manifest). This chain is independent of the server's: the two
 // databases have different owners, live on different machines and never share a migration.
-// Generate: `bunx drizzle-kit generate --config=drizzle.config.daemon.ts --name <name>`, then
-// `bun run migration:manifest`.
+// Generate: `bun run migration:new --daemon <name>` (drizzle-kit generate with this config, then
+// the manifests). `migration:check`, `audit:expand-only` and `audit:migration-drift` cover it.
 export default defineConfig({
   dialect: 'sqlite',
   schema: './apps/daemon/src/db/schema.ts',

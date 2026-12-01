@@ -167,7 +167,7 @@
     "release:prepare": "bun scripts/release.ts --prepare-cross",
     "desktop:build": "bun run --cwd apps/desktop build",
     "migration:new": "bun run scripts/new-migration.ts",
-    "migration:check": "drizzle-kit check && drizzle-kit check --config=drizzle.config.pg.ts",
+    "migration:check": "drizzle-kit check && drizzle-kit check --config=drizzle.config.pg.ts && drizzle-kit check --config=drizzle.config.daemon.ts",
     "migration:pg-baseline": "bun run scripts/generate-pg-baseline.ts",
     "migration:manifest": "bun run scripts/build-drizzle-manifest.ts",
     "schema:pg": "bun scripts/generate-pg-schema.ts",

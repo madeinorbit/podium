@@ -37,6 +37,16 @@
  * the freeze, write its Postgres twin under the same folder name the same way
  * (`--config=drizzle.config.pg.ts`), then rerun `bun run migration:manifest`.
  * `chain-parity.test.ts`, in the lean gate, fails until the chains agree.
+ *
+ * THE DAEMON'S OWN DATABASE (POD-7691) has a chain of its own, independent of the server's:
+ *
+ *   1. Edit apps/daemon/src/db/schema.ts.
+ *   2. bun run migration:new --daemon add-settings-table
+ *
+ * That diffs the daemon schema (`drizzle.config.daemon.ts`) into
+ * apps/daemon/src/db/drizzle/ and regenerates the manifests. The server's chains are not
+ * touched. The same rules hold for it: expand only (`audit:expand-only`), no drift
+ * (`audit:migration-drift`), `migration:check` before committing.
  */
 import { spawnSync } from 'node:child_process'
 import { readdirSync, renameSync, statSync } from 'node:fs'
@@ -48,10 +58,17 @@ const DRIZZLE_KIT = join(REPO, 'node_modules', '.bin', 'drizzle-kit')
 const SQLITE_DIR = join(REPO, 'apps/server/src/migrations/drizzle')
 const PG_DIR = join(REPO, 'apps/server/src/migrations/pg/drizzle')
 const PG_CONFIG = '--config=drizzle.config.pg.ts'
+const DAEMON_DIR = join(REPO, 'apps/daemon/src/db/drizzle')
+const DAEMON_CONFIG = '--config=drizzle.config.daemon.ts'
 
-const rawName = process.argv[2]
-if (!rawName) {
-  console.error('usage: bun run migration:new <name>   (e.g. add-widget-table)')
+const args = process.argv.slice(2)
+const daemon = args.includes('--daemon')
+const rawName = args.find((arg) => !arg.startsWith('--'))
+if (!rawName || args.some((arg) => arg.startsWith('--') && arg !== '--daemon')) {
+  console.error(
+    'usage: bun run migration:new [--daemon] <name>   (e.g. add-widget-table)\n' +
+      '  --daemon  author a migration of the daemon database (apps/daemon/src/db/schema.ts)',
+  )
   process.exit(1)
 }
 
@@ -89,6 +106,24 @@ function added(dir: string, step: () => void): string | undefined {
     process.exit(1)
   }
   return fresh[0]
+}
+
+if (daemon) {
+  // The daemon's chain alone: its schema, its folder, then the manifests.
+  const folder = added(DAEMON_DIR, () =>
+    run(DRIZZLE_KIT, ['generate', DAEMON_CONFIG, `--name=${name}`]),
+  )
+  if (folder === undefined) {
+    console.log('\nThe daemon schema has no change, so no migration was written.')
+    process.exit(0)
+  }
+  run('bun', ['run', 'scripts/build-drizzle-manifest.ts'])
+  console.log(`\nAuthored daemon migration '${folder}'.`)
+  console.log('Review the generated SQL under apps/daemon/src/db/drizzle/, then:')
+  console.log('  - `bun run migration:check` to confirm no cross-branch conflict,')
+  console.log('  - `bun run audit:expand-only` (additive only; contract a release later), and')
+  console.log('  - `bun run typecheck` before committing.')
+  process.exit(0)
 }
 
 // 1. Diff the SQLite schema → a timestamped migration folder + snapshot.

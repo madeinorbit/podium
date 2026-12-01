@@ -19,13 +19,20 @@
  * is the property the whole update story leans on.
  *
  * Discipline that nothing checks is a preference. This is the check.
+ *
+ * TWO CHAINS (POD-7691): the server's (`apps/server/src/migrations/drizzle`) and the daemon
+ * database's (`apps/daemon/src/db/drizzle`). Each keeps its own exemption lists: an entry
+ * names one file of one chain, and the daemon chain starts with none. For the daemon this is
+ * also what keeps the server's POD-1621 hazard out of it: a table rebuild landing out of order
+ * can drop a column, the daemon has no repair registry, so a rebuild there fails this gate
+ * until someone admits it as a reviewed contract step. `--probe` plants a violation in each
+ * chain, so a chain the scan stopped reading cannot pass.
  */
 
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
 const ROOT = join(import.meta.dirname, '..')
-const MIGRATION_ROOT = 'apps/server/src/migrations/drizzle'
 
 export type DestructiveDdlKind =
   | 'drop-table'
@@ -79,21 +86,18 @@ export const HISTORICAL_ALLOWLIST = new Set<string>([
  * and optional column — so anything ELSE destructive in the same file still fails
  * the gate. It is not a policy change: each entry is one reviewed decision.
  */
-export const APPROVED_CONTRACT_STEPS = new Map<
-  string,
-  {
-    reason: string
-    admits: ReadonlyArray<{ kind: DestructiveDdlKind; table: string; column?: string }>
-  }
->([
+export interface ApprovedContractStep {
+  reason: string
+  admits: ReadonlyArray<{ kind: DestructiveDdlKind; table: string; column?: string }>
+}
+
+export const APPROVED_CONTRACT_STEPS = new Map<string, ApprovedContractStep>([
   [
     'apps/server/src/migrations/drizzle/20260812145728_superagent-thread-backend-and-queue/migration.sql',
     {
       reason:
         'POD-7196 historical review: copies every queued input into the thread-backed queue and rebuilds its primary key and thread-order index',
-      admits: [
-        { kind: 'table-rebuild', table: 'superagent_queued_inputs' },
-      ],
+      admits: [{ kind: 'table-rebuild', table: 'superagent_queued_inputs' }],
     },
   ],
   [
@@ -101,9 +105,7 @@ export const APPROVED_CONTRACT_STEPS = new Map<
     {
       reason:
         'POD-7196 historical review: copies every issue into the rebuilt table to admit the shipping and verifying stages required by the durable shipping model',
-      admits: [
-        { kind: 'table-rebuild', table: 'issues' },
-      ],
+      admits: [{ kind: 'table-rebuild', table: 'issues' }],
     },
   ],
   [
@@ -134,9 +136,7 @@ export const APPROVED_CONTRACT_STEPS = new Map<
     {
       reason:
         'POD-7196 historical review: copies all pending interactions while widening the status CHECK to admit superseded',
-      admits: [
-        { kind: 'table-rebuild', table: 'pending_interactions' },
-      ],
+      admits: [{ kind: 'table-rebuild', table: 'pending_interactions' }],
     },
   ],
   [
@@ -144,9 +144,7 @@ export const APPROVED_CONTRACT_STEPS = new Map<
     {
       reason:
         'POD-7196 historical review: backfills service assignments from recorded machine components, then removes the obsolete supervised flag',
-      admits: [
-        { kind: 'drop-column', table: 'machines', column: 'supervised' },
-      ],
+      admits: [{ kind: 'drop-column', table: 'machines', column: 'supervised' }],
     },
   ],
   [
@@ -175,9 +173,7 @@ export const APPROVED_CONTRACT_STEPS = new Map<
     {
       reason:
         'POD-7196 historical review: copies recorded machine ownership into use and custody grant edges and grant audiences before dropping owner_user_id',
-      admits: [
-        { kind: 'drop-column', table: 'machines', column: 'owner_user_id' },
-      ],
+      admits: [{ kind: 'drop-column', table: 'machines', column: 'owner_user_id' }],
     },
   ],
   [
@@ -185,9 +181,7 @@ export const APPROVED_CONTRACT_STEPS = new Map<
     {
       reason:
         'POD-7196 historical review: removes the retired task color field and rotates the feed epoch so replicas discard cached color payloads',
-      admits: [
-        { kind: 'drop-column', table: 'issues', column: 'color' },
-      ],
+      admits: [{ kind: 'drop-column', table: 'issues', column: 'color' }],
     },
   ],
   [
@@ -195,9 +189,7 @@ export const APPROVED_CONTRACT_STEPS = new Map<
     {
       reason:
         'POD-7196 historical review: copies every issue pin and its original timestamp into pins before removing the redundant pinned_at marker',
-      admits: [
-        { kind: 'drop-column', table: 'issue_user_state', column: 'pinned_at' },
-      ],
+      admits: [{ kind: 'drop-column', table: 'issue_user_state', column: 'pinned_at' }],
     },
   ],
   [
@@ -477,8 +469,9 @@ export const APPROVED_CONTRACT_STEPS = new Map<
 export function unadmitted(
   path: string,
   findings: DestructiveDdlFinding[],
+  steps: ReadonlyMap<string, ApprovedContractStep> = APPROVED_CONTRACT_STEPS,
 ): DestructiveDdlFinding[] {
-  const admits = [...(APPROVED_CONTRACT_STEPS.get(path)?.admits ?? [])]
+  const admits = [...(steps.get(path)?.admits ?? [])]
   return findings.filter((finding) => {
     const at = admits.findIndex(
       (admit) => admit.kind === finding.kind && admitMatches(admit, finding.statement),
@@ -758,8 +751,34 @@ export function findDestructiveDdl(sql: string): DestructiveDdlFinding[] {
   return findings.map(({ finding }) => finding)
 }
 
-function migrationFiles(): string[] {
-  const root = join(ROOT, MIGRATION_ROOT)
+/** One migration chain the gate reads, with exemption lists of its own. */
+export interface MigrationChain {
+  readonly name: string
+  /** The chain's drizzle folder, relative to the repository. */
+  readonly root: string
+  readonly historicalAllowlist: ReadonlySet<string>
+  readonly approvedContractSteps: ReadonlyMap<string, ApprovedContractStep>
+}
+
+export const CHAINS: readonly MigrationChain[] = [
+  {
+    name: 'server',
+    root: 'apps/server/src/migrations/drizzle',
+    historicalAllowlist: HISTORICAL_ALLOWLIST,
+    approvedContractSteps: APPROVED_CONTRACT_STEPS,
+  },
+  {
+    // The daemon's own database (POD-7685). No exemptions: every migration so far is additive.
+    name: 'daemon',
+    root: 'apps/daemon/src/db/drizzle',
+    historicalAllowlist: new Set<string>(),
+    approvedContractSteps: new Map<string, ApprovedContractStep>(),
+  },
+]
+
+/** Every `migration.sql` under a chain's folder, repository-relative, sorted. */
+export function migrationFiles(chain: MigrationChain): string[] {
+  const root = join(ROOT, chain.root)
   const files: string[] = []
   const walk = (directory: string): void => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -775,16 +794,57 @@ function migrationFiles(): string[] {
   return files.sort()
 }
 
-export function runChecks(): MigrationFinding[] {
+/**
+ * The findings of one chain. `planted` adds files the scan reads as if they were on disk; the
+ * probe uses it to put a violation into the chain without touching the tree.
+ */
+export function chainFindings(
+  chain: MigrationChain,
+  planted: ReadonlyArray<{ path: string; sql: string }> = [],
+): MigrationFinding[] {
   const findings: MigrationFinding[] = []
-  for (const path of migrationFiles()) {
-    if (HISTORICAL_ALLOWLIST.has(path)) continue
-    const sql = readFileSync(join(ROOT, path), 'utf8')
-    for (const finding of unadmitted(path, findDestructiveDdl(sql))) {
-      findings.push({ where: path, ...finding })
+  const files = [
+    ...migrationFiles(chain).map((path) => ({
+      path,
+      sql: () => readFileSync(join(ROOT, path), 'utf8'),
+    })),
+    ...planted.map((file) => ({ path: file.path, sql: () => file.sql })),
+  ]
+  for (const file of files) {
+    if (chain.historicalAllowlist.has(file.path)) continue
+    for (const finding of unadmitted(
+      file.path,
+      findDestructiveDdl(file.sql()),
+      chain.approvedContractSteps,
+    )) {
+      findings.push({ where: file.path, ...finding })
     }
   }
   return findings
+}
+
+export function runChecks(chains: readonly MigrationChain[] = CHAINS): MigrationFinding[] {
+  return chains.flatMap((chain) => chainFindings(chain))
+}
+
+/**
+ * The per-chain self-test: the chain's folder holds migrations, and a destructive migration
+ * planted in it is reported. Without it, a chain dropped from {@link CHAINS} or a folder that
+ * moved would read as a clean chain forever.
+ */
+export function chainProbeFailures(chains: readonly MigrationChain[] = CHAINS): string[] {
+  return chains.flatMap((chain) => {
+    const failures: string[] = []
+    if (migrationFiles(chain).length === 0) {
+      failures.push(`${chain.name}: no migration.sql found under ${chain.root}`)
+    }
+    const path = `${chain.root}/99991231235959_expand-only-probe/migration.sql`
+    const found = chainFindings(chain, [{ path, sql: 'DROP TABLE probe_table;' }])
+    if (!found.some((finding) => finding.where === path && finding.kind === 'drop-table')) {
+      failures.push(`${chain.name}: a DROP TABLE planted in ${chain.root} was not reported`)
+    }
+    return failures
+  })
 }
 
 /** Every detector gets its own planted violation. A missing check cannot hide
@@ -821,12 +881,15 @@ ALTER TABLE __new_probe_table RENAME TO probe_table;`,
 ]
 
 export function probeFailures(): string[] {
-  return PROBES.flatMap((probe) => {
-    const findings = findDestructiveDdl(probe.sql)
-    return findings.some((finding) => finding.kind === probe.expect)
-      ? []
-      : [`${probe.name} → expected ${probe.expect}, got [${findings.map((f) => f.kind)}]`]
-  })
+  return [
+    ...PROBES.flatMap((probe) => {
+      const findings = findDestructiveDdl(probe.sql)
+      return findings.some((finding) => finding.kind === probe.expect)
+        ? []
+        : [`${probe.name} → expected ${probe.expect}, got [${findings.map((f) => f.kind)}]`]
+    }),
+    ...chainProbeFailures(),
+  ]
 }
 
 if (import.meta.main) {
@@ -840,6 +903,13 @@ if (import.meta.main) {
       console.log(
         `${ok ? 'PASS' : 'FAIL'}  ${probe.name} → expected ${probe.expect}, got [${findings.map((f) => f.kind)}]`,
       )
+    }
+    for (const chain of CHAINS) {
+      const failed = chainProbeFailures([chain])
+      console.log(
+        `${failed.length === 0 ? 'PASS' : 'FAIL'}  the ${chain.name} chain (${chain.root}) is scanned: a planted DROP TABLE is reported`,
+      )
+      for (const failure of failed) console.log(`      ${failure}`)
     }
 
     const clean = runChecks()

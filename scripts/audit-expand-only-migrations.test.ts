@@ -2,6 +2,9 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   APPROVED_CONTRACT_STEPS,
+  CHAINS,
+  chainFindings,
+  chainProbeFailures,
   findDestructiveDdl,
   PROBES,
   probeFailures,
@@ -162,6 +165,36 @@ describe('the expand-only gate probes', () => {
 
   it('spares the real migration tree after its historical allowlist', () => {
     expect(runChecks()).toEqual([])
+  })
+})
+
+describe('the daemon chain (POD-7691)', () => {
+  const daemon = CHAINS.find((chain) => chain.name === 'daemon') as (typeof CHAINS)[number]
+
+  it('is scanned, with exemption lists of its own that start empty', () => {
+    expect(daemon.root).toBe('apps/daemon/src/db/drizzle')
+    expect(daemon.historicalAllowlist.size).toBe(0)
+    expect(daemon.approvedContractSteps.size).toBe(0)
+    expect(chainProbeFailures([daemon])).toEqual([])
+    expect(chainFindings(daemon)).toEqual([])
+  })
+
+  it('reports a table rebuild planted in it, which the server would only warn about', () => {
+    const path = `${daemon.root}/29990101000000_rebuild/migration.sql`
+    const sql = `CREATE TABLE __new_daemon_meta (key text PRIMARY KEY);
+INSERT INTO __new_daemon_meta SELECT key FROM daemon_meta;
+DROP TABLE daemon_meta;
+ALTER TABLE __new_daemon_meta RENAME TO daemon_meta;`
+    expect(chainFindings(daemon, [{ path, sql }]).map((f) => [f.where, f.kind])).toContainEqual([
+      path,
+      'table-rebuild',
+    ])
+  })
+
+  it('does not borrow a server exemption for a file of the same name', () => {
+    const [serverPath] = [...APPROVED_CONTRACT_STEPS.keys()] as [string]
+    const findings = findDestructiveDdl('DROP TABLE users;')
+    expect(unadmitted(serverPath, findings, daemon.approvedContractSteps)).toEqual(findings)
   })
 })
 

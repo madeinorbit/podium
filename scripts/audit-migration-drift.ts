@@ -27,6 +27,10 @@
  * IT WRITES NOTHING. `generate --explain` is a dry run: it prints the statements
  * it WOULD emit and leaves no migration folder behind, so the gate is safe to
  * run on any branch at any time, red or green.
+ *
+ * TWO CHAINS (POD-7691): the server's (`drizzle.config.ts`) and the daemon database's
+ * (`drizzle.config.daemon.ts`). Each is dry-run against its own config, and `--probe`
+ * mutates each chain's own head snapshot, so neither can pass by not being read.
  */
 import { spawnSync } from 'node:child_process'
 import {
@@ -43,14 +47,44 @@ import { join } from 'node:path'
 
 const ROOT = join(import.meta.dirname, '..')
 const DRIZZLE_KIT = join(ROOT, 'node_modules', '.bin', 'drizzle-kit')
-const CONFIG = join(ROOT, 'drizzle.config.ts')
-const OUT_DIR = join(ROOT, 'apps/server/src/migrations/drizzle')
+
+/** One chain the gate dry-runs: its drizzle config and, for the probe, what that config says. */
+export interface DriftChain {
+  readonly name: string
+  readonly config: string
+  readonly outDir: string
+  /** The config's `schema`, `tablesFilter` (rendered as source) for the probe's scratch copy. */
+  readonly schema: readonly string[]
+  readonly tablesFilter: readonly string[]
+}
+
+export const CHAINS: readonly DriftChain[] = [
+  {
+    name: 'server',
+    config: join(ROOT, 'drizzle.config.ts'),
+    outDir: join(ROOT, 'apps/server/src/migrations/drizzle'),
+    schema: [
+      './apps/server/src/migrations/schema.ts',
+      './packages/sync/src/adapters/sqlite/schema.ts',
+    ],
+    tablesFilter: ['!*_fts', '!*_fts_*', '!sqlite_*', '!schema_version', '!__drizzle_migrations'],
+  },
+  {
+    name: 'daemon',
+    config: join(ROOT, 'drizzle.config.daemon.ts'),
+    outDir: join(ROOT, 'apps/daemon/src/db/drizzle'),
+    schema: ['./apps/daemon/src/db/schema.ts'],
+    tablesFilter: ['!sqlite_*', '!__drizzle_migrations'],
+  },
+]
+
+const SERVER = CHAINS[0] as DriftChain
 
 /** The one shape of `generate --explain --output json` this gate reads. */
 export interface ExplainResult {
   /** `no_changes` is the green answer; `ok` means there is DDL left to emit. */
   status: string
-  statements?: { type: string; column?: { name?: string } }[]
+  statements?: { type: string; column?: { name?: string }; table?: { name?: string } }[]
 }
 
 /**
@@ -79,28 +113,28 @@ export function explain(configPath: string): ExplainResult {
 }
 
 /** The gate: the repository's real schema must diff to nothing. */
-export function findDrift(): ExplainResult {
-  return explain(CONFIG)
+export function findDrift(chain: DriftChain = SERVER): ExplainResult {
+  return explain(chain.config)
 }
 
 /**
- * A config for a THROWAWAY copy of the chain — same dialect, schemas and
- * filters as `drizzle.config.ts`, a different `out`.
+ * A config for a THROWAWAY copy of a chain — same dialect, schemas and
+ * filters as the chain's own config, a different `out`.
  *
  * Written as a plain object rather than through `defineConfig` on purpose: a
  * file under the OS temp directory cannot resolve `drizzle-kit` as a module,
  * and `defineConfig` is only a typing helper, so importing it would buy nothing
  * and cost the probe its isolation.
  */
-function scratchConfig(dir: string, out: string): string {
+function scratchConfig(chain: DriftChain, dir: string, out: string): string {
   const path = join(dir, 'drizzle.drift-probe.config.ts')
   writeFileSync(
     path,
     `export default {\n` +
       `  dialect: 'sqlite',\n` +
-      `  schema: ['./apps/server/src/migrations/schema.ts', './packages/sync/src/adapters/sqlite/schema.ts'],\n` +
+      `  schema: ${JSON.stringify(chain.schema)},\n` +
       `  out: ${JSON.stringify(out)},\n` +
-      `  tablesFilter: ['!*_fts', '!*_fts_*', '!sqlite_*', '!schema_version', '!__drizzle_migrations'],\n` +
+      `  tablesFilter: ${JSON.stringify(chain.tablesFilter)},\n` +
       `}\n`,
   )
   return path
@@ -117,28 +151,44 @@ function scratchConfig(dir: string, out: string): string {
  *
  * The column is CHOSEN rather than named, so the probe does not rot when the
  * head moves: it must be nullable and mentioned by no key, index, check or
- * foreign key, so removing it can only produce the one `add_column`.
+ * foreign key, so removing it can only produce the one `add_column`. A chain with
+ * no such column (the daemon's, whose one table is all keys and NOT NULL columns)
+ * loses a whole table instead, and the dry run must ask to create it again.
  */
-export function probeFailure(): string | undefined {
+export function probeFailure(chain: DriftChain = SERVER): string | undefined {
   const scratch = mkdtempSync(join(tmpdir(), 'podium-migration-drift-'))
   try {
     const out = join(scratch, 'drizzle')
-    cpSync(OUT_DIR, out, { recursive: true })
+    cpSync(chain.outDir, out, { recursive: true })
     const head = headSnapshotPath(out)
     const snapshot = JSON.parse(readFileSync(head, 'utf8')) as { ddl: Record<string, unknown>[] }
     const victim = pickRemovableColumn(snapshot.ddl)
-    if (!victim) {
-      return `no removable nullable column found in ${head} — the probe cannot mutate anything`
+    if (victim) {
+      snapshot.ddl = snapshot.ddl.filter((entry) => entry !== victim)
+      writeFileSync(head, JSON.stringify(snapshot, null, 2))
+      const result = explain(scratchConfig(chain, scratch, out))
+      const asked = (result.statements ?? []).some(
+        (statement) => statement.type === 'add_column' && statement.column?.name === victim.name,
+      )
+      return asked
+        ? undefined
+        : `removed ${victim.table}.${victim.name} from the head snapshot and generate still said '${result.status}'`
     }
-    snapshot.ddl = snapshot.ddl.filter((entry) => entry !== victim)
+    const table = snapshot.ddl.find((entry) => entry.entityType === 'tables')?.name
+    if (typeof table !== 'string') {
+      return `no table found in ${head} — the probe cannot mutate anything`
+    }
+    snapshot.ddl = snapshot.ddl.filter(
+      (entry) => entry.table !== table && !(entry.entityType === 'tables' && entry.name === table),
+    )
     writeFileSync(head, JSON.stringify(snapshot, null, 2))
-    const result = explain(scratchConfig(scratch, out))
+    const result = explain(scratchConfig(chain, scratch, out))
     const asked = (result.statements ?? []).some(
-      (statement) => statement.type === 'add_column' && statement.column?.name === victim.name,
+      (statement) => statement.type === 'create_table' && statement.table?.name === table,
     )
     return asked
       ? undefined
-      : `removed ${victim.table}.${victim.name} from the head snapshot and generate still said '${result.status}'`
+      : `removed table ${table} from the head snapshot and generate still said '${result.status}'`
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
@@ -172,25 +222,41 @@ function pickRemovableColumn(ddl: Record<string, unknown>[]): ColumnEntry | unde
 
 if (import.meta.main) {
   if (new Set(process.argv.slice(2)).has('--probe')) {
-    const failure = probeFailure()
-    console.log(`${failure ? 'FAIL' : 'PASS'}  a column missing from the head snapshot is reported`)
-    if (failure) {
-      console.error(failure)
-      process.exit(1)
+    let failed = false
+    for (const chain of CHAINS) {
+      const failure = probeFailure(chain)
+      console.log(
+        `${failure ? 'FAIL' : 'PASS'}  ${chain.name}: something missing from the head snapshot is reported`,
+      )
+      if (failure) {
+        console.error(failure)
+        failed = true
+      }
     }
-    process.exit(0)
+    process.exit(failed ? 1 : 0)
   }
-  const result = findDrift()
-  if (result.status === 'no_changes') {
-    console.log('Migration chain has no drift: the head snapshot is the schema.')
-    process.exit(0)
+  let drifted = false
+  for (const chain of CHAINS) {
+    const result = findDrift(chain)
+    if (result.status === 'no_changes') {
+      console.log(
+        `The ${chain.name} migration chain has no drift: the head snapshot is the schema.`,
+      )
+      continue
+    }
+    drifted = true
+    console.error(
+      `The ${chain.name} chain's head snapshot has DRIFTED from its schema — generate still has DDL to emit:\n`,
+    )
+    console.error(JSON.stringify(result.statements ?? result, null, 2))
   }
-  console.error('The head snapshot has DRIFTED from the schema — generate still has DDL to emit:\n')
-  console.error(JSON.stringify(result.statements ?? result, null, 2))
-  console.error(
-    `\nAuthor it (\`bun run migration:new <name>\`), or — if this DDL is already applied by a\n` +
-      `hand-written migration that carries no snapshot — fold it into the head snapshot, the way\n` +
-      `20260804200000_podium-managed-machines was folded into 20260807080429's.`,
-  )
-  process.exit(1)
+  if (drifted) {
+    console.error(
+      `\nAuthor it (\`bun run migration:new <name>\`, \`--daemon\` for the daemon's chain), or — if\n` +
+        `this DDL is already applied by a hand-written migration that carries no snapshot — fold it\n` +
+        `into the head snapshot, the way 20260804200000_podium-managed-machines was folded into\n` +
+        `20260807080429's.`,
+    )
+    process.exit(1)
+  }
 }
