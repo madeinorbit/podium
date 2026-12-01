@@ -115,8 +115,33 @@ function atRest<K extends SessionLiveKind>(kind: K, last: PayloadOf<K>): Payload
     const { geometry, exit } = last as SessionTerminalStatePayload
     return { controller: null, geometry, ...(exit ? { exit } : {}) } as PayloadOf<K>
   }
-  const { lastInputAt } = last as SessionConditionPayload
-  return { busy: false, requestsGated: 0, ...(lastInputAt ? { lastInputAt } : {}) } as PayloadOf<K>
+  const { lastInputAt, context, contextUsagePercent } = last as SessionConditionPayload
+  const resting = context && restingContext(context)
+  return {
+    busy: false,
+    requestsGated: 0,
+    ...(lastInputAt ? { lastInputAt } : {}),
+    ...(resting ? { context: resting } : {}),
+    ...(resting && contextUsagePercent !== undefined ? { contextUsagePercent } : {}),
+  } as PayloadOf<K>
+}
+
+/**
+ * THE LAST MEASUREMENT OUTLIVES THE PROCESS, AS STALE (POD-7657). A session
+ * that stops or is parked keeps showing how full its context was, marked as an
+ * old reading. Only a measurement is kept: a pending, unavailable or
+ * unsupported answer described the process that is gone.
+ */
+export function restingContext(
+  context: NonNullable<SessionConditionPayload['context']>,
+): SessionConditionPayload['context'] | undefined {
+  if (context.status === 'stale') return context
+  if (context.status !== 'available') return undefined
+  return {
+    ...context,
+    status: 'stale',
+    reason: { code: 'not-running', message: 'Last measurement; the session is not running' },
+  }
 }
 
 interface Sent {

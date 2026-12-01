@@ -188,6 +188,50 @@ describe('session live topics (POD-6764)', () => {
     })
   })
 
+  it('a session that leaves the map keeps its last context measurement, marked stale', () => {
+    const { sessions, session, topics, sent } = fixture()
+    topics.start('session.condition', ID)
+    void topics.snapshot('session.condition', ID)
+    const sample = {
+      id: 'native-sample-1',
+      at: '2026-11-21T12:00:00.000Z',
+      bindingVersion: 1,
+      observerGeneration: 2,
+      contextRevision: 3,
+      turnEpoch: 4,
+    }
+    session.contextObservation = {
+      at: sample.at,
+      observerGeneration: 2,
+      turnEpoch: 4,
+      provenance: 'live',
+      cursor: { segmentId: 'segment-1', components: { seq: 6 } },
+      context: {
+        version: 1,
+        status: 'available',
+        sample,
+        occupancy: {
+          basis: 'last-request',
+          usedTokens: { value: 13_000, accuracy: 'exact', source: 'latest main request' },
+        },
+      },
+    }
+    topics.recheckNow()
+    sent.length = 0
+
+    sessions.delete(ID)
+    topics.recheckNow()
+    const value = sent.find((s) => s.kind === 'session.condition')?.value as {
+      context?: { status: string; sample?: unknown; occupancy?: unknown; reason?: { code: string } }
+    }
+    expect(value.context).toMatchObject({
+      status: 'stale',
+      sample,
+      occupancy: { usedTokens: { value: 13_000 } },
+      reason: { code: 'not-running' },
+    })
+  })
+
   it('a session that leaves the map keeps its stored facts and drops what needed the process', () => {
     const { sessions, session, topics, sent } = fixture()
     for (const kind of ['session.terminalState', 'session.condition'] as const) {
