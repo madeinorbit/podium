@@ -7,7 +7,7 @@
  */
 import type { InstanceGuardHandle } from '@podium/runtime/instance-guard'
 import type { DaemonDatabase } from './connection'
-import { openDaemonDatabase } from './open'
+import { type OpenDaemonDatabaseOptions, openDaemonDatabase } from './open'
 
 export const DAEMON_DATABASE_SWITCH = 'PODIUM_DAEMON_DB'
 
@@ -30,7 +30,15 @@ export function openDaemonDatabaseAtStart(opts: {
   readonly dir: string
   readonly guard: Pick<InstanceGuardHandle, 'path'> | undefined
   readonly env?: NodeJS.ProcessEnv
+  /** The running daemon's version, for the refusal of a newer database. */
+  readonly daemonVersion?: string
+  readonly beforeMigrate?: OpenDaemonDatabaseOptions['beforeMigrate']
 }): DaemonDatabase | undefined {
   if (!daemonDatabaseEnabled(opts.env)) return undefined
-  return openDaemonDatabase({ dir: opts.dir, guard: opts.guard })
+  return openDaemonDatabase({
+    dir: opts.dir,
+    guard: opts.guard,
+    ...(opts.daemonVersion !== undefined ? { daemonVersion: opts.daemonVersion } : {}),
+    ...(opts.beforeMigrate ? { beforeMigrate: opts.beforeMigrate } : {}),
+  })
 }

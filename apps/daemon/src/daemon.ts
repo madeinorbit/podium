@@ -142,6 +142,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     database = openDaemonDatabaseAtStart({
       dir: instance.runtimeDir,
       guard: instance.stateRootGuard,
+      ...(build.appVersion ? { daemonVersion: build.appVersion } : {}),
     })
   } catch (error) {
     instance.releaseGuards()

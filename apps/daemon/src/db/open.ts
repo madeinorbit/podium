@@ -19,8 +19,9 @@
  * `scripts/audit-daemon-db.ts` keeps it that way.
  */
 import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs'
-import { join } from 'node:path'
+import { createLogger } from '@podium/logger'
 import { holdsInstanceGuard, type InstanceGuardHandle } from '@podium/runtime/instance-guard'
+import { appliedMigrationNames, daemonDatabasePath } from '@podium/runtime/migration-ledger'
 import { bunSqliteClient, openDatabase, type SqlDatabase } from '@podium/runtime/sqlite'
 import { drizzle } from 'drizzle-orm/bun-sqlite'
 import {
@@ -31,23 +32,30 @@ import {
 } from './connection'
 import { DAEMON_MIGRATIONS } from './drizzle-manifest.generated'
 import { ensureDatabaseIdentity } from './meta'
-import { applyDaemonMigrations } from './migrate'
+import { applyDaemonMigrations, type DaemonMigration, planDaemonMigrations } from './migrate'
 
-/** The database file's name inside the directory handed to {@link openDaemonDatabase}. */
-export const DAEMON_DATABASE_FILE = 'daemon.db'
+/**
+ * The file's name and its path are worked out in `@podium/runtime/migration-ledger`, the one
+ * place a program outside the daemon (the update check, POD-7690) reads them from as well.
+ */
+export { DAEMON_DATABASE_FILE, daemonDatabasePath } from '@podium/runtime/migration-ledger'
 
-/** The file {@link openDaemonDatabase} opens for `dir`. */
-export function daemonDatabasePath(dir: string): string {
-  return join(dir, DAEMON_DATABASE_FILE)
-}
+const log = createLogger('daemon:db')
+
+/**
+ * Above this, applying the pending migrations logs a warning. Sessions keep running while the
+ * daemon is down, but nothing reaches them or reports for them, so a slow migration is a
+ * product problem and not only a log line (POD-7667 design §6).
+ */
+export const SLOW_MIGRATION_MS = 2_000
 
 /**
  * The connection settings, applied on every open. The server's store
  * (`configureStoreConnection` in `apps/server/src/migrations/store-lifecycle.ts`) sets the same
  * three it names; the differences are written next to each line.
  *
- * - `busy_timeout = 5000` first, so the switch to WAL below waits for a reader instead of
- *   failing. The server sets it after WAL.
+ * - `busy_timeout = 5000` first ({@link BUSY_TIMEOUT}, before the ledger is read), so the
+ *   switch to WAL below waits for a reader instead of failing. The server sets it after WAL.
  * - `journal_mode = WAL`: a reader in another process never blocks the writer, nor the reverse.
  * - `synchronous = FULL`: a commit is on disk before it returns, also against power loss. The
  *   server leaves this at SQLite's compiled default (FULL in the bun:sqlite it ships today);
@@ -57,11 +65,12 @@ export function daemonDatabasePath(dir: string): string {
  *   run with it on: the chain has no table rebuild yet that would need it off.
  */
 const PRAGMAS: readonly string[] = [
-  'PRAGMA busy_timeout = 5000',
   'PRAGMA journal_mode = WAL',
   'PRAGMA synchronous = FULL',
   'PRAGMA foreign_keys = ON',
 ]
+
+const BUSY_TIMEOUT = 'PRAGMA busy_timeout = 5000'
 
 /**
  * The `client` slot of drizzle's bun-sqlite config, named off drizzle's own signature: the
@@ -93,6 +102,16 @@ export class DaemonTransactionAbortedError extends Error {
   }
 }
 
+/** What {@link OpenDaemonDatabaseOptions.beforeMigrate} is told. */
+export interface BeforeDaemonMigration {
+  /** The database file. */
+  readonly path: string
+  /** The migrations about to be applied, in the order they will be. Never empty. */
+  readonly pending: readonly string[]
+  /** The ledger's entries before them; empty for a database being created. */
+  readonly applied: readonly string[]
+}
+
 export interface OpenDaemonDatabaseOptions {
   /** The daemon's runtime directory (`instance.runtimeDir`). */
   readonly dir: string
@@ -101,14 +120,36 @@ export interface OpenDaemonDatabaseOptions {
    * refused unless this process holds it.
    */
   readonly guard: Pick<InstanceGuardHandle, 'path'> | undefined
+  /**
+   * The running daemon's version, named when the database turns out to be newer than this
+   * build. Defaults to `PODIUM_APP_VERSION`, else `dev`.
+   */
+  readonly daemonVersion?: string
+  /**
+   * Called once migrations are known to be pending and before any is applied (POD-7690 takes
+   * its snapshot here). Not called when nothing is pending. Synchronous, like the open; if it
+   * throws (or returns a promise), nothing is applied and the open fails with its error.
+   */
+  readonly beforeMigrate?: (migration: BeforeDaemonMigration) => void
   /** Tests only: the time written into `created_at`. */
   readonly now?: () => number
+  /** Tests only: the chain to apply instead of the bundled one. */
+  readonly migrations?: readonly DaemonMigration[]
+  /** Tests only: the clock the migration time is measured with, in milliseconds. */
+  readonly clock?: () => number
 }
 
 /**
- * Open (creating if needed) `<dir>/daemon.db`, apply the bundled migrations, and on the first
+ * Open (creating if needed) `<dir>/daemon.db`, apply the pending migrations, and on the first
  * open write `created_at` and `database_id`. Throws {@link DaemonDatabaseOpenError} on any
  * failure, after closing whatever it opened.
+ *
+ * In order: the ledger is read and the plan made before anything is written, so a database
+ * written by a newer daemon is refused unchanged (the error's cause is a
+ * `NewerDaemonDatabaseError`); then the connection settings; then, only when something is
+ * pending, `beforeMigrate` and the migrations, in one transaction, timed. One log line says
+ * what was applied and how long it took; a second warns when that was over
+ * {@link SLOW_MIGRATION_MS}.
  */
 export function openDaemonDatabase(opts: OpenDaemonDatabaseOptions): DaemonDatabase {
   const path = daemonDatabasePath(opts.dir)
@@ -126,6 +167,13 @@ export function openDaemonDatabase(opts: OpenDaemonDatabaseOptions): DaemonDatab
     mkdirSync(opts.dir, { recursive: true, mode: 0o700 })
     createPrivateFile(path)
     sql = openDatabase(path)
+    sql.exec(BUSY_TIMEOUT)
+    // Read-only up to here: a newer database must be refused exactly as it was found.
+    const plan = planDaemonMigrations(
+      appliedMigrationNames(sql),
+      opts.migrations ?? DAEMON_MIGRATIONS,
+      opts.daemonVersion ?? process.env.PODIUM_APP_VERSION ?? 'dev',
+    )
     for (const pragma of PRAGMAS) sql.exec(pragma)
     const mode = sql.prepare('PRAGMA journal_mode').get() as { journal_mode?: string } | undefined
     if (mode?.journal_mode?.toLowerCase() !== 'wal') {
@@ -136,7 +184,34 @@ export function openDaemonDatabase(opts: OpenDaemonDatabaseOptions): DaemonDatab
     const client = bunSqliteClient(sql)
     if (!client) throw new Error('the bun:sqlite handle behind the connection is missing')
     const orm = drizzle({ client: client as unknown as DrizzleBunClient })
-    applyDaemonMigrations(orm, DAEMON_MIGRATIONS)
+    const pending = plan.pending.map((m) => m.name)
+    if (plan.outOfOrder.length > 0) {
+      log.warn(
+        'daemon database: these pending migrations sort before one already applied; they are ' +
+          'applied now, in name order. A migration written on a branch that landed late can ' +
+          'miss what the other branch added: check the tables they change.',
+        { path, migrations: plan.outOfOrder },
+      )
+    }
+    if (pending.length > 0 && opts.beforeMigrate) {
+      const result: unknown = opts.beforeMigrate({ path, pending, applied: plan.applied })
+      if (isThenable(result)) {
+        throw new Error(
+          'beforeMigrate must be synchronous: it returned a promise, so no migration was applied',
+        )
+      }
+    }
+    const clock = opts.clock ?? (() => performance.now())
+    const started = clock()
+    applyDaemonMigrations(orm, plan.pending)
+    const ms = Math.round(clock() - started)
+    log.info('daemon database migrations', { path, applied: pending, ms })
+    if (ms > SLOW_MIGRATION_MS) {
+      log.warn(
+        'daemon database migrations were slow: the daemon was not serving its sessions meanwhile',
+        { path, applied: pending, ms, limitMs: SLOW_MIGRATION_MS },
+      )
+    }
     const handle = createHandle(path, { sql, orm })
     ensureDatabaseIdentity(handle, (opts.now ?? Date.now)())
     return handle
@@ -154,7 +229,7 @@ export function openDaemonDatabase(opts: OpenDaemonDatabaseOptions): DaemonDatab
 /**
  * Create the file with mode 0600 before SQLite opens it: SQLite would create it with the
  * process umask, and gives its `-wal` and `-shm` files the database file's mode. An existing
- * file is narrowed to 0600 as well.
+ * file is narrowed to 0600 as well (its mode only; a refused database keeps its content).
  */
 function createPrivateFile(path: string): void {
   try {

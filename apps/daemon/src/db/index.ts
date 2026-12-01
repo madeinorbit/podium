@@ -13,11 +13,17 @@ export {
   writeDaemonMeta,
 } from './meta'
 export {
+  type DaemonMigrationPlan,
+  NewerDaemonDatabaseError,
+} from './migrate'
+export {
+  type BeforeDaemonMigration,
   DAEMON_DATABASE_FILE,
   DaemonDatabaseOpenError,
   DaemonTransactionAbortedError,
   daemonDatabasePath,
   type OpenDaemonDatabaseOptions,
   openDaemonDatabase,
+  SLOW_MIGRATION_MS,
 } from './open'
 export { DAEMON_DATABASE_SWITCH, daemonDatabaseEnabled, openDaemonDatabaseAtStart } from './switch'

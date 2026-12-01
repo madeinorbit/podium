@@ -18,6 +18,7 @@ Podium keeps all of its state in one directory: **`~/.podium`** by default, or
 | `daemon.secret` | Owner-only (0600) shared secret that lets the same-host `podium-daemon` process authenticate to `podium-server` without pairing. Don't delete it while a daemon is running. |
 | `bin/` | The `abduco` attach client, compiled or unpacked on first need. It is kept only to adopt sessions an older release started on abduco; new sessions run on podium-host, which ships beside the `podium` CLI in the installed bundle. A `bin/podium-host` here is the retired C host an older version unpacked; nothing current uses it. |
 | `hooks/` | Per-session hook plumbing the daemon injects into agent CLIs. |
+| `runtime/daemon.db` | The daemon's own SQLite database, on every machine that runs a daemon. Off unless `PODIUM_DAEMON_DB=1`; see [The daemon's database](#the-daemons-database). |
 | `uploads/` | Files you attach/upload into sessions, grouped per session id. |
 
 Outside the state directory: the vault key file, `~/.config/podium/vault-<instance>.key`
@@ -188,6 +189,39 @@ migration. It flags dropped tables or columns, renames, SQLite table rebuilds, a
 `ADD COLUMN ... NOT NULL` without a default. If the gate reports a finding, split
 the migration into an additive expand step and a later contract step. Its `--probe`
 mode proves each check can fire before a clean result is trusted.
+
+## The daemon's database
+
+Every machine that runs a daemon can keep a second, smaller SQLite database of the daemon's
+own: `runtime/daemon.db` below the state directory (`<state>/runtime/daemon.db`; with several
+instances on one machine, each instance's own state directory). Only the daemon process writes
+it. It is separate from `podium.db`: a remote worker holds one but no server database. While
+`PODIUM_DAEMON_DB` is unset or `0` (the default for now), the daemon creates no file.
+
+It is upgraded the way the server's database is:
+
+- **A forward-only chain of migrations**, applied when the daemon starts, before it does
+  anything else, all pending ones in one transaction. Each is recorded by name in the file's
+  `__drizzle_migrations` table and never runs twice, so a restart with nothing pending changes
+  nothing. The daemon logs one line naming the migrations it applied and how long they took,
+  and a warning when that took more than 2 seconds: sessions keep running while the daemon is
+  down, but nothing reaches them until it is back.
+- **Refusal to open a newer database.** If the file has applied a migration the running daemon
+  does not define, a newer daemon wrote it. The daemon refuses to open it, leaves it unchanged
+  and stops; the error names the file, the first migration it does not know and its own
+  version. Install the newer daemon again (or a later one). A daemon cannot go back to an older
+  version on the same database.
+- **Out-of-order migrations** (one written on a branch that landed after a later-dated one) are
+  named in a warning and applied, as on the server.
+- **Expand and contract** applies to its chain too: `audit:expand-only` and
+  `audit:migration-drift` check both chains.
+
+For authors: change `apps/daemon/src/db/schema.ts`, then `bun run migration:new --daemon <name>`;
+`bun run migration:check` checks the daemon chain with the others. Programs other than the
+daemon read the file's applied migrations read-only through `readDaemonAppliedMigrations`
+(`@podium/runtime/migration-ledger`), which answers "no database" when there is none and creates
+nothing.
+
 ## Snapshots before update migrations
 
 The recovery point for a migration is the snapshot the **new** server takes when it starts
