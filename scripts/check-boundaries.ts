@@ -2268,6 +2268,13 @@ const RAW_HANDLE_OWNERS: ReadonlySet<string> = new Set([
  * whether a raw batch is atomic have to go around the port, since going through
  * it would answer their own question. The directory around them stays covered.
  */
+/**
+ * The daemon database's folder (POD-7685) is a persistence layer of its own, with its own
+ * transaction port: `DaemonDatabase.transaction` in `open.ts` issues `BEGIN IMMEDIATE` and
+ * joins nested calls. Inside the folder `db.transaction(` is that port, not drizzle's.
+ */
+const DAEMON_DATABASE_ROOT = 'apps/daemon/src/db/'
+
 const TRANSACTION_OPENERS: ReadonlySet<string> = new Set([
   'apps/server/src/store/executor/bun-driver.ts',
   'apps/server/src/store/spike/turso-append/libsql-driver.ts',
@@ -2365,6 +2372,9 @@ const DRIZZLE_IMPORT_ROOTS: readonly string[] = [
   // The shared identity package defines its tables and its own statements for
   // both the server's SQLite store and the cloud's Postgres (POD-6744).
   'packages/identity/src/',
+  // The daemon's own database (POD-7685): its schema, migrator and access layer.
+  // `scripts/audit-daemon-db.ts` keeps drizzle out of the rest of apps/daemon.
+  DAEMON_DATABASE_ROOT,
 ]
 
 /** Sync's schema/query compilers are persistence; their routers and siblings are not. */
@@ -3137,6 +3147,7 @@ export function checkStoreRawHandles(
 export function checkDrizzleTransaction(file: string, source: string): Violation[] {
   if (!file.startsWith('apps/') && !file.startsWith('packages/')) return []
   if (TRANSACTION_OPENERS.has(file)) return []
+  if (file.startsWith(DAEMON_DATABASE_ROOT)) return []
   // Cheap first, because this rule's scope is derived from the import list and
   // {@link extractImports} over every file in apps/ and packages/ is the most
   // expensive thing in this script. The pre-filter runs on the RAW source, so

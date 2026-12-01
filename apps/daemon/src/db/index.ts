@@ -1,0 +1,23 @@
+/**
+ * The daemon database's public surface (POD-7685). Code outside `apps/daemon/src/db/` imports
+ * from here only; it never sees a statement, a drizzle table or the connection.
+ * `scripts/audit-daemon-db.ts` enforces both.
+ */
+export type { DaemonDatabase } from './connection'
+export { checkDaemonDatabaseIntegrity } from './integrity'
+export {
+  type DaemonDatabaseIdentity,
+  daemonDatabaseIdentity,
+  readDaemonMeta,
+  WRITE_ONCE_META_KEYS,
+  writeDaemonMeta,
+} from './meta'
+export {
+  DAEMON_DATABASE_FILE,
+  DaemonDatabaseOpenError,
+  DaemonTransactionAbortedError,
+  daemonDatabasePath,
+  type OpenDaemonDatabaseOptions,
+  openDaemonDatabase,
+} from './open'
+export { DAEMON_DATABASE_SWITCH, daemonDatabaseEnabled, openDaemonDatabaseAtStart } from './switch'

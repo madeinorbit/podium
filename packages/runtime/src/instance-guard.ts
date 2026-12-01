@@ -115,7 +115,10 @@ export function parseProcStatStartTime(stat: string): string | undefined {
 export function parseProcStatState(stat: string): string | undefined {
   const close = stat.lastIndexOf(')')
   if (close < 0) return undefined
-  const state = stat.slice(close + 1).trim().split(/\s+/)[0]
+  const state = stat
+    .slice(close + 1)
+    .trim()
+    .split(/\s+/)[0]
   return state && /^[A-Za-z]$/.test(state) ? state : undefined
 }
 
@@ -361,6 +364,32 @@ function acquireAt(
       rmSync(path, { force: true })
     },
   }
+}
+
+/**
+ * Whether THIS process still holds the guard behind `handle`: the guard file exists and carries
+ * our own identity. A released handle, a record another process wrote over ours, or a handle
+ * that was never ours all read false.
+ *
+ * For code that must only run under the daemon's instance guard, such as opening the daemon's
+ * database for writing (POD-7685): it checks the guard file rather than trusting the handle.
+ */
+export function holdsInstanceGuard(
+  handle: Pick<InstanceGuardHandle, 'path'>,
+  io: InstanceGuardIo = defaultInstanceGuardIo,
+): boolean {
+  const holder = readHolder(handle.path)
+  if (!holder) return false
+  const self = selfIdentityTriple(io)
+  if (holder.pid !== self.pid) return false
+  // A record from an earlier process that had our pid: compare what both sides could read.
+  if (holder.startTime !== undefined && self.startTime !== undefined) {
+    if (holder.startTime !== self.startTime) return false
+  }
+  if (holder.bootId !== undefined && self.bootId !== undefined) {
+    if (holder.bootId !== self.bootId) return false
+  }
+  return true
 }
 
 /**
