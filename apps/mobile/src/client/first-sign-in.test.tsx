@@ -450,3 +450,121 @@ it('opens a new outbox when the first bearer reaches an already-booted clean pro
   expect(screen.getByTestId('work')).toBeTruthy()
   expect(device.failures).toEqual([])
 })
+
+async function openManualAddress(value = '') {
+  device.protected = false
+  render(
+    <ServerProfileGate>
+      <div>Connected</div>
+    </ServerProfileGate>,
+  )
+  fireEvent.click(await screen.findByLabelText('Enter server address'))
+  const input = screen.getByPlaceholderText('https://podium.example') as HTMLInputElement
+  fireEvent.change(input, { target: { value } })
+  return input
+}
+
+it.each([
+  ['', /Enter a full server address/],
+  ['not a URL', /Enter a full server address/],
+  ['https://first.example/path', /Enter the server origin only/],
+])('clears the stale address error for %j on edit and validates again on submit', async (value, message) => {
+  const fetch = vi.fn(globalThis.fetch)
+  vi.stubGlobal('fetch', fetch)
+  const input = await openManualAddress(value)
+  fireEvent.click(screen.getByLabelText('Check server'))
+  expect(await screen.findByText(message)).toBeTruthy()
+
+  fireEvent.change(input, { target: { value: 'https://corrected.example' } })
+  expect(input.value).toBe('https://corrected.example')
+  expect(screen.queryByText(message)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull()
+  expect(fetch).not.toHaveBeenCalled()
+
+  // Editing clears feedback even while the next value is incomplete.
+  fireEvent.change(input, { target: { value: 'https://' } })
+  expect(screen.queryByText(/Enter a full server address/)).toBeNull()
+  fireEvent.click(screen.getByLabelText('Check server'))
+  expect(await screen.findByText(/Enter a full server address/)).toBeTruthy()
+  expect(fetch).not.toHaveBeenCalled()
+
+  fireEvent.change(input, { target: { value: 'https://corrected.example' } })
+  fireEvent.click(screen.getByLabelText('Check server'))
+  expect(await screen.findByRole('button', { name: 'Connect' })).toBeTruthy()
+  expect(screen.getByText('https://corrected.example')).toBeTruthy()
+  expect(screen.queryByText(/Enter a full server address/)).toBeNull()
+})
+
+it('clears a failed address check and its offline save action when the address changes', async () => {
+  const fetch = vi.fn(globalThis.fetch).mockRejectedValueOnce(new Error('Server unreachable'))
+  vi.stubGlobal('fetch', fetch)
+  await openManualAddress('https://offline.example')
+  fireEvent.click(screen.getByLabelText('Check server'))
+  expect(await screen.findByText(/Secure connection failed/)).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Save for later' })).toBeTruthy()
+  expect(fetch).toHaveBeenCalledTimes(2)
+
+  fireEvent.change(screen.getByPlaceholderText('https://podium.example'), {
+    target: { value: 'https://corrected.example' },
+  })
+  expect(screen.queryByText(/Secure connection failed/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Save for later' })).toBeNull()
+  expect(fetch).toHaveBeenCalledTimes(2)
+
+  fireEvent.click(screen.getByLabelText('Check server'))
+  expect(await screen.findByRole('button', { name: 'Connect' })).toBeTruthy()
+  expect(screen.getByText('https://corrected.example')).toBeTruthy()
+})
+
+it.each([
+  'success',
+  'failure',
+] as const)('ignores a superseded address check ending in %s after a queued edit', async (outcome) => {
+  let finishVersion!: (response: Response) => void
+  let failVersion!: (error: Error) => void
+  const version = new Promise<Response>((resolve, reject) => {
+    finishVersion = resolve
+    failVersion = reject
+  })
+  const serve = globalThis.fetch
+  const fetch = vi.fn<typeof serve>((input, init) =>
+    String(input) === 'https://previous.example/version' ? version : serve(input, init),
+  )
+  vi.stubGlobal('fetch', fetch)
+  const input = await openManualAddress('https://previous.example')
+
+  // A native text event can already be queued when Check server hides the field.
+  act(() => {
+    fireEvent.click(screen.getByLabelText('Check server'))
+    fireEvent.change(input, { target: { value: 'https://corrected.example' } })
+  })
+  expect((screen.getByPlaceholderText('https://podium.example') as HTMLInputElement).value).toBe(
+    'https://corrected.example',
+  )
+  expect(fetch).toHaveBeenCalledTimes(2)
+
+  await act(async () => {
+    if (outcome === 'failure') failVersion(new Error('Server unreachable'))
+    else {
+      finishVersion(
+        Response.json({
+          wireVersion: CLIENT_WIRE_VERSION,
+          minSupportedVersion: CLIENT_WIRE_VERSION,
+          instanceId: 'previous-server',
+        }),
+      )
+    }
+  })
+  expect((screen.getByPlaceholderText('https://podium.example') as HTMLInputElement).value).toBe(
+    'https://corrected.example',
+  )
+  expect(screen.queryByText(/Secure connection failed/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Save for later' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull()
+  expect(fetch).toHaveBeenCalledTimes(2)
+
+  fireEvent.click(screen.getByLabelText('Check server'))
+  expect(await screen.findByRole('button', { name: 'Connect' })).toBeTruthy()
+  expect(screen.getByText('https://corrected.example')).toBeTruthy()
+  expect(screen.queryByText('https://previous.example')).toBeNull()
+})

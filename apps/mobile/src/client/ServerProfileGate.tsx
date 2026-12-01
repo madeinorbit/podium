@@ -1738,7 +1738,8 @@ function PairingSetup({
   onSaveOffline(httpOrigin: string): Promise<void>
 }) {
   const [step, setStep] = useState<SetupStep>(incoming ? 'checking' : 'welcome')
-  const [manual, setManual] = useState('')
+  const [manual, setManualValue] = useState('')
+  const checkRevision = useRef(0)
   const [deviceName, setDeviceName] = useState(
     Platform.OS === 'ios'
       ? 'My iPhone'
@@ -1756,17 +1757,20 @@ function PairingSetup({
   const connectInFlight = useRef(false)
 
   const returnToWelcome = () => {
+    checkRevision.current += 1
     setError(null)
     setOfflineCandidate(null)
     setStep('welcome')
   }
 
   const check = useCallback(async (origin: string, nextEnvelope: MobilePairingEnvelope | null) => {
+    const revision = ++checkRevision.current
     setStep('checking')
     setError(null)
     setOfflineCandidate(null)
     try {
       const result = await preflightServer(origin, nextEnvelope?.workspaceId)
+      if (revision !== checkRevision.current) return
       if (!result.ok) {
         pairingLog.warn('pairing server check failed', { kind: result.kind, title: result.title })
         setError(`${result.title}\n${result.detail}`)
@@ -1807,10 +1811,21 @@ function PairingSetup({
       setPreflight(withPairingIdentity(result, nextEnvelope))
       setStep('confirm')
     } catch (cause) {
+      if (revision !== checkRevision.current) return
       setError(cause instanceof Error ? cause.message : String(cause))
       setStep(nextEnvelope ? 'welcome' : 'manual')
     }
   }, [])
+
+  const setManual = (value: string) => {
+    // A queued native edit may arrive after a check started hiding the input.
+    // That check's result belongs to the old value, even if it finishes later.
+    checkRevision.current += 1
+    setManualValue(value)
+    setError(null)
+    setOfflineCandidate(null)
+    setStep('manual')
+  }
 
   // Once per delivered envelope: StrictMode's dev double-effect and a repeated
   // render must not re-run the server check for the same link (POD-2364).
