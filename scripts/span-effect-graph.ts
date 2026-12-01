@@ -470,6 +470,21 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
     line: 431,
     why: 'AppliedCursor.transaction is the hosted applied-cursor port (PDM-509), bound by the server to SessionStore.transact, already classified above. The forwarding port does not introduce an independent span.',
   },
+  {
+    file: 'apps/daemon/src/db/connection.ts',
+    line: 19,
+    why: "DaemonDatabase.transaction: a synchronous bun:sqlite transaction on the daemon's own database file (POD-7685), not a server span. Rule 19 as this lint gates it covers the server's and the sync package's spans (ROOT_SCOPE in check-span-effects.ts); a body handed to this lives in apps/daemon, so no root would be collected there even if it were named an opener. The body cannot await: a returned promise throws and rolls back, so it cannot wait on a network round trip, and memory that mirrors committed rows waits for the commit through the connection's own `afterCommit`.",
+  },
+  {
+    file: 'apps/daemon/src/db/open.ts',
+    line: 300,
+    why: "the implementation of DaemonDatabase.transaction above: BEGIN IMMEDIATE, a nested call joins, COMMIT or ROLLBACK on the daemon's own database. Not a server span, for the reasons the interface row gives.",
+  },
+  {
+    file: 'apps/daemon/src/db/reports.ts',
+    line: 94,
+    why: "DaemonReports.transaction: forwards to DaemonDatabase.transaction above, so a stored result and its report commit together on the daemon's database. Not a server span, for the reasons that row gives.",
+  },
 ]
 
 /**
