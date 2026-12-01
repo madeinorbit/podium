@@ -53,6 +53,7 @@ import * as inventory from '../messages/inventory'
 import * as issues from '../messages/issues'
 import * as localLink from '../messages/local-link'
 import * as logs from '../messages/logs'
+import * as machineSettings from '../messages/machine-settings'
 import * as messageClass from '../messages/message-class'
 import * as oauthLoopback from '../messages/oauth-loopback'
 import * as posture from '../messages/posture'
@@ -104,6 +105,8 @@ const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, un
   ['issues', issues],
   ['local-link', localLink],
   ['logs', logs],
+  // Settings held by the daemon (POD-7689): arms of ControlMessage and DaemonMessage.
+  ['machine-settings', machineSettings],
   ['maintenance', maintenance],
   ['message-class', messageClass],
   ['oauth-loopback', oauthLoopback],

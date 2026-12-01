@@ -322,6 +322,12 @@ export const CONTROL_PLANE_CLASS = {
   // Topic demand (ADR 7 Amendment 2 D21): a desired state the daemon ACTS on,
   // so control · command for the same reason as runtimeWatch above.
   topicWatch: 'control.command',
+  // SETTINGS HELD BY THE DAEMON (POD-7689). Each carries what should be true (a whole value, a
+  // removal, the server's receipt) and the daemon acts on it, so control · command like
+  // topicWatch. A lost one is repaired by the held list after the next connect.
+  machineSettingSet: 'control.command',
+  machineSettingDrop: 'control.command',
+  machineSettingsConfirm: 'control.command',
 } as const satisfies Record<ControlMessage['type'], PlaneClass>
 
 /**
@@ -479,6 +485,9 @@ export const DAEMON_PLANE_CLASS = {
   // Task 10). An entity fact, not a hint: a dropped one would leave a session
   // on the wrong login looking as if nothing were wrong.
   sessionAuth: 'control.entity',
+  // SETTINGS HELD BY THE DAEMON (POD-7689). The acted-on revisions are durable facts the
+  // server stores, as sessionAuth is; a lost list is sent again after the next connect.
+  machineSettingsHeld: 'control.entity',
 } as const satisfies Record<DaemonMessage['type'], PlaneClass>
 
 // ---- Derived legacy vocabulary (ADR 7 D1 bridge; one migration window) ------

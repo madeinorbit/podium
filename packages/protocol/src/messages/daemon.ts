@@ -67,6 +67,7 @@ import {
 } from './installs'
 import { InventoryReportMessage, ModelProbeResultMessage } from './inventory'
 import { AgentRelayRequestMessage } from './issues'
+import { MachineSettingsHeldMessage } from './machine-settings'
 import { NativeBindingReceipt } from './native-binding'
 import { OauthLoopbackCallbackMessage, OauthLoopbackResultMessage } from './oauth-loopback'
 import {
@@ -327,6 +328,9 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   RuntimeContextReadResultMessage,
   /** Reply to `harnessCancelInstallRequest` (POD-7471), appended at the END for index stability. */
   HarnessCancelInstallResultMessage,
+  /** Settings held by the daemon (POD-7689). Appended at the END for index stability; sent
+   *  only on a link that accepted `machine.settings.v1`. */
+  MachineSettingsHeldMessage,
 ])
 export type DaemonMessage = z.infer<typeof DaemonMessage>
 

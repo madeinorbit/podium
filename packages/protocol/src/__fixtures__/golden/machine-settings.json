@@ -1,0 +1,251 @@
+{
+  "family": "machine-settings",
+  "note": "Golden wire fixtures (POD-360). Generated — regenerate with `bun run fixtures:wire:update`. `wire` is what a peer sends; `parseAdded` is what the schema defaults in; `parseChanged` must stay empty (parse is value-transparent); `encoded` pins the serialized bytes.",
+  "cases": [
+    {
+      "schema": "MachineSettingConfirmation",
+      "variant": "minimal",
+      "wire": {
+        "scope": "machine",
+        "scopeId": "scopeId",
+        "key": "key",
+        "actedOnRevision": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"scope\":\"machine\",\"scopeId\":\"scopeId\",\"key\":\"key\",\"actedOnRevision\":1}"
+    },
+    {
+      "schema": "MachineSettingConfirmation",
+      "variant": "full",
+      "wire": {
+        "scope": "machine",
+        "scopeId": "scopeId",
+        "key": "key",
+        "actedOnRevision": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"scope\":\"machine\",\"scopeId\":\"scopeId\",\"key\":\"key\",\"actedOnRevision\":1}"
+    },
+    {
+      "schema": "MachineSettingDropMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineSettingDrop",
+        "scope": "machine",
+        "scopeId": "scopeId",
+        "key": "key"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineSettingDrop\",\"scope\":\"machine\",\"scopeId\":\"scopeId\",\"key\":\"key\"}"
+    },
+    {
+      "schema": "MachineSettingDropMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineSettingDrop",
+        "scope": "machine",
+        "scopeId": "scopeId",
+        "key": "key"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineSettingDrop\",\"scope\":\"machine\",\"scopeId\":\"scopeId\",\"key\":\"key\"}"
+    },
+    {
+      "schema": "MachineSettingHeld",
+      "variant": "minimal",
+      "wire": {
+        "scope": "machine",
+        "scopeId": "scopeId",
+        "key": "key",
+        "revision": 1,
+        "actedOnRevision": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"scope\":\"machine\",\"scopeId\":\"scopeId\",\"key\":\"key\",\"revision\":1,\"actedOnRevision\":1}"
+    },
+    {
+      "schema": "MachineSettingHeld",
+      "variant": "full",
+      "wire": {
+        "scope": "machine",
+        "scopeId": "scopeId",
+        "key": "key",
+        "revision": 1,
+        "actedOnRevision": 1,
+        "outcome": "done",
+        "reason": "reason"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"scope\":\"machine\",\"scopeId\":\"scopeId\",\"key\":\"key\",\"revision\":1,\"actedOnRevision\":1,\"outcome\":\"done\",\"reason\":\"reason\"}"
+    },
+    {
+      "schema": "MachineSettingKey",
+      "variant": "minimal",
+      "wire": "x",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"x\""
+    },
+    {
+      "schema": "MachineSettingKey",
+      "variant": "full",
+      "wire": "x",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"x\""
+    },
+    {
+      "schema": "MachineSettingOutcome",
+      "variant": "minimal",
+      "wire": "done",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"done\""
+    },
+    {
+      "schema": "MachineSettingOutcome",
+      "variant": "full",
+      "wire": "done",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"done\""
+    },
+    {
+      "schema": "MachineSettingsConfirmMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineSettingsConfirm",
+        "settings": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineSettingsConfirm\",\"settings\":[]}"
+    },
+    {
+      "schema": "MachineSettingsConfirmMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineSettingsConfirm",
+        "settings": [
+          {
+            "scope": "machine",
+            "scopeId": "settings[0].scopeId",
+            "key": "settings[0].key",
+            "actedOnRevision": 1
+          }
+        ]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineSettingsConfirm\",\"settings\":[{\"scope\":\"machine\",\"scopeId\":\"settings[0].scopeId\",\"key\":\"settings[0].key\",\"actedOnRevision\":1}]}"
+    },
+    {
+      "schema": "MachineSettingScope",
+      "variant": "minimal",
+      "wire": "machine",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"machine\""
+    },
+    {
+      "schema": "MachineSettingScope",
+      "variant": "full",
+      "wire": "machine",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"machine\""
+    },
+    {
+      "schema": "MachineSettingSetMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineSettingSet",
+        "scope": "machine",
+        "scopeId": "scopeId",
+        "key": "key",
+        "revision": 1,
+        "value": {
+          "unknownFixture": "value"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineSettingSet\",\"scope\":\"machine\",\"scopeId\":\"scopeId\",\"key\":\"key\",\"revision\":1,\"value\":{\"unknownFixture\":\"value\"}}"
+    },
+    {
+      "schema": "MachineSettingSetMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineSettingSet",
+        "scope": "machine",
+        "scopeId": "scopeId",
+        "key": "key",
+        "revision": 1,
+        "value": {
+          "unknownFixture": "value"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineSettingSet\",\"scope\":\"machine\",\"scopeId\":\"scopeId\",\"key\":\"key\",\"revision\":1,\"value\":{\"unknownFixture\":\"value\"}}"
+    },
+    {
+      "schema": "MachineSettingsHeldMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineSettingsHeld",
+        "complete": true,
+        "settings": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineSettingsHeld\",\"complete\":true,\"settings\":[]}"
+    },
+    {
+      "schema": "MachineSettingsHeldMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineSettingsHeld",
+        "complete": true,
+        "settings": [
+          {
+            "scope": "machine",
+            "scopeId": "settings[0].scopeId",
+            "key": "settings[0].key",
+            "revision": 1,
+            "actedOnRevision": 1,
+            "outcome": "done",
+            "reason": "settings[0].reason"
+          }
+        ]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineSettingsHeld\",\"complete\":true,\"settings\":[{\"scope\":\"machine\",\"scopeId\":\"settings[0].scopeId\",\"key\":\"settings[0].key\",\"revision\":1,\"actedOnRevision\":1,\"outcome\":\"done\",\"reason\":\"settings[0].reason\"}]}"
+    }
+  ]
+}

@@ -64,6 +64,11 @@ import {
 } from './installs'
 import { InventoryRequestMessage, ModelProbeRequestMessage } from './inventory'
 import { AgentRelayResultMessage } from './issues'
+import {
+  MachineSettingDropMessage,
+  MachineSettingSetMessage,
+  MachineSettingsConfirmMessage,
+} from './machine-settings'
 import { OauthLoopbackCancelMessage, OauthLoopbackRequestMessage } from './oauth-loopback'
 import {
   RuntimeAnswerRequestMessage,
@@ -275,6 +280,11 @@ export const ControlMessage = z.discriminatedUnion('type', [
    *  CAP_TRANSCRIPT_CONTEXT. */
   RuntimeCompactRequestMessage,
   TranscriptContextRequestMessage,
+  /** Settings held by the daemon (POD-7689). Appended at the END for index stability; sent
+   *  only to a daemon that accepted `machine.settings.v1`. */
+  MachineSettingSetMessage,
+  MachineSettingDropMessage,
+  MachineSettingsConfirmMessage,
 ])
 export type ControlMessage = z.infer<typeof ControlMessage>
 

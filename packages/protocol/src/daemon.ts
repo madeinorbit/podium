@@ -7,15 +7,16 @@
  * become part of every browser bundle that imports @podium/protocol.
  */
 
-import type { DaemonHandshake, DaemonHandshakeReply } from './messages/daemon-handshake'
 import type { ClientMessage } from './messages/client'
 import { ControlMessage } from './messages/control'
 import { DaemonMessage } from './messages/daemon'
+import type { DaemonHandshake, DaemonHandshakeReply } from './messages/daemon-handshake'
 import type { ServerMessage } from './messages/server'
 
 export * from './messages/control'
-export * from './messages/fleet-logs'
 export * from './messages/daemon'
+export * from './messages/fleet-logs'
+export * from './messages/machine-settings'
 export * from './messages/runtime'
 export * from './messages/shipping'
 
