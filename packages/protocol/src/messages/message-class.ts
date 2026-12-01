@@ -328,6 +328,14 @@ export const CONTROL_PLANE_CLASS = {
   machineSettingSet: 'control.command',
   machineSettingDrop: 'control.command',
   machineSettingsConfirm: 'control.command',
+  // MACHINE COMMANDS (POD-7688). The command, its cancel and the epoch change are acted on by
+  // the daemon, so control · command like runtimeWatch; none of them needs a live path to be
+  // kept, because each is read again from the server's database and sent after every connect.
+  // The report confirmation retires one stored report, like runtimeEventAck.
+  machineCommand: 'control.command',
+  machineCommandCancel: 'control.command',
+  machineCommandsResume: 'control.command',
+  daemonReportConfirmed: 'control.command',
 } as const satisfies Record<ControlMessage['type'], PlaneClass>
 
 /**
@@ -488,6 +496,13 @@ export const DAEMON_PLANE_CLASS = {
   // SETTINGS HELD BY THE DAEMON (POD-7689). The acted-on revisions are durable facts the
   // server stores, as sessionAuth is; a lost list is sent again after the next connect.
   machineSettingsHeld: 'control.entity',
+  // MACHINE COMMANDS (POD-7688). The mark is restated after every connect and every stored
+  // command, so a lost one costs nothing: control · command. The started and result reports
+  // wait in the daemon's database until the server confirms them, and a lost one would leave a
+  // command's state wrong on the server: control · entity, like runtimeEvent.
+  machineCommandsReceived: 'control.command',
+  machineCommandStarted: 'control.entity',
+  machineCommandResult: 'control.entity',
 } as const satisfies Record<DaemonMessage['type'], PlaneClass>
 
 // ---- Derived legacy vocabulary (ADR 7 D1 bridge; one migration window) ------

@@ -65,6 +65,12 @@ import {
 import { InventoryRequestMessage, ModelProbeRequestMessage } from './inventory'
 import { AgentRelayResultMessage } from './issues'
 import {
+  DaemonReportConfirmedMessage,
+  MachineCommandCancelMessage,
+  MachineCommandMessage,
+  MachineCommandsResumeMessage,
+} from './machine-commands'
+import {
   MachineSettingDropMessage,
   MachineSettingSetMessage,
   MachineSettingsConfirmMessage,
@@ -285,6 +291,12 @@ export const ControlMessage = z.discriminatedUnion('type', [
   MachineSettingSetMessage,
   MachineSettingDropMessage,
   MachineSettingsConfirmMessage,
+  /** Machine commands (POD-7688). Appended at the END for index stability; sent only to a
+   *  daemon that accepted `CAP_MACHINE_COMMANDS_V1`. */
+  MachineCommandMessage,
+  MachineCommandCancelMessage,
+  MachineCommandsResumeMessage,
+  DaemonReportConfirmedMessage,
 ])
 export type ControlMessage = z.infer<typeof ControlMessage>
 

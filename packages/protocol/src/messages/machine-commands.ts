@@ -1,0 +1,196 @@
+/**
+ * MACHINE COMMANDS ON THE WIRE (POD-7688; ADR 15 D5; design POD-7667 section 4).
+ *
+ * A machine command is a piece of work the server wants done once on one machine. The server
+ * stores it, hands the whole command to the daemon, and the daemon stores it, runs every step
+ * itself and reports one result. Both sides keep their half in a database, so a broken link or a
+ * restart of either side loses nothing and repeats nothing.
+ *
+ * Server to daemon:
+ * - `machineCommand`: one command. `seq` is its running number on this machine; `after` is the
+ *   number the daemon's mark must hold for it to be stored (the previous command handed to this
+ *   machine). A command at or below the mark is a repeat; one whose `after` is not the mark is a
+ *   gap, and the daemon states its mark again.
+ * - `machineCommandCancel`: stop the named command. Sent again after every connect until the
+ *   command has ended.
+ * - `machineCommandsResume`: the server started a new epoch for this machine's history; the
+ *   daemon takes the epoch and continues after `after`.
+ * - `daemonReportConfirmed`: the server has stored the daemon report with this delivery id.
+ *
+ * Daemon to server:
+ * - `machineCommandsReceived`: the daemon's database id, epoch and mark, after every connect and
+ *   after every stored command.
+ * - `machineCommandStarted` and `machineCommandResult`: durable reports, stored in the daemon's
+ *   database until the server confirms them, each carrying the daemon's epoch.
+ *
+ * Both sides send these only once the other side accepted {@link CAP_MACHINE_COMMANDS_V1}.
+ * `kind` is plain text on the wire on purpose: a daemon that does not know a kind still stores
+ * the command and ends it as `failed` with {@link MACHINE_COMMAND_UNKNOWN_KIND}, where a closed
+ * enum would make an older daemon drop the frame and stop its mark for good.
+ */
+import { z } from 'zod'
+
+/** The daemon understands machine commands: handshake capability and build-report capability. */
+export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
+
+/**
+ * Every kind of machine command, a fixed list. It holds no production kind yet: the features
+ * that move onto machine commands (stopping a turn, retiring a closed issue, a session's desired
+ * state) add theirs. `test.probe` is the one kind the tests register on both sides.
+ */
+export const MACHINE_COMMAND_KINDS = ['test.probe'] as const
+export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
+
+/** The largest body and the largest result, in bytes of their JSON text. */
+export const MACHINE_COMMAND_JSON_MAX_BYTES = 64 * 1024
+
+/** How many commands the server sends beyond the daemon's mark at most. */
+export const MACHINE_COMMAND_SEND_WINDOW = 64
+
+/** Every state a command can be in, on the server. The daemon uses the same words. */
+export const MACHINE_COMMAND_STATES = [
+  'waiting',
+  'received',
+  'running',
+  'succeeded',
+  'failed',
+  'skipped',
+  'cancelled',
+  'expired',
+  'unknown',
+] as const
+export type MachineCommandState = (typeof MACHINE_COMMAND_STATES)[number]
+
+/** The states a command ends in; nothing moves it out of one. */
+export const MACHINE_COMMAND_END_STATES = [
+  'succeeded',
+  'failed',
+  'skipped',
+  'cancelled',
+  'expired',
+  'unknown',
+] as const satisfies readonly MachineCommandState[]
+export type MachineCommandEndState = (typeof MACHINE_COMMAND_END_STATES)[number]
+
+export function isMachineCommandEnded(state: MachineCommandState): state is MachineCommandEndState {
+  return (MACHINE_COMMAND_END_STATES as readonly string[]).includes(state)
+}
+
+/** The end states a daemon may report. `expired` is the server's alone. */
+export const MachineCommandReportedEnd = z.enum([
+  'succeeded',
+  'failed',
+  'skipped',
+  'cancelled',
+  'unknown',
+])
+export type MachineCommandReportedEnd = z.infer<typeof MachineCommandReportedEnd>
+
+/** The reason of a command whose kind this daemon does not know. */
+export const MACHINE_COMMAND_UNKNOWN_KIND = 'unknown-kind'
+
+const Seq = z.number().int().nonnegative()
+const Epoch = z.number().int().nonnegative()
+const CommandId = z.string().min(1).max(512)
+
+/** server → daemon: one command, to be stored and run once. */
+export const MachineCommandMessage = z.object({
+  type: z.literal('machineCommand'),
+  epoch: Epoch,
+  seq: Seq.min(1),
+  after: Seq,
+  id: CommandId,
+  kind: z.string().min(1).max(128),
+  partition: z.string().min(1).max(512),
+  body: z.unknown(),
+  runIf: z.unknown().optional(),
+})
+export type MachineCommandMessage = z.infer<typeof MachineCommandMessage>
+
+/** server → daemon: stop this command; the daemon reports what happened. */
+export const MachineCommandCancelMessage = z.object({
+  type: z.literal('machineCommandCancel'),
+  id: CommandId,
+})
+export type MachineCommandCancelMessage = z.infer<typeof MachineCommandCancelMessage>
+
+/** server → daemon: a new epoch; continue numbering after `after`. */
+export const MachineCommandsResumeMessage = z.object({
+  type: z.literal('machineCommandsResume'),
+  epoch: Epoch,
+  after: Seq,
+})
+export type MachineCommandsResumeMessage = z.infer<typeof MachineCommandsResumeMessage>
+
+/** server → daemon: the report with this delivery id is stored on the server. */
+export const DaemonReportConfirmedMessage = z.object({
+  type: z.literal('daemonReportConfirmed'),
+  deliveryId: z.string().min(1),
+  /** The report's own `type`, which the daemon's store keys it by. */
+  reportType: z.string().min(1),
+})
+export type DaemonReportConfirmedMessage = z.infer<typeof DaemonReportConfirmedMessage>
+
+/** daemon → server: what this daemon holds. */
+export const MachineCommandsReceivedMessage = z.object({
+  type: z.literal('machineCommandsReceived'),
+  /** `database_id` of the daemon's database: a different one is a different history. */
+  databaseId: z.string().min(1),
+  epoch: Epoch,
+  /** Commands received up to this number. */
+  mark: Seq,
+})
+export type MachineCommandsReceivedMessage = z.infer<typeof MachineCommandsReceivedMessage>
+
+/** daemon → server, durable: the command has started. */
+export const MachineCommandStartedMessage = z.object({
+  type: z.literal('machineCommandStarted'),
+  deliveryId: z.string().min(1),
+  epoch: Epoch,
+  id: CommandId,
+})
+export type MachineCommandStartedMessage = z.infer<typeof MachineCommandStartedMessage>
+
+/** daemon → server, durable: the command has ended. */
+export const MachineCommandResultMessage = z.object({
+  type: z.literal('machineCommandResult'),
+  deliveryId: z.string().min(1),
+  epoch: Epoch,
+  id: CommandId,
+  state: MachineCommandReportedEnd,
+  reason: z.string().max(2000).optional(),
+  result: z.unknown().optional(),
+})
+export type MachineCommandResultMessage = z.infer<typeof MachineCommandResultMessage>
+
+/** The server-to-daemon frame types of machine commands: sent only on a live link, never queued. */
+export const MACHINE_COMMAND_CONTROL_TYPES: ReadonlySet<string> = new Set([
+  'machineCommand',
+  'machineCommandCancel',
+  'machineCommandsResume',
+  'daemonReportConfirmed',
+])
+
+/** The daemon reports that wait for the server's {@link DaemonReportConfirmedMessage}. */
+export const MACHINE_COMMAND_REPORT_TYPES = [
+  'machineCommandStarted',
+  'machineCommandResult',
+] as const
+
+/** The UTF-8 byte length of a value's JSON text; `0` for `undefined`. */
+export function jsonByteLength(value: unknown): number {
+  if (value === undefined) return 0
+  const text = JSON.stringify(value) ?? ''
+  let bytes = 0
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code < 0x80) bytes += 1
+    else if (code < 0x800) bytes += 2
+    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      // A surrogate pair is one code point of four bytes.
+      bytes += 4
+      i++
+    } else bytes += 3
+  }
+  return bytes
+}

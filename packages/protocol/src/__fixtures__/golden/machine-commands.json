@@ -1,0 +1,233 @@
+{
+  "family": "machine-commands",
+  "note": "Golden wire fixtures (POD-360). Generated — regenerate with `bun run fixtures:wire:update`. `wire` is what a peer sends; `parseAdded` is what the schema defaults in; `parseChanged` must stay empty (parse is value-transparent); `encoded` pins the serialized bytes.",
+  "cases": [
+    {
+      "schema": "DaemonReportConfirmedMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "daemonReportConfirmed",
+        "deliveryId": "deliveryId",
+        "reportType": "reportType"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"daemonReportConfirmed\",\"deliveryId\":\"deliveryId\",\"reportType\":\"reportType\"}"
+    },
+    {
+      "schema": "DaemonReportConfirmedMessage",
+      "variant": "full",
+      "wire": {
+        "type": "daemonReportConfirmed",
+        "deliveryId": "deliveryId",
+        "reportType": "reportType"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"daemonReportConfirmed\",\"deliveryId\":\"deliveryId\",\"reportType\":\"reportType\"}"
+    },
+    {
+      "schema": "MachineCommandCancelMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineCommandCancel",
+        "id": "id"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineCommandCancel\",\"id\":\"id\"}"
+    },
+    {
+      "schema": "MachineCommandCancelMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineCommandCancel",
+        "id": "id"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineCommandCancel\",\"id\":\"id\"}"
+    },
+    {
+      "schema": "MachineCommandMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineCommand",
+        "epoch": 1,
+        "seq": 1,
+        "after": 1,
+        "id": "id",
+        "kind": "kind",
+        "partition": "partition",
+        "body": {
+          "unknownFixture": "body"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineCommand\",\"epoch\":1,\"seq\":1,\"after\":1,\"id\":\"id\",\"kind\":\"kind\",\"partition\":\"partition\",\"body\":{\"unknownFixture\":\"body\"}}"
+    },
+    {
+      "schema": "MachineCommandMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineCommand",
+        "epoch": 1,
+        "seq": 1,
+        "after": 1,
+        "id": "id",
+        "kind": "kind",
+        "partition": "partition",
+        "body": {
+          "unknownFixture": "body"
+        },
+        "runIf": {
+          "unknownFixture": "runIf"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineCommand\",\"epoch\":1,\"seq\":1,\"after\":1,\"id\":\"id\",\"kind\":\"kind\",\"partition\":\"partition\",\"body\":{\"unknownFixture\":\"body\"},\"runIf\":{\"unknownFixture\":\"runIf\"}}"
+    },
+    {
+      "schema": "MachineCommandReportedEnd",
+      "variant": "minimal",
+      "wire": "succeeded",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"succeeded\""
+    },
+    {
+      "schema": "MachineCommandReportedEnd",
+      "variant": "full",
+      "wire": "succeeded",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"succeeded\""
+    },
+    {
+      "schema": "MachineCommandResultMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineCommandResult",
+        "deliveryId": "deliveryId",
+        "epoch": 1,
+        "id": "id",
+        "state": "succeeded"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineCommandResult\",\"deliveryId\":\"deliveryId\",\"epoch\":1,\"id\":\"id\",\"state\":\"succeeded\"}"
+    },
+    {
+      "schema": "MachineCommandResultMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineCommandResult",
+        "deliveryId": "deliveryId",
+        "epoch": 1,
+        "id": "id",
+        "state": "succeeded",
+        "reason": "reason",
+        "result": {
+          "unknownFixture": "result"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineCommandResult\",\"deliveryId\":\"deliveryId\",\"epoch\":1,\"id\":\"id\",\"state\":\"succeeded\",\"reason\":\"reason\",\"result\":{\"unknownFixture\":\"result\"}}"
+    },
+    {
+      "schema": "MachineCommandsReceivedMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineCommandsReceived",
+        "databaseId": "databaseId",
+        "epoch": 1,
+        "mark": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineCommandsReceived\",\"databaseId\":\"databaseId\",\"epoch\":1,\"mark\":1}"
+    },
+    {
+      "schema": "MachineCommandsReceivedMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineCommandsReceived",
+        "databaseId": "databaseId",
+        "epoch": 1,
+        "mark": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineCommandsReceived\",\"databaseId\":\"databaseId\",\"epoch\":1,\"mark\":1}"
+    },
+    {
+      "schema": "MachineCommandsResumeMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineCommandsResume",
+        "epoch": 1,
+        "after": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineCommandsResume\",\"epoch\":1,\"after\":1}"
+    },
+    {
+      "schema": "MachineCommandsResumeMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineCommandsResume",
+        "epoch": 1,
+        "after": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineCommandsResume\",\"epoch\":1,\"after\":1}"
+    },
+    {
+      "schema": "MachineCommandStartedMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineCommandStarted",
+        "deliveryId": "deliveryId",
+        "epoch": 1,
+        "id": "id"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineCommandStarted\",\"deliveryId\":\"deliveryId\",\"epoch\":1,\"id\":\"id\"}"
+    },
+    {
+      "schema": "MachineCommandStartedMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineCommandStarted",
+        "deliveryId": "deliveryId",
+        "epoch": 1,
+        "id": "id"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineCommandStarted\",\"deliveryId\":\"deliveryId\",\"epoch\":1,\"id\":\"id\"}"
+    }
+  ]
+}

@@ -67,6 +67,11 @@ import {
 } from './installs'
 import { InventoryReportMessage, ModelProbeResultMessage } from './inventory'
 import { AgentRelayRequestMessage } from './issues'
+import {
+  MachineCommandResultMessage,
+  MachineCommandStartedMessage,
+  MachineCommandsReceivedMessage,
+} from './machine-commands'
 import { MachineSettingsHeldMessage } from './machine-settings'
 import { NativeBindingReceipt } from './native-binding'
 import { OauthLoopbackCallbackMessage, OauthLoopbackResultMessage } from './oauth-loopback'
@@ -331,6 +336,11 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   /** Settings held by the daemon (POD-7689). Appended at the END for index stability; sent
    *  only on a link that accepted `machine.settings.v1`. */
   MachineSettingsHeldMessage,
+  /** Machine commands (POD-7688), appended at the END for index stability; sent only to a
+   *  server that accepted `CAP_MACHINE_COMMANDS_V1`. The two reports are durable. */
+  MachineCommandsReceivedMessage,
+  MachineCommandStartedMessage,
+  MachineCommandResultMessage,
 ])
 export type DaemonMessage = z.infer<typeof DaemonMessage>
 
