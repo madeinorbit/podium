@@ -515,7 +515,7 @@ export async function openReplicaAssembly<T extends ReplicaDataStore>(
           await settled()
         } finally {
           store.close()
-          transcriptStore?.close()
+          await transcriptStore?.close()
         }
       },
     }
@@ -524,7 +524,11 @@ export async function openReplicaAssembly<T extends ReplicaDataStore>(
     kernel?.stopMemory()
     side?.dispose()
     transcriptCache?.dispose()
-    transcriptStore?.close()
+    try {
+      await transcriptStore?.close()
+    } catch {
+      // Preserve the boot failure and still release the entity store.
+    }
     store.close()
     throw error instanceof ReplicaGateError ? error : storageFailure(error)
   }

@@ -475,6 +475,34 @@ describe('shared replica write confirmation', () => {
 })
 
 describe('chat history database (POD-5801)', () => {
+  it('releases the entity store and preserves the boot error when async transcript close fails', async () => {
+    const storage = device()
+    const store = await openStore()
+    const close = vi.spyOn(store, 'close')
+    const transcriptClose = vi.fn(async () => {
+      throw new Error('native close failed')
+    })
+    await expect(
+      openReplicaAssembly({
+        api: {} as never,
+        principal,
+        openStore: async () => store,
+        settings: { storage, enumerateKeys: storage.keys, basePrefix: prefix },
+        httpSync,
+        transcripts: {
+          open: async () => ({ ...createMemoryTranscriptBackend(), close: transcriptClose }),
+          erase: async () => {},
+          whenIdle: () => () => {},
+        },
+        createProgress() {
+          throw new Error('boot failed')
+        },
+      }),
+    ).rejects.toThrow('boot failed')
+    expect(transcriptClose).toHaveBeenCalledOnce()
+    expect(close).toHaveBeenCalledOnce()
+  })
+
   function databases() {
     const opened = new Map<string, ReturnType<typeof createMemoryTranscriptBackend>>()
     const erased: string[] = []
