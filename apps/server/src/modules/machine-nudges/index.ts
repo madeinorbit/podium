@@ -117,11 +117,16 @@ export class MachineNudges {
     })
   }
 
-  /** Resolves once every read and handler started so far has settled. For tests and close. */
+  /**
+   * Resolves once every read and handler started so far has settled. For tests and close.
+   * Once closed it does not wait for a queued read: that read does nothing after close, and its
+   * tick may never come (a test's fake timers drop it), which must not hold a shutdown.
+   */
   async settled(): Promise<void> {
-    while (this.queued || this.reading !== undefined || this.running.size > 0) {
+    const waitsForQueued = () => this.queued && !this.closed
+    while (waitsForQueued() || this.reading !== undefined || this.running.size > 0) {
       await Promise.allSettled([...(this.reading ? [this.reading] : []), ...this.running])
-      if (this.queued) await new Promise<void>((resolve) => setImmediate(resolve))
+      if (waitsForQueued()) await new Promise<void>((resolve) => setImmediate(resolve))
     }
   }
 
