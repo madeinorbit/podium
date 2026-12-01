@@ -129,5 +129,6 @@ while (true) {
 process.send({
   type: 'ready',
   port: server.port,
+  workspaceId: store.workspaceId,
   ...(cookie ? { cookie } : {}),
 } satisfies CoreTestReply)

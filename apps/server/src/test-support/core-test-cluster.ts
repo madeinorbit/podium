@@ -18,6 +18,7 @@ import { mintSigningKeyPair, type SigningKeyPair } from '@podium/runtime/signing
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import WebSocket from 'ws'
 import type { AppRouter } from '../router'
+import { WORKSPACE_ID_HEADER } from '../workspace-edge'
 import type { TestStoreEngine } from './pg-test-database'
 
 export type CoreTestCommand =
@@ -33,7 +34,7 @@ export type CoreTestCommand =
   /** Read one machine setting's delivery state row (POD-7689). */
   | { type: 'readTestSettingState'; id: number; machineId: string }
 export type CoreTestReply =
-  | { type: 'ready'; port: number; cookie?: string }
+  | { type: 'ready'; port: number; workspaceId: string; cookie?: string }
   | { type: 'wakeUpsDropped'; id: number; count: number }
   | { type: 'watchingWakeUps'; id: number }
   | { type: 'wakeUp'; workspaceId: string }
@@ -53,6 +54,8 @@ export interface CoreTestRoute {
   readonly httpUrl: string
   readonly clientSocketUrl: string
   readonly daemonSocketUrl: string
+  /** The workspace the Core loaded; every request and socket names it, as the hosted router does. */
+  readonly workspaceId: string
   /** A signed-in browser arriving through the fixture's trusted proxy hop. */
   readonly clientHeaders: Readonly<Record<string, string>>
 }
@@ -64,10 +67,21 @@ export interface CoreTestDaemon {
 
 const proxyHeaders = { 'x-forwarded-proto': 'https' }
 
+/**
+ * The headers of a request reaching the hosted Core through the fixture's trusted proxy hop. A
+ * hosted server refuses a request that names no workspace (`workspace_required`, since
+ * c23d430b86), so the hop names the one the Core loaded, as the hosted router does.
+ */
+function routedHeaders(workspaceId: string): Record<string, string> {
+  return { ...proxyHeaders, [WORKSPACE_ID_HEADER]: workspaceId }
+}
+
 async function openDaemonSocket(route: CoreTestRoute, options: DialerDeps, key?: SigningKeyPair) {
   const dialer = createHandshakeDialer({ ...options, peerRole: 'machine' })
   const hello = dialer.hello()
-  const socket = new WebSocket(route.daemonSocketUrl, { headers: proxyHeaders })
+  const socket = new WebSocket(route.daemonSocketUrl, {
+    headers: routedHeaders(route.workspaceId),
+  })
   socket.once('open', () => socket.send(JSON.stringify(hello)))
   try {
     const frames = on(socket, 'message', { signal: AbortSignal.timeout(5000), close: ['close'] })
@@ -216,7 +230,7 @@ function spawnCore(
     (reply) => reply.type === 'ready',
     () => describe('starting the server and workers'),
     30_000,
-  ).then(({ port, cookie }) => {
+  ).then(({ port, workspaceId, cookie }) => {
     if (child.pid === undefined) throw new Error('Core reported ready without a process ID')
     signIn.cookie ??= cookie
     if (!signIn.cookie) throw new Error('Core fixture did not establish its browser sign-in')
@@ -226,7 +240,8 @@ function spawnCore(
       httpUrl: `http://${address}`,
       clientSocketUrl: `ws://${address}/client?cap=${CAP_SYNC_HTTP_V1}`,
       daemonSocketUrl: `ws://${address}/daemon`,
-      clientHeaders: { ...proxyHeaders, cookie: signIn.cookie },
+      workspaceId,
+      clientHeaders: { ...routedHeaders(workspaceId), cookie: signIn.cookie },
     }
     return route
   })
