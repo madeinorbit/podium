@@ -66,6 +66,7 @@ it.each([
   'server-setup',
   'server-unavailable',
   'boot-trouble',
+  'agent-setup',
 ] as const)('reports a usable %s without mounting Work', (screen) => {
   const lines: string[] = []
   const trace = createStartupTiming(
@@ -156,4 +157,34 @@ it('separates same-process resumes and waits for a frame plus the current Work r
   expect(warm?.snapshot().finished).toBe(true)
   expect(warm?.snapshot().marks['launch.first-usable']).toBe(100)
   expect(trace.snapshot().marks['launch.first-usable']).toBe(0)
+})
+
+it('retracts a Work readiness signal if the native list leaves before reveal', () => {
+  const lines: string[] = []
+  const trace = createStartupTiming(
+    () => 0,
+    (line) => lines.push(line),
+  )
+  trace.workReady(true)
+  trace.usable('work')
+  trace.workReady(false)
+  trace.mark('launch.overlay-hidden')
+  expect(trace.snapshot().finished).toBe(false)
+  trace.usable('sign-in')
+  expect(records(lines).find((record) => record.kind === 'usable')?.screen).toBe('sign-in')
+})
+
+it('retracts a pending warm Work signal before the resume frame arrives', () => {
+  let frame: (() => void) | undefined
+  const trace = createStartupTiming(() => 0)
+  trace.usable('work')
+  trace.mark('launch.overlay-hidden')
+  trace.workReady(true)
+  const warm = trace.resume((run) => {
+    frame = run
+  })
+  trace.workReady(true)
+  trace.workReady(false)
+  frame?.()
+  expect(warm?.snapshot().finished).toBe(false)
 })

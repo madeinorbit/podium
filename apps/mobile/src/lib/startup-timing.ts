@@ -8,6 +8,7 @@ export type StartupScreen =
   | 'server-unavailable'
   | 'membership-denied'
   | 'boot-trouble'
+  | 'agent-setup'
 
 export interface StartupContext {
   platform?: 'ios' | 'android' | 'web'
@@ -123,6 +124,8 @@ export function createStartupTiming(
   }
   function noteWorkReady(ready: boolean): void {
     workReady = ready
+    if (!ready && usableScreen === 'work') usableScreen = undefined
+    resumeTrace?.workReady(ready)
     if (ready) resumeTrace?.usable('work')
   }
   function resume(afterFrame: (run: () => void) => void): StartupTiming | undefined {

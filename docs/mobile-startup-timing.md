@@ -25,6 +25,9 @@ A native rebuild and CocoaPods autolinking are required for the native clock.
 - `profile.*`, `server.readiness.*`, `auth.*`: profile URL/cleanup/storage/preflight,
   server readiness, and auth decisions. Retried async phases get `.2`, `.3`, etc.
   Failed phases still emit their start and error before any screen can mount.
+- `agents.setup-check/save`: the final per-profile agent-onboarding decision and
+  durable completion. Agent setup and its retry surface can be first-usable
+  screens without mounting Work.
 - `replica.side-cache`, `replica.entity-store`, and `replica.*`: AsyncStorage,
   entity-store open, namespace cleanup/flush, outbox open, kernel creation and
   confirmation. **Entity-store open includes SQL and JS hydration/decoding**;
