@@ -179,6 +179,10 @@ const server = net.createServer((socket) => {
         respond(socket, frame.id, { thread: { id: THREAD, path: null } })
       } else if (frame.method === 'thread/resume') {
         respond(socket, frame.id, { thread: { id: String(params.threadId), path: null } })
+      } else if (frame.method === 'config/read') {
+        respond(socket, frame.id, { config: {} })
+      } else if (frame.method === 'model/list') {
+        respond(socket, frame.id, { data: [] })
       } else if (frame.method === 'turn/start') {
         openTurn = 'turn-1'
         respond(socket, frame.id, { turn: { id: openTurn, items: [], status: 'inProgress', error: null } })
