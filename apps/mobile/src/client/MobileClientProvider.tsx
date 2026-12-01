@@ -124,6 +124,7 @@ import {
   type PendingProfileCleanup,
 } from './server-profiles'
 import type { MobileShell, NoticeTone } from './shell'
+import { useShellNoticeChannel } from './shell-notice-channel'
 import { MobileShellSurface, useShellErrorChannel } from './shell-surface'
 import { watchWorkspaceResume } from './workspace-refresh'
 
@@ -547,7 +548,7 @@ function MobileHubAttach({
   onDisconnected: () => void
   httpOrigin: string
   bearer: string | null
-  onVersionNotice: (message: string) => void
+  onVersionNotice: (message: string | null) => void
   /** How this client follows a moved server (POD-5921); absent in demo mode. */
   follow: FollowPorts | undefined
   /** Asks the server after every lost link whether this sign-in still holds (POD-6910). */
@@ -629,7 +630,7 @@ function LiveProvider({ children }: { children: ReactNode }) {
   const connectivity = useMemo(() => createPlatformConnectivity(), [])
   useEffect(() => () => connectivity?.dispose(), [connectivity])
   const { error, report: reportError, notices } = useShellErrorChannel()
-  const [notice, setNotice] = useState<{ message: string; tone: NoticeTone } | null>(null)
+  const { notice, reportNotice, reportVersionNotice } = useShellNoticeChannel()
   // FOLLOWING A MOVED SERVER (POD-5921). Native: the identity lives on the
   // saved profile and a move is the SAME profile at the new origin, so the
   // SecureStore bearer comes along. Web: the page came from the server, so the
@@ -647,7 +648,7 @@ function LiveProvider({ children }: { children: ReactNode }) {
         },
         adopt: browserFollowAdopt({
           location: window.location,
-          notify: (message) => setNotice({ message, tone: 'info' }),
+          notify: (message) => reportNotice(message, 'info'),
         }),
       }
     }
@@ -667,10 +668,10 @@ function LiveProvider({ children }: { children: ReactNode }) {
         // A transfer's claim token is for a browser session; the phone's own
         // bearer lives in the moved database and keeps working (POD-5921).
         await moveServer(move.origin)
-        setNotice({ message: `Podium moved to ${new URL(move.origin).host}`, tone: 'info' })
+        reportNotice(`Podium moved to ${new URL(move.origin).host}`, 'info')
       },
     }
-  }, [])
+  }, [reportNotice])
   const authExpiryHandled = useRef(false)
   // biome-ignore lint/correctness/useExhaustiveDependencies: a different credential or workspace resets expiry handling
   useEffect(() => {
@@ -778,10 +779,6 @@ function LiveProvider({ children }: { children: ReactNode }) {
         bearer: () => bearer,
       }),
     [bearer, config.httpOrigin],
-  )
-  const reportVersionNotice = useCallback(
-    (message: string) => setNotice({ message, tone: 'warning' }),
-    [],
   )
   // AsyncStorage is Promise-only; hydrate the side-cache bridge before the store
   // boots. The migration and SQLite open then run BEFORE the store answers a
@@ -892,10 +889,9 @@ function LiveProvider({ children }: { children: ReactNode }) {
           openStore: () =>
             startupTiming.measure('replica.entity-store', () =>
               openMobileEntityStore(MOBILE_REPLICA_DB, (cause) =>
-                setNotice({
-                  message: `Offline changes may not survive a restart on this device (${cause}).`,
-                  tone: 'warning',
-                }),
+                reportNotice(
+                  `Offline changes may not survive a restart on this device (${cause}).`,
+                ),
               ),
             ),
           // The same client the store gets, so the queue sends through the
@@ -926,7 +922,7 @@ function LiveProvider({ children }: { children: ReactNode }) {
               member,
             ),
           },
-          onDegraded: (message, tone) => setNotice({ message, tone: tone ?? 'warning' }),
+          onDegraded: reportNotice,
         })
         try {
           startupTiming.mark('replica.record-member.start')
@@ -985,6 +981,7 @@ function LiveProvider({ children }: { children: ReactNode }) {
     trpc,
     inheritedAuthStatus,
     networkEnabled,
+    reportNotice,
     bootAttempt,
     retryBoot,
   ])
@@ -1027,7 +1024,7 @@ function LiveProvider({ children }: { children: ReactNode }) {
   const shell = useMemo<MobileShell>(
     () => ({
       error,
-      notice: notice === null ? null : { ...notice, dismiss: () => setNotice(null) },
+      notice,
       eraseLocalData: erase ?? (async () => {}),
     }),
     [error, notice, erase],

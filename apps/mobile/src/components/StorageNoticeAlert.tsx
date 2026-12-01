@@ -36,7 +36,11 @@ export function StorageNoticeAlert() {
         <Text style={styles.message}>{notice.message}</Text>
         <PressableScale
           accessibilityRole="button"
-          accessibilityLabel="Dismiss offline storage alert"
+          accessibilityLabel={
+            notice.source === 'compatibility'
+              ? 'Dismiss compatibility notice'
+              : 'Dismiss offline storage alert'
+          }
           hitSlop={10}
           haptic={false}
           onPress={notice.dismiss}
