@@ -1,0 +1,363 @@
+/**
+ * Machine commands on the daemon (POD-7688): the store and the runner over a real daemon
+ * database. The server is played by the test: it hands commands in and reads what goes out.
+ */
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type {
+  DaemonMessage,
+  MachineCommandMessage,
+  MachineCommandResultMessage,
+} from '@podium/protocol/daemon'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  daemonDatabaseIdentity,
+  type MachineCommandStore,
+  openMachineCommandStore,
+  type ReportStore,
+} from '../db'
+import {
+  closeTestReportStore,
+  releaseTestReportStores,
+  testReportStore,
+} from '../fixtures/report-store'
+import { type CommandKindDefinition, type CommandRestartRule, createCommandKinds } from './kinds'
+import { MachineCommandRunner } from './runner'
+
+interface Body {
+  n: number
+  block?: boolean
+  fail?: boolean
+}
+
+const bodySchema = {
+  safeParse: (value: unknown) =>
+    typeof value === 'object' && value !== null && typeof (value as Body).n === 'number'
+      ? { success: true as const, data: value as Body }
+      : { success: false as const },
+}
+
+interface Harness {
+  readonly dir: string
+  readonly reports: ReportStore
+  readonly store: MachineCommandStore
+  readonly runner: MachineCommandRunner
+  readonly sent: DaemonMessage[]
+  readonly runs: string[]
+  readonly release: (id: string) => void
+  linked: boolean
+  liveTurn: string
+}
+
+function harness(
+  opts: { dir?: string; onRestart?: CommandRestartRule<Body>; withKind?: boolean } = {},
+): Harness {
+  const dir = opts.dir ?? mkdtempSync(join(tmpdir(), 'podium-machine-commands-'))
+  const reports = testReportStore(dir)
+  const store = openMachineCommandStore(reports.db, reports)
+  const sent: DaemonMessage[] = []
+  const runs: string[] = []
+  const gates = new Map<string, () => void>()
+  const kinds = createCommandKinds()
+  const h: Harness = {
+    dir,
+    reports,
+    store,
+    sent,
+    runs,
+    linked: true,
+    liveTurn: 'turn-1',
+    release: (id) => gates.get(id)?.(),
+    runner: undefined as unknown as MachineCommandRunner,
+  }
+  const definition: CommandKindDefinition<Body> = {
+    schema: bodySchema,
+    run: async (body, context) => {
+      runs.push(context.commandId)
+      if (body.block) {
+        const outcome = await new Promise<'released' | 'aborted'>((resolve) => {
+          gates.set(context.commandId, () => resolve('released'))
+          context.signal.addEventListener('abort', () => resolve('aborted'), { once: true })
+        })
+        if (outcome === 'aborted') return { state: 'cancelled', reason: 'stopped' }
+      }
+      if (body.fail) return { state: 'failed', reason: 'boom' }
+      return { state: 'succeeded', result: { echo: body.n } }
+    },
+    onRestart: opts.onRestart ?? 'unknown',
+    runIf: (condition) => (condition as { turn?: string }).turn === h.liveTurn,
+  }
+  if (opts.withKind !== false) kinds.register('test.probe', definition)
+  const runner = new MachineCommandRunner({
+    store,
+    kinds,
+    databaseId: daemonDatabaseIdentity(reports.db).databaseId,
+    send: (message) => {
+      if (h.linked) sent.push(message)
+    },
+    linked: () => h.linked,
+  })
+  ;(h as { runner: MachineCommandRunner }).runner = runner
+  return h
+}
+
+const command = (
+  h: Harness,
+  seq: number,
+  id: string,
+  body: Body,
+  extra: Partial<MachineCommandMessage> = {},
+): MachineCommandMessage => ({
+  type: 'machineCommand',
+  epoch: h.store.position().epoch,
+  seq,
+  after: seq - 1,
+  id,
+  kind: 'test.probe',
+  partition: 'session:s1',
+  body,
+  ...extra,
+})
+
+const ofType = <T extends DaemonMessage['type']>(sent: DaemonMessage[], type: T) =>
+  sent.filter((m): m is Extract<DaemonMessage, { type: T }> => m.type === type)
+
+const settle = async (h: Harness): Promise<void> => {
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  await h.runner.idle()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+}
+
+afterEach(() => {
+  releaseTestReportStores()
+})
+
+describe('the daemon machine-command store', () => {
+  it('stores a command and raises the mark together, ignores a repeat and refuses a gap', () => {
+    const h = harness()
+    expect(h.store.position()).toEqual({ epoch: 0, mark: 0 })
+    const one = { seq: 1, after: 0, id: 'c1', kind: 'test.probe', partition: 'p', body: { n: 1 } }
+    expect(h.store.receive(one)).toBe('stored')
+    expect(h.store.position()).toEqual({ epoch: 0, mark: 1 })
+    expect(h.store.receive(one)).toBe('repeat')
+    expect(h.store.receive({ ...one, seq: 3, after: 2, id: 'c3' })).toBe('gap')
+    expect(h.store.position().mark).toBe(1)
+    expect(h.store.get('c3')).toBeUndefined()
+    expect(h.store.open().map((c) => c.id)).toEqual(['c1'])
+  })
+
+  it('keeps the mark and the commands across a reopen of the database', () => {
+    const h = harness()
+    h.store.receive({ seq: 1, after: 0, id: 'c1', kind: 'test.probe', partition: 'p', body: {} })
+    closeTestReportStore(h.reports)
+    const again = testReportStore(h.dir)
+    const store = openMachineCommandStore(again.db, again)
+    expect(store.position()).toEqual({ epoch: 0, mark: 1 })
+    expect(store.get('c1')?.state).toBe('received')
+  })
+})
+
+describe('the machine-command runner', () => {
+  it('runs a command once, reports it, and deletes the row once the result is confirmed', async () => {
+    const h = harness()
+    h.runner.linkUp()
+    expect(ofType(h.sent, 'machineCommandsReceived')[0]).toMatchObject({ epoch: 0, mark: 0 })
+    h.runner.onCommand(command(h, 1, 'c1', { n: 7 }))
+    await settle(h)
+    expect(h.runs).toEqual(['c1'])
+    expect(ofType(h.sent, 'machineCommandsReceived').at(-1)).toMatchObject({ mark: 1 })
+    const [started] = ofType(h.sent, 'machineCommandStarted')
+    const [result] = ofType(h.sent, 'machineCommandResult')
+    expect(started).toMatchObject({ epoch: 0, id: 'c1' })
+    expect(result).toMatchObject({ epoch: 0, id: 'c1', state: 'succeeded', result: { echo: 7 } })
+    expect(h.store.get('c1')?.state).toBe('succeeded')
+    h.runner.onReportConfirmed({
+      type: 'daemonReportConfirmed',
+      deliveryId: started?.deliveryId ?? '',
+      reportType: 'machineCommandStarted',
+    })
+    expect(h.store.get('c1')).toBeDefined()
+    h.runner.onReportConfirmed({
+      type: 'daemonReportConfirmed',
+      deliveryId: result?.deliveryId ?? '',
+      reportType: 'machineCommandResult',
+    })
+    expect(h.store.get('c1')).toBeUndefined()
+    expect(h.store.pendingReports()).toEqual([])
+  })
+
+  it('runs a command sent twice once, and stores nothing past a gap until it is repaired', async () => {
+    const h = harness()
+    h.runner.linkUp()
+    h.runner.onCommand(command(h, 1, 'c1', { n: 1 }))
+    h.runner.onCommand(command(h, 1, 'c1', { n: 1 }))
+    await settle(h)
+    expect(h.runs).toEqual(['c1'])
+    h.sent.length = 0
+    h.runner.onCommand(command(h, 3, 'c3', { n: 3 }))
+    await settle(h)
+    expect(h.store.get('c3')).toBeUndefined()
+    expect(ofType(h.sent, 'machineCommandsReceived')).toEqual([
+      expect.objectContaining({ mark: 1 }),
+    ])
+    h.runner.onCommand(command(h, 2, 'c2', { n: 2 }))
+    h.runner.onCommand(command(h, 3, 'c3', { n: 3 }))
+    await settle(h)
+    expect(h.runs).toEqual(['c1', 'c2', 'c3'])
+    expect(h.store.position().mark).toBe(3)
+  })
+
+  it('skips a command whose run_if is false at the start: the late interrupt', async () => {
+    const h = harness()
+    h.liveTurn = 'turn-2'
+    h.runner.onCommand(command(h, 1, 'c1', { n: 1 }, { runIf: { turn: 'turn-1' } }))
+    await settle(h)
+    expect(h.runs).toEqual([])
+    expect(h.store.get('c1')).toMatchObject({ state: 'skipped', reason: 'run-if-false' })
+    h.runner.onCommand(command(h, 2, 'c2', { n: 2 }, { runIf: { turn: 'turn-2' } }))
+    await settle(h)
+    expect(h.runs).toEqual(['c2'])
+  })
+
+  it('ends a kind it does not know as failed with unknown-kind', async () => {
+    const h = harness({ withKind: false })
+    h.runner.onCommand(command(h, 1, 'c1', { n: 1 }))
+    await settle(h)
+    expect(h.store.get('c1')).toMatchObject({ state: 'failed', reason: 'unknown-kind' })
+  })
+
+  it('runs one partition in number order one at a time; another partition does not wait', async () => {
+    const h = harness()
+    h.runner.onCommand(command(h, 1, 'a1', { n: 1, block: true }, { partition: 'a' }))
+    h.runner.onCommand(command(h, 2, 'a2', { n: 2 }, { partition: 'a' }))
+    h.runner.onCommand(command(h, 3, 'b1', { n: 3 }, { partition: 'b' }))
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    await new Promise<void>((resolve) => setTimeout(resolve, 20))
+    expect(h.runs).toEqual(['a1', 'b1'])
+    expect(h.store.get('a2')?.state).toBe('received')
+    expect(h.store.get('b1')?.state).toBe('succeeded')
+    h.release('a1')
+    await settle(h)
+    expect(h.runs).toEqual(['a1', 'b1', 'a2'])
+  })
+
+  it('cancels a command before its start and stops one that runs', async () => {
+    const h = harness()
+    h.runner.onCommand(command(h, 1, 'c1', { n: 1, block: true }))
+    h.runner.onCommand(command(h, 2, 'c2', { n: 2 }))
+    await new Promise<void>((resolve) => setTimeout(resolve, 20))
+    h.runner.onCancel({ type: 'machineCommandCancel', id: 'c2' })
+    h.runner.onCancel({ type: 'machineCommandCancel', id: 'c1' })
+    await settle(h)
+    expect(h.store.get('c1')).toMatchObject({ state: 'cancelled', reason: 'stopped' })
+    expect(h.store.get('c2')?.state).toBe('cancelled')
+    expect(h.runs).toEqual(['c1'])
+    // A cancel of a command that has ended changes nothing.
+    h.runner.onCancel({ type: 'machineCommandCancel', id: 'c1' })
+    expect(h.store.get('c1')?.state).toBe('cancelled')
+  })
+
+  it('finishes a command while the link is down and reports it once the link is back', async () => {
+    const h = harness()
+    h.runner.onCommand(command(h, 1, 'c1', { n: 1 }))
+    h.linked = false
+    await settle(h)
+    expect(h.store.get('c1')?.state).toBe('succeeded')
+    expect(h.sent).toEqual([])
+    h.linked = true
+    h.runner.linkUp()
+    expect(h.sent.map((m) => m.type)).toEqual([
+      'machineCommandsReceived',
+      'machineCommandStarted',
+      'machineCommandResult',
+    ])
+  })
+
+  describe('a daemon killed while a command runs', () => {
+    const killWhileRunning = async (onRestart: CommandRestartRule<Body>) => {
+      const first = harness({ onRestart })
+      first.runner.onCommand(command(first, 1, 'c1', { n: 5, block: true }))
+      await new Promise<void>((resolve) => setTimeout(resolve, 20))
+      expect(first.store.get('c1')?.state).toBe('running')
+      // The process dies: nothing of it runs on, and the database is all that is left.
+      first.runner.close()
+      closeTestReportStore(first.reports)
+      const second = harness({ dir: first.dir, onRestart })
+      second.runner.start()
+      // Not `settle`: a `repeat` kind blocks again until the test releases it.
+      await new Promise<void>((resolve) => setTimeout(resolve, 20))
+      return second
+    }
+
+    it('runs a `repeat` kind again, and it succeeds', async () => {
+      const h = await killWhileRunning('repeat')
+      // Unblocked on the second run: the restarted kind sees the same body, so let it through.
+      h.release('c1')
+      await settle(h)
+      expect(h.runs).toEqual(['c1'])
+      expect(h.store.get('c1')?.state).toBe('succeeded')
+    })
+
+    it('finishes a `check` kind from the world, without running it again', async () => {
+      const h = await killWhileRunning({
+        check: async (body) => ({ state: 'succeeded', result: { found: body.n } }),
+      })
+      await settle(h)
+      expect(h.runs).toEqual([])
+      expect(h.store.get('c1')).toMatchObject({ state: 'succeeded', result: { found: 5 } })
+      const [report] = ofType(h.sent, 'machineCommandResult') as MachineCommandResultMessage[]
+      expect(report).toMatchObject({ id: 'c1', state: 'succeeded' })
+    })
+
+    it('reports an `unknown` kind as unknown and does not run it again', async () => {
+      const h = await killWhileRunning('unknown')
+      await settle(h)
+      expect(h.runs).toEqual([])
+      expect(h.store.get('c1')).toMatchObject({
+        state: 'unknown',
+        reason: 'interrupted-by-restart',
+      })
+    })
+  })
+
+  it('continues a received command after a restart', async () => {
+    const first = harness()
+    first.store.receive({
+      seq: 1,
+      after: 0,
+      id: 'c1',
+      kind: 'test.probe',
+      partition: 'p',
+      body: { n: 1 },
+    })
+    first.runner.close()
+    closeTestReportStore(first.reports)
+    const second = harness({ dir: first.dir })
+    second.runner.start()
+    await settle(second)
+    expect(second.runs).toEqual(['c1'])
+    expect(second.store.get('c1')?.state).toBe('succeeded')
+  })
+
+  it('takes a new epoch from the server and drops the commands it had not ended', async () => {
+    const h = harness()
+    h.runner.onCommand(command(h, 1, 'c1', { n: 1, block: true }))
+    h.runner.onCommand(command(h, 2, 'c2', { n: 2 }))
+    await new Promise<void>((resolve) => setTimeout(resolve, 20))
+    h.sent.length = 0
+    h.runner.onResume({ type: 'machineCommandsResume', epoch: 3, after: 10 })
+    await settle(h)
+    expect(h.store.position()).toEqual({ epoch: 3, mark: 10 })
+    expect(h.store.get('c1')).toBeUndefined()
+    expect(h.store.get('c2')).toBeUndefined()
+    expect(ofType(h.sent, 'machineCommandsReceived').at(-1)).toMatchObject({ epoch: 3, mark: 10 })
+    // A command of the old epoch is not stored; one of the new epoch is.
+    h.runner.onCommand({ ...command(h, 11, 'c11', { n: 11 }), epoch: 0, after: 10 })
+    await settle(h)
+    expect(h.store.get('c11')).toBeUndefined()
+    h.runner.onCommand(command(h, 11, 'c11', { n: 11 }, { after: 10 }))
+    await settle(h)
+    expect(h.store.get('c11')?.state).toBe('succeeded')
+  })
+})

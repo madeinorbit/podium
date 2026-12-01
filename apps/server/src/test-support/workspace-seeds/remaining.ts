@@ -6,7 +6,14 @@
  * header).
  */
 
-import { asMachineId, asSessionId, asUserId, type QuotaSample, type SessionId } from '@podium/model'
+import {
+  asMachineId,
+  asSessionId,
+  asUserId,
+  type MachineId,
+  type QuotaSample,
+  type SessionId,
+} from '@podium/model'
 import type { PersistedOperation } from '../../modules/operations/store'
 import type { ReaderRef } from '../../modules/sessions/read-toolkit'
 import type { SessionStore } from '../../store'
@@ -32,6 +39,9 @@ export const TABLES = [
   'notices',
   'concertmaster_entries',
   'machine_setting_state',
+  'machine_commands',
+  'machine_command_heads',
+  'machine_nudges',
 ] as const
 
 /** One workspace's rows of every table, each in primary-key order, on either engine. */
@@ -51,6 +61,9 @@ export const SETTING = {
 
 /** The same ids in both workspaces. */
 export const READER: ReaderRef = asSessionId('sess-reader')
+/** A machine command and its machine (POD-7688). */
+export const COMMAND_ID = 'effect:eff-1'
+export const COMMAND_MACHINE: MachineId = asMachineId('machine-1')
 export const TARGET: SessionId = asSessionId('sess-target')
 export const account = (name = 'main'): string => `claude-code::${name}@example.com`
 
@@ -158,6 +171,21 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
   })
   await store.readWatermarks.setRecapWatermark(READER, TARGET, `${tag}-mark-1`, MARKED_AT)
   await store.machineSettingState.recordSent(SETTING, tag === 'a' ? 3 : 7)
+  // One waiting machine command and its machine's numbers (POD-7688).
+  const seq = await store.machineCommands.nextSeq(COMMAND_MACHINE, SEEN)
+  await store.machineCommands.insert({
+    id: COMMAND_ID,
+    machineId: COMMAND_MACHINE,
+    seq,
+    kind: 'test.probe',
+    partition: 'session:sess-target',
+    bodyJson: JSON.stringify({ tag }),
+    onBehalfOf: null,
+    startBy: null,
+    runIfJson: null,
+    now: SEEN,
+  })
+  await store.machineNudges.raise(COMMAND_MACHINE, 'machine-commands', SEEN)
 
   // Two series: `main` with one window, `spare` with an older and a newer window.
   await store.quotaHistory.record(sample(tag), SAMPLING, null)

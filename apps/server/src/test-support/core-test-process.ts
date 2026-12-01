@@ -1,6 +1,14 @@
 /** Bun child of the Core test cluster. The listener and server workers use production wiring. */
 import { setTimeout } from 'node:timers/promises'
 import { addSink, createConsoleSink } from '@podium/logger'
+import { asMachineId } from '@podium/model'
+import { z } from 'zod'
+import {
+  cancelMachineCommand,
+  createMachineCommand,
+  defineCommandKind,
+  getMachineCommand,
+} from '../modules/machine-commands'
 import { machineSettingsRegistry } from '../modules/machine-settings'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { startServer } from '../server'
@@ -19,6 +27,9 @@ addSink(createConsoleSink({ minLevel: 'info' }))
 // The test-only machine settings (POD-7689), defined before the server boots as a feature would.
 if (process.env.PODIUM_CORE_TEST_MACHINE_SETTINGS === '1')
   defineTestSettings(machineSettingsRegistry)
+
+// The one machine-command kind, in tests only (POD-7688): no production kind exists yet.
+defineCommandKind({ kind: 'test.probe', schema: z.object({ n: z.number() }).passthrough() })
 
 // Exercise hosted authentication on loopback using the normal trusted proxy path. A hosted
 // server names the workspace it loads (POD-6959, since c23d430b86). The fixture loads the one its
@@ -53,6 +64,39 @@ process.on('message', (command: CoreTestCommand) => {
       count: dropped,
     } satisfies CoreTestReply)
     dropped = 0
+  }
+  if (command.type === 'machineCommand') {
+    const run = async (): Promise<unknown> => {
+      if (command.op === 'create') {
+        const { command: input } = command
+        return (
+          await createMachineCommand(store, {
+            id: input.id,
+            machineId: asMachineId(input.machineId),
+            kind: 'test.probe',
+            partition: input.partition,
+            body: input.body,
+            ...(input.startBy !== undefined ? { startBy: input.startBy } : {}),
+          })
+        ).command
+      }
+      if (command.op === 'get') return await getMachineCommand(store, command.commandId)
+      return await cancelMachineCommand(store, command.commandId)
+    }
+    void run().then(
+      (value) =>
+        process.send?.({
+          type: 'machineCommandDone',
+          id: command.id,
+          value,
+        } satisfies CoreTestReply),
+      (error: unknown) =>
+        process.send?.({
+          type: 'machineCommandDone',
+          id: command.id,
+          error: error instanceof Error ? error.message : String(error),
+        } satisfies CoreTestReply),
+    )
   }
   if (command.type === 'watchWakeUps') {
     stopWatching?.()

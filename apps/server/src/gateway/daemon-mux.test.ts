@@ -72,6 +72,8 @@ function fakePorts() {
     updates: proxyFor('updates'),
     logs: proxyFor('logs'),
     topics: proxyFor('topics'),
+    machineSettings: proxyFor('machineSettings'),
+    machineCommands: proxyFor('machineCommands'),
   } as unknown as DaemonFeaturePorts
   return { ports, calls }
 }

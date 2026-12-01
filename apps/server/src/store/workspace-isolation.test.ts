@@ -760,6 +760,38 @@ const remainingGroup: Group = {
         await store.machineSettingState.drop(remaining.SETTING)
       },
     },
+    machineCommands: {
+      read: async ({ store }) => ({
+        command: await store.machineCommands.get(remaining.COMMAND_ID),
+        waiting: await store.machineCommands.waitingAbove(remaining.COMMAND_MACHINE, 0, 10),
+        count: await store.machineCommands.waitingCount(remaining.COMMAND_MACHINE),
+      }),
+      write: async ({ store }) => {
+        await store.machineCommands.requestCancel(remaining.COMMAND_ID, remaining.SEEN + 1)
+        await store.machineCommands.writeHeads(
+          {
+            machineId: remaining.COMMAND_MACHINE,
+            epoch: 1,
+            offered: 1,
+            received: 1,
+            databaseId: 'db',
+          },
+          remaining.SEEN + 1,
+        )
+      },
+    },
+    machineNudges: {
+      read: async ({ store }) => ({
+        nudges: await store.machineNudges.ofMachines([remaining.COMMAND_MACHINE]),
+      }),
+      write: async ({ store }) => {
+        await store.machineNudges.raise(
+          remaining.COMMAND_MACHINE,
+          'machine-commands',
+          remaining.SEEN,
+        )
+      },
+    },
     quotaHistory: {
       read: async ({ store }) => ({
         windows: await store.quotaHistory.list(0, remaining.SEEN),

@@ -21,6 +21,21 @@ import type { AppRouter } from '../router'
 import { WORKSPACE_ID_HEADER } from '../workspace-edge'
 import type { TestStoreEngine } from './pg-test-database'
 
+/** A machine-command operation a test runs inside a Core (POD-7688); see `core-test-process.ts`. */
+export type CoreMachineCommandOp =
+  | {
+      op: 'create'
+      command: {
+        id: string
+        machineId: string
+        partition: string
+        body: unknown
+        startBy?: number
+      }
+    }
+  | { op: 'get'; commandId: string }
+  | { op: 'cancel'; commandId: string }
+
 export type CoreTestCommand =
   | { type: 'setWakeUpsDropped'; id: number; dropped: boolean }
   | { type: 'watchWakeUps'; id: number }
@@ -33,6 +48,7 @@ export type CoreTestCommand =
     }
   /** Read one machine setting's delivery state row (POD-7689). */
   | { type: 'readTestSettingState'; id: number; machineId: string }
+  | ({ type: 'machineCommand'; id: number } & CoreMachineCommandOp)
 export type CoreTestReply =
   | { type: 'ready'; port: number; workspaceId: string; cookie?: string }
   | { type: 'wakeUpsDropped'; id: number; count: number }
@@ -40,6 +56,7 @@ export type CoreTestReply =
   | { type: 'wakeUp'; workspaceId: string }
   | { type: 'testSettingChanged'; id: number; result: string }
   | { type: 'testSettingState'; id: number; state: unknown }
+  | { type: 'machineCommandDone'; id: number; value?: unknown; error?: string }
 
 /** A Core's wake-ups for its workspace, as a test watches them (`watchWakeUps`). */
 export interface CoreWakeUpWatch {
@@ -304,6 +321,20 @@ function spawnCore(
       child.send({ type: 'readTestSettingState', id, machineId } satisfies CoreTestCommand)
       return (await reply).state
     },
+    async machineCommand(op: CoreMachineCommandOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'machineCommandDone' }> =>
+          reply.type === 'machineCommandDone' && reply.id === id,
+        () => describe('running a machine-command operation'),
+        10_000,
+      )
+      child.send({ type: 'machineCommand', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
+    },
     async watchWakeUps(): Promise<CoreWakeUpWatch> {
       const id = ++requestId
       let count = 0
@@ -520,6 +551,13 @@ export async function startCoreTestCluster(
       const core = cores.get(index)
       if (!core?.route()) throw new Error(`Core process ${index} is not running`)
       return await core.readTestSettingState(machineId)
+    },
+    /** Create, read or cancel a machine command inside process `index` (POD-7688). */
+    async machineCommand(index: number, op: CoreMachineCommandOp): Promise<unknown> {
+      checkIndex(index)
+      const core = cores.get(index)
+      if (!core?.route()) throw new Error(`Core process ${index} is not running`)
+      return await core.machineCommand(op)
     },
     /** Subscribe process `index` to its workspace's wake-ups and count them. */
     async watchWakeUps(index: number): Promise<CoreWakeUpWatch> {

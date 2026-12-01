@@ -1,0 +1,493 @@
+/**
+ * Machine commands on the server (POD-7688): creation, the hand-over, the daemon's mark and
+ * epochs, reports, cancel, expiry, deletion and the sweep, over a real store on both engines.
+ * The daemon is played by the test: it states marks and sends reports, and reads the frames the
+ * service sends to a machine whose socket is "here".
+ */
+import { asMachineId, firstAdminMemberId, type MachineId, type UserId } from '@podium/model'
+import type { ControlMessage, MachineCommandMessage } from '@podium/protocol/daemon'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { z } from 'zod'
+import type { SessionStore } from '../../store'
+import { openTestStore } from '../../test-support/open-test-store'
+import { MachineNudges } from '../machine-nudges'
+import {
+  cancelMachineCommand,
+  createMachineCommand,
+  getMachineCommand,
+  MACHINE_COMMAND_BACKLOG_MAX,
+  MACHINE_COMMAND_RETENTION_MS,
+  MachineCommandRefusedError,
+} from './commands'
+import {
+  createMachineCommandKinds,
+  type MachineCommandKinds,
+  type MachineCommandView,
+} from './kinds'
+import { judgeMark, MachineCommandService } from './service'
+
+const M1 = asMachineId('machine-one')
+const M2 = asMachineId('machine-two')
+const DB1 = 'db-one'
+const START = Date.parse('2026-12-01T10:00:00.000Z')
+
+interface Harness {
+  readonly store: SessionStore
+  readonly kinds: MachineCommandKinds
+  readonly ended: MachineCommandView[]
+  /** Machines whose socket is in this process and accepted machine.commands.v1. */
+  readonly links: Set<MachineId>
+  readonly frames: Map<MachineId, ControlMessage[]>
+  readonly access: Map<UserId, boolean>
+  service: MachineCommandService
+  nudges: MachineNudges
+  clock: number
+}
+
+let h: Harness
+
+/** A server process: its nudges and its command service. */
+const newService = (): MachineCommandService => {
+  h.nudges = new MachineNudges({ store: h.store, connectedHere: () => [...h.links], pollMs: 0 })
+  h.nudges.start()
+  const service = new MachineCommandService({
+    store: h.store,
+    nudges: h.nudges,
+    kinds: h.kinds,
+    send: (machineId, message) => {
+      if (!h.links.has(machineId)) return false
+      const list = h.frames.get(machineId) ?? []
+      list.push(message)
+      h.frames.set(machineId, list)
+      return true
+    },
+    linkSupports: (machineId) => h.links.has(machineId),
+    mayUseMachine: async (member) => h.access.get(member) !== false,
+    now: () => h.clock,
+    sweepMs: 0,
+  })
+  service.start()
+  return service
+}
+
+beforeEach(async () => {
+  const store = await openTestStore(':memory:')
+  for (const id of [M1, M2]) {
+    await store.machines.upsertMachine({
+      id,
+      name: id,
+      hostname: id,
+      tokenHash: `token-${id}`,
+      ownerUserId: firstAdminMemberId(),
+    })
+  }
+  const kinds = createMachineCommandKinds()
+  kinds.define({ kind: 'test.probe', schema: z.object({ n: z.number() }), recheck: true })
+  h = {
+    store,
+    kinds,
+    ended: [],
+    links: new Set(),
+    frames: new Map(),
+    access: new Map(),
+    service: undefined as unknown as MachineCommandService,
+    nudges: undefined as unknown as MachineNudges,
+    clock: START,
+  }
+  kinds.onEnded('test.probe', async (command) => {
+    h.ended.push(command)
+  })
+  h.service = newService()
+})
+
+/** The process stops: its service and its nudges. */
+const stopService = async (): Promise<void> => {
+  await h.service.close()
+  await h.nudges.close()
+}
+
+afterEach(async () => {
+  await stopService()
+  await h.store.close()
+})
+
+const create = (id: string, machineId: MachineId = M1, extra: Record<string, unknown> = {}) =>
+  createMachineCommand(
+    h.store,
+    { id, machineId, kind: 'test.probe', partition: 'session:s1', body: { n: 1 }, ...extra },
+    { kinds: h.kinds, now: h.clock },
+  )
+
+/** Let wake-ups, hand-overs and their sends finish. */
+const flush = async (): Promise<void> => {
+  for (let round = 0; round < 3; round++) {
+    await h.store.database.wakeUps.settled()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    await h.nudges.settled()
+    await h.service.settled()
+  }
+}
+
+const framesOf = (machineId: MachineId): ControlMessage[] => h.frames.get(machineId) ?? []
+
+/**
+ * Wait until `machineId` has received a frame. A nudge travels as the wake-up: an event in the
+ * same turn on SQLite, a NOTIFY that reaches the listener connection a little later on Postgres.
+ */
+const framesArrive = async (machineId: MachineId): Promise<void> => {
+  const until = Date.now() + 5000
+  while (framesOf(machineId).length === 0 && Date.now() < until) {
+    await flush()
+    await new Promise<void>((resolve) => setTimeout(resolve, 20))
+  }
+  await flush()
+}
+const commandsSent = (machineId: MachineId) =>
+  framesOf(machineId).filter((m): m is MachineCommandMessage => m.type === 'machineCommand')
+const clearFrames = (): void => h.frames.clear()
+
+/** The daemon states its mark on a socket of this process. */
+const mark = async (
+  machineId: MachineId,
+  markValue: number,
+  opts: { epoch?: number; databaseId?: string } = {},
+): Promise<void> => {
+  h.links.add(machineId)
+  await h.service.onCommandsReceived(machineId, {
+    type: 'machineCommandsReceived',
+    databaseId: opts.databaseId ?? DB1,
+    epoch: opts.epoch ?? 0,
+    mark: markValue,
+  })
+  await flush()
+}
+
+const result = (
+  machineId: MachineId,
+  id: string,
+  state: 'succeeded' | 'failed' | 'cancelled' | 'skipped' | 'unknown',
+  opts: { epoch?: number; deliveryId?: string; result?: unknown } = {},
+) =>
+  h.service.onCommandResult(machineId, {
+    type: 'machineCommandResult',
+    deliveryId: opts.deliveryId ?? `r-${id}`,
+    epoch: opts.epoch ?? 0,
+    id,
+    state,
+    ...(opts.result !== undefined ? { result: opts.result } : {}),
+  })
+
+const stateOf = async (id: string) => (await getMachineCommand(h.store, id))?.state
+
+describe('creating a machine command', () => {
+  it('returns the existing command for an id it has, and numbers each machine without gaps', async () => {
+    const first = await create('effect:a')
+    const again = await create('effect:a')
+    expect(again.created).toBe(false)
+    expect(again.command).toMatchObject({ id: 'effect:a', seq: 1, state: 'waiting' })
+    expect((await create('effect:b')).command.seq).toBe(2)
+    expect((await create('effect:c', M2)).command.seq).toBe(1)
+    expect(first.created).toBe(true)
+  })
+
+  it('exists exactly when the caller’s transaction commits', async () => {
+    await expect(
+      h.store.transact(async () => {
+        await create('effect:rolled-back')
+        throw new Error('the feature’s own write failed')
+      }),
+    ).rejects.toThrow('the feature’s own write failed')
+    expect(await getMachineCommand(h.store, 'effect:rolled-back')).toBeUndefined()
+    expect((await create('effect:next')).command.seq).toBe(1)
+  })
+
+  it('refuses a body over 64 KB, an unknown machine and a full backlog', async () => {
+    await expect(
+      create('big', M1, { body: { n: 1, pad: 'x'.repeat(70_000) } }),
+    ).rejects.toMatchObject({ refusal: 'body-too-large' })
+    await expect(create('nowhere', asMachineId('machine-unknown'))).rejects.toMatchObject({
+      refusal: 'machine-unknown',
+    })
+    for (let i = 0; i < MACHINE_COMMAND_BACKLOG_MAX; i++) await create(`c${i}`)
+    const refused = await create('one-too-many').catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(MachineCommandRefusedError)
+    expect(refused).toMatchObject({ refusal: 'machine-backlog-full' })
+    // Another machine's backlog is its own.
+    expect((await create('elsewhere', M2)).created).toBe(true)
+    // No more than 64 go beyond the daemon's mark.
+    await mark(M1, 0)
+    expect(commandsSent(M1)).toHaveLength(64)
+    expect(commandsSent(M1).map((c) => c.seq)).toEqual(Array.from({ length: 64 }, (_, i) => i + 1))
+  })
+})
+
+describe('the hand-over', () => {
+  it('sends a command created while the machine is offline when it connects, in order', async () => {
+    await create('c1')
+    await create('c2')
+    await flush()
+    expect(framesOf(M1)).toEqual([])
+    await mark(M1, 0)
+    expect(commandsSent(M1).map((c) => [c.seq, c.after, c.id])).toEqual([
+      [1, 0, 'c1'],
+      [2, 1, 'c2'],
+    ])
+    expect(await stateOf('c1')).toBe('waiting')
+    await mark(M1, 2)
+    expect(await stateOf('c1')).toBe('received')
+    expect(await stateOf('c2')).toBe('received')
+  })
+
+  it('sends a command created while the machine is online at once, through the wake-up', async () => {
+    await mark(M1, 0)
+    await create('c1')
+    await framesArrive(M1)
+    expect(commandsSent(M1).map((c) => c.id)).toEqual(['c1'])
+  })
+
+  it('expires a command past start_by instead of sending it, at the hand-over and in the sweep', async () => {
+    await create('late', M1, { startBy: START + 1000 })
+    await create('also-late', M2, { startBy: START + 1000 })
+    await create('in-time', M1, { startBy: START + 60_000 })
+    h.clock = START + 5000
+    await mark(M1, 0)
+    expect(commandsSent(M1).map((c) => c.id)).toEqual(['in-time'])
+    expect(await getMachineCommand(h.store, 'late')).toMatchObject({
+      state: 'expired',
+      reason: 'start-by-passed',
+    })
+    await h.service.sweep()
+    expect(await stateOf('also-late')).toBe('expired')
+    expect(h.ended.map((c) => c.id).sort()).toEqual(['also-late', 'late'])
+  })
+
+  it('ends a recheck command whose member lost the machine as failed with access-ended, unsent', async () => {
+    const member = 'user-gone' as UserId
+    await create('c1', M1, { onBehalfOf: member })
+    h.access.set(member, false)
+    await mark(M1, 0)
+    expect(commandsSent(M1)).toEqual([])
+    expect(await getMachineCommand(h.store, 'c1')).toMatchObject({
+      state: 'failed',
+      reason: 'access-ended',
+    })
+  })
+
+  it('gives a machine only its own commands', async () => {
+    await create('for-one', M1)
+    await create('for-two', M2)
+    await mark(M1, 0)
+    await mark(M2, 0)
+    expect(commandsSent(M1).map((c) => c.id)).toEqual(['for-one'])
+    expect(commandsSent(M2).map((c) => c.id)).toEqual(['for-two'])
+    // A report from one machine cannot move another machine's command.
+    await result(M2, 'for-one', 'succeeded')
+    expect(await stateOf('for-one')).toBe('waiting')
+  })
+
+  it('sends nothing to a daemon without the capability', async () => {
+    await create('c1')
+    await h.service.onCommandsReceived(M1, {
+      type: 'machineCommandsReceived',
+      databaseId: DB1,
+      epoch: 0,
+      mark: 0,
+    })
+    await flush()
+    expect(framesOf(M1)).toEqual([])
+    await h.store.machines.setMachineBuild(M1, {}, ['shipping.train.v2'], new Date().toISOString())
+    expect(await h.service.machineSupportsCommands(M1)).toBe(false)
+    await h.store.machines.setMachineBuild(
+      M1,
+      {},
+      ['shipping.train.v2', 'machine.commands.v1'],
+      new Date().toISOString(),
+    )
+    expect(await h.service.machineSupportsCommands(M1)).toBe(true)
+  })
+
+  it('sends everything above the mark again when the daemon states the same mark: a gap', async () => {
+    await create('c1')
+    await create('c2')
+    await mark(M1, 0)
+    clearFrames()
+    await mark(M1, 0)
+    expect(commandsSent(M1).map((c) => c.id)).toEqual(['c1', 'c2'])
+    clearFrames()
+    await mark(M1, 1)
+    expect(commandsSent(M1)).toEqual([])
+  })
+})
+
+describe('reports', () => {
+  it('applies a start and a result once, runs the end handler once and confirms each report', async () => {
+    await create('c1')
+    await mark(M1, 0)
+    await mark(M1, 1)
+    clearFrames()
+    await h.service.onCommandStarted(M1, {
+      type: 'machineCommandStarted',
+      deliveryId: 's-c1',
+      epoch: 0,
+      id: 'c1',
+    })
+    expect(await stateOf('c1')).toBe('running')
+    await result(M1, 'c1', 'succeeded', { result: { echo: 1 } })
+    await result(M1, 'c1', 'failed', { deliveryId: 'r-again' })
+    expect(await getMachineCommand(h.store, 'c1')).toMatchObject({
+      state: 'succeeded',
+      result: { echo: 1 },
+    })
+    expect(h.ended.map((c) => [c.id, c.state])).toEqual([['c1', 'succeeded']])
+    expect(framesOf(M1)).toEqual([
+      { type: 'daemonReportConfirmed', deliveryId: 's-c1', reportType: 'machineCommandStarted' },
+      { type: 'daemonReportConfirmed', deliveryId: 'r-c1', reportType: 'machineCommandResult' },
+      { type: 'daemonReportConfirmed', deliveryId: 'r-again', reportType: 'machineCommandResult' },
+    ])
+  })
+
+  it('gives the same result after a server restart: nothing is held in memory', async () => {
+    await create('c1')
+    await mark(M1, 0)
+    await stopService()
+    // A new process: no link, no memory. The daemon reconnects and states its mark.
+    h.links.clear()
+    clearFrames()
+    h.service = newService()
+    await mark(M1, 1)
+    expect(commandsSent(M1)).toEqual([])
+    expect(await stateOf('c1')).toBe('received')
+    await result(M1, 'c1', 'succeeded')
+    await stopService()
+    h.service = newService()
+    await result(M1, 'c1', 'failed', { deliveryId: 'r-repeat' })
+    expect(await stateOf('c1')).toBe('succeeded')
+    expect(h.ended).toHaveLength(1)
+  })
+})
+
+describe('epochs', () => {
+  it('starts a new epoch for a replaced daemon database and never sends the old commands again', async () => {
+    await create('c1')
+    await create('c2')
+    await mark(M1, 0)
+    await mark(M1, 1)
+    clearFrames()
+    // The disk was replaced: an empty database with a new id.
+    await mark(M1, 0, { databaseId: 'db-two' })
+    expect(framesOf(M1)).toEqual([{ type: 'machineCommandsResume', epoch: 1, after: 2 }])
+    expect(await getMachineCommand(h.store, 'c1')).toMatchObject({
+      state: 'unknown',
+      reason: 'daemon-history-replaced',
+    })
+    expect(await stateOf('c2')).toBe('unknown')
+    // New commands continue after `offered`, in the new epoch.
+    clearFrames()
+    await create('c3')
+    await mark(M1, 2, { epoch: 1, databaseId: 'db-two' })
+    expect(commandsSent(M1).map((c) => [c.seq, c.after, c.epoch, c.id])).toEqual([[3, 2, 1, 'c3']])
+    // Anything of the old epoch afterwards is refused, and its report still confirmed.
+    await result(M1, 'c1', 'succeeded', { epoch: 0 })
+    expect(await stateOf('c1')).toBe('unknown')
+    expect(framesOf(M1).at(-1)).toMatchObject({ type: 'daemonReportConfirmed' })
+    clearFrames()
+    await mark(M1, 1, { epoch: 0, databaseId: 'db-two' })
+    expect(framesOf(M1)).toEqual([])
+  })
+
+  it('starts a new epoch for a database restored to an older state', async () => {
+    await create('c1')
+    await create('c2')
+    await mark(M1, 0)
+    await mark(M1, 2)
+    clearFrames()
+    await mark(M1, 1)
+    expect(framesOf(M1)[0]).toEqual({ type: 'machineCommandsResume', epoch: 1, after: 2 })
+    expect(await stateOf('c2')).toBe('unknown')
+  })
+
+  it('judges marks by database id, epoch and the numbers it holds', () => {
+    const heads = { epoch: 2, received: 5, offered: 8, databaseId: 'd' }
+    expect(judgeMark(heads, { databaseId: 'd', epoch: 2, mark: 6 }).kind).toBe('accepted')
+    expect(judgeMark(heads, { databaseId: 'd', epoch: 1, mark: 6 }).kind).toBe('refused')
+    expect(judgeMark(heads, { databaseId: 'e', epoch: 1, mark: 6 }).kind).toBe('refused')
+    expect(judgeMark(heads, { databaseId: 'e', epoch: 0, mark: 0 }).kind).toBe('new-epoch')
+    expect(judgeMark(heads, { databaseId: 'd', epoch: 2, mark: 4 }).kind).toBe('new-epoch')
+    expect(judgeMark(heads, { databaseId: 'd', epoch: 2, mark: 9 }).kind).toBe('new-epoch')
+    expect(judgeMark(heads, { databaseId: 'd', epoch: 3, mark: 6 }).kind).toBe('new-epoch')
+  })
+})
+
+describe('cancel', () => {
+  it('cancels a waiting command at once and leaves an ended one as it is', async () => {
+    await create('c1')
+    expect(await cancelMachineCommand(h.store, 'c1', { kinds: h.kinds })).toMatchObject({
+      state: 'cancelled',
+    })
+    await mark(M1, 0)
+    expect(commandsSent(M1)).toEqual([])
+    expect(await cancelMachineCommand(h.store, 'c1', { kinds: h.kinds })).toMatchObject({
+      state: 'cancelled',
+    })
+  })
+
+  it('sends the cancel of a handed-over command at once and again after every connect', async () => {
+    await create('c1')
+    await mark(M1, 0)
+    clearFrames()
+    await cancelMachineCommand(h.store, 'c1', { kinds: h.kinds })
+    await framesArrive(M1)
+    expect(framesOf(M1)).toEqual([{ type: 'machineCommandCancel', id: 'c1' }])
+    expect(await getMachineCommand(h.store, 'c1')).toMatchObject({
+      state: 'waiting',
+      cancelRequested: true,
+    })
+    // The link drops; the request survives a server restart and goes out after the connect.
+    await stopService()
+    h.links.clear()
+    clearFrames()
+    h.service = newService()
+    await mark(M1, 1)
+    expect(framesOf(M1)).toEqual([{ type: 'machineCommandCancel', id: 'c1' }])
+    await result(M1, 'c1', 'cancelled')
+    expect(await stateOf('c1')).toBe('cancelled')
+    clearFrames()
+    await mark(M1, 1)
+    expect(framesOf(M1)).toEqual([])
+  })
+})
+
+describe('a deleted machine and the sweep', () => {
+  it('fails waiting commands and makes handed-over ones unknown', async () => {
+    await create('sent')
+    await mark(M1, 0)
+    // The machine goes offline before the second command, so that one is never handed over.
+    h.links.clear()
+    h.service.onDisconnected(M1)
+    await create('waiting')
+    await flush()
+    await h.store.transact(async () => await h.service.onMachineDeleted(M1))
+    expect(await getMachineCommand(h.store, 'waiting')).toMatchObject({
+      state: 'failed',
+      reason: 'machine-deleted',
+    })
+    expect(await getMachineCommand(h.store, 'sent')).toMatchObject({
+      state: 'unknown',
+      reason: 'machine-deleted',
+    })
+  })
+
+  it('removes ended commands after the retention time', async () => {
+    await create('old')
+    await create('new')
+    await cancelMachineCommand(h.store, 'old', { kinds: h.kinds, now: START })
+    await cancelMachineCommand(h.store, 'new', {
+      kinds: h.kinds,
+      now: START + MACHINE_COMMAND_RETENTION_MS,
+    })
+    h.clock = START + MACHINE_COMMAND_RETENTION_MS + 1
+    await h.service.sweep()
+    expect(await getMachineCommand(h.store, 'old')).toBeUndefined()
+    expect(await stateOf('new')).toBe('cancelled')
+  })
+})
