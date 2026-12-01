@@ -7,6 +7,7 @@
  */
 
 import { asMachineId, type MachineId, mintDeviceId } from '@podium/model'
+import { CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS } from '@podium/protocol'
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EffectsRunner } from '../effects/runner'
@@ -32,7 +33,9 @@ const rpc = (o: Oracle) => o.reg.modules.rpc
 async function twoMachines() {
   const machineId = asMachineId('file-repository-machine')
   const o = await makeOracle({ offlineMachines: [{ id: machineId, name: 'Repository machine' }] })
-  await o.reg.gateway.attachDaemon(machineId, () => {})
+  // A current daemon: it checks a root against its repository (POD-7503), as the host
+  // daemon's fixture does; without that a root-addressed save is refused before it is sent.
+  await o.reg.gateway.attachDaemon(machineId, () => {}, [CAP_SESSION_ACCESS, CAP_REPO_ROOT_CHECK])
   // The fleet default holds a different checkout. Root ownership must win.
   vi.spyOn(o.reg.modules.machines, 'defaultMachine').mockResolvedValue(o.machineId)
   return { o, machineId }
