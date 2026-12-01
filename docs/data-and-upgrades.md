@@ -18,7 +18,7 @@ Podium keeps all of its state in one directory: **`~/.podium`** by default, or
 | `daemon.secret` | Owner-only (0600) shared secret that lets the same-host `podium-daemon` process authenticate to `podium-server` without pairing. Don't delete it while a daemon is running. |
 | `bin/` | The `abduco` attach client, compiled or unpacked on first need. It is kept only to adopt sessions an older release started on abduco; new sessions run on podium-host, which ships beside the `podium` CLI in the installed bundle. A `bin/podium-host` here is the retired C host an older version unpacked; nothing current uses it. |
 | `hooks/` | Per-session hook plumbing the daemon injects into agent CLIs. |
-| `runtime/daemon.db` | The daemon's own SQLite database, on every machine that runs a daemon. Off unless `PODIUM_DAEMON_DB=1`; see [The daemon's database](#the-daemons-database). |
+| `runtime/daemon.db` | The daemon's own SQLite database, on every machine that runs a daemon. On by default; `PODIUM_DAEMON_DB=0` turns it off. See [The daemon's database](#the-daemons-database). |
 | `uploads/` | Files you attach/upload into sessions, grouped per session id. |
 
 Outside the state directory: the vault key file, `~/.config/podium/vault-<instance>.key`
@@ -168,8 +168,19 @@ expand-and-contract policy below exists to keep cheap.
 
 Going further back than that is not something Podium can do for you, and the refusal
 says so: it needs a database restore by hand (see *Backups before migrations*), because
-restoring silently would discard every write made since the schema advanced. Machines
-that hold no database — every remote worker — are never gated at all.
+restoring silently would discard every write made since the schema advanced.
+
+**The daemon's database is checked the same way.** Every machine that runs a daemon also holds
+`runtime/daemon.db` (see [The daemon's database](#the-daemons-database)), so a remote worker
+with no server database is gated too. A target declares the daemon chain separately, in
+`schema.daemonMigrations` beside `schema.migrations`; the machine compares it with the daemon
+database's ledger under the same three rules and the same forward rule, after the server
+database's check and before anything is fetched or swapped. The refusals name "the daemon
+database", and a `schema-advanced` one points at the daemon's own snapshot (below), not the
+server's. A release published before the daemon chain was declared has no `daemonMigrations`:
+moving forward to it is allowed; moving back to it is refused as `schema-unknown`. A machine
+with no daemon database (`PODIUM_DAEMON_DB=0`, or a daemon that never started) is not checked
+for one.
 
 ## Expand-and-contract policy
 
@@ -195,8 +206,8 @@ mode proves each check can fire before a clean result is trusted.
 Every machine that runs a daemon can keep a second, smaller SQLite database of the daemon's
 own: `runtime/daemon.db` below the state directory (`<state>/runtime/daemon.db`; with several
 instances on one machine, each instance's own state directory). Only the daemon process writes
-it. It is separate from `podium.db`: a remote worker holds one but no server database. While
-`PODIUM_DAEMON_DB` is unset or `0` (the default for now), the daemon creates no file.
+it. It is separate from `podium.db`: a remote worker holds one but no server database. It is on
+by default; with `PODIUM_DAEMON_DB=0` the daemon creates no file.
 
 It is upgraded the way the server's database is:
 
@@ -216,11 +227,55 @@ It is upgraded the way the server's database is:
 - **Expand and contract** applies to its chain too: `audit:expand-only` and
   `audit:migration-drift` check both chains.
 
+- **A snapshot before every migration**, and a check before every update; see
+  [The daemon database's snapshot](#the-daemon-databases-snapshot) and
+  [Updates that would land on the wrong side of that refusal](#updates-that-would-land-on-the-wrong-side-of-that-refusal).
+
 For authors: change `apps/daemon/src/db/schema.ts`, then `bun run migration:new --daemon <name>`;
 `bun run migration:check` checks the daemon chain with the others. Programs other than the
 daemon read the file's applied migrations read-only through `readDaemonAppliedMigrations`
 (`@podium/runtime/migration-ledger`), which answers "no database" when there is none and creates
 nothing.
+
+### The daemon database's snapshot
+
+A daemon that starts with migrations pending copies its database before it applies any of
+them. A start with nothing pending takes no snapshot, and neither does the first start, which
+creates the file. In order:
+
+1. **Free space.** The disk must hold the database and its `-wal`/`-shm` files plus 10%. If it
+   cannot, nothing is copied and nothing is migrated: the daemon stops with an error that says
+   how much it needed and how much was free. Free space and start it again.
+2. **Copy.** The write-ahead log is checkpointed into the file, and the file is copied to a
+   temporary name ending in `.partial-<id>` (the log is copied too when a reader kept part of it
+   from being checkpointed).
+3. **Verify.** The copy is made a single file, must pass SQLite's quick check, and must hold
+   exactly the migrations the database had before this start.
+4. **Publish.** The copy is flushed to disk and renamed to
+   `daemon.db.backup-drizzle-<applied-count>-<timestamp>` in the same `runtime` directory. A
+   file with that name is always a complete, verified snapshot. If the copy or the check fails,
+   the temporary file is removed (and the log says so), no migration is applied and the daemon
+   stops.
+
+The daemon keeps the newest **3** snapshots and removes older ones. A `.partial-` file left by
+a crash is never removed by that cleanup; the daemon names it in a warning at every snapshot,
+and you can delete it by hand.
+
+#### Restoring a daemon database snapshot
+
+A snapshot holds the database as the older daemon left it, so it opens with that older program.
+Writes the newer daemon made after the snapshot are lost.
+
+1. Stop Podium on that machine (`podium stop`, or stop its service).
+2. Install the older version you are going back to.
+3. In `<state>/runtime/`, move `daemon.db`, `daemon.db-wal` and `daemon.db-shm` aside (keep them
+   until the older version runs).
+4. Copy the snapshot you want (the newest `daemon.db.backup-drizzle-*` taken before the
+   migration you are undoing) to `daemon.db`.
+5. Start Podium. The older daemon opens the restored file; nothing is pending, so it migrates
+   and snapshots nothing.
+
+Updating forward again later migrates the restored file again, after a new snapshot.
 
 ## Snapshots before update migrations
 
