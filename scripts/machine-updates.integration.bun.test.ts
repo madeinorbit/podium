@@ -499,7 +499,14 @@ describe('supervisor-owned machine updates over isolated Ubuntu sockets', () => 
     const failed = await group.phase('desktop', 'stuck')
     expect(failed?.detail).toContain('activation failure')
     const lifecycle = () => group.events('desktop').filter((event) => event.type !== 'progress')
-    const beforeReplay = lifecycle()
+    // The journal reads `stuck` as soon as it is renamed into place; the supervisor appends
+    // its `stuck` event only after the directory fsync that follows. Wait for the event too,
+    // or the snapshot below can miss it and the replays seem to add it.
+    const beforeReplay = await until(
+      lifecycle,
+      (events) => events.some((event) => event.type === 'stuck'),
+      'desktop logs stuck',
+    )
     await Promise.all(
       Array.from({ length: 8 }, () =>
         requestMachineUpdate(group.runtime('desktop'), '/grant', grant),
