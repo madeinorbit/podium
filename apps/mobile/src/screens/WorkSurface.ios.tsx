@@ -417,6 +417,9 @@ function NativeWorkSlot({
 }) {
   const [mounted, setMounted] = useState(prime)
   const [owner] = useState(() => ({}))
+  // The cell can leave before its deferred controller commits. Its appearance
+  // must still be released while another presentation observes this window.
+  useEffect(() => () => section.window.disappear(id, owner), [section, id, owner])
   return (
     <VStack
       spacing={0}
@@ -431,7 +434,7 @@ function NativeWorkSlot({
       ]}
     >
       {mounted || prime ? (
-        <NativeWorkContent id={id} section={section} owner={owner} prime={prime}>
+        <NativeWorkContent id={id} section={section} prime={prime}>
           {children}
         </NativeWorkContent>
       ) : (
@@ -446,19 +449,16 @@ function NativeWorkSlot({
 const NativeWorkContent = observer(function NativeWorkContent({
   id,
   section,
-  owner,
   prime,
   children,
 }: {
   id: string
   section: PhoneWorkSection
-  owner: object
   prime: boolean
   children: React.ReactNode
 }) {
   const active = section.window.has(id)
   const [primed, unprime] = useRowPrime(prime)
-  useEffect(() => () => section.window.disappear(id, owner), [section, id, owner])
   const [height, setHeight] = useState(36)
   const [visible, setVisible] = useState(false)
   const shown = active || primed

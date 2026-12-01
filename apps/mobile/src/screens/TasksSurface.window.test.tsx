@@ -3,7 +3,7 @@ import { MOBILE_TASK_WINDOW_SIZE, MobileTasksBoard } from '@podium/client-graph/
 import { MobxPool } from '@podium/client-graph/pool'
 import { type Worklist, worklistView } from '@podium/client-graph/worklist/view-model'
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
-import { Profiler, type ReactNode, useEffect, useImperativeHandle } from 'react'
+import { Profiler, type ReactNode, startTransition, useEffect, useImperativeHandle } from 'react'
 import type { SearchBarCommands, SearchBarProps } from 'react-native-screens'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ScreenAction, ScreenMenuItem } from '../components/screen-actions'
@@ -1017,6 +1017,23 @@ it('Work keeps its native list and unchanged slots quiet during a one-row scroll
   expect(otherSlots[31]?.textContent).toBe(rowText)
   view.unmount()
   expect(otherSlots[31]?.textContent).toBe(rowText)
+
+  // An appearance can be followed by a higher-priority close before its lazy
+  // controller commits. The cell, not that controller, owns its appearance.
+  state.slot.mockClear()
+  const transient = render(<WorkSurface {...props} />)
+  const appear = state.slot.mock.calls[150]?.[0]?.find(
+    (modifier: { name: string }) => modifier.name === 'onAppear',
+  )?.value as (() => void) | undefined
+  const section = state.work.phone.activeSections[0]
+  const distantId = section?.ids[150]
+  if (!appear || !section || !distantId) throw new Error('Expected the unvisited native cell')
+  act(() => {
+    startTransition(appear)
+    transient.unmount()
+  })
+  act(() => fireEvent.mouseEnter(otherSlots[31]!))
+  expect(section.window.visibleRows).not.toContain(distantId)
   other.unmount()
   // Unmount drops appearances; a remount starts from the top window again.
   expect(state.work.phone.activeSections[0]?.window.visibleRows).toHaveLength(
