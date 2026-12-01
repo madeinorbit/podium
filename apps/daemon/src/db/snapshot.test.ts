@@ -109,7 +109,8 @@ describe('the snapshot before a daemon database migration', () => {
     migrated.close()
     const [snapshot, ...rest] = daemonSnapshotPaths(daemonDatabasePath(forward))
     expect(rest).toEqual([])
-    expect(snapshot).toMatch(/daemon\.db\.backup-drizzle-1-/)
+    // The snapshot is named for how many migrations the old file had applied.
+    expect(snapshot).toMatch(new RegExp(`daemon\\.db\\.backup-drizzle-${BASE.length}-`))
     expect(readDaemonAppliedMigrations(snapshot!)).toEqual(names(BASE))
     expect(readDaemonAppliedMigrations(daemonDatabasePath(forward))).toEqual(
       names([...BASE, step(1)]),

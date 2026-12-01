@@ -190,6 +190,14 @@ describe('a full disk (POD-7687 item 3b)', () => {
     }
     expect(failure).toBeDefined()
     expect(isDiskFull(failure)).toBe(true)
+    // Logged once, with the cause, and not again for every failure in the same minute.
+    expect(() =>
+      store.insert({ deliveryId: 'still-full', type: 'runtimeEvent', body: big }),
+    ).toThrow()
+    const errors = records.filter((record) => record.level === 'error')
+    expect(errors).toHaveLength(1)
+    expect(errors[0]?.msg).toMatch(/disk is full/)
+    expect(errors[0]).toMatchObject({ diskFull: true, write: 'enqueue', failedWrites: 1 })
     // An acknowledgement and a delivery record need no new page, or fail the same clean way.
     expect(store.remove('before-0', 'runtimeEvent')?.deliveryId).toBe('before-0')
 
@@ -204,15 +212,6 @@ describe('a full disk (POD-7687 item 3b)', () => {
     const reopened = open(dir).store
     expect(ids(reopened)).toEqual(expected)
     expect(reopened.readDeliveryRecord('s', 'r')?.startedAt).toBe('2026-12-01T00:00:00Z')
-
-    // Logged once, with the cause, and not again for every failure in the same minute.
-    expect(() =>
-      store.insert({ deliveryId: 'still-full', type: 'runtimeEvent', body: big }),
-    ).toThrow()
-    const errors = records.filter((record) => record.level === 'error')
-    expect(errors).toHaveLength(1)
-    expect(errors[0]!.msg).toMatch(/disk is full/)
-    expect(JSON.stringify(errors[0])).toMatch(/full/i)
 
     // Room again: the store goes on, and says so.
     sql.exec('PRAGMA max_page_count = 1073741823')
