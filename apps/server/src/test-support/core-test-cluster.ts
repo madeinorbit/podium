@@ -23,11 +23,22 @@ import type { TestStoreEngine } from './pg-test-database'
 export type CoreTestCommand =
   | { type: 'setWakeUpsDropped'; id: number; dropped: boolean }
   | { type: 'watchWakeUps'; id: number }
+  /** Write the test-only machine setting (POD-7689) and tell the settings service it changed. */
+  | {
+      type: 'changeTestSetting'
+      id: number
+      machineId: string
+      entry: { revision: number; value: unknown } | null
+    }
+  /** Read one machine setting's delivery state row (POD-7689). */
+  | { type: 'readTestSettingState'; id: number; machineId: string }
 export type CoreTestReply =
   | { type: 'ready'; port: number; cookie?: string }
   | { type: 'wakeUpsDropped'; id: number; count: number }
   | { type: 'watchingWakeUps'; id: number }
   | { type: 'wakeUp'; workspaceId: string }
+  | { type: 'testSettingChanged'; id: number; result: string }
+  | { type: 'testSettingState'; id: number; state: unknown }
 
 /** A Core's wake-ups for its workspace, as a test watches them (`watchWakeUps`). */
 export interface CoreWakeUpWatch {
@@ -136,6 +147,7 @@ function spawnCore(
   databaseUrl: string | undefined,
   signIn: { cookie?: string },
   wakeUpPollMs: number | undefined,
+  machineSettings = false,
 ) {
   const stateDir = join(root, String(index))
   // Keep the test runtime's live-state guard and replace the deployment settings.
@@ -165,6 +177,7 @@ function spawnCore(
         PODIUM_TELEMETRY: 'off',
         PODIUM_UPDATE_FEED_POLLING: 'off',
         ...(wakeUpPollMs === undefined ? {} : { PODIUM_WAKE_UP_POLL_MS: String(wakeUpPollMs) }),
+        ...(machineSettings ? { PODIUM_CORE_TEST_MACHINE_SETTINGS: '1' } : {}),
       },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     },
@@ -249,6 +262,33 @@ function spawnCore(
       child.send({ type: 'setWakeUpsDropped', id, dropped } satisfies CoreTestCommand)
       return (await reply).count
     },
+    async changeTestSetting(
+      machineId: string,
+      entry: { revision: number; value: unknown } | null,
+    ): Promise<string> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'testSettingChanged' }> =>
+          reply.type === 'testSettingChanged' && reply.id === id,
+        () => describe('changing the test setting'),
+        5000,
+      )
+      child.send({ type: 'changeTestSetting', id, machineId, entry } satisfies CoreTestCommand)
+      return (await reply).result
+    },
+    async readTestSettingState(machineId: string): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'testSettingState' }> =>
+          reply.type === 'testSettingState' && reply.id === id,
+        () => describe('reading the test setting state'),
+        5000,
+      )
+      child.send({ type: 'readTestSettingState', id, machineId } satisfies CoreTestCommand)
+      return (await reply).state
+    },
     async watchWakeUps(): Promise<CoreWakeUpWatch> {
       const id = ++requestId
       let count = 0
@@ -299,8 +339,11 @@ export async function startCoreTestCluster(
   {
     postgresProcesses = 2,
     wakeUpPollMs,
+    machineSettings = false,
   }: {
     postgresProcesses?: number
+    /** Define the test-only machine settings (POD-7689) in every Core. */
+    machineSettings?: boolean
     /** Each Core's wake-up poll period (`PODIUM_WAKE_UP_POLL_MS`); the server default otherwise. */
     wakeUpPollMs?: number
   } = {},
@@ -340,7 +383,9 @@ export async function startCoreTestCluster(
     const previous = cores.get(index)
     if (previous && !previous.isRunning()) await kill(index)
     if (closing) throw new Error('Core test cluster is closed')
-    const core = cores.get(index) ?? spawnCore(index, root, database?.url, signIn, wakeUpPollMs)
+    const core =
+      cores.get(index) ??
+      spawnCore(index, root, database?.url, signIn, wakeUpPollMs, machineSettings)
     cores.set(index, core)
     try {
       return await core.ready
@@ -442,6 +487,24 @@ export async function startCoreTestCluster(
       const core = cores.get(index)
       if (!core?.route()) throw new Error(`Core process ${index} is not running`)
       return await core.setWakeUpsDropped(dropped)
+    },
+    /** Write the test-only machine setting on process `index` and call `changed` there. */
+    async changeTestSetting(
+      index: number,
+      machineId: string,
+      entry: { revision: number; value: unknown } | null,
+    ): Promise<string> {
+      checkIndex(index)
+      const core = cores.get(index)
+      if (!core?.route()) throw new Error(`Core process ${index} is not running`)
+      return await core.changeTestSetting(machineId, entry)
+    },
+    /** The test setting's `machine_setting_state` row, read by process `index`. */
+    async readTestSettingState(index: number, machineId: string): Promise<unknown> {
+      checkIndex(index)
+      const core = cores.get(index)
+      if (!core?.route()) throw new Error(`Core process ${index} is not running`)
+      return await core.readTestSettingState(machineId)
     },
     /** Subscribe process `index` to its workspace's wake-ups and count them. */
     async watchWakeUps(index: number): Promise<CoreWakeUpWatch> {

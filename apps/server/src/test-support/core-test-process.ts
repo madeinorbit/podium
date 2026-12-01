@@ -1,13 +1,23 @@
 /** Bun child of the Core test cluster. The listener and server workers use production wiring. */
 import { setTimeout } from 'node:timers/promises'
 import { addSink, createConsoleSink } from '@podium/logger'
+import { machineSettingsRegistry } from '../modules/machine-settings'
 import { startServer } from '../server'
 import type { CoreTestCommand, CoreTestReply } from './core-test-cluster'
+import {
+  defineTestSettings,
+  TEST_MACHINE_SETTING,
+  writeTestSetting,
+} from './machine-setting-test-keys'
 import { cookieOf } from './test-identity'
 
 if (!process.send) throw new Error('Core test process requires an IPC parent')
 process.once('disconnect', () => process.exit(1))
 addSink(createConsoleSink({ minLevel: 'info' }))
+
+// The test-only machine settings (POD-7689), defined before the server boots as a feature would.
+if (process.env.PODIUM_CORE_TEST_MACHINE_SETTINGS === '1')
+  defineTestSettings(machineSettingsRegistry)
 
 // Exercise hosted authentication on loopback using the normal trusted proxy path.
 const server = await startServer({ port: 0, mode: 'hosted', trustedProxyHops: 1 })
@@ -41,6 +51,37 @@ process.on('message', (command: CoreTestCommand) => {
       process.send?.({ type: 'wakeUp', workspaceId: store.workspaceId } satisfies CoreTestReply),
     )
     process.send?.({ type: 'watchingWakeUps', id: command.id } satisfies CoreTestReply)
+  }
+})
+process.on('message', (command: CoreTestCommand) => {
+  if (command.type === 'changeTestSetting') {
+    void (async () => {
+      let result: string
+      try {
+        await writeTestSetting(store, TEST_MACHINE_SETTING, command.machineId, command.entry)
+        const settings = server.registry.modules.machineSettings
+        if (!settings) throw new Error('the server has no machine settings service')
+        result = await settings.changed('machine', command.machineId, TEST_MACHINE_SETTING)
+      } catch (error) {
+        result = `error: ${error instanceof Error ? error.message : String(error)}`
+      }
+      process.send?.({ type: 'testSettingChanged', id: command.id, result } satisfies CoreTestReply)
+    })()
+  }
+  if (command.type === 'readTestSettingState') {
+    void (async () => {
+      const state = await store.machineSettingState.get({
+        machineId: command.machineId as never,
+        scope: 'machine',
+        scopeId: command.machineId,
+        key: TEST_MACHINE_SETTING,
+      })
+      process.send?.({
+        type: 'testSettingState',
+        id: command.id,
+        state: state ?? null,
+      } satisfies CoreTestReply)
+    })()
   }
 })
 process.once('SIGTERM', () => {

@@ -6,7 +6,7 @@
  * header).
  */
 
-import { asSessionId, asUserId, type QuotaSample, type SessionId } from '@podium/model'
+import { asMachineId, asSessionId, asUserId, type QuotaSample, type SessionId } from '@podium/model'
 import type { PersistedOperation } from '../../modules/operations/store'
 import type { ReaderRef } from '../../modules/sessions/read-toolkit'
 import type { SessionStore } from '../../store'
@@ -31,6 +31,7 @@ export const TABLES = [
   'operations',
   'notices',
   'concertmaster_entries',
+  'machine_setting_state',
 ] as const
 
 /** One workspace's rows of every table, each in primary-key order, on either engine. */
@@ -39,6 +40,14 @@ export async function rowsOf(store: SessionStore, tag: Tag): Promise<Record<stri
   for (const table of TABLES) out[table] = await workspaceRows(store, table, WS[tag])
   return out
 }
+
+/** A setting's delivery state on a machine (POD-7689), the same key in both workspaces. */
+export const SETTING = {
+  machineId: asMachineId('machine-settings-seed'),
+  scope: 'machine',
+  scopeId: 'machine-settings-seed',
+  key: 'seed-setting',
+} as const
 
 /** The same ids in both workspaces. */
 export const READER: ReaderRef = asSessionId('sess-reader')
@@ -148,6 +157,7 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
     createdAt: REMARKED_AT,
   })
   await store.readWatermarks.setRecapWatermark(READER, TARGET, `${tag}-mark-1`, MARKED_AT)
+  await store.machineSettingState.recordSent(SETTING, tag === 'a' ? 3 : 7)
 
   // Two series: `main` with one window, `spare` with an older and a newer window.
   await store.quotaHistory.record(sample(tag), SAMPLING, null)

@@ -746,6 +746,20 @@ const remainingGroup: Group = {
         )
       },
     },
+    machineSettingState: {
+      read: async ({ store }) => ({
+        state: await store.machineSettingState.get(remaining.SETTING),
+      }),
+      write: async ({ store, tag }) => {
+        await store.machineSettingState.recordSent(remaining.SETTING, tag === 'a' ? 4 : 8)
+        await store.machineSettingState.recordObserved(
+          remaining.SETTING,
+          { revision: 2, outcome: 'refused', reason: `${tag}-reason` },
+          remaining.REMARKED_AT,
+        )
+        await store.machineSettingState.drop(remaining.SETTING)
+      },
+    },
     quotaHistory: {
       read: async ({ store }) => ({
         windows: await store.quotaHistory.list(0, remaining.SEEN),
