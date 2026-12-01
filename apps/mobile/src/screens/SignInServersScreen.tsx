@@ -71,7 +71,10 @@ export function SignInServersScreen({ onCancel }: { onCancel(): void }) {
         accessibilityRole="button"
         accessibilityLabel="Add server"
         disabled={switching}
-        onPress={beginAddServer}
+        onPress={() => {
+          onCancel()
+          beginAddServer()
+        }}
         style={styles.server}
       >
         <Text style={styles.action}>Add server</Text>

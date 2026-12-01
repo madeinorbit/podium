@@ -46,6 +46,7 @@ import { type ComponentProps, type ReactNode, useRef, useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { startCensus } from '../../../../tests/worklist/harness/src/mobx-census'
 import { expoRootStateReader } from '../../test/expo-root-state'
+import { markFirstRoute } from '../client/first-route'
 import type { MobilePool } from '../client/mobile-pool'
 import {
   ServerProfileContext,
@@ -75,6 +76,8 @@ vi.mock('../client/mobile-pool', async (original) => ({
 }))
 // Preserve the relative-time output captured by the accepted control.
 beforeEach(() => {
+  // These route fixtures have no LaunchBoundary; their screen is already revealed.
+  markFirstRoute()
   vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-10-03T19:30:00Z'))
   state.params = { issueId: 'root', missionId: 'root' }
   state.navigationState = null

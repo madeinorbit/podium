@@ -17,6 +17,7 @@ import { insideReader, measureWork } from '../../../../tests/worklist/harness/sr
 import { createHeaderFixture } from '../../../web/test/header-fixture'
 import type { AuthStatus } from '../client/auth'
 import { AuthStatusContext } from '../client/auth-context'
+import { markFirstRoute } from '../client/first-route'
 import type { MobilePool } from '../client/mobile-pool'
 import { accountCapabilities } from '../test-support/auth-capabilities'
 
@@ -126,6 +127,8 @@ const { SettingsOpening } = await import('./settings-opening')
 const { createMobilePool, useMobilePool } = await import('../client/mobile-pool')
 
 beforeEach(() => {
+  // This settings fixture opens after launch and does not mount LaunchBoundary.
+  markFirstRoute()
   vi.clearAllMocks()
   seams.devices = []
   ;(Platform as { OS: string }).OS = 'ios'
