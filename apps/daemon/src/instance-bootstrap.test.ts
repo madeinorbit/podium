@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { INSTANCE_UUID_PATTERN, instanceSocketRuntimeDir } from '@podium/runtime/instance'
+import { daemonDatabasePath, readDaemonAppliedMigrations } from '@podium/runtime/migration-ledger'
 import { afterEach, describe, expect, it } from 'vitest'
 import { bootstrapDaemonInstance } from './instance-bootstrap'
 
@@ -58,6 +59,24 @@ describe('bootstrapDaemonInstance', () => {
     expect(marker.instanceId).toBe('blue')
     expect(marker.instanceUuid).toMatch(INSTANCE_UUID_PATTERN)
     expect(process.env.ABDUCO_SOCKET_DIR).toBe(socketDir)
+  })
+
+  it("puts the daemon database where an outside reader looks for this instance's (POD-7691)", () => {
+    const paths: string[] = []
+    for (const id of ['blue', 'green']) {
+      const root = mkdtempSync(join(tmpdir(), `podium-daemon-instance-${id}-`))
+      roots.push(root)
+      process.env.PODIUM_INSTANCE = id
+      process.env.PODIUM_STATE_DIR = root
+      const boot = bootstrapDaemonInstance()
+      boot.releaseGuards()
+      // The daemon opens `daemonDatabasePath(runtimeDir)`; the update check reads the default.
+      expect(daemonDatabasePath()).toBe(daemonDatabasePath(boot.runtimeDir))
+      expect(daemonDatabasePath()).toBe(join(root, 'runtime', 'daemon.db'))
+      expect(readDaemonAppliedMigrations()).toBeUndefined()
+      paths.push(daemonDatabasePath())
+    }
+    expect(new Set(paths).size).toBe(2)
   })
 
   it('does not create a Unix hook socket path on Windows', () => {

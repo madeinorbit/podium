@@ -4,6 +4,7 @@ import { stateDir } from '@podium/runtime/config'
 import {
   applyInstanceRuntimeEnv,
   assertLinuxUnixSocketPath,
+  instanceRuntimeDir,
   instanceSocketRuntimeDir,
   instanceStateDir,
   linuxUnixSocketPathFits,
@@ -99,7 +100,8 @@ export function bootstrapDaemonInstance(opts?: {
 
   const settingsDir = opts?.settingsDir ?? join(stateDir(), 'hooks')
   // An explicit settings directory is also the isolation root for tests/embedders.
-  const runtimeDir = opts?.settingsDir ?? join(instanceDir, 'runtime')
+  // The one home of the name, shared with the daemon database's outside readers (POD-7691).
+  const runtimeDir = opts?.settingsDir ?? instanceRuntimeDir(instanceDir)
   const platform = opts?.platform ?? process.platform
   let hookSocketPath: string | undefined
   if (platform !== 'win32') {

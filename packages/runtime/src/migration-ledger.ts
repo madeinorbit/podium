@@ -12,14 +12,24 @@
  *
  * Read-only and creating nothing: a machine with no database must come back as
  * "no database", never as "a fresh empty one I just made".
+ *
+ * THE DAEMON'S OWN DATABASE (POD-7685, POD-7691) is read the same way: `daemon.db` below the
+ * instance's runtime directory, with its own chain but the same drizzle ledger. The update
+ * check (POD-7690) asks it the same question before a daemon is replaced.
+ *
+ * THE PURE LEDGER DECISIONS every chain shares live here too (the server's SQLite and
+ * Postgres runners and the daemon's): which ledger entries a build knows, which pending
+ * migrations arrive out of order, and the timestamp drizzle records. They are functions of
+ * migration names only, so one copy serves every engine.
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { stateDir } from './config'
-import { openDatabase } from './sqlite'
+import { instanceRuntimeDir } from './instance'
+import { openDatabase, type SqlDatabase } from './sqlite'
 
-/** drizzle's own migrations ledger, the table the server's migrator writes. */
-const LEDGER = '__drizzle_migrations'
+/** drizzle's own migrations ledger: the table the server's and the daemon's migrators write. */
+export const MIGRATION_LEDGER = '__drizzle_migrations'
 
 /**
  * Migration identities deployed locally before the same change was rebased
@@ -35,6 +45,91 @@ export const MIGRATION_NAME_ALIASES: ReadonlyMap<string, string> = new Map([
 /** The name a build would define for this ledger entry. */
 export function canonicalMigrationName(name: string): string {
   return MIGRATION_NAME_ALIASES.get(name) ?? name
+}
+
+/**
+ * The migration names an open database's ledger holds, in ledger order; `[]` when it has no
+ * ledger. Reads only.
+ */
+export function appliedMigrationNames(db: SqlDatabase): string[] {
+  const present = db
+    .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`)
+    .get(MIGRATION_LEDGER)
+  if (present === undefined) return []
+  const rows = db
+    .prepare(`SELECT name FROM ${MIGRATION_LEDGER} WHERE name IS NOT NULL ORDER BY id`)
+    .all() as { name: string }[]
+  return rows.map((row) => row.name)
+}
+
+/**
+ * The names a build recognises in a ledger: its own migrations, plus every alias
+ * whose canonical migration the build carries. An alias without its canonical
+ * migration stays unknown, so the downgrade guard remains strict for it.
+ */
+export function knownMigrationNames(
+  migrationNames: Iterable<string>,
+  aliases: ReadonlyMap<string, string> = new Map(),
+): Set<string> {
+  const known = new Set(migrationNames)
+  for (const [alias, canonical] of aliases) {
+    if (known.has(canonical)) known.add(alias)
+  }
+  return known
+}
+
+/**
+ * THE DOWNGRADE GUARD. The applied names this build does not define, in ledger
+ * order; empty when the build knows every one.
+ */
+export function unknownAppliedMigrations(
+  appliedNames: Iterable<string>,
+  known: ReadonlySet<string>,
+): string[] {
+  return [...appliedNames].filter((name) => !known.has(name))
+}
+
+/**
+ * THE OUT-OF-ORDER GUARD [POD-1621]. Names every pending migration that sorts
+ * BEFORE the highest already-applied name — the exact signature of a second
+ * lineage arriving late.
+ *
+ * Out-of-order on its own is harmless: two branches generate timestamps
+ * independently and merge, and most such migrations are additive. It becomes the
+ * POD-1621 hazard when the late migration REBUILDS a table (SQLite's
+ * create/copy/drop/rename pattern), because its column list was written without
+ * knowledge of anything the other lineage added. The ledger cannot see the loss:
+ * every migration ran exactly once.
+ *
+ * So the signature is worth surfacing on its own, before knowing whether damage
+ * followed — it is cheap, it is exact, and a boot log naming it turns "auth has
+ * been throwing for hours" into a five-minute diagnosis.
+ */
+export function outOfOrderPending(
+  appliedNames: Iterable<string>,
+  pendingNames: readonly string[],
+): string[] {
+  const highestApplied = [...appliedNames].sort((a, b) => a.localeCompare(b)).at(-1)
+  if (highestApplied === undefined) return []
+  return pendingNames.filter((name) => name.localeCompare(highestApplied) < 0)
+}
+
+/**
+ * drizzle's `created_at`: the folder-name's 14-digit `YYYYMMDDHHMMSS` UTC prefix
+ * as epoch millis, matching what drizzle's migrators record for the same
+ * migration on either engine.
+ */
+export function folderMillis(name: string): number {
+  const s = name.slice(0, 14)
+  const millis = Date.UTC(
+    Number(s.slice(0, 4)),
+    Number(s.slice(4, 6)) - 1,
+    Number(s.slice(6, 8)),
+    Number(s.slice(8, 10)),
+    Number(s.slice(10, 12)),
+    Number(s.slice(12, 14)),
+  )
+  return Number.isNaN(millis) ? 0 : millis
 }
 
 /** `podium.db` below an instance state root — the file the server's store opens. */
@@ -54,17 +149,41 @@ export function instanceDatabasePath(dir: string = stateDir()): string {
  * nothing an older build could fail to understand.
  */
 export function readAppliedMigrations(path: string = instanceDatabasePath()): string[] | undefined {
+  return readLedger(path)
+}
+
+/** The daemon database's file name inside the daemon's runtime directory. */
+export const DAEMON_DATABASE_FILE = 'daemon.db'
+
+/**
+ * THE DAEMON DATABASE'S PATH, worked out here only (POD-7691). The daemon opens this file
+ * (`apps/daemon/src/db/open.ts`, handed its runtime directory) and every other program reads it
+ * through {@link readDaemonAppliedMigrations}; both name the file through this function, so
+ * they cannot disagree. `runtimeDir` defaults to this instance's (`PODIUM_INSTANCE`,
+ * `PODIUM_STATE_DIR`): another instance on the same machine resolves its own file.
+ */
+export function daemonDatabasePath(runtimeDir: string = instanceRuntimeDir()): string {
+  return join(runtimeDir, DAEMON_DATABASE_FILE)
+}
+
+/**
+ * The migration names the daemon's database has applied, read-only, by a program that is not
+ * the daemon (the update check, POD-7690). The same answers as {@link readAppliedMigrations}:
+ * `undefined` when there is no daemon database (the switch was never on, or the daemon never
+ * started), `[]` when it has no ledger. Creates nothing and takes no write lock, so it is safe
+ * while the daemon runs.
+ */
+export function readDaemonAppliedMigrations(
+  path: string = daemonDatabasePath(),
+): string[] | undefined {
+  return readLedger(path)
+}
+
+function readLedger(path: string): string[] | undefined {
   if (!existsSync(path)) return undefined
   const db = openDatabase(path, { readOnly: true })
   try {
-    const present = db
-      .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`)
-      .get(LEDGER)
-    if (present === undefined) return []
-    const rows = db.prepare(`SELECT name FROM ${LEDGER} WHERE name IS NOT NULL`).all() as {
-      name: string
-    }[]
-    return rows.map((row) => row.name)
+    return appliedMigrationNames(db)
   } finally {
     db.close()
   }

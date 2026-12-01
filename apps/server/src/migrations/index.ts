@@ -24,7 +24,11 @@ import { type IdPrefix, mintBrandedId } from '@podium/model'
 import { parseOperation } from '@podium/protocol'
 import { reportLifecycleProgress } from '@podium/runtime/lifecycle-channel'
 import { beginMachineUpdateMigrations } from '@podium/runtime/machine-update'
-import { MIGRATION_NAME_ALIASES as SHARED_MIGRATION_NAME_ALIASES } from '@podium/runtime/migration-ledger'
+import {
+  appliedMigrationNames,
+  MIGRATION_LEDGER,
+  MIGRATION_NAME_ALIASES as SHARED_MIGRATION_NAME_ALIASES,
+} from '@podium/runtime/migration-ledger'
 import { bunSqliteClient, isBunRuntime, type SqlDatabase } from '@podium/runtime/sqlite'
 import { drizzle } from 'drizzle-orm/bun-sqlite'
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator'
@@ -62,7 +66,7 @@ export interface DrizzleMigration {
 }
 
 /** drizzle's default migrations ledger. */
-const LEDGER = '__drizzle_migrations'
+const LEDGER = MIGRATION_LEDGER
 
 /**
  * Migration identities that were deployed locally before the same change was
@@ -91,11 +95,8 @@ function hasTable(db: SqlDatabase, name: string): boolean {
  * `outOfOrderPending` exists to make visible.
  */
 export function appliedDrizzleNames(db: SqlDatabase): Set<string> {
-  if (!hasTable(db, LEDGER)) return new Set()
-  const rows = db.prepare(`SELECT name FROM ${LEDGER} WHERE name IS NOT NULL`).all() as {
-    name: string
-  }[]
-  return new Set(rows.map((r) => r.name))
+  // The ledger read the daemon's database and the read-only readers share (POD-7691).
+  return new Set(appliedMigrationNames(db))
 }
 
 /**

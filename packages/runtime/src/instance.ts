@@ -152,6 +152,16 @@ export function instanceStateDir(
   return join(stateHome, 'podium', id)
 }
 
+/**
+ * The daemon's runtime directory below an instance state root: where it keeps its outboxes,
+ * update journal and its own database (`daemon.db`, POD-7685). ONE HOME for the name, so the
+ * daemon that writes there and a program that reads its database from outside (POD-7691)
+ * resolve the same directory for the same instance.
+ */
+export function instanceRuntimeDir(instanceDir: string = instanceStateDir()): string {
+  return join(instanceDir, 'runtime')
+}
+
 /** Default installed bundle root; PODIUM_HOME remains the runtime override. */
 export function instanceInstallDir(
   instanceId: string = resolveInstanceId(),
