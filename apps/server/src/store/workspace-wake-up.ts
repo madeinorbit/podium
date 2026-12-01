@@ -25,6 +25,13 @@
  * asks for one more poll whenever its listener (re)connects, because notifications sent
  * while it was away are gone.
  *
+ * A SECOND SIGNAL, FOR MACHINE NUDGES (POD-7688, `modules/machine-nudges`). A nudge writes no
+ * log row, and its reader (the nudge hub) must not read on every ordinary write. So it rides
+ * the same transport as a signal of its own kind ({@link WakeUpSignal}): published only after
+ * a commit that raised a nudge, delivered only to {@link WorkspaceWakeUps.subscribeMachineNudges}
+ * listeners. The feed-head poll does not cover it (a nudge moves no head); the nudge hub polls
+ * its counters itself, and this hub wakes its listeners whenever the transport (re)connects.
+ *
  * PUBLISHING IS BATCHED PER TICK. Workspace ids published in the same turn of the event
  * loop go out as one transport send, and while one send is in flight the next ids wait for
  * it, so a burst of commits costs one `NOTIFY` statement, not one each. On Postgres every
@@ -52,6 +59,12 @@ export const WAKE_UP_POLL_MS_ENV = 'PODIUM_WAKE_UP_POLL_MS'
 /** Called when a workspace may have new log rows. Carries nothing; read after your cursor. */
 export type WakeUpListener = () => void
 
+/**
+ * What a signal says about its workspace: `log`, new log rows; `machine-nudge`, a machine's
+ * nudge counter may have moved (POD-7688). Each reaches only its own listeners.
+ */
+export type WakeUpSignal = 'log' | 'machine-nudge'
+
 /** "Tell me when workspace W has new log rows" (design 4.2). */
 export interface WorkspaceWakeUps {
   /** Call `listener` whenever `workspaceId` may have new log rows. Returns the unsubscribe. */
@@ -61,6 +74,13 @@ export interface WorkspaceWakeUps {
    * store calls this from a post-commit effect, and nothing else needs to.
    */
   publish(workspaceId: WorkspaceId): void
+  /**
+   * Call `listener` whenever a machine nudge of `workspaceId` may have been raised, and when
+   * the transport (re)connects. Never on an ordinary write. Returns the unsubscribe.
+   */
+  subscribeMachineNudges(workspaceId: WorkspaceId, listener: WakeUpListener): () => void
+  /** Tell every process a nudge of `workspaceId` was raised. Only after its commit. */
+  publishMachineNudge(workspaceId: WorkspaceId): void
   /** Stop the poll and the transport. Idempotent. */
   close(): Promise<void>
 }
@@ -72,9 +92,14 @@ export interface WorkspaceWakeUps {
  */
 export interface WakeUpTransport {
   readonly kind: 'in-process' | 'postgres'
-  listen(receive: (workspaceId: WorkspaceId) => void, onReady: () => void): void
-  /** Send one signal per id. Ids are distinct. Rejects when the signal could not be sent. */
-  send(workspaceIds: readonly WorkspaceId[]): Promise<void>
+  listen(
+    receive: (workspaceId: WorkspaceId, signal: WakeUpSignal) => void,
+    onReady: () => void,
+  ): void
+  /**
+   * Send one `signal` per id. Ids are distinct. Rejects when the signals could not be sent.
+   */
+  send(workspaceIds: readonly WorkspaceId[], signal: WakeUpSignal): Promise<void>
   close(): Promise<void>
 }
 
@@ -103,9 +128,9 @@ interface Subscription {
    * Listeners added since this workspace's subscribers were last woken. The next poll wakes
    * them even when the head has not moved: a signal may have been lost between such a
    * listener's own read and its subscribing, and the head that write moved may already be the
-   * one a poll saw for the listeners before it. A process holds one long-lived subscription
-   * per workspace (machine nudges, POD-7688), so without this a later listener never got the
-   * first-poll wake-up a new subscription gets.
+   * one a poll saw for the listeners before it. Without this, a listener joining a
+   * subscription another long-lived listener already holds never got the first-poll wake-up
+   * a new subscription gets.
    */
   readonly unpolled: Set<WakeUpListener>
 }
@@ -123,7 +148,11 @@ export class WakeUpHub implements WorkspaceWakeUps {
   private listening = false
   private closed = false
 
+  /** The machine-nudge listeners per workspace. No head, no poll: see the file header. */
+  private readonly nudgeListeners = new Map<WorkspaceId, Set<WakeUpListener>>()
+
   private pending = new Set<WorkspaceId>()
+  private pendingNudges = new Set<WorkspaceId>()
   private flushScheduled = false
   private sending: Promise<void> | undefined
 
@@ -158,18 +187,48 @@ export class WakeUpHub implements WorkspaceWakeUps {
   publish(workspaceId: WorkspaceId): void {
     if (this.closed) return
     if (this.options.batching === 'each') {
-      this.track(this.options.transport.send([workspaceId]))
+      this.track(this.options.transport.send([workspaceId], 'log'))
       return
     }
     this.pending.add(workspaceId)
     this.scheduleFlush()
   }
 
+  subscribeMachineNudges(workspaceId: WorkspaceId, listener: WakeUpListener): () => void {
+    if (this.closed) throw new Error('workspace wake-ups are closed')
+    let listeners = this.nudgeListeners.get(workspaceId)
+    if (listeners === undefined) {
+      listeners = new Set()
+      this.nudgeListeners.set(workspaceId, listeners)
+    }
+    listeners.add(listener)
+    this.startListening()
+    return () => {
+      const current = this.nudgeListeners.get(workspaceId)
+      if (current === undefined || !current.delete(listener)) return
+      if (current.size === 0) this.nudgeListeners.delete(workspaceId)
+    }
+  }
+
+  publishMachineNudge(workspaceId: WorkspaceId): void {
+    if (this.closed) return
+    if (this.options.batching === 'each') {
+      this.track(this.options.transport.send([workspaceId], 'machine-nudge'))
+      return
+    }
+    this.pendingNudges.add(workspaceId)
+    this.scheduleFlush()
+  }
+
   /**
-   * A signal arrived for `workspaceId`: wake its subscribers in this process. The one
-   * entry point of every transport's signals, and so the seam a test drops them at.
+   * A signal arrived for `workspaceId`: wake its subscribers of that signal in this process.
+   * The one entry point of every transport's signals, and so the seam a test drops them at.
    */
-  receive(workspaceId: WorkspaceId): void {
+  receive(workspaceId: WorkspaceId, signal: WakeUpSignal = 'log'): void {
+    if (signal === 'machine-nudge') {
+      this.wakeNudges(this.nudgeListeners.get(workspaceId), workspaceId)
+      return
+    }
     const subscription = this.subscriptions.get(workspaceId)
     if (subscription !== undefined) this.wake(workspaceId, subscription)
   }
@@ -202,7 +261,12 @@ export class WakeUpHub implements WorkspaceWakeUps {
 
   /** Every published id has been handed to the transport and the sends have settled. */
   async settled(): Promise<void> {
-    while (this.flushScheduled || this.sending !== undefined || this.pending.size > 0) {
+    while (
+      this.flushScheduled ||
+      this.sending !== undefined ||
+      this.pending.size > 0 ||
+      this.pendingNudges.size > 0
+    ) {
       if (this.sending !== undefined) await this.sending
       else await new Promise<void>((resolve) => setImmediate(resolve))
     }
@@ -213,6 +277,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.closed = true
     this.stopPolling()
     this.subscriptions.clear()
+    this.nudgeListeners.clear()
     await this.settled().catch(() => undefined)
     await this.options.transport.close()
   }
@@ -229,6 +294,16 @@ export class WakeUpHub implements WorkspaceWakeUps {
         listener()
       } catch (err) {
         log.warn('workspace wake-up listener threw', { workspaceId, err })
+      }
+    }
+  }
+
+  private wakeNudges(listeners: Set<WakeUpListener> | undefined, workspaceId: WorkspaceId): void {
+    for (const listener of [...(listeners ?? [])]) {
+      try {
+        listener()
+      } catch (err) {
+        log.warn('machine nudge wake-up listener threw', { workspaceId, err })
       }
     }
   }
@@ -264,9 +339,14 @@ export class WakeUpHub implements WorkspaceWakeUps {
     if (this.listening) return
     this.listening = true
     this.options.transport.listen(
-      (workspaceId) => this.receive(workspaceId),
+      (workspaceId, signal) => this.receive(workspaceId, signal),
       () => {
-        if (!this.closed) void this.poll()
+        if (this.closed) return
+        void this.poll()
+        // A nudge signalled while nobody listened is gone, and no head records it.
+        for (const [workspaceId, listeners] of this.nudgeListeners) {
+          this.wakeNudges(listeners, workspaceId)
+        }
       },
     )
   }
@@ -292,20 +372,32 @@ export class WakeUpHub implements WorkspaceWakeUps {
   }
 
   private flush(): void {
-    if (this.pending.size === 0) return
-    const ids = [...this.pending]
+    if (this.pending.size === 0 && this.pendingNudges.size === 0) return
+    const batches: Array<[WakeUpSignal, WorkspaceId[]]> = [
+      ['log', [...this.pending]],
+      ['machine-nudge', [...this.pendingNudges]],
+    ]
     this.pending = new Set()
-    const sending = this.options.transport.send(ids).then(
-      () => undefined,
-      (err: unknown) => {
-        // The poll heals a lost signal; a failed send is not a failed write.
-        if (!this.closed) log.warn('workspace wake-up send failed', { count: ids.length, err })
-      },
-    )
+    this.pendingNudges = new Set()
+    const sending = Promise.all(
+      batches
+        .filter(([, ids]) => ids.length > 0)
+        .map(([signal, ids]) =>
+          this.options.transport.send(ids, signal).then(
+            () => undefined,
+            (err: unknown) => {
+              // A poll heals a lost signal; a failed send is not a failed write.
+              if (!this.closed) {
+                log.warn('workspace wake-up send failed', { signal, count: ids.length, err })
+              }
+            },
+          ),
+        ),
+    ).then(() => undefined)
     this.sending = sending
     void sending.finally(() => {
       this.sending = undefined
-      if (this.pending.size > 0) this.scheduleFlush()
+      if (this.pending.size > 0 || this.pendingNudges.size > 0) this.scheduleFlush()
     })
   }
 
@@ -321,15 +413,15 @@ export class WakeUpHub implements WorkspaceWakeUps {
  * the same turn it is sent, which is already after the commit and one event-loop tick.
  */
 export function inProcessWakeUpTransport(): WakeUpTransport {
-  let receive: ((workspaceId: WorkspaceId) => void) | undefined
+  let receive: ((workspaceId: WorkspaceId, signal: WakeUpSignal) => void) | undefined
   return {
     kind: 'in-process',
     listen(onReceive, onReady) {
       receive = onReceive
       onReady()
     },
-    async send(workspaceIds) {
-      for (const id of workspaceIds) receive?.(id)
+    async send(workspaceIds, signal) {
+      for (const id of workspaceIds) receive?.(id, signal)
     },
     async close() {
       receive = undefined

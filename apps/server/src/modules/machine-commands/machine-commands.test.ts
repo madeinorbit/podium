@@ -6,7 +6,7 @@
  */
 import { asMachineId, firstAdminMemberId, type MachineId, type UserId } from '@podium/model'
 import type { ControlMessage, MachineCommandMessage } from '@podium/protocol/daemon'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { SessionStore } from '../../store'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -242,6 +242,39 @@ describe('the hand-over', () => {
     await mark(M1, 0)
     await create('c1')
     await framesArrive(M1)
+    expect(commandsSent(M1).map((c) => c.id)).toEqual(['c1'])
+  })
+
+  it('reads the nudge counters on a nudge, never on an ordinary write', async () => {
+    await mark(M1, 0)
+    const reads = vi.spyOn(h.store.machineNudges, 'ofMachines')
+    // An ordinary synced write. Its wake-up reaches this process's log listeners...
+    let logWakeUps = 0
+    const stop = h.store.database.wakeUps.subscribe(h.store.workspaceId, () => {
+      logWakeUps++
+    })
+    try {
+      const before = logWakeUps
+      await h.store.transact(async () => {
+        await h.store.sync.appendChanges(
+          [{ entity: 'agentProfile', entityId: 'p1', op: 'upsert', payload: '{}' }],
+          Date.now(),
+        )
+      })
+      await vi.waitFor(() => expect(logWakeUps).toBeGreaterThan(before), {
+        timeout: 5_000,
+        interval: 10,
+      })
+      await flush()
+      // ...and the nudge hub, which holds a connected machine, reads nothing.
+      expect(reads).not.toHaveBeenCalled()
+    } finally {
+      stop()
+    }
+    // A nudge is what makes it read.
+    await create('c1')
+    await framesArrive(M1)
+    expect(reads).toHaveBeenCalled()
     expect(commandsSent(M1).map((c) => c.id)).toEqual(['c1'])
   })
 

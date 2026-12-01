@@ -4,11 +4,13 @@
  * A write that a machine's daemon should hear about may commit on any server process; only the
  * process holding that daemon's socket can tell it. The writer calls {@link nudgeMachine} in its
  * transaction: it raises the machine's counter of a topic (`machine_nudges`) and, after the
- * commit, sends the workspace wake-up between processes. Every process's {@link MachineNudges}
- * then reads the counters of the machines connected to it, in one read, and calls the topic's
- * handler for each counter that moved. The handler reads what changed from its own tables.
+ * commit, sends the workspace wake-up's machine-nudge signal between processes. Every process's
+ * {@link MachineNudges} then reads the counters of the machines connected to it, in one read,
+ * and calls the topic's handler for each counter that moved. The handler reads what changed
+ * from its own tables. It reads on that signal and on its own poll only, never on the
+ * workspace's ordinary wake-ups: those come with every write.
  *
- * The wake-up carries no data and may be lost: the hub's own poll reads the counters again, so a
+ * The signal carries no data and may be lost: the hub's own poll reads the counters again, so a
  * lost signal only delays the handler. The workspace's feed-head poll cannot heal it, because a
  * nudge writes no change-log row. Nothing here is a copy of a table: the last counter seen per
  * machine and topic is live state about this process's own sockets, forgotten on disconnect.
@@ -36,7 +38,10 @@ export async function nudgeMachine(
 ): Promise<void> {
   await store.transact(async () => {
     await store.machineNudges.raise(machineId, topic, now)
-    afterCommit(() => store.database.wakeUps.publish(store.workspaceId), 'machine nudge wake-up')
+    afterCommit(
+      () => store.database.wakeUps.publishMachineNudge(store.workspaceId),
+      'machine nudge wake-up',
+    )
   })
 }
 
@@ -72,7 +77,9 @@ export class MachineNudges {
 
   start(): void {
     const { store } = this.deps
-    this.unsubscribe = store.database.wakeUps.subscribe(store.workspaceId, () => this.check())
+    this.unsubscribe = store.database.wakeUps.subscribeMachineNudges(store.workspaceId, () =>
+      this.check(),
+    )
     const pollMs = this.deps.pollMs ?? wakeUpPollMsFromEnvironment()
     if (pollMs > 0) {
       this.pollTimer = setInterval(() => this.check(), pollMs)

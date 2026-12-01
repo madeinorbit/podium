@@ -260,7 +260,7 @@ describe(`workspace wake-up (${engine})`, () => {
       a.database.wakeUps.publish(a.workspaceId)
       a.database.wakeUps.publish(b.workspaceId)
       await a.database.wakeUps.settled()
-      expect(send.mock.calls).toEqual([[[a.workspaceId, b.workspaceId]]])
+      expect(send.mock.calls).toEqual([[[a.workspaceId, b.workspaceId], 'log']])
       await wokenA.reach(2)
       await wokenB.reach(2)
     })

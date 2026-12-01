@@ -40,10 +40,10 @@ function counted(inner: WakeUpTransport) {
   const transport: WakeUpTransport = {
     kind: inner.kind,
     listen: (receive, onReady) => inner.listen(receive, onReady),
-    send(ids) {
+    send(ids, signal) {
       stats.statements++
       stats.ids += ids.length
-      const sending = inner.send(ids)
+      const sending = inner.send(ids, signal)
       inFlight.add(sending)
       void sending.finally(() => inFlight.delete(sending)).catch(() => undefined)
       return sending

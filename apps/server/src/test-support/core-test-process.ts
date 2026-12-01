@@ -49,9 +49,9 @@ let dropped = 0
 // dropped signal still reaches a subscriber at the next poll (design 4.13).
 const wakeUps = store.database.wakeUps
 const receive = wakeUps.receive.bind(wakeUps)
-wakeUps.receive = (workspaceId) => {
+wakeUps.receive = (workspaceId, signal) => {
   if (dropWakeUps) dropped++
-  else receive(workspaceId)
+  else receive(workspaceId, signal)
 }
 let stopWatching: (() => void) | undefined
 
