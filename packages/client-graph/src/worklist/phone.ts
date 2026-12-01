@@ -232,13 +232,11 @@ export class PhoneWorklist {
   @lazy get searchIds(): ReadonlySet<string> {
     return new Set(this.searchResults.ids)
   }
-  /** Search may find old work outside the sidebar's retained lanes. Keep its
-   * IDs in a final section; its rows still use the shared issue models. */
-  @lazy get additionalHits(): Readonly<Record<PhoneWorkLane, readonly string[]>> {
-    const hits: Record<PhoneWorkLane, string[]> = { open: [], snoozed: [], closed: [] }
-    if (!this.needle) return hits
+  /** Membership is independent of the query. Search hits reuse it while the
+   * retained lanes stay the same instead of rebuilding it on every keystroke. */
+  @lazy private get listedIds(): ReadonlySet<string> {
     const desktop = this.worklist.sections()
-    const present = new Set([
+    return new Set([
       ...this.pinnedLanes.open,
       ...this.pinnedLanes.snoozed,
       ...this.pinnedLanes.closed,
@@ -248,6 +246,13 @@ export class PhoneWorklist {
         ...band.closedIds.filter((id) => this.recentClosure(id)),
       ]),
     ])
+  }
+  /** Search may find old work outside the sidebar's retained lanes. Keep its
+   * IDs in a final section; its rows still use the shared issue models. */
+  @lazy get additionalHits(): Readonly<Record<PhoneWorkLane, readonly string[]>> {
+    const hits: Record<PhoneWorkLane, string[]> = { open: [], snoozed: [], closed: [] }
+    if (!this.needle) return hits
+    const present = this.listedIds
     for (const id of this.searchResults.ids) {
       if (present.has(id)) continue
       const scope = this.worklist.pool.queries.issueScope(id)
@@ -304,21 +309,28 @@ export class PhoneWorklist {
   }
 
   /** Search can discover another lifecycle without mixing its tasks into the current list. */
-  @lazy get otherLaneHits(): Readonly<Record<PhoneWorkLane, number>> {
+  @lazy({ equals: compareStructural }) get otherLaneHits(): Readonly<
+    Record<PhoneWorkLane, number>
+  > {
     const hits = { open: 0, snoozed: 0, closed: 0 }
     if (!this.needle) return hits
     const sections = this.worklist.sections()
     const count = (ids: readonly string[]) => ids.reduce((n, id) => n + Number(this.matches(id)), 0)
-    for (const lane of ['open', 'snoozed', 'closed'] as const)
-      hits[lane] = count(this.pinnedLanes[lane])
-    for (const band of sections.bands) {
-      hits.open += count(band.rowIds)
-      hits.snoozed += count(band.snoozedIds)
-      hits.closed += count(band.closedIds.filter((id) => this.recentClosure(id)))
+    for (const lane of ['open', 'snoozed', 'closed'] as const) {
+      // The current lane's section IDs already evaluate its matches. Its
+      // discovery count is always zero, so do not scan it only to discard it.
+      if (lane === this.lane) continue
+      hits[lane] = count(this.pinnedLanes[lane]) + this.additionalHits[lane].length
+      for (const band of sections.bands) {
+        const ids =
+          lane === 'open'
+            ? band.rowIds
+            : lane === 'snoozed'
+              ? band.snoozedIds
+              : band.closedIds.filter((id) => this.recentClosure(id))
+        hits[lane] += count(ids)
+      }
     }
-    for (const lane of ['open', 'snoozed', 'closed'] as const)
-      hits[lane] += this.additionalHits[lane].length
-    hits[this.lane] = 0
     return hits
   }
 }
