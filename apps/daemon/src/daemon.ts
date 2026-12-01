@@ -8,6 +8,7 @@ import { captureDaemonBootBuild } from './build-report'
 import { createDaemonConnection, type DaemonConnection } from './connection-state'
 import { disarmExitSeam } from './convergence'
 import type { DaemonOptions } from './daemon-options'
+import { type DaemonDatabase, openDaemonDatabaseAtStart } from './db'
 import { createDetachedRestart, waitForDetachedRestartParent } from './detached-restart'
 import { createDaemonHostRuntime } from './host-runtime'
 import { bootstrapDaemonInstance } from './instance-bootstrap'
@@ -131,6 +132,32 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     acquireGuards: true,
   })
   let connection: DaemonConnection | undefined
+  // THE DAEMON DATABASE (POD-7685), behind PODIUM_DAEMON_DB until POD-7690 turns it on. Opened
+  // before any other store so a store that moves onto it finds it ready; closed after the last
+  // store that could use it. With the switch on, a failure to open stops the daemon: its error
+  // names the file and the cause, and start-up rejects, which the entry points turn into a
+  // non-zero exit.
+  let database: DaemonDatabase | undefined
+  try {
+    database = openDaemonDatabaseAtStart({
+      dir: instance.runtimeDir,
+      guard: instance.stateRootGuard,
+    })
+  } catch (error) {
+    instance.releaseGuards()
+    throw error
+  }
+  if (database) log.info('daemon database open', { path: database.path })
+  /** Close the database, then give up the guard that made this process its only writer. */
+  const closeDatabaseAndReleaseGuards = (): void => {
+    const open = database
+    database = undefined
+    try {
+      open?.close()
+    } finally {
+      instance.releaseGuards()
+    }
+  }
   const queueDrainOutbox = createQueueDrainOutbox(instance.runtimeDir)
   const runtimeEventOutbox = createRuntimeEventOutbox(instance.runtimeDir)
   const host = await createDaemonHostRuntime({
@@ -195,7 +222,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       activateServerEndpoint: (transferId) => connection?.activateEndpoint(transferId),
     },
   }).catch((error) => {
-    instance.releaseGuards()
+    closeDatabaseAndReleaseGuards()
     throw error
   })
   connection = createDaemonConnection({
@@ -223,7 +250,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       try {
         await host.close()
       } finally {
-        instance.releaseGuards()
+        closeDatabaseAndReleaseGuards()
       }
     },
     restartAfterUpdate: options.restartAfterUpdate,
@@ -249,7 +276,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       err: error,
     })
     await host.close({ reapSessions: true }).catch(() => {})
-    instance.releaseGuards()
+    closeDatabaseAndReleaseGuards()
     throw error
   }
 
@@ -270,7 +297,8 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
         // Finish a background compaction and commit pending ACKs before exit.
         runtimeEventOutbox.close()
       } finally {
-        instance.releaseGuards()
+        // The database closes after the last store that could use it.
+        closeDatabaseAndReleaseGuards()
       }
     },
   }

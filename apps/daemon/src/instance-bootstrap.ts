@@ -27,6 +27,11 @@ export interface DaemonInstanceBootstrap {
   readonly hookSocketPath?: string
   /** Release the daemon's root/UUID ownership and restore the parent env. */
   readonly releaseGuards: () => void
+  /**
+   * The state-root guard this daemon holds, when it acquired its guards. Code that must run
+   * only under that guard, such as opening the daemon database (POD-7685), checks it.
+   */
+  readonly stateRootGuard?: Pick<InstanceGuardHandle, 'path'>
   readonly codexReceiptDir: string
 }
 
@@ -116,5 +121,6 @@ export function bootstrapDaemonInstance(opts?: {
     ...(hookSocketPath ? { hookSocketPath } : {}),
     codexReceiptDir: opts?.receiptDir ?? join(runtimeDir, 'codex-identity-receipts'),
     releaseGuards,
+    ...(stateGuard ? { stateRootGuard: { path: stateGuard.path } } : {}),
   }
 }
