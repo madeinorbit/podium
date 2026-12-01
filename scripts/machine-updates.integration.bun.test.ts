@@ -799,7 +799,7 @@ describe('machine updates with a daemon database', () => {
     target.schema = { migrations: [], daemonMigrations: [...BASELINE, X] }
     await group.grant('daemon', target)
     await group.phase('daemon', 'current')
-    const opened = await until(
+    const opened = await until<any>(
       () =>
         group
           .events('daemon')
