@@ -110,8 +110,8 @@ export function deliveryCaps(build: Pick<PeerBuild, 'installKind' | 'supervised'
 
 /**
  * SETTINGS HELD BY THE DAEMON (POD-7689): offered only when this daemon holds them, which needs
- * its database. A daemon started with `PODIUM_DAEMON_DB=0` offers nothing, and the server keeps
- * every feature on its path for a daemon without settings.
+ * its database. Since POD-7687 the database is always open, so a running daemon always offers
+ * them; the server keeps every feature on its path for an older daemon without settings.
  */
 export function settingsCaps(holdsSettings: boolean): string[] {
   return holdsSettings ? [MACHINE_SETTINGS_CAPABILITY] : []

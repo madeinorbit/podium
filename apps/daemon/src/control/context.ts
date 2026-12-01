@@ -231,8 +231,8 @@ export interface DaemonContext {
 
   /**
    * SETTINGS HELD BY THE DAEMON (POD-7689). Features register their key's handler here, or read
-   * a value with `currentSetting`. Absent only while the daemon database is switched off
-   * (`PODIUM_DAEMON_DB=0`), and then the daemon offers no `machine.settings.v1`.
+   * a value with `currentSetting`. The daemon always provides it since POD-7687 (its database is
+   * always open); optional only for contexts built by tests.
    */
   machineSettings?: import('../settings').DaemonSettings
 
