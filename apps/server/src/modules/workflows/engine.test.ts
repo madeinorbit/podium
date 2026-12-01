@@ -1517,7 +1517,7 @@ describe('POD-730 workflow mutation characterization', () => {
           }),
         ),
       ).toBe(
-        `Error: workflow revision ${foreign.revision.id} is outside the requested start scope | code=undefined`,
+        `TRPCError: workflow revision ${foreign.revision.id} is outside the requested start scope | code=BAD_REQUEST`,
       )
       expect(
         await thrown(() =>
@@ -1689,7 +1689,7 @@ describe('POD-730 workflow mutation characterization', () => {
           h.service.agentProfileForStep({ caller: operator, runId: run.id, stepId: 'a' }),
         ),
       ).toBe(
-        'Error: workflow step a names agent profile ghost, which did not exist when the run started | code=undefined',
+        'TRPCError: workflow step a names agent profile ghost, which did not exist when the run started | code=PRECONDITION_FAILED',
       )
     })
   })
@@ -2837,7 +2837,7 @@ describe('POD-730 workflow mutation characterization', () => {
           h.service.adopt({ revisionId: repoB.revision.id, runId: run.id }, overriding('s1')),
         ),
       ).toBe(
-        `Error: workflow revision ${repoB.revision.id} is outside the requested start scope | code=undefined`,
+        `TRPCError: workflow revision ${repoB.revision.id} is outside the requested start scope | code=BAD_REQUEST`,
       )
       const global = await h.service.create(
         { name: 'Global rev', description: '', scope: 'global', instructions: '', steps: [] },
@@ -3561,7 +3561,7 @@ describe('POD-730 workflow mutation characterization', () => {
             onBehalfOf: null,
           }),
         ),
-      ).toBe('Error: workflow run has no live owner | code=undefined')
+      ).toBe('TRPCError: workflow run has no live owner | code=PRECONDITION_FAILED')
       // The second subject, same call with the field ABSENT — the actor differs
       // from the assertion, so a `startRun` that always recorded null fails here.
       await h.service.startRun({

@@ -489,7 +489,9 @@ describe('work outside the database runs once after the commit, never after a ro
         'm-fleet-br-1',
       ),
     )
-    expect(refused).toMatchObject({ outcome: 'rejected', refusal: { kind: 'invalid' } })
+    // A missing branch is a NOT_FOUND refusal (POD-7617, 91bf0fe178), which the write answers
+    // as target-not-found.
+    expect(refused).toMatchObject({ outcome: 'rejected', refusal: { kind: 'target-not-found' } })
     expect(store).not.toHaveBeenCalled()
 
     await expectAppliedOnPath(
