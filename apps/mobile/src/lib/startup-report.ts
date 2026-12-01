@@ -143,7 +143,9 @@ export function summarizeStartup(
     ...(!warm && !('expo.module-registration' in spans) ? ['Expo registration span'] : []),
     ...(!('launch.first-frame' in marks) ? ['first frame'] : []),
     ...(!usable ? ['first usable screen'] : []),
-    ...requiredMarks.filter((name) => !(name in marks)).map((name) => `required mark: ${name}`),
+    ...requiredMarks
+      .filter((name) => !Object.hasOwn(marks, name))
+      .map((name) => `required mark: ${name}`),
   ]
   return {
     version: 1,

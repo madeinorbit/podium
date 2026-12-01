@@ -79,6 +79,9 @@ it('requires the selected boot tail even when first usable is already complete',
   expect(complete.complete).toBe(true)
   expect(complete.firstUsableMs).toBe(partial.firstUsableMs)
   expect(complete.spansMs['pool.commands']).toBe(60)
+  expect(summarizeStartup(fixture.join('\n'), 10, ['constructor']).missing).toContain(
+    'required mark: constructor',
+  )
 })
 
 it('refuses to merge a JS reload into a process-cold trace', () => {
