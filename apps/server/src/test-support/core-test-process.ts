@@ -2,6 +2,7 @@
 import { setTimeout } from 'node:timers/promises'
 import { addSink, createConsoleSink } from '@podium/logger'
 import { machineSettingsRegistry } from '../modules/machine-settings'
+import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { startServer } from '../server'
 import type { CoreTestCommand, CoreTestReply } from './core-test-cluster'
 import {
@@ -19,8 +20,16 @@ addSink(createConsoleSink({ minLevel: 'info' }))
 if (process.env.PODIUM_CORE_TEST_MACHINE_SETTINGS === '1')
   defineTestSettings(machineSettingsRegistry)
 
-// Exercise hosted authentication on loopback using the normal trusted proxy path.
-const server = await startServer({ port: 0, mode: 'hosted', trustedProxyHops: 1 })
+// Exercise hosted authentication on loopback using the normal trusted proxy path. A hosted
+// server names the workspace it loads (POD-6959, since c23d430b86). The fixture loads the one its
+// database already holds, as hosted mode did before: a second workspace would make the janitor,
+// which serves a database of one workspace, refuse to start.
+const server = await startServer({
+  port: 0,
+  mode: 'hosted',
+  trustedProxyHops: 1,
+  workspaceId: SELF_HOSTED_WORKSPACE_ID,
+})
 const store = server.registry.sessionStore
 let dropWakeUps = false
 let dropped = 0
