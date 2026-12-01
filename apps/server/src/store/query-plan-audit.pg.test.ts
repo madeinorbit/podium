@@ -834,6 +834,31 @@ const HINT_SHAPES: ReadonlyMap<string, HintShape> = new Map<string, HintShape>([
         "Clears the running flag of threads with no pending turn. The flag's value `true` is a bound parameter, so the generic plan takes half the threads as running and joins whole tables. For the value itself, where running threads are few, Postgres reads idx_superagent_threads_running, as SQLite is told to, and it keeps that custom plan: it costs a fraction of the generic one.",
     },
   ],
+  [
+    'apps/server/src/store/machine-commands.ts:expireDue [undefined]',
+    {
+      // Ended commands are the history; the waiting ones, each with a start-by, a few.
+      reshape: [
+        `UPDATE machine_commands SET state = 'succeeded', ended_at = created_at WHERE right(id, 2) <> '00'`,
+        `UPDATE machine_commands SET state = 'waiting', after_seq = NULL, ended_at = NULL, start_by = created_at WHERE right(id, 2) = '00'`,
+      ],
+      analyze: ['machine_commands'],
+      // The state it sweeps, the clock and a batch: the plan Postgres makes for those values.
+      values: [
+        `'expired'`,
+        `'start-by-passed'`,
+        '1000',
+        '1000',
+        WS_LITERAL,
+        WS_LITERAL,
+        `'waiting'`,
+        '1000',
+        '5',
+      ],
+      reason:
+        "The sweep's batch of waiting commands past their start-by (POD-7688). The state column has no closed set, so on the seed no row is 'waiting' and both (workspace, state, ...) indexes estimate one row: Postgres takes idx_machine_commands_state_ended. Its state is a bound parameter, so the generic plan of a reshaped table takes half of it as matching and scans. For the 'waiting' state itself, where ended commands are the history and waiting ones a few, it reads the start-by range of idx_machine_commands_state_start_by, as SQLite is told to.",
+    },
+  ],
 ])
 
 /**
