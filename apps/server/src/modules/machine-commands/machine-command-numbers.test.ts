@@ -309,6 +309,10 @@ describe('machine command numbers with writers at once', () => {
 })
 
 describe('writers for two machines at once', () => {
+  // REVISIT WITH POD-7029 STAGE 2 (late workspace lock). Today a workspace's writers take
+  // turns from their BEGIN, so this case shows them waiting. If the workspace lock moves late,
+  // writers of one workspace overlap, the head row of `machine_command_heads` becomes what
+  // they contend on, and this case must then show two machines NOT waiting for each other.
   it('in one workspace take turns: the second machine’s writer waits for the open one (contract C4), then both are numbered', async () => {
     const location = newLocation()
     const [holder, other] = (await writersOver(location, 2)) as [SessionStore, SessionStore]
