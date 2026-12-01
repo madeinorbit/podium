@@ -6,10 +6,11 @@ const LAUNCH =
   /(didFinishLaunchingWithOptions launchOptions: \[UIApplication.LaunchOptionsKey: Any\]\? = nil\n\s*\) -> Bool \{)/
 
 function instrumentAppDelegate(source) {
-  if (source.includes(MARKER)) return source
+  if (source.includes(MARKER))
+    return source.replace(/^import PodiumStartup$/m, 'internal import PodiumStartup')
   if (!CLASS.test(source) || !LAUNCH.test(source))
     throw new Error('with-startup-timing: expected the Expo Swift AppDelegate launch method.')
-  return `import PodiumStartup\n${source}`
+  return `internal import PodiumStartup\n${source}`
     .replace(
       CLASS,
       `$1\n  ${MARKER}\n  private let podiumStartupBegin: Void = PodiumStartupClock.mark("native.app-delegate.init")\n`,

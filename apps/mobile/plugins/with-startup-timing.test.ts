@@ -25,13 +25,16 @@ class AppDelegate: ExpoAppDelegate {
 
 it('brackets the full superclass launch and leaves result/launch options intact', () => {
   const result = instrumentAppDelegate(source)
-  expect(result).toContain('import PodiumStartup')
+  expect(result).toContain('internal import PodiumStartup')
   expect(result).toContain('PodiumStartupClock.mark("native.application.start")')
   expect(result).toContain('defer { PodiumStartupClock.mark("native.application.end") }')
   expect(result).toContain(
     'return super.application(application, didFinishLaunchingWithOptions: launchOptions)',
   )
   expect(instrumentAppDelegate(result)).toBe(result)
+  expect(
+    instrumentAppDelegate(result.replace('internal import PodiumStartup', 'import PodiumStartup')),
+  ).toBe(result)
 })
 
 it('composes with scene lifecycle regardless of config-plugin evaluation order', () => {
