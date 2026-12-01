@@ -47,6 +47,12 @@ const CREATED_AFTER_M1 = new Set([
   // (a1277c5057) and each person's last access move (POD-7552).
   'concertmaster_entries',
   'sync_access_moves',
+  // Created already keyed by workspace: settings held by the daemon (POD-7689) and machine
+  // commands with their nudges (POD-7688).
+  'machine_setting_state',
+  'machine_command_heads',
+  'machine_commands',
+  'machine_nudges',
 ])
 
 /** The workspace tables the migration chain creates before M1 (planned and runtime ones excluded). */
@@ -154,11 +160,23 @@ describe('workspace column migration (M1)', () => {
   const before = new Map<string, Row[]>()
   let pagesBefore: Map<string, number>
   let applied: string[]
+  /** Listed workspace tables the chain before M1 does not create. */
+  let missingBeforeM1: string[]
 
   beforeAll(() => {
     expect(M1, 'the workspace column migration is in the manifest').toBeGreaterThan(0)
     db = openDatabase(':memory:')
     runDrizzleMigrations(db, DRIZZLE_MIGRATIONS.slice(0, M1))
+    const present = new Set(
+      (
+        db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as {
+          name: string
+        }[]
+      ).map((row) => row.name),
+    )
+    missingBeforeM1 = WORKSPACE_TABLES.filter((table) => !present.has(table))
+    // Checked by its own case below; the fixture cannot seed a table that does not exist.
+    if (missingBeforeM1.length > 0) return
     db.exec('PRAGMA foreign_keys = OFF')
     for (const table of WORKSPACE_TABLES) seed(db, table)
     // Read after all seeding: a trigger of one table may write another.
@@ -167,6 +185,12 @@ describe('workspace column migration (M1)', () => {
     applied = runDrizzleMigrations(db, DRIZZLE_MIGRATIONS.slice(0, M1 + 1))
   })
   afterAll(() => db.close())
+
+  it('knows which workspace tables a later migration creates', () => {
+    // A table here was created after M1: list it in CREATED_AFTER_M1, with the issue that
+    // created it already keyed by workspace.
+    expect(missingBeforeM1).toEqual([])
+  })
 
   it('upgrades a fixture with rows in nearly every workspace table', () => {
     expect(applied.map((name) => name.replace(/^\d+_/, ''))).toEqual(['workspace-column'])
