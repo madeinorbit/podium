@@ -79,4 +79,12 @@ it('keeps the existing Work route query on iOS mount and refocus, and saves chan
   expect(state.router.setParams).toHaveBeenLastCalledWith(
     expect.objectContaining({ workQuery: undefined, workLane: 'snoozed' }),
   )
+  state.focus++
+  view.rerender(<WorkScreen />)
+  expect(phone.query).toBe('')
+  expect(phone.lane).toBe('snoozed')
+  view.unmount()
+  render(<WorkScreen />)
+  expect(phone.query).toBe('')
+  expect(phone.lane).toBe('snoozed')
 })

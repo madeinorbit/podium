@@ -44,15 +44,22 @@ export function ListSearchBar({
   const searchRef = useRef<SearchBarCommands | null>(null)
   // This tracks only the native control's text; the list owns its one query.
   const nativeQuery = useRef<string | undefined>(undefined)
+  const currentQuery = useRef(query)
   const restoreQuery = useCallback(() => {
-    if (searchRef.current && nativeQuery.current !== query) {
-      searchRef.current.setText(query)
-      nativeQuery.current = query
+    if (searchRef.current && nativeQuery.current !== currentQuery.current) {
+      searchRef.current.setText(currentQuery.current)
+      nativeQuery.current = currentQuery.current
     }
-  }, [query])
-  useLayoutEffect(restoreQuery, [restoreQuery])
+  }, [])
+  useLayoutEffect(() => {
+    currentQuery.current = query
+    restoreQuery()
+  }, [query, restoreQuery])
   useFocusEffect(
     useCallback(() => {
+      // UIKit can recreate an empty search field while the Work route retains
+      // its filter. Its last text is no longer evidence after navigation.
+      nativeQuery.current = undefined
       const frame = requestAnimationFrame(restoreQuery)
       return () => cancelAnimationFrame(frame)
     }, [restoreQuery]),
@@ -62,7 +69,7 @@ export function ListSearchBar({
     <Stack.SearchBar
       ref={searchRef}
       placement="stacked"
-      hideWhenScrolling
+      hideWhenScrolling={!query.trim()}
       allowToolbarIntegration={false}
       obscureBackground={false}
       placeholder="Search tasks or ID"
