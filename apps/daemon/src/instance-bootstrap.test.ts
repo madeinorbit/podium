@@ -2,7 +2,11 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { INSTANCE_UUID_PATTERN, instanceSocketRuntimeDir } from '@podium/runtime/instance'
-import { daemonDatabasePath, readDaemonAppliedMigrations } from '@podium/runtime/migration-ledger'
+import {
+  DAEMON_DATABASE_FILE,
+  daemonDatabasePath,
+  readDaemonAppliedMigrations,
+} from '@podium/runtime/migration-ledger'
 import { afterEach, describe, expect, it } from 'vitest'
 import { bootstrapDaemonInstance } from './instance-bootstrap'
 
@@ -72,7 +76,7 @@ describe('bootstrapDaemonInstance', () => {
       boot.releaseGuards()
       // The daemon opens `daemonDatabasePath(runtimeDir)`; the update check reads the default.
       expect(daemonDatabasePath()).toBe(daemonDatabasePath(boot.runtimeDir))
-      expect(daemonDatabasePath()).toBe(join(root, 'runtime', 'daemon.db'))
+      expect(daemonDatabasePath()).toBe(join(root, 'runtime', DAEMON_DATABASE_FILE))
       expect(readDaemonAppliedMigrations()).toBeUndefined()
       paths.push(daemonDatabasePath())
     }
