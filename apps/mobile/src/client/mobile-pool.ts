@@ -84,6 +84,7 @@ export function createMobilePool(dev: boolean): MobilePool {
           // Settings, superagent, notices, inbox and session context draw no
           // part of the first screen: they attach after its layout (POD-2666).
           await afterFirstRoute()
+          startupTiming.mark('pool.shell.deferred-start')
           const {
             createMobileSettingsSource,
             MOBILE_SETTINGS_SOURCE_KEY,
@@ -123,7 +124,9 @@ export function createMobilePool(dev: boolean): MobilePool {
           const { attachMobileSessionContext } = await import(
             '@podium/client-graph/mobile-session-context'
           )
+          startupTiming.mark('pool.session-context.start')
           await attachMobileSessionContext(runtime, pool)
+          startupTiming.mark('pool.session-context.end')
         },
       },
     ],

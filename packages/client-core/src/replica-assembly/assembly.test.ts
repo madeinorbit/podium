@@ -51,6 +51,30 @@ const syncMeta = {
   ...cursor,
 }
 
+it('keeps diagnostic failures outside replica admission and durable cleanup', async () => {
+  const storage = device()
+  const phases: string[] = []
+  const assembly = await openReplicaAssembly({
+    api: {} as never,
+    principal,
+    openStore,
+    settings: { storage, enumerateKeys: storage.keys, basePrefix: prefix },
+    httpSync,
+    onBootPhase(phase) {
+      phases.push(phase)
+      throw new Error('unavailable diagnostic sink')
+    },
+  })
+  try {
+    expect(assembly.principal).toEqual({ userId: 'alice', syncBoundaryId: 'installation-a' })
+    expect(phases).toContain('store-open.end')
+    expect(phases).toContain('kernel-create.end')
+    await expect(assembly.settled()).resolves.toBeUndefined()
+  } finally {
+    await assembly.dispose()
+  }
+})
+
 describe('shared replica reconnect recovery', () => {
   it.each([
     'read-failed',

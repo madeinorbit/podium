@@ -177,6 +177,7 @@ export const MOBILE_OUTBOX_COMMANDS = OUTBOX_COMMANDS
 export type MobileEntityStore = ReplicaDataStore
 
 export interface MobileReplicaDeps {
+  readonly onBootPhase?: import('@podium/client-core/replica-assembly').OpenReplicaAssemblyOptions<MobileEntityStore>['onBootPhase']
   /**
    * Open the durable store. Native injects SQLite; web injects IndexedDB
    * (POD-541). Tests inject a file-backed SQLite the same way as before.
@@ -292,6 +293,7 @@ export async function openMobileReplica(deps: MobileReplicaDeps): Promise<Mobile
   startupTiming.mark('replica.assembly.end')
   const noteProgress = () => {
     const snapshot = assembly.progress.getSnapshot()
+    startupTiming.context({ cache: snapshot.firstSync ? 'empty' : 'restored' })
     startupTiming.mark(`sync.${snapshot.phase}`)
     if (snapshot.rowsSeen > 0) startupTiming.mark('sync.first-rows')
     if (!snapshot.blocking) startupTiming.mark('sync.usable')
@@ -851,7 +853,9 @@ function LiveProvider({ children }: { children: ReactNode }) {
                 return held
               },
             ),
-          Platform.OS === 'web' ? Promise.resolve([]) : loadPendingProfileCleanups(),
+          Platform.OS === 'web'
+            ? Promise.resolve([])
+            : startupTiming.measure('replica.pending-cleanups', loadPendingProfileCleanups),
         ])
         const identity = classifyAuthStatus(status)
         if (!('principal' in identity))
@@ -886,7 +890,7 @@ function LiveProvider({ children }: { children: ReactNode }) {
           // to async open/delete; keeping that experiment outside this
           // composition root also keeps each shipped bundle on one engine.
           openStore: () =>
-            startupTiming.measure('replica.sqlite', () =>
+            startupTiming.measure('replica.entity-store', () =>
               openMobileEntityStore(MOBILE_REPLICA_DB, (cause) =>
                 setNotice({
                   message: `Offline changes may not survive a restart on this device (${cause}).`,
@@ -897,6 +901,7 @@ function LiveProvider({ children }: { children: ReactNode }) {
           // The same client the store gets, so the queue sends through the
           // transport the rest of the app is authenticated on (POD-2073).
           api: memberTrpc,
+          onBootPhase: (phase) => startupTiming.mark(`replica.${phase}`),
           memorySignals: platformMemorySignals,
           broadcastChannelFactory: platformFeedChannel(),
           transcripts: mobileTranscriptDatabases,
@@ -924,10 +929,12 @@ function LiveProvider({ children }: { children: ReactNode }) {
           onDegraded: (message, tone) => setNotice({ message, tone: tone ?? 'warning' }),
         })
         try {
+          startupTiming.mark('replica.record-member.start')
           await recordUserRef.current?.(status.memberId!, {
             syncBoundaryId: status.syncBoundaryId!,
             memberId: status.memberId!,
           })
+          startupTiming.mark('replica.record-member.end')
         } catch (error) {
           await opened.dispose()
           throw error
@@ -949,10 +956,12 @@ function LiveProvider({ children }: { children: ReactNode }) {
           setBootCause(null)
           setBootStalled(false)
         } else if (state.status === 'failed') {
+          startupTiming.mark('replica.boot.error')
           setBootFailure(state.failure)
           setBootCause(state.cause)
           setBootStalled(false)
         } else {
+          if (state.status === 'stalled') startupTiming.mark('replica.boot.stalled')
           setAssembly(null)
           setBootFailure(null)
           setBootCause(null)
@@ -1029,7 +1038,7 @@ function LiveProvider({ children }: { children: ReactNode }) {
   // wordmark shimmering over a boot that was never coming back.
   if (!openedReplica && (bootFailure !== null || bootStalled)) {
     return (
-      <LaunchReadyView>
+      <LaunchReadyView screen="boot-trouble">
         <BootTroubleScreen
           kind={bootFailure !== null ? 'failed' : 'stalled'}
           detail={bootFailure}

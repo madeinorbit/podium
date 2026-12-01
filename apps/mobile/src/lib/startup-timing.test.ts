@@ -1,93 +1,159 @@
-import { expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import { createStartupTiming } from './startup-timing'
 
-function reportLine(lines: string[], prefix: string): string {
-  const line = lines.find((line) => line.startsWith(prefix))
-  if (line === undefined) throw new Error(`Missing ${prefix} report`)
-  return line
-}
+const records = (lines: string[]) =>
+  lines.map((line) => JSON.parse(line.slice('[podium-startup] '.length)))
+
+it('streams complete short records before readiness, without losing early buffered phases', () => {
+  let now = 100
+  const lines: string[] = []
+  const trace = createStartupTiming(() => now)
+  now = 200
+  trace.mark('profile.restore.start')
+  trace.installWriter((line) => lines.push(line))
+  for (let i = 0; i < 80; i++) trace.mark(`long-startup-stage-${i}-with-a-substantial-name`)
+  expect(records(lines).slice(0, 2)).toMatchObject([
+    { version: 2, sequence: 0, name: 'js.entry', atMs: 0 },
+    { sequence: 1, name: 'profile.restore.start', atMs: 100 },
+  ])
+  expect(lines.every((line) => new TextEncoder().encode(line).length < 960)).toBe(true)
+  expect(trace.snapshot().finished).toBe(false)
+})
 
 it.each([
-  false,
   true,
-])('keeps search timing in its own short log when the main report is truncated, expired: %s', (expired) => {
+  false,
+])('joins a usable route and overlay removal once, route first: %s', (routeFirst) => {
   let now = 100
   const lines: string[] = []
   const trace = createStartupTiming(
     () => now,
     (line) => lines.push(line),
   )
-  for (let i = 0; i < 60; i++) trace.mark(`long-startup-stage-${i}-with-a-substantial-name`)
+  trace.context({ platform: 'ios', runtime: 'process-cold', cache: 'restored' })
   now = 200
-  trace.mark('launch.search-budget-start')
-  now = expired ? 700 : 250
-  if (expired) trace.mark('launch.search-expired')
-  trace.mark('launch.search-ready')
+  if (routeFirst) trace.usable('work')
+  else trace.mark('launch.overlay-hidden')
+  expect(records(lines).filter((record) => record.kind === 'usable')).toHaveLength(0)
+  now = 250
+  if (routeFirst) trace.mark('launch.overlay-hidden')
+  else trace.usable('work')
+  expect(records(lines).filter((record) => record.kind === 'usable')).toEqual([
+    expect.objectContaining({
+      screen: 'work',
+      atMs: 150,
+      context: { platform: 'ios', runtime: 'process-cold', cache: 'restored' },
+    }),
+  ])
+  trace.mark('reconnect')
+  trace.usable('work')
+  expect(records(lines).filter((record) => record.kind === 'usable')).toHaveLength(1)
+})
+
+it('does not equate native list appearance or first route layout with a usable Work list', () => {
+  const trace = createStartupTiming(() => 0)
   trace.mark('work.native-list-appear')
+  trace.mark('launch.route-layout')
   trace.mark('launch.overlay-hidden')
-  const main = lines.find((line) => line.startsWith('[podium-startup] '))
-  expect(main?.length).toBeGreaterThan(1018)
-  const search = reportLine(lines, '[podium-startup-search] ')
-  expect(search.length).toBeLessThan(300)
-  const report = JSON.parse(search.replace('[podium-startup-search] ', ''))
-  expect(report.marks['launch.search-budget-start']).toBe(100)
-  expect(report.marks['launch.search-ready']).toBe(expired ? 600 : 150)
-  expect(report.marks['launch.search-expired']).toBe(expired ? 600 : undefined)
-  trace.mark('launch.search-ready')
-  expect(lines.filter((line) => line.startsWith('[podium-startup-search] '))).toHaveLength(1)
+  expect(trace.snapshot().marks).toHaveProperty('launch.first-frame')
+  expect(trace.snapshot().finished).toBe(false)
+  trace.usable('work')
+  expect(trace.snapshot().finished).toBe(true)
 })
 
 it.each([
-  true,
-  false,
-])('logs each record once after native Work and overlay removal, appearance first: %s', (appearanceFirst) => {
-  let now = 100
-  const write = vi.fn()
-  const trace = createStartupTiming(() => now, write)
-  now = 120
-  trace.mark('profile.restore.end')
-  now = 150
-  trace.mark('profile.restore.end')
-  const [first, second] = appearanceFirst
-    ? (['work.native-list-appear', 'launch.overlay-hidden'] as const)
-    : (['launch.overlay-hidden', 'work.native-list-appear'] as const)
-  trace.mark(first)
-  expect(write).not.toHaveBeenCalled()
-  now = 180
-  trace.mark(second)
-  expect(write).toHaveBeenCalledTimes(2)
-  const report = JSON.parse(
-    reportLine(
-      write.mock.calls.map(([line]) => line),
-      '[podium-startup] ',
-    ).replace('[podium-startup] ', ''),
+  'sign-in',
+  'server-setup',
+  'server-unavailable',
+  'boot-trouble',
+] as const)('reports a usable %s without mounting Work', (screen) => {
+  const lines: string[] = []
+  const trace = createStartupTiming(
+    () => 0,
+    (line) => lines.push(line),
   )
-  expect(report.runtimeEntryMs).toBe(100)
-  expect(report.marks['profile.restore.end']).toBe(20)
-  expect(report.marks[second]).toBe(80)
-  trace.mark('reconnect')
-  trace.mark('work.native-list-appear')
-  expect(write).toHaveBeenCalledTimes(2)
+  trace.usable(screen)
+  trace.mark('launch.overlay-hidden')
+  expect(records(lines).find((record) => record.kind === 'usable')?.screen).toBe(screen)
 })
 
-it('preserves async results and failures without logging payloads', async () => {
-  const write = vi.fn()
-  const trace = createStartupTiming(() => 0, write)
-  const result = { secret: 'must not log' }
-  expect(await trace.measure('restore', async () => result)).toBe(result)
+it('keeps failed and retried phases distinct and preserves results without logging payloads', async () => {
+  let now = 0
+  const lines: string[] = []
+  const trace = createStartupTiming(
+    () => now,
+    (line) => lines.push(line),
+  )
   const error = new Error('must not log either')
   await expect(
-    trace.measure('failed', async () => {
+    trace.measure('restore', async () => {
+      now = 20
       throw error
     }),
   ).rejects.toBe(error)
-  trace.mark('work.native-list-appear')
+  const result = { secret: 'must not log' }
+  expect(
+    await trace.measure('restore', async () => {
+      now = 30
+      return result
+    }),
+  ).toBe(result)
+  expect(trace.snapshot().marks).toMatchObject({
+    'restore.start': 0,
+    'restore.error': 20,
+    'restore.2.start': 20,
+    'restore.2.end': 30,
+  })
+  expect(lines.join('\n')).not.toContain('must not log')
+})
+
+it('keeps completion space when bounded diagnostics are full and ignores duplicate marks', () => {
+  const trace = createStartupTiming(() => 0)
+  for (let i = 0; i < 200; i++) trace.mark(`stage.${i}`)
+  trace.mark('stage.0')
+  trace.usable('work')
   trace.mark('launch.overlay-hidden')
-  const report = reportLine(
-    write.mock.calls.map(([line]) => line),
-    '[podium-startup] ',
+  expect(trace.snapshot().finished).toBe(true)
+  expect(Object.keys(trace.snapshot().marks).length).toBeLessThan(170)
+})
+
+it('cannot make application work fail when the diagnostic sink throws', async () => {
+  const trace = createStartupTiming(
+    () => 0,
+    () => {
+      throw new Error('logger failure')
+    },
   )
-  expect(report).toContain('restore.end')
-  expect(report).toContain('failed.error')
-  for (const [line] of write.mock.calls) expect(line).not.toContain('must not log')
+  trace.installWriter(() => {
+    throw new Error('native sink failure')
+  })
+  await expect(trace.measure('restore', async () => 'ok')).resolves.toBe('ok')
+  expect(() => {
+    trace.usable('work')
+    trace.mark('launch.overlay-hidden')
+  }).not.toThrow()
+})
+
+it('separates same-process resumes and waits for a frame plus the current Work readiness', () => {
+  let now = 0
+  let frame: (() => void) | undefined
+  const trace = createStartupTiming(() => now)
+  expect(trace.resume(() => {})).toBeUndefined()
+  trace.usable('work')
+  trace.mark('launch.overlay-hidden')
+  trace.workReady(false)
+  now = 1000
+  const warm = trace.resume((run) => {
+    frame = run
+  })
+  expect(warm?.snapshot().context.runtime).toBe('warm-resume')
+  expect(warm?.snapshot().marks).toHaveProperty('resume.active', 0)
+  now = 1020
+  frame?.()
+  expect(warm?.snapshot().finished).toBe(false)
+  now = 1100
+  trace.workReady(true)
+  expect(warm?.snapshot().finished).toBe(true)
+  expect(warm?.snapshot().marks['launch.first-usable']).toBe(100)
+  expect(trace.snapshot().marks['launch.first-usable']).toBe(0)
 })

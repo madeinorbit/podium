@@ -8,7 +8,7 @@
       "IOS_SYNCHRONOUSLY_UPDATE_UI_PROPS": true
     }
   },
-  "main": "expo-router/entry",
+  "main": "index.js",
   "dependencies": {
     "@podium/mobx-helpers": "workspace:*",
     "@expo-google-fonts/geist": "^0.4.2",

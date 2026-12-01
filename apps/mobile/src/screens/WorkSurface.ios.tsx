@@ -69,6 +69,7 @@ import { Stack, useRouter } from 'expo-router'
 import { type ComponentProps, Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { StyleSheet, useWindowDimensions, View } from 'react-native'
 import { useMobilePoolProjection } from '../client/mobile-pool'
+import { useStartupWorkReady } from '../client/startup-work-ready'
 import { UPDATING_SUBTITLE, useWorkspaceRefreshSubtitle } from '../client/workspace-refresh'
 import { ContextMenu } from '../components/ContextMenu.ios'
 import { IssueRowMenuItems } from '../components/IssueRowMenuItems.ios'
@@ -143,6 +144,7 @@ export const WorkSurface = observer(function WorkSurface(props: WorkSurfaceProps
   const router = useRouter()
   const unreadNotices = useUnreadNotices()
   const searchLaunch = useSearchLaunchTransition()
+  const startup = useStartupWorkReady(props.startupReady === true)
   const quiet = phone.quietSections
   const sections = (
     phone.quietExpanded && quiet.length ? [...phone.activeSections, ...quiet] : phone.activeSections
@@ -239,7 +241,8 @@ export const WorkSurface = observer(function WorkSurface(props: WorkSurfaceProps
               refreshable(props.refresh.onRefresh),
               accessibilityIdentifier('work-list'),
               listSearchStartsHidden(searchLaunch),
-              onAppear(() => startupTiming.mark('work.native-list-appear')),
+              onAppear(startup.onAppear),
+              onDisappear(startup.onDisappear),
             ]}
           >
             <Section>

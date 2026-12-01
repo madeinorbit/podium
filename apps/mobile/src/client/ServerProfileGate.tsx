@@ -491,7 +491,9 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
         !initialNativePairingConsumed && !initialNativeUrlConsumed.current
       initialNativeUrlConsumed.current = true
       const initialUrlGeneration = startupLinkGeneration.current
-      const resolvedInitialUrl = shouldReadInitialUrl ? await readInitialAppUrl() : null
+      const resolvedInitialUrl = shouldReadInitialUrl
+        ? await startupTiming.measure('profile.initial-url', readInitialAppUrl)
+        : null
       startupTiming.mark('profile.initial-url.end')
       if (!alive) return
       // A live Linking event that arrived while the cold URL was pending is
@@ -555,22 +557,28 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
       // A restart must not observe the transient half of an older queued
       // activation write. The older owner restores its saved state before this
       // read is allowed to choose any profile or release any credential.
-      await profileWrites.run(() =>
-        drainProfileCleanups({
-          profiles: mobileServerProfiles,
-          credentials: mobileAccountCredentials,
-          erasePrincipal: mobileAccountEraser.erase,
-        }),
+      await startupTiming.measure('profile.cleanup', () =>
+        profileWrites.run(() =>
+          drainProfileCleanups({
+            profiles: mobileServerProfiles,
+            credentials: mobileAccountCredentials,
+            erasePrincipal: mobileAccountEraser.erase,
+          }),
+        ),
       )
       startupTiming.mark('profile.cleanup.end')
-      const stored = await profileWrites.run(() => loadServerProfiles())
+      const stored = await startupTiming.measure('profile.storage', () =>
+        profileWrites.run(() => loadServerProfiles()),
+      )
       startupTiming.mark('profile.storage.end')
       // Pairing can finish while cold startup is still draining. Keep orphan
       // cleanup in the same order as every credential read/write so a purge
       // based on the older profile snapshot cannot erase the newly paired
       // profile's bearer or registry entry.
-      await credentialWrites.run(() =>
-        purgeOrphanedProfileCredentials(stored.profiles.map((row) => row.id)),
+      await startupTiming.measure('profile.credentials-purge', () =>
+        credentialWrites.run(() =>
+          purgeOrphanedProfileCredentials(stored.profiles.map((row) => row.id)),
+        ),
       )
       startupTiming.mark('profile.credentials-purge.end')
       if (!alive || setupOwnsStartup.current) return
@@ -715,16 +723,19 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
         setReady(true)
         return
       }
-    })().catch((error) => {
-      if (alive) {
-        setActivationFailure({
-          title: 'Could not open this server',
-          detail: error instanceof Error ? error.message : String(error),
-        })
-        setCredentialReleased(false)
-        setReady(true)
-      }
-    })
+    })()
+      .catch((error) => {
+        startupTiming.mark('profile.restore.error')
+        if (alive) {
+          setActivationFailure({
+            title: 'Could not open this server',
+            detail: error instanceof Error ? error.message : String(error),
+          })
+          setCredentialReleased(false)
+          setReady(true)
+        }
+      })
+      .finally(() => startupTiming.mark('profile.restore.settled'))
     const subscription = subscribeAppUrls(handleLink)
     return () => {
       alive = false
@@ -1507,9 +1518,13 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
 
   // A newer pairing link must be able to replace and cancel a withheld cold
   // handoff even while the older profile write is still draining.
+  if (ready) {
+    startupTiming.mark('profile.ready')
+    startupTiming.context({ activation })
+  }
   if (membershipRefusal) {
     return (
-      <LaunchReadyView>
+      <LaunchReadyView screen="membership-denied">
         <MembershipDeniedView
           reason={membershipRefusal.reason}
           workspaceId={membershipRefusal.workspaceId}
@@ -1522,7 +1537,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
   if (!ready && !setupOpen) return null
   if (activationFailure && !setupOpen) {
     return (
-      <LaunchReadyView>
+      <LaunchReadyView screen="server-unavailable">
         <HandoffStatus text={handoffStatus} />
         <ActivationFailureView
           failure={activationFailure}
@@ -1585,7 +1600,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
   }
   const setup =
     !profile || !config || setupOpen ? (
-      <LaunchReadyView>
+      <LaunchReadyView screen="server-setup">
         <HandoffStatus text={handoffStatus} />
         <PairingSetup
           incoming={incoming}

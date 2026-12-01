@@ -228,6 +228,7 @@ const PoolWorkScreen = observer(function PoolWorkScreen() {
         refresh={refresh}
         bottomInset={bottomInset}
         loading={booting}
+        startupReady={!booting}
         notices={
           <>
             <StorageNoticeAlert />
