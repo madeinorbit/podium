@@ -212,7 +212,7 @@ describe('session live topics (POD-6764)', () => {
         sample,
         occupancy: {
           basis: 'last-request',
-          usedTokens: { value: 13_000, accuracy: 'exact', source: 'latest main request' },
+          usedTokens: { value: 13_000, accuracy: 'reported', source: 'latest main request' },
         },
       },
     }
