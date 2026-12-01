@@ -1752,6 +1752,7 @@ function PairingSetup({
   const [claim, setClaim] = useState<PairingClaim | null>(null)
   const [error, setError] = useState<string | null>(initialError?.message ?? null)
   const [offlineCandidate, setOfflineCandidate] = useState<string | null>(null)
+  const manualSubmitInFlight = useRef(false)
   const connectInFlight = useRef(false)
 
   const returnToWelcome = () => {
@@ -1863,7 +1864,7 @@ function PairingSetup({
     try {
       const parsed = parsePairingLink(raw)
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {})
-      void check(parsed.envelope.serverUrl, parsed.envelope)
+      return check(parsed.envelope.serverUrl, parsed.envelope)
     } catch (cause) {
       // Open mode's QR is intentionally URL-only: no secret, claim, approval,
       // or envelope is meaningful when network reachability already grants the
@@ -1881,11 +1882,30 @@ function PairingSetup({
           throw cause
         }
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {})
-        void check(url.origin, null)
+        return check(url.origin, null)
       } catch {
         setError(cause instanceof Error ? cause.message : String(cause))
         setStep(failedStep)
       }
+    }
+  }
+
+  const submitManual = async () => {
+    if (step !== 'manual' || manualSubmitInFlight.current) return
+    manualSubmitInFlight.current = true
+    try {
+      const value = manual.trim()
+      // A pasted pairing link (podium://pair…, …/mobile#pair=…) takes
+      // the same path as a scanned code instead of the origin check.
+      if (isPastedPairingLink(value)) {
+        await scan(value, 'manual')
+      } else {
+        await check(normalizeManualServer(value), null)
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      manualSubmitInFlight.current = false
     }
   }
 
@@ -1964,29 +1984,15 @@ function PairingSetup({
               style={styles.urlInput}
               value={manual}
               onChangeText={setManual}
+              onSubmitEditing={submitManual}
               placeholder="https://podium.example"
               placeholderTextColor={color.textMicro}
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="url"
+              returnKeyType="go"
             />
-            <PrimaryButton
-              label="Check server"
-              onPress={() => {
-                const value = manual.trim()
-                // A pasted pairing link (podium://pair…, …/mobile#pair=…) takes
-                // the same path as a scanned code instead of the origin check.
-                if (isPastedPairingLink(value)) {
-                  scan(value, 'manual')
-                  return
-                }
-                try {
-                  void check(normalizeManualServer(value), null)
-                } catch (cause) {
-                  setError(cause instanceof Error ? cause.message : String(cause))
-                }
-              }}
-            />
+            <PrimaryButton label="Check server" onPress={submitManual} />
             <SecondaryButton label="Back" onPress={returnToWelcome} />
           </>
         ) : null}

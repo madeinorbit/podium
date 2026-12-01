@@ -8,7 +8,7 @@ import { CLIENT_WIRE_VERSION } from '@podium/protocol'
 import type { SqlDatabaseLike } from '@podium/sync/adapters/mobile-sqlite'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Component, type ReactNode } from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { passwordCapabilities } from '../test-support/auth-capabilities'
 
 const device = vi.hoisted(() => ({
@@ -48,11 +48,13 @@ vi.mock('react-native', async (importOriginal) => {
     TextInput: ({
       accessibilityLabel,
       onChangeText,
+      onSubmitEditing,
       placeholder,
       value,
     }: {
       accessibilityLabel?: string
       onChangeText?(value: string): void
+      onSubmitEditing?(): void
       placeholder?: string
       value?: string
     }) => (
@@ -61,6 +63,9 @@ vi.mock('react-native', async (importOriginal) => {
         placeholder={placeholder}
         value={value}
         onChange={(event) => onChangeText?.(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') onSubmitEditing?.()
+        }}
       />
     ),
   }
@@ -171,6 +176,7 @@ beforeEach(() => {
   device.database = join(directory, 'replica.db')
   device.metadata.clear()
   device.keychain.clear()
+  device.protected = false
   device.failures.length = 0
   device.runtimes.clear()
   resetInitialNativeLinkConsumptionForTests()
@@ -215,8 +221,124 @@ afterEach(async () => {
   cleanup()
   await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
   setActiveServerRuntime(undefined, null)
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   rmSync(directory, { recursive: true, force: true })
+})
+
+describe.each(['button', 'Return'] as const)('manual server submission with %s', (action) => {
+  async function enterAddress(value: string) {
+    render(
+      <ServerProfileGate>
+        <div>Connected</div>
+      </ServerProfileGate>,
+    )
+    fireEvent.click(await screen.findByLabelText('Enter server address'))
+    const input = screen.getByPlaceholderText('https://podium.example')
+    fireEvent.change(input, { target: { value } })
+    const button = screen.getByRole('button', { name: 'Check server' })
+    return () => {
+      if (action === 'Return') fireEvent.keyDown(input, { key: 'Enter' })
+      else fireEvent.click(button)
+    }
+  }
+
+  it('checks a normalized address once while pending, then shows connection confirmation', async () => {
+    let finishVersion!: (response: Response) => void
+    const version = new Promise<Response>((resolve) => {
+      finishVersion = resolve
+    })
+    const serve = globalThis.fetch
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation((input, init) =>
+        new URL(String(input)).pathname === '/version' ? version : serve(input, init),
+      )
+    const submit = await enterAddress(' https://first.example/ ')
+
+    // Both actions can arrive again before React replaces the address controls.
+    act(() => {
+      submit()
+      submit()
+    })
+
+    expect(screen.getByText('Checking server and transport…')).toBeTruthy()
+    expect(screen.queryByPlaceholderText('https://podium.example')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Check server' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull()
+    expect(fetch.mock.calls.map(([url]) => String(url)).sort()).toEqual([
+      'https://first.example/auth/status',
+      'https://first.example/version',
+    ])
+
+    await act(async () => {
+      finishVersion(
+        Response.json({
+          wireVersion: CLIENT_WIRE_VERSION,
+          minSupportedVersion: CLIENT_WIRE_VERSION,
+          instanceId: 'fresh-server',
+        }),
+      )
+    })
+    expect(await screen.findByRole('button', { name: 'Connect' })).toBeTruthy()
+    expect(screen.getByText('https://first.example')).toBeTruthy()
+    expect(screen.queryByText('Checking server and transport…')).toBeNull()
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('preserves the address after a failed check and allows another submission', async () => {
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValueOnce(new Error('Server unreachable'))
+    const value = 'https://first.example'
+    const submit = await enterAddress(value)
+    submit()
+
+    expect(await screen.findByText(/Secure connection failed/)).toBeTruthy()
+    expect((screen.getByPlaceholderText('https://podium.example') as HTMLInputElement).value).toBe(
+      value,
+    )
+    expect(fetch).toHaveBeenCalledTimes(2)
+
+    if (action === 'Return') {
+      fireEvent.keyDown(screen.getByPlaceholderText('https://podium.example'), { key: 'Enter' })
+    } else {
+      fireEvent.click(screen.getByRole('button', { name: 'Check server' }))
+    }
+    expect(await screen.findByRole('button', { name: 'Connect' })).toBeTruthy()
+    expect(screen.queryByText(/Secure connection failed/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save for later' })).toBeNull()
+    expect(fetch).toHaveBeenCalledTimes(4)
+  })
+
+  it.each([
+    ['', 'Enter a full server address'],
+    ['not a URL', 'Enter a full server address'],
+    ['https://first.example/path', 'Enter the server origin only'],
+  ])('keeps invalid input %j editable without checking a server', async (value, message) => {
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    const submit = await enterAddress(value)
+    submit()
+
+    expect(await screen.findByText(new RegExp(message))).toBeTruthy()
+    expect((screen.getByPlaceholderText('https://podium.example') as HTMLInputElement).value).toBe(
+      value,
+    )
+    expect(screen.getByRole('button', { name: 'Check server' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByPlaceholderText('https://podium.example'), {
+      target: { value: 'https://first.example' },
+    })
+    if (action === 'Return') {
+      fireEvent.keyDown(screen.getByPlaceholderText('https://podium.example'), { key: 'Enter' })
+    } else {
+      fireEvent.click(screen.getByRole('button', { name: 'Check server' }))
+    }
+    expect(await screen.findByRole('button', { name: 'Connect' })).toBeTruthy()
+    expect(screen.queryByText(new RegExp(message))).toBeNull()
+  })
 })
 
 it.each([

@@ -63,11 +63,13 @@ vi.mock('react-native', async (importOriginal) => {
     TextInput: ({
       accessibilityLabel,
       onChangeText,
+      onSubmitEditing,
       placeholder,
       value,
     }: {
       accessibilityLabel?: string
       onChangeText?(value: string): void
+      onSubmitEditing?(): void
       placeholder?: string
       value?: string
     }) => (
@@ -76,6 +78,9 @@ vi.mock('react-native', async (importOriginal) => {
         placeholder={placeholder}
         value={value}
         onChange={(event) => onChangeText?.(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') onSubmitEditing?.()
+        }}
       />
     ),
   }
@@ -305,15 +310,13 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ server: 'https://cloud.example', token: 'cloud-token' })
   seams.hostedCancel.mockReset().mockResolvedValue(undefined)
-  seams.authStatus
-    .mockReset()
-    .mockResolvedValue({
-      authed: true,
-      needsAuth: true,
-      userId: 'user:cloud',
-      capabilities: passwordCapabilities,
-      prompt: 'password',
-    })
+  seams.authStatus.mockReset().mockResolvedValue({
+    authed: true,
+    needsAuth: true,
+    userId: 'user:cloud',
+    capabilities: passwordCapabilities,
+    prompt: 'password',
+  })
   seams.alert.mockReset()
   seams.announce.mockReset()
   seams.getInitialUrl.mockReset()
@@ -1919,7 +1922,18 @@ it('ignores duplicate OS delivery after a hosted callback succeeds', async () =>
   expect(screen.queryByText('Welcome to Podium')).toBeNull()
 })
 
-describe('pairing links typed into the address field', () => {
+describe.each([
+  'button',
+  'Return',
+] as const)('pairing links in the address field with %s', (action) => {
+  function submit() {
+    if (action === 'Return') {
+      fireEvent.keyDown(screen.getByPlaceholderText('https://podium.example'), { key: 'Enter' })
+    } else {
+      fireEvent.click(screen.getByLabelText('Check server'))
+    }
+  }
+
   async function openManualEntry() {
     seams.durableProfiles = { activeProfileId: null, profiles: [] }
     render(
@@ -1932,18 +1946,28 @@ describe('pairing links typed into the address field', () => {
 
   it('pairs from a pasted pairing link instead of refusing it as a non-origin', async () => {
     await openManualEntry()
+    let finishCheck!: (result: ReturnType<typeof successfulPreflight>) => void
+    seams.preflight.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishCheck = resolve
+        }),
+    )
     const pasted = `https://pair.example/mobile#pair=${PAIRING_SECRET}`
     fireEvent.change(screen.getByPlaceholderText('https://podium.example'), {
       target: { value: ` ${pasted} ` },
     })
-    fireEvent.click(screen.getByLabelText('Check server'))
-    await waitFor(() =>
-      expect(seams.preflight.mock.calls.map(([origin]) => origin)).toContain(
-        'https://pair.example',
-      ),
-    )
+    act(() => {
+      submit()
+      submit()
+    })
+    expect(seams.preflight).toHaveBeenCalledExactlyOnceWith('https://pair.example', undefined)
     expect(seams.parsePairing).toHaveBeenCalledWith(pasted)
+    expect(seams.parsePairing).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('Checking server and transport…')).toBeTruthy()
     expect(screen.queryByText(/origin only/)).toBeNull()
+    await act(async () => finishCheck(successfulPreflight('https://pair.example')))
+    expect(await screen.findByRole('button', { name: 'Request approval' })).toBeTruthy()
   })
 
   it('shows why a pasted link is invalid and stays on the address step', async () => {
@@ -1954,10 +1978,14 @@ describe('pairing links typed into the address field', () => {
     fireEvent.change(screen.getByPlaceholderText('https://podium.example'), {
       target: { value: PAIRING_LINK },
     })
-    fireEvent.click(screen.getByLabelText('Check server'))
+    submit()
     expect(await screen.findByText(/This pairing code has expired/)).toBeTruthy()
     expect(screen.getByPlaceholderText('https://podium.example')).toBeTruthy()
     expect(seams.preflight).not.toHaveBeenCalled()
+
+    submit()
+    expect(await screen.findByRole('button', { name: 'Request approval' })).toBeTruthy()
+    expect(screen.queryByText(/This pairing code has expired/)).toBeNull()
   })
 })
 
