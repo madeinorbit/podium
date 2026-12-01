@@ -170,14 +170,13 @@ describe('the downgrade refusal', () => {
     }
   })
 
-  it('stops the daemon at start-up when the switch is on', () => {
+  it('stops the daemon at start-up', () => {
     const dir = tempDir('daemon-mig-')
     openAndClose(dir, { migrations: [...BASE, STEP_B] })
     expect(() =>
       openDaemonDatabaseAtStart({
         dir,
         guard: heldGuard(),
-        env: { PODIUM_DAEMON_DB: '1' },
         daemonVersion: '0.9.0-test',
       }),
     ).toThrow(/daemon 0\.9\.0-test does not define/)

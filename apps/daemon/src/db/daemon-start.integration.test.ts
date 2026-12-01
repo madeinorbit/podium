@@ -1,6 +1,6 @@
 /**
- * The daemon database at daemon start-up (POD-7685): the PODIUM_DAEMON_DB switch, the open
- * before the other stores, the close at shutdown, and the fatal error when the open fails.
+ * The daemon database at daemon start-up (POD-7685): always opened since POD-7687, before the
+ * other stores, closed at shutdown, and a fatal error when the open fails.
  */
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -12,12 +12,7 @@ import { acquireStateRootLock } from '@podium/runtime/instance-guard'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WebSocketServer } from 'ws'
 import { startDaemon } from '../daemon'
-import {
-  DAEMON_DATABASE_SWITCH,
-  daemonDatabaseIdentity,
-  daemonDatabasePath,
-  openDaemonDatabase,
-} from '.'
+import { daemonDatabaseIdentity, daemonDatabasePath, openDaemonDatabase } from '.'
 
 const cleanups: (() => void | Promise<void>)[] = []
 afterEach(async () => {
@@ -28,16 +23,6 @@ function tempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix))
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
   return dir
-}
-
-function withSwitch(value: string | undefined): void {
-  const before = process.env[DAEMON_DATABASE_SWITCH]
-  if (value === undefined) delete process.env[DAEMON_DATABASE_SWITCH]
-  else process.env[DAEMON_DATABASE_SWITCH] = value
-  cleanups.push(() => {
-    if (before === undefined) delete process.env[DAEMON_DATABASE_SWITCH]
-    else process.env[DAEMON_DATABASE_SWITCH] = before
-  })
 }
 
 describe('startDaemon and the daemon database', () => {
@@ -75,31 +60,13 @@ describe('startDaemon and the daemon database', () => {
       discovery: { background: false, cachePath: ':memory:' },
     })
 
-  it('creates no daemon.db with the switch at 0', async () => {
-    withSwitch('0')
-    const runtimeDir = tempDir('daemon-db-start-')
-    const daemon = await start(runtimeDir)
-    await daemon.close()
-    expect(existsSync(daemonDatabasePath(runtimeDir))).toBe(false)
-    expect(readdirSync(runtimeDir).filter((name) => name.startsWith('daemon.db'))).toEqual([])
-  })
-
-  it('opens <runtimeDir>/daemon.db with the switch unset (on by default, POD-7690)', async () => {
-    withSwitch(undefined)
-    const runtimeDir = tempDir('daemon-db-start-')
-    const daemon = await start(runtimeDir)
-    expect(existsSync(daemonDatabasePath(runtimeDir))).toBe(true)
-    await daemon.close()
-    // A database being created has nothing to keep: no snapshot.
-    expect(readdirSync(runtimeDir).filter((name) => name.includes('.backup-'))).toEqual([])
-  })
-
-  it('opens <runtimeDir>/daemon.db with the switch on, and closes it at shutdown', async () => {
-    withSwitch('1')
+  it('opens <runtimeDir>/daemon.db, and closes it at shutdown', async () => {
     const runtimeDir = tempDir('daemon-db-start-')
     const daemon = await start(runtimeDir)
     const path = daemonDatabasePath(runtimeDir)
     expect(existsSync(path)).toBe(true)
+    // A database being created has nothing to keep: no snapshot.
+    expect(readdirSync(runtimeDir).filter((name) => name.includes('.backup-'))).toEqual([])
     if (process.platform !== 'win32') expect(statSync(path).mode & 0o777).toBe(0o600)
     // Open while the daemon runs: its write-ahead log exists.
     expect(existsSync(`${path}-wal`)).toBe(true)
@@ -119,7 +86,6 @@ describe('startDaemon and the daemon database', () => {
   })
 
   it('stops before any other store is created when the open fails', async () => {
-    withSwitch('1')
     const runtimeDir = tempDir('daemon-db-start-')
     writeFileSync(daemonDatabasePath(runtimeDir), 'not a database. '.repeat(500))
     await expect(start(runtimeDir)).rejects.toThrow(
@@ -128,7 +94,6 @@ describe('startDaemon and the daemon database', () => {
     // Nothing but the file it could not open: no outbox, no journal, no socket.
     expect(readdirSync(runtimeDir)).toEqual(['daemon.db'])
     // And the guard was given back: a daemon can start on this state root again.
-    withSwitch('0')
     const daemon = await start(tempDir('daemon-db-start-'))
     await daemon.close()
   })
@@ -154,7 +119,6 @@ describe('the daemon process with an unopenable database', () => {
           ...process.env,
           HOME: home,
           PODIUM_STATE_DIR: join(home, '.podium'),
-          [DAEMON_DATABASE_SWITCH]: '1',
           // As under a systemd unit: one JSON record per line on stdout.
           PODIUM_LOGGING_MODE: 'systemd',
         },

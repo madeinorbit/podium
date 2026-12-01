@@ -72,6 +72,10 @@ const PRAGMAS: readonly string[] = [
 
 const BUSY_TIMEOUT = 'PRAGMA busy_timeout = 5000'
 
+/** One commit that does not wait for the disk, then back to {@link PRAGMAS}' FULL. */
+const RELAXED_COMMIT = 'PRAGMA synchronous = NORMAL'
+const DURABLE_COMMIT = 'PRAGMA synchronous = FULL'
+
 /**
  * The `client` slot of drizzle's bun-sqlite config, named off drizzle's own signature: the
  * daemon's typecheck has no @types/bun, so `bun:sqlite`'s `Database` cannot be named here.
@@ -229,7 +233,7 @@ export function openDaemonDatabase(opts: OpenDaemonDatabaseOptions): DaemonDatab
         { path, applied: pending, ms, limitMs: SLOW_MIGRATION_MS },
       )
     }
-    const handle = createHandle(path, { sql, orm })
+    const handle = createHandle(path, sql, orm)
     ensureDatabaseIdentity(handle, (opts.now ?? Date.now)())
     return handle
   } catch (error) {
@@ -265,11 +269,16 @@ function isThenable(value: unknown): boolean {
   )
 }
 
-function createHandle(path: string, connection: DaemonConnection): DaemonDatabase {
-  const { sql } = connection
+function createHandle(
+  path: string,
+  sql: SqlDatabase,
+  orm: DaemonConnection['orm'],
+): DaemonDatabase {
   let depth = 0
   /** The first error a nested call threw inside the current outermost transaction. */
   let nestedFailure: { error: unknown } | undefined
+  /** What runs once the current outermost transaction commits. */
+  let onCommit: (() => void)[] = []
   let closed = false
 
   const runNested = <T>(fn: () => T): T => {
@@ -294,7 +303,9 @@ function createHandle(path: string, connection: DaemonConnection): DaemonDatabas
       sql.exec('BEGIN IMMEDIATE')
       depth = 1
       nestedFailure = undefined
+      onCommit = []
       let result: T
+      let committed: (() => void)[]
       try {
         result = fn()
         if (isThenable(result)) throw asyncTransactionError()
@@ -308,7 +319,10 @@ function createHandle(path: string, connection: DaemonConnection): DaemonDatabas
       } finally {
         depth = 0
         nestedFailure = undefined
+        committed = onCommit
+        onCommit = []
       }
+      for (const fn of committed) fn()
       return result
     },
     close(): void {
@@ -324,7 +338,24 @@ function createHandle(path: string, connection: DaemonConnection): DaemonDatabas
       }
     },
   }
-  registerConnection(handle, connection)
+  registerConnection(handle, {
+    sql,
+    orm,
+    afterCommit(fn) {
+      if (depth > 0) onCommit.push(fn)
+      else fn()
+    },
+    relaxedTransaction<T>(fn: () => T): T {
+      // SQLite refuses to change `synchronous` inside a transaction; the outer one decides.
+      if (depth > 0) return handle.transaction(fn)
+      sql.exec(RELAXED_COMMIT)
+      try {
+        return handle.transaction(fn)
+      } finally {
+        sql.exec(DURABLE_COMMIT)
+      }
+    },
+  })
   return handle
 }
 

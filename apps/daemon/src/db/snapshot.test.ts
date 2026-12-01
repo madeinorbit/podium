@@ -138,10 +138,9 @@ describe('the snapshot before a daemon database migration', () => {
     const db = openDaemonDatabaseAtStart({
       dir,
       guard: heldGuard(),
-      env: {},
       migrations: [...BASE, step(1)],
     })
-    db?.close()
+    db.close()
     const snapshots = daemonSnapshotPaths(daemonDatabasePath(dir))
     expect(snapshots).toHaveLength(1)
     expect(readDaemonAppliedMigrations(snapshots[0]!)).toEqual(names(BASE))

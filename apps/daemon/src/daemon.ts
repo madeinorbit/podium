@@ -8,10 +8,11 @@ import { captureDaemonBootBuild } from './build-report'
 import { createDaemonConnection, type DaemonConnection } from './connection-state'
 import { disarmExitSeam } from './convergence'
 import type { DaemonOptions } from './daemon-options'
-import { type DaemonDatabase, openDaemonDatabaseAtStart } from './db'
+import { type DaemonDatabase, openDaemonDatabaseAtStart, openReportStore } from './db'
 import { createDetachedRestart, waitForDetachedRestartParent } from './detached-restart'
 import { createDaemonHostRuntime } from './host-runtime'
 import { bootstrapDaemonInstance } from './instance-bootstrap'
+import { importLegacyReportFiles } from './legacy-report-files'
 import { plainRemoteServerWarning } from './link-warning'
 import type { PortableStateControl } from './portable-state-fence'
 import { createQueueDrainOutbox } from './queue-drain-outbox'
@@ -133,27 +134,34 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     acquireGuards: true,
   })
   let connection: DaemonConnection | undefined
-  // THE DAEMON DATABASE (POD-7685), on unless PODIUM_DAEMON_DB=0 (POD-7690). A start with pending
-  // migrations snapshots the file first and migrates nothing when it cannot. Opened
-  // before any other store so a store that moves onto it finds it ready; closed after the last
-  // store that could use it. With the switch on, a failure to open stops the daemon: its error
-  // names the file and the cause, and start-up rejects, which the entry points turn into a
-  // non-zero exit.
+  // THE DAEMON DATABASE (POD-7685), always open since POD-7687: the reports waiting for the
+  // server's confirmation live in it. A start with pending migrations snapshots the file first
+  // and migrates nothing when it cannot (POD-7690). Opened before any other store so a store that
+  // moves onto it finds it ready; closed after the last store that could use it. A failure to
+  // open, or an old report file that cannot be read, stops the daemon: the error names the file
+  // and the cause, and start-up rejects, which the entry points turn into a non-zero exit.
   let database: DaemonDatabase | undefined
+  let reportStore: ReturnType<typeof openReportStore>
   try {
     database = openDaemonDatabaseAtStart({
       dir: instance.runtimeDir,
       guard: instance.stateRootGuard,
       ...(build.appVersion ? { daemonVersion: build.appVersion } : {}),
     })
+    log.info('daemon database open', { path: database.path })
+    reportStore = openReportStore(database)
+    importLegacyReportFiles(reportStore, instance.runtimeDir)
   } catch (error) {
-    instance.releaseGuards()
+    try {
+      database?.close()
+    } finally {
+      instance.releaseGuards()
+    }
     throw error
   }
-  if (database) log.info('daemon database open', { path: database.path })
   /** Close the database, then give up the guard that made this process its only writer. */
   const closeDatabaseAndReleaseGuards = (): void => {
-    machineSettings?.close()
+    machineSettings.close()
     const open = database
     database = undefined
     try {
@@ -164,15 +172,14 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   }
   // SETTINGS HELD BY THE DAEMON (POD-7689), on the database. Features register their handlers
   // while the host runtime is built; `start` then applies what is pending, link or no link.
-  const machineSettings = database
-    ? createDaemonSettings({
-        database,
-        send: (message) => connection?.send(message),
-        canSend: () => connection?.acceptsMachineSettings() ?? false,
-      })
-    : undefined
-  const queueDrainOutbox = createQueueDrainOutbox(instance.runtimeDir)
-  const runtimeEventOutbox = createRuntimeEventOutbox(instance.runtimeDir)
+  // The database is always open since POD-7687, so the daemon always holds its settings.
+  const machineSettings = createDaemonSettings({
+    database: reportStore.db,
+    send: (message) => connection?.send(message),
+    canSend: () => connection?.acceptsMachineSettings() ?? false,
+  })
+  const queueDrainOutbox = createQueueDrainOutbox(reportStore)
+  const runtimeEventOutbox = createRuntimeEventOutbox(reportStore)
   const host = await createDaemonHostRuntime({
     options,
     instance,
@@ -199,7 +206,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     picturesAccepted: () => connection?.acceptsPictures() ?? false,
     topicsAccepted: () => connection?.acceptsTopics() ?? false,
     retryHandshake: () => connection?.retryHandshake(),
-    ...(machineSettings ? { machineSettings } : {}),
+    machineSettings,
     acknowledgeQueueDrainReport: (reportId) => {
       if (connection) connection.acknowledgeQueueDrainReport(reportId)
       else queueDrainOutbox.acknowledge(reportId)
@@ -239,7 +246,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     closeDatabaseAndReleaseGuards()
     throw error
   })
-  machineSettings?.start()
+  machineSettings.start()
   connection = createDaemonConnection({
     options: {
       ...options,
@@ -262,10 +269,10 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       const booted = host.connected(owners, confirmations)
       // After every connect, the whole list (POD-7689): the server sends what is newer or
       // missing, and drops what no longer exists.
-      machineSettings?.linkUp()
+      machineSettings.linkUp()
       return booted
     },
-    holdsSettings: machineSettings !== undefined,
+    holdsSettings: true,
     onLinkLost: host.linkLost,
     bindingSessionIds: host.bindingSessionIds,
     onTerminal: async () => {
@@ -316,7 +323,6 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       try {
         await host.close(closeOpts)
         await connection?.close()
-        // Finish a background compaction and commit pending ACKs before exit.
         runtimeEventOutbox.close()
       } finally {
         // The database closes after the last store that could use it.

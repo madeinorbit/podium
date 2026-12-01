@@ -28,6 +28,7 @@ import { buildReport } from './build-report'
 import { createDaemonConnection, type DaemonConnection } from './connection-state'
 import type { DaemonContext } from './control/context'
 import { dispatchControlMessage } from './control/registry'
+import { releaseTestReportStores, testReportStore } from './fixtures/report-store'
 import { createQueueDrainOutbox } from './queue-drain-outbox'
 import { daemonRuntimeHost } from './runtime/host'
 import { createRuntimeEventOutbox } from './runtime-event-outbox'
@@ -47,6 +48,7 @@ const temp = (): string => {
 }
 
 afterEach(() => {
+  releaseTestReportStores()
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
@@ -97,7 +99,7 @@ describe('queue-drain abandonment across a daemon disconnect', () => {
     // The host machine must be enrolled for agent execution, or no session can
     // be placed on it ("no assigned and available daemon").
     await assignHostMachine(registry.sessionStore)
-    const outbox = createQueueDrainOutbox(temp())
+    const outbox = createQueueDrainOutbox(testReportStore(temp()))
     const sockets = [new FakeSocket(), new FakeSocket()]
     let socketIndex = 0
     let activeSocket: FakeSocket | undefined
@@ -134,7 +136,7 @@ describe('queue-drain abandonment across a daemon disconnect', () => {
         machineId,
         identity: { token: 'machine-token' },
         queueDrainOutbox: outbox,
-        runtimeEventOutbox: createRuntimeEventOutbox(temp()),
+        runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
         receiveApplicationFrame: (raw) => {
           const message = parseControlMessage(raw.toString())
           if (message.type === 'runtimeQueueDrainAbandonedAck') {

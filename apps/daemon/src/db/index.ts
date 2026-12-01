@@ -27,6 +27,14 @@ export {
   SLOW_MIGRATION_MS,
 } from './open'
 export {
+  type DeliveryRecordRow,
+  type DurableMessage,
+  isDiskFull,
+  openReportStore,
+  type ReportStore,
+  type StoredReport,
+} from './reports'
+export {
   confirmDaemonSettings,
   type DaemonSettingId,
   type DaemonSettingRow,
@@ -44,4 +52,4 @@ export {
   partialDaemonSnapshotPaths,
   snapshotDaemonDatabase,
 } from './snapshot'
-export { DAEMON_DATABASE_SWITCH, daemonDatabaseEnabled, openDaemonDatabaseAtStart } from './switch'
+export { openDaemonDatabaseAtStart } from './start'

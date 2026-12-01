@@ -40,6 +40,7 @@ import type { RawData } from 'ws'
 import { buildReport } from './build-report'
 import { createDaemonConnection, describeSocketError } from './connection-state'
 import type { DaemonOptions, ReconnectTimers } from './daemon-options'
+import { releaseTestReportStores, testReportStore } from './fixtures/report-store'
 import { loadIdentity } from './identity'
 import { createQueueDrainOutbox } from './queue-drain-outbox'
 import { createRuntimeEventOutbox } from './runtime-event-outbox'
@@ -47,6 +48,7 @@ import { createRuntimeEventOutbox } from './runtime-event-outbox'
 const roots: string[] = []
 const MACHINE_ID = asMachineId('11111111-1111-4111-8111-111111111111')
 afterEach(() => {
+  releaseTestReportStores()
   vi.unstubAllEnvs()
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
@@ -94,8 +96,8 @@ function connection(
     identity,
     receiveApplicationFrame: vi.fn(),
     sendApplicationFrame: vi.fn(() => true),
-    queueDrainOutbox: createQueueDrainOutbox(temp()),
-    runtimeEventOutbox: createRuntimeEventOutbox(temp()),
+    queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
+    runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
     onConnected: vi.fn(),
     onTerminal: vi.fn(),
   })
@@ -123,8 +125,8 @@ describe('startup admission ownership', () => {
       identity,
       receiveApplicationFrame: receive,
       sendApplicationFrame: vi.fn(() => true),
-      queueDrainOutbox: createQueueDrainOutbox(temp()),
-      runtimeEventOutbox: createRuntimeEventOutbox(temp()),
+      queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
+      runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
       onConnected: () => {
         order.push('application')
       },
@@ -232,8 +234,8 @@ describe('daemon connection credential state machine', () => {
       sendApplicationFrame: vi.fn(),
       onConnected: vi.fn(),
       onTerminal: vi.fn(),
-      queueDrainOutbox: createQueueDrainOutbox(temp()),
-      runtimeEventOutbox: createRuntimeEventOutbox(temp()),
+      queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
+      runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
     })
 
     await state.start()
@@ -269,8 +271,8 @@ describe('daemon connection credential state machine', () => {
       sendApplicationFrame: vi.fn(),
       onConnected: () => ({ convergedVersion: '2.0.0' }),
       onTerminal: vi.fn(),
-      queueDrainOutbox: createQueueDrainOutbox(temp()),
-      runtimeEventOutbox: createRuntimeEventOutbox(temp()),
+      queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
+      runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
     })
 
     await state.start()
@@ -627,8 +629,8 @@ function remoteConnection(sockets: FakeSocket[], timers: ReconnectTimers, identi
     identity: { token: 'token' },
     receiveApplicationFrame: vi.fn(),
     sendApplicationFrame: vi.fn(() => true),
-    queueDrainOutbox: createQueueDrainOutbox(temp()),
-    runtimeEventOutbox: createRuntimeEventOutbox(temp()),
+    queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
+    runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
     onConnected,
     onTerminal,
     onLinkLost,
@@ -654,8 +656,8 @@ function remoteHarness() {
     receiveApplicationFrame,
     receiveBinaryInput,
     sendApplicationFrame,
-    queueDrainOutbox: createQueueDrainOutbox(temp()),
-    runtimeEventOutbox: createRuntimeEventOutbox(temp()),
+    queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
+    runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
     onConnected: vi.fn(),
     onTerminal: vi.fn(),
     openSocket: () => socket,
@@ -921,8 +923,8 @@ it('clears accepted binary selection before a reconnect handshake', async () => 
     identity: { token: 'token' },
     receiveApplicationFrame: vi.fn(),
     sendApplicationFrame,
-    queueDrainOutbox: createQueueDrainOutbox(temp()),
-    runtimeEventOutbox: createRuntimeEventOutbox(temp()),
+    queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
+    runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
     onConnected: vi.fn(),
     onTerminal: vi.fn(),
     openSocket: (url) => {
@@ -1262,8 +1264,8 @@ it('keeps the daemon boot identity when the live source changes before reconnect
     identity: { token: 'token' },
     receiveApplicationFrame: vi.fn(),
     sendApplicationFrame: vi.fn(() => true),
-    queueDrainOutbox: createQueueDrainOutbox(temp()),
-    runtimeEventOutbox: createRuntimeEventOutbox(temp()),
+    queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
+    runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
     onConnected: vi.fn(),
     onTerminal: vi.fn(),
     openSocket: () => sockets[socketIndex++] as FakeSocket,
@@ -1300,8 +1302,8 @@ it('retains a host diagnostic until the machine transport authenticates', async 
     identity: { token: 'token' },
     receiveApplicationFrame: vi.fn(),
     sendApplicationFrame,
-    queueDrainOutbox: createQueueDrainOutbox(temp()),
-    runtimeEventOutbox: createRuntimeEventOutbox(temp()),
+    queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
+    runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
     onConnected: vi.fn(),
     onTerminal: vi.fn(),
     openSocket: () => socket,
@@ -1333,7 +1335,7 @@ it('retains a host diagnostic until the machine transport authenticates', async 
 
 it('repeats an abandonment report until the server acknowledges its durable correction', async () => {
   const socket = new FakeSocket()
-  const outbox = createQueueDrainOutbox(temp())
+  const outbox = createQueueDrainOutbox(testReportStore(temp()))
   const sent: DaemonMessage[] = []
   const retries: Array<() => void> = []
   const clearTimeout = vi.fn()
@@ -1358,7 +1360,7 @@ it('repeats an abandonment report until the server acknowledges its durable corr
       return true
     },
     queueDrainOutbox: outbox,
-    runtimeEventOutbox: createRuntimeEventOutbox(temp()),
+    runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
     onConnected: vi.fn(),
     onTerminal: vi.fn(),
     openSocket: () => socket,
@@ -1411,8 +1413,8 @@ describe('authenticated legacy owner handoff', () => {
       identity: {},
       receiveApplicationFrame: vi.fn(),
       sendApplicationFrame: vi.fn(() => true),
-      queueDrainOutbox: createQueueDrainOutbox(temp()),
-      runtimeEventOutbox: createRuntimeEventOutbox(temp()),
+      queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
+      runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
       onConnected,
       onTerminal: vi.fn(),
     })
@@ -1435,8 +1437,8 @@ it('retains the latest harness probe until the machine transport authenticates',
     identity: { token: 'token' },
     receiveApplicationFrame: vi.fn(),
     sendApplicationFrame,
-    queueDrainOutbox: createQueueDrainOutbox(temp()),
-    runtimeEventOutbox: createRuntimeEventOutbox(temp()),
+    queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
+    runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
     onConnected: vi.fn(),
     onTerminal: vi.fn(),
     openSocket: () => socket,
@@ -1513,8 +1515,8 @@ it('retries the entire inventory handshake after a lookup failure and delivers t
     bindingSessionIds: inventory,
     receiveApplicationFrame: vi.fn(),
     sendApplicationFrame: vi.fn(() => true),
-    queueDrainOutbox: createQueueDrainOutbox(temp()),
-    runtimeEventOutbox: createRuntimeEventOutbox(temp()),
+    queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
+    runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
     onConnected,
     onTerminal: vi.fn(),
   })
@@ -1579,7 +1581,7 @@ describe('describeSocketError', () => {
 it('forwards superseded observations live and replays only retained events after reconnect', async () => {
   const harness = timerHarness()
   const delivered: DaemonMessage[] = []
-  const outbox = createRuntimeEventOutbox(temp())
+  const outbox = createRuntimeEventOutbox(testReportStore(temp()))
   const options = localOptions(() => {}, {
     machineToken: 'local-secret',
     reconnectTimers: harness.timers,
@@ -1603,7 +1605,7 @@ it('forwards superseded observations live and replays only retained events after
     identity: {},
     receiveApplicationFrame: vi.fn(),
     sendApplicationFrame: vi.fn(() => true),
-    queueDrainOutbox: createQueueDrainOutbox(temp()),
+    queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
     runtimeEventOutbox: outbox,
     onConnected: vi.fn(),
     onTerminal: vi.fn(),
@@ -1681,7 +1683,7 @@ it('resends only overdue runtime events on a live link, backing off while acks l
   // and the link dropped. A tick resends only events a full interval old.
   const harness = timerHarness()
   const delivered: DaemonMessage[] = []
-  const outbox = createRuntimeEventOutbox(temp())
+  const outbox = createRuntimeEventOutbox(testReportStore(temp()))
   const options = localOptions(() => {}, {
     machineToken: 'local-secret',
     reconnectTimers: harness.timers,
@@ -1705,7 +1707,7 @@ it('resends only overdue runtime events on a live link, backing off while acks l
     identity: {},
     receiveApplicationFrame: vi.fn(),
     sendApplicationFrame: vi.fn(() => true),
-    queueDrainOutbox: createQueueDrainOutbox(temp()),
+    queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
     runtimeEventOutbox: outbox,
     onConnected: vi.fn(),
     onTerminal: vi.fn(),
@@ -1874,8 +1876,8 @@ describe('podium connect locator rescue (POD-4533)', () => {
       identity: { token: 'token' },
       receiveApplicationFrame: vi.fn(),
       sendApplicationFrame: vi.fn(() => true),
-      queueDrainOutbox: createQueueDrainOutbox(temp()),
-      runtimeEventOutbox: createRuntimeEventOutbox(temp()),
+      queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
+      runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
       onConnected,
       onTerminal: vi.fn(),
       openSocket: (url: string) => {
@@ -2318,7 +2320,7 @@ describe('the accepted outcome on the daemon link (POD-4886)', () => {
   const link = (serverCaps: string[]) => {
     const delivered: DaemonMessage[] = []
     let hello: PeerHello | undefined
-    const outbox = createRuntimeEventOutbox(temp())
+    const outbox = createRuntimeEventOutbox(testReportStore(temp()))
     const options = localOptions(() => {}, {
       machineToken: 'local-secret',
       localLink: {
@@ -2344,7 +2346,7 @@ describe('the accepted outcome on the daemon link (POD-4886)', () => {
       identity: {},
       receiveApplicationFrame: vi.fn(),
       sendApplicationFrame: vi.fn(() => true),
-      queueDrainOutbox: createQueueDrainOutbox(temp()),
+      queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
       runtimeEventOutbox: outbox,
       onConnected: vi.fn(),
       onTerminal: vi.fn(),
@@ -2439,7 +2441,7 @@ describe('normalized context metadata negotiation', () => {
     true,
   ])('sends context observations and explicit clears only to an admitted peer (%s)', async (admitted) => {
     const deliver = vi.fn()
-    const runtimeEventOutbox = createRuntimeEventOutbox(temp())
+    const runtimeEventOutbox = createRuntimeEventOutbox(testReportStore(temp()))
     const options = localOptions(() => {}, {
       localLink: {
         attach: async () => ({
@@ -2459,7 +2461,7 @@ describe('normalized context metadata negotiation', () => {
       identity: { token: 'invented-context-token' },
       receiveApplicationFrame: vi.fn(),
       sendApplicationFrame: vi.fn(() => true),
-      queueDrainOutbox: createQueueDrainOutbox(temp()),
+      queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
       runtimeEventOutbox,
       onConnected: vi.fn(),
       onTerminal: vi.fn(),

@@ -659,7 +659,6 @@ function openFixtureDaemonDatabase(
   const db = openDaemonDatabaseAtStart({
     dir: runtimeDir,
     guard,
-    env: {},
     daemonVersion: version,
     migrations: [
       ...DAEMON_MIGRATIONS,

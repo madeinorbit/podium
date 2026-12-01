@@ -25,6 +25,20 @@ export interface DaemonDatabase {
 export interface DaemonConnection {
   readonly sql: SqlDatabase
   readonly orm: SQLiteBunDatabase
+  /**
+   * Run `fn` once the outermost transaction now open has committed; never when it rolls back.
+   * Outside a transaction, run it at once. For memory that mirrors a committed row count.
+   */
+  readonly afterCommit: (fn: () => void) => void
+  /**
+   * {@link DaemonDatabase.transaction}, but its commit does not wait for the disk
+   * (`synchronous = NORMAL` for this one commit). A process kill loses nothing, because the
+   * write-ahead log is written before the commit returns; a power cut may lose this commit and
+   * any others like it since the last full one. The next ordinary commit makes them durable too.
+   * Only for writes whose loss costs a repeat and never a loss, such as removing a confirmed
+   * report. Inside an open transaction it joins it, and that transaction's commit decides.
+   */
+  readonly relaxedTransaction: <T>(fn: () => T) => T
 }
 
 const connections = new WeakMap<DaemonDatabase, DaemonConnection>()

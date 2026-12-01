@@ -23,7 +23,6 @@ import {
   type DaemonDatabase,
   DaemonDatabaseOpenError,
   DaemonTransactionAbortedError,
-  daemonDatabaseEnabled,
   daemonDatabaseIdentity,
   daemonDatabasePath,
   openDaemonDatabase,
@@ -301,33 +300,11 @@ describe('transaction', () => {
   })
 })
 
-describe('the PODIUM_DAEMON_DB switch', () => {
-  it('reads 0 as off, unset and 1 as on (on by default since POD-7690), and refuses anything else', () => {
-    expect(daemonDatabaseEnabled({})).toBe(true)
-    expect(daemonDatabaseEnabled({ PODIUM_DAEMON_DB: '' })).toBe(true)
-    expect(daemonDatabaseEnabled({ PODIUM_DAEMON_DB: '0' })).toBe(false)
-    expect(daemonDatabaseEnabled({ PODIUM_DAEMON_DB: '1' })).toBe(true)
-    expect(() => daemonDatabaseEnabled({ PODIUM_DAEMON_DB: 'yes' })).toThrow(/must be 0 or 1/)
-  })
-
-  it('opens nothing and creates no file when off', () => {
+describe('opening at start-up', () => {
+  it('always opens the database: there is no switch since POD-7687', () => {
     const dir = tempDir('daemon-db-')
-    expect(
-      openDaemonDatabaseAtStart({ dir, guard: heldGuard(), env: { PODIUM_DAEMON_DB: '0' } }),
-    ).toBeUndefined()
-    expect(
-      openDaemonDatabaseAtStart({ dir, guard: undefined, env: { PODIUM_DAEMON_DB: '0' } }),
-    ).toBeUndefined()
-    expect(readdirSync(dir)).toEqual([])
+    const db = openDaemonDatabaseAtStart({ dir, guard: heldGuard() })
+    cleanups.push(() => db.close())
+    expect(existsSync(daemonDatabasePath(dir))).toBe(true)
   })
-
-  for (const env of [{}, { PODIUM_DAEMON_DB: '1' }]) {
-    it(`opens the database with the switch ${'PODIUM_DAEMON_DB' in env ? 'at 1' : 'unset'}`, () => {
-      const dir = tempDir('daemon-db-')
-      const db = openDaemonDatabaseAtStart({ dir, guard: heldGuard(), env })
-      expect(db).toBeDefined()
-      cleanups.push(() => db?.close())
-      expect(existsSync(daemonDatabasePath(dir))).toBe(true)
-    })
-  }
 })

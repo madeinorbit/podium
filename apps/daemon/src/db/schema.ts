@@ -6,10 +6,11 @@
  * `./drizzle-manifest.generated.ts`, which `open.ts` applies at open. Change a table here, then
  * generate a migration; never edit a generated file by hand.
  *
- * Feature tables (settings, machine commands, reports: POD-7667 design §5) arrive with the tasks
- * that move a store onto this database.
+ * Feature tables arrive with the tasks that move a store onto this database (POD-7667 design §5):
+ * the settings came with POD-7689, the reports waiting for the server's confirmation and the
+ * delivery records with POD-7687.
  */
-import { integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 /**
  * Facts about the database itself, one row per key.
@@ -56,4 +57,68 @@ export const settings = sqliteTable(
     updatedAt: integer('updated_at').notNull(),
   },
   (table) => [primaryKey({ columns: [table.scope, table.scopeId, table.key] })],
+)
+
+/**
+ * REPORTS WAITING FOR THE SERVER'S CONFIRMATION (POD-7687; ADR 15 D4, D6).
+ *
+ * One row per message the daemon has promised to deliver: a runtime event, a queue-drain report,
+ * or any other durable message (`enqueueDurable`). The row is inserted before the producer's
+ * call returns and deleted when the server confirms its `delivery_id` after its own commit.
+ *
+ * - `seq` is the send order, shared by every kind of report. It is SQLite's row id, so a new row
+ *   always sorts after every row still waiting, and a replaced value goes to the end.
+ * - `type` is the message's own `type` (`runtimeEvent`, `runtimeQueueDrainAbandoned`, ...);
+ *   `body` is the whole message as JSON, its delivery id included, exactly as it is sent.
+ * - `value_key` is set for a value (`enqueueValue`): only the newest report with one key waits,
+ *   so an hour offline holds one state per key and not every state in between. NULL for an event.
+ *
+ * There is no limit on the number of rows: reports collect until the disk is full (the operator's
+ * decision of 2026-12-01; running agents keep going while the machine is offline).
+ */
+export const reports = sqliteTable(
+  'reports',
+  {
+    seq: integer('seq').primaryKey(),
+    /** The id the server confirms: `deliveryId`, or a queue-drain report's `reportId`. */
+    deliveryId: text('delivery_id').notNull(),
+    type: text('type').notNull(),
+    valueKey: text('value_key'),
+    body: text('body').notNull(),
+    /** Milliseconds since the epoch when the report was stored. */
+    enqueuedAt: integer('enqueued_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('reports_delivery_id').on(table.deliveryId),
+    uniqueIndex('reports_value_key').on(table.valueKey),
+    // Each kind is read in send order; the row id rides in every index entry.
+    index('reports_type').on(table.type),
+  ],
+)
+
+/**
+ * WHAT THE DAEMON KNOWS ABOUT ONE MESSAGE ROW IT TYPES INTO AN AGENT (POD-5556; POD-7687).
+ *
+ * The harness's delivery queue keeps these through `DeliveryJournal`: that a row was admitted
+ * (`stored_at`), that typing it began (`started_at`, the fence written before the driver's first
+ * byte), and its newest delivery outcome. After a daemon restart they decide whether a row may be
+ * typed again. A row is removed when the server confirms its final outcome.
+ *
+ * A stored row with no `started_at` is the proof that nothing was typed. The old file store
+ * trusted that proof only while its files showed an unbroken history; the database is
+ * transactional, so a row here is always the newest truth.
+ */
+export const deliveryRecords = sqliteTable(
+  'delivery_records',
+  {
+    sessionId: text('session_id').notNull(),
+    rowId: text('row_id').notNull(),
+    /** ISO time the row was admitted to the queue, unset when that was not seen. */
+    storedAt: text('stored_at'),
+    /** ISO time typing began; unset when it never began or a refusal proved nothing was typed. */
+    startedAt: text('started_at'),
+    /** The newest delivery outcome, a `{ t: 'delivery', ... }` runtime event body as JSON. */
+    outcome: text('outcome'),
+  },
+  (table) => [primaryKey({ columns: [table.sessionId, table.rowId] })],
 )

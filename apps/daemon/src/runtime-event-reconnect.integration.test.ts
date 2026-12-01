@@ -15,6 +15,7 @@ import { SessionRegistry } from '../../server/src/relay'
 import { assignHostMachine } from '../../server/src/test-support/host-daemon'
 import { buildReport } from './build-report'
 import { createDaemonConnection, type DaemonConnection } from './connection-state'
+import { releaseTestReportStores, testReportStore } from './fixtures/report-store'
 import { createQueueDrainOutbox } from './queue-drain-outbox'
 import { createRuntimeEventOutbox } from './runtime-event-outbox'
 
@@ -33,6 +34,7 @@ const temp = (): string => {
 }
 
 afterEach(() => {
+  releaseTestReportStores()
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
@@ -70,7 +72,7 @@ describe('coarse runtime events across a daemon disconnect', () => {
     const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await assignHostMachine(registry.sessionStore)
     const machineId: MachineId = registry.sessionStore.hostMachine!.id
-    const runtimeOutbox = createRuntimeEventOutbox(temp())
+    const runtimeOutbox = createRuntimeEventOutbox(testReportStore(temp()))
     const sockets = [new FakeSocket(), new FakeSocket(), new FakeSocket()]
     const receipts: Array<{
       deliveryId: string
@@ -111,7 +113,7 @@ describe('coarse runtime events across a daemon disconnect', () => {
         build: buildReport(process.env, undefined),
         machineId,
         identity: { token: 'machine-token' },
-        queueDrainOutbox: createQueueDrainOutbox(temp()),
+        queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
         runtimeEventOutbox: runtimeOutbox,
         receiveApplicationFrame: (raw) => {
           const message = parseControlMessage(raw.toString())

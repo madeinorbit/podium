@@ -1,7 +1,7 @@
 /**
  * Boots the real daemon the way the entry points do (`bootProcess` around `startDaemon`), for
- * the start-up tests of the daemon database (POD-7685). The test sets PODIUM_STATE_DIR, HOME,
- * PODIUM_DAEMON_DB and the logging mode; argv[2] is the daemon's runtime directory. The server URL leads
+ * the start-up tests of the daemon database (POD-7685). The test sets PODIUM_STATE_DIR, HOME
+ * and the logging mode; argv[2] is the daemon's runtime directory. The server URL leads
  * nowhere: these tests are about what happens before the daemon dials.
  */
 import { bootProcess } from '@podium/runtime/boot'
