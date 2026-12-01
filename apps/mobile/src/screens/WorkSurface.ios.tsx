@@ -139,6 +139,7 @@ const noteRow = [
 export const WorkSurface = observer(function WorkSurface(props: WorkSurfaceProps) {
   startupTiming.mark('work.surface-render')
   const { phone } = props
+  const { fontScale } = useWindowDimensions()
   const router = useRouter()
   const unreadNotices = useUnreadNotices()
   const searchLaunch = useSearchLaunchTransition()
@@ -293,6 +294,7 @@ export const WorkSurface = observer(function WorkSurface(props: WorkSurfaceProps
                           first={index === 0}
                           last={index === section.ids.length - 1}
                           prime={index < MOBILE_TASK_WINDOW_SIZE}
+                          fontScale={fontScale}
                         >
                           <NativeWorkRow
                             id={id}
@@ -391,14 +393,16 @@ export const WorkSurface = observer(function WorkSurface(props: WorkSurfaceProps
   )
 })
 
-/** Keep each native row in place while its rich observer leaves the viewport.
- * Measured height is presentation state, including Dynamic Type and child hits. */
-const NativeWorkSlot = observer(function NativeWorkSlot({
+/** Keep every native cell for List's scroll extent. Offscreen cells start with
+ * just a height estimate; their observer, measurement and visibility controller
+ * mount on demand instead of all running on the first repository expansion. */
+function NativeWorkSlot({
   id,
   section,
   first,
   last,
   prime,
+  fontScale,
   children,
 }: {
   id: string
@@ -408,36 +412,70 @@ const NativeWorkSlot = observer(function NativeWorkSlot({
   /** A row in the first window draws itself on mount (an unfold, a first render)
    * instead of a placeholder that waits for SwiftUI's appearance callback. */
   prime: boolean
+  fontScale: number
+  children: React.ReactNode
+}) {
+  const [mounted, setMounted] = useState(prime)
+  const [owner] = useState(() => ({}))
+  return (
+    <VStack
+      spacing={0}
+      modifiers={[
+        onAppear(() => {
+          setMounted(true)
+          section.window.appear(id, owner)
+        }),
+        onDisappear(() => section.window.disappear(id, owner)),
+        ...taskRowAt(first, last),
+        listRowHairline({ leading: MARK_WIDTH * Math.max(1, fontScale) + MARK_GAP, top: 8, first }),
+      ]}
+    >
+      {mounted || prime ? (
+        <NativeWorkContent id={id} section={section} owner={owner} prime={prime}>
+          {children}
+        </NativeWorkContent>
+      ) : (
+        <Spacer modifiers={[frame({ height: 36 })]} />
+      )}
+    </VStack>
+  )
+}
+
+/** Once visited, retain measured height for this cell's lifetime. Only the row
+ * window's rich content leaves; cell identity and outer insets stay unchanged. */
+const NativeWorkContent = observer(function NativeWorkContent({
+  id,
+  section,
+  owner,
+  prime,
+  children,
+}: {
+  id: string
+  section: PhoneWorkSection
+  owner: object
+  prime: boolean
   children: React.ReactNode
 }) {
   const active = section.window.has(id)
   const [primed, unprime] = useRowPrime(prime)
-  const [owner] = useState(() => ({}))
   useEffect(() => () => section.window.disappear(id, owner), [section, id, owner])
   const [height, setHeight] = useState(36)
   const [visible, setVisible] = useState(false)
   const shown = active || primed
-  const { fontScale } = useWindowDimensions()
   return (
     <VStack
       spacing={0}
       modifiers={[
         contentVisibility(setVisible),
-        onAppear(() => {
-          section.window.appear(id, owner)
-        }),
         onDisappear(() => {
           setVisible(false)
           unprime()
-          section.window.disappear(id, owner)
         }),
-        onGeometryChange((frame) => {
-          if (shown && frame.height > 0) setHeight(frame.height)
+        // Measure before List adds cell insets, including Dynamic Type and
+        // child hits. The placeholder must not pay those insets a second time.
+        onGeometryChange((content) => {
+          if (shown && content.height > 0) setHeight(content.height)
         }),
-        // Keep cell insets outside the measured content, as on Tasks. Otherwise
-        // the placeholder can pay those insets twice during a fast fling.
-        ...taskRowAt(first, last),
-        listRowHairline({ leading: MARK_WIDTH * Math.max(1, fontScale) + MARK_GAP, top: 8, first }),
       ]}
     >
       {shown ? (

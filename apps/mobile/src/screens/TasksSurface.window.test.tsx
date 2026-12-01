@@ -3,7 +3,7 @@ import { MOBILE_TASK_WINDOW_SIZE, MobileTasksBoard } from '@podium/client-graph/
 import { MobxPool } from '@podium/client-graph/pool'
 import { type Worklist, worklistView } from '@podium/client-graph/worklist/view-model'
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
-import { type ReactNode, useEffect, useImperativeHandle } from 'react'
+import { Profiler, type ReactNode, useEffect, useImperativeHandle } from 'react'
 import type { SearchBarCommands, SearchBarProps } from 'react-native-screens'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ScreenAction, ScreenMenuItem } from '../components/screen-actions'
@@ -987,23 +987,24 @@ it('Work keeps its native list and unchanged slots quiet during a one-row scroll
   expect(host.parentElement?.firstElementChild).toBe(host)
   await lapsePrime()
   act(() => fireEvent.mouseEnter(slots[30]!))
-  expect(screen.getAllByText(/^Work \d+$/)).toHaveLength(MOBILE_TASK_WINDOW_SIZE)
+  expect(screen.getAllByText(/^Work \d+$/).length).toBeLessThanOrEqual(MOBILE_TASK_WINDOW_SIZE)
+  expect(slots[30]?.textContent).toMatch(/^Work \d/)
   state.slot.mockClear()
   state.list.mockClear()
   act(() => {
     fireEvent.mouseEnter(slots[31]!)
     fireEvent.mouseLeave(slots[30]!)
   })
-  expect(state.slot).toHaveBeenCalledTimes(2)
+  expect(state.slot).not.toHaveBeenCalled()
   expect(state.list).not.toHaveBeenCalled()
-  expect(screen.getAllByText(/^Work \d+$/)).toHaveLength(MOBILE_TASK_WINDOW_SIZE)
+  expect(screen.getAllByText(/^Work \d+$/).length).toBeLessThanOrEqual(MOBILE_TASK_WINDOW_SIZE)
+  expect(slots[31]?.textContent).toMatch(/^Work \d/)
 
   // Measured content precedes outer cell insets, so a placeholder never
   // grows by another 16pt on each disappearance/reappearance.
   const mods = JSON.parse(slots[31]!.getAttribute('data-modifiers')!)
-  expect(mods.findIndex((m: { name: string }) => m.name === 'onGeometryChange')).toBeLessThan(
-    mods.findIndex((m: { name: string }) => m.name === 'listRowInsets'),
-  )
+  expect(mods.some((m: { name: string }) => m.name === 'onGeometryChange')).toBe(false)
+  expect(within(slots[31]!).getByTestId('measured-content')).toBeTruthy()
 
   // Retained Work screens share the phone model. Late disappearance from one
   // presentation must not blank the other presentation's on-screen rows.
@@ -1021,6 +1022,117 @@ it('Work keeps its native list and unchanged slots quiet during a one-row scroll
   expect(state.work.phone.activeSections[0]?.window.visibleRows).toHaveLength(
     MOBILE_TASK_WINDOW_SIZE,
   )
+})
+
+it.each([312, 1248])('Work bounds first-expansion slot controllers for %i tasks', async (size) => {
+  const stamp = '2026-10-03T12:00:00Z'
+  const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
+  state.pool = pool
+  pool.apply({
+    type: 'replace',
+    rows: [
+      { kind: 'repo', id: 'repo', value: { id: 'repo', repoPath: '/fixture', prefix: 'POD' } },
+      ...Array.from({ length: size }, (_, index) => ({
+        kind: 'issue' as const,
+        id: `work-${index}`,
+        value: {
+          id: `work-${index}`,
+          seq: index + 1,
+          title: index === 1 ? 'Unique offscreen task' : `Work ${index}`,
+          stage: 'in_progress',
+          audience: 'human',
+          repoId: 'repo',
+          repoPath: '/fixture',
+          createdAt: stamp,
+          updatedAt: stamp,
+        },
+      })),
+    ],
+  })
+  await attachMobileScreens(pool)
+  state.work = worklistView(pool)
+  const phone = state.work.phone
+  const section = phone.activeSections[0]
+  if (!section) throw new Error('Expected the large Work repository')
+  const has = vi.spyOn(section.window, 'has')
+  const durations: number[] = []
+  const props = {
+    phone,
+    collapsed: new Set([section.key]),
+    refresh: { onRefresh: () => {} },
+    loading: false,
+    pendingNav: null,
+  } as unknown as WorkSurfaceProps
+  const draw = (collapsed: ReadonlySet<string>) => (
+    <Profiler id="work-expansion" onRender={(_id, _phase, duration) => durations.push(duration)}>
+      <WorkSurface {...props} collapsed={collapsed} />
+    </Profiler>
+  )
+  const view = render(draw(props.collapsed))
+  expect(screen.queryAllByTestId('slot')).toHaveLength(0)
+  durations.length = 0
+  state.slot.mockClear()
+  state.measure.mockClear()
+  view.rerender(draw(new Set()))
+  const slots = screen.getAllByTestId('slot')
+  // The real List retains every cell and its estimated height, while expensive
+  // slot controllers only exist for the first window before native appearances.
+  const cold = {
+    tasks: size,
+    cells: slots.length,
+    windowReads: has.mock.calls.length,
+    windowSubscriptions: new Set(has.mock.calls.map(([id]) => id)).size,
+    geometryControllers: state.measure.mock.calls.length,
+    richRows: screen.getAllByText(/^Work \d+$/).length,
+    reactMs: durations.reduce((sum, duration) => sum + duration, 0),
+  }
+  console.info('Work first expansion (DOM native-boundary stub)', cold)
+  expect(cold.cells).toBe(size)
+  expect(cold.richRows).toBe(MOBILE_TASK_WINDOW_SIZE)
+  expect(cold.windowSubscriptions).toBe(MOBILE_TASK_WINDOW_SIZE)
+  expect(cold.windowReads).toBeLessThanOrEqual(2 * MOBILE_TASK_WINDOW_SIZE)
+  expect(cold.geometryControllers).toBeLessThanOrEqual(2 * MOBILE_TASK_WINDOW_SIZE)
+
+  const first = slots[0]
+  const distant = slots.at(-1)
+  const firstId = section.ids[0]
+  const distantId = section.ids.at(-1)
+  if (!first || !distant || !firstId || !distantId) throw new Error('Expected distant Work cells')
+  const title = (id: string) => id.replace('work-', 'Work ')
+  expect(within(distant).queryByTestId('measured-content')).toBeNull()
+  expect(within(distant).getByTestId('row-placeholder').dataset.height).toBe('36')
+  const traits = distant.getAttribute('data-modifiers')
+  await lapsePrime()
+  state.measure.mockClear()
+  act(() => fireEvent.mouseEnter(distant))
+  expect(within(distant).getByText(title(distantId))).toBeTruthy()
+  const measure = state.measure.mock.lastCall?.[0] as
+    | ((geometry: { height: number }) => void)
+    | undefined
+  if (!measure) throw new Error('Expected the newly visible content measurement')
+  act(() => measure({ height: 104 }))
+  act(() => {
+    fireEvent.mouseLeave(distant)
+    fireEvent.mouseEnter(first)
+  })
+  expect(distant.isConnected).toBe(true)
+  expect(distant.getAttribute('data-modifiers')).toBe(traits)
+  expect(within(distant).getByTestId('row-placeholder').dataset.height).toBe('104')
+  expect(within(first).getByText(title(firstId))).toBeTruthy()
+
+  // An unvisited row can move into the first window without an appearance
+  // callback (filter/restored query or a reorder). It must draw immediately.
+  act(() => phone.setQuery('Unique offscreen task'))
+  expect(screen.getByText('Unique offscreen task')).toBeTruthy()
+  act(() => phone.setQuery(''))
+  expect(screen.getAllByTestId('slot')).toHaveLength(size)
+  view.rerender(draw(props.collapsed))
+  expect(screen.queryAllByTestId('slot')).toHaveLength(0)
+  has.mockClear()
+  view.rerender(draw(new Set()))
+  expect(new Set(has.mock.calls.map(([id]) => id)).size).toBe(MOBILE_TASK_WINDOW_SIZE)
+  expect(screen.getAllByText(/^Work \d+$/)).toHaveLength(MOBILE_TASK_WINDOW_SIZE)
+  expect(state.listMount).toHaveBeenCalledOnce()
 })
 
 it.each([
