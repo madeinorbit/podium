@@ -113,7 +113,16 @@ import { ToolCallRow } from './ToolCallRow'
 import { TranscriptViewport } from './TranscriptViewport'
 import type { TranscriptViewportHandle } from './TranscriptViewport.types'
 import { ActivityLine } from './transcript-activity'
+import {
+  type ExpandedWorkRun,
+  isWorkRunChild,
+  projectWorkRunRows,
+  type WorkRunChild,
+  workRunChildId,
+  workRunChildKey,
+} from './transcript-work-run'
 import { WorkingMark } from './WorkingMark'
+import { useWorkRunDisclosure, WorkRunDisclosures } from './work-run-disclosure'
 
 /**
  * Flat Field rows (POD-159, adapted for mobile in POD-176): the agent's work
@@ -510,7 +519,7 @@ const EnvelopeRow = observer(function EnvelopeRow({
   onQuote?: ((text: string) => void) | undefined
 }) {
   const ask = isOperatorQuestion(envelope)
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useWorkRunDisclosure(`note:${envelope.id}`)
   const answered = ask && mailReply?.message(envelope.id)?.answered === true
   useEffect(() => {
     if (ask && open) void mailReply?.load(envelope.id).catch(() => {})
@@ -534,7 +543,7 @@ const EnvelopeRow = observer(function EnvelopeRow({
       clock={shortTime(ts)}
       expanded={open}
       accessibilityLabel={`${open ? 'Close' : 'Open'} note from ${who}: ${summary}`}
-      onPress={() => setOpen((value) => !value)}
+      onPress={() => setOpen(!open)}
     >
       {open ? (
         <OpenedEnvelope
@@ -715,7 +724,9 @@ function EnvelopeGroup({
   onQuote?: (text: string) => void
   forceOpen?: boolean
 }) {
-  const { open, toggle } = useActivityDisclosure({ forceOpen })
+  const [userOpen, setOpen] = useWorkRunDisclosure(`notes:${envelopes[0]?.id}`)
+  const open = userOpen || forceOpen
+  const toggle = () => setOpen(!userOpen)
   const notes = envelopes.filter((envelope) => !isOperatorQuestion(envelope))
   const questions = envelopes.filter(isOperatorQuestion)
   const row = (envelope: ParsedEnvelope) => (
@@ -795,6 +806,7 @@ export const ToolsRun = observer(function ToolsRun({
   blocks = [],
   run,
   forceOpen = false,
+  viewportDisclosure,
   live = false,
   onRefPress,
   mailReply,
@@ -804,6 +816,8 @@ export const ToolsRun = observer(function ToolsRun({
   blocks?: ChatBlock[]
   run?: TranscriptActivityRun
   forceOpen?: boolean
+  /** The transcript viewport owns child cells; this component draws its header. */
+  viewportDisclosure?: { expanded: boolean; toggle: () => void }
   /** The trailing run of a turn that is still working. */
   live?: boolean
   onRefPress?: (ref: string) => void
@@ -811,7 +825,11 @@ export const ToolsRun = observer(function ToolsRun({
   onQuote?: (text: string) => void
   onHold?: MessageMenuHandler
 }) {
-  const { open: expanded, toggle } = useActivityDisclosure({ forceOpen })
+  const disclosure = useActivityDisclosure({ forceOpen })
+  const { expanded, toggle } = viewportDisclosure ?? {
+    expanded: disclosure.open,
+    toggle: disclosure.toggle,
+  }
   const failures = run?.failures ?? toolRunFailures(blocks)
   const lastTool = run?.lastTool ?? blocks.findLast((block) => block.item.role === 'tool')
   const inFlight =
@@ -833,7 +851,7 @@ export const ToolsRun = observer(function ToolsRun({
       accessibilityLabel={`${expanded ? 'Collapse' : 'Expand'} work run: ${label}`}
       onPress={toggle}
     >
-      {expanded
+      {expanded && !viewportDisclosure
         ? (run?.blocks ?? blocks).map((b) => {
             const { item } = b
             const display = activitySingletonDisplay(b)
@@ -854,6 +872,73 @@ export const ToolsRun = observer(function ToolsRun({
           })
         : null}
     </MurmurLine>
+  )
+})
+
+/** An addressed observer shapes just the child requested by the viewport. */
+const WorkRunChildRow = observer(function WorkRunChildRow({
+  child,
+  presentation,
+  seed,
+  transcript,
+  sourceIds,
+  highlighted,
+  dimmed,
+  onRefPress,
+  mailReply,
+  onQuote,
+  onHold,
+}: {
+  child: WorkRunChild
+  presentation?: MobileConversationPresentation
+  seed?: ChatBlock
+  transcript?: Pick<TranscriptLog, 'ids' | 'byId' | 'items'>
+  sourceIds?: readonly string[]
+  highlighted: boolean
+  dimmed: boolean
+  onRefPress?: (ref: string) => void
+  mailReply?: MailReply
+  onQuote?: (text: string) => void
+  onHold?: MessageMenuHandler
+}) {
+  const block = presentation
+    ? presentation.graph.block(child.id)
+    : transcript
+      ? buildMobileTranscript(
+          (sourceIds ?? [child.id])
+            .map((id) => transcript.byId.get(id))
+            .filter((item): item is TranscriptItem => item !== undefined),
+          { includeEmpty: true },
+        ).blocks[0]
+      : seed
+  if (!block) return null
+  const display = activitySingletonDisplay(block)
+  return (
+    <View
+      testID="work-run-child"
+      nativeID={child.key}
+      style={[
+        styles.runChild,
+        child.first && styles.runChildFirst,
+        child.last && styles.runChildLast,
+        highlighted && styles.runChildHit,
+        highlighted && child.last && styles.runChildHitLast,
+        dimmed && styles.searchDim,
+      ]}
+    >
+      {display.kind === 'received-notes' ? (
+        <EnvelopeGroup
+          envelopes={display.batch.envelopes}
+          ts={block.item.ts}
+          onRefPress={onRefPress}
+          mailReply={mailReply}
+          onQuote={onQuote}
+          onHold={onHold}
+        />
+      ) : (
+        <ToolCallRow block={block} />
+      )}
+    </View>
   )
 })
 
@@ -1041,6 +1126,7 @@ function FeedRowFrame({
   highlighted,
   dimmed,
   reduceMotion,
+  runExpanded = false,
   children,
 }: {
   row: Row
@@ -1051,6 +1137,7 @@ function FeedRowFrame({
   highlighted: boolean
   dimmed: boolean
   reduceMotion: boolean
+  runExpanded?: boolean
   children: React.ReactNode
 }) {
   const animateArrival =
@@ -1069,6 +1156,8 @@ function FeedRowFrame({
         styles.feedRow,
         turn === 'open' ? styles.turnOpen : turn === 'bind' ? styles.turnBind : styles.turnBeat,
         highlighted && styles.searchHit,
+        runExpanded && styles.runHeader,
+        runExpanded && highlighted && styles.runHeaderHit,
         dimmed && styles.searchDim,
         {
           opacity: entrance,
@@ -1096,6 +1185,8 @@ interface TranscriptFeedRowProps {
   streaming: boolean
   /** This row is the trailing tool run of a turn still working: the live line. */
   liveRun?: boolean
+  runExpanded?: boolean
+  onToggleRun?: (key: string) => void
   /** The chat's reply-to-the-asker flow, for notes that ask the operator. */
   mailReply?: MailReply | undefined
   /** Quote text into the composer. */
@@ -1198,6 +1289,8 @@ const TranscriptFeedRow = memo(
     liveQuestion,
     streaming,
     liveRun = false,
+    runExpanded = false,
+    onToggleRun,
     mailReply,
     onQuoteText,
     assetContext,
@@ -1326,6 +1419,11 @@ const TranscriptFeedRow = memo(
             run={row.run}
             blocks={row.run ? undefined : (row.blocks ?? [])}
             forceOpen={highlighted}
+            viewportDisclosure={
+              onToggleRun
+                ? { expanded: runExpanded, toggle: () => onToggleRun(row.key) }
+                : undefined
+            }
             live={liveRun}
             onRefPress={onRefPress}
             mailReply={mailReply}
@@ -1429,6 +1527,7 @@ const TranscriptFeedRow = memo(
         highlighted={highlighted}
         dimmed={dimmed}
         reduceMotion={reduceMotion}
+        runExpanded={runExpanded}
       >
         {content}
       </FeedRowFrame>
@@ -1443,6 +1542,8 @@ const TranscriptFeedRow = memo(
     previous.liveQuestion === next.liveQuestion &&
     previous.streaming === next.streaming &&
     previous.liveRun === next.liveRun &&
+    previous.runExpanded === next.runExpanded &&
+    previous.onToggleRun === next.onToggleRun &&
     previous.mailReply === next.mailReply &&
     previous.onQuoteText === next.onQuoteText &&
     sameAssetContext(previous.assetContext, next.assetContext) &&
@@ -1748,19 +1849,22 @@ export const TranscriptList = observer(function TranscriptList({
   const rowSources = useMemo(() => {
     const sources = new Map<string, string[]>()
     if (presentation || !transcript) return sources
-    const calls = new Map<string, string[]>()
+    const calls = new Map<string, string[][]>()
     const users = new Map<string, string[]>()
     for (const row of model!.rows) {
       const ids = [...new Set([row.item.id, ...(row.blocks ?? []).map((block) => block.item.id)])]
       sources.set(row.key, ids)
-      for (const block of row.blocks ?? [])
-        if (block.item.toolUseId) calls.set(block.item.toolUseId, ids)
+      for (const block of row.blocks ?? []) {
+        const childIds = [block.item.id]
+        sources.set(workRunChildKey(block.item.id), childIds)
+        if (block.item.toolUseId) calls.set(block.item.toolUseId, [ids, childIds])
+      }
       if (row.item.role === 'user') users.set(row.item.id, ids)
     }
     let previousUser: string | undefined
     for (const item of items) {
       if (item.role === 'tool' && item.toolResult !== undefined && item.toolUseId)
-        calls.get(item.toolUseId)?.push(item.id)
+        for (const ids of calls.get(item.toolUseId) ?? []) ids.push(item.id)
       if (item.role === 'user') {
         if (item.text === '' && item.toolPaths?.length && previousUser)
           users.get(previousUser)?.push(item.id)
@@ -1853,7 +1957,6 @@ export const TranscriptList = observer(function TranscriptList({
   const search = useMemo(() => positionMobileTranscriptSearch(matches, cursor), [cursor, matches])
   // biome-ignore lint/correctness/useExhaustiveDependencies: a newly published first match can anchor the pending cursor after this viewport commits.
   useLayoutEffect(() => find?.anchor(), [find, matches])
-  const activeSearchTarget = find ? find.activeId : search.activeRow
   const listRef = useRef<TranscriptViewportHandle>(null)
   const seenKeys = useRef<Set<string> | null>(null)
   const previousKeys = useRef<string[]>([])
@@ -1912,6 +2015,92 @@ export const TranscriptList = observer(function TranscriptList({
     typeof trailing === 'string' ? presentation?.row(trailing) : (trailing as Row | undefined)
   const liveRunKey = working && trailingRow?.kind === 'tools' ? trailingKey : undefined
   const transcriptId = assetContext?.sessionId ?? 'transcript'
+  const disclosureIdentity = presentation ?? transcript ?? transcriptId
+  const [runDisclosure, setRunDisclosure] = useState({
+    identity: disclosureIdentity,
+    keys: new Set<string>(),
+  })
+  const sourcePositionOfKey = presentation?.positionOfKey ?? model!.positionOfKey
+  const toggleRun = useCallback(
+    (key: string) => {
+      listRef.current?.retainPosition?.()
+      setRunDisclosure((previous) => {
+        const keys = new Set(previous.identity === disclosureIdentity ? previous.keys : [])
+        const position = sourcePositionOfKey(key)
+        // A prepended older child can rekey the source run. Retain the reader's
+        // disclosure by its surviving block alias, and close every such alias.
+        const held = [...keys].filter((id) => sourcePositionOfKey(id) === position)
+        if (held.length) for (const id of held) keys.delete(id)
+        else keys.add(key)
+        return { identity: disclosureIdentity, keys }
+      })
+    },
+    [sourcePositionOfKey, disclosureIdentity],
+  )
+  const runOrder = presentation?.graph.version
+  // biome-ignore lint/correctness/useExhaustiveDependencies: source versions invalidate stable observable row and run-ID arrays. A cursor move inside the same source row does not rebuild slots.
+  const viewportRows = useMemo(() => {
+    const opened = new Set<number>()
+    if (runDisclosure.identity === disclosureIdentity)
+      for (const key of runDisclosure.keys) {
+        const index = sourcePositionOfKey(key)
+        if (index !== undefined) opened.add(index)
+      }
+    if (search.activeRow !== undefined) opened.add(search.activeRow)
+    const expanded: ExpandedWorkRun[] = []
+    for (const index of opened) {
+      const entry = rows[index]
+      const key = typeof entry === 'string' ? entry : entry?.key
+      if (key === undefined) continue
+      if (presentation) {
+        const run = presentation.graph.run(key)
+        if (run) expanded.push({ key, index, ids: run.ids })
+      } else {
+        const row = entry as Row
+        if (row.kind === 'tools')
+          expanded.push({ key, index, ids: (row.blocks ?? []).map((block) => block.item.id) })
+      }
+    }
+    return projectWorkRunRows(rows, expanded)
+  }, [
+    rows,
+    membershipVersion,
+    runOrder,
+    runDisclosure,
+    disclosureIdentity,
+    sourcePositionOfKey,
+    search.activeRow,
+    presentation,
+  ])
+  const viewportPositionOfKey = useCallback(
+    (key: string) => {
+      // Row keys still address the header; a folded child's alias addresses its
+      // own cell while open and falls back to the source header while closed.
+      const childKey = viewportRows.childKeyIndex(key)
+      if (childKey !== undefined) return childKey
+      const source = sourcePositionOfKey(workRunChildId(key) ?? key)
+      const entry = source === undefined ? undefined : rows[source]
+      const sourceKey = typeof entry === 'string' ? entry : entry?.key
+      return sourceKey === key && source !== undefined
+        ? viewportRows.viewIndex(source)
+        : (viewportRows.childIndex(key) ??
+            (source === undefined ? undefined : viewportRows.viewIndex(source)))
+    },
+    [sourcePositionOfKey, viewportRows, rows],
+  )
+  const activeBlock = search.matches[search.position - 1]
+  const activeChildId =
+    activeBlock === undefined
+      ? undefined
+      : presentation
+        ? presentation.graph.blockIds[activeBlock]
+        : searchModel?.blocks[activeBlock]?.item.id
+  const activeViewportRow =
+    search.activeRow === undefined
+      ? undefined
+      : ((activeChildId === undefined ? undefined : viewportRows.childIndex(activeChildId)) ??
+        viewportRows.viewIndex(search.activeRow))
+  const activeViewportTarget = activeChildId ?? search.activeRow
   const followChangeRef = useRef(onFollowChange)
   useLayoutEffect(() => {
     followChangeRef.current = onFollowChange
@@ -1956,16 +2145,17 @@ export const TranscriptList = observer(function TranscriptList({
     if (arrivals > 0) setUnread((count) => count + arrivals)
   }, [appendCount, arrivedKeys, atTail, suffixArrivedKeys])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the target identity is navigation intent; older pages move its index without moving the reader.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: source offsets may move as older pages arrive; the viewport retains the selected child's identity until navigation changes it.
   useEffect(() => {
-    if (search.activeRow === undefined) return
+    if (activeViewportRow === undefined) return
     // Search explicitly enters reading; subsequent page and tail growth retain it.
     listRef.current?.scrollToIndex({
-      index: search.activeRow,
+      index: activeViewportRow,
       animated: !reduceMotion,
       viewPosition: 0.35,
     })
-  }, [reduceMotion, activeSearchTarget, transcriptId])
+    return () => listRef.current?.cancelScrollToIndex?.()
+  }, [reduceMotion, activeViewportTarget, disclosureIdentity])
 
   useTranscriptSearchHistory({
     identity: presentation ?? transcript ?? transcriptId,
@@ -2047,7 +2237,7 @@ export const TranscriptList = observer(function TranscriptList({
     </View>
   )
 
-  return (
+  const viewportContent = (
     <View style={styles.listFrame} collapsable={false}>
       <TranscriptViewport
         ref={listRef}
@@ -2057,14 +2247,15 @@ export const TranscriptList = observer(function TranscriptList({
         loadingOlder={loadingOlder}
         onLoadOlder={onLoadOlder}
         onFollowChange={followChanged}
-        data={rows}
-        extraData={membershipVersion}
-        positionOfKey={presentation?.positionOfKey ?? model!.positionOfKey}
+        data={viewportRows.data}
+        extraData={viewportRows}
+        positionOfKey={viewportPositionOfKey}
         keyExtractor={(row) => (typeof row === 'string' ? row : row.key)}
         anchorKeys={
           presentation
             ? undefined
             : (entry) => {
+                if (isWorkRunChild(entry)) return [entry.id]
                 const row = entry as Row
                 return row.kind === 'tools'
                   ? (row.blocks?.map((block) => block.item.id) ?? [row.item.id])
@@ -2096,7 +2287,30 @@ export const TranscriptList = observer(function TranscriptList({
             {footer ? <View style={styles.footer}>{footer}</View> : null}
           </>
         }
-        renderItem={({ item: entry, index }) => {
+        renderItem={({ item: entry, index: viewportIndex }) => {
+          const index = viewportRows.sourceIndex(viewportIndex)
+          if (isWorkRunChild(entry)) {
+            const source = rows[index] as Row
+            return (
+              <WorkRunChildRow
+                child={entry}
+                presentation={presentation}
+                seed={
+                  presentation || source.kind !== 'tools'
+                    ? undefined
+                    : source.blocks?.[entry.ordinal]
+                }
+                transcript={presentation ? undefined : transcript}
+                sourceIds={rowSources.get(entry.key)}
+                highlighted={search.activeRow === index}
+                dimmed={query.trim().length > 0 && !search.matchingRows.has(index)}
+                mailReply={mailReply}
+                onQuote={onQuote}
+                onRefPress={onRefPress ? pressRowRef : undefined}
+                onHold={holdMessage}
+              />
+            )
+          }
           const key = typeof entry === 'string' ? entry : entry.key
           const props = {
             arrived: arrivedKeys.has(key),
@@ -2107,6 +2321,8 @@ export const TranscriptList = observer(function TranscriptList({
               statePendingKey === key || (live && pendingKey !== null && pendingKey === key),
             streaming: streaming && liveRow === undefined && key === latestAssistantKey,
             liveRun: key === liveRunKey,
+            runExpanded: viewportRows.expandedKeys.has(key),
+            onToggleRun: toggleRun,
             mailReply,
             onQuoteText: onQuote,
             assetContext,
@@ -2229,6 +2445,11 @@ export const TranscriptList = observer(function TranscriptList({
         onQuote={onQuote ? quoteText : undefined}
       />
     </View>
+  )
+  return (
+    <WorkRunDisclosures key={transcriptId} identity={disclosureIdentity}>
+      {viewportContent}
+    </WorkRunDisclosures>
   )
 })
 
@@ -2588,6 +2809,36 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.md,
     gap: space.xs,
   },
+  // Split the same well into natural-height viewport cells. Spacing and fill
+  // remain continuous; there is no inner scroller or fixed child height.
+  runHeader: { marginBottom: 0, paddingBottom: space.xs },
+  runHeaderHit: {
+    borderBottomWidth: 0,
+    borderBottomLeftRadius: 0,
+    borderBottomRightRadius: 0,
+  },
+  runChild: {
+    backgroundColor: color.quaternaryFill,
+    paddingHorizontal: space.md,
+    paddingBottom: space.xs,
+  },
+  runChildFirst: {
+    paddingTop: space.sm,
+    borderTopLeftRadius: 8,
+    borderTopRightRadius: 8,
+  },
+  runChildLast: {
+    paddingBottom: space.sm,
+    borderBottomLeftRadius: 8,
+    borderBottomRightRadius: 8,
+    marginBottom: space.md,
+  },
+  runChildHit: {
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: color.accentBorder,
+  },
+  runChildHitLast: { borderBottomWidth: 1 },
   wellProse: { fontSize: font.small, lineHeight: 20, color: color.text },
   wellMeta: { ...sans(), fontSize: font.tiny, lineHeight: 16, color: color.textMicro },
   wellActions: { flexDirection: 'row', gap: space.sm, paddingTop: space.xs },

@@ -15,12 +15,13 @@ import { FileText, Globe, Mail, Search, SquareTerminal, Users } from './icons'
 import { PressableScale } from './PressableScale'
 import { ToolCallContent } from './ToolCallContent'
 import { ToolDescription } from './ToolDescription'
+import { useWorkRunDisclosure } from './work-run-disclosure'
 
 const ToolCallDetails = lazy(() => import('./ToolCallDetails'))
 
 /** A call opens in its fold before the full recorded output needs a sheet. */
 export function ToolCallRow({ block }: { block: ChatBlock }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useWorkRunDisclosure(`call:${block.item.id}`)
   const [showAll, setShowAll] = useState(false)
   const { item } = block
   const result = block.result ?? item.toolResult
@@ -55,7 +56,7 @@ export function ToolCallRow({ block }: { block: ChatBlock }) {
         accessibilityLabel={`${open ? 'Collapse' : 'Expand'} call: ${description}`}
         accessibilityState={{ expanded: open }}
         aria-expanded={open}
-        onPress={() => setOpen((value) => !value)}
+        onPress={() => setOpen(!open)}
         style={({ pressed }) => [styles.row, pressed && styles.pressed]}
       >
         <Icon as={glyph} size={14} color={verdict === 'err' ? color.dangerText : color.textMicro} />

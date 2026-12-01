@@ -7,6 +7,7 @@ import {
   useCallback,
   useContext,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
 } from 'react'
 import { FlatList, Platform, type ScrollView, View } from 'react-native'
@@ -44,7 +45,7 @@ export const TranscriptViewport = forwardRef(function NativeViewport<Item>(
   {
     identity,
     anchorKeys: _anchorKeys,
-    positionOfKey: _positionOfKey,
+    positionOfKey,
     moreAbove,
     loadingOlder,
     onLoadOlder,
@@ -56,6 +57,43 @@ export const TranscriptViewport = forwardRef(function NativeViewport<Item>(
   ref: ForwardedRef<TranscriptViewportHandle>,
 ) {
   const listRef = useRef<FlatList<Item>>(null)
+  const pendingTarget = useRef<{
+    key: string
+    options: Parameters<TranscriptViewportHandle['scrollToIndex']>[0]
+    attempts: number
+    failed: boolean
+  } | null>(null)
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const lookup = useRef(positionOfKey)
+  useLayoutEffect(() => {
+    lookup.current = positionOfKey
+  }, [positionOfKey])
+  const cancelScrollToIndex = useCallback(() => {
+    pendingTarget.current = null
+    if (retryTimer.current !== null) clearTimeout(retryTimer.current)
+    retryTimer.current = null
+  }, [])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a conversation change cancels a pending native target before its new rows commit.
+  useLayoutEffect(() => {
+    cancelScrollToIndex()
+    return cancelScrollToIndex
+  }, [identity, cancelScrollToIndex])
+  const attemptTarget = useCallback(() => {
+    retryTimer.current = null
+    const target = pendingTarget.current
+    if (!target) return
+    const index = lookup.current(target.key)
+    if (index === undefined) {
+      pendingTarget.current = null
+      return
+    }
+    target.failed = false
+    target.attempts++
+    listRef.current?.scrollToIndex({ ...target.options, index })
+    // RN reports an unmeasured index synchronously. A successful measured
+    // request ends the retry; layout changes then retain the reader normally.
+    if (!target.failed) pendingTarget.current = null
+  }, [])
   const readBounds = useCallback((receive: (bounds: ActivityBounds) => void) => {
     // FlatList's declaration still names ScrollViewComponent here, but this
     // method returns the same native host as ScrollView.getNativeScrollRef.
@@ -79,13 +117,37 @@ export const TranscriptViewport = forwardRef(function NativeViewport<Item>(
   useImperativeHandle(
     ref,
     () => ({
-      pinToNewest: scroll.jumpToBottom,
-      scrollToIndex(options) {
+      pinToNewest() {
+        cancelScrollToIndex()
+        scroll.jumpToBottom()
+      },
+      retainPosition() {
+        cancelScrollToIndex()
         scroll.readAtTarget()
-        listRef.current?.scrollToIndex(options)
+      },
+      cancelScrollToIndex,
+      scrollToIndex(options) {
+        cancelScrollToIndex()
+        scroll.readAtTarget()
+        const item = props.data[options.index]
+        if (item === undefined) return
+        pendingTarget.current = {
+          key: props.keyExtractor(item, options.index),
+          options,
+          attempts: 0,
+          failed: false,
+        }
+        attemptTarget()
       },
     }),
-    [scroll.jumpToBottom, scroll.readAtTarget],
+    [
+      attemptTarget,
+      cancelScrollToIndex,
+      props.data,
+      props.keyExtractor,
+      scroll.jumpToBottom,
+      scroll.readAtTarget,
+    ],
   )
   const list = (
     <FlatList
@@ -106,7 +168,10 @@ export const TranscriptViewport = forwardRef(function NativeViewport<Item>(
         viewport.refresh()
         scroll.onScroll(event)
       }}
-      onScrollBeginDrag={scroll.release}
+      onScrollBeginDrag={() => {
+        cancelScrollToIndex()
+        scroll.release()
+      }}
       onScrollEndDrag={scroll.onScrollSettle}
       onMomentumScrollEnd={scroll.onScrollSettle}
       onLayout={(event) => {
@@ -118,9 +183,15 @@ export const TranscriptViewport = forwardRef(function NativeViewport<Item>(
         scroll.onContentSizeChange(width, height)
       }}
       scrollEventThrottle={16}
-      onScrollToIndexFailed={({ index, averageItemLength }) =>
+      onScrollToIndexFailed={({ index, averageItemLength }) => {
+        const target = pendingTarget.current
+        if (target) target.failed = true
         scrollToOffset(Math.max(0, index * averageItemLength))
-      }
+        // Moving to the estimate lets FlatList measure the target's window.
+        // Retry by key, since a page can prepend or a fold can change slots.
+        if (target && target.attempts < 8) retryTimer.current = setTimeout(attemptTarget, 100)
+        else pendingTarget.current = null
+      }}
     />
   )
   // Configure the actual UIScrollView when it mounts, including after the
