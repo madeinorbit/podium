@@ -262,6 +262,11 @@ export const MACHINE_ID_SITES: readonly string[] = [
   'credential_machines.machine_id',
   'credential_placements.machine_id',
   'issues.machine_id',
+  // Machine commands and nudges (POD-7688) and settings held by the daemon (POD-7689).
+  'machine_command_heads.machine_id',
+  'machine_commands.machine_id',
+  'machine_nudges.machine_id',
+  'machine_setting_state.machine_id',
   'machines.id',
   'native_login_transfers.machine_id',
   'repos.machine_id',
