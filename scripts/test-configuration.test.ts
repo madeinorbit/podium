@@ -657,7 +657,7 @@ describe('test lane configuration', () => {
     // `vitest run` and the footer, the resolution check and this guard all vanish
     // together, which is precisely the state POD-2728 was filed about.
     expect(pkg.scripts.test).toBe(
-      'bun run typecheck && bun run lint:span-effects && bun run lint:interaction-scans && bun run lint:mobx-private && bun run lint:untracked-reads && bun run lint:clock-reads && bun run lint:server-host-access && bun run lint:harness-ambient && bun run lint:public-emails && bun run lint:relation-reads && bun scripts/test-lean.ts',
+      'bun run typecheck && bun run lint:span-effects && bun run lint:interaction-scans && bun run lint:mobx-private && bun run lint:untracked-reads && bun run lint:clock-reads && bun run lint:server-host-access && bun run lint:harness-ambient && bun run lint:public-emails && bun run lint:relation-reads && bun run audit:daemon-db && bun scripts/test-lean.ts',
     )
     expect(pkg.scripts.test).not.toContain('scripts/test.ts')
     // THE SPAN-EFFECT GATE IS PART OF THE DEFAULT LANE [POD-3821]. It is in the
@@ -677,6 +677,10 @@ describe('test lane configuration', () => {
       'bun --conditions=@podium/source scripts/check-relation-reads.ts',
     )
     expect(pkg.scripts['lint:server-host-access']).toBe('bun scripts/check-server-host-access.ts')
+    // The daemon database stays behind apps/daemon/src/db/ (POD-7685); the probe runs first.
+    expect(pkg.scripts['audit:daemon-db']).toBe(
+      'bun scripts/audit-daemon-db.ts --probe && bun scripts/audit-daemon-db.ts',
+    )
     expect(pkg.scripts.lint).toContain(
       'bun run lint:clock-reads && bun run lint:server-host-access',
     )

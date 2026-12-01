@@ -317,6 +317,9 @@ jobs:
         run: bun run migration:manifest --check
       - name: expand-only migration audit
         run: bun run audit:expand-only
+      # The daemon's own database stays behind apps/daemon/src/db/ (POD-7685).
+      - name: daemon database boundary audit
+        run: bun run audit:daemon-db
       # `migration:check` reads the snapshot DAG and never reads schema.ts, so a
       # head snapshot that has fallen behind the schema passes it (POD-3341).
       # This dry-runs `generate` and fails when it still has DDL to emit.
