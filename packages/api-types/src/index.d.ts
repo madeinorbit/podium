@@ -5936,7 +5936,10 @@ type Output_machines_applyUpdate = {
                 management?: undefined | {
                     homeVariable?: string | undefined;
                     installable: boolean;
+                    manualInstall?: string | undefined;
+                    manualInstallKind?: "command" | "url" | undefined;
                     reason?: string | undefined;
+                    reasonCode?: string | undefined;
                     updateNotice?: string | undefined;
                 };
                 missingPrerequisites?: undefined | {
@@ -5974,6 +5977,7 @@ type Output_machines_applyUpdate = {
                         detail: "none" | "on-demand";
                         summary: "explicit" | "passive" | "passive-and-explicit";
                     };
+                    compact?: boolean | undefined;
                 }>>;
             }> | undefined;
             homePath?: string | undefined;
@@ -6151,7 +6155,10 @@ type Output_machines_uninstall = {
                 management?: undefined | {
                     homeVariable?: string | undefined;
                     installable: boolean;
+                    manualInstall?: string | undefined;
+                    manualInstallKind?: "command" | "url" | undefined;
                     reason?: string | undefined;
+                    reasonCode?: string | undefined;
                     updateNotice?: string | undefined;
                 };
                 missingPrerequisites?: undefined | {
@@ -6189,6 +6196,7 @@ type Output_machines_uninstall = {
                         detail: "none" | "on-demand";
                         summary: "explicit" | "passive" | "passive-and-explicit";
                     };
+                    compact?: boolean | undefined;
                 }>>;
             }> | undefined;
             homePath?: string | undefined;
