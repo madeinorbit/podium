@@ -21,6 +21,10 @@ that, and nothing typed there exists on anyone else's machine.
 template's `1` and `1.0`. That is not a drift to fix: the generated `Info.plist` carries literal
 values rather than `$(…)` references, so the build settings are unread.
 
+For temporary native acceptance overlays and A/B bundles, follow
+[native bundle validation](mobile-native-bundle-validation.md) for configuration selection and
+source-map verification.
+
 The scheme is **`Podium`**. Builds 1–10 came off a project generated under the older target name
 `PodiumMobile`; a command that still says `-scheme PodiumMobile` predates 2026-08-28.
 

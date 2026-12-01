@@ -110,12 +110,13 @@ const sharedSetupFiles = sharedVitestConfig.test.setupFiles.map((file) =>
   fileURLToPath(new URL(file, repoRoot)),
 )
 
-const smokeTestFiles = (dir: URL, prefix = ''): string[] =>
+const smokeTestFiles = (dir: string, prefix = ''): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const relative = prefix ? `${prefix}/${entry.name}` : entry.name
     if (entry.isDirectory()) {
       if (['.git', '.worktrees', '.claude', 'node_modules'].includes(entry.name)) return []
-      return smokeTestFiles(new URL(`${entry.name}/`, dir), relative)
+      // Directory names are filesystem paths; URL parsing treats # and ? as delimiters.
+      return smokeTestFiles(join(dir, entry.name), relative)
     }
     return /\.smoke\.test\.(?:ts|tsx)$/.test(entry.name) ? [relative] : []
   })
@@ -504,6 +505,30 @@ describe('test lane configuration', () => {
     expect(normalized?.sequence?.groupOrder).toBe(1)
   })
 
+  it('discovers smoke tests through literal filesystem directory names', () => {
+    const root = mkdtempSync(join(tmpdir(), 'podium-smoke-discovery-'))
+    const tests = [
+      'apps/mobile/.expo/web/cache/production/images/icon-cover-#ffffff/cache.smoke.test.ts',
+      'packages/hash#name/nested.smoke.test.ts',
+      ...(process.platform === 'win32' ? [] : ['packages/query?name/nested.smoke.test.tsx']),
+      'packages/percent%2Fname/space and café/nested.smoke.test.ts',
+      'root.smoke.test.ts',
+    ]
+    const ignored = ['.git', '.worktrees', '.claude', 'node_modules'].map(
+      (dir) => `packages/${dir}/ignored.smoke.test.ts`,
+    )
+    try {
+      for (const file of [...tests, ...ignored, 'packages/ordinary.test.ts']) {
+        const path = join(root, file)
+        mkdirSync(dirname(path), { recursive: true })
+        writeFileSync(path, '')
+      }
+      expect(smokeTestFiles(root).sort()).toEqual(tests.sort())
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('keeps deterministic integration and real-agent smoke scopes explicit', () => {
     expect(config(integrationConfig).test?.include).toContain('apps/daemon/src/daemon.test.ts')
     for (const test of ptySmokeTests) {
@@ -516,7 +541,7 @@ describe('test lane configuration', () => {
       expect(config(integrationConfig).test?.include).not.toContain(test)
       expect(config(agentSmokeConfig).test?.include).toContain(test)
     }
-    expect(smokeTestFiles(new URL('../', import.meta.url)).sort()).toEqual(
+    expect(smokeTestFiles(fileURLToPath(repoRoot)).sort()).toEqual(
       [...ptySmokeTests, ...realAgentSmokeTests].sort(),
     )
     expect(config(integrationConfig).test?.projects).toBeUndefined()

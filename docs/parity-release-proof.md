@@ -73,6 +73,10 @@ Inspect the generated project before the smoke:
 rg 'IPHONEOS_DEPLOYMENT_TARGET = 16.4|TARGETED_DEVICE_FAMILY = 1' ios
 ```
 
+For acceptance builds that use a custom Metro overlay, follow
+[native bundle validation](mobile-native-bundle-validation.md) to select the pinned CLI's
+configuration and verify source-map contents before handing off the app.
+
 Use an iOS 16.4 runtime on an iPhone SE (3rd generation) simulator and iOS 26.6.1 on an iPhone 16 Pro simulator. Record the exact simulator model, runtime, candidate commit, screen recording or screenshots, and console log. The smoke covers cold launch, foreground resume, process termination, navigation, keyboard show and interactive dismissal, sheet and back gestures, camera and microphone permission states, SQLite persistence, SecureStore-backed profiles, offline replay, Dynamic Type, Reduce Motion, and the native accessibility tree.
 
 This repository can use EAS Simulator from a non-Mac host, but it is paid and limited-access. After coordinator approval, first run the read-only availability check from `apps/mobile`:
