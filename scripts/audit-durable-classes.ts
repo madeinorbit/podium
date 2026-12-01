@@ -591,16 +591,25 @@ export const DURABLE_STORES: readonly DurableStore[] = [
     writeSites: ['packages/sync/src/adapters/mobile-sqlite/schema.ts'],
   },
   {
-    store: '<stateDir>/runtime-event-outbox',
-    kind: 'filesystem',
+    // Since POD-7687 the reports waiting for the server's confirmation (runtime events,
+    // queue-drain corrections, and later any durable message) are rows of the daemon database,
+    // in one send order. The old outbox files are read once and renamed aside by the legacy import.
+    store: 'reports',
+    kind: 'runtime-table',
     row: 'daemon-observed-runtime',
-    writeSites: ['apps/daemon/src/runtime-event-outbox.ts'],
+    creatorSites: ['apps/daemon/src/db/drizzle-manifest.generated.ts'],
+    writeSites: [
+      'apps/daemon/src/db/reports.ts',
+      'apps/daemon/src/runtime-event-outbox.ts',
+      'apps/daemon/src/queue-drain-outbox.ts',
+      'apps/daemon/src/legacy-report-files.ts',
+    ],
   },
   {
-    store: '<stateDir>/queue-drain-outbox',
-    kind: 'filesystem',
-    row: 'queued-agent-messages',
-    writeSites: ['apps/daemon/src/queue-drain-outbox.ts'],
+    store: 'delivery_records',
+    kind: 'runtime-table',
+    row: 'daemon-observed-runtime',
+    creatorSites: ['apps/daemon/src/db/drizzle-manifest.generated.ts'],
   },
   {
     store: '<stateDir>/engine-journals',
