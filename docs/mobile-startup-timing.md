@@ -34,7 +34,7 @@ A native rebuild and CocoaPods autolinking are required for the native clock.
   its elapsed time is not isolated disk time. Use adapter metrics or a thread
   sample to distinguish SQL/prepare/execute/fsync from decoding and registration.
 - `pool.*`, `sync.*`, `work.*`: pool attachment, cache admission and sync phases,
-  deferred session-context attachment, native Work list appearance and committed
+  deferred command/session-context attachment, native Work list appearance and committed
   Work readiness. `cache: restored/empty/retained` is independent of process warmth.
 - `launch.first-frame`: launch overlay removal after route layout, fonts and the
   existing bounded native-search transition. This is a layout/reveal signal.
@@ -43,6 +43,14 @@ A native rebuild and CocoaPods autolinking are required for the native clock.
   appearance. A valid empty or offline/cached list counts; background refresh
   need not finish. Sign-in, setup and recovery screens report their own layout.
   These markers do not prove a later row paint or that the app is fully idle.
+
+Command-launch and shell attachments wait for the launch overlay to disappear;
+they do not start on a timeout while a slow first frame is still rendering.
+A principal disposed before reveal cancels that wait. Work reads the shared
+sidebar collection's loading state, so cached/offline and valid empty Work do
+not depend on the deferred session reader. An incomplete first sidebar download
+still loads normally; authentication, profile and replica admission keep their
+existing owners.
 
 Each phase is its own short record, rather than one report that unified logging
 can truncate. Early JS records buffer until the native sink is available. The
