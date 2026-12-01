@@ -209,6 +209,7 @@ import { FleetLogLevelDirector } from './modules/logs/fleet-director'
 import { FleetLogStore } from './modules/logs/fleet-store'
 import { ClientLogLevelDirector } from './modules/logs/level-director'
 import { LogIngestService } from './modules/logs/service'
+import { MachineSettingsService } from './modules/machine-settings'
 import { MachineConditionTopic } from './modules/machines/condition-topic'
 import { routeMachineDiagnostic } from './modules/machines/diagnostics'
 import { LoginPropagationService } from './modules/machines/login-propagation'
@@ -598,6 +599,11 @@ export interface RegistryModules {
   issueSessionLifecycle: IssueSessionLifecycle
   /** Makes each session's desired state true (ADR 12 D5 E1, POD-6356). */
   sessionLifecycleController: SessionLifecycleController
+  /**
+   * Settings held by the daemon (POD-7689): a feature calls `changed` after the commit that
+   * changed its setting's value. Optional only for module sets assembled by hand.
+   */
+  machineSettings?: MachineSettingsService
   /** The `session.launch` effect kind's handle (POD-6398); absent in hand-built sets. */
   sessionLaunches?: { errorOf(effectId: string): unknown }
   /** The `session.interrupt` effect kind's handle (POD-6397); absent in hand-built sets. */
@@ -6040,6 +6046,23 @@ export class SessionRegistry {
     this.unsubscribeAccessChanges = () => {
       for (const unsubscribe of accessChangeSubscriptions) unsubscribe()
     }
+    // SETTINGS HELD BY THE DAEMON (POD-7689). Sends only over a link of this process that
+    // accepted machine.settings.v1, and never queues: the daemon's held list after its next
+    // connect repairs whatever did not arrive.
+    const machineSettings = new MachineSettingsService({
+      store: this.store,
+      link: {
+        connected: (machineId) => machines.hasDaemon(machineId),
+        supports: (machineId, cap) => machines.daemonSupports(machineId, cap),
+        send: (machineId, frame) => {
+          if (!machines.hasDaemon(machineId)) return
+          void machines.toMachine(machineId, frame).catch((err: unknown) => {
+            log.warn('a settings frame was not sent', { machineId, type: frame.type, err })
+          })
+        },
+      },
+    })
+    this.modules.machineSettings = machineSettings
     this.gateway = new DaemonMux({
       bus: this.bus,
       ports: {
@@ -6077,6 +6100,9 @@ export class SessionRegistry {
         // sample on machine.metrics:<self>; on the server it means exactly what
         // the pre-topics hostMetrics frame means (pressure sweep, readiness), and
         // the hosts service hands it on to the topic.
+        machineSettings: {
+          onHeld: async (machineId, msg) => await machineSettings.onHeld(machineId, msg),
+        },
         topics: createDaemonTopicIngress({
           producers: topicProducers,
           sinks: {

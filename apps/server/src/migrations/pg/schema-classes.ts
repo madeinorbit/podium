@@ -245,6 +245,10 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     json: 'attachments_json clamped_from harness_ref_json',
     text: 'id thread_id in_reply_to from_kind from_session from_issue actor_kind actor_id on_behalf_of delegation_ref to_kind to_id kind urgency lifecycle body delivery_status delivery_held delivered_to acked_by from_name delivery_deferred_reason fact_key fact_target transcript_item_id transcript_item_cursor workspace_id',
   },
+  machine_setting_state: {
+    timestamp: 'observed_at',
+    text: 'machine_id scope scope_id key outcome reason workspace_id',
+  },
   messaging_issue_topics: {
     timestamp: 'updated_at',
     text: 'issue_id chat_id thread_ref superagent_thread_id workspace_id',

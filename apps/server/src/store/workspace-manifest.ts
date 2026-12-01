@@ -202,6 +202,10 @@ export const TABLE_MANIFEST = {
       'install keys only (INSTALL_META_KEYS: schema and upgrade marks, installation identity, update execution, fleet channel); its workspace keys moved to workspace_meta (POD-7013)',
     hard: true,
   },
+  machine_setting_state: workspace(
+    'natural',
+    "a setting's delivery state on a machine: sent and acted-on revisions (POD-7689)",
+  ),
   native_login_opt_ins: workspace('natural', 'a member opting a harness login in'),
   native_login_transfers: workspace('natural', "a member's login transfers to a machine"),
   notification_facts: workspace('natural', 'notification dedupe of workspace facts'),

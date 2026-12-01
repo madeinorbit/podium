@@ -206,6 +206,14 @@ export interface TopicsDaemonPort {
   onTopicPublish(machineId: MachineId, msg: DaemonFrame<'topicPublish'>): void
 }
 
+/**
+ * SETTINGS HELD BY THE DAEMON (POD-7689). The machine comes from the transport: a daemon reports
+ * only the settings of its own machine and its sessions.
+ */
+export interface MachineSettingsDaemonPort {
+  onHeld(machineId: MachineId, msg: DaemonFrame<'machineSettingsHeld'>): void | Promise<void>
+}
+
 /** Everything the mux is given. */
 export interface DaemonFeaturePorts {
   sessions: SessionsDaemonPort
@@ -219,4 +227,5 @@ export interface DaemonFeaturePorts {
   updates: UpdatesDaemonPort
   logs: LogsDaemonPort
   topics: TopicsDaemonPort
+  machineSettings: MachineSettingsDaemonPort
 }

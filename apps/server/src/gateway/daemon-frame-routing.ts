@@ -34,6 +34,7 @@ export const DAEMON_PORT_IDS = [
   'updates',
   'logs',
   'topics',
+  'machineSettings',
 ] as const
 export type DaemonPortId = (typeof DAEMON_PORT_IDS)[number]
 
@@ -195,6 +196,10 @@ export const DAEMON_FRAME_PORTS = {
 
   // ---- topics (ADR 7 Amendment 2 D21): a daemon-produced value, by key ----
   topicPublish: ['topics'],
+
+  // Settings held by the daemon (POD-7689): the daemon's held list, after every connect and
+  // after every apply. Filed by machine, from the authenticated transport.
+  machineSettingsHeld: ['machineSettings'],
 } as const satisfies Record<DaemonMessage['type'], readonly [DaemonPortId, ...DaemonPortId[]]>
 
 /** The session-owned subset, as a type — the sessions port's frame argument. */
@@ -262,6 +267,7 @@ export const MACHINE_SCOPE_CARRIER = {
   hostMetrics: 'principal',
   // The key names a machine-produced topic; the port checks it against THIS machine.
   topicPublish: 'principal',
+  machineSettingsHeld: 'principal',
   memoryBreakdownResult: 'request-correlated',
   reclaimDiskEstimateResult: 'request-correlated',
   scanResult: 'principal',

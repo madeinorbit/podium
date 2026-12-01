@@ -290,6 +290,9 @@ const DISPATCH: Dispatcher = {
 
   // ---- topics: a daemon-produced value, checked against THIS machine ----
   topicPublish: (ports, principal, msg) => ports.topics.onTopicPublish(principal.machine, msg),
+  // ---- settings held by the daemon (POD-7689), filed by the transport's machine ----
+  machineSettingsHeld: (ports, principal, msg) =>
+    ports.machineSettings.onHeld(principal.machine, msg),
 }
 
 /** Bus emits the mux owns (machine reachability is a gateway fact, not a session one). */

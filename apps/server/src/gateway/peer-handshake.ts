@@ -4,6 +4,7 @@ import {
   CAP_CONTEXT_OBSERVATION_V1,
   CAP_CONTEXT_READ_V1,
   CAP_RUNTIME_COMPACT,
+  MACHINE_SETTINGS_CAPABILITY,
 } from '@podium/protocol/daemon'
 import { verifyWithMachineKey } from '@podium/runtime/machine-credential'
 /**
@@ -173,6 +174,9 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
       // Managed installs §12 item 14: this server asks a daemon that accepted
       // this to uninstall Podium from its machine (the machine menu).
       CAP_MACHINE_UNINSTALL,
+      // POD-7689: this server sends settings to, and reads the held list of, a daemon that
+      // accepted this.
+      MACHINE_SETTINGS_CAPABILITY,
       CAP_TRANSCRIPT_PATHS,
       // POD-7503: root-addressed file and repo-op requests are checked against
       // their repository on disk; the server sends them only when accepted.

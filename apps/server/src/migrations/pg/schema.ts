@@ -1837,6 +1837,37 @@ export const messages = pgTable(
   ],
 )
 
+/** Settings held by the daemon (POD-7689): a setting's delivery state on a machine. */
+export const machineSettingState = pgTable(
+  'machine_setting_state',
+  {
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'machineSettingState'>['machineId']>(),
+    scope: textC('scope').notNull().$type<SqliteRow<'machineSettingState'>['scope']>(),
+    scopeId: textC('scope_id').notNull().$type<SqliteRow<'machineSettingState'>['scopeId']>(),
+    key: textC('key').notNull().$type<SqliteRow<'machineSettingState'>['key']>(),
+    sentRevision: int8('sent_revision')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'machineSettingState'>['sentRevision']>(),
+    observedRevision: int8('observed_revision')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'machineSettingState'>['observedRevision']>(),
+    outcome: textC('outcome').$type<SqliteRow<'machineSettingState'>['outcome']>(),
+    reason: textC('reason').$type<SqliteRow<'machineSettingState'>['reason']>(),
+    observedAt: isoTimestamp('observed_at').$type<SqliteRow<'machineSettingState'>['observedAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'machineSettingState'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'machine_setting_state_pk',
+      columns: [table.workspaceId, table.machineId, table.scope, table.scopeId, table.key],
+    }),
+  ],
+)
+
 export const messagingIssueTopics = pgTable(
   'messaging_issue_topics',
   {

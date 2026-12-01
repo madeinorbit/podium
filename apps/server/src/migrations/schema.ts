@@ -3601,6 +3601,41 @@ export const recapWatermarks = sqliteTable(
   ],
 )
 
+/**
+ * SETTINGS HELD BY THE DAEMON (POD-7689; POD-7667 design §3): the delivery state of one
+ * setting on one machine, for a feature that keeps no acted-on revision on its own record.
+ * The value and its revision live on the feature's record; this row says which revision was last
+ * sent to the machine and which one its daemon reported acting on, with what outcome. One row per
+ * machine, scope, scope id and key; dropped with the setting.
+ */
+export const machineSettingState = sqliteTable(
+  'machine_setting_state',
+  {
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    /** `machine` or `session`. */
+    scope: text().notNull(),
+    /** The machine id or the session id. */
+    scopeId: text('scope_id').notNull(),
+    key: text().notNull(),
+    /** The newest revision sent to the machine; 0 when none. */
+    sentRevision: integer('sent_revision').notNull().default(0),
+    /** The newest revision the daemon reported acting on; 0 when none. */
+    observedRevision: integer('observed_revision').notNull().default(0),
+    /** `done` or `refused`, for `observed_revision`. */
+    outcome: text(),
+    reason: text(),
+    /** When the daemon's report of `observed_revision` was stored. */
+    observedAt: text('observed_at'),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.machineId, table.scope, table.scopeId, table.key],
+      name: 'machine_setting_state_pk',
+    }),
+  ],
+)
+
 /** Telegram forum-topic ↔ issue/superagent-thread bindings. */
 export const messagingIssueTopics = sqliteTable(
   'messaging_issue_topics',

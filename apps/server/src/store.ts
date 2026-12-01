@@ -135,6 +135,7 @@ import {
   withProgressHeartbeat,
 } from './store/legacy-plaintext-jobs'
 import { LocksRepository } from './store/locks'
+import { MachineSettingStateRepository } from './store/machine-setting-state'
 import { MachinesRepository, RETIRED_MACHINE_SENTINELS } from './store/machines'
 import { MaintenanceRepository } from './store/maintenance'
 import { MessagesRepository } from './store/messages'
@@ -1182,6 +1183,8 @@ export class SessionStore {
   readonly messages: MessagesRepository
   /** Recap watermarks (#237). */
   readonly readWatermarks: ReadWatermarksRepository
+  /** Settings held by the daemon: delivery state per setting and machine (POD-7689). */
+  readonly machineSettingState: MachineSettingStateRepository
   /** Blocking asks (POD-2020, spec §4) — durable so a stuck session is enumerable. */
   readonly interactions: InteractionsRepository
   readonly workflows: WorkflowsRepository
@@ -1314,6 +1317,7 @@ export class SessionStore {
     this.transcriptCosts = new TranscriptCostsRepository(this.queries)
     this.messages = new MessagesRepository(this.queries)
     this.readWatermarks = new ReadWatermarksRepository(this.queries)
+    this.machineSettingState = new MachineSettingStateRepository(this.queries)
     this.workflows = new WorkflowsRepository(this.queries)
     this.agentProfiles = new AgentProfilesRepository(this.queries)
     this.locks = new LocksRepository(this.queries)

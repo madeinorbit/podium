@@ -762,6 +762,20 @@ CREATE TABLE "locks" (
 	CONSTRAINT "locks_pk" PRIMARY KEY("workspace_id","repo_id","name")
 );
 --> statement-breakpoint
+CREATE TABLE "machine_setting_state" (
+	"machine_id" text COLLATE "C",
+	"scope" text COLLATE "C",
+	"scope_id" text COLLATE "C",
+	"key" text COLLATE "C",
+	"sent_revision" bigint DEFAULT 0 NOT NULL,
+	"observed_revision" bigint DEFAULT 0 NOT NULL,
+	"outcome" text COLLATE "C",
+	"reason" text COLLATE "C",
+	"observed_at" timestamp(3) with time zone,
+	"workspace_id" text COLLATE "C",
+	CONSTRAINT "machine_setting_state_pk" PRIMARY KEY("workspace_id","machine_id","scope","scope_id","key")
+);
+--> statement-breakpoint
 CREATE TABLE "machines" (
 	"revoked_at" timestamp(3) with time zone,
 	"superseded_by" text COLLATE "C",

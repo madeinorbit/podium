@@ -176,6 +176,9 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   user_read_position: bounded('One read position per person per stream.'),
   tab_order: bounded('One row per person per worktree they arranged.'),
   recap_watermarks: bounded('One watermark per reader per session.'),
+  machine_setting_state: bounded(
+    'One row per setting per machine; dropped with the setting when its scope is gone.',
+  ),
   messaging_issue_topics: bounded('One topic per issue bound to a chat.'),
   messaging_session_attachments: bounded(
     'One attachment per session bound to a chat; deleted when unbound.',
