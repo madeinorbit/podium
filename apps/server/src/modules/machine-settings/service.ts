@@ -54,9 +54,17 @@ export interface MachineSettingsLink {
   send(machineId: MachineId, frame: SettingsFrame): void
 }
 
+/** The nudge topic that tells the process holding a machine's socket about its settings. */
+export const MACHINE_SETTINGS_NUDGE = 'machine-settings'
+
 export interface MachineSettingsDeps {
   readonly store: SessionStore
   readonly link: MachineSettingsLink
+  /**
+   * Tell the process holding this machine's socket that its settings changed (POD-7688), when
+   * that is not this process. That process then calls {@link MachineSettingsService.deliverCurrent}.
+   */
+  readonly nudge?: (machineId: MachineId) => Promise<void>
   readonly registry?: MachineSettingsRegistry
   readonly now?: () => Date
 }
@@ -77,10 +85,12 @@ export class MachineSettingsService {
   private readonly link: MachineSettingsLink
   private readonly registry: MachineSettingsRegistry
   private readonly now: () => Date
+  private readonly nudge: ((machineId: MachineId) => Promise<void>) | undefined
 
   constructor(deps: MachineSettingsDeps) {
     this.store = deps.store
     this.link = deps.link
+    this.nudge = deps.nudge
     this.registry = deps.registry ?? machineSettingsRegistry
     this.now = deps.now ?? (() => new Date())
   }
@@ -101,7 +111,9 @@ export class MachineSettingsService {
   /**
    * The value of a setting changed, or the setting is gone: call after the commit. Sends the
    * whole value (or a drop) if the machine's daemon is connected to this process and holds
-   * settings; otherwise the next connect delivers it. Throws a `MachineSettingValueError` for a
+   * settings. Otherwise it nudges the process that may hold the daemon's socket, which sends it
+   * (POD-7688), and returns `not-connected`; with no daemon anywhere, the next connect delivers
+   * it. Throws a `MachineSettingValueError` for a
    * value the registry refuses (over 64 KB, or not of the setting's shape); nothing is sent then.
    */
   async changed(
@@ -112,7 +124,50 @@ export class MachineSettingsService {
     const definition = this.definition(scope, key)
     const machineId = await this.machineOf(scope, scopeId)
     if (machineId === undefined) return 'no-machine'
-    if (!this.link.connected(machineId)) return 'not-connected'
+    if (!this.link.connected(machineId)) {
+      await this.nudge?.(machineId)
+      return 'not-connected'
+    }
+    return await this.deliver(machineId, definition, scope, scopeId, key)
+  }
+
+  /**
+   * A nudge reached this process (POD-7688): send the machine's daemon, connected here, every
+   * setting whose current revision is newer than the one last sent, and drop the ones gone.
+   */
+  async deliverCurrent(machineId: MachineId): Promise<void> {
+    if (!this.link.connected(machineId)) return
+    if (!this.link.supports(machineId, MACHINE_SETTINGS_CAPABILITY)) return
+    const settings: { definition: MachineSettingDefinition; scopeId: string }[] = []
+    for (const definition of this.registry.ofScope('machine')) {
+      settings.push({ definition, scopeId: machineId })
+    }
+    for (const definition of this.registry.ofScope('session')) {
+      if (definition.scope !== 'session') continue
+      for (const scopeId of await definition.scopesOn(this.store, machineId)) {
+        settings.push({ definition, scopeId })
+      }
+    }
+    for (const { definition, scopeId } of settings) {
+      const id = { machineId, scope: definition.scope, scopeId, key: definition.key }
+      const state = await this.store.machineSettingState.get(id)
+      const current = await this.store.transact(() => definition.read(this.store, scopeId))
+      if (
+        current === undefined ? state === undefined : (state?.sentRevision ?? 0) >= current.revision
+      )
+        continue
+      await this.deliver(machineId, definition, definition.scope, scopeId, definition.key)
+    }
+  }
+
+  /** Send one setting's current value, or its drop, to the daemon connected here. */
+  private async deliver(
+    machineId: MachineId,
+    definition: MachineSettingDefinition,
+    scope: MachineSettingScope,
+    scopeId: string,
+    key: string,
+  ): Promise<MachineSettingChangeResult> {
     if (!this.link.supports(machineId, MACHINE_SETTINGS_CAPABILITY)) return 'unsupported'
     const current = await this.store.transact(() => definition.read(this.store, scopeId))
     if (current === undefined) {

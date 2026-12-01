@@ -3,7 +3,9 @@
  * memory, so a command created through one process reaches a daemon connected to another, with
  * the wake-up signals dropped too (the hand-over's poll delivers), and its result is applied once
  * after the process holding the socket is killed and the daemon reconnects elsewhere. On SQLite
- * the one process is killed and started again. The daemon is played by the test on a raw socket.
+ * the one process is killed and started again. The same nudge carries a machine setting changed
+ * on one process to a daemon connected to another. The daemon is played by the test on a raw
+ * socket.
  */
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -11,10 +13,12 @@ import {
   CAP_MACHINE_COMMANDS_V1,
   type ControlMessage,
   type DaemonMessage,
+  MACHINE_SETTINGS_CAPABILITY,
   type MachineCommandMessage,
 } from '@podium/protocol/daemon'
 import type WebSocket from 'ws'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
+import { TEST_MACHINE_SETTING } from './test-support/machine-setting-test-keys'
 
 const DATABASE_ID = 'core-test-daemon-db'
 
@@ -134,6 +138,47 @@ test.each([
     // Nothing was sent twice: the command was received before the kill.
     expect(link.frames.filter((frame) => frame.type === 'machineCommand')).toEqual([])
     socket.terminate()
+  } finally {
+    await cluster.close()
+  }
+}, 120_000)
+
+test.each([
+  'sqlite',
+  'pg',
+] as const)('%s: a setting changed on one process reaches a daemon connected to another', async (engine) => {
+  const cluster = await startCoreTestCluster(engine, { wakeUpPollMs: 250, machineSettings: true })
+  try {
+    const holder = cluster.size - 1
+    const daemon = await cluster.enrollDaemon(0)
+    const socket = await cluster.connectDaemon(holder, daemon, [MACHINE_SETTINGS_CAPABILITY])
+    try {
+      const link = daemonOn(socket)
+      link.send({ type: 'machineSettingsHeld', complete: true, settings: [] })
+      await delay(300)
+      // On Postgres the change is made on process 0 and the socket is on process 1: the change
+      // nudges process 1, which sends it. On SQLite the one process sends it at once.
+      const result = await cluster.changeTestSetting(0, daemon.machineId, {
+        revision: 1,
+        value: { minutes: 30 },
+      })
+      expect(result).toBe(engine === 'pg' ? 'not-connected' : 'sent')
+      const set = await link.waitFor(
+        (frame): frame is Extract<ControlMessage, { type: 'machineSettingSet' }> =>
+          frame.type === 'machineSettingSet' && frame.revision === 1,
+      )
+      expect(set).toMatchObject({
+        scope: 'machine',
+        scopeId: daemon.machineId,
+        key: TEST_MACHINE_SETTING,
+        value: { minutes: 30 },
+      })
+      expect(await cluster.readTestSettingState(0, daemon.machineId)).toMatchObject({
+        sentRevision: 1,
+      })
+    } finally {
+      socket.terminate()
+    }
   } finally {
     await cluster.close()
   }

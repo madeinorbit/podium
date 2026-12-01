@@ -211,8 +211,8 @@ import { FleetLogStore } from './modules/logs/fleet-store'
 import { ClientLogLevelDirector } from './modules/logs/level-director'
 import { LogIngestService } from './modules/logs/service'
 import { MachineCommandService } from './modules/machine-commands'
-import { MachineNudges } from './modules/machine-nudges'
-import { MachineSettingsService } from './modules/machine-settings'
+import { MachineNudges, nudgeMachine } from './modules/machine-nudges'
+import { MACHINE_SETTINGS_NUDGE, MachineSettingsService } from './modules/machine-settings'
 import { MachineConditionTopic } from './modules/machines/condition-topic'
 import { routeMachineDiagnostic } from './modules/machines/diagnostics'
 import { LoginPropagationService } from './modules/machines/login-propagation'
@@ -6080,7 +6080,12 @@ export class SessionRegistry {
           })
         },
       },
+      // A daemon on another process (POD-7688): that process delivers the change.
+      nudge: async (machineId) => await nudgeMachine(this.store, machineId, MACHINE_SETTINGS_NUDGE),
     })
+    machineNudges.on(MACHINE_SETTINGS_NUDGE, (machineId) =>
+      machineSettings.deliverCurrent(machineId),
+    )
     this.modules.machineSettings = machineSettings
     // MACHINE COMMANDS (POD-7688; ADR 15 D5). Sent only over this process's own socket of a
     // daemon that accepted machine.commands.v1, and never queued: the database holds every

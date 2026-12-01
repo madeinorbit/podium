@@ -16,6 +16,7 @@ export {
   type SessionScopedSetting,
 } from './registry'
 export {
+  MACHINE_SETTINGS_NUDGE,
   type MachineSettingChangeResult,
   type MachineSettingsDeps,
   type MachineSettingsLink,
