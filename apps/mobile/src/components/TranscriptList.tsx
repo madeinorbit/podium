@@ -2146,6 +2146,8 @@ export const TranscriptList = observer(function TranscriptList({
         <View style={[styles.findBar, topInset > 0 && { top: space.sm + topInset }]}>
           <TextInput
             autoFocus
+            autoCapitalize="none"
+            autoCorrect={false}
             accessibilityLabel="Find in transcript"
             value={query}
             onChangeText={(value) => {

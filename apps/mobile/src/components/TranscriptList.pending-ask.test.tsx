@@ -236,6 +236,45 @@ describe('TranscriptList pendingAsk', () => {
     console.log('[actual phone assistant tail work1x4x]', JSON.stringify(samples))
   })
 
+  it.each([
+    'did the login',
+    'login',
+    'git status --short',
+    'POD-7635',
+    '"did the login"',
+    'größer 東京 e\u0301',
+  ])('keeps the Find query %j literal and navigates its matches', (query) => {
+    const items: TranscriptItem[] = [
+      { id: 'first', role: 'user', text: `First: ${query}` },
+      { id: 'second', role: 'assistant', text: `Second: ${query}` },
+    ]
+    const props = { transcriptQuestion: null, items, live: false, onAnswer: async () => {} }
+    const view = render(<TranscriptList {...props} />)
+    view.rerender(<TranscriptList {...props} findRequest={1} />)
+    const input = screen.getByLabelText('Find in transcript') as HTMLInputElement
+    expect(input.getAttribute('autocapitalize')).toBe('none')
+    expect(input.getAttribute('autocorrect')).toBe('off')
+    const previous = screen.getByLabelText('Previous match')
+    const next = screen.getByLabelText('Next match')
+    expect(previous.getAttribute('aria-disabled')).toBe('true')
+    expect(next.getAttribute('aria-disabled')).toBe('true')
+
+    for (let length = 1; length <= query.length; length++) {
+      fireEvent.change(input, { target: { value: query.slice(0, length) } })
+    }
+    expect(input.value).toBe(query)
+    expect(screen.getByText('1/2')).toBeTruthy()
+    expect(previous.getAttribute('aria-disabled')).not.toBe('true')
+    expect(next.getAttribute('aria-disabled')).not.toBe('true')
+    fireEvent.click(next)
+    expect(screen.getByText('2/2')).toBeTruthy()
+    fireEvent.click(previous)
+    expect(screen.getByText('1/2')).toBeTruthy()
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 })
+    expect(screen.getByText('2/2')).toBeTruthy()
+    expect(input.value).toBe(query)
+  })
+
   it('does no closed Find work and moves between matches without rereading history at 1x/4x', () => {
     const samples = []
     const onAnswer = async () => {}
