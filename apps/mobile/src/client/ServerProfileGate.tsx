@@ -41,6 +41,7 @@ import {
   TextInput,
   View,
 } from 'react-native'
+import { ActivityModal as Modal } from '../components/ActivityModal'
 import { KeyboardAvoidingRoot } from '../components/KeyboardAvoidingRoot'
 import { MembershipDeniedView } from '../components/MembershipDeniedView'
 import { PairingScanner } from '../components/PairingScanner'
@@ -1571,25 +1572,26 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
       </LaunchReadyView>
     )
   }
-  if (!profile || !config || setupOpen) {
-    return (
+  const cancelSetup = () => {
+    switchOperation.current += 1
+    setCredentialOwnerRevision((value) => value + 1)
+    setHostedReturn(null)
+    void hostedSignIn.cancel().catch(() => {})
+    setHandoffStatus('')
+    setIncoming(null)
+    setSetupOpen(false)
+    setLinkError(null)
+    if (Platform.OS !== 'web' && !credentialReleased) restartSavedProfile()
+  }
+  const setup =
+    !profile || !config || setupOpen ? (
       <LaunchReadyView>
         <HandoffStatus text={handoffStatus} />
         <PairingSetup
           incoming={incoming}
           initialError={linkError}
           canCancel={profile !== null}
-          onCancel={() => {
-            switchOperation.current += 1
-            setCredentialOwnerRevision((value) => value + 1)
-            setHostedReturn(null)
-            void hostedSignIn.cancel().catch(() => {})
-            setHandoffStatus('')
-            setIncoming(null)
-            setSetupOpen(false)
-            setLinkError(null)
-            if (Platform.OS !== 'web' && !credentialReleased) restartSavedProfile()
-          }}
+          onCancel={cancelSetup}
           onPairingStart={() => {
             switchOperation.current += 1
             setCredentialOwnerRevision((value) => value + 1)
@@ -1601,7 +1603,9 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
           onSaveOffline={saveOfflineProfile}
         />
       </LaunchReadyView>
-    )
+    ) : null
+  if (!profile || !config || (setupOpen && (Platform.OS === 'web' || !credentialReleased))) {
+    return setup
   }
   // `ready` also lets gate-owned fallback effects run with a saved profile but
   // no activated runtime. Keep readiness, auth and route readers unmounted
@@ -1610,7 +1614,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
   return (
     <ServerProfileContext.Provider value={context}>
       <View style={styles.fill} key={context?.runtimeKey}>
-        <HandoffStatus text={handoffStatus} />
+        <HandoffStatus text={setupOpen ? '' : handoffStatus} />
         {config.override ? (
           <View style={styles.overrideBanner}>
             <Text style={styles.overrideText}>SERVER OVERRIDE · NOT SAVED</Text>
@@ -1618,6 +1622,13 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
         ) : null}
         {children}
       </View>
+      {/* Keep the activated navigator mounted: replacing it with setup resets
+          NativeTabs to Work and loses the presenting Servers stack on Cancel. */}
+      {setupOpen ? (
+        <Modal visible presentationStyle="fullScreen" onRequestClose={cancelSetup}>
+          {setup}
+        </Modal>
+      ) : null}
     </ServerProfileContext.Provider>
   )
 }

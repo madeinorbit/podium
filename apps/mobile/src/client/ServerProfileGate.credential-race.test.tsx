@@ -1,7 +1,7 @@
 import { offlineProfileStatus } from '@podium/client-core/accounts'
 import { formatPodiumLink, PODIUM_SCHEME } from '@podium/protocol'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { accountCapabilities, passwordCapabilities } from '../test-support/auth-capabilities'
 import type { ServerProfileContextValue } from './server-profile-context'
@@ -411,6 +411,89 @@ it('keeps the manual server address labelled before and after editing', async ()
       value,
     )
   }
+})
+
+describe('Add server cancellation preserves the presenter', () => {
+  // Like NativeTabs, this navigator starts at Work when it mounts. The real
+  // Servers screen and its unsaved rename must survive setup presentation.
+  function PresentingNavigation() {
+    const [route, setRoute] = useState<'work' | 'servers'>('work')
+    return route === 'servers' ? (
+      <SettingsServersScreen />
+    ) : (
+      <button type="button" onClick={() => setRoute('servers')}>
+        Open Servers
+      </button>
+    )
+  }
+
+  it.each([
+    'welcome',
+    'address',
+  ])('returns to Servers after repeated %s cancellation', async (step) => {
+    render(
+      <ServerProfileGate>
+        <ProfileProbe />
+        <AuthGate>
+          <PresentingNavigation />
+        </AuthGate>
+      </ServerProfileGate>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Servers' }))
+    fireEvent.change(screen.getByLabelText('Server name'), {
+      target: { value: 'Unsaved server name' },
+    })
+    const runtimeKey = seams.activeContext?.runtimeKey
+    expect(runtimeKey).toBeDefined()
+    const savedProfiles = seams.durableProfiles
+    const credentialReads = seams.getCredential.mock.calls.length
+
+    for (let entry = 0; entry < 2; entry += 1) {
+      fireEvent.click(screen.getByRole('button', { name: 'Add server' }))
+      await screen.findByText('Welcome to Podium')
+      if (step === 'address') {
+        fireEvent.click(screen.getByRole('button', { name: 'Enter server address' }))
+        expect(
+          (screen.getByPlaceholderText('https://podium.example') as HTMLInputElement).value,
+        ).toBe('')
+        fireEvent.change(screen.getByPlaceholderText('https://podium.example'), {
+          target: { value: 'https://unused.example' },
+        })
+      }
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel server setup' }))
+
+      const name = await screen.findByLabelText('Server name')
+      expect((name as HTMLInputElement).value).toBe('Unsaved server name')
+      expect(screen.queryByRole('button', { name: 'Open Servers' })).toBeNull()
+      expect(screen.queryByText('Welcome to Podium')).toBeNull()
+      expect(screen.queryByPlaceholderText('https://podium.example')).toBeNull()
+      expect(seams.activeContext?.runtimeKey).toBe(runtimeKey)
+      expect(seams.activeContext?.profile.id).toBe('profile-a')
+      expect(seams.activeContext?.bearer).toBe('token-a')
+      expect(seams.durableProfiles).toEqual(savedProfiles)
+      expect(seams.credentials.get('profile-a')).toBe('token-a')
+      expect(seams.getCredential).toHaveBeenCalledTimes(credentialReads)
+      expect(seams.setCredential).not.toHaveBeenCalled()
+      expect(seams.deleteCredential).not.toHaveBeenCalled()
+      expect(seams.logout).not.toHaveBeenCalled()
+      expect(seams.router.replace).not.toHaveBeenCalled()
+    }
+  })
+
+  it('keeps first-run address Back inside setup without a cancel exit', async () => {
+    seams.durableProfiles = { activeProfileId: null, profiles: [] }
+    render(
+      <ServerProfileGate>
+        <ProfileProbe />
+      </ServerProfileGate>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Enter server address' }))
+    expect(screen.queryByRole('button', { name: 'Cancel server setup' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByText('Welcome to Podium')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Cancel server setup' })).toBeNull()
+    expect(seams.activeContext).toBeNull()
+  })
 })
 
 it('logs out on native without a browser location and returns to the saved server sign-in screen', async () => {
