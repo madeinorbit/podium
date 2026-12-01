@@ -26,6 +26,10 @@ The scheme is **`Podium`**. Builds 1–10 came off a project generated under the
 
 ## Cutting a build
 
+If prebuild, CocoaPods or Xcode stops making progress without an error, follow
+[child launch stall diagnostics](mobile-ios-build-stalls.md) before retrying or
+changing the host.
+
 ```bash
 cd apps/mobile
 # 1. Bump expo.ios.buildNumber in app.json — App Store Connect rejects a repeat.

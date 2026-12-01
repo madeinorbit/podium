@@ -55,6 +55,9 @@ The Expo project is not yet linked to an EAS project ID. The first coordinator-a
 
 On a Mac, prefer a local simulator build because it does not consume EAS capacity:
 
+If prebuild, CocoaPods or Xcode stalls, collect the
+[child launch evidence](mobile-ios-build-stalls.md) before retrying.
+
 ```sh
 cd apps/mobile
 npx expo prebuild --clean --platform ios
