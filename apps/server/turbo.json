@@ -1751,6 +1751,7 @@
         "src/modules/machine-commands/commands.ts",
         "src/modules/machine-commands/index.ts",
         "src/modules/machine-commands/kinds.ts",
+        "src/modules/machine-commands/machine-command-numbers.test.ts",
         "src/modules/machine-commands/machine-commands.test.ts",
         "src/modules/machine-commands/service.ts",
         "src/modules/machine-nudges/index.ts",
