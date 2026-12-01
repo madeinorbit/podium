@@ -16,6 +16,7 @@ import { toast } from 'sonner'
 import { usePanelVisible } from '@/app/panel-visible'
 import { useWorklistPool } from '@/app/store-worklist-pool'
 import type { Trpc } from '@/app/trpc'
+import { Button } from '@/components/ui/button'
 import { MENU_HOVER_CARD } from '@/lib/menu-surface'
 import { cn } from '@/lib/utils'
 
@@ -290,20 +291,18 @@ const CompactAction = observer(function CompactAction({ session }: { session: Se
           ? 'Available when the agent finishes its turn.'
           : 'Summarize the conversation to free up context.'}
       </p>
-      <button
+      <Button
         type="button"
+        variant="outline"
+        size="xs"
         data-testid="context-compact"
-        disabled={waits || asking}
-        aria-busy={asking}
+        disabled={waits}
+        pending={asking}
+        pendingLabel="Compacting…"
         onClick={compact}
-        className={cn(
-          'shrink-0 rounded-[6px] border border-hairline px-2 py-0.5 font-medium text-text-strong',
-          'hover:bg-hairline-soft focus-visible:outline-2 focus-visible:outline-ring',
-          'disabled:cursor-not-allowed disabled:opacity-50',
-        )}
       >
-        {asking ? 'Compacting…' : 'Compact'}
-      </button>
+        Compact
+      </Button>
     </div>
   )
 })

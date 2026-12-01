@@ -249,6 +249,8 @@ export function createContextFixture(
   state: ContextFixtureState = 'reported',
   future = false,
   readonly = false,
+  /** The driver compacts on request (POD-7657): the overlay offers Compact. */
+  compactable = false,
 ) {
   const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(sample.at) }))
   const agentKind = HarnessId.parse(future ? 'invented-context-harness' : 'codex')
@@ -281,6 +283,7 @@ export function createContextFixture(
           [agentKind]: {
             capability: { summary: 'passive', detail: 'on-demand' },
             availability: { status: 'available' },
+            ...(compactable ? { compact: true } : {}),
           },
         },
       },

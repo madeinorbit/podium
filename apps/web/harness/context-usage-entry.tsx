@@ -23,6 +23,7 @@ const fixture = createContextFixture(
   state && state in contextStates ? state : 'reported',
   params.has('future'),
   params.has('readonly'),
+  params.has('compactable'),
 )
 const provider = createSidebarFixture(0, Date.parse(measured.sample.at), true)
 const reads: { sample: unknown; aborted: boolean }[] = []
