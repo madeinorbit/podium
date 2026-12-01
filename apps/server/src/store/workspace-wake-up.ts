@@ -99,6 +99,15 @@ interface Subscription {
   readonly listeners: Set<WakeUpListener>
   /** The head the last poll saw; undefined until a poll has seen it. */
   head: number | undefined
+  /**
+   * Listeners added since this workspace's subscribers were last woken. The next poll wakes
+   * them even when the head has not moved: a signal may have been lost between such a
+   * listener's own read and its subscribing, and the head that write moved may already be the
+   * one a poll saw for the listeners before it. A process holds one long-lived subscription
+   * per workspace (machine nudges, POD-7688), so without this a later listener never got the
+   * first-poll wake-up a new subscription gets.
+   */
+  readonly unpolled: Set<WakeUpListener>
 }
 
 /**
@@ -130,15 +139,17 @@ export class WakeUpHub implements WorkspaceWakeUps {
     if (this.closed) throw new Error('workspace wake-ups are closed')
     let subscription = this.subscriptions.get(workspaceId)
     if (subscription === undefined) {
-      subscription = { listeners: new Set(), head: undefined }
+      subscription = { listeners: new Set(), head: undefined, unpolled: new Set() }
       this.subscriptions.set(workspaceId, subscription)
     }
     subscription.listeners.add(listener)
+    subscription.unpolled.add(listener)
     this.startListening()
     this.startPolling()
     return () => {
       const current = this.subscriptions.get(workspaceId)
       if (current === undefined || !current.listeners.delete(listener)) return
+      current.unpolled.delete(listener)
       if (current.listeners.size === 0) this.subscriptions.delete(workspaceId)
       if (this.subscriptions.size === 0) this.stopPolling()
     }
@@ -206,8 +217,14 @@ export class WakeUpHub implements WorkspaceWakeUps {
     await this.options.transport.close()
   }
 
-  private wake(workspaceId: WorkspaceId, subscription: Subscription): void {
-    for (const listener of [...subscription.listeners]) {
+  private wake(
+    workspaceId: WorkspaceId,
+    subscription: Subscription,
+    listeners: Iterable<WakeUpListener> = subscription.listeners,
+  ): void {
+    const woken = [...listeners]
+    for (const listener of woken) subscription.unpolled.delete(listener)
+    for (const listener of woken) {
       try {
         listener()
       } catch (err) {
@@ -232,7 +249,12 @@ export class WakeUpHub implements WorkspaceWakeUps {
       if (subscription === undefined || head === undefined) continue
       // A head this hub has not seen yet wakes too: a signal may have been lost between
       // the subscriber's own read and this first poll, and a spare wake-up costs one read.
-      if (subscription.head === head) continue
+      // For the same reason a listener added since the last wake-up is woken once even when
+      // the head did not move (`Subscription.unpolled`).
+      if (subscription.head === head) {
+        if (subscription.unpolled.size > 0) this.wake(id, subscription, subscription.unpolled)
+        continue
+      }
       subscription.head = head
       this.wake(id, subscription)
     }

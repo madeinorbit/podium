@@ -3,7 +3,8 @@
  *
  * SQLite on the store lane (the in-process transport), Postgres on `server-store-pg`
  * (LISTEN/NOTIFY). The cases: a change-log append publishes after its commit and never
- * before; a dropped signal is healed by the poll; the poll reads every subscribed
+ * before; a dropped signal is healed by the poll; a listener that joins a subscription the
+ * process already holds is woken by the next poll; the poll reads every subscribed
  * workspace's head in one statement; and on Postgres, a second process's listener gets the
  * notification, and a listener whose connection is killed reconnects and loses nothing.
  */
@@ -118,6 +119,30 @@ describe(`workspace wake-up (${engine})`, () => {
     await hub.settled()
     await woken.reach(before + 1, 3_000)
     expect(dropped).toBeGreaterThan(0)
+  })
+
+  it('wakes a listener that joins a held subscription at the next poll, once', async () => {
+    // The periodic poll off: every poll below is one this test asks for.
+    const store = await storeWith(0)
+    const hub = store.database.wakeUps
+    // Signals dropped: only the polls below wake anyone, so the counts cannot race a NOTIFY.
+    hub.receive = () => undefined
+    const first = counter()
+    hub.subscribe(store.workspaceId, first.listener)
+    await appendOne(store, 'p1')
+    await hub.settled()
+    await hub.poll()
+    // The hub has now seen the head. A listener that joins here may have missed the signal
+    // of that write between its own read and subscribing; the next poll wakes it.
+    const firstBefore = first.count()
+    const late = counter()
+    hub.subscribe(store.workspaceId, late.listener)
+    await hub.poll()
+    expect(late.count()).toBe(1)
+    expect(first.count()).toBe(firstBefore)
+    // Once, not on every poll: the head has not moved since.
+    await hub.poll()
+    expect(late.count()).toBe(1)
   })
 
   it('reads the heads of every subscribed workspace in one read', async () => {
