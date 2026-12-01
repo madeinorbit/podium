@@ -1675,6 +1675,51 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'opaque',
     why: "one principal's OWNERSHIP answer per machine (POD-1495), supplied from the same place and for the same reason as `MachineUseResolver` above. A caller-supplied decision callback, analysed where it is written down.",
   },
+  // Machine commands (POD-7688). The kind table is an object literal built by
+  // `createMachineCommandKinds`, not a class, so the structural search has no
+  // implementation to follow; its two lookups are answered here. A kind's own
+  // callbacks are supplied by the feature that defines the kind and no
+  // production kind exists yet, so they are opaque until one does.
+  'apps/server/src/modules/machine-commands/kinds.ts#MachineCommandKinds.get': {
+    kind: 'contained',
+    why: 'a lookup in the in-memory map of kind definitions that `defineCommandKind` fills at module load. It reads code, not data, and publishes nothing.',
+  },
+  'apps/server/src/modules/machine-commands/kinds.ts#MachineCommandKinds.endedHandlers': {
+    kind: 'contained',
+    why: 'the twin of `MachineCommandKinds.get`: a lookup of the handlers registered for a kind, in the same in-memory map. Running them is `CommandEndedHandler` below.',
+  },
+  'apps/server/src/modules/machine-commands/kinds.ts#CommandBodySchema.safeParse': {
+    kind: 'contained',
+    why: "a kind's body schema (a zod schema in practice) checking a new command's body. Validation decides and returns; it writes nothing and tells no one.",
+  },
+  'apps/server/src/modules/machine-commands/kinds.ts#CommandEndedHandler.CommandEndedHandler': {
+    kind: 'opaque',
+    why: "a feature's reaction to the end of one of its commands, registered with `onCommandEnded` and run inside the transaction that ended the command, with that transaction's store: a throw rolls it back. That contract makes it part of the unit of work; anything it must announce belongs in that store's post-commit mechanisms. The body is the feature's, analysed where the feature writes it down.",
+  },
+  'apps/server/src/modules/machine-commands/kinds.ts#ServerCommandKind.prepare': {
+    kind: 'opaque',
+    why: "a kind's optional hand-over step: it builds the body to send from current data, inside the hand-over transaction, with that transaction's store. The frame goes to the daemon only after that transaction commits (`MachineCommandService.handOver`). The body is the feature's, analysed where the feature writes it down.",
+  },
+  'apps/server/src/modules/machine-commands/service.ts#MachineCommandServiceDeps.mayUseMachine': {
+    kind: 'contained',
+    why: "the hand-over's access recheck for kinds declared with `recheck` (ADR 15). The composition root (relay.ts) reads the member's user row, then the fleet's ownership rows and machine grants, and returns `checkMachineUse`'s answer. Reads only; nothing is written or sent.",
+  },
+  // Machine settings (POD-7689). A definition's members are supplied by the
+  // feature that owns the setting, with `defineMachineSetting`; each runs in
+  // the caller's transaction with that transaction's store, by contract. No
+  // production setting exists yet, so they are opaque until one does.
+  'apps/server/src/modules/machine-settings/registry.ts#DefinitionBase.read': {
+    kind: 'opaque',
+    why: "a setting's read of its current value and revision from the record the feature owns, in the caller's transaction (`tx`). The registry holds code, never values; the body is the feature's, analysed where the feature writes it down.",
+  },
+  'apps/server/src/modules/machine-settings/registry.ts#DefinitionBase.recordObserved': {
+    kind: 'opaque',
+    why: "a setting's own store for the revision a daemon acted on, written to the feature's record in the caller's transaction (`tx`); without it the shared `machine_setting_state` table keeps it. The confirmation frame goes to the daemon only after that transaction commits (`MachineSettingsService.onHeld`). The body is the feature's, analysed where the feature writes it down.",
+  },
+  'apps/server/src/modules/machine-settings/registry.ts#SessionScopedSetting.scopesOn': {
+    kind: 'opaque',
+    why: "a session-scoped setting's list of the sessions on one machine it exists for, read in the caller's transaction (`tx`) so a connecting daemon can be sent them. The body is the feature's, analysed where the feature writes it down.",
+  },
 }
 
 /* --------------------------------------------------------------- utilities */
