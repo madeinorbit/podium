@@ -1412,6 +1412,25 @@ export function createClaudeSdkRuntime(
         assertCurrent()
         await interruptTurn(core)
       },
+      /**
+       * `/compact` as a user line (POD-7657), the CLI's own compaction command.
+       * Measured on claude 2.1.3xx in stream-json: the line is echoed with its
+       * uuid (the ack this family's delivery waits for), then a compact
+       * boundary and a turn-less result. It rides the ordinary delivery, so the
+       * turn opens and closes like any other. Never under an open turn.
+       */
+      async compact(): Promise<Refusal | { ok: true }> {
+        assertCurrent()
+        if (!core.alive) return refuse('not_running')
+        if (busy(core) || core.queue.length > 0) return refuse('busy')
+        if (core.interactions.size > 0) return refuse('needs_user')
+        const receipt = await deliver(
+          core,
+          { text: '/compact' },
+          { origin: 'human', delivery: 'when-ready' },
+        )
+        return receipt.outcome === 'refused' ? receipt.refusal : { ok: true }
+      },
       async answer(interactionId, answer, options): Promise<InteractionAnswerOutcome> {
         assertCurrent()
         if (core.answered.has(interactionId)) return { ok: false, reason: 'already-answered' }

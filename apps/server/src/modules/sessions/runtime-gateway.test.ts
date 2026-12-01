@@ -68,6 +68,7 @@ function makeGateway(
     runtimeInterrupt: async () => ({ result: { ok: true } }),
     runtimeAnswer: async () => ({ ok: true }),
     runtimeLifecycle: async () => ({ result: { ok: true } }),
+    runtimeCompact: async () => ({ result: { ok: true } }),
     runtimeConfigure: async (input) => {
       configured.push(input)
       return {

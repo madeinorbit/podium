@@ -263,6 +263,7 @@ import type { SessionLiveKind, SessionLiveTopics } from './modules/sessions/live
 import { SessionReadToolkit } from './modules/sessions/read-toolkit'
 import { readSessionRefs } from './modules/sessions/refs'
 import type { Session } from './modules/sessions/session'
+import { registerSessionCompactEffect } from './modules/sessions/session-compact-effect'
 import { registerSessionConfigureEffect } from './modules/sessions/session-configure-effect'
 import { registerSessionHandoffEffect } from './modules/sessions/session-handoff-effect'
 import {
@@ -5592,6 +5593,8 @@ export class SessionRegistry {
     })
     // A running session's model or effort changes through its driver (POD-6416).
     registerSessionConfigureEffect({ modules: () => this.modules })
+    // Compacting a running session's context through its driver (POD-7657).
+    registerSessionCompactEffect({ modules: () => this.modules })
     // An agent's approval request is an effect record with a human gate (POD-6674).
     effectExecutors.register(approvals.executor())
     // Answering an agent's question, every way Podium answers (POD-6415).

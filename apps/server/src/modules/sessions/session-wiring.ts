@@ -17,6 +17,7 @@
 import { type AgentStateEvent, initialAgentState, reduceAgentState } from '@podium/harness/metadata'
 import { createLogger } from '@podium/logger'
 import {
+  AgentKind,
   asUserId,
   computePriorities,
   type MachineId,
@@ -410,6 +411,24 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         : undefined
     },
     publish: (kind, sessionId, value) => bag.deps.publishSessionLive?.(kind, sessionId, value),
+    // POD-7657: a stopped session's last measurement, from its transcript.
+    // The row, as `stored` reads it: watching never makes a session resident.
+    transcriptContext: async (sessionId) => {
+      const row = await store.sessions.loadSession(sessionId)
+      if (!row || row.deletedAt || !row.resumeKind || !row.resumeValue) return undefined
+      const agentKind = AgentKind.safeParse(row.agentKind)
+      if (!agentKind.success) return undefined
+      const observation = await bag.rpc.transcriptContext(
+        {
+          sessionId,
+          agentKind: agentKind.data,
+          cwd: row.cwd,
+          resume: { kind: row.resumeKind, value: row.resumeValue },
+        },
+        row.machineId,
+      )
+      return observation?.context
+    },
   })
   bag.repository = new SessionRepository({
     sessions: bag.sessions,

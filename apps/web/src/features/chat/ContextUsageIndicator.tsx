@@ -1,7 +1,8 @@
 import { Popover } from '@base-ui/react/popover'
-import { useRequestClient } from '@podium/client-core/react'
+import { useCommands, useRequestClient } from '@podium/client-core/react'
 import { ContextDetailView } from '@podium/client-graph/context-detail'
 import type { SessionModel } from '@podium/client-graph/models'
+import { awaitEffect, effectShortfall } from '@podium/client-graph/write/await-effect'
 import type {
   ContextCapacity,
   ContextComposition,
@@ -11,7 +12,9 @@ import type {
 } from '@podium/model/browser'
 import { observer } from 'mobx-react-lite'
 import { useEffect, useId, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { usePanelVisible } from '@/app/panel-visible'
+import { useWorklistPool } from '@/app/store-worklist-pool'
 import type { Trpc } from '@/app/trpc'
 import { MENU_HOVER_CARD } from '@/lib/menu-surface'
 import { cn } from '@/lib/utils'
@@ -216,6 +219,7 @@ const ContextCircle = observer(function ContextCircle({ session }: { session: Se
               </Popover.Close>
             </div>
             <ContextSummary session={session} />
+            <CompactAction session={session} />
             {open && <ContextBreakdown session={session} />}
             <ContextMeasurementDetails session={session} />
           </Popover.Popup>
@@ -224,6 +228,89 @@ const ContextCircle = observer(function ContextCircle({ session }: { session: Se
     </Popover.Root>
   )
 })
+
+/** Why a compaction did not run, in the person's words. */
+function compactRefusal(code: string | undefined, fallback: string | undefined): string {
+  switch (code) {
+    case 'busy':
+      return 'the agent is working; try again when its turn ends'
+    case 'needs_user':
+      return 'the agent is waiting for your answer'
+    case 'not_running':
+      return 'the session is not running'
+    case 'unsupported':
+      return 'this session cannot compact on request'
+    default:
+      return fallback ?? 'it did not run'
+  }
+}
+
+/**
+ * COMPACT THE CONTEXT NOW (POD-7657). Offered only where the session's driver
+ * compacts on request (sessions without a terminal; in a terminal a person
+ * types the harness's own command). A `session.compact` effect record: the
+ * driver answers on the record, and the compaction itself shows in the
+ * conversation and in the measurement above.
+ */
+const CompactAction = observer(function CompactAction({ session }: { session: SessionModel }) {
+  const commands = useCommands<Trpc>()
+  const pool = useWorklistPool()
+  const [asking, setAsking] = useState(false)
+  if (!session.canCompact) return null
+  const waits = session.compactWaitsForTurn
+  const compact = () => {
+    setAsking(true)
+    const failed = (why: string) => toast.error(`Compaction failed — ${why}`)
+    void commands.sessions.compact(session.sessionId).then(
+      async (effectId) => {
+        const effect = pool
+          ? await awaitEffect(pool, effectId, {
+              signal: AbortSignal.timeout(COMPACT_FOLLOW_MS),
+            }).catch(() => undefined)
+          : undefined
+        setAsking(false)
+        if (effect === undefined) return
+        if (effect.status === 'succeeded') {
+          toast.success('Compacting the context')
+          return
+        }
+        if (effectShortfall(effect) !== undefined)
+          failed(compactRefusal(effect.error?.code, effectShortfall(effect)))
+      },
+      (error: unknown) => {
+        setAsking(false)
+        failed(error instanceof Error ? error.message : String(error))
+      },
+    )
+  }
+  return (
+    <div className="mt-2 flex items-center justify-between gap-3 border-t border-hairline-soft pt-2">
+      <p className="min-w-0 text-text-faint">
+        {waits
+          ? 'Available when the agent finishes its turn.'
+          : 'Summarize the conversation to free up context.'}
+      </p>
+      <button
+        type="button"
+        data-testid="context-compact"
+        disabled={waits || asking}
+        aria-busy={asking}
+        onClick={compact}
+        className={cn(
+          'shrink-0 rounded-[6px] border border-hairline px-2 py-0.5 font-medium text-text-strong',
+          'hover:bg-hairline-soft focus-visible:outline-2 focus-visible:outline-ring',
+          'disabled:cursor-not-allowed disabled:opacity-50',
+        )}
+      >
+        {asking ? 'Compacting…' : 'Compact'}
+      </button>
+    </div>
+  )
+})
+
+/** How long the device that asked follows the record: its one-minute start
+ *  deadline, then the driver's answer. */
+const COMPACT_FOLLOW_MS = 2 * 60 * 1000
 
 function Quantity({ value, suffix = '' }: { value: ContextQuantity | undefined; suffix?: string }) {
   return (

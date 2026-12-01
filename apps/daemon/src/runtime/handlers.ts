@@ -24,6 +24,7 @@ import { isDriverRefusal } from '@podium/harness/driver/host'
 import { type AgentKind, hasTurnEnded, type SessionId } from '@podium/model'
 import type { SessionPosture } from '@podium/protocol'
 import type {
+  Refusal,
   RuntimeConfigureResultMessage,
   RuntimeHistoryResultMessage,
   RuntimeSendRequestMessage,
@@ -122,6 +123,7 @@ export const runtimeHandlers: Pick<
   | 'runtimeSendRequest'
   | 'runtimeDurableSendRequest'
   | 'runtimeInterruptRequest'
+  | 'runtimeCompactRequest'
   | 'runtimeAnswerRequest'
   | 'runtimeLifecycleRequest'
   | 'runtimeConfigureRequest'
@@ -339,6 +341,37 @@ export const runtimeHandlers: Pick<
       }
       sendTurn(env)
     }, refuse)
+  },
+
+  /**
+   * Compact the session's context now (POD-7657). The answer is the lifecycle
+   * result: accepted, or a typed refusal. The compaction is observed on the
+   * causal stream like any other.
+   */
+  runtimeCompactRequest: (ctx, msg) => {
+    const answer = (result: { ok: true } | Refusal): void => {
+      ctx.send({
+        type: 'runtimeLifecycleResult',
+        requestId: msg.requestId,
+        sessionId: msg.sessionId,
+        result,
+      })
+    }
+    const handle = handleFor(ctx, msg.sessionId)
+    if (!handle) {
+      answer({ reason: 'not_running' })
+      return
+    }
+    if (!handle.compact) {
+      answer({ reason: 'unsupported', detail: 'this driver cannot compact on request' })
+      return
+    }
+    void handle
+      .compact()
+      .then(answer)
+      .catch((err: unknown) =>
+        answer({ reason: 'not_running', detail: err instanceof Error ? err.message : String(err) }),
+      )
   },
 
   runtimeInterruptRequest: (ctx, msg) => {

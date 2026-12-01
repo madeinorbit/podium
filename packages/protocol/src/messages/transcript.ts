@@ -195,3 +195,29 @@ export const TurnPreviewMessage = z.object({
   done: z.boolean().optional(),
 })
 export type TurnPreviewMessage = z.infer<typeof TurnPreviewMessage>
+
+/**
+ * THE LAST CONTEXT MEASUREMENT IN A TRANSCRIPT ON DISK (POD-7657). For a
+ * session nothing runs, the server asks the machine that holds its transcript
+ * how full its context was when it last answered. The daemon reads the file
+ * through the harness's own context strategy; nothing is started. Sent only to
+ * a daemon that accepted {@link CAP_TRANSCRIPT_CONTEXT}.
+ *
+ * Answered by the existing `runtimeContextReadResult` with a `summary` result:
+ * an `observation` (always `stale`), or `refused` when the transcript holds no
+ * measurement this harness can read. No new reply frame: the daemon frame
+ * union is at the compiler's serialization limit.
+ */
+export const CAP_TRANSCRIPT_CONTEXT = 'transcript.context.v1'
+
+/** Same session addressing as {@link TranscriptReadRequestMessage}. */
+export const TranscriptContextRequestMessage = z.object({
+  type: z.literal('transcriptContextRequest'),
+  requestId: z.string(),
+  sessionId: SessionIdField,
+  agentKind: AgentKind,
+  cwd: z.string(),
+  resume: ResumeRef.optional(),
+  pathHint: z.string().optional(),
+})
+export type TranscriptContextRequestMessage = z.infer<typeof TranscriptContextRequestMessage>

@@ -76,6 +76,8 @@ export interface FakeOpencodeServer {
    *  where the words actually arrive. */
   promptCount(sessionId: string): number
   lastPrompt(sessionId: string): OpencodePromptBody | undefined
+  /** Bodies of `POST /session/{id}/summarize` (POD-7657). */
+  summaries(sessionId: string): readonly Record<string, unknown>[]
   /** The next prompt POST answers `status` (500 unless given), storing
    *  nothing. A 400 or 404 is OpenCode's measured "recorded nothing"; any
    *  other status is not proof either way (POD-4839). */
@@ -145,6 +147,7 @@ export async function startFakeOpencodeServer(options: {
   const questionReplies: FakeOpencodeServer['questionReplies'] = []
   const prompts = new Map<string, number>()
   const promptBodies = new Map<string, OpencodePromptBody>()
+  const summaryBodies = new Map<string, Record<string, unknown>[]>()
   const subscribers = new Set<{
     directory: string
     write: (chunk: string) => void
@@ -374,6 +377,20 @@ export async function startFakeOpencodeServer(options: {
       return
     }
 
+    const summarize = /^\/session\/([^/]+)\/summarize$/.exec(path)
+    if (summarize && req.method === 'POST') {
+      const sessionId = decodeURIComponent(summarize[1] ?? '')
+      if (!sessions.has(sessionId)) {
+        json(404, { error: 'no such session' })
+        return
+      }
+      readBody((body) => {
+        summaryBodies.set(sessionId, [...(summaryBodies.get(sessionId) ?? []), body])
+        json(200, true)
+      })
+      return
+    }
+
     const abort = /^\/session\/([^/]+)\/abort$/.exec(path)
     if (abort && req.method === 'POST') {
       json(200, true)
@@ -492,6 +509,7 @@ export async function startFakeOpencodeServer(options: {
     alive: true,
     promptCount: (sessionId) => prompts.get(sessionId) ?? 0,
     lastPrompt: (sessionId) => promptBodies.get(sessionId),
+    summaries: (sessionId) => summaryBodies.get(sessionId) ?? [],
     failNextPrompt: (status = 500) => {
       failNext = status
     },

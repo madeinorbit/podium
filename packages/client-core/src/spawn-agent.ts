@@ -256,6 +256,23 @@ export function sessionConfigureEffect(args: {
   }
 }
 
+/** The effect kind compacting a running session's context is (POD-7657). */
+export const SESSION_COMPACT_KIND = 'session.compact'
+
+/** Compacting a running session's context as a `session.compact` effect
+ *  record (POD-7657): the session is the target, there is no input. */
+export function sessionCompactEffect(args: {
+  effectId: string
+  sessionId: SessionId
+}): EffectCreateInput {
+  return {
+    id: args.effectId,
+    kind: SESSION_COMPACT_KIND,
+    target: { kind: 'session', id: args.sessionId },
+    input: {},
+  }
+}
+
 /** The effect kind moving a session to another machine is (POD-6422). */
 export const SESSION_HANDOFF_KIND = 'session.handoff'
 

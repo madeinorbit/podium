@@ -3065,6 +3065,32 @@
       "encoded": "{\"type\":\"runtimeQueueDrainAbandonedAck\",\"reportId\":\"reportId\"}"
     },
     {
+      "schema": "RuntimeCompactRequestMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "runtimeCompactRequest",
+        "requestId": "requestId",
+        "sessionId": "sessionId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"runtimeCompactRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\"}"
+    },
+    {
+      "schema": "RuntimeCompactRequestMessage",
+      "variant": "full",
+      "wire": {
+        "type": "runtimeCompactRequest",
+        "requestId": "requestId",
+        "sessionId": "sessionId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"runtimeCompactRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\"}"
+    },
+    {
       "schema": "RuntimeConfigureRequestMessage",
       "variant": "minimal",
       "wire": {

@@ -15,7 +15,6 @@
  */
 
 import { open } from 'node:fs/promises'
-import type { ContextSummary } from '@podium/model'
 import type { CausalEnvelope, ContextObservation } from '@podium/protocol/daemon'
 import { contextStrategyFor } from '../registry.js'
 
@@ -37,7 +36,7 @@ const TURN_EPOCH = 0
 
 export async function contextFromTranscript(
   input: TranscriptContextInput,
-): Promise<ContextSummary | undefined> {
+): Promise<ContextObservation | undefined> {
   const path = input.paths.at(-1)
   if (!path) return undefined
   const declared = contextStrategyFor(input.harness, 'headless')
@@ -93,13 +92,17 @@ export async function contextFromTranscript(
       }
     }
     const context = latest?.context
-    if (context?.status !== 'available' && context?.status !== 'stale') return undefined
+    if (!latest || (context?.status !== 'available' && context?.status !== 'stale'))
+      return undefined
     return {
-      ...context,
-      status: 'stale',
-      reason: {
-        code: 'not-running',
-        message: 'Last measurement in the transcript; the session is not running',
+      ...latest,
+      context: {
+        ...context,
+        status: 'stale',
+        reason: {
+          code: 'not-running',
+          message: 'Last measurement in the transcript; the session is not running',
+        },
       },
     }
   } finally {

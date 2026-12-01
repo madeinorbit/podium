@@ -32,6 +32,7 @@ export type {
   SessionSnapshot,
 } from './driver/binding.js'
 export type { SessionHealth, UsageSnapshot } from './driver/capabilities.js'
+export { compactSupported } from './driver/compact.js'
 export type { ContextObservation } from './driver/context.js'
 export {
   CONTEXT_MAX_DEPTH,

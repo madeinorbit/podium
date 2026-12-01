@@ -84,6 +84,12 @@ export interface SessionsCommands<_TApi extends PodiumClientApi = PodiumClientAp
    */
   configure: (sessionId: SessionId, patch: { model?: string; effort?: string }) => Promise<string>
   /**
+   * Compact a running session's context now (POD-7657): a `session.compact`
+   * effect record. Resolves once it is durably queued, with its id; how the
+   * driver answered is the record's result (`awaitEffect`).
+   */
+  compact: (sessionId: SessionId) => Promise<string>
+  /**
    * Move a session to another machine (POD-6422): a `session.handoff` effect
    * record. Resolves once it is durably queued, with its id; the session model
    * reads its progress (`handoff`, `handingOffTo`) from the record, on every

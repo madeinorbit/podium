@@ -24,6 +24,7 @@ import {
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CAP_TERMINAL_PICTURE_V1,
   CAP_TOPICS_V1,
+  CAP_TRANSCRIPT_CONTEXT,
   CAP_TRANSCRIPT_PATHS,
   createHandshakeDialer,
   DAEMON_PTY_OUTPUT_MAX_SOURCE_FRAMES,
@@ -45,6 +46,7 @@ import {
   CAP_CONTEXT_READ_V1,
   CAP_DELIVERY_ACCEPTED,
   CAP_DELIVERY_NOT_IN_CONVERSATION,
+  CAP_RUNTIME_COMPACT,
   type DaemonMessage,
   isDurableRuntimeEvent,
 } from '@podium/protocol/daemon'
@@ -1183,6 +1185,10 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         // POD-7503: root-addressed file and repo-op requests are checked against
         // their repository on disk; the server sends them only when accepted.
         CAP_REPO_ROOT_CHECK,
+        // POD-7657: a stopped session's last context measurement, read from its
+        // transcript on disk; and compacting a session's context on request.
+        CAP_TRANSCRIPT_CONTEXT,
+        CAP_RUNTIME_COMPACT,
       ],
       ...(reportUpdateIdentity ? { build: deps.build } : {}),
       claims: {

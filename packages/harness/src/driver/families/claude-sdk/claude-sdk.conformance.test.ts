@@ -358,3 +358,27 @@ describe('claude-sdk lifecycle cleanup', () => {
     local.cleanup()
   })
 })
+
+describe('claude-sdk compaction on request (POD-7657)', () => {
+  it('sends the CLI its own /compact line, never under an open turn', async () => {
+    const local = makeWorld()
+    const { driver, control } = local.target.createDriver()
+    const runtime = driver as ClaudeSdkRuntime
+    const session = await runtime.create(local.target.spec())
+    await session.send(
+      { id: 'turn-first', text: 'first' },
+      { origin: 'human', delivery: 'when-ready' },
+    )
+    expect(await session.compact?.()).toMatchObject({ reason: 'busy' })
+    await control.completeTurn(session.binding.sessionId)
+
+    expect(await session.compact?.()).toEqual({ ok: true })
+    await control.completeTurn(session.binding.sessionId)
+    const history = await session.transcript.history({ limit: 10 }).then((page) => page.items)
+    expect(history.filter((item) => item.role === 'user').map((item) => item.text)).toEqual([
+      'first',
+      '/compact',
+    ])
+    local.cleanup()
+  })
+})

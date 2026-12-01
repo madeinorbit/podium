@@ -223,6 +223,9 @@ export type ToolInventory = z.infer<typeof ToolInventory>
 export const DriverContextWire = z.object({
   capability: ContextCapability.optional(),
   availability: ContextAvailability,
+  /** This driver compacts this harness's context on request (POD-7657).
+   *  Absent on older daemons and for drivers that cannot: no action offered. */
+  compact: z.boolean().optional(),
 })
 export type DriverContextWire = z.infer<typeof DriverContextWire>
 

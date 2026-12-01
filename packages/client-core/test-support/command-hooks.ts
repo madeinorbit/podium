@@ -43,6 +43,9 @@ export function fixtureRoot<T extends object>(owner: T): T & ClientRuntime {
       get configure() {
         return read(access(), 'configureSession')
       },
+      get compact() {
+        return read(access(), 'compactSession')
+      },
       get handoff() {
         return read(access(), 'handoffSession')
       },

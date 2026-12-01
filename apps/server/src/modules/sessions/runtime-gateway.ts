@@ -197,6 +197,10 @@ export interface RuntimeDaemonRpcPort {
     input: { sessionId: SessionId; model?: string; effort?: string; permissionMode?: string },
     machineId: MachineId,
   ): Promise<{ result: ConfigureOutcome }>
+  runtimeCompact(
+    sessionId: SessionId,
+    machineId: MachineId,
+  ): Promise<{ result: { ok: true } | Refusal }>
 }
 
 export interface SessionRuntimeGatewayPorts {
@@ -426,6 +430,13 @@ export class SessionRuntimeGateway {
     const machineId = this.ports.machineOf(input.sessionId)
     if (!machineId) return { reason: 'not_running', detail: 'no machine' }
     return (await this.ports.rpc.runtimeConfigure(input, machineId)).result
+  }
+
+  /** Compact the session's context now (POD-7657). */
+  async compact(sessionId: SessionId): Promise<{ ok: true } | Refusal> {
+    const machineId = this.ports.machineOf(sessionId)
+    if (!machineId) return { reason: 'not_running', detail: 'no machine' }
+    return (await this.ports.rpc.runtimeCompact(sessionId, machineId)).result
   }
 
   async lifecycle(

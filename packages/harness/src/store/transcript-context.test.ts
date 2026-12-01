@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ContextObservation } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import { contextFromTranscript } from './transcript-context.js'
 
@@ -49,11 +50,14 @@ describe('contextFromTranscript', () => {
       assistant(1, 500, '2026-11-30T10:00:01.000Z'),
       assistant(2, 700, '2026-11-30T10:00:02.000Z'),
     ])
-    const context = await contextFromTranscript({
+    const observation = await contextFromTranscript({
       harness: 'claude-code',
       nativeSessionId: SESSION,
       paths: [path],
     })
+    // The answer travels as a context-read observation: it must be one.
+    expect(ContextObservation.safeParse(observation).success).toBe(true)
+    const context = observation?.context
     expect(context).toMatchObject({
       status: 'stale',
       reason: { code: 'not-running' },
@@ -97,12 +101,14 @@ describe('contextFromTranscript', () => {
       [...filler, assistant(3, 900, '2026-11-30T10:00:03.000Z')],
       '\n{"type":"assistant","unfinished',
     )
-    const context = await contextFromTranscript({
-      harness: 'claude-code',
-      nativeSessionId: SESSION,
-      paths: [path],
-      tailBytes: 4096,
-    })
+    const context = (
+      await contextFromTranscript({
+        harness: 'claude-code',
+        nativeSessionId: SESSION,
+        paths: [path],
+        tailBytes: 4096,
+      })
+    )?.context
     expect(context).toMatchObject({ status: 'stale', occupancy: { usedTokens: { value: 1900 } } })
   })
 })

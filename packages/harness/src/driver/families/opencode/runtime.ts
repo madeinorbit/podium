@@ -163,6 +163,9 @@ import {
  * see the note on the codex checks for why a second copy would be worse than
  * none.
  */
+/** How long a compaction request may fail before it counts as started. */
+const COMPACT_ADMISSION_MS = 2_000
+
 const OPENCODE_CONFIGURE_CHECKS: ConfigureValueChecks = {
   model: (value) =>
     noWhitespaceCheck('an opencode model name')(value) ??
@@ -2376,6 +2379,50 @@ export function createOpencodeRuntime(
           return await host.stageAttachment({ sessionId: session.sessionId, source })
         } catch (err) {
           return stageRefusal('staging_failed', String(err))
+        }
+      },
+
+      /**
+       * `POST /session/{id}/summarize` (POD-7657), what opencode's own
+       * `/compact` calls, with the model this session's turns use. The server
+       * answers when the summary is written, which can take longer than a
+       * person should wait for a button: an early failure is a refusal, and
+       * anything still running after {@link COMPACT_ADMISSION_MS} is accepted;
+       * the compaction then arrives on the event stream.
+       */
+      async compact(): Promise<Refusal | { ok: true }> {
+        if (session.disposed) return { reason: 'not_running' }
+        if (session.busy) return { reason: 'busy' }
+        const summarize = session.client.summarize
+        if (!summarize) return { reason: 'unsupported' }
+        let model: { providerID: string; modelID: string } | undefined
+        try {
+          model = (await modelFor(session, { text: '' })) ?? (await session.client.defaultModel?.())
+        } catch (err) {
+          return { reason: 'unsupported', detail: String(err) }
+        }
+        if (!model) {
+          return {
+            reason: 'unsupported',
+            detail: 'OpenCode has not reported a model to compact with',
+          }
+        }
+        const started = summarize.call(session.client, session.opencodeSessionId, model)
+        const failed = started.then(
+          () => undefined,
+          (err: unknown) => err,
+        )
+        const early = await Promise.race([
+          failed,
+          new Promise<'running'>((resolve) => {
+            const timer = setTimeout(() => resolve('running'), COMPACT_ADMISSION_MS)
+            if (typeof timer === 'object' && 'unref' in timer) timer.unref()
+          }),
+        ])
+        if (early === 'running' || early === undefined) return { ok: true }
+        return {
+          reason: 'unsupported',
+          detail: early instanceof Error ? early.message : String(early),
         }
       },
 

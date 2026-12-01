@@ -1,6 +1,10 @@
 import { randomBytes } from 'node:crypto'
 import { asMachineId } from '@podium/model'
-import { CAP_CONTEXT_OBSERVATION_V1, CAP_CONTEXT_READ_V1 } from '@podium/protocol/daemon'
+import {
+  CAP_CONTEXT_OBSERVATION_V1,
+  CAP_CONTEXT_READ_V1,
+  CAP_RUNTIME_COMPACT,
+} from '@podium/protocol/daemon'
 import { verifyWithMachineKey } from '@podium/runtime/machine-credential'
 /**
  * THE GATEWAY'S HANDSHAKE COMPOSITION ROOT — where `wsServer` meets the shared
@@ -35,6 +39,7 @@ import {
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CAP_TERMINAL_PICTURE_V1,
   CAP_TOPICS_V1,
+  CAP_TRANSCRIPT_CONTEXT,
   CAP_TRANSCRIPT_PATHS,
   type CapabilityRef,
   createDefaultAuthRegistry,
@@ -172,6 +177,10 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
       // POD-7503: root-addressed file and repo-op requests are checked against
       // their repository on disk; the server sends them only when accepted.
       CAP_REPO_ROOT_CHECK,
+      // POD-7657: a stopped session's last context measurement, read from its
+      // transcript on disk; and compacting a session's context on request.
+      CAP_TRANSCRIPT_CONTEXT,
+      CAP_RUNTIME_COMPACT,
     ],
     transport: {
       endpoint: '/daemon',

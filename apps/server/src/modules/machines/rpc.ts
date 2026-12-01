@@ -79,12 +79,14 @@ import {
   CAP_HARNESS_INSTALL_CANCEL,
   CAP_HARNESS_INSTALLS,
   CAP_REPO_ROOT_CHECK,
+  CAP_TRANSCRIPT_CONTEXT,
   CAP_TRANSCRIPT_PATHS,
   type HarnessActionResult,
   type HarnessInstallAction,
   SERVER_TRANSFER_MAX_CHUNK_BYTES,
 } from '@podium/protocol'
 import type {
+  ContextObservation,
   ContextReadResult,
   ControlMessage,
   DaemonMessage,
@@ -103,7 +105,7 @@ import type {
   TurnDelivery,
   TurnReceipt,
 } from '@podium/protocol/daemon'
-import { contextReadFailure } from '@podium/protocol/daemon'
+import { CAP_RUNTIME_COMPACT, contextReadFailure } from '@podium/protocol/daemon'
 import { TRPCError } from '@trpc/server'
 import { knownPathsFor } from '../../file-relay-policy'
 import type { RpcDaemonFrame, RpcDaemonFrameType } from '../../gateway/daemon-frame-routing'
@@ -383,6 +385,8 @@ const log = createLogger('server:daemon-rpc')
  *  release so the fan-in remains total over the frames the gateway routes. */
 const RUNTIME_HISTORY = daemonRequestKind<Payload<RuntimeHistoryResultMessage>>('rh')
 const RUNTIME_SNAPSHOT = daemonRequestKind<Payload<RuntimeSnapshotResultMessage>>('rn')
+/** A transcript tail read off disk; bounded so a stuck read never pins a topic. */
+const TRANSCRIPT_CONTEXT_TIMEOUT_MS = 5_000
 const CONTEXT_READ = daemonRequestKind<Payload<RuntimeContextReadResultMessage>>('ctxr')
 const RUNTIME_CONFIGURE = daemonRequestKind<Payload<RuntimeConfigureResultMessage>>('rc')
 
@@ -705,6 +709,46 @@ export class DaemonRpcService {
           'wrong-session',
           'Context answer names another session',
         )
+  }
+
+  canReadTranscriptContext(machineId: MachineId): boolean {
+    return (
+      this.deps.hasDaemon(machineId) &&
+      this.deps.daemonSupports?.(machineId, CAP_TRANSCRIPT_CONTEXT) === true
+    )
+  }
+
+  /**
+   * The last context measurement in a stopped session's transcript (POD-7657).
+   * Undefined when the daemon cannot say: unsupported, disconnected, timed out,
+   * or no measurement in the file. Answered on the context-read reply frame.
+   */
+  async transcriptContext(
+    input: { sessionId: SessionId; agentKind: AgentKind; cwd: string; resume: ResumeRef },
+    machineId: MachineId,
+  ): Promise<ContextObservation | undefined> {
+    if (!this.canReadTranscriptContext(machineId)) return undefined
+    const read = { intent: 'summary', timeoutMs: TRANSCRIPT_CONTEXT_TIMEOUT_MS } as const
+    try {
+      const reply = await this.broker.request({
+        kind: CONTEXT_READ,
+        machineId,
+        timeoutMs: TRANSCRIPT_CONTEXT_TIMEOUT_MS,
+        build: (requestId) => ({ type: 'transcriptContextRequest', requestId, ...input }),
+        onTimeout: () => ({
+          sessionId: input.sessionId,
+          result: contextReadFailure(read, 'unavailable', 'timed-out', 'Context read timed out'),
+        }),
+      })
+      if (reply.sessionId !== input.sessionId) return undefined
+      const answer = reply.result
+      return answer.intent === 'summary' && answer.result.status === 'observation'
+        ? answer.result.observation
+        : undefined
+    } catch {
+      // The daemon can disconnect between the support check and the send.
+      return undefined
+    }
   }
 
   async scan(): Promise<ScanResult> {
@@ -1278,6 +1322,33 @@ export class DaemonRpcService {
         cancelRowId,
         ...(turn !== undefined ? { turn } : {}),
       }),
+      machineId,
+    )
+  }
+
+  /**
+   * Compact a session's context now (POD-7657). The daemon answers on the
+   * lifecycle result; a daemon that never accepted the capability is told
+   * nothing and the answer is `unsupported`.
+   */
+  async runtimeCompact(
+    sessionId: SessionId,
+    machineId: MachineId,
+  ): Promise<Payload<RuntimeLifecycleResultMessage>> {
+    if (this.deps.daemonSupports?.(machineId, CAP_RUNTIME_COMPACT) !== true) {
+      return {
+        sessionId,
+        result: {
+          reason: this.deps.hasDaemon(machineId) ? 'unsupported' : 'not_running',
+          detail: 'this machine cannot compact on request',
+        },
+      }
+    }
+    return await this.request(
+      RUNTIME_LIFECYCLE,
+      RUNTIME_VERB_TIMEOUT_MS,
+      () => ({ sessionId, result: { reason: 'not_running' as const } }),
+      (requestId) => ({ type: 'runtimeCompactRequest', requestId, sessionId }),
       machineId,
     )
   }

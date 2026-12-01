@@ -974,6 +974,22 @@ export const RuntimeInterruptRequestMessage = z.object({
 })
 export type RuntimeInterruptRequestMessage = z.infer<typeof RuntimeInterruptRequestMessage>
 
+/**
+ * server → daemon: compact the session's context now (POD-7657), the way the
+ * harness's own compaction command would. Answered by
+ * {@link RuntimeLifecycleResultMessage}: accepted, or a typed refusal
+ * (`unsupported` for a driver that cannot, `busy` while a turn runs). The
+ * compaction itself is observed on the causal stream. Sent only to a daemon
+ * that accepted {@link CAP_RUNTIME_COMPACT}.
+ */
+export const CAP_RUNTIME_COMPACT = 'runtime.compact.v1'
+export const RuntimeCompactRequestMessage = z.object({
+  type: z.literal('runtimeCompactRequest'),
+  requestId: z.string(),
+  sessionId: z.string().min(1).pipe(SessionIdField),
+})
+export type RuntimeCompactRequestMessage = z.infer<typeof RuntimeCompactRequestMessage>
+
 export const RuntimeAnswerRequestMessage = z.object({
   type: z.literal('runtimeAnswerRequest'),
   requestId: z.string(),
@@ -1233,6 +1249,7 @@ export const RuntimeCommandMessage = z.discriminatedUnion('type', [
   RuntimeDurableSendRequestMessage,
   RuntimeContextReadRequestMessage,
   RuntimeContextReadCancelMessage,
+  RuntimeCompactRequestMessage,
 ])
 export type RuntimeCommandMessage = z.infer<typeof RuntimeCommandMessage>
 
@@ -1501,6 +1518,7 @@ export const RUNTIME_FRAME_TYPES = [
   'runtimeContextReadRequest',
   'runtimeContextReadCancel',
   'runtimeContextReadResult',
+  'runtimeCompactRequest',
 ] as const satisfies readonly RuntimeMessage['type'][]
 
 /** Frames in the union that {@link RUNTIME_FRAME_TYPES} forgot. `never` when the

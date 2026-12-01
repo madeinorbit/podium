@@ -146,6 +146,13 @@ export interface AgentSessionHandle {
 
   // ---- EXTENDED ----
   configure(request: ConfigureRequest): Promise<Refusal | { ok: true }>
+  /**
+   * COMPACT THE CONTEXT NOW (POD-7657), the way the harness's own compaction
+   * command does. Resolves once the harness accepted the request; the
+   * compaction itself arrives on the event stream. Refuses `busy` while a turn
+   * runs. Absent means the driver cannot; see {@link compactSupported}.
+   */
+  compact?(): Promise<Refusal | { ok: true }>
   /** daemon-internal (POD-3990): no server-side frame, no prod caller today. */
   usage(): Promise<UsageSnapshot | Refusal>
 }
