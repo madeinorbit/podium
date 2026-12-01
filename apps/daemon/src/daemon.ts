@@ -16,6 +16,7 @@ import { plainRemoteServerWarning } from './link-warning'
 import type { PortableStateControl } from './portable-state-fence'
 import { createQueueDrainOutbox } from './queue-drain-outbox'
 import { createRuntimeEventOutbox, prepareRuntimeEventDelivery } from './runtime-event-outbox'
+import { createDaemonSettings } from './settings'
 
 export type { DurableBackend } from './control/context'
 export { sessionRelayEnv } from './control/session'
@@ -152,6 +153,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   if (database) log.info('daemon database open', { path: database.path })
   /** Close the database, then give up the guard that made this process its only writer. */
   const closeDatabaseAndReleaseGuards = (): void => {
+    machineSettings?.close()
     const open = database
     database = undefined
     try {
@@ -160,6 +162,15 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       instance.releaseGuards()
     }
   }
+  // SETTINGS HELD BY THE DAEMON (POD-7689), on the database. Features register their handlers
+  // while the host runtime is built; `start` then applies what is pending, link or no link.
+  const machineSettings = database
+    ? createDaemonSettings({
+        database,
+        send: (message) => connection?.send(message),
+        canSend: () => connection?.acceptsMachineSettings() ?? false,
+      })
+    : undefined
   const queueDrainOutbox = createQueueDrainOutbox(instance.runtimeDir)
   const runtimeEventOutbox = createRuntimeEventOutbox(instance.runtimeDir)
   const host = await createDaemonHostRuntime({
@@ -188,6 +199,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     picturesAccepted: () => connection?.acceptsPictures() ?? false,
     topicsAccepted: () => connection?.acceptsTopics() ?? false,
     retryHandshake: () => connection?.retryHandshake(),
+    ...(machineSettings ? { machineSettings } : {}),
     acknowledgeQueueDrainReport: (reportId) => {
       if (connection) connection.acknowledgeQueueDrainReport(reportId)
       else queueDrainOutbox.acknowledge(reportId)
@@ -227,6 +239,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     closeDatabaseAndReleaseGuards()
     throw error
   })
+  machineSettings?.start()
   connection = createDaemonConnection({
     options: {
       ...options,
@@ -245,7 +258,14 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       host.frameGuard.send(socket as never, message as DaemonMessage),
     queueDrainOutbox,
     runtimeEventOutbox,
-    onConnected: host.connected,
+    onConnected: (owners, confirmations) => {
+      const booted = host.connected(owners, confirmations)
+      // After every connect, the whole list (POD-7689): the server sends what is newer or
+      // missing, and drops what no longer exists.
+      machineSettings?.linkUp()
+      return booted
+    },
+    holdsSettings: machineSettings !== undefined,
     onLinkLost: host.linkLost,
     bindingSessionIds: host.bindingSessionIds,
     onTerminal: async () => {

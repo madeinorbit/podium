@@ -17,6 +17,7 @@ import { handoffHandlers } from './handoff'
 import { homeHandlers } from './homes'
 import { inventoryHandlers, reportInventory } from './inventory'
 import { logHandlers } from './logs'
+import { machineSettingsHandlers } from './machine-settings'
 import { cancelOauthLoopback, startOauthLoopback } from './oauth-loopback'
 import { serverEndpointHandlers } from './server-endpoint'
 import { sessionHandlers } from './session'
@@ -154,6 +155,7 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...inventoryHandlers,
   ...logHandlers,
   ...topicHandlers,
+  ...machineSettingsHandlers,
   ...updateHandlers,
   ...serverTransferHandlers,
   ...serverEndpointHandlers,

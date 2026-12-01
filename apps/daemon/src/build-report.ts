@@ -6,7 +6,11 @@ import {
   SERVER_MOVE_VAULT_KEY_CAPABILITY,
   wireSchemaDigest,
 } from '@podium/protocol'
-import { ARTIFACT_PROBE_CAPABILITY, SHIPPING_TRAIN_CAPABILITY } from '@podium/protocol/daemon'
+import {
+  ARTIFACT_PROBE_CAPABILITY,
+  MACHINE_SETTINGS_CAPABILITY,
+  SHIPPING_TRAIN_CAPABILITY,
+} from '@podium/protocol/daemon'
 import { developmentSourceVersion } from '@podium/runtime/source-version'
 
 const DEVELOPMENT_SOURCE_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
@@ -102,4 +106,13 @@ export function deliveryCaps(build: Pick<PeerBuild, 'installKind' | 'supervised'
         SERVER_MOVE_CAPABILITY,
         SERVER_MOVE_VAULT_KEY_CAPABILITY,
       ]
+}
+
+/**
+ * SETTINGS HELD BY THE DAEMON (POD-7689): offered only when this daemon holds them, which needs
+ * its database. A daemon started with `PODIUM_DAEMON_DB=0` offers nothing, and the server keeps
+ * every feature on its path for a daemon without settings.
+ */
+export function settingsCaps(holdsSettings: boolean): string[] {
+  return holdsSettings ? [MACHINE_SETTINGS_CAPABILITY] : []
 }

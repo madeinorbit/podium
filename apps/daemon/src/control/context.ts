@@ -229,6 +229,13 @@ export interface DaemonContext {
    */
   topicWatches: import('../topics/watch-registry').TopicWatchRegistry
 
+  /**
+   * SETTINGS HELD BY THE DAEMON (POD-7689). Features register their key's handler here, or read
+   * a value with `currentSetting`. Absent only while the daemon database is switched off
+   * (`PODIUM_DAEMON_DB=0`), and then the daemon offers no `machine.settings.v1`.
+   */
+  machineSettings?: import('../settings').DaemonSettings
+
   /** Server-move endpoint handoff is owned by the reconnecting transport. */
   probeServerTransferCandidate(input: {
     transferId: string

@@ -49,6 +49,7 @@ import {
   CAP_RUNTIME_COMPACT,
   type DaemonMessage,
   isDurableRuntimeEvent,
+  MACHINE_SETTINGS_CAPABILITY,
 } from '@podium/protocol/daemon'
 import { loadConfig, resolveConnectBaseUrl, saveConfig, stateDir } from '@podium/runtime/config'
 import { writeConnectivity } from '@podium/runtime/connectivity'
@@ -64,7 +65,7 @@ import {
 } from '@podium/runtime/update-key-trust'
 import { workspaceEndpoint } from '@podium/runtime/workspace-target'
 import WebSocket, { type RawData } from 'ws'
-import { deliveryCaps } from './build-report'
+import { deliveryCaps, settingsCaps } from './build-report'
 import type { DaemonOptions, ReconnectTimers } from './daemon-options'
 import { savePairingToken, savePinnedUpdatePubkey } from './identity'
 import { plainRemoteServerWarning } from './link-warning'
@@ -217,6 +218,8 @@ export interface DaemonConnectionDeps {
   /** Jitter source for the locator schedule. Injected so tests are exact. */
   readonly random?: () => number
   readonly restartAfterUpdate?: () => void
+  /** This daemon holds settings (POD-7689): it offers `machine.settings.v1`. */
+  readonly holdsSettings?: boolean
 }
 
 export interface DaemonConnection {
@@ -231,6 +234,8 @@ export interface DaemonConnection {
   acceptsPictures(): boolean
   /** The live link accepted topics.v1 (ADR 7 Amendment 2). False while disconnected. */
   acceptsTopics(): boolean
+  /** The live link accepted `machine.settings.v1` (POD-7689). False while disconnected. */
+  acceptsMachineSettings(): boolean
   send(msg: DaemonMessage): void
   quiesceEndpoint(transferId: string): void
   resumeEndpoint(transferId: string): void
@@ -1189,6 +1194,8 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         // transcript on disk; and compacting a session's context on request.
         CAP_TRANSCRIPT_CONTEXT,
         CAP_RUNTIME_COMPACT,
+        // POD-7689: this daemon stores the server's settings and reports what it acted on.
+        ...settingsCaps(deps.holdsSettings === true),
       ],
       ...(reportUpdateIdentity ? { build: deps.build } : {}),
       claims: {
@@ -1471,6 +1478,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     },
     acceptsTopics() {
       return state === 'connected' && acceptedCaps.has(CAP_TOPICS_V1)
+    },
+    acceptsMachineSettings() {
+      return state === 'connected' && acceptedCaps.has(MACHINE_SETTINGS_CAPABILITY)
     },
     sendOutput(batch) {
       if (socket && invalidSockets.has(socket)) return

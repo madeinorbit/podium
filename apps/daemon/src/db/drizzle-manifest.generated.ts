@@ -8,4 +8,5 @@ import type { DaemonMigration } from './migrate'
  */
 export const DAEMON_MIGRATIONS: DaemonMigration[] = [
   { name: "20261201181034_baseline", sql: "CREATE TABLE `daemon_meta` (\n\t`key` text PRIMARY KEY,\n\t`value` text NOT NULL,\n\t`updated_at` integer NOT NULL\n);\n" },
+  { name: "20261201193931_machine-settings", sql: "CREATE TABLE `settings` (\n\t`scope` text NOT NULL,\n\t`scope_id` text NOT NULL,\n\t`key` text NOT NULL,\n\t`revision` integer NOT NULL,\n\t`value` text NOT NULL,\n\t`acted_on_revision` integer DEFAULT 0 NOT NULL,\n\t`outcome` text,\n\t`reason` text,\n\t`confirmed_revision` integer DEFAULT 0 NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tCONSTRAINT `settings_pk` PRIMARY KEY(`scope`, `scope_id`, `key`)\n);\n" },
 ]

@@ -27,6 +27,17 @@ export {
   SLOW_MIGRATION_MS,
 } from './open'
 export {
+  confirmDaemonSettings,
+  type DaemonSettingId,
+  type DaemonSettingRow,
+  dropDaemonSetting,
+  listDaemonSettings,
+  pendingDaemonSettings,
+  readDaemonSetting,
+  recordDaemonSettingOutcome,
+  storeDaemonSetting,
+} from './settings'
+export {
   DAEMON_SNAPSHOTS_TO_KEEP,
   DaemonSnapshotError,
   daemonSnapshotPaths,

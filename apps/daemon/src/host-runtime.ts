@@ -391,6 +391,9 @@ export async function createDaemonHostRuntime(args: {
    */
   topicsAccepted?: () => boolean
   retryHandshake?: () => void
+  /** Settings held by the daemon (POD-7689), when the daemon database is open. Features
+   *  register their handlers on it through the context; the caller starts it. */
+  machineSettings?: import('./settings').DaemonSettings
 }): Promise<DaemonHostRuntime> {
   if (process.env.PODIUM_REHEARSAL === '1')
     throw new Error('Daemon execution disabled during upgrade rehearsal')
@@ -1229,6 +1232,7 @@ export async function createDaemonHostRuntime(args: {
   const ctx: DaemonContext = {
     send,
     topicWatches,
+    ...(args.machineSettings ? { machineSettings: args.machineSettings } : {}),
     // Secrets in memory; only "this session needs a credential" on disk.
     access: new SessionAccessStore({
       markers: createEngineJournal<AccessMarker>({ namespace: 'session-access' }),
