@@ -1,9 +1,20 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+/**
+ * The queue-drain outbox on the daemon database (POD-7687). Recovering the old file store's
+ * temporary generation, and refusing a corrupt file, moved to the import of the old files
+ * (legacy-report-files.test.ts).
+ */
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asSessionId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createQueueDrainOutbox, type DurableQueueDrainReport } from './queue-drain-outbox'
+import { releaseTestReportStores, testReportStore } from './fixtures/report-store'
+import {
+  createQueueDrainOutbox as createOutboxOn,
+  type DurableQueueDrainReport,
+  type QueueDrainOutbox,
+} from './queue-drain-outbox'
+import { createRuntimeEventOutbox } from './runtime-event-outbox'
 
 const roots: string[] = []
 
@@ -14,8 +25,13 @@ const temp = (): string => {
 }
 
 afterEach(() => {
+  releaseTestReportStores()
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
+
+/** A new connection on `<dir>/daemon.db`: a second call is a reopen. */
+const createQueueDrainOutbox = (dir: string): QueueDrainOutbox =>
+  createOutboxOn(testReportStore(dir))
 
 const report = (reportId = 'report-1'): DurableQueueDrainReport => ({
   type: 'runtimeQueueDrainAbandoned',
@@ -36,34 +52,33 @@ describe('queue-drain abandonment outbox', () => {
     expect(reopened.pending()).toEqual([report()])
 
     expect(reopened.acknowledge('report-1')).toBe(true)
+    expect(reopened.acknowledge('report-1')).toBe(false)
     expect(createQueueDrainOutbox(dir).pending()).toEqual([])
   })
 
-  it('recovers a complete next generation left in the temp file', () => {
+  it('keeps reports in the order they were made, and an enqueue twice once', () => {
     const dir = temp()
     const outbox = createQueueDrainOutbox(dir)
-    outbox.enqueue(report('retired-report'))
-    outbox.acknowledge('retired-report')
-    writeFileSync(
-      join(dir, 'queue-drain-outbox.json.tmp'),
-      `${JSON.stringify({ version: 1, reports: [report()] }, null, 2)}\n`,
-    )
-
-    expect(createQueueDrainOutbox(dir).pending()).toEqual([report()])
+    for (const id of ['c', 'a', 'b']) outbox.enqueue(report(id))
+    outbox.enqueue(report('a'))
+    expect(
+      createQueueDrainOutbox(dir)
+        .pending()
+        .map((r) => r.reportId),
+    ).toEqual(['c', 'a', 'b'])
+    expect(() => outbox.enqueue({ ...report('a'), turnIds: ['message-2'] })).toThrow(/collision/)
   })
 
-  it('keeps the canonical generation when the temp file is incomplete', () => {
+  it('shares the database with runtime events without mixing the two', () => {
     const dir = temp()
-    createQueueDrainOutbox(dir).enqueue(report())
-    writeFileSync(join(dir, 'queue-drain-outbox.json.tmp'), '{not-json')
-
-    expect(createQueueDrainOutbox(dir).pending()).toEqual([report()])
-  })
-
-  it('fails closed rather than discarding a corrupt durable report file', () => {
-    const dir = temp()
-    writeFileSync(join(dir, 'queue-drain-outbox.json'), '{not-json')
-
-    expect(() => createQueueDrainOutbox(dir)).toThrow()
+    const store = testReportStore(dir)
+    const queueDrain = createOutboxOn(store)
+    const runtime = createRuntimeEventOutbox(store)
+    queueDrain.enqueue(report('report-1'))
+    // A runtime confirmation never retires a queue-drain report, nor the reverse.
+    expect(runtime.acknowledge('report-1')).toBe(false)
+    expect(runtime.pendingCount).toBe(0)
+    expect(runtime.pending()).toEqual([])
+    expect(queueDrain.pending()).toEqual([report('report-1')])
   })
 })

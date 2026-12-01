@@ -4,14 +4,19 @@ import { once } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createRuntimeEventOutbox } from './runtime-event-outbox'
+import { releaseTestReportStores, testReportStore } from './fixtures/report-store'
+import { createRuntimeEventOutbox as createOutboxOn } from './runtime-event-outbox'
+
+/** A new connection on `<dir>/daemon.db`: a reopen, as after a daemon restart. */
+const createRuntimeEventOutbox = (dir: string) => createOutboxOn(testReportStore(dir))
 
 /**
- * POD-7438 moved ACK fsyncs and compaction off the daemon thread. A SIGKILL in
- * the middle of a replay drain must still reopen exactly what the old
- * synchronous journal did: every event whose ACK had returned is retired (the
- * page cache survives a process kill), every unacknowledged event is still
- * pending, and nothing that was never enqueued appears.
+ * POD-7438 moved ACK fsyncs off the daemon thread; since POD-7687 an ACK is one
+ * deleted row in a commit that does not wait for the disk. A SIGKILL in the
+ * middle of a replay drain must still reopen exactly what the old synchronous
+ * journal did: every event whose ACK had returned is retired (the write-ahead
+ * log survives a process kill), every unacknowledged event is still pending,
+ * and nothing that was never enqueued appears.
  */
 const roots: string[] = []
 const children = new Set<ChildProcess>()
@@ -26,6 +31,7 @@ afterEach(async () => {
     await closed
   }
   children.clear()
+  releaseTestReportStores()
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 

@@ -1,19 +1,32 @@
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+/**
+ * The runtime-event outbox on the daemon database (POD-7687). The promises are the ones the
+ * file store made (POD-4261, POD-7438, POD-5556); the tests that checked a file detail of that
+ * store were replaced by tests of the same promise, listed in POD-7687's report. Each
+ * `createRuntimeEventOutbox(dir)` below opens a new connection on `<dir>/daemon.db`, so a second
+ * call is a reopen, as after a daemon restart.
+ */
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SessionId } from '@podium/model'
 import { CausalEnvelope, type RuntimeEventMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
+import { releaseTestReportStores, testReportStore } from './fixtures/report-store'
 import {
-  createRuntimeEventOutbox,
+  createRuntimeEventOutbox as createOutboxOn,
   type DurableRuntimeEvent,
   prepareRuntimeEventDelivery,
+  type RuntimeEventOutbox,
 } from './runtime-event-outbox'
 
 const roots: string[] = []
 afterEach(() => {
+  releaseTestReportStores()
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
+
+const createRuntimeEventOutbox = (dir: string): RuntimeEventOutbox =>
+  createOutboxOn(testReportStore(dir))
 
 function makeDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'podium-runtime-event-outbox-'))
@@ -69,90 +82,29 @@ describe('coarse runtime event outbox', () => {
     drained.close()
   })
 
-  /**
-   * THE REGRESSION GUARD FOR POD-4261.
-   *
-   * The defect was not "slow"; it was that EVERY enqueue rewrote the entire
-   * pending set, so cost grew with the backlog and a stalled link made each
-   * subsequent write worse. This asserts the shape that cannot do that: the
-   * snapshot is untouched while a backlog accumulates.
-   *
-   * It is written against the snapshot's own bytes rather than a spy on fsync,
-   * so it keeps its meaning if the write path is reimplemented.
-   */
-  it('does not rewrite the snapshot while a backlog accumulates', () => {
+  // THE REGRESSION GUARD FOR POD-4261 is runtime-event-outbox.cost.test.ts: the cost of one
+  // enqueue and acknowledge does not depend on the backlog.
+  it('keeps a growing backlog in order across a reopen', () => {
     const dir = makeDir()
     const outbox = createRuntimeEventOutbox(dir)
-    outbox.enqueue(event('delivery-0'))
-    const snapshot = join(dir, 'runtime-event-outbox.json')
-
-    // Nothing has been acknowledged, so the backlog only grows — the exact
-    // condition under which the old implementation degraded quadratically.
-    const before = statSync(snapshot, { throwIfNoEntry: false })
-    for (let i = 1; i <= 64; i += 1) outbox.enqueue(event(`delivery-${i}`, i))
-    const after = statSync(snapshot, { throwIfNoEntry: false })
-
-    expect(after?.size ?? 0).toBe(before?.size ?? 0)
+    for (let i = 0; i <= 64; i += 1) outbox.enqueue(event(`delivery-${i}`, i))
     expect(outbox.pending()).toHaveLength(65)
-    expect(createRuntimeEventOutbox(dir).pending()).toHaveLength(65)
-    outbox.close()
-  })
-
-  it('compacts once the backlog drains, so the journal cannot grow without bound', async () => {
-    const dir = makeDir()
-    const outbox = createRuntimeEventOutbox(dir)
-    const journal = join(dir, 'runtime-event-outbox.log')
-
-    for (let i = 0; i < 8; i += 1) outbox.enqueue(event(`delivery-${i}`, i))
-    expect(statSync(journal).size).toBeGreaterThan(0)
-
-    for (let i = 0; i < 8; i += 1) expect(outbox.acknowledge(`delivery-${i}`)).toBe(true)
-
-    // Draining to empty is the cheapest moment to fold the journal away.
-    await outbox.settled()
     expect(
-      readFileSync(journal, 'utf8')
-        .trim()
-        .split('\n')
-        .map((line) => JSON.parse(line).op),
-    ).toEqual(['coverage'])
-    expect(outbox.pending()).toEqual([])
-    expect(createRuntimeEventOutbox(dir).pending()).toEqual([])
-    outbox.close()
+      createRuntimeEventOutbox(dir)
+        .pending()
+        .map((e) => e.deliveryId),
+    ).toEqual(Array.from({ length: 65 }, (_, i) => `delivery-${i}`))
   })
 
-  it('recovers everything before a torn trailing record', () => {
+  it('leaves nothing behind once the backlog drains', () => {
     const dir = makeDir()
     const outbox = createRuntimeEventOutbox(dir)
-    outbox.enqueue(event('delivery-1'))
-    outbox.enqueue(event('delivery-2', 2))
-    outbox.close()
-
-    // A crash mid-append leaves a partial final line.
-    appendFileSync(join(dir, 'runtime-event-outbox.log'), '{"op":"add","event":{"typ')
-
-    const reopened = createRuntimeEventOutbox(dir)
-    expect(reopened.pendingCount).toBe(2)
-    expect(reopened.pending().map((e) => e.deliveryId)).toEqual(['delivery-1', 'delivery-2'])
-    reopened.close()
-  })
-
-  it('reads a snapshot written before the journal existed', () => {
-    const dir = makeDir()
-    // The pre-POD-4261 on-disk shape: snapshot only, no journal beside it.
-    writeFileSync(
-      join(dir, 'runtime-event-outbox.json'),
-      `${JSON.stringify({ version: 1, events: [event('legacy-1')] }, null, 2)}\n`,
-    )
-
-    const outbox = createRuntimeEventOutbox(dir)
-    expect(outbox.pendingCount).toBe(1)
-    expect(outbox.pending().map((e) => e.deliveryId)).toEqual(['legacy-1'])
-    expect(outbox.acknowledge('legacy-1')).toBe(true)
-    outbox.close()
+    for (let i = 0; i < 8; i += 1) outbox.enqueue(event(`delivery-${i}`, i))
+    for (let i = 0; i < 8; i += 1) expect(outbox.acknowledge(`delivery-${i}`)).toBe(true)
+    expect(outbox.pendingCount).toBe(0)
     const reopened = createRuntimeEventOutbox(dir)
     expect(reopened.pending()).toEqual([])
-    reopened.close()
+    expect(reopened.pendingCount).toBe(0)
   })
 
   it('refuses a delivery id reused for different content', () => {
@@ -163,15 +115,10 @@ describe('coarse runtime event outbox', () => {
     outbox.close()
   })
 
-  it('keeps the snapshot readable after compaction', async () => {
+  it('keeps a backlog past the old compaction threshold whole across a reopen', () => {
     const dir = makeDir()
     const outbox = createRuntimeEventOutbox(dir)
     for (let i = 0; i < 600; i += 1) outbox.enqueue(event(`delivery-${i}`, i))
-    await outbox.settled()
-
-    // Past COMPACT_AFTER_RECORDS the snapshot must carry the set, not the journal.
-    const snapshot = readFileSync(join(dir, 'runtime-event-outbox.json'), 'utf8')
-    expect(JSON.parse(snapshot).events.length).toBeGreaterThan(0)
     const reopened = createRuntimeEventOutbox(dir)
     expect(reopened.pendingCount).toBe(600)
     expect(reopened.pending()).toHaveLength(600)
@@ -180,103 +127,35 @@ describe('coarse runtime event outbox', () => {
   })
 })
 
-describe('off-thread acknowledgement commit and compaction (POD-7438)', () => {
-  const snapshotOf = (dir: string) => readFileSync(join(dir, 'runtime-event-outbox.json'), 'utf8')
-  const journalOf = (dir: string) =>
-    readFileSync(join(dir, 'runtime-event-outbox.log'), 'utf8')
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line))
-
+describe('acknowledgement bursts (POD-7438)', () => {
   /**
-   * A reconnect replay acknowledges its whole backlog in one burst. The ACK
-   * records must reach the journal in order before acknowledge() returns (a
-   * process kill keeps them), but neither their fsync nor the compaction they
-   * trigger may run on the caller's thread. Asserted on file bytes: the
-   * snapshot cannot change before the event loop has turned.
+   * A reconnect replay acknowledges its whole backlog in one burst. Each acknowledgement removes
+   * exactly its own event before it returns; a reopen (a daemon restart) sees the rest, in order.
+   * That a kill mid-burst loses nothing is runtime-event-ack-crash.integration.bun.test.ts.
    */
-  it('journals each ACK at once and folds the burst into the snapshot in the background', async () => {
+  it('removes each acknowledged event at once and keeps the rest in order', () => {
     const dir = makeDir()
     const outbox = createRuntimeEventOutbox(dir)
     for (let i = 0; i < 700; i += 1) outbox.enqueue(event(`delivery-${i}`, i))
-    await outbox.settled()
-    const before = snapshotOf(dir)
-
     for (let i = 0; i < 600; i += 1) expect(outbox.acknowledge(`delivery-${i}`)).toBe(true)
     expect(outbox.pendingCount).toBe(100)
-    expect(snapshotOf(dir)).toBe(before)
-    expect(journalOf(dir).filter((record) => record.op === 'ack')).toHaveLength(600)
-
-    await outbox.settled()
-    expect(JSON.parse(snapshotOf(dir)).events.length).toBeGreaterThanOrEqual(100)
     const reopened = createRuntimeEventOutbox(dir)
+    expect(reopened.pendingCount).toBe(100)
     expect(reopened.pending().map((entry) => entry.deliveryId)).toEqual(
       Array.from({ length: 100 }, (_, i) => `delivery-${600 + i}`),
     )
-    reopened.close()
-    outbox.close()
   })
 
-  it('carries records appended during a background compaction into the next journal', async () => {
+  it('keeps a stored-only no-write proof through a burst and a reopen', () => {
     const dir = makeDir()
     const outbox = createRuntimeEventOutbox(dir)
     const sessionId = event('unused').sessionId
-    // The 512th record starts a compaction; everything after it is appended while it runs.
     for (let i = 0; i < 600; i += 1) outbox.enqueue(event(`delivery-${i}`, i))
     outbox.deliveryJournal(sessionId).store('witness')
     expect(outbox.acknowledge('delivery-599')).toBe(true)
-    await outbox.settled()
-
-    const snapshot = JSON.parse(snapshotOf(dir))
-    const [header, ...records] = journalOf(dir)
-    expect(header).toMatchObject({ op: 'coverage', epoch: snapshot.typingEpoch })
-    expect(snapshot.events.length + records.filter((record) => record.op === 'add').length).toBe(
-      600,
-    )
-    expect(records.at(-1)).toEqual({ op: 'ack', deliveryId: 'delivery-599' })
-    outbox.close()
-
-    // A trusted coverage header is what keeps the stored-only no-write proof.
     const reopened = createRuntimeEventOutbox(dir)
     expect(reopened.pendingCount).toBe(599)
     expect(reopened.deliveryJournal(sessionId).read('witness')).toEqual({ typingStarted: false })
-    reopened.close()
-  })
-
-  it('finishes a running compaction on close, keeping the coverage proof', () => {
-    const dir = makeDir()
-    const outbox = createRuntimeEventOutbox(dir)
-    const sessionId = event('unused').sessionId
-    for (let i = 0; i < 520; i += 1) outbox.enqueue(event(`delivery-${i}`, i))
-    outbox.deliveryJournal(sessionId).store('witness')
-    // Same tick: no thread-pool result has come back, so close() must finish every step.
-    outbox.close()
-
-    expect(journalOf(dir)[0]).toMatchObject({
-      op: 'coverage',
-      epoch: JSON.parse(snapshotOf(dir)).typingEpoch,
-    })
-    const reopened = createRuntimeEventOutbox(dir)
-    expect(reopened.pendingCount).toBe(520)
-    expect(reopened.deliveryJournal(sessionId).read('witness')).toEqual({ typingStarted: false })
-    reopened.close()
-  })
-
-  it('discards a next journal that an interrupted compaction never installed', () => {
-    const dir = makeDir()
-    const outbox = createRuntimeEventOutbox(dir)
-    outbox.enqueue(event('delivery-1'))
-    outbox.close()
-    const next = join(dir, 'runtime-event-outbox.log.next')
-    writeFileSync(
-      next,
-      '{"op":"coverage","epoch":"interrupted"}\n{"op":"ack","deliveryId":"delivery-1"}\n',
-    )
-
-    const reopened = createRuntimeEventOutbox(dir)
-    expect(reopened.pending().map((entry) => entry.deliveryId)).toEqual(['delivery-1'])
-    expect(statSync(next, { throwIfNoEntry: false })).toBeUndefined()
-    reopened.close()
   })
 })
 
@@ -296,45 +175,6 @@ describe('delivery typing state in the runtime-event journal (POD-5556)', () => 
     const reopened = createRuntimeEventOutbox(dir)
     expect(reopened.deliveryJournal(sessionId).read('row-1')).toEqual({ typingStarted: false })
     reopened.close()
-  })
-
-  it.each([
-    'missing-log',
-    'missing-snapshot',
-    'reset-snapshot',
-    'torn-snapshot',
-  ] as const)('discards stored-only proof on %s but retains known write evidence', (damage) => {
-    const dir = makeDir()
-    const first = createRuntimeEventOutbox(dir)
-    first.deliveryJournal(sessionId).store('held')
-    first.deliveryJournal(sessionId).start('started')
-    // Force a snapshot carrying both entries, leaving a valid anchored log.
-    for (let index = 0; index < 510; index++) first.enqueue(event(`queued-${index}`, index))
-    first.close()
-    const snapshot = join(dir, 'runtime-event-outbox.json')
-    if (damage === 'missing-log') rmSync(join(dir, 'runtime-event-outbox.log'))
-    else if (damage === 'missing-snapshot') rmSync(snapshot)
-    else {
-      const saved = JSON.parse(readFileSync(snapshot, 'utf8'))
-      if (damage === 'reset-snapshot')
-        saved.typing = [{ sessionId, rowId: 'held', storedAt: '2026-10-04T00:00:00.000Z' }]
-      else delete saved.typing
-      writeFileSync(snapshot, JSON.stringify(saved))
-    }
-    const after = createRuntimeEventOutbox(dir)
-    expect(after.deliveryJournal(sessionId).read('held')).toBeUndefined()
-    if (damage === 'missing-log')
-      expect(after.deliveryJournal(sessionId).read('started')).toEqual({ typingStarted: true })
-    after.close()
-    const reopened = createRuntimeEventOutbox(dir)
-    expect(reopened.deliveryJournal(sessionId).read('held')).toBeUndefined()
-    reopened.deliveryJournal(sessionId).store('new-after-repair')
-    reopened.close()
-    const covered = createRuntimeEventOutbox(dir)
-    expect(covered.deliveryJournal(sessionId).read('new-after-repair')).toEqual({
-      typingStarted: false,
-    })
-    covered.close()
   })
 
   it('retains a typing fence without an event, and clears a proven no-write across reopen', () => {
@@ -371,9 +211,6 @@ describe('delivery typing state in the runtime-event journal (POD-5556)', () => 
     const reopened = createRuntimeEventOutbox(dir)
     expect(reopened.deliveryJournal(sessionId).read('row-1')).toBeUndefined()
     expect(reopened.pending()).toEqual([])
-    expect(JSON.parse(readFileSync(join(dir, 'runtime-event-outbox.json'), 'utf8')).typing).toEqual(
-      [],
-    )
     reopened.close()
   })
 
@@ -494,7 +331,7 @@ describe('delivery typing state in the runtime-event journal (POD-5556)', () => 
     reopened.close()
   })
 
-  it('keeps a durable program hold through acknowledgement and journal compaction', () => {
+  it('keeps a durable program hold through acknowledgement and many later records', () => {
     const dir = makeDir()
     const first = createRuntimeEventOutbox(dir)
     first.deliveryJournal(sessionId).start('row-1')
@@ -522,28 +359,10 @@ describe('delivery typing state in the runtime-event journal (POD-5556)', () => 
     expect(after.pending()).toEqual([])
     after.close()
   })
-
-  it.each([
-    '{"op":"typing"',
-    '{"op":"ack","deliveryId":"absent"}',
-  ])('preserves new typing records appended after a torn tail: %s', (tail) => {
-    const dir = makeDir()
-    const first = createRuntimeEventOutbox(dir)
-    first.deliveryJournal(sessionId).start('row-1')
-    first.close()
-    appendFileSync(join(dir, 'runtime-event-outbox.log'), tail)
-    const after = createRuntimeEventOutbox(dir)
-    after.deliveryJournal(sessionId).start('row-2')
-    after.close()
-    const reopened = createRuntimeEventOutbox(dir)
-    expect(reopened.deliveryJournal(sessionId).read('row-1')).toEqual({ typingStarted: true })
-    expect(reopened.deliveryJournal(sessionId).read('row-2')).toEqual({ typingStarted: true })
-    reopened.close()
-  })
 })
 
 describe('runtime event delivery preparation', () => {
-  it.each(['state', 'workspace'] as const)('sends live %s without touching the journal', (kind) => {
+  it.each(['state', 'workspace'] as const)('sends live %s without storing anything', (kind) => {
     const dir = makeDir()
     const outbox = createRuntimeEventOutbox(dir)
     const { deliveryId: _id, ...base } = event('unused')
@@ -555,11 +374,11 @@ describe('runtime event delivery preparation', () => {
       ...base,
       event: { ...CausalEnvelope.parse(base.event), ...body, provenance: 'live' },
     }
-    const before = readFileSync(join(dir, 'runtime-event-outbox.log'))
     expect(prepareRuntimeEventDelivery(outbox, message)).toBe(message)
     expect(message.deliveryId).toBeUndefined()
     expect(outbox.pending()).toEqual([])
-    expect(readFileSync(join(dir, 'runtime-event-outbox.log'))).toEqual(before)
+    expect(outbox.pendingCount).toBe(0)
+    expect(createRuntimeEventOutbox(dir).pending()).toEqual([])
     outbox.close()
   })
 
@@ -599,5 +418,74 @@ describe('runtime event delivery preparation', () => {
     expect(prepareRuntimeEventDelivery(outbox, old)).toEqual(old)
     expect(outbox.pending()).toEqual([old])
     outbox.close()
+  })
+})
+
+describe('the value kind: only the newest value waits (POD-7687, ADR 15 D6)', () => {
+  const state = (seq: number): RuntimeEventMessage => {
+    const { deliveryId: _id, ...base } = event('unused', seq)
+    return {
+      ...base,
+      event: { ...CausalEnvelope.parse(base.event), t: 'state', change: { kind: 'activity' } },
+    }
+  }
+  const ids = (outbox: RuntimeEventOutbox): string[] =>
+    outbox.pending().map((entry) => entry.deliveryId)
+
+  it('replaces a waiting value with the same key, durably', () => {
+    const dir = makeDir()
+    const outbox = createRuntimeEventOutbox(dir)
+    const first = outbox.enqueueValue('agent-state:session-1', state(1))
+    const second = outbox.enqueueValue('agent-state:session-1', state(2))
+    expect(second.deliveryId).not.toBe(first.deliveryId)
+    expect(outbox.pending()).toEqual([second])
+    expect(outbox.pendingCount).toBe(1)
+    expect(createRuntimeEventOutbox(dir).pending()).toEqual([second])
+  })
+
+  it('puts the replacing value at the end of the order', () => {
+    const outbox = createRuntimeEventOutbox(makeDir())
+    const before = outbox.enqueueValue('agent-state:session-1', state(1))
+    outbox.enqueue(event('event-a', 2))
+    const after = outbox.enqueueValue('agent-state:session-1', state(3))
+    expect(ids(outbox)).toEqual(['event-a', after.deliveryId])
+    expect(ids(outbox)).not.toContain(before.deliveryId)
+  })
+
+  it('answers a late confirmation of the replaced id with false, as an unknown id', () => {
+    const outbox = createRuntimeEventOutbox(makeDir())
+    const replaced = outbox.enqueueValue('agent-state:session-1', state(1))
+    const newest = outbox.enqueueValue('agent-state:session-1', state(2))
+    expect(outbox.acknowledge(replaced.deliveryId)).toBe(false)
+    expect(outbox.acknowledge('never-enqueued')).toBe(false)
+    expect(outbox.pending()).toEqual([newest])
+    expect(outbox.acknowledge(newest.deliveryId)).toBe(true)
+    expect(outbox.pendingCount).toBe(0)
+    // Confirmed: the next value with that key simply waits.
+    const next = outbox.enqueueValue('agent-state:session-1', state(3))
+    expect(outbox.pending()).toEqual([next])
+  })
+
+  it('keeps values and events in one send order, across keys and a reopen', () => {
+    const dir = makeDir()
+    const outbox = createRuntimeEventOutbox(dir)
+    outbox.enqueue(event('event-a', 1))
+    const one = outbox.enqueueValue('agent-state:session-1', state(2))
+    outbox.enqueue(event('event-b', 3))
+    const two = outbox.enqueueValue('agent-state:session-2', state(4))
+    const order = ['event-a', one.deliveryId, 'event-b', two.deliveryId]
+    expect(ids(outbox)).toEqual(order)
+    expect(outbox.pendingCount).toBe(4)
+    expect(ids(createRuntimeEventOutbox(dir))).toEqual(order)
+  })
+
+  it('keeps an explicit new delivery id, and refuses to reuse the replaced one', () => {
+    const outbox = createRuntimeEventOutbox(makeDir())
+    const first = outbox.enqueueValue('k', { ...state(1), deliveryId: 'value-1' })
+    expect(first.deliveryId).toBe('value-1')
+    expect(() => outbox.enqueueValue('k', { ...state(2), deliveryId: 'value-1' })).toThrow(
+      /needs a new delivery id/,
+    )
+    expect(outbox.pending()).toEqual([first])
   })
 })

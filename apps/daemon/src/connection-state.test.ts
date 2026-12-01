@@ -1391,6 +1391,85 @@ it('repeats an abandonment report until the server acknowledges its durable corr
   await state.close()
 })
 
+it('resends a runtime event after a daemon restart between its enqueue and its confirmation', async () => {
+  // POD-7687: the waiting report is a row of the daemon database, so a restart (a new connection
+  // on the same database) replays it on the next link, and its confirmation then retires it.
+  const dir = temp()
+  const event: Extract<DaemonMessage, { type: 'runtimeEvent' }> = {
+    type: 'runtimeEvent',
+    deliveryId: 'before-restart',
+    sessionId: asSessionId('session-1'),
+    event: {
+      at: '2026-12-01T12:00:00.000Z',
+      provenance: 'bootstrap',
+      observerGeneration: 1,
+      turnEpoch: 1,
+      cursor: { segmentId: 'segment', components: { seq: 1 } },
+      t: 'state',
+      change: { kind: 'activity' },
+    },
+  }
+  const run = async (
+    onLink: (
+      state: ReturnType<typeof createDaemonConnection>,
+      sent: DaemonMessage[],
+      outbox: ReturnType<typeof createRuntimeEventOutbox>,
+    ) => void,
+  ) => {
+    const socket = new FakeSocket()
+    const sent: DaemonMessage[] = []
+    const store = testReportStore(dir)
+    const outbox = createRuntimeEventOutbox(store)
+    const state = createDaemonConnection({
+      options: {
+        serverUrl: 'ws://server',
+        identityDir: temp(),
+        reconnectTimers: { setTimeout: (fn) => fn, clearTimeout: vi.fn() },
+      },
+      build: buildReport(process.env, undefined),
+      machineId: MACHINE_ID,
+      identity: { token: 'token' },
+      receiveApplicationFrame: vi.fn(),
+      sendApplicationFrame: (_socket, message) => {
+        sent.push(message)
+        return true
+      },
+      queueDrainOutbox: createQueueDrainOutbox(store),
+      runtimeEventOutbox: outbox,
+      onConnected: vi.fn(),
+      onTerminal: vi.fn(),
+      openSocket: () => socket,
+    })
+    const started = state.start()
+    socket.emit('open')
+    socket.message(ok)
+    await started
+    onLink(state, sent, outbox)
+    await state.close()
+  }
+  const runtimeIds = (sent: DaemonMessage[]) =>
+    sent.flatMap((message) => (message.type === 'runtimeEvent' ? [message.deliveryId] : []))
+
+  // The first daemon sends the event; the link ends before the server confirms it.
+  await run((state, sent, outbox) => {
+    state.send(event)
+    expect(runtimeIds(sent)).toEqual(['before-restart'])
+    expect(outbox.pendingCount).toBe(1)
+  })
+  // The restarted daemon sends it again on its first link, and the confirmation retires it.
+  await run((state, sent, outbox) => {
+    expect(runtimeIds(sent)).toEqual(['before-restart'])
+    expect(sent.find((message) => message.type === 'runtimeEvent')).toEqual(event)
+    state.acknowledgeRuntimeEvent('before-restart')
+    expect(outbox.pendingCount).toBe(0)
+  })
+  // A third start has nothing left to send.
+  await run((_state, sent, outbox) => {
+    expect(runtimeIds(sent)).toEqual([])
+    expect(outbox.pending()).toEqual([])
+  })
+})
+
 describe('authenticated legacy owner handoff', () => {
   it('passes the parsed server map to host recovery on the local transport', async () => {
     const owners = { 'legacy-session': 'mem_owner' }

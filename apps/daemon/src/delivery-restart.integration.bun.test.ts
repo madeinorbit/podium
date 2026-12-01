@@ -1,18 +1,36 @@
-import { spawn, type ChildProcess } from 'node:child_process'
+import { afterEach, describe, expect, it, mock } from 'bun:test'
+import { type ChildProcess, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import {
+  type AgentSessionHandle,
+  type RuntimeEventBody,
+  type SendOptions,
+  type TurnInput,
+  withDeliveryQueue,
+} from '@podium/harness/driver/host'
 import { asSessionId } from '@podium/model'
-import { withDeliveryQueue, type AgentSessionHandle, type RuntimeEventBody, type SendOptions, type TurnInput } from '@podium/harness/driver/host'
-import { afterEach, describe, expect, it, mock } from 'bun:test'
-import { createRuntimeEventOutbox, prepareRuntimeEventDelivery, type RuntimeEventOutbox } from './runtime-event-outbox'
+import { DAEMON_DATABASE_FILE } from './db'
+import { releaseTestReportStores, testReportStore } from './fixtures/report-store'
+import { importLegacyReportFiles } from './legacy-report-files'
+import {
+  createRuntimeEventOutbox,
+  prepareRuntimeEventDelivery,
+  type RuntimeEventOutbox,
+} from './runtime-event-outbox'
 
 const roots: string[] = []
 const children = new Set<ChildProcess>()
 const outboxes = new Set<RuntimeEventOutbox>()
 const sessionId = asSessionId('restart-session')
-const input = { id: 'held-mail', rowId: 'held-mail', text: 'send after the turn', deliveryRecovery: true }
+const input = {
+  id: 'held-mail',
+  rowId: 'held-mail',
+  text: 'send after the turn',
+  deliveryRecovery: true,
+}
 const options = { origin: 'mail', delivery: 'when-ready' } as const
 
 afterEach(async () => {
@@ -25,11 +43,13 @@ afterEach(async () => {
   children.clear()
   for (const outbox of outboxes) outbox.close()
   outboxes.clear()
+  releaseTestReportStores()
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
+/** A new connection on `<dir>/daemon.db` (POD-7687): a reopen, as after a daemon restart. */
 function open(dir: string): RuntimeEventOutbox {
-  const outbox = createRuntimeEventOutbox(dir)
+  const outbox = createRuntimeEventOutbox(testReportStore(dir))
   outboxes.add(outbox)
   return outbox
 }
@@ -37,22 +57,44 @@ function open(dir: string): RuntimeEventOutbox {
 async function crash(mode: 'held' | 'typing' | 'outcome'): Promise<string> {
   const dir = mkdtempSync(join(tmpdir(), 'podium-delivery-restart-'))
   roots.push(dir)
-  const child = spawn('bun', ['--conditions=@podium/source',
-    join(import.meta.dirname, 'fixtures/delivery-journal-crash-writer.ts'), dir, mode], { stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(
+    'bun',
+    [
+      '--conditions=@podium/source',
+      join(import.meta.dirname, 'fixtures/delivery-journal-crash-writer.ts'),
+      dir,
+      mode,
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  )
   children.add(child)
   let stdout = ''
   let stderr = ''
   const marker = mode === 'held' ? 'held-untyped' : `${mode}-durable`
-  child.stderr!.on('data', (chunk: Buffer) => { stderr += chunk.toString() })
+  child.stderr!.on('data', (chunk: Buffer) => {
+    stderr += chunk.toString()
+  })
   await new Promise<void>((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error(`delivery fixture did not reach ${marker}: ${stderr}`)), 10_000)
-    child.once('error', (error) => { clearTimeout(timeout); reject(error) })
+    const timeout = setTimeout(
+      () => reject(new Error(`delivery fixture did not reach ${marker}: ${stderr}`)),
+      10_000,
+    )
+    child.once('error', (error) => {
+      clearTimeout(timeout)
+      reject(error)
+    })
     child.once('exit', () => {
-      if (!stdout.includes(marker)) { clearTimeout(timeout); reject(new Error(`delivery fixture exited: ${stderr}`)) }
+      if (!stdout.includes(marker)) {
+        clearTimeout(timeout)
+        reject(new Error(`delivery fixture exited: ${stderr}`))
+      }
     })
     child.stdout!.on('data', (chunk: Buffer) => {
       stdout += chunk.toString()
-      if (stdout.includes(marker)) { clearTimeout(timeout); resolve() }
+      if (stdout.includes(marker)) {
+        clearTimeout(timeout)
+        resolve()
+      }
     })
   })
   const closed = once(child, 'close')
@@ -66,19 +108,49 @@ function owner(outbox: RuntimeEventOutbox) {
   let phase = 'working'
   let seq = 0
   const emit = mock((event: RuntimeEventBody) => {
-    prepareRuntimeEventDelivery(outbox, { type: 'runtimeEvent', sessionId,
-      event: { ...event, at: new Date().toISOString(), provenance: 'live',
-        cursor: { segmentId: 'after-restart', components: { seq: ++seq } }, observerGeneration: 2, turnEpoch: 1 },
+    prepareRuntimeEventDelivery(outbox, {
+      type: 'runtimeEvent',
+      sessionId,
+      event: {
+        ...event,
+        at: new Date().toISOString(),
+        provenance: 'live',
+        cursor: { segmentId: 'after-restart', components: { seq: ++seq } },
+        observerGeneration: 2,
+        turnEpoch: 1,
+      },
     })
   })
   const write = mock(async (_input: TurnInput, options: SendOptions) => {
     options.onTypingStarted?.()
-    return { outcome: 'accepted', turnEpoch: 1, deliveredAs: 'when-ready',
-      provenBy: 'protocol-ack', at: new Date().toISOString(), transcriptItem: { id: 'recorded-entry' } }
+    return {
+      outcome: 'accepted',
+      turnEpoch: 1,
+      deliveredAs: 'when-ready',
+      provenBy: 'protocol-ack',
+      at: new Date().toISOString(),
+      transcriptItem: { id: 'recorded-entry' },
+    }
   })
-  const handle = withDeliveryQueue({ send: write, state: async () => ({ phase }), stop: async () => {} } as unknown as AgentSessionHandle,
-    emit, undefined, undefined, outbox.deliveryJournal(sessionId))
-  return { handle, write, emit, idle: () => { phase = 'idle' } }
+  const handle = withDeliveryQueue(
+    {
+      send: write,
+      state: async () => ({ phase }),
+      stop: async () => {},
+    } as unknown as AgentSessionHandle,
+    emit,
+    undefined,
+    undefined,
+    outbox.deliveryJournal(sessionId),
+  )
+  return {
+    handle,
+    write,
+    emit,
+    idle: () => {
+      phase = 'idle'
+    },
+  }
 }
 
 describe('daemon delivery journal across SIGKILL (POD-5556)', () => {
@@ -90,68 +162,49 @@ describe('daemon delivery journal across SIGKILL (POD-5556)', () => {
     await after.handle.send({ ...input, deliveryRecovery: undefined }, options)
     await Bun.sleep(250)
     expect(after.write).not.toHaveBeenCalled()
-    expect(after.emit).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'failed', cause: 'unconfirmed' }))
+    expect(after.emit).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: 'failed', cause: 'unconfirmed' }),
+    )
     await after.handle.stop()
   }, 20_000)
 
   it('never retries a recovery reserved before the legacy outbox gained typing coverage', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'podium-delivery-upgrade-'))
     roots.push(dir)
-    writeFileSync(join(dir, 'runtime-event-outbox.json'), JSON.stringify({ version: 1, events: [] }))
+    writeFileSync(
+      join(dir, 'runtime-event-outbox.json'),
+      JSON.stringify({ version: 1, events: [] }),
+    )
+    // The start after the update imports the old file (POD-7687), then the store opens.
+    importLegacyReportFiles(testReportStore(dir), dir)
     const after = owner(open(dir))
     after.idle()
     await after.handle.send(input, options)
     await Bun.sleep(250)
     expect(after.write).not.toHaveBeenCalled()
-    expect(after.emit).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'failed', cause: 'unconfirmed' }))
+    expect(after.emit).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: 'failed', cause: 'unconfirmed' }),
+    )
     await after.handle.stop()
   }, 20_000)
 
-  it('never retries a recovery after both journal files were deleted between owners', async () => {
+  it('never retries a recovery after the daemon database was deleted between owners', async () => {
     const dir = await crash('typing')
-    for (const name of ['runtime-event-outbox.json', 'runtime-event-outbox.log']) rmSync(join(dir, name), { force: true })
+    for (const suffix of ['', '-wal', '-shm'])
+      rmSync(join(dir, `${DAEMON_DATABASE_FILE}${suffix}`), { force: true })
     const after = owner(open(dir))
     after.idle()
     await after.handle.send(input, options)
     await Bun.sleep(250)
     expect(after.write).not.toHaveBeenCalled()
-    expect(after.emit).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'failed', cause: 'unconfirmed' }))
+    expect(after.emit).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: 'failed', cause: 'unconfirmed' }),
+    )
     await after.handle.stop()
   }, 20_000)
 
-  it('never trusts stored-only recovery coverage before a torn typing record', async () => {
-    const dir = await crash('typing')
-    const path = join(dir, 'runtime-event-outbox.log')
-    const journal = readFileSync(path, 'utf8')
-    const marker = journal.lastIndexOf('{"op":"typing"')
-    expect(marker).toBeGreaterThanOrEqual(0)
-    writeFileSync(path, journal.slice(0, marker) + '{"op":"typing"')
-    const after = owner(open(dir))
-    after.idle()
-    await after.handle.send(input, options)
-    await Bun.sleep(250)
-    expect(after.write).not.toHaveBeenCalled()
-    expect(after.emit).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'failed', cause: 'unconfirmed' }))
-    await after.handle.stop()
-  }, 20_000)
-
-  it('never trusts an older stored snapshot when its later typing log was deleted', async () => {
-    const dir = await crash('held')
-    const before = open(dir)
-    // The next compaction still says stored, never typed. The subsequent
-    // first-byte fence exists only in the append log that is then lost.
-    for (let index = 0; index < 511; index++) before.deliveryJournal(sessionId).start(`other-${index}`)
-    before.deliveryJournal(sessionId).start(input.rowId)
-    before.close()
-    rmSync(join(dir, 'runtime-event-outbox.log'))
-    const after = owner(open(dir))
-    after.idle()
-    await after.handle.send(input, options)
-    await Bun.sleep(250)
-    expect(after.write).not.toHaveBeenCalled()
-    expect(after.emit).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'failed', cause: 'unconfirmed' }))
-    await after.handle.stop()
-  }, 20_000)
+  // The old journal's torn records and lost logs are file details of the store before POD-7687;
+  // how their import keeps or discards a stored-only proof is legacy-report-files.test.ts.
 
   it('holds never-typed mail on the new owner, then types it exactly once at idle', async () => {
     const dir = await crash('held')
@@ -166,14 +219,20 @@ describe('daemon delivery journal across SIGKILL (POD-5556)', () => {
     await Bun.sleep(250)
     await after.handle.send(input, options)
     expect(after.write).toHaveBeenCalledTimes(1)
-    expect(after.emit.mock.calls.every(([event]) => event.t === 'delivery' && event.outcome === 'delivered')).toBe(true)
+    expect(
+      after.emit.mock.calls.every(
+        ([event]) => event.t === 'delivery' && event.outcome === 'delivered',
+      ),
+    ).toBe(true)
     await after.handle.stop()
 
     outbox.close()
     const nextOwner = owner(open(dir))
     await nextOwner.handle.send(input, options)
     expect(nextOwner.write).not.toHaveBeenCalled()
-    expect(nextOwner.emit).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'delivered', transcriptItem: { id: 'recorded-entry' } }))
+    expect(nextOwner.emit).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: 'delivered', transcriptItem: { id: 'recorded-entry' } }),
+    )
     await nextOwner.handle.stop()
   }, 20_000)
 
@@ -186,7 +245,9 @@ describe('daemon delivery journal across SIGKILL (POD-5556)', () => {
     await after.handle.send(input, options)
     await Bun.sleep(250)
     expect(after.write).not.toHaveBeenCalled()
-    expect(after.emit).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'failed', cause: 'unconfirmed' }))
+    expect(after.emit).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: 'failed', cause: 'unconfirmed' }),
+    )
     await after.handle.stop()
   }, 20_000)
 
@@ -195,7 +256,9 @@ describe('daemon delivery journal across SIGKILL (POD-5556)', () => {
     const after = owner(open(dir))
     await after.handle.send(input, options)
     expect(after.write).not.toHaveBeenCalled()
-    expect(after.emit).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'delivered', transcriptItem: { id: 'recorded-entry' } }))
+    expect(after.emit).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: 'delivered', transcriptItem: { id: 'recorded-entry' } }),
+    )
     await after.handle.stop()
   }, 20_000)
 
@@ -209,7 +272,9 @@ describe('daemon delivery journal across SIGKILL (POD-5556)', () => {
     await Promise.all([typed.handle.send(input, options), held.handle.send(input, options)])
     await Bun.sleep(250)
     expect(typed.write).not.toHaveBeenCalled()
-    expect(typed.emit).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'failed', cause: 'unconfirmed' }))
+    expect(typed.emit).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: 'failed', cause: 'unconfirmed' }),
+    )
     expect(held.write).toHaveBeenCalledTimes(1)
     expect(held.emit).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'delivered' }))
     await typed.handle.stop()

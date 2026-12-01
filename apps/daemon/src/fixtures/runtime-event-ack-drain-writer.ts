@@ -8,6 +8,7 @@ import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SessionId } from '@podium/model'
 import { createRuntimeEventOutbox, type DurableRuntimeEvent } from '../runtime-event-outbox'
+import { testReportStore } from './report-store'
 
 const [dir, totalArg] = process.argv.slice(2)
 const total = Number(totalArg)
@@ -31,7 +32,7 @@ const event = (deliveryId: string, seq: number): DurableRuntimeEvent => ({
   },
 })
 
-const outbox = createRuntimeEventOutbox(dir)
+const outbox = createRuntimeEventOutbox(testReportStore(dir))
 for (let i = 0; i < total; i++) outbox.enqueue(event(`backlog-${i}`, i))
 appendFileSync(progress, `seeded ${total}\n`)
 process.stdout.write('seeded\n')
