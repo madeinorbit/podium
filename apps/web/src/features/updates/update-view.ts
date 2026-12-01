@@ -508,6 +508,14 @@ const MACHINE_FAILURE_COPY: Record<
    * THREE ARMS, NOT ONE, because they are three different states of knowledge
    * and §7 forbids a failure asserting what it has not established. Collapsing
    * them made the panel claim what the daemon had deliberately refused to claim.
+   *
+   * BOTH DATABASES (POD-7690). The same three codes come from the server's
+   * database and from the daemon's own (`runtime/daemon.db`, on every machine
+   * with a daemon). The copy below is written to hold for either: "the data it
+   * already has", "a database backup from before the upgrade". The technical
+   * detail names which database it was, and the server's operation message
+   * (`describeUpdateOperationFailure`) points a daemon refusal at the daemon's
+   * own snapshot rather than the server's.
    */
   'machine-schema-advanced': (subject) => ({
     // Both halves established: the refusal named an applied migration the

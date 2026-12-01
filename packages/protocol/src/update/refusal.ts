@@ -485,3 +485,15 @@ export function classifyUpdateFailureDetail(detail: string | undefined): Machine
   const token = matchUpdateFailureToken(normalized)
   return token === undefined ? 'machine-update-failed' : CODE_FOR_UPDATE_FAILURE_TOKEN[token]
 }
+
+/**
+ * Whether a schema refusal is about the DAEMON'S database (POD-7690) rather than the
+ * server's. The token and the code are the same for both (the rules are), but the way back is
+ * not: a schema-advanced refusal of the server's database can point at the server's
+ * pre-upgrade snapshot, and one of the daemon's database must not, because restoring the
+ * server's file does nothing for the daemon's. The daemon's sentences
+ * (`refuseSchemaRegression` in `@podium/runtime/update-schema`) all say "daemon database".
+ */
+export function schemaRefusalNamesDaemonDatabase(detail: string | undefined): boolean {
+  return detail !== undefined && /\bdaemon database\b/i.test(detail)
+}

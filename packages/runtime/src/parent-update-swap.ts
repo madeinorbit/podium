@@ -11,7 +11,8 @@
  *
  *  1. SCHEMA GATE BEFORE FETCH — a machine whose database has advanced past what
  *     the target can open must not spend a download to find that out, and must
- *     not have its bundle replaced at all.
+ *     not have its bundle replaced at all. Both databases are asked: the
+ *     server's and, since POD-7690, the daemon's.
  *  2. VERIFIED FETCH — signature-checked delivery; nothing hits disk unverified.
  *  3. ATOMIC SWAP — retains `.old` so the parent can roll back a crash-loop.
  *  4. VERSION RE-READ FENCE — read VERSION back off disk and require it to equal
@@ -23,7 +24,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createLogger } from '@podium/logger'
 import { planConvergence, UpdateTarget } from '@podium/protocol'
-import { readAppliedMigrations } from './migration-ledger'
+import { readAppliedMigrations, readDaemonAppliedMigrations } from './migration-ledger'
 import { type DeliveryDeps, fetchArtifact, PODIUM_UPDATE_PUBKEY } from './update-delivery'
 import { swapHeadlessBundle } from './update-install'
 import { createSchemaGate, releaseCarriesNewMigrations } from './update-schema'
@@ -59,6 +60,8 @@ export interface ParentUpdateSwapDeps {
   deliver?: (target: UpdateTarget, currentVersion: string) => Promise<Uint8Array>
   swap?: (bytes: Uint8Array, installDir: string) => Promise<void>
   readApplied?: () => readonly string[] | undefined
+  /** The daemon database's ledger (POD-7690); `undefined` when this machine has none. */
+  readDaemonApplied?: () => readonly string[] | undefined
   readInstalledVersion?: (installDir: string) => string
 }
 
@@ -98,6 +101,7 @@ export function createParentUpdateSwap(
   const platform = deps.platform ?? runningPlatform()
   const swap = deps.swap ?? ((bytes, dir) => swapHeadlessBundle(bytes, dir))
   const readApplied = deps.readApplied ?? readAppliedMigrations
+  const readDaemonApplied = deps.readDaemonApplied ?? (() => readDaemonAppliedMigrations())
   const installedVersion = deps.readInstalledVersion ?? defaultInstalledVersion
   const deliver =
     deps.deliver ??
@@ -127,16 +131,18 @@ export function createParentUpdateSwap(
     const startedAt = Date.now()
     const current = installedVersion(installDir)
     let ledgerReadable = true
-    const applied = (() => {
+    const read = (from: () => readonly string[] | undefined) => {
       try {
-        return readApplied()
+        return from()
       } catch {
         ledgerReadable = false
         return undefined
       }
-    })()
+    }
+    const applied = read(readApplied)
+    const daemonApplied = read(readDaemonApplied)
     const releaseHadMigrations = ledgerReadable
-      ? releaseCarriesNewMigrations(target, applied)
+      ? releaseCarriesNewMigrations(target, applied, { applied: daemonApplied })
       : undefined
     if (current === target.version) {
       log.info('parent swap: the bundle on disk is already the target', {
@@ -152,7 +158,9 @@ export function createParentUpdateSwap(
       ledgerReadable,
     })
     // 1. Schema gate BEFORE the fetch — see the docblock.
-    const refusal = createSchemaGate({ readApplied, currentVersion: current })(target)
+    const refusal = createSchemaGate({ readApplied, readDaemonApplied, currentVersion: current })(
+      target,
+    )
     if (refusal) {
       // NOTHING WAS DOWNLOADED AND NOTHING WAS WRITTEN. That is the whole point
       // of the gate being first, and it is the fact the operator most needs:

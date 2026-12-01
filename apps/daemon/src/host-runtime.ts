@@ -118,7 +118,11 @@ import {
   SUPERVISOR_UPDATE_PUBKEY_ENV,
 } from '@podium/runtime/machine-supervisor'
 import { requestMachineUpdate } from '@podium/runtime/machine-update-control'
-import { readAppliedMigrations } from '@podium/runtime/migration-ledger'
+import {
+  daemonDatabasePath,
+  readAppliedMigrations,
+  readDaemonAppliedMigrations,
+} from '@podium/runtime/migration-ledger'
 import { requestParentHandover, requestParentSwap } from '@podium/runtime/parent-control'
 import { PARENT_HAS_SERVER_ENV } from '@podium/runtime/parent-process'
 import { fetchArtifact, PODIUM_UPDATE_PUBKEY } from '@podium/runtime/update-delivery'
@@ -1017,9 +1021,16 @@ export async function createDaemonHostRuntime(args: {
    * would the build we are about to swap in be able to open this machine's
    * database? Read fresh at every grant — this daemon outlives its own server's
    * migrations — and never at boot, where the answer would already be stale.
+   *
+   * AND THIS DAEMON'S OWN DATABASE (POD-7690): the build swapped in brings a daemon that must
+   * open `runtime/daemon.db`, so its ledger is compared with the target's `daemonMigrations`
+   * under the same rules. No daemon database here (the switch is off) means no check.
    */
+  const readDaemonApplied = () =>
+    readDaemonAppliedMigrations(daemonDatabasePath(instance.runtimeDir))
   const schemaGate = createSchemaGate({
     readApplied: () => readAppliedMigrations(),
+    readDaemonApplied,
     currentVersion: build.appVersion ?? 'dev',
   })
 
@@ -1076,7 +1087,9 @@ export async function createDaemonHostRuntime(args: {
       schemaGate(target),
     releaseHadMigrations: (target) => {
       try {
-        return releaseCarriesNewMigrations(target, readAppliedMigrations())
+        return releaseCarriesNewMigrations(target, readAppliedMigrations(), {
+          applied: readDaemonApplied(),
+        })
       } catch {
         // The gate immediately above already refuses an unreadable ledger.
         // Preserve unknown if the second read races with a filesystem failure.

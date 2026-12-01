@@ -188,6 +188,13 @@ export async function restartAfterGrant(
  * build defines; releases are expand-only, so a newer build defines at least
  * what the current one does; therefore a newer build defines everything applied.
  * Neither link holds backwards, which is exactly why the direction decides it.
+ *
+ * THE DAEMON'S OWN DATABASE (POD-7690) is asked the same question under the same rules. Every
+ * machine with a daemon holds `runtime/daemon.db`, so "a daemon owns no database" is no longer
+ * true and a remote worker is gated too: the swapped-in daemon must open that file, and a
+ * daemon that refuses to start is a machine nothing can reach to swap back. A target declares
+ * that chain in `schema.daemonMigrations`; the refusals name the daemon database, and a machine
+ * without one is not checked for it (`createSchemaGate` in `@podium/runtime/update-schema`).
  */
 export type BootVerdict =
   | { action: 'confirm'; state: 'current' }

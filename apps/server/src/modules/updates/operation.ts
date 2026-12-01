@@ -16,6 +16,7 @@ import {
   buildsDiffer,
   classifyUpdateFailureDetail,
   isHeadlessPlatform,
+  schemaRefusalNamesDaemonDatabase,
   targetPlatforms,
 } from '@podium/protocol'
 import { updateFingerprint } from '@podium/runtime/machine-update'
@@ -443,6 +444,23 @@ export function describeUpdateOperationFailure(failure: UpdateFailure): Operatio
       // Both halves are established here: the refusal named an applied
       // migration the target does not define, so the target IS behind this
       // database and WOULD refuse to open it.
+      //
+      // THE DAEMON'S DATABASE (POD-7690) has its own way back: its own snapshot, on that
+      // machine. The server's snapshot path would send the operator to restore a file that
+      // does nothing for it.
+      if (schemaRefusalNamesDaemonDatabase(failure.detail)) {
+        return {
+          code: failure.code,
+          message:
+            `${subject(failure)} was asked to move to an older version whose daemon cannot ` +
+            'open the daemon database it already has. Nothing was changed and Podium is still ' +
+            'running there. Pick a version at least as new as the one it is on — or, if you ' +
+            'really need the older one, restore the daemon database snapshot taken before the ' +
+            'upgrade on that machine by hand first (docs/data-and-upgrades.md).',
+          places: failure.places,
+          ...(failure.detail ? { detail: failure.detail } : {}),
+        }
+      }
       return {
         code: failure.code,
         message:
@@ -2311,7 +2329,7 @@ async function settleMachines(
     const code = classifyMachineFailure(first.detail)
     const snapshotPath = updateOperationDetails(operation)?.databaseSnapshotPath
     const failure: UpdateFailure =
-      code === 'machine-schema-advanced'
+      code === 'machine-schema-advanced' && !schemaRefusalNamesDaemonDatabase(first.detail)
         ? {
             code,
             ...shared,

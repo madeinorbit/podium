@@ -23,12 +23,18 @@ import {
   installationStateRoots,
   registerInstallationStateRoot,
 } from './installation-lease'
+import { instanceRuntimeDir } from './instance'
 import { holderIsLive } from './instance-guard'
 import { readMachineState } from './local-machine'
 import { readMachineCredential } from './machine-credential'
 import { readMachineUpdateJournal } from './machine-update'
 import { installedArtifactDigest, installedPayloadVersion } from './machine-update-headless'
-import { instanceDatabasePath, readAppliedMigrations } from './migration-ledger'
+import {
+  daemonDatabasePath,
+  instanceDatabasePath,
+  readAppliedMigrations,
+  readDaemonAppliedMigrations,
+} from './migration-ledger'
 import { activatePreparedBundle, oldBundlePath } from './update-install'
 import { createSchemaGate } from './update-schema'
 
@@ -398,6 +404,8 @@ export async function prepareDesktopPayloadStartup(
       if (
         createSchemaGate({
           readApplied: () => readAppliedMigrations(instanceDatabasePath(root)),
+          readDaemonApplied: () =>
+            readDaemonAppliedMigrations(daemonDatabasePath(instanceRuntimeDir(root))),
           currentVersion: installed,
         })({ version })
       )
