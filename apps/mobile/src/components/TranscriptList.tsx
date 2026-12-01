@@ -52,6 +52,7 @@ import {
 import { useLayoutMargin } from '../hooks/useLayoutMargin'
 import { useReduceMotion } from '../hooks/useReduceMotion'
 import type { RefreshAccessibilityProps } from '../hooks/useRefreshableTab'
+import { useTranscriptSearchHistory } from '../hooks/useTranscriptSearchHistory'
 import { useAgeNow, useClock } from '../lib/clock-hooks'
 import {
   type MobileConversationPresentation,
@@ -1850,6 +1851,9 @@ export const TranscriptList = observer(function TranscriptList({
   )
   const matches = find ? find.matches : legacyMatches!
   const search = useMemo(() => positionMobileTranscriptSearch(matches, cursor), [cursor, matches])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a newly published first match can anchor the pending cursor after this viewport commits.
+  useLayoutEffect(() => find?.anchor(), [find, matches])
+  const activeSearchTarget = find ? find.activeId : search.activeRow
   const listRef = useRef<TranscriptViewportHandle>(null)
   const seenKeys = useRef<Set<string> | null>(null)
   const previousKeys = useRef<string[]>([])
@@ -1952,6 +1956,7 @@ export const TranscriptList = observer(function TranscriptList({
     if (arrivals > 0) setUnread((count) => count + arrivals)
   }, [appendCount, arrivedKeys, atTail, suffixArrivedKeys])
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the target identity is navigation intent; older pages move its index without moving the reader.
   useEffect(() => {
     if (search.activeRow === undefined) return
     // Search explicitly enters reading; subsequent page and tail growth retain it.
@@ -1960,13 +1965,17 @@ export const TranscriptList = observer(function TranscriptList({
       animated: !reduceMotion,
       viewPosition: 0.35,
     })
-  }, [reduceMotion, search.activeRow])
+  }, [reduceMotion, activeSearchTarget, transcriptId])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each newly loaded page should request the next one while a transcript search is deepening.
-  useEffect(() => {
-    if (!findOpen || !query.trim()) return
-    onLoadOlder?.()
-  }, [findOpen, itemCount, onLoadOlder, query])
+  useTranscriptSearchHistory({
+    identity: presentation ?? transcript ?? transcriptId,
+    query,
+    enabled: findOpen,
+    count: itemCount,
+    moreAbove,
+    loadingOlder,
+    onLoadOlder,
+  })
 
   const quoteRef = useRef(onQuote)
   useLayoutEffect(() => {
