@@ -31,7 +31,10 @@ these call sites and rerun the probe below before reusing the workaround. Do not
 
 Use the checkout's installed CLI after selecting Bun from `mise.toml` and running
 `bun run setup:worktree`. Carry any install-time `BUN_INSTALL_CACHE_DIR` setting into this
-process as well as native build processes. Keep paths local to the build environment.
+process as well as native build processes. For a custom cache, select one physical absolute
+path with `pwd -P` before installation and preserve that value through export; see
+[custom Bun install caches](toolchain.md#custom-bun-install-caches). Keep paths local to the
+build environment.
 
 From `apps/mobile`, with a new output directory and an absolute overlay path:
 
