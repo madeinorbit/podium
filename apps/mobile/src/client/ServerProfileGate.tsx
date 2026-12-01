@@ -1981,6 +1981,7 @@ function PairingSetup({
           <>
             <Text style={styles.setupBody}>Enter the address your phone can reach.</Text>
             <TextInput
+              accessibilityLabel="Server address"
               style={styles.urlInput}
               value={manual}
               onChangeText={setManual}

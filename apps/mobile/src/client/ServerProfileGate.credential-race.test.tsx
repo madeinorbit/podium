@@ -393,6 +393,26 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
+it('keeps the manual server address labelled before and after editing', async () => {
+  seams.durableProfiles = { activeProfileId: null, profiles: [] }
+  render(
+    <ServerProfileGate>
+      <ProfileProbe />
+    </ServerProfileGate>,
+  )
+  fireEvent.click(await screen.findByRole('button', { name: 'Enter server address' }))
+  const address = screen.getByRole<HTMLInputElement>('textbox', { name: 'Server address' })
+  expect(address.value).toBe('')
+  expect(address.placeholder).toBe('https://podium.example')
+
+  for (const value of ['https://first.example', 'https://other.example', '']) {
+    fireEvent.change(address, { target: { value } })
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Server address' }).value).toBe(
+      value,
+    )
+  }
+})
+
 it('logs out on native without a browser location and returns to the saved server sign-in screen', async () => {
   render(
     <ServerProfileGate>
