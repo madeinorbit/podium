@@ -11,10 +11,14 @@ const native = vi.hoisted(() => ({
   props: {} as FlatListProps<unknown>,
   scrollToIndex: vi.fn(),
   scrollToOffset: vi.fn(),
+  cellIndex: undefined as number | undefined,
+  cellLayout: vi.fn(),
+  cellWindow: vi.fn(),
+  scrollHost: { measureInWindow: vi.fn() },
 }))
 vi.mock('react-native', async (original) => {
   const rn = await original<typeof import('react-native')>()
-  const { forwardRef, useImperativeHandle } = await import('react')
+  const { createElement, forwardRef, useImperativeHandle } = await import('react')
   return {
     ...rn,
     Platform: {
@@ -23,16 +27,38 @@ vi.mock('react-native', async (original) => {
         return native.os
       },
     },
+    View: forwardRef(({ children }: { children?: ReactNode }, ref) => {
+      useImperativeHandle(ref, () => ({
+        measureLayout: native.cellLayout,
+        measureInWindow: native.cellWindow,
+      }))
+      return <div>{children}</div>
+    }),
     // UIKit/FlatList is the boundary here. Keep it a single native scroll node
     // so the marker's direct-child requirement is observable in this lane.
     FlatList: forwardRef((props: FlatListProps<unknown>, ref) => {
       native.props = props
       useImperativeHandle(ref, () => ({
-        getNativeScrollRef: () => undefined,
+        getNativeScrollRef: () => (native.cellIndex === undefined ? undefined : native.scrollHost),
         scrollToIndex: native.scrollToIndex,
         scrollToOffset: native.scrollToOffset,
       }))
-      return <div data-testid="native-transcript-scroll-view" data-native-id={props.testID} />
+      const Cell = props.CellRendererComponent
+      const index = native.cellIndex
+      const item = index === undefined ? undefined : props.data?.[index]
+      return (
+        <div data-testid="native-transcript-scroll-view" data-native-id={props.testID}>
+          {Cell && index !== undefined && item !== undefined
+            ? createElement(Cell, {
+                cellKey: props.keyExtractor?.(item, index) ?? String(index),
+                index,
+                item,
+                style: undefined,
+                children: null,
+              })
+            : null}
+        </div>
+      )
     }),
   }
 })
@@ -56,6 +82,10 @@ afterEach(() => {
   native.edge = undefined
   native.scrollToIndex.mockReset()
   native.scrollToOffset.mockReset()
+  native.cellIndex = undefined
+  native.cellLayout.mockReset()
+  native.cellWindow.mockReset()
+  native.scrollHost.measureInWindow.mockReset()
   vi.useRealTimers()
 })
 
@@ -187,5 +217,44 @@ it('bounds retries when the native list cannot measure a target', () => {
   act(() => ref.current?.scrollToIndex({ index: 0, animated: false }))
   act(() => vi.advanceTimersByTime(2000))
   expect(native.scrollToIndex).toHaveBeenCalledTimes(8)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('positions a child from content layout when shadow window geometry and scroll events disagree', () => {
+  vi.useFakeTimers()
+  native.cellIndex = 75
+  native.cellLayout.mockImplementation((_host, receive) => receive(28, 4000, 346, 32))
+  // Fabric can still measure a previous shadow scroll position while the
+  // UIKit onScroll event already reports a later native offset. Combining
+  // these snapshots produced an offscreen late Find result on the simulator.
+  native.cellWindow.mockImplementation((receive) => receive(28, -797, 346, 32))
+  native.scrollHost.measureInWindow.mockImplementation((receive) => receive(0, 116, 402, 696))
+  const data = Array.from({ length: 100 }, (_, at) => `child-${at}`)
+  const ref = createRef<TranscriptViewportHandle>()
+  render(
+    <TranscriptViewport
+      ref={ref}
+      identity="chat"
+      data={data}
+      keyExtractor={(id) => id}
+      positionOfKey={(id) => data.indexOf(id)}
+      visibleInsets={{ top: 92, bottom: 64 }}
+      renderItem={() => null}
+    />,
+  )
+  act(() => {
+    native.props.onScroll?.({
+      nativeEvent: {
+        contentOffset: { x: 0, y: 7000 },
+        contentSize: { width: 402, height: 16000 },
+        layoutMeasurement: { width: 402, height: 696 },
+      },
+    } as never)
+    ref.current?.scrollToIndex({ index: 75, animated: false, viewPosition: 0.35 })
+  })
+  expect(native.cellLayout).toHaveBeenCalledWith(native.scrollHost, expect.any(Function))
+  expect(native.cellWindow).not.toHaveBeenCalled()
+  expect(native.scrollToOffset).toHaveBeenLastCalledWith({ offset: 3730.2, animated: false })
+  expect(native.scrollToIndex).not.toHaveBeenCalled()
   expect(vi.getTimerCount()).toBe(0)
 })

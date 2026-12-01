@@ -24,7 +24,11 @@ import {
   useActivityViewport,
 } from './transcript-activity'
 
-const TargetCells = createContext<NativeTranscriptTarget | null>(null)
+type NativeScrollHost = ReturnType<ScrollView['getNativeScrollRef']>
+const TargetCells = createContext<{
+  target: NativeTranscriptTarget
+  scrollHost(): NativeScrollHost | undefined
+} | null>(null)
 
 /** Cell layout changes can move a live line without a scroll event. */
 function MeasuredCell<Item>({
@@ -35,12 +39,20 @@ function MeasuredCell<Item>({
   ...props
 }: CellRendererProps<Item>) {
   const viewport = useContext(ActivityViewportContext)
-  const target = useContext(TargetCells)
+  const cells = useContext(TargetCells)
   const view = useRef<View>(null)
-  const read = useCallback<MeasureTranscriptCell>((receive) => {
-    view.current?.measureInWindow((x, y, width, height) => receive({ x, y, width, height }))
-  }, [])
-  useLayoutEffect(() => target?.register(cellKey, read), [cellKey, read, target])
+  const read = useCallback<MeasureTranscriptCell>(
+    (receive) => {
+      const host = cells?.scrollHost()
+      // measureLayout excludes the scroll transform. Both y and the final
+      // scroll offset are in content coordinates, even while Fabric's shadow
+      // scroll state and UIKit's latest onScroll event disagree.
+      if (host)
+        view.current?.measureLayout(host, (x, y, width, height) => receive({ x, y, width, height }))
+    },
+    [cells],
+  )
+  useLayoutEffect(() => cells?.target.register(cellKey, read), [cellKey, read, cells])
   return (
     <View
       {...props}
@@ -49,7 +61,7 @@ function MeasuredCell<Item>({
       onLayout={(event) => {
         onLayout?.(event)
         viewport?.refresh()
-        target?.cellLayout(cellKey)
+        cells?.target.cellLayout(cellKey)
       }}
     />
   )
@@ -71,7 +83,6 @@ export const TranscriptViewport = forwardRef(function NativeViewport<Item>(
   ref: ForwardedRef<TranscriptViewportHandle>,
 ) {
   const listRef = useRef<FlatList<Item>>(null)
-  const offset = useRef(0)
   const insets = useRef(visibleInsets)
   const top = visibleInsets?.top ?? 0
   const bottom = visibleInsets?.bottom ?? 0
@@ -79,9 +90,7 @@ export const TranscriptViewport = forwardRef(function NativeViewport<Item>(
   const readBounds = useCallback((receive: (bounds: ActivityBounds) => void) => {
     // FlatList's declaration still names ScrollViewComponent here, but this
     // method returns the same native host as ScrollView.getNativeScrollRef.
-    const node = listRef.current?.getNativeScrollRef() as
-      | ReturnType<ScrollView['getNativeScrollRef']>
-      | undefined
+    const node = listRef.current?.getNativeScrollRef() as NativeScrollHost | undefined
     node?.measureInWindow((x, y, width, height) => receive({ x, y, width, height }))
   }, [])
   const viewport = useActivityViewport(readBounds, visibleInsets)
@@ -105,15 +114,21 @@ export const TranscriptViewport = forwardRef(function NativeViewport<Item>(
             const { top = 0, bottom = 0 } = insets.current ?? {}
             receive({
               ...bounds,
-              y: bounds.y + top,
+              y: top,
               height: Math.max(0, bounds.height - top - bottom),
             })
           }),
-        readOffset: () => offset.current,
         scrollToIndex: (options) => listRef.current?.scrollToIndex(options),
         scrollToOffset: (options) => listRef.current?.scrollToOffset(options),
       }),
     [readBounds],
+  )
+  const cells = useMemo(
+    () => ({
+      target,
+      scrollHost: () => listRef.current?.getNativeScrollRef() as NativeScrollHost | undefined,
+    }),
+    [target],
   )
   useLayoutEffect(() => {
     lookup.current = positionOfKey
@@ -168,7 +183,6 @@ export const TranscriptViewport = forwardRef(function NativeViewport<Item>(
       // how the transcript moves on request.
       scrollsToTop={false}
       onScroll={(event) => {
-        offset.current = event.nativeEvent.contentOffset.y
         viewport.refresh()
         scroll.onScroll(event)
       }}
@@ -201,12 +215,12 @@ export const TranscriptViewport = forwardRef(function NativeViewport<Item>(
   return Platform.OS === 'ios' ? (
     <ScrollViewMarker style={{ flex: 1, minHeight: 0 }} scrollEdgeEffects={{ top: 'soft' }}>
       <ActivityViewportContext value={viewport}>
-        <TargetCells value={target}>{list}</TargetCells>
+        <TargetCells value={cells}>{list}</TargetCells>
       </ActivityViewportContext>
     </ScrollViewMarker>
   ) : (
     <ActivityViewportContext value={viewport}>
-      <TargetCells value={target}>{list}</TargetCells>
+      <TargetCells value={cells}>{list}</TargetCells>
     </ActivityViewportContext>
   )
 }) as <Item>(

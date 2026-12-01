@@ -9,8 +9,7 @@ function fixture() {
   const scrollToOffset = vi.fn()
   const target = new NativeTranscriptTarget({
     positionOfKey: () => index,
-    readBounds: (receive) => receive({ x: 0, y: 210, width: 402, height: 530 }),
-    readOffset: () => 100,
+    readBounds: (receive) => receive({ x: 0, y: 92, width: 402, height: 530 }),
     scrollToIndex,
     scrollToOffset,
   })
@@ -33,7 +32,7 @@ it('corrects a silent FlatList estimate below the highest measured index from th
   expect(scrollToIndex).toHaveBeenCalledWith({ index: 75, animated: false, viewPosition: 0.35 })
   expect(scrollToOffset).not.toHaveBeenCalled()
   target.register('selected', (receive) => receive({ x: 28, y: 4000, width: 346, height: 32 }))
-  expect(scrollToOffset).toHaveBeenCalledWith({ offset: 3715.7, animated: true })
+  expect(scrollToOffset).toHaveBeenCalledWith({ offset: 3733.7, animated: true })
   vi.advanceTimersByTime(2000)
   expect(scrollToIndex).toHaveBeenCalledTimes(1)
   expect(scrollToOffset).toHaveBeenCalledTimes(1)
@@ -50,7 +49,7 @@ it('uses the current key position after a prepend and completes even when the ce
   expect(scrollToIndex).toHaveBeenLastCalledWith({ index: 76, animated: false })
   expect(vi.getTimerCount()).toBe(0)
   target.register('selected', (receive) => receive({ x: 28, y: 600, width: 346, height: 32 }))
-  expect(scrollToOffset).toHaveBeenCalledWith({ offset: 490, animated: false })
+  expect(scrollToOffset).toHaveBeenCalledWith({ offset: 508, animated: false })
   expect(scrollToIndex).toHaveBeenCalledTimes(8)
 })
 
@@ -85,7 +84,7 @@ it('waits for nonzero cell layout and keeps a tall child header below overlay ch
   expect(scrollToOffset).not.toHaveBeenCalled()
   height = 1000
   target.cellLayout('selected')
-  expect(scrollToOffset).toHaveBeenCalledWith({ offset: 490, animated: false })
+  expect(scrollToOffset).toHaveBeenCalledWith({ offset: 508, animated: false })
   expect(vi.getTimerCount()).toBe(0)
 })
 

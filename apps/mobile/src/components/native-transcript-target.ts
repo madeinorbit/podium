@@ -11,7 +11,9 @@ interface Target {
 
 /** FlatList can silently estimate holes below its highest measured index.
  * Estimates only bring a window into memory; the addressed native cell's
- * geometry completes Find. Registered cells live only as long as their views. */
+ * content-relative geometry completes Find. Never combine window measurement
+ * with a scroll event offset: Fabric's shadow scroll state can lag that event.
+ * Registered cells live only as long as their views. */
 export class NativeTranscriptTarget {
   private readonly cells = new Map<string, MeasureTranscriptCell>()
   private pending: Target | null = null
@@ -22,7 +24,6 @@ export class NativeTranscriptTarget {
     private readonly viewport: {
       positionOfKey(key: string): number | undefined
       readBounds: MeasureTranscriptCell
-      readOffset(): number
       scrollToIndex(options: TargetOptions): void
       scrollToOffset(options: { offset: number; animated: boolean }): void
     },
@@ -110,8 +111,7 @@ export class NativeTranscriptTarget {
         }
         const offset = Math.max(
           0,
-          this.viewport.readOffset() +
-            cell.y -
+          cell.y -
             bounds.y -
             (target.options.viewPosition ?? 0) * Math.max(0, bounds.height - cell.height),
         )
