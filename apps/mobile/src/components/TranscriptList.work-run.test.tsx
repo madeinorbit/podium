@@ -389,3 +389,46 @@ it('attributes the eager boundary on a frozen mixed work run at 1x/4x', () => {
   }
   console.log('[work-run eager attribution]', JSON.stringify(reports))
 })
+
+it('keeps the selected work-run child anchored while earlier Find matches arrive', () => {
+  const items = workRunReplay(4)
+  const { graph, presentation, find } = retained(4)
+  render(
+    <TranscriptList
+      presentation={presentation}
+      find={find}
+      live={false}
+      transcriptQuestion={null}
+      onAnswer={async () => {}}
+    />,
+  )
+  act(() => find.setQuery('git diff --check'))
+  act(() => find.setCursor(-1))
+  const selected = find.activeId
+  expect(selected).toBe('3:call-18')
+  viewport.scroll.mockClear()
+  act(() =>
+    runInAction(() => {
+      graph.reset([
+        {
+          id: 'older-match',
+          role: 'tool',
+          text: '',
+          toolName: 'Bash',
+          toolInput: 'git diff --check',
+          toolResult: 'Earlier match',
+        },
+        ...items,
+      ])
+      presentation.reset()
+    }),
+  )
+  expect(find.activeId).toBe(selected)
+  expect(find.search.position).toBe(9)
+  expect(viewport.scroll).not.toHaveBeenCalled()
+  act(() => find.moveCursor(-1))
+  expect(viewport.props?.data[viewport.scroll.mock.lastCall?.[0].index]).toMatchObject({
+    id: find.activeId,
+  })
+  graph.dispose()
+})
