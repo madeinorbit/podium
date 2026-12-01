@@ -2166,6 +2166,9 @@ export const TranscriptList = observer(function TranscriptList({
             placeholder="Find in transcript…"
             placeholderTextColor={color.textFaint}
             style={styles.findInput}
+            {...(Platform.OS === 'ios'
+              ? { podiumLiteralPunctuation: true, smartInsertDelete: false }
+              : {})}
             returnKeyType="search"
             onSubmitEditing={() => search.total > 0 && setCursor((value) => value + 1)}
           />

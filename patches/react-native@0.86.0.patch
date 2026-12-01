@@ -259,7 +259,23 @@ diff --git a/Libraries/Text/TextInput/Multiline/RCTUITextView.mm b/Libraries/Tex
 diff --git a/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm b/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm
 --- a/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm
 +++ b/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm
-@@ -378,6 +378,9 @@
+@@ -276,6 +276,15 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
+         RCTUITextSmartInsertDeleteTypeFromOptionalBool(newTextInputProps.traits.smartInsertDelete);
+   }
+
++  // Apply before autoFocus. Do not rewrite text: pasted or deliberately entered
++  // Unicode punctuation must remain searchable as entered.
++  if (newTextInputProps.traits.podiumLiteralPunctuation != oldTextInputProps.traits.podiumLiteralPunctuation) {
++    _backedTextInputView.smartQuotesType = newTextInputProps.traits.podiumLiteralPunctuation
++        ? UITextSmartQuotesTypeNo : UITextSmartQuotesTypeDefault;
++    _backedTextInputView.smartDashesType = newTextInputProps.traits.podiumLiteralPunctuation
++        ? UITextSmartDashesTypeNo : UITextSmartDashesTypeDefault;
++  }
++
+   if (newTextInputProps.traits.showSoftInputOnFocus != oldTextInputProps.traits.showSoftInputOnFocus) {
+     [self _setShowSoftInputOnFocus:newTextInputProps.traits.showSoftInputOnFocus];
+   }
+@@ -378,6 +387,9 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
  {
    [super prepareForRecycle];
    _state.reset();
@@ -269,3 +285,99 @@ diff --git a/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponen
    _backedTextInputView.attributedText = nil;
    _mostRecentEventCount = 0;
    _comingFromJS = NO;
+diff --git a/Libraries/Components/TextInput/RCTTextInputViewConfig.js b/Libraries/Components/TextInput/RCTTextInputViewConfig.js
+--- a/Libraries/Components/TextInput/RCTTextInputViewConfig.js
++++ b/Libraries/Components/TextInput/RCTTextInputViewConfig.js
+@@ -150,6 +150,7 @@ const RCTTextInputViewConfig: PartialViewConfigWithoutName = {
+     lineBreakStrategyIOS: true,
+     lineBreakModeIOS: true,
+     smartInsertDelete: true,
++    podiumLiteralPunctuation: true,
+     ...ConditionallyIgnoredEventHandlers({
+       onChange: true,
+       onSelectionChange: true,
+diff --git a/Libraries/Components/TextInput/TextInput.d.ts b/Libraries/Components/TextInput/TextInput.d.ts
+--- a/Libraries/Components/TextInput/TextInput.d.ts
++++ b/Libraries/Components/TextInput/TextInput.d.ts
+@@ -350,6 +350,13 @@ export interface TextInputIOSProps {
+    * The default value is `true`.
+    */
+   smartInsertDelete?: boolean | undefined;
++
++  /**
++   * Podium opt-in: preserve typed quotes and dashes in transcript Find.
++   * Leaves intentional Unicode and the user's keyboard layout unchanged.
++   * @platform ios
++   */
++  podiumLiteralPunctuation?: boolean | undefined;
+ }
+
+ /**
+diff --git a/Libraries/Components/TextInput/TextInput.flow.js b/Libraries/Components/TextInput/TextInput.flow.js
+--- a/Libraries/Components/TextInput/TextInput.flow.js
++++ b/Libraries/Components/TextInput/TextInput.flow.js
+@@ -402,6 +402,9 @@ export type TextInputIOSProps = Readonly<{
+    * @platform ios
+    */
+   smartInsertDelete?: ?boolean,
++
++  /** Podium transcript Find opt-in; disables only automatic quote/dash substitution. */
++  podiumLiteralPunctuation?: ?boolean,
+ }>;
+
+ export type TextInputAndroidProps = Readonly<{
+diff --git a/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputUtils.mm b/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputUtils.mm
+--- a/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputUtils.mm
++++ b/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputUtils.mm
+@@ -44,6 +44,8 @@ void RCTCopyBackedTextInput(
+   toTextInput.keyboardType = fromTextInput.keyboardType;
+   toTextInput.textContentType = fromTextInput.textContentType;
+   toTextInput.smartInsertDeleteType = fromTextInput.smartInsertDeleteType;
++  toTextInput.smartQuotesType = fromTextInput.smartQuotesType;
++  toTextInput.smartDashesType = fromTextInput.smartDashesType;
+   toTextInput.passwordRules = fromTextInput.passwordRules;
+   toTextInput.disableKeyboardShortcuts = fromTextInput.disableKeyboardShortcuts;
+   toTextInput.acceptDragAndDropTypes = fromTextInput.acceptDragAndDropTypes;
+diff --git a/ReactCommon/react/renderer/components/textinput/platform/ios/react/renderer/components/iostextinput/primitives.h b/ReactCommon/react/renderer/components/textinput/platform/ios/react/renderer/components/iostextinput/primitives.h
+--- a/ReactCommon/react/renderer/components/textinput/platform/ios/react/renderer/components/iostextinput/primitives.h
++++ b/ReactCommon/react/renderer/components/textinput/platform/ios/react/renderer/components/iostextinput/primitives.h
+@@ -217,6 +217,9 @@ class TextInputTraits final {
+    * Default value: `empty` (`null`).
+    */
+   std::optional<bool> smartInsertDelete{};
++
++  // Opt-in only: other fields retain the system's punctuation behavior.
++  bool podiumLiteralPunctuation{false};
+ };
+
+ } // namespace facebook::react
+diff --git a/ReactCommon/react/renderer/components/textinput/platform/ios/react/renderer/components/iostextinput/propsConversions.h b/ReactCommon/react/renderer/components/textinput/platform/ios/react/renderer/components/iostextinput/propsConversions.h
+--- a/ReactCommon/react/renderer/components/textinput/platform/ios/react/renderer/components/iostextinput/propsConversions.h
++++ b/ReactCommon/react/renderer/components/textinput/platform/ios/react/renderer/components/iostextinput/propsConversions.h
+@@ -64,6 +64,9 @@ static TextInputTraits convertRawProp(
+   traits.smartInsertDelete = convertRawProp(
+       context, rawProps, "smartInsertDelete", sourceTraits.smartInsertDelete, defaultTraits.smartInsertDelete);
+
++  traits.podiumLiteralPunctuation = convertRawProp(
++      context, rawProps, "podiumLiteralPunctuation", sourceTraits.podiumLiteralPunctuation, defaultTraits.podiumLiteralPunctuation);
++
+   traits.dataDetectorTypes = convertRawProp(
+       context, rawProps, "dataDetectorTypes", sourceTraits.dataDetectorTypes, defaultTraits.dataDetectorTypes);
+
+diff --git a/Libraries/Text/TextInput/RCTBaseTextInputViewManager.mm b/Libraries/Text/TextInput/RCTBaseTextInputViewManager.mm
+--- a/Libraries/Text/TextInput/RCTBaseTextInputViewManager.mm
++++ b/Libraries/Text/TextInput/RCTBaseTextInputViewManager.mm
+@@ -52,6 +52,13 @@
+ RCT_REMAP_VIEW_PROPERTY(secureTextEntry, backedTextInputView.secureTextEntry, BOOL)
+ RCT_REMAP_VIEW_PROPERTY(smartInsertDelete, backedTextInputView.smartInsertDeleteType, UITextSmartInsertDeleteType)
+
++RCT_CUSTOM_VIEW_PROPERTY(podiumLiteralPunctuation, BOOL, RCTBaseTextInputView)
++{
++  BOOL literal = json ? [RCTConvert BOOL:json] : NO;
++  view.backedTextInputView.smartQuotesType = literal ? UITextSmartQuotesTypeNo : UITextSmartQuotesTypeDefault;
++  view.backedTextInputView.smartDashesType = literal ? UITextSmartDashesTypeNo : UITextSmartDashesTypeDefault;
++}
++
+ RCT_EXPORT_VIEW_PROPERTY(autoFocus, BOOL)
+ RCT_EXPORT_VIEW_PROPERTY(submitBehavior, NSString)
+ RCT_EXPORT_VIEW_PROPERTY(clearTextOnFocus, BOOL)
