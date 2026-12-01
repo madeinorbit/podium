@@ -15,6 +15,8 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDatabase } from '@podium/runtime/sqlite'
+import { DAEMON_MIGRATIONS } from '../apps/daemon/src/db/drizzle-manifest.generated'
+import { readDaemonAppliedMigrations } from '../packages/runtime/src/migration-ledger'
 import { SELF_HOSTED_WORKSPACE_ID } from '../apps/server/src/self-hosted-workspace'
 import { syncQueriesOver, workspaceQueries } from '../apps/server/src/store/executor/sync-drizzle'
 import { OperationStore } from '../apps/server/src/modules/operations/store'
@@ -721,5 +723,125 @@ describe('supervisor-owned machine updates over isolated Ubuntu sockets', () => 
     expect(
       group.events('native').filter((event) => event.type === 'native-activated'),
     ).toHaveLength(1)
+  }, 45000)
+})
+
+/**
+ * A MACHINE THAT HOLDS A DAEMON DATABASE (POD-7690). The daemon role opens `runtime/daemon.db`
+ * through start-up's own call when the test writes `daemon-db-chain.json` (version → the
+ * migrations that version's daemon carries beyond the bundled chain); the parent's update gate
+ * reads that database's ledger before it fetches anything.
+ */
+describe('machine updates with a daemon database', () => {
+  const BASELINE = DAEMON_MIGRATIONS.map((migration) => migration.name)
+  const X = '29990101000000_daemon-x'
+
+  async function bootDaemonMachine(chain: Record<string, string[]> | undefined) {
+    const group = new Group()
+    mkdirSync(group.state('daemon'), { recursive: true })
+    if (chain)
+      writeFileSync(join(group.state('daemon'), 'daemon-db-chain.json'), JSON.stringify(chain))
+    group.start('coordinator', ['server'])
+    await until(
+      () => socketRequest(group.socket, '/identity'),
+      (value) => value.version === '1.0.0',
+      'coordinator started',
+    )
+    group.start('daemon', ['daemon'])
+    if (chain)
+      await until(
+        () => group.events('daemon').find((event) => event.type === 'daemon-db'),
+        Boolean,
+        'daemon database open',
+      )
+    await until(
+      () => existsSync(join(group.runtime('daemon'), 'machine-update-control.json')),
+      Boolean,
+      'daemon machine supervisor ready',
+    )
+    return group
+  }
+
+  /** A target whose artifact is gone: a fetch would fail, so a refusal proves the gate came first. */
+  function unfetchable(group: Group, version: string, schema: UpdateTarget['schema']) {
+    const target = group.artifact(version)
+    const asset = target.artifacts.headless!.platforms['linux-x86_64']!.url.split('/').at(-1)!
+    rmSync(join(group.artifacts, asset))
+    return { ...target, schema }
+  }
+
+  const versionOnDisk = (group: Group) =>
+    readFileSync(join(group.install('daemon'), 'VERSION'), 'utf8').trim()
+
+  it('refuses a target that does not declare an applied daemon migration, before fetch and swap', async () => {
+    const group = await bootDaemonMachine({ '1.0.0': [X] })
+    expect(readDaemonAppliedMigrations(join(group.runtime('daemon'), 'daemon.db'))).toEqual([
+      ...BASELINE,
+      X,
+    ])
+    await group.grant(
+      'daemon',
+      unfetchable(group, '0.9.0', { migrations: [], daemonMigrations: BASELINE }),
+    )
+    const journal = await group.phase('daemon', 'rejected')
+    expect(journal?.detail).toContain('cannot converge: schema-advanced')
+    expect(journal?.detail).toContain(
+      "daemon database has applied migration '29990101000000_daemon-x'",
+    )
+    expect(journal?.detail).toContain('Nothing was fetched and nothing was swapped')
+    expect(versionOnDisk(group)).toBe('1.0.0')
+    expect(group.events('daemon').filter((event) => event.type === 'activated')).toHaveLength(0)
+  }, 45000)
+
+  it('applies a forward update; the new daemon snapshots its database before migrating it', async () => {
+    const group = await bootDaemonMachine({ '1.0.0': [], '2.0.0': [X] })
+    const target = group.artifact('2.0.0')
+    target.schema = { migrations: [], daemonMigrations: [...BASELINE, X] }
+    await group.grant('daemon', target)
+    await group.phase('daemon', 'current')
+    const opened = await until(
+      () =>
+        group
+          .events('daemon')
+          .find((event) => event.type === 'daemon-db' && event.version === '2.0.0'),
+      Boolean,
+      'the 2.0.0 daemon opened its database',
+    )
+    expect(opened.detail.applied).toEqual([...BASELINE, X])
+    expect(opened.detail.snapshots).toHaveLength(1)
+    const snapshot: string = opened.detail.snapshots[0]
+    expect(readDaemonAppliedMigrations(snapshot)).toEqual(BASELINE)
+    const copy = openDatabase(snapshot, { readOnly: true })
+    try {
+      expect(copy.prepare('PRAGMA quick_check').get()).toEqual({ quick_check: 'ok' })
+    } finally {
+      copy.close()
+    }
+    expect(versionOnDisk(group)).toBe('2.0.0')
+  }, 45000)
+
+  it('without daemonMigrations: a backward move is schema-unknown, a forward move applies', async () => {
+    const group = await bootDaemonMachine({ '1.0.0': [X], '2.0.0': [X] })
+    await group.grant('daemon', unfetchable(group, '0.9.0', { migrations: [] }))
+    const refused = await group.phase('daemon', 'rejected')
+    expect(refused?.detail).toContain('cannot converge: schema-unknown')
+    expect(refused?.detail).toContain('daemon database migrations')
+    expect(versionOnDisk(group)).toBe('1.0.0')
+
+    const forward = group.artifact('2.0.0')
+    forward.schema = { migrations: [] }
+    await group.grant('daemon', forward)
+    await group.phase('daemon', 'current')
+    expect(versionOnDisk(group)).toBe('2.0.0')
+  }, 45000)
+
+  it('a machine with no daemon database is not checked for one, exactly as before', async () => {
+    const group = await bootDaemonMachine(undefined)
+    const back = group.artifact('0.9.0')
+    back.schema = { migrations: [] }
+    await group.grant('daemon', back)
+    await group.phase('daemon', 'current')
+    expect(versionOnDisk(group)).toBe('0.9.0')
+    expect(existsSync(join(group.runtime('daemon'), 'daemon.db'))).toBe(false)
   }, 45000)
 })

@@ -24,6 +24,13 @@ import { swapHeadlessBundle } from '../../packages/runtime/src/update-install'
 import { startMachineUpdateControl } from '../../packages/runtime/src/machine-update-control'
 import { createInstalledCoordinatorUpdate } from '../../apps/server/src/modules/updates/installed-restart'
 import { openDatabase } from '@podium/runtime/sqlite'
+import { acquireStateRootLock } from '@podium/runtime/instance-guard'
+import {
+  daemonDatabasePath,
+  readDaemonAppliedMigrations,
+} from '../../packages/runtime/src/migration-ledger'
+import { daemonSnapshotPaths, openDaemonDatabaseAtStart } from '../../apps/daemon/src/db'
+import { DAEMON_MIGRATIONS } from '../../apps/daemon/src/db/drizzle-manifest.generated'
 import { runDrizzleMigrations } from '../../apps/server/src/migrations'
 import { DRIZZLE_MIGRATIONS } from '../../apps/server/src/migrations/drizzle-manifest.generated'
 import { OperationEngine, systemOperationClock } from '../../apps/server/src/modules/operations/engine'
@@ -186,6 +193,7 @@ export async function runMachine(version: string, buildIdentity: string): Promis
     await registerProcess(role as 'server' | 'daemon')
     if (role === 'daemon' && version === '1.0.0' && existsSync(join(state, 'refuse-daemon')))
       process.exit(78)
+    if (role === 'daemon') openFixtureDaemonDatabase(state, runtimeDir, version, event)
     const socket =
       role === 'server' && id === 'coordinator' ? coordinatorSocket : join(state, `${role}.sock`)
     rmSync(socket, { force: true })
@@ -493,6 +501,8 @@ export async function runMachine(version: string, buildIdentity: string): Promis
     caps: ['update.delivery.feed'],
     pinnedPubkey: () => readFileSync(join(state, 'update-key'), 'utf8'),
     readApplied: () => [],
+    // The daemon database's ledger, read by the parent the way production reads it (POD-7690).
+    readDaemonApplied: () => readDaemonAppliedMigrations(daemonDatabasePath(runtimeDir)),
     fetch: (async (url: string | URL | Request, init?: RequestInit) => {
       // UDS HTTP bytes enter the actual production signature/digest verifier.
       const parsed = new URL(String(url))
@@ -622,4 +632,50 @@ export async function runMachine(version: string, buildIdentity: string): Promis
   }
   timer = setInterval(() => void heartbeat(), 100)
   await heartbeat()
+}
+
+/**
+ * THE DAEMON DATABASE, WHEN A TEST ASKS FOR ONE (POD-7690). `daemon-db-chain.json` in the state
+ * directory maps a version to the migrations its daemon carries beyond the bundled chain; a
+ * daemon role whose version is listed opens `runtime/daemon.db` through start-up's own call, so a
+ * start with pending migrations takes the real snapshot first. No file: no database, exactly as
+ * before. The guard is per process because this stand-in's successor can start before its
+ * predecessor's process is gone; the one-writer rule is the production daemon's, not under test.
+ */
+function openFixtureDaemonDatabase(
+  state: string,
+  runtimeDir: string,
+  version: string,
+  event: (type: string, detail?: unknown) => void,
+): void {
+  const chainPath = join(state, 'daemon-db-chain.json')
+  if (!existsSync(chainPath)) return
+  const extra = (JSON.parse(readFileSync(chainPath, 'utf8')) as Record<string, string[]>)[version]
+  if (!extra) return
+  const guard = acquireStateRootLock({
+    stateDir: join(state, `daemon-guard-${process.pid}`),
+    instanceUuid: crypto.randomUUID(),
+  })
+  const db = openDaemonDatabaseAtStart({
+    dir: runtimeDir,
+    guard,
+    env: {},
+    daemonVersion: version,
+    migrations: [
+      ...DAEMON_MIGRATIONS,
+      ...extra.map((name, i) => ({
+        name,
+        sql: `CREATE TABLE IF NOT EXISTS \`fixture_${i}\` (\`id\` text PRIMARY KEY);\n`,
+      })),
+    ],
+  })
+  const path = daemonDatabasePath(runtimeDir)
+  event('daemon-db', {
+    applied: readDaemonAppliedMigrations(path),
+    snapshots: daemonSnapshotPaths(path),
+  })
+  process.on('exit', () => {
+    db?.close()
+    guard.release()
+  })
 }
