@@ -82,7 +82,7 @@ describe('coarse runtime event outbox', () => {
     drained.close()
   })
 
-  // THE REGRESSION GUARD FOR POD-4261 is runtime-event-outbox.cost.test.ts: the cost of one
+  // THE REGRESSION GUARD FOR POD-4261 is runtime-event-outbox.cost.integration.test.ts: the cost of one
   // enqueue and acknowledge does not depend on the backlog.
   it('keeps a growing backlog in order across a reopen', () => {
     const dir = makeDir()

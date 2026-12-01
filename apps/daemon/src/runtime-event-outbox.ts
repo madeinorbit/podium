@@ -146,7 +146,7 @@ export function confirmationSettles(
  *   id; it never loses an event. A process kill loses nothing.
  * - NOTHING ON THOSE PATHS READS, REWRITES OR SERIALISES THE BACKLOG: not enqueue, not
  *   acknowledge, not pendingCount. Their cost does not depend on how many events wait
- *   (`runtime-event-outbox.cost.test.ts` holds it to that).
+ *   (`runtime-event-outbox.cost.integration.test.ts` holds it to that).
  * - Writes that belong together are one transaction: a delivery event and the record it updates,
  *   a confirmation and the record it retires, a replaced value and its successor.
  *
