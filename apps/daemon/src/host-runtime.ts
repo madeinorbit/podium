@@ -175,6 +175,7 @@ import { HarnessInstalls } from './installs/service'
 import { HarnessUpdater } from './installs/updater'
 import type { DaemonInstanceBootstrap } from './instance-bootstrap'
 import { dumpLoopTotals, reportLongTick, startLoopAttribution } from './loop-attribution'
+import type { MachineCommandRunner } from './machine-commands/runner'
 import {
   composeMailContext,
   composeResponders,
@@ -394,6 +395,8 @@ export async function createDaemonHostRuntime(args: {
   /** Settings held by the daemon (POD-7689), when the daemon database is open. Features
    *  register their handlers on it through the context; the caller starts it. */
   machineSettings?: import('./settings').DaemonSettings
+  /** The machine-command runner (POD-7688), built over the daemon database. */
+  machineCommands?: MachineCommandRunner
 }): Promise<DaemonHostRuntime> {
   if (process.env.PODIUM_REHEARSAL === '1')
     throw new Error('Daemon execution disabled during upgrade rehearsal')
@@ -1308,6 +1311,7 @@ export async function createDaemonHostRuntime(args: {
     usageMemo: {},
     portableStateFence,
     shipping,
+    ...(args.machineCommands ? { machineCommands: args.machineCommands } : {}),
     promoteMachineAssignment: opts.promoteMachineAssignment,
     restartAfterTransfer:
       opts.restartAfterTransfer ??

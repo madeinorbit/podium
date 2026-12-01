@@ -58,6 +58,7 @@ describe('buildReport', () => {
       'shipping.train.v2',
       'server-move.v1',
       'server-move.vault-key.v1',
+      'machine.commands.v1',
     ])
   })
 
@@ -102,6 +103,7 @@ describe('desktop-supervised build report', () => {
       'shipping.train.v2',
       'server-move.v1',
       'server-move.vault-key.v1',
+      'machine.commands.v1',
     ])
   })
 
@@ -112,6 +114,7 @@ describe('desktop-supervised build report', () => {
       'shipping.train.v2',
       'server-move.v1',
       'server-move.vault-key.v1',
+      'machine.commands.v1',
     ])
   })
 
@@ -124,6 +127,7 @@ describe('desktop-supervised build report', () => {
       'shipping.train.v2',
       'server-move.v1',
       'server-move.vault-key.v1',
+      'machine.commands.v1',
     ])
   })
 
@@ -149,6 +153,7 @@ describe('deliveryCaps', () => {
       'shipping.train.v2',
       'server-move.v1',
       'server-move.vault-key.v1',
+      'machine.commands.v1',
     ])
   })
 
@@ -168,6 +173,7 @@ describe('deliveryCaps', () => {
       'shipping.train.v2',
       'server-move.v1',
       'server-move.vault-key.v1',
+      'machine.commands.v1',
     ])
   })
 
@@ -178,11 +184,13 @@ describe('deliveryCaps', () => {
       'shipping.train.v2',
       'server-move.v1',
       'server-move.vault-key.v1',
+      'machine.commands.v1',
     ])
     expect(deliveryCaps({ installKind: 'source', supervised: true })).toEqual([
       'shipping.train.v2',
       'server-move.v1',
       'server-move.vault-key.v1',
+      'machine.commands.v1',
     ])
   })
 })

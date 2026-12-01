@@ -8,12 +8,19 @@ import { captureDaemonBootBuild } from './build-report'
 import { createDaemonConnection, type DaemonConnection } from './connection-state'
 import { disarmExitSeam } from './convergence'
 import type { DaemonOptions } from './daemon-options'
-import { type DaemonDatabase, openDaemonDatabaseAtStart, openReportStore } from './db'
+import {
+  type DaemonDatabase,
+  daemonDatabaseIdentity,
+  openDaemonDatabaseAtStart,
+  openMachineCommandStore,
+  openReportStore,
+} from './db'
 import { createDetachedRestart, waitForDetachedRestartParent } from './detached-restart'
 import { createDaemonHostRuntime } from './host-runtime'
 import { bootstrapDaemonInstance } from './instance-bootstrap'
 import { importLegacyReportFiles } from './legacy-report-files'
 import { plainRemoteServerWarning } from './link-warning'
+import { MachineCommandRunner, machineCommandKinds } from './machine-commands'
 import type { PortableStateControl } from './portable-state-fence'
 import { createQueueDrainOutbox } from './queue-drain-outbox'
 import { createRuntimeEventOutbox, prepareRuntimeEventDelivery } from './runtime-event-outbox'
@@ -162,6 +169,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   /** Close the database, then give up the guard that made this process its only writer. */
   const closeDatabaseAndReleaseGuards = (): void => {
     machineSettings.close()
+    machineCommands.close()
     const open = database
     database = undefined
     try {
@@ -180,6 +188,15 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   })
   const queueDrainOutbox = createQueueDrainOutbox(reportStore)
   const runtimeEventOutbox = createRuntimeEventOutbox(reportStore)
+  // MACHINE COMMANDS (POD-7688): held in the daemon database, run once, reported through the
+  // same report store. Sends only on a link whose server accepted machine.commands.v1.
+  const machineCommands = new MachineCommandRunner({
+    store: openMachineCommandStore(reportStore.db, reportStore),
+    kinds: machineCommandKinds,
+    databaseId: daemonDatabaseIdentity(reportStore.db).databaseId,
+    send: (message) => connection?.send(message),
+    linked: () => connection?.acceptsMachineCommands() ?? false,
+  })
   const host = await createDaemonHostRuntime({
     options,
     instance,
@@ -207,6 +224,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     topicsAccepted: () => connection?.acceptsTopics() ?? false,
     retryHandshake: () => connection?.retryHandshake(),
     machineSettings,
+    machineCommands,
     acknowledgeQueueDrainReport: (reportId) => {
       if (connection) connection.acknowledgeQueueDrainReport(reportId)
       else queueDrainOutbox.acknowledge(reportId)
@@ -270,10 +288,15 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       // After every connect, the whole list (POD-7689): the server sends what is newer or
       // missing, and drops what no longer exists.
       machineSettings.linkUp()
+      // And the machine-command mark, then every waiting command report (POD-7688).
+      machineCommands.linkUp()
       return booted
     },
     holdsSettings: true,
-    onLinkLost: host.linkLost,
+    onLinkLost: () => {
+      machineCommands.linkDown()
+      host.linkLost()
+    },
     bindingSessionIds: host.bindingSessionIds,
     onTerminal: async () => {
       try {
@@ -284,6 +307,9 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     },
     restartAfterUpdate: options.restartAfterUpdate,
   })
+  // Continue what the database holds: received commands run, a running one follows its kind's
+  // restart rule. With the link down too (ADR 15 D4).
+  machineCommands.start()
   const startedAt = Date.now()
   log.info('daemon connection start', {
     pid: process.pid,
@@ -320,6 +346,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       return connection?.state === 'connected'
     },
     async close(closeOpts) {
+      machineCommands.close()
       try {
         await host.close(closeOpts)
         await connection?.close()

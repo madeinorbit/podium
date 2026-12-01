@@ -46,6 +46,7 @@ import {
   CAP_CONTEXT_READ_V1,
   CAP_DELIVERY_ACCEPTED,
   CAP_DELIVERY_NOT_IN_CONVERSATION,
+  CAP_MACHINE_COMMANDS_V1,
   CAP_RUNTIME_COMPACT,
   type DaemonMessage,
   isDurableRuntimeEvent,
@@ -236,6 +237,8 @@ export interface DaemonConnection {
   acceptsTopics(): boolean
   /** The live link accepted `machine.settings.v1` (POD-7689). False while disconnected. */
   acceptsMachineSettings(): boolean
+  /** The live link accepted machine.commands.v1 (POD-7688). False while disconnected. */
+  acceptsMachineCommands(): boolean
   send(msg: DaemonMessage): void
   quiesceEndpoint(transferId: string): void
   resumeEndpoint(transferId: string): void
@@ -1197,6 +1200,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         CAP_RUNTIME_COMPACT,
         // POD-7689: this daemon stores the server's settings and reports what it acted on.
         ...settingsCaps(deps.holdsSettings === true),
+        // POD-7688: this daemon stores, runs and reports machine commands; it sends the
+        // machine-command frames only once the server accepts this.
+        CAP_MACHINE_COMMANDS_V1,
       ],
       ...(reportUpdateIdentity ? { build: deps.build } : {}),
       claims: {
@@ -1482,6 +1488,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     },
     acceptsMachineSettings() {
       return state === 'connected' && acceptedCaps.has(MACHINE_SETTINGS_CAPABILITY)
+    },
+    acceptsMachineCommands() {
+      return state === 'connected' && acceptedCaps.has(CAP_MACHINE_COMMANDS_V1)
     },
     sendOutput(batch) {
       if (socket && invalidSockets.has(socket)) return

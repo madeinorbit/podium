@@ -4,6 +4,7 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { resolveManagementCredentialHome } from '../harness-management.js'
 import { conversationHandlers } from '../homes/conversation'
 import { installHandlers } from '../installs/control'
+import { machineCommandHandlers } from '../machine-commands/control'
 import { contextReadHandlers } from '../runtime/context-reads'
 import { runtimeHandlers } from '../runtime/handlers'
 import { serverTransferHandlers } from '../server-transfer'
@@ -161,6 +162,7 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...serverEndpointHandlers,
   ...shippingHandlers,
   ...uninstallHandlers,
+  ...machineCommandHandlers,
   agentRelayResult: (ctx, msg) => ctx.agentRelayHub.onResult(msg),
   // A live session's credential again after a reconnect (credential
   // management §8): memory only. A start that waited for it goes on now.

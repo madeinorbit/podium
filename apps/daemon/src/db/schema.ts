@@ -122,3 +122,57 @@ export const deliveryRecords = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.sessionId, table.rowId] })],
 )
+
+/**
+ * THE MACHINE COMMANDS THIS DAEMON HOLDS (POD-7688; ADR 15 D5).
+ *
+ * One row per command the server handed over, from the moment it is stored until the server
+ * confirms its result report. `seq` is the server's running number for this machine; the row is
+ * inserted in the same transaction that raises the mark in `machine_command_marks`, so a command
+ * is stored exactly when the mark says so.
+ *
+ * - `state`: `received`, `running`, then one of `succeeded`, `failed`, `skipped`, `cancelled`,
+ *   `unknown`. The end state and its result report are written in one transaction.
+ * - `body`, `run_if` and `result` are JSON text; `run_if` is NULL when the command has none.
+ * - `cancel_requested` is set when the server asked to stop it; a command that has not started
+ *   then ends `cancelled` without running.
+ * - `epoch` is the epoch the command was received in.
+ */
+export const machineCommands = sqliteTable(
+  'machine_commands',
+  {
+    seq: integer('seq').primaryKey(),
+    id: text('id').notNull(),
+    epoch: integer('epoch').notNull(),
+    kind: text('kind').notNull(),
+    partitionKey: text('partition_key').notNull(),
+    body: text('body').notNull(),
+    runIf: text('run_if'),
+    state: text('state').notNull(),
+    reason: text('reason'),
+    result: text('result'),
+    cancelRequested: integer('cancel_requested').notNull().default(0),
+    /** Milliseconds since the epoch. */
+    receivedAt: integer('received_at').notNull(),
+    startedAt: integer('started_at'),
+    endedAt: integer('ended_at'),
+  },
+  (table) => [
+    uniqueIndex('machine_commands_id').on(table.id),
+    // The runner reads the open commands of every partition in number order.
+    index('machine_commands_state').on(table.state),
+  ],
+)
+
+/**
+ * THE MARK (POD-7688): one row, `id = 1`. `mark` is "commands received up to this number" and
+ * `epoch` the epoch of this daemon's command history, as the server gave it out. A fresh
+ * database has no row, which reads as epoch 0 and mark 0.
+ */
+export const machineCommandMarks = sqliteTable('machine_command_marks', {
+  id: integer('id').primaryKey(),
+  epoch: integer('epoch').notNull(),
+  mark: integer('mark').notNull(),
+  /** Milliseconds since the epoch of the last change. */
+  updatedAt: integer('updated_at').notNull(),
+})

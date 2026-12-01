@@ -10,6 +10,7 @@ import type { BindingStore } from '../binding-store'
 import type { BrowserOpenManager } from '../browser-open'
 import type { DaemonHarnessRuntime } from '../harness-runtime.js'
 import type { HarnessUpdater } from '../installs/updater'
+import type { MachineCommandRunner } from '../machine-commands/runner'
 import type { OutputScheduler } from '../output-scheduler'
 import type { PortableStateFence } from '../portable-state-fence'
 import type { DaemonMachineRuntime } from '../runtime/machine-runtime'
@@ -196,6 +197,8 @@ export interface DaemonContext {
   portableStateFence: PortableStateFence
   /** Restart-safe, purpose-built shipping jobs; never a generic process runner. */
   shipping: ShippingExecutionPlane
+  /** Machine commands (POD-7688): stored, run once and reported from the daemon database. */
+  machineCommands?: MachineCommandRunner
 
   /** Starts the promoted server and returns only after the expected state is serving. */
   promoteMachineAssignment?: (input: {

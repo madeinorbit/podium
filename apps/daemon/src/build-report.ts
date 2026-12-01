@@ -8,6 +8,7 @@ import {
 } from '@podium/protocol'
 import {
   ARTIFACT_PROBE_CAPABILITY,
+  CAP_MACHINE_COMMANDS_V1,
   MACHINE_SETTINGS_CAPABILITY,
   SHIPPING_TRAIN_CAPABILITY,
 } from '@podium/protocol/daemon'
@@ -98,13 +99,21 @@ export function captureDaemonBootBuild(
  */
 export function deliveryCaps(build: Pick<PeerBuild, 'installKind' | 'supervised'>): string[] {
   return build.installKind === 'source'
-    ? [SHIPPING_TRAIN_CAPABILITY, SERVER_MOVE_CAPABILITY, SERVER_MOVE_VAULT_KEY_CAPABILITY]
+    ? [
+        SHIPPING_TRAIN_CAPABILITY,
+        SERVER_MOVE_CAPABILITY,
+        SERVER_MOVE_VAULT_KEY_CAPABILITY,
+        CAP_MACHINE_COMMANDS_V1,
+      ]
     : [
         'update.delivery.feed',
         ARTIFACT_PROBE_CAPABILITY,
         SHIPPING_TRAIN_CAPABILITY,
         SERVER_MOVE_CAPABILITY,
         SERVER_MOVE_VAULT_KEY_CAPABILITY,
+        // POD-7688: this daemon runs machine commands; features read it from the stored build
+        // report through `machineSupportsCommands`, also while the machine is offline.
+        CAP_MACHINE_COMMANDS_V1,
       ]
 }
 

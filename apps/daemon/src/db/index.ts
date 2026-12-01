@@ -6,6 +6,17 @@
 export type { DaemonDatabase } from './connection'
 export { checkDaemonDatabaseIntegrity } from './integrity'
 export {
+  type HeldCommandState,
+  type HeldMachineCommand,
+  type IncomingMachineCommand,
+  MACHINE_COMMAND_RESULT,
+  MACHINE_COMMAND_STARTED,
+  type MachineCommandEnd,
+  type MachineCommandPosition,
+  type MachineCommandStore,
+  openMachineCommandStore,
+} from './machine-commands'
+export {
   type DaemonDatabaseIdentity,
   daemonDatabaseIdentity,
   readDaemonMeta,
