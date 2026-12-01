@@ -87,7 +87,7 @@ it('leaves the Android scroll view without an iOS edge marker', () => {
   expect(screen.getByTestId('native-transcript-scroll-view')).toBeTruthy()
 })
 
-it('retries an unmeasured selected child by key after a prepend, then stops on success', () => {
+it('retries an estimated selected child by key after a prepend until measurement or cancellation', () => {
   vi.useFakeTimers()
   const ref = createRef<TranscriptViewportHandle>()
   let data = Array.from({ length: 100 }, (_, at) => `child-${at}`)
@@ -122,6 +122,7 @@ it('retries an unmeasured selected child by key after a prepend, then stops on s
     animated: false,
     viewPosition: 0.35,
   })
+  act(() => ref.current?.cancelScrollToIndex?.())
   act(() => vi.advanceTimersByTime(1000))
   expect(native.scrollToIndex).toHaveBeenCalledTimes(2)
 })

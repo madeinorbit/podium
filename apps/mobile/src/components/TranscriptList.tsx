@@ -1780,6 +1780,7 @@ export const TranscriptList = observer(function TranscriptList({
   )
   const reduceMotion = useReduceMotion()
   const [findOpen, setFindOpen] = useState(false)
+  const [findBarHeight, setFindBarHeight] = useState(0)
   const localFind = useMemo(
     () => (!suppliedFind && presentation ? new MobileTranscriptSearch(presentation) : undefined),
     [presentation, suppliedFind],
@@ -2242,7 +2243,10 @@ export const TranscriptList = observer(function TranscriptList({
       <TranscriptViewport
         ref={listRef}
         identity={transcriptId}
-        visibleInsets={{ top: topInset, bottom: bottomInset }}
+        visibleInsets={{
+          top: topInset + (Platform.OS !== 'web' && findOpen ? space.sm + findBarHeight : 0),
+          bottom: bottomInset,
+        }}
         moreAbove={moreAbove}
         loadingOlder={loadingOlder}
         onLoadOlder={onLoadOlder}
@@ -2368,7 +2372,14 @@ export const TranscriptList = observer(function TranscriptList({
       />
 
       {findOpen ? (
-        <View style={[styles.findBar, topInset > 0 && { top: space.sm + topInset }]}>
+        <View
+          style={[styles.findBar, topInset > 0 && { top: space.sm + topInset }]}
+          onLayout={
+            Platform.OS === 'web'
+              ? undefined
+              : (event) => setFindBarHeight(event.nativeEvent.layout.height)
+          }
+        >
           <TextInput
             autoFocus
             autoCapitalize="none"

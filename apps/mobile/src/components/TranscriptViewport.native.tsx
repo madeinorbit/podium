@@ -1,5 +1,6 @@
 import type { CellRendererProps } from '@react-native/virtualized-lists'
 import {
+  createContext,
   type ForwardedRef,
   forwardRef,
   type ReactElement,
@@ -8,12 +9,14 @@ import {
   useContext,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
 } from 'react'
 import { FlatList, Platform, type ScrollView, View } from 'react-native'
 import { ScrollViewMarker } from 'react-native-screens/experimental'
 import { useNativeTranscriptScroll } from '../hooks/useNativeTranscriptScroll'
 import { listWindow } from './list-window'
+import { type MeasureTranscriptCell, NativeTranscriptTarget } from './native-transcript-target'
 import type { TranscriptViewportHandle, TranscriptViewportProps } from './TranscriptViewport.types'
 import {
   type ActivityBounds,
@@ -21,21 +24,32 @@ import {
   useActivityViewport,
 } from './transcript-activity'
 
+const TargetCells = createContext<NativeTranscriptTarget | null>(null)
+
 /** Cell layout changes can move a live line without a scroll event. */
 function MeasuredCell<Item>({
-  cellKey: _key,
+  cellKey,
   index: _index,
   item: _item,
   onLayout,
   ...props
 }: CellRendererProps<Item>) {
   const viewport = useContext(ActivityViewportContext)
+  const target = useContext(TargetCells)
+  const view = useRef<View>(null)
+  const read = useCallback<MeasureTranscriptCell>((receive) => {
+    view.current?.measureInWindow((x, y, width, height) => receive({ x, y, width, height }))
+  }, [])
+  useLayoutEffect(() => target?.register(cellKey, read), [cellKey, read, target])
   return (
     <View
       {...props}
+      ref={view}
+      collapsable={false}
       onLayout={(event) => {
         onLayout?.(event)
         viewport?.refresh()
+        target?.cellLayout(cellKey)
       }}
     />
   )
@@ -57,43 +71,11 @@ export const TranscriptViewport = forwardRef(function NativeViewport<Item>(
   ref: ForwardedRef<TranscriptViewportHandle>,
 ) {
   const listRef = useRef<FlatList<Item>>(null)
-  const pendingTarget = useRef<{
-    key: string
-    options: Parameters<TranscriptViewportHandle['scrollToIndex']>[0]
-    attempts: number
-    failed: boolean
-  } | null>(null)
-  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const offset = useRef(0)
+  const insets = useRef(visibleInsets)
+  const top = visibleInsets?.top ?? 0
+  const bottom = visibleInsets?.bottom ?? 0
   const lookup = useRef(positionOfKey)
-  useLayoutEffect(() => {
-    lookup.current = positionOfKey
-  }, [positionOfKey])
-  const cancelScrollToIndex = useCallback(() => {
-    pendingTarget.current = null
-    if (retryTimer.current !== null) clearTimeout(retryTimer.current)
-    retryTimer.current = null
-  }, [])
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a conversation change cancels a pending native target before its new rows commit.
-  useLayoutEffect(() => {
-    cancelScrollToIndex()
-    return cancelScrollToIndex
-  }, [identity, cancelScrollToIndex])
-  const attemptTarget = useCallback(() => {
-    retryTimer.current = null
-    const target = pendingTarget.current
-    if (!target) return
-    const index = lookup.current(target.key)
-    if (index === undefined) {
-      pendingTarget.current = null
-      return
-    }
-    target.failed = false
-    target.attempts++
-    listRef.current?.scrollToIndex({ ...target.options, index })
-    // RN reports an unmeasured index synchronously. A successful measured
-    // request ends the retry; layout changes then retain the reader normally.
-    if (!target.failed) pendingTarget.current = null
-  }, [])
   const readBounds = useCallback((receive: (bounds: ActivityBounds) => void) => {
     // FlatList's declaration still names ScrollViewComponent here, but this
     // method returns the same native host as ScrollView.getNativeScrollRef.
@@ -114,40 +96,61 @@ export const TranscriptViewport = forwardRef(function NativeViewport<Item>(
     onFollowChange,
     scrollToOffset,
   })
+  const target = useMemo(
+    () =>
+      new NativeTranscriptTarget({
+        positionOfKey: (key) => lookup.current(key),
+        readBounds: (receive) =>
+          readBounds((bounds) => {
+            const { top = 0, bottom = 0 } = insets.current ?? {}
+            receive({
+              ...bounds,
+              y: bounds.y + top,
+              height: Math.max(0, bounds.height - top - bottom),
+            })
+          }),
+        readOffset: () => offset.current,
+        scrollToIndex: (options) => listRef.current?.scrollToIndex(options),
+        scrollToOffset: (options) => listRef.current?.scrollToOffset(options),
+      }),
+    [readBounds],
+  )
+  useLayoutEffect(() => {
+    lookup.current = positionOfKey
+    target.layoutChanged()
+  }, [positionOfKey, target])
+  useLayoutEffect(() => {
+    insets.current = { top, bottom }
+    target.layoutChanged()
+  }, [top, bottom, target])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: conversation changes cancel pending native measurements.
+  useLayoutEffect(() => {
+    target.cancel()
+    return target.cancel
+  }, [identity, target])
   useImperativeHandle(
     ref,
     () => ({
       pinToNewest() {
-        cancelScrollToIndex()
+        target.cancel()
         scroll.jumpToBottom()
       },
       retainPosition() {
-        cancelScrollToIndex()
+        target.cancel()
         scroll.readAtTarget()
       },
-      cancelScrollToIndex,
+      cancelScrollToIndex: target.cancel,
       scrollToIndex(options) {
-        cancelScrollToIndex()
         scroll.readAtTarget()
         const item = props.data[options.index]
-        if (item === undefined) return
-        pendingTarget.current = {
-          key: props.keyExtractor(item, options.index),
-          options,
-          attempts: 0,
-          failed: false,
+        if (item === undefined) {
+          target.cancel()
+          return
         }
-        attemptTarget()
+        target.request(props.keyExtractor(item, options.index), options)
       },
     }),
-    [
-      attemptTarget,
-      cancelScrollToIndex,
-      props.data,
-      props.keyExtractor,
-      scroll.jumpToBottom,
-      scroll.readAtTarget,
-    ],
+    [target, props.data, props.keyExtractor, scroll.jumpToBottom, scroll.readAtTarget],
   )
   const list = (
     <FlatList
@@ -165,11 +168,12 @@ export const TranscriptViewport = forwardRef(function NativeViewport<Item>(
       // how the transcript moves on request.
       scrollsToTop={false}
       onScroll={(event) => {
+        offset.current = event.nativeEvent.contentOffset.y
         viewport.refresh()
         scroll.onScroll(event)
       }}
       onScrollBeginDrag={() => {
-        cancelScrollToIndex()
+        target.cancel()
         scroll.release()
       }}
       onScrollEndDrag={scroll.onScrollSettle}
@@ -177,20 +181,16 @@ export const TranscriptViewport = forwardRef(function NativeViewport<Item>(
       onLayout={(event) => {
         viewport.measure()
         scroll.onLayout(event)
+        target.layoutChanged()
       }}
       onContentSizeChange={(width, height) => {
         viewport.refresh()
         scroll.onContentSizeChange(width, height)
+        target.layoutChanged()
       }}
       scrollEventThrottle={16}
       onScrollToIndexFailed={({ index, averageItemLength }) => {
-        const target = pendingTarget.current
-        if (target) target.failed = true
         scrollToOffset(Math.max(0, index * averageItemLength))
-        // Moving to the estimate lets FlatList measure the target's window.
-        // Retry by key, since a page can prepend or a fold can change slots.
-        if (target && target.attempts < 8) retryTimer.current = setTimeout(attemptTarget, 100)
-        else pendingTarget.current = null
       }}
     />
   )
@@ -200,10 +200,14 @@ export const TranscriptViewport = forwardRef(function NativeViewport<Item>(
   // The marker also preserves the first-descendant chain for UIKit's header.
   return Platform.OS === 'ios' ? (
     <ScrollViewMarker style={{ flex: 1, minHeight: 0 }} scrollEdgeEffects={{ top: 'soft' }}>
-      <ActivityViewportContext value={viewport}>{list}</ActivityViewportContext>
+      <ActivityViewportContext value={viewport}>
+        <TargetCells value={target}>{list}</TargetCells>
+      </ActivityViewportContext>
     </ScrollViewMarker>
   ) : (
-    <ActivityViewportContext value={viewport}>{list}</ActivityViewportContext>
+    <ActivityViewportContext value={viewport}>
+      <TargetCells value={target}>{list}</TargetCells>
+    </ActivityViewportContext>
   )
 }) as <Item>(
   props: TranscriptViewportProps<Item> & RefAttributes<TranscriptViewportHandle>,
