@@ -24,6 +24,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
+import { DAEMON_MIGRATIONS } from '../apps/daemon/src/db/drizzle-manifest.generated'
 import { releaseNotesFor } from '../packages/protocol/src/update/changelog'
 // Imported from source, not the `@podium/protocol` entry point: that entry resolves to
 // `dist/`, which the release workflow never builds (`bun install --ignore-scripts`), so a
@@ -541,6 +542,23 @@ function writeChecksums(dir: string, files: string[]): string {
 export const MIGRATIONS_DIR = 'apps/server/src/migrations/drizzle'
 
 /**
+ * The daemon database's migrations this release's build bundles, for the manifest to declare
+ * (POD-7690). Read from the generated daemon manifest, the list the daemon itself applies, so
+ * the declaration cannot name a chain the build does not carry. Throws on an empty chain for
+ * the same reason {@link readDefinedMigrations} does.
+ */
+export function bundledDaemonMigrations(): string[] {
+  const names = DAEMON_MIGRATIONS.map((migration) => migration.name)
+  if (names.length === 0) {
+    throw new Error(
+      'the daemon manifest bundles no migrations, so this release cannot declare the daemon ' +
+        'database it can open',
+    )
+  }
+  return names
+}
+
+/**
  * The migrations this release's build defines, for the manifest to declare
  * (POD-2213).
  *
@@ -650,6 +668,8 @@ export function publishPreparedHeadless(p: {
   changelogPath?: string
   /** Seam for tests; defaults to this checkout's migrations. */
   migrationsDir?: string
+  /** Seam for tests; defaults to the daemon chain this build bundles. */
+  daemonMigrations?: string[]
 }): void {
   if (p.channel === 'stable' && !p.tag) throw new Error('stable release needs --tag vX.Y.Z')
   const { version, prepared } = loadPreparedHeadless(p.dir, p.requiredTargets)
@@ -687,6 +707,7 @@ export function publishPreparedHeadless(p: {
         minRequired: p.minRequired,
         webDigest: prepared[0]!.webDigest,
         schemaMigrations: readDefinedMigrations(p.migrationsDir),
+        daemonMigrations: p.daemonMigrations ?? bundledDaemonMigrations(),
       }),
       null,
       2,

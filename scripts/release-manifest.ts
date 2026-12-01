@@ -38,7 +38,14 @@ export type ReleaseManifest = {
    * inside Podium can put the newer build back. The publisher is the only party
    * that knows this list, so the manifest carries it.
    */
-  schema?: { migrations: string[] }
+  schema?: {
+    migrations: string[]
+    /**
+     * The daemon database's chain (POD-7690), read from the generated daemon manifest: a
+     * machine going back checks its `runtime/daemon.db` against this list the same way.
+     */
+    daemonMigrations?: string[]
+  }
 }
 
 export function sha256Digest(bytes: Uint8Array): string {
@@ -59,6 +66,8 @@ export function buildManifest(input: {
   webDigest?: string
   /** Migration folder names this build defines; absent means "did not say". */
   schemaMigrations?: string[]
+  /** The daemon chain's migration names; absent means "did not say". */
+  daemonMigrations?: string[]
 }): ReleaseManifest {
   const platforms = Object.fromEntries(
     input.platforms.map(({ target, url, signature }) => [target, { url, signature }]),
@@ -77,7 +86,14 @@ export function buildManifest(input: {
   return {
     version: input.version,
     platforms,
-    ...(input.schemaMigrations ? { schema: { migrations: input.schemaMigrations } } : {}),
+    ...(input.schemaMigrations
+      ? {
+          schema: {
+            migrations: input.schemaMigrations,
+            ...(input.daemonMigrations ? { daemonMigrations: input.daemonMigrations } : {}),
+          },
+        }
+      : {}),
     ...(input.notes ? { notes: input.notes } : {}),
     ...(input.critical ? { critical: true as const } : {}),
     ...(input.minRequired ? { minRequired: input.minRequired } : {}),

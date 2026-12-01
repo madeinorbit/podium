@@ -1,5 +1,7 @@
 import { UpdateTarget } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
+import { DAEMON_MIGRATIONS } from '../apps/daemon/src/db/drizzle-manifest.generated'
+import { bundledDaemonMigrations } from './release'
 import { buildManifest } from './release-manifest'
 
 const platforms = [
@@ -161,6 +163,35 @@ describe('the schema a release can open', () => {
     })
     expect(m.schema).toEqual({ migrations: schemaMigrations })
     expect(UpdateTarget.parse(m).schema?.migrations).toEqual(schemaMigrations)
+  })
+
+  it("declares the daemon database's chain beside it (POD-7690)", () => {
+    const daemonMigrations = bundledDaemonMigrations()
+    expect(daemonMigrations).toEqual(DAEMON_MIGRATIONS.map((m) => m.name))
+    const m = buildManifest({
+      version: '0.4.2',
+      platforms,
+      notes: null,
+      critical: false,
+      schemaMigrations,
+      daemonMigrations,
+    })
+    expect(m.schema).toEqual({ migrations: schemaMigrations, daemonMigrations })
+    expect(UpdateTarget.parse(m).schema?.daemonMigrations).toEqual(daemonMigrations)
+  })
+
+  it('still parses a release published before the daemon chain was declared', () => {
+    const m = buildManifest({
+      version: '0.4.2',
+      platforms,
+      notes: null,
+      critical: false,
+      schemaMigrations,
+    })
+    expect('daemonMigrations' in (m.schema ?? {})).toBe(false)
+    const parsed = UpdateTarget.parse(m)
+    expect(parsed.schema?.migrations).toEqual(schemaMigrations)
+    expect(parsed.schema?.daemonMigrations).toBeUndefined()
   })
 
   it('omits the declaration entirely when the release did not compute one', () => {

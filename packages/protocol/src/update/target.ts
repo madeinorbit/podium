@@ -86,12 +86,21 @@ export type MinRequired = z.infer<typeof MinRequired>
  * carries it, and a target that omits it is one nothing can prove safe.
  *
  * Optional forever: every release published before this existed says nothing,
- * and every machine that owns no database ignores it either way.
+ * and every machine that owns no database ignores it either way. Since POD-7690
+ * every machine with a daemon owns one (the daemon's), declared separately.
  */
 export const SchemaDeclaration = z
   .object({
     /** Migration folder names, as the server's drizzle ledger records them. */
     migrations: z.array(z.string()),
+    /**
+     * The daemon database's chain (POD-7690): migration folder names, as the daemon's drizzle
+     * ledger in `runtime/daemon.db` records them. Absent on every release published before
+     * the daemon had a database; a machine treats that exactly as it treats a missing
+     * `migrations` for the server's database: moving forward is allowed, going back is not
+     * provable.
+     */
+    daemonMigrations: z.array(z.string()).optional(),
   })
   .passthrough()
 export type SchemaDeclaration = z.infer<typeof SchemaDeclaration>

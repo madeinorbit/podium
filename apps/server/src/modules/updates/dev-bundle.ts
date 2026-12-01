@@ -94,6 +94,11 @@ function gitEnv(): NodeJS.ProcessEnv {
  * comparable to what a database has applied.
  */
 const MIGRATIONS_TREE = 'apps/server/src/migrations/drizzle'
+/**
+ * The daemon database's chain (POD-7690): the folders `scripts/build-drizzle-manifest.ts` inlines
+ * into the daemon's generated manifest, so the names read here are the manifest's names.
+ */
+const DAEMON_MIGRATIONS_TREE = 'apps/daemon/src/db/drizzle'
 
 async function git(root: string, args: readonly string[]): Promise<string> {
   const { stdout } = await runBuildCommand('git', args, {
@@ -1729,14 +1734,10 @@ export function devBuildPlatforms(
 export async function migrationsAtRevision(
   root: string,
   sha: string,
+  tree: string = MIGRATIONS_TREE,
 ): Promise<string[] | undefined> {
   try {
-    const stdout = await git(root, [
-      'ls-tree',
-      '-d',
-      '--name-only',
-      `${commitRev(sha)}:${MIGRATIONS_TREE}`,
-    ])
+    const stdout = await git(root, ['ls-tree', '-d', '--name-only', `${commitRev(sha)}:${tree}`])
     const names = stdout
       .split('\n')
       .map((line) => line.trim())
@@ -1745,6 +1746,19 @@ export async function migrationsAtRevision(
   } catch {
     return undefined
   }
+}
+
+/**
+ * The daemon database's migrations a commit defines (POD-7690), or `undefined` when that commit
+ * has no daemon chain (it predates the daemon database) or the tree cannot be read. A manifest
+ * then leaves `daemonMigrations` out, which a machine reads as "did not say": forward moves are
+ * still allowed, backward ones are refused as unknown.
+ */
+export function daemonMigrationsAtRevision(
+  root: string,
+  sha: string,
+): Promise<string[] | undefined> {
+  return migrationsAtRevision(root, sha, DAEMON_MIGRATIONS_TREE)
 }
 
 /**
@@ -1787,6 +1801,8 @@ export function devTarget(
     webDigest?: string
     daemonWire?: WireVersionRange
     schemaMigrations?: string[]
+    /** The daemon chain at this build's commit (POD-7690); absent means "did not say". */
+    daemonMigrations?: string[]
     /** What this build previews: the Unreleased section at its commit. Absent means none. */
     notes?: UpdateNotes
     changes?: Pick<UpdateTarget, 'commits' | 'commitCount' | 'branch' | 'addedMigrations'>
@@ -1822,7 +1838,10 @@ export function devTarget(
     ...opts.changes,
     critical: false,
     minRequired: { desktopBridge: 1 },
-    schema: { migrations },
+    schema: {
+      migrations,
+      ...(opts.daemonMigrations ? { daemonMigrations: opts.daemonMigrations } : {}),
+    },
     artifacts: {
       headless: {
         // `feed`, like every other channel. It used to be `bundle` — a delivery
@@ -1869,7 +1888,7 @@ export function devTarget(
 export function devIdentityTarget(
   version: string,
   headSha: string,
-  opts: { sourceRoot?: string; schemaMigrations?: string[] } = {},
+  opts: { sourceRoot?: string; schemaMigrations?: string[]; daemonMigrations?: string[] } = {},
 ): UpdateTarget {
   const sha = shortSha(headSha)
   const fromVersion = commitShaFromDevVersion(version)
@@ -1881,7 +1900,10 @@ export function devIdentityTarget(
     version,
     critical: false,
     minRequired: { desktopBridge: 1 },
-    schema: { migrations },
+    schema: {
+      migrations,
+      ...(opts.daemonMigrations ? { daemonMigrations: opts.daemonMigrations } : {}),
+    },
     artifacts: {
       web: { digest: sha },
     },
@@ -2026,6 +2048,8 @@ export interface DevBundlePublisherDeps extends Omit<DevBundleBuildDeps, 'headSh
    */
   daemonWireAt?: (sha: string) => Promise<WireVersionRange>
   migrationsAt?: (sha: string) => Promise<string[] | undefined>
+  /** The daemon chain at `sha` (POD-7690). Seam for tests; defaults to the commit's tree. */
+  daemonMigrationsAt?: (sha: string) => Promise<string[] | undefined>
   /** The notes a build of `version` at `sha` carries. Seam for tests; defaults to the commit's CHANGELOG.md. */
   notesAt?: (sha: string, version: string) => Promise<UpdateNotes | undefined>
   /**
@@ -2173,6 +2197,18 @@ export function createDevBundlePublisher(deps: DevBundlePublisherDeps): {
   const readMigrationsAt = async (sha: string): Promise<string[] | undefined> => {
     const read =
       deps.migrationsAt ?? ((at: string) => migrationsAtRevision(deps.root ?? SOURCE_ROOT, at))
+    try {
+      return await read(sha)
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Optional: a commit without a daemon chain declares nothing for it. */
+  const readDaemonMigrationsAt = async (sha: string): Promise<string[] | undefined> => {
+    const read =
+      deps.daemonMigrationsAt ??
+      ((at: string) => daemonMigrationsAtRevision(deps.root ?? SOURCE_ROOT, at))
     try {
       return await read(sha)
     } catch {
@@ -2465,7 +2501,9 @@ export function createDevBundlePublisher(deps: DevBundlePublisherDeps): {
    * neither may name. Two copies of that reasoning is how the two publications
    * drift apart and start describing different commits.
    */
-  const settleHead = async (): Promise<{ headSha: string; migrations: string[] } | undefined> => {
+  const settleHead = async (): Promise<
+    { headSha: string; migrations: string[]; daemonMigrations?: string[] } | undefined
+  > => {
     const headSha = await currentHeadSha()
     if (headSha === null) return undefined
     // A source-identity label names this commit. A dirty tree is not that
@@ -2477,9 +2515,11 @@ export function createDevBundlePublisher(deps: DevBundlePublisherDeps): {
     // Declared for the commit being advertised (POD-2213). Publication fails
     // closed when the tree cannot be read (POD-2502 / release.ts parity).
     try {
+      const daemonMigrations = await readDaemonMigrationsAt(headSha)
       return {
         headSha,
         migrations: requireDefinedMigrations(await readMigrationsAt(headSha), headSha),
+        ...(daemonMigrations ? { daemonMigrations } : {}),
       }
     } catch (error) {
       recordFailure(error, headSha)
@@ -2512,6 +2552,7 @@ export function createDevBundlePublisher(deps: DevBundlePublisherDeps): {
       platform: deps.platform,
       sourceRoot: deps.root,
       schemaMigrations: settled.migrations,
+      ...(settled.daemonMigrations ? { daemonMigrations: settled.daemonMigrations } : {}),
       daemonWire: await deps.daemonWireAt?.(settled.headSha),
       notes: await readNotesAt(settled.headSha, built.version),
       changes: await readChangesAt(settled.headSha),
@@ -2578,6 +2619,7 @@ export function createDevBundlePublisher(deps: DevBundlePublisherDeps): {
   const builtManifest = async (): Promise<UpdateTarget | undefined> => {
     if (!current || !builtSha) return undefined
     const migrations = requireDefinedMigrations(await readMigrationsAt(builtSha), builtSha)
+    const daemonMigrations = await readDaemonMigrationsAt(builtSha)
     const built = current
     const configured = deps.artifactUrl
     const hostPlatform = deps.platform ?? developmentPlatformTarget()
@@ -2597,6 +2639,7 @@ export function createDevBundlePublisher(deps: DevBundlePublisherDeps): {
       platform: deps.platform,
       sourceRoot: deps.root,
       schemaMigrations: migrations,
+      ...(daemonMigrations ? { daemonMigrations } : {}),
       daemonWire: await deps.daemonWireAt?.(builtSha),
       notes: await readNotesAt(builtSha, built.version),
       changes: await readChangesAt(builtSha),
@@ -2755,6 +2798,7 @@ export function createDevBundlePublisher(deps: DevBundlePublisherDeps): {
         return devIdentityTarget(allocated.version, settled.headSha, {
           sourceRoot: deps.root,
           schemaMigrations: settled.migrations,
+          ...(settled.daemonMigrations ? { daemonMigrations: settled.daemonMigrations } : {}),
         })
       } catch (error) {
         recordFailure(error, settled.headSha)
