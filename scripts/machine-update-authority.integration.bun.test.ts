@@ -179,7 +179,10 @@ describe('authenticated update authority clocks', () => {
       .rejects.toThrow('stale-authorization')
     await accept(executor, 'local-next', 2, local)
     expect(prepares()).toBe(42)
-  })
+    // 42 full accepts, each persisting the journal about six times with a file and a directory
+    // fsync: some 500 fsyncs, bound by the disk. The cases above take ~150 ms per accept on a
+    // shared test VM, so this one needs ~6 s there; bun's default 5 s only fits a fast disk.
+  }, 20_000)
 })
 
 describe('journal and grant compatibility', () => {
