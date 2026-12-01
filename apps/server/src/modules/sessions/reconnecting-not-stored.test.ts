@@ -24,6 +24,9 @@ const ALLOWED = new Set([
   'migrations/drizzle-manifest.generated.ts',
   // The chat bridge's display word, derived from the machine's link.
   'modules/messaging/session-attachment.ts',
+  // A machine's link state as a placement refusal (fd65f289b0): the machine is reconnecting,
+  // so work is not routed to it. Read from the link, never a session status.
+  'modules/machines/service.ts',
 ])
 
 function sources(dir: string): string[] {
