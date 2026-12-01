@@ -18,7 +18,7 @@ Podium keeps all of its state in one directory: **`~/.podium`** by default, or
 | `daemon.secret` | Owner-only (0600) shared secret that lets the same-host `podium-daemon` process authenticate to `podium-server` without pairing. Don't delete it while a daemon is running. |
 | `bin/` | The `abduco` attach client, compiled or unpacked on first need. It is kept only to adopt sessions an older release started on abduco; new sessions run on podium-host, which ships beside the `podium` CLI in the installed bundle. A `bin/podium-host` here is the retired C host an older version unpacked; nothing current uses it. |
 | `hooks/` | Per-session hook plumbing the daemon injects into agent CLIs. |
-| `runtime/daemon.db` | The daemon's own SQLite database, on every machine that runs a daemon. On by default; `PODIUM_DAEMON_DB=0` turns it off. See [The daemon's database](#the-daemons-database). |
+| `runtime/daemon.db` | The daemon's own SQLite database, on every machine that runs a daemon. Holds the reports waiting for the server's confirmation. See [The daemon's database](#the-daemons-database). |
 | `uploads/` | Files you attach/upload into sessions, grouped per session id. |
 
 Outside the state directory: the vault key file, `~/.config/podium/vault-<instance>.key`
@@ -179,8 +179,7 @@ database's check and before anything is fetched or swapped. The refusals name "t
 database", and a `schema-advanced` one points at the daemon's own snapshot (below), not the
 server's. A release published before the daemon chain was declared has no `daemonMigrations`:
 moving forward to it is allowed; moving back to it is refused as `schema-unknown`. A machine
-with no daemon database (`PODIUM_DAEMON_DB=0`, or a daemon that never started) is not checked
-for one.
+with no daemon database (a daemon that never started) is not checked for one.
 
 ## Expand-and-contract policy
 
@@ -203,11 +202,54 @@ mode proves each check can fire before a clean result is trusted.
 
 ## The daemon's database
 
-Every machine that runs a daemon can keep a second, smaller SQLite database of the daemon's
-own: `runtime/daemon.db` below the state directory (`<state>/runtime/daemon.db`; with several
+Every machine that runs a daemon keeps a second, smaller SQLite database of the daemon's own:
+`runtime/daemon.db` below the state directory (`<state>/runtime/daemon.db`; with several
 instances on one machine, each instance's own state directory). Only the daemon process writes
-it. It is separate from `podium.db`: a remote worker holds one but no server database. It is on
-by default; with `PODIUM_DAEMON_DB=0` the daemon creates no file.
+it. It is separate from `podium.db`: a remote worker holds one but no server database. The
+daemon always opens it; it does not run without it (the `PODIUM_DAEMON_DB` switch of earlier
+releases is gone).
+
+### What it holds
+
+- **`reports`: what waits for the server's confirmation.** Every runtime event the daemon
+  promised to deliver, every queue-drain report, and later every other report a feature sends
+  this way, in one send order. A report is stored before the call that made it returns and is
+  removed when the server confirms it after its own commit; a daemon restart in between sends it
+  again. A *value* (a state that replaces the previous one) keeps only its newest report waiting,
+  so a long time offline does not pile up every intermediate state. There is no limit: reports
+  collect until the disk is full, because running agents keep going while the machine is
+  offline. When the disk is full, the write that failed is not stored, the daemon logs why
+  (at most once a minute while it lasts), everything stored before stays intact, and it goes on
+  as soon as there is room.
+- **`delivery_records`: what the daemon knows about each message it types into an agent**
+  (admitted, typing begun, its newest delivery outcome), so that after a restart it neither
+  types a message twice nor loses its outcome. A record goes when the server confirms the
+  message's final outcome.
+- **`daemon_meta`**: the file's identity, and the marker `legacy_reports_imported` described
+  next.
+
+Before these tables existed the daemon kept the same reports in files in its runtime directory:
+`runtime-event-outbox.json` with its journal `runtime-event-outbox.log`, and
+`queue-drain-outbox.json`. The first start of a daemon with these tables reads those files with
+the old reading code, stores everything they hold together with the marker in one transaction,
+and then renames each file aside to `<name>.imported-<time>`. The files are not deleted. A crash
+during that import leaves the files where they were and the next start imports again; a crash
+after it renames them without importing twice. An old file that cannot be read stops the daemon,
+as it stopped the older daemon, and stays in place. A machine that skipped releases imports the
+same way.
+
+### Going back to an older release
+
+An older release does not define the migrations that created these tables, so the update check
+refuses to move this machine back to it (`schema-advanced`; `schema-unknown` for a release from
+before the daemon chain was declared), and an older daemon refuses to open the file. The way back is by hand: restore the daemon database snapshot taken before the
+migration (below), and rename the old report files back from `<name>.imported-<time>` to
+`<name>` (`runtime-event-outbox.json`, `runtime-event-outbox.log` and `queue-drain-outbox.json`;
+any `.tmp` or `.log.next` file that was renamed with them too). The older daemon then finds what
+was waiting at the moment of the update. **Reports written since the update are lost**: the
+older daemon never sends them, and the server never hears of what they reported. The same holds
+for delivery records written since; for a message that was admitted before the update and typed
+after it, the older daemon finds no record of the typing and may type it again.
 
 It is upgraded the way the server's database is:
 
