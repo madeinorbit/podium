@@ -46,6 +46,9 @@ const BOOLEAN_COLUMNS = [
   'issues.archived',
   'issues.draft',
   'issues.needs_human',
+  // A cancel request on a handed-over machine command (POD-7688), the twin of
+  // effects.cancel_requested: written `true`, matched `= true`.
+  'machine_commands.cancel_requested',
   'machines.podium_managed',
   'messages.expects_response',
   'quota_windows.partial',
