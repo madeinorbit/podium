@@ -5,6 +5,7 @@ import { BootTroubleScreen } from '../components/BootTroubleScreen'
 import { MembershipDeniedView } from '../components/MembershipDeniedView'
 import { startupTiming } from '../lib/startup-timing'
 import { LoginScreen } from '../screens/LoginScreen'
+import { SignInServersScreen } from '../screens/SignInServersScreen'
 import { type AuthStatus, logout, probeAuth } from './auth'
 import { AuthStatusContext } from './auth-context'
 import { demoEnabled } from './demoData'
@@ -30,14 +31,22 @@ function browserInvitationTarget(): string | null {
  * never start in a 401 loop. Auth-disabled servers pass straight through.
  */
 export function AuthGate({ children }: { children: ReactNode }) {
-  const { activation, config, bearer, profile, updateCredential, removeProfile } =
-    useServerProfile()
+  const {
+    activation,
+    config,
+    bearer,
+    profile,
+    isEphemeralOverride,
+    updateCredential,
+    removeProfile,
+  } = useServerProfile()
   const demo = demoEnabled()
   const invitationTarget = browserInvitationTarget()
   const [state, setState] = useState<GateState>(() => (demo ? 'open' : 'checking'))
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null)
   const [failure, setFailure] = useState<Extract<AuthBootstrap, { kind: 'failure' }>>()
   const [attempt, setAttempt] = useState(0)
+  const [choosingServer, setChoosingServer] = useState(false)
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: selected profile fields own the probe; attempt explicitly retries it.
   useEffect(() => {
@@ -119,6 +128,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
     )
   }
   if (state === 'login' && authStatus?.capabilities && authStatus.prompt) {
+    if (choosingServer) {
+      return (
+        <LaunchReadyView>
+          <SignInServersScreen onCancel={() => setChoosingServer(false)} />
+        </LaunchReadyView>
+      )
+    }
     // Older pairings were unsigned 32-byte tokens. Shared sign-ins are signed.
     return (
       <LaunchReadyView>
@@ -128,6 +144,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
           notice={signedOutNotice(profile.id)}
           capabilities={authStatus.capabilities}
           prompt={authStatus.prompt}
+          onChangeServer={
+            Platform.OS !== 'web' && !isEphemeralOverride
+              ? () => setChoosingServer(true)
+              : undefined
+          }
           onAuthed={async (token) => {
             clearSignedOutNotice()
             await updateCredential(token)

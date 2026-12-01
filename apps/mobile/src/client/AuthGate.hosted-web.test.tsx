@@ -71,6 +71,7 @@ it('navigates a logged-out browser to account sign-in and opens the gate on cook
   )
   fireEvent.click(await screen.findByRole('button', { name: 'Continue with Google' }))
   expect(screen.getByLabelText('Password')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Change server' })).toBeNull()
   expect(screen.queryByText('Workspace')).toBeNull()
   expect(assign).toHaveBeenCalledWith(
     'https://app.example/account/sign-in?returnTo=%2Fmobile%2Fsession%2F123%3Ftab%3Dfiles%23recent&switchAccount=1',

@@ -3,7 +3,7 @@ import {
   accountPageUrl,
   type SignInPrompt,
 } from '@podium/client-core/accounts'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Linking, Platform, StyleSheet, Text, TextInput, View } from 'react-native'
 import { login, logout } from '../client/auth'
 import { useServerProfile } from '../client/server-profile-context'
@@ -55,6 +55,7 @@ export function LoginScreen({
   repairNeeded = false,
   notice,
   onAuthed,
+  onChangeServer,
 }: {
   httpOrigin: string
   capabilities: AuthCapabilities
@@ -63,15 +64,25 @@ export function LoginScreen({
   /** Why the server ended this phone's previous sign-in (POD-6910). */
   notice?: string | undefined
   onAuthed: (bearer: string | null) => void | Promise<void>
+  onChangeServer?: (() => void) | undefined
 }) {
   const { profile } = useServerProfile()
   const [email, setEmail] = useState('')
   const passwordInput = useRef<TextInput>(null)
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
+  const [savingCredential, setSavingCredential] = useState(false)
   const [ok, setOk] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const submitInFlight = useRef(false)
+  const active = useRef(true)
+
+  useEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+    }
+  }, [])
 
   const submit = async () => {
     if (!password || submitInFlight.current || ok || !capabilities.passwordSignIn) return
@@ -92,11 +103,20 @@ export function LoginScreen({
         ok: false as const,
         error: "couldn't reach the server — try again",
       }))
+      // Leaving sign-in must not install a late response over the selected
+      // server's credential. Only revoke the new token from this attempt.
+      if (!active.current) {
+        if (result.ok && result.bearer) {
+          await logout(httpOrigin, result.bearer, profile.workspaceId).catch(() => {})
+        }
+        return
+      }
       if (!result.ok) {
         setError(result.error.startsWith('✗') ? result.error : `✗ ${result.error}`)
         return
       }
       try {
+        setSavingCredential(true)
         await onAuthed(result.bearer)
         setOk(true)
       } catch (cause) {
@@ -113,6 +133,7 @@ export function LoginScreen({
         )
       }
     } finally {
+      setSavingCredential(false)
       setBusy(false)
       submitInFlight.current = false
     }
@@ -282,6 +303,20 @@ export function LoginScreen({
           )}
         </>
       )}
+      {!ok && onChangeServer ? (
+        <PressableScale
+          accessibilityRole="button"
+          accessibilityLabel="Change server"
+          disabled={savingCredential}
+          onPress={() => {
+            active.current = false
+            onChangeServer()
+          }}
+          style={styles.changeServer}
+        >
+          <Text style={styles.changeServerText}>Change server</Text>
+        </PressableScale>
+      ) : null}
     </KeyboardAvoidingRoot>
   )
 }
@@ -354,5 +389,15 @@ const styles = StyleSheet.create({
     ...mono(400),
     color: C.textDim,
     fontSize: font.tiny,
+  },
+  changeServer: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+  },
+  changeServerText: {
+    ...mono(500),
+    color: C.text,
+    fontSize: font.small,
   },
 })
