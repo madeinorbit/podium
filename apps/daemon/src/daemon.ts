@@ -132,7 +132,8 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     acquireGuards: true,
   })
   let connection: DaemonConnection | undefined
-  // THE DAEMON DATABASE (POD-7685), behind PODIUM_DAEMON_DB until POD-7690 turns it on. Opened
+  // THE DAEMON DATABASE (POD-7685), on unless PODIUM_DAEMON_DB=0 (POD-7690). A start with pending
+  // migrations snapshots the file first and migrates nothing when it cannot. Opened
   // before any other store so a store that moves onto it finds it ready; closed after the last
   // store that could use it. With the switch on, a failure to open stops the daemon: its error
   // names the file and the cause, and start-up rejects, which the entry points turn into a

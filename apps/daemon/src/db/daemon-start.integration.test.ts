@@ -75,16 +75,24 @@ describe('startDaemon and the daemon database', () => {
       discovery: { background: false, cachePath: ':memory:' },
     })
 
-  for (const value of [undefined, '0']) {
-    it(`creates no daemon.db with the switch ${value === undefined ? 'unset' : `at ${value}`}`, async () => {
-      withSwitch(value)
-      const runtimeDir = tempDir('daemon-db-start-')
-      const daemon = await start(runtimeDir)
-      await daemon.close()
-      expect(existsSync(daemonDatabasePath(runtimeDir))).toBe(false)
-      expect(readdirSync(runtimeDir).filter((name) => name.startsWith('daemon.db'))).toEqual([])
-    })
-  }
+  it('creates no daemon.db with the switch at 0', async () => {
+    withSwitch('0')
+    const runtimeDir = tempDir('daemon-db-start-')
+    const daemon = await start(runtimeDir)
+    await daemon.close()
+    expect(existsSync(daemonDatabasePath(runtimeDir))).toBe(false)
+    expect(readdirSync(runtimeDir).filter((name) => name.startsWith('daemon.db'))).toEqual([])
+  })
+
+  it('opens <runtimeDir>/daemon.db with the switch unset (on by default, POD-7690)', async () => {
+    withSwitch(undefined)
+    const runtimeDir = tempDir('daemon-db-start-')
+    const daemon = await start(runtimeDir)
+    expect(existsSync(daemonDatabasePath(runtimeDir))).toBe(true)
+    await daemon.close()
+    // A database being created has nothing to keep: no snapshot.
+    expect(readdirSync(runtimeDir).filter((name) => name.includes('.backup-'))).toEqual([])
+  })
 
   it('opens <runtimeDir>/daemon.db with the switch on, and closes it at shutdown', async () => {
     withSwitch('1')

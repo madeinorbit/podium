@@ -213,7 +213,9 @@ describe('the baseline fixture', () => {
     const later = DAEMON_MIGRATIONS.map((m) => m.name).filter((name) => name !== BASELINE)
     // The hook runs exactly when this chain has migrations the baseline daemon did not.
     expect(seen).toEqual(
-      later.length > 0 ? [{ path: db.path, pending: later, applied: [BASELINE] }] : [],
+      later.length > 0
+        ? [{ path: db.path, pending: later, applied: [BASELINE], checkpoint: expect.any(Function) }]
+        : [],
     )
     expect(readDaemonAppliedMigrations(db.path)).toEqual(DAEMON_MIGRATIONS.map((m) => m.name))
     expect(daemonDatabaseIdentity(db)).toEqual({

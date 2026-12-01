@@ -110,6 +110,13 @@ export interface BeforeDaemonMigration {
   readonly pending: readonly string[]
   /** The ledger's entries before them; empty for a database being created. */
   readonly applied: readonly string[]
+  /**
+   * Fold the write-ahead log into the file on the open connection
+   * (`PRAGMA wal_checkpoint(TRUNCATE)`), so a copy of the file alone is the whole database.
+   * True when a reader kept part of the log from being folded in (the copy then needs the log
+   * as well).
+   */
+  readonly checkpoint: () => boolean
 }
 
 export interface OpenDaemonDatabaseOptions {
@@ -194,7 +201,17 @@ export function openDaemonDatabase(opts: OpenDaemonDatabaseOptions): DaemonDatab
       )
     }
     if (pending.length > 0 && opts.beforeMigrate) {
-      const result: unknown = opts.beforeMigrate({ path, pending, applied: plan.applied })
+      const result: unknown = opts.beforeMigrate({
+        path,
+        pending,
+        applied: plan.applied,
+        checkpoint: () => {
+          const row = sql?.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() as
+            | { busy?: number }
+            | undefined
+          return (row?.busy ?? 0) !== 0
+        },
+      })
       if (isThenable(result)) {
         throw new Error(
           'beforeMigrate must be synchronous: it returned a promise, so no migration was applied',

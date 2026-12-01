@@ -302,8 +302,9 @@ describe('transaction', () => {
 })
 
 describe('the PODIUM_DAEMON_DB switch', () => {
-  it('reads unset and 0 as off, 1 as on, and refuses anything else', () => {
-    expect(daemonDatabaseEnabled({})).toBe(false)
+  it('reads 0 as off, unset and 1 as on (on by default since POD-7690), and refuses anything else', () => {
+    expect(daemonDatabaseEnabled({})).toBe(true)
+    expect(daemonDatabaseEnabled({ PODIUM_DAEMON_DB: '' })).toBe(true)
     expect(daemonDatabaseEnabled({ PODIUM_DAEMON_DB: '0' })).toBe(false)
     expect(daemonDatabaseEnabled({ PODIUM_DAEMON_DB: '1' })).toBe(true)
     expect(() => daemonDatabaseEnabled({ PODIUM_DAEMON_DB: 'yes' })).toThrow(/must be 0 or 1/)
@@ -311,22 +312,22 @@ describe('the PODIUM_DAEMON_DB switch', () => {
 
   it('opens nothing and creates no file when off', () => {
     const dir = tempDir('daemon-db-')
-    expect(openDaemonDatabaseAtStart({ dir, guard: heldGuard(), env: {} })).toBeUndefined()
+    expect(
+      openDaemonDatabaseAtStart({ dir, guard: heldGuard(), env: { PODIUM_DAEMON_DB: '0' } }),
+    ).toBeUndefined()
     expect(
       openDaemonDatabaseAtStart({ dir, guard: undefined, env: { PODIUM_DAEMON_DB: '0' } }),
     ).toBeUndefined()
     expect(readdirSync(dir)).toEqual([])
   })
 
-  it('opens the database when on', () => {
-    const dir = tempDir('daemon-db-')
-    const db = openDaemonDatabaseAtStart({
-      dir,
-      guard: heldGuard(),
-      env: { PODIUM_DAEMON_DB: '1' },
+  for (const env of [{}, { PODIUM_DAEMON_DB: '1' }]) {
+    it(`opens the database with the switch ${'PODIUM_DAEMON_DB' in env ? 'at 1' : 'unset'}`, () => {
+      const dir = tempDir('daemon-db-')
+      const db = openDaemonDatabaseAtStart({ dir, guard: heldGuard(), env })
+      expect(db).toBeDefined()
+      cleanups.push(() => db?.close())
+      expect(existsSync(daemonDatabasePath(dir))).toBe(true)
     })
-    expect(db).toBeDefined()
-    cleanups.push(() => db?.close())
-    expect(existsSync(daemonDatabasePath(dir))).toBe(true)
-  })
+  }
 })

@@ -208,6 +208,7 @@ describe('beforeMigrate', () => {
           path: daemonDatabasePath(dir),
           pending: [STEP_B.name, STEP_C.name],
           applied: BASE.map((m) => m.name),
+          checkpoint: expect.any(Function),
         },
         ledgerThen: BASE.map((m) => m.name),
       },
@@ -219,7 +220,12 @@ describe('beforeMigrate', () => {
     const seen: BeforeDaemonMigration[] = []
     open(dir, { beforeMigrate: (m) => seen.push(m) })
     expect(seen).toEqual([
-      { path: daemonDatabasePath(dir), pending: BASE.map((m) => m.name), applied: [] },
+      {
+        path: daemonDatabasePath(dir),
+        pending: BASE.map((m) => m.name),
+        applied: [],
+        checkpoint: expect.any(Function),
+      },
     ])
   })
 

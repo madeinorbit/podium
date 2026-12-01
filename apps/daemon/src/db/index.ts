@@ -26,4 +26,11 @@ export {
   openDaemonDatabase,
   SLOW_MIGRATION_MS,
 } from './open'
+export {
+  DAEMON_SNAPSHOTS_TO_KEEP,
+  DaemonSnapshotError,
+  daemonSnapshotPaths,
+  partialDaemonSnapshotPaths,
+  snapshotDaemonDatabase,
+} from './snapshot'
 export { DAEMON_DATABASE_SWITCH, daemonDatabaseEnabled, openDaemonDatabaseAtStart } from './switch'
