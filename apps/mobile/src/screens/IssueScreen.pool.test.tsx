@@ -14,6 +14,13 @@ import type { ClientRuntime } from '@podium/client-core/runtime-root'
 import { here } from '@podium/client-graph/lookup'
 import type { MobxPool } from '@podium/client-graph/pool'
 import {
+  bodyOf,
+  FULL_BODIES,
+  openEmptyDevice,
+  putIssueWithBodies,
+  requestKey,
+} from '@podium/client-graph/test-support/empty-device.test.fixture'
+import {
   asIssueId,
   asSessionId,
   asUserId,
@@ -40,6 +47,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { startCensus } from '../../../../tests/worklist/harness/src/mobx-census'
 import { expoRootStateReader } from '../../test/expo-root-state'
 import type { MobilePool } from '../client/mobile-pool'
+import {
+  ServerProfileContext,
+  type ServerProfileContextValue,
+} from '../client/server-profile-context'
 import type { MobileTrpc } from '../client/trpc'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const state = vi.hoisted(() => ({
@@ -166,6 +177,21 @@ vi.mock('../components/Composer', async () => {
 })
 
 vi.mock('../components/TaskSheet', () => ({ TaskSheet: () => null }))
+// PDF rendering belongs to the native viewer lane. Keep this boundary small:
+// these route tests verify the selected artifact and its authorized URL.
+vi.mock('../components/ArtifactViewer', () => ({
+  ArtifactViewer: ({
+    items,
+    index,
+  }: {
+    items: readonly { url: string; artifact: { path: string } }[]
+    index: number
+  }) => (
+    <div data-testid="artifact-viewer-boundary" data-url={items[index]?.url}>
+      {items[index]?.artifact.path}
+    </div>
+  ),
+}))
 vi.mock('../components/SessionConversation', () => ({
   SessionConversation: () => null,
   useSessionConversation: () => null,
@@ -187,6 +213,8 @@ vi.mock('../hooks/useMinimizeTabBarOnScroll', () => ({ useMinimizeTabBarOnScroll
 const { renderWithMobileStore } = await import('../client/test-support')
 const { createMobilePool, useMobilePool } = await import('../client/mobile-pool')
 const { IssueScreen } = await import('./IssueScreen')
+const { default: IssueRoute } = await import('../../app/issue/[issueId]')
+const { default: InspectIssueRoute } = await import('../../app/inspect/[issueId]')
 const { SessionScreen } = await import('./SessionScreen')
 const projection = {
   id: asIssueId('root'),
@@ -286,6 +314,98 @@ function taskOutput(container: HTMLElement) {
 function fingerprint(output: ReturnType<typeof taskOutput>) {
   return createHash('sha256').update(JSON.stringify(output)).digest('hex')
 }
+
+const publishedArtifact = {
+  id: 'root-artifact-0',
+  issueId: 'root',
+  position: 0,
+  path: 'report.pdf',
+  title: 'Published report',
+  artifactId: 'uploaded-report',
+  entry: 'report.pdf',
+  addedAt: '2026-11-18T12:00:00Z',
+}
+it.each([
+  { route: 'issue', Route: IssueRoute, initial: 'seeded' },
+  { route: 'mission inspector', Route: InspectIssueRoute, initial: 'seeded' },
+  { route: 'empty issue', Route: IssueRoute, initial: 'empty' },
+  { route: 'offline issue', Route: IssueRoute, initial: 'offline' },
+] as const)('loads server attachments on the native $route route from an empty device', async ({
+  Route,
+  initial,
+}) => {
+  const device = await openEmptyDevice({
+    world(server) {
+      server.put('repo', 'repo-1', { id: 'repo-1', prefix: 'POD', name: 'synthetic' })
+      putIssueWithBodies(
+        server,
+        'root',
+        { title: 'Attachments on the server' },
+        {
+          ...FULL_BODIES,
+          artifacts: [],
+        },
+      )
+      if (initial !== 'empty')
+        server.put('issuePanelArtifact', publishedArtifact.id, publishedArtifact)
+      putIssueWithBodies(server, 'other')
+    },
+  })
+  if (initial === 'offline') device.offline()
+  const host = createMobilePool(false)
+  state.host = host
+  state.pool = null
+  state.errors = []
+  const mounted = await renderWithMobileStore(
+    <ServerProfileContext
+      value={
+        {
+          bearer: 'test-bearer',
+          config: { workspaceId: 'test-space' },
+          profile: { httpOrigin: '' },
+        } as ServerProfileContextValue
+      }
+    >
+      <Route />
+    </ServerProfileContext>,
+    {
+      replica: device.facade,
+      attachRuntime: (runtime) =>
+        host.host.attach(runtime, (error) => state.errors.push(error.message)),
+    },
+  )
+  try {
+    await waitFor(() => expect(state.pool).not.toBeNull(), { timeout: 30_000 })
+    await act(() => device.untilIdle())
+    expect(screen.getAllByText('Attachments on the server').length).toBeGreaterThan(0)
+    if (initial === 'offline') {
+      expect(screen.getByText('Not available offline')).toBeTruthy()
+      act(() => device.online())
+      await act(() => device.untilIdle())
+      expect(screen.queryByText('Not available offline')).toBeNull()
+    }
+    if (initial === 'empty') {
+      expect(screen.queryByRole('button', { name: 'Artifacts' })).toBeNull()
+      const from = device.server.head
+      device.server.put('issuePanelArtifact', publishedArtifact.id, publishedArtifact)
+      await act(async () => {
+        await device.replica.receive(device.server.frameSince(from))
+        await device.untilIdle()
+      })
+    }
+    expect(device.requestedKeys()).toContain(requestKey(bodyOf('issuePanelArtifact', 'root')))
+    expect(device.requestedKeys()).not.toContain(requestKey(bodyOf('issuePanelArtifact', 'other')))
+    fireEvent.click(screen.getByRole('button', { name: 'Artifacts' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open Published report' }))
+    expect(screen.getByTestId('artifact-viewer-boundary').getAttribute('data-url')).toBe(
+      'http://127.0.0.1:0/files/artifact/workspace/test-space/root/uploaded-report/report.pdf',
+    )
+    expect(state.errors).toEqual([])
+  } finally {
+    mounted.unmount()
+    device.dispose()
+  }
+})
 
 it('dismisses Inspect Task before its session row opens chat, then pushes Console with the native Back chain intact', async () => {
   const host = createMobilePool(false)

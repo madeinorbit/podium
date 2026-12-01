@@ -3,6 +3,7 @@ import type { IssueViewModel, IssueWithBodies } from '@podium/client-core/replic
 import type { SessionView } from '@podium/client-core/session-values'
 import { issueRepoName } from '@podium/client-core/values'
 import { issueActivity } from '@podium/client-graph/issue-activity'
+import { LOADING } from '@podium/client-graph/loading'
 import {
   type IssueCloseReason,
   type IssueId,
@@ -365,6 +366,7 @@ const IssueContent = observer(function IssueContent({
   const _resolveEdge = (id: string | undefined | null) => resolveEdgeFromPool(pool, id)
 
   const repoName = issueRepoName(issue)
+  const artifacts = detail?.artifacts
   const breadcrumb = parent
     ? `${repoName} › ${issueDisplayRef(parent)}${parent.archived ? ' · archived' : ''}`
     : repoName
@@ -470,8 +472,19 @@ const IssueContent = observer(function IssueContent({
                 <LongFormFields issue={issue} busy={busy} commands={commands} />
               ) : null}
               {issue.brief?.trim() ? <IssueBrief issue={issue} /> : null}
-              {issue.panel?.artifacts?.length ? (
-                <FoldedSection label="Artifacts" count={String(issue.panel.artifacts.length)}>
+              {artifacts === LOADING ? (
+                <FoldedSection
+                  label="Artifacts"
+                  hint={
+                    pool?.collections.reading(artifacts) === 'offline'
+                      ? 'Not available offline'
+                      : 'Loading artifacts…'
+                  }
+                >
+                  {null}
+                </FoldedSection>
+              ) : artifacts?.length ? (
+                <FoldedSection label="Artifacts" count={String(artifacts.length)}>
                   <ArtifactStrip issue={issue}>
                     <IssueAgentPanel issue={issue} only="artifacts" />
                   </ArtifactStrip>

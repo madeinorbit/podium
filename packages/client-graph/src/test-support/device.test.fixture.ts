@@ -181,6 +181,8 @@ export async function openDevice(options: DeviceOptions = {}) {
   return {
     server,
     replica: kernel,
+    /** The same facade the app's pool attachment consumes, with the real loader. */
+    facade,
     loader: theLoader,
     pool: handle.pool,
     rows,

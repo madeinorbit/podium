@@ -27,11 +27,13 @@ import { PromptSheet } from './PromptSheet'
 export function FoldedSection({
   label,
   count,
+  hint,
   children,
   testID,
 }: {
   label: string
   count?: string
+  hint?: string | undefined
   children: ReactNode
   testID?: string
 }) {
@@ -40,6 +42,7 @@ export function FoldedSection({
     <Disclosure
       label={label}
       count={count}
+      hint={hint}
       open={open}
       onToggle={() => setOpen((value) => !value)}
       {...(testID ? { testID } : {})}

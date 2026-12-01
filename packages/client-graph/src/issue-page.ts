@@ -15,7 +15,7 @@ import { ISSUE_PAGE_SUMMARIES } from './issue-page-schema'
 import { here, omitGone } from './lookup'
 import { missions } from './mission'
 import { missionView } from './mission-view'
-import type { ModelOf, SessionModel } from './models'
+import type { IssuePanelArtifactModel, ModelOf, SessionModel } from './models'
 import type { MobxPool } from './pool'
 import { createQueryResult } from './query-result'
 import { LOADING, type Loaded } from './worklist/rollup'
@@ -205,6 +205,19 @@ export class IssuePageRow {
     this.lists = createIssueDetailLists(issue, pool)
   }
   readonly lists: ReturnType<typeof createIssueDetailLists>
+  /** Body records are not in the startup policy. Keep this page's scoped
+   * attachment collection held while it is observed, including when empty. */
+  @lazy get artifacts(): IssuePanelArtifactModel[] | typeof LOADING {
+    if (
+      !this.pool.collections.held({
+        collection: 'issuePanelArtifact.ofIssue',
+        args: { issueId: this.issue.id },
+        part: 'main',
+      })
+    )
+      return LOADING
+    return this.issue.panelArtifacts
+  }
   @lazy get refreshing(): boolean {
     return (
       this.pool.collections.reading(this.issue, [
