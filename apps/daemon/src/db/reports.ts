@@ -85,7 +85,7 @@ export interface ReportStore {
    * return its delivery id (the message's own, or a new one). Joins the caller's transaction,
    * so a result and its report can be stored together.
    */
-  enqueueDurable(message: DurableMessage): string
+  enqueueDurable<M extends DurableMessage>(message: M): string
   readDeliveryRecord(sessionId: string, rowId: string): DeliveryRecordRow | undefined
   /** Insert or replace the record of `(sessionId, rowId)`. */
   writeDeliveryRecord(record: DeliveryRecordRow): void

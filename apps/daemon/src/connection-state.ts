@@ -552,7 +552,8 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       closing ||
       state !== 'connected' ||
       runtimeEventRetryTimer !== undefined ||
-      deps.runtimeEventOutbox.pending().length === 0
+      // The count, not pending(): since POD-7687 pending() reads the backlog from the database.
+      deps.runtimeEventOutbox.pendingCount === 0
     )
       return
     runtimeEventRetryTimer = timers.setTimeout(() => {

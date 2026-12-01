@@ -340,10 +340,42 @@ function readQueueDrainFile(dir: string): DurableQueueDrainReport[] {
   return []
 }
 
-/** Read every old report file in `dir`. Throws, naming the file, when one cannot be read. */
+/** An old report file that cannot be read. The file is left where it is. */
+export class LegacyReportFileError extends Error {
+  constructor(
+    readonly files: readonly string[],
+    cause: unknown,
+  ) {
+    super(
+      `an old report file cannot be read, so its reports cannot be moved into the daemon ` +
+        `database; it is left in place: ${files.join(', ')}: ` +
+        (cause instanceof Error ? cause.message : String(cause)),
+      { cause },
+    )
+    this.name = 'LegacyReportFileError'
+  }
+}
+
+const naming = <T>(dir: string, names: readonly string[], read: () => T): T => {
+  try {
+    return read()
+  } catch (error) {
+    throw new LegacyReportFileError(
+      names.map((name) => join(dir, name)).filter((path) => existsSync(path)),
+      error,
+    )
+  }
+}
+
+/** Read every old report file in `dir`. Throws, naming the files, when one cannot be read. */
 export function readLegacyReportFiles(dir: string): LegacyReports {
-  const runtime = readRuntimeEventFiles(dir)
-  return { ...runtime, queueDrain: readQueueDrainFile(dir) }
+  const runtime = naming(dir, [RUNTIME_SNAPSHOT, `${RUNTIME_SNAPSHOT}.tmp`, RUNTIME_JOURNAL], () =>
+    readRuntimeEventFiles(dir),
+  )
+  const queueDrain = naming(dir, [QUEUE_DRAIN_FILE, `${QUEUE_DRAIN_FILE}.tmp`], () =>
+    readQueueDrainFile(dir),
+  )
+  return { ...runtime, queueDrain }
 }
 
 /** The old report files present in `dir`. */
