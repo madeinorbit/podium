@@ -1147,6 +1147,56 @@ describe('handoff profile selection', () => {
     ])
   })
 
+  it('releases a newer same-profile handoff after a null-bearer switch is refused', async () => {
+    seams.credentials.delete('profile-a')
+    render(
+      <ServerProfileGate>
+        <ProfileProbe />
+      </ServerProfileGate>,
+    )
+    await waitFor(() => {
+      expect(seams.activeContext?.profile.id).toBe('profile-a')
+      expect(seams.activeContext?.bearer).toBeNull()
+    })
+    const originalContext = seams.activeContext
+    let releaseProfileB = () => {}
+    const profileBReleased = new Promise<void>((resolve) => {
+      releaseProfileB = resolve
+    })
+    seams.preflight.mockImplementation(async (origin: string) => {
+      await profileBReleased
+      return { ...successfulPreflight(origin), instanceId: 'replacement-b' }
+    })
+    act(() => {
+      captureMobileHandoffUrl(handoffLink('https://b.example', 'instance-b', 'older-session-on-b'))
+    })
+    await waitFor(() =>
+      expect(seams.preflight).toHaveBeenCalledWith('https://b.example', undefined),
+    )
+
+    act(() => {
+      captureMobileHandoffUrl(handoffLink('https://a.example', 'instance-a', 'newer-session-on-a'))
+    })
+    const newerRequestId = pendingMobileHandoffSnapshot().id
+    expect(pendingMobileHandoffSnapshot().profileSelected).toBe(false)
+    await act(async () => {
+      releaseProfileB()
+      await profileBReleased
+    })
+
+    await waitFor(() => expect(pendingMobileHandoffSnapshot().profileSelected).toBe(true))
+    expect(pendingMobileHandoffSnapshot()).toMatchObject({
+      id: newerRequestId,
+      request: { kind: 'destination', destination: { sessionId: 'newer-session-on-a' } },
+    })
+    // Credential release wakes the handoff even when the memoized context stays identical.
+    expect(seams.activeContext).toBe(originalContext)
+    expect(seams.durableProfiles?.activeProfileId).toBe('profile-a')
+    expect(seams.getCredential).not.toHaveBeenCalledWith('profile-b')
+    expect(seams.credentials.get('profile-b')).toBe('token-b')
+    expect(seams.router.replace).not.toHaveBeenCalled()
+  })
+
   it('clears a cold-start activation failure after the handoff profile verifies', async () => {
     seams.preflight.mockImplementation(async (origin: string) => {
       if (origin === 'https://a.example') {
@@ -1961,6 +2011,7 @@ describe('profile credential completion races', () => {
   it('rebinds credential ownership after a same-profile handoff', async () => {
     await mountActiveProfileA()
     const priorUpdateCredential = seams.activeContext!.updateCredential
+    const linkListener = seams.linkListener
 
     act(() => {
       seams.linkListener?.({
@@ -1972,11 +2023,33 @@ describe('profile credential completion races', () => {
       expect(seams.activeContext?.updateCredential).not.toBe(priorUpdateCredential)
     })
 
+    await expect(priorUpdateCredential('late-token-a')).rejects.toMatchObject({
+      name: 'StaleCredentialOwnerError',
+    })
+    expect(seams.credentials.get('profile-a')).toBe('token-a')
+    const refreshCredential = seams.activeContext?.updateCredential
+    if (!refreshCredential) throw new Error('Expected an active credential callback')
     await act(async () => {
-      await seams.activeContext!.updateCredential('refreshed-token-a')
+      await refreshCredential('refreshed-token-a')
     })
     expect(seams.credentials.get('profile-a')).toBe('refreshed-token-a')
     expect(seams.activeContext?.bearer).toBe('refreshed-token-a')
+    expect(seams.activeContext?.updateCredential).not.toBe(refreshCredential)
+
+    await expect(refreshCredential(null)).rejects.toMatchObject({
+      name: 'StaleCredentialOwnerError',
+    })
+    expect(seams.deleteCredential).not.toHaveBeenCalled()
+    await act(async () => {
+      await seams.activeContext?.updateCredential(null)
+    })
+    expect(seams.credentials.has('profile-a')).toBe(false)
+    expect(seams.activeContext?.bearer).toBeNull()
+    expect(seams.activeContext?.profile.signedOut).toBe(true)
+    expect(seams.credentials.get('profile-b')).toBe('token-b')
+    expect(seams.linkListener).toBe(linkListener)
+    expect(seams.runtime.at(-1)).toEqual({ origin: 'https://a.example', bearer: null })
+    expect(seams.socket.at(-1)).toEqual({ origin: 'https://a.example', bearer: null })
   })
 
   it('rebinds credential ownership after pairing is opened and canceled', async () => {

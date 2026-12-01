@@ -333,7 +333,6 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
     pendingMobileHandoffSnapshot,
   )
   const [activationRetry, setActivationRetry] = useState(0)
-  const [profileSwitchSettled, setProfileSwitchSettled] = useState(0)
   const [credentialOwnerRevision, setCredentialOwnerRevision] = useState(0)
   const switchOperation = useRef(0)
   const switchInFlight = useRef(false)
@@ -1081,6 +1080,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
     [profileState, profileWrites],
   )
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: credentialOwnerRevision deliberately rebinds credential callbacks to switchOperation.current after same-profile intents.
   const context = useMemo<ServerProfileContextValue | null>(() => {
     if (!profile || !config) return null
     const credentialOwnerOperation = switchOperation.current
@@ -1137,7 +1137,6 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
             savedProfileRestartPending.current = false
             setActivationRetry((value) => value + 1)
           }
-          setProfileSwitchSettled((value) => value + 1)
         }
       },
       renameProfile: async (profileId, name) => {
@@ -1509,11 +1508,10 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
     credentialReleased,
     pendingHandoff,
     profile?.id,
-    profileSwitchSettled,
+    profileState.activeProfileId,
     profileState.profiles,
     ready,
     restartSavedProfile,
-    router,
   ])
 
   // A newer pairing link must be able to replace and cancel a withheld cold
