@@ -1365,6 +1365,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'the twin of `targetVersion` above and the negative half of the same read: the actionable sentence for why the selected authority has no trusted target for this machine. It reads the resolved channel and the retraction reasons this process already holds and returns a string; nothing is issued and nothing is announced.',
   },
+  'apps/server/src/modules/machines/service.ts#MachinesDeps.onMachineRevoked': {
+    kind: 'contained',
+    why: "the machine-command half of a revocation (POD-7688), called inside the revoking transaction. The composition root binds it to `MachineCommandService.onMachineDeleted` (relay.ts): two UPDATEs that end the machine's commands, on the store connection and in the same unit of work, then the kind's ended handlers, which run in that transaction by contract and are classified as `CommandEndedHandler` below. The service forgets its in-memory link to the machine through `afterCommit`, so a revocation that rolls back still hands commands over; nothing is sent to the daemon from here.",
+  },
   'packages/protocol/src/schema-digest.ts#<module>.<anonymous>': {
     kind: 'contained',
     why: "the zod-internal thunks the digest's structural walk calls — `def.shape()` for an object's fields and `def.getter()` for a lazy schema. They are declared as anonymous function types on the casts in this module, which is why they arrive as a port member with no owner. Both return SCHEMA OBJECTS and nothing else: the digest is computed at run time from the schemas themselves and is deliberately used to tell a human that a bundle and a server were built from different protocol source, never to refuse anything. Pure computation, no observer.",

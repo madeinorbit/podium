@@ -41,6 +41,7 @@ import {
   type MachineCommandsReceivedMessage,
 } from '@podium/protocol/daemon'
 import type { SessionStore } from '../../store'
+import { afterCommit } from '../../store/executor/executor'
 import type { MachineCommandHeads, MachineCommandRow } from '../../store/machine-commands'
 import { EFFECT_SWEEP_INTERVAL_MS } from '../effects/runner'
 import type { MachineNudges } from '../machine-nudges'
@@ -209,7 +210,9 @@ export class MachineCommandService {
 
   /**
    * The machine was deleted, in the caller's transaction: its waiting commands end `failed`
-   * with `machine-deleted`, the ones handed over and not ended `unknown`.
+   * with `machine-deleted`, the ones handed over and not ended `unknown`. This process forgets
+   * the machine's link only once that transaction commits: a revocation that rolls back leaves
+   * the machine connected, and its commands must still go out.
    */
   async onMachineDeleted(machineId: MachineId): Promise<void> {
     const now = this.now()
@@ -225,7 +228,9 @@ export class MachineCommandService {
       now,
     )
     await announceEnded(this.store, [...unsent, ...sent], this.kinds)
-    this.links.delete(machineId)
+    afterCommit(() => {
+      this.links.delete(machineId)
+    }, 'machine-commands.forget-link')
   }
 
   // ---- the mark and the epochs -----------------------------------------------------------------
