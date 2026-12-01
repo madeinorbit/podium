@@ -389,8 +389,12 @@ it('keeps server controls and logout on their existing owners', async () => {
     for (const done of current.view.getAllByText('Done')) fireEvent.click(done)
     fireEvent.click(current.view.getByLabelText('Version'))
     fireEvent.click(current.view.getByLabelText('Where you’re signed in'))
-    fireEvent.click(current.view.getAllByLabelText('Add server')[0]!)
-    fireEvent.click(current.view.getAllByLabelText('Add server')[1]!)
+    const servers = current.view.getByRole('button', { name: 'Servers' })
+    expect(servers.textContent).toBe('Servers')
+    fireEvent.click(servers)
+    expect(seams.push).toHaveBeenLastCalledWith('/settings/servers')
+    expect(seams.add).not.toHaveBeenCalled()
+    fireEvent.click(current.view.getByRole('button', { name: 'Add server' }))
     fireEvent.click(current.view.getByLabelText('Switch to Other server'))
     fireEvent.change(current.view.getByLabelText('Server name'), {
       target: { value: 'Renamed phone' },

@@ -358,7 +358,7 @@ const SettingsHome = observer(function SettingsHome() {
             {native ? (
               <NavRow
                 icon={Plus}
-                label={isEphemeralOverride ? 'Servers' : 'Add server'}
+                label="Servers"
                 onPress={() => router.push('/settings/servers')}
               />
             ) : null}
