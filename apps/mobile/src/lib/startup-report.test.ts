@@ -59,9 +59,42 @@ it('keeps failed or truncated launches visibly incomplete and excludes unrelated
   expect(JSON.stringify(report)).not.toContain('secret')
 })
 
+it('requires the selected boot tail even when first usable is already complete', () => {
+  const required = ['pool.commands.end', 'pool.session-context.end']
+  const partial = summarizeStartup(fixture.join('\n'), 10, required)
+  expect(partial.complete).toBe(false)
+  expect(partial.firstUsableMs).toBe(1300)
+  expect(partial.missing).toEqual(required.map((name) => `required mark: ${name}`))
+  const complete = summarizeStartup(
+    [
+      ...fixture,
+      js({ kind: 'mark', name: 'pool.commands.start', atMs: 600 }),
+      js({ kind: 'mark', name: 'pool.session-context.start', atMs: 610 }),
+      js({ kind: 'mark', name: 'pool.commands.end', atMs: 660 }),
+      js({ kind: 'mark', name: 'pool.session-context.end', atMs: 680 }),
+    ].join('\n'),
+    10,
+    required,
+  )
+  expect(complete.complete).toBe(true)
+  expect(complete.firstUsableMs).toBe(partial.firstUsableMs)
+  expect(complete.spansMs['pool.commands']).toBe(60)
+})
+
 it('refuses to merge a JS reload into a process-cold trace', () => {
   expect(() =>
     summarizeStartup([...fixture, js({ kind: 'mark', name: 'js.entry', atMs: 0 })].join('\n')),
+  ).toThrow(/multiple JS traces/)
+})
+
+it('rejects an overlapping boot tail from another trace even without its entry record', () => {
+  expect(() =>
+    summarizeStartup(
+      [
+        ...fixture,
+        js({ runtimeEntryMs: 900, kind: 'mark', name: 'pool.commands.end', atMs: 20 }),
+      ].join('\n'),
+    ),
   ).toThrow(/multiple JS traces/)
 })
 

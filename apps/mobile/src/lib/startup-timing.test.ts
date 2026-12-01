@@ -61,6 +61,43 @@ it('does not equate native list appearance or first route layout with a usable W
   expect(trace.snapshot().finished).toBe(true)
 })
 
+it('retains the initial pool boot tail after first usable without moving that checkpoint', () => {
+  let now = 0
+  const lines: string[] = []
+  const trace = createStartupTiming(
+    () => now,
+    (line) => lines.push(line),
+  )
+  trace.mark('pool.attach.start')
+  now = 10
+  trace.usable('work')
+  trace.mark('launch.overlay-hidden')
+  expect(trace.snapshot().finished).toBe(true)
+  now = 20
+  trace.mark('pool.commands.start')
+  trace.mark('pool.shell.deferred-start')
+  now = 40
+  trace.mark('pool.commands.end')
+  trace.mark('pool.session-context.end')
+  trace.mark('work.render')
+  trace.usable('work')
+  expect(trace.snapshot().marks).toMatchObject({
+    'launch.first-usable': 10,
+    'pool.commands.start': 20,
+    'pool.shell.deferred-start': 20,
+    'pool.commands.end': 40,
+    'pool.session-context.end': 40,
+  })
+  expect(trace.snapshot().marks).not.toHaveProperty('work.render')
+  expect(records(lines).filter((record) => record.kind === 'usable')).toHaveLength(1)
+
+  const signIn = createStartupTiming(() => now)
+  signIn.usable('sign-in')
+  signIn.mark('launch.overlay-hidden')
+  signIn.mark('pool.attach.start')
+  expect(signIn.snapshot().marks).not.toHaveProperty('pool.attach.start')
+})
+
 it.each([
   'sign-in',
   'server-setup',
@@ -114,6 +151,7 @@ it('keeps completion space when bounded diagnostics are full and ignores duplica
   trace.mark('stage.0')
   trace.usable('work')
   trace.mark('launch.overlay-hidden')
+  for (let i = 0; i < 200; i++) trace.mark(`pool.deferred.${i}`)
   expect(trace.snapshot().finished).toBe(true)
   expect(Object.keys(trace.snapshot().marks).length).toBeLessThan(170)
 })

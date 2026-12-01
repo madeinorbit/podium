@@ -34,7 +34,8 @@ A native rebuild and CocoaPods autolinking are required for the native clock.
   its elapsed time is not isolated disk time. Use adapter metrics or a thread
   sample to distinguish SQL/prepare/execute/fsync from decoding and registration.
 - `pool.*`, `sync.*`, `work.*`: pool attachment, cache admission and sync phases,
-  deferred command/session-context attachment, native Work list appearance and committed
+  graph import versus pool construction, deferred command/session-context attachment,
+  native Work list appearance and committed
   Work readiness. `cache: restored/empty/retained` is independent of process warmth.
 - `launch.first-frame`: launch overlay removal after route layout, fonts and the
   existing bounded native-search transition. This is a layout/reveal signal.
@@ -57,6 +58,8 @@ can truncate. Early JS records buffer until the native sink is available. The
 first launch is bounded at 160 ordinary marks and 24 context changes, with space
 reserved for completion. There is no startup timeout or network behavior in the
 tracer. Diagnostic failures cannot fail boot.
+The initial pool's deferred phases keep logging after first usable, with the
+same bounds; that checkpoint is never moved or emitted again.
 
 `process-cold` means the first instrumented JS runtime in this native process,
 `js-reload` means another runtime in that process, and `warm-resume` means returning
@@ -89,6 +92,12 @@ from `simctl launch` and produce a report from the repository root:
 bun apps/mobile/scripts/startup-report.ts --input /tmp/startup-trial.ndjson \
   --pid "$startup_process_id" --out /tmp/startup-trial.json
 ```
+
+For a signed-in cold Work capture, also pass
+`--require-mark pool.commands.end --require-mark pool.session-context.end` to
+require the deferred boot tail. First usable alone does not establish that the
+later boot phases were captured. Capture until those phases finish, then reduce.
+An older baseline without command markers can require just the session-context end.
 
 The reducer also accepts `log show --style json`. It refuses mixed processes or
 multiple JS traces, and exits 2 for missing/truncated phases. `complete: false`

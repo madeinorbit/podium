@@ -17,7 +17,11 @@ function number(value: unknown): number | undefined {
 }
 const round = (value: number) => Math.round(value * 10) / 10
 
-export function summarizeStartup(input: string, processId?: number) {
+export function summarizeStartup(
+  input: string,
+  processId?: number,
+  requiredMarks: readonly string[] = [],
+) {
   const parsed: ParsedRecord[] = []
   let malformed = 0
   const add = (message: string, pid?: number) => {
@@ -62,7 +66,13 @@ export function summarizeStartup(input: string, processId?: number) {
       record.source === 'js' &&
       (record.value.name === 'js.entry' || record.value.name === 'resume.active'),
   )
-  if (entries.length > 1)
+  const traces = new Set(
+    parsed.flatMap((record) => {
+      const entry = record.source === 'js' ? number(record.value.runtimeEntryMs) : undefined
+      return entry === undefined ? [] : [entry]
+    }),
+  )
+  if (entries.length > 1 || traces.size > 1)
     throw new Error('Capture contains multiple JS traces; capture one launch or resume at a time.')
   const clock = parsed.find((record) => record.source === 'clock')?.value
   const before = number(clock?.jsBeforeMs)
@@ -133,11 +143,13 @@ export function summarizeStartup(input: string, processId?: number) {
     ...(!warm && !('expo.module-registration' in spans) ? ['Expo registration span'] : []),
     ...(!('launch.first-frame' in marks) ? ['first frame'] : []),
     ...(!usable ? ['first usable screen'] : []),
+    ...requiredMarks.filter((name) => !(name in marks)).map((name) => `required mark: ${name}`),
   ]
   return {
     version: 1,
     complete: missing.length === 0 && malformed === 0,
     missing,
+    requiredMarks,
     malformed,
     processId: processId ?? pids[0] ?? null,
     timeOrigin: origin?.value.name ?? 'js.entry',

@@ -28,6 +28,12 @@ export function createMobilePool(dev: boolean): MobilePool {
   const host = createPoolHost({
     start: () => {
       startupTiming.mark('pool.attach.start')
+      startupTiming.mark('pool.graph-import.start')
+    },
+    options: () => {
+      startupTiming.mark('pool.graph-import.end')
+      startupTiming.mark('pool.construct.start')
+      return {}
     },
     screens: [
       navigationPoolScreen,
@@ -35,6 +41,7 @@ export function createMobilePool(dev: boolean): MobilePool {
         id: 'mobile-screens',
         async attach(runtime, pool) {
           startupTiming.mark('pool.created')
+          startupTiming.mark('pool.construct.end')
           const [{ attachMobileScreens }, { attachIssuePageSource }] = await Promise.all([
             import('@podium/client-graph/mobile-screens'),
             import('@podium/client-graph/issue-page-source'),

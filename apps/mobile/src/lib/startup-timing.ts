@@ -66,7 +66,9 @@ export function createStartupTiming(
       name === 'launch.overlay-hidden' ||
       name.startsWith('screen.')
     if (
-      finished ||
+      // First usable is a checkpoint. The initial pool's deferred boot tail
+      // still needs timings, without reopening UI milestones or later logins.
+      (finished && !(name.startsWith('pool.') && marks.has('pool.attach.start'))) ||
       marks.has(name) ||
       (marks.size >= 160 && !terminal) ||
       !/^[a-z0-9.-]{1,80}$/.test(name)
