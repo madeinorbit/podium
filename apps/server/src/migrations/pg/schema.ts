@@ -893,6 +893,96 @@ export const effects = pgTable(
   ],
 )
 
+export const machineCommands = pgTable(
+  'machine_commands',
+  {
+    id: textC('id').notNull().$type<SqliteRow<'machineCommands'>['id']>(),
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'machineCommands'>['machineId']>(),
+    seq: int8('seq').notNull().$type<SqliteRow<'machineCommands'>['seq']>(),
+    kind: textC('kind').notNull().$type<SqliteRow<'machineCommands'>['kind']>(),
+    partitionKey: textC('partition_key')
+      .notNull()
+      .$type<SqliteRow<'machineCommands'>['partitionKey']>(),
+    bodyJson: jsonText('body_json').notNull().$type<SqliteRow<'machineCommands'>['bodyJson']>(),
+    onBehalfOf: textC('on_behalf_of').$type<SqliteRow<'machineCommands'>['onBehalfOf']>(),
+    startBy: int8('start_by').$type<SqliteRow<'machineCommands'>['startBy']>(),
+    runIfJson: jsonText('run_if_json').$type<SqliteRow<'machineCommands'>['runIfJson']>(),
+    state: textC('state').notNull().$type<SqliteRow<'machineCommands'>['state']>(),
+    reason: textC('reason').$type<SqliteRow<'machineCommands'>['reason']>(),
+    resultJson: jsonText('result_json').$type<SqliteRow<'machineCommands'>['resultJson']>(),
+    cancelRequested: boolean('cancel_requested')
+      .notNull()
+      .default(false)
+      .$type<SqliteRow<'machineCommands'>['cancelRequested']>(),
+    afterSeq: int8('after_seq').$type<SqliteRow<'machineCommands'>['afterSeq']>(),
+    epoch: int8('epoch').$type<SqliteRow<'machineCommands'>['epoch']>(),
+    createdAt: int8('created_at').notNull().$type<SqliteRow<'machineCommands'>['createdAt']>(),
+    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'machineCommands'>['updatedAt']>(),
+    sentAt: int8('sent_at').$type<SqliteRow<'machineCommands'>['sentAt']>(),
+    endedAt: int8('ended_at').$type<SqliteRow<'machineCommands'>['endedAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'machineCommands'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'machine_commands_pk', columns: [table.workspaceId, table.id] }),
+    uniqueIndex('idx_machine_commands_seq').on(table.workspaceId, table.machineId, table.seq),
+    index('idx_machine_commands_machine_state').on(
+      table.workspaceId,
+      table.machineId,
+      table.state,
+      table.seq,
+    ),
+    index('idx_machine_commands_state_start_by').on(table.workspaceId, table.state, table.startBy),
+    index('idx_machine_commands_state_ended').on(table.workspaceId, table.state, table.endedAt),
+  ],
+)
+
+export const machineNudges = pgTable(
+  'machine_nudges',
+  {
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'machineNudges'>['machineId']>(),
+    topic: textC('topic').notNull().$type<SqliteRow<'machineNudges'>['topic']>(),
+    version: int8('version').notNull().default(0).$type<SqliteRow<'machineNudges'>['version']>(),
+    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'machineNudges'>['updatedAt']>(),
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'machineNudges'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'machine_nudges_pk',
+      columns: [table.workspaceId, table.machineId, table.topic],
+    }),
+  ],
+)
+
+export const machineCommandHeads = pgTable(
+  'machine_command_heads',
+  {
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'machineCommandHeads'>['machineId']>(),
+    epoch: int8('epoch').notNull().default(0).$type<SqliteRow<'machineCommandHeads'>['epoch']>(),
+    lastSeq: int8('last_seq')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'machineCommandHeads'>['lastSeq']>(),
+    offered: int8('offered')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'machineCommandHeads'>['offered']>(),
+    received: int8('received')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'machineCommandHeads'>['received']>(),
+    databaseId: textC('database_id').$type<SqliteRow<'machineCommandHeads'>['databaseId']>(),
+    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'machineCommandHeads'>['updatedAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'machineCommandHeads'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'machine_command_heads_pk', columns: [table.workspaceId, table.machineId] }),
+  ],
+)
+
 export const grantAudiences = pgTable(
   'grant_audiences',
   {

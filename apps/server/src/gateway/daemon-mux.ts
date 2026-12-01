@@ -293,6 +293,14 @@ const DISPATCH: Dispatcher = {
   // ---- settings held by the daemon (POD-7689), filed by the transport's machine ----
   machineSettingsHeld: (ports, principal, msg) =>
     ports.machineSettings.onHeld(principal.machine, msg),
+
+  // ---- machine commands (POD-7688): filed under the AUTHENTICATED machine ----
+  machineCommandsReceived: (ports, principal, msg) =>
+    ports.machineCommands.onCommandsReceived(principal.machine, msg),
+  machineCommandStarted: (ports, principal, msg) =>
+    ports.machineCommands.onCommandStarted(principal.machine, msg),
+  machineCommandResult: (ports, principal, msg) =>
+    ports.machineCommands.onCommandResult(principal.machine, msg),
 }
 
 /** Bus emits the mux owns (machine reachability is a gateway fact, not a session one). */

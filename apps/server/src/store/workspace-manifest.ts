@@ -170,6 +170,18 @@ export const TABLE_MANIFEST = {
     "a machine enrolled into the workspace. Its id is the daemon's own UUID, so one daemon that joins two workspaces has the same id in both",
     true,
   ),
+  machine_command_heads: workspace(
+    'machine',
+    "one machine's command numbers and epoch (POD-7688), keyed by the machine id of this workspace",
+  ),
+  machine_nudges: workspace(
+    'machine',
+    "one counter per machine of the workspace and topic (POD-7688), keyed by the machine's id",
+  ),
+  machine_commands: workspace(
+    'natural',
+    'work handed to one machine of the workspace (POD-7688); the id is chosen from the thing it serves',
+  ),
   maintenance_commands: workspace(
     'natural',
     'idempotency of janitor jobs, which act on workspace data (prune, archive, connect scan) and run per workspace in a fleet (POD-6962)',

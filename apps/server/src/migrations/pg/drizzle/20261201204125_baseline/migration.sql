@@ -762,6 +762,51 @@ CREATE TABLE "locks" (
 	CONSTRAINT "locks_pk" PRIMARY KEY("workspace_id","repo_id","name")
 );
 --> statement-breakpoint
+CREATE TABLE "machine_command_heads" (
+	"machine_id" text COLLATE "C",
+	"epoch" bigint DEFAULT 0 NOT NULL,
+	"last_seq" bigint DEFAULT 0 NOT NULL,
+	"offered" bigint DEFAULT 0 NOT NULL,
+	"received" bigint DEFAULT 0 NOT NULL,
+	"database_id" text COLLATE "C",
+	"updated_at" bigint NOT NULL,
+	"workspace_id" text COLLATE "C",
+	CONSTRAINT "machine_command_heads_pk" PRIMARY KEY("workspace_id","machine_id")
+);
+--> statement-breakpoint
+CREATE TABLE "machine_commands" (
+	"id" text COLLATE "C",
+	"machine_id" text COLLATE "C" NOT NULL,
+	"seq" bigint NOT NULL,
+	"kind" text COLLATE "C" NOT NULL,
+	"partition_key" text COLLATE "C" NOT NULL,
+	"body_json" json NOT NULL,
+	"on_behalf_of" text COLLATE "C",
+	"start_by" bigint,
+	"run_if_json" json,
+	"state" text COLLATE "C" NOT NULL,
+	"reason" text COLLATE "C",
+	"result_json" json,
+	"cancel_requested" boolean DEFAULT false NOT NULL,
+	"after_seq" bigint,
+	"epoch" bigint,
+	"created_at" bigint NOT NULL,
+	"updated_at" bigint NOT NULL,
+	"sent_at" bigint,
+	"ended_at" bigint,
+	"workspace_id" text COLLATE "C",
+	CONSTRAINT "machine_commands_pk" PRIMARY KEY("workspace_id","id")
+);
+--> statement-breakpoint
+CREATE TABLE "machine_nudges" (
+	"machine_id" text COLLATE "C",
+	"topic" text COLLATE "C",
+	"version" bigint DEFAULT 0 NOT NULL,
+	"updated_at" bigint NOT NULL,
+	"workspace_id" text COLLATE "C",
+	CONSTRAINT "machine_nudges_pk" PRIMARY KEY("workspace_id","machine_id","topic")
+);
+--> statement-breakpoint
 CREATE TABLE "machine_setting_state" (
 	"machine_id" text COLLATE "C",
 	"scope" text COLLATE "C",
@@ -2080,6 +2125,10 @@ CREATE INDEX "idx_lock_waiters_session" ON "lock_waiters" ("workspace_id","sessi
 CREATE INDEX "idx_lock_waiters_lock" ON "lock_waiters" ("workspace_id","repo_id","name","id");--> statement-breakpoint
 CREATE INDEX "idx_locks_expires" ON "locks" ("workspace_id","expires_at");--> statement-breakpoint
 CREATE INDEX "idx_locks_holder_session" ON "locks" ("workspace_id","holder_session_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "idx_machine_commands_seq" ON "machine_commands" ("workspace_id","machine_id","seq");--> statement-breakpoint
+CREATE INDEX "idx_machine_commands_machine_state" ON "machine_commands" ("workspace_id","machine_id","state","seq");--> statement-breakpoint
+CREATE INDEX "idx_machine_commands_state_start_by" ON "machine_commands" ("workspace_id","state","start_by");--> statement-breakpoint
+CREATE INDEX "idx_machine_commands_state_ended" ON "machine_commands" ("workspace_id","state","ended_at");--> statement-breakpoint
 CREATE INDEX "idx_maintenance_commands_applied_at" ON "maintenance_commands" ("workspace_id","applied_at","job_kind","run_key");--> statement-breakpoint
 CREATE INDEX "idx_message_reads_session" ON "message_reads" ("workspace_id","session_id");--> statement-breakpoint
 CREATE INDEX "idx_messages_delivered_to_time" ON "messages" ("workspace_id","delivered_to","created_at","id");--> statement-breakpoint

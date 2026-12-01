@@ -142,6 +142,16 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     json: 'input_json result_json',
     text: 'id kind target_kind target_id status error_code error_message stage decision deciders created_by actor workspace_id',
   },
+  machine_command_heads: {
+    text: 'machine_id database_id workspace_id',
+  },
+  machine_nudges: {
+    text: 'machine_id topic workspace_id',
+  },
+  machine_commands: {
+    json: 'body_json run_if_json result_json',
+    text: 'id machine_id kind partition_key on_behalf_of state reason workspace_id',
+  },
   grant_audiences: {
     text: 'resource_kind resource_id grantee workspace_id',
   },

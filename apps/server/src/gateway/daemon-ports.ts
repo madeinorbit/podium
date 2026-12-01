@@ -215,6 +215,13 @@ export interface MachineSettingsDaemonPort {
 }
 
 /** Everything the mux is given. */
+/** Machine commands (POD-7688): the daemon's mark and its command reports, by machine. */
+export interface MachineCommandsDaemonPort {
+  onCommandsReceived(machineId: MachineId, msg: DaemonFrame<'machineCommandsReceived'>): void
+  onCommandStarted(machineId: MachineId, msg: DaemonFrame<'machineCommandStarted'>): void
+  onCommandResult(machineId: MachineId, msg: DaemonFrame<'machineCommandResult'>): void
+}
+
 export interface DaemonFeaturePorts {
   sessions: SessionsDaemonPort
   machines: MachinesDaemonPort
@@ -228,4 +235,5 @@ export interface DaemonFeaturePorts {
   logs: LogsDaemonPort
   topics: TopicsDaemonPort
   machineSettings: MachineSettingsDaemonPort
+  machineCommands: MachineCommandsDaemonPort
 }

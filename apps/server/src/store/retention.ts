@@ -55,6 +55,11 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   effects: pruned(
     "The effect runner's sweep: finished records past their window and soft-deleted tombstones are purged in batches (modules/effects/runner.ts).",
   ),
+  machine_commands: pruned(
+    "The machine-command sweep (modules/machine-commands/service.ts), on the effect sweep's cadence: an ended command leaves 7 days after it ended (MACHINE_COMMAND_RETENTION_MS), in batches; at most 500 wait per machine.",
+  ),
+  machine_command_heads: bounded('One row per machine that ever had a command.'),
+  machine_nudges: bounded('One counter per machine and topic.'),
   pending_uploads: pruned(
     "The server's hourly pending-upload sweep: a composer upload no message claimed within 24 hours (PENDING_UPLOAD_MAX_AGE_MS) leaves with its bytes.",
   ),

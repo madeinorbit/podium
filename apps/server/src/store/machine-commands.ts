@@ -1,0 +1,585 @@
+// workspace-scoped (POD-6959)
+/**
+ * Machine commands (POD-7688; ADR 15 D5): the `machine_commands` table and each machine's
+ * numbers in `machine_command_heads`. Pure persistence; the lifecycle (creation rules, the
+ * hand-over, reports, cancel, expiry, epochs) lives in `modules/machine-commands/`.
+ *
+ * STATE MOVES ARE GUARDED IN SQL: every move names the states it moves from in its `WHERE`, so
+ * a repeated report, a late cancel or a second hand-over changes nothing. `after_seq IS NULL`
+ * means "never handed over"; it is set once, by the hand-over.
+ *
+ * Nothing here is synced to devices: a feature's own record (an effect, a message) keeps what
+ * the user sees and points to its command.
+ */
+
+import type { MachineId, UserId } from '@podium/model'
+import { and, asc, count, eq, gt, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm'
+import type { machineCommandHeads, machineCommands } from '../migrations/schema'
+import type { StoreTables, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
+import { inWorkspace, param, prepared, WORKSPACE } from './executor/sync-drizzle'
+import { throughIndex } from './index-hints'
+
+type CommandSelect = typeof machineCommands.$inferSelect
+type HeadsSelect = typeof machineCommandHeads.$inferSelect
+
+/** The states a command has not ended in. */
+export const OPEN_MACHINE_COMMAND_STATES = ['waiting', 'received', 'running'] as const
+
+/** The states a command has ended in. */
+export const ENDED_MACHINE_COMMAND_STATES = [
+  'succeeded',
+  'failed',
+  'skipped',
+  'cancelled',
+  'expired',
+  'unknown',
+] as const
+
+/** One command as the server holds it. Times are epoch milliseconds. */
+export interface MachineCommandRow {
+  readonly id: string
+  readonly machineId: MachineId
+  readonly seq: number
+  readonly kind: string
+  readonly partition: string
+  /** The body's JSON text, exactly as stored. */
+  readonly bodyJson: string
+  readonly onBehalfOf: UserId | null
+  readonly startBy: number | null
+  /** The condition's JSON text, or null. */
+  readonly runIfJson: string | null
+  readonly state: string
+  readonly reason: string | null
+  /** The result's JSON text, or null. */
+  readonly resultJson: string | null
+  readonly cancelRequested: boolean
+  /** Null until the command is handed over. */
+  readonly afterSeq: number | null
+  readonly epoch: number | null
+  readonly createdAt: number
+  readonly updatedAt: number
+  readonly sentAt: number | null
+  readonly endedAt: number | null
+}
+
+/** One machine's numbers. */
+export interface MachineCommandHeads {
+  readonly machineId: MachineId
+  readonly epoch: number
+  readonly lastSeq: number
+  readonly offered: number
+  readonly received: number
+  readonly databaseId: string | null
+}
+
+/** What a new command is stored with. */
+export interface NewMachineCommandRow {
+  readonly id: string
+  readonly machineId: MachineId
+  readonly seq: number
+  readonly kind: string
+  readonly partition: string
+  readonly bodyJson: string
+  readonly onBehalfOf: UserId | null
+  readonly startBy: number | null
+  readonly runIfJson: string | null
+  readonly now: number
+}
+
+/** How a command ends. */
+export interface MachineCommandEnding {
+  readonly state: string
+  readonly reason: string | null
+  readonly resultJson: string | null
+  readonly now: number
+}
+
+const toRow = (r: CommandSelect): MachineCommandRow => ({
+  id: r.id,
+  machineId: r.machineId,
+  seq: r.seq,
+  kind: r.kind,
+  partition: r.partitionKey,
+  bodyJson: r.bodyJson,
+  onBehalfOf: r.onBehalfOf,
+  startBy: r.startBy,
+  runIfJson: r.runIfJson,
+  state: r.state,
+  reason: r.reason,
+  resultJson: r.resultJson,
+  cancelRequested: r.cancelRequested,
+  afterSeq: r.afterSeq,
+  epoch: r.epoch,
+  createdAt: r.createdAt,
+  updatedAt: r.updatedAt,
+  sentAt: r.sentAt,
+  endedAt: r.endedAt,
+})
+
+const toHeads = (r: HeadsSelect): MachineCommandHeads => ({
+  machineId: r.machineId,
+  epoch: r.epoch,
+  lastSeq: r.lastSeq,
+  offered: r.offered,
+  received: r.received,
+  databaseId: r.databaseId,
+})
+
+const P = (name: string) => sql.placeholder(name)
+const mc = (t: StoreTables) => t.machineCommands
+const idIs = (t: StoreTables) => eq(mc(t).id, param(mc(t).id, 'id'))
+const machineIs = (t: StoreTables) => eq(mc(t).machineId, param(mc(t).machineId, 'machineId'))
+const open = (t: StoreTables) => inArray(mc(t).state, [...OPEN_MACHINE_COMMAND_STATES])
+const handedOver = (t: StoreTables) => isNotNull(mc(t).afterSeq)
+/** Waiting and never handed over. */
+const unsent = (t: StoreTables) => and(eq(mc(t).state, 'waiting'), isNull(mc(t).afterSeq))
+const headsMachineIs = (t: StoreTables) =>
+  eq(t.machineCommandHeads.machineId, param(t.machineCommandHeads.machineId, 'machineId'))
+
+const commandById = prepared((db, t) =>
+  db
+    .select()
+    .from(mc(t))
+    .where(inWorkspace(mc(t), idIs(t)))
+    .prepare(),
+)
+
+const insertCommand = prepared((db, t) =>
+  db
+    .insert(mc(t))
+    .values({
+      workspaceId: WORKSPACE,
+      id: P('id'),
+      machineId: P('machineId'),
+      seq: P('seq'),
+      kind: P('kind'),
+      partitionKey: P('partition'),
+      bodyJson: P('bodyJson'),
+      onBehalfOf: P('onBehalfOf'),
+      startBy: P('startBy'),
+      runIfJson: P('runIfJson'),
+      state: 'waiting',
+      createdAt: P('now'),
+      updatedAt: P('now'),
+    })
+    .returning()
+    .prepare(),
+)
+
+/** Raise a machine's last number by one and return it; the first command gets 1. */
+const nextSeq = prepared((db, t) =>
+  db
+    .insert(t.machineCommandHeads)
+    .values({
+      workspaceId: WORKSPACE,
+      machineId: P('machineId'),
+      lastSeq: 1,
+      updatedAt: P('now'),
+    })
+    .onConflictDoUpdate({
+      target: [t.machineCommandHeads.workspaceId, t.machineCommandHeads.machineId],
+      set: {
+        lastSeq: sql`${t.machineCommandHeads.lastSeq} + 1`,
+        updatedAt: P('now'),
+      },
+    })
+    .returning({ lastSeq: t.machineCommandHeads.lastSeq })
+    .prepare(),
+)
+
+const ensureHeads = prepared((db, t) =>
+  db
+    .insert(t.machineCommandHeads)
+    .values({ workspaceId: WORKSPACE, machineId: P('machineId'), updatedAt: P('now') })
+    .onConflictDoNothing({
+      target: [t.machineCommandHeads.workspaceId, t.machineCommandHeads.machineId],
+    })
+    .prepare(),
+)
+
+const headsOf = prepared((db, t) =>
+  db
+    .select()
+    .from(t.machineCommandHeads)
+    .where(inWorkspace(t.machineCommandHeads, headsMachineIs(t)))
+    .prepare(),
+)
+
+const writeHeads = prepared((db, t) =>
+  db
+    .update(t.machineCommandHeads)
+    .set({
+      epoch: P('epoch'),
+      offered: P('offered'),
+      received: P('received'),
+      databaseId: P('databaseId'),
+      updatedAt: P('now'),
+    })
+    .where(inWorkspace(t.machineCommandHeads, headsMachineIs(t)))
+    .prepare(),
+)
+
+const waitingCount = prepared((db, t) =>
+  db
+    .select({ n: count() })
+    .from(mc(t))
+    .where(inWorkspace(mc(t), machineIs(t), eq(mc(t).state, 'waiting')))
+    .prepare(),
+)
+
+/** A machine's waiting commands above a number, in number order. */
+const waitingAbove = prepared((db, t) =>
+  db
+    .select()
+    .from(mc(t))
+    .where(
+      inWorkspace(
+        mc(t),
+        machineIs(t),
+        eq(mc(t).state, 'waiting'),
+        gt(mc(t).seq, param(mc(t).seq, 'above')),
+      ),
+    )
+    .orderBy(asc(mc(t).seq))
+    .limit(P('limit'))
+    .prepare(),
+)
+
+const handOver = prepared((db, t) =>
+  db
+    .update(mc(t))
+    .set({
+      afterSeq: P('afterSeq'),
+      epoch: P('epoch'),
+      bodyJson: P('bodyJson'),
+      sentAt: P('now'),
+      updatedAt: P('now'),
+    })
+    .where(inWorkspace(mc(t), idIs(t), unsent(t)))
+    .returning()
+    .prepare(),
+)
+
+/** End one command that was never handed over. */
+const endUnsent = prepared((db, t) =>
+  db
+    .update(mc(t))
+    .set({ state: P('state'), reason: P('reason'), endedAt: P('now'), updatedAt: P('now') })
+    .where(inWorkspace(mc(t), idIs(t), unsent(t)))
+    .returning()
+    .prepare(),
+)
+
+/** The machine's report of a start: only a handed-over command that has not started. */
+const startReported = prepared((db, t) =>
+  db
+    .update(mc(t))
+    .set({ state: 'running', updatedAt: P('now') })
+    .where(
+      inWorkspace(
+        mc(t),
+        idIs(t),
+        machineIs(t),
+        handedOver(t),
+        inArray(mc(t).state, ['waiting', 'received']),
+      ),
+    )
+    .returning({ id: mc(t).id })
+    .prepare(),
+)
+
+/** The machine's report of an end: only a handed-over command that has not ended. */
+const endReported = prepared((db, t) =>
+  db
+    .update(mc(t))
+    .set({
+      state: P('state'),
+      reason: P('reason'),
+      resultJson: P('resultJson'),
+      endedAt: P('now'),
+      updatedAt: P('now'),
+    })
+    .where(inWorkspace(mc(t), idIs(t), machineIs(t), handedOver(t), open(t)))
+    .returning()
+    .prepare(),
+)
+
+/** The daemon stated its mark: every handed-over waiting command at or below it is received. */
+const receivedUpTo = prepared((db, t) =>
+  db
+    .update(mc(t))
+    .set({ state: 'received', updatedAt: P('now') })
+    .where(
+      inWorkspace(
+        mc(t),
+        machineIs(t),
+        eq(mc(t).state, 'waiting'),
+        handedOver(t),
+        lte(mc(t).seq, param(mc(t).seq, 'mark')),
+      ),
+    )
+    .prepare(),
+)
+
+/** Every handed-over command of a machine that has not ended becomes `unknown`. */
+const endSentOfMachine = prepared((db, t) =>
+  db
+    .update(mc(t))
+    .set({ state: 'unknown', reason: P('reason'), endedAt: P('now'), updatedAt: P('now') })
+    .where(inWorkspace(mc(t), machineIs(t), open(t), handedOver(t)))
+    .returning()
+    .prepare(),
+)
+
+/** Every never-handed-over command of a machine ends in `state`. */
+const endUnsentOfMachine = prepared((db, t) =>
+  db
+    .update(mc(t))
+    .set({ state: P('state'), reason: P('reason'), endedAt: P('now'), updatedAt: P('now') })
+    .where(inWorkspace(mc(t), machineIs(t), unsent(t)))
+    .returning()
+    .prepare(),
+)
+
+/** A machine's never-handed-over commands past `start_by` expire. */
+const expireDueOfMachine = prepared((db, t) =>
+  db
+    .update(mc(t))
+    .set({ state: 'expired', reason: 'start-by-passed', endedAt: P('now'), updatedAt: P('now') })
+    .where(
+      inWorkspace(
+        mc(t),
+        machineIs(t),
+        unsent(t),
+        isNotNull(mc(t).startBy),
+        lte(mc(t).startBy, param(mc(t).startBy, 'now')),
+      ),
+    )
+    .returning()
+    .prepare(),
+)
+
+/** The workspace's never-handed-over commands past `start_by`, a batch at a time. */
+const expireDue = prepared((db, t) =>
+  db
+    .update(mc(t))
+    .set({ state: 'expired', reason: 'start-by-passed', endedAt: P('now'), updatedAt: P('now') })
+    .where(
+      inWorkspace(
+        mc(t),
+        inArray(
+          mc(t).id,
+          db
+            // Bare column name: on SQLite the FROM is an INDEXED BY clause.
+            .select({ id: sql<string>`id` })
+            .from(throughIndex(db, mc(t), 'idx_machine_commands_state_start_by'))
+            .where(
+              inWorkspace(
+                mc(t),
+                eq(mc(t).state, 'waiting'),
+                isNotNull(mc(t).startBy),
+                lte(mc(t).startBy, param(mc(t).startBy, 'now')),
+                isNull(mc(t).afterSeq),
+              ),
+            )
+            .limit(P('limit')),
+        ),
+      ),
+    )
+    .returning()
+    .prepare(),
+)
+
+/** Ended commands past the cutoff leave, a batch at a time. */
+const purgeEnded = prepared((db, t) =>
+  db
+    .delete(mc(t))
+    .where(
+      inWorkspace(
+        mc(t),
+        inArray(
+          mc(t).id,
+          db
+            .select({ id: sql<string>`id` })
+            .from(throughIndex(db, mc(t), 'idx_machine_commands_state_ended'))
+            .where(
+              inWorkspace(
+                mc(t),
+                inArray(mc(t).state, [...ENDED_MACHINE_COMMAND_STATES]),
+                lte(mc(t).endedAt, param(mc(t).endedAt, 'cutoff')),
+              ),
+            )
+            .limit(P('limit')),
+        ),
+      ),
+    )
+    .returning({ id: mc(t).id })
+    .prepare(),
+)
+
+const requestCancel = prepared((db, t) =>
+  db
+    .update(mc(t))
+    .set({ cancelRequested: true, updatedAt: P('now') })
+    .where(inWorkspace(mc(t), idIs(t), open(t)))
+    .returning()
+    .prepare(),
+)
+
+/** A machine's handed-over commands that have not ended and whose cancel was asked for. */
+const cancelsOfMachine = prepared((db, t) =>
+  db
+    .select({ id: mc(t).id })
+    .from(mc(t))
+    .where(
+      inWorkspace(mc(t), machineIs(t), open(t), handedOver(t), eq(mc(t).cancelRequested, true)),
+    )
+    .prepare(),
+)
+
+export class MachineCommandsRepository {
+  private readonly scope: WorkspaceDb
+
+  constructor(queries: WorkspaceQueries) {
+    this.scope = queries.db
+  }
+
+  private get db(): WorkspaceDb {
+    return this.scope
+  }
+
+  async get(id: string): Promise<MachineCommandRow | undefined> {
+    const row = await commandById(this.db).get({ id })
+    return row ? toRow(row) : undefined
+  }
+
+  /** Raise the machine's last number and return the new one. */
+  async nextSeq(machineId: MachineId, now: number): Promise<number> {
+    const [row] = await nextSeq(this.db).all({ machineId, now })
+    if (!row) throw new Error(`no command number was given out for machine ${machineId}`)
+    return row.lastSeq
+  }
+
+  async insert(command: NewMachineCommandRow): Promise<MachineCommandRow> {
+    const [row] = await insertCommand(this.db).all({ ...command })
+    if (!row) throw new Error(`machine command ${command.id} was not stored`)
+    return toRow(row)
+  }
+
+  /** The machine's numbers; a row of zeros is created when there is none. */
+  async heads(machineId: MachineId, now: number): Promise<MachineCommandHeads> {
+    await ensureHeads(this.db).run({ machineId, now })
+    const row = await headsOf(this.db).get({ machineId })
+    if (!row) throw new Error(`machine ${machineId} has no command numbers`)
+    return toHeads(row)
+  }
+
+  async writeHeads(
+    heads: Pick<MachineCommandHeads, 'machineId' | 'epoch' | 'offered' | 'received' | 'databaseId'>,
+    now: number,
+  ): Promise<void> {
+    await writeHeads(this.db).run({
+      machineId: heads.machineId,
+      epoch: heads.epoch,
+      offered: heads.offered,
+      received: heads.received,
+      databaseId: heads.databaseId,
+      now,
+    })
+  }
+
+  async waitingCount(machineId: MachineId): Promise<number> {
+    const row = await waitingCount(this.db).get({ machineId })
+    return row?.n ?? 0
+  }
+
+  async waitingAbove(
+    machineId: MachineId,
+    above: number,
+    limit: number,
+  ): Promise<MachineCommandRow[]> {
+    return (await waitingAbove(this.db).all({ machineId, above, limit })).map(toRow)
+  }
+
+  /** Record the first hand-over; false when the command was handed over or ended meanwhile. */
+  async handOver(input: {
+    id: string
+    afterSeq: number
+    epoch: number
+    bodyJson: string
+    now: number
+  }): Promise<MachineCommandRow | undefined> {
+    const [row] = await handOver(this.db).all(input)
+    return row ? toRow(row) : undefined
+  }
+
+  /** End a command that was never handed over; `undefined` when it was, or has ended. */
+  async endUnsent(
+    id: string,
+    ending: Omit<MachineCommandEnding, 'resultJson'>,
+  ): Promise<MachineCommandRow | undefined> {
+    const [row] = await endUnsent(this.db).all({
+      id,
+      state: ending.state,
+      reason: ending.reason,
+      now: ending.now,
+    })
+    return row ? toRow(row) : undefined
+  }
+
+  async startReported(id: string, machineId: MachineId, now: number): Promise<boolean> {
+    return (await startReported(this.db).all({ id, machineId, now })).length > 0
+  }
+
+  async endReported(
+    id: string,
+    machineId: MachineId,
+    ending: MachineCommandEnding,
+  ): Promise<MachineCommandRow | undefined> {
+    const [row] = await endReported(this.db).all({ id, machineId, ...ending })
+    return row ? toRow(row) : undefined
+  }
+
+  async receivedUpTo(machineId: MachineId, mark: number, now: number): Promise<void> {
+    await receivedUpTo(this.db).run({ machineId, mark, now })
+  }
+
+  async endSentOfMachine(
+    machineId: MachineId,
+    reason: string,
+    now: number,
+  ): Promise<MachineCommandRow[]> {
+    return (await endSentOfMachine(this.db).all({ machineId, reason, now })).map(toRow)
+  }
+
+  async endUnsentOfMachine(
+    machineId: MachineId,
+    state: string,
+    reason: string,
+    now: number,
+  ): Promise<MachineCommandRow[]> {
+    return (await endUnsentOfMachine(this.db).all({ machineId, state, reason, now })).map(toRow)
+  }
+
+  async expireDueOfMachine(machineId: MachineId, now: number): Promise<MachineCommandRow[]> {
+    return (await expireDueOfMachine(this.db).all({ machineId, now })).map(toRow)
+  }
+
+  async expireDue(now: number, limit: number): Promise<MachineCommandRow[]> {
+    return (await expireDue(this.db).all({ now, limit })).map(toRow)
+  }
+
+  async purgeEnded(cutoff: number, limit: number): Promise<number> {
+    return (await purgeEnded(this.db).all({ cutoff, limit })).length
+  }
+
+  /** Note a cancel request on a command that has not ended; `undefined` when it has. */
+  async requestCancel(id: string, now: number): Promise<MachineCommandRow | undefined> {
+    const [row] = await requestCancel(this.db).all({ id, now })
+    return row ? toRow(row) : undefined
+  }
+
+  async cancelsOfMachine(machineId: MachineId): Promise<string[]> {
+    return (await cancelsOfMachine(this.db).all({ machineId })).map((row) => row.id)
+  }
+}

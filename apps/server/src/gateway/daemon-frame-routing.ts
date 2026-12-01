@@ -35,6 +35,7 @@ export const DAEMON_PORT_IDS = [
   'logs',
   'topics',
   'machineSettings',
+  'machineCommands',
 ] as const
 export type DaemonPortId = (typeof DAEMON_PORT_IDS)[number]
 
@@ -200,6 +201,10 @@ export const DAEMON_FRAME_PORTS = {
   // Settings held by the daemon (POD-7689): the daemon's held list, after every connect and
   // after every apply. Filed by machine, from the authenticated transport.
   machineSettingsHeld: ['machineSettings'],
+  // ---- machine commands (POD-7688): the daemon's mark and its command reports ----
+  machineCommandsReceived: ['machineCommands'],
+  machineCommandStarted: ['machineCommands'],
+  machineCommandResult: ['machineCommands'],
 } as const satisfies Record<DaemonMessage['type'], readonly [DaemonPortId, ...DaemonPortId[]]>
 
 /** The session-owned subset, as a type — the sessions port's frame argument. */
@@ -284,6 +289,11 @@ export const MACHINE_SCOPE_CARRIER = {
   shippingEvidenceResult: 'request-correlated',
   shippingRepairApplyResult: 'request-correlated',
   serverEndpointResult: 'request-correlated',
+  // A command is read and written only under the AUTHENTICATED machine: a mark or a report
+  // never names its machine, so one machine cannot move another's commands.
+  machineCommandsReceived: 'principal',
+  machineCommandStarted: 'principal',
+  machineCommandResult: 'principal',
 } as const satisfies Partial<Record<DaemonMessage['type'], 'principal' | 'request-correlated'>>
 
 export type MachineAdjacentFrameType = keyof typeof MACHINE_SCOPE_CARRIER

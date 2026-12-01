@@ -56,10 +56,11 @@ import {
   SubscriptionRegistry,
   wireSchemaDigest,
 } from '@podium/protocol'
-import type {
-  MessageFailedCause,
-  QueueDrainAbandonedReason,
-  RuntimeAttachmentRef,
+import {
+  CAP_MACHINE_COMMANDS_V1,
+  type MessageFailedCause,
+  type QueueDrainAbandonedReason,
+  type RuntimeAttachmentRef,
 } from '@podium/protocol/daemon'
 import { resolveSpawnDefaults } from '@podium/runtime'
 import { durableSessionLabel } from '@podium/runtime/instance'
@@ -209,6 +210,8 @@ import { FleetLogLevelDirector } from './modules/logs/fleet-director'
 import { FleetLogStore } from './modules/logs/fleet-store'
 import { ClientLogLevelDirector } from './modules/logs/level-director'
 import { LogIngestService } from './modules/logs/service'
+import { MachineCommandService } from './modules/machine-commands'
+import { MachineNudges } from './modules/machine-nudges'
 import { MachineSettingsService } from './modules/machine-settings'
 import { MachineConditionTopic } from './modules/machines/condition-topic'
 import { routeMachineDiagnostic } from './modules/machines/diagnostics'
@@ -827,6 +830,10 @@ export class SessionRegistry {
   /** Parent-branch movement watch (POD-384) — modules/issues. */
   private readonly issueGitWatch: IssueGitWatch
   private readonly effectsRunner: EffectsRunner
+  /** Machine commands (POD-7688): the hand-over, the reports and the sweep. */
+  readonly machineCommands: MachineCommandService
+  /** Nudges for the process holding a machine's socket (POD-7688). */
+  private readonly machineNudges: MachineNudges
   /** Cron tick for scheduled automations (#470) — modules/automations. */
   private readonly automationScheduler: AutomationScheduler
   private readonly store: SessionStore
@@ -920,6 +927,10 @@ export class SessionRegistry {
     // expires, re-dispatches and recovers what a stop left behind.
     if (!this.recoveryOnly && !rehearseBoot && this.backgroundWork) {
       this.effectsRunner.start()
+      // Machine commands (POD-7688): the nudges (wake-ups and their healing poll), then the
+      // command service on them, with its sweep.
+      this.machineNudges.start()
+      this.machineCommands.start()
       // These recoverable passes have periodic/durable retry sources. They
       // must neither race construction nor hold first boot behind history.
       this.startBackground('runtime board startup replay paused before cursor advance', () =>
@@ -1101,6 +1112,8 @@ export class SessionRegistry {
     // further down, after everything it announces changes to.
     let operations: OperationsModule | undefined
     const machines = new MachinesService({
+      // POD-7688: a revoked machine's commands end in the revoking transaction.
+      onMachineRevoked: async (machineId) => await this.machineCommands.onMachineDeleted(machineId),
       compareMachineRecords: async (write, writer) =>
         await this.store.grants.machineRecordWrites.compare(write, writer),
       daemonLinkKind: (machineId) => this.daemonLinks.daemonLinkKind(machineId),
@@ -6046,6 +6059,12 @@ export class SessionRegistry {
     this.unsubscribeAccessChanges = () => {
       for (const unsubscribe of accessChangeSubscriptions) unsubscribe()
     }
+    // NUDGES (POD-7688): a write on any process reaches the process holding a machine's socket.
+    const machineNudges = new MachineNudges({
+      store: this.store,
+      connectedHere: () => machines.onlineMachineIds(),
+    })
+    this.machineNudges = machineNudges
     // SETTINGS HELD BY THE DAEMON (POD-7689). Sends only over a link of this process that
     // accepted machine.settings.v1, and never queues: the daemon's held list after its next
     // connect repairs whatever did not arrive.
@@ -6063,6 +6082,43 @@ export class SessionRegistry {
       },
     })
     this.modules.machineSettings = machineSettings
+    // MACHINE COMMANDS (POD-7688; ADR 15 D5). Sent only over this process's own socket of a
+    // daemon that accepted machine.commands.v1, and never queued: the database holds every
+    // command, and the next mark sends what is missing.
+    const machineCommandLink = (machineId: MachineId): boolean =>
+      machines.hasDaemon(machineId) && machines.daemonSupports(machineId, CAP_MACHINE_COMMANDS_V1)
+    this.machineCommands = new MachineCommandService({
+      store: this.store,
+      nudges: machineNudges,
+      linkSupports: machineCommandLink,
+      send: (machineId, message) => {
+        if (!machineCommandLink(machineId)) return false
+        try {
+          void machines.toMachine(machineId, message).catch(() => undefined)
+          return true
+        } catch {
+          return false
+        }
+      },
+      // The member, with today's role and grants, must still hold `use` (ADR 3 D8 at the
+      // hand-over, ADR 15 "permission at hand-over").
+      mayUseMachine: async (member, machineId) => {
+        const user = await this.store.users.get(member)
+        if (!user || user.disabledAt) return false
+        const ownership = await ownershipSnapshotFromMachines(machines)
+        return (
+          checkMachineUse(
+            userCommandPrincipal(this.store.workspaceId, member, user.role),
+            machineId,
+            ownership,
+          ) === undefined
+        )
+      },
+    })
+    this.bus.on('machine.disconnected', ({ machineId }) => {
+      this.machineCommands.onDisconnected(machineId)
+      machineNudges.forget(machineId)
+    })
     this.gateway = new DaemonMux({
       bus: this.bus,
       ports: {
@@ -6102,6 +6158,14 @@ export class SessionRegistry {
         // the hosts service hands it on to the topic.
         machineSettings: {
           onHeld: async (machineId, msg) => await machineSettings.onHeld(machineId, msg),
+        },
+        machineCommands: {
+          onCommandsReceived: (machineId, msg) =>
+            void this.machineCommands.onCommandsReceived(machineId, msg),
+          onCommandStarted: (machineId, msg) =>
+            void this.machineCommands.onCommandStarted(machineId, msg),
+          onCommandResult: (machineId, msg) =>
+            void this.machineCommands.onCommandResult(machineId, msg),
         },
         topics: createDaemonTopicIngress({
           producers: topicProducers,
@@ -6201,6 +6265,8 @@ export class SessionRegistry {
     await this.adoptedSuperagent?.dispose()
     // Effect runs write their outcome to the store this shutdown closes.
     await this.effectsRunner.stop()
+    await this.machineCommands.close()
+    await this.machineNudges.close()
     this.eventRetention.dispose()
     this.quotaSampler.dispose()
     this.accountQuota.dispose()

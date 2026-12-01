@@ -68,9 +68,11 @@ import {
 } from '@podium/protocol'
 import {
   CAP_CONTEXT_READ_V1,
+  CAP_MACHINE_COMMANDS_V1,
   type ControlMessage,
   carriesAccess,
   type DaemonMessage,
+  MACHINE_COMMAND_CONTROL_TYPES,
 } from '@podium/protocol/daemon'
 import { stateDir } from '@podium/runtime/config'
 import { loadSupervisorState } from '@podium/runtime/machine-supervisor'
@@ -448,6 +450,11 @@ export interface MachinesDeps {
    * authority changed after `queuedAtMs`. Absent = nothing is fenced.
    */
   fenceQueuedDelivery?(sessionId: SessionId, queuedAtMs: number): Promise<boolean>
+  /**
+   * The machine is being revoked, inside the revoking transaction (POD-7688): its machine
+   * commands end there, waiting ones `failed`, handed-over ones `unknown`.
+   */
+  onMachineRevoked?(machineId: MachineId): Promise<void>
 }
 
 /**
@@ -1332,6 +1339,13 @@ export class MachinesService {
       (!this.daemons.has(machineId) || !this.daemonSupports(machineId, CAP_CONTEXT_READ_V1))
     )
       throw new RefusedSendError('Context read transport is disconnected or unsupported')
+    // A MACHINE-COMMAND FRAME IS NEVER QUEUED (POD-7688). The database holds every command;
+    // the daemon's next mark on a live link sends what is missing, in order.
+    if (
+      MACHINE_COMMAND_CONTROL_TYPES.has(msg.type) &&
+      (!this.daemons.has(machineId) || !this.daemonSupports(machineId, CAP_MACHINE_COMMANDS_V1))
+    )
+      throw new RefusedSendError(`no machine-command link to ${machineId}`)
     // A ROOT CHECKED AGAINST ITS REPOSITORY IS NEVER QUEUED (POD-7503). The frame
     // names the repository so the daemon can refuse a symlinked root; an older
     // daemon drops that field unseen and would follow the link. Parked, the frame
@@ -2788,6 +2802,7 @@ export class MachinesService {
           if (!row || row.revokedAt) return
           await this.deps.store.grants.removeAllForResource('machine', id, true)
           await this.deps.store.machines.revokeMachine(id)
+          await this.deps.onMachineRevoked?.(id)
           await this.deps.store.settingsAudit.append({
             command: 'machines.revoke',
             outcome: 'applied',

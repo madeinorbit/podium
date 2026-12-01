@@ -4274,6 +4274,113 @@ export const effects = sqliteTable(
 )
 
 /**
+ * MACHINE COMMANDS (POD-7688; ADR 15 D5; design POD-7667 section 4): one row per piece of work
+ * the server hands whole to one machine's daemon, which stores it, runs it once and reports one
+ * result. `modules/machine-commands/` owns the lifecycle; the row is the only state there is.
+ *
+ * - `id` is chosen by the creator from the thing the command serves (`effect:<id>`, ...).
+ * - `seq` is the machine's running number, from `machine_command_heads.last_seq`, raised in the
+ *   creating transaction. `after_seq` is set when the command is first handed over: the number
+ *   the daemon's mark must hold to store it. NULL means it was never handed over.
+ * - `state`: `waiting`, `received`, `running`, then one of `succeeded`, `failed`, `skipped`,
+ *   `cancelled`, `expired`, `unknown`. Text without a CHECK, as `effects.status`.
+ * - `body_json` and `result_json` are at most 64 KB each; `run_if_json` is the condition the
+ *   machine checks before the start. `start_by`: a command not handed over by then expires.
+ * - Times are epoch milliseconds. An ended row leaves after 7 days (the service's sweep).
+ */
+export const machineCommands = sqliteTable(
+  'machine_commands',
+  {
+    id: text().notNull(),
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    seq: integer().notNull(),
+    kind: text().notNull(),
+    partitionKey: text('partition_key').notNull(),
+    bodyJson: text('body_json').notNull(),
+    onBehalfOf: text('on_behalf_of').$type<UserId>(),
+    startBy: integer('start_by'),
+    runIfJson: text('run_if_json'),
+    state: text().notNull(),
+    reason: text(),
+    resultJson: text('result_json'),
+    cancelRequested: integer('cancel_requested', { mode: 'boolean' }).default(sql`0`).notNull(),
+    afterSeq: integer('after_seq'),
+    /** The machine's epoch when the command was handed over. */
+    epoch: integer(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+    sentAt: integer('sent_at'),
+    endedAt: integer('ended_at'),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.id], name: 'machine_commands_pk' }),
+    uniqueIndex('idx_machine_commands_seq').on(table.workspaceId, table.machineId, table.seq),
+    // One machine's commands in one state, in number order: the hand-over, the backlog count,
+    // the commands sent and not ended.
+    index('idx_machine_commands_machine_state').on(
+      table.workspaceId,
+      table.machineId,
+      table.state,
+      table.seq,
+    ),
+    // The sweep: waiting commands by `start_by`, ended commands by age.
+    index('idx_machine_commands_state_start_by').on(table.workspaceId, table.state, table.startBy),
+    index('idx_machine_commands_state_ended').on(table.workspaceId, table.state, table.endedAt),
+  ],
+)
+
+/**
+ * NUDGES FOR THE PROCESS THAT HOLDS A MACHINE'S SOCKET (POD-7688; design POD-7667 section 7).
+ *
+ * One row per machine and topic (`machine-commands`, `machine-settings`, ...): a counter raised
+ * in the transaction of a write that the machine's daemon should hear about. The write also
+ * sends the workspace wake-up; every server process then reads the rows of the machines
+ * connected to it and acts on the topics whose counter moved. The row carries no data: the
+ * topic's owner reads what changed from its own tables.
+ */
+export const machineNudges = sqliteTable(
+  'machine_nudges',
+  {
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    topic: text().notNull(),
+    version: integer().default(0).notNull(),
+    /** Epoch milliseconds of the last raise. */
+    updatedAt: integer('updated_at').notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.machineId, table.topic],
+      name: 'machine_nudges_pk',
+    }),
+  ],
+)
+
+/**
+ * THE NUMBERS OF ONE MACHINE'S COMMAND HISTORY (POD-7688): the last number given out
+ * (`last_seq`), the highest number handed over (`offered`), the daemon's stated mark
+ * (`received`), the epoch the server gave out and only raises, and the id of the daemon
+ * database whose history this is. One row per machine that ever had a command or stated a mark.
+ */
+export const machineCommandHeads = sqliteTable(
+  'machine_command_heads',
+  {
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    epoch: integer().default(0).notNull(),
+    lastSeq: integer('last_seq').default(0).notNull(),
+    offered: integer().default(0).notNull(),
+    received: integer().default(0).notNull(),
+    databaseId: text('database_id'),
+    updatedAt: integer('updated_at').notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.machineId], name: 'machine_command_heads_pk' }),
+  ],
+)
+
+/**
  * PendingInteraction — the durable blocking-ask aggregate (POD-2020, spec §4).
  *
  * ONE ROW PER ASK, and the row outlives the ask: an answered interaction is the

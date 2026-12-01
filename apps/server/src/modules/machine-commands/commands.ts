@@ -1,0 +1,226 @@
+/**
+ * WHAT A FEATURE CALLS (POD-7688): create a command inside its own transaction, read where a
+ * command is, ask for its cancel. All three read and write the database only; nothing about a
+ * command is held in memory, so any server process can serve any of them.
+ */
+import type { MachineId, UserId } from '@podium/model'
+import {
+  isMachineCommandEnded,
+  jsonByteLength,
+  MACHINE_COMMAND_JSON_MAX_BYTES,
+  MACHINE_COMMAND_STATES,
+  type MachineCommandKind,
+  type MachineCommandState,
+} from '@podium/protocol/daemon'
+import type { SessionStore } from '../../store'
+import type { MachineCommandRow } from '../../store/machine-commands'
+import { nudgeMachine } from '../machine-nudges'
+import { type MachineCommandKinds, type MachineCommandView, machineCommandKinds } from './kinds'
+
+/** How many commands may wait for one machine; the next creation is refused. */
+export const MACHINE_COMMAND_BACKLOG_MAX = 500
+
+/** The nudge topic that tells the process holding a machine's socket about its commands. */
+export const MACHINE_COMMANDS_NUDGE = 'machine-commands'
+
+/** How long an ended command stays in the server's table (operator, 2026-12-01). */
+export const MACHINE_COMMAND_RETENTION_MS = 7 * 24 * 60 * 60 * 1000
+
+/** Why a command was not created. */
+export type MachineCommandRefusal =
+  | 'machine-backlog-full'
+  | 'machine-unknown'
+  | 'unknown-kind'
+  | 'invalid-body'
+  | 'body-too-large'
+
+export class MachineCommandRefusedError extends Error {
+  constructor(
+    readonly refusal: MachineCommandRefusal,
+    message: string,
+  ) {
+    super(message)
+    this.name = 'MachineCommandRefusedError'
+  }
+}
+
+export interface CreateMachineCommandInput {
+  /** Chosen from the thing the command serves, for example `effect:<effect id>`. */
+  readonly id: string
+  readonly machineId: MachineId
+  readonly kind: MachineCommandKind
+  /** Commands with the same partition run one at a time in number order. */
+  readonly partition: string
+  /** At most 64 KB of JSON. It names secrets and large data; the daemon fetches them. */
+  readonly body: unknown
+  readonly onBehalfOf?: UserId
+  /** Epoch milliseconds: a command not handed over by then expires and never runs. */
+  readonly startBy?: number
+  /** The condition the machine checks with its own facts just before the start. */
+  readonly runIf?: unknown
+}
+
+export interface CreatedMachineCommand {
+  readonly command: MachineCommandView
+  /** False when a command with this id existed: it is returned and nothing else happens. */
+  readonly created: boolean
+}
+
+const parseJson = (text: string | null): unknown => {
+  if (text === null) return undefined
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return undefined
+  }
+}
+
+const stateOf = (state: string): MachineCommandState =>
+  (MACHINE_COMMAND_STATES as readonly string[]).includes(state)
+    ? (state as MachineCommandState)
+    : 'unknown'
+
+export function viewOf(row: MachineCommandRow): MachineCommandView {
+  return {
+    id: row.id,
+    machineId: row.machineId,
+    seq: row.seq,
+    kind: row.kind,
+    partition: row.partition,
+    body: parseJson(row.bodyJson),
+    onBehalfOf: row.onBehalfOf,
+    state: stateOf(row.state),
+    reason: row.reason,
+    result: parseJson(row.resultJson),
+    cancelRequested: row.cancelRequested,
+    createdAt: row.createdAt,
+    endedAt: row.endedAt,
+  }
+}
+
+/** Run every `onCommandEnded` handler of each ended row, in the current transaction. */
+export async function announceEnded(
+  store: SessionStore,
+  rows: readonly MachineCommandRow[],
+  kinds: MachineCommandKinds = machineCommandKinds,
+): Promise<void> {
+  for (const row of rows) {
+    const handlers = kinds.endedHandlers(row.kind)
+    if (handlers.length === 0) continue
+    const view = viewOf(row)
+    for (const handler of handlers) await handler(view, store)
+  }
+}
+
+/**
+ * Create a command, in the caller's transaction (or in one of its own), so the command exists
+ * exactly when the thing it serves was stored. The same id again returns the existing command
+ * and does nothing else.
+ */
+export async function createMachineCommand(
+  store: SessionStore,
+  input: CreateMachineCommandInput,
+  opts: { readonly kinds?: MachineCommandKinds; readonly now?: number } = {},
+): Promise<CreatedMachineCommand> {
+  const kinds = opts.kinds ?? machineCommandKinds
+  return await store.transact(async () => {
+    const existing = await store.machineCommands.get(input.id)
+    if (existing) return { command: viewOf(existing), created: false }
+    const kind = kinds.get(input.kind)
+    if (!kind) {
+      throw new MachineCommandRefusedError(
+        'unknown-kind',
+        `no machine command kind '${input.kind}'`,
+      )
+    }
+    if (!kind.schema.safeParse(input.body).success) {
+      throw new MachineCommandRefusedError(
+        'invalid-body',
+        `the body of a '${input.kind}' command does not have its kind's shape`,
+      )
+    }
+    if (
+      jsonByteLength(input.body) > MACHINE_COMMAND_JSON_MAX_BYTES ||
+      jsonByteLength(input.runIf) > MACHINE_COMMAND_JSON_MAX_BYTES
+    ) {
+      throw new MachineCommandRefusedError(
+        'body-too-large',
+        `a machine command carries at most ${MACHINE_COMMAND_JSON_MAX_BYTES} bytes; name large data instead`,
+      )
+    }
+    const machine = await store.machines.getMachine(input.machineId)
+    if (!machine || machine.revokedAt) {
+      throw new MachineCommandRefusedError(
+        'machine-unknown',
+        `machine ${input.machineId} is not in this workspace`,
+      )
+    }
+    if (
+      (await store.machineCommands.waitingCount(input.machineId)) >= MACHINE_COMMAND_BACKLOG_MAX
+    ) {
+      throw new MachineCommandRefusedError(
+        'machine-backlog-full',
+        `${MACHINE_COMMAND_BACKLOG_MAX} commands already wait for machine ${input.machineId}`,
+      )
+    }
+    const now = opts.now ?? Date.now()
+    const seq = await store.machineCommands.nextSeq(input.machineId, now)
+    const row = await store.machineCommands.insert({
+      id: input.id,
+      machineId: input.machineId,
+      seq,
+      kind: input.kind,
+      partition: input.partition,
+      bodyJson: JSON.stringify(input.body ?? null),
+      onBehalfOf: input.onBehalfOf ?? null,
+      startBy: input.startBy ?? null,
+      runIfJson: input.runIf === undefined ? null : JSON.stringify(input.runIf),
+      now,
+    })
+    await nudgeMachine(store, input.machineId, MACHINE_COMMANDS_NUDGE, now)
+    return { command: viewOf(row), created: true }
+  })
+}
+
+/** Where a command is: its state, reason and result. `undefined` when there is no such command. */
+export async function getMachineCommand(
+  store: SessionStore,
+  id: string,
+): Promise<MachineCommandView | undefined> {
+  const row = await store.machineCommands.get(id)
+  return row ? viewOf(row) : undefined
+}
+
+/**
+ * Ask for a command to stop. One never handed over ends `cancelled` at once. For any other the
+ * request is stored on the row, which survives a restart and a broken link, and the process
+ * holding the machine's socket sends it now and after every connect until the command has
+ * ended; the machine reports what happened. A command that has ended is left as it is.
+ */
+export async function cancelMachineCommand(
+  store: SessionStore,
+  id: string,
+  opts: { readonly kinds?: MachineCommandKinds; readonly now?: number } = {},
+): Promise<MachineCommandView | undefined> {
+  const now = opts.now ?? Date.now()
+  return await store.transact(async () => {
+    const row = await store.machineCommands.get(id)
+    if (!row) return undefined
+    if (isMachineCommandEnded(stateOf(row.state))) return viewOf(row)
+    if (row.afterSeq === null) {
+      const ended = await store.machineCommands.endUnsent(id, {
+        state: 'cancelled',
+        reason: 'cancel-requested',
+        now,
+      })
+      if (ended) {
+        await announceEnded(store, [ended], opts.kinds)
+        return viewOf(ended)
+      }
+    }
+    const requested = await store.machineCommands.requestCancel(id, now)
+    if (!requested) return getMachineCommand(store, id)
+    await nudgeMachine(store, requested.machineId, MACHINE_COMMANDS_NUDGE, now)
+    return viewOf(requested)
+  })
+}
