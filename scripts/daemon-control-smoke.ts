@@ -62,6 +62,8 @@ try {
               requestId: 'dl-smoke',
               root,
               path: root,
+              // A listing names its repository, as a current server's frame does (POD-7503).
+              repoRoot: root,
             }),
           )
           resolve()
