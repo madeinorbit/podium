@@ -5,10 +5,12 @@ import { TerminalView } from '@podium/terminal-client/terminal-view'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createTerminalBridge,
+  decodeFrameBytes,
   encodeFrameBytes,
   initialBridgeState,
   type TerminalDomActions,
 } from './terminal-dom-bridge'
+import { createTerminalOutputQueue } from './terminal-output-queue'
 
 /**
  * The webview side of the native terminal's transport seam: just enough
@@ -30,6 +32,7 @@ function actionsHarness() {
   const actions = {
     onAttachTerminal: vi.fn(async () => {}),
     onDetachTerminal: vi.fn(async () => {}),
+    onOutputConsumed: vi.fn(async (_id: number) => {}),
     onSendInput: vi.fn(async () => {}),
     onViewportRequest: vi.fn(async () => {}),
   } satisfies TerminalDomActions
@@ -174,6 +177,48 @@ describe('mountSession over the bridge', () => {
       delete g.ResizeObserver
     })
   }
+
+  it('acknowledges a real xterm parse fence after a split Unicode replay and live tail', async () => {
+    withResizeObserver()
+    const bridge = createTerminalBridge(SESSION, harness.box)
+    const mounted = mountSession(document.createElement('div'), {
+      hub: bridge.hub,
+      sessionId: SESSION,
+      active: false,
+    })
+    const queue = createTerminalOutputQueue((batch) =>
+      bridge.push.batch(batch, (parsed) => mounted.view.write('', parsed)),
+    )
+    const unicode = new TextEncoder().encode('€ 🧪')
+    let finish: () => void = () => {}
+    const complete = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    harness.actions.onOutputConsumed.mockImplementation(async (id) => {
+      queue.consumed(id)
+      if (queue.pendingBytes() === 0) finish()
+    })
+    try {
+      queue.reset()
+      queue.state({ ...initialBridgeState(SESSION), connected: true, cols: 80, rows: 24 })
+      queue.attached()
+      queue.frame(new TextEncoder().encode('replay\r\n'.repeat(5000)))
+      queue.frame(unicode.subarray(0, 1))
+      queue.frame(unicode.subarray(1, 5))
+      queue.frame(unicode.subarray(5))
+      queue.frame(new TextEncoder().encode('\r\nlive tail'))
+      await complete
+      expect(mounted.view.screenText()).toContain('€ 🧪')
+      expect(mounted.view.screenText()).toContain('live tail')
+      // The encoding helpers also preserve an empty frame and padding lengths.
+      for (const raw of [new Uint8Array(), unicode.subarray(1, 2), unicode.subarray(1, 3)]) {
+        expect(decodeFrameBytes(encodeFrameBytes(raw))).toEqual(raw)
+      }
+    } finally {
+      queue.dispose()
+      mounted.dispose()
+    }
+  })
 
   it('keeps the screen on takeover and carries the legacy reset separately from picture bytes', () => {
     withResizeObserver()
