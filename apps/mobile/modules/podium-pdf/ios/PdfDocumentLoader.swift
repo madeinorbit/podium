@@ -26,11 +26,11 @@ struct PdfLoadFailure: Error {
 
 /// PDFKit lazily parses page geometry when a document is installed. Prepare it
 /// serially away from UI, then transfer exclusive document ownership to main.
-/// A byte cap alone cannot bound continuous-layout work for tiny, long PDFs.
+/// Even tiny files can have many pages; prepare every page's geometry off main
+/// without narrowing the input range of PDFKit's continuous page view.
 final class PdfDocumentLoader {
   static let shared = PdfDocumentLoader()
   static let maxBytes = 40 * 1024 * 1024
-  static let maxPages = 2_000
   private let queue = DispatchQueue(label: "podium.pdf-prepare", qos: .userInitiated)
 
   @discardableResult
@@ -65,13 +65,8 @@ final class PdfDocumentLoader {
       return .failure(PdfLoadFailure(message: "This PDF is over 40 MB — open it on a desktop."))
     }
     guard !request.isCancelled else { return nil }
-    guard let document = PDFDocument(url: url), !document.isLocked, document.pageCount > 0 else {
+    guard let document = PDFDocument(url: url) else {
       return .failure(PdfLoadFailure(message: "This PDF could not be opened."))
-    }
-    guard document.pageCount <= Self.maxPages else {
-      return .failure(PdfLoadFailure(
-        message: "This PDF has over \(Self.maxPages) pages — open it on a desktop."
-      ))
     }
     for index in 0..<document.pageCount {
       guard !request.isCancelled else { return nil }
