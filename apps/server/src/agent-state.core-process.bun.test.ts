@@ -1,11 +1,11 @@
 /**
  * The daemon's agent state and checkpoint reports across Core processes (POD-7682): the server
  * keeps nothing about them in memory, so after the process holding the daemon's socket dies and
- * the daemon reconnects to another one (on SQLite: the one process, started again), the state
- * value and the checkpoint copy are applied once there, from the database. Since POD-7725 they
- * are machine reports: the server's "saved through" is a row, so the process the daemon reaches
- * resumes the daemon's numbers, and a repeated number is only saved again. The daemon is played
- * by the test on a raw socket.
+ * the daemon reconnects to another one (on SQLite too: a second writer of the file, POD-7704),
+ * the state value and the checkpoint copy are applied once there, from the database. Since
+ * POD-7725 they are machine reports: the server's "saved through" is a row, so the process the
+ * daemon reaches resumes the daemon's numbers, and a repeated number is only saved again. The
+ * daemon is played by the test on a raw socket.
  */
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -174,8 +174,7 @@ test.each([
     // The process holding the socket dies; the daemon reconnects to another one.
     await cluster.kill(holder)
     socket.terminate()
-    if (engine === 'sqlite') await cluster.start(holder)
-    const next = engine === 'sqlite' ? holder : 0
+    const next = 0
     socket = await cluster.connectDaemon(next, daemon, CAPS)
     link = daemonOn(socket)
     // The process it reached resumes the daemon's report history from the database: the same
@@ -252,10 +251,8 @@ test.each([
       expect((await read(next)).lease?.checkpoint).toEqual(checkpoint)
     }
     // Every process reads the same rows: nothing about either report lives in one process.
-    if (engine === 'pg') {
-      await cluster.start(holder)
-      expect(await read(holder)).toMatchObject({ agentState: working, lease: { checkpoint } })
-    }
+    await cluster.start(holder)
+    expect(await read(holder)).toMatchObject({ agentState: working, lease: { checkpoint } })
     socket.terminate()
   } finally {
     await cluster.close()

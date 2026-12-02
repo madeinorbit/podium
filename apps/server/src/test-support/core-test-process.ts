@@ -46,7 +46,7 @@ const server = await startServer({
 const store = server.registry.sessionStore
 let dropWakeUps = false
 let dropped = 0
-// Gate the cross-process workspace wake-up SIGNALS (POD-7292): the in-process event on
+// Gate the cross-process workspace wake-up SIGNALS (POD-7292): the local socket notice on
 // SQLite, the NOTIFY on Postgres. The poll's wake-ups do not pass through `receive`, so a
 // dropped signal still reaches a subscriber at the next poll (design 4.13).
 const wakeUps = store.database.wakeUps

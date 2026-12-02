@@ -3,8 +3,8 @@
  * list is kept in server memory: the request belongs to the connection that sent it, and the
  * answer is applied from the database. So a daemon that reconnects to another process, after
  * the process that held its socket was killed, gets the same rows from the same list, and an
- * answer to the dead connection's request is ignored. On SQLite the one process is killed and
- * started again. The daemon is played by the test on a raw socket.
+ * answer to the dead connection's request is ignored. On SQLite the second process is a second
+ * writer of the file (POD-7704). The daemon is played by the test on a raw socket.
  */
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -85,7 +85,7 @@ test.each([
     await cluster.kill(holder)
     socket.terminate()
     await cluster.start(holder)
-    const next = engine === 'sqlite' ? holder : 0
+    const next = 0
 
     // The daemon reconnects elsewhere. Its answer to the dead connection's request is ignored.
     socket = await cluster.connectDaemon(next, daemon, [CAP_MACHINE_SESSIONS_HELD_V1])
@@ -108,7 +108,7 @@ test.each([
     socket.terminate()
 
     // The same list on another connection, to the other process: the rows end up the same.
-    // On Postgres that is the restarted holder; on SQLite the one process again.
+    // That is the restarted holder.
     socket = await cluster.connectDaemon(holder, daemon, [CAP_MACHINE_SESSIONS_HELD_V1])
     link = daemonOn(socket)
     answer(link, await link.request())

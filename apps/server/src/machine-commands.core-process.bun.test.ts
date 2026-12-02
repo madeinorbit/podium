@@ -3,8 +3,8 @@
  * memory, so a command created through one process reaches a daemon connected to another, with
  * the wake-up signals dropped too (the hand-over's poll delivers), and its result is applied once
  * after the process holding the socket is killed and the daemon reconnects elsewhere. Its start
- * and result reach the server as machine reports (POD-7725). On SQLite the one process is killed
- * and started again. The same nudge carries a machine setting changed
+ * and result reach the server as machine reports (POD-7725). On SQLite the other process is a
+ * second writer of the file (POD-7704). The same nudge carries a machine setting changed
  * on one process to a daemon connected to another. The daemon is played by the test on a raw
  * socket.
  */
@@ -109,13 +109,12 @@ test.each([
     // The process holding the socket dies while the command runs on the machine.
     await cluster.kill(holder)
     socket.terminate()
-    if (engine === 'sqlite') await cluster.start(holder)
-    const next = engine === 'sqlite' ? holder : 0
+    const next = 0
     socket = await cluster.connectDaemon(next, daemon, COMMAND_CAPS)
     link = daemonOn(socket)
     await reports.attach(link)
     link.send({ type: 'machineCommandsReceived', databaseId: DATABASE_ID, epoch: 0, mark: 1 })
-    // The batch the dead process saved arrives again, at another process (on Postgres): it is a
+    // The batch the dead process saved arrives again, at another process: it is a
     // repeat by its number there, and nothing of it is applied a second time (POD-7725 AC 2).
     const resent = await reports.sendNumbered([{ seq: started.through, ...startedReport }])
     expect(resent.through).toBeGreaterThanOrEqual(started.through)
@@ -161,13 +160,13 @@ test.each([
       const link = daemonOn(socket)
       link.send({ type: 'machineSettingsHeld', complete: true, settings: [] })
       await delay(300)
-      // On Postgres the change is made on process 0 and the socket is on process 1: the change
-      // nudges process 1, which sends it. On SQLite the one process sends it at once.
+      // The change is made on process 0 and the socket is on process 1: the change nudges
+      // process 1, which sends it (on SQLite, a second writer of the file: POD-7704).
       const result = await cluster.changeTestSetting(0, daemon.machineId, {
         revision: 1,
         value: { minutes: 30 },
       })
-      expect(result).toBe(engine === 'pg' ? 'not-connected' : 'sent')
+      expect(result).toBe('not-connected')
       const set = await link.waitFor(
         (frame): frame is Extract<ControlMessage, { type: 'machineSettingSet' }> =>
           frame.type === 'machineSettingSet' && frame.revision === 1,

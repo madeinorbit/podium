@@ -240,13 +240,19 @@ function waitForReply<Reply extends CoreTestReply>(
 function spawnCore(
   index: number,
   root: string,
+  /** The Postgres URL; on SQLite every Core opens the first Core's state directory's file. */
   databaseUrl: string | undefined,
   signIn: { cookie?: string },
   wakeUpPollMs: number | undefined,
   machineSettings = false,
   roles: string | undefined = undefined,
 ) {
-  const stateDir = join(root, String(index))
+  // SQLITE: ONE FILE, SEVERAL WRITERS (POD-7704). Every Core shares the first one's state
+  // directory, so its database file and its local wake-up socket; the first boots the file and
+  // serves the socket, every other opens it as a second writer. On Postgres each Core keeps a
+  // state directory of its own, and the database is the URL's.
+  const sqlite = databaseUrl === undefined
+  const stateDir = join(root, sqlite ? '0' : String(index))
   // Keep the test runtime's live-state guard and replace the deployment settings.
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith('PODIUM_')),
@@ -274,6 +280,7 @@ function spawnCore(
         PODIUM_TELEMETRY: 'off',
         PODIUM_UPDATE_FEED_POLLING: 'off',
         ...(wakeUpPollMs === undefined ? {} : { PODIUM_WAKE_UP_POLL_MS: String(wakeUpPollMs) }),
+        ...(sqlite && index > 0 ? { PODIUM_STORE_SECOND_WRITER: '1' } : {}),
         ...(machineSettings ? { PODIUM_CORE_TEST_MACHINE_SETTINGS: '1' } : {}),
         ...(roles === undefined ? {} : { PODIUM_SERVER_ROLES: roles }),
       },
@@ -500,16 +507,23 @@ function spawnCore(
   }
 }
 
-/** Boot independent Core processes on one database. SQLite uses one disk-backed process. */
+/**
+ * Boot independent Core processes on one database: a Postgres database, or one SQLite file whose
+ * first Core boots it and whose others open it as second writers (POD-7704). Two by default on
+ * both engines.
+ */
 export async function startCoreTestCluster(
   engine: TestStoreEngine,
   {
     postgresProcesses = 2,
+    sqliteProcesses = 2,
     wakeUpPollMs,
     machineSettings = false,
     roles = {},
   }: {
     postgresProcesses?: number
+    /** Core processes on the SQLite file: the first boots it, every other is a second writer. */
+    sqliteProcesses?: number
     /**
      * The server roles of a process, by index (`PODIUM_SERVER_ROLES`); every role otherwise.
      * Process 0 signs the fixture's browser in, so it keeps the `api` role.
@@ -521,7 +535,7 @@ export async function startCoreTestCluster(
     wakeUpPollMs?: number
   } = {},
 ) {
-  const size = engine === 'pg' ? postgresProcesses : 1
+  const size = engine === 'pg' ? postgresProcesses : sqliteProcesses
   if (!Number.isSafeInteger(size) || size < 1) throw new Error('Invalid Core process count')
 
   const root = await mkdtemp(join(tmpdir(), 'podium-core-'))
@@ -651,7 +665,7 @@ export async function startCoreTestCluster(
     start,
     kill,
     /**
-     * Drop the wake-up signals a process receives (the in-process event on SQLite, the
+     * Drop the wake-up signals a process receives (the local socket on SQLite, the
      * notifications on Postgres), or stop dropping them, and return the number dropped
      * since the last toggle. Its poll still wakes its subscribers.
      */

@@ -6,7 +6,7 @@
  * shown: a change reaches a connected daemon and its acted-on revision is stored and confirmed;
  * a change made while disconnected, and a set the daemon never stored (the frame dropped on its
  * side), are both sent again after the next connect; the answer comes from the database alone,
- * on a Core that was killed and started again (both engines) and on the other Core (Postgres);
+ * on a Core that was killed and started again and on the other Core (both engines);
  * a daemon without `machine.settings.v1` gets no settings frame.
  */
 import { expect, test } from 'bun:test'
@@ -141,7 +141,7 @@ test.each([
       await cluster.changeTestSetting(0, machineId, { revision: 2, value: { minutes: 20 } }),
     ).toBe('not-connected')
 
-    // 5a. The daemon reconnects to the OTHER Core (Postgres; on SQLite the one Core): its held list
+    // 5a. The daemon reconnects to the OTHER Core (on SQLite a second writer, POD-7704): its held list
     // there produces the send, from the database alone.
     socket = await cluster.connectDaemon(other, daemon, caps)
     watch = watchSettings(socket)
