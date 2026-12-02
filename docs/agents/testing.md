@@ -208,10 +208,11 @@ slot (1,000 MB admission charge). Run one cluster at a time and keep the default
 Core processes on the shared host. Register new Core process test files in the explicit
 `test:bun` roster. Each Core boots its own HTTP and WebSocket listener, store connection
 pool, sync worker, and background worker. Postgres uses one disposable clone per cluster
-from the [Postgres test harness](#postgres-store-lane). SQLite runs one Core over a temporary
-database file and can restart that Core against the same file.
-Competition and cross-process failover assertions are Postgres-only. Use `size > 1` to
-run those assertions and exercise restart on SQLite.
+from the [Postgres test harness](#postgres-store-lane). SQLite runs two Cores on one
+temporary database file and state directory (POD-7704): the first boots the file and serves
+its local wake-up socket, and the second opens it as a second writer
+(`PODIUM_STORE_SECOND_WRITER=1`). So competition and cross-process failover assertions run on
+both engines.
 
 On a shared Linux validation VM with the Postgres container already running, the smoke file
 took 19.1 s (7.0 s for SQLite, 7.2 s for Postgres, and 4.6 s for the exit check). While the
