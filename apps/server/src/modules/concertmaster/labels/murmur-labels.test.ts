@@ -6,8 +6,8 @@ import {
   type UserId,
 } from '@podium/model'
 import { describe, expect, it } from 'vitest'
-import type { LlmMessage } from '../../llm'
-import { InferenceNotConfigured } from '../inference/complete'
+import type { LlmMessage } from '../../../llm'
+import { InferenceNotConfigured } from '../../inference/complete'
 import {
   buildLabelMessages,
   callInFlight,
