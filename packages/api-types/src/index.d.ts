@@ -540,6 +540,8 @@ declare const PodiumSettings: z.ZodObject<{
     }, {
         activityLabels?: boolean | undefined;
     }>>;
+    /** The person's time zone, as their browser last reported it (POD-7719). */
+    timeZone: z.ZodDefault<z.ZodString>;
 }, "strip", z.ZodTypeAny, {
     issues: {
         assistantEnabled: boolean;
@@ -601,6 +603,7 @@ declare const PodiumSettings: z.ZodObject<{
         telegramBotToken: string;
     };
     credentialDefaults: Partial<Record<"claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity", string & z.BRAND<"CredentialId">>>;
+    timeZone: string;
     hibernation: {
         enabled: boolean;
         memoryPct: number;
@@ -701,6 +704,7 @@ declare const PodiumSettings: z.ZodObject<{
         telegramBotToken?: string | undefined;
     } | undefined;
     credentialDefaults?: Partial<Record<"claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity", string>> | undefined;
+    timeZone?: string | undefined;
     hibernation?: {
         enabled?: boolean | undefined;
         memoryPct?: number | undefined;
