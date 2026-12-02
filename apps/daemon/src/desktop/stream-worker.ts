@@ -202,7 +202,8 @@ export class DesktopStreamWorker {
       })
     }
     this.connections.set(ticket, close)
-    remote.on('error', close).on('close', close)
+    remote.on('error', (error) => { log.debug('relay connection failed', { error: error.message }); close() })
+      .on('close', close)
     remote.on('message', (data, binary) => {
       const bytes = Buffer.isBuffer(data)
         ? data
@@ -233,7 +234,8 @@ export class DesktopStreamWorker {
         perMessageDeflate: false,
         handshakeTimeout: 15_000,
       })
-      local.on('error', close).on('close', close)
+      local.on('error', (error) => { log.debug('worker socket failed', { error: error.message }); close() })
+        .on('close', (code, reason) => { log.debug('worker socket closed', { code, reason: reason.toString().slice(0, 256) }); close() })
       local.on('message', (data, binary) => send(remote, data, binary))
       local.once('open', () => {
         for (const value of queued) send(local as WebSocket, value, typeof value !== 'string')

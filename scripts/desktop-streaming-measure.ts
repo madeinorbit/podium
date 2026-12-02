@@ -8,6 +8,7 @@ import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from '@playwright/test'
+import { addSink, configureLevelsFromEnv, createConsoleSink } from '@podium/logger'
 import WebSocket from 'ws'
 import { asMachineId, asSessionId } from '@podium/model'
 import type { DesktopFramePicture, DesktopTopicPublish } from '@podium/protocol'
@@ -18,6 +19,7 @@ import { DesktopService } from '../apps/server/src/modules/desktop/service'
 import { DesktopStreamTransport, type DesktopStreamSocket } from '../apps/server/src/modules/desktop/stream-transport'
 
 const mode = process.env.DESKTOP_MEASURE_MODE ?? 'png'
+if (process.env.PODIUM_LOG_LEVEL === 'debug') { configureLevelsFromEnv(process.env); addSink(createConsoleSink()) }
 const linkMbit = Number(process.env.DESKTOP_MEASURE_MBIT ?? 0)
 const linkLatency = Number(process.env.DESKTOP_MEASURE_LATENCY_MS ?? 0)
 
