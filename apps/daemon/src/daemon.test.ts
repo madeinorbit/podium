@@ -730,6 +730,12 @@ describe('daemon multi-bridge', () => {
       observationProviderSessionId: providerSessionId,
       observationCheckpoint: predecessor.checkpoint,
     })
+    // The reattach is applied once the daemon binds the session again: the base test waited for
+    // the new generation's bootstrap observation here. A hook posted before that races the
+    // reattach's binding transition and is refused by the native-receipt step.
+    await waitFor(() =>
+      received.slice(reconnectStart).some((m) => m.type === 'bind' && m.sessionId === sessionId),
+    )
     // The new generation's bootstrap folds the same transcript again. The daemon decides it
     // against its own checkpoint (a duplicate of what it holds is refused), so no server answer
     // is awaited and nothing below depends on one.
