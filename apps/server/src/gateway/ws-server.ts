@@ -574,7 +574,8 @@ export function attachWebSockets(
         (pathname.startsWith('/desktop-stream/') || pathname === '/desktop-stream/attach')
       ) {
         if (
-          !(isDesktopViewPath(pathname) && request.headers.get('origin') === 'null') && !isAllowedWsOrigin(
+          !(isDesktopViewPath(pathname) && request.headers.get('origin') === 'null') &&
+          !isAllowedWsOrigin(
             request.headers.get('origin'),
             request.headers.get('host'),
             deps.allowedOrigins,

@@ -52,19 +52,26 @@ function fixture(responseStatus = 200) {
   })
   const transport = new DesktopStreamTransport({
     service,
-    access: async () => cookies ? ({
-      mayDrive: async () => allowed,
-      maintain: async () => signedIn,
-      credentialId: 'device-1',
-    }) : undefined,
+    access: async () =>
+      cookies
+        ? {
+            mayDrive: async () => allowed,
+            maintain: async () => signedIn,
+            credentialId: 'device-1',
+          }
+        : undefined,
   })
   transports.push(transport)
   return {
     service,
     transport,
     actions,
-    loseBrowserCookie: () => { cookies = false },
-    move: () => { machine = asMachineId('another-machine') },
+    loseBrowserCookie: () => {
+      cookies = false
+    },
+    move: () => {
+      machine = asMachineId('another-machine')
+    },
     deny: () => {
       allowed = false
     },
@@ -144,10 +151,7 @@ describe('sandbox desktop media transport', () => {
   it('serves an authenticated empty-body reconnect probe without a Response body error', async () => {
     const f = fixture(204)
     const url = await view(f)
-    const response = await f.transport.http(
-      new Request(url),
-      url.pathname + 'api/websockets',
-    )
+    const response = await f.transport.http(new Request(url), url.pathname + 'api/websockets')
     expect(response.status).toBe(204)
     expect(await response.text()).toBe('')
   })
@@ -178,24 +182,16 @@ describe('sandbox desktop media transport', () => {
   it('serves allowed assets only after the session-person gate, with no shared cache', async () => {
     const f = fixture()
     const url = await view(f)
-    const asset = await f.transport.http(
-      new Request(url),
-      url.pathname + 'selkies-core.js',
-    )
+    const asset = await f.transport.http(new Request(url), url.pathname + 'selkies-core.js')
     expect(await asset.text()).toBe('/* video */')
     expect(asset.headers.get('cache-control')).toContain('no-store')
-    expect(
-      (await f.transport.http(new Request(url), url.pathname + 'api/tokens'))
-        .status,
-    ).toBe(404)
-    expect(
-      (await f.transport.http(new Request(url), url.pathname + '../secrets.js'))
-        .status,
-    ).toBe(404)
+    expect((await f.transport.http(new Request(url), url.pathname + 'api/tokens')).status).toBe(404)
+    expect((await f.transport.http(new Request(url), url.pathname + '../secrets.js')).status).toBe(
+      404,
+    )
     f.deny()
     expect(
-      (await f.transport.http(new Request(url), url.pathname + 'selkies-core.js'))
-        .status,
+      (await f.transport.http(new Request(url), url.pathname + 'selkies-core.js')).status,
     ).toBe(401)
     expect(f.actions).toHaveLength(1)
   })
@@ -204,9 +200,7 @@ describe('sandbox desktop media transport', () => {
     const f = fixture()
     f.deny()
     expect(
-      (
-        await f.transport.http(ownerRequest(), `/desktop-stream/session/${SESSION}/`)
-      ).status,
+      (await f.transport.http(ownerRequest(), `/desktop-stream/session/${SESSION}/`)).status,
     ).toBe(404)
     expect(f.actions).toHaveLength(0)
   })
@@ -215,13 +209,21 @@ describe('sandbox desktop media transport', () => {
     const f = fixture()
     const url = await view(f)
     f.loseBrowserCookie()
-    const response = await f.transport.http(new Request(url, { headers: { origin: 'null' } }), url.pathname)
+    const response = await f.transport.http(
+      new Request(url, { headers: { origin: 'null' } }),
+      url.pathname,
+    )
     expect(response.status).toBe(200)
     expect(response.headers.get('content-security-policy')).toContain('sandbox allow-scripts;')
     expect(response.headers.get('content-security-policy')).not.toContain('allow-same-origin')
     expect(response.headers.get('access-control-allow-origin')).toBe('*')
-    expect((await f.transport.http(ownerRequest(), `/desktop-stream/session/${SESSION}/`)).status).toBe(401)
-    expect((await f.transport.http(new Request(url), url.pathname.replace(SESSION, 'other-session'))).status).toBe(401)
+    expect(
+      (await f.transport.http(ownerRequest(), `/desktop-stream/session/${SESSION}/`)).status,
+    ).toBe(401)
+    expect(
+      (await f.transport.http(new Request(url), url.pathname.replace(SESSION, 'other-session')))
+        .status,
+    ).toBe(401)
   })
 
   it('expires an unused decoder grant instead of creating a durable viewing credential', async () => {

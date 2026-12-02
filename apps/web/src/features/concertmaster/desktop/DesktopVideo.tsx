@@ -32,8 +32,7 @@ export function DesktopVideo({
       deadline = setTimeout(expire, 12_000)
     }
     const messages = (event: MessageEvent) => {
-      if (event.source !== iframe.current?.contentWindow || event.origin !== 'null')
-        return
+      if (event.source !== iframe.current?.contentWindow || event.origin !== 'null') return
       if (event.data?.type !== 'podium-desktop-stream' || typeof event.data.live !== 'boolean')
         return
       live = event.data.live

@@ -42,7 +42,8 @@ interface ViewGrant {
 }
 
 const VIEW_PATH = /^\/desktop-stream\/view\/([A-Za-z0-9_-]{43})\/session\/([A-Za-z0-9_-]+)(\/.*)$/
-const canonical = (path: string) => path.replace(/^\/desktop-stream\/workspace\/[^/]+\//, '/desktop-stream/')
+const canonical = (path: string) =>
+  path.replace(/^\/desktop-stream\/workspace\/[^/]+\//, '/desktop-stream/')
 
 /** These requests prove a scoped media grant, never an ambient member cookie. */
 export const isDesktopViewPath = (path: string): boolean => VIEW_PATH.test(canonical(path))
@@ -64,7 +65,7 @@ export class DesktopStreamTransport {
   ) {}
 
   private async valid(pair: Pair): Promise<boolean> {
-    return !pair.closed && await this.validView(pair.grant)
+    return !pair.closed && (await this.validView(pair.grant))
   }
 
   private async validView(grant: ViewGrant): Promise<boolean> {
@@ -74,7 +75,9 @@ export class DesktopStreamTransport {
         const live = await this.deps.service.authorizeStream(grant.sessionId, grant.access.mayDrive)
         if (live.machineId === grant.machineId) return true
       }
-    } catch { /* the original owner, machine or session is no longer reachable */ }
+    } catch {
+      /* the original owner, machine or session is no longer reachable */
+    }
     this.revokeView(grant)
     return false
   }
@@ -87,7 +90,11 @@ export class DesktopStreamTransport {
 
   private expireView(grant: ViewGrant): void {
     clearTimeout(grant.expiry)
-    if (this.views.get(grant.token) !== grant || [...this.active].some((pair) => pair.grant === grant)) return
+    if (
+      this.views.get(grant.token) !== grant ||
+      [...this.active].some((pair) => pair.grant === grant)
+    )
+      return
     // Keep an interrupted decoder's grant briefly for its own reconnect.
     grant.expiry = setTimeout(() => this.revokeView(grant), 60_000)
     grant.expiry.unref?.()
@@ -246,10 +253,17 @@ export class DesktopStreamTransport {
         // All decoder requests carry this view-only grant from an opaque origin.
         const url = new URL(request.url)
         url.pathname = publicPath.replace('/session/', `/view/${token}/session/`)
-        return new Response(null, { status: 307, headers: {
-          location: url.pathname + url.search, 'cache-control': 'private, no-store', 'referrer-policy': 'no-referrer',
-        } })
-      } catch { return new Response('Not Found', { status: 404 }) }
+        return new Response(null, {
+          status: 307,
+          headers: {
+            location: url.pathname + url.search,
+            'cache-control': 'private, no-store',
+            'referrer-policy': 'no-referrer',
+          },
+        })
+      } catch {
+        return new Response('Not Found', { status: 404 })
+      }
     }
     const match = VIEW_PATH.exec(path)
     if (!match?.[1] || !match[2] || !match[3]) return new Response('Not Found', { status: 404 })
