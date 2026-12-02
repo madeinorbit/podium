@@ -79,6 +79,10 @@ export const SYSTEM_WRITE_ORIGINS = {
     what: "the effect runner: claiming a record, its stage and settlement, the deadline and retention sweeps, under the record's own causation",
     kind: 'server',
   },
+  'effects.session-interrupt': {
+    what: "a stop's settlement of its session.interrupt effect record, in the transaction that ended its machine command (POD-7675)",
+    kind: 'server',
+  },
   'effects.system': {
     what: 'an effect record the server itself asks for, with no caller (the janitor connect scan)',
     kind: 'server',

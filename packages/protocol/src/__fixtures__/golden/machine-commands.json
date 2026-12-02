@@ -194,6 +194,53 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"epoch\":1,\"id\":\"id\"}"
+    },
+    {
+      "schema": "SessionInterruptCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "waitMs": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"waitMs\":1}"
+    },
+    {
+      "schema": "SessionInterruptCommandBody",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "turn": "turn",
+        "waitMs": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"turn\":\"turn\",\"waitMs\":1}"
+    },
+    {
+      "schema": "SessionInterruptCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "ended": "already"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"ended\":\"already\"}"
+    },
+    {
+      "schema": "SessionInterruptCommandResult",
+      "variant": "full",
+      "wire": {
+        "ended": "already"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"ended\":\"already\"}"
     }
   ]
 }

@@ -210,6 +210,7 @@ export class MachineCommandRunner {
       commandId: command.id,
       partition: command.partition,
       signal,
+      repeated: command.state === 'running',
     }
     if (command.state === 'running') {
       await this.recover(command, kind, body, context)

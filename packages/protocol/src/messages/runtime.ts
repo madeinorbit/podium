@@ -957,20 +957,16 @@ export type RuntimeStageAttachmentRequestMessage = z.infer<
   typeof RuntimeStageAttachmentRequestMessage
 >
 
-/** server → daemon: REQUEST a fence. The fence itself only ever arrives as a
- *  provider-confirmed terminal event on the causal stream. */
+/**
+ * server → daemon: pull a daemon-held delivery back before it is typed (`cancelRowId`), without
+ * stopping any turn. Stopping a turn is the `session.interrupt` machine command (POD-7675); this
+ * frame stays until sends are redesigned.
+ */
 export const RuntimeInterruptRequestMessage = z.object({
   type: z.literal('runtimeInterruptRequest'),
-  cancelRowId: z.string().min(1).optional(),
+  cancelRowId: z.string().min(1),
   requestId: z.string(),
   sessionId: z.string().min(1).pipe(SessionIdField),
-  /**
-   * THE TURN THIS STOP IS FOR (POD-6397): the `turnStartedAt` of the agent
-   * state the person saw. The daemon, which owns the marker, stops only that
-   * turn and answers `turn_ended` when it is over. Absent (and on a daemon from
-   * before it, which drops the key) the stop is for whatever turn runs.
-   */
-  turn: z.string().min(1).max(64).optional(),
 })
 export type RuntimeInterruptRequestMessage = z.infer<typeof RuntimeInterruptRequestMessage>
 

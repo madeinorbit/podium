@@ -26,7 +26,7 @@ import { createDaemonHostRuntime } from './host-runtime'
 import { bootstrapDaemonInstance } from './instance-bootstrap'
 import { importLegacyReportFiles } from './legacy-report-files'
 import { plainRemoteServerWarning } from './link-warning'
-import { MachineCommandRunner, machineCommandKinds } from './machine-commands'
+import { createCommandKinds, MachineCommandRunner, machineCommandKinds } from './machine-commands'
 import { MachineReportSender } from './machine-reports'
 import type { PortableStateControl } from './portable-state-fence'
 import { createQueueDrainOutbox } from './queue-drain-outbox'
@@ -208,9 +208,12 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   })
   // MACHINE COMMANDS (POD-7688): held in the daemon database and run once; their started and
   // result reports are machine reports.
+  // This daemon's kinds: the host registers the ones that need its sessions (POD-7675); the rest
+  // come from module load.
+  const commandKinds = createCommandKinds(machineCommandKinds)
   const machineCommands = new MachineCommandRunner({
     store: openMachineCommandStore(reportStore.db, reportStore),
-    kinds: machineCommandKinds,
+    kinds: commandKinds,
     databaseId,
     send: (message) => connection?.send(message),
     linked: () => connection?.acceptsMachineCommands() ?? false,
@@ -248,6 +251,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     retryHandshake: () => connection?.retryHandshake(),
     machineSettings,
     machineCommands,
+    machineCommandKinds: commandKinds,
     agentState,
     machineReports,
     observationCheckpoints: openObservationCheckpointStore(reportStore.db, reportStore),

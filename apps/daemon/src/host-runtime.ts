@@ -180,6 +180,7 @@ import { HarnessInstalls } from './installs/service'
 import { HarnessUpdater } from './installs/updater'
 import type { DaemonInstanceBootstrap } from './instance-bootstrap'
 import { dumpLoopTotals, reportLongTick, startLoopAttribution } from './loop-attribution'
+import type { CommandKinds } from './machine-commands/kinds'
 import type { MachineCommandRunner } from './machine-commands/runner'
 import type { MachineReportSender } from './machine-reports'
 import {
@@ -210,6 +211,7 @@ import { createClientTerminalsFor } from './runtime/opencode-attach'
 import { createScopeMonitor } from './runtime/scope-monitor'
 import { beginServerDriverReap, type ServerReapIo } from './runtime/server-reap'
 import { SERVER_GRACEFUL_EXIT_MS } from './runtime/server-teardown-budget'
+import { sessionInterruptCommand } from './runtime/session-interrupt-command'
 import {
   codexAppServerVersionProbe,
   grokAcpVersionProbe,
@@ -409,6 +411,11 @@ export async function createDaemonHostRuntime(args: {
   machineSettings?: import('./settings').DaemonSettings
   /** The machine-command runner (POD-7688), built over the daemon database. */
   machineCommands?: MachineCommandRunner
+  /**
+   * The kinds that runner runs: the host registers the ones that need its sessions on them
+   * (`session.interrupt`, POD-7675).
+   */
+  machineCommandKinds?: CommandKinds
   /** The one owner of each session's agent state (POD-7682). */
   agentState?: AgentStateOwner
   /** The one sender of machine reports (POD-7725). */
@@ -1379,6 +1386,18 @@ export async function createDaemonHostRuntime(args: {
   // Close the late-bound observer loop: observer setup from here on reads the
   // session's one TerminalScreen model.
   daemonCtx = ctx
+  // Stopping a turn is a machine command this daemon judges and waits for (POD-7675).
+  const agentStateOwner = args.agentState
+  if (args.machineCommandKinds && agentStateOwner) {
+    args.machineCommandKinds.register(
+      'session.interrupt',
+      sessionInterruptCommand({
+        handle: (sessionId) => ctx.agentRuntime?.handleFor(sessionId),
+        state: (sessionId) => agentStateOwner.current(sessionId),
+        onStateChange: (listener) => agentStateOwner.onChange(listener),
+      }),
+    )
+  }
   // The Podium home of each harness (managed installs §4.3): filled from the
   // person's own folder, read through the account the daemon manages.
   podiumHomes = new PodiumHomes({

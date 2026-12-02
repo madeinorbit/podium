@@ -34,12 +34,44 @@ import { z } from 'zod'
 export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
 
 /**
- * Every kind of machine command, a fixed list. It holds no production kind yet: the features
- * that move onto machine commands (stopping a turn, retiring a closed issue, a session's desired
- * state) add theirs. `test.probe` is the one kind the tests register on both sides.
+ * Every kind of machine command, a fixed list; new kinds are appended. `test.probe` is the one
+ * kind the tests register on both sides; `session.interrupt` stops an agent's turn (POD-7675).
  */
-export const MACHINE_COMMAND_KINDS = ['test.probe'] as const
+export const MACHINE_COMMAND_KINDS = ['test.probe', 'session.interrupt'] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
+
+/**
+ * THE BODY OF A `session.interrupt` COMMAND (POD-7675; ADR 15 D2, D5): stop the turn `turn` of
+ * the session and wait up to `waitMs` for it to end. `turn` is the `turnStartedAt` of the agent
+ * state the person saw; absent, the stop is for whatever turn runs. `waitMs` is sent by the
+ * server so both sides use one number. The partition is the session.
+ */
+export const SessionInterruptCommandBody = z.object({
+  sessionId: z.string().min(1).max(512),
+  turn: z.string().min(1).max(64).optional(),
+  waitMs: z
+    .number()
+    .int()
+    .positive()
+    .max(10 * 60_000),
+})
+export type SessionInterruptCommandBody = z.infer<typeof SessionInterruptCommandBody>
+
+/**
+ * How a `session.interrupt` command ended, as the daemon judged it with its own agent state:
+ * - `already`: the named turn was over; nothing was sent to the agent (`succeeded`);
+ * - `stopped`: the stop was asked for and the turn ended, or the session's process is gone
+ *   (`succeeded`);
+ * - `refused`: the driver refused, or nothing runs; `reason` is the driver's (`failed`);
+ * - `deadline`: the turn still ran when the wait ran out (`failed`).
+ */
+export const SESSION_INTERRUPT_RESULTS = ['already', 'stopped', 'refused', 'deadline'] as const
+export type SessionInterruptResultKind = (typeof SESSION_INTERRUPT_RESULTS)[number]
+
+export const SessionInterruptCommandResult = z.object({
+  ended: z.enum(SESSION_INTERRUPT_RESULTS),
+})
+export type SessionInterruptCommandResult = z.infer<typeof SessionInterruptCommandResult>
 
 /** The largest body and the largest result, in bytes of their JSON text. */
 export const MACHINE_COMMAND_JSON_MAX_BYTES = 64 * 1024

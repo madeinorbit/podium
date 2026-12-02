@@ -56,7 +56,7 @@ const retirements = (daemon: ControlMessage[], sessionId: SessionId) =>
  *
  * A queued send leaves as ONE `runtimeDurableSendRequest` keyed by the queue
  * row (`rowId` = `turnId`, 99ef2c33b); a when-ready send (continue) as a
- * `runtimeSendRequest`; a stop as a `runtimeInterruptRequest`; an answer as a
+ * `runtimeSendRequest`; a stop as a `session.interrupt` machine command (POD-7675); an answer as a
  * `runtimeAnswerRequest`. Custody is the `runtimeSendResult`; only the
  * driver's `delivery` runtime event settles a durable row (4bd403fed).
  */
@@ -73,8 +73,10 @@ const runtimeSends = (daemon: ControlMessage[], sessionId: SessionId) =>
   )
 const interruptRequests = (daemon: ControlMessage[], sessionId: SessionId) =>
   daemon.filter(
-    (m): m is Extract<ControlMessage, { type: 'runtimeInterruptRequest' }> =>
-      m.type === 'runtimeInterruptRequest' && m.sessionId === sessionId,
+    (m): m is Extract<ControlMessage, { type: 'machineCommand' }> =>
+      m.type === 'machineCommand' &&
+      m.kind === 'session.interrupt' &&
+      (m.body as { sessionId?: string }).sessionId === sessionId,
   )
 type AnswerRequest = Extract<ControlMessage, { type: 'runtimeAnswerRequest' }>
 const answerRequests = (daemon: ControlMessage[]): AnswerRequest[] =>
@@ -96,7 +98,7 @@ async function durableSendsOnceHandedOn(
 }
 
 async function nextInterruptRequest(o: Oracle, sessionId: SessionId) {
-  await waitFor(() => interruptRequests(o.daemon, sessionId).length > 0, 'the interrupt request')
+  await waitFor(() => interruptRequests(o.daemon, sessionId).length > 0, 'the stop command')
   // biome-ignore lint/style/noNonNullAssertion: waited for above.
   return interruptRequests(o.daemon, sessionId).at(-1)!
 }
@@ -775,32 +777,32 @@ describe('oracle: sendText / resumeAndSend', () => {
    * keyed by the queue row (`rowId` = `turnId`, 99ef2c33b), handed on at once
    * (the server never holds a message on its view of the agent, cfb9924a7) and
    * settled only by the driver's `delivery` runtime event (4bd403fed). An
-   * agent's interrupt is a `runtimeInterruptRequest` to its driver, which owns
-   * the abort key and the idle guard (fdc7bad1e: no server phase gate).
+   * agent's interrupt is a `session.interrupt` machine command its daemon runs
+   * through the driver, which owns the abort key and the idle guard (fdc7bad1e:
+   * no server phase gate; POD-7675).
    *
    * WHAT IS STILL PINNED, AND WHERE. The origin stamp ('controller', operator
    * via the substrate, never 'human') rides the durable send's `origin`. A
    * plain SHELL (POD-4278) still gets raw PTY bytes, so each PTY claim is kept
    * on a shell session byte-for-byte, beside the agent's contract claim.
    */
-  it(`${MUST_NOT_CHANGE}: interrupt of an agent hands the stop to its driver — one interrupt request, no PTY bytes, 'protocol' once accepted`, async () => {
+  it(`${MUST_NOT_CHANGE}: interrupt of an agent hands the stop to its machine — one stop command, no PTY bytes, 'protocol' once stopped`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
     await goLive(o, sessionId, 'working')
     o.daemon.length = 0
 
     const answer = o.call.sessions.interrupt({ sessionId })
-    const request = await nextInterruptRequest(o, sessionId)
-    // A bare stop: no queued row to cancel rides along.
-    expect(request.cancelRowId).toBeUndefined()
-    await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-      type: 'runtimeLifecycleResult',
-      requestId: request.requestId,
-      sessionId,
-      result: { ok: true },
+    const command = await nextInterruptRequest(o, sessionId)
+    // A bare stop: no turn named, the daemon takes the turn running when it asks.
+    expect((command.body as { turn?: string }).turn).toBeUndefined()
+    await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'machineCommandResult', {
+      epoch: command.epoch,
+      id: command.id,
+      state: 'succeeded',
+      result: { ended: 'stopped' },
     })
 
-    // `requested`, not `stopped` (POD-2792): the driver took the request.
     expect(await answer).toEqual({ ok: true, requested: 'protocol' })
     expect(interruptRequests(o.daemon, sessionId)).toHaveLength(1)
     // No replacement text, and nothing typed: the abort key is the driver's.

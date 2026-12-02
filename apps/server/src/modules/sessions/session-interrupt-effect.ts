@@ -1,72 +1,83 @@
 /**
- * INTERRUPT NAMES THE TURN IT IS FOR (POD-6397, ADR 12 D5 E2 / O2).
+ * STOP IS ONE MACHINE COMMAND, AND THE RECORD ENDS WITH IT (POD-6397, POD-7675; ADR 15 D2, D5).
  *
- * Pressing Stop is an effect record of kind `session.interrupt`, its target the
- * session, its input the turn the person saw running (`turn`: the session's
- * `agentState.turnStartedAt`). It ends when THAT turn ends, so every device
- * shows "Interrupting…" until the agent has actually stopped, and a Stop that
- * arrives late never stops the next turn:
+ * Pressing Stop is an effect record of kind `session.interrupt`, its target the session, its
+ * input the turn the person saw running (`turn`: the session's `agentState.turnStartedAt`).
+ * Every device shows "Interrupting…" until the record ends.
  *
- *  - IT ALWAYS ASKS, carrying the turn. The DAEMON owns the turn marker and is
- *    the only judge of agent state, so it alone says whether that turn is over:
- *    over, it stops nothing and answers `turn_ended`, recorded as `succeeded`
- *    with `ended: 'already'`. The server never skips the request on its own
- *    stored copy of the state. A daemon from before the marker drops the turn
- *    and stops whatever turn runs, as the old route did.
- *  - ASKED, it waits for the turn to end (as the daemon reports it): `succeeded`.
- *    A named turn pulls back only a send it names: the head of the queue may be
- *    the next turn's message.
- *  - A REFUSED request is `failed` with the driver's own reason.
- *  - PAST ITS DEADLINE ({@link SESSION_INTERRUPT_DEADLINE_MS} from the press,
- *    the record's own `deadline`, so every device knows when it comes) the turn
- *    still runs: `failed` with code `deadline`, and the app offers Kill
- *    (POD-6356's desired `stopped` with `force`). A Stop the server could not
- *    even start by then expires unrun, which the app reads the same way.
- *  - A shell has no turns to observe: the keystroke is the whole effect.
- *  - RECOVER (the server stopped while it waited): the turn ended → `succeeded`;
- *    it still runs → `failed`. Saying so is safe: asking again is harmless.
+ * FOR AN AGENT the run does the server's part and hands the rest to the machine:
+ *  - it pulls a queued send back first, as before (`retractForInterrupt`), and says so on the
+ *    record's stage, so whichever process ends the record knows;
+ *  - it creates the `session.interrupt` machine command (`interrupt-command.ts`), naming the
+ *    session, the turn and how long the daemon waits ({@link SESSION_INTERRUPT_DEADLINE_MS}).
+ *    The daemon owns the turn marker and the agent state: it judges, asks the driver, waits on
+ *    its own state and reports one result;
+ *  - the record ends when the command ends, in the transaction that ended it, on whichever
+ *    server process received the result (`onCommandEnded`): `already` → succeeded with
+ *    `ended: 'already'`; `stopped` → succeeded with `ended: 'stopped'`; `refused` → failed with
+ *    code `refused` and the driver's reason; `deadline` → failed with code `deadline`; a command
+ *    the machine did not take in time (expired) → failed with code `unreachable`. A stop that
+ *    pulled a queued send back and is then refused, finds its turn over, or cannot reach the
+ *    machine still completed: succeeded with `requested: 'retraction'`.
+ *  - THE ONE TIMER LEFT ON THE SERVER is the last bound for the person: no result
+ *    {@link SESSION_INTERRUPT_GRACE_MS} after the record's deadline, and the record fails with
+ *    code `deadline` and the command is cancelled. It reads nothing about the session.
  *
- * WAITING. The run subscribes to the session's state changes and exits BEFORE
- * it sends the stop, so an end that commits in between is not missed, and
- * re-reads the session on a slow tick in case a state sink does not publish.
- * What it reads is the daemon's report, marker included; it only records.
+ * A SHELL has no turns: the keystroke is the whole effect, as before.
+ *
+ * RECOVER (the server stopped while it waited) reads the command: ended → its outcome; not ended
+ * → wait for its end under the same last bound. It reads nothing about the session.
  */
 
+import { createLogger, describeError } from '@podium/logger'
 import {
   actorAgent,
   actorSystem,
   actorUser,
   asAgentIdentityId,
+  type EffectStatus,
   type EffectTarget,
-  hasTurnEnded,
   SESSION_INTERRUPT_KIND,
   type SessionId,
-  type SessionMeta,
   type UserId,
 } from '@podium/model'
 import { asDelegationRef } from '@podium/protocol'
+import { isMachineCommandEnded } from '@podium/protocol/daemon'
+import type { LedgerWriter } from '@podium/sync'
 import { z } from 'zod'
 import type { CommandPrincipal } from '../../command-principal'
 import type { RegistryModules } from '../../relay'
+import type { SessionStore } from '../../store'
 import type { EffectRow } from '../../store/effects'
+import { withWriteProvenance } from '../../write-provenance'
 import type { EffectExecutor, EffectOutcome, EffectRunContext } from '../effects/registry'
+import {
+  cancelMachineCommand,
+  getMachineCommand,
+  type MachineCommandView,
+  onCommandEnded,
+} from '../machine-commands'
 import { NO_TARGET } from '../sync-write/registry'
 import { sessionCommandCtx } from './command-ctx'
-import type { InboxPrincipalReference, InterruptOutcome } from './inbox'
-import { isRunningStatus } from './session-record'
+import type { InboxPrincipalReference } from './inbox'
+import {
+  effectIdOfInterruptCommand,
+  interruptCommandIdFor,
+  interruptResultOf,
+  SESSION_INTERRUPT_DEADLINE_MS,
+} from './interrupt-command'
 
 export {
   interruptThroughEffect,
   NO_TURN_RUNNING,
   SESSION_INTERRUPT_WAIT_MS,
 } from './interrupt-submit'
-export { SESSION_INTERRUPT_KIND }
+export { SESSION_INTERRUPT_DEADLINE_MS, SESSION_INTERRUPT_KIND }
 
-/** How long after the press the named turn has to end; then the app offers Kill. */
-export const SESSION_INTERRUPT_DEADLINE_MS = 30_000
+const log = createLogger('server:session-interrupt')
 
-/** How often a wait re-reads the session besides its state events. */
-const RECHECK_MS = 1_000
+/** How long after the record's deadline the server gives up on a result. */
+export const SESSION_INTERRUPT_GRACE_MS = 5_000
 
 export const SessionInterruptInput = z.object({
   /** The turn the person saw (`agentState.turnStartedAt`); absent: the one running now. */
@@ -80,181 +91,282 @@ export interface SessionInterruptEffectDeps {
   modules(): RegistryModules
   /** The server's clock, which the record's deadline is on. */
   now(): number
-  recheckMs?: number
+  /** The workspace's store: its effect records and machine commands. */
+  store: SessionStore
+  /** The writer a stop's record is settled with when its command ends on this process. */
+  writer: Pick<LedgerWriter, 'commit'>
+  /** The last bound past the record's deadline; tests shorten it. */
+  graceMs?: number
 }
 
 /** The ways an interrupt can end, as its record's `result.ended`. */
 export type InterruptEnded = 'already' | 'stopped' | 'requested'
 
-/** The delivery the stop took, kept in process for the old route (bounded). */
-const RECENT_REQUESTS = 256
+/** What the record's stage says while the command runs: the stop pulled a send back. */
+const RETRACTED = { requested: 'retraction' } as const
 
-export interface SessionInterruptsHandle {
-  /**
-   * How the stop of an interrupt this process runs was delivered, once it was
-   * asked for: the old route answers then, not when the turn ends. Never
-   * resolves for a run that sent nothing (its record settles instead).
-   */
-  requested(effectId: string): Promise<InterruptOutcome>
+const retractedOf = (record: Pick<EffectRow, 'result'>): boolean =>
+  (record.result as { requested?: unknown } | null | undefined)?.requested === 'retraction'
+
+const retractionDone: EffectOutcome = {
+  status: 'succeeded',
+  result: { ended: 'requested', requested: 'retraction' },
 }
 
-export function registerSessionInterruptEffect(
-  deps: SessionInterruptEffectDeps,
-): SessionInterruptsHandle {
+const failed = (code: string, message: string): EffectOutcome => ({
+  status: 'failed',
+  error: { code, message },
+})
+
+const UNREACHABLE =
+  'The machine could not be reached in time, so the stop was not delivered; it will not be delivered later.'
+
+/**
+ * How a stop's record ends for its command's end. `undefined`: the command has not ended, or it
+ * was cancelled by the last bound (whoever cancelled it ends the record).
+ */
+export function interruptOutcomeOf(
+  command: Pick<MachineCommandView, 'state' | 'reason' | 'result'>,
+  record: Pick<EffectRow, 'result' | 'cancelRequested'>,
+): EffectOutcome | undefined {
+  const retracted = retractedOf(record)
+  const judged = interruptResultOf(command)
+  switch (command.state) {
+    case 'succeeded':
+      if (judged === 'already') {
+        return retracted ? retractionDone : { status: 'succeeded', result: { ended: 'already' } }
+      }
+      return { status: 'succeeded', result: { ended: 'stopped', requested: 'protocol' } }
+    case 'failed':
+      if (judged === 'deadline') {
+        return failed('deadline', command.reason ?? 'The agent did not stop in time.')
+      }
+      if (retracted) return retractionDone
+      return failed('refused', command.reason ?? 'The machine refused the stop.')
+    case 'skipped':
+      return retracted ? retractionDone : failed('refused', command.reason ?? 'skipped')
+    case 'expired':
+      return retracted ? retractionDone : failed('unreachable', UNREACHABLE)
+    case 'unknown':
+      return {
+        status: 'unknown',
+        error: {
+          code: 'lost',
+          message: `The machine lost the stop (${command.reason ?? 'unknown'}); it may or may not have happened.`,
+        },
+      }
+    case 'cancelled':
+      return record.cancelRequested ? { status: 'cancelled' } : undefined
+    default:
+      return undefined
+  }
+}
+
+/** The outcome a settled record already holds, for a run that finds it ended. */
+function outcomeOfRow(row: EffectRow): EffectOutcome {
+  switch (row.status) {
+    case 'succeeded':
+      return { status: 'succeeded', ...(row.result != null ? { result: row.result } : {}) }
+    case 'failed':
+      return {
+        status: 'failed',
+        error: row.error ?? { code: 'failed', message: 'failed' },
+        ...(row.result != null ? { result: row.result } : {}),
+      }
+    case 'cancelled':
+      return { status: 'cancelled' }
+    default:
+      return { status: 'unknown', ...(row.error ? { error: row.error } : {}) }
+  }
+}
+
+const isOpen = (row: EffectRow): boolean => row.status === 'pending' || row.status === 'running'
+
+/** Every store this process serves stops for, with what ends their records. */
+const settlers = new WeakMap<
+  SessionStore,
+  (command: MachineCommandView, effectId: string) => Promise<void>
+>()
+
+// The record ends when its command ends, in the transaction that ended it (POD-7675).
+onCommandEnded('session.interrupt', async (command, store) => {
+  const effectId = effectIdOfInterruptCommand(command.id)
+  if (effectId === undefined) return
+  await settlers.get(store)?.(command, effectId)
+})
+
+export function registerSessionInterruptEffect(deps: SessionInterruptEffectDeps): void {
   const effects = deps.modules().effects
   if (effects === undefined) throw new Error('session interrupt: no effects module')
-  const recheckMs = deps.recheckMs ?? RECHECK_MS
-  const requests = new Map<string, InterruptOutcome>()
-  const waiters = new Map<string, Set<(outcome: InterruptOutcome) => void>>()
-  const remember = (id: string, outcome: InterruptOutcome) => {
-    requests.set(id, outcome)
-    if (requests.size > RECENT_REQUESTS) {
-      const oldest = requests.keys().next().value
-      if (oldest !== undefined) requests.delete(oldest)
-    }
-    for (const resolve of waiters.get(id) ?? []) resolve(outcome)
-    waiters.delete(id)
-  }
-  const requested = (id: string): Promise<InterruptOutcome> => {
-    const known = requests.get(id)
-    if (known !== undefined) return Promise.resolve(known)
-    return new Promise((resolve) => {
-      const set = waiters.get(id) ?? new Set()
-      waiters.set(id, set)
-      set.add(resolve)
+  const { store } = deps
+  const graceMs = deps.graceMs ?? SESSION_INTERRUPT_GRACE_MS
+
+  const settle = async (id: string, outcome: EffectOutcome): Promise<void> => {
+    if (outcome.status === 'running') return
+    const settlement =
+      outcome.status === 'succeeded'
+        ? outcome.result === undefined
+          ? {}
+          : { result: outcome.result }
+        : outcome.status === 'failed' || outcome.status === 'unknown'
+          ? outcome.error === undefined
+            ? {}
+            : { error: outcome.error }
+          : {}
+    await withWriteProvenance({ causationId: id }, async () => {
+      await deps.writer.commit({
+        write: async (scope) =>
+          await store.effects.settle(
+            scope,
+            id,
+            outcome.status as EffectStatus,
+            settlement,
+            deps.now(),
+          ),
+      })
     })
   }
 
-  const read = async (sessionId: SessionId): Promise<SessionMeta | undefined> =>
-    await deps.modules().sessions.sessionById(sessionId)
+  settlers.set(store, async (command, effectId) => {
+    try {
+      const record = await store.effects.get(effectId)
+      if (record === undefined || record.status !== 'running') return
+      const outcome = interruptOutcomeOf(command, record)
+      if (outcome !== undefined) await settle(effectId, outcome)
+    } catch (error) {
+      // The command still ends; the record's last bound ends the record.
+      log.warn('a stop could not end its record', { effectId, err: describeError(error) })
+    }
+  })
 
   /**
-   * Has the named turn ended, as the server sees the session now? A session
-   * that has reported no state yet cannot say: not ended.
+   * The record once it has ended (on this process or any other: each commit's wake-up re-reads
+   * it), or `undefined` at `until` (the server's clock) or on abort.
    */
-  const ended = (session: SessionMeta | undefined, turn: string | undefined): boolean => {
-    if (session === undefined || !isRunningStatus(session.status)) return true
-    return session.agentState !== undefined && hasTurnEnded(session.agentState, turn)
-  }
-
-  /**
-   * Resolves `true` once the named turn has ended, `false` at `deadlineAt` (on
-   * the server's clock) or on cancel. Subscribed at once: call it BEFORE the
-   * stop is sent.
-   */
-  const watchTurnEnd = (
-    sessionId: SessionId,
-    turn: string | undefined,
-    deadlineAt: number,
+  const awaitRecordEnd = (
+    id: string,
+    until: number,
     signal: AbortSignal,
-  ) => {
-    const { bus } = deps.modules()
-    let settle: (value: boolean) => void = () => undefined
-    const done = new Promise<boolean>((resolve) => {
-      settle = resolve
-    })
-    const check = () => {
-      if (deps.now() >= deadlineAt) return settle(false)
-      void read(sessionId).then(
-        (session) => {
-          if (ended(session, turn)) settle(true)
-        },
-        () => undefined,
-      )
-    }
-    const offState = bus.on('session.stateChanged', (event) => {
-      if (event.sessionId !== sessionId) return
-      if (hasTurnEnded(event.next, turn)) settle(true)
-      else check()
-    })
-    const offExit = bus.on('session.exited', (event) => {
-      if (event.sessionId === sessionId) settle(true)
-    })
-    const tick = setInterval(check, recheckMs)
-    tick.unref?.()
-    const onAbort = () => settle(false)
-    signal.addEventListener('abort', onAbort, { once: true })
-    return {
-      ended: async (): Promise<boolean> => {
-        const timer = setTimeout(() => settle(false), Math.max(0, deadlineAt - deps.now()))
-        timer.unref?.()
-        try {
-          return await done
-        } finally {
-          clearTimeout(timer)
-        }
-      },
-      dispose: () => {
-        offState()
-        offExit()
-        clearInterval(tick)
+  ): Promise<EffectRow | undefined> =>
+    new Promise((resolve) => {
+      let done = false
+      let reading = false
+      let again = false
+      const finish = (row: EffectRow | undefined) => {
+        if (done) return
+        done = true
+        offCommitted()
+        offWake()
+        clearTimeout(timer)
         signal.removeEventListener('abort', onAbort)
-        settle(false)
-      },
-    }
-  }
-
-  /**
-   * The run cannot wait any longer (the server stopped): the turn ended →
-   * `succeeded`; it still runs → `failed`, which is safe to say because asking
-   * again is harmless.
-   */
-  const settleNow = async (ctx: EffectRunContext<SessionInterruptInput>): Promise<EffectOutcome> =>
-    ended(await read(ctx.record.target.id as SessionId), ctx.input.turn)
-      ? { status: 'succeeded', result: { ended: 'stopped' } }
-      : {
-          status: 'failed',
-          error: {
-            code: 'interrupted',
-            message:
-              'The server restarted while waiting for the agent to stop; it is still working.',
-          },
+        resolve(row)
+      }
+      const check = () => {
+        if (done) return
+        if (reading) {
+          again = true
+          return
         }
+        reading = true
+        void store.effects.get(id).then(
+          (row) => {
+            reading = false
+            if (row !== undefined && !isOpen(row)) finish(row)
+            else if (again) {
+              again = false
+              check()
+            }
+          },
+          () => {
+            reading = false
+          },
+        )
+      }
+      const offCommitted = store.effects.onCommitted((rows) => {
+        for (const row of rows) if (row.id === id && !isOpen(row)) finish(row)
+      })
+      const offWake = store.database.wakeUps.subscribe(store.workspaceId, check)
+      const timer = setTimeout(() => finish(undefined), Math.max(0, until - deps.now()))
+      timer.unref?.()
+      const onAbort = () => finish(undefined)
+      signal.addEventListener('abort', onAbort, { once: true })
+      if (signal.aborted) onAbort()
+      check()
+    })
+
+  /** Wait for the command's end under the record's last bound; then cancel and say so. */
+  const waitForEnd = async (
+    ctx: EffectRunContext<SessionInterruptInput>,
+  ): Promise<EffectOutcome> => {
+    const { record } = ctx
+    const commandId = interruptCommandIdFor(record.id)
+    const deadlineAt = record.deadlineAt ?? record.createdAt + SESSION_INTERRUPT_DEADLINE_MS
+    const ended = await awaitRecordEnd(record.id, deadlineAt + graceMs, ctx.signal)
+    if (ended !== undefined) return outcomeOfRow(ended)
+    // This process is stopping: the record stays running, and recovery waits on elsewhere.
+    if (ctx.stopped.aborted) return { status: 'running' }
+    const command = await getMachineCommand(store, commandId)
+    if (command !== undefined && isMachineCommandEnded(command.state)) {
+      const fresh = (await store.effects.get(record.id)) ?? record
+      const outcome = interruptOutcomeOf(command, fresh)
+      if (outcome !== undefined) return outcome
+    }
+    if (ctx.signal.aborted && (await ctx.cancelRequested())) {
+      // A person's cancel: the command stops, and its end ends the record.
+      await cancelMachineCommand(store, commandId)
+      return { status: 'cancelled' }
+    }
+    // The last bound: no result in time.
+    await cancelMachineCommand(store, commandId)
+    const seconds = Math.round((deadlineAt - record.createdAt) / 1000)
+    return failed('deadline', `The agent did not stop within ${seconds} s.`)
+  }
 
   const run = async (ctx: EffectRunContext<SessionInterruptInput>): Promise<EffectOutcome> => {
     const sessionId = ctx.record.target.id as SessionId
     const { turn, messageId } = ctx.input
-    const before = await read(sessionId)
-    // A shell has no observed turns: the keystroke (or the retraction) is all.
-    const observable = before?.agentKind !== 'shell'
-    const deadlineAt = ctx.record.deadlineAt ?? deps.now() + SESSION_INTERRUPT_DEADLINE_MS
-    const watch = watchTurnEnd(sessionId, turn, deadlineAt, ctx.signal)
-    try {
-      const outcome = await deps.modules().sessions.interruptTurn({
+    const sessions = deps.modules().sessions
+    const session = await sessions.sessionById(sessionId)
+    // A shell has no turns: the keystroke (or the retraction) is all.
+    if (session === undefined || session.agentKind === 'shell') {
+      const outcome = await sessions.interruptTurn({
         sessionId,
         ...(messageId ? { sourceMessageId: messageId } : {}),
-        ...(turn !== undefined ? { turn } : {}),
         principal: inboxPrincipalOf(ctx.record),
       })
-      remember(ctx.record.id, outcome)
-      if (!outcome.ok) {
-        // The daemon's word: the named turn was over, nothing was stopped.
-        if (outcome.turnEnded) return alreadyEnded()
-        return {
-          status: 'failed',
-          error: { code: 'refused', message: outcome.reason },
-        }
-      }
-      // Pulling a send back stopped nothing that runs; a shell shows no turn.
-      if (!observable || outcome.requested === 'retraction') {
-        return { status: 'succeeded', result: { ended: 'requested', requested: outcome.requested } }
-      }
-      await ctx.stage('interrupting')
-      if (await watch.ended()) {
-        return { status: 'succeeded', result: { ended: 'stopped', requested: outcome.requested } }
-      }
-      if (ctx.signal.aborted) {
-        // Aborted by a cancel, or by the server stopping: then say what is true.
-        return (await ctx.cancelRequested()) ? { status: 'cancelled' } : await settleNow(ctx)
-      }
-      const seconds = Math.round((deadlineAt - ctx.record.createdAt) / 1000)
-      return {
-        status: 'failed',
-        error: { code: 'deadline', message: `The agent did not stop within ${seconds} s.` },
-      }
-    } finally {
-      watch.dispose()
+      if (!outcome.ok) return failed('refused', outcome.reason)
+      return { status: 'succeeded', result: { ended: 'requested', requested: outcome.requested } }
     }
+    const inbox = sessions.inbox
+    const retracted = await inbox.retractForInterrupt({
+      sessionId,
+      ...(messageId ? { sourceMessageId: messageId } : {}),
+      ...(turn !== undefined ? { turn } : {}),
+    })
+    // Said on the record BEFORE the command exists, so the process that ends it knows.
+    await ctx.stage('interrupting', retracted ? RETRACTED : undefined)
+    const made = await inbox.requestInterruptCommand(sessionId, {
+      ...(turn !== undefined ? { turn } : {}),
+      commandId: interruptCommandIdFor(ctx.record.id),
+      ...(ctx.record.createdBy !== null ? { onBehalfOf: ctx.record.createdBy as UserId } : {}),
+    })
+    if (!('ok' in made)) {
+      if (retracted) return retractionDone
+      return failed('refused', inbox.interruptRefusalReason(session.agentKind, made))
+    }
+    return await waitForEnd(ctx)
+  }
+
+  const recover = async (ctx: EffectRunContext<SessionInterruptInput>): Promise<EffectOutcome> => {
+    const command = await getMachineCommand(store, interruptCommandIdFor(ctx.record.id))
+    if (command === undefined) {
+      return failed('interrupted', 'The server restarted before the stop reached the machine.')
+    }
+    if (isMachineCommandEnded(command.state)) {
+      const outcome = interruptOutcomeOf(command, ctx.record)
+      if (outcome !== undefined) return outcome
+    }
+    return await waitForEnd(ctx)
   }
 
   const executor: EffectExecutor<SessionInterruptInput> = {
@@ -273,14 +385,10 @@ export function registerSessionInterruptEffect(
       }
     },
     run,
-    recover: settleNow,
+    recover,
   }
   effects.executors.register(executor)
-
-  return { requested }
 }
-
-const alreadyEnded = (): EffectOutcome => ({ status: 'succeeded', result: { ended: 'already' } })
 
 /** Who pressed Stop, as the inbox attributes the keystroke it may type. */
 function inboxPrincipalOf(record: EffectRow): InboxPrincipalReference {

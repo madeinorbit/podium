@@ -67,14 +67,17 @@ export type CoreSessionRowOp =
   | { op: 'read'; sessionId: string }
 
 /**
- * A session operation a test runs inside a Core (POD-7682): create a session on a machine, or read
- * what the Core's database holds for it (its agent state and its observer lease copy).
+ * A session operation a test runs inside a Core (POD-7682): create a session on a machine, read
+ * what the Core's database holds for it (its agent state and its observer lease copy), or read an
+ * effect record (POD-7675).
  */
 export type CoreSessionOp =
   | { op: 'create'; machineId: string; agentKind: string }
   | { op: 'read'; sessionId: string }
   /** This process's machine report counters (POD-7725). */
   | { op: 'reportCounters' }
+  /** An effect record as the Core's database holds it (POD-7675), or null. */
+  | { op: 'effect'; effectId: string }
 
 export type CoreTestCommand =
   | { type: 'setWakeUpsDropped'; id: number; dropped: boolean }

@@ -48,6 +48,7 @@ import {
   SessionInbox,
   SYSTEM_INBOX_PRINCIPAL,
 } from './inbox'
+import { createInterruptCommand } from './interrupt-command'
 import { credentialNamedBy, SessionLaunchConfig } from './launch-config'
 import type { SessionLifecycle, SessionLifecycleDeps } from './lifecycle'
 import type { Session, SessionDurableState } from './session'
@@ -873,8 +874,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       })
       return chatUploadStageAnswer(attachment, staged)
     },
-    // Stop follows the same contract delivery route, including headed sessions.
-    contractInterrupt: (sessionId, turn) => bag.runtimeGateway.interrupt(sessionId, turn),
+    // Stop is a machine command (POD-7675), for headed sessions too.
+    contractInterrupt: (sessionId, opts) => bag.runtimeGateway.interrupt(sessionId, opts),
     // Late-bound for the same reason the two above it are.
     contractConfigure: (input) => bag.runtimeGateway.configure(input),
   })
@@ -1250,6 +1251,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     rpc: bag.rpc,
     queue: durableQueue,
     machineOf: (sessionId: SessionId) => bag.sessions.get(sessionId)?.machineId,
+    // Stopping a turn is a machine command (POD-7675), on the machine commands' own clock.
+    createInterruptCommand: async (input) => await createInterruptCommand(bag.store, input),
     // The one place "an unattributed turn acts as the system" is written down.
     systemPrincipal: () => SYSTEM_INBOX_PRINCIPAL,
     now: () => bag.now(),

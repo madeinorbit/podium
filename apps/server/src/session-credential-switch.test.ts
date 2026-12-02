@@ -450,17 +450,20 @@ describe('acceptance 2: a session in a turn', () => {
         .caller()
         .sessions.switchCredential({ sessionId, credentialId: b, whenBusy: 'interrupt' }),
     ).toEqual({ continuedAs: 'resume', waitingForTurnEnd: true })
-    // The stop went to the daemon (the terminal's interrupt key, or the driver).
+    // The stop went to the machine (the terminal's interrupt key, or the `session.interrupt`
+    // machine command its daemon runs through the driver, POD-7675).
     await until(
-      () =>
+      async () =>
         f.daemon
           .slice(before)
-          .some(
-            (m) =>
-              m.type === 'input' ||
-              m.type === 'runtimeLifecycleRequest' ||
-              m.type === 'runtimeInterruptRequest',
-          ),
+          .some((m) => m.type === 'input' || m.type === 'runtimeLifecycleRequest') ||
+        (
+          await f.reg.sessionStore.machineCommands.waitingAbove(
+            f.reg.sessionStore.hostMachine!.id,
+            0,
+            64,
+          )
+        ).some((row) => row.kind === 'session.interrupt'),
       'the interrupt',
     )
     expect(sequence(f, before)).toEqual([])

@@ -2,8 +2,10 @@
  * THE KINDS OF MACHINE COMMAND THIS DAEMON CAN RUN (POD-7688).
  *
  * A feature brings its kind and the code that does the work on the machine; the store, the
- * order, the reports and the restart rules are the runner's. No production kind is registered
- * yet: the features that move onto machine commands register theirs.
+ * order, the reports and the restart rules are the runner's. A kind that needs no part of the
+ * daemon registers at module load (`registerCommandKind`); one that needs the daemon's sessions
+ * (`session.interrupt`, POD-7675) is registered by the host runtime on the daemon's own kinds,
+ * which fall back to the module-load ones.
  */
 import type { MachineCommandKind } from '@podium/protocol/daemon'
 
@@ -13,6 +15,11 @@ export interface CommandRunContext {
   readonly partition: string
   /** Raised when the server asks to stop the command. */
   readonly signal: AbortSignal
+  /**
+   * The command was found `running` at a daemon start and runs again (`onRestart: repeat`): an
+   * earlier run may have done part of the work.
+   */
+  readonly repeated: boolean
 }
 
 /** How `run` ends: done with a result, failed with a reason, or stopped. */
@@ -62,14 +69,17 @@ export interface CommandKinds {
   get(kind: string): CommandKindDefinition | undefined
 }
 
-export function createCommandKinds(): CommandKinds {
+/** A set of kinds; with `parent`, a kind not registered here is looked up there. */
+export function createCommandKinds(parent?: CommandKinds): CommandKinds {
   const kinds = new Map<string, CommandKindDefinition>()
   return {
     register(kind, definition) {
-      if (kinds.has(kind)) throw new Error(`machine command kind '${kind}' is registered twice`)
+      if (kinds.has(kind) || parent?.get(kind)) {
+        throw new Error(`machine command kind '${kind}' is registered twice`)
+      }
       kinds.set(kind, definition as CommandKindDefinition)
     },
-    get: (kind) => kinds.get(kind),
+    get: (kind) => kinds.get(kind) ?? parent?.get(kind),
   }
 }
 

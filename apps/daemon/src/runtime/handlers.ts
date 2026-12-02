@@ -21,12 +21,13 @@
 
 import type { AgentSessionHandle, LegacyTurnTerms, TurnInput } from '@podium/harness/driver/host'
 import { isDriverRefusal } from '@podium/harness/driver/host'
-import { type AgentKind, hasTurnEnded, type SessionId } from '@podium/model'
+import type { AgentKind, SessionId } from '@podium/model'
 import type { SessionPosture } from '@podium/protocol'
 import type {
   Refusal,
   RuntimeConfigureResultMessage,
   RuntimeHistoryResultMessage,
+  RuntimeLifecycleResultMessage,
   RuntimeSendRequestMessage,
   RuntimeSnapshotResultMessage,
   TurnReceipt,
@@ -374,12 +375,13 @@ export const runtimeHandlers: Pick<
       )
   },
 
+  /**
+   * PULL A DAEMON-HELD DELIVERY BACK before it is typed, without stopping any turn. Stopping a
+   * turn is the `session.interrupt` machine command (POD-7675,
+   * `session-interrupt-command.ts`).
+   */
   runtimeInterruptRequest: (ctx, msg) => {
-    const handle = handleFor(ctx, msg.sessionId)
-    // `interrupt()` REQUESTS a fence and returns nothing to await, so its reply
-    // is the lifecycle result shape: the request was accepted, or it was refused.
-    // The fence itself arrives — or does not — on the causal stream.
-    const answer = (result: { ok: true } | { reason: 'not_running' | 'turn_ended' }): void => {
+    const answer = (result: RuntimeLifecycleResultMessage['result']): void => {
       ctx.send({
         type: 'runtimeLifecycleResult',
         requestId: msg.requestId,
@@ -387,40 +389,14 @@ export const runtimeHandlers: Pick<
         result,
       })
     }
-    if (!handle) {
+    const handle = handleFor(ctx, msg.sessionId)
+    if (!handle?.cancelDelivery) {
       answer({ reason: 'not_running' })
       return
     }
-    if (msg.cancelRowId) {
-      if (!handle.cancelDelivery) {
-        answer({ reason: 'not_running' })
-        return
-      }
-      void handle
-        .cancelDelivery(msg.cancelRowId)
-        .then((result) => {
-          ctx.send({
-            type: 'runtimeLifecycleResult',
-            requestId: msg.requestId,
-            sessionId: msg.sessionId,
-            result,
-          })
-        })
-        .catch(() => answer({ reason: 'not_running' }))
-      return
-    }
-    // TURN-SCOPED (POD-6397): this daemon owns the turn marker, so it alone
-    // says whether the named turn is over. Over means nothing is sent: a late
-    // or replayed stop never reaches the turn that runs now. A session whose
-    // state was never seen here cannot say, and gets the stop.
-    const turnState = ctx.sessions.get(msg.sessionId)?.turnState
-    if (msg.turn !== undefined && turnState !== undefined && hasTurnEnded(turnState, msg.turn)) {
-      answer({ reason: 'turn_ended' })
-      return
-    }
     void handle
-      .interrupt()
-      .then(() => answer({ ok: true }))
+      .cancelDelivery(msg.cancelRowId)
+      .then(answer)
       .catch(() => answer({ reason: 'not_running' }))
   },
 

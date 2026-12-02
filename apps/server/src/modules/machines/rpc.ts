@@ -1304,12 +1304,14 @@ export class DaemonRpcService {
 
   /** REQUEST a fence. The fence itself, if the provider confirms one, arrives on
    *  the causal stream as a terminal turn event — never as this reply. */
+  /**
+   * Pull a daemon-held delivery back (`cancelRowId`) without stopping a turn. Stopping a turn is
+   * the `session.interrupt` machine command (POD-7675).
+   */
   async runtimeInterrupt(
     sessionId: SessionId,
     machineId: MachineId,
-    cancelRowId?: string,
-    /** The turn the stop is for (POD-6397); the daemon answers `turn_ended`. */
-    turn?: string,
+    cancelRowId: string,
   ): Promise<Payload<RuntimeLifecycleResultMessage>> {
     return await this.request(
       RUNTIME_LIFECYCLE,
@@ -1320,7 +1322,6 @@ export class DaemonRpcService {
         requestId,
         sessionId,
         cancelRowId,
-        ...(turn !== undefined ? { turn } : {}),
       }),
       machineId,
     )

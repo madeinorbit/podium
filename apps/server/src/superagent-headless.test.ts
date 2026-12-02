@@ -121,7 +121,17 @@ async function harness() {
   const bindReqs: BindReq[] = []
   const turnAcks: TurnAck[] = []
   const spawns: SpawnMsg[] = []
-  const interrupts: string[] = []
+  /** The sessions a stop was made for: their `session.interrupt` machine commands (POD-7675). */
+  const interrupts = async (): Promise<string[]> =>
+    (
+      await registry.sessionStore.machineCommands.waitingAbove(
+        registry.sessionStore.hostMachine!.id,
+        0,
+        64,
+      )
+    )
+      .filter((row) => row.kind === 'session.interrupt')
+      .map((row) => (JSON.parse(row.bodyJson) as { sessionId: string }).sessionId)
   const runtimeHistoryReqs: string[] = []
   const epochs = new Map<string, number>()
   const pendingResults = new Map<string, { harnessSessionId?: string; output?: string }>()
@@ -173,18 +183,6 @@ async function harness() {
     }
     if (m.type === 'headlessTurnAck') turnAcks.push(m)
     if (m.type === 'spawn') spawns.push(m)
-    if (m.type === 'runtimeInterruptRequest') {
-      interrupts.push(m.sessionId)
-      queueMicrotask(() =>
-        registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-          type: 'runtimeLifecycleResult',
-          requestId: m.requestId,
-          sessionId: m.sessionId,
-          result: { ok: true },
-        }),
-      )
-      return
-    }
     if (m.type === 'runtimeHistoryRequest') {
       // The server must stop SENDING runtimeHistoryRequest (POD-4783): the
       // headless turn now reads through the shared transcriptRead. Record and
@@ -1173,7 +1171,7 @@ describe('headless turn refusal surfacing (POD-4409)', () => {
       expect(result).toMatchObject({ ok: false, deliveryStatus: 'unknown' })
       expect(result.error).toMatch(/delivery could not be proven/i)
       expect(result.retryable).toBeUndefined()
-      expect(h.interrupts).toContain(req.sessionId)
+      expect(await h.interrupts()).toContain(req.sessionId)
     } finally {
       h.sa.dispose()
       vi.useRealTimers()
@@ -2241,7 +2239,7 @@ describe('openInTerminal + one-writer lock', () => {
       text: 'hi',
     })
     await h.sa.interruptTurn({ ownerUserId: firstAdminMemberId(), threadId: asThreadId('global') })
-    expect(h.interrupts).toEqual([podiumSessionId])
+    expect(await h.interrupts()).toEqual([podiumSessionId])
     await expect(
       h.sa.interruptTurn({ ownerUserId: firstAdminMemberId(), threadId: asThreadId('btw_none') }),
     ).rejects.toThrow(/unknown thread/)

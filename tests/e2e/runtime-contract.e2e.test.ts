@@ -47,6 +47,7 @@ import { readOrCreateLocalMachineId, stateDir } from '@podium/runtime/local-mach
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import { afterAll, describe, expect, it } from 'vitest'
 import { type DaemonOptions, startDaemon } from '../../apps/daemon/src/daemon'
+import { getMachineCommand } from '../../apps/server/src/modules/machine-commands'
 import type { AppRouter } from '../../apps/server/src/router'
 import { startServer } from '../../apps/server/src/test-support/enrolled-server'
 import { cookieOf } from '../../apps/server/src/test-support/test-identity'
@@ -267,8 +268,23 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
         (await srv.registry.sessionStore.sync.queuedMessageCounts(sessionId)).get(sessionId) ?? 0,
       ).toBeGreaterThan(0)
 
-      // ---- 4. interrupt REQUESTS a fence, over the same path ---------------
-      expect(await gateway.interrupt(sessionId)).toEqual({ ok: true })
+      // ---- 4. interrupt is one machine command the daemon runs ------------
+      //
+      // The gateway creates the stop's `session.interrupt` command (POD-7675); this real daemon
+      // runs it through the driver with its own agent state and reports one result on it.
+      const stop = await gateway.interrupt(sessionId)
+      expect(stop).toMatchObject({ ok: true, commandId: expect.any(String) })
+      if (!('commandId' in stop) || stop.commandId === undefined) return
+      const commandId = stop.commandId
+      await expect
+        .poll(async () => (await getMachineCommand(srv.registry.sessionStore, commandId))?.state, {
+          timeout: 40_000,
+        })
+        .toMatch(/^(succeeded|failed)$/)
+      const ended = await getMachineCommand(srv.registry.sessionStore, commandId)
+      expect(['already', 'stopped', 'refused', 'deadline']).toContain(
+        (ended?.result as { ended?: string } | undefined)?.ended,
+      )
 
       // ---- 5. hibernate accepts once the harness HAS minted one -------------
       //

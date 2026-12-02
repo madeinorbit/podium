@@ -1,26 +1,47 @@
 /**
- * INTERRUPT NAMES THE TURN IT IS FOR (POD-6397).
+ * STOP IS ONE MACHINE COMMAND, AND ITS RECORD ENDS WITH IT (POD-6397, POD-7675).
  *
- * Driven through the REAL composed server (`makeOracle`): the daemon's state
- * frames move the session's turn, `effects.create` with kind
- * `session.interrupt` names the turn, and every assertion reads back the
- * effect record, the session's synced state and the frames the daemon was sent.
+ * Driven through the REAL composed server (`makeOracle`): `effects.create` with kind
+ * `session.interrupt` names the turn, the server hands the fixture daemon one
+ * `session.interrupt` machine command, the test answers as the daemon does with one result, and
+ * every assertion reads back the effect record and the frames the daemon was sent.
  */
 
-import { type AgentRuntimeState, mintDeviceId, type SessionId } from '@podium/model'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import { mintDeviceId, type SessionId } from '@podium/model'
+import type { ControlMessage, MachineCommandMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import { reportToServer } from '../../test-support/machine-reports'
+import { getMachineCommand } from '../machine-commands'
 import { appliedReply, envelope, submit } from '../sync-write/outbox-test-support'
-import { disposeOracles, makeOracle, type Oracle, waitFor } from './oracle-support'
-import { SESSION_INTERRUPT_DEADLINE_MS, SESSION_INTERRUPT_KIND } from './session-interrupt-effect'
+import {
+  disposeOracles,
+  makeOracle,
+  type Oracle,
+  stateMachineCommandMark,
+  waitFor,
+} from './oracle-support'
+import {
+  interruptOutcomeOf,
+  SESSION_INTERRUPT_DEADLINE_MS,
+  SESSION_INTERRUPT_KIND,
+} from './session-interrupt-effect'
 
 afterEach(() => disposeOracles())
 
-const interruptRequests = (o: Oracle, sessionId: SessionId) =>
+const machineOf = (o: Oracle) => o.reg.sessionStore.hostMachine!.id
+
+const stopCommands = (o: Oracle, sessionId: SessionId) =>
   o.daemon.filter(
-    (m): m is Extract<ControlMessage, { type: 'runtimeInterruptRequest' }> =>
-      m.type === 'runtimeInterruptRequest' && m.sessionId === sessionId,
+    (m): m is MachineCommandMessage =>
+      m.type === 'machineCommand' &&
+      m.kind === 'session.interrupt' &&
+      (m.body as { sessionId?: string }).sessionId === sessionId,
+  )
+
+const cancels = (o: Oracle, id: string) =>
+  o.daemon.filter(
+    (m): m is Extract<ControlMessage, { type: 'machineCommandCancel' }> =>
+      m.type === 'machineCommandCancel' && m.id === id,
   )
 
 const effectOf = async (o: Oracle, id: string) => await o.store.effects.get(id)
@@ -36,7 +57,7 @@ async function settled(o: Oracle, id: string) {
 /** A live claude-code session, bound on the oracle's daemon. */
 async function liveSession(o: Oracle): Promise<SessionId> {
   const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
-  await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
+  await o.reg.gateway.routeDaemonFrame(machineOf(o), {
     type: 'bind',
     sessionId,
     cmd: 'claude',
@@ -46,23 +67,6 @@ async function liveSession(o: Oracle): Promise<SessionId> {
   })
   return sessionId
 }
-
-/** The daemon reports the agent's phase, at `since`, with the turn it marked. */
-async function report(
-  o: Oracle,
-  sessionId: SessionId,
-  phase: AgentRuntimeState['phase'],
-  since: string,
-  turnStartedAt: string,
-): Promise<void> {
-  await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
-    sessionId,
-    state: { phase, since, nativeSubagentCount: 0, turnStartedAt },
-  })
-}
-
-const stateOf = async (o: Oracle, sessionId: SessionId) =>
-  (await o.reg.modules.sessions.sessionById(sessionId))?.agentState
 
 async function interrupt(o: Oracle, sessionId: SessionId, input: Record<string, unknown>) {
   const id = mintDeviceId('eff_')
@@ -79,143 +83,216 @@ async function interrupt(o: Oracle, sessionId: SessionId, input: Record<string, 
   return id
 }
 
-/** The daemon answers the stop, as a real one does; returns the request. */
-async function answerStop(
-  o: Oracle,
-  sessionId: SessionId,
-  result: { ok: true } | { reason: 'turn_ended' | 'unsupported'; detail?: string } = { ok: true },
-) {
-  await waitFor(() => interruptRequests(o, sessionId).length > 0, 'the interrupt request')
+/** The stop's machine command, once the server handed it over. */
+async function handedOver(o: Oracle, sessionId: SessionId): Promise<MachineCommandMessage> {
+  await waitFor(() => stopCommands(o, sessionId).length > 0, 'the stop command')
   // biome-ignore lint/style/noNonNullAssertion: waited for above.
-  const request = interruptRequests(o, sessionId).at(-1)!
-  await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-    type: 'runtimeLifecycleResult',
-    requestId: request.requestId,
-    sessionId,
-    result,
+  return stopCommands(o, sessionId).at(-1)!
+}
+
+/** The daemon reports the command's one result, as a real one does: a machine report. */
+async function result(
+  o: Oracle,
+  command: MachineCommandMessage,
+  state: 'succeeded' | 'failed' | 'cancelled',
+  ended?: 'already' | 'stopped' | 'refused' | 'deadline',
+  reason?: string,
+) {
+  const refusal = await reportToServer(o.reg, machineOf(o), 'machineCommandResult', {
+    epoch: command.epoch,
+    id: command.id,
+    state,
+    ...(reason !== undefined ? { reason } : {}),
+    ...(ended !== undefined ? { result: { ended } } : {}),
   })
-  return request
+  expect(refusal).toBeUndefined()
 }
 
 const T0 = '2026-11-05T10:00:00.000Z'
-const T1 = '2026-11-05T10:01:00.000Z'
-const T2 = '2026-11-05T10:02:00.000Z'
 
 describe('a session.interrupt effect', () => {
-  it('runs as "interrupting" until the named turn ends, then succeeds', async () => {
+  it('hands the machine one command naming the turn, runs as "interrupting", and succeeds on `stopped`', async () => {
     const o = await makeOracle()
     const sessionId = await liveSession(o)
-    await report(o, sessionId, 'working', T0, T0)
 
     const id = await interrupt(o, sessionId, { turn: T0 })
-    await answerStop(o, sessionId)
+    const command = await handedOver(o, sessionId)
+    expect(command).toMatchObject({
+      id: `effect:${id}`,
+      kind: 'session.interrupt',
+      partition: `session:${sessionId}`,
+      body: { sessionId, turn: T0, waitMs: SESSION_INTERRUPT_DEADLINE_MS },
+    })
     await waitFor(
       async () => (await effectOf(o, id))?.stage === 'interrupting',
       'the stop to be asked for',
     )
     expect(await effectOf(o, id)).toMatchObject({ status: 'running', stage: 'interrupting' })
 
-    await report(o, sessionId, 'idle', T1, T0)
+    await result(o, command, 'succeeded', 'stopped')
     expect(await settled(o, id)).toMatchObject({
       status: 'succeeded',
       result: { ended: 'stopped', requested: 'protocol' },
     })
-    expect(interruptRequests(o, sessionId)).toHaveLength(1)
+    // Nothing but the one command: no request frame of the old route, no repeat.
+    expect(stopCommands(o, sessionId)).toHaveLength(1)
+    expect(o.daemon.some((m) => m.type === 'runtimeInterruptRequest')).toBe(false)
   })
 
-  it('carries the turn to the daemon, and stops it when the daemon says it runs', async () => {
+  it('a turn the daemon says is over succeeds as already ended', async () => {
     const o = await makeOracle()
     const sessionId = await liveSession(o)
-    await report(o, sessionId, 'working', T0, T0)
-
     const id = await interrupt(o, sessionId, { turn: T0 })
-    expect((await answerStop(o, sessionId)).turn).toBe(T0)
-    await report(o, sessionId, 'idle', T1, T0)
-
-    expect(await settled(o, id)).toMatchObject({
-      status: 'succeeded',
-      result: { ended: 'stopped' },
-    })
-  })
-
-  it('a turn the daemon says is over succeeds as already ended, and the next turn runs on', async () => {
-    const o = await makeOracle()
-    const sessionId = await liveSession(o)
-    await report(o, sessionId, 'working', T0, T0)
-    await report(o, sessionId, 'idle', T1, T0)
-    await report(o, sessionId, 'working', T2, T2)
-
-    const id = await interrupt(o, sessionId, { turn: T0 })
-    // The server asks anyway: the daemon, not its stored copy, judges the turn.
-    expect((await answerStop(o, sessionId, { reason: 'turn_ended' })).turn).toBe(T0)
-
-    expect(await settled(o, id)).toMatchObject({
-      status: 'succeeded',
-      result: { ended: 'already' },
-    })
-    expect(interruptRequests(o, sessionId)).toHaveLength(1)
-    expect((await stateOf(o, sessionId))?.phase).toBe('working')
-  })
-
-  it('the server never skips the request on its own copy of the state', async () => {
-    const o = await makeOracle()
-    const sessionId = await liveSession(o)
-    await report(o, sessionId, 'working', T0, T0)
-    await report(o, sessionId, 'idle', T1, T0)
-
-    const id = await interrupt(o, sessionId, { turn: T0 })
-    await answerStop(o, sessionId, { reason: 'turn_ended' })
-
+    await result(o, await handedOver(o, sessionId), 'succeeded', 'already')
     expect(await settled(o, id)).toMatchObject({
       status: 'succeeded',
       result: { ended: 'already' },
     })
   })
 
-  it('fails at its deadline while the turn still runs, so the app can offer Kill', async () => {
-    let clock = Date.parse('2026-11-05T10:00:00.000Z')
-    const o = await makeOracle({ now: () => clock })
+  it("a refused stop fails with code `refused` and the driver's own reason", async () => {
+    const o = await makeOracle()
     const sessionId = await liveSession(o)
-    await report(o, sessionId, 'working', T0, T0)
-
     const id = await interrupt(o, sessionId, { turn: T0 })
-    await answerStop(o, sessionId)
-    await waitFor(
-      async () => (await effectOf(o, id))?.stage === 'interrupting',
-      'the stop to be asked for',
+    await result(
+      o,
+      await handedOver(o, sessionId),
+      'failed',
+      'refused',
+      'unsupported: no stop here',
     )
-    clock += SESSION_INTERRUPT_DEADLINE_MS + 1
-
-    expect(await settled(o, id)).toMatchObject({ status: 'failed', error: { code: 'deadline' } })
-    expect((await stateOf(o, sessionId))?.phase).toBe('working')
-  })
-
-  it("a refused stop fails with the driver's reason", async () => {
-    const o = await makeOracle()
-    const sessionId = await liveSession(o)
-    await report(o, sessionId, 'working', T0, T0)
-
-    const id = await interrupt(o, sessionId, { turn: T0 })
-    await answerStop(o, sessionId, { reason: 'unsupported', detail: 'no stop here' })
-
     expect(await settled(o, id)).toMatchObject({
       status: 'failed',
       error: { code: 'refused', message: 'unsupported: no stop here' },
     })
   })
 
+  it('the agent does not stop: the daemon reports `deadline`, and the record fails with code `deadline`', async () => {
+    const o = await makeOracle()
+    const sessionId = await liveSession(o)
+    const id = await interrupt(o, sessionId, { turn: T0 })
+    await result(
+      o,
+      await handedOver(o, sessionId),
+      'failed',
+      'deadline',
+      'The agent did not stop within 30 s.',
+    )
+    expect(await settled(o, id)).toMatchObject({
+      status: 'failed',
+      error: { code: 'deadline', message: 'The agent did not stop within 30 s.' },
+    })
+  })
+
+  it('a machine offline past the latest start: the command expires, is never handed over, and the record says the machine could not be reached', async () => {
+    const o = await makeOracle({ machineCommandMark: false })
+    const sessionId = await liveSession(o)
+    const id = await interrupt(o, sessionId, { turn: T0 })
+    await waitFor(
+      async () => (await effectOf(o, id))?.stage === 'interrupting',
+      'the command to exist',
+    )
+    // Past the latest start time (five seconds), the machine comes back and states its mark.
+    await new Promise((resolve) => setTimeout(resolve, 5_300))
+    stateMachineCommandMark(o.reg, machineOf(o), 0)
+    expect(await settled(o, id)).toMatchObject({
+      status: 'failed',
+      error: { code: 'unreachable', message: expect.stringContaining('could not be reached') },
+    })
+    expect((await getMachineCommand(o.store, `effect:${id}`))?.state).toBe('expired')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(stopCommands(o, sessionId)).toEqual([])
+  }, 20_000)
+
+  it('no result at all: past the record deadline and its grace the record fails with `deadline` and the command is cancelled', async () => {
+    // The last bound, brought to just after the command is handed over.
+    const o = await makeOracle({ sessionInterruptGraceMs: 500 - SESSION_INTERRUPT_DEADLINE_MS })
+    const sessionId = await liveSession(o)
+    const id = await interrupt(o, sessionId, { turn: T0 })
+    const command = await handedOver(o, sessionId)
+    expect(await settled(o, id)).toMatchObject({
+      status: 'failed',
+      error: { code: 'deadline' },
+    })
+    await waitFor(() => cancels(o, command.id).length > 0, 'the cancel of the command')
+    // The daemon answers the cancel: the record keeps its `deadline`.
+    await result(o, command, 'cancelled')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(await effectOf(o, id)).toMatchObject({ status: 'failed', error: { code: 'deadline' } })
+  })
+
   it('sessions.interrupt answers its old shape through a session.interrupt record', async () => {
     const o = await makeOracle()
     const sessionId = await liveSession(o)
-    await report(o, sessionId, 'working', T0, T0)
 
     const answer = o.call.sessions.interrupt({ sessionId })
-    await answerStop(o, sessionId)
+    const command = await handedOver(o, sessionId)
+    // A stop that names no turn: the daemon takes whatever turn runs.
+    expect((command.body as { turn?: string }).turn).toBeUndefined()
+    await result(o, command, 'succeeded', 'stopped')
 
     expect(await answer).toEqual({ ok: true, requested: 'protocol' })
-    const records = (await o.store.effects.listInStatus('running', 10)).filter(
-      (r) => r.kind === SESSION_INTERRUPT_KIND && r.target.id === sessionId,
-    )
-    expect(records).toHaveLength(1)
+  })
+
+  it('sessions.interrupt for a turn that is over answers the old refusal', async () => {
+    const o = await makeOracle()
+    const sessionId = await liveSession(o)
+    const answer = o.call.sessions.interrupt({ sessionId })
+    await result(o, await handedOver(o, sessionId), 'succeeded', 'already')
+    expect(await answer).toEqual({ ok: false, reason: 'no turn is running' })
+  })
+})
+
+describe('how a stop record ends for its command', () => {
+  const plain = { result: null, cancelRequested: false }
+  const retracted = { result: { requested: 'retraction' }, cancelRequested: false }
+  const ended = (
+    state: 'succeeded' | 'failed' | 'expired' | 'cancelled' | 'unknown',
+    judged?: 'already' | 'stopped' | 'refused' | 'deadline',
+    reason: string | null = null,
+  ) => ({ state, reason, result: judged === undefined ? undefined : { ended: judged } })
+
+  it('maps each daemon result', () => {
+    expect(interruptOutcomeOf(ended('succeeded', 'stopped'), plain)).toEqual({
+      status: 'succeeded',
+      result: { ended: 'stopped', requested: 'protocol' },
+    })
+    expect(interruptOutcomeOf(ended('succeeded', 'already'), plain)).toEqual({
+      status: 'succeeded',
+      result: { ended: 'already' },
+    })
+    expect(interruptOutcomeOf(ended('failed', 'refused', 'not_running'), plain)).toEqual({
+      status: 'failed',
+      error: { code: 'refused', message: 'not_running' },
+    })
+    expect(interruptOutcomeOf(ended('failed', 'deadline', 'late'), plain)).toEqual({
+      status: 'failed',
+      error: { code: 'deadline', message: 'late' },
+    })
+    expect(interruptOutcomeOf(ended('expired'), plain)).toMatchObject({
+      status: 'failed',
+      error: { code: 'unreachable' },
+    })
+  })
+
+  it('a stop that pulled a queued send back succeeded with `retraction` when refused, already over or unreachable', () => {
+    const done = { status: 'succeeded', result: { ended: 'requested', requested: 'retraction' } }
+    expect(interruptOutcomeOf(ended('failed', 'refused', 'not_running'), retracted)).toEqual(done)
+    expect(interruptOutcomeOf(ended('succeeded', 'already'), retracted)).toEqual(done)
+    expect(interruptOutcomeOf(ended('expired'), retracted)).toEqual(done)
+    // A stop that did stop a turn says so, and one that ran out of time still failed.
+    expect(interruptOutcomeOf(ended('succeeded', 'stopped'), retracted)).toMatchObject({
+      result: { ended: 'stopped' },
+    })
+    expect(interruptOutcomeOf(ended('failed', 'deadline', 'late'), retracted)).toMatchObject({
+      status: 'failed',
+    })
+  })
+
+  it('a cancelled command ends the record only for a cancel a person asked for', () => {
+    expect(interruptOutcomeOf(ended('cancelled'), plain)).toBeUndefined()
+    expect(interruptOutcomeOf(ended('cancelled'), { ...plain, cancelRequested: true })).toEqual({
+      status: 'cancelled',
+    })
   })
 })

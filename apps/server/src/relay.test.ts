@@ -7630,7 +7630,21 @@ describe('the stop button on a session with no terminal [POD-2792]', () => {
       },
     }) as const
 
-  it('asks the driver to interrupt, and never types an abort key at a bridge that is not there', async () => {
+  /** The `session.interrupt` machine commands waiting for the host machine (POD-7675). */
+  const stopCommandsOf = async (registry: SessionRegistry, sessionId: SessionId) =>
+    (
+      await registry.sessionStore.machineCommands.waitingAbove(
+        registry.sessionStore.hostMachine!.id,
+        0,
+        64,
+      )
+    ).filter(
+      (row) =>
+        row.kind === 'session.interrupt' &&
+        (JSON.parse(row.bodyJson) as { sessionId?: string }).sessionId === sessionId,
+    )
+
+  it('makes the stop a machine command for the driver, and never types an abort key at a bridge that is not there', async () => {
     const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     try {
       const daemon: ControlMessage[] = []
@@ -7650,87 +7664,22 @@ describe('the stop button on a session with no terminal [POD-2792]', () => {
         workingState(sessionId),
       )
 
-      const answer = registry.modules.sessions.interruptTurn({
-        sessionId,
+      // `requested`, not `stopped`: the command exists; the daemon judges, stops and waits, and
+      // reports the one result on the command (POD-7675).
+      await expect(registry.modules.sessions.interruptTurn({ sessionId })).resolves.toEqual({
+        ok: true,
+        requested: 'protocol',
       })
-
-      await expect
-        .poll(() =>
-          daemon.some(
-            (message) =>
-              message.type === 'runtimeInterruptRequest' && message.sessionId === sessionId,
-          ),
-        )
-        .toBe(true)
-      const request = daemon.find(
-        (message) => message.type === 'runtimeInterruptRequest' && message.sessionId === sessionId,
-      ) as Extract<ControlMessage, { type: 'runtimeInterruptRequest' }> | undefined
-      expect(request).toBeDefined()
+      const [command] = await stopCommandsOf(registry, sessionId)
+      expect(command).toMatchObject({
+        kind: 'session.interrupt',
+        partition: `session:${sessionId}`,
+      })
       // NOT AN `input` FRAME. codex's abort key is Ctrl-C; typing it at a session
       // with no bridge is what the daemon threw away, and what this side called
-      // a success.
+      // a success. Nor the old request frame: stopping a turn is the command alone.
       expect(daemon.filter((message) => message.type === 'input')).toEqual([])
-
-      await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-        type: 'runtimeLifecycleResult',
-        requestId: request!.requestId,
-        sessionId,
-        result: { ok: true },
-      })
-      // `requested`, not `stopped`: the reply says the driver took the request.
-      // The fence is a provider-confirmed turn event and arrives later, if at all.
-      await expect(answer).resolves.toEqual({ ok: true, requested: 'protocol' })
-    } finally {
-      await registry.dispose()
-    }
-  })
-
-  it('tells the operator when the driver refused the stop, instead of confirming it', async () => {
-    const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-    try {
-      const daemon: ControlMessage[] = []
-      await attachHostDaemon(registry, (message) => daemon.push(message))
-      const { sessionId } = await registry.modules.sessions.createSession({
-        agentKind: 'codex',
-        cwd: '/repo',
-      })
-      await registry.gateway.routeDaemonFrame(
-        registry.sessionStore.hostMachine!.id,
-        codexBind(sessionId),
-      )
-      await reportToServer(
-        registry,
-        registry.sessionStore.hostMachine!.id,
-        'sessionAgentState',
-        workingState(sessionId),
-      )
-
-      const answer = registry.modules.sessions.interruptTurn({
-        sessionId,
-      })
-      await expect
-        .poll(() =>
-          daemon.some(
-            (message) =>
-              message.type === 'runtimeInterruptRequest' && message.sessionId === sessionId,
-          ),
-        )
-        .toBe(true)
-      const request = daemon.find(
-        (message) => message.type === 'runtimeInterruptRequest' && message.sessionId === sessionId,
-      ) as Extract<ControlMessage, { type: 'runtimeInterruptRequest' }> | undefined
-      expect(request).toBeDefined()
-      await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-        type: 'runtimeLifecycleResult',
-        requestId: request!.requestId,
-        sessionId,
-        result: { reason: 'not_running' },
-      })
-
-      // The chat composer prints this string. A refusal that resolved as ok is
-      // the shape this whole issue is about.
-      await expect(answer).resolves.toEqual({ ok: false, reason: 'not_running' })
-      expect(daemon.filter((message) => message.type === 'input')).toEqual([])
+      expect(daemon.filter((message) => message.type === 'runtimeInterruptRequest')).toEqual([])
     } finally {
       await registry.dispose()
     }
@@ -7739,8 +7688,8 @@ describe('the stop button on a session with no terminal [POD-2792]', () => {
   // POD-4666: the server's phase view is not the authority on whether a turn is
   // running — only the daemon knows. A stop that arrives before the server has
   // seen `working` (a lagging projection, or a turn the server never heard
-  // start) goes to the driver anyway, and the DRIVER's answer is the reply.
-  it('hands the stop to the driver even before the server has seen it working', async () => {
+  // start) goes to the machine anyway, and the DAEMON's judgement is the result.
+  it('hands the stop to the machine even before the server has seen it working', async () => {
     const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     try {
       // Self-contained placement: the shared fixture registers no host machine
@@ -7764,29 +7713,12 @@ describe('the stop button on a session with no terminal [POD-2792]', () => {
         codexBind(sessionId),
       )
 
-      const answer = registry.modules.sessions.interruptTurn({
-        sessionId,
+      await expect(registry.modules.sessions.interruptTurn({ sessionId })).resolves.toEqual({
+        ok: true,
+        requested: 'protocol',
       })
-
-      await expect
-        .poll(() =>
-          daemon.some(
-            (message) =>
-              message.type === 'runtimeInterruptRequest' && message.sessionId === sessionId,
-          ),
-        )
-        .toBe(true)
-      const request = daemon.find(
-        (message) => message.type === 'runtimeInterruptRequest' && message.sessionId === sessionId,
-      ) as Extract<ControlMessage, { type: 'runtimeInterruptRequest' }> | undefined
+      expect(await stopCommandsOf(registry, sessionId)).toHaveLength(1)
       expect(daemon.filter((message) => message.type === 'input')).toEqual([])
-      await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-        type: 'runtimeLifecycleResult',
-        requestId: request!.requestId,
-        sessionId,
-        result: { ok: true },
-      })
-      await expect(answer).resolves.toEqual({ ok: true, requested: 'protocol' })
     } finally {
       await registry.dispose()
     }

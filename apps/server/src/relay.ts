@@ -276,10 +276,7 @@ import type { Session } from './modules/sessions/session'
 import { registerSessionCompactEffect } from './modules/sessions/session-compact-effect'
 import { registerSessionConfigureEffect } from './modules/sessions/session-configure-effect'
 import { registerSessionHandoffEffect } from './modules/sessions/session-handoff-effect'
-import {
-  registerSessionInterruptEffect,
-  type SessionInterruptsHandle,
-} from './modules/sessions/session-interrupt-effect'
+import { registerSessionInterruptEffect } from './modules/sessions/session-interrupt-effect'
 import {
   createSpawnLaunchInUnit,
   refuseUnplaceable,
@@ -419,6 +416,12 @@ interface SessionRegistryOptions {
    * and the shipped poll interval. A send never waits on it [POD-4661].
    */
   mailAwait?: { pollMs?: number; sleep?(ms: number): Promise<void> }
+  /**
+   * How long past a stop's record deadline the server waits for its machine command's result
+   * (POD-7675). Production policy is five seconds; a test that drives the
+   * last bound shortens it rather than waiting.
+   */
+  sessionInterruptGraceMs?: number
   /** Where the transcript lake keeps its parts (POD-6963 design 2.3): the workspace's
    *  `files` handle and its id. Opt-in: when unset (the default — every existing
    *  test), NO mirror traffic is produced. */
@@ -615,8 +618,6 @@ export interface RegistryModules {
   machineSettings?: MachineSettingsService
   /** The `session.launch` effect kind's handle (POD-6398); absent in hand-built sets. */
   sessionLaunches?: { errorOf(effectId: string): unknown }
-  /** The `session.interrupt` effect kind's handle (POD-6397); absent in hand-built sets. */
-  sessionInterrupts?: SessionInterruptsHandle
   /** Software update as an effect record, and the ports it runs with (POD-6358). */
   updateEffects?: UpdateEffects
   headless: HeadlessService
@@ -5609,10 +5610,15 @@ export class SessionRegistry {
       modules: () => this.modules,
       users: this.store.users,
     })
-    // Stop names the turn it is for and ends with it (POD-6397).
-    this.modules.sessionInterrupts = registerSessionInterruptEffect({
+    // Stop names the turn it is for, and is a machine command whose end ends it (POD-7675).
+    registerSessionInterruptEffect({
       modules: () => this.modules,
       now: this.now,
+      store: this.store,
+      writer: writes.system('effects.session-interrupt'),
+      ...(options.sessionInterruptGraceMs !== undefined
+        ? { graceMs: options.sessionInterruptGraceMs }
+        : {}),
     })
     // A running session's model or effort changes through its driver (POD-6416).
     registerSessionConfigureEffect({ modules: () => this.modules })

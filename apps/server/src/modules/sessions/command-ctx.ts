@@ -339,10 +339,7 @@ export function lifecycleEditsFor(
       return await createThroughLaunchEffect(modules, principal, modules.sessionLaunches, input)
     },
     // `sessions.interrupt` as a `session.interrupt` effect record (POD-6397).
-    interrupt: async (input) => {
-      if (modules.sessionInterrupts === undefined) throw new Error('no session.interrupt executor')
-      return await interruptThroughEffect(modules, principal, modules.sessionInterrupts, input)
-    },
+    interrupt: async (input) => await interruptThroughEffect(modules, principal, input),
     // `sessions.configure` as a `session.configure` effect record (POD-6416).
     configure: async (input) => await configureThroughEffect(modules, principal, input),
     // `sessions.answerAskUserQuestion` as a `session.answer` record (POD-6415).

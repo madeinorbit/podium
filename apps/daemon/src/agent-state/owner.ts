@@ -77,6 +77,11 @@ export interface AgentStateOwner {
   restore(sessionId: SessionId, state: AgentRuntimeState): AgentRuntimeState | undefined
   /** The stored state, or `undefined`. */
   current(sessionId: SessionId): AgentRuntimeState | undefined
+  /**
+   * Hear every change of a stored state, after it is stored (a stop waiting for its turn to end
+   * listens here, POD-7675). Returns the unsubscribe.
+   */
+  onChange(listener: (sessionId: SessionId, state: AgentRuntimeState) => void): () => void
 }
 
 const closesTurn = (event: RuntimeEvent): boolean =>
@@ -118,6 +123,7 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
   const orders = new Map<SessionId, SessionOrder>()
   /** Working time totals from spawn and reattach messages, for a session with no stored state. */
   const seeds = new Map<SessionId, number>()
+  const listeners = new Set<(sessionId: SessionId, state: AgentRuntimeState) => void>()
 
   const store = (
     sessionId: SessionId,
@@ -137,6 +143,13 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
       return undefined
     }
     deps.onChanged?.(sessionId, value)
+    for (const listener of listeners) {
+      try {
+        listener(sessionId, value)
+      } catch (error) {
+        log.error('an agent state listener threw', { sessionId, err: error })
+      }
+    }
     return value
   }
 
@@ -231,6 +244,12 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
     },
     current(sessionId) {
       return deps.store.read(sessionId)
+    },
+    onChange(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
     },
   }
 }

@@ -141,6 +141,7 @@ process.on('message', (command: CoreTestCommand) => {
         return { sessionId }
       }
       if (command.op === 'reportCounters') return server.registry.machineReports.counters()
+      if (command.op === 'effect') return (await store.effects.get(command.effectId)) ?? null
       const sessionId = command.sessionId as SessionId
       const session = await server.registry.modules.sessions.sessionById(sessionId)
       const lease = await store.observationCheckpoints.get(sessionId)

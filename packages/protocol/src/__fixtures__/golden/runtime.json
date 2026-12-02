@@ -2966,13 +2966,12 @@
         "type": "runtimeInterruptRequest",
         "cancelRowId": "cancelRowId",
         "requestId": "requestId",
-        "sessionId": "sessionId",
-        "turn": "turn"
+        "sessionId": "sessionId"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeInterruptRequest\",\"cancelRowId\":\"cancelRowId\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"turn\":\"turn\"}"
+      "encoded": "{\"type\":\"runtimeInterruptRequest\",\"cancelRowId\":\"cancelRowId\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\"}"
     },
     {
       "schema": "RuntimeCommandMessage",
@@ -7176,13 +7175,14 @@
       "variant": "minimal",
       "wire": {
         "type": "runtimeInterruptRequest",
+        "cancelRowId": "cancelRowId",
         "requestId": "requestId",
         "sessionId": "sessionId"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeInterruptRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\"}"
+      "encoded": "{\"type\":\"runtimeInterruptRequest\",\"cancelRowId\":\"cancelRowId\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\"}"
     },
     {
       "schema": "RuntimeInterruptRequestMessage",
@@ -7191,13 +7191,12 @@
         "type": "runtimeInterruptRequest",
         "cancelRowId": "cancelRowId",
         "requestId": "requestId",
-        "sessionId": "sessionId",
-        "turn": "turn"
+        "sessionId": "sessionId"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeInterruptRequest\",\"cancelRowId\":\"cancelRowId\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"turn\":\"turn\"}"
+      "encoded": "{\"type\":\"runtimeInterruptRequest\",\"cancelRowId\":\"cancelRowId\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\"}"
     },
     {
       "schema": "RuntimeLifecycleRequestMessage",

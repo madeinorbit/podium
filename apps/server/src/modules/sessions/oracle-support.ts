@@ -48,7 +48,7 @@ import {
   type SessionId,
 } from '@podium/model'
 import { CAP_SESSION_ACCESS, CLIENT_WIRE_VERSION, type ServerMessage } from '@podium/protocol'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import { CAP_MACHINE_COMMANDS_V1, type ControlMessage } from '@podium/protocol/daemon'
 
 import { IN_PROCESS_DAEMON_LINK } from '../../gateway/daemon-link-kind'
 import { SessionRegistry } from '../../relay'
@@ -212,6 +212,13 @@ export async function makeOracle(
      * production policy and is never shortened.
      */
     mailAwait?: { pollMs?: number; sleep?(ms: number): Promise<void> }
+    /**
+     * False: the fixture daemon has not stated its machine-command mark yet, so nothing is
+     * handed to it until the test states one (`stateMachineCommandMark`).
+     */
+    machineCommandMark?: false
+    /** {@link SessionRegistryOptions.sessionInterruptGraceMs}. */
+    sessionInterruptGraceMs?: number
   } = {},
 ): Promise<Oracle> {
   const machineId = opts.machineId ?? TEST_MACHINE_ID
@@ -255,6 +262,9 @@ export async function makeOracle(
     ...(opts.portableStateFence ? { portableStateFence: opts.portableStateFence } : {}),
     ...(opts.now ? { now: opts.now } : {}),
     ...(opts.mailAwait ? { mailAwait: opts.mailAwait } : {}),
+    ...(opts.sessionInterruptGraceMs !== undefined
+      ? { sessionInterruptGraceMs: opts.sessionInterruptGraceMs }
+      : {}),
   })
   registries.push(reg)
   const daemon: ControlMessage[] = []
@@ -283,7 +293,9 @@ export async function makeOracle(
     }
   })
   reg.daemonLinks.connected(machineId, IN_PROCESS_DAEMON_LINK, peer)
-  await reg.gateway.attachDaemon(machineId, peer, [CAP_SESSION_ACCESS])
+  await reg.gateway.attachDaemon(machineId, peer, [CAP_SESSION_ACCESS, CAP_MACHINE_COMMANDS_V1])
+  // It runs machine commands (POD-7688): it states its mark, so the server hands them over.
+  if (opts.machineCommandMark !== false) stateMachineCommandMark(reg, machineId, 0)
   // A real daemon reports its current inventory immediately after attaching.
   // Without this frame the fixture describes a connection that is permanently
   // mid-probe, and every harness-gated command exercises reconnect timing
@@ -358,6 +370,23 @@ export async function makeOracle(
 }
 
 /** Dispose every registry built by {@link makeOracle} (call from afterEach). */
+/** The fixture daemon's database id, as it states its machine-command mark. */
+export const ORACLE_DAEMON_DATABASE_ID = 'oracle-daemon-db'
+
+/** The fixture daemon states its machine-command mark (POD-7688), as a real one does. */
+export function stateMachineCommandMark(
+  reg: SessionRegistry,
+  machineId: MachineId,
+  mark: number,
+): void {
+  reg.gateway.routeDaemonFrame(machineId, {
+    type: 'machineCommandsReceived',
+    databaseId: ORACLE_DAEMON_DATABASE_ID,
+    epoch: 0,
+    mark,
+  })
+}
+
 export async function disposeOracles(): Promise<void> {
   for (const reg of registries.splice(0)) await reg.dispose()
 }
