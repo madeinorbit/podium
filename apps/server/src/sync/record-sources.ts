@@ -1018,13 +1018,6 @@ export const RECORD_SOURCES: RecordSources = {
         rows: `{row}.${podiumEvents.kind.name} = '${RUNTIME_EVENT_LOG_KIND}' AND ({row}.${podiumEvents.payload.name} ->> 't') COLLATE "C" IN ('transcript-reset', 'item') AND ${ofLiveSession(podiumEvents.subject)}`,
       },
     }),
-    // When a Concertmaster's oldest open ask was opened (POD-7536): an ask
-    // opened or settled. Rewording one, a say and a person's message change
-    // nothing the record carries.
-    own(concertmasterEntries, [concertmasterEntries.sessionId], (key) => str(key[0]), {
-      reads: [concertmasterEntries.status, concertmasterEntries.createdAt],
-      rows: `{row}.${concertmasterEntries.kind.name} = 'ask' AND ${ofLiveSession(concertmasterEntries.sessionId)}`,
-    }),
     // The queued message count.
     own(queuedMessages, [queuedMessages.sessionId], (key) => str(key[0]), {
       reads: [queuedMessages.sessionId],
@@ -1068,6 +1061,13 @@ export const RECORD_SOURCES: RecordSources = {
       for (const path of firstKeys(changes))
         for (const row of await reads.store.sessions.sessionsUnderPath(path)) out.push(row.id)
       return out
+    }),
+    // When a Concertmaster's oldest open ask was opened (POD-7536): an ask
+    // opened or settled. Rewording one, a say and a person's message change
+    // nothing the record carries. Last, so the sources above keep their numbers.
+    own(concertmasterEntries, [concertmasterEntries.sessionId], (key) => str(key[0]), {
+      reads: [concertmasterEntries.status, concertmasterEntries.createdAt],
+      rows: `{row}.${concertmasterEntries.kind.name} = 'ask' AND ${ofLiveSession(concertmasterEntries.sessionId)}`,
     }),
   ],
 }
