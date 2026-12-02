@@ -69,14 +69,15 @@ const LITERAL_DIRS = [
 /** The one production file that spells the self-hosted workspace (rule 5). */
 const SELF_HOSTED_WORKSPACE_FILE = 'apps/server/src/self-hosted-workspace.ts'
 
-/**
- * Where `asWorkspaceId(` may be called outside tests and test support, with the reason. Hosted
- * routing (POD-6960) adds its file when it lands.
- */
+/** Where `asWorkspaceId(` may be called outside tests and test support, with the reason. */
 const WORKSPACE_MINTERS = new Map<string, string>([
   [
     'apps/server/src/self-hosted-workspace.ts',
     "the self-hosted composition (POD-7010): the one workspace 'local' of a self-hosted install",
+  ],
+  [
+    'apps/server/src/workspace-edge.ts',
+    'hosted routing (POD-6960): the workspace a hosted server is started for, named at the edge',
   ],
 ])
 
