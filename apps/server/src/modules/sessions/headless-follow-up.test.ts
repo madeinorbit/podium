@@ -10,10 +10,11 @@
  * [POD-4661].
  *
  * The events are the opencode-server order recorded from a live run: the turn
- * verdict first, then the state it folds.
+ * verdict first, then the state it folds. Since POD-7682 the daemon folds the
+ * state and reports the whole value, so the state arrives as that report.
  */
 
-import { firstAdminMemberId } from '@podium/model'
+import { type AgentRuntimeState, firstAdminMemberId } from '@podium/model'
 import type { ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
@@ -72,6 +73,23 @@ async function headlessOpencode() {
       event,
     })
   }
+  // The agent state the daemon works out and reports whole (POD-7682).
+  let reports = 0
+  const report = async (state: AgentRuntimeState) => {
+    reports += 1
+    await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
+      type: 'sessionAgentState',
+      deliveryId: `opencode-state-${reports}`,
+      sessionId,
+      state,
+    })
+  }
+  const working = (second: number): AgentRuntimeState => ({
+    phase: 'working',
+    since: at(second),
+    workingMsTotal: 0,
+    nativeSubagentCount: 0,
+  })
   const phase = async () =>
     (await registry.modules.sessions.sessionById(sessionId))?.agentState?.phase
   const handedToDaemon = (text: string) =>
@@ -81,7 +99,7 @@ async function headlessOpencode() {
         message.sessionId === sessionId &&
         JSON.stringify(message).includes(JSON.stringify(text)),
     )
-  return { store, registry, sessionId, emit, phase, handedToDaemon }
+  return { store, registry, sessionId, emit, report, working, phase, handedToDaemon }
 }
 
 describe('a headless follow-up sent through the web route (POD-4647)', () => {
@@ -104,7 +122,7 @@ describe('a headless follow-up sent through the web route (POD-4647)', () => {
       },
       18,
     )
-    await s.emit({ t: 'state', change: { kind: 'activity' } }, 19)
+    await s.report(s.working(19))
     await s.emit(
       {
         t: 'item',
@@ -115,10 +133,9 @@ describe('a headless follow-up sent through the web route (POD-4647)', () => {
       },
       24,
     )
-    await s.emit({ t: 'state', change: { kind: 'activity' } }, 24)
     expect(await s.phase()).toBe('working')
     await s.emit({ t: 'turn', ev: { ev: 'completed', turnEpoch: 1, verdict: 'done' } }, 24)
-    await s.emit({ t: 'state', change: { kind: 'turn_completed', verdict: { kind: 'done' } } }, 24)
+    await s.report({ phase: 'idle', since: at(24), nativeSubagentCount: 0, idle: { kind: 'done' } })
     expect(await s.phase()).toBe('idle')
 
     const text = 'Reply with exactly the word: second'
@@ -140,7 +157,7 @@ describe('a headless follow-up sent through the web route (POD-4647)', () => {
   it('while a turn really is running, the same send still reaches the daemon at once [POD-4661]', async () => {
     const s = await headlessOpencode()
     await s.emit({ t: 'turn', ev: { ev: 'started', turnEpoch: 1, origin: 'human' } }, 16)
-    await s.emit({ t: 'state', change: { kind: 'activity' } }, 19)
+    await s.report(s.working(19))
     expect(await s.phase()).toBe('working')
 
     const text = 'wait for the boundary'

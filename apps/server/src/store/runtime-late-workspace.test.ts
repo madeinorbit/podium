@@ -131,16 +131,12 @@ describe('late workspace/browser admission (POD-4308 C16/C17)', () => {
           sessionId,
           event,
         })
-      // Bootstrap + turn 1 completion.
-      await send('b1', {
-        t: 'state',
-        change: { kind: 'activity' },
-        at: '2026-09-18T00:00:00.000Z',
-        provenance: 'bootstrap',
-        cursor: { segmentId: 'runtime-segment', components: { seq: 1 } },
-        observerGeneration: 1,
-        turnEpoch: 1,
-      })
+      // Turn 1 opens and completes. (The daemon keeps the agent state since POD-7682: a state
+      // event is not the server's, so the stream starts with the turn.)
+      await send(
+        'b1',
+        turnEvent({ at: '2026-09-18T00:00:00.000Z', seq: 1, turnEpoch: 1, ev: 'started' }),
+      )
       await send(
         't1',
         turnEvent({ at: '2026-09-18T00:00:01.000Z', seq: 2, turnEpoch: 1, ev: 'completed' }),
@@ -207,15 +203,10 @@ describe('late workspace/browser admission (POD-4308 C16/C17)', () => {
           sessionId,
           event,
         })
-      await send('b1', {
-        t: 'state',
-        change: { kind: 'activity' },
-        at: '2026-09-18T00:00:00.000Z',
-        provenance: 'bootstrap',
-        cursor: { segmentId: 'runtime-segment', components: { seq: 1 } },
-        observerGeneration: 1,
-        turnEpoch: 1,
-      })
+      await send(
+        'b1',
+        turnEvent({ at: '2026-09-18T00:00:00.000Z', seq: 1, turnEpoch: 1, ev: 'started' }),
+      )
       await send(
         't1',
         turnEvent({ at: '2026-09-18T00:00:01.000Z', seq: 2, turnEpoch: 1, ev: 'completed' }),

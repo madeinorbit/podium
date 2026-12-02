@@ -30,6 +30,7 @@ import {
   testSessionTerms,
 } from '../../../../packages/harness/src/driver/testing/index.js'
 import { SessionRegistry } from '../relay'
+import { daemonAgentState } from '../test-support/daemon-agent-state'
 import { openTestStore } from '../test-support/open-test-store'
 
 const AT = 1_786_700_000_000
@@ -57,7 +58,10 @@ function spec(
   }
 }
 
-/** Real ingress, durable checkpoint and session projection; only providers are fake. */
+/**
+ * Real ingress, durable checkpoint and session projection; only providers are fake. The daemon's
+ * own agent state owner sits between the driver and the server, as on a machine (POD-7682).
+ */
 async function sessionWorld(agentKind: 'grok' | 'opencode' | 'codex', driverId: string) {
   const store = await openTestStore(':memory:')
   const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
@@ -95,7 +99,11 @@ async function sessionWorld(agentKind: 'grok' | 'opencode' | 'codex', driverId: 
       const snapshot = await handle.snapshot()
       let after = snapshot.cursor
       const forwarded: RuntimeEvent[] = []
+      const daemon = daemonAgentState(registry, store.hostMachine!.id)
       async function send(event: RuntimeEvent) {
+        forwarded.push(event)
+        // A state change stays on the daemon: its owner reports the whole state instead.
+        if (!(await daemon.take(sessionId, event))) return
         const deliveryId = `ordering-${forwarded.length}`
         await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
           type: 'runtimeEvent',
@@ -109,7 +117,6 @@ async function sessionWorld(agentKind: 'grok' | 'opencode' | 'codex', driverId: 
           ),
           `ingress for ${event.t} in epoch ${event.turnEpoch}`,
         ).toMatchObject({ outcome: 'committed' })
-        forwarded.push(event)
         // A committed duplicate also gets an ack. Exact log equality proves
         // each new activity event was persisted once. Delivery reports are
         // applied directly to inbox rows, outside the runtime activity log, and
@@ -118,6 +125,7 @@ async function sessionWorld(agentKind: 'grok' | 'opencode' | 'codex', driverId: 
         expect(await store.events.listRuntimeEvents(sessionId)).toEqual(
           forwarded.filter(
             (event) =>
+              event.t !== 'state' &&
               event.t !== 'delivery' &&
               !(event.t === 'metadata' && event.change.kind === 'context-observation'),
           ),

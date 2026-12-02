@@ -15,6 +15,7 @@ import {
   testSessionTerms,
 } from '../../../../packages/harness/src/driver/testing/index.js'
 import { SessionRegistry } from '../relay'
+import { daemonAgentState } from '../test-support/daemon-agent-state'
 import { openTestStore } from '../test-support/open-test-store'
 
 function deferred<T>() {
@@ -111,12 +112,22 @@ async function fixture() {
     instructions: { supported: false, reason: 'fixture' },
     mcpServers: { supported: false, reason: 'fixture' },
   })
+  /** Every event the driver emitted, in order; the server stores all but the state changes. */
   const emitted: RuntimeEvent[] = []
   let after: 'bootstrap' | RuntimeEvent['cursor'] = 'bootstrap'
+  // The daemon's own agent state owner between the driver and the server (POD-7682).
+  const daemon = daemonAgentState(registry, store.hostMachine!.id)
   async function forward() {
     const snapshot = await handle.snapshot()
     if (after !== 'bootstrap' && after.components.seq === snapshot.cursor.components.seq) return
     for await (const event of handle.events(after)) {
+      after = event.cursor
+      emitted.push(event)
+      // A state change stays on the daemon: its owner reports the whole state instead.
+      if (!(await daemon.take(sessionId, event))) {
+        if (event.cursor.components.seq === snapshot.cursor.components.seq) break
+        continue
+      }
       const deliveryId = `claude-state-${event.cursor.components.seq}`
       await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
         type: 'runtimeEvent',
@@ -134,8 +145,6 @@ async function fixture() {
         deliveryId,
         outcome: 'committed',
       })
-      emitted.push(event)
-      after = event.cursor
       if (event.cursor.components.seq === snapshot.cursor.components.seq) break
     }
   }
@@ -147,7 +156,9 @@ async function fixture() {
     expect((await registry.modules.sessions.sessionById(sessionId))?.agentState).toEqual(state)
     const row = (await store.sessions.loadSessions()).find((session) => session.id === sessionId)
     expect(row?.workingMsTotal).toBe(state.workingMsTotal)
-    expect(await store.events.listRuntimeEvents(sessionId)).toEqual(emitted)
+    expect(await store.events.listRuntimeEvents(sessionId)).toEqual(
+      emitted.filter((event) => event.t !== 'state'),
+    )
     return state
   }
   async function start(id = `turn-${turns.length + 1}`) {

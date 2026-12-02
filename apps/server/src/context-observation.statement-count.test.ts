@@ -266,6 +266,11 @@ function measurement(
   }
 }
 
+/**
+ * A new observer generation, opened by its first event. Since POD-7682 a state snapshot no
+ * longer reaches the server (the daemon owns the agent state); the first event of the next
+ * generation opens it, here an empty transcript bootstrap.
+ */
 async function admitGeneration(f: Fixture, generation: number): Promise<void> {
   await settledOperation(() =>
     f.reg.gateway.routeDaemonFrame(f.store.hostMachine!.id, {
@@ -273,8 +278,8 @@ async function admitGeneration(f: Fixture, generation: number): Promise<void> {
       sessionId: f.frame.sessionId,
       deliveryId: `invented-lifecycle-${generation}`,
       event: {
-        t: 'state',
-        change: { kind: 'state_snapshot', state: f.snapshot.state },
+        t: 'transcript-reset',
+        items: [],
         at: f.snapshot.at,
         provenance: 'bootstrap',
         observerGeneration: generation,

@@ -1,5 +1,6 @@
-/** One-shot state acceptance through the real daemon ingress, durable gate,
- * session projection and client publication. Only the hosted runner is fake. */
+/** One-shot state acceptance through the daemon's agent state owner, the real daemon
+ * ingress, durable gate, session projection and client publication. Only the hosted
+ * runner is fake. */
 import { createHash } from 'node:crypto'
 import { type AgentRuntimeState, asAccountId, firstAdminMemberId } from '@podium/model'
 import { CLIENT_WIRE_VERSION, type ServerMessage } from '@podium/protocol'
@@ -27,6 +28,7 @@ import {
 } from '../../../../packages/harness/src/driver/testing/index.js'
 import { SessionRegistry } from '../relay'
 import { attachTestClient } from '../test-support/client-transport'
+import { daemonAgentState } from '../test-support/daemon-agent-state'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { openTestStore } from '../test-support/open-test-store'
 
@@ -154,6 +156,8 @@ async function fixture() {
   }
   const handle = await runtime.createWithId(sessionId, spec)
   let forwarded = 0
+  // The daemon's own agent state owner between the driver and the server (POD-7682).
+  const daemon = daemonAgentState(registry, machineId)
   async function forward(rejectedEpoch?: number) {
     // Settle the runner's done callback, then forward the actual emitted wire
     // frames. A delivery id is normally added by the daemon's coarse outbox.
@@ -161,6 +165,8 @@ async function fixture() {
     while (forwarded < sent.length) {
       const frame = sent[forwarded++]!
       if (frame.type === 'runtimeEvent') {
+        // A state change stays on the daemon: its owner reports the whole state instead.
+        if (!(await daemon.take(frame.sessionId, frame.event))) continue
         const deliveryId = `one-shot-${forwarded}`
         await registry.gateway.routeDaemonFrame(machineId, { ...frame, deliveryId })
         const ack = controls.find(
@@ -277,11 +283,12 @@ describe('one-shot runtime state publication', () => {
     await f.forward()
     await f.agree({ phase: 'idle', idle: { kind: 'done' }, workingMsTotal: 1000 })
     expect(f.publishedStates().map((state) => state.phase)).toEqual(['idle', 'working', 'idle'])
+    // The state stays on the daemon, which reports it whole (POD-7682): no state event is stored.
     expect(
       (await f.registry.sessionStore.events.listRuntimeEvents(f.handle.binding.sessionId)).filter(
         (event) => event.t === 'state',
       ),
-    ).toHaveLength(3)
+    ).toHaveLength(0)
   })
 
   it.each([
