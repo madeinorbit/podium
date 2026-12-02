@@ -550,7 +550,8 @@ try {
       const rect = canvas?.getBoundingClientRect()
       return !!rect && Math.abs(rect.width - 1280) < 2 && Math.abs(rect.height - 800) < 2
     })
-    if (!detailScaleVerified) throw new Error('100% video does not fill the native desktop pixel geometry')
+    if (!detailScaleVerified)
+      throw new Error('100% video does not fill the native desktop pixel geometry')
     await gesture(-60, 0)
     detailPanVerified = await page
       .getByTestId('concertmaster-desktop-viewport')
@@ -721,7 +722,10 @@ try {
       await wide.waitForFunction('window.mediaLive === true')
       await wide.waitForTimeout(1000)
       await wide.screenshot({ path: `${output}-desktop.png` })
-    } finally { await wide.close(); await page.bringToFront() }
+    } finally {
+      await wide.close()
+      await page.bringToFront()
+    }
     await page.getByTestId('concertmaster-desktop-handback').click()
     await page.getByTestId('concertmaster-desktop-overlay').waitFor({ state: 'detached' })
     await page.waitForFunction('window.mediaLive === true')

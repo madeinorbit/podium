@@ -250,8 +250,17 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
       const surface = surfaceRef.current
       if (!surface) return undefined
       const rect = surface.getBoundingClientRect()
-      return screenPoint({ left: rect.left + surface.clientLeft, top: rect.top + surface.clientTop,
-        width: surface.clientWidth, height: surface.clientHeight }, event.clientX, event.clientY, size)
+      return screenPoint(
+        {
+          left: rect.left + surface.clientLeft,
+          top: rect.top + surface.clientTop,
+          width: surface.clientWidth,
+          height: surface.clientHeight,
+        },
+        event.clientX,
+        event.clientY,
+        size,
+      )
     },
     [size],
   )
