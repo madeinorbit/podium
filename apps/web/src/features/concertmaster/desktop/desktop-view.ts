@@ -163,7 +163,13 @@ export class DesktopView {
   }
 
   private watchPictures(): void {
-    if (!this.standardStream || !this.videoEndpoint || !this.release || this.pictureLease !== undefined) return
+    if (
+      !this.standardStream ||
+      !this.videoEndpoint ||
+      !this.release ||
+      this.pictureLease !== undefined
+    )
+      return
     const refresh = () => {
       if (this.state?.streaming === 'video' && this.phase === 'live' && this.controlLive)
         void this.act({ kind: 'watch-pictures' }).catch(() => {})

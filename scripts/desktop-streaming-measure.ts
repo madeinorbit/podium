@@ -554,15 +554,20 @@ try {
         const canvas = document.querySelector('canvas')
         return canvas && canvas.width === 1280
       })
-      const stamp = () => standard.evaluate(() => {
-        const canvas = document.querySelector('canvas')!
-        return Array.from(canvas.getContext('2d')!.getImageData(16, 16, 288, 1).data).join(',')
-      })
+      const stamp = () =>
+        standard.evaluate(() => {
+          const canvas = document.querySelector('canvas')!
+          return Array.from(canvas.getContext('2d')!.getImageData(16, 16, 288, 1).data).join(',')
+        })
       const first = await stamp()
       await standard.waitForTimeout(1200)
       standardFallbackVerified = (await stamp()) !== first
-      if (!standardFallbackVerified) throw new Error('Standard viewer stopped updating beside video')
-    } finally { await standard.close(); await page.bringToFront() }
+      if (!standardFallbackVerified)
+        throw new Error('Standard viewer stopped updating beside video')
+    } finally {
+      await standard.close()
+      await page.bringToFront()
+    }
     await page.waitForFunction('window.mediaLive === true')
   }
   await page.screenshot({ path: `${output}-motion.png` })
