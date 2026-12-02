@@ -156,15 +156,6 @@ export const AutoContinuePreferences = z.object({
 export type AutoContinuePreferences = z.infer<typeof AutoContinuePreferences>
 
 /**
- * A Concertmaster's chat, as its person wants it (POD-7528).
- *
- * `activityLabels`: the murmur at the end of the chat may use short labels the
- * person's background model writes for what the agent is doing, in place of
- * the fixed phrases. On by default; it only takes effect when a background
- * model is chosen, and each label spends that model's credential, so it is the
- * person's own choice.
- */
-/**
  * A PERSON'S TIME ZONE (POD-7719): an IANA name ("Europe/Berlin"), recorded by
  * the web client from the browser, never typed. Empty: no client has reported
  * one yet. It reaches an agent's instructions, so it admits only the
@@ -176,6 +167,15 @@ export const PersonTimeZone = z
   .regex(/^(?:[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*)?$/, 'not an IANA time zone name')
 export type PersonTimeZone = z.infer<typeof PersonTimeZone>
 
+/**
+ * A Concertmaster's chat, as its person wants it (POD-7528).
+ *
+ * `activityLabels`: the murmur at the end of the chat may use short labels the
+ * person's background model writes for what the agent is doing, in place of
+ * the fixed phrases. On by default; it only takes effect when a background
+ * model is chosen, and each label spends that model's credential, so it is the
+ * person's own choice.
+ */
 export const ConcertmasterPreferences = z.object({
   activityLabels: z.boolean().default(true),
 })
