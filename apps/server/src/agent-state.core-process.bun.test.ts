@@ -321,8 +321,7 @@ test.each([
 
     await cluster.kill(holder)
     socket.terminate()
-    if (engine === 'sqlite') await cluster.start(holder)
-    const next = engine === 'sqlite' ? holder : 0
+    const next = 0
     socket = await cluster.connectDaemon(next, daemon, CAPS)
     link = daemonOn(socket)
     // The held list is asked for and left unanswered: the reports go first.
