@@ -53,7 +53,12 @@ describe('DesktopView video and interrupted input', () => {
   it('keeps input disabled when an old picture finishes after the control link is lost', async () => {
     const { view, push, lose, fetchFrame } = world()
     let answer: (frame: DesktopFramePicture) => void = () => {}
-    fetchFrame.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+    fetchFrame.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve
+        }),
+    )
     view.open()
     push({ ...LIVE, takenOver: true, frame: { seq: 1, width: 1280, height: 800 } })
     lose()

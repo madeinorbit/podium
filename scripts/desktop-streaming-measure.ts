@@ -399,7 +399,11 @@ try {
   const own = process.cpuUsage(ownCpu)
   const cpuWindow = (performance.now() - cpuBegan) / 1000
   const inputs: number[] = []
-  const inputTrace: { driverToVisibleMs: number; dispatchToSourceMs: number; dispatchToVisibleMs: number }[] = []
+  const inputTrace: {
+    driverToVisibleMs: number
+    dispatchToSourceMs: number
+    dispatchToVisibleMs: number
+  }[] = []
   await manager.handle(sessionId, { kind: 'takeover', on: true })
   if (phone) {
     await sourcePage.evaluate(() => {
@@ -436,10 +440,10 @@ try {
       await page.keyboard.insertText(text)
     } else {
       const typed = await desktopService.person(
-          sessionId,
-          { kind: 'input', events: [{ type: 'text', text }] },
-          async () => true,
-        )
+        sessionId,
+        { kind: 'input', events: [{ type: 'text', text }] },
+        async () => true,
+      )
       if (!typed.ok) throw new Error('Phone text input was refused')
     }
     await sourcePage
@@ -470,12 +474,19 @@ try {
     await page.waitForFunction(clicked, null, { polling: 'raf' })
     const driverToVisibleMs = performance.now() - start
     if (viewerUi) {
-      const stamps = await page.evaluate('({pointer:window.pointerAt,visible:window.clickVisibleAt})') as { pointer: number; visible: number }
-      const sourceClick = await sourcePage.evaluate('clicked') as number
-      if (!stamps.pointer || stamps.visible < stamps.pointer) throw new Error('Missing input presentation timestamps')
+      const stamps = (await page.evaluate(
+        '({pointer:window.pointerAt,visible:window.clickVisibleAt})',
+      )) as { pointer: number; visible: number }
+      const sourceClick = (await sourcePage.evaluate('clicked')) as number
+      if (!stamps.pointer || stamps.visible < stamps.pointer)
+        throw new Error('Missing input presentation timestamps')
       const dispatchToVisibleMs = stamps.visible - stamps.pointer
       inputs.push(dispatchToVisibleMs)
-      inputTrace.push({ driverToVisibleMs, dispatchToSourceMs: sourceClick - stamps.pointer, dispatchToVisibleMs })
+      inputTrace.push({
+        driverToVisibleMs,
+        dispatchToSourceMs: sourceClick - stamps.pointer,
+        dispatchToVisibleMs,
+      })
     } else inputs.push(driverToVisibleMs)
   }
   let reconnectMs: number | undefined
@@ -498,10 +509,21 @@ try {
     const gesture = async (dx: number, dy: number) => {
       const rect = await page.getByTestId('concertmaster-desktop-viewport').boundingBox()
       if (!rect) throw new Error('No desktop viewport')
-      const points = [0, 1].map((id) => ({ id, x: rect.x + rect.width * 0.6 + id * 20, y: rect.y + rect.height * 0.5 }))
+      const points = [0, 1].map((id) => ({
+        id,
+        x: rect.x + rect.width * 0.6 + id * 20,
+        y: rect.y + rect.height * 0.5,
+      }))
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points })
       for (let step = 1; step <= 4; step++) {
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: points.map((point) => ({ ...point, x: point.x + dx * step / 4, y: point.y + dy * step / 4 })) })
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: points.map((point) => ({
+            ...point,
+            x: point.x + (dx * step) / 4,
+            y: point.y + (dy * step) / 4,
+          })),
+        })
         await page.waitForTimeout(30)
       }
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
@@ -512,7 +534,9 @@ try {
     touchScrollVerified = true
     await page.getByRole('button', { name: '100%', exact: true }).click()
     await gesture(-60, 0)
-    detailPanVerified = await page.getByTestId('concertmaster-desktop-viewport').evaluate((element) => element.scrollLeft > 0)
+    detailPanVerified = await page
+      .getByTestId('concertmaster-desktop-viewport')
+      .evaluate((element) => element.scrollLeft > 0)
     if (!detailPanVerified) throw new Error('Two-finger detail panning did not move the viewport')
     await page.screenshot({ path: `${output}-text-detail.png` })
     await page.getByRole('button', { name: 'Fit', exact: true }).click()
