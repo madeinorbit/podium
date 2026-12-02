@@ -74,6 +74,7 @@ function fakePorts() {
     topics: proxyFor('topics'),
     machineSettings: proxyFor('machineSettings'),
     machineCommands: proxyFor('machineCommands'),
+    machineReports: proxyFor('machineReports'),
   } as unknown as DaemonFeaturePorts
   return { ports, calls }
 }
@@ -152,6 +153,27 @@ describe('the routing table', () => {
         `frame '${type}' reached the wrong ports`,
       ).toEqual([...DAEMON_FRAME_PORTS[type]])
     }
+  })
+
+  it('sends session titles as machine reports, with no frame of their own', () => {
+    // POD-7671 retired the `title` frame: a title travels as a report kind inside one
+    // `machineReports` batch, which reaches only the report port.
+    expect(Object.keys(DAEMON_FRAME_PORTS)).not.toContain('title')
+    const frame = {
+      type: 'machineReports',
+      epoch: 1,
+      items: [
+        {
+          seq: 1,
+          kind: 'sessionTitle',
+          body: { sessionId: 's1', title: 'Fix login', source: 'osc' },
+        },
+      ],
+    } as unknown as DaemonMessage
+    const { ports, calls } = fakePorts()
+    muxWith(ports).routeDaemonFrame(PRINCIPAL, frame)
+    expect(calls.map((c) => [c.port, c.method])).toEqual([['machineReports', 'onBatch']])
+    expect(calls[0]?.args).toEqual([PRINCIPAL.machine, frame])
   })
 
   it('routes typed output with the authenticated principal and exact batch reference', () => {

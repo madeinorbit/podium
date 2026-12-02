@@ -27,7 +27,7 @@
  * production code) by its statement without the workspace term must report that repository.
  */
 
-import { asIssueId, asSessionId, asUserId, type MutationId } from '@podium/model'
+import { asIssueId, asMachineId, asSessionId, asUserId, type MutationId } from '@podium/model'
 import { normalizeSettings } from '@podium/runtime'
 import { type SQL, sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
@@ -213,7 +213,11 @@ const sessionsGroup: Group = {
         owners: await s.bindingOwnersForMachine(sessions.MACHINE),
       }),
       write: async ({ store: { sessions: s }, tag }) => {
-        await s.upsertSession(sessions.scope, sessions.session(tag, 1, { title: `${tag} renamed` }))
+        // A title applied from a sessionTitle report (POD-7671): the title and its lock.
+        await s.upsertSession(
+          sessions.scope,
+          sessions.session(tag, 1, { title: `${tag} renamed`, titleLocked: true }),
+        )
         await s.softDeleteSessions(sessions.scope, [sessions.sid(2)], AT, 'standalone')
         await s.purgeSession(sessions.scope, sessions.sid(4))
         await s.addPin(sessions.ALICE, 'repo', sessions.ROOT, AT)
@@ -1138,6 +1142,49 @@ const janitorGroup: Group = {
   },
 }
 
+/**
+ * What the server saved of each machine's reports (POD-7725): the heads (epoch, saved-through,
+ * the daemon database) and the parked reports, the same machine and numbers in both workspaces.
+ */
+const machineReportsGroup: Group = {
+  name: 'machine reports',
+  ws: sessions.WS,
+  seed: async (store, tag) => {
+    const n = tag === 'a' ? 1 : 2
+    await store.machineReports.heads(MACHINE, n)
+    await store.machineReports.writeHeads(
+      { machineId: MACHINE, databaseId: `${tag}-disk`, epoch: n, savedThrough: 10 * n },
+      n,
+    )
+    await store.machineReports.park(
+      {
+        machineId: MACHINE,
+        epoch: n,
+        seq: 3,
+        kind: 'testKind',
+        body: `{"tag":"${tag}"}`,
+        error: `${tag} failed`,
+      },
+      n,
+    )
+  },
+  exercises: {
+    machineReports: {
+      read: async ({ store }) => ({
+        heads: await store.machineReports.read(MACHINE),
+        ofKind: await store.machineReports.parkedOfKind('testKind', 10),
+        all: await store.machineReports.parkedAll(10),
+      }),
+      write: async ({ store, tag }) => {
+        const n = tag === 'a' ? 1 : 2
+        await store.machineReports.moveSavedThrough(MACHINE, n, 10 * n, 20 * n, 5)
+        await store.machineReports.unpark(MACHINE, n, 3)
+        await store.machineReports.heads(asMachineId('machine-2'), 5)
+      },
+    },
+  },
+}
+
 const GROUPS: readonly Group[] = [
   sessionsGroup,
   janitorGroup,
@@ -1149,6 +1196,7 @@ const GROUPS: readonly Group[] = [
   conversationsGroup,
   shippingGroup,
   othersGroup,
+  machineReportsGroup,
 ]
 
 // ---- the check ----------------------------------------------------------------------------
