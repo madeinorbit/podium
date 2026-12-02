@@ -348,6 +348,35 @@ test("a member's access changed through process A reaches their socket on proces
   }
 }, 150_000)
 
+test("sign-out-everywhere through process A closes the member's socket on process B at the signal", async () => {
+  // A poll of a minute, and a close well inside one heartbeat (15 s); the recheck count says
+  // the signal's recheck did it.
+  const cluster = await startCoreTestCluster('pg', { postgresProcesses: 2, wakeUpPollMs: 60_000 })
+  try {
+    const erin = await memberDevice(cluster, 1, 'erin')
+    const frank = await memberDevice(cluster, 1, 'frank')
+    const rechecksBefore = await cluster.memberRechecks(1)
+    const route = cluster.route(0)
+
+    const startedAt = performance.now()
+    const response = await fetch(`${route.httpUrl}/auth/members/sign-out-everywhere`, {
+      method: 'POST',
+      headers: { ...route.clientHeaders, cookie: erin.cookie, 'content-type': 'application/json' },
+      body: '{}',
+    })
+    expect(response.status).toBe(200)
+    await until('erin is closed on process 1', () => erin.device.isClosed())
+    expect(performance.now() - startedAt).toBeLessThan(2_000)
+    expect(await cluster.memberRechecks(1)).toBeGreaterThan(rechecksBefore)
+
+    // Nobody else was touched.
+    expect(frank.device.isClosed()).toBe(false)
+    await frank.device.close()
+  } finally {
+    await cluster.close()
+  }
+}, 150_000)
+
 test("with the signal dropped, a member's access change reaches process B within the poll interval", async () => {
   const pollMs = 500
   const cluster = await startCoreTestCluster('pg', { postgresProcesses: 2, wakeUpPollMs: pollMs })

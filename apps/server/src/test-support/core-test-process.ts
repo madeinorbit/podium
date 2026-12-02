@@ -247,6 +247,7 @@ process.on('message', (command: CoreTestCommand) => {
 process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'member') return
   const run = async (): Promise<unknown> => {
+    if (command.op === 'rechecks') return server.registry.memberAccess.rechecks
     if (command.op === 'connections') {
       return [...server.registry.clientGateway.registry.values()]
         .filter((conn) => conn.principal.user === command.memberId)

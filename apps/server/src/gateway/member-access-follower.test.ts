@@ -216,6 +216,36 @@ describe('the member-access follower', () => {
     expect(t.reads).toEqual([])
   })
 
+  it('a signal rechecks the sockets of a held member after applying the row; admission and the poll do not', async () => {
+    const t = fixture()
+    const rechecked: [UserId, UserRole[]][] = []
+    t.follower.recheckSockets = (member) =>
+      rechecked.push([
+        member,
+        t.conns.filter((conn) => conn.principal.user === member).map((conn) => conn.principal.role),
+      ])
+    t.rows.set(BOB, { generation: 1, role: 'member' })
+    t.connect(BOB, 'member')
+    await t.settle()
+    t.follower.check()
+    await t.settle()
+    expect(rechecked).toEqual([])
+
+    // Sign-out-everywhere: a signal and no row change. The sockets are rechecked.
+    t.hub.publishMemberAccess(WORKSPACE, BOB)
+    // A member with no socket here is not.
+    t.hub.publishMemberAccess(WORKSPACE, CAROL)
+    await t.settle()
+    expect(rechecked).toEqual([[BOB, ['member']]])
+    expect(t.follower.rechecks).toBe(1)
+
+    // A role change: the recheck sees the new role, so the heartbeat's check holds it to that.
+    t.rows.set(BOB, { generation: 2, role: 'admin' })
+    t.hub.publishMemberAccess(WORKSPACE, BOB)
+    await t.settle()
+    expect(rechecked.at(-1)).toEqual([BOB, ['admin']])
+  })
+
   it('polls at its period until told to stop', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     try {

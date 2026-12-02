@@ -2034,6 +2034,10 @@ export async function startServer(
     users: store.users,
     identity: identity.workspace,
     onDeviceSignInEnded: (id) => revokeConnectedDeviceSignIn(id),
+    // The sockets of that member on other processes close at the signal, not at their next
+    // heartbeat: each process reruns the heartbeat's check for them (POD-7288).
+    onSignedOutEverywhere: (memberId) =>
+      store.database.wakeUps.publishMemberAccess(store.workspaceId, memberId),
     resolveUserId: memberIdOfRequest,
     appUrl: () =>
       resolveAppUrl(loadConfig(), process.env) || resolvePublicUrl(loadConfig(), process.env),
@@ -2439,7 +2443,8 @@ export async function startServer(
           const { memberId, role, deviceSignIn } = resolution
           // What the socket holds, revalidated on every heartbeat (15 seconds):
           // the device sign-in still exists and its membership is still active
-          // with this member and role, or, for a socket admitted by the
+          // with this member and the role the connection holds NOW (a role change
+          // rescopes a live socket; POD-7288), or, for a socket admitted by the
           // same-machine rule, the rule still holds. One statement.
           const held = deviceSignIn
             ? { deviceSignInId: deviceSignIn.id, memberId, role }
@@ -2448,7 +2453,7 @@ export async function startServer(
             userId: memberId,
             userRole: role,
             ...(deviceSignIn ? { credentialId: deviceSignIn.id } : {}),
-            maintain: () => identity.workspace.revalidate(held),
+            maintain: (current) => identity.workspace.revalidate({ ...held, role: current.role }),
           }
         },
       },
@@ -2464,6 +2469,8 @@ export async function startServer(
     )
     if (ws) started.add('sync.sockets')
     revokeConnectedDeviceSignIn = (sessionId) => ws?.revokeClientCredential(sessionId)
+    // A member-access signal reruns the heartbeat's check of that member's sockets here.
+    if (ws) registry.memberAccess.recheckSockets = (memberId) => ws.recheckMember(memberId)
 
     let acceptingRequests = true
     let server: Pick<NativeServer<never>, 'port' | 'stop'>

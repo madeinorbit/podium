@@ -27,6 +27,13 @@
  * seconds each socket's sign-in, membership and role are revalidated, and a socket whose role
  * or membership no longer holds is closed (`server.ts`, `principalForClient`).
  *
+ * A SIGNAL ALSO RECHECKS THE MEMBER'S SIGN-INS. Sign-out-everywhere ends a member's device
+ * sign-ins and sends the same signal, with no row change. For every member a signal names that
+ * holds a socket here, after the row has been applied, {@link MemberAccessFollower.recheckSockets}
+ * runs the heartbeat's check of their sockets at once: a socket whose sign-in ended closes now,
+ * not at the next heartbeat. After the row, so a role change is checked against the new role.
+ * Admission reads and the poll recheck nothing; the heartbeat covers those.
+ *
  * Reads run one at a time. Members asked for while a read runs are read after it, so a signal
  * that arrives during a read is never answered by a read that started before it.
  */
@@ -66,6 +73,13 @@ export interface MemberAccessFollowerDeps {
 export class MemberAccessFollower {
   /** Members to read at the next pass; `all` reads every member held here. */
   private wanted: Set<UserId> | 'all' | undefined
+  /** Members a signal named since the last pass: their sockets' sign-ins are rechecked. */
+  private signaled = new Set<UserId>()
+  /**
+   * Run the heartbeat's check of this member's sockets now (`WsHandle.recheckMember`). Set by the
+   * socket server, which is made after the registry; unset, a signal rechecks nothing.
+   */
+  recheckSockets: ((memberId: UserId) => void) | undefined
   private scheduled = false
   private running: Promise<void> | undefined
   private unsubscribe: (() => void) | undefined
@@ -73,13 +87,19 @@ export class MemberAccessFollower {
   private closed = false
   /** Statements read, for tests. */
   reads = 0
+  /** Members whose sockets a signal rechecked, for tests. */
+  rechecks = 0
 
   constructor(private readonly deps: MemberAccessFollowerDeps) {}
 
   start(): void {
     if (this.unsubscribe !== undefined || this.closed) return
-    this.unsubscribe = this.deps.wakeUps.subscribeMemberAccess(this.deps.workspaceId, (memberId) =>
-      this.check(memberId),
+    this.unsubscribe = this.deps.wakeUps.subscribeMemberAccess(
+      this.deps.workspaceId,
+      (memberId) => {
+        if (memberId !== undefined) this.signaled.add(memberId)
+        this.check(memberId)
+      },
     )
     const pollMs = this.deps.pollMs ?? wakeUpPollMsFromEnvironment()
     if (pollMs > 0) {
@@ -125,6 +145,7 @@ export class MemberAccessFollower {
     this.unsubscribe?.()
     this.unsubscribe = undefined
     this.wanted = undefined
+    this.signaled.clear()
     await this.running
   }
 
@@ -135,8 +156,10 @@ export class MemberAccessFollower {
       this.scheduled = false
       if (this.closed || this.wanted === undefined) return
       const wanted = this.wanted
+      const signaled = this.signaled
       this.wanted = undefined
-      const running = runAtRoot(() => this.pass(wanted))
+      this.signaled = new Set()
+      const running = runAtRoot(() => this.pass(wanted, signaled))
         .catch((err: unknown) => {
           // The rows are read again at the next signal or poll; nothing is lost but time.
           log.warn('member access could not be read', { workspaceId: this.deps.workspaceId, err })
@@ -149,7 +172,7 @@ export class MemberAccessFollower {
     })
   }
 
-  private async pass(wanted: Set<UserId> | 'all'): Promise<void> {
+  private async pass(wanted: Set<UserId> | 'all', signaled: ReadonlySet<UserId>): Promise<void> {
     const held = new Set<UserId>()
     for (const conn of this.deps.connections()) held.add(conn.principal.user)
     const members = [...held].filter((member) => wanted === 'all' || wanted.has(member))
@@ -164,6 +187,10 @@ export class MemberAccessFollower {
       const conns = [...this.deps.connections()].filter((conn) => conn.principal.user === member)
       const change = this.changeFor(member, row, conns)
       if (change !== undefined) this.deps.apply(change)
+      if (signaled.has(member) && conns.length > 0 && this.recheckSockets !== undefined) {
+        this.rechecks++
+        this.recheckSockets(member)
+      }
     }
   }
 

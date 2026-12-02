@@ -6021,9 +6021,12 @@ export class SessionRegistry {
         hosts.snapshotFor(client.send)
       },
     })
-    // ACCESS CHANGES TAKE EFFECT AT THEIR COMMIT (POD-6293). A disable, removal
-    // or sign-out-everywhere closes the member's open connections; a role change
-    // rescopes them and rewrites their machine access rows.
+    // ACCESS CHANGES TAKE EFFECT AT THEIR COMMIT (POD-6293). A disable or removal
+    // closes the member's open connections; a role change rescopes them and
+    // rewrites their machine access rows. On other processes the member-access
+    // follower applies the same change. Sign-out-everywhere is not an access
+    // change: it ends the device sign-ins, and the member-access signal it sends
+    // makes every process recheck those sockets at once (POD-7288).
     const accessChangeSubscriptions = [
       this.store.users.onAccessChange((change) => {
         this.clientGateway.applyAccessChange(change)

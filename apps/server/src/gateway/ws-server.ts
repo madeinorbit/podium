@@ -154,6 +154,12 @@ export interface WsHandle {
   ): Promise<Response | null | undefined>
   websocket: NativeWebSocketHandler<SocketData>
   revokeClientCredential(credentialId: string): void
+  /**
+   * Run the heartbeat's check of every socket of this member now, instead of at the next
+   * heartbeat: their sign-ins may have ended on another process (POD-7288). A socket that no
+   * longer holds closes as it would at a heartbeat.
+   */
+  recheckMember(userId: UserId): void
   close(): Promise<void>
 }
 
@@ -166,11 +172,18 @@ export interface WsClientPrincipal {
    */
   credentialId?: string
   /**
-   * Is the socket still entitled to stay open? Asked on every client heartbeat.
-   * False or a rejection closes the socket, and so does a check that has not
-   * answered within two heartbeats.
+   * Is the socket still entitled to stay open? Asked on every client heartbeat,
+   * with the role the connection holds NOW: a role change rescopes a live socket
+   * (`ClientMux.applyAccessChange`), and the check holds it to that role, not to
+   * the one it was admitted with. False or a rejection closes the socket, and so
+   * does a check that has not answered within two heartbeats.
    */
-  maintain?: () => Promise<boolean>
+  maintain?: (current: HeldRole) => Promise<boolean>
+}
+
+/** What a client connection holds now, for the heartbeat's check. */
+export interface HeldRole {
+  readonly role: UserRole
 }
 
 /** An upgrade that is refused with its own HTTP answer instead of the plain 401. */
@@ -301,6 +314,19 @@ export interface WsTransportDeps {
   }) => void
 }
 
+/** A client socket's entitlement, as the heartbeat last checked it. */
+interface PrincipalValidity {
+  maintain: (current: HeldRole) => Promise<boolean>
+  readonly userId: UserId | undefined
+  /** The role the socket's connection holds now; its admitted role until registered. */
+  role: () => UserRole
+  refreshedAt: number
+  pending: boolean
+  /** A recheck asked for while a check ran: run one more when it ends. */
+  again: boolean
+  valid: boolean
+}
+
 interface SocketData {
   kind: 'client' | 'daemon' | 'machine'
   url: string
@@ -311,7 +337,7 @@ interface SocketData {
   userId?: UserId
   userRole?: UserRole
   credentialId?: string
-  maintain?: () => Promise<boolean>
+  maintain?: (current: HeldRole) => Promise<boolean>
   socket?: NativeGatewaySocket
 }
 
@@ -406,45 +432,50 @@ export function attachWebSockets(
   const daemons = new Set<NativeGatewaySocket>()
   const aliveClients = new WeakSet<HeartbeatSocket>()
   const aliveDaemons = new WeakSet<HeartbeatSocket>()
-  const principalValidity = new Map<
-    NativeGatewaySocket,
-    {
-      maintain: () => Promise<boolean>
-      refreshedAt: number
-      pending: boolean
-      valid: boolean
-    }
-  >()
+  const principalValidity = new Map<NativeGatewaySocket, PrincipalValidity>()
   const clientsByCredential = new Map<string, Set<NativeGatewaySocket>>()
   const now = deps.now ?? Date.now
+  const checkPrincipal = (socket: NativeGatewaySocket, state: PrincipalValidity): void => {
+    // A hung provider cannot keep a socket alive indefinitely or queue more work.
+    if (!state.valid || now() - state.refreshedAt > CLIENT_CREDENTIAL_VALIDITY_MAX_AGE_MS) {
+      state.valid = false
+      socket.terminate()
+      return
+    }
+    if (state.pending) return
+    state.pending = true
+    void Promise.resolve()
+      .then(() => state.maintain({ role: state.role() }))
+      .then(
+        (valid) => {
+          if (principalValidity.get(socket) !== state || !state.valid) return
+          state.valid = valid === true
+          state.refreshedAt = now()
+          if (!state.valid) socket.terminate()
+        },
+        () => {
+          if (principalValidity.get(socket) !== state) return
+          state.valid = false
+          socket.terminate()
+        },
+      )
+      .finally(() => {
+        state.pending = false
+        if (state.again && principalValidity.get(socket) === state) {
+          state.again = false
+          checkPrincipal(socket, state)
+        }
+      })
+  }
   const maintainClientPrincipals = (): void => {
+    for (const [socket, state] of principalValidity) checkPrincipal(socket, state)
+  }
+  const recheckMember = (userId: UserId): void => {
     for (const [socket, state] of principalValidity) {
-      // A hung provider cannot keep a socket alive indefinitely or queue more work.
-      if (!state.valid || now() - state.refreshedAt > CLIENT_CREDENTIAL_VALIDITY_MAX_AGE_MS) {
-        state.valid = false
-        socket.terminate()
-        continue
-      }
-      if (state.pending) continue
-      state.pending = true
-      void Promise.resolve()
-        .then(state.maintain)
-        .then(
-          (valid) => {
-            if (principalValidity.get(socket) !== state || !state.valid) return
-            state.valid = valid === true
-            state.refreshedAt = now()
-            if (!state.valid) socket.terminate()
-          },
-          () => {
-            if (principalValidity.get(socket) !== state) return
-            state.valid = false
-            socket.terminate()
-          },
-        )
-        .finally(() => {
-          state.pending = false
-        })
+      if (state.userId !== userId) continue
+      // A check that started before the sign-in ended may still answer yes: ask again after it.
+      if (state.pending) state.again = true
+      else checkPrincipal(socket, state)
     }
   }
 
@@ -473,11 +504,19 @@ export function attachWebSockets(
         return
       }
       clients.add(socket)
-      if (native.data.maintain) {
+      const admittedRole = native.data.userRole
+      let connId: string | undefined
+      if (native.data.maintain && admittedRole !== undefined) {
         principalValidity.set(socket, {
           maintain: native.data.maintain,
+          userId: native.data.userId,
+          role: () =>
+            (connId === undefined
+              ? undefined
+              : registry.clientGateway.registry.get(connId)?.principal.role) ?? admittedRole,
           refreshedAt: now(),
           pending: false,
+          again: false,
           valid: true,
         })
       }
@@ -491,6 +530,7 @@ export function attachWebSockets(
         userId: native.data.userId,
         userRole: native.data.userRole,
       })
+      connId = id
       if (id === undefined) {
         clients.delete(socket)
         principalValidity.delete(socket)
@@ -683,6 +723,7 @@ export function attachWebSockets(
         ? undefined
         : new Response('WebSocket upgrade failed', { status: 400 })
     },
+    recheckMember,
     revokeClientCredential(credentialId) {
       const sockets = clientsByCredential.get(credentialId)
       if (!sockets) return

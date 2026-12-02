@@ -40,7 +40,8 @@ export type CoreMachineCommandOp =
 /**
  * A member, through one Core's identity (POD-7288): `add` invites and accepts a new member and
  * signs them in (the reply carries their cookie); `setRole`, `disable` and `remove` act as the
- * first administrator; `connections` reports that Core's sockets of the member.
+ * first administrator; `connections` reports that Core's sockets of the member; `rechecks` how
+ * many times a member-access signal made that Core recheck a member's sockets.
  */
 export type CoreMemberOp =
   | { op: 'add'; role: 'admin' | 'member'; name: string }
@@ -48,6 +49,7 @@ export type CoreMemberOp =
   | { op: 'disable'; memberId: string }
   | { op: 'remove'; memberId: string }
   | { op: 'connections'; memberId: string }
+  | { op: 'rechecks' }
 
 /** One Core's socket of a member, as `member({ op: 'connections' })` reports it. */
 export interface CoreMemberConnection {
@@ -705,6 +707,13 @@ export async function startCoreTestCluster(
       const core = cores.get(index)
       if (!core?.route()) throw new Error(`Core process ${index} is not running`)
       return (await core.member({ op: 'connections', memberId })) as CoreMemberConnection[]
+    },
+    /** How many times a member-access signal made process `index` recheck a member's sockets. */
+    async memberRechecks(index: number): Promise<number> {
+      checkIndex(index)
+      const core = cores.get(index)
+      if (!core?.route()) throw new Error(`Core process ${index} is not running`)
+      return (await core.member({ op: 'rechecks' })) as number
     },
     /** Write or read a session row inside process `index` (POD-7684). */
     async sessionRow(index: number, op: CoreSessionRowOp): Promise<unknown> {

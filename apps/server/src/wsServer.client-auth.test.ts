@@ -356,6 +356,62 @@ describe('/client WS auth gate', () => {
     expect(checks).toBe(1)
   })
 
+  // POD-7288: a role change rescopes the live socket, and the heartbeat then holds the
+  // socket to the role it holds now. Checked against the admitted role, every role change
+  // closed the rescoped socket at the next heartbeat.
+  test('a socket rescoped to a new role stays open across a heartbeat', async () => {
+    const ticks: (() => void)[] = []
+    let membershipRole: 'admin' | 'member' = 'admin'
+    const checkedWith: string[] = []
+    const url = await start(
+      () => true,
+      undefined,
+      {
+        setInterval(fn) {
+          ticks.push(fn)
+          return fn
+        },
+        clearInterval() {},
+      },
+      () => ({
+        userId: firstAdminMemberId(),
+        userRole: 'admin',
+        maintain: async (current) => {
+          checkedWith.push(current.role)
+          return current.role === membershipRole
+        },
+      }),
+    )
+    const socket = new WebSocket(url)
+    await new Promise<void>((resolve, reject) => {
+      socket.once('open', resolve)
+      socket.once('error', reject)
+    })
+    if (!registry) throw new Error('missing test registry')
+    const gateway = registry.clientGateway
+    await until(() => [...gateway.registry.values()].length === 1, 1_000)
+    const conn = [...gateway.registry.values()][0]
+    if (!conn) throw new Error('the socket did not register')
+
+    // The membership becomes `member`, and the change rescopes the socket.
+    membershipRole = 'member'
+    gateway.applyAccessChange({
+      memberId: conn.principal.user,
+      generation: (conn.authzGeneration ?? 0) + 1,
+      reason: 'role',
+      effect: 'rescoped',
+      role: 'member',
+    })
+    expect(conn.principal.role).toBe('member')
+
+    ticks[0]?.()
+    await until(() => checkedWith.length === 1, 1_000)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(checkedWith).toEqual(['member'])
+    expect(socket.readyState).toBe(WebSocket.OPEN)
+    socket.close()
+  })
+
   test('no gate configured keeps the client surface open (back-compat)', async () => {
     const url = await start(undefined as never)
     expect(await attempt(url)).toBe('open')

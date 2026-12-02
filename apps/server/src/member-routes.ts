@@ -63,6 +63,11 @@ export function registerMemberRoutes(
     appUrl: () => string | undefined
     allowedOrigins?: ReadonlySet<string>
     onDeviceSignInEnded?: (id: string) => void
+    /**
+     * After sign-out-everywhere committed: tell every process holding the member's sockets,
+     * so the ones whose sign-ins ended close now (POD-7288).
+     */
+    onSignedOutEverywhere?: (memberId: UserId) => void
     onMembershipChanged?: (
       memberId: string,
       change: 'remove' | 'disable' | 'enable' | 'role',
@@ -261,6 +266,7 @@ export function registerMemberRoutes(
       return ids
     })
     for (const id of ended) options.onDeviceSignInEnded?.(id)
+    options.onSignedOutEverywhere?.(asUserId(target))
     return c.json({ ok: true })
   })
   routes.post('/inspect', async (c) => {
