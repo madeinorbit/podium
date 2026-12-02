@@ -115,7 +115,7 @@ export class DesktopStreamWorker {
           if (!line.includes('\n')) return
           try {
             const ready = JSON.parse(line.slice(0, line.indexOf('\n')))
-            if (ready.ready !== true || ready.protocol !== 'sandbox.desktop.v1') {
+            if (ready.ready !== true || ready.protocol !== 'sandbox.desktop.v2') {
               failed()
               return
             }

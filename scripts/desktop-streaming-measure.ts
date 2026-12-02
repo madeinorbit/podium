@@ -59,12 +59,33 @@ const c=document.querySelector('canvas'),x=c.getContext('2d',{willReadFrequently
 async function pull(){if(pulling)return;pulling=true;try{while(want){want=false;const f=await(await fetch('/frame')).json();if(!f||seq===f.seq)continue;const b=await createImageBitmap(await(await fetch('data:image/png;base64,'+f.png)).blob());x.drawImage(b,0,0);b.close();seq=f.seq;window.shown++;let stamp=0;for(let i=0;i<24;i++)if(x.getImageData(22+i*12,26,1,1).data[0]>128)stamp|=1<<i;const age=((Date.now()&0xffffff)-stamp+0x1000000)%0x1000000;if(age<3000)window.samples.push(age)}}finally{pulling=false}}
 const ws=new WebSocket(location.origin.replace('http','ws')+'/frames');ws.onmessage=()=>{want=true;pull()};c.onpointerdown=()=>fetch('/input',{method:'POST'});
 </script>`
-const videoViewer = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;background:#111}iframe{display:block;width:100%;height:auto;aspect-ratio:1280/800;border:0;pointer-events:none}</style><iframe src="/desktop-stream/session/${sessionId}/"></iframe><script>
-const probe=document.createElement('canvas');probe.width=360;probe.height=24;const x=probe.getContext('2d',{willReadFrequently:true});window.samples=[];window.shown=0;window.clickVisible=false;window.mediaLive=false;let last;
+const videoViewer = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;background:#111}iframe{display:block;width:100%;height:auto;aspect-ratio:1280/800;border:0;pointer-events:none}</style><iframe sandbox="allow-scripts" src="/desktop-stream/session/${sessionId}/"></iframe>`
+// DevTools instrumentation executes inside each frame. Production never reads
+// the opaque decoder's DOM or asks it to fetch privileged application data.
+const videoProbe = `(()=>{
+if(window.parent!==window){
+ const probe=document.createElement('canvas');probe.width=360;probe.height=24;
+ const x=probe.getContext('2d',{willReadFrequently:true});let last;
+ function sample(){try{
+  const surface=Array.from(document.querySelectorAll('video')).find(v=>v.readyState>=2&&v.videoWidth>=1000)||Array.from(document.querySelectorAll('canvas')).find(c=>c.width>=1000&&c.height>=700);
+  if(surface){x.drawImage(surface,16,16,360,24,0,0,360,24);let stamp=0;
+   for(let i=0;i<24;i++)if(x.getImageData(6+i*12,10,1,1).data[0]>128)stamp|=1<<i;
+   const clicked=x.getImageData(334,10,1,1).data[0]>200;
+   parent.postMessage({type:'desktop-measurement-frame',stamp,clicked,changed:stamp!==last},'*');last=stamp;
+  }
+ }catch{}requestAnimationFrame(sample)}sample();return;
+}
+window.samples=[];window.shown=0;window.clickVisible=false;window.mediaLive=false;
 window.addEventListener('pointerdown',()=>window.pointerAt=Date.now(),true);
-window.addEventListener('message',e=>{if(e.source===document.querySelector('iframe').contentWindow&&e.origin===location.origin&&e.data?.type==='podium-desktop-stream'&&typeof e.data.live==='boolean')window.mediaLive=e.data.live});
-function sample(){try{const d=document.querySelector('iframe').contentDocument;const surface=Array.from(d.querySelectorAll('video')).find(v=>v.readyState>=2&&v.videoWidth>=1000)||Array.from(d.querySelectorAll('canvas')).find(c=>c.width>=1000&&c.height>=700);if(surface){x.drawImage(surface,16,16,360,24,0,0,360,24);let stamp=0;for(let i=0;i<24;i++)if(x.getImageData(6+i*12,10,1,1).data[0]>128)stamp|=1<<i;const clicked=x.getImageData(334,10,1,1).data[0]>200;if(clicked&&!window.clickVisible)window.clickVisibleAt=Date.now();window.clickVisible=clicked;if(stamp!==last){last=stamp;const age=((Date.now()&0xffffff)-stamp+0x1000000)%0x1000000;if(age<60000){window.samples.push(age);window.shown++}}}}catch{}requestAnimationFrame(sample)}sample();
-</script>`
+window.addEventListener('message',e=>{
+ if(e.source!==document.querySelector('iframe')?.contentWindow||e.origin!=='null')return;
+ const d=e.data;
+ if(d?.type==='podium-desktop-stream'&&typeof d.live==='boolean')window.mediaLive=d.live;
+ if(d?.type!=='desktop-measurement-frame')return;
+ if(d.clicked&&!window.clickVisible)window.clickVisibleAt=Date.now();window.clickVisible=d.clicked;
+ if(d.changed){const age=((Date.now()&0xffffff)-d.stamp+0x1000000)%0x1000000;if(age<60000){window.samples.push(age);window.shown++}}
+});
+})()`
 const manager = new DesktopManager({
   root,
   env: () => ({}),
@@ -92,7 +113,8 @@ const desktopService = new DesktopService({
 })
 const relay = new DesktopStreamTransport({
   service: desktopService,
-  access: async () => ({ mayDrive: async () => true, maintain: async () => true }),
+  access: async (request) => request.headers.get('cookie')?.includes('desktop-measure-person=fixture')
+    ? { mayDrive: async () => true, maintain: async () => true } : undefined,
 })
 let connectionsStarted = 0
 
@@ -166,12 +188,12 @@ const server = Bun.serve<{
         ),
       )
     }
-    if (path.startsWith('/desktop-stream/session/') || path === '/desktop-stream/attach') {
+    if (path.startsWith('/desktop-stream/')) {
       if (request.headers.get('upgrade') === 'websocket') {
         const stream = await relay.upgrade(request, path)
         if (stream instanceof Response) return stream
         if (!stream) return new Response('not found', { status: 404 })
-        if (path.startsWith('/desktop-stream/session/')) connectionsStarted++
+        if (path !== '/desktop-stream/attach') connectionsStarted++
         if (
           native.upgrade(request, { data: { stream, machine: path === '/desktop-stream/attach' } })
         )
@@ -320,17 +342,27 @@ try {
     deviceScaleFactor: phone ? 2 : 1,
   })
   page.setDefaultTimeout(20_000)
+  page.on('pageerror', error => console.error('Viewer script error:', error.message))
+  page.on('console', message => { if (message.type() === 'error') console.error('Viewer console:', message.text()) })
+  if (mode === 'video') await page.addInitScript(videoProbe)
+  const authorizePage = async (target: typeof page, url: string) => {
+    await target.context().addCookies([{ name: 'desktop-measure-person', value: 'fixture', url }])
+  }
+  const decoderFrame = () => {
+    const frame = page.frames().find(frame => frame.parentFrame() === page.mainFrame() && frame.url().includes('/desktop-stream/'))
+    if (!frame) throw new Error('No isolated decoder frame')
+    return frame
+  }
   if (viewerUi) {
     ui = await (await import('../apps/web/harness/desktop-stream-viewer')).desktopStreamViewer(
       String(server.url),
     )
-    const probe = videoViewer.split('<script>')[1]?.split('</script>')[0]
-    if (!probe) throw new Error('No media measurement probe')
-    await page.addInitScript(probe)
   }
+  await authorizePage(page, ui?.url ?? String(server.url))
   await page.goto(ui?.url ?? String(server.url))
   stopWatching = manager.watch(sessionId)
   await page.waitForFunction('window.shown > 3')
+  let decoderIsolation: { origin: string; parentReadable: boolean; cookiesReadable: boolean; secureContext: boolean; videoDecoder: boolean } | undefined
   if (mode === 'video') {
     await page.waitForFunction('window.mediaLive === true').catch(() => {
       throw new Error('The embedded media client did not report a live video pipeline')
@@ -341,12 +373,17 @@ try {
       await page.waitForFunction('window.mediaLive === true')
       await page.waitForTimeout(1000)
     }
+    decoderIsolation = await decoderFrame().evaluate(() => {
+      let parentReadable = false, cookiesReadable = false
+      try { parentReadable = !!parent.document } catch {}
+      try { void document.cookie; cookiesReadable = true } catch {}
+      return { origin: window.origin, parentReadable, cookiesReadable, secureContext: isSecureContext, videoDecoder: 'VideoDecoder' in window }
+    })
+    if (decoderIsolation.origin !== 'null' || decoderIsolation.parentReadable || decoderIsolation.cookiesReadable)
+      throw new Error(`Decoder isolation failed: ${JSON.stringify(decoderIsolation)}`)
     // Send the engine's real input protocol through the authenticated media
     // path. The stream may own encoder feedback, but must never drive X11.
-    const raw = new WebSocket(
-      String(server.url).replace('http:', 'ws:') +
-        `desktop-stream/session/${sessionId}/api/websockets`,
-    )
+    const raw = new WebSocket(decoderFrame().url().replace(/^http/, 'ws') + 'api/websockets')
     await new Promise<void>((resolve, reject) => {
       const deadline = setTimeout(
         () => reject(new Error('Media authority probe did not connect')),
@@ -544,9 +581,8 @@ try {
     touchScrollVerified = true
     await page.getByRole('button', { name: '100%', exact: true }).click()
     await page.waitForTimeout(500)
-    const geometry = await page.evaluate(() => {
-      const frame = document.querySelector('iframe')
-      return [...(frame?.contentDocument?.querySelectorAll('video,canvas') ?? [])].map(
+    const geometry = await decoderFrame().evaluate(() => {
+      return [...document.querySelectorAll('video,canvas')].map(
         (element) => {
           const rect = element.getBoundingClientRect()
           return { id: element.id, width: rect.width, height: rect.height }
@@ -572,6 +608,7 @@ try {
   if (ui) {
     const standard = await viewerBrowser.newPage()
     try {
+      await authorizePage(standard, ui.url)
       await standard.goto(`${ui.url}&standard=1`)
       await standard.waitForFunction(() => {
         const canvas = document.querySelector('canvas')
@@ -617,10 +654,8 @@ try {
   if (!screenshot.ok || !screenshot.screenshot) throw new Error('Agent screenshot failed')
   const reference = await readFile(screenshot.screenshot.path)
   await writeFile(`${output}-reference.png`, reference)
-  const textPsnr = await page.evaluate(async (base64) => {
-    const image = await createImageBitmap(
-      await (await fetch(`data:image/png;base64,${base64}`)).blob(),
-    )
+  const textPsnr = await (mode === 'video' ? decoderFrame() : page).evaluate(async (base64) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), char => char.charCodeAt(0))], { type: 'image/png' }))
     const referenceCanvas = document.createElement('canvas')
     referenceCanvas.width = 1280
     referenceCanvas.height = 800
@@ -633,16 +668,13 @@ try {
     outputCanvas.height = 800
     const outputContext = outputCanvas.getContext('2d')
     if (!outputContext) throw new Error('No decoded image context')
-    const frame = document.querySelector('iframe')
-    const documentOfFrame = frame?.contentDocument
-    const surface = documentOfFrame
-      ? (Array.from(documentOfFrame.querySelectorAll('video')).find(
+    const surface = (Array.from(document.querySelectorAll('video')).find(
           (video) => video.readyState >= 2 && video.videoWidth >= 1000,
         ) ??
-        Array.from(documentOfFrame.querySelectorAll('canvas')).find(
+        Array.from(document.querySelectorAll('canvas')).find(
           (canvas) => canvas.width >= 1000 && canvas.height >= 700,
         ))
-      : document.querySelector('canvas')
+      ?? document.querySelector('canvas')
     if (!surface) throw new Error('No decoded desktop surface')
     outputContext.drawImage(surface, 0, 0)
     const a = referenceContext.getImageData(20, 70, 900, 650).data
@@ -694,6 +726,7 @@ try {
       samples: inputs.length,
     },
     inputTrace,
+    decoderIsolation,
     phoneTextVerified: phone || undefined,
     touchScrollVerified,
     detailPanVerified,
@@ -725,9 +758,8 @@ try {
   if (viewerUi) {
     const wide = await viewerBrowser.newPage({ viewport: { width: 1440, height: 900 } })
     try {
-      const probe = videoViewer.split('<script>')[1]?.split('</script>')[0]
-      if (!probe) throw new Error('No media status probe')
-      await wide.addInitScript(probe)
+      await wide.addInitScript(videoProbe)
+      await authorizePage(wide, ui?.url ?? String(server.url))
       await wide.goto(ui?.url ?? String(server.url))
       await wide.getByTestId('concertmaster-desktop-expand').click()
       await wide.waitForFunction('window.mediaLive === true')
@@ -746,7 +778,7 @@ try {
 } finally {
   cleanupStep = 'relay cleanup'
   stopWatching?.()
-  relay.closeAll()
+  relay.dispose()
   cleanupStep = 'viewer browser cleanup'
   await viewerBrowser?.close()
   cleanupStep = 'viewer harness cleanup'
