@@ -330,12 +330,17 @@ export async function expectArmed<Fixture>(
  * the connected machines' counters, and a long counted operation caught one of
  * those reads at one size and not the other. The operations these pins count
  * raise no nudge; a nudge's signal still wakes the hub.
+ *
+ * The member-access follower's healing poll [POD-7288], for the same reason: it reads the
+ * generations of the members with a socket here every few seconds. A signal still wakes it.
  */
 export async function quietBackgroundWork(reg: {
   readonly shipping: { dispose(): void; reconcile(): Promise<void> }
   readonly machineNudges: { stopPolling(): void }
+  readonly memberAccess: { stopPolling(): void }
 }): Promise<void> {
   reg.machineNudges.stopPolling()
+  reg.memberAccess.stopPolling()
   reg.shipping.dispose()
   await reg.shipping.reconcile()
 }

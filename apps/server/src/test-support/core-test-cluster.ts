@@ -37,6 +37,26 @@ export type CoreMachineCommandOp =
   | { op: 'cancel'; commandId: string }
 
 /** A session-row operation a test runs inside a Core (POD-7684); see `core-test-process.ts`. */
+/**
+ * A member, through one Core's identity (POD-7288): `add` invites and accepts a new member and
+ * signs them in (the reply carries their cookie); `setRole`, `disable` and `remove` act as the
+ * first administrator; `connections` reports that Core's sockets of the member.
+ */
+export type CoreMemberOp =
+  | { op: 'add'; role: 'admin' | 'member'; name: string }
+  | { op: 'setRole'; memberId: string; role: 'admin' | 'member' }
+  | { op: 'disable'; memberId: string }
+  | { op: 'remove'; memberId: string }
+  | { op: 'connections'; memberId: string }
+
+/** One Core's socket of a member, as `member({ op: 'connections' })` reports it. */
+export interface CoreMemberConnection {
+  readonly id: string
+  readonly role: string
+  /** The member's authorization generation the socket holds; null until first read. */
+  readonly authzGeneration: number | null
+}
+
 export type CoreSessionRowOp =
   | {
       op: 'seed'
@@ -70,6 +90,7 @@ export type CoreTestCommand =
   | ({ type: 'machineCommand'; id: number } & CoreMachineCommandOp)
   /** Write a session row of a machine, or read one (POD-7684): the store, as any process sees it. */
   | ({ type: 'sessionRow'; id: number } & CoreSessionRowOp)
+  | ({ type: 'member'; id: number } & CoreMemberOp)
 export type CoreTestReply =
   | { type: 'ready'; port: number; workspaceId: string; cookie?: string }
   | { type: 'wakeUpsDropped'; id: number; count: number }
@@ -81,6 +102,7 @@ export type CoreTestReply =
   | { type: 'machineCommandDone'; id: number; value?: unknown; error?: string }
   | { type: 'sessionDone'; id: number; value?: unknown; error?: string }
   | { type: 'sessionRowDone'; id: number; value?: unknown; error?: string }
+  | { type: 'memberDone'; id: number; value?: unknown; error?: string }
 
 /** A Core's log tail of its workspace (POD-7288), as `feedTail` reports it. */
 export interface CoreFeedTailState {
@@ -399,6 +421,20 @@ function spawnCore(
       if (done.error !== undefined) throw new Error(done.error)
       return done.value
     },
+    async member(op: CoreMemberOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'memberDone' }> =>
+          reply.type === 'memberDone' && reply.id === id,
+        () => describe('running a member operation'),
+        10_000,
+      )
+      child.send({ type: 'member', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
+    },
     async sessionRow(op: CoreSessionRowOp): Promise<unknown> {
       const id = ++requestId
       const reply = waitForReply(
@@ -642,6 +678,33 @@ export async function startCoreTestCluster(
       const core = cores.get(index)
       if (!core?.route()) throw new Error(`Core process ${index} is not running`)
       return await core.readTestSettingState(machineId)
+    },
+    /** Add a member and sign them in, through process `index` (POD-7288). */
+    async addMember(
+      index: number,
+      member: { role: 'admin' | 'member'; name: string },
+    ): Promise<{ memberId: string; cookie: string }> {
+      checkIndex(index)
+      const core = cores.get(index)
+      if (!core?.route()) throw new Error(`Core process ${index} is not running`)
+      return (await core.member({ op: 'add', ...member })) as { memberId: string; cookie: string }
+    },
+    /** Change a member's access through process `index`, as the first administrator. */
+    async changeMember(
+      index: number,
+      op: Extract<CoreMemberOp, { op: 'setRole' | 'disable' | 'remove' }>,
+    ): Promise<void> {
+      checkIndex(index)
+      const core = cores.get(index)
+      if (!core?.route()) throw new Error(`Core process ${index} is not running`)
+      await core.member(op)
+    },
+    /** Process `index`'s sockets of a member (POD-7288). */
+    async memberConnections(index: number, memberId: string): Promise<CoreMemberConnection[]> {
+      checkIndex(index)
+      const core = cores.get(index)
+      if (!core?.route()) throw new Error(`Core process ${index} is not running`)
+      return (await core.member({ op: 'connections', memberId })) as CoreMemberConnection[]
     },
     /** Write or read a session row inside process `index` (POD-7684). */
     async sessionRow(index: number, op: CoreSessionRowOp): Promise<unknown> {

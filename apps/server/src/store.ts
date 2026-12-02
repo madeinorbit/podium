@@ -1311,6 +1311,12 @@ export class SessionStore {
     )
     this.signInCarryOver = new SignInCarryOverRepository(this.queries)
     this.users = new UsersRepository(this.queries, this.machines, this.grants, this.signInCarryOver)
+    // Every committed change of a member's access wakes the processes holding that member's
+    // sockets, AFTER the commit and as its own signal (POD-7288): the listener runs in the
+    // commit's application, and the publish only queues the signal for the next tick.
+    this.users.onAccessChange((change) =>
+      database.wakeUps.publishMemberAccess(workspaceId, change.memberId),
+    )
     this.users.setMemberCreated(
       async (userId) => await this.superagent.seedMemberGlobalThread(userId),
     )

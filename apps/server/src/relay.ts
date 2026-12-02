@@ -101,6 +101,7 @@ import { ClientRegistry } from './gateway/client-registry'
 import { DaemonLinks } from './gateway/daemon-link-kind'
 import { DaemonMux } from './gateway/daemon-mux'
 import { FeedServing } from './gateway/feed-serving'
+import { MemberAccessFollower } from './gateway/member-access-follower'
 import { MobileClientVersions } from './gateway/mobile-client-versions'
 import { PresenceRouting } from './gateway/presence-routing'
 import { createDaemonTopicIngress } from './gateway/topic-ingress'
@@ -834,6 +835,8 @@ export class SessionRegistry {
   readonly machineCommands: MachineCommandService
   /** Nudges for the process holding a machine's socket (POD-7688). */
   readonly machineNudges: MachineNudges
+  /** A member's access change, made on any process, reaches their sockets here (POD-7288). */
+  readonly memberAccess: MemberAccessFollower
   /** Cron tick for scheduled automations (#470) — modules/automations. */
   private readonly automationScheduler: AutomationScheduler
   private readonly store: SessionStore
@@ -5988,7 +5991,19 @@ export class SessionRegistry {
     // `ping`, which the mux answers itself — see gateway/client-frame-routing.ts.
     const mobileVersions = new MobileClientVersions(join(stateDir(), 'mobile-client-versions.json'))
     this.mobileVersions = mobileVersions
+    // A MEMBER'S ACCESS CHANGED ON ANOTHER PROCESS (POD-7288): the store's signal and a poll
+    // read the member's row again for every member with a socket here.
+    this.memberAccess = new MemberAccessFollower({
+      workspaceId: this.store.workspaceId,
+      wakeUps: this.store.database.wakeUps,
+      connections: () => clientRegistry.values(),
+      readAccess: (ids) => this.store.users.accessOf(ids),
+      apply: (change) => {
+        this.clientGateway.applyAccessChange(change)
+      },
+    })
     this.clientGateway = new ClientMux({
+      admitted: (conn) => this.memberAccess.admitted(conn),
       mobileVersions,
       registry: clientRegistry,
       workspaceId: this.store.workspaceId,
@@ -6053,6 +6068,7 @@ export class SessionRegistry {
     this.unsubscribeAccessChanges = () => {
       for (const unsubscribe of accessChangeSubscriptions) unsubscribe()
     }
+    this.memberAccess.start()
     // NUDGES (POD-7688): a write on any process reaches the process holding a machine's socket.
     const machineNudges = new MachineNudges({
       store: this.store,
@@ -6252,6 +6268,7 @@ export class SessionRegistry {
     clearInterval(this.credentialExpirySweep)
     await Promise.allSettled(this.backgroundTasks)
     this.unsubscribeAccessChanges?.()
+    await this.memberAccess.close()
     this.mobileVersions?.close()
     // FIRST, and before store.close() further down the shutdown's persist list:
     // the memory service owns paced loops (transcript mirror + FTS indexer) that

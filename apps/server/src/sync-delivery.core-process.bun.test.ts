@@ -9,6 +9,9 @@
  *
  * The in-process half (`gateway/feed-tail.test.ts`) holds the cases that need to count
  * statements or to stop a pass halfway, and the permission change.
+ *
+ * The last cases follow a MEMBER'S ACCESS (disabled, removed, a new role) changed through one
+ * process to that member's socket on another (`gateway/member-access-follower.ts`).
  */
 
 import { expect, test } from 'bun:test'
@@ -36,8 +39,12 @@ async function until(what: string, done: () => boolean | Promise<boolean>, timeo
 }
 
 /** A device: one `/client` socket, every frame it received, in order. */
-async function openDevice(route: CoreTestRoute, cursor?: FeedCursorField) {
-  const socket = new WebSocket(route.clientSocketUrl, { headers: route.clientHeaders })
+async function openDevice(
+  route: CoreTestRoute,
+  cursor?: FeedCursorField,
+  headers: Readonly<Record<string, string>> = route.clientHeaders,
+) {
+  const socket = new WebSocket(route.clientSocketUrl, { headers })
   const frames: ServerMessage[] = []
   socket.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))
   await once(socket, 'open')
@@ -84,6 +91,7 @@ async function openDevice(route: CoreTestRoute, cursor?: FeedCursorField) {
         }
       }
     },
+    isClosed: () => socket.readyState === WebSocket.CLOSED,
     async close() {
       if (socket.readyState === WebSocket.CLOSED) return
       const closed = once(socket, 'close')
@@ -283,3 +291,88 @@ test('1,000 concurrent writes on two processes reach a socket on a third in sequ
     await cluster.close()
   }
 }, 300_000)
+
+/** A member signed in on process `index`: their device there, and their id. */
+async function memberDevice(cluster: Cluster, index: number, name: string) {
+  const member = await cluster.addMember(0, { role: 'member', name })
+  const route = cluster.route(index)
+  const device = await openDevice(route, undefined, {
+    ...route.clientHeaders,
+    cookie: member.cookie,
+  })
+  // The follower's admission read has recorded the member's generation for the socket.
+  await until(`${name}'s socket read on process ${index}`, async () => {
+    const [conn] = await cluster.memberConnections(index, member.memberId)
+    return conn?.authzGeneration !== null && conn?.authzGeneration !== undefined
+  })
+  return { ...member, device }
+}
+
+const roleOn = async (cluster: Cluster, index: number, memberId: string) =>
+  (await cluster.memberConnections(index, memberId)).map((conn) => conn.role)
+
+test("a member's access changed through process A reaches their socket on process B by the signal", async () => {
+  // A poll of a minute: what happens within two seconds is the signal's doing. The heartbeat
+  // (15 s) never rewrites a role, it only closes, so the role case cannot be its doing either.
+  const cluster = await startCoreTestCluster('pg', { postgresProcesses: 2, wakeUpPollMs: 60_000 })
+  try {
+    const bob = await memberDevice(cluster, 1, 'bob')
+    const carol = await memberDevice(cluster, 1, 'carol')
+    const dave = await memberDevice(cluster, 1, 'dave')
+
+    let startedAt = performance.now()
+    await cluster.changeMember(0, { op: 'setRole', memberId: bob.memberId, role: 'admin' })
+    await until('bob is an admin on process 1', async () =>
+      (await roleOn(cluster, 1, bob.memberId)).every((role) => role === 'admin'),
+    )
+    expect(performance.now() - startedAt).toBeLessThan(2_000)
+    expect(await roleOn(cluster, 1, bob.memberId)).toEqual(['admin'])
+    expect(bob.device.isClosed()).toBe(false)
+
+    startedAt = performance.now()
+    await cluster.changeMember(0, { op: 'disable', memberId: carol.memberId })
+    await until('carol is closed on process 1', () => carol.device.isClosed())
+    expect(performance.now() - startedAt).toBeLessThan(2_000)
+    expect(await cluster.memberConnections(1, carol.memberId)).toEqual([])
+
+    startedAt = performance.now()
+    await cluster.changeMember(0, { op: 'remove', memberId: dave.memberId })
+    await until('dave is closed on process 1', () => dave.device.isClosed())
+    expect(performance.now() - startedAt).toBeLessThan(2_000)
+
+    // Nobody else was touched.
+    expect(bob.device.isClosed()).toBe(false)
+    await bob.device.close()
+  } finally {
+    await cluster.close()
+  }
+}, 150_000)
+
+test("with the signal dropped, a member's access change reaches process B within the poll interval", async () => {
+  const pollMs = 500
+  const cluster = await startCoreTestCluster('pg', { postgresProcesses: 2, wakeUpPollMs: pollMs })
+  try {
+    const bob = await memberDevice(cluster, 1, 'bob')
+    const carol = await memberDevice(cluster, 1, 'carol')
+    await cluster.setWakeUpsDropped(1, true)
+
+    let startedAt = performance.now()
+    await cluster.changeMember(0, { op: 'setRole', memberId: bob.memberId, role: 'admin' })
+    await until('the poll makes bob an admin on process 1', async () =>
+      (await roleOn(cluster, 1, bob.memberId)).every((role) => role === 'admin'),
+    )
+    expect(performance.now() - startedAt).toBeLessThan(pollMs + 1_000)
+    expect(bob.device.isClosed()).toBe(false)
+
+    startedAt = performance.now()
+    await cluster.changeMember(0, { op: 'disable', memberId: carol.memberId })
+    await until('the poll closes carol on process 1', () => carol.device.isClosed())
+    expect(performance.now() - startedAt).toBeLessThan(pollMs + 1_000)
+
+    // Signals were sent and dropped: the poll, not a signal, did it.
+    expect(await cluster.setWakeUpsDropped(1, false)).toBeGreaterThan(0)
+    await bob.device.close()
+  } finally {
+    await cluster.close()
+  }
+}, 150_000)

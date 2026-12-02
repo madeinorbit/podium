@@ -59,6 +59,12 @@ export interface ClientConn {
    * this too. Set by the mux from its graph, never from a frame.
    */
   readonly workspaceId: WorkspaceId
+  /**
+   * The member's authorization generation as this process last read it for this connection:
+   * read right after admission, and moved with every access change applied to it
+   * (`MemberAccessFollower`, POD-7288). Undefined until that first read.
+   */
+  authzGeneration?: number
   /** Socket termination on admission failure; absent for in-process sinks. */
   terminate?: () => void
   /**

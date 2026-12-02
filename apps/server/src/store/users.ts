@@ -418,6 +418,29 @@ export class UsersRepository {
   }
 
   /**
+   * THE ACCESS THESE MEMBERS HOLD NOW, IN ONE STATEMENT (POD-7288): for each id with a row, its
+   * authorization generation and the role it may act with (`null` when disabled, or when the
+   * row names no role: what {@link bumpAuthorization} publishes for the same row). An id with
+   * no row is absent. Always a live read, never the operation's memo: the member-access
+   * follower asks because it was told the row may have moved, and a memoised answer would be
+   * the one it already holds.
+   */
+  async accessOf(
+    ids: readonly UserId[],
+  ): Promise<Map<UserId, { readonly generation: number; readonly role: UserRole | null }>> {
+    const access = new Map<UserId, { generation: number; role: UserRole | null }>()
+    if (ids.length === 0) return access
+    const size = inListSize(ids.length)
+    for (const row of await accountsByIds(this.db, size).all(inListValues(ids, size))) {
+      access.set(asUserId(row.id), {
+        generation: row.authzGeneration,
+        role: row.disabledAt === null ? (parseRole(row.role) ?? null) : null,
+      })
+    }
+    return access
+  }
+
+  /**
    * Was work queued at `queuedAtMs` on this member's behalf authorized under
    * rights that have changed since (design §4.5)? A dispatcher refuses such
    * work rather than replaying it because it was in the queue. True also when

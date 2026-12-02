@@ -14,7 +14,7 @@ import {
 import { machineSettingsRegistry } from '../modules/machine-settings'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { startServer } from '../server'
-import type { CoreTestCommand, CoreTestReply } from './core-test-cluster'
+import type { CoreMemberConnection, CoreTestCommand, CoreTestReply } from './core-test-cluster'
 import {
   defineTestSettings,
   TEST_MACHINE_SETTING,
@@ -239,6 +239,63 @@ process.on('message', (command: CoreTestCommand) => {
     (error: unknown) =>
       process.send?.({
         type: 'sessionRowDone',
+        id: command.id,
+        error: error instanceof Error ? error.message : String(error),
+      } satisfies CoreTestReply),
+  )
+})
+process.on('message', (command: CoreTestCommand) => {
+  if (command.type !== 'member') return
+  const run = async (): Promise<unknown> => {
+    if (command.op === 'connections') {
+      return [...server.registry.clientGateway.registry.values()]
+        .filter((conn) => conn.principal.user === command.memberId)
+        .map(
+          (conn) =>
+            ({
+              id: conn.id,
+              role: conn.principal.role,
+              authzGeneration: conn.authzGeneration ?? null,
+            }) satisfies CoreMemberConnection,
+        )
+    }
+    const admin = await store.users.earliestAdmin()
+    if (!admin) throw new Error('Core fixture has no administrator')
+    const actor = { memberId: admin.id }
+    const { memberships } = server.identity
+    if (command.op === 'add') {
+      // A placeholder address on the reserved example domain; nothing is mailed in a test.
+      const email = `${command.name}@example.com`
+      const { invitation } = await memberships.invite({ actor, role: command.role, email })
+      const accepted = await memberships.accept({
+        token: invitation.token,
+        account: { kind: 'new', name: command.name, email, password: 'core-test-password' },
+      })
+      const cookie = cookieOf(
+        await server.identity.core.deviceSignIns.create(
+          accepted.accountId,
+          { kind: 'browser' },
+          'cookie',
+          { scheme: 'https', sameMachine: false, clientAddress: '127.0.0.1' },
+        ),
+      )
+      return { memberId: accepted.memberId, cookie }
+    }
+    if (command.op === 'setRole') {
+      await memberships.setRole({ actor, memberId: command.memberId, role: command.role })
+    } else if (command.op === 'disable') {
+      await memberships.disable({ actor, memberId: command.memberId })
+    } else {
+      await memberships.remove({ actor, memberId: command.memberId })
+    }
+    return null
+  }
+  void run().then(
+    (value) =>
+      process.send?.({ type: 'memberDone', id: command.id, value } satisfies CoreTestReply),
+    (error: unknown) =>
+      process.send?.({
+        type: 'memberDone',
         id: command.id,
         error: error instanceof Error ? error.message : String(error),
       } satisfies CoreTestReply),

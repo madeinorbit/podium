@@ -199,6 +199,11 @@ export interface ClientMuxDeps {
   /** Non-session bootstrap assembled after every contributing feature exists. */
   readonly bootstrap: (conn: ClientConn) => Promise<void>
   /**
+   * A connection was registered (POD-7288): the member-access follower reads the member's
+   * row for it, so a change made between the upgrade's read and now is not missed.
+   */
+  readonly admitted?: (conn: ClientConn) => void
+  /**
    * The build this server runs, sent in every `welcome` (POD-5798): a client
    * sees a redeploy on its reconnect instead of polling `/version` for it.
    */
@@ -297,6 +302,7 @@ export class ClientMux {
     }
     this.deps.registry.add(conn)
     this.attachedAtByPeer.set(id, performance.now())
+    this.deps.admitted?.(conn)
     traceFeedPeer({
       event: 'attach',
       peerId: id,
@@ -588,18 +594,26 @@ export class ClientMux {
    *   §4.1: an admin sees no more task or session data than a member), so the
    *   role-dependent parts are what the caller re-sends.
    *
+   * The change may come from this process's commit (`UsersRepository.onAccessChange`) or
+   * from another process's, read back from the member's row (`MemberAccessFollower`,
+   * POD-7288). Either way each connection remembers the generation it was applied at, so
+   * the follower does not apply the same change again.
+   *
    * Returns the connections it changed.
    */
   applyAccessChange(change: MemberAccessChange): ClientConn[] {
     const touched: ClientConn[] = []
     for (const conn of [...this.deps.registry.values()]) {
       if (conn.principal.user !== change.memberId) continue
+      // Already at a later generation: this change is older than what the connection holds.
+      if (conn.authzGeneration !== undefined && conn.authzGeneration > change.generation) continue
       touched.push(conn)
       if (change.effect === 'revoked' || change.role === null) {
         conn.terminate?.()
         this.detachClient(conn.id, 'access-revoked')
       } else {
         conn.principal = userClientPrincipal(conn.id, conn.principal.user, change.role)
+        conn.authzGeneration = change.generation
       }
     }
     return touched
