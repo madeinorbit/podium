@@ -10,7 +10,12 @@ export function DesktopKeyboard({ onText, onKey }: {
   const composing = useRef(false)
   const [text, setText] = useState('')
   const commit = (value: string) => {
-    if (value) onText(value.slice(0, 4000))
+    let chunk = ''
+    for (const char of value) {
+      if (chunk.length + char.length > 4000) { onText(chunk); chunk = '' }
+      chunk += char
+    }
+    if (chunk) onText(chunk)
     setText('')
     if (field.current) field.current.value = ''
   }

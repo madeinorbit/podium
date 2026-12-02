@@ -218,9 +218,11 @@ try {
   })
   const sourcePage = sourceBrowser.pages()[0]
   if (!sourcePage) throw new Error('Source browser has no page')
+  sourcePage.setDefaultTimeout(20_000)
   await sourcePage.goto(`${server.url}source`)
   viewerBrowser = await chromium.launch({ headless: true, args: ['--no-sandbox'] })
   const page = await viewerBrowser.newPage({ viewport: { width, height } })
+  page.setDefaultTimeout(20_000)
   await page.goto(String(server.url))
   stopWatching = manager.watch(sessionId)
   await page.waitForFunction('window.shown > 3')

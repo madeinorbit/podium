@@ -17,4 +17,13 @@ describe('desktop phone keyboard', () => {
     fireEvent.keyDown(field, { key: 'Enter' })
     expect(key).toHaveBeenCalledExactlyOnceWith('Enter')
   })
+
+  it('keeps pasted Unicode text across the protocol length boundary', () => {
+    const text = vi.fn()
+    render(<DesktopKeyboard onText={text} onKey={() => {}} />)
+    const value = 'a'.repeat(3999) + '😀' + 'last'
+    fireEvent.change(screen.getByLabelText('Type into the desktop'), { target: { value } })
+    expect(text.mock.calls.map((call) => call[0]).join('')).toBe(value)
+    expect(text.mock.calls.every((call) => (call[0] as string).length <= 4000)).toBe(true)
+  })
 })
