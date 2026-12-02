@@ -50,7 +50,7 @@ const SERVER_WRITE_WAIT_BOUND_MS = 150
 /** A request is answered within this (criterion 4). */
 const REQUEST_BOUND_MS = 100
 /** The writer's transaction length in the bulk case, from its start to its end (criterion 4). */
-const WRITER_BUDGET_MS = 50
+const WRITER_BUDGET_MS = 25
 
 /**
  * Layout keys per user in the bulk case: a layout row's sync record reads its user's whole
