@@ -75,6 +75,8 @@ export interface SecondWriterWrite {
   /** With a budget: the median and longest time a commit held the lock. */
   readonly holdP50Ms?: number
   readonly holdMaxMs?: number
+  /** With a budget: the median keys per commit. */
+  readonly sizeP50?: number
   readonly totalMs: number
 }
 
@@ -130,7 +132,11 @@ export class SecondWriterHost {
     command: Extract<SecondWriterCommand, { type: 'write' }>,
   ): Promise<SecondWriterWrite> {
     const store = await this.database.workspace(this.workspaceId)
-    return await writeLayoutKeys(store, this.ledger, this.scope, command)
+    // Progress on stderr: the test prints the writer's output if an answer is late.
+    return await writeLayoutKeys(store, this.ledger, this.scope, {
+      ...command,
+      onProgress: (line) => console.error(`[second-writer progress] ${line}`),
+    })
   }
 
   /** Never resolves: the test kills the writer while its transaction is open. */
@@ -207,6 +213,8 @@ export async function writeLayoutKeys(
     batch: number
     from?: number
     budgetMs?: number
+    /** Called every 10,000 keys with a line of progress. */
+    onProgress?: (line: string) => void
   },
 ): Promise<SecondWriterWrite> {
   const userId: UserId = asUserId(options.userId)
@@ -217,6 +225,8 @@ export async function writeLayoutKeys(
   let longest = 0
   let commits = 0
   const holds: number[] = []
+  const sizes: number[] = []
+  let reported = first
   // With a budget, the first commit is small: its time per key sizes the next.
   let size = Number.isFinite(budget) ? Math.min(options.batch, 10) : options.batch
   for (let from = first; from < end; ) {
@@ -236,11 +246,22 @@ export async function writeLayoutKeys(
       const held = lastHoldMs.get(ledger) ?? committed - commitStarted
       const perKey = Math.max(0.001, held / (to - from))
       holds.push(held)
+      sizes.push(to - from)
       size = Math.max(1, Math.min(options.batch, Math.floor(budget / perKey)))
     }
     from = to
+    if (options.onProgress !== undefined && from - reported >= 10_000) {
+      reported = from
+      options.onProgress(
+        `${from - first} of ${options.count} keys, ${commits} commits, ` +
+          `${((performance.now() - started) / 1000).toFixed(0)} s, ` +
+          `last commit ${sizes.at(-1) ?? to - from} keys, ` +
+          `last lock ${(holds.at(-1) ?? 0).toFixed(1)} ms`,
+      )
+    }
   }
   holds.sort((a, b) => a - b)
+  sizes.sort((a, b) => a - b)
   return {
     commits,
     rows: options.count,
@@ -249,6 +270,7 @@ export async function writeLayoutKeys(
       : {
           holdP50Ms: holds[Math.floor(holds.length / 2)] as number,
           holdMaxMs: holds[holds.length - 1] as number,
+          sizeP50: sizes[Math.floor(sizes.length / 2)] as number,
         }),
     longestCommitMs: longest,
     totalMs: performance.now() - started,

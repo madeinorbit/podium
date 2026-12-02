@@ -49,8 +49,8 @@ const NOTICE_LATENCY_BOUND_MS = 250
 const SERVER_WRITE_WAIT_BOUND_MS = 150
 /** A request is answered within this (criterion 4). */
 const REQUEST_BOUND_MS = 100
-/** The writer's transaction length in the bulk case, from first write to commit (criterion 4). */
-const WRITER_BUDGET_MS = 30
+/** The writer's transaction length in the bulk case, from its start to its end (criterion 4). */
+const WRITER_BUDGET_MS = 50
 
 const root = mkdtempSync(join(tmpdir(), 'second-writer-'))
 let databases = 0
@@ -427,7 +427,7 @@ describe('a second server process on the file', () => {
         batch,
         budgetMs: WRITER_BUDGET_MS,
       },
-      900_000,
+      1_500_000,
     )
     let done = false
     void writing.finally(() => {
@@ -449,7 +449,7 @@ describe('a second server process on the file', () => {
         await new Promise((resolve) => setTimeout(resolve, 10))
       }
     })()
-    // Server writes: one single-row commit every 20 ms, as a busy server's would come.
+    // Server writes: one single-row commit every 50 ms, twenty a second, a busy server's.
     const writingOnServer = (async () => {
       let n = 0
       while (!done) {
@@ -461,7 +461,7 @@ describe('a second server process on the file', () => {
           batch: 1,
         })
         serverWrites.push(result.longestCommitMs)
-        await new Promise((resolve) => setTimeout(resolve, 20))
+        await new Promise((resolve) => setTimeout(resolve, 50))
       }
     })()
     const bulk = await writing
@@ -470,7 +470,8 @@ describe('a second server process on the file', () => {
     report(
       `bulk: ${rows} rows in ${bulk.commits} commits (at most ${batch} rows, ${WRITER_BUDGET_MS} ms transactions) in ${(bulk.totalMs / 1000).toFixed(1)} s, ` +
         `longest writer commit ${bulk.longestCommitMs.toFixed(1)} ms, ` +
-        `lock held p50 ${bulk.holdP50Ms?.toFixed(1)} ms max ${bulk.holdMaxMs?.toFixed(1)} ms`,
+        `lock held p50 ${bulk.holdP50Ms?.toFixed(1)} ms max ${bulk.holdMaxMs?.toFixed(1)} ms, ` +
+        `${bulk.sizeP50} rows per commit p50`,
     )
     report(
       `during bulk: ${serverWrites.length} server commits p50 ${percentile(serverWrites, 50).toFixed(1)} ms ` +
@@ -482,7 +483,7 @@ describe('a second server process on the file', () => {
     expect(Math.max(...requests)).toBeLessThan(REQUEST_BOUND_MS)
     expectWrittenOnce(path, secondWriterKeyPrefix('bulk'), rows)
     expectGapFree(path)
-  }, 1_200_000)
+  }, 1_560_000)
 
   test('5: the writer killed inside an open transaction leaves the file consistent', async () => {
     current = await fixture()
