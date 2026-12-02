@@ -16,9 +16,10 @@
  *   its notices to the serving process, and receives everyone's, its own included, as a
  *   Postgres listener receives the notifications its own process sent.
  *
- * WHAT THE HUB SEES IS THE SAME AS ON POSTGRES. The same two signals (`log`,
- * `machine-nudge`); the workspace id as payload and nothing else (one line per notice,
- * `<signal> <workspace id>`, the signal standing for the Postgres channel); sent by the hub
+ * WHAT THE HUB SEES IS THE SAME AS ON POSTGRES. The same signals (`log`, `machine-nudge`,
+ * `member-access`); the signal's key as payload and nothing else: the workspace id, or for
+ * member access the workspace and the member as one JSON text (one line per notice,
+ * `<signal> <key>`, the signal standing for the Postgres channel); sent by the hub
  * after the commit only, one send per tick of ids (one write of several lines, the
  * counterpart of one NOTIFY statement); `onReady` after every (re)connect so the hub polls
  * once; the feed-head poll as the safety net. A notice is a wake-up with no data: a lost,
@@ -42,12 +43,15 @@ import { connect, createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { createLogger } from '@podium/logger'
-import type { WorkspaceId } from '@podium/model'
-import type { WakeUpSignal, WakeUpTransport } from './workspace-wake-up'
+import type { WakeUpKey, WakeUpSignal, WakeUpTransport } from './workspace-wake-up'
 
 const log = createLogger('server:wake-up')
 
-const SIGNALS: ReadonlySet<string> = new Set<WakeUpSignal>(['log', 'machine-nudge'])
+const SIGNALS: ReadonlySet<string> = new Set<WakeUpSignal>([
+  'log',
+  'machine-nudge',
+  'member-access',
+])
 
 /** A line longer than this is not a notice; the connection that sent it is dropped. */
 const MAX_LINE_BYTES = 1024
@@ -104,14 +108,21 @@ export interface LocalWakeUpTransport extends WakeUpTransport {
   readonly mode: 'serving' | 'connected' | 'connecting' | 'closed'
 }
 
-/** One notice per line: `<signal> <workspace id>`. Ids with whitespace are not notices. */
-function encode(ids: readonly WorkspaceId[], signal: WakeUpSignal): string {
+/**
+ * One notice per line: `<signal> <key>`, the key the rest of the line. A key with a line
+ * break is not a notice; a JSON key (`memberAccessKey`) never has a raw one.
+ */
+function encode(keys: readonly WakeUpKey[], signal: WakeUpSignal): string {
   let frame = ''
-  for (const id of ids) {
-    if (id.length === 0 || /\s/.test(id)) continue
-    frame += `${signal} ${id}\n`
+  for (const key of keys) {
+    if (!isKey(key)) continue
+    frame += `${signal} ${key}\n`
   }
   return frame
+}
+
+function isKey(key: string): boolean {
+  return key.length > 0 && !/[\r\n]/.test(key)
 }
 
 /**
@@ -119,7 +130,7 @@ function encode(ids: readonly WorkspaceId[], signal: WakeUpSignal): string {
  * per complete line and returns false when a line ran past {@link MAX_LINE_BYTES}.
  */
 function lineReader(
-  onNotice: (workspaceId: WorkspaceId, signal: WakeUpSignal) => void,
+  onNotice: (key: WakeUpKey, signal: WakeUpSignal) => void,
 ): (chunk: Buffer | string) => boolean {
   let partial = ''
   return (chunk) => {
@@ -130,10 +141,8 @@ function lineReader(
       partial = partial.slice(newline + 1)
       const space = line.indexOf(' ')
       const signal = space > 0 ? line.slice(0, space) : ''
-      const id = space > 0 ? line.slice(space + 1) : ''
-      if (SIGNALS.has(signal) && id.length > 0 && !/\s/.test(id)) {
-        onNotice(id as WorkspaceId, signal as WakeUpSignal)
-      }
+      const key = space > 0 ? line.slice(space + 1) : ''
+      if (SIGNALS.has(signal) && isKey(key)) onNotice(key, signal as WakeUpSignal)
       newline = partial.indexOf('\n')
     }
     return partial.length <= MAX_LINE_BYTES
@@ -175,7 +184,7 @@ export function localWakeUpTransport(options: LocalWakeUpTransportOptions): Loca
   const maxDelay = options.reconnectDelayMs?.max ?? 5_000
   const unix = !options.path.startsWith('\\\\')
   let mode: LocalWakeUpTransport['mode'] = 'connecting'
-  let receive: ((workspaceId: WorkspaceId, signal: WakeUpSignal) => void) | undefined
+  let receive: ((key: WakeUpKey, signal: WakeUpSignal) => void) | undefined
   let onReady: (() => void) | undefined
   /** Ready happened before `listen` registered: call `onReady` there. */
   let readyPending = false
@@ -183,7 +192,7 @@ export function localWakeUpTransport(options: LocalWakeUpTransportOptions): Loca
     if (onReady === undefined) readyPending = true
     else onReady()
   }
-  const deliver = (workspaceId: WorkspaceId, signal: WakeUpSignal) => receive?.(workspaceId, signal)
+  const deliver = (key: WakeUpKey, signal: WakeUpSignal) => receive?.(key, signal)
 
   // ---- serving --------------------------------------------------------------------------
   let server: Server | undefined
@@ -196,10 +205,10 @@ export function localWakeUpTransport(options: LocalWakeUpTransportOptions): Loca
   const accept = (peer: Socket) => {
     peers.add(peer)
     peer.setNoDelay?.(true)
-    const read = lineReader((workspaceId, signal) => {
+    const read = lineReader((key, signal) => {
       // The serving process wakes its own subscribers and every writer, the sender too.
-      deliver(workspaceId, signal)
-      broadcast(`${signal} ${workspaceId}\n`)
+      deliver(key, signal)
+      broadcast(`${signal} ${key}\n`)
     })
     peer.on('data', (chunk: Buffer) => {
       if (!read(chunk)) {
@@ -343,13 +352,13 @@ export function localWakeUpTransport(options: LocalWakeUpTransportOptions): Loca
       })
     },
 
-    async send(workspaceIds, signal) {
-      if (closed || workspaceIds.length === 0) return
+    async send(keys, signal) {
+      if (closed || keys.length === 0) return
       await start()
-      const frame = encode(workspaceIds, signal)
+      const frame = encode(keys, signal)
       if (frame.length === 0) return
       if (server !== undefined || localOnly) {
-        for (const id of workspaceIds) deliver(id, signal)
+        for (const key of keys) if (isKey(key)) deliver(key, signal)
         broadcast(frame)
         return
       }

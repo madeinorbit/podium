@@ -580,11 +580,11 @@ export class StoreDatabase {
     const notified: WakeUpTransport = {
       kind: transport.kind,
       listen: (receive, onReady) =>
-        transport.listen((workspaceId, signal) => {
+        transport.listen((key, signal) => {
           checkForeignCommit()
-          receive(workspaceId, signal)
+          receive(key, signal)
         }, onReady),
-      send: (ids, signal) => transport.send(ids, signal),
+      send: (keys, signal) => transport.send(keys, signal),
       close: () => transport.close(),
     }
     this.wakeUps = new WakeUpHub({

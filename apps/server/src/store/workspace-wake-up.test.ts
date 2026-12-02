@@ -18,7 +18,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asWorkspaceId, type WorkspaceId } from '@podium/model'
+import { asUserId, asWorkspaceId, type UserId, type WorkspaceId } from '@podium/model'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
@@ -297,6 +297,35 @@ describe(`workspace wake-up (${ADAPTER.kind})`, () => {
     // And the listener listens again.
     await appendOne(store, 'after')
     await woken.reach(3)
+  })
+
+  it("carries a member's access change both ways, and wakes its listeners with no member on reconnect", async () => {
+    const store = await storeWith(0)
+    const other = furtherWriter(store, 100)
+    const seen: Array<UserId | undefined> = []
+    const anyMember = () => seen.filter((member) => member === undefined).length
+    const waitFor = async (check: () => void) =>
+      await vi.waitFor(check, { timeout: 5_000, interval: 10 })
+    other.subscribeMemberAccess(store.workspaceId, (member) => seen.push(member))
+    // Its transport's first connect wakes it with no member: read every member you hold.
+    await waitFor(() => expect(anyMember()).toBeGreaterThanOrEqual(1))
+
+    // The store's commit names the member; it reaches the further writer's listener.
+    store.database.wakeUps.publishMemberAccess(store.workspaceId, asUserId('member-a'))
+    await store.database.wakeUps.settled()
+    await waitFor(() => expect(seen).toContain('member-a'))
+
+    // A reconnect may have lost a signal: its listeners are woken with no member again.
+    const before = anyMember()
+    expect(await ADAPTER.dropListeners(store)).toBeGreaterThanOrEqual(1)
+    await waitFor(() => expect(anyMember()).toBeGreaterThan(before))
+
+    // The other direction: the further writer's signal reaches the store's listener.
+    const own: Array<UserId | undefined> = []
+    store.database.wakeUps.subscribeMemberAccess(store.workspaceId, (member) => own.push(member))
+    other.publishMemberAccess(store.workspaceId, asUserId('member-b'))
+    await other.settled()
+    await waitFor(() => expect(own).toContain('member-b'))
   })
 
   it('carries several workspaces in one send, one notice each', async () => {
