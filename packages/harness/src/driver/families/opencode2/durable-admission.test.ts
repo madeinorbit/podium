@@ -143,7 +143,7 @@ async function fixture(lane: string, label = 'S1', file?: string) {
       stop: async () => {},
       kill: async () => {},
       resources: () => undefined,
-      engineExit: () => dead ? { code: 0, signal: 9 } : undefined,
+      engineExit: () => (dead ? { code: 0, signal: 9 } : undefined),
       readHistoryAfterExit,
     }),
     adopt: async () => undefined,
@@ -462,5 +462,31 @@ it('a stable delivered different-text 409 confirms the original user row', async
   await expect(f.handle.send(f.input, options)).resolves.toMatchObject({
     outcome: 'accepted',
     transcriptItem: { id: f.entry },
+  })
+})
+
+describe('OpenCode 2 steer into the running turn (POD-7707, measured on beta-18866)', () => {
+  it('posts a steer at once into the open turn, opening no turn of its own', async () => {
+    const f = await fixture('v2-beta-18866')
+    f.pending()
+    const opened = await f.handle.send(f.input, options)
+    expect(opened.outcome).toBe('accepted')
+    if (opened.outcome !== 'accepted') return
+    f.setReply({
+      kind: 'http.reply',
+      status: 200,
+      body: {
+        data: { id: 'msg_steer', sessionID: f.sessionID, type: 'user', delivery: 'steer' },
+      },
+    })
+    const steered = await f.handle.send(
+      { id: 'msg_steer', text: 'end with BANANA' },
+      { origin: 'controller', delivery: 'steer' },
+    )
+    expect(steered).toMatchObject({ outcome: 'accepted', deliveredAs: 'steer' })
+    if (steered.outcome !== 'accepted') return
+    expect(steered.turnEpoch).toBe(opened.turnEpoch)
+    const bodies = f.prompts().map(([, init]) => JSON.parse(String(init?.body)))
+    expect(bodies.map((body) => body.delivery)).toEqual(['queue', 'steer'])
   })
 })

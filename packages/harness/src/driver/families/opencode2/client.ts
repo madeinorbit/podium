@@ -184,14 +184,13 @@ export function createOpencode2Client(config: OpencodeClientConfig): OpencodeCli
        * record, no second turn. This is a durable hold outside the conversation;
        * only promotion and its user row can confirm delivery (POD-4819 §4).
        *
-       * `queue`, NEVER THE DEFAULT `steer`. This driver posts only once opencode
-       * reports the session idle (the runtime holds anything earlier), where the
-       * two are the same. They differ only when a turn opened in between — a
-       * human typing in an attached terminal — and there `steer` would hand our
-       * words to that turn while `queue` waits for it to end, which is what
-       * every delivery this driver accepts promised. Measured with a
-       * single-step model both waited for the running step; how `steer` enters
-       * a multi-step turn was not measured, and no mode here relies on it.
+       * `queue` UNLESS THE RUNTIME ASKS TO STEER. A plain send posts only once
+       * opencode reports the session idle, and `queue` keeps it waiting if a
+       * turn opened in between (a human at an attached terminal). A `steer`
+       * (POD-7707) posts into the running turn on purpose: measured on
+       * beta-18866, a `steer` prompt posted during a tool call is recorded
+       * right after that call and the turn's next step answers it, while a
+       * `queue` prompt waits for the whole turn and gets a reply of its own.
        */
       let response: Response
       try {
@@ -199,7 +198,7 @@ export function createOpencode2Client(config: OpencodeClientConfig): OpencodeCli
           id: body.messageID,
           text,
           ...(files.length > 0 ? { files } : {}),
-          delivery: 'queue',
+          delivery: body.delivery ?? 'queue',
         })
       } catch (error) {
         if (!(error instanceof OpencodeHttpError) || error.status !== 409) throw error

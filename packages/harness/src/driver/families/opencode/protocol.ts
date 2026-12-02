@@ -120,6 +120,12 @@ export interface OpencodePromptBody {
   agent?: string
   system?: string
   variant?: string
+  /**
+   * v2 only (POD-7707): `steer` hands the words to the RUNNING turn — opencode
+   * 2 records them after the running tool call and the turn's next step reads
+   * them (measured on beta-18866). Absent = `queue`. v1 has no such field.
+   */
+  delivery?: 'queue' | 'steer'
 }
 
 /**

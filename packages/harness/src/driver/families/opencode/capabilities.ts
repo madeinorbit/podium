@@ -35,8 +35,14 @@ export function opencodeServerCapabilities(
        * calling it `steer` would make `deliveredAs` — the one field that exists
        * to prevent silent substitution — the place the substitution happened.
        * The driver degrades to `queue` and says so.
+       *
+       * opencode 2 HAS IT (POD-7707). Its prompt takes `delivery: 'steer'`,
+       * and measured on beta-18866 a steer posted during a tool call joins the
+       * running turn after that call, where `queue` waits for the turn's end.
        */
-      native: ['at-boundary', 'when-ready', 'queue', 'interrupt'],
+      native: v1
+        ? ['at-boundary', 'when-ready', 'queue', 'interrupt']
+        : ['at-boundary', 'when-ready', 'queue', 'interrupt', 'steer'],
       proof: v1 ? ['transcript-echo'] : ['protocol-ack'],
       mayReturnUnverified: v1,
       ...(v1 ? { verificationWindowMs: 5000 } : {}),
