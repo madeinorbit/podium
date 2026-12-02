@@ -175,8 +175,13 @@ describe('ADR 7 D1 — three planes, command as a class inside control', () => {
 
 describe('ADR 7 D3/D4/D5 — the ambiguous cases ship as resolved', () => {
   it.each([
-    'sessionsChanged', 'sessionViewDelta', 'sessionTitleChanged', 'sessionAgentStateChanged',
-    'conversationsChanged', 'automationsChanged', 'automationRunsChanged',
+    'sessionsChanged',
+    'sessionViewDelta',
+    'sessionTitleChanged',
+    'sessionAgentStateChanged',
+    'conversationsChanged',
+    'automationsChanged',
+    'automationRunsChanged',
   ])('retires the duplicate server carrier %s', (type) => {
     expect(SERVER_PLANE_CLASS).not.toHaveProperty(type)
   })
@@ -304,7 +309,8 @@ describe('ADR 7 D2 — host↔server separation is a NAMED port rule', () => {
 
   it('names the host channels the specs call out (hooks, browser-open, resume-ref, PTY)', () => {
     for (const frame of [
-      'agentState',
+      // The daemon's state report replaced `agentState` (POD-7682).
+      'sessionAgentState',
       'title',
       'sessionResumeRef',
       'sessionResumeRefAck',

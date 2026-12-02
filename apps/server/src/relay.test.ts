@@ -2849,7 +2849,9 @@ describe('agent state', () => {
       )?.agentState,
     ).toEqual(STATE)
   })
-  it('rebases daemon tracker resets into the canonical synced total', async () => {
+  // POD-7682 replaced "rebases daemon tracker resets into the canonical synced total": the daemon
+  // owns the total and carries it across its own restarts, so the server adds nothing.
+  it('stores the working time total the daemon reports, adding nothing (POD-7682)', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
     const { sessionId } = await reg.modules.sessions.createSession({
@@ -2881,8 +2883,8 @@ describe('agent state', () => {
 
     await send('working', 0, '2026-06-12T10:00:00.000Z')
     await send('idle', 5_000, '2026-06-12T10:00:05.000Z')
-    await send('working', 0, '2026-06-12T10:01:00.000Z')
-    await send('idle', 2_000, '2026-06-12T10:01:02.000Z')
+    await send('working', 5_000, '2026-06-12T10:01:00.000Z')
+    await send('idle', 7_000, '2026-06-12T10:01:02.000Z')
 
     expect(client.sent.map((m) => m.type)).not.toContain('sessionAgentStateChanged')
     expect(
@@ -2890,6 +2892,55 @@ describe('agent state', () => {
         (s) => s.sessionId === sessionId,
       )?.agentState,
     ).toMatchObject({ workingMsTotal: 7_000 })
+    // A smaller total is the daemon's to explain; the server stores it as told.
+    await send('working', 2_000, '2026-06-12T10:02:00.000Z')
+    expect(
+      (await reg.sessionStore.sessions.loadSessions()).find((row) => row.id === sessionId)
+        ?.workingMsTotal,
+    ).toBe(2_000)
+  })
+
+  it('stores replayed history without reactions, and reacts to a live change (POD-7682)', async () => {
+    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    await attachHostDaemon(reg, () => {})
+    const { sessionId } = await reg.modules.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/proj',
+    })
+    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
+      type: 'bind',
+      sessionId,
+      cmd: 'claude',
+      cwd: '/proj',
+      agentKind: 'claude-code',
+      geometry: { cols: 80, rows: 24 },
+    })
+    const reactions = vi.fn()
+    reg.bus.on('session.stateChanged', reactions)
+    const errored = {
+      phase: 'errored' as const,
+      since: '2026-06-12T10:00:00.000Z',
+      nativeSubagentCount: 0,
+      error: { class: 'server_error' as const, retryable: true },
+    }
+    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
+      type: 'sessionAgentState',
+      deliveryId: 'replayed',
+      sessionId,
+      state: errored,
+      replayed: true,
+    })
+    expect((await reg.modules.sessions.sessionById(sessionId))?.agentState).toMatchObject({
+      phase: 'errored',
+    })
+    expect(reactions).not.toHaveBeenCalled()
+    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
+      type: 'sessionAgentState',
+      deliveryId: 'live',
+      sessionId,
+      state: { phase: 'working', since: '2026-06-12T10:01:00.000Z', nativeSubagentCount: 0 },
+    })
+    expect(reactions).toHaveBeenCalledTimes(1)
   })
 
   it('agentState for an unknown session is ignored', async () => {
@@ -5046,31 +5097,23 @@ describe('hibernation', () => {
         agentKind: 'grok',
         cwd: '/w',
       })
-      const initialSpawn = daemon.find(
-        (message): message is Extract<ControlMessage, { type: 'spawn' }> =>
-          message.type === 'spawn' && message.sessionId === sessionId,
-      )
-      const generation = initialSpawn?.observationGeneration
-      if (generation === undefined) throw new Error('initial spawn was not fenced')
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
         ...bind(sessionId),
         cmd: 'grok agent stdio (grok-acp)',
         agentKind: 'grok',
         driverId: 'grok-acp',
       })
-      // The server now believes a turn is in flight.
+      // The server now believes a turn is in flight: the daemon reports it working (POD-7682).
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'runtimeEvent',
-        deliveryId: 'busy-forward-bootstrap',
+        type: 'sessionAgentState',
+        deliveryId: 'busy-forward-working',
         sessionId,
-        event: {
-          t: 'state',
-          change: { kind: 'prompt_submitted' },
-          at: '2026-08-23T00:00:00.000Z',
-          provenance: 'bootstrap',
-          cursor: { segmentId: 'busy-forward-segment', components: { seq: 1 } },
-          observerGeneration: generation,
-          turnEpoch: 0,
+        state: {
+          phase: 'working',
+          since: '2026-08-23T00:00:00.000Z',
+          workingMsTotal: 0,
+          nativeSubagentCount: 0,
+          turnStartedAt: '2026-08-23T00:00:00.000Z',
         },
       })
       expect(
@@ -6774,7 +6817,7 @@ describe('SessionRegistry snooze', () => {
     })
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
     await reg.gateway.routeDaemonFrame(
-      'local',
+      reg.sessionStore.hostMachine!.id,
       agentState(sessionId, 'needs_user', { need: { kind: 'question' } }),
     )
     await reg.modules.sessions.setSnooze(reg.modules.sessions.serverWriter, {
@@ -6785,7 +6828,7 @@ describe('SessionRegistry snooze', () => {
 
     // needs_user -> idle/question is still attention: snooze survives.
     await reg.gateway.routeDaemonFrame(
-      'local',
+      reg.sessionStore.hostMachine!.id,
       agentState(sessionId, 'idle', { idle: { kind: 'question' } }),
     )
     expect(await reg.sessionStore.sessions.listSnoozes(firstAdminMemberId())).toEqual({

@@ -24,15 +24,21 @@ export interface AgentStateStore {
   /**
    * Store `state` and queue its report, in one transaction (the caller's, when one is open).
    * Returns the report as stored, delivery id included, for the caller to send.
+   *
+   * `replayed` marks a value that came only from history folded again. A waiting report of a
+   * live change keeps its mark when a replayed value replaces it, so the server still runs the
+   * reactions of the live change the newer value includes.
    */
   write(
     sessionId: string,
     state: AgentRuntimeState,
+    replayed?: boolean,
   ): {
     type: typeof SESSION_AGENT_STATE
     deliveryId: string
     sessionId: string
     state: AgentRuntimeState
+    replayed?: true
   }
 }
 
@@ -45,6 +51,7 @@ export function openAgentStateStore(
   const now = opts.now ?? Date.now
   const statement = (text: string): SqlStatement => sql.prepare(text)
   const select = statement('SELECT state FROM session_agent_state WHERE session_id = ?')
+  const waiting = statement('SELECT body FROM reports WHERE value_key = ?')
   const upsert = statement(
     'INSERT INTO session_agent_state (session_id, state, updated_at) VALUES (?, ?, ?) ' +
       'ON CONFLICT (session_id) DO UPDATE SET state = excluded.state, ' +
@@ -55,13 +62,20 @@ export function openAgentStateStore(
       const row = select.get(sessionId) as { state: string } | undefined
       return row ? (JSON.parse(row.state) as AgentRuntimeState) : undefined
     },
-    write(sessionId, state) {
+    write(sessionId, state, replayed) {
       return reports.transaction(() => {
         upsert.run(sessionId, JSON.stringify(state), now())
-        return reports.enqueueValue(agentStateReportKey(sessionId), {
+        const key = agentStateReportKey(sessionId)
+        let mark = replayed === true
+        if (mark) {
+          const row = waiting.get(key) as { body: string } | undefined
+          if (row && (JSON.parse(row.body) as { replayed?: true }).replayed !== true) mark = false
+        }
+        return reports.enqueueValue(key, {
           type: SESSION_AGENT_STATE,
           sessionId,
           state,
+          ...(mark ? { replayed: true as const } : {}),
         })
       })
     },

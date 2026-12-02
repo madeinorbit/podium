@@ -410,3 +410,368 @@ describe('working time', () => {
     expect(d.waiting(id).map((r) => r.deliveryId)).toEqual(first.map((r) => r.deliveryId))
   })
 })
+
+/**
+ * THE TURN RULES THE SERVER'S GATE KEPT FOR STATE, NOW THE OWNER'S (POD-4641; POD-7682 moved these
+ * from apps/server/src/store/runtime-events.test.ts with the same event sequences). A finished
+ * turn ends the session's working state; nothing from inside the closed turn or from an older
+ * turn reopens it, and a real next turn still does.
+ */
+describe("a finished turn ends the session's working state (POD-4641)", () => {
+  function driver() {
+    const d = daemonAt(tempDir())
+    const sessionId = asSessionId(randomUUID())
+    const send = (
+      body: Record<string, unknown>,
+      input: {
+        turnEpoch: number
+        second: number
+        provenance?: 'live' | 'bootstrap'
+        observerGeneration?: number
+      },
+    ) =>
+      d.sink(
+        frame(
+          sessionId,
+          event(body, input.turnEpoch, at(input.second), {
+            ...(input.observerGeneration !== undefined
+              ? { generation: input.observerGeneration }
+              : {}),
+            ...(input.provenance ? { provenance: input.provenance } : {}),
+          }),
+        ),
+      )
+    return { d, sessionId, send, phase: () => d.owner.current(sessionId)?.phase }
+  }
+  const snapshotOf =
+    (stateSource: 'poll' | 'hook') => (phase: string, second: number, idle?: string) => ({
+      t: 'state',
+      change: {
+        kind: 'state_snapshot',
+        state: {
+          phase,
+          since: at(second),
+          nativeSubagentCount: 0,
+          stateSource,
+          ...(idle ? { idle: { kind: idle } } : {}),
+        },
+        at: at(second),
+      },
+    })
+
+  it('server family (opencode-server, headless): the idle state after turn/completed is accepted', () => {
+    const { d, send, phase } = driver()
+    send(
+      { t: 'state', change: { kind: 'session_started' } },
+      { turnEpoch: 0, second: 12, provenance: 'bootstrap' },
+    )
+    send(
+      { t: 'turn', ev: { ev: 'started', turnEpoch: 1, origin: 'human' } },
+      { turnEpoch: 1, second: 13 },
+    )
+    send({ t: 'state', change: { kind: 'activity' } }, { turnEpoch: 1, second: 14 })
+    expect(phase()).toBe('working')
+    // opencode's closeTurn: the turn verdict FIRST, then the state it folds.
+    send(
+      { t: 'turn', ev: { ev: 'completed', turnEpoch: 1, verdict: 'done' } },
+      { turnEpoch: 1, second: 18 },
+    )
+    send(
+      { t: 'state', change: { kind: 'turn_completed', verdict: { kind: 'done' } } },
+      { turnEpoch: 1, second: 18 },
+    )
+    expect(phase()).toBe('idle')
+    d.close()
+  })
+
+  it('server family: an interrupted turn and a failed turn also land their final state', () => {
+    const { d, send, phase } = driver()
+    send(
+      { t: 'turn', ev: { ev: 'started', turnEpoch: 1, origin: 'human' } },
+      { turnEpoch: 1, second: 1 },
+    )
+    send({ t: 'state', change: { kind: 'activity' } }, { turnEpoch: 1, second: 2 })
+    send(
+      { t: 'turn', ev: { ev: 'completed', turnEpoch: 1, verdict: 'interrupted' } },
+      { turnEpoch: 1, second: 3 },
+    )
+    send(
+      { t: 'state', change: { kind: 'turn_completed', verdict: { kind: 'interrupted' } } },
+      { turnEpoch: 1, second: 3 },
+    )
+    expect(phase()).toBe('idle')
+    send(
+      { t: 'turn', ev: { ev: 'started', turnEpoch: 2, origin: 'human' } },
+      { turnEpoch: 2, second: 4 },
+    )
+    send({ t: 'state', change: { kind: 'activity' } }, { turnEpoch: 2, second: 5 })
+    expect(phase()).toBe('working')
+    send(
+      {
+        t: 'turn',
+        ev: { ev: 'failed', turnEpoch: 2, reason: 'provider-error', disposition: 'retryable' },
+      },
+      { turnEpoch: 2, second: 6 },
+    )
+    send(
+      {
+        t: 'state',
+        change: { kind: 'turn_failed', errorClass: 'provider-error', retryable: true },
+      },
+      { turnEpoch: 2, second: 6 },
+    )
+    expect(phase()).toBe('errored')
+    d.close()
+  })
+
+  it('terminal family (grok generic-pty, headed): a poll "working" inside the closed turn does not reopen it', () => {
+    const { d, send, phase } = driver()
+    const snapshot = snapshotOf('poll')
+    send(snapshot('idle', 1, 'done'), { turnEpoch: 0, second: 1, provenance: 'bootstrap' })
+    send(
+      { t: 'turn', ev: { ev: 'started', turnEpoch: 1, origin: 'human' } },
+      { turnEpoch: 1, second: 2 },
+    )
+    send(snapshot('working', 2), { turnEpoch: 1, second: 2 })
+    send(
+      { t: 'turn', ev: { ev: 'completed', turnEpoch: 1, verdict: 'done' } },
+      { turnEpoch: 1, second: 4 },
+    )
+    send(snapshot('idle', 4, 'done'), { turnEpoch: 1, second: 4 })
+    expect(phase()).toBe('idle')
+    // The acceptance run's event 603848: a live poll snapshot a minute after the turn closed,
+    // same epoch, no turn/started before it.
+    send(snapshot('working', 60), { turnEpoch: 1, second: 60 })
+    expect(phase()).toBe('idle')
+    // A real next turn still opens with its own edge and reads working.
+    send(
+      { t: 'turn', ev: { ev: 'started', turnEpoch: 2, origin: 'human' } },
+      { turnEpoch: 2, second: 61 },
+    )
+    send(snapshot('working', 61), { turnEpoch: 2, second: 61 })
+    expect(phase()).toBe('working')
+    d.close()
+  })
+
+  it('terminal family (claude-code generic-pty, headed): an interrupted turn the driver reports goes idle', () => {
+    const { d, send, phase } = driver()
+    const snapshot = snapshotOf('hook')
+    send(snapshot('idle', 1, 'done'), { turnEpoch: 0, second: 1, provenance: 'bootstrap' })
+    send(
+      { t: 'turn', ev: { ev: 'started', turnEpoch: 1, origin: 'human' } },
+      { turnEpoch: 1, second: 2 },
+    )
+    send(snapshot('working', 2), { turnEpoch: 1, second: 2 })
+    send(
+      { t: 'turn', ev: { ev: 'completed', turnEpoch: 1, verdict: 'interrupted' } },
+      { turnEpoch: 1, second: 5 },
+    )
+    send(snapshot('idle', 5, 'interrupted'), { turnEpoch: 1, second: 5 })
+    expect(phase()).toBe('idle')
+    // The driver reconciles the turn's transcript only after it has seen the turn end, so the
+    // turn's last item arrives in its closed epoch; it moves no state.
+    send(
+      {
+        t: 'item',
+        item: {
+          kind: 'complete',
+          item: {
+            id: 'answer',
+            cursor: 'answer',
+            role: 'assistant',
+            text: 'the answer',
+            ts: at(5),
+          },
+        },
+      },
+      { turnEpoch: 1, second: 5 },
+    )
+    expect(phase()).toBe('idle')
+    d.close()
+  })
+
+  it('control arm: state from a really closed OLDER turn is still rejected', () => {
+    const { d, send, phase } = driver()
+    send(
+      { t: 'turn', ev: { ev: 'started', turnEpoch: 1, origin: 'human' } },
+      { turnEpoch: 1, second: 1 },
+    )
+    send(
+      { t: 'turn', ev: { ev: 'completed', turnEpoch: 1, verdict: 'done' } },
+      { turnEpoch: 1, second: 2 },
+    )
+    send(
+      { t: 'state', change: { kind: 'turn_completed', verdict: { kind: 'done' } } },
+      { turnEpoch: 1, second: 2 },
+    )
+    send(
+      { t: 'turn', ev: { ev: 'started', turnEpoch: 2, origin: 'human' } },
+      { turnEpoch: 2, second: 3 },
+    )
+    send({ t: 'state', change: { kind: 'activity' } }, { turnEpoch: 2, second: 3 })
+    expect(phase()).toBe('working')
+    // Epoch 1's terminal state, replayed late while turn 2 runs.
+    send(
+      { t: 'state', change: { kind: 'turn_completed', verdict: { kind: 'done' } } },
+      { turnEpoch: 1, second: 4 },
+    )
+    expect(phase()).toBe('working')
+    // And in the closed epoch, an arm that would reopen the turn stays out.
+    send(
+      { t: 'turn', ev: { ev: 'completed', turnEpoch: 2, verdict: 'done' } },
+      { turnEpoch: 2, second: 5 },
+    )
+    send(
+      { t: 'state', change: { kind: 'turn_completed', verdict: { kind: 'done' } } },
+      { turnEpoch: 2, second: 5 },
+    )
+    expect(phase()).toBe('idle')
+    send({ t: 'state', change: { kind: 'activity' } }, { turnEpoch: 2, second: 6 })
+    send({ t: 'state', change: { kind: 'prompt_submitted' } }, { turnEpoch: 2, second: 7 })
+    expect(phase()).toBe('idle')
+    d.close()
+  })
+})
+
+/**
+ * WHAT THE SERVER'S GATE TESTED OF THE STATE ITSELF, NOW ON THE OWNER (POD-7682; from
+ * apps/server/src/store/runtime-events.test.ts): a snapshot restores the full state, bookkeeping
+ * snapshots after a closed turn still land, an older observer generation cannot overwrite it, and
+ * a failure's detail is folded into the errored state.
+ */
+describe('the state the owner folds', () => {
+  it('restores full state from a snapshot and accepts bookkeeping after a closed turn', () => {
+    const d = daemonAt(tempDir())
+    const sessionId = asSessionId(randomUUID())
+    const send = (
+      body: Record<string, unknown>,
+      epoch: number,
+      generation: number,
+      bootstrap = false,
+    ) =>
+      d.sink(
+        frame(
+          sessionId,
+          event(body, epoch, at(0), {
+            generation,
+            ...(bootstrap ? { provenance: 'bootstrap' as const } : {}),
+          }),
+        ),
+      )
+    send({ t: 'state', change: { kind: 'session_started' } }, 1, 1, true)
+    send({ t: 'turn', ev: { ev: 'completed', turnEpoch: 1, verdict: 'done' } }, 1, 1)
+    const state = { phase: 'idle', since: at(0), nativeSubagentCount: 0, idle: { kind: 'done' } }
+    send({ t: 'state', change: { kind: 'state_snapshot', state } }, 1, 2, true)
+    expect(d.owner.current(sessionId)).toMatchObject(state)
+    for (const phase of ['needs_user', 'compacting', 'unknown', 'idle']) {
+      const next = {
+        ...state,
+        phase,
+        nativeSubagentCount: phase === 'idle' ? 0 : 1,
+        ...(phase === 'idle' ? {} : { nativeSubagents: [{ id: 'child-1', type: 'Explore' }] }),
+      }
+      send({ t: 'state', change: { kind: 'state_snapshot', state: next } }, 1, 2)
+      expect(d.owner.current(sessionId)).toMatchObject(next)
+    }
+    // An older observer generation cannot overwrite the state.
+    send(
+      { t: 'state', change: { kind: 'state_snapshot', state: { ...state, phase: 'working' } } },
+      1,
+      1,
+    )
+    expect(d.owner.current(sessionId)?.phase).toBe('idle')
+    d.close()
+  })
+
+  it("folds a failed turn's detail into the errored state", () => {
+    const d = daemonAt(tempDir())
+    const sessionId = asSessionId(randomUUID())
+    const detail = 'API error (status 402 Payment Required): Grok Build usage balance exhausted'
+    d.sink(
+      frame(
+        sessionId,
+        event({ t: 'state', change: { kind: 'session_started' } }, 1, at(0), {
+          provenance: 'bootstrap',
+        }),
+      ),
+    )
+    d.sink(
+      frame(
+        sessionId,
+        stateChange(
+          { kind: 'turn_failed', errorClass: 'usage_limit', retryable: false, detail },
+          1,
+          at(1),
+        ),
+      ),
+    )
+    expect(d.owner.current(sessionId)).toMatchObject({
+      phase: 'errored',
+      error: { class: 'usage_limit', retryable: false, detail },
+    })
+    d.close()
+  })
+})
+
+describe('replayed history reaches the server as replayed (POD-7682)', () => {
+  const snapshot = (phase: 'errored' | 'idle', when: string, generation: number) =>
+    event(
+      {
+        t: 'state',
+        change: {
+          kind: 'state_snapshot',
+          state: {
+            phase,
+            since: when,
+            nativeSubagentCount: 0,
+            ...(phase === 'errored'
+              ? { error: { class: 'server_error', retryable: true } }
+              : { idle: { kind: 'done' } }),
+          },
+        },
+      },
+      1,
+      when,
+      { generation, provenance: 'bootstrap' },
+    )
+
+  it('marks a value folded from a bootstrap, and not one from a live change', () => {
+    const d = daemonAt(tempDir())
+    const sessionId = asSessionId(randomUUID())
+    d.sink(frame(sessionId, snapshot('errored', at(0), 1)))
+    expect(d.waiting(sessionId)).toEqual([expect.objectContaining({ replayed: true })])
+    d.sink(frame(sessionId, turnStarted(2, at(1))))
+    d.sink(frame(sessionId, stateChange({ kind: 'prompt_submitted' }, 2, at(1))))
+    const [live] = d.waiting(sessionId)
+    expect(live?.state.phase).toBe('working')
+    expect(live).not.toHaveProperty('replayed')
+    d.close()
+  })
+
+  it('keeps a waiting live change unmarked when a replayed value replaces it', () => {
+    const d = daemonAt(tempDir())
+    const sessionId = asSessionId(randomUUID())
+    d.sink(frame(sessionId, turnStarted(1, at(0))))
+    d.sink(frame(sessionId, stateChange({ kind: 'prompt_submitted' }, 1, at(0))))
+    // The link is down; a new observer generation folds history to a different value.
+    d.sink(frame(sessionId, snapshot('idle', at(5), 2)))
+    const waiting = d.waiting(sessionId)
+    expect(waiting).toHaveLength(1)
+    expect(waiting[0]?.state.phase).toBe('idle')
+    expect(waiting[0]).not.toHaveProperty('replayed')
+    d.close()
+  })
+
+  it('marks the snapshot of a process restored on reattach', () => {
+    const d = daemonAt(tempDir())
+    const sessionId = asSessionId(randomUUID())
+    d.owner.restore(sessionId, {
+      phase: 'working',
+      since: at(0),
+      nativeSubagentCount: 0,
+      turnStartedAt: at(0),
+    })
+    expect(d.waiting(sessionId)).toEqual([expect.objectContaining({ replayed: true })])
+    d.close()
+  })
+})

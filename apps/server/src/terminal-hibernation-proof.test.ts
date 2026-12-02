@@ -136,8 +136,11 @@ async function harness({
     state: runtime('working', 10),
   }
   // The daemon decides each observation and reports the state and the checkpoint (POD-7682).
+  // `via` is the registry its reports reach; a test that restarts the server points it at the
+  // new one.
+  const via = { registry }
   const observer = daemonObserver(
-    (machineId, message) => registry.gateway.routeDaemonFrame(machineId, message),
+    (machineId, message) => via.registry.gateway.routeDaemonFrame(machineId, message),
     registry.sessionStore.hostMachine!.id,
     {
       sessionId,
@@ -195,7 +198,7 @@ async function harness({
       livePollSequence: generation,
       confirmedAt: at(21 + generation),
     })
-  return { registry, store, daemon, sessionId, base, terminal, observe, observer, confirm }
+  return { registry, store, daemon, sessionId, base, terminal, observe, observer, via, confirm }
 }
 
 describe('durable terminal hibernation proof', () => {
@@ -329,6 +332,7 @@ describe('durable terminal hibernation proof', () => {
       await registry.dispose()
       registry = await SessionRegistry.create(h.store, undefined, { instanceId: 'default' })
       registries.push(registry)
+      h.via.registry = registry
     }
     await attachHostDaemon(registry, (message) => controls.push(message))
     const reattach = controls.find(

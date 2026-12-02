@@ -171,14 +171,12 @@ async function bindLive(
 }
 
 describe('stopSession', () => {
-  it.each(
-    (['live', 'bootstrap'] as const).flatMap((provenance) =>
-      (['hibernated', 'exited'] as const).map((status) => ({ provenance, status })),
-    ),
-  )('POD-4992: rejects a $provenance terminal state reported hours after stop of a $status child at the runtime producer', async ({
-    provenance,
-    status,
-  }) => {
+  // POD-7682: the daemon owns the state and reports it whole (`sessionAgentState`); the live and
+  // bootstrap variants of the old state event are one report now.
+  it.each([
+    'hibernated',
+    'exited',
+  ] as const)('POD-4992: drops a terminal state reported hours after stop of a %s child, cheaply', async (status) => {
     let clock = Date.parse('2026-09-30T01:40:00.000Z')
     const { reg, daemon } = await makeRegistry('## issue/x\n', () => clock)
     const { sessionId } = await reg.modules.sessions.createSession({
@@ -187,53 +185,26 @@ describe('stopSession', () => {
     })
     await bindLive(reg, sessionId, '/r', status === 'hibernated')
     const at = '2026-09-30T01:40:00.000Z'
-    const stateEvent = (
-      seq: number,
-      change: Record<string, unknown>,
-    ): Extract<RuntimeEvent, { t: 'state' }> => ({
-      t: 'state',
-      change,
-      at,
-      provenance: 'live',
-      cursor: { segmentId: 'stopped-child', components: { seq } },
-      observerGeneration: 1,
-      turnEpoch: 1,
+    const report = (deliveryId: string, state: Record<string, unknown>) => ({
+      type: 'sessionAgentState' as const,
+      deliveryId,
+      sessionId: asSessionId(sessionId),
+      state: { since: at, workingMsTotal: 0, nativeSubagentCount: 0, ...state } as never,
     })
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'runtimeEvent',
-      sessionId,
-      deliveryId: 'working-before-stop',
-      event: stateEvent(1, { kind: 'prompt_submitted' }),
-    })
+    await reg.gateway.routeDaemonFrame(
+      reg.sessionStore.hostMachine!.id,
+      report('working-before-stop', { phase: 'working', turnStartedAt: at }),
+    )
     expect((await reg.modules.sessions.sessionById(sessionId))?.agentState?.phase).toBe('working')
     clock = Date.parse('2026-09-30T02:30:00.000Z')
     expect((await reg.modules.issueSessionLifecycle.stopSession({ sessionId })).ok).toBe(true)
     const parked = await reg.modules.sessions.sessionById(sessionId)
     expect(parked?.status).toBe(status)
     expect(parked?.stoppedAt).toBeTruthy()
-    const checkpoint = await reg.sessionStore.events.runtimeEventCheckpoint(sessionId)
     const phases = await reg.sessionStore.events.listEventsSince(0, { kinds: ['session.phase'] })
     const effects = vi.fn()
     reg.bus.on('session.stateChanged', effects)
 
-    const delayed: Extract<RuntimeEvent, { t: 'state' }> = {
-      ...stateEvent(2, { kind: 'turn_completed', verdict: { kind: 'done' } }),
-      provenance,
-      ...(provenance === 'bootstrap'
-        ? {
-            observerGeneration: 2,
-            change: {
-              kind: 'state_snapshot',
-              state: {
-                phase: 'idle',
-                since: at,
-                nativeSubagentCount: 0,
-                idle: { kind: 'done' },
-              },
-            },
-          }
-        : {}),
-    }
     await reg.modules.sessions.flushActivity()
     reg.modules.sessions.residency.sweep()
     expect(reg.modules.sessions.sessions.has(sessionId)).toBe(false)
@@ -242,46 +213,36 @@ describe('stopSession', () => {
 
     // The provider's timestamp is old; receipt and notification creation are fresh.
     clock = Date.parse('2026-09-30T15:14:56.000Z')
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'runtimeEvent',
-      sessionId,
-      deliveryId: 'terminal-after-stop',
-      event: delayed,
-    })
-    // Repeated late frames must stay on the cheap rejection path. The old
-    // ingress restored and immediately evicted the whole session each time.
+    const idle = { phase: 'idle', idle: { kind: 'done' } }
+    await reg.gateway.routeDaemonFrame(
+      reg.sessionStore.hostMachine!.id,
+      report('terminal-after-stop', idle),
+    )
+    // Repeated late reports stay on the cheap path: no session is restored for them.
     for (let i = 0; i < 20; i++) {
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'runtimeEvent',
-        sessionId,
-        event: delayed,
-      })
+      await reg.gateway.routeDaemonFrame(
+        reg.sessionStore.hostMachine!.id,
+        report(`terminal-after-stop-${i}`, idle),
+      )
     }
     expect(materialize).not.toHaveBeenCalled()
     expect(readOffers).not.toHaveBeenCalled()
     expect(reg.modules.sessions.sessions.has(sessionId)).toBe(false)
-    expect(
-      daemon.filter(
-        (msg) => msg.type === 'runtimeEventAck' && msg.deliveryId === 'terminal-after-stop',
-      ),
-    ).toHaveLength(1)
     expect(effects).not.toHaveBeenCalled()
     expect(await reg.sessionStore.events.listEventsSince(0, { kinds: ['session.phase'] })).toEqual(
       phases,
     )
-    expect(await reg.sessionStore.events.runtimeEventCheckpoint(sessionId)).toEqual(checkpoint)
     expect(await reg.modules.sessions.sessionById(sessionId)).toMatchObject({
       status,
       stoppedAt: parked?.stoppedAt,
       agentState: parked?.agentState,
     })
-    // Rejection is acknowledged so the durable daemon outbox does not retry forever.
-    expect(daemon).toContainEqual({
-      type: 'runtimeEventAck',
-      deliveryId: 'terminal-after-stop',
-      outcome: 'rejected',
-      rejectionReason: 'session-not-running',
-    })
+    // Confirmed, so the daemon's report store does not send it again forever.
+    expect(
+      daemon.filter(
+        (msg) => msg.type === 'daemonReportConfirmed' && msg.deliveryId === 'terminal-after-stop',
+      ),
+    ).toHaveLength(1)
   })
 
   it('POD-6713: admits late evidence but never restores a parked session for runtime replays or rejections', async () => {
@@ -489,7 +450,9 @@ describe('stopSession', () => {
     expect(materialize).not.toHaveBeenCalled()
   })
 
-  it('POD-4992: rejects a terminal state when stop wins during the checkpoint read', async () => {
+  // POD-7682: the race is now between the daemon's state report and the stop for the session's
+  // write turn (a state change event no longer reaches the runtime gate's checkpoint read).
+  it('POD-4992: drops a state report when stop takes the session write first', async () => {
     const { reg } = await makeRegistry()
     const { sessionId } = await reg.modules.sessions.createSession({
       agentKind: 'claude-code',
@@ -502,51 +465,49 @@ describe('stopSession', () => {
       sessionId,
       state: { phase: 'working', since: '2026-09-30T01:40:00.000Z', nativeSubagentCount: 0 },
     })
-    // A legacy (unfenced) turn state lives on the resident session only; keep it
-    // resident past the stop so the rejected event is judged against it.
     await reg.modules.sessions.residency.acquire(sessionId, 'test')
-    const events = reg.sessionStore.events
-    const read = events.runtimeEventCheckpoint.bind(events)
+    // Hold the stop's park write (the row leaving live) inside its write turn.
+    const rows = reg.sessionStore.sessions
+    const upsert = rows.upsertSession.bind(rows)
     let entered!: () => void
     let release!: () => void
-    const reading = new Promise<void>((resolve) => {
+    const parking = new Promise<void>((resolve) => {
       entered = resolve
     })
     const released = new Promise<void>((resolve) => {
       release = resolve
     })
-    vi.spyOn(events, 'runtimeEventCheckpoint').mockImplementationOnce(async (id) => {
-      entered()
-      await released
-      return await read(id)
+    let held = false
+    vi.spyOn(rows, 'upsertSession').mockImplementation(async (scope, row) => {
+      if (!held && row.id === sessionId && row.status !== 'live') {
+        held = true
+        entered()
+        await released
+      }
+      return await upsert(scope, row)
     })
     const effects = vi.fn()
     reg.bus.on('session.stateChanged', effects)
+    const stopping = reg.modules.issueSessionLifecycle.stopSession({ sessionId })
+    await parking
+    // The session still reads live: the report passes its first check and waits for the turn.
     const pending = reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'runtimeEvent',
+      type: 'sessionAgentState',
+      deliveryId: 'stop-during-write',
       sessionId,
-      deliveryId: 'stop-during-admission',
-      event: {
-        t: 'state',
-        change: { kind: 'turn_completed' },
-        at: '2026-09-30T01:41:00.000Z',
-        provenance: 'live',
-        cursor: { segmentId: 'stopped-child', components: { seq: 1 } },
-        observerGeneration: 1,
-        turnEpoch: 1,
+      state: {
+        phase: 'idle',
+        since: '2026-09-30T01:41:00.000Z',
+        nativeSubagentCount: 0,
+        idle: { kind: 'done' },
       },
     })
-    await reading
-    try {
-      expect((await reg.modules.issueSessionLifecycle.stopSession({ sessionId })).ok).toBe(true)
-    } finally {
-      release()
-    }
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    release()
+    expect((await stopping).ok).toBe(true)
     await pending
     expect(effects).not.toHaveBeenCalled()
     expect((await reg.modules.sessions.sessionById(sessionId))?.agentState?.phase).toBe('working')
-    expect(await events.runtimeEventCheckpoint(sessionId)).toBeNull()
-    expect(await events.listRuntimeEvents(sessionId)).toEqual([])
   })
 
   it('parks a live session, frees the issue worktree, keeps the branch', async () => {

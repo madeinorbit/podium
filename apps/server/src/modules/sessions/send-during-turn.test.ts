@@ -217,28 +217,16 @@ describe('pod-4802: queued-during-turn send settles delivered', () => {
     expect(stuck?.injectedAt).not.toBeNull()
     expect(stuck?.deliveredTo).toBe(sessionId)
 
-    // The turn ends (runtime state, the contract path — legacy agentState
-    // frames are fenced once the runtime stream owns the session); the
-    // boundary confirms what the daemon typed.
+    // The turn ends: the daemon, which owns the state, reports it idle (POD-7682).
     await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-      type: 'runtimeEvent',
+      type: 'sessionAgentState',
       deliveryId: `state-${sessionId}-idle`,
       sessionId,
-      event: {
-        t: 'state',
-        change: {
-          kind: 'state_snapshot',
-          state: {
-            phase: 'idle',
-            since: new Date(Date.now() + 60_000).toISOString(),
-            nativeSubagentCount: 0,
-          },
-        },
-        at: new Date().toISOString(),
-        provenance: 'live',
-        cursor: { segmentId: `delivery-${sessionId}`, components: { seq: 2 } },
-        observerGeneration: generation,
-        turnEpoch: 0,
+      state: {
+        phase: 'idle',
+        since: new Date(Date.now() + 60_000).toISOString(),
+        workingMsTotal: 0,
+        nativeSubagentCount: 0,
       },
     } as never)
     await waitFor(

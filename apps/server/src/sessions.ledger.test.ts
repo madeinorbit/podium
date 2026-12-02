@@ -226,7 +226,8 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       cwd: '/w',
     })
     const cursor = await cursorOf(registry)
-    await registry.gateway.routeDaemonFrame('m1', {
+    // The report counts only from the machine the session runs on (POD-7682).
+    await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
       type: 'sessionAgentState',
       deliveryId: 'test-agent-state',
       sessionId,
@@ -548,7 +549,8 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     })
     const afterCreate = registry.modules.sessions.sessionsGeneration()
 
-    await registry.gateway.routeDaemonFrame('m1', {
+    // The report counts only from the machine the session runs on (POD-7682).
+    await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
       type: 'sessionAgentState',
       deliveryId: 'test-agent-state',
       sessionId,

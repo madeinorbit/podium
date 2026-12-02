@@ -285,7 +285,8 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
         },
       ),
       // POD-6920: derived change capture (no build before the write; one drain after it): 24 -> 17.
-      17,
+      // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 17 -> 16.
+      16,
     )
     expect(counts.small.statements).toBeGreaterThan(0)
     expectGrantReads(counts, 0)
@@ -318,12 +319,15 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
         },
       ),
       // POD-6920: derived change capture (no build before the write; one drain after it): 22 -> 15.
-      15,
+      // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 15 -> 14.
+      14,
     )
     expectGrantReads(counts, 0)
   })
 
-  it('runtimeEvent (contract session start) of one session among many', async () => {
+  // POD-7682: a state change event no longer leaves the daemon, so a contract session's first
+  // durable runtime event is its first turn; it seeds the runtime checkpoint the same way.
+  it('runtimeEvent (contract session first turn) of one session among many', async () => {
     const counts = await expectConstantStatements(
       {
         ...pin(
@@ -332,12 +336,12 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
             await route(f, {
               type: 'runtimeEvent',
               sessionId: f.ids[0],
-              deliveryId: 'state-1-20',
+              deliveryId: 'turn-1-20',
               event: {
-                t: 'state',
-                change: { kind: 'session_started' },
+                t: 'turn',
+                ev: { ev: 'started', turnEpoch: 1, origin: 'human' },
                 at: at(20),
-                provenance: 'bootstrap',
+                provenance: 'live',
                 cursor: { segmentId: 'runtime-segment', components: { seq: 20 } },
                 observerGeneration: 1,
                 turnEpoch: 1,
@@ -361,7 +365,10 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
       // GROUP BY to an indexed sessions SELECT (one for one). Net 29 -> 30.
       // POD-7597 (bd9965a2a4): an in-process session read no longer asks first
       // whether the instance has an active admin: 30 -> 29.
-      29,
+      // POD-7682: the frame is a turn event, not a state event: it stores the event, its
+      // checkpoint, the session's recency and the board projection, with no state reduction,
+      // reactions or session reads around them: 29 -> 9.
+      9,
     )
     expectGrantReads(counts, 0)
   })
@@ -554,20 +561,13 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       .spyOn(f.reg.modules.interactions, 'onStateChanged')
       .mockImplementation(async () => await gate)
     let completed = false
+    // POD-7682: the state reactions run on the daemon's whole-value report.
     const frame = settledOperation(() =>
       f.reg.gateway.routeDaemonFrame(f.store.hostMachine!.id, {
-        type: 'runtimeEvent',
+        type: 'sessionAgentState',
         sessionId: f.ids[0]!,
         deliveryId: 'retained-state',
-        event: {
-          t: 'state',
-          change: { kind: 'session_started' },
-          at: at(20),
-          provenance: 'bootstrap',
-          cursor: { segmentId: 'retained-segment', components: { seq: 20 } },
-          observerGeneration: 1,
-          turnEpoch: 1,
-        },
+        state: { phase: 'working', since: at(20), workingMsTotal: 0, nativeSubagentCount: 0 },
       }),
     ).then(() => {
       completed = true
@@ -575,10 +575,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     try {
       await vi.waitFor(() => expect(reaction).toHaveBeenCalledOnce())
       expect(completed).toBe(false)
-      expect(await f.store.events.runtimeEventCheckpoint(f.ids[0]!)).toMatchObject({
-        observerGeneration: 1,
-        turnEpoch: 1,
-      })
+      expect(f.reg.modules.sessions.sessions.get(f.ids[0]!)?.agentState?.phase).toBe('working')
     } finally {
       release()
       await frame
@@ -596,12 +593,13 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     // POD-7597 (bd9965a2a4): an in-process session read no longer asks first whether the
     // instance has an active admin; the exit reads its session twice: 31 -> 29 on both
     // engines (795bd717b7 re-pinned the other frames, not this one).
-    const counts = await expectConstantStatements(exit, 29)
+    // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 29 -> 28.
+    const counts = await expectConstantStatements(exit, 28)
     expectGrantReads(counts, 0)
   })
 
   it('agentExit pin is armed', async () => {
-    await expectArmed(exit, 29, (f) => {
+    await expectArmed(exit, 28, (f) => {
       const original = f.reg.gateway.routeDaemonFrame.bind(f.reg.gateway)
       const planted = vi
         .spyOn(f.reg.gateway, 'routeDaemonFrame')
@@ -640,7 +638,8 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
         },
       ),
       // POD-6920: derived change capture (no build before the write; one drain after it): 35 -> 30.
-      30,
+      // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 30 -> 29.
+      29,
     )
     expectGrantReads(counts, 0)
   })
@@ -671,7 +670,13 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     const counts = await expectConstantStatements(
       pin(
         'sessionAgentState',
-        async (f) => await route(f, { type: 'sessionAgentState', deliveryId: 'test-agent-state', sessionId: f.ids[0], state: idle }),
+        async (f) =>
+          await route(f, {
+            type: 'sessionAgentState',
+            deliveryId: 'test-agent-state',
+            sessionId: f.ids[0],
+            state: idle,
+          }),
         async (f) => {
           expect(f.reg.modules.sessions.sessions.get(f.ids[0]!)?.agentState).toMatchObject(idle)
         },
@@ -680,7 +685,9 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       // the fresh queue tally; transcript presence switches tables one for one.
       // Measured at both sizes, 26 -> 27, without another session write.
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 27 -> 26.
-      26,
+      // POD-7682: the value is stored as told (no checkpoint read, no reduction, no
+      // runtime_event_checkpoints read for asks_user): 26 -> 24.
+      24,
     )
     // The accepted state is part of the existing row upsert, never a second write.
     for (const tally of [counts.small, counts.large])
@@ -732,7 +739,8 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
         setup: async (size) => await fixture(size, true),
       },
       // POD-6920: derived change capture (no build before the write; one drain after it): 50 -> 35.
-      35,
+      // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 35 -> 34.
+      34,
     )
     expectGrantReads(counts, 0)
   })

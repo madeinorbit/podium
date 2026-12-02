@@ -23,9 +23,31 @@ function stateEvent(input: {
   predecessorSegmentId?: string
   change?: Record<string, unknown>
 }): RuntimeEvent {
+  // POD-7682: a state change event never reaches the server's gate any more. Where a test only
+  // needs an event of the stream (its generation, cursor and turn epoch), that event is a
+  // transcript item, which the gate fences by the same rules.
+  if (input.change === undefined) {
+    const id = `activity-${input.segmentId ?? 'runtime-segment'}-${input.observerGeneration}-${input.seq}`
+    return {
+      t: 'item',
+      item: {
+        kind: 'complete',
+        item: { id, cursor: id, role: 'assistant', text: 'Working', ts: input.at },
+      },
+      at: input.at,
+      provenance: input.provenance ?? 'live',
+      cursor: {
+        segmentId: input.segmentId ?? 'runtime-segment',
+        ...(input.predecessorSegmentId ? { predecessorSegmentId: input.predecessorSegmentId } : {}),
+        components: { seq: input.seq },
+      },
+      observerGeneration: input.observerGeneration,
+      turnEpoch: input.turnEpoch ?? 1,
+    }
+  }
   return {
     t: 'state',
-    change: input.change ?? { kind: 'activity' },
+    change: input.change,
     at: input.at,
     provenance: input.provenance ?? 'live',
     cursor: {
@@ -182,12 +204,13 @@ describe('durable runtime observation gate', () => {
         text: `Replay message ${n}`,
         ts: new Date(Date.parse(at) + n * 1_000).toISOString(),
       }))
-      await send(stateEvent({ at, seq: 1, observerGeneration: 1, provenance: 'bootstrap' }))
+      // The stream opens on its transcript (POD-7682: a state change never reaches the server,
+      // so there is no bootstrap state event at seq 1 any more).
       await send({
-        ...stateEvent({ at, seq: 2, observerGeneration: 1 }),
+        ...terminalItemEvent({ at, seq: 2, item: items[0]! }),
         t: 'transcript-reset',
         items: items.slice(0, 207),
-      })
+      } as unknown as RuntimeEvent)
       await send(turnEvent({ at, seq: 3, turnEpoch: 1, ev: 'completed' }))
       // The first overlap changes id under a stable cursor; the second changes
       // cursor under a stable id. Both must keep their retained aliases.
@@ -238,7 +261,7 @@ describe('durable runtime observation gate', () => {
       expect(acks.every((ack) => ack.outcome === 'committed')).toBe(true)
       const events = await store.events.listRuntimeEvents(sessionId, 3_000)
       expect(events.map((event) => event.cursor.components.seq)).toEqual(
-        Array.from({ length: 2_006 }, (_, n) => n + 1),
+        Array.from({ length: 2_005 }, (_, n) => n + 2),
       )
       expect(await store.events.runtimeEventCheckpoint(sessionId)).toMatchObject({
         observerGeneration: 1,
@@ -258,24 +281,13 @@ describe('durable runtime observation gate', () => {
           ]),
         ).toHaveLength(2_001)
       }
-      await send(
-        stateEvent({
-          at: liveItem.ts,
-          seq: 1,
-          observerGeneration: 2,
-          turnEpoch: 2,
-          provenance: 'bootstrap',
-          change: {
-            kind: 'state_snapshot',
-            state: {
-              phase: 'idle',
-              since: liveItem.ts,
-              nativeSubagentCount: 0,
-              idle: { kind: 'done' },
-            },
-          },
-        }),
-      )
+      // A replacement observer's bootstrap (generation 2) replays the transcript it holds.
+      await send({
+        ...terminalItemEvent({ at: liveItem.ts, seq: 1, item: items[0]! }),
+        observerGeneration: 2,
+        turnEpoch: 2,
+        provenance: 'bootstrap',
+      })
       await send(
         terminalItemEvent({ at: liveItem.ts, seq: 2_007, item: { ...liveItem, text: 'stale' } }),
       )
@@ -314,7 +326,6 @@ describe('durable runtime observation gate', () => {
           deliveryId,
           event,
         })
-      await send(stateEvent({ at, seq: 1, observerGeneration: 1, provenance: 'bootstrap' }), 'boot')
       const item = (n: number) => ({
         id: `slice-${n}`,
         cursor: `native:slice-${n}`,
@@ -350,7 +361,7 @@ describe('durable runtime observation gate', () => {
         ['c', 'committed', undefined],
       ])
       const events = await store.events.listRuntimeEvents(sessionId, 100)
-      expect(events.map((event) => event.cursor.components.seq)).toEqual([1, 2, 3, 4, 7])
+      expect(events.map((event) => event.cursor.components.seq)).toEqual([2, 3, 4, 7])
       expect((await store.events.runtimeEventCheckpoint(sessionId))?.cursor.components.seq).toBe(7)
       // One transaction, so change capture rebuilt the session record once.
       const sessionChanges = (await store.sync.changesSince(before, 10_000)).filter(
@@ -370,113 +381,10 @@ describe('durable runtime observation gate', () => {
     }
   })
 
-  it('restores full state after a quiet restart and accepts bookkeeping after a closed turn', async () => {
-    const store = await openTestStore(':memory:')
-    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    try {
-      const sessionId = await bindContract(registry, store)
-      const at = '2026-08-23T00:00:00.000Z'
-      const send = async (event: RuntimeEvent) =>
-        registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
-          type: 'runtimeEvent',
-          sessionId,
-          deliveryId: `state-${event.observerGeneration}-${event.cursor.components.seq}`,
-          event,
-        })
-      await send(
-        stateEvent({
-          at,
-          seq: 20,
-          observerGeneration: 1,
-          provenance: 'bootstrap',
-          change: { kind: 'session_started' },
-        }),
-      )
-      await send(turnEvent({ at, seq: 21, turnEpoch: 1, ev: 'completed' }))
-      const state = { phase: 'idle', since: at, nativeSubagentCount: 0, idle: { kind: 'done' } }
-      await send(
-        stateEvent({
-          at,
-          seq: 1,
-          observerGeneration: 2,
-          provenance: 'bootstrap',
-          change: { kind: 'state_snapshot', state },
-        }),
-      )
-      expect((await registry.modules.sessions.sessionById(sessionId))?.agentState).toMatchObject(
-        state,
-      )
-      expect(await store.events.runtimeEventCheckpoint(sessionId)).toMatchObject({
-        observerGeneration: 2,
-        cursor: { components: { seq: 1 } },
-      })
-      for (const [index, phase] of ['needs_user', 'compacting', 'unknown', 'idle'].entries()) {
-        const next = {
-          ...state,
-          phase,
-          nativeSubagentCount: phase === 'idle' ? 0 : 1,
-          ...(phase === 'idle' ? {} : { nativeSubagents: [{ id: 'child-1', type: 'Explore' }] }),
-        }
-        await send(
-          stateEvent({
-            at,
-            seq: index + 2,
-            observerGeneration: 2,
-            change: { kind: 'state_snapshot', state: next },
-          }),
-        )
-        expect((await registry.modules.sessions.sessionById(sessionId))?.agentState).toMatchObject(
-          next,
-        )
-      }
-      const providerPosition = stateEvent({
-        at,
-        seq: 6,
-        observerGeneration: 2,
-        change: { kind: 'state_snapshot', state },
-      })
-      providerPosition.cursor.components.transcript = 50
-      await send(providerPosition)
-      const regressed = stateEvent({
-        at,
-        seq: 1,
-        observerGeneration: 3,
-        provenance: 'bootstrap',
-        change: { kind: 'state_snapshot', state: { ...state, phase: 'working' } },
-      })
-      regressed.cursor.components.transcript = 49
-      await send(regressed)
-      expect((await store.events.runtimeEventCheckpoint(sessionId))?.observerGeneration).toBe(2)
-      await send(
-        stateEvent({
-          at,
-          seq: 100,
-          observerGeneration: 1,
-          change: { kind: 'state_snapshot', state: { ...state, phase: 'working' } },
-        }),
-      )
-      expect((await registry.modules.sessions.sessionById(sessionId))?.agentState?.phase).toBe(
-        'idle',
-      )
-      await send(
-        stateEvent({
-          at,
-          seq: 1,
-          observerGeneration: 3,
-          provenance: 'bootstrap',
-          segmentId: 'foreign',
-          change: { kind: 'state_snapshot', state: { ...state, phase: 'working' } },
-        }),
-      )
-      expect((await registry.modules.sessions.sessionById(sessionId))?.agentState?.phase).toBe(
-        'idle',
-      )
-    } finally {
-      await registry.dispose()
-      await store.close()
-    }
-  })
-
+  // POD-7682: "restores full state after a quiet restart and accepts bookkeeping after a closed
+  // turn" moved to the daemon owner (owner.test.ts, "restores full state from a snapshot…");
+  // "commits causal working totals without accepting the parallel daemon counter" is replaced by
+  // relay.test.ts "stores the working time total the daemon reports, adding nothing".
   it('keeps legacy-only bindings authoritative without a runtime checkpoint', async () => {
     const store = await openTestStore(':memory:')
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
@@ -504,43 +412,6 @@ describe('durable runtime observation gate', () => {
     }
   })
 
-  it('commits causal working totals without accepting the parallel daemon counter', async () => {
-    const store = await openTestStore(':memory:')
-    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    try {
-      const sessionId = await bindContract(registry, store)
-      const initial = await registry.modules.sessions.sessionById(sessionId)
-      const start = Date.parse(initial?.lastActiveAt ?? '') + 1_000
-      for (const [index, kind] of [
-        'prompt_submitted',
-        'turn_completed',
-        'prompt_submitted',
-        'turn_completed',
-      ].entries()) {
-        const at = new Date(start + index * 1_000).toISOString()
-        await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
-          type: 'sessionAgentState',
-          deliveryId: 'test-agent-state',
-          sessionId,
-          state: { phase: 'working', since: at, nativeSubagentCount: 0, workingMsTotal: 999_999 },
-        })
-        await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
-          type: 'runtimeEvent',
-          sessionId,
-          deliveryId: `counter-${index}`,
-          event: stateEvent({ at, seq: index + 1, observerGeneration: 1, change: { kind } }),
-        })
-      }
-      expect((await registry.modules.sessions.sessionById(sessionId))?.agentState).toMatchObject({
-        phase: 'idle',
-        workingMsTotal: 2_000,
-      })
-    } finally {
-      await registry.dispose()
-      await store.close()
-    }
-  })
-
   it('accepts a generation-one live event after an empty bootstrap snapshot', async () => {
     const store = await openTestStore(':memory:')
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
@@ -556,7 +427,6 @@ describe('durable runtime observation gate', () => {
           at: '2026-08-30T00:00:00.000Z',
           seq: 1,
           observerGeneration: 1,
-          change: { kind: 'session_started' },
         }),
       },
     )
@@ -581,8 +451,13 @@ describe('durable runtime observation gate', () => {
         }),
       })
     await replacementLiveWithoutBootstrapCompletion
-    expect(await store.events.listRuntimeEvents(replacementSessionId)).toHaveLength(0)
-    expect(await store.events.runtimeEventCheckpoint(replacementSessionId)).toBeNull()
+    // POD-7682: a replacement generation's bootstrap was a state snapshot, which stays on the
+    // daemon now, so its first event at the server may be live and is accepted.
+    expect(await store.events.listRuntimeEvents(replacementSessionId)).toHaveLength(1)
+    expect(await store.events.runtimeEventCheckpoint(replacementSessionId)).toMatchObject({
+      observerGeneration: 2,
+      cursor: { components: { seq: 1 } },
+    })
 
     await registry.dispose()
     await store.close()
@@ -801,9 +676,11 @@ describe('durable runtime observation gate', () => {
         type: 'runtimeEvent',
         deliveryId: 'rejected-complete-item',
         sessionId,
+        // Refused for its time (POD-7682: a first live event of a replacement generation is no
+        // longer refused, its bootstrap state staying on the daemon).
         event: {
           ...terminalItemEvent({ at: rejectedItem.ts, seq: 1, item: rejectedItem }),
-          observerGeneration: 2,
+          at: 'not a time',
         },
       },
     )
@@ -811,22 +688,7 @@ describe('durable runtime observation gate', () => {
     expect(await store.events.listRuntimeTranscriptEvents(sessionId)).toEqual([])
     expect(registry.modules.sessions.transcriptFor(sessionId)).toEqual([])
 
-    const bootstrapBeforeInterruptCompletion: Promise<void> = registry.gateway.routeDaemonFrame(
-      store.hostMachine!.id,
-      {
-        type: 'runtimeEvent',
-        deliveryId: 'bootstrap-before-interrupt',
-        sessionId,
-        event: stateEvent({
-          at: '2026-08-23T01:00:01.000Z',
-          seq: 1,
-          observerGeneration: 1,
-          provenance: 'bootstrap',
-          change: { kind: 'session_started' },
-        }),
-      },
-    )
-    await bootstrapBeforeInterruptCompletion
+    // POD-7682: no bootstrap state event opens generation 1; the interrupt is its first event.
     const interruptItem = {
       id: 'terminal-interrupt-1',
       cursor: 'grok:interrupt:2',
@@ -868,42 +730,20 @@ describe('durable runtime observation gate', () => {
     const sessionId = await bindContract(registry, store)
     const detail = 'API error (status 402 Payment Required): Grok Build usage balance exhausted'
 
-    const bootstrapStateCompletion: Promise<void> = registry.gateway.routeDaemonFrame(
-      store.hostMachine!.id,
-      {
-        type: 'runtimeEvent',
-        deliveryId: 'bootstrap-state',
-        sessionId,
-        event: stateEvent({
-          at: '2026-08-23T00:00:00.000Z',
-          seq: 1,
-          observerGeneration: 1,
-          provenance: 'bootstrap',
-          change: { kind: 'session_started' },
-        }),
+    // POD-7682: the daemon folds the failure into its state (owner.test.ts pins that fold) and
+    // reports the whole value; the turn event travels beside it.
+    await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
+      type: 'sessionAgentState',
+      deliveryId: 'failure-state',
+      sessionId,
+      state: {
+        phase: 'errored',
+        since: '2026-08-23T00:00:01.000Z',
+        workingMsTotal: 1_000,
+        nativeSubagentCount: 0,
+        error: { class: 'usage_limit', retryable: false, detail },
       },
-    )
-    await bootstrapStateCompletion
-    const failureStateCompletion: Promise<void> = registry.gateway.routeDaemonFrame(
-      store.hostMachine!.id,
-      {
-        type: 'runtimeEvent',
-        deliveryId: 'failure-state',
-        sessionId,
-        event: stateEvent({
-          at: '2026-08-23T00:00:01.000Z',
-          seq: 2,
-          observerGeneration: 1,
-          change: {
-            kind: 'turn_failed',
-            errorClass: 'usage_limit',
-            retryable: false,
-            detail,
-          },
-        }),
-      },
-    )
-    await failureStateCompletion
+    })
     const failureTurnCompletion: Promise<void> = registry.gateway.routeDaemonFrame(
       store.hostMachine!.id,
       {
@@ -952,49 +792,18 @@ describe('durable runtime observation gate', () => {
     expect(initial).toBeDefined()
     const legacyAt = new Date(Date.parse(initial?.lastActiveAt ?? '') + 1_000).toISOString()
     const runtimeBoard: string[] = []
-    const legacyBoard: string[] = []
     registry.bus.on('issue.runtimeDerived', (event) => runtimeBoard.push(event.kind))
-    registry.bus.on('issue.sessionDerived', (event) => legacyBoard.push(event.kind))
 
-    // Contract negotiation owns the cutover even before a durable restart head.
-    // Checkpoint readiness remains false until a coarse event commits.
-    const agentStateCompletion: Promise<void> = registry.gateway.routeDaemonFrame(
-      store.hostMachine!.id,
-      {
-        type: 'sessionAgentState',
-        deliveryId: 'test-agent-state',
-        sessionId,
-        state: {
-          phase: 'working',
-          since: legacyAt,
-          nativeSubagentCount: 0,
-        },
-      },
-    )
-    await agentStateCompletion
-    expect((await registry.modules.sessions.sessionById(sessionId))?.lastActiveAt).toBe(
-      initial?.lastActiveAt,
-    )
-    expect(legacyBoard).toEqual([])
-
-    expect(registry.modules.sessions.runtimeGateway.ready(sessionId)).toBe(false)
-    expect(await store.events.runtimeEventCheckpoint(sessionId)).toBeNull()
+    // POD-7682: a sessionAgentState report is the daemon's state, stored as told (with its
+    // recency; causal-observation-gate.test.ts pins that). It does not make the runtime gate
+    // ready: readiness waits for a coarse event to commit.
     await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
       type: 'sessionAgentState',
       deliveryId: 'test-agent-state',
       sessionId,
-      state: {
-        phase: 'needs_user',
-        since: legacyAt,
-        nativeSubagentCount: 0,
-        need: { kind: 'question' },
-      },
+      state: { phase: 'working', since: legacyAt, workingMsTotal: 0, nativeSubagentCount: 0 },
     })
-    expect(legacyBoard).toEqual([])
-    expect((await registry.modules.sessions.sessionById(sessionId))?.agentState).toEqual(
-      initial?.agentState,
-    )
-    // This second compatibility frame also arrived before any durable runtime head.
+    expect(registry.modules.sessions.runtimeGateway.ready(sessionId)).toBe(false)
     expect(await store.events.runtimeEventCheckpoint(sessionId)).toBeNull()
 
     const bootstrap1Completion: Promise<void> = registry.gateway.routeDaemonFrame(
@@ -1034,26 +843,7 @@ describe('durable runtime observation gate', () => {
     })
     expect(runtimeBoard).toEqual([])
 
-    // After readiness, compatibility state remains ignored; the contract
-    // projection alone feeds state consumers, board and recency.
     const ignoredLegacyAt = new Date(Date.parse(firstAt) + 1_000).toISOString()
-    const agentStateCompletion2: Promise<void> = registry.gateway.routeDaemonFrame(
-      store.hostMachine!.id,
-      {
-        type: 'sessionAgentState',
-        deliveryId: 'test-agent-state',
-        sessionId,
-        state: {
-          phase: 'idle',
-          since: ignoredLegacyAt,
-          nativeSubagentCount: 0,
-          idle: { kind: 'done' },
-        },
-      },
-    )
-    await agentStateCompletion2
-    expect((await registry.modules.sessions.sessionById(sessionId))?.lastActiveAt).toBe(firstAt)
-    expect(legacyBoard).toEqual(['activity'])
 
     await registry.modules.sessions.runtimeGateway.replayBoardProjection()
     await registry.dispose()
@@ -1077,7 +867,9 @@ describe('durable runtime observation gate', () => {
       },
     )
     await event1ReplayCompletion
-    expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(2)
+    // POD-7682: the first event of the next generation re-seeds the checkpoint and is stored,
+    // whatever its arm (a bootstrap state snapshot did this before and stayed out of the log).
+    expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(3)
     expect(await store.events.runtimeEventCheckpoint(sessionId)).toMatchObject({
       observerGeneration: 2,
       cursor: { components: { seq: 2 } },
@@ -1123,7 +915,7 @@ describe('durable runtime observation gate', () => {
     await runtimeFineEventCompletion
     stopFine()
     expect(fineSeen).toEqual(['item'])
-    expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(3)
+    expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(4)
     expect(restartedBoard).toEqual([])
 
     const completedAt = new Date(Date.parse(secondAt) + 2_000).toISOString()
@@ -1156,11 +948,22 @@ describe('durable runtime observation gate', () => {
         type: 'runtimeEvent',
         deliveryId: 'event-after-terminal',
         sessionId,
-        event: stateEvent({
+        // POD-7682: a late failure of the closed turn (a state event was the arm here before;
+        // a complete transcript item of the closed turn is admitted by design).
+        event: {
+          t: 'turn',
+          ev: {
+            ev: 'failed',
+            turnEpoch: 1,
+            reason: 'provider-error',
+            disposition: 'needs-human',
+          },
           at: new Date(Date.parse(completedAt) + 1_000).toISOString(),
-          seq: 5,
+          provenance: 'live',
+          cursor: { segmentId: 'runtime-segment', components: { seq: 5 } },
           observerGeneration: 2,
-        }),
+          turnEpoch: 1,
+        },
       },
     )
     await eventAfterTerminalCompletion
@@ -1183,7 +986,7 @@ describe('durable runtime observation gate', () => {
       },
     )
     await eventEpochJumpCompletion
-    expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(4)
+    expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(5)
 
     const eventTurn2Completion: Promise<void> = restarted.gateway.routeDaemonFrame(
       store.hostMachine!.id,
@@ -1203,7 +1006,7 @@ describe('durable runtime observation gate', () => {
       },
     )
     await eventTurn2Completion
-    expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(5)
+    expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(6)
 
     // Envelope/body epoch disagreement is rejected before it can fence a turn.
     const eventEpochMismatchCompletion: Promise<void> = restarted.gateway.routeDaemonFrame(
@@ -1225,23 +1028,9 @@ describe('durable runtime observation gate', () => {
     )
     await eventEpochMismatchCompletion
 
-    // A replacement observer must begin with the immediate next generation's
-    // bootstrap and an ordered cursor succession.
-    const eventLiveResetCompletion: Promise<void> = restarted.gateway.routeDaemonFrame(
-      store.hostMachine!.id,
-      {
-        type: 'runtimeEvent',
-        deliveryId: 'event-live-reset',
-        sessionId,
-        event: stateEvent({
-          at: new Date(Date.parse(completedAt) + 5_000).toISOString(),
-          seq: 8,
-          observerGeneration: 3,
-          turnEpoch: 2,
-        }),
-      },
-    )
-    await eventLiveResetCompletion
+    // A replacement observer must take the immediate next generation and an ordered cursor
+    // succession. (POD-7682 retired "and open with its bootstrap": that bootstrap was a state
+    // snapshot, which stays on the daemon now.)
     const eventUnrelatedResetCompletion: Promise<void> = restarted.gateway.routeDaemonFrame(
       store.hostMachine!.id,
       {
@@ -1316,7 +1105,7 @@ describe('durable runtime observation gate', () => {
       },
     )
     await eventStaleGenerationCompletion
-    expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(6)
+    expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(7)
 
     await restarted.modules.sessions.runtimeGateway.replayBoardProjection()
     await restarted.dispose()
@@ -2246,31 +2035,27 @@ describe('a delivery report is a fact about one message (POD-4796)', () => {
       // generation 2, whose bootstrap restores state.
       await route(
         'g1-start',
-        stateEvent({
-          at,
-          seq: 1,
-          observerGeneration: 1,
-          turnEpoch: 0,
-          provenance: 'bootstrap',
-          change: { kind: 'session_started' },
-        }),
+        stateEvent({ at, seq: 1, observerGeneration: 1, turnEpoch: 0, provenance: 'bootstrap' }),
       )
       await route('g1-turn', turnEvent({ at, seq: 2, turnEpoch: 1, ev: 'started' }))
       await route('g1-done', turnEvent({ at, seq: 3, turnEpoch: 1, ev: 'completed' }))
-      await route(
-        'g2-bootstrap',
-        stateEvent({
-          at,
-          seq: 4,
-          observerGeneration: 2,
-          turnEpoch: 1,
-          provenance: 'bootstrap',
-          change: {
-            kind: 'state_snapshot',
-            state: { phase: 'idle', since: at, nativeSubagentCount: 0 },
-          },
-        }),
-      )
+      // POD-7682: generation 2's bootstrap replays its transcript; the daemon reports the
+      // state it restored as a whole value.
+      await route('g2-bootstrap', {
+        at,
+        provenance: 'bootstrap',
+        cursor: { segmentId: 'runtime-segment', components: { seq: 4 } },
+        observerGeneration: 2,
+        turnEpoch: 1,
+        t: 'transcript-reset',
+        items: [],
+      } as RuntimeEvent)
+      await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
+        type: 'sessionAgentState',
+        deliveryId: 'g2-state',
+        sessionId,
+        state: { phase: 'idle', since: at, workingMsTotal: 0, nativeSubagentCount: 0 },
+      })
       expect(await store.events.runtimeEventCheckpoint(sessionId)).toMatchObject({
         observerGeneration: 2,
         closedTurnEpoch: 1,
@@ -2547,11 +2332,15 @@ describe('durable transcript replacement windows', () => {
           deliveryId: 'reset-' + event.cursor.components.seq,
           event,
         })
-      await send(stateEvent({ at, seq: 1, observerGeneration: 1, provenance: 'bootstrap' }))
+      // POD-7682: no bootstrap state event opens the stream; its first event is the item.
       await send(terminalItemEvent({ at, seq: 2, item: old }))
       await send(turnEvent({ at, seq: 3, turnEpoch: 1, ev: 'completed' }))
       const reset: RuntimeEvent = {
-        ...stateEvent({ at, seq: 4, observerGeneration: 1, provenance: 'bootstrap' }),
+        at,
+        provenance: 'bootstrap',
+        cursor: { segmentId: 'runtime-segment', components: { seq: 4 } },
+        observerGeneration: 1,
+        turnEpoch: 1,
         t: 'transcript-reset',
         items: replacement,
         ...(empty ? {} : { tail: kept.cursor }),
@@ -2678,317 +2467,6 @@ it('retains the binding projection cursor when receipt persistence fails', async
   expect(projected).toEqual(['native'])
 })
 
-/**
- * A FINISHED TURN READS FINISHED (POD-4641).
- *
- * Each case replays the order a real driver emits at a turn boundary, taken
- * from the acceptance run's stored runtime events, and then queues a follow-up.
- * The session must read idle once the turn's own end arrives, and the follow-up
- * must be handed to the daemon.
- */
-describe("a finished turn ends the session's working state (POD-4641)", () => {
-  const at = (second: number) => new Date(Date.UTC(2026, 8, 23, 7, 31, second)).toISOString()
-
-  async function bindDriver(agentKind: 'opencode' | 'grok' | 'claude-code', driverId: string) {
-    const store = await openTestStore(':memory:')
-    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    const commands: ControlMessage[] = []
-    await store.machines.upsertMachine({
-      id: store.hostMachine!.id,
-      name: 'Host',
-      hostname: 'test',
-      tokenHash: 'test',
-      ownerUserId: firstAdminMemberId(),
-      assignment: { server: true, agentExecution: true },
-    })
-    await registry.gateway.attachDaemon(store.hostMachine!.id, (message) => commands.push(message))
-    const { sessionId } = await registry.modules.sessions.createSession({
-      agentKind,
-      cwd: '/project',
-    })
-    await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
-      type: 'bind',
-      sessionId,
-      cmd: agentKind,
-      cwd: '/project',
-      agentKind,
-      geometry: { cols: 80, rows: 24 },
-      driverId,
-    })
-    let seq = 0
-    const send = async (
-      body: Record<string, unknown>,
-      input: {
-        turnEpoch: number
-        second: number
-        provenance?: RuntimeEvent['provenance']
-        observerGeneration?: number
-      },
-    ) => {
-      seq += 1
-      const event = {
-        ...body,
-        at: at(input.second),
-        provenance: input.provenance ?? 'live',
-        cursor: { segmentId: `${driverId}-segment`, components: { seq } },
-        observerGeneration: input.observerGeneration ?? 1,
-        turnEpoch: input.turnEpoch,
-      } as unknown as RuntimeEvent
-      await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
-        type: 'runtimeEvent',
-        sessionId,
-        deliveryId: `${driverId}-${seq}`,
-        event,
-      })
-    }
-    const phase = async () =>
-      (await registry.modules.sessions.sessionById(sessionId))?.agentState?.phase
-    const forwarded = (text: string) =>
-      // Either custody frame hands the row to the daemon's driver.
-      commands.filter(
-        (message) =>
-          (message.type === 'runtimeSendRequest' || message.type === 'runtimeDurableSendRequest') &&
-          message.sessionId === sessionId &&
-          JSON.stringify(message).includes(JSON.stringify(text)),
-      )
-    return { store, registry, sessionId, send, phase, forwarded }
-  }
-
-  async function expectFollowUpForwarded(driver: Awaited<ReturnType<typeof bindDriver>>) {
-    await driver.registry.modules.sessions.queueText({
-      writer: driver.registry.modules.sessions.serverWriter,
-      sessionId: driver.sessionId,
-      text: 'the follow-up',
-    })
-    await vi.waitFor(() => expect(driver.forwarded('the follow-up')).toHaveLength(1))
-  }
-
-  it('server family (opencode-server, headless): the idle state after turn/completed is accepted', async () => {
-    const driver = await bindDriver('opencode', 'opencode-server')
-    try {
-      await driver.send(
-        { t: 'state', change: { kind: 'session_started' } },
-        { turnEpoch: 0, second: 12, provenance: 'bootstrap' },
-      )
-      await driver.send(
-        { t: 'turn', ev: { ev: 'started', turnEpoch: 1, origin: 'human' } },
-        { turnEpoch: 1, second: 13 },
-      )
-      await driver.send({ t: 'state', change: { kind: 'activity' } }, { turnEpoch: 1, second: 14 })
-      expect(await driver.phase()).toBe('working')
-      // opencode's closeTurn: the turn verdict FIRST, then the state it folds.
-      await driver.send(
-        { t: 'turn', ev: { ev: 'completed', turnEpoch: 1, verdict: 'done' } },
-        { turnEpoch: 1, second: 18 },
-      )
-      await driver.send(
-        { t: 'state', change: { kind: 'turn_completed', verdict: { kind: 'done' } } },
-        { turnEpoch: 1, second: 18 },
-      )
-      expect(await driver.phase()).toBe('idle')
-      await expectFollowUpForwarded(driver)
-    } finally {
-      await driver.registry.dispose()
-    }
-  })
-
-  it('server family: an interrupted turn and a failed turn also land their final state', async () => {
-    const driver = await bindDriver('opencode', 'opencode-server')
-    try {
-      await driver.send(
-        { t: 'turn', ev: { ev: 'started', turnEpoch: 1, origin: 'human' } },
-        { turnEpoch: 1, second: 1 },
-      )
-      await driver.send({ t: 'state', change: { kind: 'activity' } }, { turnEpoch: 1, second: 2 })
-      await driver.send(
-        { t: 'turn', ev: { ev: 'completed', turnEpoch: 1, verdict: 'interrupted' } },
-        { turnEpoch: 1, second: 3 },
-      )
-      await driver.send(
-        { t: 'state', change: { kind: 'turn_completed', verdict: { kind: 'interrupted' } } },
-        { turnEpoch: 1, second: 3 },
-      )
-      expect(await driver.phase()).toBe('idle')
-      await driver.send(
-        { t: 'turn', ev: { ev: 'started', turnEpoch: 2, origin: 'human' } },
-        { turnEpoch: 2, second: 4 },
-      )
-      await driver.send({ t: 'state', change: { kind: 'activity' } }, { turnEpoch: 2, second: 5 })
-      expect(await driver.phase()).toBe('working')
-      await driver.send(
-        {
-          t: 'turn',
-          ev: { ev: 'failed', turnEpoch: 2, reason: 'provider-error', disposition: 'retryable' },
-        },
-        { turnEpoch: 2, second: 6 },
-      )
-      await driver.send(
-        {
-          t: 'state',
-          change: { kind: 'turn_failed', errorClass: 'provider-error', retryable: true },
-        },
-        { turnEpoch: 2, second: 6 },
-      )
-      expect(await driver.phase()).toBe('errored')
-    } finally {
-      await driver.registry.dispose()
-    }
-  })
-
-  it('terminal family (grok generic-pty, headed): a poll "working" inside the closed turn does not reopen it', async () => {
-    const driver = await bindDriver('grok', 'generic-pty')
-    const snapshot = (phase: string, second: number) => ({
-      t: 'state',
-      change: {
-        kind: 'state_snapshot',
-        state: {
-          phase,
-          since: at(second),
-          nativeSubagentCount: 0,
-          stateSource: 'poll',
-          ...(phase === 'idle' ? { idle: { kind: 'done' } } : {}),
-        },
-        at: at(second),
-      },
-    })
-    try {
-      await driver.send(snapshot('idle', 1), { turnEpoch: 0, second: 1, provenance: 'bootstrap' })
-      await driver.send(
-        { t: 'turn', ev: { ev: 'started', turnEpoch: 1, origin: 'human' } },
-        { turnEpoch: 1, second: 2 },
-      )
-      await driver.send(snapshot('working', 2), { turnEpoch: 1, second: 2 })
-      await driver.send(
-        { t: 'turn', ev: { ev: 'completed', turnEpoch: 1, verdict: 'done' } },
-        { turnEpoch: 1, second: 4 },
-      )
-      await driver.send(snapshot('idle', 4), { turnEpoch: 1, second: 4 })
-      expect(await driver.phase()).toBe('idle')
-      // The acceptance run's event 603848: a live poll snapshot a minute after
-      // the turn closed, same epoch, no turn/started before it.
-      await driver.send(snapshot('working', 60), { turnEpoch: 1, second: 60 })
-      expect(await driver.phase()).toBe('idle')
-      await expectFollowUpForwarded(driver)
-      // A real next turn still opens with its own edge and reads working.
-      await driver.send(
-        { t: 'turn', ev: { ev: 'started', turnEpoch: 2, origin: 'human' } },
-        { turnEpoch: 2, second: 61 },
-      )
-      await driver.send(snapshot('working', 61), { turnEpoch: 2, second: 61 })
-      expect(await driver.phase()).toBe('working')
-    } finally {
-      await driver.registry.dispose()
-    }
-  })
-
-  it('terminal family (claude-code generic-pty, headed): an interrupted turn the driver reports goes idle', async () => {
-    const driver = await bindDriver('claude-code', 'generic-pty')
-    const snapshot = (phase: string, second: number, idle?: string) => ({
-      t: 'state',
-      change: {
-        kind: 'state_snapshot',
-        state: {
-          phase,
-          since: at(second),
-          nativeSubagentCount: 0,
-          stateSource: 'hook',
-          ...(idle ? { idle: { kind: idle } } : {}),
-        },
-        at: at(second),
-      },
-    })
-    try {
-      await driver.send(snapshot('idle', 1, 'done'), {
-        turnEpoch: 0,
-        second: 1,
-        provenance: 'bootstrap',
-      })
-      await driver.send(
-        { t: 'turn', ev: { ev: 'started', turnEpoch: 1, origin: 'human' } },
-        { turnEpoch: 1, second: 2 },
-      )
-      await driver.send(snapshot('working', 2), { turnEpoch: 1, second: 2 })
-      await driver.send(
-        { t: 'turn', ev: { ev: 'completed', turnEpoch: 1, verdict: 'interrupted' } },
-        { turnEpoch: 1, second: 5 },
-      )
-      await driver.send(snapshot('idle', 5, 'interrupted'), { turnEpoch: 1, second: 5 })
-      expect(await driver.phase()).toBe('idle')
-      // The driver reconciles the turn's transcript only after it has seen the
-      // turn end, so the turn's last item arrives in its closed epoch.
-      await driver.send(
-        {
-          t: 'item',
-          item: {
-            kind: 'complete',
-            item: {
-              id: 'answer',
-              cursor: 'answer',
-              role: 'assistant',
-              text: 'the answer',
-              ts: at(5),
-            },
-          },
-        },
-        { turnEpoch: 1, second: 5 },
-      )
-      expect(
-        (await driver.store.events.listRuntimeEvents(driver.sessionId)).some(
-          (event) => event.t === 'item',
-        ),
-      ).toBe(true)
-      expect(await driver.phase()).toBe('idle')
-      await expectFollowUpForwarded(driver)
-    } finally {
-      await driver.registry.dispose()
-    }
-  })
-
-  it('control arm: state from a really closed OLDER turn is still rejected', async () => {
-    const driver = await bindDriver('opencode', 'opencode-server')
-    try {
-      await driver.send(
-        { t: 'turn', ev: { ev: 'started', turnEpoch: 1, origin: 'human' } },
-        { turnEpoch: 1, second: 1 },
-      )
-      await driver.send(
-        { t: 'turn', ev: { ev: 'completed', turnEpoch: 1, verdict: 'done' } },
-        { turnEpoch: 1, second: 2 },
-      )
-      await driver.send(
-        { t: 'state', change: { kind: 'turn_completed', verdict: { kind: 'done' } } },
-        { turnEpoch: 1, second: 2 },
-      )
-      await driver.send(
-        { t: 'turn', ev: { ev: 'started', turnEpoch: 2, origin: 'human' } },
-        { turnEpoch: 2, second: 3 },
-      )
-      await driver.send({ t: 'state', change: { kind: 'activity' } }, { turnEpoch: 2, second: 3 })
-      expect(await driver.phase()).toBe('working')
-      // Epoch 1's terminal state, replayed late while turn 2 runs.
-      await driver.send(
-        { t: 'state', change: { kind: 'turn_completed', verdict: { kind: 'done' } } },
-        { turnEpoch: 1, second: 4 },
-      )
-      expect(await driver.phase()).toBe('working')
-      // And in the closed epoch, an arm that would reopen the turn stays out.
-      await driver.send(
-        { t: 'turn', ev: { ev: 'completed', turnEpoch: 2, verdict: 'done' } },
-        { turnEpoch: 2, second: 5 },
-      )
-      await driver.send(
-        { t: 'state', change: { kind: 'turn_completed', verdict: { kind: 'done' } } },
-        { turnEpoch: 2, second: 5 },
-      )
-      expect(await driver.phase()).toBe('idle')
-      await driver.send({ t: 'state', change: { kind: 'activity' } }, { turnEpoch: 2, second: 6 })
-      await driver.send(
-        { t: 'state', change: { kind: 'prompt_submitted' } },
-        { turnEpoch: 2, second: 7 },
-      )
-      expect(await driver.phase()).toBe('idle')
-    } finally {
-      await driver.registry.dispose()
-    }
-  })
-})
+// POD-7682: "a finished turn ends the session's working state (POD-4641)" moved to the daemon,
+// which owns the state and its turn rules: apps/daemon/src/agent-state/owner.test.ts keeps the
+// same event sequences.

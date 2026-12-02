@@ -16,6 +16,7 @@ import {
 } from '@podium/protocol/daemon'
 import type WebSocket from 'ws'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
+import { fixtureInventory } from './test-support/daemon-inventory'
 
 /** The test's daemon: what the server sent it, and a way to answer. */
 function daemonOn(socket: WebSocket) {
@@ -50,6 +51,11 @@ const isConfirm =
   (deliveryId: string) =>
   (frame: ControlMessage): frame is Extract<ControlMessage, { type: 'daemonReportConfirmed' }> =>
     frame.type === 'daemonReportConfirmed' && frame.deliveryId === deliveryId
+
+const isReattach =
+  (sessionId: string) =>
+  (frame: ControlMessage): frame is Extract<ControlMessage, { type: 'reattach' }> =>
+    frame.type === 'reattach' && frame.sessionId === sessionId
 
 const isSpawn =
   (sessionId: string) =>
@@ -105,22 +111,43 @@ test.each([
     const daemon = await cluster.enrollDaemon(0)
     let socket = await cluster.connectDaemon(holder, daemon, [CAP_SESSION_AGENT_STATE_V1])
     let link = daemonOn(socket)
+    // As a real daemon does right after its hello: what it can run.
+    const reportInventory = () =>
+      link.send({
+        type: 'inventoryReport',
+        machineId: daemon.machineId,
+        inventory: fixtureInventory(),
+      } as DaemonMessage)
+    reportInventory()
+    const bind = (sessionId: string) =>
+      link.send({
+        type: 'bind',
+        sessionId,
+        cmd: 'codex',
+        cwd: '/proj',
+        agentKind: 'codex',
+        geometry: { cols: 80, rows: 24 },
+      } as DaemonMessage)
 
-    // A Codex session on the daemon's machine, made live by the daemon's bind.
-    const { sessionId } = (await cluster.session(0, {
-      op: 'create',
-      machineId: daemon.machineId,
-      agentKind: 'codex',
-    })) as { sessionId: string }
+    // A Codex session on the daemon's machine, made live by the daemon's bind. Creation waits
+    // until the link and its inventory have reached the database.
+    let created: { sessionId: string } | undefined
+    const createBy = Date.now() + 15_000
+    while (!created) {
+      try {
+        created = (await cluster.session(0, {
+          op: 'create',
+          machineId: daemon.machineId,
+          agentKind: 'codex',
+        })) as { sessionId: string }
+      } catch (error) {
+        if (Date.now() > createBy) throw error
+        await delay(100)
+      }
+    }
+    const { sessionId } = created
     const spawn = await link.waitFor(isSpawn(sessionId))
-    link.send({
-      type: 'bind',
-      sessionId,
-      cmd: 'codex',
-      cwd: '/proj',
-      agentKind: 'codex',
-      geometry: { cols: 80, rows: 24 },
-    } as DaemonMessage)
+    bind(sessionId)
     const read = async (index: number) =>
       (await cluster.session(index, { op: 'read', sessionId })) as StoredSession
     const until = Date.now() + 10_000
@@ -136,6 +163,10 @@ test.each([
     const next = engine === 'sqlite' ? holder : 0
     socket = await cluster.connectDaemon(next, daemon, [CAP_SESSION_AGENT_STATE_V1])
     link = daemonOn(socket)
+    reportInventory()
+    // The server asks the reconnected daemon to reattach its live session; it answers with a bind.
+    const reattach = await link.waitFor(isReattach(sessionId), 5_000).catch(() => undefined)
+    if (reattach) bind(sessionId)
     await delay(300)
     // A reattach after the reconnect names the observer generation the lease now holds.
     const lease = (await read(next)).lease

@@ -120,13 +120,17 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
   /** Working time totals from spawn and reattach messages, for a session with no stored state. */
   const seeds = new Map<SessionId, number>()
 
-  const store = (sessionId: SessionId, next: AgentRuntimeState): AgentRuntimeState | undefined => {
+  const store = (
+    sessionId: SessionId,
+    next: AgentRuntimeState,
+    replayed = false,
+  ): AgentRuntimeState | undefined => {
     // Stored as JSON: compare and keep what a read returns, so `undefined` fields cannot make
     // an equal state look changed.
     const value = JSON.parse(JSON.stringify(next)) as AgentRuntimeState
     let report: ReturnType<AgentStateStore['write']>
     try {
-      report = deps.store.write(sessionId, value)
+      report = deps.store.write(sessionId, value, replayed)
     } catch (error) {
       // Not stored (the disk is full; the report store logs the cause): the stored state stays
       // the last one written, and the next change folds from it. Nothing is reported that is
@@ -199,7 +203,8 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
       const next = reduceAgentState(prev, event.change as AgentStateEvent, event.at)
       if (next === prev) return undefined
       if (isDeepStrictEqual(JSON.parse(JSON.stringify(next)), prev)) return undefined
-      return store(sessionId, next)
+      // A bootstrap folds history again: the server stores the value and reacts to none of it.
+      return store(sessionId, next, event.provenance === 'bootstrap')
     },
     onSpawn(sessionId, workingMsTotal) {
       orders.delete(sessionId)
@@ -224,7 +229,8 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
       const prev = base(sessionId, state.since)
       const next = reduceAgentState(prev, { kind: 'state_snapshot', state }, state.since)
       if (isDeepStrictEqual(JSON.parse(JSON.stringify(next)), prev)) return undefined
-      return store(sessionId, next)
+      // The snapshot of a process that survived a reattach: nothing new happened in it.
+      return store(sessionId, next, true)
     },
     current(sessionId) {
       return deps.store.read(sessionId)

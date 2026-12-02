@@ -1,8 +1,15 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { asThreadId, firstAdminMemberId } from '@podium/model'
 import type { AgentObservation } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it } from 'vitest'
+import { createAgentStateOwner } from '../../../daemon/src/agent-state/owner'
 import type { DaemonContext } from '../../../daemon/src/control/context'
+import { openAgentStateStore } from '../../../daemon/src/db'
+import { closeTestReportStore, testReportStore } from '../../../daemon/src/fixtures/report-store'
+import { createFrameSink } from '../../../daemon/src/frame-sink'
 import { runtimeHandlers } from '../../../daemon/src/runtime/handlers'
 import { createTerminalRuntime, type TerminalHostPorts } from '../../../daemon/src/runtime/host'
 import { terminalProfileFor } from '../../../daemon/src/runtime/registry'
@@ -26,9 +33,26 @@ describe('production terminal answer identity', () => {
     const writes: string[] = []
     const frames: DaemonMessage[] = []
     let ingress = Promise.resolve()
+    const route = (msg: DaemonMessage): void => {
+      ingress = ingress.then(() => registry.gateway.routeDaemonFrame(store.hostMachine!.id, msg))
+    }
+    // The daemon's own frame sink and agent state owner (POD-7682): the runtime's state events
+    // fold into the state the daemon owns, which reaches the server as `sessionAgentState`.
+    const dir = mkdtempSync(join(tmpdir(), 'podium-terminal-answer-'))
+    const reports = testReportStore(dir)
+    const owner = createAgentStateOwner({
+      store: openAgentStateStore(reports.db, reports),
+      report: route,
+    })
+    const sink = createFrameSink({
+      upstream: route,
+      runtime: () => undefined,
+      context: () => undefined,
+      agentState: () => owner,
+    })
     const send = (msg: DaemonMessage): void => {
       frames.push(msg)
-      ingress = ingress.then(() => registry.gateway.routeDaemonFrame(store.hostMachine!.id, msg))
+      sink(msg)
     }
     const transport = {
       live: true,
@@ -318,6 +342,8 @@ describe('production terminal answer identity', () => {
       await ingress
       await registry.dispose()
       await store.close()
+      closeTestReportStore(reports)
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 })

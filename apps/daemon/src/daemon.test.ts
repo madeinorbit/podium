@@ -653,8 +653,7 @@ describe('daemon multi-bridge', () => {
     expect(received.some((m) => (m.type as string) === 'agentState')).toBe(false)
     expect(
       received.some(
-        (m) =>
-          m.type === 'runtimeEvent' && m.sessionId === sessionId && m.event.t === 'state',
+        (m) => m.type === 'runtimeEvent' && m.sessionId === sessionId && m.event.t === 'state',
       ),
     ).toBe(false)
   }, 15000)
@@ -731,15 +730,11 @@ describe('daemon multi-bridge', () => {
       observationProviderSessionId: providerSessionId,
       observationCheckpoint: predecessor.checkpoint,
     })
-    await waitFor(() => checkpoints().some((m) => m.observerGeneration === 8))
-    expect(checkpoints().find((m) => m.observerGeneration === 8)).toMatchObject({
-      bindingVersion: 2,
-      providerSessionId,
-    })
+    // The new generation's bootstrap folds the same transcript again. The daemon decides it
+    // against its own checkpoint (a duplicate of what it holds is refused), so no server answer
+    // is awaited and nothing below depends on one.
     expect(
-      received
-        .slice(reconnectStart)
-        .some((message) => (message.type as string) === 'agentState'),
+      received.slice(reconnectStart).some((message) => (message.type as string) === 'agentState'),
     ).toBe(false)
 
     // A real prompt and its end: the new generation accepts both live, with no server answer.
@@ -761,10 +756,14 @@ describe('daemon multi-bridge', () => {
           m.checkpoint.terminalFence !== null,
       ),
     )
-    // Nothing of the predecessor generation is reported after the reattach.
+    // The new generation's checkpoints carry the lease, and once one is reported nothing of the
+    // predecessor generation follows. (Before it, the reconnect may send the unconfirmed
+    // generation 7 report again.)
+    const first = checkpoints().findIndex((m) => m.observerGeneration === 8)
+    expect(checkpoints()[first]).toMatchObject({ bindingVersion: 2, providerSessionId })
     expect(
       checkpoints()
-        .slice(1)
+        .slice(first)
         .every((m) => m.observerGeneration === 8),
     ).toBe(true)
   }, 15000)
@@ -927,6 +926,8 @@ describe('daemon multi-bridge', () => {
     const result = received.find(
       (m): m is Extract<DaemonMessage, { type: 'dirListResult' }> => m.type === 'dirListResult',
     )
+    // The listing's own error first, so a refusal says why.
+    expect(result?.error).toBeUndefined()
     expect(result).toMatchObject({
       requestId: 'dl-immediate',
       ok: true,
@@ -3513,7 +3514,8 @@ describe('agent state instrumentation', () => {
   }
   const states = () =>
     received.filter(
-      (m): m is Extract<DaemonMessage, { type: 'sessionAgentState' }> => m.type === 'sessionAgentState',
+      (m): m is Extract<DaemonMessage, { type: 'sessionAgentState' }> =>
+        m.type === 'sessionAgentState',
     )
 
   it('writes the hook settings file and appends --settings for claude-code spawns', async () => {

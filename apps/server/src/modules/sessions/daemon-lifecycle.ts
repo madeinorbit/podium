@@ -1,6 +1,11 @@
 import { isDeepStrictEqual } from 'node:util'
 import { createLogger } from '@podium/logger'
-import type { AgentRuntimeState, MachineId, SessionId } from '@podium/model'
+import {
+  type AgentRuntimeState,
+  idleVerdictNeedsHuman,
+  type MachineId,
+  type SessionId,
+} from '@podium/model'
 import type { DaemonPtyOutputBatch, LiveServerMessage, MachinePrincipal } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import type { AutoContinueController } from '../../auto-continue'
@@ -22,6 +27,16 @@ import type { SessionWriter } from './session-lifecycle-types'
 import type { SessionStateService } from './session-state/service'
 
 const log = createLogger('server:sessions')
+
+/** A state that asks the user: needs_user, errored, or an idle turn that ended on a request. */
+function isAttentionPhase(state: AgentRuntimeState | undefined): boolean {
+  const phase = state?.phase
+  if (phase === 'needs_user' || phase === 'errored') return true
+  // The model owns which verdicts are a REQUEST: an ordinary turn that merely ended with open
+  // todos must NOT count (POD-415).
+  if (phase === 'idle') return idleVerdictNeedsHuman(state?.idle?.kind)
+  return false
+}
 
 export interface SessionDaemonLifecyclePorts {
   /** Its writes are the daemon's reports (`sessions.daemon`, POD-6601). */
@@ -62,6 +77,8 @@ export interface SessionDaemonLifecyclePorts {
   mutateSessionView(sessionId: SessionId, mutate: (session: Session) => void): boolean
   onSessionActivity(sessionId: SessionId): void | Promise<void>
   onSessionAttention(sessionId: SessionId): void
+  /** The turn ended: the owning issue's git state may have changed [POD-98]. */
+  onSessionTurnEnd(sessionId: SessionId): void
   emitSessionExited(sessionId: SessionId, code: number, spawnedBy?: string): Promise<void>
   toMachine(machineId: MachineId, message: ControlMessage): void
   now(): number
@@ -329,8 +346,30 @@ export class SessionDaemonLifecycle {
       msg.state.phase === 'working' &&
       Date.parse(msg.state.since) > Date.parse(offer.createdAt) &&
       session.terminal.lastUserInputAtMs > Date.parse(offer.createdAt)
-    await this.write(session, (draft) => session.storeAgentState(msg.state, draft))
+    // The status is judged again on the draft, inside this session's write turn: a stop that took
+    // the turn first has parked the session, and a state reported for its old process must not
+    // land on the parked row or run its reactions (POD-4992).
+    let stored = false
+    await this.write(session, (draft) => {
+      if (draft.status !== 'starting' && draft.status !== 'live') return
+      session.storeAgentState(msg.state, draft)
+      stored = true
+    })
+    if (!stored) {
+      log.info('agent state report dropped', {
+        sessionId: msg.sessionId,
+        machineId,
+        reason: 'stopped-before-write',
+      })
+      confirm()
+      return
+    }
     this.broadcastSessions()
+    // Replayed history is stored and causes nothing (the observation path's snapshot rule).
+    if (msg.replayed === true) {
+      confirm()
+      return
+    }
     await this.agentStateReactions(
       session,
       prev,
@@ -355,25 +394,32 @@ export class SessionDaemonLifecycle {
     await this.autoContinue.onStateChange(sessionId, next)
     // Issue activity (the assistant digest and the board's recency).
     this.bus.emit('issue.sessionDerived', { kind: 'activity', sessionId })
+    // A turn end is when new commits can appear: refresh the owning issue's git state [POD-98].
+    // A session whose runtime events the gate holds gets this from its closing turn event (the
+    // gate's board projection); one without them, from its state edge, as before POD-7682.
+    const runtimeTurns =
+      session.hasBoundDriver || this.ports.runtimeEvents?.ready(sessionId) === true
+    if (!runtimeTurns && prev?.phase === 'working' && next.phase !== 'working')
+      this.ports.onSessionTurnEnd(sessionId)
     // The bus event and attention entered: the inbox drains on leaving needs_user, and the
     // attention service notifies on entering it.
     await this.inbox.stateChanged({ sessionId, prev, next })
     if (offerToRetire !== undefined && session.offer?.createdAt === offerToRetire) {
       await this.clearOffer(sessionId)
     }
-    if (
-      (prev?.phase === 'needs_user' || prev?.phase === 'errored') &&
-      next.phase !== 'needs_user' &&
-      next.phase !== 'errored'
-    ) {
+    // Leaving attention clears the snoozes. An idle turn that ended on a question or an
+    // approval still asks the user (POD-415), so needs_user -> idle/question keeps them.
+    if (isAttentionPhase(prev) && !isAttentionPhase(next)) {
       await this.state.clearAllSnoozes(this.ports.writer, sessionId)
     }
-    // The board's "attention" (the runtime event gate's rule, POD-7682 moved it here): a state
-    // that newly needs the user, or needs it for something else, ends an "until next message"
-    // defer on the issue that owns the session.
+    // The board's "attention" ends an "until next message" defer on the issue that owns the
+    // session. The union of the two old rules (POD-7682): entering attention (the observation
+    // path's), or a needs_user that newly asks for something else (the runtime event gate's).
     if (
-      next.phase === 'needs_user' &&
-      (prev?.phase !== 'needs_user' || !isDeepStrictEqual(prev.need, next.need))
+      (!isAttentionPhase(prev) && isAttentionPhase(next)) ||
+      (prev?.phase === 'needs_user' &&
+        next.phase === 'needs_user' &&
+        !isDeepStrictEqual(prev.need, next.need))
     )
       this.ports.onSessionAttention(sessionId)
   }
@@ -467,8 +513,10 @@ export class SessionDaemonLifecycle {
     }
     // THE CHECKPOINT LANDS ON THE DRAFT [POD-3330], and the candidate facts below are derived
     // from that same draft, as the hibernate path re-derives and compares them byte for byte.
+    // The checkpoint's provider time advances the recency of a session no runtime driver
+    // reports on, as the observation did before; the facts below read that recency.
     const draft = this.draft(session)
-    session.applyObservationCheckpoint(checkpoint, false, draft)
+    session.applyObservationCheckpoint(checkpoint, !session.hasBoundDriver, draft)
     const acceptedLive =
       msg.outcome === 'live_transition_accepted' || msg.outcome === 'live_refresh_accepted'
     if (acceptedLive) session.terminal.recordObservationActivity()

@@ -266,7 +266,10 @@ describe('oracle: durable per-user session state (not live co-presence)', () => 
 })
 
 describe('oracle: activity flush and cumulative compute', () => {
-  it(`${MUST_NOT_CHANGE}: frame activity writes once at flush, a clean flush writes nothing, and daemon counter resets accumulate`, async () => {
+  // POD-7682 changed the last clause on purpose: it was "and daemon counter resets accumulate".
+  // The daemon owns the working time total and carries it across its own restarts; the server
+  // stores the total it is told.
+  it(`${MUST_NOT_CHANGE}: frame activity writes once at flush, a clean flush writes nothing, and the working time total is the daemon's`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.reg.modules.sessions.createSession({
       agentKind: 'claude-code',
@@ -309,8 +312,8 @@ describe('oracle: activity flush and cumulative compute', () => {
     for (const next of [
       state('working', 0, '2026-08-01T00:00:00.000Z'),
       state('idle', 5_000, '2026-08-01T00:00:05.000Z'),
-      state('working', 0, '2026-08-01T00:01:00.000Z'),
-      state('idle', 2_000, '2026-08-01T00:01:02.000Z'),
+      state('working', 5_000, '2026-08-01T00:01:00.000Z'),
+      state('idle', 7_000, '2026-08-01T00:01:02.000Z'),
     ]) {
       await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
         type: 'sessionAgentState',

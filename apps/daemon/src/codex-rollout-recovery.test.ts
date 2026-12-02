@@ -3,12 +3,12 @@ import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { acceptAgentObservation } from '@podium/harness'
-import type { AgentObservation } from '@podium/protocol'
 import { ensurePodiumCodexHooks } from '@podium/harness/adapters/codex/instrumentation'
 import { testHarnessContext } from '@podium/harness/driver/testing'
 import type { StatTick } from '@podium/harness/store'
 import { asSessionId } from '@podium/model'
 import type { DurableAttachment } from '@podium/process/durable'
+import type { AgentObservation } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -217,10 +217,7 @@ describe('hookless owned Codex transcript flow', () => {
     { scenario: 'fresh without hooks', reattach: false, untrusted: false },
     { scenario: 'fresh with untrusted hooks', reattach: false, untrusted: true },
     { scenario: 'surviving 0.3.0 session', reattach: true, untrusted: false },
-  ])('recovers $scenario and streams after its own rebind', async ({
-    reattach,
-    untrusted,
-  }) => {
+  ])('recovers $scenario and streams after its own rebind', async ({ reattach, untrusted }) => {
     const f = await setup(reattach, false, untrusted)
     const own = await f.rollout('original history')
     os.paths.set(101, [own.path])
@@ -231,10 +228,24 @@ describe('hookless owned Codex transcript flow', () => {
       f.tick()
       expect(f.proposals().length).toBeGreaterThan(0)
     })
-    expect(f.text()).not.toContain('original history')
-    expect(f.sent.filter((message) => message.type === 'sessionResumeRef')).toEqual([])
     await vi.waitFor(() => expect(f.text()).toContain('assistant original history'))
     expect(f.text()).toContain('user original history')
+    // POD-7682: the history and the resume ref used to wait for the server's rebind
+    // acknowledgement. The daemon accepts its own rebind now, so both follow at once, but never
+    // before the rebound, and every resume ref names the new thread.
+    const rebound = f.sent.findIndex((message) => message.type === 'sessionProviderRebound')
+    const refs = f.sent.flatMap((message, index) =>
+      message.type === 'sessionResumeRef' ? [{ index, value: message.resume.value }] : [],
+    )
+    for (const ref of refs) expect(ref).toEqual({ index: expect.any(Number), value: own.id })
+    expect(refs.every((ref) => ref.index > rebound)).toBe(true)
+    const history = f.sent.findIndex(
+      (message) =>
+        message.type === 'transcriptDelta' &&
+        JSON.stringify(message.items).includes('original history'),
+    )
+    expect(rebound).toBeGreaterThanOrEqual(0)
+    expect(history).toBeGreaterThan(rebound)
     const observations = f.observations
     await vi.waitFor(() =>
       expect(observations().some((observation) => observation.providerSessionId === own.id)).toBe(

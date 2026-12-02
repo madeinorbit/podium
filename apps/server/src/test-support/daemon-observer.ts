@@ -66,6 +66,8 @@ export function daemonObserver(
         deliveryId: next('state'),
         sessionId: lease.sessionId,
         state: observation.state,
+        // As the daemon's owner marks a value folded from a bootstrap.
+        ...(observation.provenance === 'bootstrap' ? { replayed: true } : {}),
       } as never)
       await route(machineId, {
         type: 'sessionObservationCheckpoint',

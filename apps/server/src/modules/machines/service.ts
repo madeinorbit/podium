@@ -1341,9 +1341,14 @@ export class MachinesService {
       throw new RefusedSendError('Context read transport is disconnected or unsupported')
     // A MACHINE-COMMAND FRAME IS NEVER QUEUED (POD-7688). The database holds every command;
     // the daemon's next mark on a live link sends what is missing, in order.
+    // A report's confirmation goes back over the live link that brought the report, so it needs
+    // that link and no capability: the daemon that sent the report reads it (POD-7682 confirms
+    // agent state reports, which a daemon sends under its own capability).
     if (
       MACHINE_COMMAND_CONTROL_TYPES.has(msg.type) &&
-      (!this.daemons.has(machineId) || !this.daemonSupports(machineId, CAP_MACHINE_COMMANDS_V1))
+      (!this.daemons.has(machineId) ||
+        (msg.type !== 'daemonReportConfirmed' &&
+          !this.daemonSupports(machineId, CAP_MACHINE_COMMANDS_V1)))
     )
       throw new RefusedSendError(`no machine-command link to ${machineId}`)
     // A ROOT CHECKED AGAINST ITS REPOSITORY IS NEVER QUEUED (POD-7503). The frame

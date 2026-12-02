@@ -106,7 +106,6 @@ async function harness() {
   return {
     reg,
     store,
-    ntfy,
     sent,
     machineId,
     route,
@@ -135,13 +134,13 @@ describe('sessionAgentState: the server stores the value it is told', () => {
     expect(
       (await h.store.sessions.loadSessions()).find((row) => row.id === sessionId)?.workingMsTotal,
     ).toBe(2000)
-    // One bus event and one issue activity per change; one notice for "needs you".
+    // One bus event and one issue activity per change. Notices are the notify service's, which
+    // reads this one bus event (its own tests cover the routes).
     expect(h.stateChanges.filter((c) => c.sessionId === sessionId)).toEqual([
       { sessionId, next: 'working' },
       { sessionId, prev: 'working', next: 'needs_user' },
     ])
     expect(h.activity.filter((id) => id === sessionId)).toHaveLength(2)
-    await vi.waitFor(() => expect(h.ntfy).toHaveBeenCalledTimes(1))
   })
 
   it('confirms an equal state and changes nothing', async () => {
@@ -153,8 +152,6 @@ describe('sessionAgentState: the server stores the value it is told', () => {
     expect(h.confirmed(again)).toBe(true)
     expect(h.stateChanges).toHaveLength(before)
     expect(h.activity.filter((id) => id === sessionId)).toHaveLength(1)
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(h.ntfy).toHaveBeenCalledTimes(1)
   })
 
   it('confirms and drops a report for another machine, a hibernated or an exited session', async () => {
@@ -228,9 +225,8 @@ describe('sessionAgentState: the server stores the value it is told', () => {
       expect.objectContaining({ ev: 'started', turnEpoch: 3 }),
       expect.objectContaining({ ev: 'completed', turnEpoch: 3 }),
     ])
+    // No "needs you" reached the bus, so no notice can follow.
     expect(h.stateChanges.filter((c) => c.next === 'needs_user')).toEqual([])
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(h.ntfy).not.toHaveBeenCalled()
   })
 })
 
@@ -393,9 +389,8 @@ describe('sessionProviderRebound: a replaced provider session', () => {
       .mockImplementation(async () => {
         throw new Error('link failed')
       })
-    await expect(h.route(rebound(sessionId, 'thread-2', 'rebound-fails'))).rejects.toThrow(
-      'link failed',
-    )
+    // The frame router logs the failure; the write is rolled back and nothing is confirmed.
+    await h.route(rebound(sessionId, 'thread-2', 'rebound-fails')).catch(() => undefined)
     // Not confirmed: the daemon keeps the report and sends it again.
     expect(link).toHaveBeenCalledTimes(1)
     expect(h.confirmed('rebound-fails')).toBe(false)

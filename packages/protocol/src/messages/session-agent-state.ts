@@ -34,6 +34,13 @@ export const SessionAgentStateMessage = z.object({
   sessionId: SessionIdField,
   /** Includes the working time total, the turn marker and the subagents. */
   state: AgentRuntimeState,
+  /**
+   * The value came only from history the observer folded again (a bootstrap, or the snapshot of
+   * a process that survived a reattach), not from a live edge. The server stores it and runs no
+   * reactions: replayed history causes no notification, auto-continue or attention, as the
+   * observation path ran none for a snapshot. Absent for a live change.
+   */
+  replayed: z.literal(true).optional(),
 })
 export type SessionAgentStateMessage = z.infer<typeof SessionAgentStateMessage>
 
