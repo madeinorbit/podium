@@ -23,7 +23,7 @@
  */
 
 import { afterAll, afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId, asSessionId, type WorkspaceId } from '@podium/model'
@@ -446,6 +446,11 @@ describe('a second server process on the file', () => {
     })
     const requests: number[] = []
     const serverWrites: number[] = []
+    // In WAL mode only a checkpoint writes the main file: a server write during which its
+    // mtime moved overlapped a checkpoint (by either process).
+    const slowWrites: Array<{ ms: number; checkpoint: boolean }> = []
+    let checkpointed = 0
+    const mainFileMtime = () => statSync(path).mtimeMs
     const asking = (async () => {
       while (!done) {
         const started = performance.now()
@@ -459,6 +464,7 @@ describe('a second server process on the file', () => {
     const writingOnServer = (async () => {
       let n = 0
       while (!done) {
+        const mtimeBefore = mainFileMtime()
         const result = await writeLayoutKeys(server, ledger, scope, {
           userId: 'bulk-server',
           prefix: secondWriterKeyPrefix('server-during-bulk'),
@@ -468,6 +474,10 @@ describe('a second server process on the file', () => {
           keysPerUser: KEYS_PER_USER,
         })
         serverWrites.push(result.longestCommitMs)
+        const checkpoint = mainFileMtime() !== mtimeBefore
+        if (checkpoint) checkpointed++
+        if (result.longestCommitMs > 100)
+          slowWrites.push({ ms: result.longestCommitMs, checkpoint })
         await new Promise((resolve) => setTimeout(resolve, 50))
       }
     })()
@@ -484,6 +494,10 @@ describe('a second server process on the file', () => {
       `during bulk: ${serverWrites.length} server commits p50 ${percentile(serverWrites, 50).toFixed(1)} ms ` +
         `p99 ${percentile(serverWrites, 99).toFixed(1)} ms max ${Math.max(...serverWrites).toFixed(1)} ms; ` +
         `${requests.length} requests p50 ${percentile(requests, 50).toFixed(1)} ms p99 ${percentile(requests, 99).toFixed(1)} ms max ${Math.max(...requests).toFixed(1)} ms`,
+    )
+    report(
+      `during bulk: ${checkpointed} of ${serverWrites.length} server writes overlapped a checkpoint; ` +
+        `writes over 100 ms: ${slowWrites.map((w) => `${w.ms.toFixed(0)} ms${w.checkpoint ? ' (checkpoint)' : ''}`).join(', ') || 'none'}`,
     )
     expect(serverWrites.length).toBeGreaterThan(10)
     expect(Math.max(...serverWrites)).toBeLessThan(SERVER_WRITE_WAIT_BOUND_MS)
