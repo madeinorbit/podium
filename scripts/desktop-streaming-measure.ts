@@ -12,10 +12,13 @@ import { asMachineId, asSessionId } from '@podium/model'
 import type { DesktopFramePicture, DesktopTopicPublish } from '@podium/protocol'
 import { DesktopManager } from '../apps/daemon/src/desktop/manager'
 import { NativeGatewaySocket } from '../apps/server/src/gateway/ws-server'
+import type { GatewaySocket } from '../apps/server/src/gateway/ws-send'
 import { DesktopService } from '../apps/server/src/modules/desktop/service'
 import { DesktopStreamTransport, type DesktopStreamSocket } from '../apps/server/src/modules/desktop/stream-transport'
 
 const mode = process.env.DESKTOP_MEASURE_MODE ?? 'png'
+const linkMbit = Number(process.env.DESKTOP_MEASURE_MBIT ?? 0)
+const linkLatency = Number(process.env.DESKTOP_MEASURE_LATENCY_MS ?? 0)
 
 const duration = Number(process.env.DESKTOP_MEASURE_SECONDS ?? 12)
 const output = process.env.DESKTOP_MEASURE_OUT ?? '/tmp/desktop-streaming-png'
@@ -66,6 +69,33 @@ const desktopService = new DesktopService({
 const relay = new DesktopStreamTransport({ service: desktopService,
   access: async () => ({ mayDrive: async () => true, maintain: async () => true }) })
 let connectionsStarted = 0
+
+/** A deterministic downstream link, confined to this fixture's own sockets. */
+function viewerLink(native: NativeGatewaySocket): GatewaySocket {
+  let pending = 0
+  let available = performance.now()
+  const timers = new Set<ReturnType<typeof setTimeout>>()
+  native.on('close', () => { for (const timer of timers) clearTimeout(timer); pending = 0 })
+  const send = (value: string | Uint8Array) => {
+    const bytes = typeof value === 'string' ? Buffer.byteLength(value) : value.byteLength
+    const write = () => {
+      const result = typeof value === 'string' ? native.send(value, false) : native.sendBinary(value, false)
+      if (measuring && result !== 0) viewerBytes += bytes
+      return result
+    }
+    if (!linkMbit && !linkLatency) return write()
+    available = Math.max(performance.now() + linkLatency, available) + (linkMbit ? bytes * 8 / (linkMbit * 1000) : 0)
+    pending += bytes
+    const timer = setTimeout(() => { timers.delete(timer); pending -= bytes; if (native.readyState === 1) write() }, Math.max(0, available - performance.now()))
+    timers.add(timer)
+    return -1
+  }
+  return {
+    get readyState() { return native.readyState }, get bufferedAmount() { return pending + native.bufferedAmount },
+    send, sendBinary: send, terminate: () => native.terminate(), ping: () => native.ping(),
+    on: native.on.bind(native),
+  } as GatewaySocket
+}
 const server = Bun.serve<{ stream?: DesktopStreamSocket; adapter?: NativeGatewaySocket; machine?: boolean }>({
   hostname: '127.0.0.1',
   port: 0,
@@ -90,6 +120,7 @@ const server = Bun.serve<{ stream?: DesktopStreamSocket; adapter?: NativeGateway
       return new Response(source, { headers: { 'content-type': 'text/html' } })
     if (path === '/frame') {
       const body = JSON.stringify(newest ?? null)
+      if (linkMbit || linkLatency) await new Promise((resolve) => setTimeout(resolve, linkLatency + (linkMbit ? Buffer.byteLength(body) * 8 / (linkMbit * 1000) : 0)))
       if (measuring) viewerBytes += Buffer.byteLength(body)
       return new Response(body, { headers: { 'content-type': 'application/json' } })
     }
@@ -110,13 +141,13 @@ const server = Bun.serve<{ stream?: DesktopStreamSocket; adapter?: NativeGateway
       if (socket.data.stream) {
         const adapter = new NativeGatewaySocket(socket as never)
         socket.data.adapter = adapter
-        socket.data.stream.open(adapter)
+        socket.data.stream.open(socket.data.machine ? adapter : viewerLink(adapter))
         return
       }
       socket.subscribe('frames')
     },
     message(socket, message) {
-      if (measuring && socket.data.machine) { producerBytes += Buffer.byteLength(message); viewerBytes += Buffer.byteLength(message) }
+      if (measuring && socket.data.machine) producerBytes += Buffer.byteLength(message)
       socket.data.adapter?.emit('message', message)
     },
     close(socket) { socket.data.adapter?.emit('close') },
@@ -231,14 +262,44 @@ try {
     reconnectMs = performance.now() - beganReconnect
     if (!manager.status(sessionId).takenOver) throw new Error('Reconnect lost takeover')
   }
+  await page.screenshot({ path: `${output}-motion.png` })
+  await sourcePage.evaluate('window.workload(false)')
+  await page.waitForTimeout(5000)
+  const idleStart = viewerBytes
+  measuring = true
+  await page.waitForTimeout(3000)
+  measuring = false
+  const idleMbitS = (viewerBytes - idleStart) * 8 / 3 / 1e6
   await page.screenshot({ path: `${output}.png` })
   const screenshot = await manager.handle(sessionId, { kind: 'screenshot' })
   if (!screenshot.ok || !screenshot.screenshot) throw new Error('Agent screenshot failed')
+  const reference = await readFile(screenshot.screenshot.path)
+  await writeFile(`${output}-reference.png`, reference)
+  const textPsnr = await page.evaluate(async (base64) => {
+    const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${base64}`)).blob())
+    const referenceCanvas = document.createElement('canvas'); referenceCanvas.width = 1280; referenceCanvas.height = 800
+    const referenceContext = referenceCanvas.getContext('2d')!
+    referenceContext.drawImage(image, 0, 0); image.close()
+    const outputCanvas = document.createElement('canvas'); outputCanvas.width = 1280; outputCanvas.height = 800
+    const outputContext = outputCanvas.getContext('2d')!
+    const frame = document.querySelector('iframe')
+    const documentOfFrame = frame?.contentDocument
+    const surface = documentOfFrame ? Array.from(documentOfFrame.querySelectorAll('video')).find((video) => video.readyState >= 2 && video.videoWidth >= 1000)
+      ?? Array.from(documentOfFrame.querySelectorAll('canvas')).find((canvas) => canvas.width >= 1000 && canvas.height >= 700) : document.querySelector('canvas')
+    if (!surface) throw new Error('No decoded desktop surface')
+    outputContext.drawImage(surface, 0, 0)
+    const a = referenceContext.getImageData(20, 70, 900, 650).data
+    const b = outputContext.getImageData(20, 70, 900, 650).data
+    let squared = 0, count = 0
+    for (let i = 0; i < a.length; i++) { if (i % 4 === 3) continue; squared += ((a[i] ?? 0) - (b[i] ?? 0)) ** 2; count++ }
+    return squared === 0 ? 100 : 10 * Math.log10(255 ** 2 / (squared / count))
+  }, reference.toString('base64'))
   const report = {
     mode,
     width,
     height,
     seconds,
+    link: { downstreamMbit: linkMbit || 'unlimited', additionalOneWayMs: linkLatency, simulation: 'fixture-only serialized downstream; no packet loss or OS network changes' },
     source:
       mode === 'video' ? 'production sandbox worker, daemon adapter and server relay; synthetic embedding page; loopback' : 'production DesktopManager; synthetic newest-picture HTTP viewer; loopback, no network delay',
     captureFps: mode === 'video' ? null : motion.frames / seconds,
@@ -256,6 +317,8 @@ try {
     producerMbitS: (motion.producerBytes * 8) / seconds / 1e6,
     viewerMbitS: (motion.viewerBytes * 8) / seconds / 1e6,
     reconnectMs,
+    idleMbitS,
+    restingTextPsnrDb: textPsnr,
     producerCpuPercent: ((own.user + own.system) / 1e6 / seconds) * 100,
     wholeFixtureCpuPercent: (cpuSeconds / seconds) * 100,
     agentScreenshot:
