@@ -1240,6 +1240,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'opaque',
     why: 'The source queue write passed through writeQueue and sessionRecordWrite; its body is supplied and analysed at the call site.',
   },
+  'apps/server/src/store/repos.ts#ReposRepository.checkForeignCommit': {
+    kind: 'contained',
+    why: "The store's foreign-commit check (POD-7704): it reads `PRAGMA data_version` on the store's own connection and, when another connection committed, drops held reads (the write hints, the repos registry) and schedules the settings snapshot to be read again. Nothing leaves the process, and dropping a held read is safe to repeat.",
+  },
   'apps/server/src/store/repos.ts#ReposRepository.repoIdResolver()': {
     kind: 'contained',
     why: 'the resolver closure repoIdResolver() returns: pure over a snapshot',
