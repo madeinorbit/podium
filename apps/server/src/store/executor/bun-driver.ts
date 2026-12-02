@@ -138,6 +138,16 @@ export const SQLITE_BACKGROUND_WRITER_BUSY_RETRY: BusyRetryPolicy = {
 export const SECOND_WRITER_PAUSE_MS = 5
 
 /**
+ * A second writer's WAL auto-checkpoint, in pages: a quarter of SQLite's default 1,000, which
+ * the server keeps. SQLite checkpoints inside the commit that leaves the WAL past the limit,
+ * synchronously, and on the server that commit blocks its event loop: every request waits.
+ * The background writer writes most of the pages, so with the lower limit its own commits
+ * cross it first and it checkpoints in its own process, after its lock is released. The
+ * server still checkpoints when there is no second writer, as before.
+ */
+export const SECOND_WRITER_WAL_AUTOCHECKPOINT_PAGES = 250
+
+/**
  * A second writer may not write now, for a while (`secondWriterGuard`: the server is booting
  * and its change capture is off). Classified `busy`: the transaction is retried like one that
  * found the lock held, within the writer's `busyRetry`.

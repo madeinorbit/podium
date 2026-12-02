@@ -38,6 +38,7 @@ import {
   createBunStoreExecutor,
   foreignCommitCheck,
   SECOND_WRITER_PAUSE_MS,
+  SECOND_WRITER_WAL_AUTOCHECKPOINT_PAGES,
   SecondWriterPausedError,
   SQLITE_BACKGROUND_WRITER_BUSY_RETRY,
 } from '../store/executor/bun-driver'
@@ -454,6 +455,8 @@ export async function openSqliteSecondWriterLifecycle(
       throw new SecondWriterRefusedError(`the file is in ${journal.journal_mode} mode, not WAL`)
     }
     database.exec('PRAGMA foreign_keys = ON')
+    // It checkpoints before the server would, in its own process (see the constant).
+    database.exec(`PRAGMA wal_autocheckpoint = ${SECOND_WRITER_WAL_AUTOCHECKPOINT_PAGES}`)
     const guard = secondWriterGuard(database)
     // A server that is booting has its capture off for a while: wait for it, boundedly.
     const waitUntil = performance.now() + SECOND_WRITER_OPEN_WAIT_MS
