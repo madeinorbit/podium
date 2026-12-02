@@ -91,6 +91,8 @@ it('draws the face for the dot and counts the open asks in attention ink', () =>
     expect(screen.getByTestId('row-status-phrase').textContent).toBe('2 things need you')
     expect(screen.getByTestId('row-lifecycle-status').getAttribute('data-tone')).toBe('needs')
   } finally {
+    // Unmount first: a disposed pool must not repaint a mounted row.
+    cleanup()
     pool.dispose()
   }
 })
@@ -106,6 +108,8 @@ it('says its murmur while it works', () => {
     expect(face?.getAttribute('data-tone')).toBe('live')
     expect(screen.getByTestId('row-status-phrase').textContent).toBe('Working on it')
   } finally {
+    // Unmount first: a disposed pool must not repaint a mounted row.
+    cleanup()
     pool.dispose()
   }
 })
@@ -117,6 +121,8 @@ it('leaves the row as it was with the feature off', () => {
     expect(screen.queryByTestId('concertmaster-face')).toBeNull()
     expect(screen.getByTestId('row-status-phrase').textContent).not.toContain('need')
   } finally {
+    // Unmount first: a disposed pool must not repaint a mounted row.
+    cleanup()
     pool.dispose()
   }
 })
