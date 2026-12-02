@@ -43,10 +43,10 @@ import {
   type TranscriptItem,
   type UserId,
 } from '@podium/model'
-import type { TopicProducer } from '../../gateway/topic-routing'
-import type { LlmMessage } from '../../llm'
-import { LlmConfigError } from '../../llm-error'
-import { CredentialRefusal } from '../sessions/launch-config'
+import type { TopicProducer } from '../../../gateway/topic-routing'
+import type { LlmMessage } from '../../../llm'
+import { LlmConfigError } from '../../../llm-error'
+import { CredentialRefusal } from '../../sessions/launch-config'
 
 const log = createLogger('server:concertmaster-labels')
 
