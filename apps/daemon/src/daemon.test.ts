@@ -2125,12 +2125,13 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
     const port = (wss.address() as { port: number }).port
     const received: DaemonMessage[] = []
     let serverSocket!: WS
+    // Resolves once the handshake is answered: a frame sent before it would reach the daemon
+    // as its handshake reply.
     const accept = (server: WebSocketServer) =>
       new Promise<void>((r) => {
         server.once('connection', (ws) => {
           serverSocket = ws
-          handshakeAndCollect(ws, received)
-          r()
+          void handshakeAndCollect(ws, received).then(() => r())
         })
       })
     let connected = accept(wss)

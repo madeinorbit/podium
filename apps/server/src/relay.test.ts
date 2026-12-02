@@ -1387,49 +1387,43 @@ describe('SessionRegistry', () => {
 
   // The daemon refuses a reattach for a session it has no binding record for,
   // which is EVERY session older than the binding store. It cannot mint one
-  // itself — it has the label and the cwd but not the owner — so the probe has
-  // to carry that identity or a whole pre-upgrade fleet stays unreachable
-  // (POD-1647). `principal` is the prober; `adopt` is the session's owner.
-  it('the boot probe carries the owner so the daemon can adopt a pre-binding survivor', async () => {
+  // itself — it has the label and the cwd but not the owner — so the reattach
+  // has to carry that identity or a whole pre-upgrade fleet stays unreachable
+  // (POD-1647). Since POD-7684 the reattach goes out only for a running row whose
+  // label the daemon's held list names as alive but not held: such a survivor.
+  it('the held list reattaches a survivor it does not hold, carrying the owner', async () => {
     const store = await openTestStore(':memory:', TEST_MACHINE)
     const id = 'orphan-adopt'
     await seedRows(
       store,
-      async () => await store.sessions.upsertSession(fixtureWriteScope(), exitedRow(id)),
+      async () =>
+        await store.sessions.upsertSession(
+          fixtureWriteScope(),
+          exitedRow(id, { status: 'live', exitCode: null }),
+        ),
     )
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
-    const rows = await reg.modules.machines.ownershipRows()
-    let release!: (value: typeof rows) => void
-    const pendingRows = new Promise<typeof rows>((resolve) => {
-      release = resolve
-    })
-    const read = vi.spyOn(reg.modules.machines, 'ownershipRows').mockReturnValue(pendingRows)
-    const attached = reg.gateway.attachDaemon(reg.sessionStore.hostMachine!.id, (m) =>
-      daemon.push(m),
-    )
-    // LET THE PENDING ATTACH REACH THE OWNERSHIP READ. attachDaemon awaits
-    // machines.attach first -- that is what writes the machine's daemon component,
-    // and the capability guards read that row -- so it suspends before reaching
-    // the read this test is about. The invariant being tested is unchanged and is
-    // asserted below: no reattach is sent until the rows are released, and the
-    // binding it eventually carries names the owner. Only the assumption that the
-    // read happens in the same synchronous turn had to go.
-    await new Promise((resolve) => setImmediate(resolve))
-    expect(read).toHaveBeenCalled()
+    await attachHostDaemon(reg, (m) => daemon.push(m))
+    // A connect asks for the list and sends no reattach of its own.
     expect(daemon.some((m) => m.type === 'reattach')).toBe(false)
-    release(rows)
-    await attached
-    read.mockRestore()
-
-    const probe = daemon.find((m) => m.type === 'reattach' && m.sessionId === id)
-    expect(probe && 'binding' in probe ? probe.binding : undefined).toMatchObject({
+    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
+      type: 'machineSessionsHeld',
+      requestId: heldRequestOf(daemon),
+      sessions: [],
+      otherDurableLabels: [`podium-${id}`],
+    })
+    await vi.waitFor(() =>
+      expect(daemon.some((m) => m.type === 'reattach' && m.sessionId === id)).toBe(true),
+    )
+    const survivor = daemon.find((m) => m.type === 'reattach' && m.sessionId === id)
+    expect(survivor && 'binding' in survivor ? survivor.binding : undefined).toMatchObject({
       principal: { kind: 'system' },
       adopt: { ownerUserId: firstAdminMemberId() },
     })
   })
 
-  it('probes an exited session on boot and reattaches it when the master is alive', async () => {
+  it('the held list makes an exited row live when the daemon still runs it', async () => {
     const store = await openTestStore(':memory:', TEST_MACHINE)
     const id = 'orphan-1'
     await seedRows(
@@ -1439,38 +1433,32 @@ describe('SessionRegistry', () => {
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    // Boot probes the exited row against the durable host.
-    expect(daemon).toContainEqual(
-      expect.objectContaining({ type: 'reattach', sessionId: id, durableLabel: `podium-${id}` }),
+    // No probe: the daemon's list says what it runs (POD-7684).
+    expect(daemon.some((m) => m.type === 'reattach')).toBe(false)
+    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
+      type: 'machineSessionsHeld',
+      requestId: heldRequestOf(daemon),
+      sessions: [
+        {
+          sessionId: asSessionId(id),
+          durableLabel: `podium-${id}`,
+          state: 'running',
+          bind: { cmd: 'claude', cwd: '/', agentKind: 'claude-code', geometry: G },
+        },
+      ],
+      otherDurableLabels: [],
+    })
+    // The stale exit is cleared. Without the list it would stay 'exited' forever.
+    await vi.waitFor(async () =>
+      expect(
+        (await reg.modules.sessions.listSessions(undefined, 'rpc')).find((m) => m.sessionId === id),
+      ).toMatchObject({ status: 'live' }),
     )
-    /**
-     * PRIORITIES LEAD, THEN THE PROBES — and this assertion is INVERTED from the
-     * one main carried (`reattach` before `sessionPriority`), deliberately.
-     *
-     * `SessionMachineReconciler.onAttached` now resets and pushes the whole
-     * priority map BEFORE it fans out the reattach probes, and the two comments
-     * there are the reason: a freshly-connected daemon "knows no session's relay
-     * priority", and "the daemon gates its spawn fan-out, so the order we send in
-     * decides who reattaches soonest" (POD-612). Probing first would make that
-     * gate schedule the fan-out against default priorities, so the focused
-     * session would not be the one that comes back typable first. The frame is
-     * safe ahead of the bind: the daemon's handler only records the tier against
-     * the id (`outputScheduler.setPriority`) and never looks the session up.
-     *
-     * Kept as an ORDERING assertion rather than dropped, so a regression that
-     * flips the two back still fails here.
-     */
-    expect(daemon.findIndex((m) => m.type === 'sessionPriority')).toBeLessThan(
-      daemon.findIndex((m) => m.type === 'reattach'),
-    )
-    // The daemon found the master alive → bind → the session comes back live and
-    // the stale exit is cleared. Without the fix it would stay 'exited' forever.
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(asSessionId(id)))
     const healed = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
       (m) => m.sessionId === id,
     )
-    expect(healed).toMatchObject({ status: 'live' })
     expect(healed?.exitCode).toBeUndefined()
+    expect(daemon.some((m) => m.type === 'reattach')).toBe(false)
   })
 
   it('leaves a dead exited session exited and untouched when its master is gone', async () => {
@@ -1511,83 +1499,6 @@ describe('SessionRegistry', () => {
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
     expect(daemon.some((m) => m.type === 'reattach' && m.sessionId === 'arch-1')).toBe(false)
-  })
-
-  it('reattaches most-recently-used sessions first', async () => {
-    const store = await openTestStore(':memory:', TEST_MACHINE)
-    // Insert out of recency order to prove the order is by lastActiveAt, not insertion.
-    await store.sessions.upsertSession(
-      fixtureWriteScope(),
-      exitedRow('mid', { lastActiveAt: '2026-03-02T00:00:00.000Z' }),
-    )
-    await store.sessions.upsertSession(
-      fixtureWriteScope(),
-      exitedRow('newest', { lastActiveAt: '2026-03-09T00:00:00.000Z' }),
-    )
-    await store.sessions.upsertSession(
-      fixtureWriteScope(),
-      exitedRow('oldest', { lastActiveAt: '2026-01-01T00:00:00.000Z' }),
-    )
-    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    const daemon: ControlMessage[] = []
-    await attachHostDaemon(reg, (m) => daemon.push(m))
-    const order = daemon.filter((m) => m.type === 'reattach').map((m) => m.sessionId)
-    expect(order).toEqual(['newest', 'mid', 'oldest'])
-  })
-
-  it('reattaches view-prioritised sessions before plain MRU (POD-612)', async () => {
-    // After a daemon restart the reattach burst decides who becomes typable first
-    // (the daemon gates its fan-out). A session some connected client is focused
-    // on / rendering must beat a merely-recent one; within a tier the order stays
-    // most-recently-used.
-    const store = await openTestStore(':memory:', TEST_MACHINE)
-    await store.sessions.upsertSession(
-      fixtureWriteScope(),
-      exitedRow('recent', { lastActiveAt: '2026-03-09T00:00:00.000Z' }),
-    )
-    await store.sessions.upsertSession(
-      fixtureWriteScope(),
-      exitedRow('focused', { lastActiveAt: '2026-01-02T00:00:00.000Z' }),
-    )
-    await store.sessions.upsertSession(
-      fixtureWriteScope(),
-      exitedRow('visible', { lastActiveAt: '2026-01-01T00:00:00.000Z' }),
-    )
-    await store.sessions.upsertSession(
-      fixtureWriteScope(),
-      exitedRow('idle', { lastActiveAt: '2026-02-01T00:00:00.000Z' }),
-    )
-    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    // A client renders 'visible' + 'focused' and focuses 'focused' — viewState is
-    // server-authoritative, same tiers the output scheduler uses.
-    const clientId = attachTestClient(reg.clientGateway, () => {})
-    await reg.clientGateway.routeClientFrame(clientId, {
-      type: 'viewState',
-      visible: [asSessionId('visible'), asSessionId('focused')],
-      focused: asSessionId('focused'),
-    })
-    const daemon: ControlMessage[] = []
-    await attachHostDaemon(reg, (m) => daemon.push(m))
-    const order = daemon.filter((m) => m.type === 'reattach').map((m) => m.sessionId)
-    expect(order).toEqual(['focused', 'visible', 'recent', 'idle'])
-  })
-
-  it('daemon disconnect marks live sessions awaiting a rebind so the next daemon re-binds them', async () => {
-    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-    await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
-      agentKind: 'claude-code',
-      cwd: '/proj',
-    })
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId)) // → live
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc')).at(0)?.status).toBe('live')
-    // Daemon-only restart: its WS closes while the server keeps running.
-    reg.gateway.detachDaemon(reg.sessionStore.hostMachine!.id)
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc')).at(0)?.status).toBe('live')
-    // A fresh daemon attaches with no bridges → it must be asked to reattach.
-    const daemon2: ControlMessage[] = []
-    await attachHostDaemon(reg, (m) => daemon2.push(m))
-    expect(daemon2.some((m) => m.type === 'reattach' && m.sessionId === sessionId)).toBe(true)
   })
 
   /**
@@ -2216,7 +2127,7 @@ describe('SessionRegistry', () => {
     expect(sessionId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-/)
   })
 
-  it('boot reconcile: persisted live sessions retain geometry and trigger a same-size reattach', async () => {
+  it('boot reconcile: persisted live sessions retain geometry, and a survivor reattaches at that size', async () => {
     const file = join(trackTmp('podium-relay-'), 'podium.db')
     const store1 = await openTestStore(file, TEST_MACHINE)
     const reg1 = await SessionRegistry.create(store1, undefined, { instanceId: 'default' })
@@ -2271,17 +2182,27 @@ describe('SessionRegistry', () => {
       await reg2.modules.sessions.liveTopics.snapshot('session.terminalState', sessionId),
     ).toMatchObject({ geometry: { cols: 173, rows: 47 } })
     // Attaching the daemon fires a reattach for the session awaiting its rebind.
+    // A connect asks for the held list and probes nothing (POD-7684). The reattach goes out
+    // only for a survivor the daemon names as alive but does not hold.
     const control: import('@podium/protocol/daemon').ControlMessage[] = []
     await attachHostDaemon(reg2, (m) => control.push(m))
+    expect(control.some((m) => m.type === 'reattach')).toBe(false)
+    await reg2.gateway.routeDaemonFrame(reg2.sessionStore.hostMachine!.id, {
+      type: 'machineSessionsHeld',
+      requestId: heldRequestOf(control),
+      sessions: [],
+      otherDurableLabels: [`podium-${sessionId}`],
+    })
+    await vi.waitFor(() => expect(control.some((m) => m.type === 'reattach')).toBe(true))
     expect(control).toContainEqual(
       expect.objectContaining({
         type: 'reattach',
         sessionId,
         durableLabel: `podium-${sessionId}`,
         lastKnownGeometry: { cols: 173, rows: 47 },
-        observationGeneration: 2,
+        observationGeneration: expect.any(Number),
         binding: {
-          transitionId: `reattach:${sessionId}:2`,
+          transitionId: expect.stringMatching(`^reattach:${sessionId}:`),
           machineAccess: 'allowed',
           sessionAccess: 'allowed',
           principal: { kind: 'system' },
@@ -5394,7 +5315,9 @@ describe('hibernation', () => {
     await reg.dispose()
   })
 
-  it('recovers a queued Grok send from the durable process-exit event', async () => {
+  // POD-7684: the held session's durable end report carries the exit; the runtime stream's
+  // process event no longer ends the row.
+  it('recovers a queued Grok send from the durable end report', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     const lifecycle: string[] = []
@@ -5455,18 +5378,11 @@ describe('hibernation', () => {
     // The ordinary agentExit frame is intentionally absent: it is the frame
     // that the daemon/server disconnect can drop after the child closes.
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'runtimeEvent',
+      type: 'sessionEnded',
       deliveryId: 'grok-process-exit-1',
       sessionId,
-      event: {
-        t: 'process',
-        ev: { ev: 'exited', code: null, signal: null, classification: 'crashed' },
-        at: '2026-08-23T00:00:01.000Z',
-        provenance: 'live',
-        cursor: { segmentId: 'grok-durable-exit-resume', components: { seq: 2 } },
-        observerGeneration: initialGeneration,
-        turnEpoch: 0,
-      },
+      observerGeneration: initialGeneration,
+      end: { kind: 'exited', code: 1 },
     })
     // The legacy frame is the lossy copy, but it can race after the durable
     // process event. The lease minted by recovery rejects this stale frame.
@@ -5498,9 +5414,9 @@ describe('hibernation', () => {
     expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
     expect(lifecycle).toEqual(['exit', 'spawn'])
     expect(daemon).toContainEqual({
-      type: 'runtimeEventAck',
+      type: 'daemonReportConfirmed',
       deliveryId: 'grok-process-exit-1',
-      outcome: 'committed',
+      reportType: 'sessionEnded',
     })
     expect(await reg.sessionStore.sync.listQueuedMessages(sessionId)).toHaveLength(1)
     await reg.dispose()

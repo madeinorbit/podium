@@ -101,8 +101,7 @@ async function leases(f: Server, ids: SessionId[]): Promise<string> {
 
 async function exits(f: Server, sessionId: SessionId): Promise<number> {
   const events = await f.store.events.listEventsSince(0, { kinds: ['session.exited'] })
-  return events.filter((event) => (event.payload as { sessionId?: string }).sessionId === sessionId)
-    .length
+  return events.filter((event) => event.subject === sessionId).length
 }
 
 describe('a daemon connect', () => {
@@ -225,6 +224,10 @@ describe('the held list on the store', () => {
       f.reg.gateway.detachDaemon(f.machine)
       const { requestId } = await connect(f)
       await f.reg.modules.sessions.flushActivity()
+      // Every connect starts a shipping reconcile (`machine.connected`); let it finish outside
+      // the counted window.
+      await quietBackgroundWork(f.reg)
+      await new Promise((resolve) => setTimeout(resolve, 50))
       const entry = running(f, held)
       return await countStatements(f.store, () => answer(f, requestId, [entry]))
     }
@@ -283,10 +286,10 @@ describe('a durable end report', () => {
       end: { kind: 'recovery-failed', reason: 'the durable host is gone' },
     } as never)
     await f.reg.modules.sessions.flushActivity()
-    const sessions = f.reg.modules.sessions.sessions
-    expect(sessions.get(start)?.status).toBe('exited')
-    expect(sessions.get(recover)?.status).toBe('exited')
-    expect(sessions.get(recover)?.spawnFailure).toBe('the durable host is gone')
+    expect((await f.store.sessions.getSession(start))?.status).toBe('exited')
+    const recovered = await f.store.sessions.getSession(recover)
+    expect(recovered?.status).toBe('exited')
+    expect(recovered?.spawnFailure).toBe('the durable host is gone')
     expect(sent.filter((m) => m.type === 'daemonReportConfirmed')).toHaveLength(2)
   })
 })

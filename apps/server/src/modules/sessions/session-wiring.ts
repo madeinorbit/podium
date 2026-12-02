@@ -87,7 +87,7 @@ import { SessionMachineReconciler } from './machine-reconciler'
 import { SessionNaming } from './naming'
 import { SessionBroadcastCoordinator } from './publication/broadcast'
 import { ReceiptSender } from './receipt-send'
-import { SessionRecords, type SessionSubject } from './records'
+import { SessionRecords } from './records'
 import { SessionRepository } from './repository'
 import { SessionResidency } from './residency'
 import { RuntimeEventGate } from './runtime-event-gate'
@@ -99,7 +99,6 @@ import { SessionBindingReceipts } from './session-binding'
 import { SessionClientPlane } from './session-client-plane'
 import { SessionKill, type SessionKillPorts } from './session-kill'
 import { SessionMetaOps } from './session-meta-ops'
-import { isRunningStatus } from './session-record'
 import { SessionRevival } from './session-revival'
 import { DEFAULT_GEOMETRY } from './session-shared'
 import { SessionStart } from './session-start'
@@ -247,10 +246,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       if (refused.credentialId === null) return
       await deps.credentialAccessRefused?.(session.sessionId, refused.credentialId, refused.refused)
     },
-    parkedOn: async (machineId) =>
-      (await bag.records.onMachine(machineId, 'machineReconciler')).filter(
-        (s: SessionSubject) => !isRunningStatus(s.status),
-      ),
+    rowsOn: async (machineId) => await bag.records.onMachine(machineId, 'machineReconciler'),
     withSession: (sessionId, reason, fn) => bag.residency.withSession(sessionId, reason, fn),
     toMachine: (machineId, message) => bag.toMachine(machineId, message),
     // THE SESSIONS A DAEMON HOLDS (POD-7684): the request open on the machine's connection,

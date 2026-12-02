@@ -36,6 +36,14 @@ export type CoreMachineCommandOp =
   | { op: 'get'; commandId: string }
   | { op: 'cancel'; commandId: string }
 
+/** A session-row operation a test runs inside a Core (POD-7684); see `core-test-process.ts`. */
+export type CoreSessionRowOp =
+  | {
+      op: 'seed'
+      row: { sessionId: string; machineId: string; status: 'live' | 'starting' | 'exited' }
+    }
+  | { op: 'read'; sessionId: string }
+
 /**
  * A session operation a test runs inside a Core (POD-7682): create a session on a machine, or read
  * what the Core's database holds for it (its agent state and its observer lease copy).
@@ -58,6 +66,8 @@ export type CoreTestCommand =
   /** Read one machine setting's delivery state row (POD-7689). */
   | { type: 'readTestSettingState'; id: number; machineId: string }
   | ({ type: 'machineCommand'; id: number } & CoreMachineCommandOp)
+  /** Write a session row of a machine, or read one (POD-7684): the store, as any process sees it. */
+  | ({ type: 'sessionRow'; id: number } & CoreSessionRowOp)
 export type CoreTestReply =
   | { type: 'ready'; port: number; workspaceId: string; cookie?: string }
   | { type: 'wakeUpsDropped'; id: number; count: number }
@@ -67,6 +77,7 @@ export type CoreTestReply =
   | { type: 'testSettingState'; id: number; state: unknown }
   | { type: 'machineCommandDone'; id: number; value?: unknown; error?: string }
   | { type: 'sessionDone'; id: number; value?: unknown; error?: string }
+  | { type: 'sessionRowDone'; id: number; value?: unknown; error?: string }
 
 /** A Core's wake-ups for its workspace, as a test watches them (`watchWakeUps`). */
 export interface CoreWakeUpWatch {
@@ -359,6 +370,20 @@ function spawnCore(
       if (done.error !== undefined) throw new Error(done.error)
       return done.value
     },
+    async sessionRow(op: CoreSessionRowOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'sessionRowDone' }> =>
+          reply.type === 'sessionRowDone' && reply.id === id,
+        () => describe('running a session-row operation'),
+        10_000,
+      )
+      child.send({ type: 'sessionRow', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
+    },
     async watchWakeUps(): Promise<CoreWakeUpWatch> {
       const id = ++requestId
       let count = 0
@@ -575,6 +600,13 @@ export async function startCoreTestCluster(
       const core = cores.get(index)
       if (!core?.route()) throw new Error(`Core process ${index} is not running`)
       return await core.readTestSettingState(machineId)
+    },
+    /** Write or read a session row inside process `index` (POD-7684). */
+    async sessionRow(index: number, op: CoreSessionRowOp): Promise<unknown> {
+      checkIndex(index)
+      const core = cores.get(index)
+      if (!core?.route()) throw new Error(`Core process ${index} is not running`)
+      return await core.sessionRow(op)
     },
     /** Create a session on a machine, or read what the database holds for one, in process `index`. */
     async session(index: number, op: CoreSessionOp): Promise<unknown> {

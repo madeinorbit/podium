@@ -58,8 +58,8 @@ export const MACHINE_USE_DENIED = 'you do not have access to this machine'
 /** A list entry's bind, as the bind frame it restates. */
 export type HeldBind = Extract<DaemonMessage, { type: 'bind' }>
 
-/** What the reconciler reads of a parked session before it restores one. */
-export type ParkedOnMachine = Pick<
+/** What the reconciler reads of a session row before it restores one. */
+export type RowOnMachine = Pick<
   Session,
   'sessionId' | 'machineId' | 'status' | 'archived' | 'headless' | 'durableLabel' | 'lastActiveAt'
 >
@@ -134,11 +134,12 @@ export interface MachineReconcilerPorts {
    */
   accessRefused?(session: Session, refused: RefreshRefused): Promise<void>
   /**
-   * This machine's sessions that do not run, parked ones read from the
-   * database (POD-6160 D2g): what the list pass and the census repairs look at.
-   * Absent (unit fixtures): the resident sessions are all there is.
+   * Every session row of this machine, read from the database in one read (POD-6160 D2g,
+   * POD-7684): what the list pass and the census repairs look at, a row this process holds no
+   * copy of included (one another server process created). Absent (unit fixtures): the resident
+   * sessions are all there is.
    */
-  parkedOn?(machineId: MachineId): Promise<readonly ParkedOnMachine[]>
+  rowsOn?(machineId: MachineId): Promise<readonly RowOnMachine[]>
   /** Run one step with this session resident, restored from its row when parked. */
   withSession?<T>(
     sessionId: Session['sessionId'],
@@ -525,15 +526,15 @@ export class SessionMachineReconciler {
     }
   }
 
-  /** This machine's resident sessions and its parked ones, filtered. */
+  /** This machine's resident sessions, and its rows this process holds no copy of, filtered. */
   private async candidates(
     machineId: MachineId,
-    keep: (s: ParkedOnMachine) => boolean,
-  ): Promise<ParkedOnMachine[]> {
+    keep: (s: RowOnMachine) => boolean,
+  ): Promise<RowOnMachine[]> {
     const resident = [...this.ports.sessions()].filter(keep)
-    if (!this.ports.parkedOn) return resident
+    if (!this.ports.rowsOn) return resident
     const ids = new Set(resident.map((s) => s.sessionId))
-    const parked = (await this.ports.parkedOn(machineId)).filter(
+    const parked = (await this.ports.rowsOn(machineId)).filter(
       (s) => !ids.has(s.sessionId) && keep(s),
     )
     return [...resident, ...parked]

@@ -1,7 +1,8 @@
 /** Bun child of the Core test cluster. The listener and server workers use production wiring. */
 import { setTimeout } from 'node:timers/promises'
 import { addSink, createConsoleSink } from '@podium/logger'
-import { asMachineId, type SessionId } from '@podium/model'
+import { asMachineId, asSessionId, asUserId, type SessionId } from '@podium/model'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import { z } from 'zod'
 import {
   cancelMachineCommand,
@@ -167,6 +168,50 @@ process.on('message', (command: CoreTestCommand) => {
       } satisfies CoreTestReply)
     })()
   }
+})
+process.on('message', (command: CoreTestCommand) => {
+  if (command.type !== 'sessionRow') return
+  const run = async (): Promise<unknown> => {
+    if (command.op === 'read')
+      return (await store.sessions.getSession(asSessionId(command.sessionId))) ?? null
+    const owner = await store.users.earliestAdmin()
+    if (!owner) throw new Error('Core fixture has no administrator')
+    const { sessionId, machineId, status } = command.row
+    await store.sessions.upsertSession(fixtureWriteScope(), {
+      id: asSessionId(sessionId),
+      ownerUserId: asUserId(owner.id),
+      agentKind: 'claude-code',
+      cwd: '/core-test',
+      title: 'Core test session',
+      name: null,
+      originKind: 'spawn',
+      conversationId: null,
+      resumeKind: null,
+      resumeValue: null,
+      status,
+      exitCode: null,
+      durableLabel: `podium-${sessionId}`,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      lastActiveAt: '2026-12-01T00:00:00.000Z',
+      lastOutputAt: null,
+      lastInputAt: null,
+      lastResumedAt: null,
+      archived: false,
+      workState: null,
+      machineId: asMachineId(machineId),
+    })
+    return null
+  }
+  void run().then(
+    (value) =>
+      process.send?.({ type: 'sessionRowDone', id: command.id, value } satisfies CoreTestReply),
+    (error: unknown) =>
+      process.send?.({
+        type: 'sessionRowDone',
+        id: command.id,
+        error: error instanceof Error ? error.message : String(error),
+      } satisfies CoreTestReply),
+  )
 })
 process.once('SIGTERM', () => {
   void server.close().then(
