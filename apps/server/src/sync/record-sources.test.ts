@@ -579,6 +579,33 @@ describe('record sources (POD-6920)', () => {
     const DRAFT_SYNC_ENGINE_WATCHED = ' OR OLD."draft_sync_engine" IS NOT NEW."draft_sync_engine"'
     /** The Concertmaster mark (POD-7211): a session column its capture trigger watches. */
     const CONCERTMASTER_COLUMN_WATCHED = ' OR OLD."concertmaster" IS NOT NEW."concertmaster"'
+    /**
+     * WHAT THE DAEMON-OWNED AGENT STATE TOOK OUT (POD-7682). The session record reads its
+     * agent state from the row alone: the observation checkpoint's turn state is no longer
+     * watched, and the runtime checkpoint's turn state is no longer a source, so the
+     * session's later sources each move down one place. Everything else is the frozen text.
+     */
+    const CHECKPOINT_TURN_STATE_WATCHED =
+      " OR (CASE WHEN json_valid(OLD.checkpoint_json) THEN json_extract(OLD.checkpoint_json, '$.turnState') END) IS NOT (CASE WHEN json_valid(NEW.checkpoint_json) THEN json_extract(NEW.checkpoint_json, '$.turnState') END)"
+    const RUNTIME_TURN_STATE_SOURCE = 4
+    const withoutCheckpointTurnState = (triggers: readonly string[]): string[] =>
+      triggers
+        .filter(
+          (text) =>
+            !text.startsWith(
+              `CREATE TRIGGER "sync_capture__session__${RUNTIME_TURN_STATE_SOURCE}__`,
+            ),
+        )
+        .map((text) => {
+          const source = /^CREATE TRIGGER "sync_capture__session__(\d+)__/.exec(text)?.[1]
+          if (source === undefined || Number(source) < RUNTIME_TURN_STATE_SOURCE) {
+            return text.replace(CHECKPOINT_TURN_STATE_WATCHED, '')
+          }
+          const moved = Number(source) - 1
+          return text
+            .replace(`"sync_capture__session__${source}__`, `"sync_capture__session__${moved}__`)
+            .replace(`VALUES ('session', ${source}, `, `VALUES ('session', ${moved}, `)
+        })
     const bytes = (rows: readonly unknown[]) => JSON.stringify(rows)
     const byId = (streamed: string): string =>
       JSON.stringify(
@@ -715,7 +742,8 @@ describe('record sources (POD-6920)', () => {
     // capture keys lead with `workspace_id`, a move of a row's workspace is a
     // change, every lookup a filter makes matches the row's workspace, and the
     // settings blob is captured on `workspace_meta`. With exactly those taken out,
-    // every trigger is the frozen text; and every trigger keys its row's workspace.
+    // and the agent state's checkpoint sources (POD-7682), every trigger is the
+    // frozen text; and every trigger keys its row's workspace.
     it('keeps every generated capture trigger textually equal to before, with the workspace added', () => {
       const triggers = captureTriggerStatements()
       expect(
@@ -736,7 +764,11 @@ describe('record sources (POD-6920)', () => {
                 "= 'machines.fleet-channel.v1'",
               ),
           ),
-      ).toEqual(frozen.triggers.map((text) => text.replace(DRAFT_SYNC_ENGINE_WATCHED, '')))
+      ).toEqual(
+        withoutCheckpointTurnState(
+          frozen.triggers.map((text) => text.replace(DRAFT_SYNC_ENGINE_WATCHED, '')),
+        ),
+      )
       // `meta` is an install table: its fleet keys capture no workspace.
       for (const trigger of triggers.filter((text) => !text.includes(' ON "meta" '))) {
         expect(trigger, trigger.slice(0, 80)).toMatch(/json_array\((OLD|NEW)\."workspace_id", /)
