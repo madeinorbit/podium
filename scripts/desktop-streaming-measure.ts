@@ -578,10 +578,11 @@ try {
           return Array.from(context.getImageData(16, 16, 288, 1).data).join(',')
         })
       const first = await stamp()
-      await standard.waitForTimeout(1200)
-      standardFallbackVerified = (await stamp()) !== first
-      if (!standardFallbackVerified)
-        throw new Error('Standard viewer stopped updating beside video')
+      await standard.waitForFunction((previous) => {
+        const context = document.querySelector('canvas')?.getContext('2d')
+        return context && Array.from(context.getImageData(16, 16, 288, 1).data).join(',') !== previous
+      }, first)
+      standardFallbackVerified = true
     } finally {
       await standard.close()
       await page.bringToFront()
