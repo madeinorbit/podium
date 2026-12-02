@@ -26,7 +26,10 @@ export function DesktopKeyboard({
     if (field.current) field.current.value = ''
   }
   return (
-    <div className="flex flex-wrap items-center gap-1 [@media(pointer:coarse)]:[&_button]:min-h-10" data-testid="concertmaster-desktop-keyboard">
+    <div
+      className="flex flex-wrap items-center gap-1 [@media(pointer:coarse)]:[&_button]:min-h-10"
+      data-testid="concertmaster-desktop-keyboard"
+    >
       <Button size="xs" variant="outline" onClick={() => field.current?.focus()}>
         Keyboard
       </Button>

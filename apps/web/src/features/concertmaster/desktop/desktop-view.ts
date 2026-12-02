@@ -109,11 +109,18 @@ export class DesktopView {
   }
 
   get videoUrl(): string | undefined {
-    return this.state?.streaming === 'video' && !this.standardStream ? this.videoEndpoint : undefined
+    return this.state?.streaming === 'video' && !this.standardStream
+      ? this.videoEndpoint
+      : undefined
   }
 
   get inputAvailable(): boolean {
-    return this.takenOver && this.phase === 'live' && !this.reconnecting && (!this.videoUrl || this.videoLive)
+    return (
+      this.takenOver &&
+      this.phase === 'live' &&
+      !this.reconnecting &&
+      (!this.videoUrl || this.videoLive)
+    )
   }
 
   @action mediaConnection(live: boolean): void {
@@ -216,7 +223,12 @@ export class DesktopView {
     const opening = this.opening
     this.fetching = true
     try {
-      while (!this.videoUrl && this.opening === opening && this.wanted && this.wanted.seq !== this.frame?.seq) {
+      while (
+        !this.videoUrl &&
+        this.opening === opening &&
+        this.wanted &&
+        this.wanted.seq !== this.frame?.seq
+      ) {
         const asked = this.wanted.seq
         const picture = await this.fetchFrame()
         if (this.opening !== opening) return
@@ -330,10 +342,17 @@ export class DesktopView {
       while ((this.queue.length > 0 || this.releasePending) && this.release) {
         if (this.releasePending) {
           this.releasePending = false
-          try { await this.act({ kind: 'release-input' }) } catch { /* the daemon also releases on disconnect */ }
+          try {
+            await this.act({ kind: 'release-input' })
+          } catch {
+            /* the daemon also releases on disconnect */
+          }
           continue
         }
-        if (!this.inputAvailable) { this.queue.length = 0; break }
+        if (!this.inputAvailable) {
+          this.queue.length = 0
+          break
+        }
         const events = this.queue.splice(0, BATCH_MAX)
         try {
           const result = await this.act({ kind: 'input', events })

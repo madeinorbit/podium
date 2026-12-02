@@ -90,7 +90,11 @@ export function DesktopVideo({
               >
                 Retry
               </Button>
-              {onFallback && <Button size="xs" variant="outline" onClick={onFallback}>Use standard stream</Button>}
+              {onFallback && (
+                <Button size="xs" variant="outline" onClick={onFallback}>
+                  Use standard stream
+                </Button>
+              )}
             </div>
           ) : state === 'connecting' ? (
             'Connecting…'

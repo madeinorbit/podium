@@ -410,13 +410,15 @@ try {
       async () => true,
     )
     if (!typed.ok) throw new Error('Phone text input was refused')
-    await sourcePage.waitForFunction(
-      (text) => (document.getElementById('phone-input') as HTMLTextAreaElement)?.value === text,
-      text,
-    ).catch(async () => {
-      const actual = await sourcePage.evaluate("document.getElementById('phone-input')?.value")
-      throw new Error(`Phone text did not reach the source browser: ${JSON.stringify(actual)}`)
-    })
+    await sourcePage
+      .waitForFunction(
+        (text) => (document.getElementById('phone-input') as HTMLTextAreaElement)?.value === text,
+        text,
+      )
+      .catch(async () => {
+        const actual = await sourcePage.evaluate("document.getElementById('phone-input')?.value")
+        throw new Error(`Phone text did not reach the source browser: ${JSON.stringify(actual)}`)
+      })
     await sourcePage.evaluate("document.getElementById('phone-input').remove()")
   }
   const clicked =

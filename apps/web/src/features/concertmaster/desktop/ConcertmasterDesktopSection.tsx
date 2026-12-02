@@ -35,10 +35,10 @@ import {
 import { createPortal } from 'react-dom'
 import type { Trpc } from '@/app/trpc'
 import { Button } from '@/components/ui/button'
-import { type DesktopFrame, DesktopView, screenPoint } from './desktop-view'
-import { desktopVideoUrl } from './desktop-video-url'
 import { DesktopKeyboard } from './DesktopKeyboard'
 import { DesktopVideo } from './DesktopVideo'
+import { desktopVideoUrl } from './desktop-video-url'
+import { type DesktopFrame, DesktopView, screenPoint } from './desktop-view'
 
 export interface ConcertmasterDesktopSectionProps {
   /** The pool and sync transport the dock's sections share; the desktop needs
@@ -188,7 +188,10 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
   const inputAvailable = view.inputAvailable
   const mediaConnection = useCallback((live: boolean) => view.mediaConnection(live), [view])
   useEffect(() => {
-    if (!inputAvailable) { pointers.current.clear(); gesture.current = false }
+    if (!inputAvailable) {
+      pointers.current.clear()
+      gesture.current = false
+    }
   }, [inputAvailable])
   const size =
     view.frame ??
@@ -214,8 +217,14 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
   }, [takenOver, expanded])
 
   useEffect(() => {
-    const release = () => { pointers.current.clear(); gesture.current = false; view.releaseInputs() }
-    const hidden = () => { if (document.hidden) release() }
+    const release = () => {
+      pointers.current.clear()
+      gesture.current = false
+      view.releaseInputs()
+    }
+    const hidden = () => {
+      if (document.hidden) release()
+    }
     window.addEventListener('blur', release)
     document.addEventListener('visibilitychange', hidden)
     return () => {
@@ -226,9 +235,12 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
 
   // React's delegated wheel listener is passive. Prevent page scrolling only
   // over the controlled desktop, with a non-passive listener on that surface.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: phase and enlargement replace the surface DOM node
   useEffect(() => {
     const surface = surfaceRef.current
-    const prevent = (event: globalThis.WheelEvent) => { if (view.inputAvailable) event.preventDefault() }
+    const prevent = (event: globalThis.WheelEvent) => {
+      if (view.inputAvailable) event.preventDefault()
+    }
     surface?.addEventListener('wheel', prevent, { passive: false })
     return () => surface?.removeEventListener('wheel', prevent)
   }, [view, expanded, phase])
@@ -244,8 +256,10 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
   const lastMove = useRef(0)
   const touchCenter = () => {
     const values = [...pointers.current.values()]
-    return { clientX: values.reduce((n, p) => n + p.clientX, 0) / values.length,
-      clientY: values.reduce((n, p) => n + p.clientY, 0) / values.length }
+    return {
+      clientX: values.reduce((n, p) => n + p.clientX, 0) / values.length,
+      clientY: values.reduce((n, p) => n + p.clientY, 0) / values.length,
+    }
   }
   const onPointerMove = (event: PointerEvent) => {
     if (!inputAvailable) return
@@ -253,7 +267,8 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
       const before = touchCenter()
       pointers.current.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY })
       const after = touchCenter()
-      const dx = before.clientX - after.clientX, dy = before.clientY - after.clientY
+      const dx = before.clientX - after.clientX,
+        dy = before.clientY - after.clientY
       if (actualSize && viewportRef.current) {
         viewportRef.current.scrollLeft += dx
         viewportRef.current.scrollTop += dy
@@ -270,7 +285,8 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
       return
     }
     if (gesture.current) return
-    if (pointers.current.has(event.pointerId)) pointers.current.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY })
+    if (pointers.current.has(event.pointerId))
+      pointers.current.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY })
     const now = performance.now()
     if (now - lastMove.current < 16) return
     lastMove.current = now
@@ -284,10 +300,18 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
       surfaceRef.current?.focus({ preventScroll: true })
       event.currentTarget.setPointerCapture?.(event.pointerId)
       pointers.current.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY })
-      if (pointers.current.size > 1) { gesture.current = true; wheelRemainder.current = { x: 0, y: 0 }; view.releaseInputs(); return }
+      if (pointers.current.size > 1) {
+        gesture.current = true
+        wheelRemainder.current = { x: 0, y: 0 }
+        view.releaseInputs()
+        return
+      }
     } else {
       pointers.current.delete(event.pointerId)
-      if (gesture.current) { if (pointers.current.size === 0) gesture.current = false; return }
+      if (gesture.current) {
+        if (pointers.current.size === 0) gesture.current = false
+        return
+      }
     }
     const at = point(event)
     if (at) send({ type: 'button', ...at, button: xButton(event.button), down })
@@ -329,7 +353,9 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
     : phase === 'live'
       ? takenOver
         ? 'You have control'
-        : view.standardStream || state?.streaming === 'pictures' ? 'Live · standard stream' : 'Live'
+        : view.standardStream || state?.streaming === 'pictures'
+          ? 'Live · standard stream'
+          : 'Live'
       : phase === 'starting' || busy === 'start'
         ? 'Starting…'
         : phase === 'unavailable'
@@ -374,7 +400,9 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
         </Button>
       )}
       {live && view.standardStream && state?.streaming === 'video' && (
-        <Button size="xs" variant="ghost" onClick={() => view.retryVideo()}>Retry video</Button>
+        <Button size="xs" variant="ghost" onClick={() => view.retryVideo()}>
+          Retry video
+        </Button>
       )}
       {live && (
         <Button
@@ -400,68 +428,104 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
     </div>
   )
   const screen = (
-    <div ref={viewportRef} className="overflow-auto rounded-md" style={{ maxHeight: expanded ? 'calc(100dvh - 180px)' : 420 }}>
     <div
-      ref={surfaceRef}
-      role="application"
-      aria-label={takenOver ? 'Desktop: your keys and clicks go to it' : 'Desktop, live view'}
-      tabIndex={takenOver ? 0 : -1}
-      className={`relative overflow-hidden rounded-md border bg-[#2b3340] outline-none ${
-        takenOver ? 'cursor-default border-primary ring-2 ring-primary/40' : 'border-hairline-soft'
-      }`}
-      style={{ aspectRatio: `${size.width} / ${size.height}`, width: actualSize ? size.width : '100%', touchAction: takenOver ? 'none' : 'auto' }}
-      onPointerMove={onPointerMove}
-      onPointerDown={(event) => onPointerButton(event, true)}
-      onPointerUp={(event) => onPointerButton(event, false)}
-      onPointerCancel={() => { pointers.current.clear(); gesture.current = false; view.releaseInputs() }}
-      onLostPointerCapture={(event) => { if (pointers.current.delete(event.pointerId)) view.releaseInputs() }}
-      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) view.releaseInputs() }}
-      onContextMenu={(event) => takenOver && event.preventDefault()}
-      onWheel={onWheel}
-      onKeyDown={(event) => onKey(event, true)}
-      onKeyUp={(event) => onKey(event, false)}
-      data-testid="concertmaster-desktop-screen"
+      ref={viewportRef}
+      className="overflow-auto rounded-md"
+      style={{ maxHeight: expanded ? 'calc(100dvh - 180px)' : 420 }}
     >
-      {videoUrl ? <DesktopVideo key={videoUrl} url={videoUrl} onConnectionChange={mediaConnection} onFallback={() => view.useStandardStream()} /> : <canvas ref={canvasRef} className="block size-full" />}
-      {!videoUrl && !painted && (
-        <div className="absolute inset-0 grid place-items-center text-[12px] text-white/70">
-          {stale ? 'Reconnecting…' : 'Waiting for the first frame…'}
-        </div>
-      )}
-      {!videoUrl && painted && stale && (
-        <div
-          className="pointer-events-none absolute inset-x-0 top-0 bg-black/60 px-2 py-1 text-[11px] text-white/85"
-          data-testid="concertmaster-desktop-stale"
-        >
-          Reconnecting. This picture may be out of date.
-        </div>
-      )}
-      {!videoUrl && !takenOver && view.frame?.cursor && (
-        <svg
-          viewBox="0 0 12 18"
-          className="pointer-events-none absolute h-[18px] w-3 drop-shadow"
-          style={{
-            left: `${(view.frame.cursor.x / size.width) * 100}%`,
-            top: `${(view.frame.cursor.y / size.height) * 100}%`,
-          }}
-        >
-          <title>Agent pointer</title>
-          <path
-            d="M0 0 L0 14 L4 10 L7 17 L9 16 L6 9 L11 9 Z"
-            fill="white"
-            stroke="black"
-            strokeWidth="1"
+      <div
+        ref={surfaceRef}
+        role="application"
+        aria-label={takenOver ? 'Desktop: your keys and clicks go to it' : 'Desktop, live view'}
+        tabIndex={takenOver ? 0 : -1}
+        className={`relative overflow-hidden rounded-md border bg-[#2b3340] outline-none ${
+          takenOver
+            ? 'cursor-default border-primary ring-2 ring-primary/40'
+            : 'border-hairline-soft'
+        }`}
+        style={{
+          aspectRatio: `${size.width} / ${size.height}`,
+          width: actualSize ? size.width : '100%',
+          touchAction: takenOver ? 'none' : 'auto',
+        }}
+        onPointerMove={onPointerMove}
+        onPointerDown={(event) => onPointerButton(event, true)}
+        onPointerUp={(event) => onPointerButton(event, false)}
+        onPointerCancel={() => {
+          pointers.current.clear()
+          gesture.current = false
+          view.releaseInputs()
+        }}
+        onLostPointerCapture={(event) => {
+          if (pointers.current.delete(event.pointerId)) view.releaseInputs()
+        }}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+            view.releaseInputs()
+        }}
+        onContextMenu={(event) => takenOver && event.preventDefault()}
+        onWheel={onWheel}
+        onKeyDown={(event) => onKey(event, true)}
+        onKeyUp={(event) => onKey(event, false)}
+        data-testid="concertmaster-desktop-screen"
+      >
+        {videoUrl ? (
+          <DesktopVideo
+            key={videoUrl}
+            url={videoUrl}
+            onConnectionChange={mediaConnection}
+            onFallback={() => view.useStandardStream()}
           />
-        </svg>
-      )}
-    </div>
+        ) : (
+          <canvas ref={canvasRef} className="block size-full" />
+        )}
+        {!videoUrl && !painted && (
+          <div className="absolute inset-0 grid place-items-center text-[12px] text-white/70">
+            {stale ? 'Reconnecting…' : 'Waiting for the first frame…'}
+          </div>
+        )}
+        {!videoUrl && painted && stale && (
+          <div
+            className="pointer-events-none absolute inset-x-0 top-0 bg-black/60 px-2 py-1 text-[11px] text-white/85"
+            data-testid="concertmaster-desktop-stale"
+          >
+            Reconnecting. This picture may be out of date.
+          </div>
+        )}
+        {!videoUrl && !takenOver && view.frame?.cursor && (
+          <svg
+            viewBox="0 0 12 18"
+            className="pointer-events-none absolute h-[18px] w-3 drop-shadow"
+            style={{
+              left: `${(view.frame.cursor.x / size.width) * 100}%`,
+              top: `${(view.frame.cursor.y / size.height) * 100}%`,
+            }}
+          >
+            <title>Agent pointer</title>
+            <path
+              d="M0 0 L0 14 L4 10 L7 17 L9 16 L6 9 L11 9 Z"
+              fill="white"
+              stroke="black"
+              strokeWidth="1"
+            />
+          </svg>
+        )}
+      </div>
     </div>
   )
-  const keyboard = takenOver && <DesktopKeyboard onText={(text) => send({ type: 'text', text })}
-    onKey={(key) => { send({ type: 'key', key, down: true }); send({ type: 'key', key, down: false }) }} />
+  const keyboard = takenOver && (
+    <DesktopKeyboard
+      onText={(text) => send({ type: 'text', text })}
+      onKey={(key) => {
+        send({ type: 'key', key, down: true })
+        send({ type: 'key', key, down: false })
+      }}
+    />
+  )
   const takenOverNote = takenOver && (
     <p className="text-[11.5px] text-text-dim">
-      Your clicks and keys go to the desktop; the agent waits. Two fingers {actualSize ? 'pan the view' : 'scroll'}.
+      Your clicks and keys go to the desktop; the agent waits. Two fingers{' '}
+      {actualSize ? 'pan the view' : 'scroll'}.
     </p>
   )
 
