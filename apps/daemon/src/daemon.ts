@@ -22,6 +22,7 @@ import {
   openSessionRecordStore,
 } from './db'
 import { createDetachedRestart, waitForDetachedRestartParent } from './detached-restart'
+import { createGitRefWatch, type GitRefWatch } from './git-watch/watch'
 import { createDaemonHostRuntime } from './host-runtime'
 import { bootstrapDaemonInstance } from './instance-bootstrap'
 import { importLegacyReportFiles } from './legacy-report-files'
@@ -175,6 +176,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   }
   /** Close the database, then give up the guard that made this process its only writer. */
   const closeDatabaseAndReleaseGuards = (): void => {
+    gitRefWatch?.close()
     machineSettings.close()
     machineCommands.close()
     machineReports.close()
@@ -186,6 +188,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       instance.releaseGuards()
     }
   }
+  let gitRefWatch: GitRefWatch | undefined
   // SETTINGS HELD BY THE DAEMON (POD-7689), on the database. Features register their handlers
   // while the host runtime is built; `start` then applies what is pending, link or no link.
   // The database is always open since POD-7687, so the daemon always holds its settings.
@@ -297,7 +300,16 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     closeDatabaseAndReleaseGuards()
     throw error
   })
+  // THE WATCHED BRANCHES (POD-7677): the daemon looks at the refs the server names in the
+  // `git-watched-refs` setting on its own timer and reports a tip when it moved. Registered before
+  // `start`, which applies a list that arrived while the daemon was down; then looked at once.
+  gitRefWatch = createGitRefWatch({
+    settings: machineSettings,
+    machineId: () => host.machineId,
+    tips: machineReportsOf(reportStore).kinds.gitRefTip,
+  })
   machineSettings.start()
+  void gitRefWatch.check()
   connection = createDaemonConnection({
     options: {
       ...options,

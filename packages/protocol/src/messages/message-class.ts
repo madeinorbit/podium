@@ -333,6 +333,10 @@ export const CONTROL_PLANE_CLASS = {
   // is answered again after the next connect: control · command, like runtimeEventAck.
   machineReportsResume: 'control.command',
   machineReportsSaved: 'control.command',
+  // GIT STATE IN ONE QUESTION (POD-7677). A machine query: it changes nothing, its answer is
+  // useless once nobody waits for it, and asking again is free: control · command, like
+  // repoOpRequest.
+  gitStateProbeRequest: 'control.command',
 } as const satisfies Record<ControlMessage['type'], PlaneClass>
 
 /**
@@ -501,6 +505,8 @@ export const DAEMON_PLANE_CLASS = {
   // of a held session (POD-7684) and the machine command reports (POD-7688).
   machineReportsState: 'control.command',
   machineReports: 'control.entity',
+  // The answer to gitStateProbeRequest (POD-7677), settled by request id like repoOpResult.
+  gitStateProbeResult: 'control.command',
 } as const satisfies Record<DaemonMessage['type'], PlaneClass>
 
 // ---- Derived legacy vocabulary (ADR 7 D1 bridge; one migration window) ------

@@ -155,9 +155,9 @@ describe('the routing table', () => {
     }
   })
 
-  it('sends session titles as machine reports, with no frame of their own', () => {
-    // POD-7671 retired the `title` frame: a title travels as a report kind inside one
-    // `machineReports` batch, which reaches only the report port.
+  it('sends session titles and ref tips as machine reports, with no frame of their own', () => {
+    // POD-7671 retired the `title` frame and POD-7677 added no frame for a ref tip: both travel
+    // as report kinds inside one `machineReports` batch, which reaches only the report port.
     expect(Object.keys(DAEMON_FRAME_PORTS)).not.toContain('title')
     const frame = {
       type: 'machineReports',
@@ -168,6 +168,7 @@ describe('the routing table', () => {
           kind: 'sessionTitle',
           body: { sessionId: 's1', title: 'Fix login', source: 'osc' },
         },
+        { seq: 2, kind: 'gitRefTip', body: { repoPath: '/r', ref: 'main', tip: 'abc123' } },
       ],
     } as unknown as DaemonMessage
     const { ports, calls } = fakePorts()

@@ -1,0 +1,204 @@
+{
+  "family": "git-watch",
+  "note": "Golden wire fixtures (POD-360). Generated — regenerate with `bun run fixtures:wire:update`. `wire` is what a peer sends; `parseAdded` is what the schema defaults in; `parseChanged` must stay empty (parse is value-transparent); `encoded` pins the serialized bytes.",
+  "cases": [
+    {
+      "schema": "GitProbeTargetWire",
+      "variant": "minimal",
+      "wire": {
+        "cwd": "cwd",
+        "shared": true,
+        "parentBranch": "parentBranch",
+        "branch": null
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"cwd\":\"cwd\",\"shared\":true,\"parentBranch\":\"parentBranch\",\"branch\":null}"
+    },
+    {
+      "schema": "GitProbeTargetWire",
+      "variant": "full",
+      "wire": {
+        "cwd": "cwd",
+        "shared": true,
+        "parentBranch": "parentBranch",
+        "branch": "branch",
+        "landingBranch": "landingBranch",
+        "commits": ["commits[0]"],
+        "touched": ["touched[0]"],
+        "refsPattern": "refsPattern",
+        "landedAt": "landedAt",
+        "createdAt": "createdAt",
+        "finished": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"cwd\":\"cwd\",\"shared\":true,\"parentBranch\":\"parentBranch\",\"branch\":\"branch\",\"landingBranch\":\"landingBranch\",\"commits\":[\"commits[0]\"],\"touched\":[\"touched[0]\"],\"refsPattern\":\"refsPattern\",\"landedAt\":\"landedAt\",\"createdAt\":\"createdAt\",\"finished\":true}"
+    },
+    {
+      "schema": "GitRefTipReport",
+      "variant": "minimal",
+      "wire": {
+        "repoPath": "repoPath",
+        "ref": "ref",
+        "tip": "tip"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repoPath\":\"repoPath\",\"ref\":\"ref\",\"tip\":\"tip\"}"
+    },
+    {
+      "schema": "GitRefTipReport",
+      "variant": "full",
+      "wire": {
+        "repoPath": "repoPath",
+        "ref": "ref",
+        "tip": "tip"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repoPath\":\"repoPath\",\"ref\":\"ref\",\"tip\":\"tip\"}"
+    },
+    {
+      "schema": "GitStateProbeRequestMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "gitStateProbeRequest",
+        "requestId": "requestId",
+        "target": {
+          "cwd": "target.cwd",
+          "shared": true,
+          "parentBranch": "target.parentBranch",
+          "branch": null
+        },
+        "now": "now"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"gitStateProbeRequest\",\"requestId\":\"requestId\",\"target\":{\"cwd\":\"target.cwd\",\"shared\":true,\"parentBranch\":\"target.parentBranch\",\"branch\":null},\"now\":\"now\"}"
+    },
+    {
+      "schema": "GitStateProbeRequestMessage",
+      "variant": "full",
+      "wire": {
+        "type": "gitStateProbeRequest",
+        "requestId": "requestId",
+        "target": {
+          "cwd": "target.cwd",
+          "shared": true,
+          "parentBranch": "target.parentBranch",
+          "branch": "target.branch",
+          "landingBranch": "target.landingBranch",
+          "commits": ["target.commits[0]"],
+          "touched": ["target.touched[0]"],
+          "refsPattern": "target.refsPattern",
+          "landedAt": "target.landedAt",
+          "createdAt": "target.createdAt",
+          "finished": true
+        },
+        "now": "now"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"gitStateProbeRequest\",\"requestId\":\"requestId\",\"target\":{\"cwd\":\"target.cwd\",\"shared\":true,\"parentBranch\":\"target.parentBranch\",\"branch\":\"target.branch\",\"landingBranch\":\"target.landingBranch\",\"commits\":[\"target.commits[0]\"],\"touched\":[\"target.touched[0]\"],\"refsPattern\":\"target.refsPattern\",\"landedAt\":\"target.landedAt\",\"createdAt\":\"target.createdAt\",\"finished\":true},\"now\":\"now\"}"
+    },
+    {
+      "schema": "GitStateProbeResultMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "gitStateProbeResult",
+        "requestId": "requestId",
+        "ok": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"gitStateProbeResult\",\"requestId\":\"requestId\",\"ok\":true}"
+    },
+    {
+      "schema": "GitStateProbeResultMessage",
+      "variant": "full",
+      "wire": {
+        "type": "gitStateProbeResult",
+        "requestId": "requestId",
+        "ok": true,
+        "state": {
+          "updatedAt": "state.updatedAt",
+          "computing": true,
+          "branch": "state.branch",
+          "shared": true,
+          "ahead": 1,
+          "dirtyFiles": 1,
+          "dirtyOwn": 1,
+          "commits": ["state.commits[0]"],
+          "lastCommitAt": "state.lastCommitAt",
+          "unpushed": 1,
+          "merged": true,
+          "fallback": true
+        },
+        "error": "error"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"gitStateProbeResult\",\"requestId\":\"requestId\",\"ok\":true,\"state\":{\"updatedAt\":\"state.updatedAt\",\"computing\":true,\"branch\":\"state.branch\",\"shared\":true,\"ahead\":1,\"dirtyFiles\":1,\"dirtyOwn\":1,\"commits\":[\"state.commits[0]\"],\"lastCommitAt\":\"state.lastCommitAt\",\"unpushed\":1,\"merged\":true,\"fallback\":true},\"error\":\"error\"}"
+    },
+    {
+      "schema": "GitWatchedRef",
+      "variant": "minimal",
+      "wire": {
+        "repoPath": "repoPath",
+        "ref": "ref"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repoPath\":\"repoPath\",\"ref\":\"ref\"}"
+    },
+    {
+      "schema": "GitWatchedRef",
+      "variant": "full",
+      "wire": {
+        "repoPath": "repoPath",
+        "ref": "ref"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repoPath\":\"repoPath\",\"ref\":\"ref\"}"
+    },
+    {
+      "schema": "GitWatchedRefsSetting",
+      "variant": "minimal",
+      "wire": {
+        "refs": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"refs\":[]}"
+    },
+    {
+      "schema": "GitWatchedRefsSetting",
+      "variant": "full",
+      "wire": {
+        "refs": [
+          {
+            "repoPath": "refs[0].repoPath",
+            "ref": "refs[0].ref"
+          }
+        ]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"refs\":[{\"repoPath\":\"refs[0].repoPath\",\"ref\":\"refs[0].ref\"}]}"
+    }
+  ]
+}

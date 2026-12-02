@@ -20,6 +20,7 @@ import {
   ImageUploadRequestMessage,
 } from './files'
 import { SetDaemonLogLevelMessage } from './fleet-logs'
+import { GitStateProbeRequestMessage } from './git-watch'
 import { GitHubCliRequestMessage } from './github'
 import {
   HandoffBindingFinalizeRequestMessage,
@@ -302,6 +303,9 @@ export const ControlMessage = z.discriminatedUnion('type', [
    *  `CAP_MACHINE_REPORTS_V1`. */
   MachineReportsResumeMessage,
   MachineReportsSavedMessage,
+  /** The whole git state of one checkout, asked in one machine query (POD-7677). Appended at the
+   *  END for index stability. */
+  GitStateProbeRequestMessage,
 ])
 export type ControlMessage = z.infer<typeof ControlMessage>
 

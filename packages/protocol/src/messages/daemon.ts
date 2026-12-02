@@ -22,6 +22,7 @@ import {
   ImageUploadResultMessage,
 } from './files'
 import { DaemonLogBatchMessage } from './fleet-logs'
+import { GitStateProbeResultMessage } from './git-watch'
 import { GitHubCliResultMessage } from './github'
 import {
   HandoffBindingFinalizeResultMessage,
@@ -334,6 +335,8 @@ export const DaemonMessage = z.discriminatedUnion('type', [
    *  server that accepted `CAP_MACHINE_REPORTS_V1`. */
   MachineReportsStateMessage,
   MachineReportsMessage,
+  /** The answer to `gitStateProbeRequest` (POD-7677), appended at the END for index stability. */
+  GitStateProbeResultMessage,
 ])
 export type DaemonMessage = z.infer<typeof DaemonMessage>
 

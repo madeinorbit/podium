@@ -11,8 +11,9 @@
  * The machine command result's report takes the command's row with it once the server saved it.
  * `sessionTitle` (POD-7671) keeps its current values in the generic table: an unchanged title
  * (its source aside) stores nothing.
+ * `gitRefTip` (POD-7677) keeps its current values in the generic table, one per watched ref.
  */
-import { MACHINE_REPORT_KINDS, type MachineReportBody } from '@podium/protocol/daemon'
+import { gitRefTipKey, MACHINE_REPORT_KINDS, type MachineReportBody } from '@podium/protocol/daemon'
 import { connectionOf, type DaemonDatabase } from './connection'
 import {
   type MachineReportStore,
@@ -33,6 +34,7 @@ export interface DaemonReportKinds {
   readonly machineCommandStarted: ReportEvent<MachineReportBody<'machineCommandStarted'>>
   readonly machineCommandResult: ReportEvent<MachineReportBody<'machineCommandResult'>>
   readonly sessionTitle: ReportValue<MachineReportBody<'sessionTitle'>>
+  readonly gitRefTip: ReportValue<MachineReportBody<'gitRefTip'>>
 }
 
 /** A database's machine report store with this daemon's kinds declared on it. */
@@ -140,5 +142,7 @@ function declareDaemonReportKinds(
       key: (body) => body.sessionId,
       equals: (a, b) => a.title === b.title,
     }),
+    // The tip of each watched ref (POD-7677): an unchanged tip stores nothing.
+    gitRefTip: store.value(kinds.gitRefTip, { key: gitRefTipKey }),
   }
 }

@@ -136,6 +136,7 @@ export * from './fields/per-user-key'
 export * from './fields/primitives'
 export * from './fields/repo'
 export * from './fields/session'
+export * from './git-state-probe'
 // Identity: of repos, worktrees and sessions — and, from POD-1075, of PEOPLE.
 // The User/account aggregate with credential material held in a separate,
 // never-replicated shape; the grant edge; the per-user client session; and the

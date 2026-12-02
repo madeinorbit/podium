@@ -16,6 +16,7 @@ import type { ControlHandlers, DaemonContext } from './context'
 import { discoveryHandlers } from './discovery'
 import { execHandlers } from './exec'
 import { fileHandlers } from './files'
+import { gitWatchHandlers } from './git-watch'
 import { handoffHandlers } from './handoff'
 import { homeHandlers } from './homes'
 import { inventoryHandlers, reportInventory } from './inventory'
@@ -167,6 +168,7 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...machineCommandHandlers,
   ...machineReportHandlers,
   ...heldSessionHandlers,
+  ...gitWatchHandlers,
   agentRelayResult: (ctx, msg) => ctx.agentRelayHub.onResult(msg),
   // A live session's credential again after a reconnect (credential
   // management §8): memory only. A start that waited for it goes on now.

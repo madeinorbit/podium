@@ -66,6 +66,12 @@ export interface ReportValue<Body> {
    * Joins the caller's transaction. Returns the report's number.
    */
   set(body: Body): number | undefined
+  /**
+   * Generic table only: forget the current value of every key not in `keys`, so a key that comes
+   * back is reported again by its next `set`, even with the value it had. A report that already
+   * waits is still sent. Returns how many values were forgotten.
+   */
+  retain(keys: ReadonlySet<string>): number
   /** The `reports.value_key` a body of this kind waits under. */
   valueKey(body: Body): string
 }
@@ -152,6 +158,8 @@ export function openMachineReportStore(
       'ON CONFLICT (kind, key) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at',
   )
   const listValues = statement('SELECT body FROM report_values WHERE kind = ? ORDER BY key')
+  const listValueKeys = statement('SELECT key FROM report_values WHERE kind = ?')
+  const deleteValue = statement('DELETE FROM report_values WHERE kind = ? AND key = ?')
   const kinds = new Map<string, DeclaredReportKind>()
   let kindNames: string[] = []
 
@@ -240,6 +248,18 @@ export function openMachineReportStore(
       return {
         kind: spec.kind,
         valueKey: (body) => valueKey(body),
+        retain: (keys) => {
+          if (!generic) return 0
+          return reports.transaction(() => {
+            let forgotten = 0
+            for (const { key } of listValueKeys.all(spec.kind) as { key: string }[]) {
+              if (keys.has(key)) continue
+              deleteValue.run(spec.kind, key)
+              forgotten += 1
+            }
+            return forgotten
+          })
+        },
         set: (body) =>
           reports.transaction(() => {
             if (generic) {

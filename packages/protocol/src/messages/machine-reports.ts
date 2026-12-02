@@ -26,6 +26,7 @@
  * defines what the report is about and how it is saved.
  */
 import { z } from 'zod'
+import { GitRefTipReport } from './git-watch'
 import {
   MACHINE_COMMAND_JSON_MAX_BYTES,
   MachineCommandResultReport,
@@ -202,6 +203,13 @@ export const MACHINE_REPORT_KINDS = {
     form: 'value',
     body: SessionTitleReport,
     maxBytes: SESSION_TITLE_REPORT_MAX_BYTES,
+  }),
+  /** The tip of one ref the machine watches (POD-7677), keyed by repository and ref. */
+  gitRefTip: machineReportKind({
+    kind: 'gitRefTip',
+    form: 'value',
+    body: GitRefTipReport,
+    maxBytes: 8 * 1024,
   }),
 } as const satisfies Record<string, MachineReportKindSpec>
 

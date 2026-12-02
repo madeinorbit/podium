@@ -42,6 +42,7 @@ import * as dispatch from '../messages/dispatch'
 import * as feed from '../messages/feed'
 import * as files from '../messages/files'
 import * as fleetLogs from '../messages/fleet-logs'
+import * as gitWatch from '../messages/git-watch'
 import * as github from '../messages/github'
 import * as handoff from '../messages/handoff'
 import * as harness from '../messages/harness'
@@ -99,6 +100,8 @@ const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, un
   ['files', files],
   ['fleet-logs', fleetLogs],
   ['github', github],
+  // Git watching on the daemon (POD-7677): the setting value, the tip report and the probe query.
+  ['git-watch', gitWatch],
   ['handoff', handoff],
   ['harness', harness],
   ['headless', headless],

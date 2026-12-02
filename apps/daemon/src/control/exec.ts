@@ -1,8 +1,6 @@
-import { execFile } from 'node:child_process'
 import { mkdirSync, statSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { dirname } from 'node:path'
-import { promisify } from 'node:util'
 import { scanHostUsageSources, scanQuotaHistory, UsageScanCache } from '@podium/harness/inventory'
 import type { UsageBucketWire, UsageSourceWire } from '@podium/model'
 import type { QuotaHistorySampleWire } from '@podium/protocol'
@@ -13,10 +11,9 @@ import { bundleStagePath } from '../handoff-package'
 import type { HarnessManagementContext } from '../harness-management.js'
 import { resolveManagementAccount } from '../harness-management.js'
 import { repoOpCommand } from '../repo-op'
+import { execRepoOpCommand } from '../repo-op-exec'
 import { checkRepoOpRoot } from '../repo-root-check'
 import type { ControlHandlers, DaemonContext } from './context'
-
-const execFileAsync = promisify(execFile)
 
 /** Allowlisted git operations for the superagent — each op is a fixed argv. */
 async function runRepoOp(
@@ -85,24 +82,7 @@ async function runRepoOp(
     if (msg.op === 'bundleCreate' && args.out) {
       mkdirSync(dirname(args.out), { recursive: true, mode: 0o700 })
     }
-    const runArgs = cmd.bin === 'git' ? ['-C', cwd, ...cmd.argv] : cmd.argv
-    const opts =
-      cmd.bin === 'git'
-        ? {
-            // lsFiles [POD-412] is the one op whose output scales with the size
-            // of the checkout rather than with a fixed record count: ~46 bytes
-            // per path here, so the shared 1 MiB ceiling would start truncating
-            // — as an execFile ERROR, not a short read — at roughly 23k tracked
-            // files. 8 MiB carries ~180k. Past that the op fails and the picker
-            // simply offers no file rows (see `files.search`), which is the
-            // right failure: an @-menu is a convenience, never a correctness
-            // surface.
-            timeout: 120_000,
-            maxBuffer: msg.op === 'lsFiles' ? 8 * 1024 * 1024 : 1024 * 1024,
-            ...(msg.op === 'clone' ? { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } } : {}),
-          }
-        : { cwd, timeout: 120_000, maxBuffer: 1024 * 1024 }
-    const { stdout, stderr } = await execFileAsync(cmd.bin, runArgs, opts)
+    const { stdout, stderr } = await execRepoOpCommand(msg.op, cmd, cwd)
     ctx.send({
       type: 'repoOpResult',
       requestId: msg.requestId,
