@@ -701,6 +701,17 @@ try {
   await writeFile(`${output}.json`, `${JSON.stringify(report, null, 2)}\n`)
   console.log(JSON.stringify(report, null, 2))
   if (viewerUi) {
+    const wide = await viewerBrowser.newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      const probe = videoViewer.split('<script>')[1]?.split('</script>')[0]
+      if (!probe) throw new Error('No media status probe')
+      await wide.addInitScript(probe)
+      await wide.goto(ui?.url ?? String(server.url))
+      await wide.getByTestId('concertmaster-desktop-expand').click()
+      await wide.waitForFunction('window.mediaLive === true')
+      await wide.waitForTimeout(1000)
+      await wide.screenshot({ path: `${output}-desktop.png` })
+    } finally { await wide.close(); await page.bringToFront() }
     await page.getByTestId('concertmaster-desktop-handback').click()
     await page.getByTestId('concertmaster-desktop-overlay').waitFor({ state: 'detached' })
     await page.waitForFunction('window.mediaLive === true')
