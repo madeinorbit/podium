@@ -477,6 +477,29 @@ export class SessionDaemonLifecycle {
    * sends it again, and every arm is idempotent. The report carries the exit for the runtime
    * stream as well: a `process exited` event no longer ends the row.
    */
+  /**
+   * A DAEMON REPORT'S SESSION, FROM ITS ROW (POD-7697). The server keeps nothing about a session
+   * in memory that its row does not hold: a report can reach a process that has never loaded the
+   * session (the daemon moved to it and flushes its reports before the held list is applied).
+   * When the row is this machine's and its session starting or live, the report is applied with
+   * the session made resident from the database, and held so until it is done. Any other report
+   * is judged without loading anything: a late one for a parked session stays cheap (POD-4992).
+   */
+  private async withReportedSession(
+    machineId: MachineId,
+    sessionId: SessionId,
+    apply: () => Promise<void>,
+  ): Promise<void> {
+    if (this.sessions.has(sessionId) || !this.ports.withSession || !this.ports.readSession) {
+      await apply()
+      return
+    }
+    const row = await this.ports.readSession(sessionId)
+    if (row?.machineId === machineId && (row.status === 'starting' || row.status === 'live'))
+      await this.ports.withSession(sessionId, apply)
+    else await apply()
+  }
+
   private async storeSessionEnded(
     machineId: MachineId,
     msg: Extract<SessionsDaemonFrame, { type: 'sessionEnded' }>,
@@ -535,6 +558,15 @@ export class SessionDaemonLifecycle {
    * A failure before the confirmation leaves the report on the daemon, which sends it again.
    */
   private async storeAgentState(
+    machineId: MachineId,
+    msg: Extract<SessionsDaemonFrame, { type: 'sessionAgentState' }>,
+  ): Promise<void> {
+    await this.withReportedSession(machineId, msg.sessionId, () =>
+      this.applyAgentState(machineId, msg),
+    )
+  }
+
+  private async applyAgentState(
     machineId: MachineId,
     msg: Extract<SessionsDaemonFrame, { type: 'sessionAgentState' }>,
   ): Promise<void> {
@@ -675,6 +707,15 @@ export class SessionDaemonLifecycle {
     machineId: MachineId,
     msg: Extract<SessionsDaemonFrame, { type: 'sessionObservationCheckpoint' }>,
   ): Promise<void> {
+    await this.withReportedSession(machineId, msg.sessionId, () =>
+      this.applyObservationCheckpoint(machineId, msg),
+    )
+  }
+
+  private async applyObservationCheckpoint(
+    machineId: MachineId,
+    msg: Extract<SessionsDaemonFrame, { type: 'sessionObservationCheckpoint' }>,
+  ): Promise<void> {
     const confirm = (): void =>
       this.toMachine(machineId, {
         type: 'daemonReportConfirmed',
@@ -785,6 +826,15 @@ export class SessionDaemonLifecycle {
    * and the report is confirmed, since sending it again cannot change the answer.
    */
   private async applyProviderRebound(
+    machineId: MachineId,
+    msg: Extract<SessionsDaemonFrame, { type: 'sessionProviderRebound' }>,
+  ): Promise<void> {
+    await this.withReportedSession(machineId, msg.sessionId, () =>
+      this.applyProviderReboundHeld(machineId, msg),
+    )
+  }
+
+  private async applyProviderReboundHeld(
     machineId: MachineId,
     msg: Extract<SessionsDaemonFrame, { type: 'sessionProviderRebound' }>,
   ): Promise<void> {

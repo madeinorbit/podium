@@ -246,3 +246,95 @@ test.each([
     await cluster.close()
   }
 }, 120_000)
+
+test.each([
+  'sqlite',
+  'pg',
+] as const)('%s: reports that reach a process before its held list is applied are stored from the row', async (engine) => {
+  // A real daemon flushes its report outbox right after it connects, before the server has
+  // applied the held list. The process it reached has never loaded the session: the state value
+  // and the checkpoint copy are applied from the session's row there, not confirmed and dropped.
+  const cluster = await startCoreTestCluster(engine)
+  try {
+    const holder = cluster.size - 1
+    const daemon = await cluster.enrollDaemon(0)
+    let socket = await cluster.connectDaemon(holder, daemon, CAPS)
+    let link = daemonOn(socket)
+    link.send({
+      type: 'inventoryReport',
+      machineId: daemon.machineId,
+      inventory: fixtureInventory(),
+    } as DaemonMessage)
+    link.send({
+      type: 'machineSessionsHeld',
+      requestId: (await link.waitFor(isHeldRequest)).requestId,
+      sessions: [],
+      otherDurableLabels: [],
+    })
+    let created: { sessionId: string } | undefined
+    const createBy = Date.now() + 15_000
+    while (!created) {
+      try {
+        created = (await cluster.session(holder, {
+          op: 'create',
+          machineId: daemon.machineId,
+          agentKind: 'codex',
+        })) as { sessionId: string }
+      } catch (error) {
+        if (Date.now() > createBy) throw error
+        await delay(100)
+      }
+    }
+    const { sessionId } = created
+    const spawn = await link.waitFor(isSpawn(sessionId))
+    link.send({
+      type: 'bind',
+      sessionId,
+      cmd: 'codex',
+      cwd: '/proj',
+      agentKind: 'codex',
+      geometry: { cols: 80, rows: 24 },
+    } as DaemonMessage)
+    const read = async (index: number) =>
+      (await cluster.session(index, { op: 'read', sessionId })) as StoredSession
+    // Only the holder reads before the move: the process the daemon moves to has never seen it.
+    const until = Date.now() + 10_000
+    while ((await read(holder)).status !== 'live' && Date.now() < until) await delay(50)
+    const before = await read(holder)
+    expect(before.status).toBe('live')
+    const generation = spawn.observationGeneration ?? before.lease?.observationGeneration
+    if (generation === undefined) throw new Error('no observer generation')
+
+    await cluster.kill(holder)
+    socket.terminate()
+    if (engine === 'sqlite') await cluster.start(holder)
+    const next = engine === 'sqlite' ? holder : 0
+    socket = await cluster.connectDaemon(next, daemon, CAPS)
+    link = daemonOn(socket)
+    // The held list is asked for and left unanswered: the reports go first.
+    await link.waitFor(isHeldRequest)
+    link.send({ type: 'sessionAgentState', deliveryId: 'early-state', sessionId, state: working })
+    const checkpoint = checkpointFor(sessionId, generation)
+    link.send({
+      type: 'sessionObservationCheckpoint',
+      deliveryId: 'early-checkpoint',
+      sessionId,
+      provider: 'codex',
+      providerSessionId: 'thread-1',
+      bindingVersion: 1,
+      observerGeneration: generation,
+      checkpoint,
+      outcome: 'snapshot_applied',
+    } as DaemonMessage)
+    await link.waitFor(isConfirm('early-state'))
+    await link.waitFor(isConfirm('early-checkpoint'))
+    expect(await read(next)).toMatchObject({
+      agentState: working,
+      workingMsTotal: 61_000,
+      lease: { checkpoint },
+    })
+    socket.terminate()
+  } finally {
+    await cluster.close()
+  }
+}, 120_000)
