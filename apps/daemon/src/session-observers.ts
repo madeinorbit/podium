@@ -61,6 +61,7 @@ import type { ObservationCheckpointStore, StoredObservationLease } from './db'
 import { createGitCapture } from './git-capture'
 import { countTail, timeTask } from './loop-attribution'
 import type { SessionBinding } from './session-binding'
+import type { SessionTitles } from './session-titles'
 import {
   createTerminalScreenObserver,
   type TerminalScreenObserver,
@@ -166,6 +167,9 @@ export interface SessionObserversDeps {
   /** Type into this session's terminal, as a person at its keyboard would. Omitted
    *  = the daemon cannot, and a stopped prompt Claude put back stays there. */
   writeInput?: (sessionId: SessionId, bytes: string) => void
+  /** Every title a session's terminal sets, from both sources (POD-7671): filtered and
+   *  reported only when the stable title changed. Omitted (tests): titles are dropped. */
+  titles?: SessionTitles
 }
 
 /** The reattach message's recorded-path evidence; spawns don't carry one. */
@@ -261,6 +265,10 @@ function isExactFencedCheckpointReplay(
  */
 export function createSessionObservers(deps: SessionObserversDeps) {
   const { send } = deps
+  // Both title sources, the PTY's title sequence and the observer's reading, go through the one
+  // filter and the one `sessionTitle` value (POD-7671).
+  const titleSeen: SessionTitles['seen'] = (sessionId, agentKind, title, source) =>
+    deps.titles?.seen(sessionId, agentKind, title, source)
   // Git attribution capture [POD-98]: brackets shell tool calls with HEAD reads.
   const gitCapture = createGitCapture({ send })
   const adapterForKind = deps.harnessAdapterFor ?? harnessAdapterFor
@@ -1739,7 +1747,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
           ...(confidence ? { confidence } : {}),
         })
       },
-      onTitle: (title) => send({ type: 'title', sessionId, title, source: 'native' }),
+      onTitle: (title) => titleSeen(sessionId, adapter.kind, title, 'native'),
       onStateEvents: (events) => {
         if (trackers.get(sessionId) === tracker) applyAgentStateEvents(sessionId, events)
       },
@@ -2481,6 +2489,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     readInput,
     onInterruptRequested,
     recordInputOrigin,
+    titleSeen,
     clearSession,
     stopAllTails,
     disposeObservers,

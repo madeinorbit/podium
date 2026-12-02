@@ -9,6 +9,8 @@
  * - `sessionObservationCheckpoint`: the `observation_checkpoints` rows that hold a checkpoint,
  *   reported again as `snapshot_applied` (stored, with no terminal candidate).
  * The machine command result's report takes the command's row with it once the server saved it.
+ * `sessionTitle` (POD-7671) keeps its current values in the generic table: an unchanged title
+ * (its source aside) stores nothing.
  */
 import { MACHINE_REPORT_KINDS, type MachineReportBody } from '@podium/protocol/daemon'
 import { connectionOf, type DaemonDatabase } from './connection'
@@ -30,6 +32,7 @@ export interface DaemonReportKinds {
   readonly sessionEnded: ReportEvent<MachineReportBody<'sessionEnded'>>
   readonly machineCommandStarted: ReportEvent<MachineReportBody<'machineCommandStarted'>>
   readonly machineCommandResult: ReportEvent<MachineReportBody<'machineCommandResult'>>
+  readonly sessionTitle: ReportValue<MachineReportBody<'sessionTitle'>>
 }
 
 /** A database's machine report store with this daemon's kinds declared on it. */
@@ -130,6 +133,12 @@ function declareDaemonReportKinds(
       onSaved: (body) => {
         deleteEndedCommand.run(body.id)
       },
+    }),
+    // The stable title, cut and filtered by `session-titles.ts`. The same title seen by the
+    // other source is no change.
+    sessionTitle: store.value(kinds.sessionTitle, {
+      key: (body) => body.sessionId,
+      equals: (a, b) => a.title === b.title,
     }),
   }
 }

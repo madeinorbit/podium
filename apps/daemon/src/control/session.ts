@@ -644,13 +644,9 @@ export function wireBridge(
       // Codex sets its OSC title to the cwd basename (+ a spinner glyph that churns at
       // frame-rate), which would clobber the real title the codex observer derives
       // (capabilities.oscTitle: false). Every other harness sets a meaningful OSC
-      // title, so forward it for them.
-      ...((harnessCapabilitiesFor(agentKind)?.oscTitle ?? true)
-        ? {
-            onTitle: (title: string) =>
-              ctx.send({ type: 'title', sessionId, title, source: 'osc' }),
-          }
-        : {}),
+      // title. The one title filter decides (POD-7671): it drops the former, and
+      // reports the latter only when its stable title changed.
+      onTitle: (title: string) => ctx.observers.titleSeen(sessionId, agentKind, title, 'osc'),
       onExit: (code) => {
         // Drop the surface through the entry, which parks it and clears the
         // slot only if it is still this one: a Terminal that lost the slot

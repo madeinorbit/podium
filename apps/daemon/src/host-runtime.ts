@@ -236,6 +236,7 @@ import { createSessionObservers } from './session-observers'
 import { launchFoldersFor, podiumGrantsFor } from './session-posture'
 import { storedSessionPosture, useSessionPostureRecords } from './session-posture-store'
 import { sessionModelSize, terminalScreenFor, trackSessionOutput } from './session-screens'
+import { createSessionTitles, type SessionTitlesDeps } from './session-titles'
 import { sweepUploads, UPLOADS_GC_INTERVAL_MS } from './session-uploads'
 import { ShippingExecutionPlane } from './shipping/executor'
 import { writeHeadedInput } from './terminal/headed-input.js'
@@ -422,6 +423,8 @@ export async function createDaemonHostRuntime(args: {
   machineReports?: MachineReportSender
   /** The observer checkpoints in the daemon database (POD-7682). */
   observationCheckpoints?: ObservationCheckpointStore
+  /** The `sessionTitle` report kind (POD-7671). Absent (tests): titles are not reported. */
+  sessionTitleReport?: SessionTitlesDeps['report']
   /** The sessions this daemon holds (POD-7684). */
   heldSessionStore?: HeldSessionStore
   /**
@@ -856,9 +859,16 @@ export async function createDaemonHostRuntime(args: {
   // always runs after it. The session's one TerminalScreen model is created on
   // first use here, so production observers never construct a second emulator.
   let daemonCtx: DaemonContext | undefined
+  // POD-7671: every terminal title, filtered and reported only when it changed, and handed to
+  // the terminal driver in process.
+  const titles = createSessionTitles({
+    report: args.sessionTitleReport,
+    observe: (observation) => terminalRuntime?.observe(observation),
+  })
   const observers = createSessionObservers({
     sessionBinding,
     send,
+    titles,
     homeDir,
     // The session child's account (POD-6536): the credential home and the
     // settled command env, through the adapter's roots rule.

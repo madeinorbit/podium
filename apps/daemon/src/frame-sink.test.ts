@@ -156,7 +156,7 @@ describe('the daemon outbound frame sink', () => {
     expect(() => sink(agentState('idle'))).not.toThrow()
     expect(upstream).not.toHaveBeenCalled()
     expect(() =>
-      sink({ type: 'title', sessionId: SESSION, title: 'x' } as DaemonMessage),
+      sink({ type: 'agentColor', sessionId: SESSION, color: 'blue' } as DaemonMessage),
     ).not.toThrow()
     expect(upstream).toHaveBeenCalledTimes(1)
   })
@@ -241,13 +241,13 @@ describe('the daemon outbound frame sink', () => {
 
     sink({ type: 'runtimeEvent', sessionId: SESSION, event: {} } as unknown as DaemonMessage)
     sink({ type: 'runtimeFineEvent', sessionId: SESSION, event: {} } as unknown as DaemonMessage)
-    const title = { type: 'title', sessionId: SESSION, title: 'Named' } as DaemonMessage
-    sink(title)
+    const color = { type: 'agentColor', sessionId: SESSION, color: 'blue' } as DaemonMessage
+    sink(color)
 
     // The driver emits its own `runtimeEvent` frames THROUGH this sink, so
     // observing them here would be a loop. Everything else is fair game.
     expect(observe).toHaveBeenCalledTimes(1)
-    expect(observe).toHaveBeenCalledWith(title)
+    expect(observe).toHaveBeenCalledWith(color)
     expect(upstream).toHaveBeenCalledTimes(3)
   })
 })
