@@ -29,6 +29,7 @@ if (process.env.PODIUM_LOG_LEVEL === 'debug') {
 const linkMbit = Number(process.env.DESKTOP_MEASURE_MBIT ?? 0)
 const linkLatency = Number(process.env.DESKTOP_MEASURE_LATENCY_MS ?? 0)
 const warmupSeconds = Number(process.env.DESKTOP_MEASURE_WARMUP_SECONDS ?? 5)
+const idleSettleSeconds = Number(process.env.DESKTOP_MEASURE_IDLE_SETTLE_SECONDS ?? 35)
 const phone = process.env.DESKTOP_MEASURE_PHONE === '1'
 
 const duration = Number(process.env.DESKTOP_MEASURE_SECONDS ?? 12)
@@ -52,7 +53,8 @@ async function pull(){if(pulling)return;pulling=true;try{while(want){want=false;
 const ws=new WebSocket(location.origin.replace('http','ws')+'/frames');ws.onmessage=()=>{want=true;pull()};c.onpointerdown=()=>fetch('/input',{method:'POST'});
 </script>`
 const videoViewer = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;background:#111}iframe{display:block;width:100%;height:auto;aspect-ratio:1280/800;border:0;pointer-events:none}</style><iframe src="/desktop-stream/session/${sessionId}/"></iframe><script>
-const probe=document.createElement('canvas');probe.width=360;probe.height=24;const x=probe.getContext('2d',{willReadFrequently:true});window.samples=[];window.shown=0;window.clickVisible=false;let last;
+const probe=document.createElement('canvas');probe.width=360;probe.height=24;const x=probe.getContext('2d',{willReadFrequently:true});window.samples=[];window.shown=0;window.clickVisible=false;window.mediaLive=false;let last;
+window.addEventListener('message',e=>{if(e.source===document.querySelector('iframe').contentWindow&&e.origin===location.origin&&e.data?.type==='podium-desktop-stream'&&typeof e.data.live==='boolean')window.mediaLive=e.data.live});
 function sample(){try{const d=document.querySelector('iframe').contentDocument;const surface=Array.from(d.querySelectorAll('video')).find(v=>v.readyState>=2&&v.videoWidth>=1000)||Array.from(d.querySelectorAll('canvas')).find(c=>c.width>=1000&&c.height>=700);if(surface){x.drawImage(surface,16,16,360,24,0,0,360,24);let stamp=0;for(let i=0;i<24;i++)if(x.getImageData(6+i*12,10,1,1).data[0]>128)stamp|=1<<i;window.clickVisible=x.getImageData(334,10,1,1).data[0]>200;if(stamp!==last){last=stamp;const age=((Date.now()&0xffffff)-stamp+0x1000000)%0x1000000;if(age<60000){window.samples.push(age);window.shown++}}}}catch{}requestAnimationFrame(sample)}sample();
 </script>`
 const manager = new DesktopManager({
@@ -295,6 +297,7 @@ try {
   stopWatching = manager.watch(sessionId)
   await page.waitForFunction('window.shown > 3')
   if (mode === 'video') {
+    await page.waitForFunction('window.mediaLive === true')
     // Send the engine's real input protocol through the authenticated media
     // path. The stream may own encoder feedback, but must never drive X11.
     const raw = new WebSocket(
@@ -417,7 +420,7 @@ try {
   measuring = false
   const refinementMbitS = ((viewerBytes - idleStart) * 8) / 3 / 1e6
   // Measure a settled screen separately from the encoder's text refinement.
-  await page.waitForTimeout(12_000)
+  await page.waitForTimeout(Math.max(0, idleSettleSeconds - 8) * 1000)
   const settledStart = viewerBytes
   measuring = true
   await page.waitForTimeout(3000)
@@ -504,6 +507,7 @@ try {
     reconnectMs,
     refinementMbitS,
     idleMbitS,
+    idleSettleSeconds,
     restingTextPsnrDb: textPsnr,
     daemonRelayCpuPercent: ((own.user + own.system) / 1e6 / cpuWindow) * 100,
     encoderCpuPercent: ((cpuFinal.encoder - cpu.encoder) / cpuWindow) * 100,
