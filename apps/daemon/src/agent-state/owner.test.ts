@@ -1,0 +1,415 @@
+/**
+ * THE ONE OWNER OF A SESSION'S AGENT STATE, ON A REAL DAEMON DATABASE (POD-7682).
+ *
+ * Every family's state reaches the daemon as runtime events through the frame sink: a driver-run
+ * agent publishes its own state changes, and the terminal driver publishes what the observers
+ * read, a causal observation (hooks and transcript) or a reading of the screen, as a snapshot.
+ * Here each family's stream passes the real sink into the real owner over a real daemon
+ * database, and the daemon's link is modelled the way the daemon has it: a runtime event that
+ * leaves the sink is stored in the runtime event outbox, and a report is sent only while the
+ * link is up. What must hold:
+ * - each family reaches the owner, which stores the state and its one `sessionAgentState` value;
+ * - no state change event leaves the sink, so none is stored in the outbox or sent;
+ * - with the link down, one state report waits per session and every turn event waits, in order;
+ * - the working time total carries over a daemon restart and a resume and never goes back, and a
+ *   session with no stored state starts from the total of the spawn or reattach message.
+ */
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { stateEventForObservation, turnEventForObservation } from '@podium/harness/driver/host'
+import { type AgentRuntimeState, asSessionId, type SessionId } from '@podium/model'
+import type { AgentObservation } from '@podium/protocol'
+import type { DaemonMessage, RuntimeEvent } from '@podium/protocol/daemon'
+import { afterEach, describe, expect, it } from 'vitest'
+import { openAgentStateStore, type ReportStore, SESSION_AGENT_STATE } from '../db'
+import {
+  closeTestReportStore,
+  releaseTestReportStores,
+  testReportStore,
+} from '../fixtures/report-store'
+import { createFrameSink } from '../frame-sink'
+import { createRuntimeEventOutbox } from '../runtime-event-outbox'
+import { createAgentStateOwner } from './owner'
+
+const T0 = Date.parse('2026-12-01T10:00:00.000Z')
+const at = (seconds: number) => new Date(T0 + seconds * 1000).toISOString()
+
+const dirs: string[] = []
+afterEach(() => {
+  releaseTestReportStores()
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'podium-agent-state-owner-'))
+  dirs.push(dir)
+  return dir
+}
+
+/** A daemon's agent state path over the database in `dir`; a second call on `dir` is a restart. */
+function daemonAt(dir: string, nowSeconds = 0) {
+  const reports: ReportStore = testReportStore(dir)
+  const outbox = createRuntimeEventOutbox(reports)
+  const sent: DaemonMessage[] = []
+  let linked = false
+  const owner = createAgentStateOwner({
+    store: openAgentStateStore(reports.db, reports),
+    report: (message) => {
+      if (linked) sent.push(message)
+    },
+    now: () => T0 + nowSeconds * 1000,
+  })
+  const sink = createFrameSink({
+    upstream: (message) => {
+      if (message.type === 'runtimeEvent') outbox.enqueue({ ...message, deliveryId: randomUUID() })
+      if (linked) sent.push(message)
+    },
+    runtime: () => undefined,
+    context: () => undefined,
+    agentState: () => owner,
+  })
+  return {
+    reports,
+    outbox,
+    owner,
+    sink,
+    sent,
+    link(up: boolean) {
+      linked = up
+    },
+    /** The `sessionAgentState` reports waiting in the database, in send order. */
+    waiting(sessionId: SessionId) {
+      return reports
+        .listOf([SESSION_AGENT_STATE])
+        .map(
+          (report) =>
+            JSON.parse(report.body) as Extract<DaemonMessage, { type: 'sessionAgentState' }>,
+        )
+        .filter((report) => report.sessionId === sessionId)
+    },
+    close() {
+      closeTestReportStore(reports)
+    },
+  }
+}
+
+let seq = 0
+function event(
+  body: Record<string, unknown>,
+  turnEpoch: number,
+  when: string,
+  opts: { generation?: number; provenance?: 'live' | 'bootstrap' } = {},
+): RuntimeEvent {
+  return {
+    ...body,
+    at: when,
+    provenance: opts.provenance ?? 'live',
+    observerGeneration: opts.generation ?? 1,
+    turnEpoch,
+    cursor: { segmentId: 'segment', components: { seq: ++seq } },
+  } as unknown as RuntimeEvent
+}
+
+const frame = (sessionId: SessionId, ev: RuntimeEvent): DaemonMessage =>
+  ({ type: 'runtimeEvent', sessionId, event: ev }) as DaemonMessage
+
+const turnStarted = (epoch: number, when: string, generation = 1) =>
+  event({ t: 'turn', ev: { ev: 'started', turnEpoch: epoch, origin: 'human' } }, epoch, when, {
+    generation,
+  })
+const turnCompleted = (epoch: number, when: string, generation = 1) =>
+  event({ t: 'turn', ev: { ev: 'completed', turnEpoch: epoch, verdict: 'done' } }, epoch, when, {
+    generation,
+  })
+const stateChange = (
+  change: Record<string, unknown>,
+  epoch: number,
+  when: string,
+  generation = 1,
+) => event({ t: 'state', change }, epoch, when, { generation })
+
+/** The JSON a stored state reads back as. */
+const stored = (state: AgentRuntimeState) => JSON.parse(JSON.stringify(state)) as AgentRuntimeState
+
+/** One causal observation of Claude, as the observer hands it to the terminal driver. */
+function observation(
+  sessionId: SessionId,
+  partial: Partial<AgentObservation> & Pick<AgentObservation, 'state' | 'transitionKind'>,
+): AgentObservation {
+  return {
+    podiumSessionId: sessionId,
+    provider: 'claude-code',
+    providerSessionId: 'native-1',
+    bindingVersion: 1,
+    providerTurnId: null,
+    providerPromptId: null,
+    observerGeneration: 1,
+    providerCursor: { segmentId: 'transcript', components: { transcript: ++seq } },
+    providerAt: null,
+    receivedAt: partial.state.since,
+    sourceEventKind: 'hook',
+    provenance: 'live',
+    inputOrigin: 'human',
+    turnEpoch: 1,
+    priorPhase: 'idle',
+    nextPhase: partial.state.phase,
+    transitionId: `t-${seq}`,
+    ...partial,
+  }
+}
+
+/** What the terminal driver publishes for an accepted causal observation: its turn event, then
+ *  the observer's reading as a snapshot (`turnEventForObservation`, `stateEventForObservation`). */
+function terminalEvents(obs: AgentObservation): RuntimeEvent[] {
+  const turn = turnEventForObservation(obs)
+  const snapshot = stateEventForObservation(obs)
+  return [
+    ...(turn ? [event(turn as Record<string, unknown>, obs.turnEpoch, snapshot.at)] : []),
+    stateChange(
+      { kind: 'state_snapshot', state: snapshot.state, at: snapshot.at },
+      obs.turnEpoch,
+      snapshot.at,
+    ),
+  ]
+}
+
+describe('every agent family reaches the one owner', () => {
+  it('a driver-run agent, a causal terminal agent and a screen-read terminal agent each produce sessionAgentState values and no other state message', () => {
+    const d = daemonAt(tempDir())
+    d.link(true)
+
+    // A driver-run agent (the SDK and server drivers) publishes each change of its own.
+    const sdk = asSessionId('driver-run')
+    d.sink(frame(sdk, turnStarted(1, at(0))))
+    d.sink(frame(sdk, stateChange({ kind: 'prompt_submitted' }, 1, at(0))))
+    d.sink(frame(sdk, stateChange({ kind: 'activity' }, 1, at(4))))
+    d.sink(
+      frame(sdk, stateChange({ kind: 'turn_completed', verdict: { kind: 'done' } }, 1, at(10))),
+    )
+    d.sink(frame(sdk, turnCompleted(1, at(10))))
+    expect(d.owner.current(sdk)).toMatchObject({
+      phase: 'idle',
+      idle: { kind: 'done' },
+      workingMsTotal: 10_000,
+    })
+
+    // A terminal agent of a causal provider: the observer's reading reaches the owner unchanged.
+    const causal = asSessionId('terminal-causal')
+    const readings: AgentRuntimeState[] = [
+      { phase: 'working', since: at(20), nativeSubagentCount: 1, turnStartedAt: at(20) },
+      {
+        phase: 'needs_user',
+        since: at(25),
+        nativeSubagentCount: 1,
+        need: { kind: 'question', summary: 'Which branch?' },
+        turnStartedAt: at(20),
+      },
+      {
+        phase: 'idle',
+        since: at(30),
+        nativeSubagentCount: 0,
+        idle: { kind: 'done' },
+        turnStartedAt: at(20),
+      },
+    ]
+    const kinds = ['turn_opened', 'activity', 'turn_terminal'] as const
+    readings.forEach((state, i) => {
+      const obs = observation(causal, { state, transitionKind: kinds[i]! })
+      for (const ev of terminalEvents(obs)) d.sink(frame(causal, ev))
+      // The owner's stored state is the reading the observer handed the driver.
+      expect(d.owner.current(causal)).toMatchObject(stored(state))
+    })
+
+    // A terminal agent whose state is read from its screen: the driver publishes each reading
+    // as a snapshot.
+    const screen = asSessionId('terminal-screen')
+    const screenReadings: AgentRuntimeState[] = [
+      { phase: 'idle', since: at(40), nativeSubagentCount: 0 },
+      { phase: 'working', since: at(41), nativeSubagentCount: 0 },
+      { phase: 'idle', since: at(47), nativeSubagentCount: 0, idle: { kind: 'done' } },
+    ]
+    for (const state of screenReadings) {
+      d.sink(
+        frame(
+          screen,
+          stateChange({ kind: 'state_snapshot', state, at: state.since }, 0, state.since),
+        ),
+      )
+      expect(d.owner.current(screen)).toMatchObject(stored(state))
+    }
+
+    for (const sessionId of [sdk, causal, screen]) {
+      const mine = d.sent.filter((m) => 'sessionId' in m && m.sessionId === sessionId)
+      const reports = mine.filter((m) => m.type === 'sessionAgentState')
+      expect(reports.length).toBeGreaterThan(0)
+      // The last value sent is the stored state, whole.
+      expect(reports.at(-1)).toMatchObject({ state: stored(d.owner.current(sessionId)!) })
+      // Nothing else about the state left: no state event and no old `agentState` message.
+      expect(
+        mine.filter(
+          (m) =>
+            (m.type as string) === 'agentState' ||
+            (m.type === 'runtimeEvent' && m.event.t === 'state'),
+        ),
+      ).toEqual([])
+    }
+  })
+})
+
+describe('the state stays on the machine', () => {
+  it('stores no state change event in the outbox and sends none; turn events are untouched', () => {
+    const d = daemonAt(tempDir())
+    d.link(true)
+    const id = asSessionId('outbox')
+    d.sink(frame(id, turnStarted(1, at(0))))
+    d.sink(frame(id, stateChange({ kind: 'prompt_submitted' }, 1, at(0))))
+    d.sink(frame(id, stateChange({ kind: 'turn_completed' }, 1, at(3))))
+    d.sink(frame(id, turnCompleted(1, at(3))))
+
+    const outboxed = d.outbox.pending().map((m) => m.event.t)
+    expect(outboxed).toEqual(['turn', 'turn'])
+    expect(d.sent.filter((m) => m.type === 'runtimeEvent').map((m) => m.event.t)).toEqual([
+      'turn',
+      'turn',
+    ])
+  })
+})
+
+describe('with the link down', () => {
+  it('keeps one state report per session, the last, and every turn event in order', () => {
+    const d = daemonAt(tempDir())
+    const id = asSessionId('offline')
+    for (const epoch of [1, 2, 3]) {
+      const t = epoch * 100
+      d.sink(frame(id, turnStarted(epoch, at(t))))
+      d.sink(frame(id, stateChange({ kind: 'prompt_submitted' }, epoch, at(t))))
+      d.sink(
+        frame(
+          id,
+          stateChange({ kind: 'needs_user', need: 'question', summary: 'Go?' }, epoch, at(t + 5)),
+        ),
+      )
+      d.sink(frame(id, stateChange({ kind: 'activity' }, epoch, at(t + 6))))
+      d.sink(frame(id, stateChange({ kind: 'turn_completed' }, epoch, at(t + 10))))
+      d.sink(frame(id, turnCompleted(epoch, at(t + 10))))
+    }
+    expect(d.sent).toEqual([])
+    const waiting = d.waiting(id)
+    expect(waiting).toHaveLength(1)
+    expect(waiting[0]!.state).toEqual(stored(d.owner.current(id)!))
+    expect(waiting[0]!.state).toMatchObject({ phase: 'idle', idle: { kind: 'done' } })
+    expect(
+      d.outbox.pending().map((m) => {
+        const ev = m.event as Extract<RuntimeEvent, { t: 'turn' }>
+        return `${ev.ev.ev}:${ev.turnEpoch}`
+      }),
+    ).toEqual(['started:1', 'completed:1', 'started:2', 'completed:2', 'started:3', 'completed:3'])
+  })
+})
+
+describe('working time', () => {
+  it('carries over a daemon restart and a resume, and never goes back', () => {
+    const dir = tempDir()
+    const id = asSessionId('timed')
+    const first = daemonAt(dir)
+    first.sink(frame(id, turnStarted(1, at(0))))
+    first.sink(frame(id, stateChange({ kind: 'prompt_submitted' }, 1, at(0))))
+    first.sink(frame(id, stateChange({ kind: 'turn_completed' }, 1, at(30))))
+    first.sink(frame(id, turnCompleted(1, at(30))))
+    expect(first.owner.current(id)?.workingMsTotal).toBe(30_000)
+    first.close()
+
+    // A restart: the fold continues from the stored state, under the reattach's new generation.
+    const second = daemonAt(dir, 130)
+    second.owner.onReattach(id, 5_000)
+    second.sink(frame(id, turnStarted(2, at(100), 2)))
+    second.sink(frame(id, stateChange({ kind: 'prompt_submitted' }, 2, at(100), 2)))
+    second.sink(frame(id, stateChange({ kind: 'needs_user', need: 'question' }, 2, at(120), 2)))
+    const beforeResume = second.owner.current(id)
+    expect(beforeResume).toMatchObject({ phase: 'needs_user', turnStartedAt: at(100) })
+    expect(beforeResume?.workingMsTotal).toBe(50_000)
+
+    // A resume in the middle of that turn replaces the process: the total and the turn marker
+    // carry over, and the rest is rebuilt by the reducer's rules (`carryAcrossRebuild`).
+    second.owner.onSpawn(id, 1_000)
+    const resumed = second.owner.current(id)
+    expect(resumed).toMatchObject({
+      phase: 'unknown',
+      workingMsTotal: 50_000,
+      turnStartedAt: at(100),
+    })
+    // The value a resume stores is reported, like every change.
+    expect(second.waiting(id).at(-1)?.state).toEqual(stored(resumed!))
+
+    // The new process goes on with the turn; the total only grows.
+    second.sink(frame(id, stateChange({ kind: 'prompt_submitted' }, 0, at(200), 3)))
+    second.sink(frame(id, stateChange({ kind: 'turn_completed' }, 0, at(205), 3)))
+    expect(second.owner.current(id)).toMatchObject({ phase: 'idle', workingMsTotal: 55_000 })
+    second.close()
+
+    // And across one more restart the stored total is where the fold starts again.
+    const third = daemonAt(dir, 300)
+    third.owner.onReattach(id, 0)
+    third.sink(frame(id, stateChange({ kind: 'prompt_submitted' }, 0, at(300), 4)))
+    third.sink(frame(id, stateChange({ kind: 'turn_completed' }, 0, at(301), 4)))
+    expect(third.owner.current(id)?.workingMsTotal).toBe(56_000)
+  })
+
+  it('starts a session with no stored state from the total of its spawn or reattach message', () => {
+    const d = daemonAt(tempDir())
+    const spawned = asSessionId('spawned-elsewhere')
+    d.owner.onSpawn(spawned, 42_000)
+    d.sink(frame(spawned, turnStarted(1, at(0))))
+    d.sink(frame(spawned, stateChange({ kind: 'prompt_submitted' }, 1, at(0))))
+    d.sink(frame(spawned, stateChange({ kind: 'turn_completed' }, 1, at(8))))
+    expect(d.owner.current(spawned)?.workingMsTotal).toBe(50_000)
+
+    const reattached = asSessionId('reattached-new-database')
+    d.owner.onReattach(reattached, 7_000)
+    d.sink(frame(reattached, stateChange({ kind: 'prompt_submitted' }, 0, at(0))))
+    d.sink(frame(reattached, stateChange({ kind: 'turn_completed' }, 0, at(3))))
+    expect(d.owner.current(reattached)?.workingMsTotal).toBe(10_000)
+
+    // A stored state wins over the message's total: the server never adds to it.
+    d.owner.onReattach(spawned, 1)
+    d.sink(frame(spawned, stateChange({ kind: 'activity' }, 1, at(9), 2)))
+    expect(d.owner.current(spawned)?.workingMsTotal).toBeGreaterThanOrEqual(50_000)
+  })
+
+  it('stores and reports nothing for a change that leaves the state equal', () => {
+    const d = daemonAt(tempDir())
+    const id = asSessionId('equal')
+    d.sink(
+      frame(
+        id,
+        stateChange(
+          {
+            kind: 'state_snapshot',
+            state: { phase: 'idle', since: at(0), nativeSubagentCount: 0 },
+          },
+          0,
+          at(0),
+        ),
+      ),
+    )
+    const first = d.waiting(id)
+    expect(first).toHaveLength(1)
+    d.sink(
+      frame(
+        id,
+        stateChange(
+          {
+            kind: 'state_snapshot',
+            state: { phase: 'idle', since: at(0), nativeSubagentCount: 0 },
+          },
+          0,
+          at(0),
+        ),
+      ),
+    )
+    // The same waiting report, not a replacement under a new delivery id.
+    expect(d.waiting(id).map((r) => r.deliveryId)).toEqual(first.map((r) => r.deliveryId))
+  })
+})
