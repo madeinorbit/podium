@@ -297,7 +297,9 @@ try {
   stopWatching = manager.watch(sessionId)
   await page.waitForFunction('window.shown > 3')
   if (mode === 'video') {
-    await page.waitForFunction('window.mediaLive === true')
+    await page.waitForFunction('window.mediaLive === true').catch(() => {
+      throw new Error('The embedded media client did not report a live video pipeline')
+    })
     // Send the engine's real input protocol through the authenticated media
     // path. The stream may own encoder feedback, but must never drive X11.
     const raw = new WebSocket(
@@ -383,7 +385,10 @@ try {
     await sourcePage.waitForFunction(
       (text) => (document.getElementById('phone-input') as HTMLTextAreaElement)?.value === text,
       text,
-    )
+    ).catch(async () => {
+      const actual = await sourcePage.evaluate("document.getElementById('phone-input')?.value")
+      throw new Error(`Phone text did not reach the source browser: ${JSON.stringify(actual)}`)
+    })
     await sourcePage.evaluate("document.getElementById('phone-input').remove()")
   }
   const clicked =

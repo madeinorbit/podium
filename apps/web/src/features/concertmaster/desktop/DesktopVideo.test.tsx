@@ -1,9 +1,17 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Window as HappyWindow } from 'happy-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DesktopVideo } from './DesktopVideo'
 
+const settings = (window as unknown as HappyWindow).happyDOM.settings
+let loadFrames = settings.disableIframePageLoading
+beforeEach(() => {
+  loadFrames = settings.disableIframePageLoading
+  settings.disableIframePageLoading = true
+})
 afterEach(() => {
   cleanup()
+  settings.disableIframePageLoading = loadFrames
   vi.useRealTimers()
 })
 
