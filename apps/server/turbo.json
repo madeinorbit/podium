@@ -1224,6 +1224,7 @@
         "src/test-support/conversation-store-slice.ts",
         "src/test-support/credential-storage-rows.ts",
         "src/test-support/customer-upgrade-database.ts",
+        "src/test-support/daemon-agent-state.ts",
         "src/test-support/drained-repository.ts",
         "src/test-support/event-store-slice.ts",
         "src/test-support/features.ts",
