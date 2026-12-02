@@ -126,7 +126,6 @@ import { AutomationsService } from './modules/automations/service'
 import { EventBus, type EventMap } from './modules/bus'
 import { CheckoutsService } from './modules/checkouts/service'
 import { ConcertmasterAttention } from './modules/concertmaster/attention'
-import { CONCERTMASTER_RULES } from './modules/concertmaster/briefing'
 import { DeliveredMessageWatch } from './modules/concertmaster/delivered'
 import { MurmurLabelTopic } from './modules/concertmaster/labels/murmur-labels'
 import { makeConcertmasterFeedCapture } from './modules/concertmaster/records'
@@ -3806,6 +3805,14 @@ export class SessionRegistry {
       send: async (writer, from, input) => await messagesSvc.send(writer, from, input),
       message: async (id) => await messagesSvc.message(id),
       asked: async (sessionId, ask) => await concertmasterAttention.asked(sessionId, ask),
+      // Its person's zone (POD-7719): the owner's own preference row, never the
+      // instance blob's (an instance has no time zone of its own).
+      timeZone: async (sessionId) => {
+        const owner = (await this.store.sessions.getSession(sessionId))?.ownerUserId
+        if (!owner) return undefined
+        const zone = await this.store.settings.preferenceFor(asUserId(owner), 'timeZone')
+        return typeof zone === 'string' ? zone : undefined
+      },
     })
     // A Concertmaster raises its person's attention (POD-7536) through the one
     // attention path: an ask opened, and a turn that ended with a say.
@@ -4168,8 +4175,10 @@ export class SessionRegistry {
     // mark itself briefs the running agent, and `prime` carries the rules too.
     sessionInstructions.register({
       source: 'podium:concertmaster',
-      prepare: async ({ sessionId }) =>
-        (await concertmaster.isConcertmaster(sessionId)) ? { content: CONCERTMASTER_RULES } : null,
+      prepare: async ({ sessionId }) => {
+        const rules = await concertmaster.rulesFor(sessionId)
+        return rules === null ? null : { content: rules }
+      },
     })
     // LAST, so it layers after the issue rules and seat text (flight deck D4):
     // the registry keeps registration order.

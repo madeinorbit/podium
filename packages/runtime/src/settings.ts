@@ -19,6 +19,7 @@ import {
   MachineIdField,
   NotificationRouting,
   NotificationSecrets,
+  PersonTimeZone,
   RoleBackend,
   type RoleName,
   Roles,
@@ -326,6 +327,8 @@ export const PodiumSettings = z.object({
   credentialDefaults: CredentialDefaults.default({}),
   /** A Concertmaster's chat: whether the murmur may use activity labels (POD-7528). */
   concertmaster: ConcertmasterPreferences.default({}),
+  /** The person's time zone, as their browser last reported it (POD-7719). */
+  timeZone: PersonTimeZone.default(''),
 })
 export type PodiumSettings = z.infer<typeof PodiumSettings>
 

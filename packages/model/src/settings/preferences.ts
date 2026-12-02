@@ -164,6 +164,18 @@ export type AutoContinuePreferences = z.infer<typeof AutoContinuePreferences>
  * model is chosen, and each label spends that model's credential, so it is the
  * person's own choice.
  */
+/**
+ * A PERSON'S TIME ZONE (POD-7719): an IANA name ("Europe/Berlin"), recorded by
+ * the web client from the browser, never typed. Empty: no client has reported
+ * one yet. It reaches an agent's instructions, so it admits only the
+ * characters a zone name uses.
+ */
+export const PersonTimeZone = z
+  .string()
+  .max(64)
+  .regex(/^(?:[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*)?$/, 'not an IANA time zone name')
+export type PersonTimeZone = z.infer<typeof PersonTimeZone>
+
 export const ConcertmasterPreferences = z.object({
   activityLabels: z.boolean().default(true),
 })
@@ -240,6 +252,8 @@ export const PersonalPreferences = PerUserSingletonKey.extend({
   credentialDefaults: CredentialDefaults.default({}),
   /** A Concertmaster's chat (POD-7528). */
   concertmaster: ConcertmasterPreferences.default({}),
+  /** The person's time zone (POD-7719), as their browser last reported it. */
+  timeZone: PersonTimeZone.default(''),
 })
 export type PersonalPreferences = z.infer<typeof PersonalPreferences>
 

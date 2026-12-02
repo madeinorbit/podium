@@ -105,6 +105,8 @@ const POST_MIGRATION_PERSONAL_KEYS = [
   'notifications.notices.credentialShared',
   // POD-7281: push for Podium-installed harnesses that stopped updating.
   'notifications.notices.harnessInstalls',
+  // POD-7719: the person's time zone, as their browser reported it.
+  'timeZone',
 ] as const
 
 /** Lifted by the frozen SQL but since removed from the live shape. A stored row

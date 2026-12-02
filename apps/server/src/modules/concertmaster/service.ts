@@ -43,7 +43,7 @@ import type { MessageRow } from '../../store/types'
 import type { MessageSender, MessageSendInput, MessageSendResult } from '../messages/types'
 import type { MessageWriter } from '../messages/writer'
 import type { SessionWriter } from '../sessions/session-lifecycle-types'
-import { concertmasterBriefing, concertmasterRelease } from './briefing'
+import { concertmasterBriefing, concertmasterRelease, concertmasterRules } from './briefing'
 import { concertmasterEntryWireOf } from './records'
 
 const log = createLogger('server:concertmaster')
@@ -100,6 +100,12 @@ export interface ConcertmasterDeps {
    * fails the ask. Absent = nothing is raised (a test, a hand-built server).
    */
   asked?(sessionId: SessionId, ask: { number: number; title: string }): Promise<void>
+  /**
+   * The time zone of the session's person (POD-7719): its owner's `timeZone`
+   * preference, an IANA name. Undefined or empty: not known, and the rules say
+   * so. Absent = never known (a test, a hand-built server).
+   */
+  timeZone?(sessionId: SessionId): Promise<string | undefined>
 }
 
 export interface ConcertmasterAskSummary {
@@ -214,6 +220,15 @@ export class ConcertmasterService {
   async isConcertmaster(sessionId: SessionId): Promise<boolean> {
     if (!(await this.deps.enabled())) return false
     return (await this.deps.session(sessionId))?.concertmaster === true
+  }
+
+  /**
+   * The rules a Concertmaster reads in its launch instructions and its prime,
+   * naming its person's time zone; null for a session that is not one.
+   */
+  async rulesFor(sessionId: SessionId): Promise<string | null> {
+    if (!(await this.isConcertmaster(sessionId))) return null
+    return concertmasterRules(await this.deps.timeZone?.(sessionId))
   }
 
   private at(): string {
@@ -460,7 +475,9 @@ export class ConcertmasterService {
         kind: 'message',
         urgency: 'next-turn',
         lifecycle: 'wait',
-        body: on ? concertmasterBriefing() : concertmasterRelease(),
+        body: on
+          ? concertmasterBriefing(await this.deps.timeZone?.(sessionId))
+          : concertmasterRelease(),
       },
     )
     if (told.disposition === 'dead_letter') {

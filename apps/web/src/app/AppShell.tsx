@@ -97,6 +97,7 @@ import { describeWireSkew, reportSkew } from './skew-notice'
 import { type MainView, StoreProvider, useLive } from './store'
 import { ToolbarSlotProvider } from './ToolbarSlot'
 import { TopBar } from './TopBar'
+import { TimeZoneReporter } from './time-zone-reporter'
 import { makeTrpc, serverConfig } from './trpc'
 import { UpdateEffectsObserver } from './UpdateEffectsObserver'
 import { useResponsiveSidebars } from './use-responsive-sidebars'
@@ -463,6 +464,7 @@ export function AppShell({
                 />
                 <DensityProvider>
                   <SetupRecoveryReporter />
+                  <TimeZoneReporter />
                   <BrowserOpenOverlay />
                   <ConfirmProvider>
                     {/* Above both TopBar and the view outlet: the command bar's centre

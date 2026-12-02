@@ -50,7 +50,6 @@ import { type Capability, checkIssueAccess } from '../../issue-authz'
 import type { RegistryModules } from '../../relay'
 import { isGenericClaudeTitle, isTransientTitle } from '../../title-filter'
 import type { ApprovalService } from '../approvals/service'
-import { concertmasterPrime } from '../concertmaster/briefing'
 import {
   ConcertmasterRefusal,
   CONCERTMASTER_NOT_SERVED as NOT_SERVED,
@@ -675,10 +674,7 @@ export function makeAgentRelayDispatch(
         const titlePrime = await sessionTitlePrime(sessionsSvc, issues, actorSessionId)
         // A Concertmaster's rules (POD-7211), for a fresh or compacted context:
         // its person reads only what it sends, so it must not learn that late.
-        const concertmaster =
-          (await modules().concertmaster?.isConcertmaster(actorSessionId)) === true
-            ? concertmasterPrime()
-            : ''
+        const concertmaster = (await modules().concertmaster?.rulesFor(actorSessionId)) ?? ''
         return [String(issuePrime), workflowPrime, titlePrime, concertmaster]
           .filter(Boolean)
           .join('\n\n')

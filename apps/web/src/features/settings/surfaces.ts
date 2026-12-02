@@ -93,6 +93,8 @@ export const NOT_ON_THIS_SCREEN: Readonly<Record<string, string>> = {
     'Changed by the admin-only Require sign-in control on Access through the instance login command.',
   'deployment.connectEnabled':
     'No control ships for it. It is imported from config.json’s connect.enabled (settings-config-import.ts) or set by the deployment.',
+  timeZone:
+    'Recorded by the web client from the browser’s own time zone (POD-7719), so a Concertmaster can name times in it; nobody types it.',
   'steward.enabled':
     'No control ships for it. The steward is toggled by configuration, and adding a switch is a product decision rather than a classification one.',
 }

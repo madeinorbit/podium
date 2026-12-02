@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { ConcertmasterEntryRow, ConcertmasterRepository } from '../../store/concertmaster'
 import type { MessageRow } from '../../store/types'
 import type { MessageSendInput } from '../messages/types'
+import { CONCERTMASTER_RULES, concertmasterBriefing, concertmasterRules } from './briefing'
 import {
   ConcertmasterRefusal,
   ConcertmasterService,
@@ -121,7 +122,12 @@ function harness() {
   ])
   const sent: MessageSendInput[] = []
   const messages = new Map<string, MessageRow>()
-  const state = { enabled: true, disposition: 'queued' as 'queued' | 'dead_letter', clock: 0 }
+  const state = {
+    enabled: true,
+    disposition: 'queued' as 'queued' | 'dead_letter',
+    clock: 0,
+    timeZone: undefined as string | undefined,
+  }
   const service = new ConcertmasterService({
     entries: entries as unknown as ConcertmasterRepository,
     enabled: () => state.enabled,
@@ -136,6 +142,7 @@ function harness() {
       return { ok: true, disposition: state.disposition, message: {} as MessageRow }
     },
     message: async (id) => messages.get(id) ?? null,
+    timeZone: async () => state.timeZone,
   })
   const writer = { commit: async () => ({ result: undefined }) } as never
   return { service, entries, sessions, sent, messages, state, writer }
@@ -168,7 +175,10 @@ describe('ConcertmasterService', () => {
 
   it('records an acknowledgement as one line, and refuses anything longer', async () => {
     await h.service.ack(S, { body: '  On it: moving the deploy to Friday.  ' })
-    expect(h.entries.rows[0]).toMatchObject({ kind: 'ack', body: 'On it: moving the deploy to Friday.' })
+    expect(h.entries.rows[0]).toMatchObject({
+      kind: 'ack',
+      body: 'On it: moving the deploy to Friday.',
+    })
     await expect(h.service.ack(S, { body: '' })).rejects.toThrow(/one line/)
     await expect(h.service.ack(S, { body: 'a\nb' })).rejects.toThrow(/concertmaster say/)
     await expect(h.service.ack(S, { body: 'x'.repeat(281) })).rejects.toThrow(/1\.\.280/)
@@ -295,6 +305,54 @@ describe('ConcertmasterService', () => {
       deleted: false,
     })
     await expect(h.service.assign(h.writer, OTHER, true)).rejects.toThrow(/agent session/)
+  })
+
+  it("names its person's time zone in the rules it reads, or says it is not known", async () => {
+    // Unknown: no client has reported one. The rules say so and fall back to UTC.
+    const unknown = await h.service.rulesFor(S)
+    expect(unknown).toContain("Your person's timezone is not known yet")
+    expect(unknown).toContain('13:05 UTC')
+    expect(await h.service.rulesFor(OTHER)).toBeNull()
+    // Known: the zone is named under the rule about times, in every path.
+    h.state.timeZone = 'Europe/Berlin'
+    const known = await h.service.rulesFor(S)
+    expect(known).toContain("Your person's timezone: Europe/Berlin.")
+    expect(known).not.toContain('not known yet')
+    expect(known).toBe(concertmasterRules('Europe/Berlin'))
+    await h.service.assign(h.writer, OTHER, true)
+    expect(h.sent[0]!.body).toContain("Your person's timezone: Europe/Berlin.")
+    expect(h.sent[0]!.body).toBe(concertmasterBriefing('Europe/Berlin'))
+  })
+
+  it('reads the four conduct rules in every path (POD-7719)', () => {
+    const rules = [
+      // Times in the person's zone.
+      "Give every time in your person's timezone, with a short label",
+      'an API value ending in Z',
+      // Destructive git steps.
+      "Destructive git steps need your person's yes first, even when they asked for the step",
+      '`--no-verify`',
+      // No fan-out.
+      'Messaging several agents or sessions about the same thing needs',
+      "Never pass your person's own words on to another agent verbatim",
+      // A no is final.
+      'A no is final. A denied approval, a dismissed ask, a refused or expired action did not happen',
+    ]
+    for (const text of [
+      CONCERTMASTER_RULES,
+      concertmasterRules(undefined),
+      concertmasterRules('America/New_York'),
+      concertmasterBriefing(undefined),
+    ]) {
+      for (const rule of rules) expect(text).toContain(rule)
+    }
+    // The old bullet folded into "A no is final".
+    expect(CONCERTMASTER_RULES).not.toContain('A dismissed ask is a no.')
+    // The zone line sits under the times rule, once.
+    const lines = concertmasterRules('Asia/Tokyo').split('\n')
+    const at = lines.findIndex((line) => line.includes("Give every time in your person's timezone"))
+    expect(lines[at + 1]).toBe("    Your person's timezone: Asia/Tokyo.")
+    expect(lines.filter((line) => line.includes("Your person's timezone")).length).toBe(1)
   })
 
   it("records a person's confirmed message once, and nothing else", async () => {
