@@ -4608,6 +4608,7 @@
         "src/test-support/collection-statement.ts",
         "src/test-support/customer-upgrade-database.ts",
         "src/test-support/daemon-inventory.ts",
+        "src/test-support/daemon-observer.ts",
         "src/test-support/definition-census.ts",
         "src/test-support/drained-repository.ts",
         "src/test-support/enrolled-server.ts",
