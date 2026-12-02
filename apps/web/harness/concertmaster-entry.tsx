@@ -2,10 +2,15 @@
 // materials (POD-7211): the ask card in every state, between the agent's
 // messages and the person's card.
 // bun --bun x vite --config harness/vite.concertmaster.config.ts
-// /harness/concertmaster.html?theme=light|dark&width=760|390&view=chat|dock|murmur|murmur-live
+// /harness/concertmaster.html?theme=light|dark&width=760|390&view=chat|dock|murmur|murmur-live|labels|labels-live
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
-import { type MurmurState, type MurmurTool, murmurOf } from '@podium/client-core/values'
+import {
+  type MurmurState,
+  type MurmurTool,
+  murmurLabelOverride,
+  murmurOf,
+} from '@podium/client-core/values'
 import type { ConcertmasterEntryModel } from '@podium/client-graph/models'
 import { CheckCheck, Monitor, Music2 } from 'lucide-react'
 import { type JSX, useEffect, useState } from 'react'
@@ -14,7 +19,7 @@ import {
   ConcertmasterAskCard,
   type RespondToAsk,
 } from '@/features/chat/concertmaster/ConcertmasterAskCard'
-import { MurmurLine } from '@/features/chat/concertmaster/ConcertmasterMurmur'
+import { MurmurLine, useSteadyMurmur } from '@/features/chat/concertmaster/ConcertmasterMurmur'
 import { MurmurBot } from '@/lib/motion/MurmurBot'
 import '@/index.css'
 import '@/styles.css'
@@ -161,7 +166,13 @@ function Chat() {
 
 const TASKS: { title: string; word: string; label: string; tone: string; nested?: boolean }[] = [
   { title: 'Sidebar layout', word: 'working', label: 'Working', tone: 'cm-dot--live' },
-  { title: 'Phone breakpoints', word: 'working', label: 'Working', tone: 'cm-dot--live', nested: true },
+  {
+    title: 'Phone breakpoints',
+    word: 'working',
+    label: 'Working',
+    tone: 'cm-dot--live',
+    nested: true,
+  },
   { title: 'Sidebar tests', word: 'needs-you', label: 'Needs you', tone: 'cm-dot--signal' },
   { title: 'Release notes', word: 'not-started', label: 'Not started', tone: 'cm-dot--quiet' },
 ]
@@ -208,7 +219,10 @@ function Dock() {
         </header>
         <ul className="cm-task-list">
           {TASKS.map((task) => (
-            <li key={task.title} className={task.nested ? 'ml-[15px] border-l border-hairline-soft pl-2' : ''}>
+            <li
+              key={task.title}
+              className={task.nested ? 'ml-[15px] border-l border-hairline-soft pl-2' : ''}
+            >
               <span className={`cm-task${task.nested ? ' cm-task--nested' : ''}`}>
                 <span className={`cm-dot ${task.tone}`} aria-hidden="true" />
                 <span className="min-w-0 flex-1 truncate">{task.title}</span>
@@ -308,6 +322,77 @@ function MurmurLive() {
   )
 }
 
+// Activity labels (POD-7528): the label the background model wrote for each
+// call, put through the murmur's own override path, beside the fixed phrase
+// the murmur shows until the label arrives (or when labels are off).
+const LABELLED: readonly [MurmurTool, string][] = [
+  [{ id: 'c1', name: 'Grep', input: 'loginRedirect' }, 'Looking for where the login redirects'],
+  [
+    { id: 'c2', name: 'Read', paths: ['/repo/web/src/login.test.ts'] },
+    'Reading the failing login test',
+  ],
+  [
+    { id: 'c3', name: 'Bash', input: 'bun test login.test.ts' },
+    'Checking why the login test fails',
+  ],
+  [
+    { id: 'c4', name: 'Edit', paths: ['/repo/web/src/session.ts'] },
+    'Keeping you signed in on reload',
+  ],
+  [{ id: 'c5', name: 'Bash', input: 'bun run test' }, 'Making sure nothing else broke'],
+  [{ id: 'c6', name: 'Bash', input: 'git commit -m "x"' }, 'Saving the login fix'],
+]
+
+function Labelled({ tool, label }: { tool: MurmurTool; label: string | undefined }) {
+  const override = murmurLabelOverride(label ? { callId: tool.id ?? '', label } : undefined)
+  const murmur = murmurOf('working', tool, { override })
+  return <div className="feed-tail-slot">{murmur && <MurmurLine murmur={murmur} />}</div>
+}
+
+function LabelsScene() {
+  return (
+    <div className="bg-card px-8 pt-6 pb-4" data-testid="scene">
+      <You time="10:02">The login test fails on the phone after a reload. Can you fix it?</You>
+      <Said time="10:03">On it. I will find out why the session is lost and tell you.</Said>
+      <Labelled tool={LABELLED[2]![0]} label={LABELLED[2]![1]} />
+      <div className="mt-6 grid grid-cols-[1fr_1fr] items-center gap-x-6 border-t border-hairline-soft pt-3">
+        <span className="font-mono text-[10.5px] text-text-dim">fixed phrase</span>
+        <span className="font-mono text-[10.5px] text-text-dim">activity label</span>
+        {LABELLED.map(([tool, label]) => (
+          <div key={tool.id} className="contents">
+            <Labelled tool={tool} label={undefined} />
+            <Labelled tool={tool} label={label} />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** A turn as the person sees it: each call shows its fixed phrase, then its label once it arrives. */
+function LabelsLive() {
+  const [index, setIndex] = useState(0)
+  const [arrived, setArrived] = useState(false)
+  useEffect(() => {
+    setArrived(false)
+    const label = setTimeout(() => setArrived(true), 900)
+    const next = setTimeout(() => setIndex((index + 1) % LABELLED.length), 4200)
+    return () => {
+      clearTimeout(label)
+      clearTimeout(next)
+    }
+  }, [index])
+  const [tool, label] = LABELLED[index]!
+  const override = murmurLabelOverride(arrived ? { callId: tool.id ?? '', label } : undefined)
+  const shown = useSteadyMurmur(murmurOf('working', tool, { override }))
+  return (
+    <div className="bg-card px-8 pt-6 pb-4" data-testid="scene">
+      <You time="10:02">The login test fails on the phone after a reload. Can you fix it?</You>
+      <div className="feed-tail-slot">{shown && <MurmurLine murmur={shown} />}</div>
+    </div>
+  )
+}
+
 /** The mark large, one face per gesture, for judging the drawing itself. */
 const FACES = [
   ['think', 'live'],
@@ -347,13 +432,13 @@ const scenes: Record<string, () => JSX.Element> = {
   murmur: MurmurScene,
   faces: Faces,
   'murmur-live': MurmurLive,
+  labels: LabelsScene,
+  'labels-live': LabelsLive,
 }
 const Scene = scenes[view] ?? Chat
 
 createRoot(document.getElementById('root') as HTMLElement).render(
-  <main
-    style={{ width: `${width}px`, ...(dock ? { height: '1100px', display: 'flex' } : {}) }}
-  >
+  <main style={{ width: `${width}px`, ...(dock ? { height: '1100px', display: 'flex' } : {}) }}>
     <Scene />
   </main>,
 )
