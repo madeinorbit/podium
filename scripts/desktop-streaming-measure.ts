@@ -47,7 +47,7 @@ let frames = 0
 let measuring = false
 const source = `<!doctype html><style>body{margin:0;background:#121827;color:#e5eaf2;font:18px monospace}canvas{display:block}</style><canvas width="1280" height="800"></canvas><script>
 const c=document.querySelector('canvas'),x=c.getContext('2d');let active=true,clicked=0;
-window.engineInputs=0;document.addEventListener('pointerdown',()=>{clicked=Date.now();window.engineInputs++});document.addEventListener('keydown',()=>window.engineInputs++);window.workload=(on)=>active=on;
+window.engineInputs=0;window.sourceWheel=0;document.addEventListener('pointerdown',()=>{clicked=Date.now();window.engineInputs++});document.addEventListener('keydown',()=>window.engineInputs++);document.addEventListener('wheel',e=>window.sourceWheel+=e.deltaY);window.workload=(on)=>active=on;
 function paint(){if(active){const now=Date.now(),offset=(now/12)%30;x.fillStyle='#121827';x.fillRect(0,0,1280,800);x.font='18px monospace';for(let i=0;i<30;i++){x.fillStyle=i%3?'#dce4ef':'#72cbfa';x.fillText('Concertmaster  const result = await desktop.stream(); // sharp text 0123456789',24,90+i*30-offset)}x.fillStyle='#56d8a1';x.fillRect(1170,90+(now/3)%600,60,30);for(let i=0;i<24;i++){x.fillStyle=((now>>>i)&1)?'#fff':'#000';x.fillRect(16+i*12,16,12,24)}x.fillStyle=clicked?'#fff':'#000';x.fillRect(340,16,24,24)}requestAnimationFrame(paint)}paint();</script>`
 const viewer = `<!doctype html><style>body{margin:0;background:#111}canvas{width:1280px;height:800px}</style><canvas width="1280" height="800"></canvas><script>
 const c=document.querySelector('canvas'),x=c.getContext('2d',{willReadFrequently:true});window.samples=[];window.shown=0;let want=false,pulling=false,seq;
@@ -491,6 +491,33 @@ try {
     reconnectMs = performance.now() - beganReconnect
     if (!manager.status(sessionId).takenOver) throw new Error('Reconnect lost takeover')
   }
+  let touchScrollVerified: boolean | undefined
+  let detailPanVerified: boolean | undefined
+  if (viewerUi && phone) {
+    const cdp = await page.context().newCDPSession(page)
+    const gesture = async (dx: number, dy: number) => {
+      const rect = await page.getByTestId('concertmaster-desktop-viewport').boundingBox()
+      if (!rect) throw new Error('No desktop viewport')
+      const points = [0, 1].map((id) => ({ id, x: rect.x + rect.width * 0.6 + id * 20, y: rect.y + rect.height * 0.5 }))
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points })
+      for (let step = 1; step <= 4; step++) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: points.map((point) => ({ ...point, x: point.x + dx * step / 4, y: point.y + dy * step / 4 })) })
+        await page.waitForTimeout(30)
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    }
+    await sourcePage.evaluate('window.sourceWheel = 0')
+    await gesture(0, -60)
+    await sourcePage.waitForFunction('window.sourceWheel > 0')
+    touchScrollVerified = true
+    await page.getByRole('button', { name: '100%', exact: true }).click()
+    await gesture(-60, 0)
+    detailPanVerified = await page.getByTestId('concertmaster-desktop-viewport').evaluate((element) => element.scrollLeft > 0)
+    if (!detailPanVerified) throw new Error('Two-finger detail panning did not move the viewport')
+    await page.screenshot({ path: `${output}-text-detail.png` })
+    await page.getByRole('button', { name: 'Fit', exact: true }).click()
+    await cdp.detach()
+  }
   await page.screenshot({ path: `${output}-motion.png` })
   await sourcePage.evaluate('window.workload(false)')
   await page.waitForTimeout(5000)
@@ -586,6 +613,9 @@ try {
       samples: inputs.length,
     },
     inputTrace,
+    phoneTextVerified: phone || undefined,
+    touchScrollVerified,
+    detailPanVerified,
     producerMbitS: (motion.producerBytes * 8) / seconds / 1e6,
     viewerMbitS: (motion.viewerBytes * 8) / seconds / 1e6,
     reconnectMs,

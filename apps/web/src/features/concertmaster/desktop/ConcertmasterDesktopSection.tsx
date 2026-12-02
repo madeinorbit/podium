@@ -430,6 +430,7 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
   const screen = (
     <div
       ref={viewportRef}
+      data-testid="concertmaster-desktop-viewport"
       className="overflow-auto rounded-md"
       style={{ maxHeight: expanded ? 'calc(100dvh - 180px)' : 420 }}
     >
