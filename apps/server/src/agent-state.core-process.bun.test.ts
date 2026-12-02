@@ -7,9 +7,10 @@
  */
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { AgentRuntimeState } from '@podium/model'
+import { type AgentRuntimeState, asSessionId } from '@podium/model'
 import type { SessionObservationCheckpointV1 } from '@podium/protocol'
 import {
+  CAP_MACHINE_SESSIONS_HELD_V1,
   CAP_SESSION_AGENT_STATE_V1,
   type ControlMessage,
   type DaemonMessage,
@@ -52,10 +53,13 @@ const isConfirm =
   (frame: ControlMessage): frame is Extract<ControlMessage, { type: 'daemonReportConfirmed' }> =>
     frame.type === 'daemonReportConfirmed' && frame.deliveryId === deliveryId
 
-const isReattach =
-  (sessionId: string) =>
-  (frame: ControlMessage): frame is Extract<ControlMessage, { type: 'reattach' }> =>
-    frame.type === 'reattach' && frame.sessionId === sessionId
+const isHeldRequest = (
+  frame: ControlMessage,
+): frame is Extract<ControlMessage, { type: 'machineSessionsHeldRequest' }> =>
+  frame.type === 'machineSessionsHeldRequest'
+
+/** What the test's daemon offers: it reports agent state, and lists the sessions it holds. */
+const CAPS = [CAP_SESSION_AGENT_STATE_V1, CAP_MACHINE_SESSIONS_HELD_V1]
 
 const isSpawn =
   (sessionId: string) =>
@@ -109,7 +113,7 @@ test.each([
   try {
     const holder = cluster.size - 1
     const daemon = await cluster.enrollDaemon(0)
-    let socket = await cluster.connectDaemon(holder, daemon, [CAP_SESSION_AGENT_STATE_V1])
+    let socket = await cluster.connectDaemon(holder, daemon, CAPS)
     let link = daemonOn(socket)
     // As a real daemon does right after its hello: what it can run.
     const reportInventory = () =>
@@ -119,23 +123,30 @@ test.each([
         inventory: fixtureInventory(),
       } as DaemonMessage)
     reportInventory()
+    // It holds nothing yet.
+    link.send({
+      type: 'machineSessionsHeld',
+      requestId: (await link.waitFor(isHeldRequest)).requestId,
+      sessions: [],
+      otherDurableLabels: [],
+    })
+    const bindFacts = {
+      cmd: 'codex',
+      cwd: '/proj',
+      agentKind: 'codex',
+      geometry: { cols: 80, rows: 24 },
+    } as const
     const bind = (sessionId: string) =>
-      link.send({
-        type: 'bind',
-        sessionId,
-        cmd: 'codex',
-        cwd: '/proj',
-        agentKind: 'codex',
-        geometry: { cols: 80, rows: 24 },
-      } as DaemonMessage)
+      link.send({ type: 'bind', sessionId, ...bindFacts } as DaemonMessage)
 
-    // A Codex session on the daemon's machine, made live by the daemon's bind. Creation waits
-    // until the link and its inventory have reached the database.
+    // A Codex session on the daemon's machine, made live by the daemon's bind. It is created on
+    // the process holding the daemon's socket: a machine is online only on the process its
+    // daemon is connected to. Creation waits until the link and its inventory have arrived.
     let created: { sessionId: string } | undefined
     const createBy = Date.now() + 15_000
     while (!created) {
       try {
-        created = (await cluster.session(0, {
+        created = (await cluster.session(holder, {
           op: 'create',
           machineId: daemon.machineId,
           agentKind: 'codex',
@@ -161,14 +172,27 @@ test.each([
     socket.terminate()
     if (engine === 'sqlite') await cluster.start(holder)
     const next = engine === 'sqlite' ? holder : 0
-    socket = await cluster.connectDaemon(next, daemon, [CAP_SESSION_AGENT_STATE_V1])
+    socket = await cluster.connectDaemon(next, daemon, CAPS)
     link = daemonOn(socket)
     reportInventory()
-    // The server asks the reconnected daemon to reattach its live session; it answers with a bind.
-    const reattach = await link.waitFor(isReattach(sessionId), 5_000).catch(() => undefined)
-    if (reattach) bind(sessionId)
+    // The server asks the reconnected daemon for the sessions it holds (POD-7684). Its running
+    // session, with the facts of its bind, is bound again on this process; no reattach is ordered.
+    link.send({
+      type: 'machineSessionsHeld',
+      requestId: (await link.waitFor(isHeldRequest)).requestId,
+      sessions: [
+        {
+          sessionId: asSessionId(sessionId),
+          durableLabel: spawn.durableLabel ?? `podium-${sessionId}`,
+          state: 'running',
+          bind: bindFacts,
+          ...(generation !== undefined ? { observerGeneration: generation } : {}),
+        },
+      ],
+      otherDurableLabels: [],
+    })
     await delay(300)
-    // A reattach after the reconnect names the observer generation the lease now holds.
+    // The held entry names the observer generation the lease now holds.
     const lease = (await read(next)).lease
     expect(lease).not.toBeNull()
     const current = lease!.observationGeneration
