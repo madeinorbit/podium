@@ -101,6 +101,7 @@ describe('the blob COMPOSES the model schemas — no restatement', () => {
     ['deployment', model.DeploymentPreferences],
     ['daemonLink', model.DaemonLinkPolicy],
     ['credentialDefaults', model.CredentialDefaults],
+    ['concertmaster', model.ConcertmasterPreferences],
   ]
 
   it('pins EVERY composable member, not a sample', () => {

@@ -1741,6 +1741,17 @@ export class SessionModel extends EntityModel {
   @lazy({ equals: compareStructural }) get geometry(): SessionView['geometry'] {
     return lastValue(this.liveReadings?.sessionTerminalStateOf(this.id))?.geometry
   }
+  /**
+   * A Concertmaster's activity label for the call in flight (POD-7528), and the
+   * call it names; undefined until one arrives. Read only by the murmur, so the
+   * server's labeller runs only while a Concertmaster chat is on screen.
+   */
+  @lazy({ equals: compareStructural }) get murmurLabel():
+    | { readonly callId: string; readonly label: string }
+    | undefined {
+    if (this.status !== 'live' && this.status !== 'starting') return undefined
+    return lastValue(this.liveReadings?.sessionMurmurLabelOf(this.id)) ?? undefined
+  }
 
   // Stored fields
   @lazy private get residentRow(): StoredRow | typeof LOADING | undefined {

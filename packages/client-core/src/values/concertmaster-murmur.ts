@@ -50,6 +50,9 @@ export type MurmurState =
 /** The call in flight, as the transcript records it. Every field is optional:
  *  harnesses differ in what they capture. */
 export interface MurmurTool {
+  /** The call's id (the harness's tool-use id, else the transcript item's):
+   *  what a labeller's label names, so it is shown only for its own call. */
+  id?: string | undefined
   /** The harness's tool name (`Bash`, `Read`, `exec_command`, `mcp__x__y`…). */
   name?: string | undefined
   /** The one-line input preview: a shell command, a path, a query. */
@@ -263,6 +266,19 @@ export function murmurPhrase(activity: MurmurActivity): string {
 
 /** Every activity the murmur knows, in table order. */
 export const MURMUR_ACTIVITIES = Object.keys(PHRASES) as MurmurActivity[]
+
+/**
+ * The override for a labeller's label (POD-7528): its words while the call it
+ * was written for is the one in flight, nothing otherwise (another call, no
+ * call, no label yet), so the fixed phrase shows until the label arrives.
+ */
+export function murmurLabelOverride(
+  label: { readonly callId: string; readonly label: string } | null | undefined,
+): MurmurOverride | undefined {
+  if (!label) return undefined
+  return ({ tool }) =>
+    tool?.id !== undefined && tool.id === label.callId ? label.label : undefined
+}
 
 function cleanLabel(raw: string): string {
   const line = raw.replace(/\s+/g, ' ').trim()

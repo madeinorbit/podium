@@ -28,6 +28,7 @@ import {
   asUserId,
   type HostMetricsWire,
   type MachineId,
+  type TranscriptItem,
   type UserId,
 } from '@podium/model'
 import {
@@ -53,6 +54,7 @@ import { userClientPrincipal } from '../gateway/client-principal'
 import { type ClientConn, ClientRegistry } from '../gateway/client-registry'
 import { createDaemonTopicIngress } from '../gateway/topic-ingress'
 import { daemonTopicProducer, type TopicProducers, TopicRouting } from '../gateway/topic-routing'
+import { MurmurLabelTopic } from '../modules/concertmaster/murmur-labels'
 import { DesktopTopic } from '../modules/desktop/topic'
 import { MachineConditionTopic } from '../modules/machines/condition-topic'
 import { AccountQuotaTopic, AccountUsageTopic } from '../modules/quota-history/quota-topic'
@@ -287,6 +289,11 @@ export interface TopicWorld {
     readonly live: SessionLiveTopics
     produce(kind: SessionLiveKind): Promise<void>
   }
+  /** The `session.murmurLabel` producer over a fake model: each produce is a new call in flight. */
+  readonly murmur: {
+    readonly topic: MurmurLabelTopic
+    produce(): Promise<void>
+  }
   /** The `account.usage` producer: `usage.harvests` counts transcript reads. */
   readonly usage: {
     readonly topic: AccountUsageTopic
@@ -487,7 +494,24 @@ export async function createTopicWorld(
     send: (_machine, frame) => daemon.receive(frame),
     publish: (id, value) => topics.publish('session.desktop', id, value),
   })
+  // POD-7528: activity labels, over a fake background model that answers at once.
+  const murmurTranscripts = new Map<string, TranscriptItem[]>()
+  let murmurCalls = 0
+  const murmurTopic = new MurmurLabelTopic({
+    actor: async () => USER,
+    transcript: (id) => murmurTranscripts.get(id),
+    conversation: async () => [{ kind: 'user', body: 'Fix the login test' }],
+    complete: async () => ({ text: `Checking login step ${murmurCalls}` }),
+    publish: (id, value) => topics.publish('session.murmurLabel', id, value),
+    now: () => Date.now(),
+    minGapMs: 0,
+  })
   const producers: TopicProducers = {
+    'session.murmurLabel': counted('session.murmurLabel', {
+      start: (id) => murmurTopic.start(id),
+      stop: (id) => murmurTopic.stop(id),
+      snapshot: (id) => murmurTopic.snapshot(id),
+    }),
     // A class producer: its methods live on the prototype, which `counted`'s
     // spread would drop, so the table names each one.
     'session.desktop': counted('session.desktop', {
@@ -619,6 +643,23 @@ export async function createTopicWorld(
       async produce() {
         quotaReading += 1
         await quotaTopic.pass()
+      },
+    },
+    murmur: {
+      topic: murmurTopic,
+      async produce() {
+        murmurCalls += 1
+        const items = murmurTranscripts.get(SESSION) ?? []
+        items.push({
+          id: `murmur-call-${murmurCalls}`,
+          role: 'tool',
+          text: '',
+          toolName: 'Bash',
+          toolInput: 'bun test login',
+          toolUseId: `toolu_murmur_${murmurCalls}`,
+        })
+        murmurTranscripts.set(SESSION, items)
+        murmurTopic.transcriptChanged(SESSION)
       },
     },
     session: {

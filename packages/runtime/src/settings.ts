@@ -5,6 +5,7 @@ import {
   AutoContinuePreferences,
   asAccountId,
   CodingRole,
+  ConcertmasterPreferences,
   CredentialDefaults,
   DaemonLinkPolicy,
   DEFAULT_HARNESS_AGENT,
@@ -93,6 +94,7 @@ export const AUTO_CONTINUE_MAX_DELAY_MS = 300_000
 export {
   AutoContinuePreferences,
   CodingRole,
+  ConcertmasterPreferences,
   DeploymentPreferences,
   ExperimentalFlags,
   GitWorkflowPolicy,
@@ -322,6 +324,8 @@ export const PodiumSettings = z.object({
   daemonLink: DaemonLinkPolicy.default({}),
   /** Per harness, the credential a launch uses when it names none (credential management §9). */
   credentialDefaults: CredentialDefaults.default({}),
+  /** A Concertmaster's chat: whether the murmur may use activity labels (POD-7528). */
+  concertmaster: ConcertmasterPreferences.default({}),
 })
 export type PodiumSettings = z.infer<typeof PodiumSettings>
 

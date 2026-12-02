@@ -147,6 +147,19 @@ const VALUE_CASES = [
     },
     describeValue: (value) => value.frame?.png ?? value.state,
   } satisfies TopicConformanceCase<'session.desktop'>,
+  {
+    // POD-7528: a Concertmaster's activity label for the call in flight.
+    kind: 'session.murmurLabel',
+    id: SESSION,
+    hiddenId: OTHER_SESSION,
+    revocable: true,
+    prepare: async () => {},
+    produce: async (world) => {
+      await world.murmur.produce()
+      await settle()
+    },
+    describeValue: (value) => value?.label ?? 'none',
+  } satisfies TopicConformanceCase<'session.murmurLabel'>,
 ] as const
 
 for (const c of VALUE_CASES) describeTopicConformance(c as TopicConformanceCase<TopicKind>)

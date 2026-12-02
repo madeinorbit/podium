@@ -5,7 +5,13 @@ import type { SettingsPage } from '@podium/client-core/ui-state'
 export const SETTINGS_SURFACES = ['personal', 'workspace'] as const
 export type SettingsSurface = (typeof SETTINGS_SURFACES)[number]
 export const TAB_PATHS = {
-  agents: ['roles.coding', 'autoContinue.enabled', 'roles.superagent', 'roles.background'],
+  agents: [
+    'roles.coding',
+    'autoContinue.enabled',
+    'roles.superagent',
+    'roles.background',
+    'concertmaster.activityLabels',
+  ],
   credentials: ['credentialDefaults'],
   notifications: [
     'notifications.web',

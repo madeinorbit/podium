@@ -106,9 +106,10 @@ describe('the classification is TOTAL over the split shapes', () => {
     // credentialDefaults (§9) one personal leaf, and RoleBackend.credentialId one per
     // role (coding, superagent, background, shipwright). Notice preferences added
     // three personal leaves, and managed installs (POD-7281) a fourth; provider API
-    // keys now belong to managed credentials.
-    expect(SETTINGS_CLASSIFICATION.length).toBe(60)
-    expect(settingsPathsInTier('personal-preference').length).toBe(35)
+    // keys now belong to managed credentials. Concertmaster activity labels
+    // (POD-7528) added one personal leaf.
+    expect(SETTINGS_CLASSIFICATION.length).toBe(61)
+    expect(settingsPathsInTier('personal-preference').length).toBe(36)
     expect(settingsPathsInTier('instance-preference').length).toBe(23)
     expect(settingsPathsInTier('server-secret').length).toBe(2)
     expect(classifySettingsPath('sidebar.groupByRepo')).toBeUndefined()
