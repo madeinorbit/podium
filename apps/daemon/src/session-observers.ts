@@ -518,7 +518,10 @@ export function createSessionObservers(deps: SessionObserversDeps) {
    * observers keep handling one observation at a time without being re-entered from inside
    * their own emit.
    */
-  const acceptObservation = (lease: CausalLease, observation: AgentObservation): void => {
+  const acceptObservation = (
+    lease: CausalLease,
+    observation: AgentObservation,
+  ): ReturnType<typeof acceptAgentObservation>['kind'] => {
     const sessionId = observation.podiumSessionId
     const stored = checkpoints.read(sessionId)
     const checkpoint =
@@ -607,6 +610,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
             checkpoint: outcome.checkpoint,
           }
     queueMicrotask(() => onObservationAck(ack))
+    return outcome.kind
   }
 
   const emitObservation = (sessionId: SessionId, observation: AgentObservation): void => {
@@ -626,9 +630,14 @@ export function createSessionObservers(deps: SessionObserversDeps) {
         observation.providerSessionId !== lease.providerSessionId)
     )
       return
+    // THE CHECK COMES FIRST (POD-7682). A live observation the daemon's check refuses (a replay
+    // of one accepted before a restart, a stale or out-of-order one) never reaches the driver,
+    // so its turn event is not published twice. A bootstrap snapshot reaches it either way: it
+    // carries no turn event, and a driver started after a restart learns the phase from it.
+    if (acceptObservation(lease, observation) === 'rejected' && observation.provenance === 'live')
+      return
     applyCausalAgentState(sessionId, observation.state)
     deps.onObservation?.(observation)
-    acceptObservation(lease, observation)
   }
 
   async function applyClaudeHook(causal: ClaudeCausalTracker, payload: unknown): Promise<void> {
