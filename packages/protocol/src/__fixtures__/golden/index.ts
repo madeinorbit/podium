@@ -26,6 +26,7 @@ import inventory from './inventory.json' with { type: 'json' }
 import issues from './issues.json' with { type: 'json' }
 import logs from './logs.json' with { type: 'json' }
 import machineCommands from './machine-commands.json' with { type: 'json' }
+import machineSessionsHeld from './machine-sessions-held.json' with { type: 'json' }
 import machineSettings from './machine-settings.json' with { type: 'json' }
 import maintenance from './maintenance.json' with { type: 'json' }
 import model from './model.json' with { type: 'json' }
@@ -77,6 +78,7 @@ export const GOLDEN: Record<string, unknown> = {
   issues: issues,
   logs: logs,
   'machine-commands': machineCommands,
+  'machine-sessions-held': machineSessionsHeld,
   'machine-settings': machineSettings,
   maintenance: maintenance,
   model: model,

@@ -2,7 +2,7 @@
 import { createLogger } from '@podium/logger'
 import type { SessionId } from '@podium/model'
 import { ObservationProvider, SessionObservationCheckpointV1 } from '@podium/protocol'
-import { and, eq, isNotNull, isNull, type SQL, sql } from 'drizzle-orm'
+import { and, eq, isNotNull, isNull, lt, type SQL, sql } from 'drizzle-orm'
 import type { sessionObservationCheckpoints } from '../migrations/schema'
 import { captureWrite } from '../sync/capture-pg'
 import { dialectOf } from './executor/dialect-prepared'
@@ -363,6 +363,31 @@ const advanceLeaseGenerationsOfIds = preparedFamily((db, t, size: number) =>
           param(t.sessionObservationCheckpoints.provider, 'provider'),
         ),
         inListOf(t.sessionObservationCheckpoints.sessionId, size),
+      ),
+    )
+    .prepare(),
+)
+
+/**
+ * RAISE A LEASE'S GENERATION TO THE DAEMON'S (POD-7684). A daemon that picked a session up again
+ * by itself took the highest generation it knew plus one; the server's copy follows, so the next
+ * observer it fences counts on from there. Only ever raised: the WHERE keeps a higher lease.
+ */
+const raiseLeaseGeneration = prepared((db, t) =>
+  db
+    .update(t.sessionObservationCheckpoints)
+    .set({
+      observationGeneration: P('observationGeneration'),
+      updatedAt: P('updatedAt'),
+    })
+    .where(
+      inWorkspace(
+        t.sessionObservationCheckpoints,
+        ckSessionIs(t),
+        lt(
+          t.sessionObservationCheckpoints.observationGeneration,
+          param(t.sessionObservationCheckpoints.observationGeneration, 'observationGeneration'),
+        ),
       ),
     )
     .prepare(),
@@ -884,6 +909,69 @@ export class ObservationCheckpointsRepository {
       }
       return leases
     })
+  }
+
+  /**
+   * THE DAEMON'S OBSERVER GENERATIONS (POD-7684): each lease below the generation the daemon
+   * states is raised to it, in one transaction with one read of the leases. A lease at or above
+   * it, or a session without a lease, is left as it is. A raised lease means a new observer, so
+   * a SPENT proof goes with it, as at a fence ({@link advanceGeneration}); an unconsumed one
+   * stays, and only its own observer's fenced renewal can keep it.
+   *
+   * Returns the sessions whose lease was raised.
+   */
+  async raiseGenerations(
+    entries: readonly { sessionId: SessionId; observationGeneration: number }[],
+  ): Promise<SessionId[]> {
+    const wanted = new Map<SessionId, number>()
+    for (const entry of entries) {
+      if (!Number.isSafeInteger(entry.observationGeneration) || entry.observationGeneration < 1)
+        continue
+      wanted.set(
+        entry.sessionId,
+        Math.max(wanted.get(entry.sessionId) ?? 0, entry.observationGeneration),
+      )
+    }
+    if (wanted.size === 0) return []
+    const ids = [...wanted.keys()]
+    const generations = await this.generationsOf(ids)
+    const lower = ids.filter((id) => {
+      const current = generations.get(id)
+      return current !== undefined && current < (wanted.get(id) ?? 0)
+    })
+    if (lower.length === 0) return []
+    return await this.createOrJoinTransaction(async () => {
+      const updatedAt = new Date().toISOString()
+      for (const sessionId of lower) {
+        await raiseLeaseGeneration(this.db).run({
+          sessionId,
+          observationGeneration: wanted.get(sessionId) ?? 0,
+          updatedAt,
+        })
+      }
+      const consumed = [...(await this.terminalCandidatesOf(lower))]
+        .filter(([, candidate]) => candidate.consumedAt)
+        .map(([sessionId]) => sessionId)
+      for (let at = 0; at < consumed.length; at += 500) {
+        const chunk = consumed.slice(at, at + 500)
+        const size = inListSize(chunk.length)
+        await deleteTerminalCandidatesOfIds(this.db, size).run(inListValues(chunk, size))
+      }
+      return lower
+    })
+  }
+
+  /** The lease generation of each of a set of sessions that has a lease. */
+  private async generationsOf(sessionIds: readonly SessionId[]): Promise<Map<SessionId, number>> {
+    const generations = new Map<SessionId, number>()
+    for (let at = 0; at < sessionIds.length; at += 500) {
+      const chunk = sessionIds.slice(at, at + 500)
+      const size = inListSize(chunk.length)
+      for (const row of await leasesOfIds(this.db, size).all(inListValues(chunk, size))) {
+        generations.set(row.sessionId as SessionId, Number(row.observationGeneration))
+      }
+    }
+    return generations
   }
 
   /** The raw lease rows of a set of sessions, unparsed: what the fence decides on. */

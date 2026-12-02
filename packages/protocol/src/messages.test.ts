@@ -757,15 +757,51 @@ describe('Layer 3 reattach messages', () => {
     expect(parseDaemonMessage(encode(msg))).toEqual(msg)
   })
 
-  it('round-trips a durableSessionCensus daemon message', () => {
-    const msg = { type: 'durableSessionCensus' as const, labels: ['podium-s1', 'podium-s2'] }
+  it('round-trips the held sessions list that replaced the census (POD-7684)', () => {
+    const msg = {
+      type: 'machineSessionsHeld' as const,
+      requestId: 'r1',
+      sessions: [
+        {
+          sessionId: asSessionId('s1'),
+          durableLabel: 'podium-s1',
+          state: 'running' as const,
+          bind: { cmd: 'claude', cwd: '/w', agentKind: 'claude-code' as const, driverId: 'claude' },
+          observerGeneration: 3,
+        },
+        {
+          sessionId: asSessionId('s2'),
+          durableLabel: 'podium-s2',
+          state: 'recovering' as const,
+          reason: 'waiting for the credential',
+          needsAccess: true as const,
+        },
+      ],
+      otherDurableLabels: ['podium-s3'],
+    }
     expect(parseDaemonMessage(encode(msg))).toEqual(msg)
   })
 
-  // A machine running nothing must still be able to SAY so — an empty census is
-  // the frame that tells the server every parked row on it is telling the truth.
-  it('round-trips an empty durableSessionCensus', () => {
-    const msg = { type: 'durableSessionCensus' as const, labels: [] }
+  // A machine running nothing must still be able to SAY so: an empty list ends every running
+  // row of the machine as lost.
+  it('round-trips an empty held sessions list', () => {
+    const msg = {
+      type: 'machineSessionsHeld' as const,
+      requestId: 'r2',
+      sessions: [],
+      otherDurableLabels: [],
+    }
+    expect(parseDaemonMessage(encode(msg))).toEqual(msg)
+  })
+
+  it('round-trips a durable session end', () => {
+    const msg = {
+      type: 'sessionEnded' as const,
+      deliveryId: 'd1',
+      sessionId: asSessionId('s1'),
+      observerGeneration: 2,
+      end: { kind: 'exited' as const, code: 0 },
+    }
     expect(parseDaemonMessage(encode(msg))).toEqual(msg)
   })
 })

@@ -33,24 +33,33 @@ interface ConcurrencyChange {
  * count must ask confirmed liveness too. Without it the skyline
  * had a floor that only ratcheted upward: every agent that ever died mid-turn
  * kept counting, and the strip read "13 agents working" for hours (POD-730).
- * A session no daemon has bound since its link dropped is excluded as well
- * (`awaitingRebind`, passed as the predicate's `reconnecting`): the preserved
- * phase is useful for recovery, but it is no longer evidence of work happening
- * now.
+ * A session whose machine has no daemon connected is excluded as well (passed as
+ * the predicate's `reconnecting`; POD-7684 replaced the server's own per-session
+ * mark with the machine's connection): the preserved phase is useful for
+ * recovery, but it is no longer evidence of work happening now.
  */
 export function workingAgentCount(
-  sessions: Iterable<Pick<Session, 'agentState' | 'status' | 'archived' | 'lastActiveAt' | 'awaitingRebind'>>,
+  sessions: Iterable<
+    Pick<Session, 'agentState' | 'status' | 'archived' | 'lastActiveAt' | 'machineId'>
+  >,
   nowMs: number,
+  machineConnected: (machineId: Session['machineId']) => boolean = () => true,
 ): number {
   let count = 0
   for (const session of sessions) {
-    if (isAgentConfirmedComputing({ ...pickComputing(session), reconnecting: session.awaitingRebind }, nowMs)) count += 1
+    const reconnecting = !machineConnected(session.machineId)
+    if (isAgentConfirmedComputing({ ...pickComputing(session), reconnecting }, nowMs)) count += 1
   }
   return count
 }
 
 function pickComputing(s: Pick<Session, 'agentState' | 'status' | 'archived' | 'lastActiveAt'>) {
-  return { agentState: s.agentState, status: s.status, archived: s.archived, lastActiveAt: s.lastActiveAt }
+  return {
+    agentState: s.agentState,
+    status: s.status,
+    archived: s.archived,
+    lastActiveAt: s.lastActiveAt,
+  }
 }
 
 function concurrencyChange(event: PodiumEventRecord): ConcurrencyChange | null {
@@ -140,8 +149,11 @@ export class AgentConcurrencyHistory {
 
   constructor(
     private readonly deps: {
-      sessions: () =>
-        Iterable<Pick<Session, 'agentState' | 'status' | 'archived' | 'lastActiveAt' | 'awaitingRebind'>>
+      sessions: () => Iterable<
+        Pick<Session, 'agentState' | 'status' | 'archived' | 'lastActiveAt' | 'machineId'>
+      >
+      /** Whether the machine's daemon is connected now (POD-7684). Absent: always. */
+      machineConnected?: (machineId: Session['machineId']) => boolean
       events: Pick<
         EventsRepository,
         'appendEventGrouped' | 'listKindSubjectSinceWithPrior' | 'listEventsSince'
@@ -169,7 +181,11 @@ export class AgentConcurrencyHistory {
   }
 
   async capture(): Promise<number> {
-    const count = workingAgentCount(this.deps.sessions(), this.deps.now())
+    const count = workingAgentCount(
+      this.deps.sessions(),
+      this.deps.now(),
+      this.deps.machineConnected,
+    )
     if (count === (this.recording?.count ?? this.lastRecordedCount)) return count
     const recording = { count }
     this.recording = recording

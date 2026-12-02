@@ -2563,6 +2563,47 @@ async function handleReattach(ctx: DaemonContext, msg: ReattachControl): Promise
       return
     }
   }
+  await recoverSessionProcess(ctx, msg)
+}
+
+/**
+ * THE DAEMON PICKS A HELD SESSION UP AGAIN BY ITSELF (POD-7684), after its own restart, with or
+ * without a link. The binding moves by the daemon's own `recover` event, under the delegation the
+ * binding last held; then the same recovery a server-ordered reattach runs: a journalled engine
+ * is adopted from its journal, a terminal is attached through the durable host. Nothing here
+ * starts a second process: every guard of that path holds. A failure is reported the way a
+ * reattach's is (`reattachFailed`), which the held-sessions tap turns into the session's end.
+ *
+ * `msg` is built from the daemon's own stores: the held row, the binding and the observer
+ * checkpoint. Its `observationGeneration` is the highest the daemon knows plus one.
+ */
+export async function recoverHeldSession(ctx: DaemonContext, msg: ReattachControl): Promise<void> {
+  const generation = msg.observationGeneration ?? 1
+  const outcome = await ctx.sessionBinding.transition({
+    event: 'recover',
+    transitionId: `recover:${msg.sessionId}:${generation}`,
+    sessionId: msg.sessionId,
+    claimantMachineId: asMachineId(ctx.machineId),
+    observationGeneration: generation,
+  })
+  const failure = bindingFailureMessage(outcome)
+  if (failure) {
+    log.warn('recovery binding refused', { sessionId: msg.sessionId, reason: failure })
+    ctx.send({ type: 'reattachFailed', sessionId: msg.sessionId, reason: failure })
+    return
+  }
+  try {
+    await recoverSessionProcess(ctx, msg)
+  } catch (error) {
+    reattachThrew(ctx, msg, error)
+  }
+}
+
+/**
+ * The recovery half of a reattach: everything after the binding moved. Shared by a reattach the
+ * server orders and a recovery the daemon starts by itself (POD-7684).
+ */
+async function recoverSessionProcess(ctx: DaemonContext, msg: ReattachControl): Promise<void> {
   /**
    * A SERVER-FAMILY SESSION IS REBOUND HERE, BEFORE THE DURABLE-HOST LOOKUP.
    *
@@ -3190,6 +3231,35 @@ async function reapDurableHost(
     return alive === false
   }
 }
+/** A reattach or a recovery threw: reap what it acquired, and report it failed. */
+function reattachThrew(ctx: DaemonContext, msg: ReattachControl, error: unknown): void {
+  // A refused writer lease belongs to another/newer owner: nothing was
+  // acquired, so nothing is reaped — and the log names the session, so a
+  // live-looking silent reader can never come back. The reattachFailed
+  // frame below carries the label and the holder census; the server shows
+  // the row refused instead of live.
+  if (error instanceof WriterLeaseRefusedError) {
+    log.warn('reattach refused: another writer holds the host lease', {
+      sessionId: msg.sessionId,
+      label: error.label,
+      writers: error.writers,
+      readers: error.readers,
+    })
+    // A refused lease belongs to another/newer owner. Only a composition
+    // failure may reap an acquired bridge, as required by agent admission.
+  } else if (
+    !(error instanceof TerminalRecoveryRefusal) &&
+    ctx.sessions.get(msg.sessionId)?.attached
+  ) {
+    stopSessionProcess(ctx, msg)
+  }
+  ctx.send({
+    type: 'reattachFailed',
+    sessionId: msg.sessionId,
+    reason: error instanceof Error ? error.message : String(error),
+  })
+}
+
 export const sessionHandlers: Pick<
   ControlHandlers,
   | 'spawn'
@@ -3212,6 +3282,8 @@ export const sessionHandlers: Pick<
     // A new process for the session: the agent state owner carries the working time over, or
     // starts from the server's total when it holds no state for the session (POD-7682).
     ctx.agentState?.onSpawn(msg.sessionId, msg.workingMsTotal)
+    // The daemon holds the session from here, before anything is launched (POD-7684).
+    ctx.heldSessions?.holdSpawn(msg)
     void handleSpawn(ctx, msg).catch((err) => {
       ctx.send({
         type: 'spawnError',
@@ -3231,39 +3303,18 @@ export const sessionHandlers: Pick<
   },
   reattach: (ctx, msg) => {
     ctx.agentState?.onReattach(msg.sessionId, msg.workingMsTotal)
-    void handleReattach(ctx, msg).catch((error) => {
-      // A refused writer lease belongs to another/newer owner: nothing was
-      // acquired, so nothing is reaped — and the log names the session, so a
-      // live-looking silent reader can never come back. The reattachFailed
-      // frame below carries the label and the holder census; the server shows
-      // the row refused instead of live.
-      if (error instanceof WriterLeaseRefusedError) {
-        log.warn('reattach refused: another writer holds the host lease', {
-          sessionId: msg.sessionId,
-          label: error.label,
-          writers: error.writers,
-          readers: error.readers,
-        })
-        // A refused lease belongs to another/newer owner. Only a composition
-        // failure may reap an acquired bridge, as required by agent admission.
-      } else if (
-        !(error instanceof TerminalRecoveryRefusal) &&
-        ctx.sessions.get(msg.sessionId)?.attached
-      ) {
-        stopSessionProcess(ctx, msg)
-      }
-      ctx.send({
-        type: 'reattachFailed',
-        sessionId: msg.sessionId,
-        reason: error instanceof Error ? error.message : String(error),
-      })
-    })
+    // The daemon holds the session from here (POD-7684): the server ordered it picked up again.
+    ctx.heldSessions?.holdReattach(msg)
+    void handleReattach(ctx, msg).catch((error) => reattachThrew(ctx, msg, error))
   },
 
   kill: (ctx, msg) => {
+    // The server stopped the session: the daemon no longer holds it (POD-7684).
+    ctx.heldSessions?.release(msg.sessionId)
     stopSessionProcess(ctx, msg)
   },
   sessionBindingRetire: (ctx, msg) => {
+    ctx.heldSessions?.release(msg.sessionId)
     void ctx.sessionBinding
       .transition({
         event: 'retire',

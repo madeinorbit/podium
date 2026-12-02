@@ -4,6 +4,7 @@ import {
   CAP_CONTEXT_OBSERVATION_V1,
   CAP_CONTEXT_READ_V1,
   CAP_MACHINE_COMMANDS_V1,
+  CAP_MACHINE_SESSIONS_HELD_V1,
   CAP_RUNTIME_COMPACT,
   CAP_SESSION_AGENT_STATE_V1,
   MACHINE_SETTINGS_CAPABILITY,
@@ -192,6 +193,9 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
       CAP_MACHINE_COMMANDS_V1,
       // POD-7682: this server stores the agent state a daemon reports as a whole value.
       CAP_SESSION_AGENT_STATE_V1,
+      // POD-7684: this server asks a daemon that accepted this for the sessions it holds after
+      // every connect, applies the list in one pass and stores the durable end of a session.
+      CAP_MACHINE_SESSIONS_HELD_V1,
     ],
     transport: {
       endpoint: '/daemon',

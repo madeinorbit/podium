@@ -72,6 +72,7 @@ import {
   MachineCommandStartedMessage,
   MachineCommandsReceivedMessage,
 } from './machine-commands'
+import { MachineSessionsHeldMessage, SessionEndedMessage } from './machine-sessions-held'
 import { MachineSettingsHeldMessage } from './machine-settings'
 import { NativeBindingReceipt } from './native-binding'
 import { OauthLoopbackCallbackMessage, OauthLoopbackResultMessage } from './oauth-loopback'
@@ -112,7 +113,6 @@ import {
   AgentModeMessage,
   BindMessage,
   DriverSelectedMessage,
-  DurableSessionCensusMessage,
   GeometryAppliedMessage,
   ReattachFailedMessage,
   SessionKillResultMessage,
@@ -239,7 +239,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   SpawnErrorMessage,
   ReattachFailedMessage,
   SessionKillResultMessage,
-  DurableSessionCensusMessage,
   TitleMessage,
   AgentObserverLiveConfirmationMessage,
   AgentColorMessage,
@@ -347,6 +346,11 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   SessionObservationCheckpointMessage,
   /** The agent replaced its provider session (POD-7682), a durable event report. Appended. */
   SessionProviderReboundMessage,
+  /** The sessions this daemon holds (POD-7684), the answer to `machineSessionsHeldRequest`; it
+   *  replaces `durableSessionCensus`. Appended at the END. */
+  MachineSessionsHeldMessage,
+  /** A held session ended (POD-7684): a durable event report. Appended at the END. */
+  SessionEndedMessage,
 ])
 export type DaemonMessage = z.infer<typeof DaemonMessage>
 

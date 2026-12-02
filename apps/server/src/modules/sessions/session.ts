@@ -111,9 +111,6 @@ export interface SessionInit {
   lastInputAt?: string | null
   lastResumedAt?: string | null
   status?: 'starting' | 'live' | 'hibernated' | 'exited'
-  /** A boot restore of a running row: no daemon has bound it since the restart
-   *  ({@link Session.awaitingRebind}). */
-  awaitingRebind?: boolean
   exitCode?: number
   spawnFailure?: string
   name?: string
@@ -681,18 +678,6 @@ export class Session {
    * keeping it would read as though that gate survived.
    */
   hasBoundDriver = false
-  /**
-   * NO DAEMON HOLDS THIS RUNNING SESSION'S PTY BRIDGE RIGHT NOW: its daemon went
-   * away, or the server restarted, and no reattach has bound it since. The next
-   * daemon to attach probes exactly these rows ({@link SessionMachineReconciler}),
-   * and the bind ({@link markLive}) clears it.
-   *
-   * SERVER-ONLY, never stored and never on the wire (ADR 12 D1, POD-6646). The
-   * status stays `live`/`starting`: the agent is still meant to run. What a
-   * reader shows as reconnecting is the machine's live connection, derived by
-   * `isSessionReconnecting`, not this flag.
-   */
-  awaitingRebind = false
   /** Runtime driver actually bound by the daemon. Transient like
    * `hasBoundDriver`: the live handle owns this fact, so it is re-established
    * by every bind and is never reconstructed from the spawn request. */
@@ -819,8 +804,6 @@ export class Session {
     this.workState = d.workState
     this.lifecycle = d.lifecycle
     this.status = d.status
-    this.awaitingRebind =
-      init.awaitingRebind === true && (d.status === 'live' || d.status === 'starting')
     this.exitCode = d.exitCode
     this.spawnFailure = d.spawnFailure
     this.workingMsTotal = d.workingMsTotal
@@ -1133,7 +1116,6 @@ export class Session {
       d.status = 'live'
       d.exitCode = undefined
     }
-    this.awaitingRebind = false
     // THE BIND IS A FULL STATEMENT from the daemon (POD-4771, design rev 3):
     // its size, when it carries one, is the kernel's, read by the host. The
     // terminal writes it (broadcasting only a change), resets what it last
@@ -1141,21 +1123,6 @@ export class Session {
     // link lost. A bind without a size (a backend that cannot read it back)
     // keeps the last-known copy.
     this.terminal.bind(geometry)
-  }
-
-  /**
-   * The daemon holding this session's PTY bridge went away (daemon restart/crash —
-   * the durable master survives in its own scope). Mark a live/starting session
-   * {@link awaitingRebind} so the next daemon to attach re-binds it (markLive
-   * clears it on the resulting bind). The status does not change. Returns true
-   * if the session was marked.
-   */
-  markAwaitingRebind(): boolean {
-    if (this.status === 'live' || this.status === 'starting') {
-      this.awaitingRebind = true
-      return true
-    }
-    return false
   }
 
   /** Snapshot of all non-connection state represented by a successful session

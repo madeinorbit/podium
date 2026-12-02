@@ -125,7 +125,9 @@ const DISPATCH: Dispatcher = {
   spawnError: toSessions,
   reattachFailed: toSessions,
   sessionKillResult: toSessions,
-  durableSessionCensus: toSessions,
+  // POD-7684: the sessions the daemon holds, and the durable end of one.
+  machineSessionsHeld: toSessions,
+  sessionEnded: toSessions,
   transcriptDelta: toSessions,
   title: toSessions,
   // POD-7682: the session's whole agent state, as the daemon that owns it reports it.
@@ -322,9 +324,9 @@ export class DaemonMux {
    * A daemon proved its identity and is now reachable.
    *
    * The ORDER below is load-bearing: socket registration, then the queued flush,
-   * then the sessions port's own attach work (drain / lake sweep / priorities /
-   * park / reattach probes / headless binds), then the machine broadcast, then the
-   * bus. `attachDaemon` synchronously flushes buffered control frames, so the
+   * then the request for the sessions the daemon holds, then the sessions port's
+   * own attach work (drain / lake sweep / priorities / park / headless binds), then
+   * the machine broadcast, then the bus. `attachDaemon` synchronously flushes buffered control frames, so the
    * caller must already have sent its handshake reply — see `daemon-socket.ts`.
    *
    * A placeholder-adoption step used to sit between registration and the flush,
@@ -359,6 +361,9 @@ export class DaemonMux {
     // the in-process link, and keeps the superseded-socket guard below authoritative.
     log.info('daemon attached — the machine is now online', { machineId })
     await machines.flushQueued(machineId)
+    // THE ONE QUESTION AFTER A CONNECT (POD-7684): which sessions the daemon holds. Behind the
+    // queued frames on the same ordered link, so the answer covers every start sent before.
+    machines.requestSessionsHeld(machineId)
     await sessions.onMachineAttached(principal)
     this.deps.bus.emit('machine.connected', { machineId })
   }

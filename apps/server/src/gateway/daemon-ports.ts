@@ -87,6 +87,8 @@ export interface MachinesDaemonPort {
   ): Promise<void>
   detach(machineId: MachineId, transport?: DaemonControlPeer): boolean
   flushQueued(machineId: MachineId): void | Promise<void>
+  /** Ask the daemon once for the sessions it holds, after the queued flush (POD-7684). */
+  requestSessionsHeld(machineId: MachineId): void
   /** Write a machine's synced records after a write that may have moved them
    *  (POD-6644). A socket attach cannot yield, so it schedules this and the
    *  service logs any rejection (rule 51b). */

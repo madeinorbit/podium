@@ -912,6 +912,13 @@ export const BindMessage = z.object({
    */
   configureFields: z.array(z.string().min(1)).optional(),
   attachKinds: z.array(z.enum(['engine', 'client'])).optional(),
+  /**
+   * THE OBSERVER GENERATION THE DAEMON USES FOR THIS SESSION (POD-7684). A generation only
+   * grows: whoever starts an observer takes the highest it knows plus one. A daemon that picked
+   * a session up again by itself states the generation it took, and the server raises its lease
+   * copy to it, so it counts on from there at the next start it orders. Appended at the end.
+   */
+  observerGeneration: z.number().int().positive().optional(),
 })
 export const AgentFrameMessage = z.object({
   type: z.literal('agentFrame'),
@@ -954,20 +961,6 @@ export const SessionKillResultMessage = z.object({
   killed: z.boolean(),
   /** Present when `killed` is false: what is still holding the label. */
   reason: z.string().optional(),
-})
-/**
- * Daemon → server: every durable label this machine is actually still running,
- * pushed on connect.
- *
- * The reap receipt above covers a kill this server saw through; this covers the
- * ones it did not — a kill sent into a socket that had already died, or issued
- * by a server process that has since restarted. The daemon reads its own socket
- * index (no process fork, no per-label probe), so the whole census is one
- * directory scan however many sessions the machine holds.
- */
-export const DurableSessionCensusMessage = z.object({
-  type: z.literal('durableSessionCensus'),
-  labels: z.array(z.string()),
 })
 // Live terminal title sniffed from the agent's PTY (OSC 0/1/2). The daemon
 // detects it in the byte stream and forwards it so the server can label the panel.

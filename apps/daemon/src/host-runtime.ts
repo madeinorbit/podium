@@ -140,6 +140,7 @@ import { reportInventory, startInventoryRefresh } from './control/inventory'
 import {
   forwardPicture,
   onSessionSize,
+  recoverHeldSession,
   reportLaunchTerms,
   sendBind,
   sessionProcessEnv,
@@ -154,7 +155,7 @@ import {
   restartAfterGrant,
 } from './convergence'
 import type { DaemonOptions } from './daemon-options'
-import type { ObservationCheckpointStore } from './db'
+import type { HeldSessionStore, ObservationCheckpointStore } from './db'
 import { createDiscoveryLoop, DEFAULT_DISCOVERY_SCAN_INTERVAL_MS } from './discovery-loop'
 import { noDurableBackendDiagnostic, selectDurableBackend } from './durable-backend'
 import { createFrameGuard, type FrameGuard } from './frame-guards'
@@ -164,6 +165,7 @@ import { sweepHandoffStage, transcriptForExport } from './handoff-package'
 import { managementQuotaFetcher, resolveManagementAccount } from './harness-management.js'
 import { DaemonHarnessRuntime } from './harness-runtime'
 import { withHarnessVersionReporting } from './harness-version-reporting'
+import { HeldSessions } from './held-sessions'
 import { probeCodexLaunchHookTrust } from './homes/codex-hook-probe'
 import { CodexHookTrust } from './homes/codex-hook-trust'
 import { snapshotHomeFacts } from './homes/own-login'
@@ -273,6 +275,11 @@ export interface DaemonHostRuntime {
   ): { convergedVersion?: string }
   /** The server link ended (see `DaemonConnectionDeps.onLinkLost`). */
   linkLost(): void
+  /**
+   * Pick every held session up again (POD-7684): once, at daemon start, with or without a link.
+   * Resolves when every recovery has settled.
+   */
+  recoverHeldSessions(): Promise<void>
   receive(raw: RawData): void
   receiveBinaryInput(metadata: DaemonPtyInputMetadata, payload: Uint8Array): void
   close(opts?: { reapSessions?: boolean }): Promise<void>
@@ -404,6 +411,9 @@ export async function createDaemonHostRuntime(args: {
   agentStateReports?: AgentStateReports
   /** The observer checkpoints in the daemon database (POD-7682). */
   observationCheckpoints?: ObservationCheckpointStore
+  /** The sessions this daemon holds and the sender of their end reports (POD-7684). */
+  heldSessionStore?: HeldSessionStore
+  sessionEndedReports?: AgentStateReports
 }): Promise<DaemonHostRuntime> {
   if (process.env.PODIUM_REHEARSAL === '1')
     throw new Error('Daemon execution disabled during upgrade rehearsal')
@@ -438,6 +448,8 @@ export async function createDaemonHostRuntime(args: {
    * re-arm for it. Keep the assignment as early as the wiring allows.
    */
   let context: DaemonContext | undefined
+  /** The sessions this daemon holds (POD-7684), built once the context exists. */
+  let heldSessions: HeldSessions | undefined
   /**
    * Every outbound daemon frame, past both observation taps.
    *
@@ -459,6 +471,7 @@ export async function createDaemonHostRuntime(args: {
     runtime: () => agentRuntime,
     context: () => context,
     agentState: () => args.agentState,
+    held: () => heldSessions,
   })
   const config = loadConfig()
   const launch = opts.launch ?? agentLaunchCommand
@@ -1253,6 +1266,8 @@ export async function createDaemonHostRuntime(args: {
     // Secrets in memory; only "this session needs a credential" on disk.
     access: new SessionAccessStore({
       markers: createEngineJournal<AccessMarker>({ namespace: 'session-access' }),
+      // A recovery's process start waits for the credential (POD-7684): the list says so.
+      onAwaiting: (sessionId) => heldSessions?.awaitingAccess(sessionId),
     }),
     homes,
     codexHookTrust,
@@ -2018,6 +2033,23 @@ export async function createDaemonHostRuntime(args: {
   // Closes the cycle the `let context` declaration above describes. Nothing that
   // binds a session may move above this line — see that comment.
   context = ctx
+  if (args.heldSessionStore && args.sessionEndedReports) {
+    heldSessions = new HeldSessions({
+      store: args.heldSessionStore,
+      reports: args.sessionEndedReports,
+      ...(args.observationCheckpoints ? { checkpoints: args.observationCheckpoints } : {}),
+      bindingGeneration: async (sessionId) =>
+        (await bindingStore.read(sessionId).catch(() => null))?.observationGeneration,
+      durableLabels: async () => (await durable?.list()) ?? [],
+      boundSessionIds: () => bindingStore.activeSessionIds(asMachineId(machineId)),
+      alive: (sessionId) => sessionProcessAlive(sessionId),
+      labelFor: (sessionId) => ctx.durableLabelFor(sessionId),
+      access: ctx.access,
+      recover: (msg) => recoverHeldSession(ctx, msg),
+      send,
+    })
+    ctx.heldSessions = heldSessions
+  }
   if (opts.harnessUpdates !== false) harnessUpdater?.start()
 
   let pendingAuthReprobe: Promise<void> | undefined
@@ -2079,38 +2111,6 @@ export async function createDaemonHostRuntime(args: {
     watches: topicWatches,
     push: pushHostMetrics,
   })
-
-  /**
-   * Tell the server which durable labels this machine is actually running
-   * (POD-1953).
-   *
-   * A park kill is fire-and-forget across a link that drops, and the server that
-   * sent it may since have restarted, so a row can sit 'hibernated' over a live
-   * agent indefinitely — nothing else in the system ever re-asks. This is the
-   * re-ask, sent on every connect: one socket-index read plus a bounded probe
-   * per socket, so a wedged host cannot turn it into a hang.
-   */
-  const pushDurableSessionCensus = (): void => {
-    if (backend === 'none') return
-    // OFF the connect path, deliberately. The scan is bounded and quick, but it
-    // is still synchronous filesystem work on a directory whose size the daemon
-    // does not control (7032 sockets on the box this was written on), and the
-    // handshake must not be able to wait on a slow disk. Nothing downstream
-    // needs it before the connect handler returns — the server repairs whatever
-    // the census names, whenever it lands.
-    const timer = setTimeout(() => {
-      void (async () => {
-        try {
-          // Both kinds: an abduco session an older Podium started is still a
-          // live session this machine holds (adopted, POD-4986).
-          send({ type: 'durableSessionCensus', labels: (await durable?.list()) ?? [] })
-        } catch (err) {
-          log.warn('could not census the durable sessions', { err })
-        }
-      })()
-    }, 0)
-    timer.unref?.()
-  }
 
   const readiness = createRecoveryReadiness(() => pushHostMetrics())
   inventoryReported = () => readiness.inventoryReported()
@@ -2262,7 +2262,6 @@ export async function createDaemonHostRuntime(args: {
     for (const diagnostic of [...portConflicts, ...backendDiagnostics]) {
       send({ type: 'machineDiagnostic', ...diagnostic })
     }
-    pushDurableSessionCensus()
     void reportInventory(ctx)
     void replayPendingBindingReceipts().catch((error) =>
       log.warn('Codex identity receipt replay failed', { err: error }),
@@ -2355,6 +2354,9 @@ export async function createDaemonHostRuntime(args: {
     portableState: portableStateFence,
     connected,
     linkLost,
+    recoverHeldSessions: async () => {
+      await heldSessions?.recoverAll()
+    },
     bindingSessionIds: () => bindingStore.inventory(instance.codexReceiptDir),
     receive: (raw) => withHarnessVersionReporting(send, () => frameGuard.receive(raw)),
     receiveBinaryInput: (metadata, payload) => frameGuard.receiveBinaryInput(metadata, payload),

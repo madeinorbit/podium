@@ -369,6 +369,7 @@ export const SESSION_BINDING_EVENTS = [
   'headless-allocation',
   'adopt',
   'retire',
+  'recover',
 ] as const
 export type SessionBindingEvent = (typeof SESSION_BINDING_EVENTS)[number]
 
@@ -466,6 +467,19 @@ export type SessionBindingTransition =
   | (BindingTransitionBase & {
       event: 'retire'
       retiredAt: string
+    })
+  | (BindingTransitionBase & {
+      /**
+       * THE DAEMON PICKS A SURVIVING SESSION UP AGAIN BY ITSELF (POD-7684), after its own
+       * restart and with or without a link. No server verdict comes with it: the recovery runs
+       * under the verdict the binding last held, and a change of permission is the server's to
+       * act on when it applies the daemon's list. Only a binding this machine claims, and that is
+       * not retired or moving, is recovered.
+       */
+      event: 'recover'
+      claimantMachineId: MachineId
+      /** The generation the recovered observer runs under: the highest the daemon knows plus one. */
+      observationGeneration: number
     })
 
 export type BindingTransitionRejection =
@@ -1179,6 +1193,25 @@ export class BindingStore {
     log.info('binding recovery status changed', { state: state ?? 'removed', reason })
   }
 
+  /**
+   * The sessions with a binding this machine claims that is neither retired nor moved away
+   * (POD-7684). Read-only: unlike {@link inventory} it starts no recovery round.
+   */
+  async activeSessionIds(machineId: MachineId): Promise<SessionId[]> {
+    const ids: SessionId[] = []
+    for (const entry of await readDirectory(join(this.dir, BINDINGS_DIR))) {
+      if (!entry.isFile() || !entry.name.endsWith('.json')) continue
+      const stem = entry.name.slice(0, -5)
+      const id = asSessionId(Buffer.from(stem, 'base64url').toString('utf8'))
+      if (!id || fileStem(id) !== stem) continue
+      const binding = await this.read(id).catch(() => null)
+      if (!binding || binding.claimantMachineId !== machineId) continue
+      if (binding.state === 'retired' || binding.state === 'exported') continue
+      ids.push(id)
+    }
+    return ids
+  }
+
   async inventory(codexReceiptDir: string): Promise<SessionId[]> {
     const ids = new Set<SessionId>()
     const committedExports = new Map<SessionId, InventoriedExport>()
@@ -1597,9 +1630,13 @@ export class BindingStore {
   async saveTerminalProofWatch(sessionId: SessionId, watch: TerminalProofWatch): Promise<void> {
     await this.update(sessionId, (current) => {
       if (!current) throw new Error(`binding ${sessionId} missing before terminal typing`)
-      return { ...current, terminalProofWatches: [
-        ...(current.terminalProofWatches ?? []).filter((entry) => entry.turnId !== watch.turnId), watch,
-      ] }
+      return {
+        ...current,
+        terminalProofWatches: [
+          ...(current.terminalProofWatches ?? []).filter((entry) => entry.turnId !== watch.turnId),
+          watch,
+        ],
+      }
     })
   }
 
@@ -1607,8 +1644,12 @@ export class BindingStore {
     if (!(await this.read(sessionId))) return
     await this.update(sessionId, (current) => {
       if (!current) throw new Error(`binding ${sessionId} missing while closing terminal receipt`)
-      return { ...current, terminalProofWatches: (current.terminalProofWatches ?? [])
-        .filter((entry) => entry.turnId !== turnId) }
+      return {
+        ...current,
+        terminalProofWatches: (current.terminalProofWatches ?? []).filter(
+          (entry) => entry.turnId !== turnId,
+        ),
+      }
     })
   }
 
@@ -1667,7 +1708,9 @@ export class BindingStore {
     sessionId?: SessionId,
   ): Promise<Array<{ sessionId: SessionId; nativeKind: string; value: string }>> {
     const receipts = new Map<string, { sessionId: SessionId; nativeKind: string; value: string }>()
-    const selected = sessionId ? [await this.read(sessionId)].filter((row): row is SessionBindingRecord => row !== null) : await this.allBindings()
+    const selected = sessionId
+      ? [await this.read(sessionId)].filter((row): row is SessionBindingRecord => row !== null)
+      : await this.allBindings()
     for (const binding of selected) {
       if (this.isQuarantined(binding.sessionId) || this.bindingOwner(binding) !== owner) continue
       const latest = binding.observations.findLast((entry) => entry.receipt !== undefined)
@@ -1676,9 +1719,13 @@ export class BindingStore {
         if (latest && observation !== latest) continue
         const pending = observation.pendingServerAck
         if (!pending) continue
-        if (observation.receipt && (observation.receipt.ownerId !== owner ||
+        if (
+          observation.receipt &&
+          (observation.receipt.ownerId !== owner ||
             observation.receipt.attemptId !== binding.attemptId ||
-            observation.receipt.observerGeneration !== binding.observationGeneration)) continue
+            observation.receipt.observerGeneration !== binding.observationGeneration)
+        )
+          continue
         const receipt = { sessionId: binding.sessionId, ...pending }
         receipts.set(
           `${receipt.sessionId}\u0000${receipt.nativeKind}\u0000${receipt.value}`,
@@ -1696,7 +1743,12 @@ export class BindingStore {
     source: 'native-hook' | 'process',
     observedAt = this.now(),
   ): Promise<boolean> {
-    return this.recordPendingNativeReceipt(sessionId, { kind: 'codex-thread', value: nativeId }, source, observedAt)
+    return this.recordPendingNativeReceipt(
+      sessionId,
+      { kind: 'codex-thread', value: nativeId },
+      source,
+      observedAt,
+    )
   }
 
   async recordPendingNativeReceipt(
@@ -1707,42 +1759,76 @@ export class BindingStore {
   ): Promise<boolean> {
     const nativeId = resume.value
     const expected = await this.read(sessionId)
-    if (!nativeId || !expected || !this.bindingAcceptsNativeKind(expected, resume.kind) ||
-        !this.bindingOwner(expected)) return false
+    if (
+      !nativeId ||
+      !expected ||
+      !this.bindingAcceptsNativeKind(expected, resume.kind) ||
+      !this.bindingOwner(expected)
+    )
+      return false
     let recorded = false
     await this.update(sessionId, (current) => {
       if (!current) throw new Error(`binding ${sessionId} disappeared before receipt persistence`)
-      if (current.state === 'retired' || current.state === 'exported' ||
-          current.claimantMachineId !== expected.claimantMachineId ||
-          current.attemptId !== expected.attemptId ||
-          current.observationGeneration !== expected.observationGeneration ||
-          this.bindingOwner(current) !== this.bindingOwner(expected)) return current
+      if (
+        current.state === 'retired' ||
+        current.state === 'exported' ||
+        current.claimantMachineId !== expected.claimantMachineId ||
+        current.attemptId !== expected.attemptId ||
+        current.observationGeneration !== expected.observationGeneration ||
+        this.bindingOwner(current) !== this.bindingOwner(expected)
+      )
+        return current
       const ownerId = this.bindingOwner(current)!
       const head = current.observations.findLast((entry) => entry.receipt !== undefined)
-      const same = head?.value === nativeId && head.source === source && head.nativeKind === resume.kind && head.receipt?.ownerId === ownerId &&
+      const same =
+        head?.value === nativeId &&
+        head.source === source &&
+        head.nativeKind === resume.kind &&
+        head.receipt?.ownerId === ownerId &&
         head.receipt.machineId === current.claimantMachineId &&
         head.receipt.attemptId === current.attemptId &&
         head.receipt.observerGeneration === current.observationGeneration
-      const observation: BindingObservation = same ? {
-        ...head, pendingServerAck: { nativeKind: resume.kind, value: nativeId },
-      } : {
-        observationId: randomUUID(), channel: source === 'process' ? 'process-ownership' : 'resume-ref',
-        value: nativeId, nativeKind: resume.kind, confidence: 'exact', source,
-        observedAt, recordedAt: this.now(), supersedes: head?.observationId ?? null,
-        pendingServerAck: { nativeKind: resume.kind, value: nativeId },
-        receipt: { id: randomUUID(), ownerId, machineId: current.claimantMachineId, attemptId: current.attemptId,
-          observerGeneration: current.observationGeneration },
-      }
+      const observation: BindingObservation = same
+        ? {
+            ...head,
+            pendingServerAck: { nativeKind: resume.kind, value: nativeId },
+          }
+        : {
+            observationId: randomUUID(),
+            channel: source === 'process' ? 'process-ownership' : 'resume-ref',
+            value: nativeId,
+            nativeKind: resume.kind,
+            confidence: 'exact',
+            source,
+            observedAt,
+            recordedAt: this.now(),
+            supersedes: head?.observationId ?? null,
+            pendingServerAck: { nativeKind: resume.kind, value: nativeId },
+            receipt: {
+              id: randomUUID(),
+              ownerId,
+              machineId: current.claimantMachineId,
+              attemptId: current.attemptId,
+              observerGeneration: current.observationGeneration,
+            },
+          }
       recorded = true
-      return { ...current, state: current.state === 'unbound' ? 'bound' : current.state, observations: same
-        ? current.observations.map((entry) => entry === head ? observation : entry)
-        : [...current.observations, observation] }
+      return {
+        ...current,
+        state: current.state === 'unbound' ? 'bound' : current.state,
+        observations: same
+          ? current.observations.map((entry) => (entry === head ? observation : entry))
+          : [...current.observations, observation],
+      }
     })
     return recorded
   }
 
   /** Hook ingress must not enumerate every session before acknowledging one. */
-  async replayPendingReceiptForSession(sessionId: SessionId, send: (msg: DaemonMessage) => void): Promise<number> {
+  async replayPendingReceiptForSession(
+    sessionId: SessionId,
+    send: (msg: DaemonMessage) => void,
+  ): Promise<number> {
     const binding = await this.read(sessionId)
     const owner = binding && this.bindingOwner(binding)
     return owner ? this.replayPendingReceiptsForOwner(owner, send, sessionId) : 0
@@ -1759,9 +1845,14 @@ export class BindingStore {
       const binding = await this.read(receipt.sessionId)
       if (!binding || this.bindingOwner(binding) !== owner) continue
       const latest = binding.observations.findLast((entry) => entry.receipt !== undefined)
-      if (latest && (latest.value !== receipt.value || latest.receipt!.ownerId !== owner ||
+      if (
+        latest &&
+        (latest.value !== receipt.value ||
+          latest.receipt!.ownerId !== owner ||
           latest.receipt!.attemptId !== binding.attemptId ||
-          latest.receipt!.observerGeneration !== binding.observationGeneration)) continue
+          latest.receipt!.observerGeneration !== binding.observationGeneration)
+      )
+        continue
       send({
         type: 'sessionResumeRef',
         sessionId: receipt.sessionId,
@@ -1790,10 +1881,13 @@ export class BindingStore {
       if (!current || this.bindingOwner(current) !== owner) return current ?? binding
       const observations = current.observations.map((entry) => {
         if (
-          (entry.receipt !== undefined && (!receipt || !stableEqual(entry.receipt, receipt) ||
-            (receipt.machineId !== undefined && receipt.machineId !== current.claimantMachineId) ||
-            receipt.attemptId !== current.attemptId ||
-            receipt.observerGeneration !== current.observationGeneration)) ||
+          (entry.receipt !== undefined &&
+            (!receipt ||
+              !stableEqual(entry.receipt, receipt) ||
+              (receipt.machineId !== undefined &&
+                receipt.machineId !== current.claimantMachineId) ||
+              receipt.attemptId !== current.attemptId ||
+              receipt.observerGeneration !== current.observationGeneration)) ||
           entry.pendingServerAck?.nativeKind !== resume.kind ||
           entry.pendingServerAck.value !== resume.value
         ) {
@@ -1877,7 +1971,10 @@ export class BindingStore {
     const overHistory = this.isQuarantined(input.sessionId)
       ? this.returnAdoptionGate(input)
       : undefined
-    if (this.isQuarantined(input.sessionId) && !overHistory)
+    // A recovery the daemon runs by itself (POD-7684) is not held back while a connect's
+    // inventory waits for the server: a binding the server then does not confirm is reaped with
+    // its process by `reapQuarantined`, as any other is.
+    if (this.isQuarantined(input.sessionId) && !overHistory && input.event !== 'recover')
       return transitionRejected(input.event, 'binding-missing')
     // Authorization runs before arbitration. The lower layer therefore never
     // reads the binding for a caller policy has reduced to `not-found`, and its
@@ -2307,6 +2404,31 @@ export class BindingStore {
           changed = withTransitionReceipt(changed, input, this.now())
           break
         }
+        case 'recover': {
+          if (!current) return transitionRejected(input.event, 'binding-missing')
+          // The last verdict the store holds is the delegation the server last granted: without
+          // one nothing was ever allowed here, and a recovery does not invent it.
+          if (!current.delegation) return transitionRejected(input.event, 'delegation-missing')
+          if (current.state === 'retired' || current.state === 'exported') {
+            return transitionRejected(input.event, 'binding-retired')
+          }
+          if (current.state === 'exporting' || current.state === 'adopting') {
+            return transitionRejected(input.event, 'transfer-conflict')
+          }
+          if (current.claimantMachineId !== input.claimantMachineId) {
+            return transitionRejected(input.event, 'claimant-mismatch')
+          }
+          if (input.observationGeneration < current.observationGeneration) {
+            return transitionRejected(input.event, 'stale-generation')
+          }
+          changed = withTransitionReceipt(
+            { ...current, observationGeneration: input.observationGeneration },
+            input,
+            this.now(),
+          )
+          break
+        }
+
         case 'retire': {
           if (!current) return transitionRejected(input.event, 'binding-missing')
           if (current.state === 'retired') {
@@ -2347,16 +2469,28 @@ export class BindingStore {
       // Reattaching the same process grants a new observer incarnation. Carry
       // outstanding evidence forward atomically, with a new ack token; an old
       // in-flight acknowledgement must not clear the replacement receipt.
-      if (input.event === 'reattach' && current && changed.attemptId === current.attemptId &&
-          this.bindingOwner(changed) === this.bindingOwner(current)) {
+      if (
+        (input.event === 'reattach' || input.event === 'recover') &&
+        current &&
+        changed.attemptId === current.attemptId &&
+        this.bindingOwner(changed) === this.bindingOwner(current)
+      ) {
         changed.observations = changed.observations.map((entry) =>
-          entry.pendingServerAck && entry.receipt &&
+          entry.pendingServerAck &&
+          entry.receipt &&
           entry.receipt.attemptId === changed.attemptId &&
           entry.receipt.ownerId === this.bindingOwner(changed) &&
           entry.receipt.observerGeneration !== changed.observationGeneration
-            ? { ...entry, receipt: { ...entry.receipt, id: randomUUID(),
-                observerGeneration: changed.observationGeneration } }
-            : entry)
+            ? {
+                ...entry,
+                receipt: {
+                  ...entry.receipt,
+                  id: randomUUID(),
+                  observerGeneration: changed.observationGeneration,
+                },
+              }
+            : entry,
+        )
       }
       await atomicBindingWrite(this.pathFor(input.sessionId), changed)
       this.afterReturnAdoptionStep(input, overHistory, changed)

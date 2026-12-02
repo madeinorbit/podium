@@ -10,6 +10,13 @@ export {
   SESSION_AGENT_STATE,
 } from './agent-state'
 export type { DaemonDatabase } from './connection'
+export {
+  type HeldSessionRecord,
+  type HeldSessionStart,
+  type HeldSessionStore,
+  openHeldSessionStore,
+  SESSION_ENDED,
+} from './held-sessions'
 export { checkDaemonDatabaseIntegrity } from './integrity'
 export {
   type HeldCommandState,

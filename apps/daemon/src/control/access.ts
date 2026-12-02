@@ -95,8 +95,21 @@ export class SessionAccessStore {
     Set<{ resolve: (access: AccessField) => void; reject: (error: Error) => void }>
   >()
   private readonly waitMs: number
+  /**
+   * Sessions a daemon recovery is picking up again (POD-7684). A process start for one of them
+   * waits for the server's credential without a time limit: the recovery stays `recovering` and
+   * starts nothing until the credential arrives or the session is stopped.
+   */
+  private readonly recovering = new Set<SessionId>()
 
-  constructor(private readonly options: { markers: MarkerJournal; waitMs?: number }) {
+  constructor(
+    private readonly options: {
+      markers: MarkerJournal
+      waitMs?: number
+      /** A recovery's process start began waiting for the credential (POD-7684). */
+      onAwaiting?: (sessionId: SessionId) => void
+    },
+  ) {
     this.waitMs = options.waitMs ?? ACCESS_WAIT_MS
   }
 
@@ -171,6 +184,33 @@ export class SessionAccessStore {
   }
 
   /**
+   * The session runs on a Podium credential this daemon does not hold: its marker says it needs
+   * one, and none arrived since this daemon started. The server sends it when it applies the
+   * daemon's list (POD-7684).
+   */
+  needsAccess(sessionId: SessionId): boolean {
+    return this.current(sessionId) === undefined && this.marker(sessionId) !== undefined
+  }
+
+  /**
+   * A recovery picks the session up again: a process start waits for the credential without a
+   * time limit until {@link endRecovery}. The waiting start, not this call, is what holds it.
+   */
+  beginRecovery(sessionId: SessionId): void {
+    this.recovering.add(sessionId)
+  }
+
+  /** The recovery ended: a later start waits the bounded time again. */
+  endRecovery(sessionId: SessionId): void {
+    this.recovering.delete(sessionId)
+  }
+
+  /** A process start of this session waits for its credential now. */
+  awaitingAccess(sessionId: SessionId): boolean {
+    return (this.waiters.get(sessionId)?.size ?? 0) > 0
+  }
+
+  /**
    * The access a process start for this session must apply. Undefined when the
    * session needs none. When it needs one this daemon does not hold (a restart
    * lost it), waits for the server's refresh, then rejects with
@@ -191,6 +231,14 @@ export class SessionAccessStore {
           reject(error)
         },
       }
+      // A recovery's start waits until the credential arrives or the session ends (POD-7684).
+      if (this.recovering.has(sessionId)) {
+        const set = this.waiters.get(sessionId) ?? new Set()
+        set.add({ resolve, reject })
+        this.waiters.set(sessionId, set)
+        this.options.onAwaiting?.(sessionId)
+        return
+      }
       const timer = setTimeout(() => {
         this.waiters.get(sessionId)?.delete(waiter)
         reject(
@@ -209,6 +257,7 @@ export class SessionAccessStore {
   /** The session ended: drop the secret and the marker; a waiting start fails. */
   forget(sessionId: SessionId): void {
     this.held.delete(sessionId)
+    this.recovering.delete(sessionId)
     this.options.markers.clear(sessionId)
     for (const waiter of this.waiters.get(sessionId) ?? []) {
       waiter.reject(

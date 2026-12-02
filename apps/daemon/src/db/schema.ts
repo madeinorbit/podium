@@ -220,3 +220,53 @@ export const observationCheckpoints = sqliteTable('observation_checkpoints', {
   /** Milliseconds since the epoch of the last write of this row. */
   updatedAt: integer('updated_at').notNull(),
 })
+
+/**
+ * THE SESSIONS THIS DAEMON HOLDS (POD-7684; ADR 15 D2, D4): one row per session the daemon is
+ * responsible for, from the moment a start or a server-ordered reattach is accepted (before
+ * anything is launched) until the session ends.
+ *
+ * It holds what no other daemon store holds and what a recovery after a daemon restart needs;
+ * the binding (`binding-store.ts`), the launch terms (`session-posture-store.ts`), the engine
+ * journal and the observer checkpoint (`observation_checkpoints`) stay where they are.
+ *
+ * - `state`: `starting`, `running` or `recovering`; `reason` says what a recovery waits for.
+ * - `bind`: the facts of the session's last bind as JSON (command, folder, driver, what the
+ *   driver can change, pictures), restated in the list the server asks for after a connect.
+ * - `observer_generation`: the highest observer generation the daemon used for the session.
+ * - `resume`, `path_hint`, `geometry`: JSON text or NULL.
+ *
+ * A row is removed in the same transaction that stores the `sessionEnded` report for the server
+ * (an exit, a failed start, a failed recovery), and with the session's processes when the server
+ * stops it.
+ */
+export const heldSessions = sqliteTable(
+  'held_sessions',
+  {
+    sessionId: text('session_id').primaryKey(),
+    durableLabel: text('durable_label').notNull(),
+    agentKind: text('agent_kind').notNull(),
+    cwd: text('cwd').notNull(),
+    /** The driver the server asked for; NULL for the harness's default. */
+    requestedDriverId: text('requested_driver_id'),
+    /** The driver the daemon bound; NULL before the first bind, or for a shell. */
+    boundDriverId: text('bound_driver_id'),
+    /** `ResumeRef` as JSON. */
+    resume: text('resume'),
+    /** The recorded transcript segment the observer re-binds to. */
+    pathHint: text('path_hint'),
+    /** The session's original start time, milliseconds since the epoch. */
+    createdAtMs: integer('created_at_ms'),
+    /** The last size applied to the session's terminal, `{ cols, rows }` as JSON. */
+    geometry: text('geometry'),
+    state: text('state').notNull(),
+    reason: text('reason'),
+    bind: text('bind'),
+    observerGeneration: integer('observer_generation'),
+    /** Milliseconds since the epoch: the start, the last bind or the last recovery. */
+    lastActiveAt: integer('last_active_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  // A recovery takes the most recently active first.
+  (table) => [index('held_sessions_last_active').on(table.lastActiveAt)],
+)

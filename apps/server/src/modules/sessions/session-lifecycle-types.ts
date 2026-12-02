@@ -98,22 +98,6 @@ export interface SessionLifecycleDeps {
     refusal: import('@podium/model').AccessRefusal,
   ): Promise<void>
   /**
-   * Hold a session's input from the moment a reattach probe's refresh is
-   * refused, before its bind makes it live (POD-7591, review F3); release it
-   * when that refusal is dropped (a launch bind, a detach).
-   */
-  credentialHoldOnRefusal?(
-    sessionId: SessionId,
-    credentialId: import('@podium/model').CredentialId,
-    refusal: import('@podium/model').AccessRefusal,
-  ): void
-  /** Hold a session's input unconditionally while its credential is judged. */
-  credentialHold?(sessionId: SessionId, credentialId: import('@podium/model').CredentialId): void
-  credentialReleaseHold?(
-    sessionId: SessionId,
-    credentialId: import('@podium/model').CredentialId,
-  ): void
-  /**
    * Whether the session takes no input now: its own credential was withdrawn
    * and its stop has not run (POD-7591). The inbox keeps the rows queued.
    */

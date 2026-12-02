@@ -69,6 +69,7 @@ import {
 import {
   CAP_CONTEXT_READ_V1,
   CAP_MACHINE_COMMANDS_V1,
+  CAP_MACHINE_SESSIONS_HELD_V1,
   type ControlMessage,
   carriesAccess,
   type DaemonMessage,
@@ -616,6 +617,16 @@ export class MachinesService {
   // socket: each connected machine has its own send, so a session's control
   // messages route to the daemon that actually runs it.
   private readonly daemons = new Map<string, DaemonControlPeer>()
+  /**
+   * THE SESSIONS-HELD REQUEST OPEN ON EACH MACHINE'S CONNECTION (POD-7684): its id, the
+   * connection it went out on, and the sessions a start or a reattach was sent to after it (the
+   * daemon could not have listed those). State of the connection, not of the list: it ends with
+   * the pass that applies the answer, or with the connection.
+   */
+  private readonly heldRequests = new Map<
+    string,
+    { requestId: string; transport: DaemonControlPeer; sentAfter: Set<SessionId> }
+  >()
   /** The negotiated capability set of each live daemon socket — see
    *  {@link MachineService.daemonSupports}. Keyed and cleared exactly like
    *  {@link MachineService.daemons}, so the two can never disagree. */
@@ -1129,9 +1140,48 @@ export class MachinesService {
    *  the 35s "no daemon answered" timeout.
    *
    *  Returns false when the closing socket is already superseded (nothing to do). */
+  /**
+   * ASK THE DAEMON FOR THE SESSIONS IT HOLDS (POD-7684), once after every connect, behind the
+   * frames queued for it. Never queued: a daemon that did not offer
+   * `CAP_MACHINE_SESSIONS_HELD_V1` is asked nothing, and a lost request is asked again by the
+   * next connect.
+   */
+  requestSessionsHeld(machineId: MachineId): void {
+    const transport = this.daemons.get(machineId)
+    if (!transport || !this.daemonSupports(machineId, CAP_MACHINE_SESSIONS_HELD_V1)) return
+    const requestId = randomUUID()
+    this.heldRequests.set(machineId, { requestId, transport, sentAfter: new Set() })
+    void this.toMachine(machineId, { type: 'machineSessionsHeldRequest', requestId }).catch(
+      (err: unknown) => {
+        log.warn('the request for the sessions a machine holds was not sent', { machineId, err })
+        if (this.heldRequests.get(machineId)?.requestId === requestId)
+          this.heldRequests.delete(machineId)
+      },
+    )
+  }
+
+  /**
+   * The request this answer names, if it is the one open on the machine's current connection:
+   * the sessions a start or a reattach was sent to since, a set that keeps growing until
+   * {@link endSessionsHeldRequest}.
+   */
+  sessionsHeldRequest(machineId: MachineId, requestId: string): ReadonlySet<SessionId> | undefined {
+    const open = this.heldRequests.get(machineId)
+    if (!open || open.requestId !== requestId) return undefined
+    if (this.daemons.get(machineId) !== open.transport) return undefined
+    return open.sentAfter
+  }
+
+  /** The answer to this request has been applied. */
+  endSessionsHeldRequest(machineId: MachineId, requestId: string): void {
+    if (this.heldRequests.get(machineId)?.requestId === requestId)
+      this.heldRequests.delete(machineId)
+  }
+
   detach(machineId: MachineId, transport?: DaemonControlPeer): boolean {
     if (transport !== undefined && this.daemons.get(machineId) !== transport) return false
     this.daemons.delete(machineId)
+    this.heldRequests.delete(machineId)
     this.daemonReadiness.delete(machineId)
     void this.recordAvailability(machineId).catch(() => {})
     this.daemonCaps.delete(machineId)
@@ -1440,8 +1490,15 @@ export class MachinesService {
         return
       }
     }
+    // THE SESSIONS-HELD REQUEST IS NEVER QUEUED (POD-7684): the next connect asks again.
+    if (msg.type === 'machineSessionsHeldRequest' && !this.daemons.has(machineId))
+      throw new RefusedSendError(`no daemon is connected to ${machineId}`)
     const transport = this.daemons.get(machineId)
     if (transport) {
+      // A start or a reattach sent after the request: the list may not hold it (POD-7684).
+      if (msg.type === 'spawn' || msg.type === 'reattach') {
+        this.heldRequests.get(machineId)?.sentAfter.add(msg.sessionId)
+      }
       sendControl(transport, msg)
       return
     }

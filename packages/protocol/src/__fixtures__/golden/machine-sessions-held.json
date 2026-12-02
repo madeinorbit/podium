@@ -1,0 +1,296 @@
+{
+  "family": "machine-sessions-held",
+  "note": "Golden wire fixtures (POD-360). Generated — regenerate with `bun run fixtures:wire:update`. `wire` is what a peer sends; `parseAdded` is what the schema defaults in; `parseChanged` must stay empty (parse is value-transparent); `encoded` pins the serialized bytes.",
+  "cases": [
+    {
+      "schema": "HeldSessionBind",
+      "variant": "minimal",
+      "wire": {
+        "cmd": "cmd",
+        "cwd": "cwd",
+        "agentKind": "claude-code"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"cmd\":\"cmd\",\"cwd\":\"cwd\",\"agentKind\":\"claude-code\"}"
+    },
+    {
+      "schema": "HeldSessionBind",
+      "variant": "full",
+      "wire": {
+        "cmd": "cmd",
+        "cwd": "cwd",
+        "agentKind": "claude-code",
+        "geometry": {
+          "cols": 1,
+          "rows": 1
+        },
+        "pictures": true,
+        "driverId": "driverId",
+        "requestedDriverId": "requestedDriverId",
+        "configureFields": ["configureFields[0]"],
+        "attachKinds": ["engine"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"cmd\":\"cmd\",\"cwd\":\"cwd\",\"agentKind\":\"claude-code\",\"geometry\":{\"cols\":1,\"rows\":1},\"pictures\":true,\"driverId\":\"driverId\",\"requestedDriverId\":\"requestedDriverId\",\"configureFields\":[\"configureFields[0]\"],\"attachKinds\":[\"engine\"]}"
+    },
+    {
+      "schema": "HeldSessionEntry",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "durableLabel": "durableLabel",
+        "state": "starting"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"state\":\"starting\"}"
+    },
+    {
+      "schema": "HeldSessionEntry",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "durableLabel": "durableLabel",
+        "state": "starting",
+        "reason": "reason",
+        "bind": {
+          "cmd": "bind.cmd",
+          "cwd": "bind.cwd",
+          "agentKind": "claude-code",
+          "geometry": {
+            "cols": 1,
+            "rows": 1
+          },
+          "pictures": true,
+          "driverId": "bind.driverId",
+          "requestedDriverId": "bind.requestedDriverId",
+          "configureFields": ["bind.configureFields[0]"],
+          "attachKinds": ["engine"]
+        },
+        "observerGeneration": 1,
+        "needsAccess": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"state\":\"starting\",\"reason\":\"reason\",\"bind\":{\"cmd\":\"bind.cmd\",\"cwd\":\"bind.cwd\",\"agentKind\":\"claude-code\",\"geometry\":{\"cols\":1,\"rows\":1},\"pictures\":true,\"driverId\":\"bind.driverId\",\"requestedDriverId\":\"bind.requestedDriverId\",\"configureFields\":[\"bind.configureFields[0]\"],\"attachKinds\":[\"engine\"]},\"observerGeneration\":1,\"needsAccess\":true}"
+    },
+    {
+      "schema": "HeldSessionState",
+      "variant": "minimal",
+      "wire": "starting",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"starting\""
+    },
+    {
+      "schema": "HeldSessionState",
+      "variant": "full",
+      "wire": "starting",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"starting\""
+    },
+    {
+      "schema": "MachineSessionsHeldMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineSessionsHeld",
+        "requestId": "requestId",
+        "sessions": [],
+        "otherDurableLabels": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineSessionsHeld\",\"requestId\":\"requestId\",\"sessions\":[],\"otherDurableLabels\":[]}"
+    },
+    {
+      "schema": "MachineSessionsHeldMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineSessionsHeld",
+        "requestId": "requestId",
+        "sessions": [
+          {
+            "sessionId": "sessions[0].sessionId",
+            "durableLabel": "sessions[0].durableLabel",
+            "state": "starting",
+            "reason": "sessions[0].reason",
+            "bind": {
+              "cmd": "sessions[0].bind.cmd",
+              "cwd": "sessions[0].bind.cwd",
+              "agentKind": "claude-code",
+              "geometry": {
+                "cols": 1,
+                "rows": 1
+              },
+              "pictures": true,
+              "driverId": "sessions[0].bind.driverId",
+              "requestedDriverId": "sessions[0].bind.requestedDriverId",
+              "configureFields": ["sessions[0].bind.configureFields[0]"],
+              "attachKinds": ["engine"]
+            },
+            "observerGeneration": 1,
+            "needsAccess": true
+          }
+        ],
+        "otherDurableLabels": ["otherDurableLabels[0]"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineSessionsHeld\",\"requestId\":\"requestId\",\"sessions\":[{\"sessionId\":\"sessions[0].sessionId\",\"durableLabel\":\"sessions[0].durableLabel\",\"state\":\"starting\",\"reason\":\"sessions[0].reason\",\"bind\":{\"cmd\":\"sessions[0].bind.cmd\",\"cwd\":\"sessions[0].bind.cwd\",\"agentKind\":\"claude-code\",\"geometry\":{\"cols\":1,\"rows\":1},\"pictures\":true,\"driverId\":\"sessions[0].bind.driverId\",\"requestedDriverId\":\"sessions[0].bind.requestedDriverId\",\"configureFields\":[\"sessions[0].bind.configureFields[0]\"],\"attachKinds\":[\"engine\"]},\"observerGeneration\":1,\"needsAccess\":true}],\"otherDurableLabels\":[\"otherDurableLabels[0]\"]}"
+    },
+    {
+      "schema": "MachineSessionsHeldRequestMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineSessionsHeldRequest",
+        "requestId": "requestId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineSessionsHeldRequest\",\"requestId\":\"requestId\"}"
+    },
+    {
+      "schema": "MachineSessionsHeldRequestMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineSessionsHeldRequest",
+        "requestId": "requestId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineSessionsHeldRequest\",\"requestId\":\"requestId\"}"
+    },
+    {
+      "schema": "SessionEnd",
+      "variant": "minimal",
+      "wire": {
+        "kind": "exited",
+        "code": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"kind\":\"exited\",\"code\":1}"
+    },
+    {
+      "schema": "SessionEnd",
+      "variant": "full/arm0",
+      "wire": {
+        "kind": "exited",
+        "code": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"kind\":\"exited\",\"code\":1}"
+    },
+    {
+      "schema": "SessionEnd",
+      "variant": "full/arm1",
+      "wire": {
+        "kind": "start-failed",
+        "message": "message"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"kind\":\"start-failed\",\"message\":\"message\"}"
+    },
+    {
+      "schema": "SessionEnd",
+      "variant": "full/arm2",
+      "wire": {
+        "kind": "recovery-failed",
+        "reason": "reason"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"kind\":\"recovery-failed\",\"reason\":\"reason\"}"
+    },
+    {
+      "schema": "SessionEndedMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "sessionEnded",
+        "deliveryId": "deliveryId",
+        "sessionId": "sessionId",
+        "end": {
+          "kind": "exited",
+          "code": 1
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"sessionEnded\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"end\":{\"kind\":\"exited\",\"code\":1}}"
+    },
+    {
+      "schema": "SessionEndedMessage",
+      "variant": "full/arm0",
+      "wire": {
+        "type": "sessionEnded",
+        "deliveryId": "deliveryId",
+        "sessionId": "sessionId",
+        "observerGeneration": 1,
+        "end": {
+          "kind": "exited",
+          "code": 1
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"sessionEnded\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"observerGeneration\":1,\"end\":{\"kind\":\"exited\",\"code\":1}}"
+    },
+    {
+      "schema": "SessionEndedMessage",
+      "variant": "full/arm1",
+      "wire": {
+        "type": "sessionEnded",
+        "deliveryId": "deliveryId",
+        "sessionId": "sessionId",
+        "observerGeneration": 2,
+        "end": {
+          "kind": "start-failed",
+          "message": "end.message"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"sessionEnded\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"observerGeneration\":2,\"end\":{\"kind\":\"start-failed\",\"message\":\"end.message\"}}"
+    },
+    {
+      "schema": "SessionEndedMessage",
+      "variant": "full/arm2",
+      "wire": {
+        "type": "sessionEnded",
+        "deliveryId": "deliveryId",
+        "sessionId": "sessionId",
+        "observerGeneration": 3,
+        "end": {
+          "kind": "recovery-failed",
+          "reason": "end.reason"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"sessionEnded\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"observerGeneration\":3,\"end\":{\"kind\":\"recovery-failed\",\"reason\":\"end.reason\"}}"
+    }
+  ]
+}

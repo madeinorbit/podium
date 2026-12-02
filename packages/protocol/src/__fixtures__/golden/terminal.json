@@ -364,12 +364,13 @@
         "driverId": "driverId",
         "requestedDriverId": "requestedDriverId",
         "configureFields": ["configureFields[0]"],
-        "attachKinds": ["engine"]
+        "attachKinds": ["engine"],
+        "observerGeneration": 1
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"bind\",\"sessionId\":\"sessionId\",\"cmd\":\"cmd\",\"cwd\":\"cwd\",\"agentKind\":\"claude-code\",\"geometry\":{\"cols\":1,\"rows\":1},\"pictures\":true,\"driverId\":\"driverId\",\"requestedDriverId\":\"requestedDriverId\",\"configureFields\":[\"configureFields[0]\"],\"attachKinds\":[\"engine\"]}"
+      "encoded": "{\"type\":\"bind\",\"sessionId\":\"sessionId\",\"cmd\":\"cmd\",\"cwd\":\"cwd\",\"agentKind\":\"claude-code\",\"geometry\":{\"cols\":1,\"rows\":1},\"pictures\":true,\"driverId\":\"driverId\",\"requestedDriverId\":\"requestedDriverId\",\"configureFields\":[\"configureFields[0]\"],\"attachKinds\":[\"engine\"],\"observerGeneration\":1}"
     },
     {
       "schema": "CloseClientTerminalMessage",
@@ -543,30 +544,6 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"type\":\"driverSelected\",\"sessionId\":\"sessionId\",\"driverId\":\"driverId\",\"posture\":{\"requestedMode\":\"posture.requestedMode\",\"unmet\":[{\"requirement\":\"workspace-trust\",\"reason\":\"posture.unmet[0].reason\"}]}}"
-    },
-    {
-      "schema": "DurableSessionCensusMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "durableSessionCensus",
-        "labels": []
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"durableSessionCensus\",\"labels\":[]}"
-    },
-    {
-      "schema": "DurableSessionCensusMessage",
-      "variant": "full",
-      "wire": {
-        "type": "durableSessionCensus",
-        "labels": ["labels[0]"]
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"durableSessionCensus\",\"labels\":[\"labels[0]\"]}"
     },
     {
       "schema": "GeometryAppliedMessage",

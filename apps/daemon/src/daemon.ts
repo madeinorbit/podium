@@ -14,10 +14,12 @@ import {
   daemonDatabaseIdentity,
   openAgentStateStore,
   openDaemonDatabaseAtStart,
+  openHeldSessionStore,
   openMachineCommandStore,
   openObservationCheckpointStore,
   openReportStore,
   SESSION_AGENT_STATE,
+  SESSION_ENDED,
   SESSION_OBSERVATION_CHECKPOINT,
   SESSION_PROVIDER_REBOUND,
 } from './db'
@@ -177,6 +179,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     machineSettings.close()
     machineCommands.close()
     agentStateReports.close()
+    sessionEndedReports.close()
     const open = database
     database = undefined
     try {
@@ -213,6 +216,15 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     send: (message) => connection?.send(message),
     linked: () => connection?.acceptsAgentState() ?? false,
   })
+  // THE SESSIONS THE DAEMON HOLDS (POD-7684): one row per session in the daemon database; the
+  // end of a held session is a durable report that waits there until the server confirms it.
+  // Sent only on a link whose server accepted machine.sessions-held.v1.
+  const sessionEndedReports = new AgentStateReports({
+    reports: reportStore,
+    types: [SESSION_ENDED],
+    send: (message) => connection?.send(message),
+    linked: () => connection?.acceptsSessionsHeld() ?? false,
+  })
   const agentState = createAgentStateOwner({
     store: openAgentStateStore(reportStore.db, reportStore),
     report: (message) => agentStateReports.stored(message),
@@ -248,6 +260,8 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     agentState,
     agentStateReports,
     observationCheckpoints: openObservationCheckpointStore(reportStore.db, reportStore),
+    heldSessionStore: openHeldSessionStore(reportStore.db, reportStore),
+    sessionEndedReports,
     acknowledgeQueueDrainReport: (reportId) => {
       if (connection) connection.acknowledgeQueueDrainReport(reportId)
       else queueDrainOutbox.acknowledge(reportId)
@@ -313,14 +327,17 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       machineSettings.linkUp()
       // And the machine-command mark, then every waiting command report (POD-7688).
       machineCommands.linkUp()
-      // And every waiting agent state report (POD-7682).
+      // And every waiting agent state report (POD-7682), and every waiting end of a held
+      // session (POD-7684).
       agentStateReports.linkUp()
+      sessionEndedReports.linkUp()
       return booted
     },
     holdsSettings: true,
     onLinkLost: () => {
       machineCommands.linkDown()
       agentStateReports.linkDown()
+      sessionEndedReports.linkDown()
       host.linkLost()
     },
     bindingSessionIds: host.bindingSessionIds,
@@ -336,6 +353,9 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   // Continue what the database holds: received commands run, a running one follows its kind's
   // restart rule. With the link down too (ADR 15 D4).
   machineCommands.start()
+  // Pick up every session the daemon holds, with the link down too (POD-7684; ADR 15 D4). Only
+  // here, once per daemon start: a link-only reconnect recovers nothing.
+  void host.recoverHeldSessions().catch((err) => log.error('held session recovery failed', { err }))
   const startedAt = Date.now()
   log.info('daemon connection start', {
     pid: process.pid,

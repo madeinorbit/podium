@@ -234,10 +234,9 @@ export function parseWorkState(raw: string | null): WorkState | undefined {
  * restore and a durable record share. `undefined` for a row whose agent kind
  * is not one this build knows (the caller logs it).
  *
- * A boot restore keeps a live or starting row's status and marks it
- * `awaitingRebind`: its process may have survived the restart, and a daemon
- * rebind decides. A headless row is not marked (no terminal to reconnect). An
- * issue restore brings a tombstone back as `exited`: deletion killed its
+ * A boot restore keeps a live or starting row's status: its process may have
+ * survived the restart, and the list its machine's daemon sends after its next
+ * connect decides (POD-7684). An issue restore brings a tombstone back as `exited`: deletion killed its
  * runtime.
  */
 export function storedSessionInit(
@@ -248,8 +247,6 @@ export function storedSessionInit(
   const kind = AgentKind.safeParse(r.agentKind)
   if (!kind.success) return undefined
   const reloadStatus = mode === 'restore' ? 'exited' : r.status
-  const awaitingRebind =
-    mode === 'boot' && !r.headless && (r.status === 'live' || r.status === 'starting')
   const exitCode = mode === 'restore' || r.status !== 'exited' ? null : r.exitCode
   return {
     sessionId: r.id,
@@ -274,7 +271,6 @@ export function storedSessionInit(
     lastInputAt: r.lastInputAt,
     lastResumedAt: r.lastResumedAt,
     status: reloadStatus,
-    ...(awaitingRebind ? { awaitingRebind: true } : {}),
     exitCode: exitCode ?? undefined,
     ...(exitCode === -1 && r.spawnFailure ? { spawnFailure: r.spawnFailure } : {}),
     ...(r.name ? { name: r.name } : {}),

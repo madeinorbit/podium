@@ -70,6 +70,7 @@ import {
   MachineCommandMessage,
   MachineCommandsResumeMessage,
 } from './machine-commands'
+import { MachineSessionsHeldRequestMessage } from './machine-sessions-held'
 import {
   MachineSettingDropMessage,
   MachineSettingSetMessage,
@@ -294,6 +295,9 @@ export const ControlMessage = z.discriminatedUnion('type', [
   MachineCommandCancelMessage,
   MachineCommandsResumeMessage,
   DaemonReportConfirmedMessage,
+  /** The sessions a daemon holds (POD-7684). Appended at the END for index stability; sent once
+   *  after every connect, only to a daemon that accepted `CAP_MACHINE_SESSIONS_HELD_V1`. */
+  MachineSessionsHeldRequestMessage,
 ])
 export type ControlMessage = z.infer<typeof ControlMessage>
 

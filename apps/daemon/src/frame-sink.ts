@@ -35,6 +35,7 @@ import type { DaemonMessage } from '@podium/protocol/daemon'
 import type { AgentStateOwner } from './agent-state'
 import type { DaemonContext } from './control/context'
 import { nativeClientInteractionAnswered, nativeClientStateObserved } from './control/session'
+import type { HeldSessions } from './held-sessions'
 
 export interface FrameSinkPorts {
   /** The transport. Driver-owned identity inputs are replaced by contract events. */
@@ -45,6 +46,8 @@ export interface FrameSinkPorts {
   context(): DaemonContext | undefined
   /** The one owner of each session's agent state (POD-7682), once it exists. */
   agentState(): AgentStateOwner | undefined
+  /** The sessions this daemon holds (POD-7684), once they exist. */
+  held?(): HeldSessions | undefined
 }
 
 export function createFrameSink(ports: FrameSinkPorts): (message: DaemonMessage) => void {
@@ -68,6 +71,9 @@ export function createFrameSink(ports: FrameSinkPorts): (message: DaemonMessage)
      * frames THROUGH this sink, so observing them here would feed the driver its
      * own output. `runtimeFineEvent` is the same stream at token granularity.
      */
+    // THE HELD SESSION'S FACTS (POD-7684): the applied size and the conversation's reference,
+    // before the driver tap may keep a resume reference to itself.
+    ports.held?.()?.observe(message)
     if (message.type !== 'runtimeEvent' && message.type !== 'runtimeFineEvent') {
       // A registered terminal publishes native discovery through its durable
       // contract stream. The binding store still retains its independent receipt.
@@ -117,7 +123,15 @@ export function createFrameSink(ports: FrameSinkPorts): (message: DaemonMessage)
         if (ctx) nativeClientInteractionAnswered(ctx, message.sessionId)
       }
     }
-    const outbound = withoutProofOnlyItems(message)
+    /**
+     * A HELD SESSION'S BIND AND END (POD-7684), after every tap has seen the frame. A bind marks
+     * the held row running and states the observer generation the daemon uses; the end of a held
+     * session is replaced by its durable `sessionEnded` report, which the held sessions send.
+     */
+    const held = ports.held?.()
+    const kept = held ? held.intercept(message) : message
+    if (!kept) return
+    const outbound = withoutProofOnlyItems(kept)
     if (outbound) ports.upstream(outbound)
   }
 }

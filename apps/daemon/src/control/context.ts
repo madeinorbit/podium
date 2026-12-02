@@ -10,6 +10,7 @@ import type { AgentStateOwner, AgentStateReports } from '../agent-state'
 import type { BindingStore } from '../binding-store'
 import type { BrowserOpenManager } from '../browser-open'
 import type { DaemonHarnessRuntime } from '../harness-runtime.js'
+import type { HeldSessions } from '../held-sessions'
 import type { HarnessUpdater } from '../installs/updater'
 import type { MachineCommandRunner } from '../machine-commands/runner'
 import type { OutputScheduler } from '../output-scheduler'
@@ -204,6 +205,8 @@ export interface DaemonContext {
   agentState?: AgentStateOwner
   /** Sends the agent state reports and takes their confirmations (POD-7682). */
   agentStateReports?: AgentStateReports
+  /** The sessions this daemon holds, over the daemon database (POD-7684). */
+  heldSessions?: HeldSessions
 
   /** Starts the promoted server and returns only after the expected state is serving. */
   promoteMachineAssignment?: (input: {

@@ -15,14 +15,7 @@
  */
 
 import { createLogger } from '@podium/logger'
-import {
-  AgentKind,
-  asUserId,
-  computePriorities,
-  type MachineId,
-  type SessionId,
-  type UserId,
-} from '@podium/model'
+import { AgentKind, asUserId, type MachineId, type SessionId, type UserId } from '@podium/model'
 import { asDelegationRef } from '@podium/protocol'
 import {
   CAP_CONTEXT_OBSERVATION_V1,
@@ -150,6 +143,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   bag.funnel = deps.funnel
   bag.concurrencyHistory = new AgentConcurrencyHistory({
     sessions: () => bag.sessions.values(),
+    machineConnected: (machineId) => machines.hasDaemon(machineId),
     events: store.events,
     bus: bag.bus,
     now: () => bag.now(),
@@ -202,9 +196,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     retireArchivedSurvivor: (sessionId) => bag.retireArchivedSurvivor(sessionId),
     reattachMessage: (session, machineId) =>
       sessionClientPlane.reattachMessageFor(session, machineId),
-    reattachMessages: (sessions, machineId) =>
-      sessionClientPlane.reattachMessagesFor(sessions, machineId),
-    // The survivor's credential, resolved again for its owner now (a grant
+    // The session's credential, resolved again for its owner now (a grant
     // may have ended while the daemon was away) and attached for the daemon
     // that just connected (credential management §8).
     accessRefresh: async (session, machineId) => {
@@ -247,7 +239,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       if (!resolved.access) return undefined
       return { type: 'sessionAccessRefresh', sessionId: session.sessionId, access: resolved.access }
     },
-    // A bound process whose credential was refused (POD-7591): credential
+    // A running session whose credential was refused (POD-7591): credential
     // health flags and stops it when the refusal withdraws its right, at once
     // or at its next turn boundary. A legacy account that resolved to no Podium
     // credential holds no Podium secret, so nothing is stopped or held for it.
@@ -255,25 +247,23 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       if (refused.credentialId === null) return
       await deps.credentialAccessRefused?.(session.sessionId, refused.credentialId, refused.refused)
     },
-    holdOnRefusal: (session, refused) => {
-      if (refused.credentialId === null) return
-      deps.credentialHoldOnRefusal?.(session.sessionId, refused.credentialId, refused.refused)
-    },
-    holdWhileJudged: (session) => {
-      if (session.credentialId) deps.credentialHold?.(session.sessionId, session.credentialId)
-    },
-    releaseRefusalHold: (sessionId, credentialId) => {
-      if (credentialId !== null) deps.credentialReleaseHold?.(sessionId, credentialId)
-    },
     parkedOn: async (machineId) =>
       (await bag.records.onMachine(machineId, 'machineReconciler')).filter(
         (s: SessionSubject) => !isRunningStatus(s.status),
       ),
     withSession: (sessionId, reason, fn) => bag.residency.withSession(sessionId, reason, fn),
-    acquireMany: (sessionIds, reason) => bag.residency.acquireMany(sessionIds, reason),
-    release: (sessionId) => bag.residency.release(sessionId),
     toMachine: (machineId, message) => bag.toMachine(machineId, message),
-    viewTiers: (sessionIds) => computePriorities([...bag.clients.values()], sessionIds),
+    // THE SESSIONS A DAEMON HOLDS (POD-7684): the request open on the machine's connection,
+    // the bind and the end the list applies, the lease generations and the machine's use.
+    sessionsHeldRequest: (machineId, requestId) =>
+      bag.machines.sessionsHeldRequest(machineId, requestId),
+    endSessionsHeldRequest: (machineId, requestId) =>
+      bag.machines.endSessionsHeldRequest(machineId, requestId),
+    applyHeldBind: (machineId, bind) =>
+      bag.daemonLifecycle.applyBind(machineId, bind, { fromList: true }),
+    endUnheld: (sessionId, reason) => bag.daemonLifecycle.applyRecoveryFailed(sessionId, reason),
+    raiseGenerations: (entries) => store.observationCheckpoints.raiseGenerations(entries),
+    machineAccess: (machineId) => sessionClientPlane.recoveryMachineAccess(machineId),
     rebindHeadless: (session) => bag.rebindHeadless(session),
     reestablishHeadless: (session) => bag.reestablishHeadless(session),
     markVolatileSessionDirty: (sessionId, fields) =>
@@ -1409,10 +1399,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     // rule is that the durable host, not the row, decides what is running.
     reviveParkedButAlive: (session, machineId, reason) =>
       machineReconciler.reviveParkedButAlive(session, machineId, reason),
-    onDurableSessionCensus: (principal, labels) =>
-      machineReconciler.onDurableSessionCensus(principal, labels),
-    onSessionBound: (session, machineId, statusBeforeBind) =>
-      machineReconciler.onBound(session, machineId, statusBeforeBind),
+    onSessionsHeld: (principal, msg) => machineReconciler.onSessionsHeld(principal, msg),
     runtimeEvents: bag.runtimeGateway,
     queueDrainAbandoned: {
       record: async (msg) => {

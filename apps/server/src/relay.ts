@@ -2232,11 +2232,6 @@ export class SessionRegistry {
       credentialAccessRefused: async (sessionId, credentialId, refusal) => {
         await credentialStops?.accessWithdrawn(sessionId, credentialId, refusal)
       },
-      credentialHoldOnRefusal: (sessionId, credentialId, refusal) =>
-        credentialStops?.holdFor(sessionId, credentialId, refusal),
-      credentialHold: (sessionId, credentialId) => credentialStops?.hold(sessionId, credentialId),
-      credentialReleaseHold: (sessionId, credentialId) =>
-        credentialStops?.releaseHold(sessionId, credentialId),
       credentialInputHeld: (sessionId, credentialId) =>
         credentialStops?.holdsInput(sessionId, credentialId) ?? false,
       handOffQueuedMessage: async (writer, messageId, sessionId) =>

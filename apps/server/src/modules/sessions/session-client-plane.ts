@@ -60,9 +60,10 @@ export class SessionClientPlane {
   }
 
   /**
-   * The reattach control message for one survivor session.
+   * The reattach control message for a parked session whose process lives (a census repair or
+   * a kill receipt, POD-7684): the only reattach the server still sends.
    *
-   * Resolve the repository-backed ownership before constructing the probe.
+   * Resolve the repository-backed ownership before constructing it.
    */
   async reattachMessageFor(session: Session, machineId: MachineId): Promise<ControlMessage> {
     const observationLease = await this.ports.terminalProof.fence(session)
@@ -74,43 +75,9 @@ export class SessionClientPlane {
     )
   }
 
-  /**
-   * {@link reattachMessageFor} for a set of one machine's survivors (POD-7574):
-   * their fences in one transaction and the machine's ownership read once, where
-   * one at a time each probe was a fence commit and a read of every machine and
-   * its grants. A session whose fence failed (another provider holds its lease,
-   * where {@link reattachMessageFor} throws) has no message, and is logged.
-   */
-  async reattachMessagesFor(
-    sessions: readonly Session[],
-    machineId: MachineId,
-  ): Promise<ReadonlyMap<Session['sessionId'], ControlMessage>> {
-    const { leases, failed } = await this.ports.terminalProof.fenceMany(sessions)
-    const machineAccess = await this.recoveryMachineAccess(machineId)
-    const messages = new Map<Session['sessionId'], ControlMessage>()
-    for (const session of sessions) {
-      if (failed.has(session.sessionId)) {
-        log.warn('reattach probe not sent: another provider holds the observation lease', {
-          sessionId: session.sessionId,
-          machineId,
-        })
-        continue
-      }
-      messages.set(
-        session.sessionId,
-        await this.reattachMessageOf(
-          session,
-          machineId,
-          leases.get(session.sessionId),
-          machineAccess,
-        ),
-      )
-    }
-    return messages
-  }
-
-  /** Whether the system's rebind may use this machine, from its ownership now. */
-  private async recoveryMachineAccess(machineId: MachineId): Promise<'allowed' | 'denied'> {
+  /** Whether the system's rebind may use this machine, from its ownership now. Read once per
+   *  pass of a machine's held-sessions list (POD-7684). */
+  async recoveryMachineAccess(machineId: MachineId): Promise<'allowed' | 'denied'> {
     return machineUseDecision(
       systemPrincipal(this.ports.workspaceId, 'session-rebind'),
       machineId,

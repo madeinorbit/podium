@@ -334,6 +334,9 @@ export const CONTROL_PLANE_CLASS = {
   machineCommandCancel: 'control.command',
   machineCommandsResume: 'control.command',
   daemonReportConfirmed: 'control.command',
+  // THE SESSIONS A DAEMON HOLDS (POD-7684). A request the daemon answers once; never queued,
+  // because the next connect asks again: control · command, like machineSettingSet.
+  machineSessionsHeldRequest: 'control.command',
 } as const satisfies Record<ControlMessage['type'], PlaneClass>
 
 /**
@@ -410,7 +413,6 @@ export const DAEMON_PLANE_CLASS = {
   spawnError: 'control.command',
   reattachFailed: 'control.command',
   sessionKillResult: 'control.command',
-  durableSessionCensus: 'control.command',
   title: 'stream.live',
   agentObserverLiveConfirmation: 'stream.live',
   agentColor: 'stream.live',
@@ -508,6 +510,12 @@ export const DAEMON_PLANE_CLASS = {
   // The agent replaced its provider session (POD-7682): a durable event that waits in the
   // daemon's database until confirmed. It replaces agentObservationRebind and its ack.
   sessionProviderRebound: 'control.entity',
+  // THE SESSIONS A DAEMON HOLDS (POD-7684). The answer to one request; a lost one is asked again
+  // after the next connect, so control · command, like the census it replaces. The end of a held
+  // session waits in the daemon's database until the server confirms it, and a lost one would
+  // leave a row reading running over a dead process: control · entity, like runtimeEvent.
+  machineSessionsHeld: 'control.command',
+  sessionEnded: 'control.entity',
 } as const satisfies Record<DaemonMessage['type'], PlaneClass>
 
 // ---- Derived legacy vocabulary (ADR 7 D1 bridge; one migration window) ------

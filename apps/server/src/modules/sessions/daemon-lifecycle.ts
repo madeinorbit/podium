@@ -38,6 +38,17 @@ function isAttentionPhase(state: AgentRuntimeState | undefined): boolean {
   return false
 }
 
+/** A driver's capabilities as one comparable value (POD-7684): equal facts, equal keys. */
+function capabilitiesKey(
+  capabilities:
+    | { configureFields?: readonly string[]; attachKinds?: readonly string[] }
+    | undefined,
+): string {
+  return JSON.stringify(
+    capabilities ? [capabilities.configureFields ?? null, capabilities.attachKinds ?? null] : null,
+  )
+}
+
 export interface SessionDaemonLifecyclePorts {
   /** Its writes are the daemon's reports (`sessions.daemon`, POD-6601). */
   writer: SessionWriter
@@ -92,18 +103,11 @@ export interface SessionDaemonLifecyclePorts {
   clearOffer(sessionId: SessionId): Promise<void>
   /** A parked row whose durable host turned out to be alive [POD-1953]. */
   reviveParkedButAlive(session: Session, machineId: MachineId, reason: string): Promise<void>
-  /** This machine's live durable labels, pushed on connect [POD-1953]. */
-  onDurableSessionCensus(principal: MachinePrincipal, labels: string[]): Promise<void>
-  /**
-   * The daemon bound this session: send the credential its reattach probe went
-   * out without (POD-7574), before this bind's own auto-continue and drain.
-   * `statusBeforeBind` is the row's status as the bind arrived. Never throws.
-   * Absent (unit fixtures): nothing is owed.
-   */
-  onSessionBound?(
-    session: Session,
-    machineId: MachineId,
-    statusBeforeBind: Session['status'],
+  /** The sessions the machine's daemon holds, the answer to the request after a connect
+   *  (POD-7684): applied in one pass by the machine reconciler. */
+  onSessionsHeld(
+    principal: MachinePrincipal,
+    msg: Extract<SessionsDaemonFrame, { type: 'machineSessionsHeld' }>,
   ): Promise<void>
   /**
    * The Agent Runtime contract's inbound event sink (POD-1761 W3).
@@ -287,6 +291,233 @@ export class SessionDaemonLifecycle {
       // ordinary delegated wake path; a fresh bind re-arms its FIFO drain.
       await this.inbox.recoverQueuedAfterExit(msg.sessionId)
     }
+  }
+
+  /**
+   * A BIND: the daemon attached to the session's process and says what runs. From a `bind` frame,
+   * or from an entry of the list a daemon sends after a connect that says the session runs
+   * (POD-7684), through this one function. `fromList`: the entry restates a bind, so a session
+   * already live with the same facts writes nothing, and a parked row the daemon runs becomes live.
+   */
+  async applyBind(
+    machineId: MachineId,
+    msg: Extract<SessionsDaemonFrame, { type: 'bind' }>,
+    opts: { fromList?: boolean } = {},
+  ): Promise<void> {
+    // FIRST, BEFORE ANY AWAIT (H1, POD-4912): whether this session's output
+    // carries pictures. The host's reset picture follows the bind on the
+    // same ordered link and is routed synchronously; the bind's durable
+    // write below may queue behind a hundred others after a restart. Never
+    // in `Terminal.bind()`, which a birth report also calls.
+    this.sessions.get(msg.sessionId)?.terminal.setPictures(msg.pictures === true)
+    this.unfencedExitsAwaitingBind.delete(msg.sessionId)
+    this.inbox.markSessionBound(msg.sessionId)
+    // THE DAEMON'S OBSERVER GENERATION (POD-7684): a daemon that picked the session up by itself
+    // took a generation the server's lease copy has not seen; the copy follows.
+    if (msg.observerGeneration !== undefined) {
+      await this.store.observationCheckpoints.raiseGenerations([
+        { sessionId: msg.sessionId, observationGeneration: msg.observerGeneration },
+      ])
+    }
+    const s = this.sessions.get(msg.sessionId)
+    let statusBeforeBind: Session['status'] | undefined
+    if (s) {
+      // Whether the daemon bound a driver for this session (POD-1761 W4,
+      // renamed POD-4440) — the bound fact W4's migrated senders branch on.
+      // Read off `driverId`, the live handle's binding: the daemon binds a
+      // driver for every profiled agent unconditionally (POD-4426) and
+      // shells carry no driver, so presence IS the driven signal. The old
+      // `runtimeContract` bind field is gone from the wire.
+      s.hasBoundDriver = msg.driverId !== undefined
+      // A BIND IS ALSO A REATTACH (POD-2745). Whatever level the previous
+      // daemon was told died with it — its watch registry is per-process —
+      // so anything this session's viewers still need has to be asked for
+      // again. Says nothing when nobody is watching.
+      s.terminal.resetWatchLevel()
+      // The resolved driver comes from the daemon's live handle binding, not
+      // from the requested override. Older daemons and legacy sessions omit it.
+      s.driverId = msg.driverId
+      // …and what that driver can change on a running session (POD-3087).
+      // Assigned unguarded, like `driverId` itself: a bind describes the
+      // handle that exists NOW, so an older daemon's silence must clear a
+      // previous daemon's answer rather than leave a stale capability
+      // standing for a driver this one may not even have bound.
+      s.configureFields = msg.configureFields
+      s.attachKinds = msg.attachKinds
+      statusBeforeBind = s.status
+      const capabilities =
+        msg.driverId === undefined
+          ? undefined
+          : {
+              ...(msg.configureFields !== undefined
+                ? { configureFields: [...msg.configureFields] }
+                : {}),
+              ...(msg.attachKinds !== undefined ? { attachKinds: [...msg.attachKinds] } : {}),
+            }
+      const unchanged =
+        opts.fromList === true &&
+        s.status === 'live' &&
+        s.cmd === msg.cmd &&
+        s.boundDriverId === msg.driverId &&
+        (msg.driverId === undefined || s.selectedDriverId === msg.driverId) &&
+        capabilitiesKey(s.boundDriverCapabilities) === capabilitiesKey(capabilities) &&
+        (!msg.requestedDriverId || s.requestedDriverId !== undefined)
+      if (unchanged) {
+        // NOTHING CHANGED (POD-7684): the list restates a bind the row already holds. No write;
+        // the terminal takes the size, as `markLive` would.
+        s.terminal.bind(msg.geometry)
+      } else {
+        /**
+         * …and the DURABLE record follows the binding, not the plan (POD-2290
+         * round 2). Normally they agree. Where they can differ — a launch that
+         * fell back — the persisted fact has to describe what actually ran, or
+         * the next restart rehydrates the session as the family it failed to
+         * become. Guarded so an older daemon's bind, which carries no driver,
+         * cannot erase a selection this session already reported.
+         */
+        // Commit the driver decision and live status together. Handle facts
+        // above remain transient; their measured report survives residency
+        // changes for publication, and durable fields install from the draft.
+        await this.write(s, (draft) => {
+          if (msg.driverId) draft.selectedDriverId = msg.driverId
+          // The measured binding, durably (POD-6160 D2g): what the revive of
+          // a parked-but-alive row decides on once `driverId` is gone. Like
+          // `driverId`, a bind that names none clears it.
+          draft.boundDriverId = msg.driverId
+          // Stored with the binding (POD-6764), so the record says what the
+          // daemon last reported without asking this process.
+          draft.boundDriverCapabilities = capabilities
+          // Preserve the first requested driver across reconnects.
+          if (msg.requestedDriverId && !draft.requestedDriverId)
+            draft.requestedDriverId = msg.requestedDriverId
+          // The daemon runs it: a parked row it still runs is live, for every driver family.
+          if (opts.fromList === true && draft.status === 'hibernated') {
+            draft.status = 'live'
+            draft.exitCode = undefined
+          }
+          s.markLive(msg.cmd, msg.geometry, draft)
+        })
+      }
+      // A list entry for a session that was live already is no news to auto-continue.
+      if (!opts.fromList || statusBeforeBind !== 'live') {
+        await this.autoContinue.onSessionLive(s.sessionId)
+      }
+    }
+    this.broadcastSessions()
+    // The PTY is bound: if messages queued up while this session was parked
+    // (or across a server restart), start a delivery attempt — the drain loop
+    // itself waits out the boot-settle before typing. `justBound` is the part
+    // the drain cannot see for itself: markLive above has already flipped the
+    // session to 'live', so by the time it looks, an unproven CLI and a
+    // long-settled one are the same word (POD-1100). A list entry for a session that
+    // was live already proves nothing new, so it is no fresh bind.
+    await this.inbox.drain(msg.sessionId, {
+      justBound: !opts.fromList || statusBeforeBind !== 'live',
+    })
+    if (msg.driverId !== undefined) {
+      void this.ports
+        .initializeRuntimeMetadata?.(msg.sessionId, machineId)
+        .catch((error: unknown) =>
+          log.warn('runtime metadata bootstrap failed', {
+            sessionId: msg.sessionId,
+            err: error,
+          }),
+        )
+    }
+  }
+
+  /** A start failed: nothing runs. From `spawnError`, or a held session's end (POD-7684). */
+  private async applySpawnFailed(sessionId: SessionId, message: string): Promise<void> {
+    // No bind will arrive for this attempt. Retire the legacy pre-bind
+    // duplicate guard so a later explicitly authorized retry starts with
+    // clean lifecycle accounting; fenced Grok exits remain distinguishable
+    // by their observer generation across both attempts.
+    this.unfencedExitsAwaitingBind.delete(sessionId)
+    const s = this.sessions.get(sessionId)
+    if (s) await this.write(s, (draft) => s.markSpawnError(message, draft))
+    this.broadcastSessions()
+    // markSpawnError sets status 'exited' — notify lock auto-release etc.
+    // like any other real death.
+    if (s) await this.emitSessionExited(s.sessionId, -1, s.spawnedBy)
+  }
+
+  /**
+   * Nothing the daemon could attach to runs for this session: a `reattachFailed`, a held
+   * session's failed recovery, or a running row the daemon's list does not hold (POD-7684). The
+   * row ends with `reason` as its diagnosis; one already exited is left as it is.
+   */
+  async applyRecoveryFailed(sessionId: SessionId, reason: string): Promise<void> {
+    const s = this.sessions.get(sessionId)
+    if (s && s.status !== 'exited') {
+      this.autoContinue.onSessionGone(s.sessionId) // cancel any armed retry promptly, not at the next backoff tick
+      // Admission can fail even when a durable process survived. Preserve
+      // its diagnosis so the user can distinguish recovery from process loss.
+      await this.write(s, (draft) => {
+        s.onExit(-1, draft)
+        draft.spawnFailure = reason.trim().slice(0, 2000) || 'unknown reattach failure'
+      })
+      // Real death — notify lock auto-release etc.. onExit keeps a
+      // hibernated row 'hibernated'; only a genuine exit fires. (Fresh
+      // lookup: the narrowed `s.status` above would defeat the compare.)
+      if (this.sessions.get(sessionId)?.status === 'exited') {
+        await this.emitSessionExited(s.sessionId, -1, s.spawnedBy)
+      }
+    }
+    // A queued send may have committed just before the server died, losing
+    // only its in-memory wake event. Once the durable host confirms this
+    // process is gone, reconstruct that wake from the durable queue.
+    await this.inbox.reconcileQueuedWake(sessionId)
+    this.broadcastSessions()
+  }
+
+  /**
+   * A HELD SESSION ENDED (POD-7684; ADR 15 D5): the daemon's durable report of an exit, a failed
+   * start or a failed recovery. Applied like the frame it replaces, then confirmed, so the daemon
+   * removes its copy; a failure before the confirmation leaves the report on the daemon, which
+   * sends it again, and every arm is idempotent. The report carries the exit for the runtime
+   * stream as well: a `process exited` event no longer ends the row.
+   */
+  private async storeSessionEnded(
+    machineId: MachineId,
+    msg: Extract<SessionsDaemonFrame, { type: 'sessionEnded' }>,
+  ): Promise<void> {
+    const apply = async (): Promise<void> => {
+      const s = this.sessions.get(msg.sessionId)
+      // Another machine's report says nothing about this row: confirmed, and dropped.
+      if (!s || s.machineId !== machineId) return
+      switch (msg.end.kind) {
+        case 'exited':
+          // The daemon's generation is the authority (D2): the lease copy follows it first, so
+          // the exit of the process it names is not taken for a stale one.
+          if (msg.observerGeneration !== undefined) {
+            await this.store.observationCheckpoints.raiseGenerations([
+              { sessionId: msg.sessionId, observationGeneration: msg.observerGeneration },
+            ])
+          }
+          await this.handleAgentExit({
+            type: 'agentExit',
+            sessionId: msg.sessionId,
+            code: msg.end.code,
+            ...(msg.observerGeneration !== undefined
+              ? { observerGeneration: msg.observerGeneration }
+              : {}),
+          })
+          return
+        case 'start-failed':
+          await this.applySpawnFailed(msg.sessionId, msg.end.message)
+          return
+        case 'recovery-failed':
+          await this.applyRecoveryFailed(msg.sessionId, msg.end.reason)
+          return
+      }
+    }
+    if (this.ports.withSession) await this.ports.withSession(msg.sessionId, apply)
+    else await apply()
+    this.toMachine(machineId, {
+      type: 'daemonReportConfirmed',
+      deliveryId: msg.deliveryId,
+      reportType: 'sessionEnded',
+    })
   }
 
   /**
@@ -746,94 +977,7 @@ export class SessionDaemonLifecycle {
         break
       }
       case 'bind': {
-        // FIRST, BEFORE ANY AWAIT (H1, POD-4912): whether this session's output
-        // carries pictures. The host's reset picture follows the bind on the
-        // same ordered link and is routed synchronously; the bind's durable
-        // write below may queue behind a hundred others after a restart. Never
-        // in `Terminal.bind()`, which a birth report also calls.
-        this.sessions.get(msg.sessionId)?.terminal.setPictures(msg.pictures === true)
-        this.unfencedExitsAwaitingBind.delete(msg.sessionId)
-        this.inbox.markSessionBound(msg.sessionId)
-        const s = this.sessions.get(msg.sessionId)
-        if (s) {
-          // Whether the daemon bound a driver for this session (POD-1761 W4,
-          // renamed POD-4440) — the bound fact W4's migrated senders branch on.
-          // Read off `driverId`, the live handle's binding: the daemon binds a
-          // driver for every profiled agent unconditionally (POD-4426) and
-          // shells carry no driver, so presence IS the driven signal. The old
-          // `runtimeContract` bind field is gone from the wire.
-          s.hasBoundDriver = msg.driverId !== undefined
-          // A BIND IS ALSO A REATTACH (POD-2745). Whatever level the previous
-          // daemon was told died with it — its watch registry is per-process —
-          // so anything this session's viewers still need has to be asked for
-          // again. Says nothing when nobody is watching.
-          s.terminal.resetWatchLevel()
-          // The resolved driver comes from the daemon's live handle binding, not
-          // from the requested override. Older daemons and legacy sessions omit it.
-          s.driverId = msg.driverId
-          // …and what that driver can change on a running session (POD-3087).
-          // Assigned unguarded, like `driverId` itself: a bind describes the
-          // handle that exists NOW, so an older daemon's silence must clear a
-          // previous daemon's answer rather than leave a stale capability
-          // standing for a driver this one may not even have bound.
-          s.configureFields = msg.configureFields
-          s.attachKinds = msg.attachKinds
-          // Before the write below makes it live: whether this bind answers a probe.
-          const statusBeforeBind = s.status
-          /**
-           * …and the DURABLE record follows the binding, not the plan (POD-2290
-           * round 2). Normally they agree. Where they can differ — a launch that
-           * fell back — the persisted fact has to describe what actually ran, or
-           * the next restart rehydrates the session as the family it failed to
-           * become. Guarded so an older daemon's bind, which carries no driver,
-           * cannot erase a selection this session already reported.
-           */
-          // Commit the driver decision and live status together. Handle facts
-          // above remain transient; their measured report survives residency
-          // changes for publication, and durable fields install from the draft.
-          await this.write(s, (draft) => {
-            if (msg.driverId) draft.selectedDriverId = msg.driverId
-            // The measured binding, durably (POD-6160 D2g): what the revive of
-            // a parked-but-alive row decides on once `driverId` is gone. Like
-            // `driverId`, a bind that names none clears it.
-            draft.boundDriverId = msg.driverId
-            // Stored with the binding (POD-6764), so the record says what the
-            // daemon last reported without asking this process.
-            draft.boundDriverCapabilities =
-              msg.driverId === undefined
-                ? undefined
-                : {
-                    ...(msg.configureFields !== undefined
-                      ? { configureFields: [...msg.configureFields] }
-                      : {}),
-                    ...(msg.attachKinds !== undefined ? { attachKinds: [...msg.attachKinds] } : {}),
-                  }
-            // Preserve the first requested driver across reconnects.
-            if (msg.requestedDriverId && !draft.requestedDriverId)
-              draft.requestedDriverId = msg.requestedDriverId
-            s.markLive(msg.cmd, msg.geometry, draft)
-          })
-          await this.ports.onSessionBound?.(s, machineId, statusBeforeBind)
-          await this.autoContinue.onSessionLive(s.sessionId)
-        }
-        this.broadcastSessions()
-        // The PTY is bound: if messages queued up while this session was parked
-        // (or across a server restart), start a delivery attempt — the drain loop
-        // itself waits out the boot-settle before typing. `justBound` is the part
-        // the drain cannot see for itself: markLive above has already flipped the
-        // session to 'live', so by the time it looks, an unproven CLI and a
-        // long-settled one are the same word (POD-1100).
-        await this.inbox.drain(msg.sessionId, { justBound: true })
-        if (msg.driverId !== undefined) {
-          void this.ports
-            .initializeRuntimeMetadata?.(msg.sessionId, machineId)
-            .catch((error: unknown) =>
-              log.warn('runtime metadata bootstrap failed', {
-                sessionId: msg.sessionId,
-                err: error,
-              }),
-            )
-        }
+        await this.applyBind(machineId, msg)
         break
       }
       case 'agentFrame':
@@ -861,17 +1005,7 @@ export class SessionDaemonLifecycle {
         break
       }
       case 'spawnError': {
-        // No bind will arrive for this attempt. Retire the legacy pre-bind
-        // duplicate guard so a later explicitly authorized retry starts with
-        // clean lifecycle accounting; fenced Grok exits remain distinguishable
-        // by their observer generation across both attempts.
-        this.unfencedExitsAwaitingBind.delete(msg.sessionId)
-        const s = this.sessions.get(msg.sessionId)
-        if (s) await this.write(s, (draft) => s.markSpawnError(msg.message, draft))
-        this.broadcastSessions()
-        // markSpawnError sets status 'exited' — notify lock auto-release etc.
-        // like any other real death.
-        if (s) await this.emitSessionExited(s.sessionId, -1, s.spawnedBy)
+        await this.applySpawnFailed(msg.sessionId, msg.message)
         break
       }
       case 'sessionKillResult': {
@@ -885,37 +1019,16 @@ export class SessionDaemonLifecycle {
         await this.ports.reviveParkedButAlive(s, machineId, msg.reason ?? 'kill unconfirmed')
         break
       }
-      case 'durableSessionCensus': {
-        await this.ports.onDurableSessionCensus(principal, msg.labels)
+      case 'machineSessionsHeld': {
+        await this.ports.onSessionsHeld(principal, msg)
+        break
+      }
+      case 'sessionEnded': {
+        await this.storeSessionEnded(machineId, msg)
         break
       }
       case 'reattachFailed': {
-        const s = this.sessions.get(msg.sessionId)
-        // Skip rows already exited: those are the boot-time probes of dead 'exited'
-        // sessions (see attachDaemon). Re-running onExit there would re-broadcast a
-        // redundant agentExit and churn the row on every restart. A survivor awaiting
-        // its rebind that fails to reattach is a real death — mark it exited.
-        if (s && s.status !== 'exited') {
-          this.autoContinue.onSessionGone(s.sessionId) // cancel any armed retry promptly, not at the next backoff tick
-          // Admission can fail even when a durable process survived. Preserve
-          // its diagnosis so the user can distinguish recovery from process loss.
-          await this.write(s, (draft) => {
-            s.onExit(-1, draft)
-            draft.spawnFailure = msg.reason.trim().slice(0, 2000) || 'unknown reattach failure'
-          })
-          // Real death (not a boot-time probe of an already-exited row) —
-          // notify lock auto-release etc.. onExit keeps a
-          // hibernated row 'hibernated'; only a genuine exit fires. (Fresh
-          // lookup: the narrowed `s.status` above would defeat the compare.)
-          if (this.sessions.get(msg.sessionId)?.status === 'exited') {
-            await this.emitSessionExited(s.sessionId, -1, s.spawnedBy)
-          }
-        }
-        // A queued send may have committed just before the server died, losing
-        // only its in-memory wake event. Once the durable host confirms this
-        // process is gone, reconstruct that wake from the durable queue.
-        await this.inbox.reconcileQueuedWake(msg.sessionId)
-        this.broadcastSessions()
+        await this.applyRecoveryFailed(msg.sessionId, msg.reason)
         break
       }
       case 'sessionObservationCheckpoint': {
@@ -1103,32 +1216,8 @@ export class SessionDaemonLifecycle {
             rejectionReason: result.reason,
           })
         } else {
-          // `runtimeEvent` is the durable copy of the process boundary. The
-          // Grok adapter also emits `agentExit` for legacy consumers, but that
-          // ordinary frame is lossy while the daemon/server link reconnects.
-          // Recover from the committed event before acknowledging its outbox
-          // record, preserving the queued-send resume contract.
-          if (
-            (result.kind === 'accepted' || result.kind === 'duplicate') &&
-            msg.event.t === 'process' &&
-            msg.event.ev.ev === 'exited' &&
-            owner?.status !== 'exited' &&
-            // Hibernation already parked the row. Only a resident terminal
-            // can still need stopOutput; an evicted one has nothing to stop.
-            (owner?.status !== 'hibernated' || this.sessions.has(msg.sessionId))
-          ) {
-            const code = msg.event.ev.code ?? 0
-            const observerGeneration = msg.event.observerGeneration
-            const exit = () =>
-              this.handleAgentExit({
-                type: 'agentExit',
-                sessionId: msg.sessionId,
-                code,
-                observerGeneration,
-              })
-            if (this.ports.withSession) await this.ports.withSession(msg.sessionId, exit)
-            else await exit()
-          }
+          // A process exit on the runtime stream ends nothing here (POD-7684): the daemon holds
+          // the session and reports its end durably as `sessionEnded`, which runs the same exit.
           this.ports.toMachine(machineId, {
             type: 'runtimeEventAck',
             deliveryId: msg.deliveryId,

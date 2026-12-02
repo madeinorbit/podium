@@ -13,9 +13,11 @@ export const machineCommandHandlers: Pick<
   machineCommandCancel: (ctx, msg) => ctx.machineCommands?.onCancel(msg),
   machineCommandsResume: (ctx, msg) => ctx.machineCommands?.onResume(msg),
   // One confirmation for every stored daemon report: the agent state reports (POD-7682) are
-  // their sender's, every other type the machine-command runner's.
+  // their sender's, the end of a held session (POD-7684) the held sessions', every other type the
+  // machine-command runner's.
   daemonReportConfirmed: (ctx, msg) => {
     if (ctx.agentStateReports?.owns(msg.reportType)) ctx.agentStateReports.onReportConfirmed(msg)
+    else if (ctx.heldSessions?.ownsReport(msg.reportType)) ctx.heldSessions.onReportConfirmed(msg)
     else ctx.machineCommands?.onReportConfirmed(msg)
   },
 }

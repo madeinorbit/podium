@@ -56,7 +56,9 @@ export const DAEMON_FRAME_PORTS = {
   spawnError: ['sessions'],
   reattachFailed: ['sessions'],
   sessionKillResult: ['sessions'],
-  durableSessionCensus: ['sessions'],
+  // The sessions a daemon holds and the durable end of one (POD-7684).
+  machineSessionsHeld: ['sessions'],
+  sessionEnded: ['sessions'],
   transcriptDelta: ['sessions'],
   title: ['sessions'],
   // The agent state the daemon owns, its observer checkpoint and provider rebinds (POD-7682).

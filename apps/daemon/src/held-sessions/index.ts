@@ -1,0 +1,336 @@
+/**
+ * THE SESSIONS THIS DAEMON HOLDS (POD-7684; ADR 15 D2, D4, D5).
+ *
+ * The daemon keeps one row per session it is responsible for in its own database
+ * (`db/held-sessions.ts`) and acts on it without the server:
+ *
+ * - A start or a server-ordered reattach is held when the frame is received, before anything is
+ *   launched (`holdSpawn`, `holdReattach`); a kill or a retire releases it (`release`).
+ * - Every outbound frame passes {@link HeldSessions.observe} and {@link HeldSessions.intercept}
+ *   in the frame sink. A `bind` marks the row running with its facts and carries the observer
+ *   generation the daemon uses. The end of a held session (`agentExit`, `spawnError`,
+ *   `reattachFailed`) removes the row and stores a durable `sessionEnded` report in one
+ *   transaction; the frame itself goes no further. A frame of a session the daemon does not
+ *   hold passes as before.
+ * - At daemon start, {@link HeldSessions.recoverAll} picks every held session up again, the most
+ *   recently active first, with or without a link. A link-only reconnect recovers nothing.
+ * - After every connect the server asks for the list once; {@link HeldSessions.answer} builds it
+ *   off the connect path.
+ */
+
+import { createLogger } from '@podium/logger'
+import { asSessionId, type SessionId } from '@podium/model'
+import type {
+  DaemonMessage,
+  DaemonReportConfirmedMessage,
+  HeldSessionBind,
+  HeldSessionEntry,
+  MachineSessionsHeldMessage,
+  SessionEnd,
+} from '@podium/protocol/daemon'
+import type { AgentStateReports } from '../agent-state'
+import type { HeldSessionRecord, HeldSessionStore, ObservationCheckpointStore } from '../db'
+import type { ReattachControl, SpawnControl } from '../session-observers'
+
+const log = createLogger('daemon:held-sessions')
+
+/** The size a recovery hands the screen parser when the row holds none; never applied. */
+const NOMINAL_RECOVERY_GEOMETRY = { cols: 80, rows: 24 } as const
+
+/** What a recovery waits for while the session's credential has not arrived. */
+export const WAITING_FOR_ACCESS = 'waiting for the session’s credential from the server'
+/** What a recovery is doing before it bound. */
+export const RECOVERING_AFTER_RESTART = 'picking the session up again after Podium restarted'
+
+export interface HeldSessionsDeps {
+  readonly store: HeldSessionStore
+  /** Sends the stored `sessionEnded` reports and takes their confirmations. */
+  readonly reports: AgentStateReports
+  readonly checkpoints?: ObservationCheckpointStore
+  /** The observer generation the session's binding holds. */
+  readonly bindingGeneration: (sessionId: SessionId) => Promise<number | undefined>
+  /** The durable labels alive in the durable host. */
+  readonly durableLabels: () => Promise<readonly string[]>
+  /** The sessions with a binding on this machine. */
+  readonly boundSessionIds: () => Promise<readonly string[]>
+  /** Whether a process of the session still runs. */
+  readonly alive: (sessionId: SessionId) => Promise<boolean>
+  readonly labelFor: (sessionId: SessionId) => string
+  readonly access: {
+    needsAccess(sessionId: SessionId): boolean
+    beginRecovery(sessionId: SessionId): void
+    endRecovery(sessionId: SessionId): void
+  }
+  /** Run the recovery of one session (`recoverHeldSession`). */
+  readonly recover: (msg: ReattachControl) => Promise<void>
+  /** The transport, for the list. */
+  readonly send: (message: DaemonMessage) => void
+  readonly now?: () => number
+}
+
+export class HeldSessions {
+  constructor(private readonly deps: HeldSessionsDeps) {}
+
+  /** A start was accepted: hold the session as `starting`, before anything is launched. */
+  holdSpawn(msg: SpawnControl): void {
+    this.guard('hold a start', msg.sessionId, () =>
+      this.deps.store.hold({
+        sessionId: msg.sessionId,
+        durableLabel: msg.durableLabel ?? this.deps.labelFor(msg.sessionId),
+        agentKind: msg.agentKind,
+        cwd: msg.cwd,
+        state: 'starting',
+        ...(msg.requestedDriverId ? { requestedDriverId: msg.requestedDriverId } : {}),
+        ...(msg.resume ? { resume: msg.resume } : {}),
+        geometry: msg.geometry,
+        createdAtMs: (this.deps.now ?? Date.now)(),
+        ...(msg.observationGeneration ? { observerGeneration: msg.observationGeneration } : {}),
+      }),
+    )
+  }
+
+  /** The server ordered the session picked up again: hold it as `recovering`. */
+  holdReattach(msg: ReattachControl): void {
+    this.guard('hold a reattach', msg.sessionId, () =>
+      this.deps.store.hold({
+        sessionId: msg.sessionId,
+        durableLabel: msg.durableLabel,
+        agentKind: msg.agentKind,
+        cwd: msg.cwd,
+        state: 'recovering',
+        ...(msg.requestedDriverId ? { requestedDriverId: msg.requestedDriverId } : {}),
+        ...(msg.resume ? { resume: msg.resume } : {}),
+        ...(msg.pathHint ? { pathHint: msg.pathHint } : {}),
+        ...(msg.createdAtMs !== undefined ? { createdAtMs: msg.createdAtMs } : {}),
+        ...(msg.observationGeneration ? { observerGeneration: msg.observationGeneration } : {}),
+      }),
+    )
+  }
+
+  /** The server stopped the session: the daemon no longer holds it; nothing is reported. */
+  release(sessionId: SessionId): void {
+    this.deps.access.endRecovery(sessionId)
+    this.guard('release', sessionId, () => this.deps.store.release(sessionId))
+  }
+
+  /** Passive facts from outbound frames: the applied size and the conversation's reference. */
+  observe(message: DaemonMessage): void {
+    if (message.type === 'geometryApplied') {
+      this.guard('store a size', message.sessionId, () =>
+        this.deps.store.setGeometry(message.sessionId, message.geometry),
+      )
+    } else if (message.type === 'sessionResumeRef') {
+      this.guard('store a resume reference', message.sessionId, () =>
+        this.deps.store.setResume(message.sessionId, message.resume),
+      )
+    }
+  }
+
+  /**
+   * The frame to send in place of `message`, or `undefined` when it goes no further: a held
+   * session's end is replaced by its durable report, which this sends itself.
+   */
+  intercept(message: DaemonMessage): DaemonMessage | undefined {
+    switch (message.type) {
+      case 'bind':
+        return this.bound(message)
+      case 'agentExit':
+        return this.ended(message, { kind: 'exited', code: message.code })
+      case 'spawnError':
+        return this.ended(message, { kind: 'start-failed', message: message.message })
+      case 'reattachFailed':
+        return this.ended(message, { kind: 'recovery-failed', reason: message.reason })
+      default:
+        return message
+    }
+  }
+
+  private bound(message: Extract<DaemonMessage, { type: 'bind' }>): DaemonMessage {
+    const sessionId = message.sessionId
+    let row: HeldSessionRecord | undefined
+    try {
+      row = this.deps.store.read(sessionId)
+      if (!row) return message
+      this.deps.access.endRecovery(sessionId)
+      const facts: HeldSessionBind = {
+        cmd: message.cmd,
+        cwd: message.cwd,
+        agentKind: message.agentKind,
+        ...(message.geometry ? { geometry: message.geometry } : {}),
+        ...(message.pictures ? { pictures: message.pictures } : {}),
+        ...(message.driverId ? { driverId: message.driverId } : {}),
+        ...(message.requestedDriverId ? { requestedDriverId: message.requestedDriverId } : {}),
+        ...(message.configureFields ? { configureFields: message.configureFields } : {}),
+        ...(message.attachKinds ? { attachKinds: message.attachKinds } : {}),
+      }
+      this.deps.store.bound(sessionId, facts, message.observerGeneration)
+    } catch (err) {
+      log.warn('could not store a bind', { err, sessionId })
+      return message
+    }
+    const generation = Math.max(row.observerGeneration ?? 0, message.observerGeneration ?? 0)
+    return generation > 0 ? { ...message, observerGeneration: generation } : message
+  }
+
+  private ended(
+    message: Extract<DaemonMessage, { type: 'agentExit' | 'spawnError' | 'reattachFailed' }>,
+    end: SessionEnd,
+  ): DaemonMessage | undefined {
+    const sessionId = message.sessionId
+    this.deps.access.endRecovery(sessionId)
+    let report: ReturnType<HeldSessionStore['end']>
+    try {
+      report = this.deps.store.end(sessionId, end)
+    } catch (err) {
+      // The row stays, and the next start judges the session again. The frame goes as before.
+      log.warn('could not store the end of a held session', { err, sessionId })
+      return message
+    }
+    if (!report) return message
+    log.info('held session ended', { sessionId, end: end.kind })
+    this.deps.reports.stored(report)
+    return undefined
+  }
+
+  /**
+   * PICK EVERY HELD SESSION UP AGAIN, at daemon start (D2): the most recently active first. Each
+   * runs the recovery a reattach runs; the durable host's gate limits how many attach at once,
+   * as it does today. Returns when every recovery has settled.
+   */
+  async recoverAll(): Promise<void> {
+    let rows: HeldSessionRecord[]
+    try {
+      rows = this.deps.store.list()
+    } catch (err) {
+      log.error('could not read the held sessions', { err })
+      return
+    }
+    if (rows.length === 0) return
+    log.info('recovering held sessions', { count: rows.length })
+    const runs: Promise<void>[] = []
+    for (const row of rows) {
+      const sessionId = asSessionId(row.sessionId)
+      this.guard('mark a recovery', sessionId, () =>
+        this.deps.store.setState(sessionId, 'recovering', RECOVERING_AFTER_RESTART),
+      )
+      runs.push(this.recoverOne(row))
+    }
+    await Promise.allSettled(runs)
+  }
+
+  private async recoverOne(row: HeldSessionRecord): Promise<void> {
+    const sessionId = asSessionId(row.sessionId)
+    try {
+      const lease = this.deps.checkpoints?.read(sessionId)
+      const known = Math.max(
+        row.observerGeneration ?? 0,
+        (await this.deps.bindingGeneration(sessionId)) ?? 0,
+        lease?.observerGeneration ?? 0,
+      )
+      const generation = known + 1
+      this.deps.store.raiseGeneration(sessionId, generation)
+      const driver = row.boundDriverId ?? row.requestedDriverId
+      const msg: ReattachControl = {
+        type: 'reattach',
+        sessionId,
+        durableLabel: row.durableLabel,
+        agentKind: row.agentKind as ReattachControl['agentKind'],
+        cwd: row.cwd,
+        lastKnownGeometry: row.geometry ?? NOMINAL_RECOVERY_GEOMETRY,
+        ...(row.resume ? { resume: row.resume } : {}),
+        ...(row.pathHint ? { pathHint: row.pathHint } : {}),
+        ...(row.createdAtMs !== undefined ? { createdAtMs: row.createdAtMs } : {}),
+        ...(driver ? { requestedDriverId: driver } : {}),
+        observationGeneration: generation,
+        ...(lease
+          ? {
+              observationBindingVersion: Math.max(1, lease.bindingVersion),
+              observationProviderSessionId: lease.providerSessionId,
+            }
+          : {}),
+      }
+      // A process start of this recovery waits for the credential without a time limit.
+      this.deps.access.beginRecovery(sessionId)
+      await this.deps.recover(msg)
+    } catch (err) {
+      log.warn('recovery of a held session failed', { err, sessionId })
+      this.intercept({
+        type: 'reattachFailed',
+        sessionId,
+        reason: err instanceof Error ? err.message : String(err),
+      })
+    }
+  }
+
+  /** Whether a confirmation of this report type is the held sessions'. */
+  ownsReport(reportType: string): boolean {
+    return this.deps.reports.owns(reportType)
+  }
+
+  onReportConfirmed(message: DaemonReportConfirmedMessage): void {
+    this.deps.reports.onReportConfirmed(message)
+  }
+
+  /** A recovery's process start began waiting for the credential. */
+  awaitingAccess(sessionId: SessionId): void {
+    this.guard('mark a wait for the credential', sessionId, () =>
+      this.deps.store.setState(sessionId, 'recovering', WAITING_FOR_ACCESS),
+    )
+  }
+
+  /** Answer the server's request, off the connect path. */
+  answer(requestId: string): void {
+    const timer = setTimeout(() => {
+      void this.list(requestId)
+        .then((message) => this.deps.send(message))
+        .catch((err) => log.warn('could not list the held sessions', { err }))
+    }, 0)
+    timer.unref?.()
+  }
+
+  /** The list: every held session, and the labels alive here that belong to none. */
+  async list(requestId: string): Promise<MachineSessionsHeldMessage> {
+    const rows = this.deps.store.list()
+    const held = new Set(rows.map((row) => row.durableLabel))
+    const heldIds = new Set(rows.map((row) => row.sessionId))
+    const sessions: HeldSessionEntry[] = rows.map((row) => {
+      const sessionId = asSessionId(row.sessionId)
+      return {
+        sessionId,
+        durableLabel: row.durableLabel,
+        state: row.state,
+        ...(row.reason ? { reason: row.reason } : {}),
+        ...(row.state === 'running' && row.bind ? { bind: row.bind } : {}),
+        ...(row.observerGeneration ? { observerGeneration: row.observerGeneration } : {}),
+        ...(this.deps.access.needsAccess(sessionId) ? { needsAccess: true as const } : {}),
+      }
+    })
+    const other = new Set<string>()
+    for (const label of await this.deps.durableLabels()) if (!held.has(label)) other.add(label)
+    // A session alive here that the daemon does not hold (a process this daemon's database never
+    // recorded, such as one started before it existed): its label, so the server can order it
+    // picked up again rather than read it as lost.
+    for (const id of await this.deps.boundSessionIds()) {
+      if (heldIds.has(id)) continue
+      const sessionId = asSessionId(id)
+      const label = this.deps.labelFor(sessionId)
+      if (held.has(label) || other.has(label)) continue
+      if (await this.deps.alive(sessionId).catch(() => false)) other.add(label)
+    }
+    return {
+      type: 'machineSessionsHeld',
+      requestId,
+      sessions,
+      otherDurableLabels: [...other],
+    }
+  }
+
+  private guard(what: string, sessionId: string, fn: () => unknown): void {
+    try {
+      fn()
+    } catch (err) {
+      // A record that cannot be written leaves the session alone; it is never a reason to stop.
+      log.warn(`could not ${what} for a held session`, { err, sessionId })
+    }
+  }
+}
