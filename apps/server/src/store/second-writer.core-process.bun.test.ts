@@ -52,6 +52,11 @@ const REQUEST_BOUND_MS = 100
 /** The writer's transaction length in the bulk case, from its start to its end (criterion 4). */
 const WRITER_BUDGET_MS = 50
 
+/**
+ * Layout keys per user in the bulk case: a layout row's sync record reads its user's whole
+ * layout, so the 100,000 rows are spread over users the size of a real one's layout.
+ */
+const KEYS_PER_USER = 100
 const root = mkdtempSync(join(tmpdir(), 'second-writer-'))
 let databases = 0
 const report = (line: string) => console.log(`[second-writer] ${line}`)
@@ -426,6 +431,7 @@ describe('a second server process on the file', () => {
         count: rows,
         batch,
         budgetMs: WRITER_BUDGET_MS,
+        keysPerUser: KEYS_PER_USER,
       },
       1_500_000,
     )
@@ -454,11 +460,12 @@ describe('a second server process on the file', () => {
       let n = 0
       while (!done) {
         const result = await writeLayoutKeys(server, ledger, scope, {
-          userId: 'bulk',
+          userId: 'bulk-server',
           prefix: secondWriterKeyPrefix('server-during-bulk'),
           from: n++,
           count: 1,
           batch: 1,
+          keysPerUser: KEYS_PER_USER,
         })
         serverWrites.push(result.longestCommitMs)
         await new Promise((resolve) => setTimeout(resolve, 50))

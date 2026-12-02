@@ -33,6 +33,7 @@ export type SecondWriterCommand =
       count: number
       batch: number
       budgetMs?: number
+      keysPerUser?: number
     }
   /** Open a write transaction, write one key, and never finish it (the kill test). */
   | { type: 'hang'; id: number; userId: string; key: string }
@@ -213,11 +214,22 @@ export async function writeLayoutKeys(
     batch: number
     from?: number
     budgetMs?: number
+    /**
+     * Spread the keys over users, this many each (`<userId>.<n / keysPerUser>`). A layout
+     * row's sync record reads its user's whole layout (`row-records.ts`), so one user with
+     * 100,000 keys makes every commit read them all; a real user has a few dozen.
+     */
+    keysPerUser?: number
     /** Called every 10,000 keys with a line of progress. */
     onProgress?: (line: string) => void
   },
 ): Promise<SecondWriterWrite> {
-  const userId: UserId = asUserId(options.userId)
+  const userOf = (n: number): UserId =>
+    asUserId(
+      options.keysPerUser === undefined
+        ? options.userId
+        : `${options.userId}.${Math.floor(n / options.keysPerUser)}`,
+    )
   const first = options.from ?? 0
   const end = first + options.count
   const budget = options.budgetMs ?? Number.POSITIVE_INFINITY
@@ -235,7 +247,7 @@ export async function writeLayoutKeys(
     await ledger.commit(scope, {
       write: async (writeScope) => {
         for (let n = from; n < to; n++) {
-          await store.layout.set(writeScope, userId, `${options.prefix}${n}`, n, isoNow())
+          await store.layout.set(writeScope, userOf(n), `${options.prefix}${n}`, n, isoNow())
         }
       },
     })
