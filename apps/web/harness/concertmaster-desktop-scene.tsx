@@ -97,7 +97,11 @@ function stubDesktop(): DesktopView {
 function streamingDesktop(): DesktopView {
   const sessionId = 'desktop-streaming-measure'
   const hub = {
-    subscribeTopic: (_kind: string, _id: string, listener: { onState?: (state: unknown) => void }) => {
+    subscribeTopic: (
+      _kind: string,
+      _id: string,
+      listener: { onState?: (state: unknown) => void },
+    ) => {
       let closed = false
       let running = false
       const read = async () => {
@@ -105,20 +109,34 @@ function streamingDesktop(): DesktopView {
         running = true
         try {
           const value = await (await fetch('/desktop-stream-fixture/status')).json()
-          if (!closed) listener.onState?.({ status: 'value', value, position: { epoch: 'fixture', seq: 1 } })
-        } finally { running = false }
+          if (!closed)
+            listener.onState?.({ status: 'value', value, position: { epoch: 'fixture', seq: 1 } })
+        } finally {
+          running = false
+        }
       }
       void read()
       const timer = setInterval(() => void read(), 250)
-      return () => { closed = true; clearInterval(timer) }
+      return () => {
+        closed = true
+        clearInterval(timer)
+      }
     },
   }
-  return new DesktopView(hub as never,
-    async (action) => await (await fetch('/desktop-stream-fixture/action', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(action),
-    })).json(), sessionId,
+  return new DesktopView(
+    hub as never,
+    async (action) =>
+      await (
+        await fetch('/desktop-stream-fixture/action', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(action),
+        })
+      ).json(),
+    sessionId,
     async () => await (await fetch('/desktop-stream-fixture/frame')).json(),
-    `${location.origin}/desktop-stream/session/${sessionId}/`)
+    `${location.origin}/desktop-stream/session/${sessionId}/`,
+  )
 }
 
 export function DesktopScene(): JSX.Element {

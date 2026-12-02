@@ -149,7 +149,13 @@ const server = Bun.serve<{
     if (path === '/desktop-stream-fixture/status') return Response.json(manager.status(sessionId))
     if (path === '/desktop-stream-fixture/frame') return Response.json(newest ?? null)
     if (path === '/desktop-stream-fixture/action' && request.method === 'POST') {
-      return Response.json(await desktopService.person(sessionId, DesktopAction.parse(await request.json()), async () => true))
+      return Response.json(
+        await desktopService.person(
+          sessionId,
+          DesktopAction.parse(await request.json()),
+          async () => true,
+        ),
+      )
     }
     if (path.startsWith('/desktop-stream/session/') || path === '/desktop-stream/attach') {
       if (request.headers.get('upgrade') === 'websocket') {
@@ -273,7 +279,11 @@ const percentile = (values: number[], fraction: number): number | null => {
 let stopWatching: (() => void) | undefined
 let sourceBrowser: Awaited<ReturnType<typeof chromium.launchPersistentContext>> | undefined
 let viewerBrowser: Awaited<ReturnType<typeof chromium.launch>> | undefined
-let ui: Awaited<ReturnType<typeof import('../apps/web/harness/desktop-stream-viewer').desktopStreamViewer>> | undefined
+let ui:
+  | Awaited<
+      ReturnType<typeof import('../apps/web/harness/desktop-stream-viewer').desktopStreamViewer>
+    >
+  | undefined
 try {
   const desktop = await manager.start(sessionId)
   sourceBrowser = await chromium.launchPersistentContext(join(root, 'browser'), {
@@ -302,7 +312,9 @@ try {
   })
   page.setDefaultTimeout(20_000)
   if (viewerUi) {
-    ui = await (await import('../apps/web/harness/desktop-stream-viewer')).desktopStreamViewer(String(server.url))
+    ui = await (await import('../apps/web/harness/desktop-stream-viewer')).desktopStreamViewer(
+      String(server.url),
+    )
     const probe = videoViewer.split('<script>')[1]?.split('</script>')[0]
     if (!probe) throw new Error('No media measurement probe')
     await page.addInitScript(probe)
@@ -395,20 +407,37 @@ try {
       document.body.append(field)
       field.focus()
     })
-    const surface = viewerUi ? await page.getByTestId('concertmaster-desktop-screen').boundingBox() : null
-    if (surface) await page.touchscreen.tap(surface.x + surface.width * 100 / width, surface.y + surface.height * 120 / height)
-    else await desktopService.person(sessionId, { kind: 'input', events: [
-      { type: 'button', x: 100, y: 120, button: 1, down: true },
-      { type: 'button', x: 100, y: 120, button: 1, down: false },
-    ] }, async () => true)
+    const surface = viewerUi
+      ? await page.getByTestId('concertmaster-desktop-screen').boundingBox()
+      : null
+    if (surface)
+      await page.touchscreen.tap(
+        surface.x + (surface.width * 100) / width,
+        surface.y + (surface.height * 120) / height,
+      )
+    else
+      await desktopService.person(
+        sessionId,
+        {
+          kind: 'input',
+          events: [
+            { type: 'button', x: 100, y: 120, button: 1, down: true },
+            { type: 'button', x: 100, y: 120, button: 1, down: false },
+          ],
+        },
+        async () => true,
+      )
     await sourcePage.waitForFunction("document.activeElement?.id === 'phone-input'")
     const text = 'Phone 日本語 😀'
-    const typed = viewerUi ? (await page.getByRole('button', { name: 'Keyboard', exact: true }).click(),
-      await page.keyboard.insertText(text), { ok: true }) : await desktopService.person(
-      sessionId,
-      { kind: 'input', events: [{ type: 'text', text }] },
-      async () => true,
-    )
+    const typed = viewerUi
+      ? (await page.getByRole('button', { name: 'Keyboard', exact: true }).click(),
+        await page.keyboard.insertText(text),
+        { ok: true })
+      : await desktopService.person(
+          sessionId,
+          { kind: 'input', events: [{ type: 'text', text }] },
+          async () => true,
+        )
     if (!typed.ok) throw new Error('Phone text input was refused')
     await sourcePage
       .waitForFunction(
@@ -530,7 +559,9 @@ try {
       mode === 'video'
         ? 'production sandbox worker, daemon adapter and server relay; synthetic embedding page; loopback'
         : 'production DesktopManager; synthetic newest-picture HTTP viewer; loopback, no network delay',
-    viewer: viewerUi ? 'shipping ConcertmasterDesktopBody, fixture action/status transport' : 'synthetic embedding page',
+    viewer: viewerUi
+      ? 'shipping ConcertmasterDesktopBody, fixture action/status transport'
+      : 'synthetic embedding page',
     captureFps: mode === 'video' ? null : motion.frames / seconds,
     presentedFps: sample.shown / seconds,
     frameAgeMs: {
