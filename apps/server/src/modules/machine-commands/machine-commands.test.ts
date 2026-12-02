@@ -166,11 +166,10 @@ const result = (
   machineId: MachineId,
   id: string,
   state: 'succeeded' | 'failed' | 'cancelled' | 'skipped' | 'unknown',
-  opts: { epoch?: number; deliveryId?: string; result?: unknown } = {},
+  opts: { epoch?: number; result?: unknown } = {},
 ) =>
-  h.service.onCommandResult(machineId, {
-    type: 'machineCommandResult',
-    deliveryId: opts.deliveryId ?? `r-${id}`,
+  // As the machine report mechanism applies a `machineCommandResult` report (POD-7725).
+  h.service.reportResult(machineId, {
     epoch: opts.epoch ?? 0,
     id,
     state,
@@ -353,30 +352,22 @@ describe('the hand-over', () => {
 })
 
 describe('reports', () => {
-  it('applies a start and a result once, runs the end handler once and confirms each report', async () => {
+  it('applies a start and a result once and runs the end handler once, sending nothing back', async () => {
     await create('c1')
     await mark(M1, 0)
     await mark(M1, 1)
     clearFrames()
-    await h.service.onCommandStarted(M1, {
-      type: 'machineCommandStarted',
-      deliveryId: 's-c1',
-      epoch: 0,
-      id: 'c1',
-    })
+    await h.service.reportStarted(M1, { epoch: 0, id: 'c1' })
     expect(await stateOf('c1')).toBe('running')
     await result(M1, 'c1', 'succeeded', { result: { echo: 1 } })
-    await result(M1, 'c1', 'failed', { deliveryId: 'r-again' })
+    await result(M1, 'c1', 'failed')
     expect(await getMachineCommand(h.store, 'c1')).toMatchObject({
       state: 'succeeded',
       result: { echo: 1 },
     })
     expect(h.ended.map((c) => [c.id, c.state])).toEqual([['c1', 'succeeded']])
-    expect(framesOf(M1)).toEqual([
-      { type: 'daemonReportConfirmed', deliveryId: 's-c1', reportType: 'machineCommandStarted' },
-      { type: 'daemonReportConfirmed', deliveryId: 'r-c1', reportType: 'machineCommandResult' },
-      { type: 'daemonReportConfirmed', deliveryId: 'r-again', reportType: 'machineCommandResult' },
-    ])
+    // The machine report mechanism answers for the reports (POD-7725); this service sends none.
+    expect(framesOf(M1)).toEqual([])
   })
 
   it('gives the same result after a server restart: nothing is held in memory', async () => {
@@ -393,7 +384,7 @@ describe('reports', () => {
     await result(M1, 'c1', 'succeeded')
     await stopService()
     h.service = newService()
-    await result(M1, 'c1', 'failed', { deliveryId: 'r-repeat' })
+    await result(M1, 'c1', 'failed')
     expect(await stateOf('c1')).toBe('succeeded')
     expect(h.ended).toHaveLength(1)
   })
@@ -419,10 +410,9 @@ describe('epochs', () => {
     await create('c3')
     await mark(M1, 2, { epoch: 1, databaseId: 'db-two' })
     expect(commandsSent(M1).map((c) => [c.seq, c.after, c.epoch, c.id])).toEqual([[3, 2, 1, 'c3']])
-    // Anything of the old epoch afterwards is refused, and its report still confirmed.
+    // Anything of the old epoch afterwards changes nothing (its report is still saved).
     await result(M1, 'c1', 'succeeded', { epoch: 0 })
     expect(await stateOf('c1')).toBe('unknown')
-    expect(framesOf(M1).at(-1)).toMatchObject({ type: 'daemonReportConfirmed' })
     clearFrames()
     await mark(M1, 1, { epoch: 0, databaseId: 'db-two' })
     expect(framesOf(M1)).toEqual([])

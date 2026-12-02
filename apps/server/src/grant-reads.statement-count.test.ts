@@ -44,6 +44,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import { OPERATOR } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import {
   expectConstantStatements,
@@ -203,9 +204,7 @@ describe('grant reads per change, a running session on an issue: pinned at 5 and
       pin(
         'sessionAgentState (on an issue)',
         async (f) =>
-          await f.reg.gateway.routeDaemonFrame(f.reg.sessionStore.hostMachine!.id, {
-            type: 'sessionAgentState',
-            deliveryId: 'state-1',
+          await reportToServer(f.reg, f.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
             sessionId: f.sessionId,
             state: idle,
           } as never),

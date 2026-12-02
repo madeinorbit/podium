@@ -4,8 +4,8 @@
  * itself; the server only stores the reports and runs the people-side reactions once.
  *
  * - `sessionAgentState`: a new state is stored and each reaction runs once; an equal one, or
- *   one for a session on another machine or no longer running, changes nothing. Every report
- *   is confirmed.
+ *   one for a session no longer running, changes nothing and is saved. Since POD-7725 one for a
+ *   session on another machine is refused as not-yours.
  * - A backlog after time offline: the final state and every turn event, and no late
  *   notification for a "needs you" the final state no longer shows.
  * - `sessionObservationCheckpoint`: the lease copy follows the current observer; an older
@@ -26,6 +26,7 @@ import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { daemonObserver } from './test-support/daemon-observer'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { reportAnyToServer, reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 
 const at = (second: number) => `2026-07-18T12:00:${String(second).padStart(2, '0')}.000Z`
@@ -85,14 +86,9 @@ async function harness() {
     }
     return sessionId
   }
-  let delivery = 0
-  const report = async (sessionId: SessionId, state: AgentRuntimeState, from?: MachineId) => {
-    const deliveryId = `state-${++delivery}`
-    await route({ type: 'sessionAgentState', deliveryId, sessionId, state }, from)
-    return deliveryId
-  }
-  const confirmed = (deliveryId: string) =>
-    sent.some((msg) => msg.type === 'daemonReportConfirmed' && msg.deliveryId === deliveryId)
+  // POD-7725: a report is saved (resolves undefined) or refused (resolves the reason).
+  const report = (sessionId: SessionId, state: AgentRuntimeState, from: MachineId = machineId) =>
+    reportToServer(reg, from, 'sessionAgentState', { sessionId, state })
   const stored = async (sessionId: SessionId) =>
     (await reg.modules.sessions.sessionById(sessionId))?.agentState
   const stateChanges: Array<{ sessionId: SessionId; prev?: string; next: string }> = []
@@ -111,7 +107,6 @@ async function harness() {
     route,
     live,
     report,
-    confirmed,
     stored,
     stateChanges,
     activity,
@@ -119,15 +114,15 @@ async function harness() {
 }
 
 describe('sessionAgentState: the server stores the value it is told', () => {
-  it('stores a new state, runs each reaction once, and confirms the report', async () => {
+  it('stores a new state, runs each reaction once, and saves the report', async () => {
     const h = await harness()
     const sessionId = await h.live()
     const working = await h.report(sessionId, runtime('working', 1))
-    expect(h.confirmed(working)).toBe(true)
+    expect(working).toBeUndefined()
     expect(await h.stored(sessionId)).toEqual(runtime('working', 1))
 
     const asked = await h.report(sessionId, needsYou(2))
-    expect(h.confirmed(asked)).toBe(true)
+    expect(asked).toBeUndefined()
     const record = await h.reg.modules.sessions.sessionById(sessionId)
     expect(record?.agentState).toEqual(needsYou(2))
     // The daemon's working time total is stored as told.
@@ -143,23 +138,23 @@ describe('sessionAgentState: the server stores the value it is told', () => {
     expect(h.activity.filter((id) => id === sessionId)).toHaveLength(2)
   })
 
-  it('confirms an equal state and changes nothing', async () => {
+  it('saves an equal state and changes nothing', async () => {
     const h = await harness()
     const sessionId = await h.live()
     await h.report(sessionId, needsYou(2))
     const before = h.stateChanges.length
     const again = await h.report(sessionId, needsYou(2))
-    expect(h.confirmed(again)).toBe(true)
+    expect(again).toBeUndefined()
     expect(h.stateChanges).toHaveLength(before)
     expect(h.activity.filter((id) => id === sessionId)).toHaveLength(1)
   })
 
-  it('confirms and drops a report for another machine, a hibernated or an exited session', async () => {
+  it('refuses a report from another machine; saves and drops one for a hibernated or exited session', async () => {
     const h = await harness()
-    // Another machine reports a session that runs here.
+    // Another machine reports a session that runs here: refused as not its own.
     const here = await h.live()
     await h.report(here, runtime('working', 1))
-    await h.report(here, needsYou(2), asMachineId('another-machine'))
+    expect(await h.report(here, needsYou(2), asMachineId('another-machine'))).toBe('not-yours')
     expect(await h.stored(here)).toEqual(runtime('working', 1))
 
     const parked = await h.live('thread-parked')
@@ -168,7 +163,7 @@ describe('sessionAgentState: the server stores the value it is told', () => {
       ok: true,
     })
     const late = await h.report(parked, needsYou(3))
-    expect(h.confirmed(late)).toBe(true)
+    expect(late).toBeUndefined()
     expect((await h.stored(parked))?.phase).toBe('idle')
 
     const gone = await h.live()
@@ -176,7 +171,7 @@ describe('sessionAgentState: the server stores the value it is told', () => {
     await h.route({ type: 'agentExit', sessionId: gone, code: 0 })
     const stateAfterExit = await h.stored(gone)
     const afterExit = await h.report(gone, needsYou(4))
-    expect(h.confirmed(afterExit)).toBe(true)
+    expect(afterExit).toBeUndefined()
     expect(await h.stored(gone)).toEqual(stateAfterExit)
     expect(h.stateChanges.filter((c) => c.next === 'needs_user')).toEqual([])
   })
@@ -257,7 +252,7 @@ describe("sessionObservationCheckpoint: the server's copy for its terminal proof
     const h = await harness()
     const sessionId = await h.live('thread-1')
     const observer = daemonObserver(
-      (machineId, message) => h.route(message, machineId),
+      (machineId, kind, body) => reportAnyToServer(h.reg, machineId, kind, body),
       h.machineId,
       {
         sessionId,
@@ -274,9 +269,7 @@ describe("sessionObservationCheckpoint: the server's copy for its terminal proof
     // A reattach moves the lease to generation 2; a late report of generation 1 changes nothing.
     await h.store.observationCheckpoints.advanceGeneration(sessionId, 'codex', 'thread-1')
     const stale = observer.checkpoint()!
-    await h.route({
-      type: 'sessionObservationCheckpoint',
-      deliveryId: 'stale-checkpoint',
+    const staleSaved = await reportToServer(h.reg, h.machineId, 'sessionObservationCheckpoint', {
       sessionId,
       provider: 'codex',
       providerSessionId: 'thread-1',
@@ -289,7 +282,7 @@ describe("sessionObservationCheckpoint: the server's copy for its terminal proof
       },
       outcome: 'live_transition_accepted',
     })
-    expect(h.confirmed('stale-checkpoint')).toBe(true)
+    expect(staleSaved).toBeUndefined()
     const after = await h.store.observationCheckpoints.get(sessionId)
     expect(after?.observationGeneration).toBe(2)
     expect(after?.checkpoint).toEqual(stale)
@@ -298,22 +291,21 @@ describe("sessionObservationCheckpoint: the server's copy for its terminal proof
 })
 
 describe('sessionProviderRebound: a replaced provider session', () => {
-  const rebound = (sessionId: SessionId, next: string, deliveryId: string) => ({
-    type: 'sessionProviderRebound',
-    deliveryId,
-    sessionId,
-    provider: 'codex',
-    priorProviderSessionId: 'thread-1',
-    nextProviderSessionId: next,
-    resumeKind: 'codex-thread',
-    bindingVersion: 2,
-    observerGeneration: 2,
-  })
+  const rebound = (h: Awaited<ReturnType<typeof harness>>, sessionId: SessionId, next: string) =>
+    reportToServer(h.reg, h.machineId, 'sessionProviderRebound', {
+      sessionId,
+      provider: 'codex',
+      priorProviderSessionId: 'thread-1',
+      nextProviderSessionId: next,
+      resumeKind: 'codex-thread',
+      bindingVersion: 2,
+      observerGeneration: 2,
+    })
 
   async function bound(h: Awaited<ReturnType<typeof harness>>) {
     const sessionId = await h.live('thread-1')
     const observer = daemonObserver(
-      (machineId, message) => h.route(message, machineId),
+      (machineId, kind, body) => reportAnyToServer(h.reg, machineId, kind, body),
       h.machineId,
       {
         sessionId,
@@ -351,8 +343,7 @@ describe('sessionProviderRebound: a replaced provider session', () => {
     const h = await harness()
     const sessionId = await bound(h)
     const changesBefore = h.stateChanges.length
-    await h.route(rebound(sessionId, 'thread-2', 'rebound-1'))
-    expect(h.confirmed('rebound-1')).toBe(true)
+    expect(await rebound(h, sessionId, 'thread-2')).toBeUndefined()
     const session = h.reg.modules.sessions.sessions.get(sessionId)
     expect(session?.resume).toEqual({ kind: 'codex-thread', value: 'thread-2' })
     const lease = await h.store.observationCheckpoints.get(sessionId)
@@ -365,13 +356,12 @@ describe('sessionProviderRebound: a replaced provider session', () => {
     expect(h.stateChanges).toHaveLength(changesBefore)
   })
 
-  it('refuses a target another session owns, changing nothing, and confirms', async () => {
+  it('refuses a target another session owns, changing nothing, and saves the report', async () => {
     const h = await harness()
     const owner = await h.live('thread-owned')
     const sessionId = await bound(h)
     const leaseBefore = await h.store.observationCheckpoints.get(sessionId)
-    await h.route(rebound(sessionId, 'thread-owned', 'rebound-owned'))
-    expect(h.confirmed('rebound-owned')).toBe(true)
+    expect(await rebound(h, sessionId, 'thread-owned')).toBeUndefined()
     expect(h.reg.modules.sessions.sessions.get(sessionId)?.resume).toEqual({
       kind: 'codex-thread',
       value: 'thread-1',
@@ -380,7 +370,7 @@ describe('sessionProviderRebound: a replaced provider session', () => {
     expect(await h.store.observationCheckpoints.get(sessionId)).toEqual(leaseBefore)
   })
 
-  it('rolls back the resume and the lease when linking the conversation throws', async () => {
+  it('rolls back the resume and the lease and parks the report when linking the conversation throws', async () => {
     const h = await harness()
     const sessionId = await bound(h)
     const leaseBefore = await h.store.observationCheckpoints.get(sessionId)
@@ -389,11 +379,13 @@ describe('sessionProviderRebound: a replaced provider session', () => {
       .mockImplementation(async () => {
         throw new Error('link failed')
       })
-    // The frame router logs the failure; the write is rolled back and nothing is confirmed.
-    await h.route(rebound(sessionId, 'thread-2', 'rebound-fails')).catch(() => undefined)
-    // Not confirmed: the daemon keeps the report and sends it again.
-    expect(link).toHaveBeenCalledTimes(1)
-    expect(h.confirmed('rebound-fails')).toBe(false)
+    // POD-7725: the apply throws, so its write is rolled back and the report is parked; the
+    // numbers move past it, and the daemon deletes it.
+    expect(await rebound(h, sessionId, 'thread-2')).toBeUndefined()
+    // Once in the batch transaction, once on its own before it is parked.
+    expect(link).toHaveBeenCalledTimes(2)
+    expect(h.reg.machineReports.counters().kinds['sessionProviderRebound']?.parked).toBe(1)
+    expect(await h.store.machineReports.parkedOfKind('sessionProviderRebound', 10)).toHaveLength(1)
     expect(h.reg.modules.sessions.sessions.get(sessionId)?.resume?.value).toBe('thread-1')
     expect(await h.store.observationCheckpoints.get(sessionId)).toEqual(leaseBefore)
   })

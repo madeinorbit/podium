@@ -28,6 +28,7 @@ import { asSessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import { OPERATOR } from '../../test-support/capabilities'
+import { reportToServer } from '../../test-support/machine-reports'
 import { disposeOracles, makeOracle, ptyFrames, waitFor } from '../sessions/oracle-support'
 import { mailHarness } from './characterization-support'
 import { mailPolicy } from './handlers/context'
@@ -710,9 +711,7 @@ describe('mail e2e: send -> delivery -> reply, through the derived surfaces', ()
       agentKind: 'claude-code',
       geometry: { cols: 80, rows: 24 },
     })
-    o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })
@@ -862,9 +861,7 @@ describe('late proof of an unconfirmed message (POD-4840)', () => {
       agentKind: 'claude-code',
       geometry: { cols: 80, rows: 24 },
     })
-    o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })

@@ -24,6 +24,7 @@ import { memberFacts } from './store/fixtures/test-support'
 import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
 import { assignHostMachine, attachHostDaemon } from './test-support/host-daemon'
 import { seedLegacyKeyCredential } from './test-support/legacy-key-credential'
+import { reportToServer } from './test-support/machine-reports'
 import { clientSessionViews } from './test-support/session-views'
 
 const item = (o: Partial<TranscriptItem>): TranscriptItem => ({
@@ -663,9 +664,7 @@ describe('session-steering tool belt (issue #62)', () => {
     })
 
   const markPending = (h: Awaited<ReturnType<typeof harness>>, sessionId: string) =>
-    h.registry.gateway.routeDaemonFrame(h.registry.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    reportToServer(h.registry, h.registry.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId: asSessionId(sessionId),
       state: pendingQuestion,
     })
@@ -714,9 +713,7 @@ describe('session-steering tool belt (issue #62)', () => {
     // Enter) must never reach the PTY, and the result must not claim success.
     const h = await harness({ transcriptItems: [askItem()] })
     const sessionId = await h.spawn(true)
-    h.registry.gateway.routeDaemonFrame(h.registry.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(h.registry, h.registry.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId: asSessionId(sessionId),
       state: st('working'),
     })
@@ -834,9 +831,7 @@ describe('session-steering tool belt (issue #62)', () => {
   it("continue_session sends 'continue' through the contract to an errored live session only", async () => {
     const h = await harness()
     const sessionId = await h.spawn(true)
-    h.registry.gateway.routeDaemonFrame(h.registry.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(h.registry, h.registry.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId: asSessionId(sessionId),
       state: st('errored'),
     })
@@ -854,9 +849,7 @@ describe('session-steering tool belt (issue #62)', () => {
     })
     expect(h.inputs).toEqual([])
     // Not errored anymore → refused, with the gate surfaced.
-    h.registry.gateway.routeDaemonFrame(h.registry.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(h.registry, h.registry.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId: asSessionId(sessionId),
       state: st('idle'),
     })
@@ -988,17 +981,13 @@ describe('session-steering tool belt (issue #62)', () => {
     const h = await harness({ waitPollMs: 5 })
     const sessionId = await h.spawn(true)
     // Seed a phase so the NEXT one is a real transition (prev==null logs nothing).
-    h.registry.gateway.routeDaemonFrame(h.registry.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(h.registry, h.registry.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId: asSessionId(sessionId),
       state: st('working'),
     })
     const p = h.tool('wait_for_session', { sessionId, timeoutSeconds: 10 })
     await new Promise((r) => setTimeout(r, 15))
-    h.registry.gateway.routeDaemonFrame(h.registry.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(h.registry, h.registry.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId: asSessionId(sessionId),
       state: st('idle', { idle: { kind: 'done' } }),
     })
@@ -1008,9 +997,7 @@ describe('session-steering tool belt (issue #62)', () => {
   it('wait_for_session returns instantly when the session is already settled', async () => {
     const h = await harness({ waitPollMs: 60_000 }) // a poll sleep would blow the test timeout
     const sessionId = await h.spawn(true)
-    h.registry.gateway.routeDaemonFrame(h.registry.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(h.registry, h.registry.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId: asSessionId(sessionId),
       state: st('idle', { idle: { kind: 'question' } }),
     })
@@ -1023,9 +1010,7 @@ describe('session-steering tool belt (issue #62)', () => {
   it('wait_for_session times out quietly with the last-known phase (never throws)', async () => {
     const h = await harness({ waitPollMs: 5 })
     const sessionId = await h.spawn(true)
-    h.registry.gateway.routeDaemonFrame(h.registry.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(h.registry, h.registry.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId: asSessionId(sessionId),
       state: st('working'),
     })

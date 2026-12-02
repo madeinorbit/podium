@@ -35,6 +35,7 @@ import { ownershipSnapshotFromMachines } from '../../machine-access'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { seedLegacyKeyCredential } from '../../test-support/legacy-key-credential'
+import { reportToServer } from '../../test-support/machine-reports'
 import { DurableIssueAccessIndex } from '../issues/access-index'
 import { messageRecordOf } from '../message-feed/feed'
 import { machinesForPrincipal, sessionCommandServices, usableRepos } from './command-ctx'
@@ -1480,9 +1481,7 @@ describe('attribution and ownership come from the principal', () => {
     // replaced-menu before the answer lands. The pending-question read itself
     // comes off the aggregate row below, not the transcript, so no PTY
     // traffic is needed.
-    o.reg.gateway.routeDaemonFrame('box', {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(o.reg, 'box', 'sessionAgentState', {
       sessionId: asSessionId(sessionId),
       state: {
         phase: 'needs_user',

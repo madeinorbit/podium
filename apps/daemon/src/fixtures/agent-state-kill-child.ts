@@ -18,10 +18,7 @@ const [dir, run] = process.argv.slice(2)
 if (!dir || !run) throw new Error('agent state kill child requires: <dir> <run>')
 
 const reports = testReportStore(dir)
-const owner = createAgentStateOwner({
-  store: openAgentStateStore(reports.db, reports),
-  report: () => {},
-})
+const owner = createAgentStateOwner({ store: openAgentStateStore(reports.db, reports) })
 const sessionId = asSessionId('kill-session')
 const progress = join(dir, `progress-${run}.log`)
 // Each run is a new observer generation, as after a restart; time moves on from the stored state.

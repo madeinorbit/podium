@@ -1,0 +1,200 @@
+/**
+ * SENDING MACHINE REPORTS TO A SERVER IN A TEST (POD-7725), the way a daemon does: the
+ * handshake once per server and machine, then each report in a batch of its own with the next
+ * number. Resolves once the server saved it, with what the server answered.
+ *
+ * For tests that hand a server a report and look at what it did. A test of the mechanism itself
+ * (numbers, epochs, refusals) sends the frames by hand.
+ */
+import type { MachineId } from '@podium/model'
+import type {
+  ControlMessage,
+  DaemonMessage,
+  MachineReportBody,
+  MachineReportKindName,
+  MachineReportRefusal,
+} from '@podium/protocol/daemon'
+import type { SessionRegistry } from '../relay'
+
+interface Link {
+  epoch: number
+  seq: number
+}
+
+const links = new WeakMap<object, Map<string, Link>>()
+
+/** The database id a test daemon states. */
+export const TEST_DAEMON_DATABASE_ID = 'test-daemon-database'
+
+async function linkOf(registry: SessionRegistry, machineId: MachineId | string): Promise<Link> {
+  let byMachine = links.get(registry)
+  if (!byMachine) {
+    byMachine = new Map()
+    links.set(registry, byMachine)
+  }
+  let link = byMachine.get(machineId)
+  if (!link) {
+    await registry.gateway.routeDaemonFrame(machineId as MachineId, {
+      type: 'machineReportsState',
+      databaseId: TEST_DAEMON_DATABASE_ID,
+      epoch: 0,
+      issued: 0,
+      confirmed: 0,
+      waiting: 0,
+    })
+    await registry.machineReports.settled()
+    const heads = await registry.sessionStore.machineReports.heads(
+      machineId as MachineId,
+      Date.now(),
+    )
+    link = { epoch: heads.epoch, seq: heads.savedThrough }
+    byMachine.set(machineId, link)
+  }
+  return link
+}
+
+/**
+ * Send one report as the machine's daemon would, and wait until the server saved it. Returns
+ * the refusal, when the server refused it.
+ */
+export async function reportToServer<K extends MachineReportKindName>(
+  registry: SessionRegistry,
+  machineId: MachineId | string,
+  kind: K,
+  body: MachineReportBody<K>,
+): Promise<MachineReportRefusal | undefined> {
+  return await reportAnyToServer(registry, machineId, kind, body)
+}
+
+/** {@link reportToServer} for any kind name and body, the unknown and malformed ones included. */
+export async function reportAnyToServer(
+  registry: SessionRegistry,
+  machineId: MachineId | string,
+  kind: string,
+  body: unknown,
+): Promise<MachineReportRefusal | undefined> {
+  const link = await linkOf(registry, machineId)
+  link.seq += 1
+  const seq = link.seq
+  const refusals = registry.machineReports.counters().kinds[kind]?.refused ?? {}
+  const before = Object.values(refusals).reduce((sum, n) => sum + (n ?? 0), 0)
+  await registry.gateway.routeDaemonFrame(machineId as MachineId, {
+    type: 'machineReports',
+    epoch: link.epoch,
+    items: [{ seq, kind, body }],
+  })
+  await registry.machineReports.settled()
+  const after = registry.machineReports.counters().kinds[kind]?.refused ?? {}
+  if (Object.values(after).reduce((sum, n) => sum + (n ?? 0), 0) === before) return undefined
+  for (const [reason, n] of Object.entries(after)) {
+    if ((n ?? 0) > ((refusals as Record<string, number | undefined>)[reason] ?? 0))
+      return reason as MachineReportRefusal
+  }
+  return undefined
+}
+
+/**
+ * Apply one `sessionAgentState` report as the batch path does (the session's write turn held,
+ * one transaction, the reactions after it), without a report link. For harnesses whose machine
+ * has a real daemon attached: a second report link would start a new epoch under that daemon.
+ */
+export async function applySessionAgentState(
+  registry: SessionRegistry,
+  machineId: MachineId | string,
+  body: MachineReportBody<'sessionAgentState'>,
+): Promise<void> {
+  const sessions = registry.modules.sessions.machineReports
+  await sessions.hold(
+    [body.sessionId],
+    [body.sessionId],
+    () => registry.sessionStore.transact(() => sessions.agentState(machineId as MachineId, body)),
+    async (after) => {
+      await after?.()
+    },
+  )
+}
+
+/** A test daemon's link, as a core-process test holds it. */
+export interface ReportLink {
+  send(message: DaemonMessage): void
+  waitFor<T extends ControlMessage>(
+    matches: (frame: ControlMessage) => frame is T,
+    timeoutMs?: number,
+  ): Promise<T>
+}
+
+/**
+ * A TEST DAEMON'S REPORT HISTORY (POD-7725), for tests that play the daemon on a raw socket: the
+ * numbers it gave out, its epoch and what the server confirmed, kept across reconnects as a
+ * daemon's database keeps them.
+ */
+export function daemonReportHistory(databaseId: string) {
+  let epoch = 0
+  let issued = 0
+  let confirmed = 0
+  let link: ReportLink | undefined
+  let handshakes = 0
+  const linkOf = (): ReportLink => {
+    if (!link) throw new Error('no report link: call attach first')
+    return link
+  }
+  return {
+    get epoch() {
+      return epoch
+    },
+    /** A new connection: state the history, and take the server's answer. */
+    async attach(
+      next: ReportLink,
+    ): Promise<Extract<ControlMessage, { type: 'machineReportsResume' }>> {
+      link = next
+      handshakes += 1
+      const mine = handshakes
+      next.send({
+        type: 'machineReportsState',
+        databaseId,
+        epoch,
+        issued,
+        confirmed,
+        waiting: 0,
+      })
+      const resume = await next.waitFor(
+        (frame): frame is Extract<ControlMessage, { type: 'machineReportsResume' }> =>
+          frame.type === 'machineReportsResume',
+      )
+      if (mine !== handshakes) throw new Error('a second attach overtook this one')
+      // As the daemon does: a new epoch keeps what waits and starts its confirmed count over.
+      epoch = resume.epoch
+      confirmed = resume.through
+      return resume
+    },
+    /** Send reports in one batch with the next numbers, and wait until the server saved them. */
+    async send(
+      items: ReadonlyArray<{ kind: string; body: unknown }>,
+    ): Promise<Extract<ControlMessage, { type: 'machineReportsSaved' }>> {
+      const numbered = items.map((item) => ({ seq: ++issued, ...item }))
+      return await this.sendNumbered(numbered)
+    },
+    /** Send a batch with numbers of the test's choosing (a repeat, or a gap). */
+    async sendNumbered(
+      items: ReadonlyArray<{ seq: number; kind: string; body: unknown }>,
+    ): Promise<Extract<ControlMessage, { type: 'machineReportsSaved' }>> {
+      const top = Math.max(...items.map((item) => item.seq))
+      issued = Math.max(issued, top)
+      linkOf().send({ type: 'machineReports', epoch, items: [...items] })
+      const saved = await linkOf().waitFor(
+        (frame): frame is Extract<ControlMessage, { type: 'machineReportsSaved' }> =>
+          frame.type === 'machineReportsSaved' && frame.epoch === epoch && frame.through >= top,
+      )
+      confirmed = Math.max(confirmed, saved.through)
+      return saved
+    },
+  }
+}
+
+/** Run the report handshake for `machineId` now, so a later report is measured on its own. */
+export async function reportHandshake(
+  registry: SessionRegistry,
+  machineId: MachineId | string,
+): Promise<void> {
+  await linkOf(registry, machineId)
+}

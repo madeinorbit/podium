@@ -53,6 +53,10 @@ const CREATED_AFTER_M1 = new Set([
   'machine_command_heads',
   'machine_commands',
   'machine_nudges',
+  // Created already keyed by workspace: the machine reports' numbers and parked reports
+  // (POD-7725).
+  'machine_report_heads',
+  'machine_reports_parked',
 ])
 
 /** The workspace tables the migration chain creates before M1 (planned and runtime ones excluded). */

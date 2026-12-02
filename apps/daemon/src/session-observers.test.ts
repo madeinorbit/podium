@@ -33,6 +33,7 @@ import { attachTestTerminal, testSessions } from './session/testing.js'
 import {
   createSessionObservers,
   IDLE_TRANSITION_DEBOUNCE_MS,
+  type ObserverReport,
   type SpawnControl,
 } from './session-observers'
 import { writeHeadedInput } from './terminal/headed-input.js'
@@ -56,6 +57,7 @@ const G = { cols: 80, rows: 24 }
  */
 type ObserverFrame =
   | DaemonMessage
+  | ObserverReport
   | { type: 'driverObservation'; observation: AgentObservation }
   | {
       type: 'driverState'
@@ -64,12 +66,12 @@ type ObserverFrame =
       bootstrap?: boolean
     }
 
-function recordInto(sent: ObserverFrame[], reports?: DaemonMessage[]) {
+function recordInto(sent: ObserverFrame[], reports?: ObserverReport[]) {
   return {
     send: (message: DaemonMessage) => sent.push(message),
     // A provider rebound is an event the server must learn; it is recorded where the removed
     // rebind request was. Checkpoint reports go to `reports` when a test asks for them.
-    reportStored: (message: DaemonMessage) =>
+    reportStored: (message: ObserverReport) =>
       message.type === 'sessionProviderRebound' ? sent.push(message) : reports?.push(message),
     onObservation: (observation: AgentObservation) =>
       sent.push({ type: 'driverObservation', observation }),

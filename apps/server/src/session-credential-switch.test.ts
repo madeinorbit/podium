@@ -38,6 +38,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 
 const FAKE_KEY = 'sk-FAKE-switch-key-0001'
@@ -239,9 +240,7 @@ async function fixture(
       return sessionId
     },
     state: async (sessionId, phase) => {
-      await reg.gateway.routeDaemonFrame(machineId, {
-        type: 'sessionAgentState',
-        deliveryId: 'test-agent-state',
+      await reportToServer(reg, machineId, 'sessionAgentState', {
         sessionId,
         state: runtime(phase),
       })

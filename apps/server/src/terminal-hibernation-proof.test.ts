@@ -9,6 +9,7 @@ import { SessionRegistry } from './relay'
 import type { TerminalCandidateFacts } from './store/types'
 import { daemonObserver } from './test-support/daemon-observer'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { reportAnyToServer, reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import { seedMessage } from './test-support/seed-message'
 
@@ -140,7 +141,7 @@ async function harness({
   // new one.
   const via = { registry }
   const observer = daemonObserver(
-    (machineId, message) => via.registry.gateway.routeDaemonFrame(machineId, message),
+    (machineId, kind, body) => reportAnyToServer(via.registry, machineId, kind, body),
     registry.sessionStore.hostMachine!.id,
     {
       sessionId,
@@ -225,9 +226,7 @@ describe('durable terminal hibernation proof', () => {
       sessionId,
       resume: { kind: 'claude-session', value: 'legacy-session' },
     })
-    await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(registry, registry.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: runtime('idle', 1, { idle: { kind: 'done' } }),
     })
@@ -373,9 +372,7 @@ describe('durable terminal hibernation proof', () => {
     expect(await provenBoth(registry, h.sessionId)).toBe(false)
 
     // A state report alone cannot renew the fenced proof.
-    await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(registry, registry.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId: h.sessionId,
       state: runtime('working', 50),
     })
@@ -782,17 +779,20 @@ describe('durable terminal hibernation proof', () => {
 
   it('cancels pass one on exact rebind and requires two polls after a new generation', async () => {
     const rebound = await harness()
-    await rebound.registry.gateway.routeDaemonFrame(rebound.registry.sessionStore.hostMachine!.id, {
-      type: 'sessionProviderRebound',
-      deliveryId: 'proof-rebind',
-      sessionId: rebound.sessionId,
-      provider: 'codex',
-      priorProviderSessionId: 'thread-1',
-      nextProviderSessionId: 'thread-2',
-      resumeKind: 'codex-thread',
-      bindingVersion: 2,
-      observerGeneration: 2,
-    })
+    await reportToServer(
+      rebound.registry,
+      rebound.registry.sessionStore.hostMachine!.id,
+      'sessionProviderRebound',
+      {
+        sessionId: rebound.sessionId,
+        provider: 'codex',
+        priorProviderSessionId: 'thread-1',
+        nextProviderSessionId: 'thread-2',
+        resumeKind: 'codex-thread',
+        bindingVersion: 2,
+        observerGeneration: 2,
+      },
+    )
     expect(
       await rebound.store.observationCheckpoints.getTerminalCandidate(rebound.sessionId),
     ).toBeNull()
@@ -1142,9 +1142,7 @@ describe('durable terminal hibernation proof', () => {
       state: runtime('working', 30),
     })
     await h.confirm(2)
-    await h.registry.gateway.routeDaemonFrame(h.registry.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(h.registry, h.registry.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId: h.sessionId,
       state: runtime('working', 31),
     })

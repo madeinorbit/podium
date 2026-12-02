@@ -5,12 +5,13 @@
  * The daemon works out each session's agent state and reports the whole value; a state change
  * event never reaches the server, which refuses one. So these tests do what the daemon's frame
  * sink does with every runtime event: the daemon's own owner observes it, a state event stops
- * there, and every report the owner stores goes to the server as `sessionAgentState`.
+ * there, and every state the owner stores reaches the server as a `sessionAgentState` report.
  */
 import type { MachineId, SessionId } from '@podium/model'
 import type { RuntimeEvent } from '@podium/protocol/daemon'
 import { memoryAgentStateOwner } from '../../../daemon/src/agent-state/testing'
 import type { SessionRegistry } from '../relay'
+import { reportToServer } from './machine-reports'
 
 export interface DaemonAgentState {
   /**
@@ -30,7 +31,7 @@ export function daemonAgentState(
     async take(sessionId, event) {
       owner.observe(sessionId, event)
       while (sent < reports.length) {
-        await registry.gateway.routeDaemonFrame(machineId, reports[sent++]!)
+        await reportToServer(registry, machineId, 'sessionAgentState', reports[sent++]!)
       }
       return event.t !== 'state'
     },

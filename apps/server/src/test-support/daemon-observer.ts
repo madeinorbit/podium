@@ -8,8 +8,10 @@
 import { acceptAgentObservation } from '@podium/harness/metadata'
 import type { MachineId, SessionId } from '@podium/model'
 import type { AgentObservation, SessionObservationCheckpointV1 } from '@podium/protocol'
+import type { MachineReportKindName } from '@podium/protocol/daemon'
 
-type Route = (machineId: MachineId, message: never) => Promise<unknown>
+/** Hands the server one machine report, as the daemon would (POD-7725). */
+type Report = (machineId: MachineId, kind: MachineReportKindName, body: unknown) => Promise<unknown>
 
 export interface DaemonObserver {
   /**
@@ -30,7 +32,7 @@ export interface DaemonObserver {
 }
 
 export function daemonObserver(
-  route: Route,
+  report: Report,
   machineId: MachineId,
   lease: {
     sessionId: SessionId
@@ -43,8 +45,6 @@ export function daemonObserver(
 ): DaemonObserver {
   let checkpoint = lease.checkpoint ?? null
   let current = { ...lease }
-  let delivery = 0
-  const next = (kind: string) => `${kind}-${lease.sessionId}-${++delivery}`
   return {
     async observe(observation) {
       const outcome = acceptAgentObservation(
@@ -69,9 +69,7 @@ export function daemonObserver(
           JSON.stringify(observation.providerCursor) === JSON.stringify(held.providerCursor) &&
           JSON.stringify(observation.state) === JSON.stringify(held.turnState)
         ) {
-          await route(machineId, {
-            type: 'sessionObservationCheckpoint',
-            deliveryId: next('checkpoint'),
+          await report(machineId, 'sessionObservationCheckpoint', {
             sessionId: lease.sessionId,
             provider: current.provider,
             providerSessionId: current.providerSessionId ?? held.providerSessionId,
@@ -79,23 +77,19 @@ export function daemonObserver(
             observerGeneration: current.observerGeneration,
             checkpoint: held,
             outcome: 'checkpoint_replayed',
-          } as never)
+          })
         }
         return outcome
       }
       checkpoint = outcome.checkpoint
       // The driver folds the observation first; its state report leaves before the checkpoint's.
-      await route(machineId, {
-        type: 'sessionAgentState',
-        deliveryId: next('state'),
+      await report(machineId, 'sessionAgentState', {
         sessionId: lease.sessionId,
         state: observation.state,
         // As the daemon's owner marks a value folded from a bootstrap.
         ...(observation.provenance === 'bootstrap' ? { replayed: true } : {}),
-      } as never)
-      await route(machineId, {
-        type: 'sessionObservationCheckpoint',
-        deliveryId: next('checkpoint'),
+      })
+      await report(machineId, 'sessionObservationCheckpoint', {
         sessionId: lease.sessionId,
         provider: current.provider,
         providerSessionId: current.providerSessionId ?? outcome.checkpoint.providerSessionId,
@@ -103,14 +97,12 @@ export function daemonObserver(
         observerGeneration: current.observerGeneration,
         checkpoint: outcome.checkpoint,
         outcome: outcome.kind,
-      } as never)
+      })
       return outcome
     },
     async replayCheckpoint() {
       if (!checkpoint) throw new Error('no checkpoint to replay')
-      await route(machineId, {
-        type: 'sessionObservationCheckpoint',
-        deliveryId: next('checkpoint'),
+      await report(machineId, 'sessionObservationCheckpoint', {
         sessionId: lease.sessionId,
         provider: current.provider,
         providerSessionId: current.providerSessionId ?? checkpoint.providerSessionId,
@@ -118,7 +110,7 @@ export function daemonObserver(
         observerGeneration: current.observerGeneration,
         checkpoint,
         outcome: 'checkpoint_replayed',
-      } as never)
+      })
     },
     checkpoint: () => checkpoint,
     advance(generation, bindingVersion = current.bindingVersion, providerSessionId) {

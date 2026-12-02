@@ -21,6 +21,7 @@
 import { asMutationId, asSessionId, type SessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
+import { reportToServer } from '../../test-support/machine-reports'
 import { scopedMutationId } from '../sync-write/legacy-receipt'
 import {
   disposeOracles,
@@ -80,9 +81,7 @@ async function goIdle(o: Awaited<ReturnType<typeof makeOracle>>, sessionId: stri
     agentKind: 'claude-code',
     geometry: { cols: 80, rows: 24 },
   })
-  await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-    type: 'sessionAgentState',
-    deliveryId: 'test-agent-state',
+  await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
     sessionId: asSessionId(sessionId),
     state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
   })

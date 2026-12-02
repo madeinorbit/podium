@@ -39,6 +39,7 @@ import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { answerHeldAsSurvivors, attachHostDaemon } from '../../test-support/host-daemon'
 import { seedLegacyKeyCredential } from '../../test-support/legacy-key-credential'
+import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedMessage } from '../../test-support/seed-message'
 import { seedRows } from '../../test-support/seed-rows'
@@ -1102,9 +1103,7 @@ describe('after the daemon reconnects (Task 5)', () => {
         return sessionId
       }
       const phase = async (sessionId: SessionId, next: 'working' | 'idle', since: string) =>
-        await reg.gateway.routeDaemonFrame(host, {
-          type: 'sessionAgentState',
-          deliveryId: 'test-agent-state',
+        await reportToServer(reg, host, 'sessionAgentState', {
           sessionId,
           state: { phase: next, since, nativeSubagentCount: 0 },
         })

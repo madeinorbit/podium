@@ -21,6 +21,7 @@ import {
 import { CLIENT_WIRE_VERSION, type ServerMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { reportToServer } from '../../test-support/machine-reports'
 import {
   disposeOracles,
   MUST_NOT_CHANGE,
@@ -55,9 +56,7 @@ async function goLive(
     resume: RESUME,
     confidence: 'exact',
   })
-  await o.reg.gateway.routeDaemonFrame(machineId, {
-    type: 'sessionAgentState',
-    deliveryId: 'test-agent-state',
+  await reportToServer(o.reg, machineId, 'sessionAgentState', {
     sessionId,
     state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
   })

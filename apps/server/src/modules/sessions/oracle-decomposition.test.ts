@@ -27,6 +27,7 @@ import type { AgentCommandPrincipal } from '../../command-principal'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { attachHostDaemon } from '../../test-support/host-daemon'
+import { reportToServer } from '../../test-support/machine-reports'
 import { sealCredentialSecret } from '../credentials/vault'
 import { mailHarness } from '../messages/characterization-support'
 import {
@@ -315,9 +316,7 @@ describe('oracle: activity flush and cumulative compute', () => {
       state('working', 5_000, '2026-08-01T00:01:00.000Z'),
       state('idle', 7_000, '2026-08-01T00:01:02.000Z'),
     ]) {
-      await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-        type: 'sessionAgentState',
-        deliveryId: 'test-agent-state',
+      await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: next,
       })

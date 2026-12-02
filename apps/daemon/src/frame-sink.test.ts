@@ -102,14 +102,16 @@ describe('the daemon outbound frame sink', () => {
 
     expect(upstream).not.toHaveBeenCalled()
     expect(state.rows.get(SESSION)?.phase).toBe('working')
-    expect(state.reports).toMatchObject([
-      { type: 'sessionAgentState', sessionId: SESSION, state: { phase: 'working' } },
-    ])
+    expect(state.reports).toMatchObject([{ sessionId: SESSION, state: { phase: 'working' } }])
   })
 
   it('does not re-arm from a stale generation', async () => {
     const { sink, ctx, attach } = world()
-    sink({ type: 'runtimeEvent', sessionId: SESSION, event: { t: 'process', ev: { ev: 'adopted', bindingVersion: 2 }, observerGeneration: 2 } } as DaemonMessage)
+    sink({
+      type: 'runtimeEvent',
+      sessionId: SESSION,
+      event: { t: 'process', ev: { ev: 'adopted', bindingVersion: 2 }, observerGeneration: 2 },
+    } as DaemonMessage)
     sink(agentState('idle', 1))
     await settled(ctx)
     expect(attach).not.toHaveBeenCalled()
@@ -153,7 +155,9 @@ describe('the daemon outbound frame sink', () => {
     // A frame crossing it is not tapped and does not throw; a state event is never sent.
     expect(() => sink(agentState('idle'))).not.toThrow()
     expect(upstream).not.toHaveBeenCalled()
-    expect(() => sink({ type: 'title', sessionId: SESSION, title: 'x' } as DaemonMessage)).not.toThrow()
+    expect(() =>
+      sink({ type: 'title', sessionId: SESSION, title: 'x' } as DaemonMessage),
+    ).not.toThrow()
     expect(upstream).toHaveBeenCalledTimes(1)
   })
 
@@ -248,7 +252,6 @@ describe('the daemon outbound frame sink', () => {
   })
 })
 
-
 it('publishes contract-owned identity only through the driver while leaving legacy receipts available', () => {
   const upstream = vi.fn()
   const observe = vi.fn(() => true)
@@ -258,8 +261,13 @@ it('publishes contract-owned identity only through the driver while leaving lega
     context: () => undefined,
     agentState: () => undefined,
   })
-  const receipt: DaemonMessage = { type: 'sessionResumeRef', sessionId: SESSION,
-    resume: { kind: 'codex-thread', value: 'exact-native' }, confidence: 'exact', ackRequested: true }
+  const receipt: DaemonMessage = {
+    type: 'sessionResumeRef',
+    sessionId: SESSION,
+    resume: { kind: 'codex-thread', value: 'exact-native' },
+    confidence: 'exact',
+    ackRequested: true,
+  }
   sink(receipt)
   expect(observe).toHaveBeenCalledWith(receipt)
   expect(upstream).not.toHaveBeenCalled()

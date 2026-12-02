@@ -13,6 +13,7 @@ import type { SessionStore } from './store'
 import { PostCommitError } from './store/executor'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { TEST_MACHINE_ID } from './test-support/machine-id'
+import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import { OPERATOR_PLANNER_STATISTICS } from './test-support/operator-planner-statistics'
 import { seedRows } from './test-support/seed-rows'
@@ -1009,25 +1010,19 @@ describe('SessionRegistry session.phase events', () => {
         cwd: '/proj',
       })
       // First state after boot/spawn: prev is undefined → no phantom row.
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'sessionAgentState',
-        deliveryId: 'test-agent-state',
+      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: st('working'),
       })
       // The phase rows are written in a group after the frame (POD-6233).
       await store.events.settleGroupedAppends()
       expect(await store.events.listEventsSince(0, { kinds: ['session.phase'] })).toEqual([])
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'sessionAgentState',
-        deliveryId: 'test-agent-state',
+      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: st('idle', { kind: 'question' }),
       })
       // Same-phase refresh → no second row.
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'sessionAgentState',
-        deliveryId: 'test-agent-state',
+      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: st('idle'),
       })

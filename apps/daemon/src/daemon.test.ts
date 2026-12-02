@@ -76,6 +76,7 @@ import {
   waitForAbducoSocket,
 } from '@podium/process/durable'
 import {
+  CAP_MACHINE_REPORTS_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
   CAP_SESSION_AGENT_STATE_V1,
   type DaemonMessage,
@@ -100,6 +101,12 @@ import {
 } from './daemon'
 import { type MemoryBreakdownJobInput, runMemoryBreakdownJob } from './discovery-jobs'
 import { parseBackendArg } from './durable-backend'
+import {
+  answerMachineReports,
+  type FakeReportServerState,
+  fakeReportServerState,
+  type ReceivedFrame,
+} from './fixtures/report-server'
 import { handleFor, runtimeHandlers } from './runtime/handlers'
 import { createDaemonMachineRuntime } from './runtime/machine-runtime'
 import {
@@ -323,10 +330,14 @@ type FlatFrame = { sessionId: SessionId; data: string }
 // therefore answer the handshake. This helper replies `helloOk` to the first frame (the
 // hello), then records every subsequent DaemonMessage — exactly what the old bare
 // `on('message')` did, minus the (now non-DaemonMessage) handshake frame.
+//
+// It also stands for the server's half of machine reports (POD-7725): it answers the report
+// handshake and saves every batch, and records each saved report as one flat frame.
 function handshakeAndCollect(
   ws: WS,
-  received: DaemonMessage[],
+  received: ReceivedFrame[],
   bindingConfirmations?: import('@podium/protocol').BindingConfirmations,
+  reports: FakeReportServerState = fakeReportServerState(),
 ): Promise<void> {
   let authed = false
   let resolveHandshake!: () => void
@@ -339,16 +350,21 @@ function handshakeAndCollect(
       const ok: PeerHelloReply = {
         type: 'peerHelloOk',
         v: DAEMON_WIRE_VERSION,
-        // A server of this build: it accepts the agent state the daemon owns (POD-7682) and the
-        // held sessions' durable end reports (POD-7684).
-        caps: [CAP_SESSION_AGENT_STATE_V1, CAP_MACHINE_SESSIONS_HELD_V1],
+        // A server of this build: it accepts the agent state the daemon owns (POD-7682), the
+        // held sessions' durable end reports (POD-7684) and machine reports (POD-7725).
+        caps: [CAP_SESSION_AGENT_STATE_V1, CAP_MACHINE_SESSIONS_HELD_V1, CAP_MACHINE_REPORTS_V1],
         name: 'test',
         ...(bindingConfirmations ? { bindingConfirmations } : {}),
       }
       ws.send(JSON.stringify(ok), resolveHandshake)
       return
     }
-    received.push(parseDaemonMessage(raw.toString()))
+    const message = parseDaemonMessage(raw.toString())
+    received.push(message)
+    const saved = answerMachineReports(reports, message, (answer) =>
+      ws.send(JSON.stringify(answer)),
+    )
+    if (saved) received.push(...saved)
   })
   return handshake
 }
@@ -356,7 +372,7 @@ function handshakeAndCollect(
 describe('daemon multi-bridge', () => {
   let wss: WebSocketServer
   let serverSocket: WS
-  let received: DaemonMessage[]
+  let received: ReceivedFrame[]
   let daemon: DaemonHandle
   let launchOpts: LaunchOptions[]
 
@@ -647,11 +663,11 @@ describe('daemon multi-bridge', () => {
     await waitFor(() => received.some((m) => m.type === 'bind' && m.sessionId === sessionId))
     const idleStates = () =>
       received.filter(
-        (m): m is Extract<DaemonMessage, { type: 'sessionAgentState' }> =>
+        (m): m is Extract<ReceivedFrame, { type: 'sessionAgentState' }> =>
           m.type === 'sessionAgentState' && m.sessionId === sessionId && m.state.phase === 'idle',
       )
     await waitFor(() => idleStates().length >= 1)
-    expect(idleStates()[0]?.deliveryId).toEqual(expect.any(String))
+    expect(idleStates()[0]?.seq).toEqual(expect.any(Number))
     expect(received.some((m) => (m.type as string) === 'agentState')).toBe(false)
     expect(
       received.some(
@@ -670,7 +686,7 @@ describe('daemon multi-bridge', () => {
     // (POD-7682); the reports are what the server sees of the observer.
     const checkpoints = () =>
       received.filter(
-        (message): message is Extract<DaemonMessage, { type: 'sessionObservationCheckpoint' }> =>
+        (message): message is Extract<ReceivedFrame, { type: 'sessionObservationCheckpoint' }> =>
           message.type === 'sessionObservationCheckpoint' && message.sessionId === sessionId,
       )
     const postHook = (hook_event_name: string, extra: Record<string, unknown> = {}) =>
@@ -795,7 +811,7 @@ describe('daemon multi-bridge', () => {
     const wss = new WebSocketServer({ port: 0 })
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
-    const received: DaemonMessage[] = []
+    const received: ReceivedFrame[] = []
     let serverWs: WS | undefined
     const connected = new Promise<void>((r) => {
       wss.once('connection', (ws) => {
@@ -871,7 +887,7 @@ describe('daemon multi-bridge', () => {
     const port = (wss.address() as { port: number }).port
     const root = trackTmp('podium-immediate-control-')
     await writeFile(join(root, 'file.txt'), 'ok\n')
-    const received: DaemonMessage[] = []
+    const received: ReceivedFrame[] = []
     const malformedControlWarnings: unknown[][] = []
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation((...args) => {
       if (String(args[0]).includes('dropped malformed inbound control frame')) {
@@ -2008,7 +2024,7 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
 
-    const received: DaemonMessage[] = []
+    const received: ReceivedFrame[] = []
     let serverSocket!: WS
     const connected = new Promise<void>((r) => {
       wss.once('connection', (ws) => {
@@ -2123,7 +2139,7 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
     let wss = new WebSocketServer({ port: 0 })
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
-    const received: DaemonMessage[] = []
+    const received: ReceivedFrame[] = []
     let serverSocket!: WS
     // Resolves once the handshake is answered: a frame sent before it would reach the daemon
     // as its handshake reply.
@@ -2233,7 +2249,7 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
 
-    const received: DaemonMessage[] = []
+    const received: ReceivedFrame[] = []
     let serverSocket!: WS
     const nextConnection = (): Promise<void> =>
       new Promise<void>((r) => {
@@ -2378,13 +2394,13 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
     // them, exactly like a redeploy.
     const startServer = async (): Promise<{
       wss: WebSocketServer
-      received: DaemonMessage[]
+      received: ReceivedFrame[]
       send: (msg: unknown) => void
       ready: Promise<void>
     }> => {
       const wss = new WebSocketServer({ port: 0 })
       await new Promise<void>((r) => wss.once('listening', () => r()))
-      const received: DaemonMessage[] = []
+      const received: ReceivedFrame[] = []
       let socket!: WS
       const ready = new Promise<void>((r) => {
         wss.once('connection', (ws) => {
@@ -2434,7 +2450,7 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
     await b.ready
     const idleStates = () =>
       b.received.filter(
-        (m): m is Extract<DaemonMessage, { type: 'sessionAgentState' }> =>
+        (m): m is Extract<ReceivedFrame, { type: 'sessionAgentState' }> =>
           m.type === 'sessionAgentState' && m.sessionId === sessionId && m.state.phase === 'idle',
       )
     try {
@@ -2502,13 +2518,13 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
       }
       const startServer = async (): Promise<{
         wss: WebSocketServer
-        received: DaemonMessage[]
+        received: ReceivedFrame[]
         send: (msg: unknown) => void
         ready: Promise<void>
       }> => {
         const wss = new WebSocketServer({ port: 0 })
         await new Promise<void>((r) => wss.once('listening', () => r()))
-        const received: DaemonMessage[] = []
+        const received: ReceivedFrame[] = []
         let socket!: WS
         const ready = new Promise<void>((r) => {
           wss.once('connection', (ws) => {
@@ -2596,7 +2612,7 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
 
-    const received: DaemonMessage[] = []
+    const received: ReceivedFrame[] = []
     let serverSocket!: WS
     const connected = new Promise<void>((r) => {
       wss.once('connection', (ws) => {
@@ -2717,7 +2733,7 @@ describe.skipIf(!hasLegacyAbduco)('daemon adopts a running abduco session', () =
     const wss = new WebSocketServer({ port: 0 })
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
-    const received: DaemonMessage[] = []
+    const received: ReceivedFrame[] = []
     let serverSocket!: WS
     const connected = new Promise<void>((r) => {
       wss.once('connection', (ws) => {
@@ -2850,7 +2866,7 @@ describe.skipIf(!hasLegacyAbduco)('daemon adopts a running abduco session', () =
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
 
-    const received: DaemonMessage[] = []
+    const received: ReceivedFrame[] = []
     let serverSocket!: WS
     const connected = new Promise<void>((r) => {
       wss.once('connection', (ws) => {
@@ -2934,7 +2950,7 @@ describe('daemon conversation discovery', () => {
     const wss = new WebSocketServer({ port: 0 })
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
-    const received: DaemonMessage[] = []
+    const received: ReceivedFrame[] = []
     const connected = new Promise<void>((r) => {
       wss.once('connection', (ws) => {
         handshakeAndCollect(ws, received)
@@ -2986,7 +3002,7 @@ describe('daemon conversation discovery', () => {
     const wss = new WebSocketServer({ port: 0 })
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
-    const received: DaemonMessage[] = []
+    const received: ReceivedFrame[] = []
     const connected = new Promise<void>((r) => {
       wss.once('connection', (ws) => {
         handshakeAndCollect(ws, received)
@@ -3041,7 +3057,7 @@ describe('daemon conversation discovery', () => {
     const wss = new WebSocketServer({ port: 0 })
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
-    const received: DaemonMessage[] = []
+    const received: ReceivedFrame[] = []
     const connected = new Promise<void>((r) => {
       wss.once('connection', (ws) => {
         handshakeAndCollect(ws, received)
@@ -3109,7 +3125,7 @@ describe('daemon conversation discovery', () => {
     const wss = new WebSocketServer({ port: 0 })
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
-    const received: DaemonMessage[] = []
+    const received: ReceivedFrame[] = []
     let serverWs: WS | undefined
     const connected = new Promise<void>((r) => {
       wss.once('connection', (ws) => {
@@ -3153,7 +3169,7 @@ describe('daemon conversation discovery', () => {
 
 describe('daemon host metrics', () => {
   it('pushes hostMetrics immediately on connect and again on the interval', async () => {
-    const received: DaemonMessage[] = []
+    const received: ReceivedFrame[] = []
     const wss = new WebSocketServer({ port: 0 })
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
@@ -3195,7 +3211,7 @@ describe('daemon host metrics', () => {
   })
 
   it('on a topics.v1 link samples only while the server demands machine.metrics', async () => {
-    const received: DaemonMessage[] = []
+    const received: ReceivedFrame[] = []
     const wss = new WebSocketServer({ port: 0 })
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
@@ -3264,7 +3280,7 @@ describe('daemon host metrics', () => {
   it('stops every topic producer when the server link drops; one left during the outage stays stopped (D22)', async () => {
     // The REAL registry the host runtime builds: caught as it registers its producers.
     const register = vi.spyOn(TopicWatchRegistry.prototype, 'register')
-    const received: DaemonMessage[] = []
+    const received: ReceivedFrame[] = []
     const wss = new WebSocketServer({ port: 0 })
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
@@ -3383,7 +3399,7 @@ describe('daemon host metrics', () => {
   })
 
   it('stays silent when metrics.background is false', async () => {
-    const received: DaemonMessage[] = []
+    const received: ReceivedFrame[] = []
     const wss = new WebSocketServer({ port: 0 })
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
@@ -3421,7 +3437,7 @@ describe('daemon memory breakdown', () => {
   it.runIf(process.platform === 'linux')(
     'attributes a live session by its process tree and answers the request',
     async () => {
-      const received: DaemonMessage[] = []
+      const received: ReceivedFrame[] = []
       const wss = new WebSocketServer({ port: 0 })
       await new Promise<void>((r) => wss.once('listening', () => r()))
       const port = (wss.address() as { port: number }).port
@@ -3494,7 +3510,7 @@ describe('Codex identity receipt recovery', () => {
 
       const wss = new WebSocketServer({ port: 0 })
       await new Promise<void>((resolve) => wss.once('listening', resolve))
-      const received: DaemonMessage[] = []
+      const received: ReceivedFrame[] = []
       let serverSocket!: WS
       const connected = new Promise<void>((resolve) => {
         wss.once('connection', (ws) => {
@@ -3582,7 +3598,7 @@ describe('Codex identity receipt recovery', () => {
 describe('agent state instrumentation', () => {
   let wss: WebSocketServer
   let serverSocket: WS
-  let received: DaemonMessage[]
+  let received: ReceivedFrame[]
   let daemon: DaemonHandle
   let settingsDir: string
 
@@ -3629,7 +3645,7 @@ describe('agent state instrumentation', () => {
   }
   const states = () =>
     received.filter(
-      (m): m is Extract<DaemonMessage, { type: 'sessionAgentState' }> =>
+      (m): m is Extract<ReceivedFrame, { type: 'sessionAgentState' }> =>
         m.type === 'sessionAgentState',
     )
 
@@ -4009,7 +4025,7 @@ describe('normalizeAgentKind', () => {
 describe('daemon transcript read + delta (cursor protocol)', () => {
   type TestServer = {
     wss: WebSocketServer
-    received: DaemonMessage[]
+    received: ReceivedFrame[]
     send: (msg: unknown) => void
     ready: Promise<void>
   }
@@ -4019,7 +4035,7 @@ describe('daemon transcript read + delta (cursor protocol)', () => {
   const startServer = async (): Promise<TestServer> => {
     const wss = new WebSocketServer({ port: 0 })
     await new Promise<void>((r) => wss.once('listening', () => r()))
-    const received: DaemonMessage[] = []
+    const received: ReceivedFrame[] = []
     let socket!: WS
     const ready = new Promise<void>((r) => {
       wss.once('connection', (ws) => {

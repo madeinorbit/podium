@@ -60,6 +60,7 @@ import { captureLogs } from './test-support/capture-logs'
 import { attachTestClient } from './test-support/client-transport'
 import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
 import { assignHostMachine, attachHostDaemon } from './test-support/host-daemon'
+import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import { seedRows } from './test-support/seed-rows'
 
@@ -2044,9 +2045,7 @@ describe('SessionRegistry', () => {
     })
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
     const future = '2999-01-01T00:00:00.000Z'
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: { phase: 'working', since: future, nativeSubagentCount: 0 },
     })
@@ -2766,9 +2765,7 @@ describe('agent state', () => {
     const client = sink()
     attachTestClient(reg.clientGateway, client.send)
     client.sent.length = 0
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: STATE,
     })
@@ -2800,9 +2797,7 @@ describe('agent state', () => {
       workingMsTotal: number,
       since: string,
     ): Promise<void> => {
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'sessionAgentState',
-        deliveryId: 'test-agent-state',
+      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: {
           phase,
@@ -2856,9 +2851,7 @@ describe('agent state', () => {
       nativeSubagentCount: 0,
       error: { class: 'server_error' as const, retryable: true },
     }
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'replayed',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: errored,
       replayed: true,
@@ -2867,26 +2860,22 @@ describe('agent state', () => {
       phase: 'errored',
     })
     expect(reactions).not.toHaveBeenCalled()
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'live',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: { phase: 'working', since: '2026-06-12T10:01:00.000Z', nativeSubagentCount: 0 },
     })
     expect(reactions).toHaveBeenCalledTimes(1)
   })
 
-  it('agentState for an unknown session is ignored', async () => {
+  it('agentState for an unknown session is refused as not-yours', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
     await expect(
-      reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'sessionAgentState',
-        deliveryId: 'test-agent-state',
+      reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId: asSessionId('ghost'),
         state: STATE,
       }),
-    ).resolves.toBeUndefined()
+    ).resolves.toBe('not-yours')
   })
 
   /**
@@ -2925,9 +2914,7 @@ describe('agent state', () => {
         }),
       ).toEqual({ ok: false })
       expect(runtimeSends(sessionId)).toEqual([])
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'sessionAgentState',
-        deliveryId: 'test-agent-state',
+      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: STATE,
       })
@@ -2962,9 +2949,7 @@ describe('agent state', () => {
       ).toEqual({
         ok: false,
       })
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'sessionAgentState',
-        deliveryId: 'test-agent-state',
+      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId: shell,
         state: STATE,
       })
@@ -3037,9 +3022,7 @@ describe('agent state', () => {
       await reg.clientGateway.routeClientFrame(hiddenId, { type: 'presence', visible: false })
       hidden.sent.length = 0
 
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'sessionAgentState',
-        deliveryId: 'test-agent-state',
+      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: {
           phase: 'needs_user',
@@ -3079,9 +3062,7 @@ describe('agent state', () => {
       const visible = sink()
       const visibleId = attachTestClient(reg.clientGateway, visible.send)
       await reg.clientGateway.routeClientFrame(visibleId, { type: 'presence', visible: true })
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'sessionAgentState',
-        deliveryId: 'test-agent-state',
+      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: {
           phase: 'errored',
@@ -3259,9 +3240,7 @@ describe('agent state', () => {
       const visibleId = attachTestClient(reg.clientGateway, visible.send)
       await reg.clientGateway.routeClientFrame(visibleId, { type: 'presence', visible: true })
 
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'sessionAgentState',
-        deliveryId: 'test-agent-state',
+      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: {
           phase: 'needs_user',
@@ -3700,8 +3679,6 @@ describe('sendText (chat send path)', () => {
     extra: Record<string, unknown> = {},
   ) =>
     ({
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
       sessionId,
       state: { phase, since: '2026-01-01T00:00:00.000Z', nativeSubagentCount: 0, ...extra },
     }) as const
@@ -3869,8 +3846,10 @@ describe('sendText (chat send path)', () => {
       const shell = await liveShell(reg)
       const agent = await liveAgent(reg)
       for (const sessionId of [shell, agent]) {
-        await reg.gateway.routeDaemonFrame(
+        await reportToServer(
+          reg,
           reg.sessionStore.hostMachine!.id,
+          'sessionAgentState',
           agentStateMsg(sessionId, 'needs_user', { need: { kind: 'question' } }),
         )
       }
@@ -3925,8 +3904,10 @@ describe('sendText (chat send path)', () => {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(reg, (m) => daemon.push(m))
       const shell = await liveShell(reg)
-      await reg.gateway.routeDaemonFrame(
+      await reportToServer(
+        reg,
         reg.sessionStore.hostMachine!.id,
+        'sessionAgentState',
         agentStateMsg(shell, 'needs_user', { need: { kind: 'question' } }),
       )
 
@@ -3945,8 +3926,10 @@ describe('sendText (chat send path)', () => {
       expect(readInputs(daemon)).toEqual([])
       expect(await reg.sessionStore.sync.listQueuedMessages(shell)).toHaveLength(1)
 
-      await reg.gateway.routeDaemonFrame(
+      await reportToServer(
+        reg,
         reg.sessionStore.hostMachine!.id,
+        'sessionAgentState',
         agentStateMsg(shell, 'idle'),
       )
       await vi.waitFor(() =>
@@ -3966,8 +3949,10 @@ describe('sendText (chat send path)', () => {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(reg, (m) => daemon.push(m))
       const shell = await liveShell(reg)
-      await reg.gateway.routeDaemonFrame(
+      await reportToServer(
+        reg,
         reg.sessionStore.hostMachine!.id,
+        'sessionAgentState',
         agentStateMsg(shell, 'needs_user', { need: { kind: 'question' } }),
       )
       expect(
@@ -3980,8 +3965,10 @@ describe('sendText (chat send path)', () => {
         ).ok,
       ).toBe(false)
       // Human answers the menu → phase → idle.
-      await reg.gateway.routeDaemonFrame(
+      await reportToServer(
+        reg,
         reg.sessionStore.hostMachine!.id,
+        'sessionAgentState',
         agentStateMsg(shell, 'idle'),
       )
       // ACCEPTED now, because the menu is gone — and the refusal above is the
@@ -4007,8 +3994,10 @@ describe('sendText (chat send path)', () => {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(reg, (m) => daemon.push(m))
       const sessionId = await liveAgent(reg)
-      await reg.gateway.routeDaemonFrame(
+      await reportToServer(
+        reg,
         reg.sessionStore.hostMachine!.id,
+        'sessionAgentState',
         agentStateMsg(sessionId, 'needs_user', { need: { kind: 'question' } }),
       )
       daemon.length = 0
@@ -5045,9 +5034,7 @@ describe('hibernation', () => {
         driverId: 'grok-acp',
       })
       // The server now believes a turn is in flight: the daemon reports it working (POD-7682).
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'sessionAgentState',
-        deliveryId: 'busy-forward-working',
+      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: {
           phase: 'working',
@@ -5394,9 +5381,7 @@ describe('hibernation', () => {
     ).toEqual({ ok: true, queued: true })
     // The ordinary agentExit frame is intentionally absent: it is the frame
     // that the daemon/server disconnect can drop after the child closes.
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionEnded',
-      deliveryId: 'grok-process-exit-1',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionEnded', {
       sessionId,
       observerGeneration: initialGeneration,
       end: { kind: 'exited', code: 1 },
@@ -5430,10 +5415,10 @@ describe('hibernation', () => {
     expect(recoverySpawn?.observationGeneration).toBeGreaterThan(initialGeneration)
     expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
     expect(lifecycle).toEqual(['exit', 'spawn'])
-    expect(daemon).toContainEqual({
-      type: 'daemonReportConfirmed',
-      deliveryId: 'grok-process-exit-1',
-      reportType: 'sessionEnded',
+    // The end report was saved, not refused (POD-7725: the mechanism confirms it by number).
+    expect(reg.machineReports.counters().kinds.sessionEnded).toMatchObject({
+      applied: 1,
+      refused: {},
     })
     expect(await reg.sessionStore.sync.listQueuedMessages(sessionId)).toHaveLength(1)
     await reg.dispose()
@@ -5799,9 +5784,7 @@ describe('hibernation', () => {
     })
     const sessionId = await liveSession(reg, daemon)
     // Mark the agent idle, with activity old enough to pass the idle cutoff.
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: {
         phase: 'idle',
@@ -5850,9 +5833,7 @@ describe('hibernation', () => {
       },
     })
     const sessionId = await liveSession(reg, daemon)
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: {
         phase: 'idle',
@@ -5894,9 +5875,7 @@ describe('hibernation', () => {
       },
     })
     const sessionId = await liveSession(reg, daemon)
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: {
         phase: 'idle',
@@ -6700,8 +6679,6 @@ describe('SessionRegistry snooze', () => {
     extra: Record<string, unknown> = {},
   ) =>
     ({
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
       sessionId,
       state: { phase, since: '2026-06-19T00:00:00.000Z', nativeSubagentCount: 0, ...extra },
     }) as const
@@ -6764,8 +6741,10 @@ describe('SessionRegistry snooze', () => {
       cwd: '/p',
     })
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
-    await reg.gateway.routeDaemonFrame(
+    await reportToServer(
+      reg,
       reg.sessionStore.hostMachine!.id,
+      'sessionAgentState',
       agentState(sessionId, 'needs_user', { need: { kind: 'question' } }),
     )
     await reg.modules.sessions.setSnooze(reg.modules.sessions.serverWriter, {
@@ -6775,8 +6754,10 @@ describe('SessionRegistry snooze', () => {
     })
 
     // needs_user -> idle/question is still attention: snooze survives.
-    await reg.gateway.routeDaemonFrame(
+    await reportToServer(
+      reg,
       reg.sessionStore.hostMachine!.id,
+      'sessionAgentState',
       agentState(sessionId, 'idle', { idle: { kind: 'question' } }),
     )
     expect(await reg.sessionStore.sessions.listSnoozes(firstAdminMemberId())).toEqual({
@@ -6784,8 +6765,10 @@ describe('SessionRegistry snooze', () => {
     })
 
     // -> working leaves attention: snooze clears.
-    await reg.gateway.routeDaemonFrame(
+    await reportToServer(
+      reg,
       reg.sessionStore.hostMachine!.id,
+      'sessionAgentState',
       agentState(sessionId, 'working'),
     )
     expect(await reg.sessionStore.sessions.listSnoozes(firstAdminMemberId())).toEqual({})
@@ -6921,9 +6904,7 @@ describe('SessionRegistry — auto-continue', () => {
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const sessionId = await liveSession(reg)
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId: asSessionId(sessionId),
       state: erroredState,
     })
@@ -6940,9 +6921,7 @@ describe('SessionRegistry — auto-continue', () => {
     await attachHostDaemon(reg, (m) => daemon.push(m))
     await enableAutoContinue(reg)
     const sessionId = await liveSession(reg)
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId: asSessionId(sessionId),
       state: erroredState,
     })
@@ -6959,9 +6938,7 @@ describe('SessionRegistry — auto-continue', () => {
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const sessionId = await liveSession(reg)
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId: asSessionId(sessionId),
       state: erroredState,
     })
@@ -7645,8 +7622,6 @@ describe('the stop button on a session with no terminal [POD-2792]', () => {
 
   const workingState = (sessionId: SessionId) =>
     ({
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
       sessionId,
       state: {
         phase: 'working',
@@ -7668,8 +7643,10 @@ describe('the stop button on a session with no terminal [POD-2792]', () => {
         registry.sessionStore.hostMachine!.id,
         codexBind(sessionId),
       )
-      await registry.gateway.routeDaemonFrame(
+      await reportToServer(
+        registry,
         registry.sessionStore.hostMachine!.id,
+        'sessionAgentState',
         workingState(sessionId),
       )
 
@@ -7721,8 +7698,10 @@ describe('the stop button on a session with no terminal [POD-2792]', () => {
         registry.sessionStore.hostMachine!.id,
         codexBind(sessionId),
       )
-      await registry.gateway.routeDaemonFrame(
+      await reportToServer(
+        registry,
         registry.sessionStore.hostMachine!.id,
+        'sessionAgentState',
         workingState(sessionId),
       )
 

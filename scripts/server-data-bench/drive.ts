@@ -35,7 +35,8 @@ import { parseArgs } from './seed'
  * rest is terminal output. See docs/measurements/pod-6140-baseline.md § Load. Since
  * POD-7682 the daemon sends the agent state whole (`sessionAgentState`), in place of
  * `agentObservation` and `agentState`; their shares are added together and not
- * recalibrated.
+ * recalibrated. Since POD-7725 it goes as a machine report, one per batch, after the daemon's
+ * report handshake.
  */
 export const FRAME_MIX = [
   ['agentFrameBatch', 0.9],
@@ -91,6 +92,23 @@ const PTY_CHUNK = Buffer.from('\x1b[32m✔\x1b[0m compiled 1 file in 12ms\r\n'.r
   'base64',
 )
 
+/** The capability a daemon offers to send machine reports (POD-7725). */
+const MACHINE_REPORTS_CAP = 'machine.reports.v1'
+
+/** Number a machine report batch on the daemon's report link; any other frame as it is. */
+function withReport(
+  reports: { epoch: number; issued: number },
+  frame: Record<string, unknown>,
+): Record<string, unknown> {
+  if (frame['type'] !== 'machineReports') return frame
+  const items = frame['items'] as Array<Record<string, unknown>>
+  return {
+    ...frame,
+    epoch: reports.epoch,
+    items: items.map((item) => ({ seq: ++reports.issued, ...item })),
+  }
+}
+
 export function buildFrame(
   kind: FrameKind,
   sessionId: string,
@@ -119,11 +137,18 @@ export function buildFrame(
         },
       }
     case 'sessionAgentState':
+      // A machine report (POD-7725): `withReport` numbers it on the daemon's report link.
       return {
-        type: 'sessionAgentState',
-        deliveryId: `bench-state-${sessionId}-${k}`,
-        sessionId,
-        state: { phase: k % 2 ? 'working' : 'idle', since: now, nativeSubagentCount: 0 },
+        type: 'machineReports',
+        items: [
+          {
+            kind: 'sessionAgentState',
+            body: {
+              sessionId,
+              state: { phase: k % 2 ? 'working' : 'idle', since: now, nativeSubagentCount: 0 },
+            },
+          },
+        ],
       }
     case 'title':
       return { type: 'title', sessionId, title: `Bench session ${k % 97}` }
@@ -193,6 +218,8 @@ async function main(): Promise<void> {
     perMinute: number
     socket?: WebSocket
     open: boolean
+    /** The daemon's report history (POD-7725): kept across reconnects, as its database does. */
+    reports: { epoch: number; issued: number; confirmed: number; ready: boolean }
   }
   const connect = (daemon: Daemon) =>
     new Promise<void>((resolve, reject) => {
@@ -210,7 +237,7 @@ async function main(): Promise<void> {
           JSON.stringify({
             type: 'peerHello',
             v: protocol.DAEMON_WIRE_VERSION,
-            caps: [],
+            caps: [MACHINE_REPORTS_CAP],
             credential: { kind: 'machineToken', token: machine.token, machineHint: machine.id },
             bindingSessionIds: machine.liveSessionIds,
             claims: { hostname: machine.name },
@@ -221,7 +248,13 @@ async function main(): Promise<void> {
           bump(counters.received, 'binary')
           return
         }
-        let message: { type?: string; requestId?: string; sessionId?: string }
+        let message: {
+          type?: string
+          requestId?: string
+          sessionId?: string
+          epoch?: number
+          through?: number
+        }
         try {
           message = JSON.parse(event.data)
         } catch {
@@ -240,7 +273,24 @@ async function main(): Promise<void> {
               inventory: { os: 'linux', arch: 'x64', agents: [] },
             }),
           )
+          daemon.reports.ready = false
+          socket.send(
+            JSON.stringify({
+              type: 'machineReportsState',
+              databaseId: `bench-${machine.id}`,
+              epoch: daemon.reports.epoch,
+              issued: daemon.reports.issued,
+              confirmed: daemon.reports.confirmed,
+              waiting: 0,
+            }),
+          )
           resolve()
+        } else if (message.type === 'machineReportsResume') {
+          daemon.reports.epoch = message.epoch ?? 0
+          daemon.reports.confirmed = message.through ?? 0
+          daemon.reports.ready = true
+        } else if (message.type === 'machineReportsSaved') {
+          daemon.reports.confirmed = Math.max(daemon.reports.confirmed, message.through ?? 0)
         } else if (message.type === 'peerHelloRejected') {
           clearTimeout(timer)
           reject(new Error(`daemon ${machine.name} rejected: ${event.data}`))
@@ -273,6 +323,7 @@ async function main(): Promise<void> {
       machine,
       perMinute: (framesPerMinute * machine.liveSessionIds.length) / totalLive,
       open: false,
+      reports: { epoch: 0, issued: 0, confirmed: 0, ready: false },
     }))
   await Promise.all(daemons.map(connect))
 
@@ -361,12 +412,15 @@ async function main(): Promise<void> {
       let k = streamSent.get(daemon) ?? 0
       for (; k < due; k++) {
         const kind = frameKindAt(k)
-        if (!daemon.open || !daemon.socket) {
+        const reportReady = kind !== 'sessionAgentState' || daemon.reports.ready
+        if (!daemon.open || !daemon.socket || !reportReady) {
           bump(counters.dropped, kind)
           continue
         }
         const sessionId = daemon.machine.liveSessionIds[k % daemon.machine.liveSessionIds.length]!
-        daemon.socket.send(JSON.stringify(buildFrame(kind, sessionId, k, now)))
+        daemon.socket.send(
+          JSON.stringify(withReport(daemon.reports, buildFrame(kind, sessionId, k, now))),
+        )
         bump(counters.sent, kind)
       }
       streamSent.set(daemon, k)

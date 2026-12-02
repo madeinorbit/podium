@@ -211,6 +211,7 @@
     "apps/server/src/modules/lock/service.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/machine-commands/machine-command-numbers.test.ts": "Machine command numbers under concurrent writers (POD-7695): writers on separate pools over one database must number a machine 1 to N without gap or reorder, which only Postgres can show with real separate connections.",
     "apps/server/src/modules/machine-commands/machine-commands.test.ts": "Machine commands (POD-7688): creation, hand-over, marks, epochs, reports, cancel and the sweep run through a real store, which must hold on Postgres.",
+    "apps/server/src/modules/machine-reports/machine-reports.test.ts": "Machine reports (POD-7725): numbers, epochs, refusals, parking and one transaction per batch run through a real store, which must hold on Postgres.",
     "apps/server/src/modules/machine-settings/service.test.ts": "Settings held by the daemon (POD-7689): the service reads feature values and writes machine_setting_state through a real store, which must hold on Postgres.",
     "apps/server/src/modules/machines/context-read-dispatch.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/machines/diagnostics.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

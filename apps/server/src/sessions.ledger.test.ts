@@ -21,6 +21,7 @@ import { authoritySnapshot } from './test-support/authority-snapshot'
 import { attachTestClient } from './test-support/client-transport'
 import { feedDelta } from './test-support/feed-delta'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import { logStoreRecords } from './test-support/record-writer'
 import { seedRows } from './test-support/seed-rows'
@@ -226,9 +227,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     })
     const cursor = await cursorOf(registry)
     // The report counts only from the machine the session runs on (POD-7682).
-    await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(registry, registry.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: { phase: 'working', since: '2026-07-09T00:00:00.000Z', nativeSubagentCount: 0 },
     })
@@ -549,9 +548,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     const afterCreate = registry.modules.sessions.sessionsGeneration()
 
     // The report counts only from the machine the session runs on (POD-7682).
-    await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(registry, registry.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: { phase: 'working', since: '2026-07-10T00:00:00.000Z', nativeSubagentCount: 0 },
     })

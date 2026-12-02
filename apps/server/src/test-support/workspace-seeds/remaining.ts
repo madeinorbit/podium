@@ -42,6 +42,8 @@ export const TABLES = [
   'machine_commands',
   'machine_command_heads',
   'machine_nudges',
+  'machine_report_heads',
+  'machine_reports_parked',
 ] as const
 
 /** One workspace's rows of every table, each in primary-key order, on either engine. */
@@ -186,6 +188,28 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
     now: SEEN,
   })
   await store.machineNudges.raise(COMMAND_MACHINE, 'machine-commands', SEEN)
+  // The same machine's report history and one parked report (POD-7725).
+  await store.machineReports.heads(COMMAND_MACHINE, SEEN)
+  await store.machineReports.writeHeads(
+    {
+      machineId: COMMAND_MACHINE,
+      databaseId: `${tag}-daemon-db`,
+      epoch: 1,
+      savedThrough: tag === 'a' ? 4 : 9,
+    },
+    SEEN,
+  )
+  await store.machineReports.park(
+    {
+      machineId: COMMAND_MACHINE,
+      epoch: 1,
+      seq: 3,
+      kind: 'test.report',
+      body: JSON.stringify({ tag }),
+      error: `${tag}: apply failed`,
+    },
+    SEEN,
+  )
 
   // Two series: `main` with one window, `spare` with an older and a newer window.
   await store.quotaHistory.record(sample(tag), SAMPLING, null)

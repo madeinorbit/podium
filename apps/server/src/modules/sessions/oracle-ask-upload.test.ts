@@ -20,6 +20,7 @@ import { asMachineId, asSessionId, BUILTIN_HARNESS_KINDS } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { attachHostDaemon } from '../../test-support/host-daemon'
+import { reportToServer } from '../../test-support/machine-reports'
 import {
   disposeOracles,
   MUST_NOT_CHANGE,
@@ -112,9 +113,7 @@ async function liveSession(
     agentKind: 'claude-code',
     geometry: { cols: 80, rows: 24 },
   })
-  await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-    type: 'sessionAgentState',
-    deliveryId: 'test-agent-state',
+  await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
     sessionId: asSessionId(sessionId),
     state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
   })
@@ -771,9 +770,7 @@ describe('oracle: sessions.uploadImage', () => {
       geometry: { cols: 80, rows: 24 },
       driverId: 'codex-app-server',
     })
-    o.reg.gateway.routeDaemonFrame(o.store.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(o.reg, o.store.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })

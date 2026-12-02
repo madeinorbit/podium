@@ -2,14 +2,17 @@
  * The daemon's agent state and checkpoint reports across Core processes (POD-7682): the server
  * keeps nothing about them in memory, so after the process holding the daemon's socket dies and
  * the daemon reconnects to another one (on SQLite: the one process, started again), the state
- * value and the checkpoint copy are applied once there, from the database, and a repeat is only
- * confirmed. The daemon is played by the test on a raw socket.
+ * value and the checkpoint copy are applied once there, from the database. Since POD-7725 they
+ * are machine reports: the server's "saved through" is a row, so the process the daemon reaches
+ * resumes the daemon's numbers, and a repeated number is only saved again. The daemon is played
+ * by the test on a raw socket.
  */
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { type AgentRuntimeState, asSessionId } from '@podium/model'
 import type { SessionObservationCheckpointV1 } from '@podium/protocol'
 import {
+  CAP_MACHINE_REPORTS_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
   CAP_SESSION_AGENT_STATE_V1,
   type ControlMessage,
@@ -18,6 +21,7 @@ import {
 import type WebSocket from 'ws'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import { fixtureInventory } from './test-support/daemon-inventory'
+import { daemonReportHistory } from './test-support/machine-reports'
 
 /** The test's daemon: what the server sent it, and a way to answer. */
 function daemonOn(socket: WebSocket) {
@@ -48,18 +52,16 @@ function daemonOn(socket: WebSocket) {
   }
 }
 
-const isConfirm =
-  (deliveryId: string) =>
-  (frame: ControlMessage): frame is Extract<ControlMessage, { type: 'daemonReportConfirmed' }> =>
-    frame.type === 'daemonReportConfirmed' && frame.deliveryId === deliveryId
-
 const isHeldRequest = (
   frame: ControlMessage,
 ): frame is Extract<ControlMessage, { type: 'machineSessionsHeldRequest' }> =>
   frame.type === 'machineSessionsHeldRequest'
 
-/** What the test's daemon offers: it reports agent state, and lists the sessions it holds. */
-const CAPS = [CAP_SESSION_AGENT_STATE_V1, CAP_MACHINE_SESSIONS_HELD_V1]
+/**
+ * What the test's daemon offers: it reports agent state as machine reports, and lists the
+ * sessions it holds.
+ */
+const CAPS = [CAP_SESSION_AGENT_STATE_V1, CAP_MACHINE_SESSIONS_HELD_V1, CAP_MACHINE_REPORTS_V1]
 
 const isSpawn =
   (sessionId: string) =>
@@ -113,8 +115,10 @@ test.each([
   try {
     const holder = cluster.size - 1
     const daemon = await cluster.enrollDaemon(0)
+    const reports = daemonReportHistory(`database-${daemon.machineId}`)
     let socket = await cluster.connectDaemon(holder, daemon, CAPS)
     let link = daemonOn(socket)
+    await reports.attach(link)
     // As a real daemon does right after its hello: what it can run.
     const reportInventory = () =>
       link.send({
@@ -174,6 +178,10 @@ test.each([
     const next = engine === 'sqlite' ? holder : 0
     socket = await cluster.connectDaemon(next, daemon, CAPS)
     link = daemonOn(socket)
+    // The process it reached resumes the daemon's report history from the database: the same
+    // epoch, saved through the same number.
+    const epoch = reports.epoch
+    expect(await reports.attach(link)).toMatchObject({ epoch, through: 0 })
     reportInventory()
     // The server asks the reconnected daemon for the sessions it holds (POD-7684). Its running
     // session, with the facts of its bind, is bound again on this process; no reattach is ordered.
@@ -197,43 +205,50 @@ test.each([
     expect(lease).not.toBeNull()
     const current = lease!.observationGeneration
 
-    // The state value: stored as told, and a repeat of it only confirmed.
-    link.send({ type: 'sessionAgentState', deliveryId: 'state-1', sessionId, state: working })
-    await link.waitFor(isConfirm('state-1'))
+    // The state value: stored as told. The same report again (a repeated number) is saved
+    // again and applied no second time; the same value under a new number changes nothing.
+    const stateReport = { kind: 'sessionAgentState', body: { sessionId, state: working } }
+    const first = await reports.send([stateReport])
+    expect(first.refused).toEqual([])
     expect(await read(next)).toMatchObject({ agentState: working, workingMsTotal: 61_000 })
-    link.send({ type: 'sessionAgentState', deliveryId: 'state-1-again', sessionId, state: working })
-    await link.waitFor(isConfirm('state-1-again'))
+    const again = await reports.sendNumbered([{ seq: first.through, ...stateReport }])
+    expect(again.through).toBe(first.through)
+    expect((await reports.send([stateReport])).refused).toEqual([])
     expect((await read(next)).agentState).toEqual(working)
 
-    // The checkpoint copy: stored on the lease for the current generation; an older one is
-    // confirmed and changes nothing.
+    // The checkpoint copy: stored on the lease for the current generation; an older one is saved
+    // and changes nothing.
     const checkpoint = checkpointFor(sessionId, current)
-    link.send({
-      type: 'sessionObservationCheckpoint',
-      deliveryId: 'checkpoint-1',
-      sessionId,
-      provider: 'codex',
-      providerSessionId: 'thread-1',
-      bindingVersion: 1,
-      observerGeneration: current,
-      checkpoint,
-      outcome: 'snapshot_applied',
-    } as DaemonMessage)
-    await link.waitFor(isConfirm('checkpoint-1'))
+    await reports.send([
+      {
+        kind: 'sessionObservationCheckpoint',
+        body: {
+          sessionId,
+          provider: 'codex',
+          providerSessionId: 'thread-1',
+          bindingVersion: 1,
+          observerGeneration: current,
+          checkpoint,
+          outcome: 'snapshot_applied',
+        },
+      },
+    ])
     expect((await read(next)).lease?.checkpoint).toEqual(checkpoint)
     if (current > 1) {
-      link.send({
-        type: 'sessionObservationCheckpoint',
-        deliveryId: 'checkpoint-old',
-        sessionId,
-        provider: 'codex',
-        providerSessionId: 'thread-1',
-        bindingVersion: 1,
-        observerGeneration: current - 1,
-        checkpoint: { ...checkpointFor(sessionId, current - 1), lastTransitionId: 'older' },
-        outcome: 'live_transition_accepted',
-      } as DaemonMessage)
-      await link.waitFor(isConfirm('checkpoint-old'))
+      await reports.send([
+        {
+          kind: 'sessionObservationCheckpoint',
+          body: {
+            sessionId,
+            provider: 'codex',
+            providerSessionId: 'thread-1',
+            bindingVersion: 1,
+            observerGeneration: current - 1,
+            checkpoint: { ...checkpointFor(sessionId, current - 1), lastTransitionId: 'older' },
+            outcome: 'live_transition_accepted',
+          },
+        },
+      ])
       expect((await read(next)).lease?.checkpoint).toEqual(checkpoint)
     }
     // Every process reads the same rows: nothing about either report lives in one process.
@@ -251,15 +266,17 @@ test.each([
   'sqlite',
   'pg',
 ] as const)('%s: reports that reach a process before its held list is applied are stored from the row', async (engine) => {
-  // A real daemon flushes its report outbox right after it connects, before the server has
-  // applied the held list. The process it reached has never loaded the session: the state value
-  // and the checkpoint copy are applied from the session's row there, not confirmed and dropped.
+  // A real daemon sends its waiting reports right after the report handshake, before the server
+  // has applied the held list. The process it reached has never loaded the session: the state
+  // value and the checkpoint copy are applied from the session's row there, not saved unapplied.
   const cluster = await startCoreTestCluster(engine)
   try {
     const holder = cluster.size - 1
     const daemon = await cluster.enrollDaemon(0)
+    const reports = daemonReportHistory(`database-${daemon.machineId}`)
     let socket = await cluster.connectDaemon(holder, daemon, CAPS)
     let link = daemonOn(socket)
+    await reports.attach(link)
     link.send({
       type: 'inventoryReport',
       machineId: daemon.machineId,
@@ -313,21 +330,24 @@ test.each([
     link = daemonOn(socket)
     // The held list is asked for and left unanswered: the reports go first.
     await link.waitFor(isHeldRequest)
-    link.send({ type: 'sessionAgentState', deliveryId: 'early-state', sessionId, state: working })
+    await reports.attach(link)
     const checkpoint = checkpointFor(sessionId, generation)
-    link.send({
-      type: 'sessionObservationCheckpoint',
-      deliveryId: 'early-checkpoint',
-      sessionId,
-      provider: 'codex',
-      providerSessionId: 'thread-1',
-      bindingVersion: 1,
-      observerGeneration: generation,
-      checkpoint,
-      outcome: 'snapshot_applied',
-    } as DaemonMessage)
-    await link.waitFor(isConfirm('early-state'))
-    await link.waitFor(isConfirm('early-checkpoint'))
+    const saved = await reports.send([
+      { kind: 'sessionAgentState', body: { sessionId, state: working } },
+      {
+        kind: 'sessionObservationCheckpoint',
+        body: {
+          sessionId,
+          provider: 'codex',
+          providerSessionId: 'thread-1',
+          bindingVersion: 1,
+          observerGeneration: generation,
+          checkpoint,
+          outcome: 'snapshot_applied',
+        },
+      },
+    ])
+    expect(saved.refused).toEqual([])
     expect(await read(next)).toMatchObject({
       agentState: working,
       workingMsTotal: 61_000,

@@ -5,23 +5,26 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type {
-  DaemonMessage,
-  MachineCommandMessage,
-  MachineCommandResultMessage,
-} from '@podium/protocol/daemon'
+import type { DaemonMessage, MachineCommandMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   daemonDatabaseIdentity,
   type MachineCommandStore,
+  machineReportsOf,
   openMachineCommandStore,
   type ReportStore,
 } from '../db'
+import {
+  fakeReportServerState,
+  loopbackReportServer,
+  type ReceivedFrame,
+} from '../fixtures/report-server'
 import {
   closeTestReportStore,
   releaseTestReportStores,
   testReportStore,
 } from '../fixtures/report-store'
+import { MachineReportSender } from '../machine-reports'
 import { type CommandKindDefinition, type CommandRestartRule, createCommandKinds } from './kinds'
 import { MachineCommandRunner } from './runner'
 
@@ -43,7 +46,14 @@ interface Harness {
   readonly reports: ReportStore
   readonly store: MachineCommandStore
   readonly runner: MachineCommandRunner
-  readonly sent: DaemonMessage[]
+  /** The daemon's report sender (POD-7725), answered by a fake server in this process. */
+  readonly reportSender: MachineReportSender
+  /** The frames sent, and each report the fake server saved, flattened. */
+  readonly sent: ReceivedFrame[]
+  /** The link came up: the runner's mark and the report handshake. */
+  readonly linkUp: () => void
+  /** Whether the fake server answers report batches; turned on, it answers the held ones. */
+  readonly answerReports: (on: boolean) => void
   readonly runs: string[]
   readonly release: (id: string) => void
   linked: boolean
@@ -56,7 +66,8 @@ function harness(
   const dir = opts.dir ?? mkdtempSync(join(tmpdir(), 'podium-machine-commands-'))
   const reports = testReportStore(dir)
   const store = openMachineCommandStore(reports.db, reports)
-  const sent: DaemonMessage[] = []
+  const sent: ReceivedFrame[] = []
+  const reportServer = fakeReportServerState()
   const runs: string[] = []
   const gates = new Map<string, () => void>()
   const kinds = createCommandKinds()
@@ -70,6 +81,15 @@ function harness(
     liveTurn: 'turn-1',
     release: (id) => gates.get(id)?.(),
     runner: undefined as unknown as MachineCommandRunner,
+    reportSender: undefined as unknown as MachineReportSender,
+    linkUp: () => {
+      h.runner.linkUp()
+      h.reportSender.linkUp()
+    },
+    answerReports: (on) => {
+      reportServer.answer = on
+      if (on) for (const batch of reportServer.held.splice(0)) toServer(batch)
+    },
   }
   const definition: CommandKindDefinition<Body> = {
     schema: bodySchema,
@@ -99,6 +119,18 @@ function harness(
     linked: () => h.linked,
   })
   ;(h as { runner: MachineCommandRunner }).runner = runner
+  const toServer = loopbackReportServer(reportServer, sent, () => reportSender)
+  const reportSender = new MachineReportSender({
+    store: machineReportsOf(reports).store,
+    databaseId: daemonDatabaseIdentity(reports.db).databaseId,
+    send: (message) => {
+      if (h.linked) toServer(message)
+    },
+    linked: () => h.linked,
+  })
+  ;(h as { reportSender: MachineReportSender }).reportSender = reportSender
+  // A harness starts linked: the server answered the report handshake.
+  if (h.linked) reportSender.linkUp()
   return h
 }
 
@@ -120,12 +152,13 @@ const command = (
   ...extra,
 })
 
-const ofType = <T extends DaemonMessage['type']>(sent: DaemonMessage[], type: T) =>
-  sent.filter((m): m is Extract<DaemonMessage, { type: T }> => m.type === type)
+const ofType = <T extends ReceivedFrame['type']>(sent: ReceivedFrame[], type: T) =>
+  sent.filter((m): m is Extract<ReceivedFrame, { type: T }> => m.type === type)
 
 const settle = async (h: Harness): Promise<void> => {
   await new Promise<void>((resolve) => setImmediate(resolve))
   await h.runner.idle()
+  await h.reportSender.idle()
   await new Promise<void>((resolve) => setImmediate(resolve))
 }
 
@@ -159,32 +192,28 @@ describe('the daemon machine-command store', () => {
 })
 
 describe('the machine-command runner', () => {
-  it('runs a command once, reports it, and deletes the row once the result is confirmed', async () => {
+  it('runs a command once, reports it, and deletes the row once the result is saved', async () => {
     const h = harness()
-    h.runner.linkUp()
+    h.answerReports(false)
+    h.linkUp()
     expect(ofType(h.sent, 'machineCommandsReceived')[0]).toMatchObject({ epoch: 0, mark: 0 })
     h.runner.onCommand(command(h, 1, 'c1', { n: 7 }))
     await settle(h)
     expect(h.runs).toEqual(['c1'])
     expect(ofType(h.sent, 'machineCommandsReceived').at(-1)).toMatchObject({ mark: 1 })
+    expect(h.store.get('c1')?.state).toBe('succeeded')
+    // The reports wait in the database until the server saved them (POD-7725).
+    const kinds = ['machineCommandStarted', 'machineCommandResult']
+    expect(h.reports.listOf(kinds).map((r) => r.type)).toEqual(kinds)
+    h.answerReports(true)
+    await settle(h)
     const [started] = ofType(h.sent, 'machineCommandStarted')
     const [result] = ofType(h.sent, 'machineCommandResult')
     expect(started).toMatchObject({ epoch: 0, id: 'c1' })
     expect(result).toMatchObject({ epoch: 0, id: 'c1', state: 'succeeded', result: { echo: 7 } })
-    expect(h.store.get('c1')?.state).toBe('succeeded')
-    h.runner.onReportConfirmed({
-      type: 'daemonReportConfirmed',
-      deliveryId: started?.deliveryId ?? '',
-      reportType: 'machineCommandStarted',
-    })
-    expect(h.store.get('c1')).toBeDefined()
-    h.runner.onReportConfirmed({
-      type: 'daemonReportConfirmed',
-      deliveryId: result?.deliveryId ?? '',
-      reportType: 'machineCommandResult',
-    })
+    // The saved result deletes the ended command and both reports.
     expect(h.store.get('c1')).toBeUndefined()
-    expect(h.store.pendingReports()).toEqual([])
+    expect(h.reports.listOf(kinds)).toEqual([])
   })
 
   it('runs a command sent twice once, and stores nothing past a gap until it is repaired', async () => {
@@ -266,9 +295,12 @@ describe('the machine-command runner', () => {
     expect(h.store.get('c1')?.state).toBe('succeeded')
     expect(h.sent).toEqual([])
     h.linked = true
-    h.runner.linkUp()
+    h.linkUp()
+    await settle(h)
     expect(h.sent.map((m) => m.type)).toEqual([
       'machineCommandsReceived',
+      'machineReportsState',
+      'machineReports',
       'machineCommandStarted',
       'machineCommandResult',
     ])
@@ -306,7 +338,7 @@ describe('the machine-command runner', () => {
       await settle(h)
       expect(h.runs).toEqual([])
       expect(h.store.get('c1')).toMatchObject({ state: 'succeeded', result: { found: 5 } })
-      const [report] = ofType(h.sent, 'machineCommandResult') as MachineCommandResultMessage[]
+      const [report] = ofType(h.sent, 'machineCommandResult')
       expect(report).toMatchObject({ id: 'c1', state: 'succeeded' })
     })
 

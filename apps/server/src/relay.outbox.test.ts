@@ -33,6 +33,7 @@ import { SessionRegistry } from './relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { attachTestClient } from './test-support/client-transport'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import { seedRaw } from './test-support/seed-rows'
 
@@ -97,9 +98,7 @@ async function settle(reg: SessionRegistry, sessionId: string): Promise<void> {
   // this fixture exercises the delivery path rather than the silent-CLI grace
   // period.
   const observedAt = new Date().toISOString()
-  await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-    type: 'sessionAgentState',
-    deliveryId: 'test-agent-state',
+  await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
     sessionId: asSessionId(sessionId),
     state: {
       phase: 'idle',

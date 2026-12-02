@@ -20,6 +20,7 @@ import { SessionRegistry } from '../../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
 import { answerHeldAsSurvivors, attachHostDaemon } from '../../test-support/host-daemon'
+import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
 
 const registries: SessionRegistry[] = []
@@ -260,9 +261,7 @@ describe('Claude SDK continuity projection', () => {
       resume,
       confidence: 'exact',
     })
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })
@@ -364,9 +363,7 @@ describe('legacy selected-driver lifecycle compatibility', () => {
       resume: { kind: 'opencode-session', value: 'legacy-revival' },
       confidence: 'exact',
     })
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })
@@ -407,9 +404,7 @@ describe('legacy selected-driver lifecycle compatibility', () => {
       resume: { kind: 'opencode-session', value: 'legacy-resume' },
       confidence: 'exact',
     })
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })

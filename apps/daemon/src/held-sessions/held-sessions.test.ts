@@ -11,14 +11,14 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asSessionId, type SessionId } from '@podium/model'
-import type { DaemonMessage } from '@podium/protocol/daemon'
+import { type DaemonMessage, MACHINE_REPORT_KINDS } from '@podium/protocol/daemon'
 import { acquireStateRootLock, type InstanceGuardHandle } from '@podium/runtime/instance-guard'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AgentStateReports } from '../agent-state'
 import { type AccessMarker, SessionAccessStore } from '../control/access'
 import {
   type DaemonDatabase,
   type HeldSessionStore,
+  machineReportsOf,
   openDaemonDatabase,
   openHeldSessionStore,
   openObservationCheckpointStore,
@@ -26,6 +26,7 @@ import {
   type ReportStore,
   SESSION_ENDED,
 } from '../db'
+import { MachineReportSender } from '../machine-reports'
 import type { ReattachControl, SpawnControl } from '../session-observers'
 import { HeldSessions, RECOVERING_AFTER_RESTART, WAITING_FOR_ACCESS } from '.'
 
@@ -62,6 +63,8 @@ interface Daemon {
   access: SessionAccessStore
   markers: Map<string, AccessMarker>
   held: HeldSessions
+  /** The daemon's one report sender (POD-7725). */
+  reportSender: MachineReportSender
   sent: DaemonMessage[]
   recovered: ReattachControl[]
   linked: { up: boolean }
@@ -113,17 +116,16 @@ function daemon(
   const send = (message: DaemonMessage) => {
     if (linked.up) sent.push(message)
   }
-  const ended = new AgentStateReports({
-    reports: raw,
-    types: [SESSION_ENDED],
+  d.reportSender = new MachineReportSender({
+    store: machineReportsOf(raw).store,
+    databaseId: 'held-sessions-test',
     send,
     linked: () => linked.up,
   })
-  cleanups.push(() => ended.close())
+  cleanups.push(() => d.reportSender.close())
   const recover = opts.recover ?? bindOnRecover
   d.held = new HeldSessions({
     store,
-    reports: ended,
     checkpoints,
     bindingGeneration: async () => undefined,
     durableLabels: async () => opts.labels ?? [],
@@ -181,7 +183,9 @@ function spawn(sessionId: SessionId, extra: Record<string, unknown> = {}): Spawn
 }
 
 const endReports = (d: Daemon) =>
-  d.reports.listOf([SESSION_ENDED]).map((report) => JSON.parse(report.body))
+  d.reports
+    .listOf([SESSION_ENDED])
+    .map((report) => ({ type: report.type, ...JSON.parse(report.body) }))
 
 /** Three sessions held and running: a terminal agent, a shell and a journalled engine. */
 function threeRunning(dir: string): void {
@@ -362,22 +366,34 @@ describe('a kill of the daemon around a start and around an exit', () => {
     ])
   })
 
-  it('sends the waiting end reports when the link comes up, and drops each on its confirmation', () => {
+  it('sends the waiting end reports once the server answered the handshake, and drops each once saved', () => {
     const dir = tempDir()
     threeRunning(dir)
     const d = daemon(dir, { linked: false })
     emit(d, { type: 'agentExit', sessionId: SHELL, code: 0 })
     expect(d.sent).toEqual([])
     d.linked.up = true
-    const ended = (d.held as unknown as { deps: { reports: AgentStateReports } }).deps.reports
-    ended.linkUp()
-    const report = d.sent.find((m) => m.type === 'sessionEnded') as { deliveryId: string }
-    expect(report).toBeDefined()
-    expect(d.held.ownsReport(SESSION_ENDED)).toBe(true)
-    d.held.onReportConfirmed({
-      type: 'daemonReportConfirmed',
-      deliveryId: report.deliveryId,
-      reportType: SESSION_ENDED,
+    d.reportSender.linkUp()
+    // The handshake goes first, and no report before the server answers it (POD-7725).
+    expect(d.sent.map((m) => m.type)).toEqual(['machineReportsState'])
+    d.reportSender.onResume({
+      type: 'machineReportsResume',
+      epoch: 1,
+      through: 0,
+      kinds: Object.keys(MACHINE_REPORT_KINDS),
+    })
+    const batch = d.sent.find(
+      (m): m is Extract<DaemonMessage, { type: 'machineReports' }> => m.type === 'machineReports',
+    )
+    const ends = batch?.items.filter((item) => item.kind === SESSION_ENDED) ?? []
+    expect(ends).toEqual([
+      expect.objectContaining({ body: expect.objectContaining({ sessionId: SHELL }) }),
+    ])
+    d.reportSender.onSaved({
+      type: 'machineReportsSaved',
+      epoch: 1,
+      through: batch!.items.at(-1)!.seq,
+      refused: [],
     })
     expect(endReports(d)).toEqual([])
   })

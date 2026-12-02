@@ -5,11 +5,11 @@ import { asSessionId } from '@podium/model'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { CHANGE_LOG_OBSERVER } from '@podium/sync'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { inProcessMachinePrincipal } from './gateway/daemon-mux'
 import { SessionRegistry } from './relay'
 import { attachTestClient } from './test-support/client-transport'
 import { feedDelta } from './test-support/feed-delta'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 
 // Agent action offer — service-level set/replace/clear, meta
@@ -603,9 +603,7 @@ describe('agent action offer', () => {
     it('entering working after the user typed into the PTY consumes it', async () => {
       const { reg, sessionId, createdAt } = await seed()
       await typeIntoPty(reg, sessionId, createdAt)
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'sessionAgentState',
-        deliveryId: 'test-agent-state',
+      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: working(plusMinute(createdAt)),
       })
@@ -614,9 +612,7 @@ describe('agent action offer', () => {
 
     it('a forced turn with NO user input (stop-hook/mail wake) preserves it [POD-118]', async () => {
       const { reg, sessionId, createdAt } = await seed()
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'sessionAgentState',
-        deliveryId: 'test-agent-state',
+      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: working(plusMinute(createdAt)),
       })
@@ -626,9 +622,7 @@ describe('agent action offer', () => {
     it('a boot replay of the turn that produced the offer (older event-time) leaves it', async () => {
       const { reg, sessionId, createdAt } = await seed()
       await typeIntoPty(reg, sessionId, createdAt)
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'sessionAgentState',
-        deliveryId: 'test-agent-state',
+      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: working(minusMinute(createdAt)),
       })
@@ -639,18 +633,14 @@ describe('agent action offer', () => {
       const { reg, sessionId, createdAt } = await seed()
       await typeIntoPty(reg, sessionId, createdAt)
       // Turn end after the offer — the offer is exactly for this moment.
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'sessionAgentState',
-        deliveryId: 'test-agent-state',
+      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: idle(plusMinute(createdAt)),
       })
       expect((await metaOffer(reg, sessionId))?.message).toBe(OFFER.message)
       // working → working (hook updates mid-turn) never re-triggers: only the
       // ENTRY into working counts, so an offer set mid-turn survives its turn.
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'sessionAgentState',
-        deliveryId: 'test-agent-state',
+      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: working(plusMinute(createdAt)),
       })
@@ -659,9 +649,7 @@ describe('agent action offer', () => {
         ...OFFER,
       })
       await typeIntoPty(reg, sessionId, createdAt)
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'sessionAgentState',
-        deliveryId: 'test-agent-state',
+      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: working(plusMinute(plusMinute(createdAt))),
       })
@@ -691,11 +679,9 @@ describe('agent action offer', () => {
         ...OFFER,
       })
       const createdAt = (await metaOffer(reg, sessionId))?.createdAt as string
-      let delivery = 0
+      const delivery = 0
       const report = (next: ReturnType<typeof state>) =>
-        reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-          type: 'sessionAgentState',
-          deliveryId: `state-${++delivery}`,
+        reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
           sessionId,
           state: next,
         })
@@ -822,15 +808,10 @@ describe('offer retirement across awaited owner notification', () => {
         entered()
         await released
       })
-      transition = reg.modules.sessions.onSessionDaemonFrame(
-        inProcessMachinePrincipal(reg.sessionStore.hostMachine!.id),
-        {
-          type: 'sessionAgentState',
-          deliveryId: 'test-agent-state',
-          sessionId,
-          state: { phase: 'working', since: '2026-09-07T12:02:00.000Z', nativeSubagentCount: 0 },
-        },
-      )
+      transition = reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
+        sessionId,
+        state: { phase: 'working', since: '2026-09-07T12:02:00.000Z', nativeSubagentCount: 0 },
+      }).then(() => undefined)
       await paused
       if (replace) {
         vi.setSystemTime(new Date('2026-09-07T12:00:30.000Z'))

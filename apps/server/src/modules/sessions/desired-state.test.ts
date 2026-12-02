@@ -17,6 +17,7 @@ import { userCommandPrincipal } from '../../command-principal'
 import { checkMachineUse, ownershipSnapshotFromMachines } from '../../machine-access'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { confirmingRetirement } from '../../test-support/host-daemon'
+import { reportToServer } from '../../test-support/machine-reports'
 import { appliedReply, envelope, rowsOf, submit } from '../sync-write/outbox-test-support'
 import { disposeOracles, makeOracle, type Oracle, waitFor } from './oracle-support'
 
@@ -44,9 +45,7 @@ async function goLive(
     resume: RESUME,
     confidence: 'exact',
   })
-  await o.reg.gateway.routeDaemonFrame(machineId, {
-    type: 'sessionAgentState',
-    deliveryId: 'test-agent-state',
+  await reportToServer(o.reg, machineId, 'sessionAgentState', {
     sessionId,
     state: { phase, since: new Date().toISOString(), nativeSubagentCount: 0 },
   })

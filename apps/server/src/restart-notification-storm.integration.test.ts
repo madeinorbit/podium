@@ -13,6 +13,7 @@ import type { SessionStore } from './store'
 import { attachTestClient } from './test-support/client-transport'
 import { daemonObserver } from './test-support/daemon-observer'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { reportAnyToServer, reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 
 type RestartKind = 'daemon-only' | 'server-only' | 'server-and-daemon'
@@ -230,7 +231,7 @@ describe('isolated restart notification-storm acceptance', () => {
       // The daemon decides each observation against its own stored checkpoint (POD-7682). Its
       // database survives every restart kind below, so the helper's checkpoint does too.
       const observer = daemonObserver(
-        (machineId, message) => registry.gateway.routeDaemonFrame(machineId, message),
+        (machineId, kind, body) => reportAnyToServer(registry, machineId, kind, body),
         registry.sessionStore.hostMachine!.id,
         {
           sessionId: childId,
@@ -371,9 +372,7 @@ describe('isolated restart notification-storm acceptance', () => {
         } else {
           await deliverBootstrap(kind, frozen(generation))
         }
-        await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-          type: 'sessionAgentState',
-          deliveryId: `${provider}:resent-${kind}-${generation}`,
+        await reportToServer(registry, registry.sessionStore.hostMachine!.id, 'sessionAgentState', {
           sessionId: childId,
           state: held?.turnState ?? frozen(generation).state,
         })

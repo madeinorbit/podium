@@ -13,6 +13,7 @@ import type { AgentRuntimeState, SessionId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { SessionRegistry } from './relay'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 
 const at = (second: number) => `2026-07-18T12:00:${String(second).padStart(2, '0')}.000Z`
@@ -25,8 +26,6 @@ const idle: AgentRuntimeState = {
 
 /** The daemon's report of the checkpoint it accepted for an idle snapshot (POD-7682). */
 const snapshot = (sessionId: SessionId, generation: number, providerSessionId: string) => ({
-  type: 'sessionObservationCheckpoint' as const,
-  deliveryId: `checkpoint-${sessionId}-${generation}`,
   sessionId,
   provider: 'codex' as const,
   providerSessionId,
@@ -91,8 +90,10 @@ describe('observation checkpoint reads', () => {
       bindingVersion: 1,
       checkpoint: null,
     })
-    await reg.gateway.routeDaemonFrame(
+    await reportToServer(
+      reg,
       reg.sessionStore.hostMachine!.id,
+      'sessionObservationCheckpoint',
       snapshot(sessionId, 1, 'thread-1'),
     )
     expect((await store.observationCheckpoints.get(sessionId))?.checkpoint).toMatchObject({
@@ -100,9 +101,7 @@ describe('observation checkpoint reads', () => {
     })
 
     // Resumed onto a new provider thread: the daemon's rebound report moves the lease copy.
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionProviderRebound',
-      deliveryId: 'rebound-1',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionProviderRebound', {
       sessionId,
       provider: 'codex',
       priorProviderSessionId: 'thread-1',
@@ -124,13 +123,13 @@ describe('observation checkpoint reads', () => {
 
     // Rebooted: boot restores the agent state the daemon reported (POD-7682), from the row.
     const sessionB = await boundSession(reg, '/other')
-    await reg.gateway.routeDaemonFrame(
+    await reportToServer(
+      reg,
       reg.sessionStore.hostMachine!.id,
+      'sessionObservationCheckpoint',
       snapshot(sessionB, 1, 'thread-1'),
     )
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'state-b',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId: sessionB,
       state: idle,
     })

@@ -73,6 +73,8 @@ export type CoreSessionRowOp =
 export type CoreSessionOp =
   | { op: 'create'; machineId: string; agentKind: string }
   | { op: 'read'; sessionId: string }
+  /** This process's machine report counters (POD-7725). */
+  | { op: 'reportCounters' }
 
 export type CoreTestCommand =
   | { type: 'setWakeUpsDropped'; id: number; dropped: boolean }

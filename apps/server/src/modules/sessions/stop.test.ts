@@ -12,6 +12,7 @@ import { SessionRegistry } from '../../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { RUNTIME_EVENT_LOG_KIND } from '../../store/events'
 import { attachHostDaemon } from '../../test-support/host-daemon'
+import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
 
 const registries: SessionRegistry[] = []
@@ -185,16 +186,12 @@ describe('stopSession', () => {
     })
     await bindLive(reg, sessionId, '/r', status === 'hibernated')
     const at = '2026-09-30T01:40:00.000Z'
-    const report = (deliveryId: string, state: Record<string, unknown>) => ({
-      type: 'sessionAgentState' as const,
-      deliveryId,
-      sessionId: asSessionId(sessionId),
-      state: { since: at, workingMsTotal: 0, nativeSubagentCount: 0, ...state } as never,
-    })
-    await reg.gateway.routeDaemonFrame(
-      reg.sessionStore.hostMachine!.id,
-      report('working-before-stop', { phase: 'working', turnStartedAt: at }),
-    )
+    const report = (state: Record<string, unknown>) =>
+      reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
+        sessionId: asSessionId(sessionId),
+        state: { since: at, workingMsTotal: 0, nativeSubagentCount: 0, ...state } as never,
+      })
+    await report({ phase: 'working', turnStartedAt: at })
     expect((await reg.modules.sessions.sessionById(sessionId))?.agentState?.phase).toBe('working')
     clock = Date.parse('2026-09-30T02:30:00.000Z')
     expect((await reg.modules.issueSessionLifecycle.stopSession({ sessionId })).ok).toBe(true)
@@ -214,17 +211,11 @@ describe('stopSession', () => {
     // The provider's timestamp is old; receipt and notification creation are fresh.
     clock = Date.parse('2026-09-30T15:14:56.000Z')
     const idle = { phase: 'idle', idle: { kind: 'done' } }
-    await reg.gateway.routeDaemonFrame(
-      reg.sessionStore.hostMachine!.id,
-      report('terminal-after-stop', idle),
-    )
+    const saved = () => daemon.filter((msg) => msg.type === 'machineReportsSaved').length
+    const savedBefore = saved()
+    await report(idle)
     // Repeated late reports stay on the cheap path: no session is restored for them.
-    for (let i = 0; i < 20; i++) {
-      await reg.gateway.routeDaemonFrame(
-        reg.sessionStore.hostMachine!.id,
-        report(`terminal-after-stop-${i}`, idle),
-      )
-    }
+    for (let i = 0; i < 20; i++) await report(idle)
     expect(materialize).not.toHaveBeenCalled()
     expect(readOffers).not.toHaveBeenCalled()
     expect(reg.modules.sessions.sessions.has(sessionId)).toBe(false)
@@ -237,12 +228,8 @@ describe('stopSession', () => {
       stoppedAt: parked?.stoppedAt,
       agentState: parked?.agentState,
     })
-    // Confirmed, so the daemon's report store does not send it again forever.
-    expect(
-      daemon.filter(
-        (msg) => msg.type === 'daemonReportConfirmed' && msg.deliveryId === 'terminal-after-stop',
-      ),
-    ).toHaveLength(1)
+    // Saved, so the daemon's report store does not send them again forever.
+    expect(saved() - savedBefore).toBe(21)
   })
 
   it('POD-6713: admits late evidence but never restores a parked session for runtime replays or rejections', async () => {
@@ -459,9 +446,7 @@ describe('stopSession', () => {
       cwd: '/r',
     })
     await bindLive(reg, sessionId, '/r')
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: { phase: 'working', since: '2026-09-30T01:40:00.000Z', nativeSubagentCount: 0 },
     })
@@ -491,9 +476,7 @@ describe('stopSession', () => {
     const stopping = reg.modules.issueSessionLifecycle.stopSession({ sessionId })
     await parking
     // The session still reads live: the report passes its first check and waits for the turn.
-    const pending = reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'stop-during-write',
+    const pending = reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: {
         phase: 'idle',

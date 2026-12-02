@@ -23,6 +23,7 @@ import { deliverAnswerToSession } from '../modules/superagent/answer-delivery'
 import { buildSuperagentTools } from '../modules/superagent/tools'
 import { SessionRegistry } from '../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
+import { reportToServer } from '../test-support/machine-reports'
 import { messageTestWriter } from '../test-support/message-writer'
 import { openTestStore } from '../test-support/open-test-store'
 
@@ -40,9 +41,19 @@ describe('production terminal answer identity', () => {
     // fold into the state the daemon owns, which reaches the server as `sessionAgentState`.
     const dir = mkdtempSync(join(tmpdir(), 'podium-terminal-answer-'))
     const reports = testReportStore(dir)
+    // Each stored state goes to the server as its machine report would (POD-7725).
+    const states = openAgentStateStore(reports.db, reports)
     const owner = createAgentStateOwner({
-      store: openAgentStateStore(reports.db, reports),
-      report: route,
+      store: {
+        read: (sessionId) => states.read(sessionId),
+        write: (sessionId, state, replayed) => {
+          const body = states.write(sessionId, state, replayed)
+          ingress = ingress.then(async () => {
+            await reportToServer(registry, store.hostMachine!.id, 'sessionAgentState', body)
+          })
+          return body
+        },
+      },
     })
     const sink = createFrameSink({
       upstream: route,

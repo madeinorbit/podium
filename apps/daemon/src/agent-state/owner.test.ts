@@ -21,7 +21,7 @@ import { join } from 'node:path'
 import { stateEventForObservation, turnEventForObservation } from '@podium/harness/driver/host'
 import { type AgentRuntimeState, asSessionId, type SessionId } from '@podium/model'
 import type { AgentObservation } from '@podium/protocol'
-import type { DaemonMessage, RuntimeEvent } from '@podium/protocol/daemon'
+import type { DaemonMessage, MachineReportBody, RuntimeEvent } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import { openAgentStateStore, type ReportStore, SESSION_AGENT_STATE } from '../db'
 import {
@@ -49,15 +49,24 @@ function tempDir(): string {
 }
 
 /** A daemon's agent state path over the database in `dir`; a second call on `dir` is a restart. */
+type StateReport = { type: 'sessionAgentState' } & MachineReportBody<'sessionAgentState'>
+
 function daemonAt(dir: string, nowSeconds = 0) {
   const reports: ReportStore = testReportStore(dir)
   const outbox = createRuntimeEventOutbox(reports)
-  const sent: DaemonMessage[] = []
+  const sent: Array<DaemonMessage | StateReport> = []
   let linked = false
+  // What a linked daemon's report sender would send of each stored state (POD-7725): the
+  // sender itself is tested in machine-reports/sender.test.ts.
+  const store = openAgentStateStore(reports.db, reports)
   const owner = createAgentStateOwner({
-    store: openAgentStateStore(reports.db, reports),
-    report: (message) => {
-      if (linked) sent.push(message)
+    store: {
+      read: (sessionId) => store.read(sessionId),
+      write: (sessionId, state, replayed) => {
+        const body = store.write(sessionId, state, replayed)
+        if (linked) sent.push({ type: 'sessionAgentState', ...body })
+        return body
+      },
     },
     now: () => T0 + nowSeconds * 1000,
   })
@@ -83,10 +92,10 @@ function daemonAt(dir: string, nowSeconds = 0) {
     waiting(sessionId: SessionId) {
       return reports
         .listOf([SESSION_AGENT_STATE])
-        .map(
-          (report) =>
-            JSON.parse(report.body) as Extract<DaemonMessage, { type: 'sessionAgentState' }>,
-        )
+        .map((report) => ({
+          deliveryId: report.deliveryId,
+          ...(JSON.parse(report.body) as MachineReportBody<'sessionAgentState'>),
+        }))
         .filter((report) => report.sessionId === sessionId)
     },
     close() {

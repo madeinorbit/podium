@@ -9,6 +9,7 @@ import type { SessionId } from '@podium/model'
 import { CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS } from '@podium/protocol'
 import {
   CAP_MACHINE_COMMANDS_V1,
+  CAP_MACHINE_REPORTS_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
   type ControlMessage,
   type HeldSessionEntry,
@@ -17,6 +18,7 @@ import {
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
+import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
 import {
   countStatements,
@@ -41,12 +43,13 @@ async function server() {
 type Server = Awaited<ReturnType<typeof server>>
 
 /** A daemon of this build connects; what the server sent it, and the request id it asked. */
-/** What a daemon of this build offers: the confirmations of its reports need the commands cap. */
+/** What a daemon of this build offers: the answers to its reports need the reports cap. */
 const CURRENT_DAEMON_CAPS = [
   CAP_SESSION_ACCESS,
   CAP_REPO_ROOT_CHECK,
   CAP_MACHINE_SESSIONS_HELD_V1,
   CAP_MACHINE_COMMANDS_V1,
+  CAP_MACHINE_REPORTS_V1,
 ]
 
 async function connect(f: Server) {
@@ -253,31 +256,22 @@ describe('the held list on the store', () => {
 })
 
 describe('a durable end report', () => {
-  it('ends the row once, however often it arrives, and is confirmed each time', async () => {
+  it('ends the row once, however often it arrives, and is saved each time', async () => {
     const f = await server()
     const first = await connect(f)
     const id = await bound(f, '/r/ends')
     // The process exited while the link was down; the report arrives after the reconnect.
     f.reg.gateway.detachDaemon(f.machine)
     const second = await connect(f)
-    const report = {
-      type: 'sessionEnded',
-      deliveryId: 'delivery-1',
-      sessionId: id,
-      end: { kind: 'exited', code: 0 },
-    }
-    await f.reg.gateway.routeDaemonFrame(f.machine, report as never)
-    await f.reg.gateway.routeDaemonFrame(f.machine, report as never)
+    const body = { sessionId: id, end: { kind: 'exited', code: 0 } } as const
+    expect(await reportToServer(f.reg, f.machine, 'sessionEnded', body)).toBeUndefined()
+    expect(await reportToServer(f.reg, f.machine, 'sessionEnded', body)).toBeUndefined()
     await f.reg.modules.sessions.flushActivity()
     expect((await f.store.sessions.getSession(id))?.status).toBe('exited')
     expect(await exits(f, id)).toBe(1)
-    const confirmations = second.sent.filter(
-      (m) =>
-        m.type === 'daemonReportConfirmed' &&
-        (m as { deliveryId: string }).deliveryId === 'delivery-1',
-    )
-    expect(confirmations).toHaveLength(2)
-    expect(first.sent.some((m) => m.type === 'daemonReportConfirmed')).toBe(false)
+    // The answers go over the live link only (POD-7725).
+    expect(second.sent.filter((m) => m.type === 'machineReportsSaved')).toHaveLength(2)
+    expect(first.sent.some((m) => m.type === 'machineReportsSaved')).toBe(false)
   })
 
   it('ends a failed start and a failed recovery with their reason', async () => {
@@ -288,15 +282,11 @@ describe('a durable end report', () => {
       cwd: '/r/start',
     })
     const recover = await bound(f, '/r/recover')
-    await f.reg.gateway.routeDaemonFrame(f.machine, {
-      type: 'sessionEnded',
-      deliveryId: 'd-start',
+    await reportToServer(f.reg, f.machine, 'sessionEnded', {
       sessionId: start,
       end: { kind: 'start-failed', message: 'no such binary' },
     } as never)
-    await f.reg.gateway.routeDaemonFrame(f.machine, {
-      type: 'sessionEnded',
-      deliveryId: 'd-recover',
+    await reportToServer(f.reg, f.machine, 'sessionEnded', {
       sessionId: recover,
       end: { kind: 'recovery-failed', reason: 'the durable host is gone' },
     } as never)
@@ -305,6 +295,6 @@ describe('a durable end report', () => {
     const recovered = await f.store.sessions.getSession(recover)
     expect(recovered?.status).toBe('exited')
     expect(recovered?.spawnFailure).toBe('the durable host is gone')
-    expect(sent.filter((m) => m.type === 'daemonReportConfirmed')).toHaveLength(2)
+    expect(sent.filter((m) => m.type === 'machineReportsSaved')).toHaveLength(2)
   })
 })

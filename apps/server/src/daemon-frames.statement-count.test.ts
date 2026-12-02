@@ -7,10 +7,12 @@
  */
 import type { AgentRuntimeState, SessionId } from '@podium/model'
 import type { SessionObservationCheckpointV1 } from '@podium/protocol'
+import type { MachineReportKindName } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { reportAnyToServer, reportHandshake, reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import {
   expectArmed,
@@ -156,6 +158,8 @@ async function fixture(size: number, contract = false): Promise<Fixture> {
     )
     ids.push(sessionId)
   }
+  // The report handshake (POD-7725) happens once per connect, not per report: outside the count.
+  await reportHandshake(reg, reg.sessionStore.hostMachine!.id)
   await settle(reg)
   return { store, reg, ids }
 }
@@ -175,6 +179,14 @@ async function settle(reg: SessionRegistry): Promise<void> {
 const route = async (f: Fixture, frame: unknown) => {
   await settledOperation(() =>
     f.reg.gateway.routeDaemonFrame(f.reg.sessionStore.hostMachine!.id, frame as never),
+  )
+  await settle(f.reg)
+}
+
+/** One machine report, as the daemon sends it in a batch of its own (POD-7725). */
+const report = async (f: Fixture, kind: MachineReportKindName, body: unknown) => {
+  await settledOperation(() =>
+    reportAnyToServer(f.reg, f.reg.sessionStore.hostMachine!.id, kind, body),
   )
   await settle(f.reg)
 }
@@ -263,9 +275,7 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
       pin(
         'sessionObservationCheckpoint',
         async (f) =>
-          await route(f, {
-            type: 'sessionObservationCheckpoint',
-            deliveryId: 'checkpoint-1',
+          await report(f, 'sessionObservationCheckpoint', {
             sessionId: f.ids[0],
             provider: 'codex',
             providerSessionId: null,
@@ -287,7 +297,10 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
       // POD-6920: derived change capture (no build before the write; one drain after it): 24 -> 17.
       // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 17 -> 16.
       // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 16 -> 15.
-      15,
+      // POD-7725: one report in a batch of its own on the machine report mechanism, measured on the
+      // vega VM: the machine's report record, the batch's ownership read and the compare-and-set of
+      // saved-through, among others, +4 per BATCH (not per report), constant in the number of sessions: 15 -> 19.
+      19,
     )
     expect(counts.small.statements).toBeGreaterThan(0)
     expectGrantReads(counts, 0)
@@ -565,10 +578,8 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     let completed = false
     // POD-7682: the state reactions run on the daemon's whole-value report.
     const frame = settledOperation(() =>
-      f.reg.gateway.routeDaemonFrame(f.store.hostMachine!.id, {
-        type: 'sessionAgentState',
+      reportToServer(f.reg, f.store.hostMachine!.id, 'sessionAgentState', {
         sessionId: f.ids[0]!,
-        deliveryId: 'retained-state',
         state: { phase: 'working', since: at(20), workingMsTotal: 0, nativeSubagentCount: 0 },
       }),
     ).then(() => {
@@ -619,9 +630,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       pin(
         'sessionProviderRebound',
         async (f) =>
-          await route(f, {
-            type: 'sessionProviderRebound',
-            deliveryId: 'rebound-1',
+          await report(f, 'sessionProviderRebound', {
             sessionId: f.ids[0],
             provider: 'codex',
             priorProviderSessionId: null,
@@ -643,7 +652,10 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       // POD-6920: derived change capture (no build before the write; one drain after it): 35 -> 30.
       // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 30 -> 29.
       // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 29 -> 28.
-      28,
+      // POD-7725: one report in a batch of its own on the machine report mechanism, measured on the
+      // vega VM: the machine's report record, the batch's ownership read and the compare-and-set of
+      // saved-through, among others, +4 per BATCH (not per report), constant in the number of sessions: 28 -> 32.
+      32,
     )
     expectGrantReads(counts, 0)
   })
@@ -675,9 +687,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       pin(
         'sessionAgentState',
         async (f) =>
-          await route(f, {
-            type: 'sessionAgentState',
-            deliveryId: 'test-agent-state',
+          await report(f, 'sessionAgentState', {
             sessionId: f.ids[0],
             state: idle,
           }),
@@ -692,7 +702,10 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       // POD-7682: the value is stored as told (no checkpoint read, no reduction, no
       // runtime_event_checkpoints read for asks_user): 26 -> 24.
       // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 24 -> 23.
-      23,
+      // POD-7725: one report in a batch of its own on the machine report mechanism, measured on the
+      // vega VM: the machine's report record, the batch's ownership read and the compare-and-set of
+      // saved-through, among others, +4 per BATCH (not per report), constant in the number of sessions: 23 -> 27.
+      27,
     )
     // The accepted state is part of the existing row upsert, never a second write.
     for (const tally of [counts.small, counts.large])

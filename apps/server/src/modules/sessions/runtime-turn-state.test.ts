@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import type { SessionStore } from '../../store'
 import { attachHostDaemon } from '../../test-support/host-daemon'
+import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
 
 const registries: SessionRegistry[] = []
@@ -74,9 +75,7 @@ describe('durable runtime turn state (POD-6160 D2h)', () => {
       nativeSubagentCount: 0,
       workingMsTotal: 1_500,
     } as const
-    await reg.gateway.routeDaemonFrame(store.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'turn-state-1',
+    await reportToServer(reg, store.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: waiting,
     })

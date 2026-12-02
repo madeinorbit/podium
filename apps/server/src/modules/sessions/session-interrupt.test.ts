@@ -10,6 +10,7 @@
 import { type AgentRuntimeState, mintDeviceId, type SessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
+import { reportToServer } from '../../test-support/machine-reports'
 import { appliedReply, envelope, submit } from '../sync-write/outbox-test-support'
 import { disposeOracles, makeOracle, type Oracle, waitFor } from './oracle-support'
 import { SESSION_INTERRUPT_DEADLINE_MS, SESSION_INTERRUPT_KIND } from './session-interrupt-effect'
@@ -54,9 +55,7 @@ async function report(
   since: string,
   turnStartedAt: string,
 ): Promise<void> {
-  await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-    type: 'sessionAgentState',
-    deliveryId: 'test-agent-state',
+  await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
     sessionId,
     state: { phase, since, nativeSubagentCount: 0, turnStartedAt },
   })

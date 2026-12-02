@@ -16,6 +16,7 @@ import { MESSAGE_PENDING } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { MessageRow } from '../../store/types'
+import { reportToServer } from '../../test-support/machine-reports'
 import { disposeOracles, makeOracle, waitFor } from './oracle-support'
 
 /** The ledger row's delivery status (the legacy status words are gone, POD-4787):
@@ -64,9 +65,7 @@ async function goLive(o: Oracle, sessionId: SessionId, phase: 'idle' | 'working'
     resume: { kind: 'claude-session', value: 'native-1' },
     confidence: 'exact',
   })
-  await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-    type: 'sessionAgentState',
-    deliveryId: 'test-agent-state',
+  await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
     sessionId,
     state: { phase, since: new Date().toISOString(), nativeSubagentCount: 0 },
   })
@@ -104,9 +103,7 @@ describe('pod-4802: queued-during-turn send settles delivered', () => {
     expect(pending(statusOf(await o.store.messages.getMessage(ledgerId)))).toBe(true)
 
     // Turn ends; daemon types and reports delivered.
-    await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })
@@ -218,9 +215,7 @@ describe('pod-4802: queued-during-turn send settles delivered', () => {
     expect(stuck?.deliveredTo).toBe(sessionId)
 
     // The turn ends: the daemon, which owns the state, reports it idle (POD-7682).
-    await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: `state-${sessionId}-idle`,
+    await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: {
         phase: 'idle',

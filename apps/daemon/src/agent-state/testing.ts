@@ -1,17 +1,17 @@
 /**
  * An agent state owner over an in-memory store, for tests that need the daemon's one owner of
- * the agent state (POD-7682) without a daemon database. The reports it would store are kept in
- * order in `reports`.
+ * the agent state (POD-7682) without a daemon database. The bodies of the `sessionAgentState`
+ * machine reports it would store are kept in order in `reports`.
  */
 import type { AgentRuntimeState, SessionId } from '@podium/model'
-import type { DaemonMessage } from '@podium/protocol/daemon'
+import type { MachineReportBody } from '@podium/protocol/daemon'
 import type { AgentStateStore } from '../db'
 import { type AgentStateOwner, createAgentStateOwner } from './owner'
 
 export interface MemoryAgentStateOwner {
   readonly owner: AgentStateOwner
-  /** Each stored state's report, in the order stored. */
-  readonly reports: DaemonMessage[]
+  /** Each stored state's report body, in the order stored. */
+  readonly reports: MachineReportBody<'sessionAgentState'>[]
   /** The stored rows. */
   readonly rows: Map<string, AgentRuntimeState>
 }
@@ -23,19 +23,22 @@ export function memoryAgentStateOwner(
   } = {},
 ): MemoryAgentStateOwner {
   const rows = new Map<string, AgentRuntimeState>()
-  const reports: DaemonMessage[] = []
-  let next = 0
+  const reports: MachineReportBody<'sessionAgentState'>[] = []
   const store: AgentStateStore = {
     read: (sessionId) => rows.get(sessionId),
-    write: (sessionId, state) => {
+    write: (sessionId, state, replayed) => {
       rows.set(sessionId, state)
-      next += 1
-      return { type: 'sessionAgentState', deliveryId: `memory-state-${next}`, sessionId, state }
+      const body = {
+        sessionId,
+        state,
+        ...(replayed ? { replayed: true as const } : {}),
+      } as MachineReportBody<'sessionAgentState'>
+      reports.push(body)
+      return body
     },
   }
   const owner = createAgentStateOwner({
     store,
-    report: (message) => reports.push(message),
     ...(opts.onChanged ? { onChanged: opts.onChanged } : {}),
     ...(opts.now ? { now: opts.now } : {}),
   })

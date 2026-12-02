@@ -18,6 +18,7 @@ import { type AgentRuntimeState, firstAdminMemberId } from '@podium/model'
 import type { ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
+import { reportToServer } from '../../test-support/machine-reports'
 import { messageTestWriter, messageTestWriters } from '../../test-support/message-writer'
 import { openTestStore } from '../../test-support/open-test-store'
 
@@ -77,9 +78,7 @@ async function headlessOpencode() {
   let reports = 0
   const report = async (state: AgentRuntimeState) => {
     reports += 1
-    await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: `opencode-state-${reports}`,
+    await reportToServer(registry, store.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state,
     })

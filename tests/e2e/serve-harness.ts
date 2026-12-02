@@ -57,6 +57,7 @@ import { inProcessMachinePrincipal } from '../../apps/server/src/gateway/daemon-
 import { MODEL_CATALOG_VERSION } from '../../apps/server/src/model-catalog'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../apps/server/src/self-hosted-workspace'
 import { startServer } from '../../apps/server/src/test-support/enrolled-server'
+import { applySessionAgentState } from '../../apps/server/src/test-support/machine-reports'
 import {
   E2E_IDENTITY_FINGERPRINT,
   E2E_IDENTITY_MACHINE_ID,
@@ -658,9 +659,7 @@ if (process.env.PODIUM_E2E_QUEUE_POSITION === '1') {
     if (!live) {
       throw new Error(`PODIUM_E2E_QUEUE_POSITION: ${subject.label} never became live`)
     }
-    await server.registry.modules.sessions.onSessionDaemonFrame(principal, {
-      type: 'sessionAgentState',
-      deliveryId: `e2e-state-${crypto.randomUUID()}`,
+    await applySessionAgentState(server.registry, principal.machine, {
       sessionId,
       state: {
         phase: 'working',
@@ -670,9 +669,7 @@ if (process.env.PODIUM_E2E_QUEUE_POSITION === '1') {
     })
     setTimeout(() => {
       if (server.registry.modules.sessions.sessions.get(sessionId)?.status !== 'live') return
-      void server.registry.modules.sessions.onSessionDaemonFrame(principal, {
-        type: 'sessionAgentState',
-        deliveryId: `e2e-state-${crypto.randomUUID()}`,
+      void applySessionAgentState(server.registry, principal.machine, {
         sessionId,
         state: {
           phase: 'idle',
@@ -764,9 +761,7 @@ if (process.env.PODIUM_E2E_PANEL_LIFECYCLE === '1') {
   })
   // Idle, not working: hibernating mid-turn is refused (by the panel and by the
   // server), so the fixture must be parkable.
-  await server.registry.modules.sessions.onSessionDaemonFrame(principal, {
-    type: 'sessionAgentState',
-    deliveryId: `e2e-state-${crypto.randomUUID()}`,
+  await applySessionAgentState(server.registry, principal.machine, {
     sessionId,
     state: {
       phase: 'idle',
@@ -823,9 +818,7 @@ if (process.env.PODIUM_E2E_TERMINAL_SIZING === '1') {
     { sessionId, name: 'Sizing panel subject' },
   )
   const principal = inProcessMachinePrincipal(hostMachineId())
-  await server.registry.modules.sessions.onSessionDaemonFrame(principal, {
-    type: 'sessionAgentState',
-    deliveryId: `e2e-state-${crypto.randomUUID()}`,
+  await applySessionAgentState(server.registry, principal.machine, {
     sessionId,
     state: {
       phase: 'idle',
@@ -903,9 +896,7 @@ if (process.env.PODIUM_E2E_STALE_VERDICT === '1') {
   // `idle` + `question` is what `agentBadge` turns into `needs answer`, and the
   // tail into "Waiting for your answer". Stamped an hour ago, because the point
   // is that it belongs to a turn that is over.
-  await server.registry.modules.sessions.onSessionDaemonFrame(principal, {
-    type: 'sessionAgentState',
-    deliveryId: `e2e-state-${crypto.randomUUID()}`,
+  await applySessionAgentState(server.registry, principal.machine, {
     sessionId,
     state: {
       phase: 'idle',
@@ -972,9 +963,7 @@ if (process.env.PODIUM_E2E_TRANSCRIPT_INCARNATION === '1') {
     sessionId,
     resume: { kind: 'claude-session', value: nativeId },
   })
-  await server.registry.modules.sessions.onSessionDaemonFrame(principal, {
-    type: 'sessionAgentState',
-    deliveryId: `e2e-state-${crypto.randomUUID()}`,
+  await applySessionAgentState(server.registry, principal.machine, {
     sessionId,
     state: {
       phase: 'idle',

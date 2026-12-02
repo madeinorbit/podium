@@ -1,0 +1,723 @@
+/**
+ * THE ONE WAY A MACHINE'S REPORTS ARE SAVED (POD-7725), on the store of the lane (SQLite by
+ * default, Postgres in `server-store-pg`).
+ *
+ * Most tests drive {@link MachineReportService} with kinds of their own over a bare store: a
+ * `test.note` writes a WITNESS row in the batch's transaction (a parked-report row of the kind
+ * `witness`, which nothing else writes), so what was applied, and how often, is read back from
+ * the database and vanishes with a rolled-back transaction. The ownership test runs every kind
+ * of the production registry against the real session side.
+ */
+import { asMachineId, asUserId, type MachineId, type SessionId } from '@podium/model'
+import {
+  type ControlMessage,
+  MACHINE_REPORT_KINDS,
+  type MachineReportKindSpec,
+  type MachineReportsMessage,
+  type MachineReportsStateMessage,
+  machineReportKind,
+} from '@podium/protocol/daemon'
+import { fixtureWriteScope } from '@podium/sync/testing'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import { SessionRegistry } from '../../relay'
+import type { SessionStore } from '../../store'
+import { openTestStore } from '../../test-support/open-test-store'
+import { countRoundTrips } from '../../test-support/round-trip-count'
+import { seedRows } from '../../test-support/seed-rows'
+import { openWorkspaceStores } from '../../test-support/workspace-stores'
+import { machineReportKinds } from './definitions'
+import { createReportKindRegistry, defineReportKind, type ReportKindDefinition } from './registry'
+import { MachineReportService, type MachineReportSessions, newEpochReason } from './service'
+
+const closers: Array<() => Promise<void>> = []
+afterEach(async () => {
+  vi.restoreAllMocks()
+  for (const close of closers.splice(0).reverse()) await close()
+})
+
+// ---- test kinds -----------------------------------------------------------------------------
+
+const NOTE = machineReportKind({
+  kind: 'test.note',
+  form: 'event',
+  body: z.object({ n: z.number() }),
+})
+const SMALL = machineReportKind({
+  kind: 'test.small',
+  form: 'event',
+  body: z.object({ text: z.string() }),
+  maxBytes: 64,
+})
+const BOOM = machineReportKind({
+  kind: 'test.boom',
+  form: 'event',
+  body: z.object({ n: z.number() }),
+})
+const ABOUT_SESSION = machineReportKind({
+  kind: 'test.session',
+  form: 'event',
+  body: z.object({ sessionId: z.string(), n: z.number() }),
+})
+
+const WITNESS = 'witness'
+const WITNESS_EPOCH = 1_000_000
+
+interface Bare {
+  readonly store: SessionStore
+  readonly machineId: MachineId
+  /** `true`: `test.boom` throws in its apply. */
+  boom: boolean
+  /** How many times each kind's apply ran, rolled back or not. */
+  readonly calls: Map<string, number>
+  /** The report numbers whose witness rows are in the database, in the order written. */
+  witnessed(): Promise<number[]>
+  /** A service over the store, as one server process holds it. */
+  service(): ServiceProbe
+}
+
+interface ServiceProbe {
+  readonly svc: MachineReportService<unknown>
+  readonly sent: ControlMessage[]
+  state(
+    message: Omit<MachineReportsStateMessage, 'type' | 'waiting'> & { waiting?: number },
+  ): Promise<Extract<ControlMessage, { type: 'machineReportsResume' }>>
+  batch(
+    epoch: number,
+    items: MachineReportsMessage['items'],
+  ): Promise<Extract<ControlMessage, { type: 'machineReportsSaved' | 'machineReportsResume' }>>
+}
+
+/** A store, and the test kinds whose applies write witness rows into it. */
+async function bare(owned: ReadonlySet<string> = new Set()): Promise<Bare> {
+  const store = await openTestStore(':memory:')
+  closers.push(() => store.close())
+  const machineId = store.hostMachine!.id
+  let witnessSeq = 0
+  const calls = new Map<string, number>()
+  const f: Bare = {
+    store,
+    machineId,
+    boom: false,
+    calls,
+    async witnessed() {
+      const rows = await store.machineReports.parkedOfKind(WITNESS, 100_000)
+      return rows
+        .sort((a, b) => a.seq - b.seq)
+        .map((row) => (JSON.parse(row.body) as { seq: number }).seq)
+    },
+    service: () => probe(store, registry, sessions),
+  }
+  const witness = async (kind: string, seq: number, now: number) => {
+    calls.set(kind, (calls.get(kind) ?? 0) + 1)
+    witnessSeq += 1
+    await store.machineReports.park(
+      {
+        machineId,
+        epoch: WITNESS_EPOCH,
+        seq: witnessSeq,
+        kind: WITNESS,
+        body: JSON.stringify({ seq, kind }),
+        error: '',
+      },
+      now,
+    )
+  }
+  const registry = createReportKindRegistry<unknown>([
+    defineReportKind({
+      kind: NOTE,
+      subject: 'machine',
+      apply: (_body, ctx) => witness(NOTE.kind, ctx.seq, ctx.now),
+    }),
+    defineReportKind({
+      kind: SMALL,
+      subject: 'machine',
+      apply: (_body, ctx) => witness(SMALL.kind, ctx.seq, ctx.now),
+    }),
+    defineReportKind({
+      kind: BOOM,
+      subject: 'machine',
+      apply: async (_body, ctx) => {
+        if (f.boom) {
+          calls.set(BOOM.kind, (calls.get(BOOM.kind) ?? 0) + 1)
+          throw new Error('boom: the kind is broken')
+        }
+        await witness(BOOM.kind, ctx.seq, ctx.now)
+      },
+    }),
+    defineReportKind({
+      kind: ABOUT_SESSION,
+      subject: 'session',
+      apply: (_body, ctx) => witness(ABOUT_SESSION.kind, ctx.seq, ctx.now),
+    }),
+  ])
+  const sessions: MachineReportSessions = {
+    owned: async (_machine, ids) =>
+      new Map(ids.filter((id) => owned.has(id)).map((id) => [id, { status: 'live' }])),
+    hold: async (_load, _write, inTurns, afterTurns) => {
+      await afterTurns(await inTurns())
+    },
+    freshen: () => {},
+  }
+  return f
+}
+
+function probe(
+  store: SessionStore,
+  kinds: ReturnType<typeof createReportKindRegistry<unknown>>,
+  sessions: MachineReportSessions,
+): ServiceProbe {
+  const sent: ControlMessage[] = []
+  const svc = new MachineReportService<unknown>({
+    store,
+    kinds,
+    ports: {},
+    sessions,
+    send: (_machine, message) => sent.push(message),
+  })
+  const machineId = store.hostMachine!.id
+  const lastOf = <T extends ControlMessage['type']>(...types: T[]) => {
+    const last = sent.at(-1)
+    if (!last || !types.includes(last.type as T)) {
+      throw new Error(`expected ${types.join(' or ')}, got ${JSON.stringify(last)}`)
+    }
+    return last as Extract<ControlMessage, { type: T }>
+  }
+  return {
+    svc,
+    sent,
+    async state(message) {
+      await svc.onState(machineId, { type: 'machineReportsState', waiting: 0, ...message })
+      return lastOf('machineReportsResume')
+    },
+    async batch(epoch, items) {
+      await svc.onBatch(machineId, { type: 'machineReports', epoch, items })
+      return lastOf('machineReportsSaved', 'machineReportsResume')
+    },
+  }
+}
+
+const notes = (...seqs: number[]) => seqs.map((seq) => ({ seq, kind: NOTE.kind, body: { n: seq } }))
+
+// ---- the kinds ------------------------------------------------------------------------------
+
+describe('the kinds', () => {
+  it('a kind that names no subject cannot be defined or registered (6)', () => {
+    const noSubject = { kind: NOTE, apply: async () => {} } as unknown as ReportKindDefinition
+    expect(() => defineReportKind(noSubject)).toThrow(/names no subject/)
+    expect(() => createReportKindRegistry([noSubject])).toThrow(/names no subject/)
+    const twice = defineReportKind({ kind: NOTE, subject: 'machine', apply: async () => {} })
+    expect(() => createReportKindRegistry([twice, twice])).toThrow(/defined twice/)
+  })
+
+  it('every kind of the shared list has a server definition with its shape and limit (16)', () => {
+    const registry = machineReportKinds()
+    expect(registry.names()).toEqual(Object.keys(MACHINE_REPORT_KINDS).sort())
+    for (const [name, spec] of Object.entries(MACHINE_REPORT_KINDS)) {
+      const definition = registry.get(name)
+      // The very spec the wire checks: the same shape and the same largest body.
+      expect(definition?.kind, name).toBe(spec as MachineReportKindSpec)
+      expect(spec.maxBytes, name).toBeGreaterThan(0)
+      expect(['session', 'machine']).toContain(definition?.subject)
+    }
+  })
+})
+
+// ---- numbers and transactions ---------------------------------------------------------------
+
+describe('a batch', () => {
+  it('is applied once when delivered twice, and once when sent again to another process (2)', async () => {
+    const f = await bare()
+    const one = f.service()
+    expect(await one.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })).toEqual({
+      type: 'machineReportsResume',
+      epoch: 1,
+      through: 0,
+      kinds: [BOOM.kind, NOTE.kind, ABOUT_SESSION.kind, SMALL.kind],
+    })
+    expect(await one.batch(1, notes(1, 2, 3))).toEqual({
+      type: 'machineReportsSaved',
+      epoch: 1,
+      through: 3,
+      refused: [],
+    })
+    // Delivered twice: every number is at or below "saved through", nothing is applied again.
+    expect(await one.batch(1, notes(1, 2, 3))).toMatchObject({ through: 3, refused: [] })
+    expect(await f.witnessed()).toEqual([1, 2, 3])
+    expect(one.svc.counters().kinds[NOTE.kind]).toMatchObject({ applied: 3, repeated: 3 })
+
+    // The answer was lost; the daemon reconnects to ANOTHER process (a second service over the
+    // same database) and sends the batch again, with one new report.
+    const two = f.service()
+    expect(
+      await two.state({ databaseId: 'disk-1', epoch: 1, issued: 4, confirmed: 0 }),
+    ).toMatchObject({
+      epoch: 1,
+      through: 3,
+    })
+    expect(await two.batch(1, notes(1, 2, 3, 4))).toMatchObject({ through: 4, refused: [] })
+    expect(await f.witnessed()).toEqual([1, 2, 3, 4])
+    expect(two.svc.counters().kinds[NOTE.kind]).toMatchObject({ applied: 1, repeated: 3 })
+  })
+
+  it('applies nothing another process saved while it waited for the write lock (2)', async () => {
+    const f = await bare()
+    const one = f.service()
+    const two = f.service()
+    await one.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    // Both processes read "saved through" 0 before either commits: the second finds it moved when
+    // it writes it under the lock, gives its transaction up and handles the batch again, as
+    // repeats.
+    const [a, b] = await Promise.all([one.batch(1, notes(1, 2)), two.batch(1, notes(1, 2))])
+    expect(a).toMatchObject({ through: 2 })
+    expect(b).toMatchObject({ through: 2 })
+    expect(await f.witnessed()).toEqual([1, 2])
+  })
+
+  it('saves its reports and "saved through" in one transaction: a failure keeps neither (3)', async () => {
+    const f = await bare()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    // The database fails in the middle of the batch's transaction, after the applies of two
+    // reports, and stays down: the per-report retry and the parking fail too.
+    f.boom = true
+    const move = f.store.machineReports.moveSavedThrough.bind(f.store.machineReports)
+    let moves = 0
+    const down = vi
+      .spyOn(f.store.machineReports, 'moveSavedThrough')
+      .mockImplementation(async (...args) => {
+        moves += 1
+        if (moves === 1) return await move(...args)
+        throw new Error('the database refused the write')
+      })
+    const batch = [...notes(1, 2), { seq: 3, kind: BOOM.kind, body: { n: 3 } }]
+    expect(await p.batch(1, batch)).toMatchObject({ through: 0, refused: [] })
+    // The applies ran and were rolled back with "saved through": nothing is kept or confirmed.
+    expect(f.calls.get(NOTE.kind)).toBe(2)
+    expect(await f.witnessed()).toEqual([])
+    expect((await f.store.machineReports.heads(f.machineId, Date.now())).savedThrough).toBe(0)
+    expect((await p.svc.parked()).filter((row) => row.kind !== WITNESS)).toEqual([])
+    // The database is back: the daemon's next send applies everything once.
+    down.mockRestore()
+    f.boom = false
+    expect(await p.batch(1, batch)).toMatchObject({ through: 3, refused: [] })
+    expect(await f.witnessed()).toEqual([1, 2, 3])
+  })
+
+  it('takes the workspace write lock once and commits once, however many reports it holds (4)', async () => {
+    const f = await bare()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    const measure = async (from: number, count: number) => {
+      const seqs = Array.from({ length: count }, (_, i) => from + i)
+      const { byCall, statements } = await countRoundTrips(f.store, () =>
+        p.batch(1, notes(...seqs)),
+      )
+      const calls = (prefix: string) =>
+        [...byCall].filter(([line]) => line.startsWith(prefix)).reduce((sum, [, n]) => sum + n, 0)
+      return { begins: calls('begin'), commits: calls('commit'), statements }
+    }
+    const small = await measure(1, 2)
+    const large = await measure(3, 256)
+    expect(small).toMatchObject({ begins: 1, commits: 1 })
+    expect(large).toMatchObject({ begins: 1, commits: 1 })
+    // Beside the kinds' own writes (one witness row each), the mechanism's statements do not grow.
+    expect(large.statements - 256).toBe(small.statements - 2)
+    // Under load, reports collect: 1,000 reports in batches of the most a batch carries are four
+    // commits (the daemon's side of it is `apps/daemon/src/machine-reports/sender.test.ts`).
+    let commits = 0
+    let next = 259
+    while (next < 1_259) {
+      const count = Math.min(256, 1_259 - next)
+      commits += (await measure(next, count)).commits
+      next += count
+    }
+    expect(commits).toBeLessThanOrEqual(4)
+    expect(await f.witnessed()).toHaveLength(1_258)
+  })
+})
+
+// ---- refusals and ownership -----------------------------------------------------------------
+
+describe('refusals', () => {
+  it('refuses an unknown kind, a body of the wrong shape and one too large by number, and saves the rest (7)', async () => {
+    const f = await bare(new Set(['s-mine']))
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    const saved = await p.batch(1, [
+      { seq: 1, kind: 'test.never-heard-of', body: { n: 1 } },
+      { seq: 2, kind: NOTE.kind, body: { n: 'two' } },
+      { seq: 3, kind: SMALL.kind, body: { text: 'x'.repeat(100) } },
+      { seq: 4, kind: ABOUT_SESSION.kind, body: { n: 4 } },
+      { seq: 5, kind: SMALL.kind, body: { text: 'fits' } },
+      { seq: 6, kind: NOTE.kind, body: { n: 6 } },
+    ])
+    expect(saved).toEqual({
+      type: 'machineReportsSaved',
+      epoch: 1,
+      through: 6,
+      refused: [
+        { seq: 1, reason: 'unknown-kind' },
+        { seq: 2, reason: 'invalid' },
+        { seq: 3, reason: 'too-large' },
+        // A session kind whose body names no session is not of its shape either.
+        { seq: 4, reason: 'invalid' },
+      ],
+    })
+    expect(await f.witnessed()).toEqual([5, 6])
+    const kinds = p.svc.counters().kinds
+    expect(kinds['test.never-heard-of']?.refused).toEqual({ 'unknown-kind': 1 })
+    expect(kinds[NOTE.kind]?.refused).toEqual({ invalid: 1 })
+    expect(kinds[SMALL.kind]?.refused).toEqual({ 'too-large': 1 })
+    expect(kinds[ABOUT_SESSION.kind]?.refused).toEqual({ invalid: 1 })
+  })
+
+  it("refuses a report about a session that is not the machine's before its apply runs (6)", async () => {
+    const f = await bare(new Set(['s-mine']))
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    const saved = await p.batch(1, [
+      { seq: 1, kind: ABOUT_SESSION.kind, body: { sessionId: 's-other', n: 1 } },
+      { seq: 2, kind: ABOUT_SESSION.kind, body: { sessionId: 's-mine', n: 2 } },
+    ])
+    expect(saved).toMatchObject({ through: 2, refused: [{ seq: 1, reason: 'not-yours' }] })
+    expect(await f.witnessed()).toEqual([2])
+    expect(f.calls.get(ABOUT_SESSION.kind)).toBe(1)
+  })
+})
+
+describe('ownership over the whole registry (6)', () => {
+  /** A valid body of each session kind, about `sessionId`. */
+  const bodyOf = (kind: string, sessionId: string): unknown => {
+    const state = { phase: 'idle', since: '2026-12-01T00:00:00.000Z', nativeSubagentCount: 0 }
+    switch (kind) {
+      case 'sessionAgentState':
+        return { sessionId, state }
+      case 'sessionObservationCheckpoint':
+        return {
+          sessionId,
+          provider: 'claude-code',
+          providerSessionId: null,
+          bindingVersion: 1,
+          observerGeneration: 1,
+          checkpoint: {
+            schemaVersion: 1,
+            podiumSessionId: sessionId,
+            provider: 'claude-code',
+            providerSessionId: null,
+            bindingVersion: 1,
+            lifecycleObservationGeneration: 1,
+            providerCursor: null,
+            bootstrapCursor: null,
+            lastAcceptedLiveCursor: null,
+            turnEpoch: 1,
+            providerTurnId: null,
+            providerPromptId: null,
+            turnState: state,
+            terminalFence: null,
+            providerAt: null,
+            acceptedAt: '2026-12-01T00:00:00.000Z',
+            lastLiveReceiptAt: null,
+            lastTransitionId: null,
+          },
+          outcome: 'snapshot_applied',
+        }
+      case 'sessionProviderRebound':
+        return {
+          sessionId,
+          provider: 'claude-code',
+          priorProviderSessionId: null,
+          nextProviderSessionId: 'next',
+          resumeKind: 'claude-session',
+          bindingVersion: 1,
+          observerGeneration: 1,
+        }
+      case 'sessionEnded':
+        return { sessionId, end: { kind: 'exited', code: 0 } }
+      default:
+        throw new Error(`no test body for the session kind '${kind}'`)
+    }
+  }
+
+  it('refuses every session kind about another machine, another workspace or no session as not-yours, before apply', async () => {
+    const [store, otherWorkspace] = await openWorkspaceStores(['ws_a', 'ws_b'], {
+      path: ':memory:',
+    })
+    closers.push(() => store.close())
+    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    closers.push(() => reg.dispose())
+    const machineId = store.hostMachine!.id
+    const otherMachine = asMachineId('machine-other')
+    // Fixture rows, written below the change log (`seedRows`).
+    const machineRow = (target: SessionStore, id: MachineId) =>
+      seedRows(target, () =>
+        target.machines.upsertMachine({
+          id,
+          name: id,
+          hostname: id,
+          tokenHash: `${id}-token-hash`,
+          ownerUserId: null,
+          assignment: { server: false, agentExecution: true },
+        }),
+      )
+    await machineRow(store, otherMachine)
+    // The reporting machine's id is known in the other workspace too.
+    await machineRow(otherWorkspace, machineId)
+    const row = async (target: SessionStore, id: string, machine: MachineId) => {
+      await seedRows(target, () =>
+        target.sessions.upsertSession(fixtureWriteScope(), {
+          id: id as SessionId,
+          ownerUserId: asUserId('user-test-owner'),
+          agentKind: 'claude-code',
+          cwd: '/w',
+          title: 'session',
+          name: null,
+          originKind: 'spawn',
+          conversationId: null,
+          resumeKind: null,
+          resumeValue: null,
+          status: 'live',
+          exitCode: null,
+          durableLabel: `podium-${id}`,
+          createdAt: '2026-12-01T00:00:00.000Z',
+          lastActiveAt: '2026-12-01T00:00:00.000Z',
+          lastOutputAt: null,
+          lastInputAt: null,
+          lastResumedAt: null,
+          archived: false,
+          workState: null,
+          machineId: machine,
+        }),
+      )
+    }
+    await row(store, 's-other-machine', otherMachine)
+    // The same machine id, in another workspace of the same database.
+    await row(otherWorkspace, 's-other-workspace', machineId)
+
+    const applied: string[] = []
+    const production = machineReportKinds()
+    const spied = createReportKindRegistry<unknown>(
+      production.names().map((name) => {
+        const definition = production.get(name)!
+        return {
+          ...definition,
+          apply: async () => {
+            applied.push(name)
+          },
+          afterCommit: undefined,
+        } as ReportKindDefinition<MachineReportKindSpec, unknown>
+      }),
+    )
+    const p = probe(store, spied, reg.modules.sessions.machineReports)
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    const sessionKinds = production
+      .names()
+      .filter((name) => production.get(name)?.subject === 'session')
+    expect(sessionKinds.length).toBeGreaterThanOrEqual(4)
+    let seq = 0
+    for (const kind of sessionKinds) {
+      for (const sessionId of ['s-other-machine', 's-other-workspace', 's-none']) {
+        seq += 1
+        const saved = await p.batch(1, [{ seq, kind, body: bodyOf(kind, sessionId) }])
+        expect(saved, `${kind} about ${sessionId}`).toMatchObject({
+          through: seq,
+          refused: [{ seq, reason: 'not-yours' }],
+        })
+      }
+    }
+    expect(applied).toEqual([])
+    // A machine kind is about the reporting machine, which the transport authenticated: the
+    // mechanism hands its apply that machine, never one the body names.
+    expect(
+      production.names().filter((name) => production.get(name)?.subject === 'machine'),
+    ).toEqual(['machineCommandResult', 'machineCommandStarted'])
+  })
+})
+
+// ---- parking ----------------------------------------------------------------------------------
+
+describe('parking', () => {
+  it('parks a report whose apply throws, saves the ones around it, and applies it again after a fix (8)', async () => {
+    const f = await bare()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    f.boom = true
+    const saved = await p.batch(1, [
+      ...notes(1),
+      { seq: 2, kind: BOOM.kind, body: { n: 2 } },
+      ...notes(3),
+    ])
+    expect(saved).toMatchObject({ through: 3, refused: [] })
+    expect(await f.witnessed()).toEqual([1, 3])
+    const parked = (await p.svc.parked()).filter((row) => row.kind === BOOM.kind)
+    expect(parked).toEqual([
+      expect.objectContaining({
+        machineId: f.machineId,
+        epoch: 1,
+        seq: 2,
+        kind: BOOM.kind,
+        body: JSON.stringify({ n: 2 }),
+        error: expect.stringContaining('boom'),
+      }),
+    ])
+    expect(p.svc.counters().kinds[BOOM.kind]).toMatchObject({ parked: 1 })
+    // Still broken: it stays parked.
+    expect(await p.svc.reapplyParked(BOOM.kind)).toEqual({ applied: 0, failed: 1, dropped: 0 })
+    // Fixed: applied once, and no longer parked.
+    f.boom = false
+    expect(await p.svc.reapplyParked(BOOM.kind)).toEqual({ applied: 1, failed: 0, dropped: 0 })
+    expect(await f.witnessed()).toEqual([1, 3, 2])
+    expect((await p.svc.parked()).filter((row) => row.kind === BOOM.kind)).toEqual([])
+  })
+
+  it('confirms nothing past the last saved report when the parking write fails (8)', async () => {
+    const f = await bare()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    f.boom = true
+    const park = f.store.machineReports.park.bind(f.store.machineReports)
+    const parking = vi
+      .spyOn(f.store.machineReports, 'park')
+      .mockImplementation(async (report, now) => {
+        if (report.kind === WITNESS) return await park(report, now)
+        throw new Error('the database is gone')
+      })
+    const saved = await p.batch(1, [
+      ...notes(1),
+      { seq: 2, kind: BOOM.kind, body: { n: 2 } },
+      ...notes(3),
+    ])
+    expect(saved).toMatchObject({ through: 1 })
+    expect(await f.witnessed()).toEqual([1])
+    expect((await f.store.machineReports.heads(f.machineId, Date.now())).savedThrough).toBe(1)
+    // The daemon sends the rest again once the database is back.
+    parking.mockRestore()
+    f.boom = false
+    expect(
+      await p.batch(1, [{ seq: 2, kind: BOOM.kind, body: { n: 2 } }, ...notes(3)]),
+    ).toMatchObject({
+      through: 3,
+    })
+    expect(await f.witnessed()).toEqual([1, 2, 3])
+  })
+})
+
+// ---- epochs -----------------------------------------------------------------------------------
+
+describe('epochs', () => {
+  it('a daemon with another database id starts a new epoch, applied from its first number (9)', async () => {
+    const f = await bare()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    await p.batch(1, notes(1, 2, 3))
+    expect(
+      await p.state({ databaseId: 'disk-2', epoch: 1, issued: 2, confirmed: 0 }),
+    ).toMatchObject({
+      epoch: 2,
+      through: 0,
+    })
+    expect(await p.batch(2, notes(1, 2))).toMatchObject({ epoch: 2, through: 2 })
+    expect(await f.witnessed()).toEqual([1, 2, 3, 1, 2])
+  })
+
+  it('a daemon restored from a backup (issued below saved-through) starts a new epoch (10)', async () => {
+    const f = await bare()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    await p.batch(1, notes(1, 2, 3, 4, 5))
+    // The backup was taken after report 3 was issued: the daemon says 3 now.
+    expect(
+      await p.state({ databaseId: 'disk-1', epoch: 1, issued: 3, confirmed: 3 }),
+    ).toMatchObject({
+      epoch: 2,
+      through: 0,
+    })
+    // What waits and every current value come again from number 1, nothing is skipped as a
+    // repeat of the old history.
+    expect(await p.batch(2, notes(1, 2, 3, 4))).toMatchObject({ through: 4, refused: [] })
+    expect(await f.witnessed()).toEqual([1, 2, 3, 4, 5, 1, 2, 3, 4])
+  })
+
+  it('a server restored from a backup (confirmed above saved-through, or a higher epoch) starts a new epoch (11)', async () => {
+    const f = await bare()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    await p.batch(1, notes(1, 2))
+    // The daemon was told "saved through 5" by a server whose database went back to 2.
+    expect(
+      await p.state({ databaseId: 'disk-1', epoch: 1, issued: 7, confirmed: 5 }),
+    ).toMatchObject({
+      epoch: 2,
+      through: 0,
+    })
+    // The daemon holds an epoch the server never reached.
+    expect(
+      await p.state({ databaseId: 'disk-1', epoch: 9, issued: 7, confirmed: 0 }),
+    ).toMatchObject({
+      epoch: 10,
+      through: 0,
+    })
+    expect(await p.batch(10, notes(1))).toMatchObject({ epoch: 10, through: 1 })
+  })
+
+  it('does not apply a batch of an old epoch and answers with the current one (12)', async () => {
+    const f = await bare()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    await p.batch(1, notes(1))
+    await p.state({ databaseId: 'disk-2', epoch: 1, issued: 0, confirmed: 0 })
+    expect(await p.batch(1, notes(2, 3))).toEqual({
+      type: 'machineReportsResume',
+      epoch: 2,
+      through: 0,
+      kinds: expect.any(Array),
+    })
+    expect(await f.witnessed()).toEqual([1])
+  })
+
+  it('keeps the history when the daemon states the same one', () => {
+    const held = { machineId: asMachineId('m'), databaseId: 'd', epoch: 3, savedThrough: 10 }
+    expect(
+      newEpochReason(held, { databaseId: 'd', epoch: 3, issued: 12, confirmed: 10 }),
+    ).toBeUndefined()
+    expect(
+      newEpochReason(held, { databaseId: 'd', epoch: 3, issued: 10, confirmed: 4 }),
+    ).toBeUndefined()
+    expect(
+      newEpochReason({ ...held, epoch: 0 }, { databaseId: 'd', epoch: 0, issued: 0, confirmed: 0 }),
+    ).toBe('first-handshake')
+  })
+})
+
+// ---- counters ---------------------------------------------------------------------------------
+
+describe('counters (17)', () => {
+  it('reads per kind what arrived, was saved, repeated, refused and parked, and per machine what waits', async () => {
+    const f = await bare()
+    const p = f.service()
+    await p.state({
+      databaseId: 'disk-1',
+      epoch: 0,
+      issued: 0,
+      confirmed: 0,
+      waiting: 7,
+      oldestWaitingMs: 1_234,
+    })
+    f.boom = true
+    await p.batch(1, [...notes(1, 2), { seq: 3, kind: BOOM.kind, body: { n: 3 } }])
+    await p.batch(1, [...notes(2), { seq: 4, kind: NOTE.kind, body: { n: 'bad' } }])
+    const counters = p.svc.counters()
+    expect(counters.kinds[NOTE.kind]).toEqual({
+      received: 4,
+      bytes: expect.any(Number),
+      applied: 2,
+      repeated: 1,
+      parked: 0,
+      refused: { invalid: 1 },
+    })
+    expect(counters.kinds[NOTE.kind]!.bytes).toBeGreaterThan(0)
+    expect(counters.kinds[BOOM.kind]).toMatchObject({ received: 1, parked: 1, applied: 0 })
+    expect(counters.machines[f.machineId]).toMatchObject({ waiting: 7, oldestWaitingMs: 1_234 })
+    expect(() => p.svc.logCounters()).not.toThrow()
+  })
+})

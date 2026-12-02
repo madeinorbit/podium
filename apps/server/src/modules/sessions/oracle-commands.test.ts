@@ -18,6 +18,7 @@ import { CLIENT_WIRE_VERSION, type ServerMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { confirmingRetirement } from '../../test-support/host-daemon'
+import { reportToServer } from '../../test-support/machine-reports'
 import {
   disposeOracles,
   MUST_NOT_CHANGE,
@@ -288,9 +289,7 @@ async function goLive(
     resume: RESUME,
     confidence: 'exact',
   })
-  await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-    type: 'sessionAgentState',
-    deliveryId: 'test-agent-state',
+  await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
     sessionId,
     state: { phase, since: new Date().toISOString(), nativeSubagentCount: 0 },
   })
@@ -523,9 +522,7 @@ describe('oracle: resurrect', () => {
       resume,
       confidence: 'exact',
     })
-    await o.reg.gateway.routeDaemonFrame(machineId, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(o.reg, machineId, 'sessionAgentState', {
       sessionId,
       state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })
@@ -1350,9 +1347,7 @@ describe('oracle: continue (the errored-agent retry)', () => {
     expect(runtimeSends(o.daemon, sessionId)).toEqual([])
     expect(durableSends(o.daemon, sessionId)).toEqual([])
 
-    await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: { phase: 'errored', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })
@@ -1380,9 +1375,7 @@ describe('oracle: continue (the errored-agent retry)', () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await goLiveShell(o, sessionId)
-    await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })
@@ -1391,9 +1384,7 @@ describe('oracle: continue (the errored-agent retry)', () => {
     expect(await o.call.sessions.continue({ sessionId })).toEqual({ ok: false })
     expect(ptyFrames(o.daemon)).toEqual([])
 
-    await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: { phase: 'errored', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })

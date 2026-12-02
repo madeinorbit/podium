@@ -9,6 +9,7 @@ import {
 import { mergeLatestTranscriptPage, mergeTranscriptItems } from '../modules/sessions/terminal'
 import { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
+import { reportToServer } from '../test-support/machine-reports'
 import { openTestStore } from '../test-support/open-test-store'
 import { RUNTIME_EVENT_LOG_KIND, type RuntimeEventLogRecord } from './events'
 import { afterCommit } from './executor/executor'
@@ -395,9 +396,7 @@ describe('durable runtime observation gate', () => {
       const effects: string[] = []
       registry.bus.on('issue.sessionDerived', (event) => effects.push(event.kind))
       for (const phase of ['working', 'needs_user'] as const) {
-        await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
-          type: 'sessionAgentState',
-          deliveryId: 'test-agent-state',
+        await reportToServer(registry, store.hostMachine!.id, 'sessionAgentState', {
           sessionId,
           state: { phase, since: at, nativeSubagentCount: 0 },
         })
@@ -732,9 +731,7 @@ describe('durable runtime observation gate', () => {
 
     // POD-7682: the daemon folds the failure into its state (owner.test.ts pins that fold) and
     // reports the whole value; the turn event travels beside it.
-    await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'failure-state',
+    await reportToServer(registry, store.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: {
         phase: 'errored',
@@ -797,9 +794,7 @@ describe('durable runtime observation gate', () => {
     // POD-7682: a sessionAgentState report is the daemon's state, stored as told (with its
     // recency; causal-observation-gate.test.ts pins that). It does not make the runtime gate
     // ready: readiness waits for a coarse event to commit.
-    await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(registry, store.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: { phase: 'working', since: legacyAt, workingMsTotal: 0, nativeSubagentCount: 0 },
     })
@@ -1348,9 +1343,7 @@ describe('durable runtime observation gate', () => {
     // The exit event is admitted to the stream but no longer ends the row: the daemon's durable
     // end report does (POD-7684).
     expect((await registry.modules.sessions.sessionById(sessionId))?.status).toBe('live')
-    await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
-      type: 'sessionEnded',
-      deliveryId: 'ended-after-turn',
+    await reportToServer(registry, store.hostMachine!.id, 'sessionEnded', {
       sessionId,
       observerGeneration: 1,
       end: { kind: 'exited', code: 1 },
@@ -2060,9 +2053,7 @@ describe('a delivery report is a fact about one message (POD-4796)', () => {
         t: 'transcript-reset',
         items: [],
       } as RuntimeEvent)
-      await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
-        type: 'sessionAgentState',
-        deliveryId: 'g2-state',
+      await reportToServer(registry, store.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: { phase: 'idle', since: at, workingMsTotal: 0, nativeSubagentCount: 0 },
       })

@@ -27,7 +27,11 @@
 
 import { firstAdminMemberId, type MachineId, type SessionId } from '@podium/model'
 import { CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS } from '@podium/protocol'
-import { CAP_MACHINE_SESSIONS_HELD_V1, type ControlMessage } from '@podium/protocol/daemon'
+import {
+  CAP_MACHINE_REPORTS_V1,
+  CAP_MACHINE_SESSIONS_HELD_V1,
+  type ControlMessage,
+} from '@podium/protocol/daemon'
 import { type DaemonLink, IN_PROCESS_DAEMON_LINK } from '../gateway/daemon-link-kind'
 import type { ControlSend, DaemonControlPeer } from '../gateway/daemon-ports'
 import type { SessionRegistry } from '../relay'
@@ -75,7 +79,12 @@ export async function attachHostDaemon(
   await registry.gateway.attachDaemon(
     machineId,
     peer,
-    opts.caps ?? [CAP_SESSION_ACCESS, CAP_REPO_ROOT_CHECK, CAP_MACHINE_SESSIONS_HELD_V1],
+    opts.caps ?? [
+      CAP_SESSION_ACCESS,
+      CAP_REPO_ROOT_CHECK,
+      CAP_MACHINE_SESSIONS_HELD_V1,
+      CAP_MACHINE_REPORTS_V1,
+    ],
   )
 }
 

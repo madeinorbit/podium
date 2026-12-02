@@ -41,7 +41,7 @@ vi.mock('../../../packages/harness/src/adapters/codex/owned-rollout.js', async (
   }
 })
 
-import { createSessionObservers } from './session-observers'
+import { createSessionObservers, type ObserverReport } from './session-observers'
 
 const cleanups: (() => Promise<void> | void)[] = []
 afterEach(async () => {
@@ -79,7 +79,7 @@ async function setup(reattach: boolean, redirected = false, untrusted = false) {
   }
   // What the observers send, plus what they hand on in-process since POD-7682: each causal
   // observation (to the session's driver) and each provider rebound report.
-  const sent: DaemonMessage[] = []
+  const sent: Array<DaemonMessage | ObserverReport> = []
   const observations: AgentObservation[] = []
   const observers = createSessionObservers({
     send: (message) => sent.push(message),
@@ -185,7 +185,7 @@ async function setup(reattach: boolean, redirected = false, untrusted = false) {
   // The daemon accepts its own rebind (POD-7682) and reports it; no server answer is awaited.
   const proposals = () =>
     sent.filter(
-      (message): message is Extract<DaemonMessage, { type: 'sessionProviderRebound' }> =>
+      (message): message is Extract<ObserverReport, { type: 'sessionProviderRebound' }> =>
         message.type === 'sessionProviderRebound',
     )
   const text = () =>

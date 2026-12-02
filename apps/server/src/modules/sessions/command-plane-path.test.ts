@@ -21,6 +21,7 @@ import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipalAsync } from '../../test-support/capabilities'
 import { confirmingRetirement } from '../../test-support/host-daemon'
+import { reportToServer } from '../../test-support/machine-reports'
 import { scopedMutationId } from '../sync-write/legacy-receipt'
 import { envelope, expectAppliedOnPath, rowsOf, submit } from '../sync-write/outbox-test-support'
 import { sessionCommandCtx } from './command-ctx'
@@ -68,9 +69,7 @@ async function bindLive(
 }
 
 async function errored(o: Oracle, sessionId: SessionId): Promise<void> {
-  await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-    type: 'sessionAgentState',
-    deliveryId: 'test-agent-state',
+  await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
     sessionId,
     state: ERRORED,
   })
@@ -450,9 +449,7 @@ describe('the lifecycle routes act only through the path', () => {
   async function liveAgent(o: Oracle): Promise<SessionId> {
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
     await bindLive(o, sessionId, 'claude-code', '/p')
-    await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
+    await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })
