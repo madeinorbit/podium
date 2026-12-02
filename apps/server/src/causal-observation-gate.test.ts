@@ -1,8 +1,30 @@
-import type { AgentRuntimeState } from '@podium/model'
+/**
+ * THE SERVER STORES WHAT THE DAEMON REPORTS (POD-7682). The daemon works out each session's
+ * agent state, runs the observers' acceptance check and moves a replaced provider session
+ * itself; the server only stores the reports and runs the people-side reactions once.
+ *
+ * - `sessionAgentState`: a new state is stored and each reaction runs once; an equal one, or
+ *   one for a session on another machine or no longer running, changes nothing. Every report
+ *   is confirmed.
+ * - A backlog after time offline: the final state and every turn event, and no late
+ *   notification for a "needs you" the final state no longer shows.
+ * - `sessionObservationCheckpoint`: the lease copy follows the current observer; an older
+ *   generation's report changes nothing. (The terminal candidate's cases are in
+ *   terminal-hibernation-proof.test.ts.)
+ * - `sessionProviderRebound`: applied in one transaction, refused without a change when
+ *   another session owns the target, and rolled back when linking the conversation fails.
+ *
+ * These replace the cases of the server's former observation gate (`agentObservation`,
+ * `agentObservationRebind` and their acks), whose acceptance check now runs on the daemon.
+ */
+import type { AgentRuntimeState, MachineId, SessionId } from '@podium/model'
+import { asMachineId } from '@podium/model'
 import type { AgentObservation } from '@podium/protocol'
-import type { ControlMessage } from '@podium/protocol/daemon'
-import { describe, expect, it, vi } from 'vitest'
+import type { ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
+import type { SessionStore } from './store'
+import { daemonObserver } from './test-support/daemon-observer'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 
@@ -14,564 +36,298 @@ const runtime = (
 ): AgentRuntimeState => ({
   phase,
   since: at(second),
-  workingMsTotal: 0,
+  workingMsTotal: second * 1000,
   nativeSubagentCount: 0,
   ...extra,
 })
+const needsYou = (second: number) =>
+  runtime('needs_user', second, { need: { kind: 'question', summary: 'Which file?' } })
 
-describe('causal session observation gate', () => {
-  it('restores one snapshot, emits only live edges, and survives restart idempotently', async () => {
-    const store = await openTestStore(':memory:')
-    const sent: ControlMessage[] = []
-    const reg = await SessionRegistry.create(
-      store,
-      {
-        ntfy: vi.fn(),
-        telegram: vi.fn(),
-      },
-      { instanceId: 'default' },
-    )
-    await attachHostDaemon(reg, (msg) => sent.push(msg))
+const registries: SessionRegistry[] = []
+afterEach(async () => {
+  for (const reg of registries.splice(0)) await reg.dispose()
+})
+
+async function harness() {
+  const store: SessionStore = await openTestStore(':memory:')
+  const ntfy = vi.fn()
+  const reg = await SessionRegistry.create(
+    store,
+    { ntfy, telegram: vi.fn() },
+    { instanceId: 'default' },
+  )
+  registries.push(reg)
+  const sent: ControlMessage[] = []
+  await attachHostDaemon(reg, (msg) => sent.push(msg))
+  const machineId = store.hostMachine!.id as MachineId
+  const route = (message: unknown, from: MachineId = machineId) =>
+    reg.gateway.routeDaemonFrame(from, message as never)
+  const live = async (resume?: string) => {
     const { sessionId } = await reg.modules.sessions.createSession({
       agentKind: 'codex',
       cwd: '/proj',
     })
-    const spawn = sent.find(
-      (msg): msg is Extract<ControlMessage, { type: 'spawn' }> =>
-        msg.type === 'spawn' && msg.sessionId === sessionId,
-    )
-    expect(spawn?.observationGeneration).toBe(1)
-    expect(spawn?.observationBindingVersion).toBe(1)
-    expect(spawn?.observationProviderSessionId).toBeNull()
-
-    const effects: AgentObservation[] = []
-    reg.bus.on('session.stateChanged', ({ observation }) => {
-      if (observation) effects.push(observation)
+    await route({
+      type: 'bind',
+      sessionId,
+      cmd: 'codex',
+      cwd: '/proj',
+      agentKind: 'codex',
+      geometry: { cols: 80, rows: 24 },
     })
-
-    const observe = async (observation: AgentObservation) =>
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'agentObservation',
-        observation,
+    if (resume) {
+      await route({
+        type: 'sessionResumeRef',
+        sessionId,
+        resume: { kind: 'codex-thread', value: resume },
+        confidence: 'exact',
       })
-    const base: AgentObservation = {
-      podiumSessionId: sessionId,
-      provider: 'codex',
-      providerSessionId: null,
-      bindingVersion: 1,
-      providerTurnId: null,
-      providerPromptId: null,
-      observerGeneration: 1,
-      providerCursor: { segmentId: 'rollout-1', components: { file: 10 } },
-      providerAt: at(10),
-      receivedAt: at(11),
-      sourceEventKind: 'rollout_fold',
-      transitionKind: 'snapshot',
-      provenance: 'bootstrap',
-      inputOrigin: 'provider',
-      turnEpoch: 0,
-      priorPhase: 'unknown',
-      nextPhase: 'idle',
-      transitionId: 'snapshot-10',
-      state: runtime('idle', 10),
     }
+    return sessionId
+  }
+  let delivery = 0
+  const report = async (sessionId: SessionId, state: AgentRuntimeState, from?: MachineId) => {
+    const deliveryId = `state-${++delivery}`
+    await route({ type: 'sessionAgentState', deliveryId, sessionId, state }, from)
+    return deliveryId
+  }
+  const confirmed = (deliveryId: string) =>
+    sent.some((msg) => msg.type === 'daemonReportConfirmed' && msg.deliveryId === deliveryId)
+  const stored = async (sessionId: SessionId) =>
+    (await reg.modules.sessions.sessionById(sessionId))?.agentState
+  const stateChanges: Array<{ sessionId: SessionId; prev?: string; next: string }> = []
+  reg.bus.on('session.stateChanged', ({ sessionId, prev, next }) => {
+    stateChanges.push({ sessionId, ...(prev ? { prev: prev.phase } : {}), next: next.phase })
+  })
+  const activity: SessionId[] = []
+  reg.bus.on('issue.sessionDerived', (event) => {
+    if (event.kind === 'activity') activity.push(event.sessionId)
+  })
+  return {
+    reg,
+    store,
+    ntfy,
+    sent,
+    machineId,
+    route,
+    live,
+    report,
+    confirmed,
+    stored,
+    stateChanges,
+    activity,
+  }
+}
 
-    await observe(base)
+describe('sessionAgentState: the server stores the value it is told', () => {
+  it('stores a new state, runs each reaction once, and confirms the report', async () => {
+    const h = await harness()
+    const sessionId = await h.live()
+    const working = await h.report(sessionId, runtime('working', 1))
+    expect(h.confirmed(working)).toBe(true)
+    expect(await h.stored(sessionId)).toEqual(runtime('working', 1))
+
+    const asked = await h.report(sessionId, needsYou(2))
+    expect(h.confirmed(asked)).toBe(true)
+    const record = await h.reg.modules.sessions.sessionById(sessionId)
+    expect(record?.agentState).toEqual(needsYou(2))
+    // The daemon's working time total is stored as told.
     expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
-        (s) => s.sessionId === sessionId,
-      )?.agentState,
-    ).toMatchObject({ phase: 'idle', since: at(10) })
-    expect(effects).toEqual([])
-    await store.events.settleGroupedAppends()
-    expect(await store.events.listEventsSince(0, { kinds: ['session.phase'] })).toEqual([])
-
-    // Frozen history is cursor-equal even when re-described.
-    await observe({ ...base, transitionId: 'snapshot-again' })
-    expect(effects).toEqual([])
-
-    const working: AgentObservation = {
-      ...base,
-      provenance: 'live',
-      transitionKind: 'turn_opened',
-      sourceEventKind: 'task_started',
-      providerCursor: { segmentId: 'rollout-1', components: { file: 20 } },
-      providerAt: at(20),
-      receivedAt: at(21),
-      turnEpoch: 1,
-      priorPhase: 'idle',
-      nextPhase: 'working',
-      transitionId: 'turn-1-open',
-      state: runtime('working', 20),
-    }
-    await observe(working)
-    await observe({
-      ...working,
-      transitionKind: 'activity',
-      sourceEventKind: 'token_count',
-      providerCursor: { segmentId: 'rollout-1', components: { file: 25 } },
-      providerAt: at(25),
-      receivedAt: at(26),
-      priorPhase: 'working',
-      transitionId: 'turn-1-refresh',
-      state: runtime('working', 25),
-    })
-    expect(effects.map((event) => event.transitionId)).toEqual(['turn-1-open'])
-    const done: AgentObservation = {
-      ...working,
-      transitionKind: 'turn_terminal',
-      sourceEventKind: 'task_complete',
-      providerCursor: { segmentId: 'rollout-1', components: { file: 30 } },
-      providerAt: at(30),
-      receivedAt: at(31),
-      priorPhase: 'working',
-      nextPhase: 'idle',
-      transitionId: 'turn-1-done',
-      state: runtime('idle', 30, { idle: { kind: 'done' } }),
-    }
-    await observe(done)
-    expect(effects.map((event) => event.transitionId)).toEqual(['turn-1-open', 'turn-1-done'])
-    await store.events.settleGroupedAppends()
-    expect(
-      (await store.events.listEventsSince(0, { kinds: ['session.phase'] })).map(
-        (event) => event.payload,
-      ),
-    ).toMatchObject([
-      { phase: 'working', transitionId: 'turn-1-open', provenance: 'live' },
-      { phase: 'idle', transitionId: 'turn-1-done', provenance: 'live' },
+      (await h.store.sessions.loadSessions()).find((row) => row.id === sessionId)?.workingMsTotal,
+    ).toBe(2000)
+    // One bus event and one issue activity per change; one notice for "needs you".
+    expect(h.stateChanges.filter((c) => c.sessionId === sessionId)).toEqual([
+      { sessionId, next: 'working' },
+      { sessionId, prev: 'working', next: 'needs_user' },
     ])
-
-    // Once v1 exists, a legacy daemon frame cannot downgrade it.
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionAgentState',
-      deliveryId: 'test-agent-state',
-      sessionId,
-      state: runtime('working', 40),
-    })
-    expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
-        (s) => s.sessionId === sessionId,
-      )?.agentState,
-    ).toMatchObject({ phase: 'idle', since: at(30) })
-
-    await reg.dispose()
-    const restartedSent: ControlMessage[] = []
-    const restarted = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    expect(
-      (await restarted.modules.sessions.listSessions(undefined, 'rpc')).find(
-        (s) => s.sessionId === sessionId,
-      )?.agentState,
-    ).toMatchObject({ phase: 'idle', since: at(30) })
-    await attachHostDaemon(restarted, (msg) => restartedSent.push(msg))
-    const reattach = restartedSent.find(
-      (msg): msg is Extract<ControlMessage, { type: 'reattach' }> =>
-        msg.type === 'reattach' && msg.sessionId === sessionId,
-    )
-    expect(reattach?.observationGeneration).toBe(2)
-    expect(reattach?.observationCheckpoint).toMatchObject({
-      provider: 'codex',
-      lifecycleObservationGeneration: 1,
-      turnEpoch: 1,
-      turnState: { phase: 'idle' },
-      terminalFence: { turnEpoch: 1 },
-    })
-
-    const restartEffects: AgentObservation[] = []
-    restarted.bus.on('session.stateChanged', ({ observation }) => {
-      if (observation) restartEffects.push(observation)
-    })
-    await restarted.gateway.routeDaemonFrame(restarted.sessionStore.hostMachine!.id, {
-      type: 'agentObservation',
-      observation: {
-        ...done,
-        observerGeneration: 2,
-        provenance: 'bootstrap',
-        transitionKind: 'snapshot',
-        sourceEventKind: 'rollout_fold',
-        transitionId: 'restart-snapshot',
-      },
-    })
-    expect(restartEffects).toEqual([])
-    await store.events.settleGroupedAppends()
-    expect(await store.events.listEventsSince(0, { kinds: ['session.phase'] })).toHaveLength(2)
-
-    await restarted.dispose()
-    await store.close()
+    expect(h.activity.filter((id) => id === sessionId)).toHaveLength(2)
+    await vi.waitFor(() => expect(h.ntfy).toHaveBeenCalledTimes(1))
   })
 
-  it('routes a foreign lease advance to an explicit rejection acknowledgement', async () => {
-    const store = await openTestStore(':memory:')
-    const sent: ControlMessage[] = []
-    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    await attachHostDaemon(reg, (msg) => sent.push(msg))
-    const { sessionId } = await reg.modules.sessions.createSession({
-      agentKind: 'codex',
-      cwd: '/proj',
-    })
-    await store.observationCheckpoints.advanceGeneration(sessionId, 'codex', null)
-
-    await expect(
-      reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'agentObservation',
-        observation: {
-          podiumSessionId: sessionId,
-          provider: 'codex',
-          providerSessionId: null,
-          bindingVersion: 1,
-          providerTurnId: null,
-          providerPromptId: null,
-          observerGeneration: 1,
-          providerCursor: { segmentId: 'rollout-stale', components: { file: 10 } },
-          providerAt: at(10),
-          receivedAt: at(11),
-          sourceEventKind: 'rollout_fold',
-          transitionKind: 'snapshot',
-          provenance: 'bootstrap',
-          inputOrigin: 'provider',
-          turnEpoch: 0,
-          priorPhase: 'unknown',
-          nextPhase: 'idle',
-          transitionId: 'stale-foreign-lease',
-          state: runtime('idle', 10),
-        },
-      }),
-    ).resolves.toBeUndefined()
-    expect(sent.at(-1)).toMatchObject({
-      type: 'agentObservationAck',
-      sessionId,
-      transitionId: 'stale-foreign-lease',
-      result: 'rejected',
-      rejectionReason: 'stale_observer_generation',
-    })
-    expect(await store.observationCheckpoints.get(sessionId)).toMatchObject({
-      observationGeneration: 2,
-      checkpoint: null,
-    })
-    await reg.dispose()
-    await store.close()
+  it('confirms an equal state and changes nothing', async () => {
+    const h = await harness()
+    const sessionId = await h.live()
+    await h.report(sessionId, needsYou(2))
+    const before = h.stateChanges.length
+    const again = await h.report(sessionId, needsYou(2))
+    expect(h.confirmed(again)).toBe(true)
+    expect(h.stateChanges).toHaveLength(before)
+    expect(h.activity.filter((id) => id === sessionId)).toHaveLength(1)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(h.ntfy).toHaveBeenCalledTimes(1)
   })
 
-  it('atomically rebinds an exact native session without phase or notification effects', async () => {
-    const store = await openTestStore(':memory:')
-    const sent: ControlMessage[] = []
-    const ntfy = vi.fn()
-    const telegram = vi.fn()
-    const reg = await SessionRegistry.create(store, { ntfy, telegram }, { instanceId: 'default' })
-    await attachHostDaemon(reg, (msg) => sent.push(msg))
-    const { sessionId } = await reg.modules.sessions.createSession({
-      agentKind: 'codex',
-      cwd: '/proj',
-    })
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionResumeRef',
-      sessionId,
-      resume: { kind: 'codex-thread', value: 'thread-1' },
-      confidence: 'exact',
-    })
-    const effects: AgentObservation[] = []
-    reg.bus.on('session.stateChanged', ({ observation }) => {
-      if (observation) effects.push(observation)
-    })
-    const bootstrap: AgentObservation = {
-      podiumSessionId: sessionId,
-      provider: 'codex',
-      providerSessionId: 'thread-1',
-      bindingVersion: 1,
-      providerTurnId: null,
-      providerPromptId: null,
-      observerGeneration: 1,
-      providerCursor: { segmentId: 'rollout-1', components: { file: 10 } },
-      providerAt: at(10),
-      receivedAt: at(11),
-      sourceEventKind: 'rollout_fold',
-      transitionKind: 'snapshot',
-      provenance: 'bootstrap',
-      inputOrigin: 'provider',
-      turnEpoch: 0,
-      priorPhase: 'unknown',
-      nextPhase: 'idle',
-      transitionId: 'thread-1-bootstrap',
-      state: runtime('idle', 10),
-    }
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentObservation',
-      observation: bootstrap,
-    })
-    expect((await store.observationCheckpoints.get(sessionId))?.checkpoint).not.toBeNull()
+  it('confirms and drops a report for another machine, a hibernated or an exited session', async () => {
+    const h = await harness()
+    // Another machine reports a session that runs here.
+    const here = await h.live()
+    await h.report(here, runtime('working', 1))
+    await h.report(here, needsYou(2), asMachineId('another-machine'))
+    expect(await h.stored(here)).toEqual(runtime('working', 1))
 
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentObservationRebind',
-      sessionId,
-      provider: 'codex',
-      providerSessionId: 'thread-1',
-      observerGeneration: 1,
-      bindingVersion: 1,
-      nextProviderSessionId: 'thread-2',
-      resumeKind: 'codex-thread',
-      rebindId: 'codex-new-1',
+    const parked = await h.live('thread-parked')
+    await h.report(parked, runtime('idle', 1, { idle: { kind: 'done' } }))
+    expect(await h.reg.modules.sessions.hibernateSession({ sessionId: parked })).toEqual({
+      ok: true,
     })
-    expect(sent.at(-1)).toMatchObject({
-      type: 'agentObservationRebindAck',
-      result: 'accepted',
-      providerSessionId: 'thread-2',
-      observerGeneration: 2,
-      bindingVersion: 2,
-      checkpoint: null,
-    })
-    expect(await store.observationCheckpoints.get(sessionId)).toMatchObject({
-      providerSessionId: 'thread-2',
-      observationGeneration: 2,
-      bindingVersion: 2,
-      checkpoint: null,
-    })
-    expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
-        (s) => s.sessionId === sessionId,
-      )?.resume,
-    ).toEqual({ kind: 'codex-thread', value: 'thread-2' })
-    expect(effects).toEqual([])
-    await store.events.settleGroupedAppends()
-    expect(await store.events.listEventsSince(0, { kinds: ['session.phase'] })).toEqual([])
-    expect(ntfy).not.toHaveBeenCalled()
-    expect(telegram).not.toHaveBeenCalled()
+    const late = await h.report(parked, needsYou(3))
+    expect(h.confirmed(late)).toBe(true)
+    expect((await h.stored(parked))?.phase).toBe('idle')
 
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentObservation',
-      observation: {
-        ...bootstrap,
+    const gone = await h.live()
+    await h.report(gone, runtime('working', 1))
+    await h.route({ type: 'agentExit', sessionId: gone, code: 0 })
+    const stateAfterExit = await h.stored(gone)
+    const afterExit = await h.report(gone, needsYou(4))
+    expect(h.confirmed(afterExit)).toBe(true)
+    expect(await h.stored(gone)).toEqual(stateAfterExit)
+    expect(h.stateChanges.filter((c) => c.next === 'needs_user')).toEqual([])
+  })
+
+  it('after a backlog holds the final state and every turn event, with no late "needs you"', async () => {
+    const h = await harness()
+    const sessionId = await h.live()
+    await h.report(sessionId, runtime('working', 1))
+    // Three turns made while the link was down. While offline the daemon kept only the newest
+    // state (each turn's "needs you" was answered before the next); every turn event waited.
+    let seq = 0
+    const turn = (ev: Record<string, unknown>, second: number): RuntimeEvent =>
+      ({
+        t: 'turn',
+        ev,
+        at: at(second),
         provenance: 'live',
-        transitionKind: 'turn_opened',
-        nextPhase: 'working',
-        turnEpoch: 1,
-        transitionId: 'old-provider-turn',
-        state: runtime('working', 20),
-      },
-    })
-    expect(sent.at(-1)).toMatchObject({
-      type: 'agentObservationAck',
-      result: 'rejected',
-      rejectionReason: 'stale_observer_generation',
-      bindingVersion: 1,
-    })
-    expect(effects).toEqual([])
-
-    const thread2Bootstrap: AgentObservation = {
-      ...bootstrap,
-      providerSessionId: 'thread-2',
-      observerGeneration: 2,
-      bindingVersion: 2,
-      providerCursor: { segmentId: 'rollout-2', components: { file: 5 } },
-      transitionId: 'thread-2-bootstrap',
+        cursor: { segmentId: 'backlog', components: { seq: ++seq } },
+        observerGeneration: 1,
+        turnEpoch: ev['turnEpoch'] as number,
+      }) as RuntimeEvent
+    for (const epoch of [1, 2, 3]) {
+      await h.route({
+        type: 'runtimeEvent',
+        deliveryId: `turn-${epoch}-started`,
+        sessionId,
+        event: turn({ ev: 'started', turnEpoch: epoch, origin: 'human' }, 10 * epoch),
+      })
+      await h.route({
+        type: 'runtimeEvent',
+        deliveryId: `turn-${epoch}-completed`,
+        sessionId,
+        event: turn({ ev: 'completed', turnEpoch: epoch, verdict: 'done' }, 10 * epoch + 5),
+      })
     }
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentObservation',
-      observation: thread2Bootstrap,
-    })
-    expect(sent.at(-1)).toMatchObject({
-      type: 'agentObservationAck',
-      result: 'snapshot_applied',
-      bindingVersion: 2,
-    })
-    expect(effects).toEqual([])
-    await store.events.settleGroupedAppends()
-    expect(await store.events.listEventsSince(0, { kinds: ['session.phase'] })).toEqual([])
+    const final = runtime('idle', 35, { idle: { kind: 'done' } })
+    await h.report(sessionId, final)
 
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentObservationRebind',
-      sessionId,
-      provider: 'codex',
-      providerSessionId: 'thread-1',
-      observerGeneration: 1,
-      bindingVersion: 1,
-      nextProviderSessionId: 'thread-2',
-      resumeKind: 'codex-thread',
-      rebindId: 'codex-new-duplicate',
-    })
-    expect(sent.at(-1)).toMatchObject({
-      type: 'agentObservationRebindAck',
-      result: 'accepted',
-      providerSessionId: 'thread-2',
-      observerGeneration: 2,
-      bindingVersion: 2,
-      checkpoint: { providerSessionId: 'thread-2', lastTransitionId: 'thread-2-bootstrap' },
-    })
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentObservationRebind',
-      sessionId,
-      provider: 'codex',
-      providerSessionId: 'thread-1',
-      observerGeneration: 1,
-      bindingVersion: 1,
-      nextProviderSessionId: 'thread-3',
-      resumeKind: 'codex-thread',
-      rebindId: 'codex-new-competing',
-    })
-    expect(sent.at(-1)).toMatchObject({
-      type: 'agentObservationRebindAck',
-      result: 'rejected',
-      providerSessionId: 'thread-2',
-      rejectionReason: 'provider_binding_mismatch',
-    })
-    expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
-        (session) => session.sessionId === sessionId,
-      )?.resume,
-    ).toEqual({ kind: 'codex-thread', value: 'thread-2' })
-    expect(await store.observationCheckpoints.get(sessionId)).toMatchObject({
-      providerSessionId: 'thread-2',
-      bindingVersion: 2,
-      observationGeneration: 2,
-      checkpoint: { lastTransitionId: 'thread-2-bootstrap' },
-    })
-    const thread2Conversation = await store.conversations.registry.podiumId(
-      store.hostMachine!.id,
-      'thread-2',
-    )
-    expect(thread2Conversation).toBeDefined()
-    expect(
-      await store.conversations.registry.podiumId(store.hostMachine!.id, 'thread-3'),
-    ).toBeUndefined()
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentObservationRebind',
-      sessionId,
-      provider: 'codex',
-      providerSessionId: 'thread-2',
-      observerGeneration: 2,
-      bindingVersion: 2,
-      nextProviderSessionId: 'thread-2',
-      resumeKind: 'codex-thread',
-      rebindId: 'codex-new-same',
-    })
-    expect(sent.at(-1)).toMatchObject({
-      type: 'agentObservationRebindAck',
-      result: 'accepted',
-      providerSessionId: 'thread-2',
-      observerGeneration: 2,
-      bindingVersion: 2,
-    })
-    expect(effects).toEqual([])
-    await store.events.settleGroupedAppends()
-    expect(await store.events.listEventsSince(0, { kinds: ['session.phase'] })).toEqual([])
+    expect(await h.stored(sessionId)).toEqual(final)
+    const turns = (await h.store.events.listRuntimeEvents(sessionId)).filter((e) => e.t === 'turn')
+    expect(turns.map((e) => (e as { ev: { ev: string; turnEpoch: number } }).ev)).toEqual([
+      expect.objectContaining({ ev: 'started', turnEpoch: 1 }),
+      expect.objectContaining({ ev: 'completed', turnEpoch: 1 }),
+      expect.objectContaining({ ev: 'started', turnEpoch: 2 }),
+      expect.objectContaining({ ev: 'completed', turnEpoch: 2 }),
+      expect.objectContaining({ ev: 'started', turnEpoch: 3 }),
+      expect.objectContaining({ ev: 'completed', turnEpoch: 3 }),
+    ])
+    expect(h.stateChanges.filter((c) => c.next === 'needs_user')).toEqual([])
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(h.ntfy).not.toHaveBeenCalled()
+  })
+})
 
-    await reg.dispose()
-    const restartedSent: ControlMessage[] = []
-    const restarted = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    await attachHostDaemon(restarted, (msg) => restartedSent.push(msg))
-    expect(
-      restartedSent.find(
-        (msg): msg is Extract<ControlMessage, { type: 'reattach' }> =>
-          msg.type === 'reattach' && msg.sessionId === sessionId,
-      ),
-    ).toMatchObject({
-      observationGeneration: 3,
-      observationBindingVersion: 2,
-      observationProviderSessionId: 'thread-2',
-      observationCheckpoint: {
-        providerSessionId: 'thread-2',
-        bindingVersion: 2,
-        providerCursor: { segmentId: 'rollout-2', components: { file: 5 } },
+describe("sessionObservationCheckpoint: the server's copy for its terminal proof", () => {
+  const snapshot = (sessionId: SessionId, generation: number): AgentObservation => ({
+    podiumSessionId: sessionId,
+    provider: 'codex',
+    providerSessionId: 'thread-1',
+    bindingVersion: 1,
+    providerTurnId: 'turn-1',
+    providerPromptId: 'prompt-1',
+    observerGeneration: generation,
+    providerCursor: { segmentId: 'rollout-1', components: { file: 10 } },
+    providerAt: at(10),
+    receivedAt: at(11),
+    sourceEventKind: 'rollout_fold',
+    transitionKind: 'snapshot',
+    provenance: 'bootstrap',
+    inputOrigin: 'provider',
+    turnEpoch: 1,
+    priorPhase: 'working',
+    nextPhase: 'working',
+    transitionId: 'bootstrap-working',
+    state: runtime('working', 10),
+  })
+
+  it('stores the current observer’s checkpoint as told and drops an older generation’s', async () => {
+    const h = await harness()
+    const sessionId = await h.live('thread-1')
+    const observer = daemonObserver(
+      (machineId, message) => h.route(message, machineId),
+      h.machineId,
+      {
+        sessionId,
+        provider: 'codex',
+        providerSessionId: null,
+        bindingVersion: 1,
+        observerGeneration: 1,
       },
-    })
-    await restarted.dispose()
-    await store.close()
-  })
+    )
+    expect((await observer.observe(snapshot(sessionId, 1))).kind).toBe('snapshot_applied')
+    const lease = await h.store.observationCheckpoints.get(sessionId)
+    expect(lease?.checkpoint).toEqual(observer.checkpoint())
 
-  it('rejects a fresh rebind to a provider thread already owned by another session', async () => {
-    const store = await openTestStore(':memory:')
-    const sent: ControlMessage[] = []
-    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    await attachHostDaemon(reg, (msg) => sent.push(msg))
-    const owner = await reg.modules.sessions.createSession({ agentKind: 'codex', cwd: '/proj' })
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionResumeRef',
-      sessionId: owner.sessionId,
-      resume: { kind: 'codex-thread', value: 'thread-owned' },
-      confidence: 'exact',
-    })
-    const fresh = await reg.modules.sessions.createSession({ agentKind: 'codex', cwd: '/proj' })
-
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentObservationRebind',
-      sessionId: fresh.sessionId,
-      provider: 'codex',
-      providerSessionId: null,
-      observerGeneration: 1,
-      bindingVersion: 1,
-      nextProviderSessionId: 'thread-owned',
-      resumeKind: 'codex-thread',
-      rebindId: 'cross-session-rebind',
-    })
-
-    expect(sent.at(-1)).toMatchObject({
-      type: 'agentObservationRebindAck',
-      sessionId: fresh.sessionId,
-      result: 'rejected',
-      rejectionReason: 'provider_binding_mismatch',
-      providerSessionId: null,
-      observerGeneration: 1,
-      bindingVersion: 1,
-    })
-    expect(await store.observationCheckpoints.get(fresh.sessionId)).toMatchObject({
-      providerSessionId: null,
-      observationGeneration: 1,
-      bindingVersion: 1,
-    })
-    expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
-        (session) => session.sessionId === fresh.sessionId,
-      )?.resume,
-    ).toBeUndefined()
-    expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
-        (session) => session.sessionId === owner.sessionId,
-      )?.resume,
-    ).toEqual({ kind: 'codex-thread', value: 'thread-owned' })
-
-    // Resume/handoff launch paths pre-bind the target before the observer starts.
-    // That server-authored intent is allowed even while the source row still
-    // projects the same native id during the transfer window.
-    const explicitlyResumed = reg.modules.sessions.sessions.get(fresh.sessionId)
-    expect(explicitlyResumed).toBeDefined()
-    explicitlyResumed!.resume = { kind: 'codex-thread', value: 'thread-owned' }
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentObservationRebind',
-      sessionId: fresh.sessionId,
-      provider: 'codex',
-      providerSessionId: null,
-      observerGeneration: 1,
-      bindingVersion: 1,
-      nextProviderSessionId: 'thread-owned',
-      resumeKind: 'codex-thread',
-      rebindId: 'explicit-resume-rebind',
-    })
-    expect(sent.at(-1)).toMatchObject({
-      type: 'agentObservationRebindAck',
-      sessionId: fresh.sessionId,
-      result: 'accepted',
-      providerSessionId: 'thread-owned',
-      observerGeneration: 2,
-      bindingVersion: 2,
-    })
-
-    await reg.dispose()
-    await store.close()
-  })
-
-  it('rolls back resume and lease when conversation linking throws', async () => {
-    const store = await openTestStore(':memory:')
-    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    await attachHostDaemon(reg, vi.fn<(msg: ControlMessage) => void>())
-    const { sessionId } = await reg.modules.sessions.createSession({
-      agentKind: 'codex',
-      cwd: '/proj',
-    })
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionResumeRef',
+    // A reattach moves the lease to generation 2; a late report of generation 1 changes nothing.
+    await h.store.observationCheckpoints.advanceGeneration(sessionId, 'codex', 'thread-1')
+    const stale = observer.checkpoint()!
+    await h.route({
+      type: 'sessionObservationCheckpoint',
+      deliveryId: 'stale-checkpoint',
       sessionId,
-      resume: { kind: 'codex-thread', value: 'thread-1' },
-      confidence: 'exact',
+      provider: 'codex',
+      providerSessionId: 'thread-1',
+      bindingVersion: 1,
+      observerGeneration: 1,
+      checkpoint: {
+        ...stale,
+        providerCursor: { segmentId: 'rollout-1', components: { file: 99 } },
+        lastTransitionId: 'late',
+      },
+      outcome: 'live_transition_accepted',
     })
-    const bootstrap: AgentObservation = {
+    expect(h.confirmed('stale-checkpoint')).toBe(true)
+    const after = await h.store.observationCheckpoints.get(sessionId)
+    expect(after?.observationGeneration).toBe(2)
+    expect(after?.checkpoint).toEqual(stale)
+    expect(await h.store.observationCheckpoints.getTerminalCandidate(sessionId)).toBeNull()
+  })
+})
+
+describe('sessionProviderRebound: a replaced provider session', () => {
+  const rebound = (sessionId: SessionId, next: string, deliveryId: string) => ({
+    type: 'sessionProviderRebound',
+    deliveryId,
+    sessionId,
+    provider: 'codex',
+    priorProviderSessionId: 'thread-1',
+    nextProviderSessionId: next,
+    resumeKind: 'codex-thread',
+    bindingVersion: 2,
+    observerGeneration: 2,
+  })
+
+  async function bound(h: Awaited<ReturnType<typeof harness>>) {
+    const sessionId = await h.live('thread-1')
+    const observer = daemonObserver(
+      (machineId, message) => h.route(message, machineId),
+      h.machineId,
+      {
+        sessionId,
+        provider: 'codex',
+        providerSessionId: null,
+        bindingVersion: 1,
+        observerGeneration: 1,
+      },
+    )
+    await observer.observe({
       podiumSessionId: sessionId,
       provider: 'codex',
       providerSessionId: 'thread-1',
@@ -581,7 +337,7 @@ describe('causal session observation gate', () => {
       observerGeneration: 1,
       providerCursor: { segmentId: 'rollout-1', components: { file: 1 } },
       providerAt: at(1),
-      receivedAt: at(2),
+      receivedAt: at(1),
       sourceEventKind: 'rollout_fold',
       transitionKind: 'snapshot',
       provenance: 'bootstrap',
@@ -589,45 +345,61 @@ describe('causal session observation gate', () => {
       turnEpoch: 0,
       priorPhase: 'unknown',
       nextPhase: 'idle',
-      transitionId: 'bootstrap-1',
+      transitionId: 'snapshot-1',
       state: runtime('idle', 1),
-    }
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentObservation',
-      observation: bootstrap,
     })
-    const linkSegment = vi
-      .spyOn(store.conversations.registry, 'linkSegment')
+    return sessionId
+  }
+
+  it('sets the resume reference, links the conversation and moves the lease in one write', async () => {
+    const h = await harness()
+    const sessionId = await bound(h)
+    const changesBefore = h.stateChanges.length
+    await h.route(rebound(sessionId, 'thread-2', 'rebound-1'))
+    expect(h.confirmed('rebound-1')).toBe(true)
+    const session = h.reg.modules.sessions.sessions.get(sessionId)
+    expect(session?.resume).toEqual({ kind: 'codex-thread', value: 'thread-2' })
+    const lease = await h.store.observationCheckpoints.get(sessionId)
+    expect(lease).toMatchObject({
+      providerSessionId: 'thread-2',
+      bindingVersion: 2,
+      observationGeneration: 2,
+    })
+    // A rebind is no state change: no reaction runs.
+    expect(h.stateChanges).toHaveLength(changesBefore)
+  })
+
+  it('refuses a target another session owns, changing nothing, and confirms', async () => {
+    const h = await harness()
+    const owner = await h.live('thread-owned')
+    const sessionId = await bound(h)
+    const leaseBefore = await h.store.observationCheckpoints.get(sessionId)
+    await h.route(rebound(sessionId, 'thread-owned', 'rebound-owned'))
+    expect(h.confirmed('rebound-owned')).toBe(true)
+    expect(h.reg.modules.sessions.sessions.get(sessionId)?.resume).toEqual({
+      kind: 'codex-thread',
+      value: 'thread-1',
+    })
+    expect(h.reg.modules.sessions.sessions.get(owner)?.resume?.value).toBe('thread-owned')
+    expect(await h.store.observationCheckpoints.get(sessionId)).toEqual(leaseBefore)
+  })
+
+  it('rolls back the resume and the lease when linking the conversation throws', async () => {
+    const h = await harness()
+    const sessionId = await bound(h)
+    const leaseBefore = await h.store.observationCheckpoints.get(sessionId)
+    const link = vi
+      .spyOn(h.store.conversations.registry, 'linkSegment')
       .mockImplementation(async () => {
         throw new Error('link failed')
       })
-    await expect(
-      reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'agentObservationRebind',
-        sessionId,
-        provider: 'codex',
-        providerSessionId: 'thread-1',
-        observerGeneration: 1,
-        bindingVersion: 1,
-        nextProviderSessionId: 'thread-2',
-        resumeKind: 'codex-thread',
-        rebindId: 'rollback-rebind',
-      }),
-    ).resolves.toBeUndefined()
-    // The gateway owns handler rejections; the observable contract is rollback.
-    expect(linkSegment).toHaveBeenCalledTimes(1)
-    expect(
-      (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
-        (s) => s.sessionId === sessionId,
-      )?.resume,
-    ).toEqual({ kind: 'codex-thread', value: 'thread-1' })
-    expect(await store.observationCheckpoints.get(sessionId)).toMatchObject({
-      providerSessionId: 'thread-1',
-      bindingVersion: 1,
-      observationGeneration: 1,
-      checkpoint: { lastTransitionId: 'bootstrap-1' },
-    })
-    await reg.dispose()
-    await store.close()
+    await expect(h.route(rebound(sessionId, 'thread-2', 'rebound-fails'))).rejects.toThrow(
+      'link failed',
+    )
+    // Not confirmed: the daemon keeps the report and sends it again.
+    expect(link).toHaveBeenCalledTimes(1)
+    expect(h.confirmed('rebound-fails')).toBe(false)
+    expect(h.reg.modules.sessions.sessions.get(sessionId)?.resume?.value).toBe('thread-1')
+    expect(await h.store.observationCheckpoints.get(sessionId)).toEqual(leaseBefore)
   })
 })

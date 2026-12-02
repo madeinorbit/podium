@@ -835,9 +835,9 @@ describe('Claude causal daemon emission', () => {
         hook_event_name: 'SessionStart',
       })
       await vi.waitFor(() => {
-        expect(restartedSent.filter((message) => message.type === 'driverObservation')).toHaveLength(
-          1,
-        )
+        expect(
+          restartedSent.filter((message) => message.type === 'driverObservation'),
+        ).toHaveLength(1)
       })
       const restartBootstrap = restartedSent.find(
         (message) => message.type === 'driverObservation',
