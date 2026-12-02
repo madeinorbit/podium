@@ -1,4 +1,4 @@
-import { type AgentRuntimeState, asSessionId } from '@podium/model'
+import { type AgentRuntimeState, asMachineId, asSessionId } from '@podium/model'
 import type { SqlDatabase } from '@podium/runtime/sqlite'
 import { describe, expect, it } from 'vitest'
 import type { SessionStore } from '../../store'
@@ -30,13 +30,16 @@ function event(at: number, count: number, id = 1): PodiumEventRecord {
   }
 }
 
+const CONNECTED = asMachineId('concurrency-connected')
+const DROPPED = asMachineId('concurrency-dropped')
+
 function state(phase: AgentRuntimeState['phase']): AgentRuntimeState {
   return { phase, since: new Date(NOW).toISOString(), nativeSubagentCount: 0 }
 }
 
 interface FakeSession {
   status: Session['status']
-  awaitingRebind: boolean
+  machineId: Session['machineId']
   archived: boolean
   lastActiveAt: string
   /** Non-optional so these rows can also stand in as a `stateChanged` payload's
@@ -47,7 +50,7 @@ interface FakeSession {
 function live(phase: AgentRuntimeState['phase']): FakeSession {
   return {
     status: 'live',
-    awaitingRebind: false,
+    machineId: CONNECTED,
     archived: false,
     lastActiveAt: new Date(NOW).toISOString(),
     agentState: state(phase),
@@ -192,7 +195,10 @@ describe('AgentConcurrencyHistory against the real event log', () => {
   const eventReads = async (store: SessionStore, during: () => Promise<unknown>) => {
     const seen: { sql: string; rows: number }[] = []
     const detach = probeStatements(store as unknown as StatementProbeHolder, (observation) => {
-      if (/^\s*select\b/i.test(observation.sql) && /from\s+"?podium_events"?/i.test(observation.sql)) {
+      if (
+        /^\s*select\b/i.test(observation.sql) &&
+        /from\s+"?podium_events"?/i.test(observation.sql)
+      ) {
         seen.push({ sql: observation.sql, rows: observation.rows })
       }
     })
@@ -271,8 +277,14 @@ describe('AgentConcurrencyHistory against the real event log', () => {
     expect(first.buckets.some((bucket) => bucket.count > 0)).toBe(true)
     expect(reads.reduce((sum, read) => sum + read.rows, 0)).toBe(1)
     // …and the answer is exactly what a full re-read of the log gives.
-    const since = new Date(NOW - AGENT_CONCURRENCY_BUCKET_MS * AGENT_CONCURRENCY_BUCKETS).toISOString()
-    const full = await store.events.listKindSubjectSinceWithPrior(AGENT_CONCURRENCY_EVENT, 'fleet', since)
+    const since = new Date(
+      NOW - AGENT_CONCURRENCY_BUCKET_MS * AGENT_CONCURRENCY_BUCKETS,
+    ).toISOString()
+    const full = await store.events.listKindSubjectSinceWithPrior(
+      AGENT_CONCURRENCY_EVENT,
+      'fleet',
+      since,
+    )
     expect(second).toEqual(buildAgentConcurrencyHistory(full, NOW))
     expect(second?.buckets.at(-1)?.count).toBe(11)
     history.dispose()
@@ -292,10 +304,12 @@ describe('workingAgentCount', () => {
           { ...live('working'), archived: true },
           { ...live('working'), status: 'starting' },
           // Neither a launching process nor a dropped daemon link is confirmed
-          // current work, even if an earlier working phase is preserved.
-          { ...live('working'), awaitingRebind: true },
+          // current work, even if an earlier working phase is preserved. The link
+          // is the machine's connection (POD-7684).
+          { ...live('working'), machineId: DROPPED },
         ],
         NOW,
+        (machineId) => machineId === CONNECTED,
       ),
     ).toBe(2)
   })

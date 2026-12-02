@@ -421,6 +421,65 @@ describe('advanceGenerations', () => {
   })
 })
 
+// POD-7684: a daemon that picked a session up by itself took a generation of its own; the
+// lease copy follows it, and a generation only ever grows, in whatever order the two sides start.
+describe('raiseGenerations', () => {
+  it("only raises, and a server-ordered start counts on from the daemon's generation", async () => {
+    const store = await openTestStore(':memory:')
+    try {
+      const oc = store.observationCheckpoints
+      const s = asSessionId('raise-1')
+      await oc.advanceGeneration(s, 'codex', 'thread-raise')
+      // The daemon recovered it twice while the link was down.
+      expect(await oc.raiseGenerations([{ sessionId: s, observationGeneration: 3 }])).toEqual([s])
+      expect((await oc.get(s))?.observationGeneration).toBe(3)
+      // An older report, or the same one again, lowers nothing and writes nothing.
+      expect(await oc.raiseGenerations([{ sessionId: s, observationGeneration: 2 }])).toEqual([])
+      expect(await oc.raiseGenerations([{ sessionId: s, observationGeneration: 3 }])).toEqual([])
+      expect((await oc.get(s))?.observationGeneration).toBe(3)
+      // The server's next start takes the highest it knows plus one.
+      expect((await oc.advanceGeneration(s, 'codex', 'thread-raise')).observationGeneration).toBe(4)
+      // Then a daemon recovery again: one more.
+      await oc.raiseGenerations([{ sessionId: s, observationGeneration: 5 }])
+      expect((await oc.get(s))?.observationGeneration).toBe(5)
+      // A session without a lease is left alone.
+      expect(
+        await oc.raiseGenerations([
+          { sessionId: asSessionId('raise-none'), observationGeneration: 9 },
+        ]),
+      ).toEqual([])
+      expect(await oc.get(asSessionId('raise-none'))).toBeNull()
+    } finally {
+      await store.close()
+    }
+  })
+
+  it('leaves a proof of an older generation invalid until its own observer renews it', async () => {
+    const store = await openTestStore(':memory:')
+    try {
+      const oc = store.observationCheckpoints
+      const s = asSessionId('raise-proof')
+      await oc.advanceGeneration(s, 'codex', `thread-${s}`)
+      await oc.save(terminalCheckpoint(s))
+      const facts = terminalFactsOf(s)
+      await oc.recordTerminalCandidate(facts, at)
+      expect(await oc.confirmTerminalCandidate(facts, 1, at)).toBe('confirmed')
+      await oc.raiseGenerations([{ sessionId: s, observationGeneration: 3 }])
+      // Unconsumed: kept, but the older generation's facts no longer consume it.
+      expect((await oc.getTerminalCandidate(s))?.consumedAt).toBeNull()
+      expect(await oc.consumeTerminalCandidate(facts, at)).toBe(false)
+      const renewed = { ...facts, observerGeneration: 3 }
+      expect(await oc.renewTerminalCandidate(renewed, at)).toBe(true)
+      expect(await oc.consumeTerminalCandidate(renewed, at)).toBe(true)
+      // A spent proof goes with the next raise, as at a fence.
+      await oc.raiseGenerations([{ sessionId: s, observationGeneration: 4 }])
+      expect(await oc.getTerminalCandidate(s)).toBeNull()
+    } finally {
+      await store.close()
+    }
+  })
+})
+
 function terminalFactsOf(sessionId: SessionId): TerminalCandidateFacts {
   return {
     ...terminalFacts('a', sessionId),

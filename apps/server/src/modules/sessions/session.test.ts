@@ -764,13 +764,10 @@ describe('Session', () => {
       machineId: TEST_MACHINE,
       toDaemon: vi.fn(),
       status: 'starting',
-      awaitingRebind: true,
     })
-    expect(s.awaitingRebind).toBe(true)
     expect(s.toMeta().status).toBe('starting')
     s.markLive('claude', geo)
     expect(s.toMeta().status).toBe('live')
-    expect(s.awaitingRebind).toBe(false)
   })
 
   it('THE BIND IS A FULL STATEMENT: the copy is the daemon’s size, and a box it lost is re-driven', () => {
@@ -872,7 +869,6 @@ describe('Session', () => {
       machineId: TEST_MACHINE,
       toDaemon: vi.fn(),
       status: 'live',
-      awaitingRebind: true,
     })
 
     // The daemon keeps the total; the server neither adds to it nor keeps a higher old one.
@@ -899,7 +895,6 @@ describe('Session', () => {
       machineId: TEST_MACHINE,
       toDaemon: vi.fn(),
       status: 'live',
-      awaitingRebind: true,
     })
     s.markLive('claude', geo)
     expect(s.lastActiveAt).toBe('2026-06-10T00:00:00.000Z')

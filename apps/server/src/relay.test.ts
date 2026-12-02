@@ -165,6 +165,13 @@ const CONTINUE_IN_SHORT_FRAME = expect.stringMatching(
   /^\[podium message (msg_\S+) · from system:auto-continue · to your session\]\ncontinue\n\[end podium message \1\]$/,
 )
 
+/** The id of the held-sessions request a connect sent (POD-7684). */
+function heldRequestOf(sent: readonly ControlMessage[]): string {
+  const request = sent.find((m) => m.type === 'machineSessionsHeldRequest')
+  if (!request || request.type !== 'machineSessionsHeldRequest') throw new Error('no request')
+  return request.requestId
+}
+
 describe('SessionRegistry', () => {
   it('serves recovery reads from a query-only store without mutating durable state', async () => {
     const file = join(trackTmp('podium-recovery-only-'), 'podium.db')
@@ -4606,10 +4613,14 @@ describe('hibernation', () => {
     // the census-vs-receipt split cannot depend on a driver id (POD-6160).
     expect(reg.modules.sessions.sessions.has(sessionId)).toBe(false)
 
+    const requestId = heldRequestOf(daemon)
     daemon.length = 0
+    // The daemon's list after the connect (POD-7684): it holds none, the label still lives.
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'durableSessionCensus',
-      labels: [`podium-${sessionId}`],
+      type: 'machineSessionsHeld',
+      requestId,
+      sessions: [],
+      otherDurableLabels: [`podium-${sessionId}`],
     })
 
     expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('live')
@@ -4887,10 +4898,14 @@ describe('hibernation', () => {
       ok: true,
     })
 
+    const requestId = heldRequestOf(daemon)
     daemon.length = 0
+    // The daemon's list after the connect (POD-7684): it holds none, the label still lives.
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'durableSessionCensus',
-      labels: [`podium-${ghost}`],
+      type: 'machineSessionsHeld',
+      requestId,
+      sessions: [],
+      otherDurableLabels: [`podium-${ghost}`],
     })
 
     const byId = new Map(

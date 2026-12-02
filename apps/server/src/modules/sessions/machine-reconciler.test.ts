@@ -1,56 +1,100 @@
-import { asCredentialId, asMachineId, asSessionId, asUserId } from '@podium/model'
+/**
+ * THE SESSIONS A DAEMON HOLDS, APPLIED BY THE SERVER (POD-7684; ADR 15 D2).
+ *
+ * After a connect the daemon names every session it holds, once, and the reconciler applies
+ * that list in one pass: a listed running session is bound, a running row the list does not
+ * name is ended as lost, a recovering one is left alone, an unknown one is only logged, and the
+ * labels alive on the machine with no held session get the two census repairs. A connect itself
+ * orders nothing per session. These tests pin the promises the per-session reattach probes kept
+ * before (the probe order, the owed credential, the refusal hold), on the list.
+ */
+import { asCredentialId, asMachineId, asSessionId, asUserId, type SessionId } from '@podium/model'
 import { asCapabilityRef, asDeviceId, type MachinePrincipal } from '@podium/protocol'
-import type { ControlMessage } from '@podium/protocol/daemon'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import type {
+  ControlMessage,
+  HeldSessionEntry,
+  MachineSessionsHeldMessage,
+} from '@podium/protocol/daemon'
+import { describe, expect, it, vi } from 'vitest'
 import {
+  type HeldBind,
+  LOST_REASON,
+  MACHINE_USE_DENIED,
   type MachineReconcilerPorts,
-  REATTACH_MESSAGE_CHUNK,
-  REATTACH_PROBE_WINDOW,
   SessionMachineReconciler,
 } from './machine-reconciler'
 import { Session } from './session'
 
-const machine = asMachineId('reconnect-machine')
-const CREDENTIAL = asCredentialId('cred_00000000-0000-4000-8000-000000007591')
+const machine = asMachineId('held-machine')
+const other = asMachineId('held-other-machine')
+const CREDENTIAL = asCredentialId('cred_00000000-0000-4000-8000-000000007684')
 const principal: MachinePrincipal = {
   kind: 'machine',
   machine,
-  device: asDeviceId('reconnect-device'),
-  capability: asCapabilityRef('reconnect-capability'),
+  device: asDeviceId('held-device'),
+  capability: asCapabilityRef('held-capability'),
+}
+const REQUEST = 'request-1'
+
+type Status = 'live' | 'starting' | 'exited' | 'hibernated'
+
+function session(
+  name: string,
+  status: Status,
+  extra: { archived?: boolean; headless?: boolean; machineId?: typeof machine } = {},
+): Session {
+  const s = new Session({
+    sessionId: asSessionId(`held-${name}`),
+    ownerUserId: asUserId('held-owner'),
+    machineId: extra.machineId ?? machine,
+    durableLabel: `podium-held-${name}`,
+    agentKind: 'claude-code',
+    cwd: '/project',
+    title: name,
+    origin: { kind: 'spawn' },
+    createdAt: '2026-12-01T00:00:00.000Z',
+    lastActiveAt: '2026-12-01T00:00:00.000Z',
+    geometry: { cols: 80, rows: 24 },
+    status,
+    credentialId: CREDENTIAL,
+    ...(extra.archived ? { archived: true } : {}),
+    ...(extra.headless ? { headless: true } : {}),
+    toDaemon() {},
+  })
+  // A PTY-bound row: a census revive of it is the passive bind.
+  s.boundDriverId = 'generic-pty'
+  return s
 }
 
-afterEach(() => vi.restoreAllMocks())
+const BIND = { cmd: 'claude', cwd: '/project', agentKind: 'claude-code' } as const
 
-/**
- * `count` sessions on one machine. Survivors (the default) still run and await
- * their rebind, so each probe carries an audited refresh first; exited ones
- * probe without it (POD-7574).
- */
-function fixture(count: number, status: 'survivor' | 'exited' = 'survivor') {
-  const sessions = Array.from({ length: count }, (_, index) => {
-    const session = new Session({
-      sessionId: asSessionId(`reconnect-${index}`),
-      ownerUserId: asUserId('reconnect-owner'),
-      machineId: machine,
-      durableLabel: `podium-reconnect-${index}`,
-      agentKind: 'claude-code',
-      cwd: '/project',
-      title: 'Reconnect fixture',
-      origin: { kind: 'spawn' },
-      createdAt: '2026-11-23T00:00:00.000Z',
-      lastActiveAt: `2026-11-23T00:00:0${index}.000Z`,
-      geometry: { cols: 80, rows: 24 },
-      status: status === 'exited' ? 'exited' : 'live',
-      toDaemon() {},
-    })
-    if (status === 'survivor') session.markAwaitingRebind()
-    // A daemon binds a driver for every profiled agent; the row keeps it.
-    else session.boundDriverId = 'generic-pty'
-    return session
-  })
-  const order: string[] = []
-  let now = 0
-  vi.spyOn(performance, 'now').mockImplementation(() => now)
+function running(s: Session, extra: Partial<HeldSessionEntry> = {}): HeldSessionEntry {
+  return {
+    sessionId: s.sessionId,
+    durableLabel: s.durableLabel,
+    state: 'running',
+    bind: { ...BIND },
+    ...extra,
+  }
+}
+
+function list(
+  sessions: HeldSessionEntry[],
+  otherDurableLabels: string[] = [],
+  requestId = REQUEST,
+): MachineSessionsHeldMessage {
+  return { type: 'machineSessionsHeld', requestId, sessions, otherDurableLabels }
+}
+
+function fixture(sessions: Session[]) {
+  const sent: ControlMessage[] = []
+  const binds: HeldBind[] = []
+  const ended: Array<[SessionId, string]> = []
+  const retired: SessionId[] = []
+  const refused: SessionId[] = []
+  const generations: Array<{ sessionId: SessionId; observationGeneration: number }[]> = []
+  const sentAfter = new Set<SessionId>()
+  let open: string | undefined = REQUEST
   const ports: MachineReconcilerPorts = {
     sessions: () => sessions,
     queuedMessageCounts: async () => new Map(),
@@ -59,542 +103,306 @@ function fixture(count: number, status: 'survivor' | 'exited' = 'survivor') {
     resetPriorities() {},
     pushPriorities() {},
     parkArchivedSession: async () => {},
-    retireArchivedSurvivor: async () => {},
+    retireArchivedSurvivor: async (id) => {
+      retired.push(id)
+    },
     reattachMessage: async (s) => ({ type: 'reattach', sessionId: s.sessionId }) as ControlMessage,
-    accessRefresh: async (s) => {
-      now += 6
-      order.push(`audit:${s.sessionId}`)
-      return { type: 'sessionAccessRefresh', sessionId: s.sessionId } as ControlMessage
+    accessRefresh: async (s) =>
+      ({ type: 'sessionAccessRefresh', sessionId: s.sessionId }) as ControlMessage,
+    accessRefused: async (s) => {
+      refused.push(s.sessionId)
     },
     toMachine: (_machine, message) => {
-      if ('sessionId' in message) order.push(`${message.type}:${message.sessionId}`)
+      sent.push(message)
     },
-    viewTiers: () => new Map(),
+    sessionsHeldRequest: (_machine, requestId) => (requestId === open ? sentAfter : undefined),
+    endSessionsHeldRequest: (_machine, requestId) => {
+      if (requestId === open) open = undefined
+    },
+    applyHeldBind: async (_machine, bind) => {
+      binds.push(bind)
+    },
+    endUnheld: async (id, reason) => {
+      ended.push([id, reason])
+      // What the lifecycle's recovery-failed end does to the row.
+      const row = sessions.find((s) => s.sessionId === id)
+      if (row) row.status = 'exited'
+    },
+    raiseGenerations: async (entries) => {
+      generations.push([...entries])
+    },
+    machineAccess: async () => 'allowed',
     rebindHeadless() {},
     reestablishHeadless() {},
     markVolatileSessionDirty() {},
-    write: async () => {},
+    write: async (s, mutate) => {
+      const draft = { status: s.status, exitCode: undefined } as never as { status: Status }
+      mutate(draft as never)
+      s.status = draft.status
+    },
     broadcastSessions() {},
   }
-  return { sessions, order, ports, reconciler: new SessionMachineReconciler(ports) }
+  const reconciler = new SessionMachineReconciler(ports)
+  return {
+    ports,
+    reconciler,
+    sent,
+    binds,
+    ended,
+    retired,
+    refused,
+    generations,
+    sentAfter,
+    isOpen: () => open !== undefined,
+    reopen: () => {
+      open = REQUEST
+    },
+    kinds: () => sent.map((m) => `${m.type}:${(m as { sessionId?: string }).sessionId ?? ''}`),
+  }
 }
 
-describe('time-sliced reattach probes', () => {
-  it('lets timers run between complete probes, preserving view priority then recency', async () => {
-    const f = fixture(5)
-    f.ports.viewTiers = () =>
-      new Map([
-        [f.sessions[0]!.sessionId, 0],
-        [f.sessions[1]!.sessionId, 1],
-        [f.sessions[2]!.sessionId, 0],
-      ])
-    const timer = setTimeout(() => f.order.push('timer'), 0)
-    try {
-      await f.reconciler.onAttached(principal)
-    } finally {
-      clearTimeout(timer)
-    }
-    const probes = [2, 0, 1, 4, 3]
-    const expected = probes.flatMap((index) => {
-      const id = f.sessions[index]!.sessionId
-      return [`audit:${id}`, `sessionAccessRefresh:${id}`, `reattach:${id}`]
-    })
-    expected.splice(6, 0, 'timer')
-    expect(f.order).toEqual(expected)
-  })
-
-  it('rechecks session eligibility after a timer archives a pending survivor', async () => {
-    const f = fixture(4)
-    const last = f.sessions[0]!
-    const timer = setTimeout(() => {
-      last.archived = true
-    }, 0)
-    try {
-      await f.reconciler.onAttached(principal)
-    } finally {
-      clearTimeout(timer)
-    }
-    expect(last.archived).toBe(true)
-    expect(f.order).not.toContain(`sessionAccessRefresh:${last.sessionId}`)
-    expect(f.order).not.toContain(`reattach:${last.sessionId}`)
-    expect(f.order.filter((entry) => entry.startsWith('reattach:'))).toHaveLength(3)
-  })
-
-  it('releases every parked hold if a probe fails after yielding', async () => {
-    const f = fixture(4)
-    const held = new Map(f.sessions.map((s) => [s.sessionId, s]))
-    f.ports.sessions = () => []
-    f.ports.parkedOn = async () => f.sessions
-    f.ports.acquireMany = vi.fn(async () => held)
-    f.ports.withSession = async (id, _reason, fn) => await fn(held.get(id))
-    f.ports.release = vi.fn()
-    const error = new Error('delivery audit failed')
-    const refresh = f.ports.accessRefresh!
-    f.ports.accessRefresh = async (s, id) => {
-      if (s === f.sessions[1]) throw error
-      return await refresh(s, id)
-    }
-    const timer = setTimeout(() => f.order.push('timer'), 0)
-    try {
-      await expect(f.reconciler.onAttached(principal)).rejects.toBe(error)
-    } finally {
-      clearTimeout(timer)
-    }
-    expect(f.order).toContain('timer')
-    expect(f.order.filter((entry) => entry.startsWith('reattach:'))).toHaveLength(2)
-    expect(f.ports.acquireMany).toHaveBeenCalledWith(
-      f.sessions.map((s) => s.sessionId).reverse(),
-      'reattachProbe',
-    )
-    expect(f.ports.release).toHaveBeenCalledTimes(4)
-    for (const id of held.keys()) expect(f.ports.release).toHaveBeenCalledWith(id)
-  })
-
-  it('restores parked survivors a window at a time, never all of them at once', async () => {
-    const count = REATTACH_PROBE_WINDOW * 2 + 44
-    const f = fixture(count, 'exited')
-    const parked = new Map(f.sessions.map((s) => [s.sessionId, s]))
-    const held = new Set<string>()
-    let mostHeld = 0
-    const windows: number[] = []
-    f.ports.sessions = () => []
-    f.ports.parkedOn = async () => f.sessions
-    f.ports.acquireMany = vi.fn(async (ids: readonly Session['sessionId'][]) => {
-      windows.push(ids.length)
-      for (const id of ids) held.add(id)
-      mostHeld = Math.max(mostHeld, held.size)
-      return new Map<Session['sessionId'], Session>(ids.map((id) => [id, parked.get(id)!]))
-    })
-    f.ports.withSession = async (id, _reason, fn) =>
-      await fn(held.has(id) ? parked.get(id) : undefined)
-    f.ports.release = vi.fn((id: Session['sessionId']) => {
-      held.delete(id)
-    })
+describe('a daemon connect', () => {
+  it('orders nothing per session: no reattach, no credential, no status change', async () => {
+    const rows = [
+      session('live', 'live'),
+      session('exited', 'exited'),
+      session('parked', 'hibernated'),
+    ]
+    const f = fixture(rows)
     await f.reconciler.onAttached(principal)
-    expect(windows).toEqual([REATTACH_PROBE_WINDOW, REATTACH_PROBE_WINDOW, 44])
-    expect(mostHeld).toBe(REATTACH_PROBE_WINDOW)
-    expect(held.size).toBe(0)
-    expect(f.order.filter((entry) => entry.startsWith('reattach:'))).toHaveLength(count)
-  })
-})
-
-// POD-7574: an exited row's probe is a passive PTY reattach that almost always
-// answers reattachFailed, so its credential waits for the bind that proves it.
-describe("an exited session's credential on reattach", () => {
-  const other = asMachineId('reconnect-other-machine')
-  const sent = (order: string[]) => order.filter((entry) => !entry.startsWith('reattach:'))
-
-  it('probes without a refresh, then sends the audited refresh when the daemon binds', async () => {
-    const f = fixture(3, 'exited')
-    await f.reconciler.onAttached(principal)
-    expect(f.order).toEqual([2, 1, 0].map((index) => `reattach:${f.sessions[index]!.sessionId}`))
-    const bound = f.sessions[1]!
-    await f.reconciler.onBound(bound, machine, 'exited')
-    expect(f.order.slice(3)).toEqual([
-      `audit:${bound.sessionId}`,
-      `sessionAccessRefresh:${bound.sessionId}`,
-    ])
-    // Owed once: a second bind of the same session sends nothing more.
-    await f.reconciler.onBound(bound, machine, 'exited')
-    expect(f.order).toHaveLength(5)
+    expect(f.sent).toEqual([])
+    expect(rows.map((s) => s.status)).toEqual(['live', 'exited', 'hibernated'])
   })
 
-  // Review F1: reattachFailed names no attempt, so it must not cancel the debt.
-  it('keeps the debt across a reattachFailed, and still sends it at the bind', async () => {
-    const f = fixture(1, 'exited')
-    const session = f.sessions[0]!
-    await f.reconciler.onAttached(principal)
-    // There is no reattachFailed hook any more: whatever the daemon answered to
-    // another reattach first, the probe's own bind still finds the debt.
-    await f.reconciler.onBound(session, machine, 'exited')
-    expect(sent(f.order)).toEqual([
-      `audit:${session.sessionId}`,
-      `sessionAccessRefresh:${session.sessionId}`,
-    ])
-  })
-
-  it('keeps the debt when the refresh throws, and the bind call itself does not throw', async () => {
-    const f = fixture(1, 'exited')
-    const session = f.sessions[0]!
-    await f.reconciler.onAttached(principal)
-    const refresh = f.ports.accessRefresh!
-    f.ports.accessRefresh = async () => {
-      throw new Error('vault unavailable')
-    }
-    await expect(f.reconciler.onBound(session, machine, 'exited')).resolves.toBeUndefined()
-    expect(sent(f.order)).toEqual([])
-    // A failed send keeps the debt too.
-    f.ports.accessRefresh = refresh
-    const toMachine = f.ports.toMachine
-    f.ports.toMachine = (id, message) => {
-      if (message.type === 'sessionAccessRefresh') throw new Error('link down')
-      return toMachine(id, message)
-    }
-    await expect(f.reconciler.onBound(session, machine, 'exited')).resolves.toBeUndefined()
-    f.ports.toMachine = toMachine
-    await f.reconciler.onBound(session, machine, 'exited')
-    expect(sent(f.order)).toEqual([
-      `audit:${session.sessionId}`,
-      `audit:${session.sessionId}`,
-      `sessionAccessRefresh:${session.sessionId}`,
-    ])
-  })
-
-  it('owes nothing to a launch bind, a bind from another machine, after a detach or the next attach', async () => {
-    const f = fixture(3, 'exited')
-    await f.reconciler.onAttached(principal)
-    const [launched, foreign, detached] = f.sessions as [Session, Session, Session]
-    // A spawn, resume or census revive took the row out of exited and sent its
-    // own credential: its bind drops the debt (review F6).
-    await f.reconciler.onBound(launched, machine, 'starting')
-    await f.reconciler.onBound(launched, machine, 'exited')
-    await f.reconciler.onBound(foreign, other, 'exited')
-    expect(sent(f.order)).toEqual([])
-    // The debt on this machine still stands after the foreign bind.
-    await f.reconciler.onBound(foreign, machine, 'exited')
-    expect(sent(f.order)).toEqual([
-      `audit:${foreign.sessionId}`,
-      `sessionAccessRefresh:${foreign.sessionId}`,
-    ])
+  it('marks nothing on a detach: the row stays as the daemon last reported it', () => {
+    const s = session('live', 'live')
+    const f = fixture([s])
     f.reconciler.onDetached(principal)
-    await f.reconciler.onBound(detached, machine, 'exited')
-    expect(sent(f.order)).toHaveLength(2)
-
-    const again = fixture(1, 'exited')
-    await again.reconciler.onAttached(principal)
-    await again.reconciler.onAttached(principal)
-    expect(again.order).toEqual([
-      `reattach:${again.sessions[0]!.sessionId}`,
-      `reattach:${again.sessions[0]!.sessionId}`,
-    ])
-    again.order.length = 0
-    await again.reconciler.onBound(again.sessions[0]!, machine, 'exited')
-    expect(again.order).toEqual([
-      `audit:${again.sessions[0]!.sessionId}`,
-      `sessionAccessRefresh:${again.sessions[0]!.sessionId}`,
-    ])
-  })
-
-  it('resolves the credential at the bind, so a grant that ended meanwhile is refused', async () => {
-    const f = fixture(1, 'exited')
-    const session = f.sessions[0]!
-    await f.reconciler.onAttached(principal)
-    const refusedFor: string[] = []
-    f.ports.accessRefused = async (s, refused) => {
-      refusedFor.push(`${s.sessionId}:${refused.refused}`)
-    }
-    f.ports.accessRefresh = async (s) => {
-      f.order.push(`refused:${s.sessionId}`)
-      return { refused: 'not-yours', credentialId: null }
-    }
-    await f.reconciler.onBound(session, machine, 'exited')
-    expect(f.order).toEqual([`reattach:${session.sessionId}`, `refused:${session.sessionId}`])
-    // POD-7591: the bound process is handed on to be stopped.
-    expect(refusedFor).toEqual([`${session.sessionId}:not-yours`])
-    // Review N2: one refusal ends the debt; a later bind resolves nothing again.
-    await f.reconciler.onBound(session, machine, 'exited')
-    expect(f.order).toHaveLength(2)
-    expect(refusedFor).toHaveLength(1)
-  })
-
-  // Review N1: two binds of a still-exited row can arrive together.
-  it('sends an owed refresh once when two binds arrive together', async () => {
-    const f = fixture(1, 'exited')
-    const session = f.sessions[0]!
-    await f.reconciler.onAttached(principal)
-    const refresh = f.ports.accessRefresh!
-    let release!: () => void
-    const gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    f.ports.accessRefresh = async (s, id) => {
-      await gate
-      return await refresh(s, id)
-    }
-    const first = f.reconciler.onBound(session, machine, 'exited')
-    const second = f.reconciler.onBound(session, machine, 'exited')
-    release()
-    await Promise.all([first, second])
-    expect(sent(f.order)).toEqual([
-      `audit:${session.sessionId}`,
-      `sessionAccessRefresh:${session.sessionId}`,
-    ])
-    // A failed attempt still frees the marker: the debt can be paid by the next bind.
-    const again = fixture(1, 'exited')
-    await again.reconciler.onAttached(principal)
-    const ok = again.ports.accessRefresh!
-    again.ports.accessRefresh = async () => {
-      throw new Error('vault unavailable')
-    }
-    await again.reconciler.onBound(again.sessions[0]!, machine, 'exited')
-    again.ports.accessRefresh = ok
-    await again.reconciler.onBound(again.sessions[0]!, machine, 'exited')
-    expect(sent(again.order)).toEqual([
-      `audit:${again.sessions[0]!.sessionId}`,
-      `sessionAccessRefresh:${again.sessions[0]!.sessionId}`,
-    ])
-  })
-
-  // Review F3: the owed refresh is judged after the row went live.
-  it('holds input while the owed refresh is judged, and releases it after', async () => {
-    const f = fixture(1, 'exited')
-    const session = f.sessions[0]!
-    session.credentialId = CREDENTIAL
-    await f.reconciler.onAttached(principal)
-    f.ports.holdWhileJudged = (s) => f.order.push(`hold:${s.sessionId}`)
-    f.ports.releaseRefusalHold = (sessionId, credentialId) =>
-      f.order.push(`release:${sessionId}:${credentialId}`)
-    await f.reconciler.onBound(session, machine, 'exited')
-    expect(sent(f.order)).toEqual([
-      `hold:${session.sessionId}`,
-      `audit:${session.sessionId}`,
-      `sessionAccessRefresh:${session.sessionId}`,
-      `release:${session.sessionId}:${CREDENTIAL}`,
-    ])
-  })
-
-  it('a refusal hand-off that throws does not break the bind', async () => {
-    const f = fixture(1, 'exited')
-    await f.reconciler.onAttached(principal)
-    f.ports.accessRefresh = async () => ({ refused: 'revoked', credentialId: null })
-    f.ports.accessRefused = async () => {
-      throw new Error('interaction store down')
-    }
-    await expect(f.reconciler.onBound(f.sessions[0]!, machine, 'exited')).resolves.toBeUndefined()
-  })
-
-  // Review F2: only a proven PTY defers; everything else keeps its refresh first.
-  it('keeps the refresh before the reattach for an exited row not proven a PTY', async () => {
-    const f = fixture(6, 'exited')
-    const [server, codexKind, embedded, unknown, shell, pty] = f.sessions as [
-      Session,
-      Session,
-      Session,
-      Session,
-      Session,
-      Session,
-    ]
-    // A spawning adopt waits for the credential: it must arrive first.
-    server.boundDriverId = 'codex-app-server'
-    codexKind.boundDriverId = undefined
-    codexKind.resume = { kind: 'codex-thread', value: 'thread-1' }
-    // An embedded engine bound before the driver column: no driver, a resume
-    // kind whose harness declares no server driver.
-    embedded.boundDriverId = undefined
-    embedded.resume = { kind: 'claude-session', value: 'conversation-1' }
-    // A daemon that named no driver, and nothing else to go on.
-    unknown.boundDriverId = undefined
-    // A shell runs no harness engine.
-    const shellSession = new Session({
-      sessionId: shell.sessionId,
-      ownerUserId: asUserId('reconnect-owner'),
-      machineId: machine,
-      durableLabel: shell.durableLabel,
-      agentKind: 'shell',
-      cwd: '/project',
-      title: 'Reconnect fixture',
-      origin: { kind: 'spawn' },
-      createdAt: '2026-11-23T00:00:00.000Z',
-      lastActiveAt: shell.lastActiveAt,
-      geometry: { cols: 80, rows: 24 },
-      status: 'exited',
-      toDaemon() {},
-    })
-    f.sessions[4] = shellSession
-    // A bound terminal driver proves the PTY even with a server-family resume kind.
-    pty.resume = { kind: 'codex-thread', value: 'thread-2' }
-    await f.reconciler.onAttached(principal)
-    const refreshedFirst = (s: Session) => [
-      `audit:${s.sessionId}`,
-      `sessionAccessRefresh:${s.sessionId}`,
-      `reattach:${s.sessionId}`,
-    ]
-    expect(f.order).toEqual([
-      `reattach:${pty.sessionId}`,
-      `reattach:${shellSession.sessionId}`,
-      ...refreshedFirst(unknown),
-      ...refreshedFirst(embedded),
-      ...refreshedFirst(codexKind),
-      ...refreshedFirst(server),
-    ])
-    // Their refresh is already delivered: a bind owes nothing more.
-    await f.reconciler.onBound(server, machine, 'exited')
-    await f.reconciler.onBound(embedded, machine, 'exited')
-    expect(f.order).toHaveLength(14)
+    expect(s.status).toBe('live')
+    expect(f.sent).toEqual([])
   })
 })
 
-// POD-7574: a chunk's reattach messages are built together (one fence
-// transaction, one ownership read), and each probe still goes out on its own.
-describe('reattach messages built a chunk at a time', () => {
-  function chunked(count: number, status: 'survivor' | 'exited') {
-    const f = fixture(count, status)
-    const chunks: string[][] = []
-    f.ports.reattachMessages = async (sessions) => {
-      chunks.push(sessions.map((s) => s.sessionId))
-      f.order.push(`built:${sessions.length}`)
-      return new Map(
-        sessions.map((s) => [
-          s.sessionId,
-          { type: 'reattach', sessionId: s.sessionId } as ControlMessage,
-        ]),
-      )
-    }
-    f.ports.reattachMessage = vi.fn(f.ports.reattachMessage)
-    return { ...f, chunks }
-  }
-
-  it('builds each chunk once, in probe order, and sends every probe from it', async () => {
-    const count = REATTACH_MESSAGE_CHUNK * 2 + 3
-    const f = chunked(count, 'exited')
-    await f.reconciler.onAttached(principal)
-    expect(f.chunks.map((chunk) => chunk.length)).toEqual([
-      REATTACH_MESSAGE_CHUNK,
-      REATTACH_MESSAGE_CHUNK,
-      3,
+describe('the held list, cases a to g of one pass', () => {
+  it('applies every case once, and a second identical list changes nothing more', async () => {
+    const a = session('a', 'live')
+    const aStarting = session('a-starting', 'starting')
+    const b = session('b', 'exited')
+    const c = session('c', 'hibernated')
+    const cArchived = session('c-archived', 'hibernated', { archived: true })
+    const d = session('d', 'live')
+    const e = session('e', 'live')
+    const eHeadless = session('e-headless', 'live', { headless: true })
+    const eArchived = session('e-archived', 'live', { archived: true })
+    const g = session('g', 'hibernated')
+    const gArchived = session('g-archived', 'exited', { archived: true })
+    const foreign = session('foreign', 'live', { machineId: other })
+    const f = fixture([
+      a,
+      aStarting,
+      b,
+      c,
+      cArchived,
+      d,
+      e,
+      eHeadless,
+      eArchived,
+      g,
+      gArchived,
+      foreign,
     ])
-    const probeOrder = f.order.filter((entry) => entry.startsWith('reattach:'))
-    expect(probeOrder).toEqual(f.chunks.flat().map((id) => `reattach:${id}`))
-    expect(f.order[0]).toBe(`built:${REATTACH_MESSAGE_CHUNK}`)
-    expect(f.ports.reattachMessage).not.toHaveBeenCalled()
-  })
+    const message = list(
+      [
+        running(a, { observerGeneration: 4 }),
+        running(aStarting),
+        running(b),
+        running(c),
+        running(cArchived),
+        { sessionId: d.sessionId, durableLabel: d.durableLabel, state: 'recovering' },
+        // f. Unknown here, and another machine's row.
+        running(session('unknown', 'live')),
+        running(foreign),
+      ],
+      [g.durableLabel, gArchived.durableLabel, 'podium-held-nobody'],
+    )
+    await f.reconciler.onSessionsHeld(principal, message)
 
-  it('keeps each survivor audited refresh before its own reattach', async () => {
-    const f = chunked(3, 'survivor')
-    await f.reconciler.onAttached(principal)
-    expect(f.order).toEqual([
-      'built:3',
-      ...[2, 1, 0].flatMap((index) => {
-        const id = f.sessions[index]!.sessionId
-        return [`audit:${id}`, `sessionAccessRefresh:${id}`, `reattach:${id}`]
-      }),
+    // a, b, c: applied as their bind, the daemon's generation with it.
+    expect(f.binds.map((bind) => bind.sessionId)).toEqual([
+      a.sessionId,
+      aStarting.sessionId,
+      b.sessionId,
+      c.sessionId,
     ])
+    expect(f.binds[0]).toMatchObject({ type: 'bind', ...BIND, observerGeneration: 4 })
+    expect(f.generations).toEqual([[{ sessionId: a.sessionId, observationGeneration: 4 }]])
+    // c archived and g archived: never made live, retired again.
+    expect(f.retired.sort()).toEqual([cArchived.sessionId, gArchived.sessionId].sort())
+    expect(cArchived.status).toBe('hibernated')
+    // d: recovering, nothing. e: lost, with the reason; headless and archived rows are not judged.
+    expect(f.ended).toEqual([[e.sessionId, LOST_REASON]])
+    expect(d.status).toBe('live')
+    // g: the census revive, a passive reattach of a parked row whose host lives.
+    expect(g.status).toBe('live')
+    expect(f.kinds()).toEqual([`sessionAccessRefresh:${g.sessionId}`, `reattach:${g.sessionId}`])
+    // f: the unknown and the foreign session got nothing.
+    expect(f.kinds().some((k) => k.includes('unknown') || k.includes('foreign'))).toBe(false)
+    expect(f.isOpen()).toBe(false)
+
+    // The same list again, on a new request: no row changes, nothing more is ended.
+    const rows = [a, aStarting, b, c, cArchived, d, e, eHeadless, eArchived, g, gArchived, foreign]
+    const statuses = rows.map((s) => s.status)
+    f.reopen()
+    const before = { binds: f.binds.length }
+    await f.reconciler.onSessionsHeld(principal, message)
+    expect(rows.map((s) => s.status)).toEqual(statuses)
+    expect(f.ended).toHaveLength(1)
+    // The binds restate themselves; the real applyBind writes nothing for an unchanged one.
+    expect(f.binds.length - before.binds).toBe(4)
   })
 
-  it('builds nothing for a session that no longer qualifies, and still checks at the send', async () => {
-    const f = chunked(3, 'exited')
-    f.sessions[1]!.archived = true
-    const late = f.sessions[0]!
-    const built = f.ports.reattachMessages!
-    f.ports.reattachMessages = async (sessions, machineId) => {
-      const messages = await built(sessions, machineId)
-      // Archived after its message was built: the probe is not sent.
-      late.archived = true
-      return messages
-    }
-    await f.reconciler.onAttached(principal)
-    expect(f.chunks).toEqual([[f.sessions[2]!.sessionId, late.sessionId]])
-    expect(f.order.filter((entry) => entry.startsWith('reattach:'))).toEqual([
-      `reattach:${f.sessions[2]!.sessionId}`,
-    ])
+  it('ignores an answer to no open request, and one sent twice', async () => {
+    const e = session('e', 'live')
+    const f = fixture([e])
+    await f.reconciler.onSessionsHeld(principal, list([], [], 'stale-request'))
+    expect(f.ended).toEqual([])
+    await f.reconciler.onSessionsHeld(principal, list([]))
+    expect(f.ended).toEqual([[e.sessionId, LOST_REASON]])
+    await f.reconciler.onSessionsHeld(principal, list([]))
+    expect(f.ended).toHaveLength(1)
   })
 
-  // Review F5: one bad row fails alone; the machine's other probes go out.
-  it('skips a session the chunk built no message for, and sends the rest', async () => {
-    const f = chunked(3, 'exited')
-    const failed = f.sessions[1]!
-    const built = f.ports.reattachMessages!
-    f.ports.reattachMessages = async (sessions, machineId) => {
-      const messages = new Map(await built(sessions, machineId))
-      messages.delete(failed.sessionId)
-      return messages
-    }
-    await f.reconciler.onAttached(principal)
-    expect(f.order.filter((entry) => entry.startsWith('reattach:'))).toEqual([
-      `reattach:${f.sessions[2]!.sessionId}`,
-      `reattach:${f.sessions[0]!.sessionId}`,
-    ])
-    expect(f.ports.reattachMessage).not.toHaveBeenCalled()
+  it('does not judge a session a start or a reattach was sent to after the request', async () => {
+    const started = session('started', 'starting')
+    const resumed = session('resumed', 'live')
+    const f = fixture([started, resumed])
+    f.sentAfter.add(started.sessionId)
+    f.sentAfter.add(resumed.sessionId)
+    await f.reconciler.onSessionsHeld(principal, list([]))
+    expect(f.ended).toEqual([])
   })
 
-  it('builds a chunk one message at a time when building it together throws', async () => {
-    const f = chunked(3, 'exited')
-    f.ports.reattachMessages = async () => {
-      throw new Error('fence transaction failed')
-    }
-    await f.reconciler.onAttached(principal)
-    expect(f.order.filter((entry) => entry.startsWith('reattach:'))).toHaveLength(3)
-    expect(f.ports.reattachMessage).toHaveBeenCalledTimes(3)
-  })
-})
-
-// POD-7591: a survivor whose refresh is refused still has its reattach sent, so
-// the daemon binds what survives; the refusal is handed on at that bind.
-describe('a refused refresh for a process that may still run', () => {
-  function refusing(count: number) {
-    const f = fixture(count)
-    const handed: string[] = []
-    const held: string[] = []
-    f.ports.accessRefresh = async (s) => {
-      f.order.push(`refused:${s.sessionId}`)
-      return { refused: 'machine-not-allowed', credentialId: CREDENTIAL }
-    }
-    f.ports.accessRefused = async (s, refused) => {
-      handed.push(`${s.sessionId}:${refused.refused}`)
-    }
-    // Review F3: held from the probe, before any reattach goes out.
-    f.ports.holdOnRefusal = (s) => {
-      held.push(`hold:${s.sessionId}`)
-      f.order.push(`hold:${s.sessionId}`)
-    }
-    f.ports.releaseRefusalHold = (sessionId) => {
-      held.push(`release:${sessionId}`)
-    }
-    return { ...f, handed, held }
-  }
-
-  it('sends the reattach without a credential and hands the refusal on at the bind', async () => {
-    const f = refusing(1)
-    const survivor = f.sessions[0]!
-    await f.reconciler.onAttached(principal)
-    expect(f.order).toEqual([
-      `refused:${survivor.sessionId}`,
-      `hold:${survivor.sessionId}`,
+  it('orders a reattach, not an end, for a running row whose label lives but is not held', async () => {
+    const survivor = session('survivor', 'live')
+    const f = fixture([survivor])
+    await f.reconciler.onSessionsHeld(principal, list([], [survivor.durableLabel]))
+    expect(f.ended).toEqual([])
+    expect(f.kinds()).toEqual([
+      `sessionAccessRefresh:${survivor.sessionId}`,
       `reattach:${survivor.sessionId}`,
     ])
-    expect(f.handed).toEqual([])
-    await f.reconciler.onBound(survivor, machine, 'live')
-    expect(f.handed).toEqual([`${survivor.sessionId}:machine-not-allowed`])
-    // Once: the next bind hands nothing on and resolves nothing.
-    await f.reconciler.onBound(survivor, machine, 'live')
-    expect(f.handed).toHaveLength(1)
-    expect(f.order).toHaveLength(3)
   })
 
-  it('drops the refusal for a launch bind, another machine, and after a detach', async () => {
-    const f = refusing(3)
-    await f.reconciler.onAttached(principal)
-    const [launched, foreign, detached] = f.sessions as [Session, Session, Session]
-    // The row was taken out of its probed status by a launch, which judged its own credential.
-    await f.reconciler.onBound(launched, machine, 'starting')
-    await f.reconciler.onBound(launched, machine, 'live')
-    await f.reconciler.onBound(foreign, asMachineId('reconnect-other-machine'), 'live')
-    f.reconciler.onDetached(principal)
-    await f.reconciler.onBound(detached, machine, 'live')
-    expect(f.handed).toEqual([])
-    // Every hold the probe set is released again: the launch bind, and the detach
-    // for the other two (the foreign bind leaves its entry to the detach).
-    expect(f.held.filter((entry) => entry.startsWith('release:')).sort()).toEqual(
-      [launched, foreign, detached].map((s) => `release:${s.sessionId}`).sort(),
-    )
+  it('goes on past a session whose step fails', async () => {
+    const first = session('first', 'live')
+    const second = session('second', 'live')
+    const f = fixture([first, second])
+    f.ports.endUnheld = vi.fn(async (id: SessionId) => {
+      if (id === first.sessionId) throw new Error('write failed')
+      f.ended.push([id, LOST_REASON])
+    })
+    await f.reconciler.onSessionsHeld(principal, list([]))
+    expect(f.ended).toEqual([[second.sessionId, LOST_REASON]])
+    expect(f.isOpen()).toBe(false)
   })
 
-  it('hands on a refusal from the census revive at the revived process bind', async () => {
-    const f = refusing(1)
-    const parked = f.sessions[0]!
-    parked.status = 'exited'
-    parked.awaitingRebind = false
-    parked.boundDriverId = 'generic-pty'
-    f.ports.write = async (s, mutate) => {
-      mutate(s as never)
+  it('yields to timers between sessions (time-budgeted)', async () => {
+    const rows = Array.from({ length: 6 }, (_, i) => session(`slice-${i}`, 'live'))
+    const f = fixture(rows)
+    let now = 0
+    const spy = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const order: string[] = []
+    f.ports.endUnheld = async (id) => {
+      now += 20
+      order.push(id)
     }
-    await f.reconciler.reviveParkedButAlive(parked, machine, 'census', { measuredPtyHost: true })
-    expect(f.order).toEqual([
-      `refused:${parked.sessionId}`,
-      `hold:${parked.sessionId}`,
-      `reattach:${parked.sessionId}`,
+    const timer = setTimeout(() => order.push('timer'), 0)
+    try {
+      await f.reconciler.onSessionsHeld(principal, list([]))
+    } finally {
+      clearTimeout(timer)
+      spy.mockRestore()
+    }
+    expect(order).toContain('timer')
+    expect(order.indexOf('timer')).toBeLessThan(order.length - 1)
+    expect(order.filter((entry) => entry !== 'timer')).toHaveLength(6)
+  })
+})
+
+describe("the machine's use, read once per pass", () => {
+  it('ends every listed running row with the refusal and orders no stop', async () => {
+    const a = session('a', 'live')
+    const b = session('b', 'starting')
+    const f = fixture([a, b])
+    const access = vi.fn(async () => 'denied' as const)
+    f.ports.machineAccess = access
+    await f.reconciler.onSessionsHeld(
+      principal,
+      list([running(a), running(b, { needsAccess: true })]),
+    )
+    expect(access).toHaveBeenCalledTimes(1)
+    expect(f.binds).toEqual([])
+    expect(f.ended).toEqual([
+      [a.sessionId, MACHINE_USE_DENIED],
+      [b.sessionId, MACHINE_USE_DENIED],
     ])
-    await f.reconciler.onBound(parked, machine, 'live')
-    expect(f.handed).toEqual([`${parked.sessionId}:machine-not-allowed`])
+    expect(f.sent).toEqual([])
+  })
+})
+
+describe('a held session that needs its credential', () => {
+  it('gets it once inside the pass, after its bind', async () => {
+    const a = session('a', 'live')
+    const r = session('r', 'live')
+    const f = fixture([a, r])
+    await f.reconciler.onSessionsHeld(
+      principal,
+      list([
+        running(a, { needsAccess: true }),
+        {
+          sessionId: r.sessionId,
+          durableLabel: r.durableLabel,
+          state: 'recovering',
+          needsAccess: true,
+        },
+      ]),
+    )
+    expect(f.kinds()).toEqual([
+      `sessionAccessRefresh:${a.sessionId}`,
+      `sessionAccessRefresh:${r.sessionId}`,
+    ])
+    expect(f.binds.map((bind) => bind.sessionId)).toEqual([a.sessionId])
+  })
+
+  it('acts on a refusal at once and sends nothing', async () => {
+    const a = session('a', 'live')
+    const f = fixture([a])
+    f.ports.accessRefresh = async () => ({ refused: 'revoked', credentialId: CREDENTIAL })
+    await f.reconciler.onSessionsHeld(principal, list([running(a, { needsAccess: true })]))
+    expect(f.refused).toEqual([a.sessionId])
+    expect(f.sent).toEqual([])
+  })
+
+  it('repairs a dropped send from the next list, with nothing owed in memory', async () => {
+    const a = session('a', 'live')
+    const f = fixture([a])
+    let drop = true
+    const sends: string[] = []
+    f.ports.toMachine = (_machine, message) => {
+      if (drop) {
+        drop = false
+        throw new Error('socket closed')
+      }
+      sends.push(message.type)
+    }
+    await f.reconciler.onSessionsHeld(principal, list([running(a, { needsAccess: true })]))
+    expect(sends).toEqual([])
+    // A new reconciler: the server process restarted; the next connect lists the need again.
+    const again = new SessionMachineReconciler({
+      ...f.ports,
+      sessionsHeldRequest: () => new Set(),
+    })
+    await again.onSessionsHeld(principal, list([running(a, { needsAccess: true })]))
+    expect(sends).toEqual(['sessionAccessRefresh'])
   })
 })

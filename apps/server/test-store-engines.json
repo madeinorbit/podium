@@ -287,6 +287,7 @@
     "apps/server/src/modules/sessions/session-requested-model.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/session-state/draft-replay.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/session.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/modules/sessions/sessions-held.test.ts": "The held-sessions list pass and the durable end report read and write session rows and observer leases; both engines must apply them alike (POD-7684).",
     "apps/server/src/modules/sessions/terminal-mount.query-replies.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/terminal-pictures.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/terminal-reopen.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

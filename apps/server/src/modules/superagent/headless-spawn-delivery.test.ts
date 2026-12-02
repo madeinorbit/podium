@@ -434,7 +434,8 @@ describe('superagent first turn past the binding gate (POD-4827)', () => {
         throw new Error('no headed probe expected for live headless rows')
       },
       toMachine: (_mid, msg) => void directSends.push(msg),
-      viewTiers: () => new Map(),
+      applyHeldBind: async () => {},
+      endUnheld: async () => {},
       rebindHeadless: (s) => {
         rebound.push(s.sessionId)
         plane.rebindHeadless(s)

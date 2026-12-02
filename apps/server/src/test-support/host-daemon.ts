@@ -27,6 +27,7 @@
 
 import { firstAdminMemberId, type MachineId } from '@podium/model'
 import { CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS } from '@podium/protocol'
+import { CAP_MACHINE_SESSIONS_HELD_V1 } from '@podium/protocol/daemon'
 import { type DaemonLink, IN_PROCESS_DAEMON_LINK } from '../gateway/daemon-link-kind'
 import type { ControlSend, DaemonControlPeer } from '../gateway/daemon-ports'
 import type { SessionRegistry } from '../relay'
@@ -53,8 +54,9 @@ export async function attachHostDaemon(
     repos?: readonly string[]
     confirmRetirement?: boolean
     /** What this daemon negotiated. Default: a daemon of this build, which
-     *  takes a session's credential (`CAP_SESSION_ACCESS`) and checks a root
-     *  against its repository (`CAP_REPO_ROOT_CHECK`). `[]`: an older one. */
+     *  takes a session's credential (`CAP_SESSION_ACCESS`), checks a root
+     *  against its repository (`CAP_REPO_ROOT_CHECK`) and lists the sessions it
+     *  holds (`CAP_MACHINE_SESSIONS_HELD_V1`). `[]`: an older one. */
     caps?: readonly string[]
     /** How the server judged its connection. Default: never leaves the computer. */
     link?: DaemonLink
@@ -73,7 +75,7 @@ export async function attachHostDaemon(
   await registry.gateway.attachDaemon(
     machineId,
     peer,
-    opts.caps ?? [CAP_SESSION_ACCESS, CAP_REPO_ROOT_CHECK],
+    opts.caps ?? [CAP_SESSION_ACCESS, CAP_REPO_ROOT_CHECK, CAP_MACHINE_SESSIONS_HELD_V1],
   )
 }
 

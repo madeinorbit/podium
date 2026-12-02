@@ -1,0 +1,458 @@
+/**
+ * THE SESSIONS THIS DAEMON HOLDS (POD-7684; ADR 15 D2, D4, D5), on a real daemon database.
+ *
+ * A "restart" here is a second connection to the same database directory and a new
+ * `HeldSessions` over it, as a daemon process that started again would build. The recovery
+ * itself (`recoverHeldSession`: the binding transition, the durable host, the engine adopt) is
+ * stood in for by a function that records what it was asked and answers as the session would.
+ */
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { asSessionId, type SessionId } from '@podium/model'
+import type { DaemonMessage } from '@podium/protocol/daemon'
+import { acquireStateRootLock, type InstanceGuardHandle } from '@podium/runtime/instance-guard'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AgentStateReports } from '../agent-state'
+import { type AccessMarker, SessionAccessStore } from '../control/access'
+import {
+  type DaemonDatabase,
+  type HeldSessionStore,
+  openDaemonDatabase,
+  openHeldSessionStore,
+  openObservationCheckpointStore,
+  openReportStore,
+  type ReportStore,
+  SESSION_ENDED,
+} from '../db'
+import type { ReattachControl, SpawnControl } from '../session-observers'
+import { HeldSessions, RECOVERING_AFTER_RESTART, WAITING_FOR_ACCESS } from '.'
+
+const cleanups: (() => void)[] = []
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup()
+})
+
+let guard: InstanceGuardHandle | undefined
+function heldGuard(): InstanceGuardHandle {
+  guard ??= acquireStateRootLock({
+    stateDir: mkdtempSync(join(tmpdir(), 'daemon-held-state-')),
+    instanceUuid: randomUUID(),
+  })
+  return guard
+}
+
+function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'daemon-held-'))
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+const AGENT = asSessionId('held-agent')
+const SHELL = asSessionId('held-shell')
+const ENGINE = asSessionId('held-engine')
+const label = (id: string) => `podium-${id}`
+
+interface Daemon {
+  db: DaemonDatabase
+  reports: ReportStore
+  store: HeldSessionStore
+  checkpoints: ReturnType<typeof openObservationCheckpointStore>
+  access: SessionAccessStore
+  markers: Map<string, AccessMarker>
+  held: HeldSessions
+  sent: DaemonMessage[]
+  recovered: ReattachControl[]
+  linked: { up: boolean }
+}
+
+/**
+ * One daemon process over `dir`. `recover` answers each recovery; by default it binds, as a
+ * session whose process survived does.
+ */
+function daemon(
+  dir: string,
+  opts: {
+    linked?: boolean
+    markers?: Map<string, AccessMarker>
+    labels?: string[]
+    bindings?: string[]
+    alive?: (id: SessionId) => boolean
+    recover?: (d: Daemon, msg: ReattachControl) => Promise<void>
+    reports?: (reports: ReportStore) => ReportStore
+  } = {},
+): Daemon {
+  const db = openDaemonDatabase({ dir, guard: heldGuard() })
+  cleanups.push(() => db.close())
+  const raw = openReportStore(db)
+  const reports = opts.reports ? opts.reports(raw) : raw
+  const store = openHeldSessionStore(db, reports)
+  const checkpoints = openObservationCheckpointStore(db, raw)
+  const markers = opts.markers ?? new Map<string, AccessMarker>()
+  const sent: DaemonMessage[] = []
+  const linked = { up: opts.linked ?? false }
+  const d = {
+    db,
+    reports: raw,
+    store,
+    checkpoints,
+    markers,
+    sent,
+    recovered: [] as ReattachControl[],
+    linked,
+  } as unknown as Daemon
+  d.access = new SessionAccessStore({
+    markers: {
+      read: (id) => markers.get(id),
+      write: (entry) => markers.set(entry.sessionId, entry),
+      clear: (id) => markers.delete(id),
+    },
+    onAwaiting: (id) => d.held.awaitingAccess(id),
+  })
+  const send = (message: DaemonMessage) => {
+    if (linked.up) sent.push(message)
+  }
+  const ended = new AgentStateReports({
+    reports: raw,
+    types: [SESSION_ENDED],
+    send,
+    linked: () => linked.up,
+  })
+  cleanups.push(() => ended.close())
+  const recover = opts.recover ?? bindOnRecover
+  d.held = new HeldSessions({
+    store,
+    reports: ended,
+    checkpoints,
+    bindingGeneration: async () => undefined,
+    durableLabels: async () => opts.labels ?? [],
+    boundSessionIds: async () => opts.bindings ?? [],
+    alive: async (id) => opts.alive?.(id) ?? false,
+    labelFor: (id) => label(id),
+    access: d.access,
+    recover: async (msg) => {
+      d.recovered.push(msg)
+      await recover(d, msg)
+    },
+    send,
+  })
+  return d
+}
+
+/** The frame sink's last step: what the held sessions make of an outbound frame. */
+function emit(d: Daemon, message: DaemonMessage): void {
+  const out = d.held.intercept(message)
+  if (out && d.linked.up) d.sent.push(out)
+}
+
+function bindFrame(sessionId: SessionId, extra: Record<string, unknown> = {}): DaemonMessage {
+  return {
+    type: 'bind',
+    sessionId,
+    cmd: 'podium-host attach',
+    cwd: '/w',
+    agentKind: 'claude-code',
+    geometry: { cols: 100, rows: 30 },
+    ...extra,
+  } as DaemonMessage
+}
+
+/** A recovered session whose process survived: it binds under the recovery's generation. */
+async function bindOnRecover(d: Daemon, msg: ReattachControl): Promise<void> {
+  emit(d, bindFrame(msg.sessionId, { observerGeneration: msg.observationGeneration }))
+}
+
+/** A recovery whose durable host is gone. */
+async function goneOnRecover(d: Daemon, msg: ReattachControl): Promise<void> {
+  emit(d, { type: 'reattachFailed', sessionId: msg.sessionId, reason: 'the durable host is gone' })
+}
+
+function spawn(sessionId: SessionId, extra: Record<string, unknown> = {}): SpawnControl {
+  return {
+    type: 'spawn',
+    sessionId,
+    durableLabel: label(sessionId),
+    agentKind: 'claude-code',
+    cwd: '/w',
+    geometry: { cols: 100, rows: 30 },
+    ...extra,
+  } as unknown as SpawnControl
+}
+
+const endReports = (d: Daemon) =>
+  d.reports.listOf([SESSION_ENDED]).map((report) => JSON.parse(report.body))
+
+/** Three sessions held and running: a terminal agent, a shell and a journalled engine. */
+function threeRunning(dir: string): void {
+  const d = daemon(dir, { linked: true })
+  d.held.holdSpawn(spawn(AGENT, { observationGeneration: 3 }))
+  emit(d, bindFrame(AGENT, { observerGeneration: 3 }))
+  d.checkpoints.fence({
+    sessionId: AGENT,
+    provider: 'claude-code',
+    providerSessionId: 'provider-agent',
+    bindingVersion: 2,
+    observerGeneration: 3,
+    checkpoint: null,
+  })
+  d.held.holdSpawn(spawn(SHELL, { agentKind: 'shell' }))
+  emit(d, bindFrame(SHELL, { agentKind: 'shell', cmd: 'bash' }))
+  d.held.holdSpawn(
+    spawn(ENGINE, {
+      agentKind: 'codex',
+      requestedDriverId: 'codex-app-server',
+      resume: { kind: 'codex-thread', value: 'thread-1' },
+      observationGeneration: 7,
+    }),
+  )
+  emit(
+    d,
+    bindFrame(ENGINE, { agentKind: 'codex', driverId: 'codex-app-server', observerGeneration: 7 }),
+  )
+}
+
+describe('a daemon restart with no link', () => {
+  it('recovers a terminal agent, a shell and a journalled engine under higher generations, and sends nothing', async () => {
+    const dir = tempDir()
+    threeRunning(dir)
+    const d = daemon(dir, { linked: false })
+    await d.held.recoverAll()
+
+    expect(d.recovered.map((msg) => msg.sessionId).sort()).toEqual([AGENT, ENGINE, SHELL].sort())
+    const by = new Map(d.recovered.map((msg) => [msg.sessionId, msg]))
+    // The observer continues from its stored lease, one generation on.
+    expect(by.get(AGENT)).toMatchObject({
+      type: 'reattach',
+      durableLabel: label(AGENT),
+      cwd: '/w',
+      observationGeneration: 4,
+      observationBindingVersion: 2,
+      observationProviderSessionId: 'provider-agent',
+    })
+    expect(by.get(SHELL)?.observationGeneration).toBe(1)
+    // The engine is adopted under the driver it bound, from its own resume reference.
+    expect(by.get(ENGINE)).toMatchObject({
+      agentKind: 'codex',
+      requestedDriverId: 'codex-app-server',
+      resume: { kind: 'codex-thread', value: 'thread-1' },
+      observationGeneration: 8,
+    })
+    expect(d.sent).toEqual([])
+    expect(d.store.list().map((row) => [row.sessionId, row.state, row.observerGeneration])).toEqual(
+      expect.arrayContaining([
+        [AGENT, 'running', 4],
+        [SHELL, 'running', 1],
+        [ENGINE, 'running', 8],
+      ]),
+    )
+  })
+
+  it('takes the most recently active first', async () => {
+    const dir = tempDir()
+    const first = daemon(dir)
+    let now = 0
+    const store = openHeldSessionStore(first.db, first.reports, { now: () => now })
+    for (const id of [SHELL, AGENT, ENGINE]) {
+      now += 10
+      store.hold({
+        sessionId: id,
+        durableLabel: label(id),
+        agentKind: 'shell',
+        cwd: '/w',
+        state: 'starting',
+      })
+    }
+    const d = daemon(dir)
+    await d.held.recoverAll()
+    expect(d.recovered.map((msg) => msg.sessionId)).toEqual([ENGINE, AGENT, SHELL])
+  })
+})
+
+describe('a link that drops and returns while the daemon runs', () => {
+  it('recovers nothing again, and the list names the same sessions as running', async () => {
+    const dir = tempDir()
+    threeRunning(dir)
+    const d = daemon(dir, { linked: true })
+    // No recoverAll: only a daemon start runs it.
+    d.linked.up = false
+    d.linked.up = true
+    const list = await d.held.list('request-1')
+    expect(d.recovered).toEqual([])
+    expect(list.requestId).toBe('request-1')
+    expect(list.sessions.map((entry) => [entry.sessionId, entry.state]).sort()).toEqual(
+      [
+        [AGENT, 'running'],
+        [ENGINE, 'running'],
+        [SHELL, 'running'],
+      ].sort(),
+    )
+    const agent = list.sessions.find((entry) => entry.sessionId === AGENT)
+    expect(agent).toMatchObject({
+      observerGeneration: 3,
+      bind: { cmd: 'podium-host attach', cwd: '/w', agentKind: 'claude-code' },
+    })
+    // The answer goes out off the connect path, once.
+    d.held.answer('request-2')
+    await vi.waitFor(() => expect(d.sent.map((m) => m.type)).toEqual(['machineSessionsHeld']))
+  })
+})
+
+describe('a kill of the daemon around a start and around an exit', () => {
+  it('a start held before its launch is judged again after the restart, and its end reported once', async () => {
+    const dir = tempDir()
+    daemon(dir).held.holdSpawn(spawn(AGENT))
+    // The daemon died before anything was launched; the durable host has nothing.
+    const d = daemon(dir, { recover: goneOnRecover })
+    await d.held.recoverAll()
+    expect(d.store.list()).toEqual([])
+    expect(endReports(d)).toEqual([
+      expect.objectContaining({
+        type: 'sessionEnded',
+        sessionId: AGENT,
+        end: { kind: 'recovery-failed', reason: 'the durable host is gone' },
+      }),
+    ])
+    // Another restart: nothing is held, nothing is reported again.
+    const again = daemon(dir, { recover: goneOnRecover })
+    await again.held.recoverAll()
+    expect(again.recovered).toEqual([])
+    expect(endReports(again)).toHaveLength(1)
+  })
+
+  it('an exit whose report did not commit leaves the row, and the restart ends it once', async () => {
+    const dir = tempDir()
+    threeRunning(dir)
+    // The daemon dies inside the exit's transaction, between the row's removal and its report.
+    const dying = daemon(dir, {
+      linked: true,
+      reports: (reports) =>
+        ({
+          ...reports,
+          transaction: reports.transaction.bind(reports),
+          enqueueDurable: () => {
+            throw new Error('killed')
+          },
+        }) as ReportStore,
+    })
+    emit(dying, { type: 'agentExit', sessionId: SHELL, code: 0 })
+    expect(dying.store.read(SHELL)?.state).toBe('running')
+    expect(endReports(dying)).toEqual([])
+
+    // After the restart the durable host has no shell any more.
+    const d = daemon(dir, {
+      recover: (daemon, msg) =>
+        msg.sessionId === SHELL ? goneOnRecover(daemon, msg) : bindOnRecover(daemon, msg),
+    })
+    await d.held.recoverAll()
+    expect(d.store.read(SHELL)).toBeUndefined()
+    expect(endReports(d).map((report) => report.sessionId)).toEqual([SHELL])
+  })
+
+  it('an exit that committed is reported exactly once, however often its frame comes', () => {
+    const dir = tempDir()
+    threeRunning(dir)
+    const d = daemon(dir, { linked: false })
+    emit(d, { type: 'agentExit', sessionId: SHELL, code: 3 })
+    emit(d, { type: 'agentExit', sessionId: SHELL, code: 3 })
+    expect(d.store.read(SHELL)).toBeUndefined()
+    const after = daemon(dir)
+    expect(endReports(after)).toEqual([
+      expect.objectContaining({ sessionId: SHELL, end: { kind: 'exited', code: 3 } }),
+    ])
+  })
+
+  it('sends the waiting end reports when the link comes up, and drops each on its confirmation', () => {
+    const dir = tempDir()
+    threeRunning(dir)
+    const d = daemon(dir, { linked: false })
+    emit(d, { type: 'agentExit', sessionId: SHELL, code: 0 })
+    expect(d.sent).toEqual([])
+    d.linked.up = true
+    const ended = (d.held as unknown as { deps: { reports: AgentStateReports } }).deps.reports
+    ended.linkUp()
+    const report = d.sent.find((m) => m.type === 'sessionEnded') as { deliveryId: string }
+    expect(report).toBeDefined()
+    expect(d.held.ownsReport(SESSION_ENDED)).toBe(true)
+    d.held.onReportConfirmed({
+      type: 'daemonReportConfirmed',
+      deliveryId: report.deliveryId,
+      reportType: SESSION_ENDED,
+    })
+    expect(endReports(d)).toEqual([])
+  })
+})
+
+describe('a recovery that must start a process without its credential', () => {
+  it('waits in recovering, starts nothing, and continues when the credential arrives', async () => {
+    const dir = tempDir()
+    threeRunning(dir)
+    const markers = new Map<string, AccessMarker>([
+      [ENGINE, { sessionId: ENGINE, credentialId: 'cred-1', delivery: 'env', agentKind: 'codex' }],
+    ])
+    const started: string[] = []
+    const d = daemon(dir, {
+      markers,
+      recover: async (daemon, msg) => {
+        if (msg.sessionId === ENGINE) {
+          // The engine's adopt starts a fresh app server: it needs the credential first.
+          await daemon.access.awaitAccess(msg.sessionId)
+          started.push(msg.sessionId)
+        }
+        await bindOnRecover(daemon, msg)
+      },
+    })
+    const recovering = d.held.recoverAll()
+    await vi.waitFor(() => expect(d.access.awaitingAccess(ENGINE)).toBe(true))
+    expect(started).toEqual([])
+    expect(d.store.read(ENGINE)).toMatchObject({ state: 'recovering', reason: WAITING_FOR_ACCESS })
+    const list = await d.held.list('request-1')
+    expect(list.sessions.find((entry) => entry.sessionId === ENGINE)).toMatchObject({
+      state: 'recovering',
+      needsAccess: true,
+    })
+    // No time limit: still waiting well past the bounded wait of a normal start.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(started).toEqual([])
+
+    d.access.remember(ENGINE, {
+      credentialId: 'cred-1',
+      delivery: { kind: 'env', variable: 'OPENAI_API_KEY', secret: 'secret' },
+    })
+    await recovering
+    expect(started).toEqual([ENGINE])
+    expect(d.store.read(ENGINE)?.state).toBe('running')
+    expect((await d.held.list('request-2')).sessions.some((entry) => entry.needsAccess)).toBe(false)
+  })
+
+  it('marks every held session recovering before any recovery runs', async () => {
+    const dir = tempDir()
+    threeRunning(dir)
+    const states: string[] = []
+    const d = daemon(dir, {
+      recover: async (daemon, msg) => {
+        states.push(
+          `${daemon.store.read(msg.sessionId)?.state}:${daemon.store.read(msg.sessionId)?.reason}`,
+        )
+      },
+    })
+    await d.held.recoverAll()
+    expect(new Set(states)).toEqual(new Set([`recovering:${RECOVERING_AFTER_RESTART}`]))
+  })
+})
+
+describe('the labels alive here that belong to no held session', () => {
+  it('lists a durable label and a live binding the daemon does not hold', async () => {
+    const dir = tempDir()
+    threeRunning(dir)
+    const stray = asSessionId('held-stray')
+    const dead = asSessionId('held-dead')
+    const d = daemon(dir, {
+      labels: [label(AGENT), 'podium-nobody'],
+      bindings: [AGENT, stray, dead],
+      alive: (id) => id === stray,
+    })
+    const list = await d.held.list('request-1')
+    expect(list.otherDurableLabels.sort()).toEqual(['podium-nobody', label(stray)].sort())
+  })
+})

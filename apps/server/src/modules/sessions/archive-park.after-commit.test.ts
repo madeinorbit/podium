@@ -31,6 +31,13 @@ afterEach(async () => {
   for (const r of registries.splice(0)) await r.dispose()
 })
 
+/** The id of the held-sessions request the connect sent (POD-7684). */
+function heldRequest(daemon: readonly ControlMessage[]): string {
+  const request = daemon.find((m) => m.type === 'machineSessionsHeldRequest')
+  if (!request || request.type !== 'machineSessionsHeldRequest') throw new Error('no request')
+  return request.requestId
+}
+
 async function makeRegistry(): Promise<{ reg: SessionRegistry; daemon: ControlMessage[] }> {
   const store = await openTestStore(':memory:')
   await store.machines.upsertMachine({
@@ -160,7 +167,7 @@ describe('archive park runs its stop after the commit (POD-6349)', () => {
     expect(await meta(reg, sessionId)).toMatchObject({ archived: true, status: 'hibernated' })
   })
 
-  it('the durable census retires an archived parked row whose process still runs', async () => {
+  it('the held list retires an archived parked row whose process still runs', async () => {
     const { reg, daemon } = await makeRegistry()
     const sessionId = await liveResumable(reg)
     // The state a crash between the park commit and its stop leaves behind:
@@ -170,11 +177,15 @@ describe('archive park runs its stop after the commit (POD-6349)', () => {
       sessionId,
       archived: true,
     })
+    const requestId = heldRequest(daemon)
     daemon.length = 0
 
+    // The daemon's list after the connect: it holds no session, and the label still lives.
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'durableSessionCensus',
-      labels: [`podium-${sessionId}`],
+      type: 'machineSessionsHeld',
+      requestId,
+      sessions: [],
+      otherDurableLabels: [`podium-${sessionId}`],
     })
 
     await vi.waitFor(() => expect(stopsFor(daemon, sessionId)).toHaveLength(1))
@@ -183,7 +194,7 @@ describe('archive park runs its stop after the commit (POD-6349)', () => {
     expect(await meta(reg, sessionId)).toMatchObject({ archived: true, status: 'hibernated' })
   })
 
-  it('the census leaves an archived parked row alone when its process is gone', async () => {
+  it('the held list leaves an archived parked row alone when its process is gone', async () => {
     const { reg, daemon } = await makeRegistry()
     const sessionId = await liveResumable(reg)
     expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
@@ -191,11 +202,14 @@ describe('archive park runs its stop after the commit (POD-6349)', () => {
       sessionId,
       archived: true,
     })
+    const requestId = heldRequest(daemon)
     daemon.length = 0
 
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'durableSessionCensus',
-      labels: [],
+      type: 'machineSessionsHeld',
+      requestId,
+      sessions: [],
+      otherDurableLabels: [],
     })
     await new Promise((resolve) => setTimeout(resolve, 50))
 

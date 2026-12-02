@@ -76,6 +76,7 @@ import {
   waitForAbducoSocket,
 } from '@podium/process/durable'
 import {
+  CAP_MACHINE_SESSIONS_HELD_V1,
   CAP_SESSION_AGENT_STATE_V1,
   type DaemonMessage,
   parseDaemonMessage,
@@ -338,8 +339,9 @@ function handshakeAndCollect(
       const ok: PeerHelloReply = {
         type: 'peerHelloOk',
         v: DAEMON_WIRE_VERSION,
-        // The daemon reports the agent state it owns only to a server that accepts it.
-        caps: [CAP_SESSION_AGENT_STATE_V1],
+        // A server of this build: it accepts the agent state the daemon owns (POD-7682) and the
+        // held sessions' durable end reports (POD-7684).
+        caps: [CAP_SESSION_AGENT_STATE_V1, CAP_MACHINE_SESSIONS_HELD_V1],
         name: 'test',
         ...(bindingConfirmations ? { bindingConfirmations } : {}),
       }
@@ -1054,8 +1056,13 @@ describe('daemon multi-bridge', () => {
     // is one) are refused at the input adapter (POD-4279).
     send({ type: 'input', sessionId, data: btoa('\x03'), inputOrigin: 'human' })
     // With backend=none the master IS the process; when it exits the onExit fires
-    // and (with the fix) removeSessionUploads is called before agentExit.
-    await waitFor(() => received.some((m) => m.type === 'agentExit' && m.sessionId === sessionId))
+    // and (with the fix) removeSessionUploads is called before the exit is reported. A held
+    // session's exit reaches the server as its durable end report (POD-7684).
+    await waitFor(() =>
+      received.some(
+        (m) => m.type === 'sessionEnded' && m.sessionId === sessionId && m.end.kind === 'exited',
+      ),
+    )
     expect(existsSync(uploadDir)).toBe(false)
   })
 })
@@ -2080,7 +2087,7 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
       })
       await waitFor(() => output().includes(`last-input=${inputHex}`))
 
-      // A reattach for a label no backend knows → reattachFailed.
+      // A reattach for a label no backend knows → a failed recovery, reported durably (POD-7684).
       const goneId = `ab-gone-${process.pid}`
       send({
         type: 'reattach',
@@ -2091,7 +2098,10 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
         lastKnownGeometry: G,
       })
       await waitFor(() =>
-        received.some((m) => m.type === 'reattachFailed' && m.sessionId === goneId),
+        received.some(
+          (m) =>
+            m.type === 'sessionEnded' && m.sessionId === goneId && m.end.kind === 'recovery-failed',
+        ),
       )
 
       // Closing the daemon only kills the attach client — the session survives.
@@ -2104,6 +2114,104 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
       await new Promise<void>((r) => wss.close(() => r()))
     }
   }, 20000)
+
+  // POD-7684 (ADR 15 D2, D4): the daemon picks its sessions up by itself after a restart, with
+  // the server out of reach; once the link returns the session takes input without any reattach.
+  it('a daemon restarted while the server is unreachable recovers the agent, typable after the link returns', async () => {
+    const sessionId = asSessionId(`ab-held-${process.pid}`)
+    const label = `podium-${sessionId}`
+    let wss = new WebSocketServer({ port: 0 })
+    await new Promise<void>((r) => wss.once('listening', () => r()))
+    const port = (wss.address() as { port: number }).port
+    const received: DaemonMessage[] = []
+    let serverSocket!: WS
+    const accept = (server: WebSocketServer) =>
+      new Promise<void>((r) => {
+        server.once('connection', (ws) => {
+          serverSocket = ws
+          handshakeAndCollect(ws, received)
+          r()
+        })
+      })
+    let connected = accept(wss)
+    const waitFor = async (fn: () => boolean, timeout = 8000): Promise<void> => {
+      const startedAt = Date.now()
+      while (!fn()) {
+        if (Date.now() - startedAt > timeout) throw new Error('waitFor timed out')
+        await new Promise((r) => setTimeout(r, 20))
+      }
+    }
+    const send = (msg: unknown): void => serverSocket.send(encode(msg as never))
+    const output = (): string =>
+      received
+        .filter(
+          (m): m is AgentFrameBatch => m.type === 'agentFrameBatch' && m.sessionId === sessionId,
+        )
+        .flatMap((m) => m.frames.map(decode))
+        .join('')
+    const options = {
+      serverUrl: `ws://localhost:${port}`,
+      machineToken: 'test',
+      hooks: { port: 0, settingsDir: trackTmp('podium-hooks-') },
+      agentRelay: { port: 0 },
+      backend: 'host' as const,
+      discovery: { background: false, cachePath: ':memory:' },
+      launch: (_kind: unknown, opts: { cwd: string }) =>
+        shellCommand({ cmd: process.execPath, args: [FIXTURE], cwd: opts.cwd }),
+    }
+    let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined
+    try {
+      daemon = await startDaemon(options as Parameters<typeof startDaemon>[0])
+      await connected
+      send({ type: 'spawn', sessionId, agentKind: 'claude-code', cwd: '/tmp', geometry: G })
+      await waitFor(() => received.some((m) => m.type === 'bind' && m.sessionId === sessionId))
+      await waitFor(() => output().includes('PODIUM-FIXTURE'))
+      await daemon.close()
+      daemon = undefined
+      expect(await hostHasSession(label)).toBe(true)
+
+      // The server is out of reach while the daemon starts again.
+      for (const client of wss.clients) client.terminate()
+      await new Promise<void>((r) => wss.close(() => r()))
+      received.length = 0
+      daemon = await startDaemon(options as Parameters<typeof startDaemon>[0])
+      // Give the recovery its time with no link at all.
+      await new Promise((r) => setTimeout(r, 1500))
+      expect(await hostHasSession(label)).toBe(true)
+
+      // The link returns. The server only asks what the daemon holds; it orders no reattach.
+      wss = new WebSocketServer({ port })
+      connected = accept(wss)
+      await connected
+      send({ type: 'machineSessionsHeldRequest', requestId: 'held-1' })
+      await waitFor(() => received.some((m) => m.type === 'machineSessionsHeld'), 20_000)
+      const list = received.find((m) => m.type === 'machineSessionsHeld') as Extract<
+        DaemonMessage,
+        { type: 'machineSessionsHeld' }
+      >
+      expect(list.requestId).toBe('held-1')
+      expect(list.sessions.find((entry) => entry.sessionId === sessionId)).toMatchObject({
+        state: 'running',
+        durableLabel: label,
+      })
+      expect(list.otherDurableLabels).not.toContain(label)
+      const input = 'after-restart'
+      send({
+        type: 'input',
+        sessionId,
+        data: Buffer.from(input).toString('base64'),
+        inputOrigin: 'human',
+      })
+      await waitFor(() => output().includes(`last-input=${Buffer.from(input).toString('hex')}`))
+      expect(received.some((m) => m.type === 'sessionEnded' && m.sessionId === sessionId)).toBe(
+        false,
+      )
+    } finally {
+      await daemon?.close()
+      await killHostSession(label)
+      await new Promise<void>((r) => wss.close(() => r()))
+    }
+  }, 60_000)
 
   it('a FRESH daemon reattaching at a stale geometry leaves the running agent where it is', async () => {
     // A daemon that restarts comes back believing whatever the server last

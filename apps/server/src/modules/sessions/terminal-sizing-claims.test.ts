@@ -673,7 +673,6 @@ describe('POD-3279: a bind without geometry keeps the copy and announces nothing
     // The daemon holding the bridge went away.
     reg.gateway.detachDaemon(reg.sessionStore.hostMachine!.id)
     expect(session.status).toBe('live')
-    expect(session.awaitingRebind).toBe(true)
     watcher.sent.length = 0
 
     const send: ControlMessage[] = []
@@ -682,7 +681,6 @@ describe('POD-3279: a bind without geometry keeps the copy and announces nothing
 
     // The session is bound again — the bind is still proof the agent is there.
     expect(session.status).toBe('live')
-    expect(session.awaitingRebind).toBe(false)
     // Nothing reported a size, so the last-known copy stands and nothing moved.
     expect(session.terminal.geometry).toEqual({ cols: 132, rows: 43 })
     expect(geometryFrames(watcher)).toEqual([])

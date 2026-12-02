@@ -2,9 +2,9 @@
  * NO SERVER PATH WRITES `reconnecting` (POD-6646, ADR 12 D1).
  *
  * The type system refuses it as a session status; this pins the rest. A drop
- * of the daemon link changes no session row: the row stays `live`, the
- * session is only marked (server-side) as awaiting its rebind, and readers show
- * "reconnecting" from the machine's link. The source scan keeps the literal out
+ * of the daemon link changes no session row and marks nothing: the row stays
+ * `live`, readers show "reconnecting" from the machine's link, and the daemon's
+ * list after the next connect says whether it still runs (POD-7684). The source scan keeps the literal out
  * of every server write path; the one display word left (the chat bridge's) is
  * listed, as is the migration that retires stored values.
  */
@@ -46,7 +46,7 @@ describe('reconnecting is not stored', () => {
     expect(found).toEqual([])
   })
 
-  it('a daemon drop leaves the row live and marks it awaiting a rebind; the bind clears it', async () => {
+  it('a daemon drop leaves the row live, and the next list keeps it so without a reattach', async () => {
     const store = await openTestStore(':memory:')
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     try {
@@ -66,21 +66,26 @@ describe('reconnecting is not stored', () => {
       }
       await registry.gateway.routeDaemonFrame(host, bind)
       const session = registry.modules.sessions.sessions.get(sessionId)!
-      expect(session.awaitingRebind).toBe(false)
 
       registry.gateway.detachDaemon(host)
       await registry.modules.sessions.flushActivity()
       expect(session.status).toBe('live')
-      expect(session.awaitingRebind).toBe(true)
       expect((await store.sessions.getSession(sessionId))?.status).toBe('live')
 
-      // The next daemon is asked to reattach exactly this session, and its bind
-      // clears the mark.
-      const sent: { type: string; sessionId?: string }[] = []
-      await attachHostDaemon(registry, (m) => sent.push(m as { type: string; sessionId?: string }))
-      expect(sent.some((m) => m.type === 'reattach' && m.sessionId === sessionId)).toBe(true)
-      await registry.gateway.routeDaemonFrame(host, bind)
-      expect(session.awaitingRebind).toBe(false)
+      // The next daemon is asked once what it holds, never to reattach; its list keeps the row.
+      const sent: { type: string; sessionId?: string; requestId?: string }[] = []
+      await attachHostDaemon(registry, (m) => sent.push(m as (typeof sent)[number]))
+      expect(sent.some((m) => m.type === 'reattach')).toBe(false)
+      const request = sent.find((m) => m.type === 'machineSessionsHeldRequest')!
+      const { type: _bind, sessionId: _id, ...facts } = bind
+      await registry.gateway.routeDaemonFrame(host, {
+        type: 'machineSessionsHeld',
+        requestId: request.requestId!,
+        sessions: [
+          { sessionId, durableLabel: session.durableLabel, state: 'running', bind: facts },
+        ],
+        otherDurableLabels: [],
+      })
       expect(session.status).toBe('live')
     } finally {
       await registry.dispose()
