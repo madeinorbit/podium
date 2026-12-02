@@ -68,6 +68,7 @@ import * as serverTransfer from '../messages/server-transfer'
 import * as sessionAccess from '../messages/session-access'
 import * as sessionAgentState from '../messages/session-agent-state'
 import * as sessionAuth from '../messages/session-auth'
+import * as sessionTitle from '../messages/session-title'
 import * as shipping from '../messages/shipping'
 import * as sync from '../messages/sync'
 import * as terminal from '../messages/terminal'
@@ -130,6 +131,7 @@ const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, un
   ['runtime-state', runtimeState],
   // The agent state the daemon owns (POD-7682): arms of DaemonMessage.
   ['session-agent-state', sessionAgentState],
+  ['session-title', sessionTitle],
   ['search', search],
   ['server', server],
   ['server-transfer', serverTransfer],

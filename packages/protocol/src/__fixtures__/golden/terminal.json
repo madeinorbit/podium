@@ -2547,33 +2547,6 @@
       "encoded": "{\"type\":\"terminalOutcome\",\"sessionId\":\"sessionId\",\"outcome\":\"unauthorized\",\"detail\":\"detail\"}"
     },
     {
-      "schema": "TitleMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "title",
-        "sessionId": "sessionId",
-        "title": "title"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"title\",\"sessionId\":\"sessionId\",\"title\":\"title\"}"
-    },
-    {
-      "schema": "TitleMessage",
-      "variant": "full",
-      "wire": {
-        "type": "title",
-        "sessionId": "sessionId",
-        "title": "title",
-        "source": "osc"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"title\",\"sessionId\":\"sessionId\",\"title\":\"title\",\"source\":\"osc\"}"
-    },
-    {
       "schema": "Viewport",
       "variant": "minimal",
       "wire": {

@@ -409,7 +409,6 @@ export const DAEMON_PLANE_CLASS = {
   spawnError: 'control.command',
   reattachFailed: 'control.command',
   sessionKillResult: 'control.command',
-  title: 'stream.live',
   agentObserverLiveConfirmation: 'stream.live',
   agentColor: 'stream.live',
   // Harness-reported context-window usage (POD-1262): a runtime observation on the

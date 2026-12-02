@@ -40,8 +40,8 @@ export type AgentRelayFrame = (typeof AGENT_RELAY_FRAMES)[number]
  * inventory's, not a judgement call at a send site.
  */
 export const HOST_EDGE_FRAMES = [
-  // Native harness hooks (instance-scoped /hooks or hook socket).
-  'title',
+  // Native harness hooks (instance-scoped /hooks or hook socket). The terminal title is a
+  // `sessionTitle` machine report since POD-7671.
   'agentColor',
   'agentModel',
   'agentMode',

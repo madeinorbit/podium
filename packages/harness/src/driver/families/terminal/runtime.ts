@@ -95,7 +95,6 @@ import type {
 } from '../../../index.js'
 import { podiumFrameId } from '../../../index.js'
 import {
-  harnessCapabilitiesFor,
   isCommandWrapperText,
   isGenericClaudeTitle,
   isTransientTitle,
@@ -558,12 +557,23 @@ export interface TerminalStateObservation {
  * What the driver observes: the daemon's outbound frames, the observers' folded state, and
  * (POD-7682) each causal observation the observers made, handed over in process. The
  * observation used to reach the driver as the `agentObservation` frame on its way to the server;
- * the daemon now accepts it itself and nothing about it is sent.
+ * the daemon now accepts it itself and nothing about it is sent. The same holds for a session's
+ * stable terminal title (POD-7671): the daemon filters it, reports it as the `sessionTitle`
+ * value and hands it here; no `title` frame exists.
  */
 type TerminalObservation =
   | DaemonMessage
   | ({ type: 'terminalState' } & TerminalStateObservation)
   | { type: 'terminalObservation'; observation: AgentObservation }
+  | TerminalTitleObservation
+
+/** A session's stable terminal title, filtered by the daemon (POD-7671). */
+export interface TerminalTitleObservation {
+  readonly type: 'terminalTitle'
+  readonly sessionId: SessionId
+  readonly title: string
+  readonly source: 'osc' | 'native'
+}
 
 export interface TerminalRuntime {
   contextIdentity(
@@ -1451,11 +1461,10 @@ export function createTerminalRuntime(
         )
         return
       }
-      case 'title': {
-        const source = msg.source ?? 'native'
-        if (source === 'osc' && harnessCapabilitiesFor(session.agentKind)?.oscTitle === false)
-          return
-        observeMetadata(session, { kind: 'title', source, title: msg.title })
+      case 'terminalTitle': {
+        // Filtered on the daemon already (`stableSessionTitle`, `oscTitle` included);
+        // `observeMetadata` keeps its own generic-title rule.
+        observeMetadata(session, { kind: 'title', source: msg.source, title: msg.title })
         return
       }
       case 'agentColor': {

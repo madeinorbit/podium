@@ -491,7 +491,9 @@ export type SessionTombstone = z.infer<typeof SessionTombstone>
  * published on `SessionMeta` today and have **no storage column in any
  * migration**. A durable aggregate member that nothing persists is a lie about
  * the entity; naming them as an overlay is the fix, and it is why this group
- * exists in a file about durable vocabulary.
+ * exists in a file about durable vocabulary. (Since then the server stores some of
+ * them on its own row, `titleLocked` as `sessions.title_locked` since POD-7671; none
+ * of them is a member of the published aggregate.)
  *
  * `controllerId` is a WEBSOCKET CLIENT id, not a session id and not a person —
  * its brand is ADR 9's `DeviceId` family (POD-1075's). Identity on control is

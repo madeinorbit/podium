@@ -963,14 +963,6 @@ export const SessionKillResultMessage = z.object({
   /** Present when `killed` is false: what is still holding the label. */
   reason: z.string().optional(),
 })
-// Live terminal title sniffed from the agent's PTY (OSC 0/1/2). The daemon
-// detects it in the byte stream and forwards it so the server can label the panel.
-export const TitleMessage = z.object({
-  type: z.literal('title'),
-  sessionId: SessionIdField,
-  title: z.string(),
-  source: z.enum(['osc', 'native']).optional(),
-})
 // Daemon → server: the agent's `/color` accent, parsed from the transcript tail.
 export const AgentColorMessage = z.object({
   type: z.literal('agentColor'),

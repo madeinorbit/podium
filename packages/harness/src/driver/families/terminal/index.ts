@@ -21,14 +21,27 @@ export {
   type ObservationCheckpoint,
   stampRuntimeEvent,
 } from './envelope.js'
+export type {
+  TerminalDriverReport,
+  TerminalForeignWrites,
+  TerminalHostPorts,
+  TerminalLaunch,
+  TerminalLaunched,
+  TerminalMailBoundaryContext,
+  TerminalObservationLease,
+  TerminalProofWatch,
+  TerminalRecover,
+  TerminalRecovered,
+  TerminalTransport,
+} from './host-ports.js'
 export {
   type AcceptPort,
   type AcceptSeen,
   type AcceptWatch,
-  type Disproof,
   createTerminalInjection,
   DEFAULT_TERMINAL_INTERRUPT,
   type DeliverOptions,
+  type Disproof,
   type EchoAcceptPort,
   ESC,
   type HookAcceptPort,
@@ -47,11 +60,17 @@ export {
   SUBMIT_VERIFY_DELAY_MS,
   type TerminalInjectionMachine,
   type TerminalInjectionPorts,
-  type TerminalWriteRole,
   type TerminalInterruptConfig,
+  type TerminalWriteRole,
   type TimerHandle,
   VERIFICATION_WINDOW_MS,
 } from './injection.js'
+export {
+  createMailContinuation,
+  MAIL_BOUNDARY_OPTIONS,
+  type MailBoundaryContext,
+  respondToMailBoundary,
+} from './mail-boundary.js'
 export {
   closesPasteEnvelope,
   type InjectionPayload,
@@ -64,33 +83,15 @@ export {
   TERMINAL_PERMITTED_FAILURES,
 } from './permitted-failures.js'
 export {
-  type TerminalHostPorts,
-  type TerminalProofWatch,
-  type TerminalDriverReport,
-  type TerminalForeignWrites,
-  type TerminalObservationLease,
-  type TerminalRecover,
-  type TerminalRecovered,
-  type TerminalLaunch,
-  type TerminalLaunched,
-  type TerminalTransport,
-  type TerminalMailBoundaryContext,
-} from './host-ports.js'
-export {
-  type MailBoundaryContext,
-  MAIL_BOUNDARY_OPTIONS,
-  createMailContinuation,
-  respondToMailBoundary,
-} from './mail-boundary.js'
-export {
+  createTerminalRuntime,
   EVENT_LOG_LIMIT,
+  stateEventForObservation,
   type TerminalHarnessProfile,
+  TerminalRecoveryRefusal,
   type TerminalRuntime,
   type TerminalRuntimeControl,
   type TerminalSessionRegistration,
   type TerminalStateObservation,
-  TerminalRecoveryRefusal,
-  createTerminalRuntime,
-  stateEventForObservation,
+  type TerminalTitleObservation,
   turnEventForObservation,
 } from './runtime.js'

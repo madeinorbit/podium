@@ -43,6 +43,7 @@ import serverTransfer from './server-transfer.json' with { type: 'json' }
 import sessionAccess from './session-access.json' with { type: 'json' }
 import sessionAgentState from './session-agent-state.json' with { type: 'json' }
 import sessionAuth from './session-auth.json' with { type: 'json' }
+import sessionTitle from './session-title.json' with { type: 'json' }
 import shipping from './shipping.json' with { type: 'json' }
 import sync from './sync.json' with { type: 'json' }
 import terminal from './terminal.json' with { type: 'json' }
@@ -96,6 +97,7 @@ export const GOLDEN: Record<string, unknown> = {
   'session-access': sessionAccess,
   'session-agent-state': sessionAgentState,
   'session-auth': sessionAuth,
+  'session-title': sessionTitle,
   shipping: shipping,
   sync: sync,
   terminal: terminal,

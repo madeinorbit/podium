@@ -614,7 +614,6 @@ describe('DaemonMessage (daemon -> server)', () => {
       ackRequested: true,
     },
     { type: 'spawnError', sessionId: asSessionId('s1'), message: 'enoent' },
-    { type: 'title', sessionId: asSessionId('s1'), title: '⠹ podium' },
     { type: 'scanResult', requestId: 'r1', conversations: [], diagnostics: [] },
     { type: 'conversationsChanged', conversations: [conversation], diagnostics: [] },
     {

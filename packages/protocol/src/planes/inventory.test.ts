@@ -190,9 +190,11 @@ describe('ADR 7 D3/D4/D5 — the ambiguous cases ship as resolved', () => {
     expect(DAEMON_PLANE_CLASS.conversationsChanged).toBe('control.entity')
   })
 
-  it('titles: the spinner-rate message is stream; the entity field is control', () => {
+  it('titles: no spinner-rate message; the daemon reports the stable title; the entity field is control', () => {
     expect(SERVER_PLANE_CLASS).not.toHaveProperty('sessionTitleChanged')
-    expect(DAEMON_PLANE_CLASS.title).toBe('stream.live')
+    // POD-7671: the `title` frame is gone; the stable title is a `sessionTitle` machine report.
+    expect(DAEMON_PLANE_CLASS).not.toHaveProperty('title')
+    expect(DAEMON_PLANE_CLASS.machineReports).toBe('control.entity')
     // Curated name / nameSource are entity-only: there is no dedicated frame.
     expect(Object.keys(SERVER_PLANE_CLASS)).not.toContain('sessionNameChanged')
     // The entity carrier is the durable session aggregate.
@@ -313,9 +315,8 @@ describe('ADR 7 D2 — host↔server separation is a NAMED port rule', () => {
   it('names the host channels the specs call out (hooks, browser-open, resume-ref, PTY)', () => {
     for (const frame of [
       // The daemon's state report replaced `agentState` (POD-7682); it travels as a machine
-      // report (POD-7725).
+      // report (POD-7725), as does the stable terminal title (POD-7671).
       'machineReports',
-      'title',
       'sessionResumeRef',
       'sessionResumeRefAck',
       'sessionOpenUrl',

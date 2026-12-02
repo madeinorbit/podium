@@ -149,5 +149,6 @@ export {
   isCommandWrapperText,
   isGenericClaudeTitle,
   isTransientTitle,
+  stableSessionTitle,
   stripSpinnerFrame,
 } from './session-title'

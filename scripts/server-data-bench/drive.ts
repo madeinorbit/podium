@@ -36,13 +36,14 @@ import { parseArgs } from './seed'
  * POD-7682 the daemon sends the agent state whole (`sessionAgentState`), in place of
  * `agentObservation` and `agentState`; their shares are added together and not
  * recalibrated. Since POD-7725 it goes as a machine report, one per batch, after the daemon's
- * report handshake.
+ * report handshake. Since POD-7671 a title goes as a `sessionTitle` value report, and spinner
+ * frames no longer leave the machine; its share is kept, as an upper bound.
  */
 export const FRAME_MIX = [
   ['agentFrameBatch', 0.9],
   ['runtimeEvent', 0.04],
   ['sessionAgentState', 0.055],
-  ['title', 0.005],
+  ['sessionTitle', 0.005],
 ] as const
 export type FrameKind = (typeof FRAME_MIX)[number][0]
 
@@ -150,8 +151,17 @@ export function buildFrame(
           },
         ],
       }
-    case 'title':
-      return { type: 'title', sessionId, title: `Bench session ${k % 97}` }
+    case 'sessionTitle':
+      // A value report since POD-7671: the daemon sends a title only when its stable text changed.
+      return {
+        type: 'machineReports',
+        items: [
+          {
+            kind: 'sessionTitle',
+            body: { sessionId, title: `Bench session ${k % 97}`, source: 'native' },
+          },
+        ],
+      }
   }
 }
 

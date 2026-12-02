@@ -109,7 +109,6 @@ import {
   ReattachFailedMessage,
   SessionKillResultMessage,
   SpawnErrorMessage,
-  TitleMessage,
 } from './terminal'
 import {
   TranscriptDeltaMessage,
@@ -231,7 +230,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   SpawnErrorMessage,
   ReattachFailedMessage,
   SessionKillResultMessage,
-  TitleMessage,
   AgentObserverLiveConfirmationMessage,
   AgentColorMessage,
   AgentContextMessage,

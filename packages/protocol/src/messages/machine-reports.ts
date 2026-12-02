@@ -37,6 +37,7 @@ import {
   SessionObservationCheckpointReport,
   SessionProviderReboundReport,
 } from './session-agent-state'
+import { SESSION_TITLE_REPORT_MAX_BYTES, SessionTitleReport } from './session-title'
 
 /** Both sides speak machine reports: handshake capability. */
 export const CAP_MACHINE_REPORTS_V1 = 'machine.reports.v1' as const
@@ -194,6 +195,13 @@ export const MACHINE_REPORT_KINDS = {
     form: 'event',
     body: MachineCommandResultReport,
     maxBytes: MACHINE_COMMAND_JSON_MAX_BYTES + 8 * 1024,
+  }),
+  /** The session's stable terminal title (POD-7671): spinner frames never leave the machine. */
+  sessionTitle: machineReportKind({
+    kind: 'sessionTitle',
+    form: 'value',
+    body: SessionTitleReport,
+    maxBytes: SESSION_TITLE_REPORT_MAX_BYTES,
   }),
 } as const satisfies Record<string, MachineReportKindSpec>
 

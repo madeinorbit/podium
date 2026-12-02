@@ -48,3 +48,25 @@ export function isGenericClaudeTitle(title: string): boolean {
 export function isCommandWrapperText(text: string): boolean {
   return text.trim().startsWith('<')
 }
+
+/**
+ * THE STABLE TITLE OF ONE TITLE A TERMINAL SET, OR NOTHING (POD-7671). The stateless filters, in
+ * the one order both sides run them: the daemon before it reports a title, the server again on
+ * what arrives (it does not trust the daemon). Undefined means the title is not one to keep:
+ * - command-wrapper text (a slash command's transcript wrapper);
+ * - an `osc` title of a harness whose manifest says `oscTitle: false` (its title sequence is
+ *   not a title, e.g. codex's cwd with a spinner);
+ * - a transient title, once its spinner frame is stripped (empty, control characters, only
+ *   punctuation or symbols, a braille spinner).
+ * Otherwise the title without its spinner frame. Which title wins over which (a generic Claude
+ * title against a specific one) needs the session's current title and is the server's.
+ */
+export function stableSessionTitle(
+  title: string,
+  seen: { readonly source: 'osc' | 'native'; readonly oscTitle?: boolean | undefined },
+): string | undefined {
+  if (isCommandWrapperText(title)) return undefined
+  if (seen.source === 'osc' && seen.oscTitle === false) return undefined
+  const stable = stripSpinnerFrame(title)
+  return isTransientTitle(stable) ? undefined : stable
+}
