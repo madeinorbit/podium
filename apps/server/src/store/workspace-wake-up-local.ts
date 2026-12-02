@@ -2,18 +2,19 @@
  * THE LOCAL SOCKET WAKE-UP TRANSPORT [POD-7704]: the self-hosted counterpart of the
  * Postgres one (`workspace-wake-up-pg.ts`), behind the same {@link WakeUpTransport}.
  *
- * A SQLite file can have more than one writer: the server, and a second server process with
- * its own connection (the background worker, POD-7291). Each commits log
- * rows, so a subscriber in one must be woken by a commit in another, as LISTEN/NOTIFY does
+ * Self-hosted splits into the same processes as hosted: the server, the background worker
+ * (POD-7291), Sync, each with its own connection to one SQLite file, some writing and some
+ * only reading. A commit in one must wake a subscriber in any other, as LISTEN/NOTIFY does
  * between the processes on one Postgres database. Here the channel is a Unix domain socket
- * next to the database file (on Windows a named pipe):
+ * next to the database file (on Windows a named pipe), and nothing assumes how many
+ * processes connect to it:
  *
  * - ONE PROCESS SERVES IT: the store that booted the file (role `serve`). It listens, and
- *   every notice it receives from one connected writer, or sends itself, goes to every
- *   connected writer and to its own hub.
- * - EVERY OTHER WRITER CONNECTS (role `connect`), sends its notices to the serving process,
- *   and receives everyone's, its own included, as a Postgres listener receives the
- *   notifications its own process sent.
+ *   every notice it receives from one connected process, or sends itself, goes to every
+ *   connected process and to its own hub.
+ * - EVERY OTHER PROCESS CONNECTS (role `connect`), whether it writes or only reads, sends
+ *   its notices to the serving process, and receives everyone's, its own included, as a
+ *   Postgres listener receives the notifications its own process sent.
  *
  * WHAT THE HUB SEES IS THE SAME AS ON POSTGRES. The same two signals (`log`,
  * `machine-nudge`); the workspace id as payload and nothing else (one line per notice,

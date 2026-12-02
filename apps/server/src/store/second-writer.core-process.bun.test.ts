@@ -10,7 +10,8 @@
  *     the change log exactly once, and nothing is left captured and undrained;
  *  2. a commit of either wakes the other's subscribers by the local socket, within a stated
  *     latency; a dropped notice is healed by the poll; after the server restarts, the writer
- *     reconnects and its hub polls once;
+ *     reconnects and its hub polls once; with a third process that only reads connected too,
+ *     a commit by either writer wakes both others;
  *  4. while the writer writes 100,000 rows in batches, the server's writes wait for the lock
  *     no longer than a stated bound and its requests are answered within 100 ms;
  *  5. the writer killed inside an open transaction leaves the file consistent and the server
@@ -358,6 +359,55 @@ describe('a second server process on the file', () => {
     })
     await watched.reach(again + 1, 2_000)
     expectGapFree(path)
+  }, 120_000)
+
+  test('2: with three processes connected (two that write, one that only reads), a commit by one wakes both others', async () => {
+    current = await fixture()
+    const { server, writer, path, vaultKeyFile } = current
+    // The third process only reads, as Sync will: it subscribes and never writes.
+    const reader = await startSecondWriter({
+      databasePath: path,
+      workspaceId: WORKSPACE,
+      vaultKeyFile,
+      wakeUpPollMs: 0,
+    })
+    try {
+      const { ledger, scope } = ledgerOver(server, 'second-writer.server')
+      const atWriter = await writer.watchWakeUps()
+      const atReader = await reader.watchWakeUps()
+      await atWriter.reach(1)
+      await atReader.reach(1)
+      const atServer = serverWakeUps(server)
+      await atServer.reach(1)
+      // The server commits: the writer and the reader are woken.
+      for (let n = 0; n < 5; n++) {
+        const [w, r] = [atWriter.count(), atReader.count()]
+        await writeLayoutKeys(server, ledger, scope, {
+          userId: 'three',
+          prefix: secondWriterKeyPrefix('three-server'),
+          from: n,
+          count: 1,
+          batch: 1,
+        })
+        await Promise.all([atWriter.reach(w + 1, 2_000), atReader.reach(r + 1, 2_000)])
+      }
+      // The writer commits: the server and the reader are woken.
+      for (let n = 0; n < 5; n++) {
+        const [s, r] = [atServer.count(), atReader.count()]
+        await writer.request({
+          type: 'write',
+          userId: 'three',
+          prefix: secondWriterKeyPrefix(`three-writer-${n}-`),
+          count: 1,
+          batch: 1,
+        })
+        await Promise.all([atServer.reach(s + 1, 2_000), atReader.reach(r + 1, 2_000)])
+      }
+      report('three processes: every commit of the server and of the writer woke both others')
+      expectGapFree(path)
+    } finally {
+      await reader.close().catch(() => reader.kill())
+    }
   }, 120_000)
 
   test('4: 100,000 rows by the writer; the server writes and answers within bounds', async () => {
