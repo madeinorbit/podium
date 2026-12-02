@@ -583,12 +583,15 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     // Awaiting the activity reaction preserves its producer's session lease:
     // SQLite no longer restores the exited row plus its five satellites after
     // the lease retires (37 -> 31). Postgres already read the resident session.
-    const counts = await expectConstantStatements(exit, 31)
+    // POD-7597 (bd9965a2a4): an in-process session read no longer asks first whether the
+    // instance has an active admin; the exit reads its session twice: 31 -> 29 on both
+    // engines (795bd717b7 re-pinned the other frames, not this one).
+    const counts = await expectConstantStatements(exit, 29)
     expectGrantReads(counts, 0)
   })
 
   it('agentExit pin is armed', async () => {
-    await expectArmed(exit, 31, (f) => {
+    await expectArmed(exit, 29, (f) => {
       const original = f.reg.gateway.routeDaemonFrame.bind(f.reg.gateway)
       const planted = vi
         .spyOn(f.reg.gateway, 'routeDaemonFrame')
