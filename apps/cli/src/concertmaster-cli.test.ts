@@ -28,11 +28,18 @@ function client(result: unknown = { ok: true, number: 4, settled: true }) {
       },
     ],
   }))
+  const spawnAgent = vi.fn(async (_input?: unknown) => ({
+    ok: true,
+    sessionId: 'sess-teammate',
+    issueSeq: 731,
+    spawnBudget: { used: 2, limit: 10 },
+  }))
   const value = {
     sync: { submit: { mutate: submit } },
     concertmaster: { list: { query: list } },
+    messages: { spawnAgent: { mutate: spawnAgent } },
   } as unknown as ConcertmasterClient
-  return { value, submit, list }
+  return { value, submit, list, spawnAgent }
 }
 const io = { readStdin: async () => 'from stdin\n' }
 const sentOf = (c: ReturnType<typeof client>) => c.submit.mock.calls[0]![0]
@@ -55,9 +62,9 @@ describe('podium concertmaster', () => {
 
   it('acknowledges a message in one line', async () => {
     const c = client()
-    expect(await runConcertmasterCli(['ack', 'On it: fixing the login redirect'], c.value, io)).toBe(
-      'acknowledged',
-    )
+    expect(
+      await runConcertmasterCli(['ack', 'On it: fixing the login redirect'], c.value, io),
+    ).toBe('acknowledged')
     expect(sentOf(c)).toMatchObject({
       command: 'concertmaster.ack',
       input: { body: 'On it: fixing the login redirect' },
@@ -120,9 +127,44 @@ describe('podium concertmaster', () => {
     expect(c.submit).not.toHaveBeenCalled()
   })
 
+  it('creates a teammate as an agent spawn, with one request id (POD-7720)', async () => {
+    const c = client()
+    const out = await runConcertmasterCli(
+      [
+        'teammate',
+        '--name',
+        ' Ledger ',
+        '--role',
+        'Keeps the household budget',
+        '--task',
+        'Sort the bills.\\nThen report.',
+      ],
+      c.value,
+      io,
+    )
+    expect(out).toContain('teammate Ledger created on issue #731: session sess-teammate')
+    expect(out).toContain('podium mail send --to sess-teammate')
+    expect(out).toContain('spawn 2/10 today on your issue')
+    expect(c.spawnAgent).toHaveBeenCalledTimes(1)
+    expect(c.spawnAgent.mock.calls[0]![0]).toEqual({
+      requestId: expect.any(String),
+      teammate: { name: 'Ledger', role: 'Keeps the household budget' },
+      prompt: 'Sort the bills.\nThen report.',
+    })
+    expect(c.submit).not.toHaveBeenCalled()
+    // No task: no prompt; the server briefs it to introduce itself.
+    await runConcertmasterCli(['teammate', '--name', 'Ledger', '--role', 'Budget'], c.value, io)
+    expect(c.spawnAgent.mock.calls[1]![0]).not.toHaveProperty('prompt')
+    // Name and role are both required, and nothing is spawned without them.
+    await expect(
+      runConcertmasterCli(['teammate', '--name', 'Ledger'], c.value, io),
+    ).rejects.toThrow(/--name "<name>" and --role/)
+    expect(c.spawnAgent).toHaveBeenCalledTimes(2)
+  })
+
   it('documents every command the agent briefing names', () => {
     const help = helpText()
-    for (const verb of ['ack', 'say', 'ask', 'update', 'resolve', 'retract', 'list']) {
+    for (const verb of ['ack', 'say', 'ask', 'update', 'resolve', 'retract', 'list', 'teammate']) {
       expect(help).toContain(`  ${verb} `)
     }
   })

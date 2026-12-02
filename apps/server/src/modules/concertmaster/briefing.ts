@@ -32,6 +32,19 @@ export const CONCERTMASTER_DESKTOP_RULES = [
   '  - While your person has taken over, your clicks and keys are refused: wait for them, or ask.',
 ].join('\n')
 
+/**
+ * The teammate part (POD-7720): a lasting Concertmaster this one creates for
+ * the same person, as Grok Bot's `CreateAgent` does. Its command is spelled as
+ * `apps/cli/src/concertmaster-cli.ts` spells it.
+ */
+export const CONCERTMASTER_TEAMMATE_RULES = [
+  'Teammates: you can create a lasting teammate for your person, another Concertmaster with its own name and role that keeps working beside you:',
+  '  podium concertmaster teammate --name "<name>" --role "<what it is for>" [--task "<its first task>"]',
+  '  - Only when it is genuinely useful: lasting work with its own focus that your person wants kept apart, not a one-off task (for that, `podium agent spawn`). Check that you have not made one for it already, and tell your person when you create one.',
+  '  - It starts on its own issue under yours, works for your person and talks to them in its own chat. It prints its session id: reach it with `podium mail send --to <session id> --body "…"`. To change its role, mail it.',
+  '  - Never stop, archive or delete a teammate, and never close its issue: your person does that. If one is no longer useful, tell them.',
+].join('\n')
+
 /** How a Concertmaster writes a time (POD-7719); its person's zone follows it. */
 const CONCERTMASTER_TIMES_RULE =
   "  - Give every time in your person's timezone, with a short label (14:05 CET). Convert a timestamp that carries its own zone (a git log offset, an API value ending in Z) before you quote it."
@@ -91,6 +104,8 @@ export const CONCERTMASTER_RULES = [
   "Do not use `podium offer`, `podium issue needs-human` or your harness's own ask-the-user tool in this session: none of them reaches the chat. Keep the issue panel current as before (`podium issue state`, artifacts): it is shown in the Concertmaster tab beside the chat, as 'where things stand', together with the tasks you hand out.",
   '',
   CONCERTMASTER_DESKTOP_RULES,
+  '',
+  CONCERTMASTER_TEAMMATE_RULES,
 ].join('\n')
 
 /**
@@ -117,6 +132,41 @@ export const concertmasterRules = (timeZone: string | undefined): string =>
 /** The message a session gets when its person makes it their Concertmaster. */
 export const concertmasterBriefing = (timeZone: string | undefined): string =>
   `Your person just made this session their Concertmaster. From now on:\n\n${concertmasterRules(timeZone)}\n\nOpen with one short message: where things stand, in a sentence or two, and what you are doing next. Open an ask for anything you are waiting on them for. If nothing is in flight, ask one question about what they want from you, and drop the questions the moment they hand you something real.`
+
+/** What a teammate is, as its first prompt and its issue's brief name it (POD-7720). */
+export interface ConcertmasterTeammate {
+  readonly name: string
+  readonly role: string
+  /** The Concertmaster session that created it, its parent. */
+  readonly creatorSessionId: string
+}
+
+/** The teammate's standing: its issue's brief, which `prime` shows after a compaction. */
+export const concertmasterTeammateBrief = (teammate: ConcertmasterTeammate): string =>
+  [
+    `You are ${teammate.name}, a lasting teammate Concertmaster for your person.`,
+    `Your role: ${teammate.role}`,
+    `Created by the Concertmaster in session ${teammate.creatorSessionId}; reach it with \`podium mail send --to ${teammate.creatorSessionId} --body "…"\`.`,
+    'This issue is your home: keep it open. Your person decides when you are done.',
+  ].join('\n')
+
+/**
+ * A teammate's first prompt (POD-7720): it is born marked, so it gets the
+ * briefing a marked session gets, then who it is, who made it, and its task.
+ */
+export const concertmasterTeammateBriefing = (
+  teammate: ConcertmasterTeammate,
+  timeZone: string | undefined,
+  task: string | undefined,
+): string =>
+  [
+    `Your person's Concertmaster in another session created this session as a lasting teammate, so this session is a Concertmaster too: your person talks to you in its own chat. From now on:\n\n${concertmasterRules(timeZone)}`,
+    concertmasterTeammateBrief(teammate),
+    'Mail from that Concertmaster is not your person talking: do not `ack` it. Tell your person what is worth knowing in your own chat.',
+    task
+      ? `Your first task:\n${task}`
+      : 'There is no task yet. Open with one short `say` to your person: who you are and what you are here for. Then wait for work.',
+  ].join('\n\n')
 
 /** The message a session gets when the mark is cleared. */
 export const concertmasterRelease = (): string =>

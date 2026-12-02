@@ -7,7 +7,9 @@
  *
  *  - the AGENT's commands, on its own session: {@link ConcertmasterService.say},
  *    {@link ConcertmasterService.ask}, {@link ConcertmasterService.update},
- *    {@link ConcertmasterService.resolve}, {@link ConcertmasterService.retract};
+ *    {@link ConcertmasterService.resolve}, {@link ConcertmasterService.retract},
+ *    and {@link ConcertmasterService.teammate}, the check and briefing of a
+ *    lasting teammate the agent spawns (POD-7720);
  *  - the PERSON's: {@link ConcertmasterService.assign} (the mark) and
  *    {@link ConcertmasterService.respond} (settle an ask, and tell the agent);
  *  - the SERVER's: {@link ConcertmasterService.recordDelivered}, which adds a
@@ -43,7 +45,13 @@ import type { MessageRow } from '../../store/types'
 import type { MessageSender, MessageSendInput, MessageSendResult } from '../messages/types'
 import type { MessageWriter } from '../messages/writer'
 import type { SessionWriter } from '../sessions/session-lifecycle-types'
-import { concertmasterBriefing, concertmasterRelease, concertmasterRules } from './briefing'
+import {
+  concertmasterBriefing,
+  concertmasterRelease,
+  concertmasterRules,
+  concertmasterTeammateBrief,
+  concertmasterTeammateBriefing,
+} from './briefing'
 import { concertmasterEntryWireOf } from './records'
 
 const log = createLogger('server:concertmaster')
@@ -128,6 +136,19 @@ const NOT_ENABLED =
   'Concertmaster is not enabled on this Podium instance (Settings → Labs → Concertmaster).'
 const NOT_A_CONCERTMASTER =
   'This session is not a Concertmaster, so `podium concertmaster` does nothing here: its person reads the transcript. Use `podium offer` for next steps.'
+
+const NOT_A_CONCERTMASTER_FOR_TEAMMATE =
+  'Only a Concertmaster can create a teammate, and this session is not one. To hand work to another agent, use `podium agent spawn`.'
+
+/** What a teammate's spawn needs from the service (POD-7720). */
+export interface ConcertmasterTeammateLaunch {
+  /** Its first prompt: the briefing, who it is, and its task. */
+  readonly prompt: string
+  /** Its issue's human summary. */
+  readonly description: string
+  /** Its issue's brief: its standing, which `prime` shows again after a compaction. */
+  readonly brief: string
+}
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
 
@@ -439,6 +460,41 @@ export class ConcertmasterService {
     const asks = await this.deps.entries.asks(sessionId, input.limit ?? 50)
     const shown = input.show === 'all' ? asks : asks.filter((ask) => ask.status === 'open')
     return { asks: shown.map(summaryOf) }
+  }
+
+  /**
+   * A lasting teammate (POD-7720): what its spawn starts it with. Only a
+   * Concertmaster may create one, and only while the feature is on; refused
+   * here, before the spawn writes anything. The spawn itself (`mail.spawnAgent`
+   * with `teammate`) owns its issue, owner, placement and budget.
+   */
+  async teammate(
+    creatorSessionId: SessionId,
+    input: { name: string; role: string; task?: string },
+  ): Promise<ConcertmasterTeammateLaunch> {
+    if (!(await this.deps.enabled())) throw new ConcertmasterRefusal('unauthorized', NOT_ENABLED)
+    const creator = await this.deps.session(creatorSessionId)
+    if (creator === undefined || creator.deleted) {
+      throw new ConcertmasterRefusal('target-not-found', 'this session no longer exists')
+    }
+    if (!creator.concertmaster) {
+      throw new ConcertmasterRefusal('unauthorized', NOT_A_CONCERTMASTER_FOR_TEAMMATE)
+    }
+    const name = text(input.name).replace(/\s+/g, ' ')
+    const role = text(input.role)
+    if (!name) invalid('a teammate needs a name (--name)')
+    if (!role) invalid('a teammate needs a role (--role): what it is for')
+    const teammate = { name, role, creatorSessionId }
+    const task = text(input.task) || undefined
+    return {
+      prompt: concertmasterTeammateBriefing(
+        teammate,
+        await this.deps.timeZone?.(creatorSessionId),
+        task,
+      ),
+      description: `${name}: ${role.replace(/\s+/g, ' ')}`,
+      brief: concertmasterTeammateBrief(teammate),
+    }
   }
 
   // -------------------------------------------------------------------------

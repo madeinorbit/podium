@@ -8,6 +8,7 @@
  *   concertmaster resolve <n> [--answer "…"]
  *   concertmaster retract <n> [--reason "…"]
  *   concertmaster list [--all]
+ *   concertmaster teammate --name "…" --role "…" [--task "…"]
  *
  * A session its person marked as a Concertmaster is read through a curated
  * chat: the person sees what the agent sends with `say`, their own messages and
@@ -18,10 +19,12 @@
  * relay (PODIUM_AGENT_RELAY) and never by a flag, so it is only meaningful from
  * inside a Podium-managed agent session. The writes are sync commands sent in a
  * `sync.submit` envelope through the relay; `list` is the relay's one read.
+ * `teammate` (POD-7720) is `podium agent spawn` with a teammate: a lasting
+ * Concertmaster for the same person, on a new issue under the caller's.
  * The server holds the limits and answers a refusal in a sentence.
  */
 
-import { makeRelayIssueClient } from '@podium/issue-client'
+import { makeRelayIssueClient, newRequestId, repeatUntilAnswered } from '@podium/issue-client'
 import { type SyncSubmitTransport, submitNow } from '@podium/protocol'
 import { resolveAgentRelay } from '@podium/runtime/config'
 import { declareFlags, flagTable, parseFlags, withUnknownFlagAs } from './argv'
@@ -30,6 +33,8 @@ type Proc = { query(input?: unknown): Promise<unknown> }
 
 export interface ConcertmasterClient extends SyncSubmitTransport {
   concertmaster: { list: Proc }
+  /** `teammate` is an agent spawn (POD-7720). */
+  messages: { spawnAgent: { mutate(input?: unknown): Promise<unknown> } }
 }
 
 export class ConcertmasterCliError extends Error {}
@@ -48,7 +53,7 @@ export interface ListedAsk {
   settledAt?: string
 }
 
-const COMMANDS = ['ack', 'say', 'ask', 'update', 'resolve', 'retract', 'list'] as const
+const COMMANDS = ['ack', 'say', 'ask', 'update', 'resolve', 'retract', 'list', 'teammate'] as const
 type Command = (typeof COMMANDS)[number]
 
 /** What each command accepts. `--option` and `--artifact` repeat, in argv order. */
@@ -60,6 +65,7 @@ const FLAGS = flagTable(declareFlags({ known: [], booleans: ['json', 'help'] }),
   resolve: { known: ['answer'] },
   retract: { known: ['reason'] },
   list: { booleans: ['all'] },
+  teammate: { known: ['name', 'role', 'task'] },
 })
 
 /** Shell double quotes keep `\n` as two characters; a message means a line break. */
@@ -94,6 +100,12 @@ export function helpText(): string {
     '      The ask no longer matters: take it back.',
     '  list [--all]',
     '      Your open asks; --all adds the settled ones with their answers.',
+    '  teammate --name "<name>" --role "<what it is for>" [--task "<its first task>"]',
+    '      Create a lasting teammate for your person: a new Concertmaster session',
+    '      with that name and role, on a new issue under yours. Only when it is',
+    '      genuinely useful (lasting work with its own focus; for a one-off task use',
+    '      `podium agent spawn`). Prints its session id: mail it with',
+    '      `podium mail send --to <id>`. Never stop or delete one; your person does.',
     '',
     'Writing rules:',
     '  - Say the outcome first, short and plain, like a teammate in a chat. No tool',
@@ -112,6 +124,7 @@ export function helpText(): string {
     '  podium concertmaster ask --kind todo --title "Rotate the staging API key"',
     '  podium concertmaster resolve 3 --answer "Go with Postgres"',
     '  podium concertmaster list',
+    '  podium concertmaster teammate --name "Ledger" --role "Keeps the household budget and bills"',
   ].join('\n')
 }
 
@@ -304,6 +317,36 @@ export async function runConcertmasterCli(
       }
       // The server answers newest first; a list reads oldest first.
       return [...result.asks].reverse().map(askLine).join('\n')
+    }
+    case 'teammate': {
+      const name = stringFlag(args, 'name')?.trim()
+      const role = stringFlag(args, 'role')?.trim()
+      if (!name || !role) {
+        throw new ConcertmasterCliError(
+          'teammate needs --name "<name>" and --role "<what it is for>"',
+        )
+      }
+      const task = stringFlag(args, 'task')?.trim()
+      // One id for every attempt (POD-4763): a rerun after a relay timeout
+      // answers with the teammate the first attempt started, not a second one.
+      const request = {
+        requestId: newRequestId(),
+        teammate: { name, role },
+        ...(task ? { prompt: withNewlines(task) } : {}),
+      }
+      const r = (await repeatUntilAnswered(() => client.messages.spawnAgent.mutate(request))) as {
+        sessionId: string
+        issueSeq: number
+        spawnBudget?: { used: number; limit: number }
+      }
+      return done(
+        `teammate ${name} created on issue #${r.issueSeq}: session ${r.sessionId}\n` +
+          (r.spawnBudget
+            ? `  budget: spawn ${r.spawnBudget.used}/${r.spawnBudget.limit} today on your issue\n`
+            : '') +
+          `  mail it: podium mail send --to ${r.sessionId} --body "…"`,
+        r,
+      )
     }
   }
 }

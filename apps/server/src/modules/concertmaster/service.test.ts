@@ -3,7 +3,12 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { ConcertmasterEntryRow, ConcertmasterRepository } from '../../store/concertmaster'
 import type { MessageRow } from '../../store/types'
 import type { MessageSendInput } from '../messages/types'
-import { CONCERTMASTER_RULES, concertmasterBriefing, concertmasterRules } from './briefing'
+import {
+  CONCERTMASTER_RULES,
+  CONCERTMASTER_TEAMMATE_RULES,
+  concertmasterBriefing,
+  concertmasterRules,
+} from './briefing'
 import {
   ConcertmasterRefusal,
   ConcertmasterService,
@@ -353,6 +358,57 @@ describe('ConcertmasterService', () => {
     const at = lines.findIndex((line) => line.includes("Give every time in your person's timezone"))
     expect(lines[at + 1]).toBe("    Your person's timezone: Asia/Tokyo.")
     expect(lines.filter((line) => line.includes("Your person's timezone")).length).toBe(1)
+  })
+
+  it('briefs a teammate only for a Concertmaster, while the feature is on (POD-7720)', async () => {
+    h.state.enabled = false
+    await expect(
+      h.service.teammate(S, { name: 'Ledger', role: 'Keeps the budget' }),
+    ).rejects.toThrow(/not enabled/)
+    h.state.enabled = true
+    await expect(
+      h.service.teammate(OTHER, { name: 'Ledger', role: 'Keeps the budget' }),
+    ).rejects.toThrow(/Only a Concertmaster can create a teammate/)
+    await expect(h.service.teammate(S, { name: ' ', role: 'Keeps the budget' })).rejects.toThrow(
+      /needs a name/,
+    )
+    await expect(h.service.teammate(S, { name: 'Ledger', role: '' })).rejects.toThrow(
+      /needs a role/,
+    )
+
+    h.state.timeZone = 'Europe/Berlin'
+    const launch = await h.service.teammate(S, {
+      name: '  Ledger  ',
+      role: 'Keeps the household\nbudget',
+      task: 'Sort the November bills.',
+    })
+    // Briefed as a marked session is, with its person's zone, then who it is.
+    expect(launch.prompt).toContain(concertmasterRules('Europe/Berlin'))
+    expect(launch.prompt).toContain('You are Ledger, a lasting teammate Concertmaster')
+    expect(launch.prompt).toContain('Your role: Keeps the household\nbudget')
+    expect(launch.prompt).toContain(`podium mail send --to ${S}`)
+    expect(launch.prompt).toContain('Your first task:\nSort the November bills.')
+    // Its issue: a one-line summary, and a brief prime shows after a compaction.
+    expect(launch.description).toBe('Ledger: Keeps the household budget')
+    expect(launch.brief).toContain('You are Ledger')
+    expect(launch.brief).toContain(`session ${S}`)
+    // No task: it introduces itself and waits.
+    const idle = await h.service.teammate(S, { name: 'Ledger', role: 'Keeps the budget' })
+    expect(idle.prompt).toContain('There is no task yet')
+    // Nothing was written: the spawn owns the session and its issue.
+    expect(h.entries.rows).toHaveLength(0)
+    expect(h.sent).toHaveLength(0)
+  })
+
+  it('tells every Concertmaster when and how to create a teammate (POD-7720)', () => {
+    expect(CONCERTMASTER_RULES).toContain(CONCERTMASTER_TEAMMATE_RULES)
+    for (const text of [concertmasterRules(undefined), concertmasterBriefing(undefined)]) {
+      expect(text).toContain(
+        'podium concertmaster teammate --name "<name>" --role "<what it is for>"',
+      )
+      expect(text).toContain('Only when it is genuinely useful')
+      expect(text).toContain('Never stop, archive or delete a teammate')
+    }
   })
 
   it("records a person's confirmed message once, and nothing else", async () => {

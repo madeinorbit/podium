@@ -129,7 +129,7 @@ import { ConcertmasterAttention } from './modules/concertmaster/attention'
 import { DeliveredMessageWatch } from './modules/concertmaster/delivered'
 import { MurmurLabelTopic } from './modules/concertmaster/labels/murmur-labels'
 import { makeConcertmasterFeedCapture } from './modules/concertmaster/records'
-import { ConcertmasterService } from './modules/concertmaster/service'
+import { ConcertmasterRefusal, ConcertmasterService } from './modules/concertmaster/service'
 import { CostService } from './modules/cost/service'
 import { ACCESS_REFUSAL_MESSAGES, resolveSessionAccess } from './modules/credentials/access'
 import type { AttachAccessDeps } from './modules/credentials/attach-access'
@@ -234,6 +234,7 @@ import { readMessageRecords } from './modules/message-feed/records'
 import { MessageGate } from './modules/messages/gate'
 import { principalMailPolicy } from './modules/messages/handlers/context'
 import { QueuedMessageApply } from './modules/messages/queued-apply'
+import { MailRefusal } from './modules/messages/refusal'
 import { DELIVERY_RETRY_BACKSTOP_MS } from './modules/messages/scheduler'
 import { MessageDeliveryService } from './modules/messages/service'
 import { makeSpawnOnWake } from './modules/messages/spawn'
@@ -4173,6 +4174,8 @@ export class SessionRegistry {
     // A Concertmaster's rules (POD-7211), for a marked session that is started
     // again. A session is marked after it exists, so a first start has none; the
     // mark itself briefs the running agent, and `prime` carries the rules too.
+    // A teammate born marked (POD-7720) has them in its first prompt: its row is
+    // written after these are prepared.
     sessionInstructions.register({
       source: 'podium:concertmaster',
       prepare: async ({ sessionId }) => {
@@ -4232,7 +4235,20 @@ export class SessionRegistry {
             ...(o.workflowStepId ? { workflowStepId: o.workflowStepId } : {}),
             ...(o.agentProfileId ? { agentProfileId: o.agentProfileId } : {}),
             ...(o.credentialId !== undefined ? { credentialId: o.credentialId } : {}),
+            ...(o.concertmaster ? { concertmaster: true } : {}),
           }),
+        // A Concertmaster's lasting teammate (POD-7720): checked and briefed by
+        // the Concertmaster service, refused in the mail command's own words.
+        concertmasterTeammate: async (creatorSessionId, input) => {
+          try {
+            return await concertmaster.teammate(creatorSessionId, input)
+          } catch (error) {
+            if (error instanceof ConcertmasterRefusal) {
+              throw new MailRefusal(error.kind, error.message)
+            }
+            throw error
+          }
+        },
         findAgentProfile: async (ref) => await agentProfiles.find(ref),
         resolveWorkflowStepLaunch: async ({ caller, cwd, ...step }) => {
           const pinned = await workflows.agentProfileForStep({

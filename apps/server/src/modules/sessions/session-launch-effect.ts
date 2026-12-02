@@ -163,6 +163,8 @@ export const SessionLaunchInput = sessionCommandPlaneInputs.create
         agentProfileId: z.string().optional(),
         /** The credential the spawn named, resolved by its write (`null`: none). */
         credentialId: CredentialIdField.nullable().optional(),
+        /** Born a Concertmaster (POD-7720): a Concertmaster's teammate. */
+        concertmaster: z.literal(true).optional(),
       })
       .strict()
       .optional(),
@@ -440,6 +442,7 @@ async function spawnAgentNow(
     ...(spawn.workflowStepId !== undefined ? { workflowStepId: spawn.workflowStepId } : {}),
     ...(spawn.agentProfileId !== undefined ? { agentProfileId: spawn.agentProfileId } : {}),
     ...(spawn.credentialId !== undefined ? { credentialId: spawn.credentialId } : {}),
+    ...(spawn.concertmaster ? { concertmaster: true } : {}),
   })
 }
 
