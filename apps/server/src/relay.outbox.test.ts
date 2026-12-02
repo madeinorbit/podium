@@ -98,7 +98,8 @@ async function settle(reg: SessionRegistry, sessionId: string): Promise<void> {
   // period.
   const observedAt = new Date().toISOString()
   await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-    type: 'agentState',
+    type: 'sessionAgentState',
+    deliveryId: 'test-agent-state',
     sessionId: asSessionId(sessionId),
     state: {
       phase: 'idle',

@@ -3,6 +3,7 @@ import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { acceptAgentObservation } from '@podium/harness'
+import type { AgentObservation } from '@podium/protocol'
 import { ensurePodiumCodexHooks } from '@podium/harness/adapters/codex/instrumentation'
 import { testHarnessContext } from '@podium/harness/driver/testing'
 import type { StatTick } from '@podium/harness/store'
@@ -12,7 +13,7 @@ import type { DaemonMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 // Only the OS answers are fixtures. Exercise the real owned resolver, adapter,
-// daemon rebind/ack wiring, bootstrap fold, and transcript tail together.
+// the daemon's own rebind and verdicts, bootstrap fold, and transcript tail together.
 const os = vi.hoisted(() => ({ paths: new Map<number, string[]>(), started: '', calls: 0 }))
 vi.mock('../../../packages/harness/src/adapters/codex/owned-rollout.js', async (original) => {
   const actual =
@@ -76,9 +77,14 @@ async function setup(reattach: boolean, redirected = false, untrusted = false) {
       return () => watchers.delete(watcher)
     },
   }
+  // What the observers send, plus what they hand on in-process since POD-7682: each causal
+  // observation (to the session's driver) and each provider rebound report.
   const sent: DaemonMessage[] = []
+  const observations: AgentObservation[] = []
   const observers = createSessionObservers({
     send: (message) => sent.push(message),
+    onObservation: (observation) => observations.push(observation),
+    reportStored: (message) => sent.push(message),
     statTick,
     ...(redirected ? {} : { homeDir: home }),
     onTranscriptDirty: vi.fn(),
@@ -176,22 +182,12 @@ async function setup(reattach: boolean, redirected = false, untrusted = false) {
   const tick = () => {
     for (const watcher of [...watchers]) watcher()
   }
-  const proposals = () => sent.filter((message) => message.type === 'agentObservationRebind')
-  function acknowledge(index: number, accepted = true) {
-    const request = proposals()[index]!
-    observers.onProviderRebindAck({
-      ...request,
-      type: 'agentObservationRebindAck',
-      result: accepted ? 'accepted' : 'rejected',
-      providerSessionId: accepted ? request.nextProviderSessionId : request.providerSessionId,
-      observerGeneration: request.observerGeneration + (accepted ? 1 : 0),
-      bindingVersion: request.bindingVersion + (accepted ? 1 : 0),
-      priorObserverGeneration: request.observerGeneration,
-      priorBindingVersion: request.bindingVersion,
-      checkpoint: null,
-      ...(accepted ? {} : { rejectionReason: 'provider_binding_mismatch' as const }),
-    })
-  }
+  // The daemon accepts its own rebind (POD-7682) and reports it; no server answer is awaited.
+  const proposals = () =>
+    sent.filter(
+      (message): message is Extract<DaemonMessage, { type: 'sessionProviderRebound' }> =>
+        message.type === 'sessionProviderRebound',
+    )
   const text = () =>
     JSON.stringify(
       sent
@@ -206,7 +202,7 @@ async function setup(reattach: boolean, redirected = false, untrusted = false) {
     rollout,
     tick,
     proposals,
-    acknowledge,
+    observations: () => observations,
     text,
     exit: () => exit(),
     loseLease: () => lost(),
@@ -221,7 +217,7 @@ describe('hookless owned Codex transcript flow', () => {
     { scenario: 'fresh without hooks', reattach: false, untrusted: false },
     { scenario: 'fresh with untrusted hooks', reattach: false, untrusted: true },
     { scenario: 'surviving 0.3.0 session', reattach: true, untrusted: false },
-  ])('recovers $scenario and streams after acknowledged binding', async ({
+  ])('recovers $scenario and streams after its own rebind', async ({
     reattach,
     untrusted,
   }) => {
@@ -237,13 +233,9 @@ describe('hookless owned Codex transcript flow', () => {
     })
     expect(f.text()).not.toContain('original history')
     expect(f.sent.filter((message) => message.type === 'sessionResumeRef')).toEqual([])
-    f.acknowledge(0)
     await vi.waitFor(() => expect(f.text()).toContain('assistant original history'))
     expect(f.text()).toContain('user original history')
-    const observations = () =>
-      f.sent
-        .filter((message) => message.type === 'agentObservation')
-        .map((message) => message.observation)
+    const observations = f.observations
     await vi.waitFor(() =>
       expect(observations().some((observation) => observation.providerSessionId === own.id)).toBe(
         true,
@@ -259,17 +251,8 @@ describe('hookless owned Codex transcript flow', () => {
       bootstrap,
       new Date(f.now + 11_000).toISOString(),
     )
-    if (result.kind === 'rejected') throw new Error(result.rejectionReason)
-    f.observers.onObservationAck({
-      type: 'agentObservationAck',
-      sessionId: f.sessionId,
-      observerGeneration: 2,
-      bindingVersion: 2,
-      transitionId: bootstrap.transitionId,
-      result: result.kind,
-      checkpoint: result.checkpoint,
-      acceptedCursor: result.checkpoint.providerCursor,
-    })
+    // The daemon's own verdict on the bootstrap is the one the server used to give.
+    expect(result.kind).toBe('snapshot_applied')
     await appendFile(
       own.path,
       JSON.stringify({
@@ -300,7 +283,7 @@ describe('hookless owned Codex transcript flow', () => {
     vi.restoreAllMocks()
   })
 
-  it('keeps polling after first bind and gates /new on a second accepted rebind', async () => {
+  it('keeps polling after first bind and follows /new through a second rebind', async () => {
     const f = await setup(false, true)
     const first = await f.rollout('first')
     os.paths.set(101, [first.path])
@@ -310,7 +293,6 @@ describe('hookless owned Codex transcript flow', () => {
       f.tick()
       expect(f.proposals().length).toBeGreaterThan(0)
     })
-    f.acknowledge(0)
     await vi.waitFor(() => expect(f.text()).toContain('assistant first'))
     const calls = os.calls
     for (let i = 0; i < 20; i++) f.tick()
@@ -322,10 +304,6 @@ describe('hookless owned Codex transcript flow', () => {
     await vi.waitFor(() =>
       expect(f.proposals().some((request) => request.nextProviderSessionId === next.id)).toBe(true),
     )
-    expect(f.text()).not.toContain('next conversation')
-    f.acknowledge(1, false)
-    expect(f.text()).not.toContain('next conversation')
-    f.acknowledge(1)
     await vi.waitFor(() => expect(f.text()).toContain('assistant next conversation'))
     vi.restoreAllMocks()
   })

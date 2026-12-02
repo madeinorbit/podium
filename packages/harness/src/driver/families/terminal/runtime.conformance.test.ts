@@ -469,9 +469,9 @@ function makeWorld(options: WorldOptions): {
         echoUserTurn(msg.sessionId, pasted)
         if (!running && !profile.lifecycleFromState) {
           runtime?.observe({
-            type: 'agentObservation',
+            type: 'terminalObservation',
             observation: observation(msg.sessionId, 'turn_opened', 'working'),
-          } as DaemonMessage)
+          })
           phases.set(msg.sessionId, { phase: 'working', since: iso(), nativeSubagentCount: 0 })
         }
       }
@@ -584,9 +584,9 @@ function makeWorld(options: WorldOptions): {
         return
       }
       runtime?.observe({
-        type: 'agentObservation',
+        type: 'terminalObservation',
         observation: observation(sessionId, 'turn_terminal', 'idle'),
-      } as DaemonMessage)
+      })
     },
     processEvent(sessionId, ev) {
       if (ev.ev !== 'exited') return
@@ -667,7 +667,7 @@ function makeWorld(options: WorldOptions): {
       const postState = () =>
         runtime?.observeState({ sessionId, state, observerGeneration: 1, bindingVersion: 1 })
       const postObservation = () =>
-        runtime?.observe({ type: 'agentObservation', observation: event })
+        runtime?.observe({ type: 'terminalObservation', observation: event })
       if (order === 'state-first') {
         postState()
         postObservation()

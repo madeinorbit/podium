@@ -76,6 +76,7 @@ import {
   waitForAbducoSocket,
 } from '@podium/process/durable'
 import {
+  CAP_SESSION_AGENT_STATE_V1,
   type DaemonMessage,
   parseDaemonMessage,
   encodeDaemonMessage as protocolEncode,
@@ -337,7 +338,8 @@ function handshakeAndCollect(
       const ok: PeerHelloReply = {
         type: 'peerHelloOk',
         v: DAEMON_WIRE_VERSION,
-        caps: [],
+        // The daemon reports the agent state it owns only to a server that accepts it.
+        caps: [CAP_SESSION_AGENT_STATE_V1],
         name: 'test',
         ...(bindingConfirmations ? { bindingConfirmations } : {}),
       }
@@ -634,36 +636,27 @@ describe('daemon multi-bridge', () => {
     )
   })
 
-  it('re-pushes agentState on reattach when it already holds the bridge (server restart)', async () => {
-    // A server-only restart (the daemon survives) makes the server re-send `reattach`
-    // for every live session. handleReattach's already-held-bridge branch re-seeds the
-    // transcript but must ALSO re-push the surviving tracker's phase — otherwise the
-    // freshly-restarted server holds no agentState for the session and the home board's
-    // `live → working` fallback shows an idle survivor as WORKING.
+  it('reports the state it owns as one whole value, with no state frame on the wire (POD-7682)', async () => {
+    // A server restart no longer loses the state: the server stored the last report, and the
+    // daemon sends a report again until the server confirms it. A reattach of a session it
+    // still holds does not need to push anything.
     const sessionId = 'srv-restart-repush'
     send({ type: 'spawn', sessionId, agentKind: 'claude-code', cwd: '/tmp', geometry: G })
     await waitFor(() => received.some((m) => m.type === 'bind' && m.sessionId === sessionId))
     const idleStates = () =>
       received.filter(
-        (m): m is Extract<DaemonMessage, { type: 'agentState' }> =>
-          m.type === 'agentState' && m.sessionId === sessionId && m.state.phase === 'idle',
+        (m): m is Extract<DaemonMessage, { type: 'sessionAgentState' }> =>
+          m.type === 'sessionAgentState' && m.sessionId === sessionId && m.state.phase === 'idle',
       )
-    // The spawn boot-seed pushes idle exactly once (no hooks fire in this fixture).
     await waitFor(() => idleStates().length >= 1)
-    const before = idleStates().length
-    // Server reconnects and re-sends reattach for the live session; the daemon still
-    // holds the bridge, so this hits the already-held branch.
-    send({
-      type: 'reattach',
-      sessionId,
-      durableLabel: `podium-${sessionId}`,
-      agentKind: 'claude-code',
-      cwd: '/tmp',
-      lastKnownGeometry: G,
-    })
-    // The fix: the already-held branch re-pushes the surviving idle phase.
-    await waitFor(() => idleStates().length > before)
-    expect(idleStates().length).toBeGreaterThan(before)
+    expect(idleStates()[0]?.deliveryId).toEqual(expect.any(String))
+    expect(received.some((m) => (m.type as string) === 'agentState')).toBe(false)
+    expect(
+      received.some(
+        (m) =>
+          m.type === 'runtimeEvent' && m.sessionId === sessionId && m.event.t === 'state',
+      ),
+    ).toBe(false)
   }, 15000)
 
   it('adopts a fresh causal lease after websocket recovery with a surviving daemon', async () => {
@@ -672,16 +665,13 @@ describe('daemon multi-bridge', () => {
     const cwd = trackTmp('podium-causal-ws-')
     const transcriptPath = join(cwd, 'claude-ws-survivor.jsonl')
     writeFileSync(transcriptPath, '')
-    const observations = () =>
+    // The daemon decides each observation itself and reports the accepted checkpoint
+    // (POD-7682); the reports are what the server sees of the observer.
+    const checkpoints = () =>
       received.filter(
-        (message): message is Extract<DaemonMessage, { type: 'agentObservation' }> =>
-          message.type === 'agentObservation' && message.observation.podiumSessionId === sessionId,
+        (message): message is Extract<DaemonMessage, { type: 'sessionObservationCheckpoint' }> =>
+          message.type === 'sessionObservationCheckpoint' && message.sessionId === sessionId,
       )
-    const uniqueObservations = () => [
-      ...new Map(
-        observations().map((message) => [message.observation.transitionId, message] as const),
-      ).values(),
-    ]
     const postHook = (hook_event_name: string, extra: Record<string, unknown> = {}) =>
       fetch(`http://127.0.0.1:${daemon.hookPort}/hooks/${sessionId}`, {
         method: 'POST',
@@ -707,47 +697,14 @@ describe('daemon multi-bridge', () => {
     })
     await waitFor(() => received.some((m) => m.type === 'bind' && m.sessionId === sessionId))
     await postHook('SessionStart')
-    await waitFor(() => uniqueObservations().length >= 1)
-    const predecessor = uniqueObservations()[0]!.observation
+    await waitFor(() => checkpoints().length >= 1)
+    const predecessor = checkpoints()[0]!
     expect(predecessor).toMatchObject({
       observerGeneration: 7,
       bindingVersion: 2,
       providerSessionId,
-      provenance: 'bootstrap',
-      transitionKind: 'snapshot',
+      outcome: 'snapshot_applied',
     })
-    send({
-      type: 'agentObservationAck',
-      sessionId,
-      observerGeneration: 7,
-      bindingVersion: 2,
-      transitionId: predecessor.transitionId,
-      result: 'snapshot_applied',
-      acceptedCursor: predecessor.providerCursor,
-    })
-
-    const acceptedAt = new Date().toISOString()
-    const checkpoint = {
-      schemaVersion: 1 as const,
-      podiumSessionId: sessionId,
-      provider: 'claude-code' as const,
-      providerSessionId,
-      bindingVersion: 2,
-      lifecycleObservationGeneration: 7,
-      providerCursor: predecessor.providerCursor,
-      bootstrapCursor: predecessor.providerCursor,
-      lastAcceptedLiveCursor: null,
-      turnEpoch: predecessor.turnEpoch,
-      providerTurnId: predecessor.providerTurnId,
-      providerPromptId: predecessor.providerPromptId,
-      turnState: predecessor.state,
-      terminalFence: null,
-      providerAt: predecessor.providerAt,
-      acceptedAt,
-      lastLiveReceiptAt: null,
-      lastTransitionId: predecessor.transitionId,
-      acceptedTransitionIds: [predecessor.transitionId],
-    }
 
     // Model server-only restart / websocket recovery: the PTY bridge and daemon
     // observer survive while the remote socket is replaced.
@@ -758,8 +715,6 @@ describe('daemon multi-bridge', () => {
       })
     })
     serverSocket.close()
-    // WebSocket preserves message order: once helloOk is handed to the socket,
-    // the following reattach cannot overtake the authentication frame.
     await reauthenticated
     const reconnectStart = received.length
     send({
@@ -774,84 +729,44 @@ describe('daemon multi-bridge', () => {
       observationGeneration: 8,
       observationBindingVersion: 2,
       observationProviderSessionId: providerSessionId,
-      observationCheckpoint: checkpoint,
+      observationCheckpoint: predecessor.checkpoint,
     })
-    await waitFor(() => uniqueObservations().some((m) => m.observation.observerGeneration === 8))
-    const successor = uniqueObservations().find(
-      (m) => m.observation.observerGeneration === 8,
-    )!.observation
-    expect(successor).toMatchObject({
+    await waitFor(() => checkpoints().some((m) => m.observerGeneration === 8))
+    expect(checkpoints().find((m) => m.observerGeneration === 8)).toMatchObject({
       bindingVersion: 2,
       providerSessionId,
-      provenance: 'bootstrap',
-      transitionKind: 'snapshot',
     })
     expect(
       received
         .slice(reconnectStart)
-        .some((message) => message.type === 'agentState' && message.sessionId === sessionId),
+        .some((message) => (message.type as string) === 'agentState'),
     ).toBe(false)
 
-    // A real prompt races the new bootstrap ack. The predecessor generation's
-    // identical transition ack must not release it.
+    // A real prompt and its end: the new generation accepts both live, with no server answer.
     await postHook('UserPromptSubmit', { prompt: 'one real prompt', prompt_id: 'prompt-1' })
-    send({
-      type: 'agentObservationAck',
-      sessionId,
-      observerGeneration: 7,
-      bindingVersion: 2,
-      transitionId: successor.transitionId,
-      result: 'snapshot_applied',
-      acceptedCursor: successor.providerCursor,
-    })
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(
-      uniqueObservations().filter(
-        (m) => m.observation.observerGeneration === 8 && m.observation.provenance === 'live',
+    await waitFor(() =>
+      checkpoints().some(
+        (m) =>
+          m.observerGeneration === 8 &&
+          m.outcome === 'live_transition_accepted' &&
+          m.checkpoint.turnState.phase === 'working',
       ),
-    ).toHaveLength(0)
-
-    send({
-      type: 'agentObservationAck',
-      sessionId,
-      observerGeneration: 8,
-      bindingVersion: 2,
-      transitionId: successor.transitionId,
-      result: 'snapshot_applied',
-      acceptedCursor: successor.providerCursor,
-    })
-    await waitFor(
-      () =>
-        uniqueObservations().filter(
-          (m) => m.observation.observerGeneration === 8 && m.observation.provenance === 'live',
-        ).length === 1,
     )
-    const working = uniqueObservations().find(
-      (m) => m.observation.observerGeneration === 8 && m.observation.provenance === 'live',
-    )!.observation
-    send({
-      type: 'agentObservationAck',
-      sessionId,
-      observerGeneration: 8,
-      bindingVersion: 2,
-      transitionId: working.transitionId,
-      result: 'live_transition_accepted',
-      acceptedCursor: working.providerCursor,
-    })
     await postHook('Stop')
-    await waitFor(
-      () =>
-        uniqueObservations().filter(
-          (m) => m.observation.observerGeneration === 8 && m.observation.provenance === 'live',
-        ).length === 2,
+    await waitFor(() =>
+      checkpoints().some(
+        (m) =>
+          m.observerGeneration === 8 &&
+          m.outcome === 'live_transition_accepted' &&
+          m.checkpoint.terminalFence !== null,
+      ),
     )
+    // Nothing of the predecessor generation is reported after the reattach.
     expect(
-      uniqueObservations()
-        .filter(
-          (m) => m.observation.observerGeneration === 8 && m.observation.provenance === 'live',
-        )
-        .map((m) => m.observation.transitionKind),
-    ).toEqual(['turn_opened', 'turn_terminal'])
+      checkpoints()
+        .slice(1)
+        .every((m) => m.observerGeneration === 8),
+    ).toBe(true)
   }, 15000)
 
   it('scanRequest forwards the worker delta as a wire-valid scanResult', async () => {
@@ -2403,8 +2318,8 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
     await b.ready
     const idleStates = () =>
       b.received.filter(
-        (m): m is Extract<DaemonMessage, { type: 'agentState' }> =>
-          m.type === 'agentState' && m.sessionId === sessionId && m.state.phase === 'idle',
+        (m): m is Extract<DaemonMessage, { type: 'sessionAgentState' }> =>
+          m.type === 'sessionAgentState' && m.sessionId === sessionId && m.state.phase === 'idle',
       )
     try {
       b.send({
@@ -3598,7 +3513,7 @@ describe('agent state instrumentation', () => {
   }
   const states = () =>
     received.filter(
-      (m): m is Extract<DaemonMessage, { type: 'agentState' }> => m.type === 'agentState',
+      (m): m is Extract<DaemonMessage, { type: 'sessionAgentState' }> => m.type === 'sessionAgentState',
     )
 
   it('writes the hook settings file and appends --settings for claude-code spawns', async () => {
@@ -3653,7 +3568,7 @@ describe('agent state instrumentation', () => {
     ).rejects.toThrow()
   })
 
-  it('hook POSTs flow through translate+reduce and out as agentState messages', async () => {
+  it('hook POSTs flow through translate+reduce and out as sessionAgentState reports', async () => {
     send({ type: 'spawn', sessionId: 'sB', agentKind: 'claude-code', cwd: '/tmp', geometry: G })
     await waitFor(() => received.some((m) => m.type === 'bind' && m.sessionId === 'sB'))
     const post = (payload: unknown) =>
@@ -3889,11 +3804,13 @@ describe('createReattachGates (POD-612 typable-first split)', () => {
     )
     const prevHome = process.env.HOME
     process.env.HOME = home // claudeBootEvents locates via $HOME (no homeDir opt)
-    const sent: DaemonMessage[] = []
+    // The seeded state reaches the session's driver (POD-7682), which hands it to the owner.
+    const seeded: string[] = []
     try {
       const releaseSeeds: Array<() => void> = []
       const observers = createSessionObservers({
-        send: (m) => sent.push(m),
+        send: () => {},
+        onState: (state) => seeded.push(state.sessionId),
         homeDir: home,
         onTranscriptDirty: () => {},
         cwdTracker: { onHookCwd: async () => {} },
@@ -3919,14 +3836,14 @@ describe('createReattachGates (POD-612 typable-first split)', () => {
         { seedOnFrame: false },
       )
       await new Promise((r) => setTimeout(r, 20))
-      expect(sent.some((m) => m.type === 'agentState' && m.sessionId === 'seedgate-1')).toBe(false)
+      expect(seeded).not.toContain('seedgate-1')
       for (const release of releaseSeeds) release()
       const startedAt = Date.now()
-      while (!sent.some((m) => m.type === 'agentState' && m.sessionId === 'seedgate-1')) {
-        if (Date.now() - startedAt > 5000) throw new Error('agentState seed timed out')
+      while (!seeded.includes('seedgate-1')) {
+        if (Date.now() - startedAt > 5000) throw new Error('agent state seed timed out')
         await new Promise((r) => setTimeout(r, 10))
       }
-      expect(sent.some((m) => m.type === 'agentState' && m.sessionId === 'seedgate-1')).toBe(true)
+      expect(seeded).toContain('seedgate-1')
       observers.clearSession(asSessionId('seedgate-1'))
     } finally {
       if (prevHome === undefined) delete process.env.HOME

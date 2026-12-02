@@ -12,10 +12,12 @@ import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { ResumeRef, SessionId, TranscriptItem } from '@podium/model'
+import type { AgentRuntimeState, ResumeRef, SessionId, TranscriptItem } from '@podium/model'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { pageHistory } from '../../history.js'
+import type { AgentStateEvent } from '../../../agent-state/types.js'
+import { initialAgentState, reduceAgentState } from '../../../observer.js'
 import {
   createMemoryAttachmentStager,
   createMemoryDriverSlots,
@@ -172,6 +174,25 @@ function sessionWorld(
   })
 }
 
+/**
+ * The states the daemon's agent state owner folds from what this runtime sent (POD-7682): every
+ * `runtimeEvent` state change, through the one named reducer, as the owner applies them.
+ */
+function foldedStates(sent: readonly DaemonMessage[]): AgentRuntimeState[] {
+  let state = initialAgentState(new Date(0).toISOString())
+  const out: AgentRuntimeState[] = []
+  for (const message of sent) {
+    if (message.type !== 'runtimeEvent' || message.event.t !== 'state') continue
+    state = reduceAgentState(
+      state,
+      message.event.change as AgentStateEvent,
+      message.event.at ?? new Date().toISOString(),
+    )
+    out.push(state)
+  }
+  return out
+}
+
 describe('Claude SDK daemon host adapter', () => {
   it('resumes under the exact Podium id and reads the same conversation witness', async () => {
     const sent: DaemonMessage[] = []
@@ -313,11 +334,8 @@ describe('Claude SDK daemon host adapter', () => {
 
     await vi.waitFor(() => {
       expect(
-        sent.some(
-          (message) =>
-            message.type === 'agentState' &&
-            message.state.phase === 'errored' &&
-            message.state.error?.class === 'authentication',
+        foldedStates(sent).some(
+          (state) => state.phase === 'errored' && state.error?.class === 'authentication',
         ),
       ).toBe(true)
     })
@@ -384,11 +402,8 @@ describe('Claude SDK daemon host adapter', () => {
 
     await vi.waitFor(() => {
       expect(
-        sent.some(
-          (message) =>
-            message.type === 'agentState' &&
-            message.state.phase === 'errored' &&
-            message.state.error?.class === 'host_death',
+        foldedStates(sent).some(
+          (state) => state.phase === 'errored' && state.error?.class === 'host_death',
         ),
       ).toBe(true)
     })

@@ -488,7 +488,8 @@ describe('durable runtime observation gate', () => {
       registry.bus.on('issue.sessionDerived', (event) => effects.push(event.kind))
       for (const phase of ['working', 'needs_user'] as const) {
         await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
-          type: 'agentState',
+          type: 'sessionAgentState',
+          deliveryId: 'test-agent-state',
           sessionId,
           state: { phase, since: at, nativeSubagentCount: 0 },
         })
@@ -518,7 +519,8 @@ describe('durable runtime observation gate', () => {
       ].entries()) {
         const at = new Date(start + index * 1_000).toISOString()
         await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
-          type: 'agentState',
+          type: 'sessionAgentState',
+          deliveryId: 'test-agent-state',
           sessionId,
           state: { phase: 'working', since: at, nativeSubagentCount: 0, workingMsTotal: 999_999 },
         })
@@ -959,7 +961,8 @@ describe('durable runtime observation gate', () => {
     const agentStateCompletion: Promise<void> = registry.gateway.routeDaemonFrame(
       store.hostMachine!.id,
       {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: 'test-agent-state',
         sessionId,
         state: {
           phase: 'working',
@@ -977,7 +980,8 @@ describe('durable runtime observation gate', () => {
     expect(registry.modules.sessions.runtimeGateway.ready(sessionId)).toBe(false)
     expect(await store.events.runtimeEventCheckpoint(sessionId)).toBeNull()
     await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: {
         phase: 'needs_user',
@@ -1036,7 +1040,8 @@ describe('durable runtime observation gate', () => {
     const agentStateCompletion2: Promise<void> = registry.gateway.routeDaemonFrame(
       store.hostMachine!.id,
       {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: 'test-agent-state',
         sessionId,
         state: {
           phase: 'idle',

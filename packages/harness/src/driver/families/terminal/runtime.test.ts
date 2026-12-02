@@ -693,7 +693,7 @@ function makeWorld(
         state: { phase: 'working', since: new Date(clock).toISOString(), nativeSubagentCount: 0 },
         ...partial,
       }
-      runtime.observe({ type: 'agentObservation', observation } as DaemonMessage)
+      runtime.observe({ type: 'terminalObservation', observation })
     },
     setPhase: (sessionId, phase) => {
       phases.set(sessionId, {

@@ -29,7 +29,6 @@ import type { DaemonMessage } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { attachTestTerminal, testSessions } from './session/testing.js'
 import {
-  CAUSAL_DELIVERY_RETRY_BASE_MS,
   createSessionObservers,
   IDLE_TRANSITION_DEBOUNCE_MS,
   type SpawnControl,
@@ -47,16 +46,82 @@ class ManualStatTick implements StatTick {
 
 const G = { cols: 80, rows: 24 }
 
+/**
+ * What the observers hand on, as a test records it (POD-7682): the messages they send, plus
+ * what reaches the session's driver in-process. A causal observation goes to the driver
+ * (`driverObservation`), whose verdict the daemon decides itself; a state goes to the driver too
+ * (`driverState`). Neither is a wire message any more.
+ */
+type ObserverFrame =
+  | DaemonMessage
+  | { type: 'driverObservation'; observation: AgentObservation }
+  | {
+      type: 'driverState'
+      sessionId: SessionId
+      state: TerminalStateObservation['state']
+      bootstrap?: boolean
+    }
+
+function recordInto(sent: ObserverFrame[], reports?: DaemonMessage[]) {
+  return {
+    send: (message: DaemonMessage) => sent.push(message),
+    // A provider rebound is an event the server must learn; it is recorded where the removed
+    // rebind request was. Checkpoint reports go to `reports` when a test asks for them.
+    reportStored: (message: DaemonMessage) =>
+      message.type === 'sessionProviderRebound' ? sent.push(message) : reports?.push(message),
+    onObservation: (observation: AgentObservation) =>
+      sent.push({ type: 'driverObservation', observation }),
+    onState: (state: TerminalStateObservation) =>
+      sent.push({
+        type: 'driverState',
+        sessionId: state.sessionId,
+        state: state.state,
+        ...(state.bootstrap ? { bootstrap: true } : {}),
+      }),
+  }
+}
+
+/** A Codex observation of one exact provider segment, as an observer would make it. */
+function codexObservation(overrides: Partial<AgentObservation> = {}): AgentObservation {
+  return {
+    podiumSessionId: asSessionId('podium-1'),
+    provider: 'codex',
+    providerSessionId: 'thread-1',
+    bindingVersion: 2,
+    providerTurnId: null,
+    providerPromptId: null,
+    observerGeneration: 7,
+    providerCursor: { segmentId: 'rollout-1', components: { file: 1 } },
+    providerAt: null,
+    receivedAt: '2026-07-19T08:00:00.000Z',
+    sourceEventKind: 'rollout_fold',
+    transitionKind: 'snapshot',
+    provenance: 'bootstrap',
+    inputOrigin: 'provider',
+    turnEpoch: 0,
+    priorPhase: 'unknown',
+    nextPhase: 'idle',
+    transitionId: 'snapshot-1',
+    state: { phase: 'idle', since: '2026-07-19T08:00:00.000Z', nativeSubagentCount: 0 },
+    ...overrides,
+  }
+}
+
+/** Let the daemon's own verdicts, handed back by microtask, reach the observers. */
+async function flushVerdicts(): Promise<void> {
+  for (let i = 0; i < 4; i += 1) await Promise.resolve()
+}
+
 function claudeProvider(): AgentStateProvider {
   const provider = agentStateProviderFor('claude-code')
   if (!provider) throw new Error('Claude provider missing')
   return provider
 }
 
-function agentStateMsgs(sent: DaemonMessage[], sessionId: SessionId) {
+function agentStateMsgs(sent: ObserverFrame[], sessionId: SessionId) {
   return sent.filter(
-    (m): m is Extract<DaemonMessage, { type: 'agentState' }> =>
-      m.type === 'agentState' && m.sessionId === sessionId,
+    (m): m is Extract<ObserverFrame, { type: 'driverState' }> =>
+      m.type === 'driverState' && m.sessionId === sessionId,
   )
 }
 
@@ -65,7 +130,7 @@ function agentStateMsgs(sent: DaemonMessage[], sessionId: SessionId) {
  * exact AgentStateEvents through onHookPayload → applyAgentStateEvents.
  */
 function setupControlledSession(sessionId = asSessionId('s-idle')) {
-  const sent: DaemonMessage[] = []
+  const sent: ObserverFrame[] = []
   const states: TerminalStateObservation[] = []
   let nextEvents: AgentStateEvent[] = []
   const provider: AgentStateProvider = {
@@ -76,9 +141,13 @@ function setupControlledSession(sessionId = asSessionId('s-idle')) {
       return events.map((event) => withStateChannelEvent(event, 'hook'))
     },
   }
+  const record = recordInto(sent)
   const observers = createSessionObservers({
-    send: (m) => sent.push(m),
-    onState: (state) => states.push(state),
+    ...record,
+    onState: (state) => {
+      states.push(state)
+      record.onState(state)
+    },
     onTranscriptDirty: vi.fn(),
     cwdTracker: { onHookCwd: vi.fn(async () => {}) },
   })
@@ -151,16 +220,17 @@ describe('session observer hook field normalization', () => {
 describe('generic causal observer host', () => {
   it('waits for a completed provider poll and emits at most one monotonic proof per completion', async () => {
     const statTick = new ManualStatTick()
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const completions: Array<() => void> = []
     let bootstrapped = false
     let reading = false
+    let observerHost: HarnessObserverHost | undefined
     const cursor = { segmentId: 'rollout-1', components: { file: 20 } }
     const codex = harnessAdapterFor('codex')
     if (!codex) throw new Error('Codex adapter missing')
     const observers = createSessionObservers({
       statTick,
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
       harnessAdapterFor: (kind) =>
@@ -168,6 +238,7 @@ describe('generic causal observer host', () => {
           ? {
               ...codex,
               observer: supported((_input, host) => {
+                observerHost = host
                 const stop = statTick.subscribe(() => {
                   if (reading) return
                   reading = true
@@ -203,15 +274,15 @@ describe('generic causal observer host', () => {
       agentStateProviderFor('codex'),
       { seedOnFrame: false },
     )
-    observers.onObservationAck({
-      type: 'agentObservationAck',
-      sessionId: asSessionId('delayed-poll'),
-      observerGeneration: 7,
-      bindingVersion: 2,
-      transitionId: 'bootstrap',
-      result: 'snapshot_applied',
-      acceptedCursor: cursor,
-    })
+    // The observer's bootstrap, which the daemon accepts itself.
+    observerHost?.onObservation(
+      codexObservation({
+        podiumSessionId: asSessionId('delayed-poll'),
+        providerCursor: cursor,
+        transitionId: 'bootstrap',
+      }),
+    )
+    await flushVerdicts()
     for (const watcher of statTick.watchers) watcher()
     for (const watcher of statTick.watchers) watcher()
     expect(completions).toHaveLength(1)
@@ -239,8 +310,8 @@ describe('generic causal observer host', () => {
       2,
     )
   })
-  it('delivers the exact lease, routes exact acks, and fences an accepted native rebind', () => {
-    const sent: DaemonMessage[] = []
+  it('decides each observation and a native rebind on the daemon, with no server round trip (POD-7682)', async () => {
+    const sent: ObserverFrame[] = []
     const observationAck = vi.fn()
     const rebindAck = vi.fn()
     let input: HarnessObserveInput | undefined
@@ -248,7 +319,7 @@ describe('generic causal observer host', () => {
     const codex = harnessAdapterFor('codex')
     if (!codex) throw new Error('Codex adapter missing')
     const observers = createSessionObservers({
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
       harnessAdapterFor: (kind) =>
@@ -348,39 +419,22 @@ describe('generic causal observer host', () => {
       },
       ...overrides,
     })
+    const flush = flushVerdicts
     host?.onObservation(observation())
-    expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(1)
-
-    observers.onObservationAck({
-      type: 'agentObservationAck',
-      sessionId: asSessionId('podium-1'),
-      observerGeneration: 7,
-      bindingVersion: 1,
-      transitionId: 'snapshot-1',
-      result: 'rejected',
-      rejectionReason: 'provider_binding_mismatch',
-    })
-    expect(observationAck).not.toHaveBeenCalled()
-    observers.onObservationAck({
-      type: 'agentObservationAck',
-      sessionId: asSessionId('podium-1'),
-      observerGeneration: 7,
-      transitionId: 'snapshot-1',
-      result: 'rejected',
-      rejectionReason: 'provider_binding_mismatch',
-    })
-    expect(observationAck).not.toHaveBeenCalled()
-    observers.onObservationAck({
-      type: 'agentObservationAck',
-      sessionId: asSessionId('podium-1'),
+    expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(1)
+    // The verdict is the daemon's own, handed back without a server: no frame went out for it.
+    expect(sent.filter((message) => message.type !== 'driverObservation')).toEqual([])
+    await flush()
+    expect(observationAck).toHaveBeenCalledOnce()
+    expect(observationAck.mock.calls[0]?.[0]).toMatchObject({
       observerGeneration: 7,
       bindingVersion: 2,
       transitionId: 'snapshot-1',
-      result: 'rejected',
-      rejectionReason: 'cursor_not_after_checkpoint',
+      result: 'snapshot_applied',
     })
-    expect(observationAck).toHaveBeenCalledTimes(1)
 
+    // The provider replaced its session: the daemon moves its own lease at once and reports
+    // the rebound as an event. No resume ref goes out; the server sets it from the report.
     observers.onHookPayload(asSessionId('podium-1'), {
       session_id: 'thread-2',
       transcript_path: '/repo/thread-2.jsonl',
@@ -393,12 +447,28 @@ describe('generic causal observer host', () => {
       ),
     ).toBe(false)
     expect(sent.at(-1)).toMatchObject({
-      type: 'agentObservationRebind',
-      providerSessionId: 'thread-1',
+      type: 'sessionProviderRebound',
+      sessionId: 'podium-1',
+      provider: 'codex',
+      priorProviderSessionId: 'thread-1',
       nextProviderSessionId: 'thread-2',
-      observerGeneration: 7,
-      bindingVersion: 2,
+      resumeKind: 'codex-thread',
+      observerGeneration: 8,
+      bindingVersion: 3,
     })
+    await flush()
+    expect(rebindAck).toHaveBeenCalledOnce()
+    expect(rebindAck.mock.calls[0]?.[0]).toMatchObject({
+      rebindId: 'rebind-1',
+      result: 'accepted',
+      priorObserverGeneration: 7,
+      priorBindingVersion: 2,
+      providerSessionId: 'thread-2',
+      observerGeneration: 8,
+      bindingVersion: 3,
+    })
+
+    // The new binding's observations reach the driver; the old one's no longer do.
     host?.onObservation(
       observation({
         providerSessionId: 'thread-2',
@@ -407,360 +477,33 @@ describe('generic causal observer host', () => {
         transitionId: 'new-provider-bootstrap',
       }),
     )
-    host?.onExactProviderRebind({
-      nextProviderSessionId: 'thread-3',
-      resumeKind: 'codex-thread',
-      rebindId: 'rebind-2',
-    })
-    expect(sent.filter((message) => message.type === 'agentObservationRebind')).toHaveLength(1)
-    expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(1)
-    observers.onProviderRebindAck({
-      type: 'agentObservationRebindAck',
-      sessionId: asSessionId('podium-1'),
-      provider: 'codex',
-      rebindId: 'rebind-1',
-      priorObserverGeneration: 7,
-      priorBindingVersion: 2,
-      nextProviderSessionId: 'thread-2',
-      providerSessionId: 'thread-2',
-      result: 'accepted',
-      observerGeneration: 9,
-      bindingVersion: 3,
-      checkpoint: null,
-    })
-    expect(rebindAck).not.toHaveBeenCalled()
-    observers.onProviderRebindAck({
-      type: 'agentObservationRebindAck',
-      sessionId: asSessionId('podium-1'),
-      provider: 'codex',
-      rebindId: 'rebind-1',
-      priorObserverGeneration: 7,
-      priorBindingVersion: 2,
-      nextProviderSessionId: 'thread-2',
-      providerSessionId: 'thread-2',
-      result: 'accepted',
-      observerGeneration: 8,
-      bindingVersion: 3,
-      checkpoint: null,
-    })
-    expect(rebindAck).toHaveBeenCalledTimes(1)
-    expect(sent.at(-1)).toMatchObject({
-      type: 'agentObservationRebind',
-      providerSessionId: 'thread-2',
-      nextProviderSessionId: 'thread-3',
-      observerGeneration: 8,
-      bindingVersion: 3,
-    })
-    observers.onProviderRebindAck({
-      type: 'agentObservationRebindAck',
-      sessionId: asSessionId('podium-1'),
-      provider: 'codex',
-      rebindId: 'rebind-2',
-      priorObserverGeneration: 8,
-      priorBindingVersion: 3,
-      nextProviderSessionId: 'thread-3',
-      providerSessionId: 'thread-3',
-      result: 'accepted',
-      observerGeneration: 9,
-      bindingVersion: 4,
-      checkpoint: null,
-    })
-    expect(rebindAck).toHaveBeenCalledTimes(2)
     host?.onObservation(observation({ transitionId: 'old-provider-late' }))
     expect(
       sent
-        .filter((message) => message.type === 'agentObservation')
+        .filter((message) => message.type === 'driverObservation')
         .map((message) => message.observation.transitionId),
     ).toEqual(['snapshot-1', 'new-provider-bootstrap'])
+
+    // A rebind to the session it is already bound to changes nothing and reports nothing.
+    const rebounds = sent.filter((message) => message.type === 'sessionProviderRebound').length
     host?.onExactProviderRebind({
-      nextProviderSessionId: 'thread-4',
-      resumeKind: 'codex-thread',
-      rebindId: 'rebind-rejected',
-    })
-    observers.onProviderRebindAck({
-      type: 'agentObservationRebindAck',
-      sessionId: asSessionId('podium-1'),
-      provider: 'codex',
-      rebindId: 'rebind-rejected',
-      priorObserverGeneration: 9,
-      priorBindingVersion: 4,
-      nextProviderSessionId: 'thread-4',
-      providerSessionId: 'thread-current',
-      result: 'rejected',
-      rejectionReason: 'stale_observer_generation',
-      observerGeneration: 10,
-      bindingVersion: 5,
-      checkpoint: null,
-    })
-    expect(rebindAck).toHaveBeenCalledTimes(3)
-    host?.onObservation(
-      observation({
-        providerSessionId: 'thread-current',
-        observerGeneration: 10,
-        bindingVersion: 5,
-        transitionId: 'authoritative-after-rejection',
-      }),
-    )
-    expect(sent.at(-1)).toMatchObject({
-      type: 'agentObservation',
-      observation: { transitionId: 'authoritative-after-rejection' },
-    })
-    host?.onExactProviderRebind({
-      nextProviderSessionId: 'thread-current',
+      nextProviderSessionId: 'thread-2',
       resumeKind: 'codex-thread',
       rebindId: 'rebind-same',
     })
-    expect(sent.at(-1)).toMatchObject({
-      type: 'agentObservationRebind',
-      providerSessionId: 'thread-current',
-      nextProviderSessionId: 'thread-current',
-      observerGeneration: 10,
-      bindingVersion: 5,
-    })
-    observers.onProviderRebindAck({
-      type: 'agentObservationRebindAck',
-      sessionId: asSessionId('podium-1'),
-      provider: 'codex',
+    await flush()
+    expect(sent.filter((message) => message.type === 'sessionProviderRebound')).toHaveLength(
+      rebounds,
+    )
+    expect(rebindAck).toHaveBeenCalledTimes(2)
+    expect(rebindAck.mock.calls[1]?.[0]).toMatchObject({
       rebindId: 'rebind-same',
-      priorObserverGeneration: 10,
-      priorBindingVersion: 5,
-      nextProviderSessionId: 'thread-current',
-      providerSessionId: 'thread-current',
       result: 'accepted',
-      observerGeneration: 10,
-      bindingVersion: 5,
-      checkpoint: null,
+      providerSessionId: 'thread-2',
+      observerGeneration: 8,
+      bindingVersion: 3,
     })
-    expect(rebindAck).toHaveBeenCalledTimes(4)
-    host?.onObservation(
-      observation({
-        providerSessionId: 'thread-current',
-        observerGeneration: 10,
-        bindingVersion: 5,
-        transitionId: 'same-id-pending-released',
-      }),
-    )
-    expect(sent.at(-1)).toMatchObject({
-      type: 'agentObservation',
-      observation: { transitionId: 'same-id-pending-released' },
-    })
-    host?.onExactProviderRebind({
-      nextProviderSessionId: 'thread-6',
-      resumeKind: 'codex-thread',
-      rebindId: 'rebind-lost',
-    })
-    observers.initSessionObservers(
-      {
-        type: 'reattach',
-        sessionId: asSessionId('podium-1'),
-        durableLabel: 'podium-podium-1',
-        agentKind: 'codex',
-        cwd: '/repo',
-        lastKnownGeometry: G,
-        resume: { kind: 'codex-thread', value: 'thread-5' },
-        observationGeneration: 12,
-        observationBindingVersion: 7,
-        observationProviderSessionId: 'thread-5',
-      },
-      { onFrame: () => () => {} } as never,
-      undefined,
-      { seedOnFrame: false },
-    )
-    observers.onProviderRebindAck({
-      type: 'agentObservationRebindAck',
-      sessionId: asSessionId('podium-1'),
-      provider: 'codex',
-      rebindId: 'rebind-lost',
-      priorObserverGeneration: 10,
-      priorBindingVersion: 5,
-      nextProviderSessionId: 'thread-6',
-      providerSessionId: 'thread-6',
-      result: 'accepted',
-      observerGeneration: 11,
-      bindingVersion: 6,
-      checkpoint: null,
-    })
-    expect(rebindAck).toHaveBeenCalledTimes(4)
-    host?.onObservation(
-      observation({
-        providerSessionId: 'thread-5',
-        observerGeneration: 12,
-        bindingVersion: 7,
-        transitionId: 'authoritative-reattach-bootstrap',
-      }),
-    )
-    expect(sent.at(-1)).toMatchObject({
-      type: 'agentObservation',
-      observation: { transitionId: 'authoritative-reattach-bootstrap' },
-    })
-  })
-
-  it('resends an exact lost observation and cancels it on authoritative reconnect', async () => {
-    vi.useFakeTimers()
-    const sent: DaemonMessage[] = []
-    let host: HarnessObserverHost | undefined
-    const codex = harnessAdapterFor('codex')
-    if (!codex) throw new Error('Codex adapter missing')
-    const observers = createSessionObservers({
-      send: (message) => sent.push(message),
-      onTranscriptDirty: vi.fn(),
-      cwdTracker: { onHookCwd: vi.fn(async () => {}) },
-      harnessAdapterFor: (kind) =>
-        kind === 'codex'
-          ? {
-              ...codex,
-              observer: supported((_input, nextHost) => {
-                host = nextHost
-                return { stop: vi.fn() }
-              }),
-            }
-          : harnessAdapterFor(kind),
-    })
-    const init = (generation: number, bindingVersion: number, providerSessionId: string) =>
-      observers.initSessionObservers(
-        {
-          type: 'reattach',
-          sessionId: asSessionId('retry-observation'),
-          durableLabel: 'podium-retry-observation',
-          agentKind: 'codex',
-          cwd: '/repo',
-          lastKnownGeometry: G,
-          resume: { kind: 'codex-thread', value: providerSessionId },
-          observationGeneration: generation,
-          observationBindingVersion: bindingVersion,
-          observationProviderSessionId: providerSessionId,
-        },
-        { onFrame: () => () => {} } as never,
-        undefined,
-        { seedOnFrame: false },
-      )
-    const observation = (
-      generation: number,
-      bindingVersion: number,
-      providerSessionId: string,
-      transitionId: string,
-    ): AgentObservation => ({
-      podiumSessionId: asSessionId('retry-observation'),
-      provider: 'codex',
-      providerSessionId,
-      bindingVersion,
-      providerTurnId: null,
-      providerPromptId: null,
-      observerGeneration: generation,
-      providerCursor: { segmentId: providerSessionId, components: { file: 1 } },
-      providerAt: null,
-      receivedAt: '2026-07-19T08:00:00.000Z',
-      sourceEventKind: 'test',
-      transitionKind: 'snapshot',
-      provenance: 'bootstrap',
-      inputOrigin: 'provider',
-      turnEpoch: 0,
-      priorPhase: 'unknown',
-      nextPhase: 'idle',
-      transitionId,
-      state: { phase: 'idle', since: '2026-07-19T08:00:00.000Z', nativeSubagentCount: 0 },
-    })
-    try {
-      init(7, 2, 'thread-1')
-      host?.onObservation(observation(7, 2, 'thread-1', 'lost-bootstrap'))
-      expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(1)
-      await vi.advanceTimersByTimeAsync(CAUSAL_DELIVERY_RETRY_BASE_MS)
-      const retries = sent.filter((message) => message.type === 'agentObservation')
-      expect(retries).toHaveLength(2)
-      expect(retries[1]).toEqual(retries[0])
-
-      init(8, 3, 'thread-2')
-      await vi.advanceTimersByTimeAsync(CAUSAL_DELIVERY_RETRY_BASE_MS * 8)
-      expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(2)
-
-      host?.onObservation(observation(8, 3, 'thread-2', 'reconnected-bootstrap'))
-      expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(3)
-      observers.onObservationAck({
-        type: 'agentObservationAck',
-        sessionId: asSessionId('retry-observation'),
-        observerGeneration: 8,
-        bindingVersion: 3,
-        transitionId: 'reconnected-bootstrap',
-        result: 'snapshot_applied',
-        acceptedCursor: { segmentId: 'thread-2', components: { file: 1 } },
-      })
-      await vi.advanceTimersByTimeAsync(CAUSAL_DELIVERY_RETRY_BASE_MS * 8)
-      expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(3)
-    } finally {
-      observers.clearSession(asSessionId('retry-observation'))
-      vi.useRealTimers()
-    }
-  })
-
-  it('retries the exact rebind command until its authoritative ack', async () => {
-    vi.useFakeTimers()
-    const sent: DaemonMessage[] = []
-    let host: HarnessObserverHost | undefined
-    const codex = harnessAdapterFor('codex')
-    if (!codex) throw new Error('Codex adapter missing')
-    const observers = createSessionObservers({
-      send: (message) => sent.push(message),
-      onTranscriptDirty: vi.fn(),
-      cwdTracker: { onHookCwd: vi.fn(async () => {}) },
-      harnessAdapterFor: (kind) =>
-        kind === 'codex'
-          ? {
-              ...codex,
-              observer: supported((_input, nextHost) => {
-                host = nextHost
-                return { stop: vi.fn() }
-              }),
-            }
-          : harnessAdapterFor(kind),
-    })
-    try {
-      observers.initSessionObservers(
-        {
-          type: 'reattach',
-          sessionId: asSessionId('retry-rebind'),
-          durableLabel: 'podium-retry-rebind',
-          agentKind: 'codex',
-          cwd: '/repo',
-          lastKnownGeometry: G,
-          resume: { kind: 'codex-thread', value: 'thread-1' },
-          observationGeneration: 7,
-          observationBindingVersion: 2,
-          observationProviderSessionId: 'thread-1',
-        },
-        { onFrame: () => () => {} } as never,
-        undefined,
-        { seedOnFrame: false },
-      )
-      host?.onExactProviderRebind({
-        nextProviderSessionId: 'thread-2',
-        resumeKind: 'codex-thread',
-        rebindId: 'exact-rebind',
-      })
-      await vi.advanceTimersByTimeAsync(CAUSAL_DELIVERY_RETRY_BASE_MS)
-      const retries = sent.filter((message) => message.type === 'agentObservationRebind')
-      expect(retries).toHaveLength(2)
-      expect(retries[1]).toEqual(retries[0])
-
-      observers.onProviderRebindAck({
-        type: 'agentObservationRebindAck',
-        sessionId: asSessionId('retry-rebind'),
-        provider: 'codex',
-        rebindId: 'exact-rebind',
-        priorObserverGeneration: 7,
-        priorBindingVersion: 2,
-        nextProviderSessionId: 'thread-2',
-        providerSessionId: 'thread-2',
-        result: 'accepted',
-        observerGeneration: 8,
-        bindingVersion: 3,
-        checkpoint: null,
-      })
-      await vi.advanceTimersByTimeAsync(CAUSAL_DELIVERY_RETRY_BASE_MS * 8)
-      expect(sent.filter((message) => message.type === 'agentObservationRebind')).toHaveLength(2)
-    } finally {
-      observers.clearSession(asSessionId('retry-rebind'))
-      vi.useRealTimers()
-    }
+    observers.clearSession(asSessionId('podium-1'))
   })
 
   it("passes Podium's Stop key to the session's observation [POD-4653]", () => {
@@ -803,8 +546,8 @@ describe('generic causal observer host', () => {
     }
   })
 
-  it('ignores late old hooks before transcript or binding mutation', () => {
-    const sent: DaemonMessage[] = []
+  it('ignores late old hooks before transcript or binding mutation', async () => {
+    const sent: ObserverFrame[] = []
     const statTick = new ManualStatTick()
     const bindHookThread = vi.fn()
     const translate = vi.fn(async () => [])
@@ -812,7 +555,7 @@ describe('generic causal observer host', () => {
     if (!codex) throw new Error('Codex adapter missing')
     const observers = createSessionObservers({
       statTick,
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
       harnessAdapterFor: (kind) =>
@@ -872,26 +615,14 @@ describe('generic causal observer host', () => {
       hook_event_name: 'UserPromptSubmit',
     })
     expect(bindHookThread).toHaveBeenCalledOnce()
-    expect(sent.filter((message) => message.type === 'agentObservationRebind')).toHaveLength(1)
+    expect(sent.filter((message) => message.type === 'sessionProviderRebound')).toHaveLength(1)
     expect(sent.some((message) => message.type === 'sessionResumeRef')).toBe(false)
-    expect(sent.some((message) => message.type === 'agentObservation')).toBe(false)
+    expect(sent.some((message) => message.type === 'driverObservation')).toBe(false)
     expect(translate).not.toHaveBeenCalled()
     expect(statTick.watchers.size).toBe(baselineWatchers)
 
-    observers.onProviderRebindAck({
-      type: 'agentObservationRebindAck',
-      sessionId: asSessionId('podium-late'),
-      provider: 'codex',
-      rebindId: 'rebind-thread-c',
-      priorObserverGeneration: 7,
-      priorBindingVersion: 2,
-      nextProviderSessionId: 'thread-c',
-      providerSessionId: 'thread-c',
-      result: 'accepted',
-      observerGeneration: 8,
-      bindingVersion: 3,
-      checkpoint: null,
-    })
+    // The daemon accepts its own rebind; the observer moves once that verdict is handed back.
+    for (let i = 0; i < 4; i += 1) await Promise.resolve()
     expect(statTick.watchers.size).toBe(baselineWatchers + 1)
     observers.clearSession(asSessionId('podium-late'))
   })
@@ -1023,9 +754,9 @@ describe('Claude causal daemon emission', () => {
       bindingVersion: 2,
       observationGeneration: 7,
     }
-    const firstSent: DaemonMessage[] = []
+    const firstSent: ObserverFrame[] = []
     const first = createSessionObservers({
-      send: (message) => firstSent.push(message),
+      ...recordInto(firstSent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
     })
@@ -1047,28 +778,19 @@ describe('Claude causal daemon emission', () => {
       )
       first.onHookPayload(asSessionId('podium-late-flush'), hook)
       await vi.waitFor(() => {
-        expect(firstSent.filter((message) => message.type === 'agentObservation')).toHaveLength(1)
+        expect(firstSent.filter((message) => message.type === 'driverObservation')).toHaveLength(1)
       })
       const bootstrap = firstSent.find(
-        (message) => message.type === 'agentObservation',
+        (message) => message.type === 'driverObservation',
       )!.observation
       const bootResult = acceptAgentObservation(null, lease7, bootstrap, at)
       if (bootResult.kind === 'rejected') throw new Error(bootResult.rejectionReason)
-      first.onObservationAck({
-        type: 'agentObservationAck',
-        sessionId: asSessionId('podium-late-flush'),
-        observerGeneration: 7,
-        bindingVersion: 2,
-        transitionId: bootstrap.transitionId,
-        result: bootResult.kind,
-        acceptedCursor: bootResult.checkpoint.providerCursor,
-        checkpoint: bootResult.checkpoint,
-      })
+      await flushVerdicts()
       await vi.waitFor(() => {
-        expect(firstSent.filter((message) => message.type === 'agentObservation')).toHaveLength(2)
+        expect(firstSent.filter((message) => message.type === 'driverObservation')).toHaveLength(2)
       })
       const opened = firstSent
-        .filter((message) => message.type === 'agentObservation')
+        .filter((message) => message.type === 'driverObservation')
         .at(-1)!.observation
       const openedResult = acceptAgentObservation(bootResult.checkpoint, lease7, opened, at)
       if (openedResult.kind === 'rejected') throw new Error(openedResult.rejectionReason)
@@ -1084,9 +806,9 @@ describe('Claude causal daemon emission', () => {
         message: { role: 'user', content: promptText },
       })
       await writeFile(transcript, record + '\n')
-      const restartedSent: DaemonMessage[] = []
+      const restartedSent: ObserverFrame[] = []
       const restarted = createSessionObservers({
-        send: (message) => restartedSent.push(message),
+        ...recordInto(restartedSent),
         onTranscriptDirty: vi.fn(),
         cwdTracker: { onHookCwd: vi.fn(async () => {}) },
       })
@@ -1113,12 +835,12 @@ describe('Claude causal daemon emission', () => {
         hook_event_name: 'SessionStart',
       })
       await vi.waitFor(() => {
-        expect(restartedSent.filter((message) => message.type === 'agentObservation')).toHaveLength(
+        expect(restartedSent.filter((message) => message.type === 'driverObservation')).toHaveLength(
           1,
         )
       })
       const restartBootstrap = restartedSent.find(
-        (message) => message.type === 'agentObservation',
+        (message) => message.type === 'driverObservation',
       )!.observation
       expect(restartBootstrap).toMatchObject({
         provenance: 'bootstrap',
@@ -1157,9 +879,9 @@ describe('Claude causal daemon emission', () => {
       `${JSON.stringify({ type: 'user', message: { role: 'user', content: 'earlier turn' } })}\n` +
         `${JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] } })}\n`,
     )
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
       homeDir: home,
@@ -1185,10 +907,10 @@ describe('Claude causal daemon emission', () => {
       )
       // No hook is posted — that is the case under test.
       await vi.waitFor(() => {
-        expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(1)
+        expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(1)
       })
       expect(
-        sent.find((message) => message.type === 'agentObservation')!.observation,
+        sent.find((message) => message.type === 'driverObservation')!.observation,
       ).toMatchObject({
         provenance: 'bootstrap',
         transitionKind: 'snapshot',
@@ -1219,9 +941,9 @@ describe('Claude causal daemon emission', () => {
       `${JSON.stringify({ type: 'user', message: { role: 'user', content: 'earlier turn' } })}\n` +
         `${JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] } })}\n`,
     )
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
       homeDir: home,
@@ -1247,10 +969,10 @@ describe('Claude causal daemon emission', () => {
       )
       // No hook is posted — that is the case under test.
       await vi.waitFor(() => {
-        expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(1)
+        expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(1)
       })
       expect(
-        sent.find((message) => message.type === 'agentObservation')!.observation,
+        sent.find((message) => message.type === 'driverObservation')!.observation,
       ).toMatchObject({
         provenance: 'bootstrap',
         transitionKind: 'snapshot',
@@ -1269,9 +991,9 @@ describe('Claude causal daemon emission', () => {
     // No native id, no transcript and no hook until something is typed: the
     // durable queue's first row waited for an `idle` only its own delivery could
     // produce. The seed is local — the lease's bootstrap stays the observer's.
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
     })
@@ -1295,7 +1017,7 @@ describe('Claude causal daemon emission', () => {
       expect(observers.trackedState(sessionId)?.phase).toBe('idle')
       expect(
         sent.filter(
-          (message) => message.type === 'agentState' || message.type === 'agentObservation',
+          (message) => message.type === 'driverState' || message.type === 'driverObservation',
         ),
       ).toEqual([])
     } finally {
@@ -1306,9 +1028,9 @@ describe('Claude causal daemon emission', () => {
   it('holds a fresh Codex spawn idle until its lazy rollout binds [POD-2253]', () => {
     // Codex writes no rollout until the first prompt, so a first prompt queued
     // with a chat upload waited for an `idle` only its own delivery could produce.
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
     })
@@ -1330,7 +1052,7 @@ describe('Claude causal daemon emission', () => {
         { seedOnFrame: false },
       )
       expect(observers.trackedState(sessionId)?.phase).toBe('idle')
-      expect(sent.filter((message) => message.type === 'agentState')).toEqual([])
+      expect(sent.filter((message) => message.type === 'driverState')).toEqual([])
     } finally {
       observers.clearSession(sessionId)
     }
@@ -1356,27 +1078,18 @@ describe('Claude causal daemon emission', () => {
       bindingVersion: 2,
       observationGeneration: 7,
     }
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
     })
-    const observations = () => sent.filter((message) => message.type === 'agentObservation')
+    const observations = () => sent.filter((message) => message.type === 'driverObservation')
     const ack = (
       observation: AgentObservation,
       result: Exclude<ReturnType<typeof acceptAgentObservation>, { kind: 'rejected' }>,
     ) =>
-      observers.onObservationAck({
-        type: 'agentObservationAck',
-        sessionId,
-        observerGeneration: 7,
-        bindingVersion: 2,
-        transitionId: observation.transitionId,
-        result: result.kind,
-        acceptedCursor: result.checkpoint.providerCursor,
-        checkpoint: result.checkpoint,
-      })
+      await flushVerdicts()
     try {
       observers.initSessionObservers(
         {
@@ -1466,9 +1179,9 @@ describe('Claude causal daemon emission', () => {
       `${JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: 'done' } })}\n`
     await writeFile(moved, finishedTurn)
     const sessionId = asSessionId('podium-relocate')
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
       // The locator sweeps ~/.claude/projects; point it at this test's HOME
@@ -1538,9 +1251,9 @@ describe('Claude causal daemon emission', () => {
         cwd,
       })
       await vi.waitFor(() =>
-        expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(1),
+        expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(1),
       )
-      const bootstrap = sent.find((message) => message.type === 'agentObservation')!.observation
+      const bootstrap = sent.find((message) => message.type === 'driverObservation')!.observation
       // Read the real file, so the finished turn is seen and the stale 'working'
       // is replaced rather than re-stamped onto a phantom missing-file segment.
       expect(bootstrap.nextPhase).toBe('idle')
@@ -1559,9 +1272,9 @@ describe('Claude causal daemon emission', () => {
     const dir = await mkdtemp(join(tmpdir(), 'podium-quiet-bootstrap-'))
     const transcript = join(dir, 'claude-quiet.jsonl')
     await writeFile(transcript, '')
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
     })
@@ -1585,9 +1298,9 @@ describe('Claude causal daemon emission', () => {
         { seedOnFrame: false },
       )
       await vi.waitFor(() =>
-        expect(sent.some((message) => message.type === 'agentObservation')).toBe(true),
+        expect(sent.some((message) => message.type === 'driverObservation')).toBe(true),
       )
-      const snapshot = sent.find((message) => message.type === 'agentObservation')!.observation
+      const snapshot = sent.find((message) => message.type === 'driverObservation')!.observation
       expect(snapshot).toMatchObject({
         provenance: 'bootstrap',
         transitionKind: 'snapshot',
@@ -1596,7 +1309,7 @@ describe('Claude causal daemon emission', () => {
         providerSessionId: 'claude-quiet',
         state: { phase: 'idle' },
       })
-      expect(sent.some((message) => message.type === 'agentState')).toBe(false)
+      expect(sent.some((message) => message.type === 'driverState')).toBe(false)
     } finally {
       observers.clearSession(sessionId)
       await rm(dir, { recursive: true, force: true })
@@ -1616,9 +1329,9 @@ describe('Claude causal daemon emission', () => {
       resolveFirstCapture = resolve
     })
     let captures = 0
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
       captureClaudeTranscript: async (path, options) => {
@@ -1663,13 +1376,13 @@ describe('Claude causal daemon emission', () => {
       await firstCaptureReturned
       await Promise.resolve()
       await Promise.resolve()
-      expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(0)
+      expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(0)
 
       observers.onHookPayload(asSessionId('podium-reset-capture'), prompt)
       await vi.waitFor(() => {
-        expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(1)
+        expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(1)
       })
-      expect(sent.find((message) => message.type === 'agentObservation')).toMatchObject({
+      expect(sent.find((message) => message.type === 'driverObservation')).toMatchObject({
         observation: { observerGeneration: 8 },
       })
       expect(captures).toBe(2)
@@ -1696,9 +1409,9 @@ describe('Claude causal daemon emission', () => {
   it('folds the prompt hook that arrives before claude has created the transcript', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'podium-claude-late-transcript-'))
     const transcript = join(dir, 'claude-late.jsonl')
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
     })
@@ -1718,7 +1431,7 @@ describe('Claude causal daemon emission', () => {
       agentStateProviderFor('claude-code'),
       { seedOnFrame: false },
     )
-    const observationsSent = () => sent.filter((m) => m.type === 'agentObservation')
+    const observationsSent = () => sent.filter((m) => m.type === 'driverObservation')
     try {
       const prompt = {
         hook_event_name: 'UserPromptSubmit',
@@ -1741,15 +1454,7 @@ describe('Claude causal daemon emission', () => {
         parseClaudeTranscriptSegmentId(snapshot.observation.providerCursor.segmentId),
       ).toMatchObject({ device: 'missing', inode: 'missing' })
 
-      observers.onObservationAck({
-        type: 'agentObservationAck',
-        sessionId,
-        observerGeneration: 3,
-        bindingVersion: 2,
-        transitionId: snapshot.observation.transitionId,
-        result: 'snapshot_applied',
-        acceptedCursor: snapshot.observation.providerCursor,
-      })
+      await flushVerdicts()
 
       // THE EDGE THE DEFECT LOST. The buffered prompt hook is replayed while the
       // file is STILL missing, and must open the turn anyway: the hook is
@@ -1788,15 +1493,7 @@ describe('Claude causal daemon emission', () => {
         ).kind,
       ).toBe('live_transition_accepted')
 
-      observers.onObservationAck({
-        type: 'agentObservationAck',
-        sessionId,
-        observerGeneration: 3,
-        bindingVersion: 2,
-        transitionId: opened.observation.transitionId,
-        result: 'live_transition_accepted',
-        acceptedCursor: opened.observation.providerCursor,
-      })
+      await flushVerdicts()
 
       // AND THE TURN STILL CLOSES. Claude has flushed the file by the time it
       // stops, so this hook captures a real device/inode: the observer must
@@ -1830,13 +1527,13 @@ describe('Claude causal daemon emission', () => {
     const dir = await mkdtemp(join(tmpdir(), 'podium-claude-causal-'))
     const transcript = join(dir, 'claude-1.jsonl')
     await writeFile(transcript, '')
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const statTick = new ManualStatTick()
     let captureCalls = 0
     let forcePromptEvidence = false
     const observers = createSessionObservers({
       statTick,
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
       captureClaudeTranscript: async (path, options) => {
@@ -1882,27 +1579,20 @@ describe('Claude causal daemon emission', () => {
     }
     observers.onHookPayload(asSessionId('podium-1'), prompt)
     await vi.waitFor(() => {
-      expect(sent.filter((m) => m.type === 'agentObservation')).toHaveLength(1)
+      expect(sent.filter((m) => m.type === 'driverObservation')).toHaveLength(1)
     })
-    const snapshot = sent.find((m) => m.type === 'agentObservation')!
+    const snapshot = sent.find((m) => m.type === 'driverObservation')!
     expect(snapshot.observation).toMatchObject({
       provenance: 'bootstrap',
       transitionKind: 'snapshot',
     })
-    expect(sent.some((m) => m.type === 'agentState')).toBe(false)
+    expect(sent.some((m) => m.type === 'driverState')).toBe(false)
 
-    observers.onObservationAck({
-      type: 'agentObservationAck',
-      sessionId: asSessionId('podium-1'),
-      observerGeneration: 7,
-      transitionId: snapshot.observation.transitionId,
-      result: 'snapshot_applied',
-      acceptedCursor: snapshot.observation.providerCursor,
-    })
+    await flushVerdicts()
     await vi.waitFor(() => {
-      expect(sent.filter((m) => m.type === 'agentObservation')).toHaveLength(2)
+      expect(sent.filter((m) => m.type === 'driverObservation')).toHaveLength(2)
     })
-    const working = sent.filter((m) => m.type === 'agentObservation').at(-1)!
+    const working = sent.filter((m) => m.type === 'driverObservation').at(-1)!
     expect(working.observation).toMatchObject({
       provenance: 'live',
       transitionKind: 'turn_opened',
@@ -1913,46 +1603,22 @@ describe('Claude causal daemon emission', () => {
       priorPhase: 'idle',
       nextPhase: 'working',
     })
-    observers.onObservationAck({
-      type: 'agentObservationAck',
-      sessionId: asSessionId('podium-1'),
-      observerGeneration: 7,
-      bindingVersion: 2,
-      transitionId: working.observation.transitionId,
-      result: 'live_transition_accepted',
-      acceptedCursor: working.observation.providerCursor,
-    })
+    await flushVerdicts()
 
     const stop = { ...prompt, hook_event_name: 'Stop' }
     observers.onHookPayload(asSessionId('podium-1'), stop)
     await vi.waitFor(() => {
-      expect(sent.filter((m) => m.type === 'agentObservation')).toHaveLength(3)
+      expect(sent.filter((m) => m.type === 'driverObservation')).toHaveLength(3)
     })
-    expect(sent.filter((m) => m.type === 'agentObservation').at(-1)?.observation).toMatchObject({
+    expect(sent.filter((m) => m.type === 'driverObservation').at(-1)?.observation).toMatchObject({
       transitionKind: 'turn_terminal',
       priorPhase: 'working',
       nextPhase: 'idle',
     })
-    const terminal = sent.filter((m) => m.type === 'agentObservation').at(-1)!
-    observers.onObservationAck({
-      type: 'agentObservationAck',
-      sessionId: asSessionId('podium-1'),
-      observerGeneration: 7,
-      bindingVersion: 2,
-      transitionId: terminal.observation.transitionId,
-      result: 'live_transition_accepted',
-      acceptedCursor: terminal.observation.providerCursor,
-    })
+    const terminal = sent.filter((m) => m.type === 'driverObservation').at(-1)!
+    await flushVerdicts()
     // A delayed predecessor ack cannot roll the accepted confirmation cursor backward.
-    observers.onObservationAck({
-      type: 'agentObservationAck',
-      sessionId: asSessionId('podium-1'),
-      observerGeneration: 7,
-      bindingVersion: 2,
-      transitionId: working.observation.transitionId,
-      result: 'live_transition_accepted',
-      acceptedCursor: working.observation.providerCursor,
-    })
+    await flushVerdicts()
     // A stale accepted cursor can have a later prompt and therefore produce no
     // confirmation. Those failed proof attempts must still be bounded; otherwise
     // every 700 ms tick rereads the same transcript suffix forever.
@@ -2014,7 +1680,7 @@ describe('Claude causal daemon emission', () => {
 
     observers.onHookPayload(asSessionId('podium-1'), stop)
     await Promise.resolve()
-    expect(sent.filter((m) => m.type === 'agentObservation')).toHaveLength(3)
+    expect(sent.filter((m) => m.type === 'driverObservation')).toHaveLength(3)
     observers.clearSession(asSessionId('podium-1'))
   })
   it('learns an ack-lost fresh Claude binding and rolls exactly once through rebind', async () => {
@@ -2023,9 +1689,9 @@ describe('Claude causal daemon emission', () => {
     const nextTranscript = join(dir, 'claude-2.jsonl')
     await writeFile(firstTranscript, '')
     await writeFile(nextTranscript, '')
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
     })
@@ -2054,21 +1720,12 @@ describe('Claude causal daemon emission', () => {
     }
     observers.onHookPayload(asSessionId('podium-roll'), firstPrompt)
     await vi.waitFor(() => {
-      expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(1)
+      expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(1)
     })
-    const firstSnapshot = sent.find((message) => message.type === 'agentObservation')!
-    observers.onObservationAck({
-      type: 'agentObservationAck',
-      sessionId: asSessionId('podium-roll'),
-      observerGeneration: 7,
-      bindingVersion: 2,
-      transitionId: firstSnapshot.observation.transitionId,
-      result: 'rejected',
-      rejectionReason: 'duplicate_transition',
-      acceptedCursor: firstSnapshot.observation.providerCursor,
-    })
+    const firstSnapshot = sent.find((message) => message.type === 'driverObservation')!
+    await flushVerdicts()
     await vi.waitFor(() => {
-      expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(2)
+      expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(2)
     })
 
     const nextPrompt = {
@@ -2079,11 +1736,11 @@ describe('Claude causal daemon emission', () => {
     }
     observers.onHookPayload(asSessionId('podium-roll'), nextPrompt)
     await vi.waitFor(() => {
-      expect(sent.some((message) => message.type === 'agentObservationRebind')).toBe(true)
+      expect(sent.some((message) => message.type === 'sessionProviderRebound')).toBe(true)
     })
     const rebind = sent.findLast(
-      (message): message is Extract<DaemonMessage, { type: 'agentObservationRebind' }> =>
-        message.type === 'agentObservationRebind',
+      (message): message is Extract<ObserverFrame, { type: 'sessionProviderRebound' }> =>
+        message.type === 'sessionProviderRebound',
     )!
     expect(rebind).toMatchObject({
       providerSessionId: 'claude-1',
@@ -2091,30 +1748,17 @@ describe('Claude causal daemon emission', () => {
       observerGeneration: 7,
       bindingVersion: 2,
     })
-    expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(2)
+    expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(2)
     expect(
       sent.some(
         (message) => message.type === 'sessionResumeRef' && message.resume.value === 'claude-2',
       ),
     ).toBe(false)
-    observers.onProviderRebindAck({
-      type: 'agentObservationRebindAck',
-      sessionId: asSessionId('podium-roll'),
-      provider: 'claude-code',
-      rebindId: rebind.rebindId,
-      priorObserverGeneration: 7,
-      priorBindingVersion: 2,
-      nextProviderSessionId: 'claude-2',
-      providerSessionId: 'claude-2',
-      result: 'accepted',
-      observerGeneration: 8,
-      bindingVersion: 3,
-      checkpoint: null,
-    })
+    await flushVerdicts()
     await vi.waitFor(() => {
-      expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(3)
+      expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(3)
     })
-    const nextSnapshot = sent.filter((message) => message.type === 'agentObservation').at(-1)!
+    const nextSnapshot = sent.filter((message) => message.type === 'driverObservation').at(-1)!
     expect(nextSnapshot.observation).toMatchObject({
       providerSessionId: 'claude-2',
       observerGeneration: 8,
@@ -2122,21 +1766,13 @@ describe('Claude causal daemon emission', () => {
       transitionKind: 'snapshot',
       provenance: 'bootstrap',
     })
-    expect(sent.some((message) => message.type === 'agentState')).toBe(false)
-    observers.onObservationAck({
-      type: 'agentObservationAck',
-      sessionId: asSessionId('podium-roll'),
-      observerGeneration: 8,
-      bindingVersion: 3,
-      transitionId: nextSnapshot.observation.transitionId,
-      result: 'snapshot_applied',
-      acceptedCursor: nextSnapshot.observation.providerCursor,
-    })
+    expect(sent.some((message) => message.type === 'driverState')).toBe(false)
+    await flushVerdicts()
     await vi.waitFor(() => {
-      expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(4)
+      expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(4)
     })
     expect(
-      sent.filter((message) => message.type === 'agentObservation').at(-1)?.observation,
+      sent.filter((message) => message.type === 'driverObservation').at(-1)?.observation,
     ).toMatchObject({
       providerSessionId: 'claude-2',
       observerGeneration: 8,
@@ -2146,8 +1782,8 @@ describe('Claude causal daemon emission', () => {
       nextPhase: 'working',
     })
     const beforeLate = {
-      observations: sent.filter((message) => message.type === 'agentObservation').length,
-      rebinds: sent.filter((message) => message.type === 'agentObservationRebind').length,
+      observations: sent.filter((message) => message.type === 'driverObservation').length,
+      rebinds: sent.filter((message) => message.type === 'sessionProviderRebound').length,
       resumeRefs: sent.filter((message) => message.type === 'sessionResumeRef').length,
     }
     for (const hook_event_name of ['Stop', 'SessionEnd', 'PostToolUse']) {
@@ -2156,10 +1792,10 @@ describe('Claude causal daemon emission', () => {
         hook_event_name,
       })
     }
-    expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(
+    expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(
       beforeLate.observations,
     )
-    expect(sent.filter((message) => message.type === 'agentObservationRebind')).toHaveLength(
+    expect(sent.filter((message) => message.type === 'sessionProviderRebound')).toHaveLength(
       beforeLate.rebinds,
     )
     expect(sent.filter((message) => message.type === 'sessionResumeRef')).toHaveLength(
@@ -2172,11 +1808,11 @@ describe('Claude causal daemon emission', () => {
       transcript_path: join(dir, 'claude-3.jsonl'),
       prompt_id: 'prompt-3',
     })
-    expect(sent.filter((message) => message.type === 'agentObservationRebind')).toHaveLength(
+    expect(sent.filter((message) => message.type === 'sessionProviderRebound')).toHaveLength(
       beforeLate.rebinds + 1,
     )
     expect(sent.at(-1)).toMatchObject({
-      type: 'agentObservationRebind',
+      type: 'sessionProviderRebound',
       providerSessionId: 'claude-2',
       nextProviderSessionId: 'claude-3',
     })
@@ -2185,7 +1821,7 @@ describe('Claude causal daemon emission', () => {
         (message) => message.type === 'sessionResumeRef' && message.resume.value === 'claude-3',
       ),
     ).toBe(false)
-    expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(
+    expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(
       beforeLate.observations,
     )
     observers.clearSession(asSessionId('podium-roll'))
@@ -2195,9 +1831,9 @@ describe('Claude causal daemon emission', () => {
     const dir = await mkdtemp(join(tmpdir(), 'podium-claude-reject-'))
     const transcript = join(dir, 'claude-1.jsonl')
     await writeFile(transcript, '')
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
     })
@@ -2234,10 +1870,10 @@ describe('Claude causal daemon emission', () => {
       )
       observers.onHookPayload(asSessionId('podium-reject'), prompt)
       await vi.waitFor(() => {
-        expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(1)
+        expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(1)
       })
-      const bootstrapMessage = sent.find((message) => message.type === 'agentObservation')
-      if (!bootstrapMessage || bootstrapMessage.type !== 'agentObservation') {
+      const bootstrapMessage = sent.find((message) => message.type === 'driverObservation')
+      if (!bootstrapMessage || bootstrapMessage.type !== 'driverObservation') {
         throw new Error('missing Claude bootstrap')
       }
       const bootstrap = bootstrapMessage.observation
@@ -2248,43 +1884,24 @@ describe('Claude causal daemon emission', () => {
         '2026-07-19T08:00:00.000Z',
       )
       if (bootstrapResult.kind === 'rejected') throw new Error(bootstrapResult.rejectionReason)
-      observers.onObservationAck({
-        type: 'agentObservationAck',
-        sessionId: asSessionId('podium-reject'),
-        observerGeneration: 7,
-        bindingVersion: 2,
-        transitionId: bootstrap.transitionId,
-        result: bootstrapResult.kind,
-        acceptedCursor: bootstrapResult.checkpoint.providerCursor,
-        checkpoint: bootstrapResult.checkpoint,
-      })
+      await flushVerdicts()
       await vi.waitFor(() => {
-        expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(2)
+        expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(2)
       })
-      const openedMessage = sent.filter((message) => message.type === 'agentObservation').at(-1)
-      if (!openedMessage || openedMessage.type !== 'agentObservation') {
+      const openedMessage = sent.filter((message) => message.type === 'driverObservation').at(-1)
+      if (!openedMessage || openedMessage.type !== 'driverObservation') {
         throw new Error('missing Claude live open')
       }
       const opened = openedMessage.observation
       expect(opened.transitionKind).toBe('turn_opened')
 
       observers.onHookPayload(asSessionId('podium-reject'), { ...prompt, hook_event_name: 'Stop' })
-      observers.onObservationAck({
-        type: 'agentObservationAck',
-        sessionId: asSessionId('podium-reject'),
-        observerGeneration: 7,
-        bindingVersion: 2,
-        transitionId: opened.transitionId,
-        result: 'rejected',
-        rejectionReason: 'terminal_epoch_closed',
-        acceptedCursor: bootstrapResult.checkpoint.providerCursor,
-        checkpoint: bootstrapResult.checkpoint,
-      })
+      await flushVerdicts()
       await vi.waitFor(() => {
-        expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(3)
+        expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(3)
       })
-      const recoveryMessage = sent.filter((message) => message.type === 'agentObservation').at(-1)
-      if (!recoveryMessage || recoveryMessage.type !== 'agentObservation') {
+      const recoveryMessage = sent.filter((message) => message.type === 'driverObservation').at(-1)
+      if (!recoveryMessage || recoveryMessage.type !== 'driverObservation') {
         throw new Error('missing Claude recovery bootstrap')
       }
       expect(recoveryMessage.observation).toMatchObject({
@@ -2294,27 +1911,17 @@ describe('Claude causal daemon emission', () => {
       })
       expect(
         sent
-          .filter((message) => message.type === 'agentObservation')
+          .filter((message) => message.type === 'driverObservation')
           .slice(2)
           .some((message) => message.observation.provenance === 'live'),
       ).toBe(false)
 
-      observers.onObservationAck({
-        type: 'agentObservationAck',
-        sessionId: asSessionId('podium-reject'),
-        observerGeneration: 7,
-        bindingVersion: 2,
-        transitionId: recoveryMessage.observation.transitionId,
-        result: 'rejected',
-        rejectionReason: 'duplicate_transition',
-        acceptedCursor: recoveryMessage.observation.providerCursor,
-        checkpoint: bootstrapResult.checkpoint,
-      })
+      await flushVerdicts()
       observers.onHookPayload(asSessionId('podium-reject'), { ...prompt, prompt_id: 'prompt-2' })
       await vi.waitFor(() => {
-        expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(4)
+        expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(4)
       })
-      expect(sent.filter((message) => message.type === 'agentObservation').at(-1)).toMatchObject({
+      expect(sent.filter((message) => message.type === 'driverObservation').at(-1)).toMatchObject({
         observation: { provenance: 'live', transitionKind: 'turn_opened' },
       })
     } finally {
@@ -2327,9 +1934,9 @@ describe('Claude causal daemon emission', () => {
     const dir = await mkdtemp(join(tmpdir(), 'podium-claude-generation-'))
     const transcript = join(dir, 'claude-1.jsonl')
     await writeFile(transcript, '')
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
     })
@@ -2361,44 +1968,27 @@ describe('Claude causal daemon emission', () => {
 
     start(7)
     await vi.waitFor(() => {
-      expect(sent.filter((m) => m.type === 'agentObservation')).toHaveLength(1)
+      expect(sent.filter((m) => m.type === 'driverObservation')).toHaveLength(1)
     })
-    const stale = sent.find((m) => m.type === 'agentObservation')!.observation
+    const stale = sent.find((m) => m.type === 'driverObservation')!.observation
     observers.clearSession(asSessionId('podium-1'))
 
     start(8)
     await vi.waitFor(() => {
-      expect(sent.filter((m) => m.type === 'agentObservation')).toHaveLength(2)
+      expect(sent.filter((m) => m.type === 'driverObservation')).toHaveLength(2)
     })
-    const current = sent.filter((m) => m.type === 'agentObservation').at(-1)!.observation
+    const current = sent.filter((m) => m.type === 'driverObservation').at(-1)!.observation
     expect(current.transitionId).toBe(stale.transitionId)
 
-    observers.onObservationAck({
-      type: 'agentObservationAck',
-      sessionId: asSessionId('podium-1'),
-      observerGeneration: 7,
-      transitionId: stale.transitionId,
-      result: 'snapshot_applied',
-      acceptedCursor: {
-        ...stale.providerCursor,
-        components: { transcript: 9999 },
-      },
-    })
+    await flushVerdicts()
     await Promise.resolve()
-    expect(sent.filter((m) => m.type === 'agentObservation')).toHaveLength(2)
+    expect(sent.filter((m) => m.type === 'driverObservation')).toHaveLength(2)
 
-    observers.onObservationAck({
-      type: 'agentObservationAck',
-      sessionId: asSessionId('podium-1'),
-      observerGeneration: 8,
-      transitionId: current.transitionId,
-      result: 'snapshot_applied',
-      acceptedCursor: current.providerCursor,
-    })
+    await flushVerdicts()
     await vi.waitFor(() => {
-      expect(sent.filter((m) => m.type === 'agentObservation')).toHaveLength(3)
+      expect(sent.filter((m) => m.type === 'driverObservation')).toHaveLength(3)
     })
-    expect(sent.filter((m) => m.type === 'agentObservation').at(-1)?.observation).toMatchObject({
+    expect(sent.filter((m) => m.type === 'driverObservation').at(-1)?.observation).toMatchObject({
       observerGeneration: 8,
       provenance: 'live',
       transitionKind: 'turn_opened',
@@ -2464,9 +2054,9 @@ describe('Claude causal daemon emission', () => {
     const bootEvents = vi.fn(async () => [
       withStateChannelEvent({ kind: 'prompt_submitted' }, 'classifier'),
     ])
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
     })
@@ -2496,9 +2086,9 @@ describe('Claude causal daemon emission', () => {
     }
     observers.onHookPayload(asSessionId('podium-1'), sessionStart)
     await vi.waitFor(() => {
-      expect(sent.filter((m) => m.type === 'agentObservation')).toHaveLength(1)
+      expect(sent.filter((m) => m.type === 'driverObservation')).toHaveLength(1)
     })
-    const bootstrap = sent.find((m) => m.type === 'agentObservation')!.observation
+    const bootstrap = sent.find((m) => m.type === 'driverObservation')!.observation
     expect(bootEvents).not.toHaveBeenCalled()
     expect(bootstrap).toMatchObject({
       provenance: 'bootstrap',
@@ -2516,35 +2106,17 @@ describe('Claude causal daemon emission', () => {
     if (rotated) {
       expect(bootResult.kind).toBe('snapshot_applied')
       if (bootResult.kind === 'rejected') throw new Error(bootResult.rejectionReason)
-      observers.onObservationAck({
-        type: 'agentObservationAck',
-        sessionId: asSessionId('podium-1'),
-        observerGeneration: 8,
-        transitionId: bootstrap.transitionId,
-        result: bootResult.kind,
-        acceptedCursor: bootResult.checkpoint.providerCursor,
-      })
+      await flushVerdicts()
     } else {
       expect(bootResult).toEqual({
         kind: 'rejected',
         rejectionReason: 'cursor_not_after_checkpoint',
       })
-      observers.onObservationAck({
-        type: 'agentObservationAck',
-        sessionId: asSessionId('podium-1'),
-        observerGeneration: 8,
-        transitionId: bootstrap.transitionId,
-        result: 'rejected',
-        rejectionReason:
-          name === 'terminal reconciliation'
-            ? 'terminal_epoch_closed'
-            : 'cursor_not_after_checkpoint',
-        acceptedCursor: oldCursor,
-      })
+      await flushVerdicts()
     }
     await Promise.resolve()
     await Promise.resolve()
-    expect(sent.filter((m) => m.type === 'agentObservation')).toHaveLength(1)
+    expect(sent.filter((m) => m.type === 'driverObservation')).toHaveLength(1)
 
     const acceptedBootstrap = bootResult.kind === 'rejected' ? checkpoint : bootResult.checkpoint
     await writeFile(liveTranscript, 'y'.repeat(120))
@@ -2556,9 +2128,9 @@ describe('Claude causal daemon emission', () => {
     }
     observers.onHookPayload(asSessionId('podium-1'), prompt)
     await vi.waitFor(() => {
-      expect(sent.filter((m) => m.type === 'agentObservation')).toHaveLength(2)
+      expect(sent.filter((m) => m.type === 'driverObservation')).toHaveLength(2)
     })
-    const opened = sent.filter((m) => m.type === 'agentObservation').at(-1)!.observation
+    const opened = sent.filter((m) => m.type === 'driverObservation').at(-1)!.observation
     expect(opened).toMatchObject({
       provenance: 'live',
       transitionKind: 'turn_opened',
@@ -2569,25 +2141,16 @@ describe('Claude causal daemon emission', () => {
     const openedResult = acceptAgentObservation(acceptedBootstrap, lease, opened, at)
     expect(openedResult.kind).toBe('live_transition_accepted')
     if (openedResult.kind === 'rejected') throw new Error(openedResult.rejectionReason)
-    observers.onObservationAck({
-      type: 'agentObservationAck',
-      sessionId: asSessionId('podium-1'),
-      observerGeneration: 8,
-      bindingVersion: 2,
-      transitionId: opened.transitionId,
-      result: openedResult.kind,
-      acceptedCursor: openedResult.checkpoint.providerCursor,
-      checkpoint: openedResult.checkpoint,
-    })
+    await flushVerdicts()
 
     observers.onHookPayload(asSessionId('podium-1'), {
       ...prompt,
       hook_event_name: 'Stop',
     })
     await vi.waitFor(() => {
-      expect(sent.filter((m) => m.type === 'agentObservation')).toHaveLength(3)
+      expect(sent.filter((m) => m.type === 'driverObservation')).toHaveLength(3)
     })
-    const terminal = sent.filter((m) => m.type === 'agentObservation').at(-1)!.observation
+    const terminal = sent.filter((m) => m.type === 'driverObservation').at(-1)!.observation
     expect(terminal).toMatchObject({
       provenance: 'live',
       transitionKind: 'turn_terminal',
@@ -2740,9 +2303,9 @@ describe('Claude causal daemon emission', () => {
     const provider = claudeProvider()
     if (!provider.bootEvents) throw new Error('Claude bootEvents missing')
     const bootEvents = vi.fn(provider.bootEvents)
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
     })
@@ -2772,10 +2335,10 @@ describe('Claude causal daemon emission', () => {
     }
     observers.onHookPayload(asSessionId('podium-1'), sessionStart)
     await vi.waitFor(() => {
-      expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(1)
+      expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(1)
     })
     expect(bootEvents).not.toHaveBeenCalled()
-    const bootstrap = sent.find((message) => message.type === 'agentObservation')!.observation
+    const bootstrap = sent.find((message) => message.type === 'driverObservation')!.observation
     const gapPromptCount =
       scenario === 'two_turns'
         ? 2
@@ -2807,15 +2370,7 @@ describe('Claude causal daemon emission', () => {
         kind: 'rejected',
         rejectionReason: 'cursor_not_after_checkpoint',
       })
-      observers.onObservationAck({
-        type: 'agentObservationAck',
-        sessionId: asSessionId('podium-1'),
-        observerGeneration: 8,
-        transitionId: bootstrap.transitionId,
-        result: 'rejected',
-        rejectionReason: 'cursor_not_after_checkpoint',
-        acceptedCursor,
-      })
+      await flushVerdicts()
     } else {
       expect(bootResult.kind).toBe('snapshot_applied')
       if (bootResult.kind === 'rejected') throw new Error(bootResult.rejectionReason)
@@ -2829,18 +2384,11 @@ describe('Claude causal daemon emission', () => {
               ? null
               : { turnEpoch: 5 },
       })
-      observers.onObservationAck({
-        type: 'agentObservationAck',
-        sessionId: asSessionId('podium-1'),
-        observerGeneration: 8,
-        transitionId: bootstrap.transitionId,
-        result: 'snapshot_applied',
-        acceptedCursor: bootResult.checkpoint.providerCursor,
-      })
+      await flushVerdicts()
     }
     await Promise.resolve()
     await Promise.resolve()
-    expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(1)
+    expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(1)
 
     if (opensNewEpoch && reconciledPhase === 'working') {
       if (bootResult.kind === 'rejected') throw new Error(bootResult.rejectionReason)
@@ -2849,10 +2397,10 @@ describe('Claude causal daemon emission', () => {
         hook_event_name: 'Stop',
       })
       await vi.waitFor(() => {
-        expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(2)
+        expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(2)
       })
       const terminal = sent
-        .filter((message) => message.type === 'agentObservation')
+        .filter((message) => message.type === 'driverObservation')
         .at(-1)!.observation
       expect(terminal).toMatchObject({
         provenance: 'live',
@@ -2932,9 +2480,9 @@ describe('Claude causal daemon emission', () => {
       bindingVersion: 2,
       observationGeneration: 8,
     }
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
     })
@@ -2965,9 +2513,9 @@ describe('Claude causal daemon emission', () => {
       }
       observers.onHookPayload(asSessionId('podium-1'), sessionStart)
       await vi.waitFor(() => {
-        expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(1)
+        expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(1)
       })
-      const bootstrap = sent.find((message) => message.type === 'agentObservation')!.observation
+      const bootstrap = sent.find((message) => message.type === 'driverObservation')!.observation
       expect(bootstrap).toMatchObject({
         provenance: 'bootstrap',
         transitionKind: 'snapshot',
@@ -3051,9 +2599,9 @@ describe('Claude causal daemon emission', () => {
       lastLiveReceiptAt: at,
       lastTransitionId: 'working-3',
     }
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
     })
@@ -3083,9 +2631,9 @@ describe('Claude causal daemon emission', () => {
         cwd: dir,
       })
       await vi.waitFor(() => {
-        expect(sent.filter((message) => message.type === 'agentObservation')).toHaveLength(1)
+        expect(sent.filter((message) => message.type === 'driverObservation')).toHaveLength(1)
       })
-      const bootstrap = sent.find((message) => message.type === 'agentObservation')!.observation
+      const bootstrap = sent.find((message) => message.type === 'driverObservation')!.observation
       // The transcript still owns the phase — it genuinely says the turn ended.
       expect(bootstrap.state.phase).toBe('idle')
       expect(bootstrap.state.workingMsTotal).toBe(912_004)
@@ -3155,10 +2703,10 @@ describe('Claude user interrupt ends the turn [POD-4633]', () => {
     const transcript = join(bucket, 'claude-1.jsonl')
     await writeFile(transcript, promptRecord('p-1', 'Write the numbers from 1 to 2000'))
     const sessionId = asSessionId('podium-interrupt')
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const tick = new ManualStatTick()
     const observers = createSessionObservers({
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
       statTick: tick,
@@ -3167,22 +2715,13 @@ describe('Claude user interrupt ends the turn [POD-4633]', () => {
       ...(writeInput ? { writeInput } : {}),
     })
     const observations = () =>
-      sent.flatMap((message) => (message.type === 'agentObservation' ? [message.observation] : []))
+      sent.flatMap((message) => (message.type === 'driverObservation' ? [message.observation] : []))
     let checkpoint: SessionObservationCheckpointV1 | null = null
     const accept = (observation: AgentObservation) => {
       const result = acceptAgentObservation(checkpoint, lease, observation, at)
       if (result.kind === 'rejected') throw new Error(result.rejectionReason)
       checkpoint = result.checkpoint
-      observers.onObservationAck({
-        type: 'agentObservationAck',
-        sessionId,
-        observerGeneration: 7,
-        bindingVersion: 2,
-        transitionId: observation.transitionId,
-        result: result.kind,
-        acceptedCursor: result.checkpoint.providerCursor,
-        checkpoint: result.checkpoint,
-      })
+      await flushVerdicts()
       return result
     }
     observers.initSessionObservers(
@@ -3487,9 +3026,9 @@ describe('Grok accepted rebind transcript bridge', () => {
     await writeFile(join(sessionDir, 'updates.jsonl'), '')
 
     const statTick = new ManualStatTick()
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
       homeDir: home,
@@ -3514,26 +3053,13 @@ describe('Grok accepted rebind transcript bridge', () => {
     )
 
     await vi.waitFor(() => {
-      expect(sent.some((message) => message.type === 'agentObservationRebind')).toBe(true)
+      expect(sent.some((message) => message.type === 'sessionProviderRebound')).toBe(true)
     })
     const rebind = sent.find(
-      (message): message is Extract<DaemonMessage, { type: 'agentObservationRebind' }> =>
-        message.type === 'agentObservationRebind',
+      (message): message is Extract<ObserverFrame, { type: 'sessionProviderRebound' }> =>
+        message.type === 'sessionProviderRebound',
     )!
-    observers.onProviderRebindAck({
-      type: 'agentObservationRebindAck',
-      sessionId,
-      provider: 'grok',
-      rebindId: rebind.rebindId,
-      priorObserverGeneration: 1,
-      priorBindingVersion: 1,
-      nextProviderSessionId: nativeId,
-      providerSessionId: nativeId,
-      result: 'accepted',
-      observerGeneration: 2,
-      bindingVersion: 2,
-      checkpoint: null,
-    })
+    await flushVerdicts()
 
     await writeFile(
       updates,
@@ -3607,9 +3133,9 @@ describe('Grok accepted rebind transcript bridge', () => {
     await writeFile(join(sessionDir, 'updates.jsonl'), '')
 
     const statTick = new ManualStatTick()
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
       homeDir: home,
@@ -3635,26 +3161,13 @@ describe('Grok accepted rebind transcript bridge', () => {
     )
 
     await vi.waitFor(() => {
-      expect(sent.some((message) => message.type === 'agentObservationRebind')).toBe(true)
+      expect(sent.some((message) => message.type === 'sessionProviderRebound')).toBe(true)
     })
     const rebind = sent.find(
-      (message): message is Extract<DaemonMessage, { type: 'agentObservationRebind' }> =>
-        message.type === 'agentObservationRebind',
+      (message): message is Extract<ObserverFrame, { type: 'sessionProviderRebound' }> =>
+        message.type === 'sessionProviderRebound',
     )!
-    observers.onProviderRebindAck({
-      type: 'agentObservationRebindAck',
-      sessionId,
-      provider: 'grok',
-      rebindId: rebind.rebindId,
-      priorObserverGeneration: 1,
-      priorBindingVersion: 1,
-      nextProviderSessionId: nativeId,
-      providerSessionId: nativeId,
-      result: 'accepted',
-      observerGeneration: 2,
-      bindingVersion: 2,
-      checkpoint: null,
-    })
+    await flushVerdicts()
 
     await mkdir(join(transcriptRoot, 'project-native-id'), { recursive: true })
     await writeFile(
@@ -3725,9 +3238,9 @@ describe('Grok causal hook ingest', () => {
     await writeFile(join(sessionDir, 'updates.jsonl'), '')
     await writeFile(join(sessionDir, 'chat_history.jsonl'), '')
 
-    const sent: DaemonMessage[] = []
+    const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
-      send: (message) => sent.push(message),
+      ...recordInto(sent),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
       homeDir: home,
@@ -3752,45 +3265,16 @@ describe('Grok causal hook ingest', () => {
     )
 
     await vi.waitFor(() => {
-      expect(sent.some((message) => message.type === 'agentObservation')).toBe(true)
+      expect(sent.some((message) => message.type === 'driverObservation')).toBe(true)
     })
     const observations = sent.filter(
-      (message): message is Extract<DaemonMessage, { type: 'agentObservation' }> =>
-        message.type === 'agentObservation',
+      (message): message is Extract<ObserverFrame, { type: 'driverObservation' }> =>
+        message.type === 'driverObservation',
     )
     const bootstrap = observations[0]!
     expect(bootstrap.observation.transitionKind).toBe('snapshot')
     expect(bootstrap.observation.nextPhase).toBe('idle')
-    observers.onObservationAck({
-      type: 'agentObservationAck',
-      sessionId,
-      observerGeneration: 3,
-      bindingVersion: 2,
-      transitionId: bootstrap.observation.transitionId,
-      result: 'snapshot_applied',
-      acceptedCursor: bootstrap.observation.providerCursor,
-      checkpoint: {
-        schemaVersion: 1,
-        podiumSessionId: sessionId,
-        provider: 'grok',
-        providerSessionId: grokSessionId,
-        bindingVersion: 2,
-        lifecycleObservationGeneration: 3,
-        providerCursor: bootstrap.observation.providerCursor,
-        bootstrapCursor: bootstrap.observation.providerCursor,
-        lastAcceptedLiveCursor: null,
-        turnEpoch: bootstrap.observation.turnEpoch,
-        providerTurnId: null,
-        providerPromptId: null,
-        turnState: bootstrap.observation.state,
-        terminalFence: null,
-        providerAt: null,
-        acceptedAt: '2026-08-13T06:00:00.000Z',
-        lastLiveReceiptAt: null,
-        lastTransitionId: bootstrap.observation.transitionId,
-        acceptedTransitionIds: [bootstrap.observation.transitionId],
-      },
-    })
+    await flushVerdicts()
 
     observers.onHookPayload(sessionId, {
       sessionId: grokSessionId,
@@ -3804,15 +3288,15 @@ describe('Grok causal hook ingest', () => {
       expect(
         sent.some(
           (message) =>
-            message.type === 'agentObservation' &&
+            message.type === 'driverObservation' &&
             message.observation.transitionKind === 'turn_opened',
         ),
       ).toBe(true)
     })
     const opened = sent
       .filter(
-        (message): message is Extract<DaemonMessage, { type: 'agentObservation' }> =>
-          message.type === 'agentObservation',
+        (message): message is Extract<ObserverFrame, { type: 'driverObservation' }> =>
+          message.type === 'driverObservation',
       )
       .find((message) => message.observation.transitionKind === 'turn_opened')
     expect(opened?.observation).toMatchObject({
@@ -3820,7 +3304,7 @@ describe('Grok causal hook ingest', () => {
       sourceEventKind: 'hook:user_prompt_submit',
       provenance: 'live',
     })
-    expect(sent.some((message) => message.type === 'agentState')).toBe(false)
+    expect(sent.some((message) => message.type === 'driverState')).toBe(false)
 
     await rm(home, { recursive: true, force: true })
     observers.clearSession(sessionId)
@@ -3841,7 +3325,7 @@ it('tail binding uses native session cursors and rebinds the same path to a new 
   const adapter = harnessAdapterFor('claude-code')
   if (!adapter) throw new Error('Claude adapter missing')
   let host: HarnessObserverHost | undefined
-  const sent: DaemonMessage[] = []
+  const sent: ObserverFrame[] = []
   const observers = createSessionObservers({
     harnessAdapterFor: () => ({
       ...adapter,
@@ -3851,7 +3335,7 @@ it('tail binding uses native session cursors and rebinds the same path to a new 
         return { stop() {} }
       }),
     }),
-    send: (message) => sent.push(message),
+    ...recordInto(sent),
     onTranscriptDirty: vi.fn(),
     cwdTracker: { onHookCwd: vi.fn(async () => {}) },
   })
@@ -3928,7 +3412,7 @@ it('reattaches an idle Claude transcript from the durable lease without a resume
   const adapter = harnessAdapterFor('claude-code')
   if (!adapter) throw new Error('Claude adapter missing')
   const statTick = new ManualStatTick()
-  const sent: DaemonMessage[] = []
+  const sent: ObserverFrame[] = []
   const sessionId = asSessionId('idle-after-restart')
   // A new registry models daemon restart: no hooks or in-memory native identity.
   const observers = createSessionObservers({
@@ -3940,7 +3424,7 @@ it('reattaches an idle Claude transcript from the durable lease without a resume
         return { stop() {} }
       }),
     }),
-    send: (message) => sent.push(message),
+    ...recordInto(sent),
     onTranscriptDirty: vi.fn(),
     cwdTracker: { onHookCwd: vi.fn(async () => {}) },
   })

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asSessionId } from '@podium/model'
-import type { AgentObservationRebindAckMessage } from '@podium/protocol'
+import type { ProviderRebindAck } from '@podium/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HarnessObservationLease, HarnessObserverHost } from '../../manifest.js'
 import { declaredValue } from '../../manifest.js'
@@ -60,12 +60,8 @@ function host(): HarnessObserverHost {
   }
 }
 
-function ack(
-  result: 'accepted' | 'rejected',
-  providerSessionId: string | null,
-): AgentObservationRebindAckMessage {
+function ack(result: 'accepted' | 'rejected', providerSessionId: string | null): ProviderRebindAck {
   return {
-    type: 'agentObservationRebindAck',
     sessionId: asSessionId('podium-1'),
     provider: 'codex',
     rebindId: 'codex:3:5:thread-b',

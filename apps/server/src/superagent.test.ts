@@ -664,7 +664,8 @@ describe('session-steering tool belt (issue #62)', () => {
 
   const markPending = (h: Awaited<ReturnType<typeof harness>>, sessionId: string) =>
     h.registry.gateway.routeDaemonFrame(h.registry.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId: asSessionId(sessionId),
       state: pendingQuestion,
     })
@@ -714,7 +715,8 @@ describe('session-steering tool belt (issue #62)', () => {
     const h = await harness({ transcriptItems: [askItem()] })
     const sessionId = await h.spawn(true)
     h.registry.gateway.routeDaemonFrame(h.registry.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId: asSessionId(sessionId),
       state: st('working'),
     })
@@ -833,7 +835,8 @@ describe('session-steering tool belt (issue #62)', () => {
     const h = await harness()
     const sessionId = await h.spawn(true)
     h.registry.gateway.routeDaemonFrame(h.registry.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId: asSessionId(sessionId),
       state: st('errored'),
     })
@@ -852,7 +855,8 @@ describe('session-steering tool belt (issue #62)', () => {
     expect(h.inputs).toEqual([])
     // Not errored anymore → refused, with the gate surfaced.
     h.registry.gateway.routeDaemonFrame(h.registry.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId: asSessionId(sessionId),
       state: st('idle'),
     })
@@ -985,14 +989,16 @@ describe('session-steering tool belt (issue #62)', () => {
     const sessionId = await h.spawn(true)
     // Seed a phase so the NEXT one is a real transition (prev==null logs nothing).
     h.registry.gateway.routeDaemonFrame(h.registry.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId: asSessionId(sessionId),
       state: st('working'),
     })
     const p = h.tool('wait_for_session', { sessionId, timeoutSeconds: 10 })
     await new Promise((r) => setTimeout(r, 15))
     h.registry.gateway.routeDaemonFrame(h.registry.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId: asSessionId(sessionId),
       state: st('idle', { idle: { kind: 'done' } }),
     })
@@ -1003,7 +1009,8 @@ describe('session-steering tool belt (issue #62)', () => {
     const h = await harness({ waitPollMs: 60_000 }) // a poll sleep would blow the test timeout
     const sessionId = await h.spawn(true)
     h.registry.gateway.routeDaemonFrame(h.registry.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId: asSessionId(sessionId),
       state: st('idle', { idle: { kind: 'question' } }),
     })
@@ -1017,7 +1024,8 @@ describe('session-steering tool belt (issue #62)', () => {
     const h = await harness({ waitPollMs: 5 })
     const sessionId = await h.spawn(true)
     h.registry.gateway.routeDaemonFrame(h.registry.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId: asSessionId(sessionId),
       state: st('working'),
     })

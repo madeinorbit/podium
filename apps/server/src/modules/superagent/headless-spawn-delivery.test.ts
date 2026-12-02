@@ -201,7 +201,7 @@ describe('superagent first turn past the binding gate (POD-4827)', () => {
           msg.type === 'runtimeFineEvent' ||
           msg.type === 'runtimeInteractionAsked' ||
           msg.type === 'bind' ||
-          msg.type === 'agentState'
+          msg.type === 'sessionAgentState'
         ) {
           await h.registry.gateway.routeDaemonFrame(h.host, msg as never)
         }

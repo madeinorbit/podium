@@ -45,7 +45,8 @@ async function goLive(
     confidence: 'exact',
   })
   await o.reg.gateway.routeDaemonFrame(machineId, {
-    type: 'agentState',
+    type: 'sessionAgentState',
+    deliveryId: 'test-agent-state',
     sessionId,
     state: { phase, since: new Date().toISOString(), nativeSubagentCount: 0 },
   })

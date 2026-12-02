@@ -16,6 +16,7 @@
 import { asSessionId } from '@podium/model'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
+import { memoryAgentStateOwner } from './agent-state/testing'
 import { memoryMarkers, SessionAccessStore } from './control/access'
 import type { DaemonContext } from './control/context'
 import { createFrameSink } from './frame-sink'
@@ -62,12 +63,14 @@ function world() {
   } as unknown as DaemonContext
   const upstream = vi.fn()
   const observe = vi.fn()
+  const state = memoryAgentStateOwner()
   const sink = createFrameSink({
     upstream,
     runtime: () => ({ observe }),
     context: () => ctx,
+    agentState: () => state.owner,
   })
-  return { sink, ctx, attach, upstream, observe }
+  return { sink, ctx, attach, upstream, observe, state }
 }
 
 /** The sink hands the reconcile off to a promise chain; let it drain. */
@@ -88,18 +91,26 @@ describe('the daemon outbound frame sink', () => {
       mode: 'takeover',
       holder: `podium-native:${SESSION}`,
     })
-    expect(upstream).toHaveBeenCalledTimes(1)
+    // The state stays on the machine (POD-7682): folded and stored by the owner, never sent.
+    expect(upstream).not.toHaveBeenCalled()
   })
 
-  it('does not re-arm from a stale generation or legacy state', async () => {
+  it('folds a state event into the stored state and reports the whole value, not the event', () => {
+    const { sink, upstream, state } = world()
+
+    sink(agentState('working'))
+
+    expect(upstream).not.toHaveBeenCalled()
+    expect(state.rows.get(SESSION)?.phase).toBe('working')
+    expect(state.reports).toMatchObject([
+      { type: 'sessionAgentState', sessionId: SESSION, state: { phase: 'working' } },
+    ])
+  })
+
+  it('does not re-arm from a stale generation', async () => {
     const { sink, ctx, attach } = world()
     sink({ type: 'runtimeEvent', sessionId: SESSION, event: { t: 'process', ev: { ev: 'adopted', bindingVersion: 2 }, observerGeneration: 2 } } as DaemonMessage)
     sink(agentState('idle', 1))
-    sink({
-      type: 'agentState',
-      sessionId: SESSION,
-      state: { phase: 'idle', since: '2026-08-20T00:00:00.000Z', nativeSubagentCount: 0 },
-    } as DaemonMessage)
     await settled(ctx)
     expect(attach).not.toHaveBeenCalled()
     sink(agentState('idle', 2))
@@ -135,11 +146,14 @@ describe('the daemon outbound frame sink', () => {
       upstream,
       runtime: () => undefined,
       context: () => undefined,
+      agentState: () => undefined,
     })
 
     // The bootstrap window: `send` is built before the context and the runtime.
-    // A frame crossing it goes upstream untapped rather than throwing.
+    // A frame crossing it is not tapped and does not throw; a state event is never sent.
     expect(() => sink(agentState('idle'))).not.toThrow()
+    expect(upstream).not.toHaveBeenCalled()
+    expect(() => sink({ type: 'title', sessionId: SESSION, title: 'x' } as DaemonMessage)).not.toThrow()
     expect(upstream).toHaveBeenCalledTimes(1)
   })
 
@@ -182,15 +196,16 @@ describe('the daemon outbound frame sink', () => {
    * fail-open test above cannot catch it: it never lets a context appear.
    */
   it('reads its ports per frame, not once at build time', async () => {
-    const { ctx, attach } = world()
+    const { ctx, attach, state } = world()
     let context: DaemonContext | undefined
     const sink = createFrameSink({
       upstream: vi.fn(),
       runtime: () => undefined,
       context: () => context,
+      agentState: () => state.owner,
     })
 
-    sink(agentState('idle'))
+    sink(agentState('working'))
     await settled(ctx)
     expect(attach).not.toHaveBeenCalled()
 
@@ -222,17 +237,13 @@ describe('the daemon outbound frame sink', () => {
 
     sink({ type: 'runtimeEvent', sessionId: SESSION, event: {} } as unknown as DaemonMessage)
     sink({ type: 'runtimeFineEvent', sessionId: SESSION, event: {} } as unknown as DaemonMessage)
-    const legacy = {
-      type: 'agentState',
-      sessionId: SESSION,
-      state: { phase: 'working', since: '2026-08-20T00:00:00.000Z', nativeSubagentCount: 0 },
-    } as DaemonMessage
-    sink(legacy)
+    const title = { type: 'title', sessionId: SESSION, title: 'Named' } as DaemonMessage
+    sink(title)
 
     // The driver emits its own `runtimeEvent` frames THROUGH this sink, so
     // observing them here would be a loop. Everything else is fair game.
     expect(observe).toHaveBeenCalledTimes(1)
-    expect(observe).toHaveBeenCalledWith(legacy)
+    expect(observe).toHaveBeenCalledWith(title)
     expect(upstream).toHaveBeenCalledTimes(3)
   })
 })
@@ -241,7 +252,12 @@ describe('the daemon outbound frame sink', () => {
 it('publishes contract-owned identity only through the driver while leaving legacy receipts available', () => {
   const upstream = vi.fn()
   const observe = vi.fn(() => true)
-  const sink = createFrameSink({ upstream, runtime: () => ({ observe }), context: () => undefined })
+  const sink = createFrameSink({
+    upstream,
+    runtime: () => ({ observe }),
+    context: () => undefined,
+    agentState: () => undefined,
+  })
   const receipt: DaemonMessage = { type: 'sessionResumeRef', sessionId: SESSION,
     resume: { kind: 'codex-thread', value: 'exact-native' }, confidence: 'exact', ackRequested: true }
   sink(receipt)
@@ -268,6 +284,7 @@ describe('proof-only transcript items (POD-4905)', () => {
       upstream: (message) => upstream.push(message),
       runtime: () => ({ observe: (message) => void observed.push(message) }),
       context: () => undefined,
+      agentState: () => undefined,
     })
     return { send, upstream, observed }
   }

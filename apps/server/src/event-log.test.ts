@@ -1010,7 +1010,8 @@ describe('SessionRegistry session.phase events', () => {
       })
       // First state after boot/spawn: prev is undefined → no phantom row.
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: 'test-agent-state',
         sessionId,
         state: st('working'),
       })
@@ -1018,13 +1019,15 @@ describe('SessionRegistry session.phase events', () => {
       await store.events.settleGroupedAppends()
       expect(await store.events.listEventsSince(0, { kinds: ['session.phase'] })).toEqual([])
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: 'test-agent-state',
         sessionId,
         state: st('idle', { kind: 'question' }),
       })
       // Same-phase refresh → no second row.
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: 'test-agent-state',
         sessionId,
         state: st('idle'),
       })

@@ -260,7 +260,8 @@ describe('Claude SDK continuity projection', () => {
       confidence: 'exact',
     })
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })
@@ -361,7 +362,8 @@ describe('legacy selected-driver lifecycle compatibility', () => {
       confidence: 'exact',
     })
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })
@@ -403,7 +405,8 @@ describe('legacy selected-driver lifecycle compatibility', () => {
       confidence: 'exact',
     })
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })

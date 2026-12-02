@@ -2,7 +2,6 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asSessionId } from '@podium/model'
-import type { AgentObservation } from '@podium/protocol'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { CHANGE_LOG_OBSERVER } from '@podium/sync'
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -605,7 +604,8 @@ describe('agent action offer', () => {
       const { reg, sessionId, createdAt } = await seed()
       await typeIntoPty(reg, sessionId, createdAt)
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: 'test-agent-state',
         sessionId,
         state: working(plusMinute(createdAt)),
       })
@@ -615,7 +615,8 @@ describe('agent action offer', () => {
     it('a forced turn with NO user input (stop-hook/mail wake) preserves it [POD-118]', async () => {
       const { reg, sessionId, createdAt } = await seed()
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: 'test-agent-state',
         sessionId,
         state: working(plusMinute(createdAt)),
       })
@@ -626,7 +627,8 @@ describe('agent action offer', () => {
       const { reg, sessionId, createdAt } = await seed()
       await typeIntoPty(reg, sessionId, createdAt)
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: 'test-agent-state',
         sessionId,
         state: working(minusMinute(createdAt)),
       })
@@ -638,7 +640,8 @@ describe('agent action offer', () => {
       await typeIntoPty(reg, sessionId, createdAt)
       // Turn end after the offer — the offer is exactly for this moment.
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: 'test-agent-state',
         sessionId,
         state: idle(plusMinute(createdAt)),
       })
@@ -646,7 +649,8 @@ describe('agent action offer', () => {
       // working → working (hook updates mid-turn) never re-triggers: only the
       // ENTRY into working counts, so an offer set mid-turn survives its turn.
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: 'test-agent-state',
         sessionId,
         state: working(plusMinute(createdAt)),
       })
@@ -656,7 +660,8 @@ describe('agent action offer', () => {
       })
       await typeIntoPty(reg, sessionId, createdAt)
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: 'test-agent-state',
         sessionId,
         state: working(plusMinute(plusMinute(createdAt))),
       })
@@ -664,13 +669,18 @@ describe('agent action offer', () => {
     })
   })
 
-  // Every causally-observed harness (claude-code, codex, grok) reports phase
-  // through 'agentObservation', and the legacy branch above REFUSES those
-  // sessions once a checkpoint exists — so the staleness rule has to live on
-  // this path too, or a typed continuation never retires the card (POD-378).
-  describe('staleness on the causal observation path [POD-378]', () => {
+  // Since POD-7682 every harness reports its state through the daemon's one `sessionAgentState`
+  // report, which carries no input origin: a new turn retires the offer only after input a
+  // person is responsible for, the rule the runtime-event path kept (POD-378, POD-118).
+  describe('staleness when the daemon reports a new turn [POD-378]', () => {
     const shift = (iso: string, seconds: number) =>
       new Date(Date.parse(iso) + seconds * 1000).toISOString()
+    const state = (phase: 'idle' | 'working', since: string) => ({
+      phase,
+      since,
+      workingMsTotal: 0,
+      nativeSubagentCount: 0,
+    })
 
     async function seed(agentKind: 'claude-code' | 'codex') {
       const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
@@ -681,60 +691,19 @@ describe('agent action offer', () => {
         ...OFFER,
       })
       const createdAt = (await metaOffer(reg, sessionId))?.createdAt as string
-      const provider = agentKind === 'claude-code' ? ('claude-code' as const) : ('codex' as const)
-      const observe = (observation: AgentObservation) =>
+      let delivery = 0
+      const report = (next: ReturnType<typeof state>) =>
         reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-          type: 'agentObservation',
-          observation,
+          type: 'sessionAgentState',
+          deliveryId: `state-${++delivery}`,
+          sessionId,
+          state: next,
         })
-      const state = (phase: 'idle' | 'working', since: string) => ({
-        phase,
-        since,
-        workingMsTotal: 0,
-        nativeSubagentCount: 0,
-      })
-      // The bootstrap snapshot the observer opens with: it establishes the
-      // checkpoint (which is what makes the legacy branch bail) and predates
-      // the offer, so it can never be mistaken for the continuation.
-      const bootstrap: AgentObservation = {
-        podiumSessionId: asSessionId(sessionId),
-        provider,
-        providerSessionId: null,
-        bindingVersion: 1,
-        providerTurnId: null,
-        providerPromptId: null,
-        observerGeneration: 1,
-        providerCursor: { segmentId: 'seg-1', components: { file: 10 } },
-        providerAt: shift(createdAt, -120),
-        receivedAt: shift(createdAt, -120),
-        sourceEventKind: 'bootstrap',
-        transitionKind: 'snapshot',
-        provenance: 'bootstrap',
-        inputOrigin: 'provider',
-        turnEpoch: 0,
-        priorPhase: 'unknown',
-        nextPhase: 'idle',
-        transitionId: 'snapshot-1',
-        state: state('idle', shift(createdAt, -120)),
-      }
-      await observe(bootstrap)
+      // The state before the offer: idle, from before it was posted.
+      await report(state('idle', shift(createdAt, -120)))
       /** The next turn opening, a minute after the offer was posted. */
-      const turnOpened = (inputOrigin: AgentObservation['inputOrigin']): AgentObservation => ({
-        ...bootstrap,
-        providerCursor: { segmentId: 'seg-1', components: { file: 20 } },
-        providerAt: shift(createdAt, 60),
-        receivedAt: shift(createdAt, 60),
-        sourceEventKind: 'UserPromptSubmit',
-        transitionKind: 'turn_opened',
-        provenance: 'live',
-        inputOrigin,
-        turnEpoch: 1,
-        priorPhase: 'idle',
-        nextPhase: 'working',
-        transitionId: 'turn-1-open',
-        state: state('working', shift(createdAt, 60)),
-      })
-      return { reg, sessionId, createdAt, observe, turnOpened, shift }
+      const turnOpened = () => state('working', shift(createdAt, 60))
+      return { reg, sessionId, createdAt, report, turnOpened }
     }
 
     // Raw PTY keystrokes from the controlling client — the continuation the
@@ -757,41 +726,16 @@ describe('agent action offer', () => {
       }
     }
 
-    it("a human-origin turn_opened consumes it (the harness's own answer)", async () => {
-      const { reg, sessionId, observe, turnOpened } = await seed('claude-code')
-      await observe(turnOpened('human'))
-      expect(await metaOffer(reg, sessionId)).toBeUndefined()
-    })
-
-    it('a controller-origin turn_opened (chat/button) consumes it', async () => {
-      const { reg, sessionId, observe, turnOpened } = await seed('claude-code')
-      await observe(turnOpened('controller'))
-      expect(await metaOffer(reg, sessionId)).toBeUndefined()
-    })
-
-    it.each([
-      'mail',
-      'auto_continue',
-      'steward',
-      'system',
-    ] as const)('a %s-origin turn preserves it — nobody saw the offer yet [POD-118]', async (origin) => {
-      const { reg, sessionId, observe, turnOpened } = await seed('claude-code')
-      await observe(turnOpened(origin))
-      expect((await metaOffer(reg, sessionId))?.message).toBe(OFFER.message)
-    })
-
-    // Codex and grok observers stamp every transition 'provider' — they track
-    // no origin — so those harnesses fall back to input evidence.
-    it('a provider-origin turn consumes it only after the user typed', async () => {
+    it('a new turn consumes it only after the user typed', async () => {
       const withoutTyping = await seed('codex')
-      await withoutTyping.observe(withoutTyping.turnOpened('provider'))
+      await withoutTyping.report(withoutTyping.turnOpened())
       expect((await metaOffer(withoutTyping.reg, withoutTyping.sessionId))?.message).toBe(
         OFFER.message,
       )
 
-      const withTyping = await seed('codex')
+      const withTyping = await seed('claude-code')
       await typeIntoPty(withTyping.reg, withTyping.sessionId, shift(withTyping.createdAt, 30))
-      await withTyping.observe(withTyping.turnOpened('provider'))
+      await withTyping.report(withTyping.turnOpened())
       expect(await metaOffer(withTyping.reg, withTyping.sessionId)).toBeUndefined()
     })
 
@@ -799,7 +743,7 @@ describe('agent action offer', () => {
     // evidence of a person — only user-origin input counts. The delivery must
     // not consume the offer on its own way in either [POD-118].
     it('a mail delivery neither clears the offer nor counts as input evidence', async () => {
-      const { reg, sessionId, observe, turnOpened } = await seed('codex')
+      const { reg, sessionId, report, turnOpened } = await seed('codex')
       await reg.modules.sessions.sendText({
         writer: reg.modules.sessions.serverWriter,
         sessionId: asSessionId(sessionId),
@@ -807,7 +751,7 @@ describe('agent action offer', () => {
         inputOrigin: 'mail',
       })
       expect((await metaOffer(reg, sessionId))?.message).toBe(OFFER.message)
-      await observe(turnOpened('provider'))
+      await report(turnOpened())
       expect((await metaOffer(reg, sessionId))?.message).toBe(OFFER.message)
     })
 
@@ -822,72 +766,16 @@ describe('agent action offer', () => {
     })
 
     it('a turn that opened BEFORE the offer cannot consume it', async () => {
-      const { reg, sessionId, createdAt, observe, turnOpened } = await seed('claude-code')
-      const early = turnOpened('human')
-      await observe({
-        ...early,
-        receivedAt: shift(createdAt, -30),
-        providerAt: shift(createdAt, -30),
-      })
+      const { reg, sessionId, createdAt, report } = await seed('claude-code')
+      await typeIntoPty(reg, sessionId, shift(createdAt, 30))
+      await report(state('working', shift(createdAt, -30)))
       expect((await metaOffer(reg, sessionId))?.message).toBe(OFFER.message)
     })
 
-    it('mid-turn activity and the turn end that posts the offer leave it', async () => {
-      const { reg, sessionId, createdAt, observe, turnOpened } = await seed('claude-code')
-      const open = turnOpened('human')
-      await observe({
-        ...open,
-        transitionKind: 'activity',
-        sourceEventKind: 'PostToolUse',
-        transitionId: 'turn-1-activity',
-      })
+    it('the turn end that posts the offer leaves it', async () => {
+      const { reg, sessionId, createdAt, report } = await seed('claude-code')
+      await report(state('idle', shift(createdAt, 90)))
       expect((await metaOffer(reg, sessionId))?.message).toBe(OFFER.message)
-      await observe({
-        ...open,
-        providerCursor: { segmentId: 'seg-1', components: { file: 30 } },
-        transitionKind: 'turn_terminal',
-        sourceEventKind: 'Stop',
-        priorPhase: 'working',
-        nextPhase: 'idle',
-        transitionId: 'turn-1-done',
-        state: {
-          phase: 'idle' as const,
-          since: shift(createdAt, 90),
-          workingMsTotal: 0,
-          nativeSubagentCount: 0,
-        },
-      })
-      expect((await metaOffer(reg, sessionId))?.message).toBe(OFFER.message)
-    })
-
-    // The same branch divergence dropped the POD-98 git refresh (POD-381).
-    it('a turn ending on this path fires the issue git-state refresh [POD-381]', async () => {
-      const { reg, sessionId, createdAt, observe, turnOpened } = await seed('claude-code')
-      const derived: string[] = []
-      reg.bus.on('issue.sessionDerived', (event) => {
-        if ('sessionId' in event && event.sessionId === sessionId) derived.push(event.kind)
-      })
-      const open = turnOpened('human')
-      await observe(open)
-      expect(derived).not.toContain('turnEnd')
-      await observe({
-        ...open,
-        providerCursor: { segmentId: 'seg-1', components: { file: 30 } },
-        providerAt: shift(createdAt, 90),
-        receivedAt: shift(createdAt, 90),
-        transitionKind: 'turn_terminal',
-        sourceEventKind: 'Stop',
-        priorPhase: 'working',
-        nextPhase: 'idle',
-        transitionId: 'turn-1-done',
-        state: {
-          phase: 'idle' as const,
-          since: shift(createdAt, 90),
-          workingMsTotal: 0,
-          nativeSubagentCount: 0,
-        },
-      })
-      expect(derived).toContain('turnEnd')
     })
   })
 })
@@ -937,7 +825,8 @@ describe('offer retirement across awaited owner notification', () => {
       transition = reg.modules.sessions.onSessionDaemonFrame(
         inProcessMachinePrincipal(reg.sessionStore.hostMachine!.id),
         {
-          type: 'agentState',
+          type: 'sessionAgentState',
+          deliveryId: 'test-agent-state',
           sessionId,
           state: { phase: 'working', since: '2026-09-07T12:02:00.000Z', nativeSubagentCount: 0 },
         },

@@ -313,7 +313,8 @@ describe('oracle: activity flush and cumulative compute', () => {
       state('idle', 2_000, '2026-08-01T00:01:02.000Z'),
     ]) {
       await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: 'test-agent-state',
         sessionId,
         state: next,
       })

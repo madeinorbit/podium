@@ -7,6 +7,8 @@ import type { AgentSessionHandle } from '../../driver.js'
 import type { OpencodeRuntime, OpencodeRuntimeHost } from './runtime.js'
 import type { RuntimeEvent } from '../../events.js'
 import type { AgentRuntimeState, SessionId } from '@podium/model'
+import type { AgentStateEvent } from '../../../agent-state/types.js'
+import { initialAgentState, reduceAgentState } from '../../../observer.js'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -109,9 +111,30 @@ function world() {
     startMailContinuation: () => () => {},
   })
   const phases = () =>
-    sent.flatMap((message) => (message.type === 'agentState' ? [message.state.phase] : []))
+    foldedStates(sent)
+      .map((state) => state.phase)
+      .filter((phase, at, all) => at === 0 || all[at - 1] !== phase)
 
   return { daemon, handle, phases, sent, sessionId }
+}
+
+/**
+ * The states the daemon's agent state owner folds from what this runtime sent (POD-7682): every
+ * `runtimeEvent` state change, through the one named reducer, as the owner applies them.
+ */
+function foldedStates(sent: readonly DaemonMessage[]): AgentRuntimeState[] {
+  let state = initialAgentState(new Date(0).toISOString())
+  const out: AgentRuntimeState[] = []
+  for (const message of sent) {
+    if (message.type !== 'runtimeEvent' || message.event.t !== 'state') continue
+    state = reduceAgentState(
+      state,
+      message.event.change as AgentStateEvent,
+      message.event.at ?? new Date().toISOString(),
+    )
+    out.push(state)
+  }
+  return out
 }
 
 describe('opencode daemon turn status', () => {
@@ -128,7 +151,7 @@ describe('opencode daemon turn status', () => {
     expect(
       w.sent.find((message) => message.type === 'bind'),
     ).toMatchObject({ attachKinds: ['client'] })
-    expect(w.phases()).toEqual(['idle'])
+    expect(w.phases()).not.toContain('working')
 
     // No session.status event is emitted by this fixture. The accepted prompt
     // is represented only by the runtime's immediate `turn started` event.
@@ -138,7 +161,7 @@ describe('opencode daemon turn status', () => {
     )
 
     await vi.waitFor(() => expect(w.phases()).toContain('working'))
-    expect(w.phases()).toEqual(['idle', 'working'])
+    expect(w.phases().at(-1)).toBe('working')
   })
 })
 

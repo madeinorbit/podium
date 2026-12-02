@@ -6,7 +6,7 @@
  * §2: about 1.25 statements per frame), so each common kind is pinned here.
  */
 import type { AgentRuntimeState, SessionId } from '@podium/model'
-import type { AgentObservation } from '@podium/protocol'
+import type { SessionObservationCheckpointV1 } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
@@ -187,26 +187,27 @@ const idle: AgentRuntimeState = {
   nativeSubagentCount: 0,
 }
 
-const observation = (sessionId: SessionId): AgentObservation => ({
+/** The checkpoint a daemon accepted for an idle snapshot of a fresh Codex observer (POD-7682). */
+const checkpoint = (sessionId: SessionId): SessionObservationCheckpointV1 => ({
+  schemaVersion: 1,
   podiumSessionId: sessionId,
   provider: 'codex',
   providerSessionId: null,
   bindingVersion: 1,
+  lifecycleObservationGeneration: 1,
+  providerCursor: { segmentId: 'rollout-1', components: { file: 10 } },
+  bootstrapCursor: { segmentId: 'rollout-1', components: { file: 10 } },
+  lastAcceptedLiveCursor: null,
+  turnEpoch: 0,
   providerTurnId: null,
   providerPromptId: null,
-  observerGeneration: 1,
-  providerCursor: { segmentId: 'rollout-1', components: { file: 10 } },
+  turnState: idle,
+  terminalFence: null,
   providerAt: at(10),
-  receivedAt: at(11),
-  sourceEventKind: 'rollout_fold',
-  transitionKind: 'snapshot',
-  provenance: 'bootstrap',
-  inputOrigin: 'provider',
-  turnEpoch: 0,
-  priorPhase: 'unknown',
-  nextPhase: 'idle',
-  transitionId: 'snapshot-10',
-  state: idle,
+  acceptedAt: at(11),
+  lastLiveReceiptAt: null,
+  lastTransitionId: 'snapshot-10',
+  acceptedTransitionIds: ['snapshot-10'],
 })
 
 const pin = (
@@ -257,14 +258,23 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
     expectGrantReads(counts, 0)
   })
 
-  it('agentObservation (idle snapshot) of one session among many', async () => {
+  it('sessionObservationCheckpoint (idle snapshot) of one session among many', async () => {
     const counts = await expectConstantStatements(
       pin(
-        'agentObservation',
+        'sessionObservationCheckpoint',
         async (f) =>
-          await route(f, { type: 'agentObservation', observation: observation(f.ids[0]!) }),
+          await route(f, {
+            type: 'sessionObservationCheckpoint',
+            deliveryId: 'checkpoint-1',
+            sessionId: f.ids[0],
+            provider: 'codex',
+            providerSessionId: null,
+            bindingVersion: 1,
+            observerGeneration: 1,
+            checkpoint: checkpoint(f.ids[0]!),
+            outcome: 'snapshot_applied',
+          }),
         async (f) => {
-          expect(f.reg.modules.sessions.sessions.get(f.ids[0]!)?.agentState).toMatchObject(idle)
           expect(await f.store.observationCheckpoints.get(f.ids[0]!)).toMatchObject({
             observationGeneration: 1,
             checkpoint: {
@@ -603,21 +613,21 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     })
   })
 
-  it('agentObservationRebind onto a new provider thread', async () => {
+  it('sessionProviderRebound onto a new provider thread', async () => {
     const counts = await expectConstantStatements(
       pin(
-        'agentObservationRebind',
+        'sessionProviderRebound',
         async (f) =>
           await route(f, {
-            type: 'agentObservationRebind',
+            type: 'sessionProviderRebound',
+            deliveryId: 'rebound-1',
             sessionId: f.ids[0],
             provider: 'codex',
-            providerSessionId: null,
-            observerGeneration: 1,
-            bindingVersion: 1,
+            priorProviderSessionId: null,
             nextProviderSessionId: 'thread-2',
             resumeKind: 'codex-thread',
-            rebindId: 'rebind-1',
+            bindingVersion: 2,
+            observerGeneration: 2,
           }),
         async (f) => {
           expect(await f.store.observationCheckpoints.get(f.ids[0]!)).toMatchObject({
@@ -657,11 +667,11 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     expectGrantReads(counts, 0)
   })
 
-  it('agentState (legacy, unfenced) of one session among many', async () => {
+  it('sessionAgentState (the daemon-owned state, POD-7682) of one session among many', async () => {
     const counts = await expectConstantStatements(
       pin(
-        'agentState',
-        async (f) => await route(f, { type: 'agentState', sessionId: f.ids[0], state: idle }),
+        'sessionAgentState',
+        async (f) => await route(f, { type: 'sessionAgentState', deliveryId: 'test-agent-state', sessionId: f.ids[0], state: idle }),
         async (f) => {
           expect(f.reg.modules.sessions.sessions.get(f.ids[0]!)?.agentState).toMatchObject(idle)
         },

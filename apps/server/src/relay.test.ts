@@ -2122,7 +2122,8 @@ describe('SessionRegistry', () => {
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
     const future = '2999-01-01T00:00:00.000Z'
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: { phase: 'working', since: future, nativeSubagentCount: 0 },
     })
@@ -2833,7 +2834,8 @@ describe('agent state', () => {
     attachTestClient(reg.clientGateway, client.send)
     client.sent.length = 0
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: STATE,
     })
@@ -2864,7 +2866,8 @@ describe('agent state', () => {
       since: string,
     ): Promise<void> => {
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: 'test-agent-state',
         sessionId,
         state: {
           phase,
@@ -2894,7 +2897,8 @@ describe('agent state', () => {
     await attachHostDaemon(reg, () => {})
     await expect(
       reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: 'test-agent-state',
         sessionId: asSessionId('ghost'),
         state: STATE,
       }),
@@ -2938,7 +2942,8 @@ describe('agent state', () => {
       ).toEqual({ ok: false })
       expect(runtimeSends(sessionId)).toEqual([])
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: 'test-agent-state',
         sessionId,
         state: STATE,
       })
@@ -2974,7 +2979,8 @@ describe('agent state', () => {
         ok: false,
       })
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: 'test-agent-state',
         sessionId: shell,
         state: STATE,
       })
@@ -3048,7 +3054,8 @@ describe('agent state', () => {
       hidden.sent.length = 0
 
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: 'test-agent-state',
         sessionId,
         state: {
           phase: 'needs_user',
@@ -3089,7 +3096,8 @@ describe('agent state', () => {
       const visibleId = attachTestClient(reg.clientGateway, visible.send)
       await reg.clientGateway.routeClientFrame(visibleId, { type: 'presence', visible: true })
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: 'test-agent-state',
         sessionId,
         state: {
           phase: 'errored',
@@ -3268,7 +3276,8 @@ describe('agent state', () => {
       await reg.clientGateway.routeClientFrame(visibleId, { type: 'presence', visible: true })
 
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: 'test-agent-state',
         sessionId,
         state: {
           phase: 'needs_user',
@@ -3707,7 +3716,8 @@ describe('sendText (chat send path)', () => {
     extra: Record<string, unknown> = {},
   ) =>
     ({
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: { phase, since: '2026-01-01T00:00:00.000Z', nativeSubagentCount: 0, ...extra },
     }) as const
@@ -5799,7 +5809,8 @@ describe('hibernation', () => {
     const sessionId = await liveSession(reg, daemon)
     // Mark the agent idle, with activity old enough to pass the idle cutoff.
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: {
         phase: 'idle',
@@ -5849,7 +5860,8 @@ describe('hibernation', () => {
     })
     const sessionId = await liveSession(reg, daemon)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: {
         phase: 'idle',
@@ -5892,7 +5904,8 @@ describe('hibernation', () => {
     })
     const sessionId = await liveSession(reg, daemon)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: {
         phase: 'idle',
@@ -6696,7 +6709,8 @@ describe('SessionRegistry snooze', () => {
     extra: Record<string, unknown> = {},
   ) =>
     ({
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: { phase, since: '2026-06-19T00:00:00.000Z', nativeSubagentCount: 0, ...extra },
     }) as const
@@ -6917,7 +6931,8 @@ describe('SessionRegistry — auto-continue', () => {
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const sessionId = await liveSession(reg)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId: asSessionId(sessionId),
       state: erroredState,
     })
@@ -6935,7 +6950,8 @@ describe('SessionRegistry — auto-continue', () => {
     await enableAutoContinue(reg)
     const sessionId = await liveSession(reg)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId: asSessionId(sessionId),
       state: erroredState,
     })
@@ -6953,7 +6969,8 @@ describe('SessionRegistry — auto-continue', () => {
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const sessionId = await liveSession(reg)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId: asSessionId(sessionId),
       state: erroredState,
     })
@@ -7637,7 +7654,8 @@ describe('the stop button on a session with no terminal [POD-2792]', () => {
 
   const workingState = (sessionId: SessionId) =>
     ({
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: {
         phase: 'working',

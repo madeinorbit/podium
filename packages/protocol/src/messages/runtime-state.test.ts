@@ -3,8 +3,6 @@ import { describe, expect, it } from 'vitest'
 import { parseControlMessage, parseDaemonMessage } from '../daemon.js'
 import {
   ACCEPTED_TRANSITION_ID_WINDOW_SIZE,
-  AgentObservationRebindAckMessage,
-  AgentObservationRebindMessage,
   ObservationProvider,
   SessionObservationCheckpointV1,
 } from './runtime-state.js'
@@ -85,34 +83,47 @@ describe('causal observation wire compatibility', () => {
     ).not.toHaveProperty('observationCheckpoint')
   })
 
-  it('round-trips exact rebind requests and acknowledgements', () => {
-    const request = AgentObservationRebindMessage.parse({
-      type: 'agentObservationRebind',
+  it('round-trips the daemon-owned state, checkpoint and rebound reports (POD-7682)', () => {
+    const state = {
+      type: 'sessionAgentState',
+      deliveryId: 'delivery-1',
+      sessionId: asSessionId('podium-1'),
+      state: { phase: 'working', since: '2026-05-01T00:00:00.000Z', nativeSubagentCount: 0 },
+    }
+    expect(parseDaemonMessage(JSON.stringify(state))).toEqual(state)
+    const stored = {
+      type: 'sessionObservationCheckpoint',
+      deliveryId: 'delivery-2',
       sessionId: asSessionId('podium-1'),
       provider: 'codex',
       providerSessionId: 'thread-1',
+      bindingVersion: 1,
       observerGeneration: 7,
-      bindingVersion: 2,
-      nextProviderSessionId: 'thread-2',
-      resumeKind: 'codex-thread',
-      rebindId: 'rebind-1',
-    })
-    expect(parseDaemonMessage(JSON.stringify(request))).toEqual(request)
-    const ack = AgentObservationRebindAckMessage.parse({
-      type: 'agentObservationRebindAck',
+      checkpoint: SessionObservationCheckpointV1.parse(checkpoint),
+      outcome: 'live_transition_accepted',
+    }
+    expect(parseDaemonMessage(JSON.stringify(stored))).toEqual(stored)
+    const rebound = {
+      type: 'sessionProviderRebound',
+      deliveryId: 'delivery-3',
       sessionId: asSessionId('podium-1'),
       provider: 'codex',
-      rebindId: 'rebind-1',
-      priorObserverGeneration: 7,
-      priorBindingVersion: 2,
+      priorProviderSessionId: 'thread-1',
       nextProviderSessionId: 'thread-2',
-      providerSessionId: 'thread-2',
-      result: 'accepted',
-      observerGeneration: 8,
+      resumeKind: 'codex-thread',
       bindingVersion: 3,
-      checkpoint: null,
-    })
-    expect(parseControlMessage(JSON.stringify(ack))).toEqual(ack)
+      observerGeneration: 8,
+    }
+    expect(parseDaemonMessage(JSON.stringify(rebound))).toEqual(rebound)
+  })
+
+  it('no longer carries the observation, rebind or ack messages (POD-7682)', () => {
+    for (const type of ['agentObservation', 'agentObservationRebind', 'agentState']) {
+      expect(() => parseDaemonMessage(JSON.stringify({ type, sessionId: 'podium-1' }))).toThrow()
+    }
+    for (const type of ['agentObservationAck', 'agentObservationRebindAck']) {
+      expect(() => parseControlMessage(JSON.stringify({ type, sessionId: 'podium-1' }))).toThrow()
+    }
   })
 })
 

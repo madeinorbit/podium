@@ -190,14 +190,14 @@ describe('Claude SDK sessions through the machine root', () => {
       resume: RESUME,
     })
     const binds = sent.filter((message) => message.type === 'bind')
-    const states = sent.filter((message) => message.type === 'agentState')
     const refs = sent.filter((message) => message.type === 'sessionResumeRef')
     expect(binds).toHaveLength(1)
     expect(binds[0]).toMatchObject({
       sessionId: SESSION_ID,
       driverId: 'claude-sdk',
     })
-    expect(states.length).toBeGreaterThanOrEqual(1)
+    // No state frame at bind: the daemon's agent state owner holds the state (POD-7682).
+    expect(sent.some((message) => (message.type as string) === 'agentState')).toBe(false)
     expect(refs).toEqual([
       {
         type: 'sessionResumeRef',

@@ -497,7 +497,8 @@ describe('stopSession', () => {
     })
     await bindLive(reg, sessionId, '/r')
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: { phase: 'working', since: '2026-09-30T01:40:00.000Z', nativeSubagentCount: 0 },
     })

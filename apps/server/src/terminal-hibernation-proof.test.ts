@@ -214,7 +214,8 @@ describe('durable terminal hibernation proof', () => {
       resume: { kind: 'claude-session', value: 'legacy-session' },
     })
     await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: runtime('idle', 1, { idle: { kind: 'done' } }),
     })
@@ -347,7 +348,8 @@ describe('durable terminal hibernation proof', () => {
 
     // A legacy frame remains effect-free and cannot renew the fenced proof.
     await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId: h.sessionId,
       state: runtime('working', 50),
     })
@@ -1122,7 +1124,8 @@ describe('durable terminal hibernation proof', () => {
     })
     await h.confirm(2)
     await h.registry.gateway.routeDaemonFrame(h.registry.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId: h.sessionId,
       state: runtime('working', 31),
     })

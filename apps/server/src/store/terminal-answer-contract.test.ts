@@ -123,7 +123,7 @@ describe('production terminal answer identity', () => {
         },
       })
       const observe = async (id: string) => {
-        runtime.observe({ type: 'agentObservation', observation: observation(id) })
+        runtime.observe({ type: 'terminalObservation', observation: observation(id) })
         await ingress
         await registry.modules.sessions.runtimeEventGate.replayBoardProjection()
       }
@@ -235,7 +235,7 @@ describe('production terminal answer identity', () => {
       })
       const enrichedObservation = observation('enriched')
       enrichedObservation.state.need = { kind: 'question', summary: 'Pick' }
-      runtime.observe({ type: 'agentObservation', observation: enrichedObservation })
+      runtime.observe({ type: 'terminalObservation', observation: enrichedObservation })
       await Promise.resolve()
       await ingress
       await registry.modules.sessions.runtimeEventGate.replayBoardProjection()

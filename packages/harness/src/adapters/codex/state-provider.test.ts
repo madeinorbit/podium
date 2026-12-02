@@ -1025,9 +1025,9 @@ describe('foldCodexRolloutBootstrap', () => {
         if (outcome.kind === 'live_transition_accepted') phases.push(observation.nextPhase)
       }
       observer.acknowledge({
-        type: 'agentObservationAck',
         sessionId: asSessionId(config.podiumSessionId),
         observerGeneration: config.observerGeneration,
+        bindingVersion: lease.bindingVersion,
         transitionId: observation.transitionId,
         result: outcome.kind,
         ...(outcome.kind === 'rejected'
@@ -1136,7 +1136,6 @@ describe('foldCodexRolloutBootstrap', () => {
     )
     if (!observation) throw new Error('missing prompt observation')
     const wrongBinding = {
-      type: 'agentObservationAck',
       sessionId: 'podium-ack',
       observerGeneration: 4,
       transitionId: observation.transitionId,
@@ -1158,7 +1157,6 @@ describe('foldCodexRolloutBootstrap', () => {
     expect(observer.acceptedSnapshot.providerCursor).toEqual(folded.providerCursor)
     expect(observer.readOffset).toBe(offset)
     const duplicate = {
-      type: 'agentObservationAck',
       sessionId: 'podium-ack',
       observerGeneration: 4,
       transitionId: observation.transitionId,
@@ -1211,7 +1209,6 @@ describe('foldCodexRolloutBootstrap', () => {
     if (!rejected) throw new Error('missing rejected terminal')
     expect(
       observer.acknowledge({
-        type: 'agentObservationAck',
         sessionId: asSessionId('podium-checkpoint'),
         observerGeneration: 1,
         bindingVersion: 1,
@@ -1261,7 +1258,6 @@ describe('foldCodexRolloutBootstrap', () => {
     const acceptedOpen = acceptAgentObservation(checkpoint, lease, opened, now)
     if (acceptedOpen.kind === 'rejected') throw new Error(acceptedOpen.rejectionReason)
     observer.acknowledge({
-      type: 'agentObservationAck',
       sessionId: asSessionId('podium-checkpoint'),
       observerGeneration: 1,
       bindingVersion: 1,
@@ -1360,7 +1356,6 @@ describe('foldCodexRolloutBootstrap', () => {
     }
     expect(
       observer.acknowledge({
-        type: 'agentObservationAck',
         sessionId: asSessionId('podium-foreign-ack'),
         observerGeneration: 1,
         bindingVersion: 1,
@@ -1509,7 +1504,6 @@ describe('foldCodexRolloutBootstrap', () => {
       await vi.waitFor(() => expect(observations).toHaveLength(2))
       expect(observations[1]?.transitionId).toBe(bootstrap.transitionId)
       observation.onObservationAck({
-        type: 'agentObservationAck',
         sessionId: asSessionId('podium-poll'),
         observerGeneration: 5,
         bindingVersion: 3,
@@ -1521,7 +1515,6 @@ describe('foldCodexRolloutBootstrap', () => {
       expect(observations[2]?.transitionId).toBe(bootstrap.transitionId)
       observations.splice(1)
       observation.onObservationAck({
-        type: 'agentObservationAck',
         sessionId: asSessionId('podium-poll'),
         observerGeneration: 5,
         bindingVersion: 3,
@@ -1541,7 +1534,6 @@ describe('foldCodexRolloutBootstrap', () => {
       expect(observations[2]?.transitionId).toBe(working.transitionId)
       observations.splice(2)
       observation.onObservationAck({
-        type: 'agentObservationAck',
         sessionId: asSessionId('podium-poll'),
         observerGeneration: 5,
         bindingVersion: 3,
@@ -1560,7 +1552,6 @@ describe('foldCodexRolloutBootstrap', () => {
       expect(terminal).toMatchObject({ transitionKind: 'turn_terminal', nextPhase: 'idle' })
       livePolls.length = 0
       observation.onObservationAck({
-        type: 'agentObservationAck',
         sessionId: asSessionId('podium-poll'),
         observerGeneration: 5,
         bindingVersion: 3,

@@ -289,7 +289,8 @@ async function goLive(
     confidence: 'exact',
   })
   await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-    type: 'agentState',
+    type: 'sessionAgentState',
+    deliveryId: 'test-agent-state',
     sessionId,
     state: { phase, since: new Date().toISOString(), nativeSubagentCount: 0 },
   })
@@ -523,7 +524,8 @@ describe('oracle: resurrect', () => {
       confidence: 'exact',
     })
     await o.reg.gateway.routeDaemonFrame(machineId, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })
@@ -1349,7 +1351,8 @@ describe('oracle: continue (the errored-agent retry)', () => {
     expect(durableSends(o.daemon, sessionId)).toEqual([])
 
     await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: { phase: 'errored', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })
@@ -1378,7 +1381,8 @@ describe('oracle: continue (the errored-agent retry)', () => {
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await goLiveShell(o, sessionId)
     await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })
@@ -1388,7 +1392,8 @@ describe('oracle: continue (the errored-agent retry)', () => {
     expect(ptyFrames(o.daemon)).toEqual([])
 
     await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: { phase: 'errored', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })

@@ -10,7 +10,6 @@
  * a regression test of what the readers now see.
  */
 import type { AgentRuntimeState, SessionId } from '@podium/model'
-import type { AgentObservation } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
 import { SessionRegistry } from './relay'
 import { attachHostDaemon } from './test-support/host-daemon'
@@ -24,30 +23,37 @@ const idle: AgentRuntimeState = {
   nativeSubagentCount: 0,
 }
 
-const snapshot = (
-  sessionId: SessionId,
-  generation: number,
-  providerSessionId: string,
-): AgentObservation => ({
-  podiumSessionId: sessionId,
-  provider: 'codex',
+/** The daemon's report of the checkpoint it accepted for an idle snapshot (POD-7682). */
+const snapshot = (sessionId: SessionId, generation: number, providerSessionId: string) => ({
+  type: 'sessionObservationCheckpoint' as const,
+  deliveryId: `checkpoint-${sessionId}-${generation}`,
+  sessionId,
+  provider: 'codex' as const,
   providerSessionId,
   bindingVersion: 1,
-  providerTurnId: null,
-  providerPromptId: null,
   observerGeneration: generation,
-  providerCursor: { segmentId: 'rollout-1', components: { file: 10 } },
-  providerAt: at(10),
-  receivedAt: at(11),
-  sourceEventKind: 'rollout_fold',
-  transitionKind: 'snapshot',
-  provenance: 'bootstrap',
-  inputOrigin: 'provider',
-  turnEpoch: 0,
-  priorPhase: 'unknown',
-  nextPhase: 'idle',
-  transitionId: `snapshot-${generation}`,
-  state: idle,
+  outcome: 'snapshot_applied' as const,
+  checkpoint: {
+    schemaVersion: 1 as const,
+    podiumSessionId: sessionId,
+    provider: 'codex' as const,
+    providerSessionId,
+    bindingVersion: 1,
+    lifecycleObservationGeneration: generation,
+    providerCursor: { segmentId: 'rollout-1', components: { file: 10 } },
+    bootstrapCursor: { segmentId: 'rollout-1', components: { file: 10 } },
+    lastAcceptedLiveCursor: null,
+    turnEpoch: 0,
+    providerTurnId: null,
+    providerPromptId: null,
+    turnState: idle,
+    terminalFence: null,
+    providerAt: at(10),
+    acceptedAt: at(11),
+    lastLiveReceiptAt: null,
+    lastTransitionId: `snapshot-${generation}`,
+    acceptedTransitionIds: [`snapshot-${generation}`],
+  },
 })
 
 async function boundSession(reg: SessionRegistry, cwd: string): Promise<SessionId> {
@@ -85,25 +91,25 @@ describe('observation checkpoint reads', () => {
       bindingVersion: 1,
       checkpoint: null,
     })
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentObservation',
-      observation: snapshot(sessionId, 1, 'thread-1'),
-    })
+    await reg.gateway.routeDaemonFrame(
+      reg.sessionStore.hostMachine!.id,
+      snapshot(sessionId, 1, 'thread-1'),
+    )
     expect((await store.observationCheckpoints.get(sessionId))?.checkpoint).toMatchObject({
       providerSessionId: 'thread-1',
     })
 
-    // Resumed onto a new provider thread: the rebind reads the lease it fences.
+    // Resumed onto a new provider thread: the daemon's rebound report moves the lease copy.
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentObservationRebind',
+      type: 'sessionProviderRebound',
+      deliveryId: 'rebound-1',
       sessionId,
       provider: 'codex',
-      providerSessionId: 'thread-1',
-      observerGeneration: 1,
-      bindingVersion: 1,
+      priorProviderSessionId: 'thread-1',
       nextProviderSessionId: 'thread-2',
       resumeKind: 'codex-thread',
-      rebindId: 'rebind-1',
+      bindingVersion: 2,
+      observerGeneration: 2,
     })
     const rebound = await store.observationCheckpoints.get(sessionId)
     expect(rebound).toMatchObject({
@@ -116,11 +122,17 @@ describe('observation checkpoint reads', () => {
     expect(await reg.modules.sessions.hibernateSession({ sessionId })).toMatchObject({ ok: true })
     expect(await store.observationCheckpoints.get(sessionId)).toEqual(rebound)
 
-    // Rebooted: boot restores the agent state from the stored checkpoint.
+    // Rebooted: boot restores the agent state the daemon reported (POD-7682), from the row.
     const sessionB = await boundSession(reg, '/other')
+    await reg.gateway.routeDaemonFrame(
+      reg.sessionStore.hostMachine!.id,
+      snapshot(sessionB, 1, 'thread-1'),
+    )
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentObservation',
-      observation: snapshot(sessionB, 1, 'thread-1'),
+      type: 'sessionAgentState',
+      deliveryId: 'state-b',
+      sessionId: sessionB,
+      state: idle,
     })
     await reg.dispose()
     const restarted = await SessionRegistry.create(store, undefined, { instanceId: 'default' })

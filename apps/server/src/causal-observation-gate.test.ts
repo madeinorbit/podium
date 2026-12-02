@@ -143,7 +143,8 @@ describe('causal session observation gate', () => {
 
     // Once v1 exists, a legacy daemon frame cannot downgrade it.
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: runtime('working', 40),
     })

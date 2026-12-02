@@ -10,7 +10,6 @@ import {
 } from '@podium/harness'
 import { asSessionId } from '@podium/model'
 import type { AgentObservation, SessionObservationCheckpointV1 } from '@podium/protocol'
-import type { DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { createSessionObservers } from './session-observers'
 
@@ -50,9 +49,9 @@ describe('Claude compaction rebuild [POD-2275]', () => {
       const sessionId = asSessionId('compaction-session')
       const sent: AgentObservation[] = []
       const observers = createSessionObservers({
-        send(message: DaemonMessage) {
-          if (message.type === 'agentObservation') sent.push(message.observation)
-        },
+        send: vi.fn(),
+        // Each causal observation, as the daemon hands it to the session's driver (POD-7682).
+        onObservation: (observation) => sent.push(observation),
         onTranscriptDirty: vi.fn(),
         cwdTracker: { onHookCwd: vi.fn(async () => {}) },
       })
@@ -252,15 +251,8 @@ describe('Claude compaction rebuild [POD-2275]', () => {
             expectedPhase === 'idle' ? 5 : undefined,
           )
         }
-        observers.onObservationAck({
-          type: 'agentObservationAck',
-          sessionId,
-          observerGeneration: 8,
-          transitionId: bootstrap.transitionId,
-          result: result.kind,
-          acceptedCursor: result.checkpoint.providerCursor,
-          checkpoint: result.checkpoint,
-        })
+        // The daemon's own verdict, the same check, reaches the observer by microtask.
+        for (let i = 0; i < 4; i += 1) await Promise.resolve()
         if (working) {
           await appendFile(path, finished)
           observers.onHookPayload(sessionId, {

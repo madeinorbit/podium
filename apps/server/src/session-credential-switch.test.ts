@@ -240,7 +240,8 @@ async function fixture(
     },
     state: async (sessionId, phase) => {
       await reg.gateway.routeDaemonFrame(machineId, {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: 'test-agent-state',
         sessionId,
         state: runtime(phase),
       })

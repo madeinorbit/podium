@@ -150,7 +150,6 @@ describe('Grok StopCancelled from the recorded terminal run', () => {
       if (result.kind === 'rejected') throw new Error(result.rejectionReason)
       checkpoint = result.checkpoint
       observer.onObservationAck?.({
-        type: 'agentObservationAck',
         sessionId: podiumSessionId,
         observerGeneration: 1,
         bindingVersion: 1,
@@ -217,7 +216,6 @@ describe('Grok StopCancelled from the recorded terminal run', () => {
     expect(causal.observeHook({ ...submitted, promptId: 'newer-prompt' }, segment)).toBe(true)
     const opened = required(observations[0])
     causal.acknowledge({
-      type: 'agentObservationAck',
       sessionId: asSessionId('podium-cancelled-late'),
       observerGeneration: 1,
       bindingVersion: 1,
@@ -260,7 +258,6 @@ describe('Grok StopCancelled from the recorded terminal run', () => {
     expect(causal.observeHook(submitted, segment)).toBe(true)
     const opened = required(observations[0])
     causal.acknowledge({
-      type: 'agentObservationAck',
       sessionId: asSessionId('podium-cancelled-unbound'),
       observerGeneration: 1,
       bindingVersion: 1,

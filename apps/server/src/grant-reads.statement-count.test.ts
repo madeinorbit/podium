@@ -20,7 +20,7 @@
  *   onto the sync write entry point builds no machine-use snapshot;
  * - `issues.update` over tRPC: 2 -> 1 (the issue's and its session's grants,
  *   one read per kind in the visibility pass, now one);
- * - an `agentObservation` daemon frame: 2 -> 1 (the projection pass reads the
+ * - an `agentObservation` daemon frame (a `sessionAgentState` one since POD-7682): 2 -> 1 (the projection pass reads the
  *   session's own grants with the issue's).
  * Each at 5 and 200 other sessions on the server.
  *
@@ -34,7 +34,6 @@
  * either (1 -> 0).
  */
 import { asUserId, firstAdminMemberId, type IssueId, type SessionId } from '@podium/model'
-import type { AgentObservation } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import { SuperagentService } from './modules/superagent'
@@ -164,27 +163,7 @@ const pin = (
 })
 
 const at = '2026-10-17T12:00:10.000Z'
-const observation = (sessionId: SessionId): AgentObservation => ({
-  podiumSessionId: sessionId,
-  provider: 'codex',
-  providerSessionId: null,
-  bindingVersion: 1,
-  providerTurnId: null,
-  providerPromptId: null,
-  observerGeneration: 1,
-  providerCursor: { segmentId: 'rollout-1', components: { file: 10 } },
-  providerAt: at,
-  receivedAt: at,
-  sourceEventKind: 'rollout_fold',
-  transitionKind: 'snapshot',
-  provenance: 'bootstrap',
-  inputOrigin: 'provider',
-  turnEpoch: 0,
-  priorPhase: 'unknown',
-  nextPhase: 'idle',
-  transitionId: 'snapshot-10',
-  state: { phase: 'idle', since: at, workingMsTotal: 0, nativeSubagentCount: 0 },
-})
+const idle = { phase: 'idle' as const, since: at, workingMsTotal: 0, nativeSubagentCount: 0 }
 
 describe('grant reads per change, a running session on an issue: pinned at 5 and 200', () => {
   it('sessions.rename does not read session or machine grants', async () => {
@@ -218,14 +197,17 @@ describe('grant reads per change, a running session on an issue: pinned at 5 and
     }
   })
 
-  it('an agentObservation frame reads no grant', async () => {
+  // Since POD-7682 the agent state arrives as the daemon's own `sessionAgentState` report.
+  it('a sessionAgentState frame reads no grant', async () => {
     const counts = await expectConstantStatements(
       pin(
-        'agentObservation (on an issue)',
+        'sessionAgentState (on an issue)',
         async (f) =>
           await f.reg.gateway.routeDaemonFrame(f.reg.sessionStore.hostMachine!.id, {
-            type: 'agentObservation',
-            observation: observation(f.sessionId),
+            type: 'sessionAgentState',
+            deliveryId: 'state-1',
+            sessionId: f.sessionId,
+            state: idle,
           } as never),
         async (f) =>
           expect(f.reg.modules.sessions.sessions.get(f.sessionId)?.agentState?.phase).toBe('idle'),

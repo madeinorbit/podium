@@ -1,5 +1,5 @@
 import { asSessionId } from '@podium/model'
-import type { AgentObservationRebindAckMessage } from '@podium/protocol'
+import type { ProviderRebindAck } from '@podium/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HarnessObservationLease, HarnessObserverHost } from '../../manifest.js'
 import type { StatTick } from '../../store/index.js'
@@ -142,8 +142,7 @@ describe('grok current-authority lookup lifecycle', () => {
     const request = vi.mocked(observerHost.onExactProviderRebind).mock.calls[0]?.[0]
     if (!request) throw new Error('Grok rebind request missing')
 
-    const ack: AgentObservationRebindAckMessage = {
-      type: 'agentObservationRebindAck',
+    const ack: ProviderRebindAck = {
       sessionId: asSessionId('podium-grok'),
       provider: 'grok',
       rebindId: request.rebindId,

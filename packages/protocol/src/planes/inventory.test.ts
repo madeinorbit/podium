@@ -196,7 +196,9 @@ describe('ADR 7 D3/D4/D5 — the ambiguous cases ship as resolved', () => {
 
   it('agent runtime state: daemon ingress and client sync feed', () => {
     expect(SERVER_PLANE_CLASS).not.toHaveProperty('sessionAgentStateChanged')
-    expect(DAEMON_PLANE_CLASS.agentState).toBe('stream.live')
+    expect(DAEMON_PLANE_CLASS).not.toHaveProperty('agentState')
+    // The daemon owns the state and reports it durably (POD-7682).
+    expect(DAEMON_PLANE_CLASS.sessionAgentState).toBe('control.entity')
     expect(SERVER_PLANE_CLASS.metadataDelta).toBe('control.entity')
   })
 

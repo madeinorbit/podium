@@ -55,7 +55,8 @@ async function report(
   turnStartedAt: string,
 ): Promise<void> {
   await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-    type: 'agentState',
+    type: 'sessionAgentState',
+    deliveryId: 'test-agent-state',
     sessionId,
     state: { phase, since, nativeSubagentCount: 0, turnStartedAt },
   })

@@ -1185,7 +1185,8 @@ describe('after the daemon reconnects (Task 5)', () => {
       }
       const phase = async (sessionId: SessionId, next: 'working' | 'idle', since: string) =>
         await reg.gateway.routeDaemonFrame(host, {
-          type: 'agentState',
+          type: 'sessionAgentState',
+          deliveryId: 'test-agent-state',
           sessionId,
           state: { phase: next, since, nativeSubagentCount: 0 },
         })

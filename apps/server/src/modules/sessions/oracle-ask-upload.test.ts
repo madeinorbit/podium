@@ -113,7 +113,8 @@ async function liveSession(
     geometry: { cols: 80, rows: 24 },
   })
   await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-    type: 'agentState',
+    type: 'sessionAgentState',
+    deliveryId: 'test-agent-state',
     sessionId: asSessionId(sessionId),
     state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
   })
@@ -771,7 +772,8 @@ describe('oracle: sessions.uploadImage', () => {
       driverId: 'codex-app-server',
     })
     o.reg.gateway.routeDaemonFrame(o.store.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })

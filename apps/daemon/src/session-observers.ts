@@ -112,7 +112,7 @@ export interface SessionObserversDeps {
    * THE OBSERVER CHECKPOINTS, IN THE DAEMON DATABASE (POD-7682; ADR 15 D2, D4). The daemon runs
    * the acceptance check against these and stores an accepted checkpoint, with its report,
    * before the observer handles the next hook. Absent (tests that build the observers by hand),
-   * the observers keep them in memory and report nothing.
+   * the observers keep them in memory; their reports still reach `reportStored`.
    */
   checkpoints?: ObservationCheckpointStore
   /** A report was just stored with a checkpoint or a rebind: send it now if the link is up. */
@@ -343,7 +343,8 @@ export function createSessionObservers(deps: SessionObserversDeps) {
   >()
   /**
    * THE OBSERVER CHECKPOINTS (POD-7682). The daemon database's, or, for observers built without
-   * one (tests), a map that reports nothing.
+   * one (tests), a map whose reports carry what the database's would, sent nowhere but
+   * `reportStored`.
    */
   const checkpoints: ObservationCheckpointStore =
     deps.checkpoints ??
@@ -355,10 +356,20 @@ export function createSessionObservers(deps: SessionObserversDeps) {
         fence: (lease) => {
           rows.set(lease.sessionId, lease)
         },
-        accept: (lease, checkpoint) => {
+        accept: (lease, checkpoint, outcome) => {
           rows.set(lease.sessionId, { ...lease, checkpoint })
           next += 1
-          return { type: 'sessionObservationCheckpoint', deliveryId: `memory-${next}` }
+          return {
+            type: 'sessionObservationCheckpoint',
+            deliveryId: `memory-${next}`,
+            sessionId: lease.sessionId,
+            provider: lease.provider,
+            providerSessionId: lease.providerSessionId,
+            bindingVersion: lease.bindingVersion,
+            observerGeneration: lease.observerGeneration,
+            checkpoint,
+            outcome,
+          }
         },
         rebind: (rebound) => {
           rows.set(rebound.sessionId, {
@@ -370,12 +381,13 @@ export function createSessionObservers(deps: SessionObserversDeps) {
             checkpoint: null,
           })
           next += 1
-          return { type: 'sessionProviderRebound', deliveryId: `memory-${next}` }
+          return { type: 'sessionProviderRebound', ...rebound, deliveryId: `memory-${next}` }
         },
       }
     })()
+  /** A report stored with its row, handed on to be sent at once when the link is up. */
   const reportStored = (report: { type: string; deliveryId: string }): void => {
-    if (deps.checkpoints) deps.reportStored?.(report as DaemonMessage)
+    deps.reportStored?.(report as DaemonMessage)
   }
   const pendingClaudeOrigins = new Map<string, ObservationInputOrigin[]>()
   const MAX_PENDING_CLAUDE_ORIGINS = 64

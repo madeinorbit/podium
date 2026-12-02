@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { asSessionId, type SessionId } from '@podium/model'
 import type {
   AgentObservation,
-  AgentObservationAckMessage,
+  AgentObservationAck,
   SessionObservationCheckpointV1,
 } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
@@ -1059,7 +1059,6 @@ describe('Grok durable causal observations', () => {
       if (result.kind === 'rejected') throw new Error(result.rejectionReason)
       checkpoint = result.checkpoint
       first.onObservationAck?.({
-        type: 'agentObservationAck',
         sessionId: asSessionId('podium-plan-cursor'),
         observerGeneration: 1,
         bindingVersion: 1,
@@ -1131,7 +1130,6 @@ describe('Grok durable causal observations', () => {
         nextPhase: 'working',
       })
       restarted.onObservationAck?.({
-        type: 'agentObservationAck',
         sessionId: asSessionId('podium-plan-cursor'),
         observerGeneration: 2,
         bindingVersion: 1,
@@ -1208,7 +1206,6 @@ describe('Grok durable causal observations', () => {
     )
     if (accepted.kind === 'rejected') throw new Error(accepted.rejectionReason)
     first.onObservationAck?.({
-      type: 'agentObservationAck',
       sessionId: asSessionId('podium-restart-rewrite'),
       observerGeneration: 1,
       bindingVersion: 1,
@@ -1304,7 +1301,7 @@ describe('Grok durable causal observations', () => {
       },
     })
 
-    const accept = (observation: AgentObservation): AgentObservationAckMessage => {
+    const accept = (observation: AgentObservation): AgentObservationAck => {
       const result = acceptAgentObservation(
         checkpoint,
         {
@@ -1320,7 +1317,6 @@ describe('Grok durable causal observations', () => {
       if (result.kind === 'rejected') throw new Error(result.rejectionReason)
       checkpoint = result.checkpoint
       return {
-        type: 'agentObservationAck',
         sessionId: asSessionId('podium-grok'),
         observerGeneration: 1,
         bindingVersion: 1,
@@ -1506,7 +1502,6 @@ describe('Grok durable causal observations', () => {
       providerPromptId: 'foreign-prompt',
     }
     causal.acknowledge({
-      type: 'agentObservationAck',
       sessionId: asSessionId('podium-grok-foreign-ack'),
       observerGeneration: 1,
       bindingVersion: 1,
@@ -1658,7 +1653,6 @@ describe('Grok durable causal observations', () => {
       if (outcome.kind === 'rejected') throw new Error(outcome.rejectionReason)
       checkpoint = outcome.checkpoint
       causal.acknowledge({
-        type: 'agentObservationAck',
         sessionId: asSessionId('podium-multi-edge'),
         observerGeneration: 1,
         bindingVersion: 1,
@@ -1710,7 +1704,6 @@ describe('Grok durable causal observations', () => {
       if (result.kind === 'rejected') throw new Error(result.rejectionReason)
       checkpoint = result.checkpoint
       causal.acknowledge({
-        type: 'agentObservationAck',
         sessionId: asSessionId('podium-truncate'),
         observerGeneration: 1,
         bindingVersion: 1,
@@ -1826,7 +1819,6 @@ describe('Grok durable causal observations', () => {
       if (outcome.kind === 'rejected') throw new Error(outcome.rejectionReason)
       checkpoint = outcome.checkpoint
       causal.acknowledge({
-        type: 'agentObservationAck',
         sessionId: asSessionId('podium-authoritative-recovery'),
         observerGeneration: 1,
         bindingVersion: 1,
@@ -1881,7 +1873,6 @@ describe('Grok durable causal observations', () => {
     })
     const rejected = observations[0]!
     recovery.acknowledge({
-      type: 'agentObservationAck',
       sessionId: asSessionId('podium-authoritative-recovery'),
       observerGeneration: 1,
       bindingVersion: 1,
@@ -1924,7 +1915,6 @@ describe('Grok durable causal observations', () => {
     )
     if (acceptedOpen.kind === 'rejected') throw new Error(acceptedOpen.rejectionReason)
     recovery.acknowledge({
-      type: 'agentObservationAck',
       sessionId: asSessionId('podium-authoritative-recovery'),
       observerGeneration: 1,
       bindingVersion: 1,
@@ -1978,7 +1968,6 @@ describe('Grok durable causal observations', () => {
 
     const ack = (observation: AgentObservation): void =>
       observer.onObservationAck?.({
-        type: 'agentObservationAck',
         sessionId: asSessionId('podium-pending-rotation'),
         observerGeneration: 1,
         bindingVersion: 1,
@@ -2057,7 +2046,6 @@ describe('Grok durable causal observations', () => {
     expect(observations[1]?.transitionId).toBe(bootstrap.transitionId)
 
     causal.acknowledge({
-      type: 'agentObservationAck',
       sessionId: asSessionId('podium-retry-bounded'),
       observerGeneration: 1,
       bindingVersion: 1,
@@ -2093,7 +2081,6 @@ describe('Grok durable causal observations', () => {
     causal.retryPending()
     expect(observations.at(-1)?.transitionId).toBe(live.transitionId)
     causal.acknowledge({
-      type: 'agentObservationAck',
       sessionId: asSessionId('podium-retry-bounded'),
       observerGeneration: 1,
       bindingVersion: 1,
@@ -2138,7 +2125,6 @@ describe('Grok durable causal observations', () => {
 
     const bootstrap = observations[0]!
     causal.acknowledge({
-      type: 'agentObservationAck',
       sessionId: asSessionId('podium-rejected-without-cursor'),
       observerGeneration: 1,
       bindingVersion: 1,
@@ -2184,7 +2170,6 @@ describe('Grok durable causal observations', () => {
     const exact = makeObserver(asSessionId('podium-exact-duplicate'))
     const exactBootstrap = exact.observations[0]!
     exact.causal.acknowledge({
-      type: 'agentObservationAck',
       sessionId: asSessionId('podium-exact-duplicate'),
       observerGeneration: 1,
       bindingVersion: 1,
@@ -2199,7 +2184,6 @@ describe('Grok durable causal observations', () => {
     const stale = makeObserver(asSessionId('podium-stale-duplicate'))
     const staleBootstrap = stale.observations[0]!
     stale.causal.acknowledge({
-      type: 'agentObservationAck',
       sessionId: asSessionId('podium-stale-duplicate'),
       observerGeneration: 1,
       bindingVersion: 1,
@@ -2244,7 +2228,6 @@ describe('Grok durable causal observations', () => {
 
     const bootstrap = observations[0]!
     causal.acknowledge({
-      type: 'agentObservationAck',
       sessionId: asSessionId('podium-authoritative-cursor'),
       observerGeneration: 1,
       bindingVersion: 1,
@@ -2317,7 +2300,6 @@ describe('Grok durable causal observations', () => {
       expect(observations).toEqual([])
 
       observer.onProviderRebindAck?.({
-        type: 'agentObservationRebindAck',
         sessionId: asSessionId('podium-rebind'),
         provider: 'grok',
         rebindId: request!.rebindId,
@@ -2398,7 +2380,6 @@ describe('Grok durable causal observations', () => {
       expect(observations).toEqual([])
 
       observer.onProviderRebindAck?.({
-        type: 'agentObservationRebindAck',
         sessionId: asSessionId('podium-rebind-rejected'),
         provider: 'grok',
         rebindId: request!.rebindId,
@@ -2482,7 +2463,6 @@ describe('Grok durable causal observations', () => {
       expect(accepted.kind).toBe('snapshot_applied')
       if (accepted.kind === 'rejected') throw new Error(accepted.rejectionReason)
       observer.onObservationAck?.({
-        type: 'agentObservationAck',
         sessionId: asSessionId('podium-adapter'),
         observerGeneration: 4,
         bindingVersion: 3,
@@ -2569,7 +2549,6 @@ describe('Grok durable causal observations', () => {
       const accepted = acceptAgentObservation(null, lease, bootstrap, '2026-08-13T06:00:00.000Z')
       if (accepted.kind === 'rejected') throw new Error(accepted.rejectionReason)
       observer.onObservationAck?.({
-        type: 'agentObservationAck',
         sessionId: asSessionId('podium-hook-wake'),
         observerGeneration: 1,
         bindingVersion: 1,
@@ -2597,7 +2576,6 @@ describe('Grok durable causal observations', () => {
       expect(opened.kind).toBe('live_transition_accepted')
       if (opened.kind === 'rejected') throw new Error(opened.rejectionReason)
       observer.onObservationAck?.({
-        type: 'agentObservationAck',
         sessionId: asSessionId('podium-hook-wake'),
         observerGeneration: 1,
         bindingVersion: 1,
@@ -2677,7 +2655,6 @@ describe('grok legacy Stop-hook cancellation fallback', () => {
       if (result.kind === 'rejected') throw new Error(result.rejectionReason)
       checkpoint = result.checkpoint
       causal.acknowledge({
-        type: 'agentObservationAck',
         sessionId: asSessionId('podium-stop-fast'),
         observerGeneration: 1,
         bindingVersion: 1,
@@ -2793,7 +2770,6 @@ describe('grok legacy Stop-hook cancellation fallback', () => {
       if (result.kind === 'rejected') throw new Error(result.rejectionReason)
       checkpoint = result.checkpoint
       observer.onObservationAck?.({
-        type: 'agentObservationAck',
         sessionId: asSessionId('podium-stop-fast-obs'),
         observerGeneration: 1,
         bindingVersion: 1,
@@ -2977,7 +2953,6 @@ describe('a first-prompt hook buffered across bootstrap [POD-4828]', () => {
       // forced replay and the drain reaching it, so the adopt must preserve
       // the silently-opened epoch (state-causal) for the force to still fire.
       observer.onObservationAck?.({
-        type: 'agentObservationAck',
         sessionId: asSessionId('podium-grok-flush-wiring'),
         observerGeneration: 1,
         bindingVersion: 1,

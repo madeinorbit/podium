@@ -69,7 +69,8 @@ async function bindLive(
 
 async function errored(o: Oracle, sessionId: SessionId): Promise<void> {
   await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-    type: 'agentState',
+    type: 'sessionAgentState',
+    deliveryId: 'test-agent-state',
     sessionId,
     state: ERRORED,
   })
@@ -450,7 +451,8 @@ describe('the lifecycle routes act only through the path', () => {
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
     await bindLive(o, sessionId, 'claude-code', '/p')
     await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })

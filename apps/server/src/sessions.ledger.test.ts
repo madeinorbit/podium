@@ -227,7 +227,8 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     })
     const cursor = await cursorOf(registry)
     await registry.gateway.routeDaemonFrame('m1', {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: { phase: 'working', since: '2026-07-09T00:00:00.000Z', nativeSubagentCount: 0 },
     })
@@ -548,7 +549,8 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     const afterCreate = registry.modules.sessions.sessionsGeneration()
 
     await registry.gateway.routeDaemonFrame('m1', {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: { phase: 'working', since: '2026-07-10T00:00:00.000Z', nativeSubagentCount: 0 },
     })

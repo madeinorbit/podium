@@ -711,7 +711,8 @@ describe('mail e2e: send -> delivery -> reply, through the derived surfaces', ()
       geometry: { cols: 80, rows: 24 },
     })
     o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })
@@ -862,7 +863,8 @@ describe('late proof of an unconfirmed message (POD-4840)', () => {
       geometry: { cols: 80, rows: 24 },
     })
     o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })

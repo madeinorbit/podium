@@ -65,7 +65,8 @@ async function goLive(o: Oracle, sessionId: SessionId, phase: 'idle' | 'working'
     confidence: 'exact',
   })
   await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-    type: 'agentState',
+    type: 'sessionAgentState',
+    deliveryId: 'test-agent-state',
     sessionId,
     state: { phase, since: new Date().toISOString(), nativeSubagentCount: 0 },
   })
@@ -104,7 +105,8 @@ describe('pod-4802: queued-during-turn send settles delivered', () => {
 
     // Turn ends; daemon types and reports delivered.
     await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId,
       state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
     })

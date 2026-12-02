@@ -1481,7 +1481,8 @@ describe('attribution and ownership come from the principal', () => {
     // comes off the aggregate row below, not the transcript, so no PTY
     // traffic is needed.
     o.reg.gateway.routeDaemonFrame('box', {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'test-agent-state',
       sessionId: asSessionId(sessionId),
       state: {
         phase: 'needs_user',

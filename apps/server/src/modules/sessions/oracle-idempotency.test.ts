@@ -81,7 +81,8 @@ async function goIdle(o: Awaited<ReturnType<typeof makeOracle>>, sessionId: stri
     geometry: { cols: 80, rows: 24 },
   })
   await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-    type: 'agentState',
+    type: 'sessionAgentState',
+    deliveryId: 'test-agent-state',
     sessionId: asSessionId(sessionId),
     state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
   })
