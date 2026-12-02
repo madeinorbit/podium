@@ -461,6 +461,14 @@ export const APPROVED_CONTRACT_STEPS = new Map<string, ApprovedContractStep>([
       ],
     },
   ],
+  [
+    'apps/server/src/migrations/drizzle/20261123165931_remove-draft-sync-engine/migration.sql',
+    {
+      reason:
+        'Operator-approved 2026-12-02 (POD-7697): removes the retired composer/CLI prompt sync switch, live since 2026-11-24; 20261123222422_reload-session-kinds-after-draft-sync reloads the session-derived records that carried it',
+      admits: [{ kind: 'drop-column', table: 'sessions', column: 'draft_sync_engine' }],
+    },
+  ],
 ])
 
 /** The findings an approved contract step does not admit. Each admission is
