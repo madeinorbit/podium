@@ -326,8 +326,10 @@ const CompactAction = observer(function CompactAction({ session }: { session: Se
         pendingLabel="Compacting…"
         onClick={compact}
       >
-        <Shrink aria-hidden="true" className="size-3.5 text-text-dim" />
-        Compact context
+        <span className="inline-flex items-center gap-2">
+          <Shrink aria-hidden="true" className="size-3.5 text-text-dim" />
+          Compact context
+        </span>
       </Button>
       <p
         id={hintId}
