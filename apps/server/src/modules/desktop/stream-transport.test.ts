@@ -138,7 +138,7 @@ describe('sandbox desktop media transport', () => {
   })
   it('leaves normal iframe asset requests on HTTP, outside the upgrade path', async () => {
     const f = fixture()
-    const workspaceId = testWorkspaceId()
+    const workspaceId = testWorkspaceId('desktop-stream-workspace')
     const registry = { sessionStore: { workspaceId } } as unknown as SessionRegistry
     const handle = attachWebSockets(
       registry,

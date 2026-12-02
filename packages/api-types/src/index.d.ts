@@ -1951,6 +1951,9 @@ type Input_desktop_act = {
             x: number;
             y: number;
         } | {
+            text: string;
+            type: "text";
+        } | {
             type: "move";
             x: number;
             y: number;
@@ -1991,6 +1994,8 @@ type Input_desktop_act = {
     } | {
         kind: "type";
         text: string;
+    } | {
+        kind: "watch-pictures";
     };
     sessionId: string;
 };
