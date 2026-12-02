@@ -1,36 +1,111 @@
 /**
- * THE WORKSPACE WAKE-UP ON THE RUN'S ENGINE [POD-7292, POD-6954 design 4.2 and 4.13].
+ * THE WORKSPACE WAKE-UP, ONE SUITE FOR BOTH ADAPTERS [POD-7292, POD-6954 design 4.2 and 4.13;
+ * POD-7704].
  *
- * SQLite on the store lane (the in-process transport), Postgres on `server-store-pg`
- * (LISTEN/NOTIFY). The cases: a change-log append publishes after its commit and never
- * before; a dropped signal is healed by the poll; a listener that joins a subscription the
- * process already holds is woken by the next poll; the poll reads every subscribed
- * workspace's head in one statement; and on Postgres, a second process's listener gets the
- * notification, and a listener whose connection is killed reconnects and loses nothing.
+ * A SQLite file on the store lane (the local socket, `workspace-wake-up-local.ts`), Postgres on
+ * `server-store-pg` (LISTEN/NOTIFY, `workspace-wake-up-pg.ts`). No case below knows which one it
+ * runs on: what differs is the {@link Adapter} at the top of the file, which names the transport
+ * kind, builds a further writer's hub on the same database, and drops the listener connections.
+ *
+ * The cases: a change-log append publishes after its commit and never before, and a rolled-back
+ * one never; a dropped signal is healed by the poll; a listener that joins a subscription the
+ * process already holds is woken by the next poll; the poll reads every subscribed workspace's
+ * head in one statement; a further writer's subscriber is woken by a commit, and a commit of that
+ * writer wakes the store's subscriber; a listener whose connection is dropped reconnects, polls
+ * once and loses nothing; several workspaces of one tick go out in one send.
  */
 
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { asWorkspaceId, type WorkspaceId } from '@podium/model'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
 import { connectPgTest, testStoreEngine } from '../test-support/pg-test-database'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { fleetDb } from './executor/sync-drizzle'
 import { feedHeadsOf } from './wake-up-reads'
-import { WakeUpHub } from './workspace-wake-up'
+import { WakeUpHub, type WakeUpTransport } from './workspace-wake-up'
+import { localWakeUpSocketPath, localWakeUpTransport } from './workspace-wake-up-local'
 import { pgWakeUpTransport, WAKE_UP_LISTENER_APPLICATION } from './workspace-wake-up-pg'
 
 const engine = testStoreEngine()
 const opened: Array<{ close(): Promise<void> }> = []
+const directory = mkdtempSync(join(tmpdir(), 'wake-up-'))
+let files = 0
 
 afterEach(async () => {
   for (const item of opened.splice(0).reverse()) await item.close()
 })
+afterAll(() => rmSync(directory, { recursive: true, force: true }))
 
+/** What the suite needs of an adapter; the only place that names one. */
+interface Adapter {
+  readonly kind: WakeUpTransport['kind']
+  /** A further writer's transport on `store`'s database: the store's own reconnect delay. */
+  furtherWriter(store: SessionStore, reconnectMs: number): WakeUpTransport
+  /** Drop every listener connection a further writer holds; returns how many. */
+  dropListeners(store: SessionStore): Promise<number>
+}
+
+const ADAPTER: Adapter =
+  engine === 'pg'
+    ? {
+        kind: 'postgres',
+        furtherWriter: (store, reconnectMs) =>
+          pgWakeUpTransport({
+            listenUrl: store.database.location,
+            notifyUrl: store.database.location,
+            reconnectDelayMs: { initial: reconnectMs, max: reconnectMs },
+          }),
+        async dropListeners(store) {
+          const admin = connectPgTest(store.database.location)
+          try {
+            const killed = await admin.unsafe<{ pid: number }>(
+              'SELECT pg_terminate_backend(pid) AS pid FROM pg_stat_activity ' +
+                'WHERE application_name = $1 AND datname = current_database()',
+              [WAKE_UP_LISTENER_APPLICATION],
+            )
+            return killed.length
+          } finally {
+            await admin.close()
+          }
+        },
+      }
+    : {
+        kind: 'local-socket',
+        furtherWriter: (store, reconnectMs) =>
+          localWakeUpTransport({
+            path: localWakeUpSocketPath(store.database.location),
+            role: 'connect',
+            reconnectDelayMs: { initial: reconnectMs, max: reconnectMs },
+          }),
+        async dropListeners(store) {
+          const local = store.database.localWakeUps
+          if (local === undefined) throw new Error('the store serves no local wake-up socket')
+          return local.disconnectWriters()
+        },
+      }
+
+/** A store on a database of its own: a file on SQLite, a fresh database on Postgres. */
 async function storeWith(pollIntervalMs: number): Promise<SessionStore> {
-  const store = await openTestStore(undefined, undefined, { wakeUp: { pollIntervalMs } })
+  const store = await openTestStore(join(directory, `store-${++files}.db`), undefined, {
+    wakeUp: { pollIntervalMs },
+  })
   opened.push(store)
   return store
+}
+
+/** A further writer's hub on the same database: its own transport, no periodic poll. */
+function furtherWriter(store: SessionStore, reconnectMs = 100): WakeUpHub {
+  const hub = new WakeUpHub({
+    transport: ADAPTER.furtherWriter(store, reconnectMs),
+    readHeads: async (ids) => await feedHeadsOf(fleetDb(store.database.queries), ids),
+    pollIntervalMs: 0,
+  })
+  opened.push(hub)
+  return hub
 }
 
 /** One change-log append in its own write transaction: what every synced write ends in. */
@@ -59,11 +134,11 @@ function counter() {
   }
 }
 
-describe(`workspace wake-up (${engine})`, () => {
+describe(`workspace wake-up (${ADAPTER.kind})`, () => {
   it('publishes a change-log append after its commit, never before', async () => {
     const store = await storeWith(0)
     const hub = store.database.wakeUps
-    expect(hub.transportKind).toBe(engine === 'pg' ? 'postgres' : 'in-process')
+    expect(hub.transportKind).toBe(ADAPTER.kind)
     const publish = vi.spyOn(hub, 'publish')
     const woken = counter()
     hub.subscribe(store.workspaceId, woken.listener)
@@ -118,14 +193,14 @@ describe(`workspace wake-up (${engine})`, () => {
     await appendOne(store, 'p1')
     await hub.settled()
     await woken.reach(before + 1, 3_000)
-    expect(dropped).toBeGreaterThan(0)
+    await vi.waitFor(() => expect(dropped).toBeGreaterThan(0))
   })
 
   it('wakes a listener that joins a held subscription at the next poll, once', async () => {
     // The periodic poll off: every poll below is one this test asks for.
     const store = await storeWith(0)
     const hub = store.database.wakeUps
-    // Signals dropped: only the polls below wake anyone, so the counts cannot race a NOTIFY.
+    // Signals dropped: only the polls below wake anyone, so the counts cannot race a signal.
     hub.receive = () => undefined
     const first = counter()
     hub.subscribe(store.workspaceId, first.listener)
@@ -146,7 +221,9 @@ describe(`workspace wake-up (${engine})`, () => {
   })
 
   it('reads the heads of every subscribed workspace in one read', async () => {
-    const [a, b, c] = await openWorkspaceStores(['ws-a', 'ws-b', 'ws-c'])
+    const [a, b, c] = await openWorkspaceStores(['ws-a', 'ws-b', 'ws-c'], {
+      path: join(directory, `store-${++files}.db`),
+    })
     opened.push(a)
     await appendOne(b, 'p1')
     await appendOne(b, 'p2')
@@ -169,7 +246,7 @@ describe(`workspace wake-up (${engine})`, () => {
     // The hub asks for all of them at once.
     const asked: WorkspaceId[][] = []
     const hub = new WakeUpHub({
-      transport: { kind: 'in-process', listen() {}, async send() {}, async close() {} },
+      transport: { kind: ADAPTER.kind, listen() {}, async send() {}, async close() {} },
       readHeads: async (ids) => {
         asked.push([...ids])
         return await feedHeadsOf(fleetDb(a.database.queries), ids)
@@ -182,87 +259,69 @@ describe(`workspace wake-up (${engine})`, () => {
     expect(asked).toEqual([[a.workspaceId, b.workspaceId, c.workspaceId]])
   })
 
-  describe.skipIf(engine !== 'pg')('on Postgres', () => {
-    /** A second process's hub on the same database: its own listener, no periodic poll. */
-    function secondProcess(store: SessionStore, reconnectMs = 100): WakeUpHub {
-      const location = store.database.location
-      const hub = new WakeUpHub({
-        transport: pgWakeUpTransport({
-          listenUrl: location,
-          notifyUrl: location,
-          reconnectDelayMs: { initial: reconnectMs, max: reconnectMs },
-        }),
-        readHeads: async (ids) => await feedHeadsOf(fleetDb(store.database.queries), ids),
-        pollIntervalMs: 0,
-      })
-      opened.push(hub)
-      return hub
-    }
+  it("wakes a further writer's subscriber by a notice, and the store's by that writer's", async () => {
+    const store = await storeWith(0)
+    const other = furtherWriter(store)
+    const woken = counter()
+    other.subscribe(store.workspaceId, woken.listener)
+    await woken.reach(1)
+    // No periodic poll on either side: only the notice can wake it.
+    await appendOne(store, 'p1')
+    await woken.reach(2)
+    await appendOne(store, 'p2')
+    await woken.reach(3)
 
-    it("wakes another process's subscriber by notification", async () => {
-      const store = await storeWith(0)
-      const other = secondProcess(store)
-      const woken = counter()
-      other.subscribe(store.workspaceId, woken.listener)
-      await woken.reach(1)
-      // No periodic poll on either side: only the notification can wake it.
-      await appendOne(store, 'p1')
-      await woken.reach(2)
-      await appendOne(store, 'p2')
-      await woken.reach(3)
+    // The other direction: the further writer's notice wakes the store's subscriber.
+    const own = counter()
+    store.database.wakeUps.subscribe(store.workspaceId, own.listener)
+    await own.reach(1)
+    other.publish(store.workspaceId)
+    await other.settled()
+    await own.reach(2)
+  })
+
+  it('loses nothing across a listener reconnect', async () => {
+    const store = await storeWith(0)
+    const other = furtherWriter(store, 500)
+    const woken = counter()
+    other.subscribe(store.workspaceId, woken.listener)
+    await woken.reach(1)
+
+    expect(await ADAPTER.dropListeners(store)).toBe(1)
+    // Written while nobody listens: its notice is gone, and the reconnect's poll is what
+    // must deliver it.
+    await appendOne(store, 'gap')
+    await store.database.wakeUps.settled()
+    expect(woken.count()).toBe(1)
+    await woken.reach(2)
+    // And the listener listens again.
+    await appendOne(store, 'after')
+    await woken.reach(3)
+  })
+
+  it('carries several workspaces in one send, one notice each', async () => {
+    const [a, b] = await openWorkspaceStores(['ws-a', 'ws-b'], {
+      path: join(directory, `store-${++files}.db`),
     })
-
-    it('loses nothing across a listener reconnect', async () => {
-      const store = await storeWith(0)
-      const other = secondProcess(store, 500)
-      const woken = counter()
-      other.subscribe(store.workspaceId, woken.listener)
-      await woken.reach(1)
-
-      const admin = connectPgTest(store.database.location)
-      try {
-        const killed = await admin.unsafe<{ pid: number }>(
-          'SELECT pg_terminate_backend(pid) AS pid FROM pg_stat_activity ' +
-            'WHERE application_name = $1 AND datname = current_database()',
-          [WAKE_UP_LISTENER_APPLICATION],
-        )
-        expect(killed).toHaveLength(1)
-      } finally {
-        await admin.close()
-      }
-      // Written while nobody listens: its notification is gone, and the reconnect's poll
-      // is what must deliver it.
-      await appendOne(store, 'gap')
-      await store.database.wakeUps.settled()
-      expect(woken.count()).toBe(1)
-      await woken.reach(2)
-      // And the listener listens again.
-      await appendOne(store, 'after')
-      await woken.reach(3)
-    })
-
-    it('carries several workspaces in one notify statement, one notification each', async () => {
-      const [a, b] = await openWorkspaceStores(['ws-a', 'ws-b'])
-      opened.push(a)
-      const other = secondProcess(a)
-      const wokenA = counter()
-      const wokenB = counter()
-      other.subscribe(a.workspaceId, wokenA.listener)
-      other.subscribe(b.workspaceId, wokenB.listener)
-      await wokenA.reach(1)
-      await wokenB.reach(1)
-      const send = vi.spyOn(
-        (a.database.wakeUps as unknown as { options: { transport: { send: () => unknown } } })
-          .options.transport,
-        'send',
-      )
-      // Both in the same turn: one batch.
-      a.database.wakeUps.publish(a.workspaceId)
-      a.database.wakeUps.publish(b.workspaceId)
-      await a.database.wakeUps.settled()
-      expect(send.mock.calls).toEqual([[[a.workspaceId, b.workspaceId], 'log']])
-      await wokenA.reach(2)
-      await wokenB.reach(2)
-    })
+    opened.push(a)
+    const other = furtherWriter(a)
+    const wokenA = counter()
+    const wokenB = counter()
+    other.subscribe(a.workspaceId, wokenA.listener)
+    other.subscribe(b.workspaceId, wokenB.listener)
+    await wokenA.reach(1)
+    await wokenB.reach(1)
+    const send = vi.spyOn(
+      (a.database.wakeUps as unknown as { options: { transport: { send: () => unknown } } }).options
+        .transport,
+      'send',
+    )
+    // Both in the same turn: one batch.
+    a.database.wakeUps.publish(a.workspaceId)
+    a.database.wakeUps.publish(b.workspaceId)
+    await a.database.wakeUps.settled()
+    expect(send.mock.calls).toEqual([[[a.workspaceId, b.workspaceId], 'log']])
+    await wokenA.reach(2)
+    await wokenB.reach(2)
   })
 })

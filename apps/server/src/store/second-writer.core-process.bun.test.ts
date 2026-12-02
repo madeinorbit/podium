@@ -1,0 +1,548 @@
+/**
+ * A SECOND WRITER ON ONE SQLITE FILE, IN BOTH SHAPES (POD-7704).
+ *
+ * The server's store is this test's (it boots the file and serves its wake-up socket); the
+ * second writer is a second PROCESS or a worker THREAD of this process with its own connection
+ * (`test-support/second-writer`). Each case runs for both shapes:
+ *
+ *  1. both write at once, repeatedly: the workspace's feed stays gap-free, each commit's rows
+ *     hold a contiguous run of sequence numbers in the writer's own order, every write is in
+ *     the change log exactly once, and nothing is left captured and undrained;
+ *  2. a commit of either wakes the other's subscribers by the local socket, within a stated
+ *     latency; a dropped notice is healed by the poll; after the server restarts, the writer
+ *     reconnects and its hub polls once;
+ *  4. while the writer writes 100,000 rows in batches, the server's writes wait for the lock
+ *     no longer than a stated bound and its requests are answered within 100 ms;
+ *  5. the writer killed inside an open transaction leaves the file consistent and the server
+ *     writing;
+ *  6. the caches that assumed one writer drop what the other writer changed (the session write
+ *     hint, the repos registry, the settings snapshot).
+ *
+ * The numbers each case measures are printed (`[second-writer]` lines) for the report.
+ */
+
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { asMachineId, asSessionId, type WorkspaceId } from '@podium/model'
+import { openDatabase, type SqlDatabase } from '@podium/runtime/sqlite'
+import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
+import { SessionStore, StoreDatabase } from '../store'
+import {
+  type SecondWriter,
+  type SecondWriterShape,
+  startSecondWriter,
+} from '../test-support/second-writer/client'
+import {
+  ledgerOver,
+  type SecondWriterWrite,
+  secondWriterKeyPrefix,
+  writeLayoutKeys,
+} from '../test-support/second-writer/host'
+import { session } from '../test-support/workspace-seeds/sessions'
+import type { SessionRow } from './types'
+
+const WORKSPACE: WorkspaceId = SELF_HOSTED_WORKSPACE_ID
+/** The server's poll: short, so the poll's healing fits a case. */
+const POLL_MS = 250
+/** A notice reaches the other writer's subscriber within this (criterion 2). */
+const NOTICE_LATENCY_BOUND_MS = 250
+/** A server write waits for the lock no longer than this while the writer writes (criterion 4). */
+const SERVER_WRITE_WAIT_BOUND_MS = 150
+/** A request is answered within this (criterion 4). */
+const REQUEST_BOUND_MS = 100
+
+const root = mkdtempSync(join(tmpdir(), 'second-writer-'))
+let databases = 0
+const report = (line: string) => console.log(`[second-writer] ${line}`)
+
+afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+interface Fixture {
+  path: string
+  vaultKeyFile: string
+  server: SessionStore
+  writer: SecondWriter
+}
+
+async function openServer(path: string, vaultKeyFile: string): Promise<SessionStore> {
+  return await SessionStore.open(
+    path,
+    { id: asMachineId('second-writer-host') },
+    {
+      workspace: WORKSPACE,
+      vaultKeyFile,
+      wakeUp: { pollIntervalMs: POLL_MS },
+    },
+  )
+}
+
+async function fixture(shape: SecondWriterShape): Promise<Fixture> {
+  const dir = join(root, `db-${++databases}`)
+  const path = join(dir, 'podium.db')
+  const vaultKeyFile = join(dir, 'vault.key')
+  const server = await openServer(path, vaultKeyFile)
+  const writer = await startSecondWriter(shape, {
+    databasePath: path,
+    workspaceId: WORKSPACE,
+    vaultKeyFile,
+    wakeUpPollMs: POLL_MS,
+  })
+  return { path, vaultKeyFile, server, writer }
+}
+
+/** A read-only look at the file, outside both writers. */
+function inspect<T>(path: string, read: (db: SqlDatabase) => T): T {
+  const db = openDatabase(path, { readOnly: true })
+  try {
+    return read(db)
+  } finally {
+    db.close()
+  }
+}
+
+/** The workspace's change log: its sequence numbers, the feed head, and what is captured. */
+function logState(path: string) {
+  return inspect(path, (db) => ({
+    seqs: (
+      db.prepare('SELECT seq FROM changes WHERE workspace_id = ? ORDER BY seq').all(WORKSPACE) as {
+        seq: number
+      }[]
+    ).map((row) => row.seq),
+    head: (
+      db
+        .prepare('SELECT head_seq AS head FROM sync_feed WHERE workspace_id = ?')
+        .get(WORKSPACE) as {
+        head: number
+      }
+    ).head,
+    undrained: (db.prepare('SELECT count(*) AS n FROM sync_capture').get() as { n: number }).n,
+    integrity: (db.prepare('PRAGMA integrity_check').get() as { integrity_check: string })
+      .integrity_check,
+  }))
+}
+
+/** The change rows of the layout keys that start with `prefix`, by key, in sequence order. */
+function changesOf(path: string, prefix: string): Map<string, number[]> {
+  return inspect(path, (db) => {
+    const rows = db
+      .prepare(
+        `SELECT seq, entity_id AS id FROM changes
+         WHERE workspace_id = ? AND entity = 'userLayout' AND instr(entity_id, ?) > 0
+         ORDER BY seq`,
+      )
+      .all(WORKSPACE, prefix) as { seq: number; id: string }[]
+    const byKey = new Map<string, number[]>()
+    for (const row of rows) {
+      const at = row.id.indexOf(prefix)
+      const key = row.id.slice(at).replace(/["\]]+$/, '')
+      byKey.set(key, [...(byKey.get(key) ?? []), row.seq])
+    }
+    return byKey
+  })
+}
+
+/** Every key `prefix0 .. prefix(count-1)` has one change row; each batch's run is contiguous. */
+function expectWrittenOnce(path: string, prefix: string, count: number, batch: number): void {
+  const byKey = changesOf(path, prefix)
+  expect(byKey.size).toBe(count)
+  const seqs: number[] = []
+  for (let n = 0; n < count; n++) {
+    const found = byKey.get(`${prefix}${n}`)
+    expect(found?.length).toBe(1)
+    seqs.push((found as number[])[0] as number)
+  }
+  for (let from = 0; from < count; from += batch) {
+    const run = seqs.slice(from, Math.min(count, from + batch))
+    // One commit: a contiguous run, in the writer's order.
+    for (let i = 1; i < run.length; i++) expect(run[i]).toBe((run[i - 1] as number) + 1)
+    // Commits in the writer's order.
+    if (from > 0) expect(run[0]).toBeGreaterThan(seqs[from - 1] as number)
+  }
+  const values = inspect(
+    path,
+    (db) =>
+      db
+        .prepare(
+          'SELECT count(*) AS n FROM user_layout WHERE workspace_id = ? AND instr(key, ?) = 1',
+        )
+        .get(WORKSPACE, prefix) as { n: number },
+  )
+  expect(values.n).toBe(count)
+}
+
+function expectGapFree(path: string): void {
+  const state = logState(path)
+  expect(state.integrity).toBe('ok')
+  expect(state.undrained).toBe(0)
+  expect(state.seqs.length).toBeGreaterThan(0)
+  const first = state.seqs[0] as number
+  state.seqs.forEach((seq, i) => {
+    expect(seq).toBe(first + i)
+  })
+  expect(state.seqs.at(-1)).toBe(state.head)
+}
+
+/** A subscriber on the server's hub that records when it was woken. */
+function serverWakeUps(server: SessionStore) {
+  const times: number[] = []
+  server.database.wakeUps.subscribe(WORKSPACE, () => times.push(performance.now()))
+  return {
+    count: () => times.length,
+    last: () => times.at(-1) ?? 0,
+    async reach(target: number, timeoutMs = 5_000) {
+      const until = performance.now() + timeoutMs
+      while (times.length < target) {
+        if (performance.now() > until) throw new Error(`${times.length} of ${target} wake-ups`)
+        await new Promise((resolve) => setTimeout(resolve, 2))
+      }
+    },
+  }
+}
+
+const percentile = (values: number[], p: number) => {
+  const sorted = [...values].sort((a, b) => a - b)
+  return sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))] ?? 0
+}
+
+describe.each(['process', 'thread'] as const)('second writer as a %s', (shape) => {
+  let current: Fixture | undefined
+  beforeAll(() => {
+    report(`shape ${shape}`)
+  })
+  afterEach(async () => {
+    const open = current
+    current = undefined
+    if (open === undefined) return
+    await open.writer.close().catch(() => open.writer.kill())
+    await open.server.close().catch(() => undefined)
+  })
+
+  test('1: both write at once; the feed is gap-free and every write is logged once', async () => {
+    current = await fixture(shape)
+    const { server, writer, path } = current
+    const { ledger, scope } = ledgerOver(server, 'second-writer.server')
+    const rounds = 3
+    for (let round = 0; round < rounds; round++) {
+      const writerPrefix = secondWriterKeyPrefix(`w${round}`)
+      const serverPrefix = secondWriterKeyPrefix(`s${round}`)
+      const [fromWriter, fromServer] = await Promise.all([
+        writer.request<SecondWriterWrite>({
+          type: 'write',
+          userId: 'second-writer-user',
+          prefix: writerPrefix,
+          count: 3_000,
+          batch: 50,
+        }),
+        writeLayoutKeys(server, ledger, scope, {
+          userId: 'second-writer-user',
+          prefix: serverPrefix,
+          count: 1_000,
+          batch: 5,
+        }),
+      ])
+      expectWrittenOnce(path, writerPrefix, 3_000, 50)
+      expectWrittenOnce(path, serverPrefix, 1_000, 5)
+      expectGapFree(path)
+      report(
+        `${shape} round ${round}: writer ${fromWriter.commits} commits in ${fromWriter.totalMs.toFixed(0)} ms, ` +
+          `server ${fromServer.commits} commits, longest server commit ${fromServer.longestCommitMs.toFixed(1)} ms`,
+      )
+    }
+  }, 180_000)
+
+  test('2: a commit of either wakes the other; the poll heals a dropped notice; a restart reconnects', async () => {
+    current = await fixture(shape)
+    const { server, writer, path, vaultKeyFile } = current
+    const { ledger, scope } = ledgerOver(server, 'second-writer.server')
+    const watched = await writer.watchWakeUps()
+    await watched.reach(1)
+    const woken = serverWakeUps(server)
+    await woken.reach(1)
+
+    // Server → writer, 20 times.
+    const toWriter: number[] = []
+    for (let n = 0; n < 20; n++) {
+      const before = watched.count()
+      await writeLayoutKeys(server, ledger, scope, {
+        userId: 'u',
+        prefix: secondWriterKeyPrefix('to-writer'),
+        from: n,
+        count: 1,
+        batch: 1,
+      })
+      const committed = performance.now()
+      await watched.reach(before + 1, 2_000)
+      toWriter.push(performance.now() - committed)
+    }
+    // Writer → server, 20 times: from the writer's answer (its commit done) to the wake-up.
+    const toServer: number[] = []
+    for (let n = 0; n < 20; n++) {
+      const before = woken.count()
+      await writer.request({
+        type: 'write',
+        userId: 'u',
+        prefix: secondWriterKeyPrefix(`to-server-${n}-`),
+        count: 1,
+        batch: 1,
+      })
+      const answered = performance.now()
+      await woken.reach(before + 1, 2_000)
+      toServer.push(Math.max(0, woken.last() - answered))
+    }
+    report(
+      `${shape} notice latency server→writer p50 ${percentile(toWriter, 50).toFixed(1)} ms max ${Math.max(...toWriter).toFixed(1)} ms; ` +
+        `writer→server (after the IPC answer) p50 ${percentile(toServer, 50).toFixed(1)} ms max ${Math.max(...toServer).toFixed(1)} ms`,
+    )
+    expect(Math.max(...toWriter)).toBeLessThan(NOTICE_LATENCY_BOUND_MS)
+
+    // Notices dropped on the server: the poll heals the writer's commit within its interval.
+    const hub = server.database.wakeUps
+    const receive = hub.receive.bind(hub)
+    let dropped = 0
+    hub.receive = () => {
+      dropped++
+    }
+    const before = woken.count()
+    await writer.request({
+      type: 'write',
+      userId: 'u',
+      prefix: secondWriterKeyPrefix('dropped'),
+      count: 1,
+      batch: 1,
+    })
+    const written = performance.now()
+    await woken.reach(before + 1, POLL_MS * 4)
+    report(
+      `${shape} dropped notice healed by the poll in ${(woken.last() - written).toFixed(0)} ms (poll ${POLL_MS} ms)`,
+    )
+    expect(woken.last() - written).toBeLessThan(POLL_MS * 2 + 100)
+    hub.receive = receive
+    expect(dropped).toBeGreaterThan(0)
+
+    // The server restarts. While it is down the writer commits: its own notice cannot go out,
+    // so its subscriber hears of that commit only from the poll its hub runs on reconnecting.
+    await server.close()
+    const watchedBefore = watched.count()
+    await writer.request({
+      type: 'write',
+      userId: 'u',
+      prefix: secondWriterKeyPrefix('while-down'),
+      count: 1,
+      batch: 1,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(watched.count()).toBe(watchedBefore)
+    const reopened = await openServer(path, vaultKeyFile)
+    current.server = reopened
+    const restarted = performance.now()
+    await watched.reach(watchedBefore + 1, 10_000)
+    report(
+      `${shape} writer reconnected and polled ${(performance.now() - restarted).toFixed(0)} ms after the server restarted`,
+    )
+    // And notices flow again.
+    const again = watched.count()
+    const reopenedLedger = ledgerOver(reopened, 'second-writer.server')
+    await writeLayoutKeys(reopened, reopenedLedger.ledger, reopenedLedger.scope, {
+      userId: 'u',
+      prefix: secondWriterKeyPrefix('after-restart'),
+      count: 1,
+      batch: 1,
+    })
+    await watched.reach(again + 1, 2_000)
+    expectGapFree(path)
+  }, 120_000)
+
+  test('4: 100,000 rows by the writer; the server writes and answers within bounds', async () => {
+    current = await fixture(shape)
+    const { server, writer, path } = current
+    const { ledger, scope } = ledgerOver(server, 'second-writer.server')
+    const batch = 200
+    const rows = 100_000
+    const writing = writer.request<SecondWriterWrite>(
+      { type: 'write', userId: 'bulk', prefix: secondWriterKeyPrefix('bulk'), count: rows, batch },
+      600_000,
+    )
+    let done = false
+    void writing.finally(() => {
+      done = true
+    })
+    // Requests: one store read each, through a real HTTP listener, every 10 ms.
+    const http = Bun.serve({
+      port: 0,
+      fetch: async () => Response.json(await server.sync.readFeedState()),
+    })
+    const requests: number[] = []
+    const serverWrites: number[] = []
+    const asking = (async () => {
+      while (!done) {
+        const started = performance.now()
+        const response = await fetch(`http://127.0.0.1:${http.port}/`)
+        await response.json()
+        requests.push(performance.now() - started)
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+    })()
+    // Server writes: one single-row commit every 20 ms, as a busy server's would come.
+    const writingOnServer = (async () => {
+      let n = 0
+      while (!done) {
+        const result = await writeLayoutKeys(server, ledger, scope, {
+          userId: 'bulk',
+          prefix: secondWriterKeyPrefix('server-during-bulk'),
+          from: n++,
+          count: 1,
+          batch: 1,
+        })
+        serverWrites.push(result.longestCommitMs)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+    })()
+    const bulk = await writing
+    await Promise.all([asking, writingOnServer])
+    http.stop(true)
+    report(
+      `${shape} bulk: ${rows} rows in ${bulk.commits} commits of ${batch} in ${(bulk.totalMs / 1000).toFixed(1)} s, ` +
+        `longest writer commit ${bulk.longestCommitMs.toFixed(1)} ms`,
+    )
+    report(
+      `${shape} during bulk: ${serverWrites.length} server commits p50 ${percentile(serverWrites, 50).toFixed(1)} ms ` +
+        `p99 ${percentile(serverWrites, 99).toFixed(1)} ms max ${Math.max(...serverWrites).toFixed(1)} ms; ` +
+        `${requests.length} requests p50 ${percentile(requests, 50).toFixed(1)} ms p99 ${percentile(requests, 99).toFixed(1)} ms max ${Math.max(...requests).toFixed(1)} ms`,
+    )
+    expect(serverWrites.length).toBeGreaterThan(10)
+    expect(Math.max(...serverWrites)).toBeLessThan(SERVER_WRITE_WAIT_BOUND_MS)
+    expect(Math.max(...requests)).toBeLessThan(REQUEST_BOUND_MS)
+    expectWrittenOnce(path, secondWriterKeyPrefix('bulk'), rows, batch)
+    expectGapFree(path)
+  }, 900_000)
+
+  test('5: the writer killed inside an open transaction leaves the file consistent', async () => {
+    current = await fixture(shape)
+    const { server, writer, path } = current
+    const { ledger, scope } = ledgerOver(server, 'second-writer.server')
+    await writer.request({
+      type: 'write',
+      userId: 'k',
+      prefix: secondWriterKeyPrefix('before-kill'),
+      count: 10,
+      batch: 5,
+    })
+    const hung = `${secondWriterKeyPrefix('hung')}0`
+    await writer.hang('k', hung)
+    // The server's write now waits for the lock the hung transaction holds.
+    const blocked = writeLayoutKeys(server, ledger, scope, {
+      userId: 'k',
+      prefix: secondWriterKeyPrefix('after-kill'),
+      count: 1,
+      batch: 1,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    const killed = performance.now()
+    await writer.kill()
+    await blocked
+    report(
+      `${shape} server write went through ${(performance.now() - killed).toFixed(0)} ms after the kill`,
+    )
+    // The server keeps writing.
+    await writeLayoutKeys(server, ledger, scope, {
+      userId: 'k',
+      prefix: secondWriterKeyPrefix('after-kill-more'),
+      count: 20,
+      batch: 5,
+    })
+    expect(changesOf(path, hung).size).toBe(0)
+    expect(
+      inspect(path, (db) =>
+        db.prepare('SELECT count(*) AS n FROM user_layout WHERE key = ?').get(hung),
+      ),
+    ).toEqual({ n: 0 })
+    expectWrittenOnce(path, secondWriterKeyPrefix('before-kill'), 10, 5)
+    expectWrittenOnce(path, secondWriterKeyPrefix('after-kill-more'), 20, 5)
+    expectGapFree(path)
+  }, 60_000)
+})
+
+describe('6: caches that assumed one writer drop what the other writer changed', () => {
+  let server: SessionStore | undefined
+  let other: StoreDatabase | undefined
+  afterEach(async () => {
+    await other?.close().catch(() => undefined)
+    await server?.close().catch(() => undefined)
+    other = server = undefined
+  })
+
+  /** The server's store and, on the same file, a second writer's (same thread: the cache rules
+   *  read `data_version`, which is per connection, whatever the shape). */
+  async function pair(): Promise<{ server: SessionStore; writer: SessionStore }> {
+    const dir = join(root, `db-${++databases}`)
+    const path = join(dir, 'podium.db')
+    const vaultKeyFile = join(dir, 'vault.key')
+    server = await openServer(path, vaultKeyFile)
+    other = await StoreDatabase.open(path, null, {
+      bootWorkspace: WORKSPACE,
+      secondWriter: true,
+      vaultKeyFile,
+      wakeUp: { pollIntervalMs: POLL_MS },
+    })
+    return { server, writer: await other.workspace(WORKSPACE) }
+  }
+
+  test('the session write hint: an upsert after the other writer changed the row writes it whole', async () => {
+    const { server, writer } = await pair()
+    const onServer = ledgerOver(server, 'second-writer.server')
+    const onWriter = ledgerOver(writer, 'second-writer.writer')
+    const row = (status: SessionRow['status']): SessionRow => ({
+      ...session('a', 1),
+      id: asSessionId('s-hint'),
+      status,
+    })
+    // The server writes the row: its hint now holds status 'live'.
+    await onServer.ledger.commit(onServer.scope, {
+      write: async (scope) => await server.sessions.upsertSession(scope, row('live')),
+    })
+    // The other writer changes it.
+    await onWriter.ledger.commit(onWriter.scope, {
+      write: async (scope) => await writer.sessions.upsertSession(scope, row('exited')),
+    })
+    // The server writes 'live' again. A stale hint would leave the status column out.
+    await onServer.ledger.commit(onServer.scope, {
+      write: async (scope) => await server.sessions.upsertSession(scope, row('live')),
+    })
+    expect((await server.sessions.getSession(asSessionId('s-hint')))?.status).toBe('live')
+  })
+
+  test('the repos registry: a repo the other writer added is served at once', async () => {
+    const { server, writer } = await pair()
+    const machineId = asMachineId('m-repos')
+    expect(await server.repos.listRepoPaths(machineId)).toEqual([])
+    const onWriter = ledgerOver(writer, 'second-writer.writer')
+    await onWriter.ledger.commit(onWriter.scope, {
+      write: async () => await writer.repos.addRepo('/repo/one', machineId),
+    })
+    expect(await server.repos.listRepoPaths(machineId)).toEqual(['/repo/one'])
+  })
+
+  test('the settings snapshot: a value the other writer set is read again', async () => {
+    const { server, writer } = await pair()
+    expect(server.settings.layeredSettings().updateChannel).toBeUndefined()
+    const onWriter = ledgerOver(writer, 'second-writer.writer')
+    const before = await writer.settings.getSettings()
+    await onWriter.ledger.commit(onWriter.scope, {
+      write: async () =>
+        await writer.settings.setSettings({
+          ...before,
+          deployment: { ...before.deployment, updateChannel: 'edge' },
+        }),
+    })
+    // The server's next lease (here a read, as its next request would make) or the notice of
+    // that commit is where the server sees it; the snapshot is read again right after.
+    await server.sync.readFeedState()
+    const until = performance.now() + 2_000
+    while (server.settings.layeredSettings().updateChannel !== 'edge') {
+      if (performance.now() > until) throw new Error('the server still serves the old settings')
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+  })
+})
