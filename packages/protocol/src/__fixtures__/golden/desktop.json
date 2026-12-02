@@ -142,7 +142,8 @@
           "width": 1,
           "height": 1,
           "startedAt": 1,
-          "takenOver": true
+          "takenOver": true,
+          "revision": 1
         },
         "screenshot": {
           "path": "screenshot.path",
@@ -159,7 +160,69 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"ok\":true,\"error\":\"error\",\"desktop\":{\"state\":\"stopped\",\"reason\":\"desktop.reason\",\"display\":\"desktop.display\",\"xauthority\":\"desktop.xauthority\",\"width\":1,\"height\":1,\"startedAt\":1,\"takenOver\":true},\"screenshot\":{\"path\":\"screenshot.path\",\"width\":1,\"height\":1},\"cursor\":{\"x\":1,\"y\":1},\"pid\":1,\"log\":\"log\"}"
+      "encoded": "{\"ok\":true,\"error\":\"error\",\"desktop\":{\"state\":\"stopped\",\"reason\":\"desktop.reason\",\"display\":\"desktop.display\",\"xauthority\":\"desktop.xauthority\",\"width\":1,\"height\":1,\"startedAt\":1,\"takenOver\":true,\"revision\":1},\"screenshot\":{\"path\":\"screenshot.path\",\"width\":1,\"height\":1},\"cursor\":{\"x\":1,\"y\":1},\"pid\":1,\"log\":\"log\"}"
+    },
+    {
+      "schema": "DesktopFrameInfo",
+      "variant": "minimal",
+      "wire": {
+        "seq": 1,
+        "width": 1,
+        "height": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"seq\":1,\"width\":1,\"height\":1}"
+    },
+    {
+      "schema": "DesktopFrameInfo",
+      "variant": "full",
+      "wire": {
+        "seq": 1,
+        "width": 1,
+        "height": 1,
+        "cursor": {
+          "x": 1,
+          "y": 1
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"seq\":1,\"width\":1,\"height\":1,\"cursor\":{\"x\":1,\"y\":1}}"
+    },
+    {
+      "schema": "DesktopFramePicture",
+      "variant": "minimal",
+      "wire": {
+        "seq": 1,
+        "width": 1,
+        "height": 1,
+        "png": "png"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"seq\":1,\"width\":1,\"height\":1,\"png\":\"png\"}"
+    },
+    {
+      "schema": "DesktopFramePicture",
+      "variant": "full",
+      "wire": {
+        "seq": 1,
+        "width": 1,
+        "height": 1,
+        "cursor": {
+          "x": 1,
+          "y": 1
+        },
+        "png": "png"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"seq\":1,\"width\":1,\"height\":1,\"cursor\":{\"x\":1,\"y\":1},\"png\":\"png\"}"
     },
     {
       "schema": "DesktopInputEvent",
@@ -443,7 +506,8 @@
           "width": 1,
           "height": 1,
           "startedAt": 1,
-          "takenOver": true
+          "takenOver": true,
+          "revision": 1
         },
         "screenshot": {
           "path": "screenshot.path",
@@ -462,7 +526,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"ok\":true,\"error\":\"error\",\"desktop\":{\"state\":\"stopped\",\"reason\":\"desktop.reason\",\"display\":\"desktop.display\",\"xauthority\":\"desktop.xauthority\",\"width\":1,\"height\":1,\"startedAt\":1,\"takenOver\":true},\"screenshot\":{\"path\":\"screenshot.path\",\"width\":1,\"height\":1},\"cursor\":{\"x\":1,\"y\":1},\"pid\":1,\"log\":\"log\",\"type\":\"desktopResult\",\"requestId\":\"requestId\"}"
+      "encoded": "{\"ok\":true,\"error\":\"error\",\"desktop\":{\"state\":\"stopped\",\"reason\":\"desktop.reason\",\"display\":\"desktop.display\",\"xauthority\":\"desktop.xauthority\",\"width\":1,\"height\":1,\"startedAt\":1,\"takenOver\":true,\"revision\":1},\"screenshot\":{\"path\":\"screenshot.path\",\"width\":1,\"height\":1},\"cursor\":{\"x\":1,\"y\":1},\"pid\":1,\"log\":\"log\",\"type\":\"desktopResult\",\"requestId\":\"requestId\"}"
     },
     {
       "schema": "DesktopState",
@@ -486,12 +550,13 @@
         "width": 1,
         "height": 1,
         "startedAt": 1,
-        "takenOver": true
+        "takenOver": true,
+        "revision": 1
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"state\":\"stopped\",\"reason\":\"reason\",\"display\":\"display\",\"xauthority\":\"xauthority\",\"width\":1,\"height\":1,\"startedAt\":1,\"takenOver\":true}"
+      "encoded": "{\"state\":\"stopped\",\"reason\":\"reason\",\"display\":\"display\",\"xauthority\":\"xauthority\",\"width\":1,\"height\":1,\"startedAt\":1,\"takenOver\":true,\"revision\":1}"
     },
     {
       "schema": "DesktopStateName",
@@ -534,11 +599,11 @@
         "height": 1,
         "startedAt": 1,
         "takenOver": true,
+        "revision": 1,
         "frame": {
           "seq": 1,
           "width": 1,
           "height": 1,
-          "png": "frame.png",
           "cursor": {
             "x": 1,
             "y": 1
@@ -548,7 +613,47 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"state\":\"stopped\",\"reason\":\"reason\",\"display\":\"display\",\"xauthority\":\"xauthority\",\"width\":1,\"height\":1,\"startedAt\":1,\"takenOver\":true,\"frame\":{\"seq\":1,\"width\":1,\"height\":1,\"png\":\"frame.png\",\"cursor\":{\"x\":1,\"y\":1}}}"
+      "encoded": "{\"state\":\"stopped\",\"reason\":\"reason\",\"display\":\"display\",\"xauthority\":\"xauthority\",\"width\":1,\"height\":1,\"startedAt\":1,\"takenOver\":true,\"revision\":1,\"frame\":{\"seq\":1,\"width\":1,\"height\":1,\"cursor\":{\"x\":1,\"y\":1}}}"
+    },
+    {
+      "schema": "DesktopTopicPublish",
+      "variant": "minimal",
+      "wire": {
+        "state": "stopped"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"state\":\"stopped\"}"
+    },
+    {
+      "schema": "DesktopTopicPublish",
+      "variant": "full",
+      "wire": {
+        "state": "stopped",
+        "reason": "reason",
+        "display": "display",
+        "xauthority": "xauthority",
+        "width": 1,
+        "height": 1,
+        "startedAt": 1,
+        "takenOver": true,
+        "revision": 1,
+        "frame": {
+          "seq": 1,
+          "width": 1,
+          "height": 1,
+          "cursor": {
+            "x": 1,
+            "y": 1
+          },
+          "png": "frame.png"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"state\":\"stopped\",\"reason\":\"reason\",\"display\":\"display\",\"xauthority\":\"xauthority\",\"width\":1,\"height\":1,\"startedAt\":1,\"takenOver\":true,\"revision\":1,\"frame\":{\"seq\":1,\"width\":1,\"height\":1,\"cursor\":{\"x\":1,\"y\":1},\"png\":\"frame.png\"}}"
     }
   ]
 }

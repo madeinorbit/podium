@@ -3,8 +3,19 @@
  *
  * One per opening of the section. It holds the `session.desktop` topic while
  * open (the daemon samples the screen only while someone holds it), keeps the
- * newest state and frame, and sends the person's actions: start, stop, take
+ * newest state and picture, and sends the person's actions: start, stop, take
  * over, hand back, and their input while they have taken over.
+ *
+ * THE PICTURE IS FETCHED, NOT PUSHED (POD-7702). The topic says which picture
+ * is newest; this fetches it (`desktop.frame`), one request at a time, always
+ * for the newest, so a slow link shows fewer pictures instead of a backlog. The
+ * topic stays a few hundred bytes, so ownership and state never wait behind
+ * pixels.
+ *
+ * NEWEST STATE WINS (POD-7702). An action's answer and the topic travel
+ * separately; each carries the daemon's `revision`, and a report older than the
+ * one shown is ignored, so a late topic value cannot undo a takeover the person
+ * just saw succeed.
  *
  * Input is batched: events queue, and one request at a time carries what has
  * queued, with consecutive pointer moves folded into the last one, so a fast
@@ -15,36 +26,63 @@ import type { SocketHub, TopicState } from '@podium/client-core/socket-transport
 import type {
   DesktopAction,
   DesktopActionResult,
+  DesktopFrameInfo,
+  DesktopFramePicture,
   DesktopInputEvent,
   DesktopState,
   DesktopTopicPayload,
 } from '@podium/protocol'
 import { action, observable, observableRef } from 'mobx'
 
-export type DesktopFrame = NonNullable<DesktopTopicPayload['frame']>
+export type DesktopFrame = DesktopFramePicture
 
 export type DesktopAct = (action: DesktopAction) => Promise<DesktopActionResult>
+
+/** Fetch the newest picture of the screen; null while there is none. */
+export type DesktopFetchFrame = () => Promise<DesktopFramePicture | null>
 
 /** What the section shows. `loading`: no word from the machine yet. */
 export type DesktopPhase = 'loading' | 'stopped' | 'starting' | 'live' | 'unavailable' | 'failed'
 
 /** Most input events in one request (the server's cap is 64). */
 const BATCH_MAX = 48
+/** A failed picture fetch is tried again after this long. */
+export const FRAME_RETRY_MS = 1_000
+
+/** Whether `next` may replace `shown`: not an older report of the same desktop. */
+export function isNewerState(shown: DesktopState | undefined, next: DesktopState): boolean {
+  if (shown?.revision === undefined || next.revision === undefined) return true
+  return next.revision >= shown.revision
+}
 
 export class DesktopView {
   @observableRef accessor state: DesktopState | undefined = undefined
+  /** The picture shown, with the newest pointer. */
   @observableRef accessor frame: DesktopFrame | undefined = undefined
   /** The action in flight from a button ('start', 'stop', 'takeover'…), for its spinner. */
   @observable accessor busy: string | undefined = undefined
   @observable accessor error: string | undefined = undefined
+  /**
+   * The picture may be out of date: the connection to the server was lost, or
+   * the newest picture could not be fetched. Shown, so a frozen screen never
+   * looks live.
+   */
+  @observable accessor reconnecting = false
   private release?: () => void
   private readonly queue: DesktopInputEvent[] = []
   private sending = false
+  /** The newest picture the topic named. */
+  private wanted: DesktopFrameInfo | undefined
+  private fetching = false
+  private retryTimer: ReturnType<typeof setTimeout> | undefined
+  /** Bumped by open and close, so a fetch from an earlier opening is dropped. */
+  private opening = 0
 
   constructor(
     private readonly hub: Pick<SocketHub, 'subscribeTopic'>,
     private readonly act: DesktopAct,
     readonly sessionId: string,
+    private readonly fetchFrame: DesktopFetchFrame = async () => null,
   ) {}
 
   get phase(): DesktopPhase {
@@ -57,6 +95,7 @@ export class DesktopView {
 
   open(): void {
     if (this.release) return
+    this.opening += 1
     this.release = this.hub.subscribeTopic('session.desktop', this.sessionId, {
       onState: (state) => this.apply(state),
     })
@@ -65,29 +104,104 @@ export class DesktopView {
   close(): void {
     this.release?.()
     this.release = undefined
+    this.opening += 1
     this.queue.length = 0
+    this.wanted = undefined
+    if (this.retryTimer !== undefined) clearTimeout(this.retryTimer)
+    this.retryTimer = undefined
   }
 
   @action private apply(state: TopicState<DesktopTopicPayload>): void {
+    if (state.status === 'unknown') {
+      // The connection was declared lost: what is shown may be stale.
+      if (this.state) this.reconnecting = true
+      return
+    }
     if (state.status !== 'value') {
       if (state.status === 'closed') {
         this.state = { state: 'unavailable', reason: `The desktop is ${state.reason}.` }
-        this.frame = undefined
+        this.clearPicture()
+        this.reconnecting = false
       }
       return
     }
     const { frame, ...desktop } = state.value
+    if (!this.fetchFailed()) this.reconnecting = false
+    if (!isNewerState(this.state, desktop)) return
     this.state = desktop
-    if (desktop.state !== 'live') this.frame = undefined
-    else if (frame && frame.seq !== this.frame?.seq) this.frame = frame
-    else if (frame && this.frame && frame.cursor !== this.frame.cursor) this.frame = frame
+    if (desktop.state !== 'live' || !frame) {
+      if (desktop.state !== 'live') this.clearPicture()
+      return
+    }
+    this.wanted = frame
+    if (this.frame?.seq === frame.seq) {
+      if (frame.cursor && !sameCursor(frame.cursor, this.frame.cursor)) {
+        this.frame = { ...this.frame, cursor: frame.cursor }
+      }
+      return
+    }
+    void this.pull()
+  }
+
+  private clearPicture(): void {
+    this.frame = undefined
+    this.wanted = undefined
+  }
+
+  private fetchFailed(): boolean {
+    return this.retryTimer !== undefined
+  }
+
+  /**
+   * Fetch the newest picture until the one shown is the one the topic named.
+   * Numbers are compared for equality only: they start again with a new daemon.
+   */
+  private async pull(): Promise<void> {
+    if (this.fetching || this.retryTimer !== undefined) return
+    const opening = this.opening
+    this.fetching = true
+    try {
+      while (this.opening === opening && this.wanted && this.wanted.seq !== this.frame?.seq) {
+        const asked = this.wanted.seq
+        const picture = await this.fetchFrame()
+        if (this.opening !== opening) return
+        if (!picture) break
+        this.show(picture)
+        // The server answered its newest. Unless the topic named another since,
+        // asking again would get the same: the next topic value asks anew.
+        if (picture.seq !== asked && this.wanted?.seq === asked) break
+      }
+      this.settleFetch(false)
+    } catch {
+      if (this.opening === opening) this.settleFetch(true)
+    } finally {
+      this.fetching = false
+    }
+  }
+
+  @action private show(picture: DesktopFramePicture): void {
+    if (this.state?.state !== 'live') return
+    const cursor = this.wanted?.seq === picture.seq ? this.wanted.cursor : picture.cursor
+    this.frame = { ...picture, ...(cursor ? { cursor } : {}) }
+  }
+
+  @action private settleFetch(failed: boolean): void {
+    if (!failed) {
+      this.reconnecting = false
+      return
+    }
+    this.reconnecting = true
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined
+      void this.pull()
+    }, FRAME_RETRY_MS)
   }
 
   @action private settle(result: DesktopActionResult | undefined, error?: string): void {
     this.busy = undefined
-    if (result) {
+    if (result && isNewerState(this.state, result.desktop)) {
       this.state = result.desktop
-      if (result.desktop.state !== 'live') this.frame = undefined
+      if (result.desktop.state !== 'live') this.clearPicture()
     }
     this.error = error ?? (result && !result.ok ? result.error : undefined)
   }
@@ -142,6 +256,11 @@ export class DesktopView {
     }
   }
 }
+
+const sameCursor = (
+  a: { x: number; y: number } | undefined,
+  b: { x: number; y: number } | undefined,
+): boolean => a?.x === b?.x && a?.y === b?.y
 
 /** Screen pixels for a point on an element that shows the whole screen scaled. */
 export function screenPoint(

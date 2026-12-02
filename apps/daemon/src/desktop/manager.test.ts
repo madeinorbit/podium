@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import type { VirtualDesktop } from './desktop'
-import { DesktopManager } from './manager'
+import { DesktopManager, TAKEOVER_GRACE_MS } from './manager'
 
 const SESSION = 'session-1'
 
@@ -55,7 +55,7 @@ function fakeDesktop() {
   return { desktop, calls }
 }
 
-function manager(options: { xvfb?: string; platform?: NodeJS.Platform } = {}) {
+function manager(options: { xvfb?: string; platform?: NodeJS.Platform; now?: () => number } = {}) {
   const sent: DaemonMessage[] = []
   const { desktop, calls } = fakeDesktop()
   const start = vi.fn(async (_options: unknown) => desktop as unknown as VirtualDesktop)
@@ -66,6 +66,7 @@ function manager(options: { xvfb?: string; platform?: NodeJS.Platform } = {}) {
     root: join(mkdtempSync(join(tmpdir(), 'podium-desktop-mgr-')), 'root'),
     findXvfb: () => ('xvfb' in options ? options.xvfb : '/usr/bin/Xvfb'),
     startDesktop: start,
+    ...(options.now ? { now: options.now } : {}),
   })
   return { m, sent, desktop, calls, start }
 }
@@ -121,10 +122,55 @@ describe('DesktopManager', () => {
     expect(
       (await m.handle(SESSION, { kind: 'input', events: [{ type: 'move', x: 1, y: 1 }] })).ok,
     ).toBe(true)
-    // The last viewer leaving hands it back.
     stop()
-    expect((await m.handle(SESSION, { kind: 'type', text: 'hi' })).ok).toBe(true)
-    expect(calls).toContain('releaseAll')
+  })
+
+  it('keeps the takeover through a short viewer gap, and hands it back when nobody returns (POD-7702)', async () => {
+    vi.useFakeTimers()
+    try {
+      const { m, calls } = manager()
+      await m.handle(SESSION, { kind: 'start' })
+      const first = m.watch(SESSION)
+      await m.handle(SESSION, { kind: 'takeover', on: true })
+      // The server shed the topic (or the socket dropped): the viewer is gone for a moment.
+      first()
+      await vi.advanceTimersByTimeAsync(TAKEOVER_GRACE_MS - 1_000)
+      const second = m.watch(SESSION)
+      await vi.advanceTimersByTimeAsync(TAKEOVER_GRACE_MS * 2)
+      expect((await m.handle(SESSION, { kind: 'status' })).desktop.takenOver).toBe(true)
+      expect((await m.handle(SESSION, { kind: 'type', text: 'hi' })).ok).toBe(false)
+      expect(calls).not.toContain('releaseAll')
+      // The last viewer leaves for good: the agent gets the desktop back.
+      second()
+      await vi.advanceTimersByTimeAsync(TAKEOVER_GRACE_MS)
+      const after = await m.handle(SESSION, { kind: 'type', text: 'hi' })
+      expect(after.ok).toBe(true)
+      expect(after.desktop.takenOver).toBeUndefined()
+      expect(calls).toContain('releaseAll')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('orders its reports: every change has a higher revision, the answer and the topic agree', async () => {
+    let clock = 5_000
+    const { m, sent } = manager({ now: () => clock })
+    await m.handle(SESSION, { kind: 'start' })
+    const stop = m.watch(SESSION)
+    const before = (await m.handle(SESSION, { kind: 'status' })).desktop.revision ?? 0
+    const answer = await m.handle(SESSION, { kind: 'takeover', on: true })
+    expect(answer.desktop.revision).toBeGreaterThan(before)
+    const published = sent.at(-1) as { payload: { revision?: number; takenOver?: boolean } }
+    expect(published.payload).toMatchObject({ takenOver: true, revision: answer.desktop.revision })
+    // The clock going nowhere still moves the revision on.
+    const back = await m.handle(SESSION, { kind: 'takeover', on: false })
+    expect(back.desktop.revision).toBeGreaterThan(answer.desktop.revision ?? 0)
+    // A daemon started later (a restart) reports higher than this one did.
+    clock += 60_000
+    const restarted = manager({ now: () => clock })
+    const fresh = await restarted.m.handle(SESSION, { kind: 'start' })
+    expect(fresh.desktop.revision).toBeGreaterThan(back.desktop.revision ?? 0)
+    stop()
   })
 
   it('publishes state at once, and a frame only when the screen changed', async () => {
@@ -179,6 +225,7 @@ describe('DesktopManager', () => {
     expect(status.desktop).toEqual({
       state: 'failed',
       reason: 'The desktop stopped: Xvfb exited (SIGKILL)',
+      revision: expect.any(Number),
     })
     desktop.alive = true
     await m.handle(SESSION, { kind: 'start' })

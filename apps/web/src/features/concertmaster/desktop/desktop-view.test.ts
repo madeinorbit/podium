@@ -1,7 +1,12 @@
 import type { TopicState } from '@podium/client-core/socket-transport'
-import type { DesktopAction, DesktopActionResult, DesktopTopicPayload } from '@podium/protocol'
+import type {
+  DesktopAction,
+  DesktopActionResult,
+  DesktopFramePicture,
+  DesktopTopicPayload,
+} from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
-import { DesktopView, screenPoint } from './desktop-view'
+import { DesktopView, FRAME_RETRY_MS, screenPoint } from './desktop-view'
 
 const LIVE = { state: 'live' as const, width: 1280, height: 800 }
 
@@ -21,23 +26,47 @@ function world() {
         answers.push(resolve)
       }),
   )
-  const view = new DesktopView(hub as never, act, 's1')
+  /** The server's newest picture; a fetch answers it, or fails while `down`. */
+  const server: { picture: DesktopFramePicture | null; down: boolean } = {
+    picture: null,
+    down: false,
+  }
+  const fetchFrame = vi.fn(async () => {
+    if (server.down) throw new Error('fetch failed')
+    return server.picture
+  })
+  const view = new DesktopView(hub as never, act, 's1', fetchFrame)
   const push = (value: DesktopTopicPayload) =>
     onState?.({ status: 'value', value, position: { epoch: 'e', seq: 1 } })
-  return { view, hub, act, release, push, answers }
+  const lose = () => onState?.({ status: 'unknown', since: 1 })
+  return { view, hub, act, release, push, lose, answers, server, fetchFrame }
 }
 
+const picture = (seq: number, png = `png-${seq}`): DesktopFramePicture => ({
+  seq,
+  width: 1280,
+  height: 800,
+  png,
+})
+
 describe('DesktopView', () => {
-  it('holds the topic while open and shows its state and newest frame', () => {
-    const { view, hub, release, push } = world()
+  it('holds the topic while open, shows its state, and fetches the picture it names', async () => {
+    const { view, hub, release, push, server, fetchFrame } = world()
     expect(view.phase).toBe('loading')
     view.open()
     expect(hub.subscribeTopic).toHaveBeenCalledWith('session.desktop', 's1', expect.anything())
     push({ state: 'stopped' })
     expect(view.phase).toBe('stopped')
-    push({ ...LIVE, frame: { seq: 1, width: 1280, height: 800, png: 'AAA' } })
+    server.picture = picture(1, 'AAA')
+    push({ ...LIVE, frame: { seq: 1, width: 1280, height: 800, cursor: { x: 5, y: 6 } } })
     expect(view.phase).toBe('live')
-    expect(view.frame?.seq).toBe(1)
+    await vi.waitFor(() => expect(view.frame?.seq).toBe(1))
+    expect(view.frame).toMatchObject({ png: 'AAA', cursor: { x: 5, y: 6 } })
+    expect(fetchFrame).toHaveBeenCalledTimes(1)
+    // The pointer moved, the picture did not: nothing to fetch.
+    push({ ...LIVE, frame: { seq: 1, width: 1280, height: 800, cursor: { x: 7, y: 8 } } })
+    expect(view.frame?.cursor).toEqual({ x: 7, y: 8 })
+    expect(fetchFrame).toHaveBeenCalledTimes(1)
     push({ state: 'unavailable', reason: 'Xvfb is not installed on this machine.' })
     expect(view.frame).toBeUndefined()
     expect(view.state?.reason).toMatch(/Xvfb/)
@@ -84,6 +113,99 @@ describe('DesktopView', () => {
         { type: 'button', x: 3, y: 3, button: 1, down: true },
       ],
     })
+  })
+})
+
+describe('DesktopView (POD-7702)', () => {
+  it('fetches one picture at a time, and the newest after a burst', async () => {
+    const { view, push, server, fetchFrame } = world()
+    view.open()
+    let answer: (value: DesktopFramePicture) => void = () => {}
+    fetchFrame.mockImplementationOnce(
+      () =>
+        new Promise<DesktopFramePicture>((resolve) => {
+          answer = resolve
+        }),
+    )
+    push({ ...LIVE, frame: { seq: 1, width: 1280, height: 800 } })
+    push({ ...LIVE, frame: { seq: 2, width: 1280, height: 800 } })
+    push({ ...LIVE, frame: { seq: 3, width: 1280, height: 800 } })
+    expect(fetchFrame).toHaveBeenCalledTimes(1)
+    server.picture = picture(3)
+    answer(picture(1))
+    await vi.waitFor(() => expect(view.frame?.seq).toBe(3))
+    expect(fetchFrame).toHaveBeenCalledTimes(2)
+  })
+
+  it('a frame number that starts again (a new daemon) is still fetched', async () => {
+    const { view, push, server } = world()
+    view.open()
+    server.picture = picture(40)
+    push({ ...LIVE, frame: { seq: 40, width: 1280, height: 800 } })
+    await vi.waitFor(() => expect(view.frame?.seq).toBe(40))
+    server.picture = picture(1, 'fresh')
+    push({ ...LIVE, frame: { seq: 1, width: 1280, height: 800 } })
+    await vi.waitFor(() => expect(view.frame?.png).toBe('fresh'))
+  })
+
+  it('an older topic value cannot undo the takeover its answer reported', async () => {
+    const { view, act, push, answers } = world()
+    view.open()
+    push({ ...LIVE, revision: 10 })
+    const taking = view.run('takeover')
+    expect(act).toHaveBeenCalledWith({ kind: 'takeover', on: true })
+    answers[0]?.({ ok: true, desktop: { ...LIVE, takenOver: true, revision: 11 } })
+    await taking
+    expect(view.takenOver).toBe(true)
+    // A value published before the takeover arrives late.
+    push({ ...LIVE, revision: 10 })
+    expect(view.takenOver).toBe(true)
+    // A newer one still applies: the person handed back elsewhere.
+    push({ ...LIVE, revision: 12 })
+    expect(view.takenOver).toBe(false)
+    // So does a value with no revision (the server's own: machine offline).
+    push({ state: 'unavailable', reason: "The session's machine is offline." })
+    expect(view.phase).toBe('unavailable')
+  })
+
+  it('an answer older than the topic does not undo the topic either', async () => {
+    const { view, push, answers } = world()
+    view.open()
+    const taking = view.run('takeover')
+    push({ ...LIVE, takenOver: true, revision: 20 })
+    push({ ...LIVE, revision: 21 })
+    answers[0]?.({ ok: true, desktop: { ...LIVE, takenOver: true, revision: 20 } })
+    await taking
+    expect(view.takenOver).toBe(false)
+  })
+
+  it('says it is reconnecting while the connection is lost or the picture cannot be fetched', async () => {
+    vi.useFakeTimers()
+    try {
+      const { view, push, lose, server, fetchFrame } = world()
+      view.open()
+      server.picture = picture(1)
+      push({ ...LIVE, frame: { seq: 1, width: 1280, height: 800 } })
+      await vi.waitFor(() => expect(view.frame?.seq).toBe(1))
+      expect(view.reconnecting).toBe(false)
+      lose()
+      expect(view.reconnecting).toBe(true)
+      expect(view.frame?.seq).toBe(1)
+      server.down = true
+      push({ ...LIVE, frame: { seq: 2, width: 1280, height: 800 } })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(view.reconnecting).toBe(true)
+      expect(view.frame?.seq).toBe(1)
+      server.down = false
+      server.picture = picture(2)
+      await vi.advanceTimersByTimeAsync(FRAME_RETRY_MS)
+      expect(view.frame?.seq).toBe(2)
+      expect(view.reconnecting).toBe(false)
+      expect(fetchFrame).toHaveBeenCalledTimes(3)
+      view.close()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

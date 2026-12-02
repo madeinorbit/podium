@@ -145,7 +145,7 @@ const VALUE_CASES = [
       world.daemon.sample()
       await settle()
     },
-    describeValue: (value) => value.frame?.png ?? value.state,
+    describeValue: (value) => (value.frame ? `frame-${value.frame.seq}` : value.state),
   } satisfies TopicConformanceCase<'session.desktop'>,
 ] as const
 

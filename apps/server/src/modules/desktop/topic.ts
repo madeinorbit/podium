@@ -8,10 +8,23 @@
  * so a second viewer starts from the current screen instead of a blank one.
  *
  * Only live readings, only while held: dropped on the last unsubscribe.
+ *
+ * THE PICTURE STAYS HERE (POD-7702). The daemon publishes the screen as a PNG;
+ * viewers get the state and the picture's number only, a few hundred bytes that
+ * always fit the socket's lossy budget, and fetch the picture with
+ * `desktop.frame` ({@link DesktopTopic.frame}), one at a time. A real screen is
+ * several times that budget, and when the picture rode the topic every value was
+ * refused: the screen froze and the topic was closed after its retries.
  */
 
 import type { MachineId } from '@podium/model'
-import { type DesktopTopicPayload, type TopicWatchMessage, topicKey } from '@podium/protocol'
+import {
+  type DesktopFramePicture,
+  type DesktopTopicPayload,
+  type DesktopTopicPublish,
+  type TopicWatchMessage,
+  topicKey,
+} from '@podium/protocol'
 import type { TopicProducer } from '../../gateway/topic-routing'
 
 export interface DesktopTopicDeps {
@@ -28,6 +41,15 @@ export interface DesktopTopicDeps {
 interface Held {
   machineId?: MachineId
   value?: DesktopTopicPayload
+  /** The newest picture, while the desktop is live. */
+  picture?: DesktopFramePicture
+}
+
+/** A publish as viewers get it: the picture's number, never the picture. */
+export function viewerValue(value: DesktopTopicPublish): DesktopTopicPayload {
+  if (!value.frame) return value
+  const { png: _png, ...frame } = value.frame
+  return { ...value, frame }
 }
 
 export const DESKTOP_NOT_RUNNING: DesktopTopicPayload = {
@@ -68,7 +90,11 @@ export class DesktopTopic implements TopicProducer {
     }
     // A reattach re-starts a held key: keep the value the viewers already have.
     const previous = this.held.get(id)
-    this.held.set(id, { machineId, ...(previous?.value ? { value: previous.value } : {}) })
+    this.held.set(id, {
+      machineId,
+      ...(previous?.value ? { value: previous.value } : {}),
+      ...(previous?.picture ? { picture: previous.picture } : {}),
+    })
     this.deps.send(machineId, {
       type: 'topicWatch',
       key: topicKey('session.desktop', id),
@@ -92,11 +118,22 @@ export class DesktopTopic implements TopicProducer {
     return this.held.get(id)?.value
   }
 
+  /**
+   * The newest picture of a watched desktop, for `desktop.frame`; undefined
+   * when nobody watches it or it shows none. Only a held key has one, and the
+   * viewer that asks holds it.
+   */
+  frame(id: string): DesktopFramePicture | undefined {
+    return this.held.get(id)?.picture
+  }
+
   /** The machine's publish, already checked against the key's machine by the ingress. */
-  receive(id: string, value: DesktopTopicPayload): void {
+  receive(id: string, value: DesktopTopicPublish): void {
     const held = this.held.get(id)
     if (!held) return
-    held.value = value
-    this.deps.publish(id, value)
+    if (value.frame) held.picture = value.frame
+    else delete held.picture
+    held.value = viewerValue(value)
+    this.deps.publish(id, held.value)
   }
 }

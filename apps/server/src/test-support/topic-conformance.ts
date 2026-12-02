@@ -103,7 +103,7 @@ export const hostSample = (n: number): HostMetricsWire => ({
 /** A desktop frame per host sample: each sample is a new screen. */
 const desktopSample = (
   sample: HostMetricsWire,
-): import('@podium/protocol').DesktopTopicPayload => ({
+): import('@podium/protocol').DesktopTopicPublish => ({
   state: 'live',
   width: 1280,
   height: 800,
@@ -567,7 +567,7 @@ export async function createTopicWorld(
       'checkout.changed': (_machine, payload, id) =>
         topics.publish('checkout.changed', id, payload),
       'session.desktop': (_machine, payload, id) =>
-        desktopTopic.receive(id, payload as import('@podium/protocol').DesktopTopicPayload),
+        desktopTopic.receive(id, payload as import('@podium/protocol').DesktopTopicPublish),
       'machine.processes': (_machine, payload, id) => {
         const value = { breakdown: payload as import('@podium/protocol').HostMemoryBreakdown }
         latestProcesses.set(id, value)

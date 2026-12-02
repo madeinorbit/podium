@@ -93,8 +93,51 @@ export const desktopActContract = {
   conflict: 'n/a',
 } as const satisfies CommandContract<typeof desktopActInput>
 
+export const desktopFrameInput = z.object({ sessionId: SessionIdField })
+export type DesktopFrameInput = z.infer<typeof desktopFrameInput>
+
+/**
+ * `desktop.frame` (POD-7702): the newest picture of the screen, for the person
+ * watching it. The `session.desktop` topic names the newest picture; the viewer
+ * fetches it here, one at a time, so a real screen (hundreds of KB of PNG)
+ * travels over HTTP instead of the socket's lossy budget, which it never fit.
+ */
+export const desktopFrameContract = {
+  ...desktopActContract,
+  name: 'desktop.frame',
+  input: desktopFrameInput,
+  policy: {
+    ...desktopActContract.policy,
+    action: 'read',
+    rationale:
+      "Reads the newest picture of a session's screen, which the server already holds while its " +
+      'person watches; nothing goes to the machine and nothing changes. Graded `read` for that, ' +
+      'on the wire as a mutation like `desktop.act` because the gate is the same: only the ' +
+      "session's own person (`mayReachSession`), with the `concertmaster` feature on and the mark " +
+      'on the session.',
+  },
+  delivery: {
+    class: 'online-only',
+    outboxReconciliation:
+      'NEVER queued: a picture fetched after an outage is an old screen. The viewer asks again ' +
+      'for the newest one.',
+    applyTimeReauthorization:
+      'Re-authorized on every call against the session owner at that moment; nothing is cached.',
+  } satisfies DeliveryPolicy,
+  redaction: {
+    reviewed: true,
+    inputPaths: [],
+    outputPaths: [],
+    note:
+      "The answer is a picture of the person's own desktop. It is not logged, and only the " +
+      "session's own person may fetch it.",
+  } satisfies RedactionPolicy,
+  ownership: { creates: [], note: 'Reads a picture the server holds; stores nothing.' },
+} as const satisfies CommandContract<typeof desktopFrameInput>
+
 export const DESKTOP_CONTRACTS = {
   act: desktopActContract,
+  frame: desktopFrameContract,
 } as const
 
 export type DesktopContractName = keyof typeof DESKTOP_CONTRACTS

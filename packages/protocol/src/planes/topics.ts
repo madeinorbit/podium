@@ -12,7 +12,7 @@ import {
 } from '@podium/model'
 import { z } from 'zod'
 import { SessionOpenUrlMessage, SessionOpenUrlResultMessage } from '../messages/browser-open'
-import { DesktopTopicPayload } from '../messages/desktop'
+import { DesktopTopicPayload, DesktopTopicPublish } from '../messages/desktop'
 import { AttentionEventMessage, MemoryBreakdownResultMessage } from '../messages/host'
 import { SetLogLevelMessage } from '../messages/logs'
 import { ServerRelocationMessage } from '../messages/server-transfer'
@@ -264,9 +264,10 @@ export const TOPIC_KINDS = {
     payload: SessionConditionPayload,
   },
   /**
-   * A Concertmaster's desktop (POD-7526): its state and, while live, the screen
-   * as a PNG. The daemon samples only while someone watches and publishes when
-   * the screen changed; the newest frame wins.
+   * A Concertmaster's desktop (POD-7526): its state and, while live, the screen.
+   * The daemon samples only while someone watches and publishes the PNG when the
+   * screen changed; the server keeps the newest picture and viewers get the state
+   * and the picture's number only, then fetch it with `desktop.frame` (POD-7702).
    */
   'session.desktop': {
     style: 'value',
@@ -275,7 +276,7 @@ export const TOPIC_KINDS = {
     minIntervalMs: 150,
     id: SessionId,
     payload: DesktopTopicPayload,
-    publish: DesktopTopicPayload,
+    publish: DesktopTopicPublish,
   },
   'account.events': {
     style: 'event',

@@ -7757,6 +7757,13 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             output: Protocol.DesktopActionResult;
             meta: unknown;
         }>;
+        "frame": TRPC.TRPCMutationProcedure<{
+            input: {
+                sessionId: string;
+            };
+            output: Protocol.DesktopFramePicture | null;
+            meta: unknown;
+        }>;
     };
     "discovery": {
         "lastMachineScan": TRPC.TRPCQueryProcedure<{

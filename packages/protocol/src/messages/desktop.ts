@@ -13,8 +13,19 @@
  *    runs there, so it reads the file itself). Sent only to a daemon that
  *    accepted {@link CAP_DESKTOP_V1}.
  *  - FRAMES: the `session.desktop` topic (planes/topics.ts). The daemon
- *    publishes {@link DesktopTopicPayload} while anyone watches: the state, and
- *    when the screen changed, the whole screen as a PNG.
+ *    publishes {@link DesktopTopicPublish} while anyone watches: the state, and
+ *    when the screen changed, the whole screen as a PNG. The server keeps the
+ *    newest picture and hands viewers {@link DesktopTopicPayload}: the state
+ *    and the frame's number only. A viewer fetches the picture itself
+ *    (`desktop.frame`, over HTTP), one at a time, newest first (POD-7702).
+ *
+ * WHY THE PICTURE DOES NOT RIDE THE TOPIC (POD-7702): a topic value goes through
+ * the socket's lossy budget (256 KiB, two bytes per JSON character), which
+ * holds a base64 PNG of about 96 KiB at most. A real 1280 × 800 page is two to
+ * three times that, so every value was refused, the screen froze, the server
+ * closed the topic after its retries, and the daemon took that as the last
+ * viewer leaving and ended the person's takeover. State and ownership are a few
+ * hundred bytes and must never wait behind pixels.
  *
  * Coordinates are screen pixels, the same pixels as a screenshot (Anthropic
  * computer-use semantics), with (0, 0) at the top left.
@@ -64,6 +75,13 @@ export const DesktopState = z.object({
   startedAt: z.number().int().nonnegative().optional(),
   /** The person has taken over: the agent's input is refused until they hand it back. */
   takenOver: z.boolean().optional(),
+  /**
+   * Orders the daemon's reports of this desktop (POD-7702): every change gets a
+   * higher number, and it keeps rising across daemon restarts (it follows the
+   * clock). The topic and an action's answer travel separately, so a viewer keeps
+   * the highest it has seen and ignores an older report that arrives later.
+   */
+  revision: z.number().int().nonnegative().optional(),
 })
 export type DesktopState = z.infer<typeof DesktopState>
 
@@ -208,21 +226,43 @@ export const DesktopResultMessage = DesktopActionResult.extend({
 })
 export type DesktopResultMessage = z.infer<typeof DesktopResultMessage>
 
+/** The longest base64 PNG the daemon publishes. */
+const DESKTOP_PNG_MAX = 24 * 1024 * 1024
+
+const DesktopCursor = z.object({ x: z.number().int(), y: z.number().int() })
+
+/** Which picture of the screen is newest, without the picture. */
+export const DesktopFrameInfo = z.object({
+  /** Counts the daemon's pictures; a viewer fetches one it does not show yet. */
+  seq: z.number().int().nonnegative(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  /** The pointer, drawn by the viewer. */
+  cursor: DesktopCursor.optional(),
+})
+export type DesktopFrameInfo = z.infer<typeof DesktopFrameInfo>
+
+/** One picture of the screen: a base64 PNG. */
+export const DesktopFramePicture = DesktopFrameInfo.extend({
+  png: z.string().max(DESKTOP_PNG_MAX),
+})
+export type DesktopFramePicture = z.infer<typeof DesktopFramePicture>
+
 /**
- * The `session.desktop` topic's value: the desktop's state and, while it is
- * live, the whole screen as a base64 PNG. `seq` counts the daemon's frames so a
- * viewer can skip decoding one it already shows.
+ * What the daemon publishes on `session.desktop`: the desktop's state and,
+ * while it is live, the whole screen as a base64 PNG. Only the server reads it.
+ */
+export const DesktopTopicPublish = DesktopState.extend({
+  frame: DesktopFramePicture.optional(),
+})
+export type DesktopTopicPublish = z.infer<typeof DesktopTopicPublish>
+
+/**
+ * The `session.desktop` topic's value, as viewers get it: the desktop's state
+ * and, while it is live, which picture is newest. Small by design, so it always
+ * fits the socket; the picture itself is `desktop.frame`'s answer.
  */
 export const DesktopTopicPayload = DesktopState.extend({
-  frame: z
-    .object({
-      seq: z.number().int().nonnegative(),
-      width: z.number().int().positive(),
-      height: z.number().int().positive(),
-      png: z.string().max(24 * 1024 * 1024),
-      /** The pointer, drawn by the viewer. */
-      cursor: z.object({ x: z.number().int(), y: z.number().int() }).optional(),
-    })
-    .optional(),
+  frame: DesktopFrameInfo.optional(),
 })
 export type DesktopTopicPayload = z.infer<typeof DesktopTopicPayload>
