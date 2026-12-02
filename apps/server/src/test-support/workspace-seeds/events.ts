@@ -495,12 +495,6 @@ export async function seed(store: WorkspaceEventSlice, tag: Tag): Promise<Seeded
     turnEpoch: 1,
     closedTurnEpoch: null,
     updatedAt: AT,
-    turnState: {
-      phase: 'idle',
-      since: AT,
-      workingMsTotal: tag === 'a' ? 1 : 2,
-      nativeSubagentCount: 0,
-    },
   })
   await ev.saveRuntimeEventProjectionCursor(PROJECTOR, events[2]!, AT)
   await ev.saveRuntimeEventProjectionCursor(`only-${tag}-projector`, events[2]!, AT)

@@ -145,9 +145,6 @@ describe('the events repository reads only its own workspace', () => {
       const ev = store.events
       const other = otherOf(tag)
       expect((await ev.runtimeEventCheckpoint(sid(1)))?.cursor.segmentId).toBe(`${tag}-segment`)
-      const turns = await ev.runtimeTurnStatesOf([sid(1), only(other)])
-      expect([...turns.keys()]).toEqual([sid(1)])
-      expect(turns.get(sid(1))?.workingMsTotal).toBe(tag === 'a' ? 1 : 2)
       const runtime = await ev.listRuntimeEvents(sid(1))
       expect(runtime).toHaveLength(3)
       onlyOwn(runtime, tag)

@@ -2,13 +2,13 @@
  * COLLECTION RULES READ THE VALUE THE RECORD CARRIES (POD-7084).
  *
  * Sessions and issues are written through the store's own write paths,
- * including the satellites that change what a session record carries: an
- * observation checkpoint and a runtime turn state over the row's agent state,
- * and an offer made stale by a later input. Their records are built by the
+ * including an observation checkpoint, which since POD-7682 no longer changes
+ * the record's agent state (the row holds the value the daemon reported), and
+ * an offer made stale by a later input. Their records are built by the
  * real record builders. Then every declared rule over sessions and issues
  * must answer in SQL (`collection-sql.ts`, on this SQLite schema) exactly
- * what it answers in JavaScript over the built records. "Asking" is pinned on top: a checkpoint turns it on and
- * off against the row's own agent state.
+ * what it answers in JavaScript over the built records. "Asking" is pinned on top: it follows the
+ * row's own agent state, whatever a checkpoint's turn state says.
  */
 
 import {
@@ -54,30 +54,22 @@ interface Planted {
   readonly row?: Partial<SessionRow>
   readonly offerAt?: string
   readonly checkpoint?: AgentRuntimeState
-  readonly runtime?: AgentRuntimeState
 }
 
 /** What each session's row says, and what its satellites say over it. */
 const PLANTED: readonly Planted[] = [
   { id: 's-row-asks', row: { agentState: state('needs_user'), issueId: 'iss_a' as IssueId } },
-  // The checkpoint overrides the row: it asks, the row does not.
+  // The checkpoint's turn state asks, the row does not: the row wins (POD-7682).
   {
     id: 's-checkpoint-asks',
     row: { agentState: state('working') },
     checkpoint: state('needs_user'),
   },
-  // The checkpoint overrides the row: the row asks, it does not.
+  // The row asks, the checkpoint's turn state does not: the row wins (POD-7682).
   {
     id: 's-checkpoint-done',
     row: { agentState: state('needs_user') },
     checkpoint: state('idle', 'done'),
-  },
-  // The runtime turn state overrides both.
-  {
-    id: 's-runtime-working',
-    row: { agentState: state('needs_user') },
-    checkpoint: state('errored'),
-    runtime: state('working'),
   },
   { id: 's-idle-question', row: { agentState: state('idle', 'question'), status: 'starting' } },
   { id: 's-offer', row: { lastInputAt: ago(3), issueId: 'iss_a' as IssueId }, offerAt: ago(2) },
@@ -254,17 +246,6 @@ async function plant(store: SessionStore): Promise<void> {
         lastTransitionId: 'snapshot-1',
       })
     }
-    if (planted.runtime) {
-      await store.events.saveRuntimeEventCheckpoint({
-        sessionId: id,
-        observerGeneration: 1,
-        cursor: { segmentId: 'rollout-1', components: { file: 42 } },
-        turnEpoch: 1,
-        closedTurnEpoch: null,
-        updatedAt: ago(1),
-        turnState: planted.runtime,
-      })
-    }
   }
 }
 
@@ -364,15 +345,15 @@ describe('collection rules over the server tables', () => {
     }
   }
 
-  it('reads asking from the checkpoint and the runtime state over the row, and drops a stale offer', async () => {
+  it("reads asking from the row's agent state, not a checkpoint's, and drops a stale offer", async () => {
     const asking = declaredRules().find((rule) => rule.id === 'session.asking')!
-    const want = ['s-checkpoint-asks', 's-idle-question', 's-offer', 's-row-asks']
+    const want = ['s-checkpoint-done', 's-idle-question', 's-offer', 's-row-asks']
     expect(jsAnswer('session', asking.where, {})).toEqual(want)
     expect(await sqlAnswer('session', asking.where, {})).toEqual(want)
   })
 
-  it('would answer differently if it read the row alone', async () => {
-    // The row's own agent state says the opposite for the three overridden sessions.
+  it("answers needs_user exactly as the row's own agent state says", async () => {
+    // Since POD-7682 no satellite overrides the row: the raw column gives the same sessions.
     const raw = storeSql(store)
     const phase =
       raw.engine === 'pg'
@@ -385,10 +366,6 @@ describe('collection rules over the server tables', () => {
     const rowOnly = await raw.all<{ id: SessionId }>(
       sql`SELECT ${sql.identifier(sessions.id.name)} AS id FROM ${sql.identifier(getTableName(sessions))} WHERE ${phase} = 'needs_user' AND ${sql.identifier(sessions.deletedAt.name)} IS NULL AND ${notArchived}`,
     )
-    expect(rowOnly.map((r) => r.id).sort()).toEqual([
-      's-checkpoint-done',
-      's-row-asks',
-      's-runtime-working',
-    ])
+    expect(rowOnly.map((r) => r.id).sort()).toEqual(['s-checkpoint-done', 's-row-asks'])
   })
 })

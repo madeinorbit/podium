@@ -28,22 +28,6 @@ afterEach(async () => {
 
 const at = '2026-10-16T12:00:00.000Z'
 
-function stateEvent(
-  seq: number,
-  change: Record<string, unknown>,
-  provenance: RuntimeEvent['provenance'] = 'live',
-): RuntimeEvent {
-  return {
-    t: 'state',
-    change,
-    at,
-    provenance,
-    cursor: { segmentId: 'runtime-segment', components: { seq } },
-    observerGeneration: 1,
-    turnEpoch: 1,
-  } as RuntimeEvent
-}
-
 async function runtimeSession(reg: SessionRegistry, store: SessionStore): Promise<SessionId> {
   // The host daemon double confirms process retirement, which hibernation waits for.
   await attachHostDaemon(reg)
@@ -83,19 +67,20 @@ describe('durable runtime turn state (POD-6160 D2h)', () => {
     const store = await openTestStore(file)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const sessionId = await runtimeSession(reg, store)
-    await send(reg, store, sessionId, stateEvent(1, { kind: 'session_started' }, 'bootstrap'))
+    // The daemon reports the whole state it folded (POD-7682); the server stores it as told.
     const waiting = {
       phase: 'needs_user',
       since: at,
       nativeSubagentCount: 0,
       workingMsTotal: 1_500,
-    }
-    await send(reg, store, sessionId, stateEvent(2, { kind: 'state_snapshot', state: waiting }))
+    } as const
+    await reg.gateway.routeDaemonFrame(store.hostMachine!.id, {
+      type: 'sessionAgentState',
+      deliveryId: 'turn-state-1',
+      sessionId,
+      state: waiting,
+    })
     expect((await reg.modules.sessions.sessionById(sessionId))?.agentState?.phase).toBe(
-      'needs_user',
-    )
-    // The checkpoint row carries what the session shows.
-    expect((await store.events.runtimeEventCheckpoint(sessionId))?.turnState?.phase).toBe(
       'needs_user',
     )
 

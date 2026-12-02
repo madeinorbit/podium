@@ -172,15 +172,8 @@ describe('the collection fetch reads one workspace (POD-7118)', () => {
         const expected = { a: false, b: false, [tag]: true }
         await store.sessions.upsertSession(scope, row(tag, 'needs_user'))
         await check(expected)
-        await store.events.saveRuntimeEventCheckpoint({
-          sessionId: id,
-          observerGeneration: 1,
-          cursor: { segmentId: 's', components: { file: 1 } },
-          turnEpoch: 1,
-          closedTurnEpoch: null,
-          updatedAt: '2026-11-17T10:00:00.000Z',
-          turnState: state('working'),
-        })
+        // The daemon reports the session working again (POD-7682: the row holds the value).
+        await store.sessions.upsertSession(scope, row(tag, 'working'))
         await check({ a: false, b: false })
         await store.sessions.setOffer(scope, id, {
           message: 'Ready',
