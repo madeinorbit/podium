@@ -63,6 +63,7 @@ import {
   dialEngineSocket,
   engineSocketRoot,
 } from './host'
+import { releaseTestReportStores, testSessionRecords } from '../fixtures/report-store.js'
 import { createSessionEngineScope } from '../session/engines.js'
 import { SERVER_GRACEFUL_EXIT_MS } from './server-teardown-budget'
 import {
@@ -445,6 +446,7 @@ afterAll(() => {
     if (value === undefined) delete process.env[key]
     else process.env[key] = value
   }
+  releaseTestReportStores()
   // Engines are killed by label before the roots go away (see the test).
   rmSync(root, { recursive: true, force: true })
   if (hostSockets) rmSync(hostSockets, { recursive: true, force: true })
@@ -518,11 +520,16 @@ describe('a real daemon restart re-adopts headless engines (POD-4433)', () => {
       gen1 = undefined
       await wait(1000)
 
-      // Generation 2: new objects, same dirs, same journals on disk.
+      // Generation 2: new objects, same dirs, the same daemon database (POD-7709).
       const durable = createDurableProcess()
       const noResources = () => undefined
       // The session layer's engine hold over the new generation's durable.
-      const sessionEngines = createSessionEngineScope(durable, { sessions: new SessionRegistry(), socketRoot: engineSocketRoot })
+      const records = testSessionRecords(join(root, 'state', 'runtime'))
+      const sessionEngines = createSessionEngineScope(durable, {
+        sessions: new SessionRegistry(),
+        socketRoot: engineSocketRoot,
+        records,
+      })
 
       // CODEX: the driver rebinds to the survivor — same pid — and the
       // in-flight turn completes on the adopted handle.
@@ -549,15 +556,7 @@ describe('a real daemon restart re-adopts headless engines (POD-4433)', () => {
       // The record the first generation's session layer wrote names the
       // listener adopt found — the session's address, not a family field.
       const codexJournal = JSON.parse(
-        readFileSync(
-          join(
-            root,
-            'state',
-            'codex-app-servers',
-            `${encodeURIComponent(codexBinding.sessionId)}.json`,
-          ),
-          'utf8',
-        ),
+        records.read('codex-app-servers', codexBinding.sessionId) ?? '{}',
       ) as { address?: string; clientAddress?: string }
       expect(codexJournal.address).toMatch(/^unix:\/\//)
       expect(codexJournal.clientAddress).toBeUndefined()

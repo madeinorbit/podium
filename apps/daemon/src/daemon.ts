@@ -18,6 +18,7 @@ import {
   openMachineCommandStore,
   openObservationCheckpointStore,
   openReportStore,
+  openSessionRecordStore,
   SESSION_AGENT_STATE,
   SESSION_ENDED,
   SESSION_OBSERVATION_CHECKPOINT,
@@ -261,6 +262,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     agentStateReports,
     observationCheckpoints: openObservationCheckpointStore(reportStore.db, reportStore),
     heldSessionStore: openHeldSessionStore(reportStore.db, reportStore),
+    sessionRecords: openSessionRecordStore(reportStore.db),
     sessionEndedReports,
     acknowledgeQueueDrainReport: (reportId) => {
       if (connection) connection.acknowledgeQueueDrainReport(reportId)

@@ -64,7 +64,7 @@ import { startFakeAppServer } from '../../../../packages/harness/src/driver/fami
 import { noDurableBackendRefusal } from '../durable-backend'
 import { driverSlotsOver } from './driver-slots.js'
 import { createSessionEngineScope, type EngineJournal, engineSocketFile } from './engines.js'
-import { createEngineJournal } from './journal.js'
+import { createEngineJournal, inMemorySessionRecords } from './journal.js'
 import { SessionRegistry } from './registry.js'
 
 /**
@@ -546,22 +546,17 @@ describe('the session layer mints, seals and removes the listener, and keeps the
   })
 
   it('reads the address a pre-POD-4611 record kept as the family field', () => {
-    const previous = process.env.PODIUM_STATE_DIR
-    process.env.PODIUM_STATE_DIR = root
-    try {
-      createEngineJournal<{ sessionId: SessionId; clientAddress: string }>({
-        namespace: 'legacy',
-      }).write({
-        sessionId: SESSION,
-        clientAddress: 'unix:///run/podium-test/legacy.sock',
-      })
-      const scope = createSessionEngineScope(undefined, { sessions: new SessionRegistry() })
-      expect(scope.ownerFor<{ sessionId: SessionId }>('legacy').recorded(SESSION)?.address).toBe(
-        'unix:///run/podium-test/legacy.sock',
-      )
-    } finally {
-      if (previous === undefined) delete process.env.PODIUM_STATE_DIR
-      else process.env.PODIUM_STATE_DIR = previous
-    }
+    const records = inMemorySessionRecords()
+    createEngineJournal<{ sessionId: SessionId; clientAddress: string }>({
+      namespace: 'legacy',
+      records,
+    }).write({
+      sessionId: SESSION,
+      clientAddress: 'unix:///run/podium-test/legacy.sock',
+    })
+    const scope = createSessionEngineScope(undefined, { sessions: new SessionRegistry(), records })
+    expect(scope.ownerFor<{ sessionId: SessionId }>('legacy').recorded(SESSION)?.address).toBe(
+      'unix:///run/podium-test/legacy.sock',
+    )
   })
 })

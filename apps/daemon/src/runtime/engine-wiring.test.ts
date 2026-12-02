@@ -2,7 +2,8 @@
  * ENGINE SUPERVISION WIRING (1.5).
  *
  * What stayed daemon-side when the engine hosts moved into the driver
- * families: the instance socket root, the file binding journals, and the
+ * families: the instance socket root, the binding journals (session records in
+ * the daemon database since POD-7709), and the
  * bind-fact gate. Harness-shaped values (argv stems, scope tokens) arrive
  * from the families' own facts; this file pins the supervisor's layout.
  */
@@ -20,6 +21,12 @@ import {
 import { asSessionId, type SessionId } from '@podium/model'
 import { unixSocketPathBytes, unixSocketPathFits } from '@podium/runtime/unix-socket'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { daemonDatabasePath, openSessionRecordStore, type ReportStore } from '../db'
+import {
+  closeTestReportStore,
+  releaseTestReportStores,
+  testReportStore,
+} from '../fixtures/report-store'
 import { engineSocketPath } from '../session/engines.js'
 import { runtimeDriverIdFor, sessionIsBehindContract } from './handlers'
 import { createEngineJournal, engineSocketRoot } from './host'
@@ -111,19 +118,36 @@ describe('the engine socket root and the Codex path budget', () => {
   })
 })
 
+/**
+ * A journal over the daemon database in `dir`. Each call closes the database the previous call
+ * opened and opens it again, which is the state a restarted daemon is in: nothing in memory.
+ */
+function restartingJournals(dir: () => string) {
+  let open: ReportStore | undefined
+  return {
+    journal<T extends { sessionId: SessionId }>() {
+      if (open) closeTestReportStore(open)
+      open = testReportStore(dir())
+      return createEngineJournal<T>({
+        namespace: 'opencode-servers',
+        records: openSessionRecordStore(open.db),
+      })
+    },
+    reset() {
+      open = undefined
+      releaseTestReportStores()
+    },
+  }
+}
+
 describe('the binding journal', () => {
   let dir: string
-  let previous: string | undefined
+  const journals = restartingJournals(() => dir)
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'podium-oc-journal-'))
-    previous = process.env.PODIUM_STATE_DIR
-    process.env.PODIUM_STATE_DIR = dir
   })
-  afterEach(() => {
-    if (previous === undefined) delete process.env.PODIUM_STATE_DIR
-    else process.env.PODIUM_STATE_DIR = previous
-  })
+  afterEach(() => journals.reset())
 
   const entry = {
     sessionId: SESSION,
@@ -137,24 +161,24 @@ describe('the binding journal', () => {
     turnEpoch: 3,
     bindingVersion: 1,
   }
-  const freshJournal = () => createEngineJournal<typeof entry>({ namespace: 'opencode-servers' })
+  const freshJournal = () => journals.journal<typeof entry>()
 
   it('round-trips what `adopt()` needs after a daemon restart', () => {
     freshJournal().write(entry)
-    // A FRESH journal — no cache — because that is the state a restarted daemon
-    // is actually in. Reading through the write-through cache would test
-    // nothing about survival.
+    // A FRESH journal on a reopened database, because that is the state a
+    // restarted daemon is actually in.
     const read = freshJournal().read(SESSION)
     expect(read).toEqual(entry)
   })
 
-  it('writes the file 0600, because it holds the secret', () => {
+  it('keeps the record in a 0600 database, because it holds the secret', () => {
     freshJournal().write(entry)
-    const path = join(dir, 'opencode-servers', `${encodeURIComponent(SESSION)}.json`)
     // The secret has to survive to make `adopt()` possible at all, so the file's
     // mode is part of the mechanism rather than hygiene.
-    expect(statSync(path).mode & 0o777).toBe(0o600)
-    expect(JSON.parse(readFileSync(path, 'utf8')).secret).toBe('the-per-session-secret')
+    expect(statSync(daemonDatabasePath(dir)).mode & 0o777).toBe(0o600)
+    expect(freshJournal().read(SESSION)?.secret).toBe('the-per-session-secret')
+    // No file of its own any more (POD-7709).
+    expect(existsSync(join(dir, 'opencode-servers'))).toBe(false)
   })
 
   it('clears on kill, so a dead session leaves no adoptable entry', () => {
@@ -393,36 +417,28 @@ const journalled = {
 
 describe('the reattach journal read', () => {
   let adoptDir: string
-  let adoptPrevious: string | undefined
+  const journals = restartingJournals(() => adoptDir)
   beforeEach(() => {
     adoptDir = mkdtempSync(join(tmpdir(), 'podium-oc-adopt-'))
-    adoptPrevious = process.env.PODIUM_STATE_DIR
-    process.env.PODIUM_STATE_DIR = adoptDir
   })
-  afterEach(() => {
-    if (adoptPrevious === undefined) delete process.env.PODIUM_STATE_DIR
-    else process.env.PODIUM_STATE_DIR = adoptPrevious
-  })
+  afterEach(() => journals.reset())
 
   it('THE JOURNAL ENTRY IS THE ANSWER to "was this session server-driven?"', () => {
     // The discriminator the reattach branch reads. It exists only because the
     // server driver's own launch wrote it, so its presence is a fact rather than
     // an inference — which is why the branch can be taken before anything else
     // in `handleReattach` runs.
-    const journal = createEngineJournal<typeof journalled>({ namespace: 'opencode-servers' })
+    const journal = journals.journal<typeof journalled>()
     expect(journal.read(SESSION)).toBeUndefined()
     journal.write(journalled)
-    expect(
-      createEngineJournal<typeof journalled>({ namespace: 'opencode-servers' }).read(SESSION)
-        ?.opencodeSessionId,
-    ).toBe('ses_survivor')
+    expect(journals.journal<typeof journalled>().read(SESSION)?.opencodeSessionId).toBe(
+      'ses_survivor',
+    )
   })
 
   it('carries everything adopt needs to be EXACT rather than hopeful', () => {
-    createEngineJournal<typeof journalled>({ namespace: 'opencode-servers' }).write(journalled)
-    const entry = createEngineJournal<typeof journalled>({ namespace: 'opencode-servers' }).read(
-      SESSION,
-    )
+    journals.journal<typeof journalled>().write(journalled)
+    const entry = journals.journal<typeof journalled>().read(SESSION)
     // The process key is what `adopt()` matches on — a prefix or a port would
     // rebind whatever inherited the socket.
     expect(entry?.process.key).toBe(opencodeScopeLabel(OC_FLAVOR, SESSION))
@@ -439,8 +455,6 @@ describe('the reattach journal read', () => {
   it('leaves a TERMINAL session alone — no entry, no branch', () => {
     // Every terminal session reaches the same code path. The branch must be
     // silent for them, or one journal read would divert the whole fleet.
-    expect(
-      createEngineJournal<typeof journalled>({ namespace: 'opencode-servers' }).read(SESSION),
-    ).toBeUndefined()
+    expect(journals.journal<typeof journalled>().read(SESSION)).toBeUndefined()
   })
 })

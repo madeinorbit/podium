@@ -48,6 +48,7 @@ import { stageRuntimeAttachment } from './attachment-staging'
 import { engineEnvBuilder, dialEngineSocket, engineSocketRoot } from './host'
 import { stubHarnessContext } from '../test-support/stub-harness-context'
 import { SERVER_GRACEFUL_EXIT_MS } from './server-teardown-budget'
+import { releaseTestReportStores, testSessionRecords } from '../fixtures/report-store.js'
 import { createSessionEngineScope, engineSocketFile } from '../session/engines.js'
 import { SessionRegistry } from '../session/registry.js'
 import { testEngineTerms, testSessionTerms } from '@podium/harness/driver/testing'
@@ -157,6 +158,7 @@ afterAll(() => {
     if (value === undefined) delete process.env[key]
     else process.env[key] = value
   }
+  releaseTestReportStores()
   rmSync(root, { recursive: true, force: true })
   if (hostSockets) rmSync(hostSockets, { recursive: true, force: true })
   if (xdgRuntime) rmSync(xdgRuntime, { recursive: true, force: true })
@@ -175,6 +177,8 @@ describe('a live codex engine whose listener file was removed (POD-4611)', () =>
     const sessionEngines = createSessionEngineScope(durable, {
       sessions: new SessionRegistry(),
       socketRoot: engineSocketRoot,
+      // The daemon database generation 1 writes its binding record to (POD-7709).
+      records: testSessionRecords(join(root, 'state', 'runtime')),
     })
     const errFd = openSync(join(root, 'gen1-stderr.txt'), 'w')
     let gen1: ChildProcess | undefined = spawn(

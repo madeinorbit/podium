@@ -3,8 +3,8 @@
  * harness-session-posture.md §4.2).
  *
  * The server states a session's posture once, in the spawn frame. The daemon
- * resolves it (absent means `DEFAULT_SESSION_POSTURE`) and records it here, a
- * small file per session under the daemon's state folder. A launch with no
+ * resolves it (absent means `DEFAULT_SESSION_POSTURE`) and records it here, one
+ * session record in the daemon database (POD-7709; a file per session before). A launch with no
  * frame in hand — a headless reattach, a client terminal attached to an
  * engine — runs on the recorded terms, so a resume or wake while the server
  * is unreachable keeps the posture the session started with.
@@ -19,19 +19,36 @@ import {
   type SessionPosture,
   SessionPostureSchema,
 } from '@podium/protocol'
-import { createEngineJournal } from './session/journal'
+import type { SessionRecordStore } from './db'
+import { createEngineJournal, inMemorySessionRecords } from './session/journal'
 
 interface SessionPostureEntry {
   sessionId: SessionId
   posture: SessionPosture
 }
 
-/** Where the records live: one JSON file per session under the state folder. */
+/** The records' namespace in the daemon database's session records. */
 export const SESSION_POSTURE_NAMESPACE = 'session-posture'
 
 let journal: ReturnType<typeof createEngineJournal<SessionPostureEntry>> | undefined
+
+/**
+ * Keep the records in `records`: the daemon database's session records, handed over once at
+ * daemon start (`host-runtime.ts`), before any session is launched. Until then, and in a process
+ * that never calls this (tests), the records live in this process's memory only.
+ */
+export function useSessionPostureRecords(records: SessionRecordStore): void {
+  journal = createEngineJournal<SessionPostureEntry>({
+    namespace: SESSION_POSTURE_NAMESPACE,
+    records,
+  })
+}
+
 function store() {
-  journal ??= createEngineJournal<SessionPostureEntry>({ namespace: SESSION_POSTURE_NAMESPACE })
+  journal ??= createEngineJournal<SessionPostureEntry>({
+    namespace: SESSION_POSTURE_NAMESPACE,
+    records: inMemorySessionRecords(),
+  })
   return journal
 }
 

@@ -13,7 +13,9 @@ import {
   type DaemonDatabase,
   openDaemonDatabaseAtStart,
   openReportStore,
+  openSessionRecordStore,
   type ReportStore,
+  type SessionRecordStore,
 } from '../db'
 
 let guard: InstanceGuardHandle | undefined
@@ -32,6 +34,14 @@ export function testReportStore(dir: string): ReportStore {
   const db = openDaemonDatabaseAtStart({ dir, guard: testInstanceGuard() })
   open.add(db)
   return openReportStore(db)
+}
+
+/**
+ * The session records (POD-7709) of a daemon database in `dir`, opened as {@link testReportStore}
+ * opens it: a test that restarts a daemon in another process opens the same `dir` there.
+ */
+export function testSessionRecords(dir: string): SessionRecordStore {
+  return openSessionRecordStore(testReportStore(dir).db)
 }
 
 /** Close the database behind `store`, as a daemon that stops does. */

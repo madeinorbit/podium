@@ -42,7 +42,7 @@ export interface AccessMarker {
   agentKind?: AgentKind
 }
 
-/** The durable marker store, one file per session under the state dir. */
+/** The durable marker store: one session record per session in the daemon database. */
 export interface MarkerJournal {
   read(sessionId: SessionId): AccessMarker | undefined
   write(entry: AccessMarker): void

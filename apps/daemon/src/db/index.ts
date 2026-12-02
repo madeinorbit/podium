@@ -68,6 +68,11 @@ export {
   type StoredReport,
 } from './reports'
 export {
+  openSessionRecordStore,
+  type SessionRecordInput,
+  type SessionRecordStore,
+} from './session-records'
+export {
   confirmDaemonSettings,
   type DaemonSettingId,
   type DaemonSettingRow,

@@ -38,6 +38,7 @@ import {
   dialEngineSocket,
   engineSocketRoot,
 } from '../runtime/host.js'
+import { testSessionRecords } from '../fixtures/report-store.js'
 import { createSessionEngineScope } from '../session/engines.js'
 import { SERVER_GRACEFUL_EXIT_MS } from '../runtime/server-teardown-budget.js'
 import {
@@ -56,7 +57,13 @@ const noResources = () => undefined
 const durable = createDurableProcess()
 // Gen1 launches through the session layer's engine hold, exactly as the
 // daemon wires it.
-const sessionEngines = createSessionEngineScope(durable, { sessions: new SessionRegistry(), socketRoot: engineSocketRoot })
+// The engine bindings go to the daemon database under the state folder, where generation 2
+// opens it again (POD-7709).
+const sessionEngines = createSessionEngineScope(durable, {
+  sessions: new SessionRegistry(),
+  socketRoot: engineSocketRoot,
+  records: testSessionRecords(`${root}/state/runtime`),
+})
 
 const ready = (engine: string, binding: unknown): void => {
   process.stdout.write(`READY ${engine} ${JSON.stringify(binding)}\n`)

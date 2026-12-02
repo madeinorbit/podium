@@ -8,7 +8,7 @@
  * server is unreachable.
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { testHarnessContext } from '@podium/harness/driver/testing'
@@ -16,19 +16,38 @@ import { asSessionId } from '@podium/model'
 import { DEFAULT_SESSION_POSTURE } from '@podium/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { sessionSpecForSpawn } from './control/session'
+import { openSessionRecordStore, type ReportStore } from './db'
+import {
+  closeTestReportStore,
+  releaseTestReportStores,
+  testReportStore,
+} from './fixtures/report-store'
 import {
   forgetSessionPosture,
   recordSessionPosture,
   SESSION_POSTURE_NAMESPACE,
+  spawnPosture,
   storedSessionPosture,
+  useSessionPostureRecords,
 } from './session-posture-store'
 
 let stateRoot: string
+let open: ReportStore | undefined
+/** Open the daemon database (again) and hand its session records over, as a daemon start does. */
+function startDaemon(): ReportStore {
+  if (open) closeTestReportStore(open)
+  open = testReportStore(join(stateRoot, 'runtime'))
+  useSessionPostureRecords(openSessionRecordStore(open.db))
+  return open
+}
 beforeEach(() => {
   stateRoot = mkdtempSync(join(tmpdir(), 'podium-posture-'))
   vi.stubEnv('PODIUM_STATE_DIR', stateRoot)
+  startDaemon()
 })
 afterEach(() => {
+  open = undefined
+  releaseTestReportStores()
   vi.unstubAllEnvs()
   rmSync(stateRoot, { recursive: true, force: true })
 })
@@ -73,14 +92,30 @@ describe('the recorded session posture', () => {
     expect(storedSessionPosture(id)).toEqual({ mode: { native: 'plan' } })
   })
 
-  it('survives the daemon: the record is a file under the state folder', () => {
+  it('survives the daemon: the record is a row of the daemon database, no file', () => {
     const id = asSessionId('s-on-disk')
     recordSessionPosture(id, { mode: 'supervised' })
-    const path = join(stateRoot, SESSION_POSTURE_NAMESPACE, `${encodeURIComponent(id)}.json`)
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
-      sessionId: id,
-      posture: { mode: 'supervised' },
-    })
+    startDaemon()
+    expect(storedSessionPosture(id)).toEqual({ mode: 'supervised' })
+    expect(existsSync(join(stateRoot, SESSION_POSTURE_NAMESPACE))).toBe(false)
+  })
+
+  it('a frameless launch after a daemon restart runs on the posture the spawn recorded', () => {
+    // The spawn path (`control/session.ts`): the frame's posture, resolved, then recorded.
+    const frame = spawnFrame('s-restarted', { posture: { mode: { native: 'plan' } } })
+    const spec = sessionSpecForSpawn(
+      frame,
+      { auth: 'unknown', role: 'interactive' },
+      testHarnessContext({ kind: 'claude-code' }),
+      stateRoot,
+    )
+    expect(spec.posture).not.toEqual(DEFAULT_SESSION_POSTURE)
+    recordSessionPosture(asSessionId('s-restarted'), spec.posture)
+    // The daemon restarts: nothing in memory, the database opened again.
+    startDaemon()
+    // A headless reattach or a client terminal has no frame: it reads the record.
+    expect(storedSessionPosture(asSessionId('s-restarted'))).toEqual(spawnPosture(frame))
+    expect(storedSessionPosture(asSessionId('s-restarted'))).toEqual({ mode: { native: 'plan' } })
   })
 
   it('is the default for a session with no record', () => {
@@ -89,9 +124,10 @@ describe('the recorded session posture', () => {
 
   it('is the default for a record that does not hold a posture', () => {
     const id = asSessionId('s-garbled')
-    mkdirSync(join(stateRoot, SESSION_POSTURE_NAMESPACE), { recursive: true })
-    writeFileSync(
-      join(stateRoot, SESSION_POSTURE_NAMESPACE, `${encodeURIComponent(id)}.json`),
+    const store = startDaemon()
+    openSessionRecordStore(store.db).write(
+      SESSION_POSTURE_NAMESPACE,
+      id,
       JSON.stringify({ sessionId: id, posture: { mode: 'yolo' } }),
     )
     expect(storedSessionPosture(id)).toEqual(DEFAULT_SESSION_POSTURE)
@@ -101,6 +137,8 @@ describe('the recorded session posture', () => {
     const id = asSessionId('s-retired')
     recordSessionPosture(id, { mode: 'supervised' })
     forgetSessionPosture(id)
+    expect(storedSessionPosture(id)).toEqual(DEFAULT_SESSION_POSTURE)
+    startDaemon()
     expect(storedSessionPosture(id)).toEqual(DEFAULT_SESSION_POSTURE)
   })
 })

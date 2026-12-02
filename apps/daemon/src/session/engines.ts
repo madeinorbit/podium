@@ -59,10 +59,11 @@ import {
   type SessionAccessStore,
   withLeadingArgs,
 } from '../control/access'
+import type { SessionRecordStore } from '../db'
 import { noDurableBackendRefusal } from '../durable-backend'
 import type { SessionInstallRecords } from '../session-installs'
 import { nodePrepareLaunchPorts, type PrepareLaunchPorts, prepareLaunch } from '../session-posture'
-import { createEngineJournal } from './journal.js'
+import { createEngineJournal, inMemorySessionRecords } from './journal.js'
 import type { SessionRegistry } from './registry.js'
 
 const log = createLogger('daemon:session-engines')
@@ -113,8 +114,12 @@ export interface SessionEngineScopeOptions {
    *  Absent = this scope cannot mint an address, and a request for one
    *  refuses loudly. */
   socketRoot?: () => string
-  /** The durable store per family namespace. Defaults to the state-dir
-   *  journal; tests hand an in-memory one. */
+  /** The daemon database's session records (POD-7709), where each family's
+   *  binding records live. Absent: records kept in this scope's memory only
+   *  (tests; nothing survives the process). */
+  records?: SessionRecordStore
+  /** The durable store per family namespace. Defaults to the journal on
+   *  {@link records}; tests hand their own. */
   journalFor?: (namespace: string) => EngineJournal<{ sessionId: SessionId }>
   /** Can this machine run podium-host? False = refuse every start with the
    *  one no-durable-host sentence terminal spawns use (POD-4617). Absent =
@@ -178,6 +183,7 @@ function toEngineAttachment(session: HostDurableAttachment): EngineAttachment {
  */
 export class SessionEngineScope implements EngineProcessOwner {
   private readonly journals = new Map<string, EngineJournal<{ sessionId: SessionId }>>()
+  private memoryRecords: SessionRecordStore | undefined
 
   constructor(
     private readonly durable: DurableProcess | undefined,
@@ -460,16 +466,26 @@ export class SessionEngineScope implements EngineProcessOwner {
     if (existing) return existing
     const journal =
       this.options.journalFor?.(namespace) ??
-      readingLegacyAddress(createEngineJournal<{ sessionId: SessionId }>({ namespace }))
+      readingLegacyAddress(
+        createEngineJournal<{ sessionId: SessionId }>({ namespace, records: this.records() }),
+      )
     this.journals.set(namespace, journal)
     return journal
+  }
+
+  /** The daemon database's session records, or this scope's memory when none was given. */
+  private records(): SessionRecordStore {
+    if (this.options.records) return this.options.records
+    this.memoryRecords ??= inMemorySessionRecords()
+    return this.memoryRecords
   }
 }
 
 /**
  * Records written before the session layer minted addresses carry the
  * listener as the family's own `clientAddress`. Normalised here, where the
- * value enters from disk, so a daemon upgraded under a live engine still
+ * value enters from the store (such a record may arrive through the import of
+ * the old record files, POD-7709), so a daemon upgraded under a live engine still
  * finds the address it adopts by.
  */
 function readingLegacyAddress(

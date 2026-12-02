@@ -225,6 +225,14 @@ releases is gone).
   (admitted, typing begun, its newest delivery outcome), so that after a restart it neither
   types a message twice nor loses its outcome. A record goes when the server confirms the
   message's final outcome.
+- **`session_records`: small records per session**: what the daemon needs to pick a running
+  agent engine up again after its own restart, the posture a session was started on, and the
+  marker that a session needs a credential (never the credential itself). A record is written
+  all or nothing; a kill of the daemon leaves the old record or the new one. Before this table
+  each record was a file `<state>/<namespace>/<session>.json`. The first start with the table
+  takes those files in, in one transaction, and then deletes them; a file that cannot be read is
+  counted in the log and deleted too. If the transaction fails (a full disk), the files stay for
+  the next start.
 - **`daemon_meta`**: the file's identity, and the marker `legacy_reports_imported` described
   next.
 
@@ -250,6 +258,11 @@ was waiting at the moment of the update. **Reports written since the update are 
 older daemon never sends them, and the server never hears of what they reported. The same holds
 for delivery records written since; for a message that was admitted before the update and typed
 after it, the older daemon finds no record of the typing and may type it again.
+The per-session record files are not restored either, because they were deleted when they were
+taken in. The older daemon cannot adopt an agent engine that was running across the update, so
+it starts that engine again. A frameless relaunch runs on the default posture. A session that
+ran on a Podium credential is not marked as waiting for one, so the older daemon may start its
+process on the machine's own login until the server sends the credential again.
 
 It is upgraded the way the server's database is:
 

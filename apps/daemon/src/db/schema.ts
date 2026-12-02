@@ -270,3 +270,28 @@ export const heldSessions = sqliteTable(
   // A recovery takes the most recently active first.
   (table) => [index('held_sessions_last_active').on(table.lastActiveAt)],
 )
+
+/**
+ * THE SESSION RECORDS (POD-7709): one small JSON record per namespace and session, written all
+ * or nothing. They were one file each under the daemon's state folder until POD-7709.
+ *
+ * - The engine bindings of the agent families (`claude-engines`, `opencode-servers`,
+ *   `opencode2-servers`, `codex-app-servers`, `grok-acp-servers`): what the daemon needs to adopt
+ *   a running engine again after its own restart.
+ * - `session-access`: the marker "this session needs a credential". Never the secret itself.
+ * - `session-posture`: the posture a session was started on, for a launch with no spawn frame.
+ *
+ * Only `session/journal.ts` (`createEngineJournal`) and the import of the old files write it.
+ */
+export const sessionRecords = sqliteTable(
+  'session_records',
+  {
+    namespace: text('namespace').notNull(),
+    sessionId: text('session_id').notNull(),
+    /** The record as JSON text. */
+    body: text('body').notNull(),
+    /** Milliseconds since the epoch of the last write of this row. */
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.namespace, table.sessionId] })],
+)

@@ -20,6 +20,7 @@ import {
 import { testEngineTerms, testSessionTerms } from '@podium/harness/driver/testing'
 import type { SessionId } from '@podium/model'
 import { createDurableProcess } from '@podium/process/durable'
+import { testSessionRecords } from '../fixtures/report-store.js'
 import { stageRuntimeAttachment } from '../runtime/attachment-staging.js'
 import { dialEngineSocket, engineEnvBuilder, engineSocketRoot } from '../runtime/host.js'
 import { SERVER_GRACEFUL_EXIT_MS } from '../runtime/server-teardown-budget.js'
@@ -36,6 +37,8 @@ const facts = codexEngineFacts(manifestFor('codex')!)
 const sessionEngines = createSessionEngineScope(createDurableProcess(), {
   sessions: new SessionRegistry(),
   socketRoot: engineSocketRoot,
+  // The binding record goes to the daemon database the test reads it from (POD-7709).
+  records: testSessionRecords(join(process.env.PODIUM_STATE_DIR as string, 'runtime')),
 })
 const host = createCodexEngineHost({
   facts,

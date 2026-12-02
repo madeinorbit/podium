@@ -155,7 +155,7 @@ import {
   restartAfterGrant,
 } from './convergence'
 import type { DaemonOptions } from './daemon-options'
-import type { HeldSessionStore, ObservationCheckpointStore } from './db'
+import type { HeldSessionStore, ObservationCheckpointStore, SessionRecordStore } from './db'
 import { createDiscoveryLoop, DEFAULT_DISCOVERY_SCAN_INTERVAL_MS } from './discovery-loop'
 import { noDurableBackendDiagnostic, selectDurableBackend } from './durable-backend'
 import { createFrameGuard, type FrameGuard } from './frame-guards'
@@ -217,7 +217,8 @@ import {
 import { createSessionClientScope } from './session/clients.js'
 import { driverSlotsOver } from './session/driver-slots.js'
 import { createSessionEngineScope } from './session/engines.js'
-import { createEngineJournal } from './session/journal.js'
+import { createEngineJournal, inMemorySessionRecords } from './session/journal.js'
+import { importLegacySessionRecordFiles } from './session/legacy-record-files.js'
 import { SessionRegistry } from './session/registry.js'
 import { SessionBinding } from './session-binding'
 import {
@@ -229,7 +230,7 @@ import {
 import { dropInstallsOfLostSessions, ledgerSessionInstalls } from './session-installs'
 import { createSessionObservers } from './session-observers'
 import { launchFoldersFor, podiumGrantsFor } from './session-posture'
-import { storedSessionPosture } from './session-posture-store'
+import { storedSessionPosture, useSessionPostureRecords } from './session-posture-store'
 import { sessionModelSize, terminalScreenFor, trackSessionOutput } from './session-screens'
 import { sweepUploads, UPLOADS_GC_INTERVAL_MS } from './session-uploads'
 import { ShippingExecutionPlane } from './shipping/executor'
@@ -413,6 +414,11 @@ export async function createDaemonHostRuntime(args: {
   observationCheckpoints?: ObservationCheckpointStore
   /** The sessions this daemon holds and the sender of their end reports (POD-7684). */
   heldSessionStore?: HeldSessionStore
+  /**
+   * The daemon database's session records (POD-7709): the engine bindings, the credential
+   * markers and the postures. Absent (tests): kept in this process's memory only.
+   */
+  sessionRecords?: SessionRecordStore
   sessionEndedReports?: AgentStateReports
 }): Promise<DaemonHostRuntime> {
   if (process.env.PODIUM_REHEARSAL === '1')
@@ -1259,13 +1265,22 @@ export async function createDaemonHostRuntime(args: {
     read: (roots) => readMemoryBreakdown(ctx, roots),
     onError: (err) => log.warn('process topic sample failed', { err }),
   })
+  // THE SESSION RECORDS (POD-7709): engine bindings, credential markers and postures, in the
+  // daemon database. The files of a daemon before the update are taken in first, before any
+  // record is read, so a session running across the update is still adopted.
+  const sessionRecords = args.sessionRecords ?? inMemorySessionRecords()
+  if (args.sessionRecords) importLegacySessionRecordFiles(args.sessionRecords, stateDir())
+  useSessionPostureRecords(sessionRecords)
   const ctx: DaemonContext = {
     send,
     topicWatches,
     ...(args.machineSettings ? { machineSettings: args.machineSettings } : {}),
-    // Secrets in memory; only "this session needs a credential" on disk.
+    // Secrets in memory; only "this session needs a credential" in the session records.
     access: new SessionAccessStore({
-      markers: createEngineJournal<AccessMarker>({ namespace: 'session-access' }),
+      markers: createEngineJournal<AccessMarker>({
+        namespace: 'session-access',
+        records: sessionRecords,
+      }),
       // A recovery's process start waits for the credential (POD-7684): the list says so.
       onAwaiting: (sessionId) => heldSessions?.awaitingAccess(sessionId),
     }),
@@ -1557,6 +1572,7 @@ export async function createDaemonHostRuntime(args: {
   )
   const sessionEngines = createSessionEngineScope(engineDurable, {
     sessions: ctx.sessions,
+    records: sessionRecords,
     socketRoot: engineSocketRoot,
     access: ctx.access,
     // Engines never follow the terminal `--backend`, so an explicit `none`
