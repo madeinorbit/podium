@@ -7,7 +7,7 @@ import {
   type SessionId,
 } from '@podium/model'
 import type { DaemonPtyOutputBatch, LiveServerMessage, MachinePrincipal } from '@podium/protocol'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import type { ControlMessage, MachineReportBody } from '@podium/protocol/daemon'
 import type { AutoContinueController } from '../../auto-continue'
 import type { BrowserOpenGateway } from '../../gateway/browser-open'
 import type { SessionsDaemonFrame } from '../../gateway/daemon-frame-routing'
@@ -55,7 +55,6 @@ export interface SessionDaemonLifecyclePorts {
   sessions: Map<SessionId, Session>
   /** Ownership and admission of parked runtime events do not restore a runtime. */
   readSession?(sessionId: SessionId): Promise<Pick<Session, 'machineId' | 'status'> | undefined>
-  withSession?<T>(sessionId: SessionId, fn: () => Promise<T>): Promise<T>
   /** Sessions read by a durable key, parked ones from the database (POD-6160). */
   records?: Pick<SessionRecordReads, 'withResume'>
   bus: EventBus
@@ -150,6 +149,12 @@ export interface SessionDaemonLifecyclePorts {
   }
 }
 
+/**
+ * What follows a machine report's writes once the report batch committed (POD-7725): the
+ * broadcasts, events and reactions. Never run for a report whose writes rolled back.
+ */
+export type ReportAfterCommit = () => Promise<void>
+
 /** Equal agent states, as JSON carries them: a second delivery of one report. */
 function sameAgentState(a: AgentRuntimeState | undefined, b: AgentRuntimeState): boolean {
   return (
@@ -234,6 +239,14 @@ export class SessionDaemonLifecycle {
   private async handleAgentExit(
     msg: Extract<SessionsDaemonFrame, { type: 'agentExit' }>,
   ): Promise<void> {
+    const after = await this.writeAgentExit(msg)
+    await after?.()
+  }
+
+  /** {@link handleAgentExit}'s writes; the returned step is what follows their commit. */
+  private async writeAgentExit(
+    msg: Extract<SessionsDaemonFrame, { type: 'agentExit' }>,
+  ): Promise<ReportAfterCommit | undefined> {
     const before = this.sessions.get(msg.sessionId)
     const lease = await this.store.observationCheckpoints.get(msg.sessionId)
     // A replacement reuses the Podium session id but owns a newer runtime
@@ -245,7 +258,7 @@ export class SessionDaemonLifecycle {
       msg.observerGeneration !== undefined &&
       (!lease || msg.observerGeneration !== lease.observationGeneration)
     ) {
-      return
+      return undefined
     }
     // Older terminal/daemon frames have no generation. Preserve their
     // pre-bind duplicate guard; an already-exited row is inert either way.
@@ -253,7 +266,7 @@ export class SessionDaemonLifecycle {
       (msg.observerGeneration === undefined && this.unfencedExitsAwaitingBind.has(msg.sessionId)) ||
       before?.status === 'exited'
     ) {
-      return
+      return undefined
     }
     this.autoContinue.onSessionGone(msg.sessionId)
     // The row and drafts stay available for resurrection and chat.
@@ -266,6 +279,13 @@ export class SessionDaemonLifecycle {
     // still happen where the durable write happens, which is the point at which
     // the death is a fact.
     if (s) await this.write(s, (draft) => s.onExit(msg.code, draft))
+    return async () => await this.afterAgentExit(msg, s)
+  }
+
+  private async afterAgentExit(
+    msg: Extract<SessionsDaemonFrame, { type: 'agentExit' }>,
+    s: Session | undefined,
+  ): Promise<void> {
     this.broadcastSessions()
     // The assistant digest remains a legacy consumer in this vertical slice.
     await this.ports.onSessionActivity(msg.sessionId)
@@ -428,6 +448,15 @@ export class SessionDaemonLifecycle {
 
   /** A start failed: nothing runs. From `spawnError`, or a held session's end (POD-7684). */
   private async applySpawnFailed(sessionId: SessionId, message: string): Promise<void> {
+    const after = await this.writeSpawnFailed(sessionId, message)
+    await after()
+  }
+
+  /** {@link applySpawnFailed}'s writes; the returned step is what follows their commit. */
+  private async writeSpawnFailed(
+    sessionId: SessionId,
+    message: string,
+  ): Promise<ReportAfterCommit> {
     // No bind will arrive for this attempt. Retire the legacy pre-bind
     // duplicate guard so a later explicitly authorized retry starts with
     // clean lifecycle accounting; fenced Grok exits remain distinguishable
@@ -435,10 +464,12 @@ export class SessionDaemonLifecycle {
     this.unfencedExitsAwaitingBind.delete(sessionId)
     const s = this.sessions.get(sessionId)
     if (s) await this.write(s, (draft) => s.markSpawnError(message, draft))
-    this.broadcastSessions()
-    // markSpawnError sets status 'exited' — notify lock auto-release etc.
-    // like any other real death.
-    if (s) await this.emitSessionExited(s.sessionId, -1, s.spawnedBy)
+    return async () => {
+      this.broadcastSessions()
+      // markSpawnError sets status 'exited' — notify lock auto-release etc.
+      // like any other real death.
+      if (s) await this.emitSessionExited(s.sessionId, -1, s.spawnedBy)
+    }
   }
 
   /**
@@ -447,7 +478,17 @@ export class SessionDaemonLifecycle {
    * row ends with `reason` as its diagnosis; one already exited is left as it is.
    */
   async applyRecoveryFailed(sessionId: SessionId, reason: string): Promise<void> {
+    const after = await this.writeRecoveryFailed(sessionId, reason)
+    await after()
+  }
+
+  /** {@link applyRecoveryFailed}'s writes; the returned step is what follows their commit. */
+  private async writeRecoveryFailed(
+    sessionId: SessionId,
+    reason: string,
+  ): Promise<ReportAfterCommit> {
     const s = this.sessions.get(sessionId)
+    let ended = false
     if (s && s.status !== 'exited') {
       this.autoContinue.onSessionGone(s.sessionId) // cancel any armed retry promptly, not at the next backoff tick
       // Admission can fail even when a durable process survived. Preserve
@@ -456,134 +497,86 @@ export class SessionDaemonLifecycle {
         s.onExit(-1, draft)
         draft.spawnFailure = reason.trim().slice(0, 2000) || 'unknown reattach failure'
       })
+      ended = true
+    }
+    return async () => {
       // Real death — notify lock auto-release etc.. onExit keeps a
-      // hibernated row 'hibernated'; only a genuine exit fires. (Fresh
-      // lookup: the narrowed `s.status` above would defeat the compare.)
-      if (this.sessions.get(sessionId)?.status === 'exited') {
+      // hibernated row 'hibernated'; only a genuine exit fires.
+      if (s && ended && this.sessions.get(sessionId)?.status === 'exited') {
         await this.emitSessionExited(s.sessionId, -1, s.spawnedBy)
       }
+      // A queued send may have committed just before the server died, losing
+      // only its in-memory wake event. Once the durable host confirms this
+      // process is gone, reconstruct that wake from the durable queue.
+      await this.inbox.reconcileQueuedWake(sessionId)
+      this.broadcastSessions()
     }
-    // A queued send may have committed just before the server died, losing
-    // only its in-memory wake event. Once the durable host confirms this
-    // process is gone, reconstruct that wake from the durable queue.
-    await this.inbox.reconcileQueuedWake(sessionId)
-    this.broadcastSessions()
   }
 
   /**
-   * A DAEMON REPORT'S SESSION, FROM ITS ROW (POD-7697). The server keeps nothing about a session
-   * in memory that its row does not hold: a report can reach a process that has never loaded the
-   * session (the daemon moved to it and flushes its reports before the held list is applied).
-   * When the row is this machine's and its session starting or live, the report is applied with
-   * the session made resident from the database, and held so until it is done. Any other report
-   * is judged without loading anything: a late one for a parked session stays cheap (POD-4992).
+   * A HELD SESSION ENDED (POD-7684; ADR 15 D5): the daemon's machine report of an exit, a failed
+   * start or a failed recovery (POD-7725). Its writes run in the report batch's transaction and
+   * the returned step after its commit; every arm is idempotent. The report carries the exit for
+   * the runtime stream as well: a `process exited` event no longer ends the row. The mechanism has
+   * checked that the session is this machine's.
    */
-  private async withReportedSession(
+  async reportSessionEnded(
     machineId: MachineId,
-    sessionId: SessionId,
-    apply: () => Promise<void>,
-  ): Promise<void> {
-    if (this.sessions.has(sessionId) || !this.ports.withSession || !this.ports.readSession) {
-      await apply()
-      return
+    report: MachineReportBody<'sessionEnded'>,
+  ): Promise<ReportAfterCommit | undefined> {
+    const sessionId = report.sessionId as SessionId
+    const s = this.sessions.get(sessionId)
+    // Another machine's report says nothing about this row.
+    if (!s || s.machineId !== machineId) return undefined
+    switch (report.end.kind) {
+      case 'exited':
+        // The daemon's generation is the authority (D2): the lease copy follows it first, so
+        // the exit of the process it names is not taken for a stale one.
+        if (report.observerGeneration !== undefined) {
+          await this.store.observationCheckpoints.raiseGenerations([
+            { sessionId, observationGeneration: report.observerGeneration },
+          ])
+        }
+        return await this.writeAgentExit({
+          type: 'agentExit',
+          sessionId,
+          code: report.end.code,
+          ...(report.observerGeneration !== undefined
+            ? { observerGeneration: report.observerGeneration }
+            : {}),
+        })
+      case 'start-failed':
+        return await this.writeSpawnFailed(sessionId, report.end.message)
+      case 'recovery-failed':
+        return await this.writeRecoveryFailed(sessionId, report.end.reason)
     }
-    const row = await this.ports.readSession(sessionId)
-    if (row?.machineId === machineId && (row.status === 'starting' || row.status === 'live'))
-      await this.ports.withSession(sessionId, apply)
-    else await apply()
   }
 
   /**
-   * A HELD SESSION ENDED (POD-7684; ADR 15 D5): the daemon's durable report of an exit, a failed
-   * start or a failed recovery. Applied like the frame it replaces, then confirmed, so the daemon
-   * removes its copy; a failure before the confirmation leaves the report on the daemon, which
-   * sends it again, and every arm is idempotent. The report carries the exit for the runtime
-   * stream as well: a `process exited` event no longer ends the row.
-   */
-  private async storeSessionEnded(
-    machineId: MachineId,
-    msg: Extract<SessionsDaemonFrame, { type: 'sessionEnded' }>,
-  ): Promise<void> {
-    const apply = async (): Promise<void> => {
-      const s = this.sessions.get(msg.sessionId)
-      // Another machine's report says nothing about this row: confirmed, and dropped.
-      if (!s || s.machineId !== machineId) return
-      switch (msg.end.kind) {
-        case 'exited':
-          // The daemon's generation is the authority (D2): the lease copy follows it first, so
-          // the exit of the process it names is not taken for a stale one.
-          if (msg.observerGeneration !== undefined) {
-            await this.store.observationCheckpoints.raiseGenerations([
-              { sessionId: msg.sessionId, observationGeneration: msg.observerGeneration },
-            ])
-          }
-          await this.handleAgentExit({
-            type: 'agentExit',
-            sessionId: msg.sessionId,
-            code: msg.end.code,
-            ...(msg.observerGeneration !== undefined
-              ? { observerGeneration: msg.observerGeneration }
-              : {}),
-          })
-          return
-        case 'start-failed':
-          await this.applySpawnFailed(msg.sessionId, msg.end.message)
-          return
-        case 'recovery-failed':
-          await this.applyRecoveryFailed(msg.sessionId, msg.end.reason)
-          return
-      }
-    }
-    if (this.ports.withSession) await this.ports.withSession(msg.sessionId, apply)
-    else await apply()
-    this.toMachine(machineId, {
-      type: 'daemonReportConfirmed',
-      deliveryId: msg.deliveryId,
-      reportType: 'sessionEnded',
-    })
-  }
-
-  /**
-   * THE AGENT STATE A DAEMON REPORTS (POD-7682; ADR 15 D2, D6). The daemon owns each session's
-   * agent state and reports the whole value; the server stores it and runs the reactions that
-   * concern people. Nothing here reduces, adds up or reorders: the daemon sends its values in
-   * order, and a second delivery of one is an equal state.
+   * THE AGENT STATE A DAEMON REPORTS (POD-7682; ADR 15 D2, D6), a machine report (POD-7725). The
+   * daemon owns each session's agent state and reports the whole value; the server stores it and
+   * runs the reactions that concern people. Nothing here reduces, adds up or reorders: the daemon
+   * sends its values in order, and a second delivery of one is an equal state.
    *
-   * - A report for a session that does not exist, belongs to another machine, or is not
-   *   `starting` or `live` is confirmed and dropped.
-   * - A state equal to the stored one is confirmed and changes nothing.
-   * - Otherwise one transaction stores the state, its working time total and the recency; then
-   *   the reactions run once ({@link agentStateReactions}) and the report is confirmed.
-   *
-   * A failure before the confirmation leaves the report on the daemon, which sends it again.
+   * - A report for a session that is not `starting` or `live` is dropped (the mechanism refused
+   *   one for a session that does not exist or is another machine's).
+   * - A state equal to the stored one changes nothing.
+   * - Otherwise the state, its working time total and the recency are written in the report
+   *   batch's transaction; after its commit the reactions run once ({@link agentStateReactions}).
    */
-  private async storeAgentState(
+  async reportAgentState(
     machineId: MachineId,
-    msg: Extract<SessionsDaemonFrame, { type: 'sessionAgentState' }>,
-  ): Promise<void> {
-    await this.withReportedSession(machineId, msg.sessionId, () =>
-      this.applyAgentState(machineId, msg),
-    )
-  }
-
-  private async applyAgentState(
-    machineId: MachineId,
-    msg: Extract<SessionsDaemonFrame, { type: 'sessionAgentState' }>,
-  ): Promise<void> {
-    const confirm = (): void =>
-      this.toMachine(machineId, {
-        type: 'daemonReportConfirmed',
-        deliveryId: msg.deliveryId,
-        reportType: 'sessionAgentState',
-      })
-    const session = this.sessions.get(msg.sessionId)
+    report: MachineReportBody<'sessionAgentState'>,
+  ): Promise<ReportAfterCommit | undefined> {
+    const sessionId = report.sessionId as SessionId
+    const session = this.sessions.get(sessionId)
     if (
       !session ||
       session.machineId !== machineId ||
       !['starting', 'live'].includes(session.status)
     ) {
       log.info('agent state report dropped', {
-        sessionId: msg.sessionId,
+        sessionId,
         machineId,
         reason: !session
           ? 'unknown-session'
@@ -592,22 +585,19 @@ export class SessionDaemonLifecycle {
             : 'not-running',
         ...(session ? { status: session.status } : {}),
       })
-      confirm()
-      return
+      return undefined
     }
     const prev = session.agentState
-    if (sameAgentState(prev, msg.state)) {
-      confirm()
-      return
-    }
+    const next = report.state as AgentRuntimeState
+    if (sameAgentState(prev, next)) return undefined
     // Bound to the offer and input evidence present at ingress: a later offer must not be
     // consumed by this earlier state when the writes below resume.
     const offer = session.offer
     const retireOffer =
       offer !== undefined &&
       prev?.phase !== 'working' &&
-      msg.state.phase === 'working' &&
-      Date.parse(msg.state.since) > Date.parse(offer.createdAt) &&
+      next.phase === 'working' &&
+      Date.parse(next.since) > Date.parse(offer.createdAt) &&
       session.terminal.lastUserInputAtMs > Date.parse(offer.createdAt)
     // The status is judged again on the draft, inside this session's write turn: a stop that took
     // the turn first has parked the session, and a state reported for its old process must not
@@ -615,31 +605,28 @@ export class SessionDaemonLifecycle {
     let stored = false
     await this.write(session, (draft) => {
       if (draft.status !== 'starting' && draft.status !== 'live') return
-      session.storeAgentState(msg.state, draft)
+      session.storeAgentState(next, draft)
       stored = true
     })
     if (!stored) {
       log.info('agent state report dropped', {
-        sessionId: msg.sessionId,
+        sessionId,
         machineId,
         reason: 'stopped-before-write',
       })
-      confirm()
-      return
+      return undefined
     }
-    this.broadcastSessions()
-    // Replayed history is stored and causes nothing (the observation path's snapshot rule).
-    if (msg.replayed === true) {
-      confirm()
-      return
+    return async () => {
+      this.broadcastSessions()
+      // Replayed history is stored and causes nothing (the observation path's snapshot rule).
+      if (report.replayed === true) return
+      await this.agentStateReactions(
+        session,
+        prev,
+        next,
+        retireOffer ? offer?.createdAt : undefined,
+      )
     }
-    await this.agentStateReactions(
-      session,
-      prev,
-      msg.state,
-      retireOffer ? offer?.createdAt : undefined,
-    )
-    confirm()
   }
 
   /**
@@ -703,26 +690,11 @@ export class SessionDaemonLifecycle {
    * older or absent, and `terminalCandidateFacts` finds no proof in it: the result is "nothing
    * to hibernate", never a proof the daemon's own checkpoint does not support.
    */
-  private async storeObservationCheckpoint(
+  async reportObservationCheckpoint(
     machineId: MachineId,
-    msg: Extract<SessionsDaemonFrame, { type: 'sessionObservationCheckpoint' }>,
-  ): Promise<void> {
-    await this.withReportedSession(machineId, msg.sessionId, () =>
-      this.applyObservationCheckpoint(machineId, msg),
-    )
-  }
-
-  private async applyObservationCheckpoint(
-    machineId: MachineId,
-    msg: Extract<SessionsDaemonFrame, { type: 'sessionObservationCheckpoint' }>,
-  ): Promise<void> {
-    const confirm = (): void =>
-      this.toMachine(machineId, {
-        type: 'daemonReportConfirmed',
-        deliveryId: msg.deliveryId,
-        reportType: 'sessionObservationCheckpoint',
-      })
-    const session = this.sessions.get(msg.sessionId)
+    msg: MachineReportBody<'sessionObservationCheckpoint'>,
+  ): Promise<undefined> {
+    const session = this.sessions.get(msg.sessionId as SessionId)
     if (
       !session ||
       session.machineId !== machineId ||
@@ -737,8 +709,7 @@ export class SessionDaemonLifecycle {
             ? 'other-machine'
             : 'not-running',
       })
-      confirm()
-      return
+      return undefined
     }
     const lease = await this.store.observationCheckpoints.get(msg.sessionId)
     const checkpoint = msg.checkpoint
@@ -763,8 +734,7 @@ export class SessionDaemonLifecycle {
             }
           : {}),
       })
-      confirm()
-      return
+      return undefined
     }
     if (msg.outcome === 'checkpoint_replayed') {
       // A replacement observer replayed the stored checkpoint exactly: the terminal fence
@@ -780,8 +750,7 @@ export class SessionDaemonLifecycle {
           )
         }
       }
-      confirm()
-      return
+      return undefined
     }
     // THE CHECKPOINT LANDS ON THE DRAFT [POD-3330], and the candidate facts below are derived
     // from that same draft, as the hibernate path re-derives and compares them byte for byte.
@@ -814,7 +783,7 @@ export class SessionDaemonLifecycle {
         }
       }
     })
-    confirm()
+    return undefined
   }
 
   /**
@@ -825,26 +794,11 @@ export class SessionDaemonLifecycle {
    * lease copy. When it refuses, nothing changes: the refusal is logged with both session ids
    * and the report is confirmed, since sending it again cannot change the answer.
    */
-  private async applyProviderRebound(
+  async reportProviderRebound(
     machineId: MachineId,
-    msg: Extract<SessionsDaemonFrame, { type: 'sessionProviderRebound' }>,
-  ): Promise<void> {
-    await this.withReportedSession(machineId, msg.sessionId, () =>
-      this.applyProviderReboundHeld(machineId, msg),
-    )
-  }
-
-  private async applyProviderReboundHeld(
-    machineId: MachineId,
-    msg: Extract<SessionsDaemonFrame, { type: 'sessionProviderRebound' }>,
-  ): Promise<void> {
-    const confirm = (): void =>
-      this.toMachine(machineId, {
-        type: 'daemonReportConfirmed',
-        deliveryId: msg.deliveryId,
-        reportType: 'sessionProviderRebound',
-      })
-    const refuse = (reason: string, extra: Record<string, unknown> = {}): void => {
+    msg: MachineReportBody<'sessionProviderRebound'>,
+  ): Promise<ReportAfterCommit | undefined> {
+    const refuse = (reason: string, extra: Record<string, unknown> = {}): undefined => {
       log.warn('provider rebound refused', {
         sessionId: msg.sessionId,
         machineId,
@@ -852,9 +806,9 @@ export class SessionDaemonLifecycle {
         nextProviderSessionId: msg.nextProviderSessionId,
         ...extra,
       })
-      confirm()
+      return undefined
     }
-    const session = this.sessions.get(msg.sessionId)
+    const session = this.sessions.get(msg.sessionId as SessionId)
     if (!session || session.machineId !== machineId) return refuse('unknown-session')
     if (!['starting', 'live'].includes(session.status)) return refuse('not-running')
     const lease = await this.store.observationCheckpoints.get(msg.sessionId)
@@ -929,8 +883,8 @@ export class SessionDaemonLifecycle {
         leaseBindingVersion: outcome.lease.bindingVersion,
       })
     }
-    if (outcome.disposition === 'advanced') this.broadcastSessions()
-    confirm()
+    if (outcome.disposition !== 'advanced') return undefined
+    return async () => this.broadcastSessions()
   }
 
   handleOutput(principal: MachinePrincipal, batch: DaemonPtyOutputBatch): void {
@@ -1073,20 +1027,8 @@ export class SessionDaemonLifecycle {
         await this.ports.onSessionsHeld(principal, msg)
         break
       }
-      case 'sessionEnded': {
-        await this.storeSessionEnded(machineId, msg)
-        break
-      }
       case 'reattachFailed': {
         await this.applyRecoveryFailed(msg.sessionId, msg.reason)
-        break
-      }
-      case 'sessionObservationCheckpoint': {
-        await this.storeObservationCheckpoint(machineId, msg)
-        break
-      }
-      case 'sessionProviderRebound': {
-        await this.applyProviderRebound(machineId, msg)
         break
       }
       case 'agentObserverLiveConfirmation': {
@@ -1113,10 +1055,6 @@ export class SessionDaemonLifecycle {
           msg.livePollSequence,
           msg.confirmedAt,
         )
-        break
-      }
-      case 'sessionAgentState': {
-        await this.storeAgentState(machineId, msg)
         break
       }
       case 'runtimeInteractionAsked': {

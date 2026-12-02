@@ -1352,7 +1352,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         ? { machineId: row.machineId, status: row.status as Session['status'] }
         : undefined
     },
-    withSession: (sessionId, fn) => bag.residency.withSession(sessionId, 'runtime.exit', fn),
     writer: bag.deps.writers.daemon,
     records: bag.records,
     initializeRuntimeMetadata,

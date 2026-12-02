@@ -36,6 +36,7 @@ export const DAEMON_PORT_IDS = [
   'topics',
   'machineSettings',
   'machineCommands',
+  'machineReports',
 ] as const
 export type DaemonPortId = (typeof DAEMON_PORT_IDS)[number]
 
@@ -58,13 +59,8 @@ export const DAEMON_FRAME_PORTS = {
   sessionKillResult: ['sessions'],
   // The sessions a daemon holds and the durable end of one (POD-7684).
   machineSessionsHeld: ['sessions'],
-  sessionEnded: ['sessions'],
   transcriptDelta: ['sessions'],
   title: ['sessions'],
-  // The agent state the daemon owns, its observer checkpoint and provider rebinds (POD-7682).
-  sessionAgentState: ['sessions'],
-  sessionObservationCheckpoint: ['sessions'],
-  sessionProviderRebound: ['sessions'],
   agentColor: ['sessions'],
   agentModel: ['sessions'],
   agentMode: ['sessions'],
@@ -206,8 +202,9 @@ export const DAEMON_FRAME_PORTS = {
   machineSettingsHeld: ['machineSettings'],
   // ---- machine commands (POD-7688): the daemon's mark and its command reports ----
   machineCommandsReceived: ['machineCommands'],
-  machineCommandStarted: ['machineCommands'],
-  machineCommandResult: ['machineCommands'],
+  // ---- machine reports (POD-7725): every report a machine makes, and its handshake ----
+  machineReportsState: ['machineReports'],
+  machineReports: ['machineReports'],
 } as const satisfies Record<DaemonMessage['type'], readonly [DaemonPortId, ...DaemonPortId[]]>
 
 /** The session-owned subset, as a type — the sessions port's frame argument. */
@@ -295,8 +292,10 @@ export const MACHINE_SCOPE_CARRIER = {
   // A command is read and written only under the AUTHENTICATED machine: a mark or a report
   // never names its machine, so one machine cannot move another's commands.
   machineCommandsReceived: 'principal',
-  machineCommandStarted: 'principal',
-  machineCommandResult: 'principal',
+  // A machine report is filed under the AUTHENTICATED machine (POD-7725): a batch never names
+  // its machine, and a session report is checked against it.
+  machineReportsState: 'principal',
+  machineReports: 'principal',
 } as const satisfies Partial<Record<DaemonMessage['type'], 'principal' | 'request-correlated'>>
 
 export type MachineAdjacentFrameType = keyof typeof MACHINE_SCOPE_CARRIER

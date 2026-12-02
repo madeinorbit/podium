@@ -1,0 +1,85 @@
+/**
+ * EVERY KIND OF MACHINE REPORT THIS SERVER SAVES (POD-7725), one definition per kind of the
+ * shared list (`MACHINE_REPORT_KINDS` in the protocol). Each applies through the feature that
+ * owns the record; the mechanism (`service.ts`) does everything else.
+ */
+import { MACHINE_REPORT_KINDS, type MachineReportKindSpec } from '@podium/protocol/daemon'
+import type { MachineCommandService } from '../machine-commands/service'
+import type { ReportAfterCommit } from '../sessions/daemon-lifecycle'
+import type { SessionMachineReports } from '../sessions/lifecycle'
+import {
+  createReportKindRegistry,
+  defineReportKind,
+  type ReportKindDefinition,
+  type ReportKindRegistry,
+} from './registry'
+
+/** The features of one workspace the kinds apply through. */
+export interface MachineReportPorts {
+  readonly sessions: SessionMachineReports
+  readonly machineCommands: Pick<MachineCommandService, 'reportStarted' | 'reportResult'>
+}
+
+const runAfter = async (after: ReportAfterCommit | undefined): Promise<void> => {
+  await after?.()
+}
+
+const K = MACHINE_REPORT_KINDS
+
+/** {@link defineReportKind} over this server's ports. */
+const define = <Spec extends MachineReportKindSpec, Result>(
+  definition: ReportKindDefinition<Spec, MachineReportPorts, Result>,
+): ReportKindDefinition<Spec, MachineReportPorts, Result> => defineReportKind(definition)
+
+export const sessionAgentStateReport = define({
+  kind: K.sessionAgentState,
+  subject: 'session',
+  apply: (body, ctx) => ctx.ports.sessions.agentState(ctx.machineId, body),
+  afterCommit: runAfter,
+})
+
+export const sessionObservationCheckpointReport = define({
+  kind: K.sessionObservationCheckpoint,
+  subject: 'session',
+  apply: (body, ctx) => ctx.ports.sessions.observationCheckpoint(ctx.machineId, body),
+})
+
+export const sessionProviderReboundReport = define({
+  kind: K.sessionProviderRebound,
+  subject: 'session',
+  apply: (body, ctx) => ctx.ports.sessions.providerRebound(ctx.machineId, body),
+  afterCommit: runAfter,
+})
+
+export const sessionEndedReport = define({
+  kind: K.sessionEnded,
+  subject: 'session',
+  // The end of a held session is applied to its row whatever its status (POD-7684).
+  loads: 'any',
+  apply: (body, ctx) => ctx.ports.sessions.sessionEnded(ctx.machineId, body),
+  afterCommit: runAfter,
+})
+
+export const machineCommandStartedReport = define({
+  kind: K.machineCommandStarted,
+  subject: 'machine',
+  apply: (body, ctx) => ctx.ports.machineCommands.reportStarted(ctx.machineId, body),
+})
+
+export const machineCommandResultReport = define({
+  kind: K.machineCommandResult,
+  subject: 'machine',
+  apply: (body, ctx) => ctx.ports.machineCommands.reportResult(ctx.machineId, body),
+})
+
+/** The kinds a production server knows. */
+export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
+  return createReportKindRegistry<MachineReportPorts>([
+    sessionAgentStateReport,
+    sessionObservationCheckpointReport,
+    sessionProviderReboundReport,
+    sessionEndedReport,
+    machineCommandStartedReport,
+    machineCommandResultReport,
+  ])
+}

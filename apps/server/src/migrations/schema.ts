@@ -4381,6 +4381,56 @@ export const machineCommandHeads = sqliteTable(
 )
 
 /**
+ * WHAT THE SERVER SAVED OF ONE MACHINE'S REPORTS (POD-7725): the report epoch the server gave
+ * out and only raises, the id of the daemon database whose history this is, and "saved through":
+ * every report of this epoch numbered at or below it is saved (applied, refused or parked). The
+ * batch that saves reports raises it in its own transaction. One row per machine that ever
+ * stated its report history.
+ */
+export const machineReportHeads = sqliteTable(
+  'machine_report_heads',
+  {
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    databaseId: text('database_id'),
+    epoch: integer().default(0).notNull(),
+    savedThrough: integer('saved_through').default(0).notNull(),
+    updatedAt: integer('updated_at').notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.machineId], name: 'machine_report_heads_pk' }),
+  ],
+)
+
+/**
+ * MACHINE REPORTS WHOSE APPLY FAILED (POD-7725): kept with the error, so "saved through" can move
+ * past them and the reports after them are not held up. `reapplyParkedReports` applies the
+ * parked reports of one kind again and removes each one that applies.
+ */
+export const machineReportsParked = sqliteTable(
+  'machine_reports_parked',
+  {
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    epoch: integer().notNull(),
+    seq: integer().notNull(),
+    kind: text().notNull(),
+    /** The report's body as JSON text. */
+    body: text().notNull(),
+    error: text().notNull(),
+    /** Epoch milliseconds. */
+    parkedAt: integer('parked_at').notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.machineId, table.epoch, table.seq],
+      name: 'machine_reports_parked_pk',
+    }),
+    index('idx_machine_reports_parked_kind').on(table.workspaceId, table.kind),
+  ],
+)
+
+/**
  * PendingInteraction — the durable blocking-ask aggregate (POD-2020, spec §4).
  *
  * ONE ROW PER ASK, and the row outlives the ask: an answered interaction is the

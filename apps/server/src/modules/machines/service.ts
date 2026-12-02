@@ -69,6 +69,7 @@ import {
 import {
   CAP_CONTEXT_READ_V1,
   CAP_MACHINE_COMMANDS_V1,
+  CAP_MACHINE_REPORTS_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
   type ControlMessage,
   carriesAccess,
@@ -1391,16 +1392,18 @@ export class MachinesService {
       throw new RefusedSendError('Context read transport is disconnected or unsupported')
     // A MACHINE-COMMAND FRAME IS NEVER QUEUED (POD-7688). The database holds every command;
     // the daemon's next mark on a live link sends what is missing, in order.
-    // A report's confirmation goes back over the live link that brought the report, so it needs
-    // that link and no capability: the daemon that sent the report reads it (POD-7682 confirms
-    // agent state reports, which a daemon sends under its own capability).
     if (
       MACHINE_COMMAND_CONTROL_TYPES.has(msg.type) &&
-      (!this.daemons.has(machineId) ||
-        (msg.type !== 'daemonReportConfirmed' &&
-          !this.daemonSupports(machineId, CAP_MACHINE_COMMANDS_V1)))
+      (!this.daemons.has(machineId) || !this.daemonSupports(machineId, CAP_MACHINE_COMMANDS_V1))
     )
       throw new RefusedSendError(`no machine-command link to ${machineId}`)
+    // NOR IS A MACHINE REPORT ANSWER (POD-7725): it answers the handshake or batch of a live
+    // link, and the daemon asks again after its next connect.
+    if (
+      (msg.type === 'machineReportsResume' || msg.type === 'machineReportsSaved') &&
+      (!this.daemons.has(machineId) || !this.daemonSupports(machineId, CAP_MACHINE_REPORTS_V1))
+    )
+      throw new RefusedSendError(`no machine-report link to ${machineId}`)
     // A ROOT CHECKED AGAINST ITS REPOSITORY IS NEVER QUEUED (POD-7503). The frame
     // names the repository so the daemon can refuse a symlinked root; an older
     // daemon drops that field unseen and would follow the link. Parked, the frame

@@ -60,6 +60,10 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   ),
   machine_command_heads: bounded('One row per machine that ever had a command.'),
   machine_nudges: bounded('One counter per machine and topic.'),
+  machine_report_heads: bounded('One row per machine that ever stated its report history.'),
+  machine_reports_parked: bounded(
+    'Reports whose apply failed, until reapplyParkedReports applies them; bounded by the failures of known report kinds.',
+  ),
   pending_uploads: pruned(
     "The server's hourly pending-upload sweep: a composer upload no message claimed within 24 hours (PENDING_UPLOAD_MAX_AGE_MS) leaves with its bytes.",
   ),

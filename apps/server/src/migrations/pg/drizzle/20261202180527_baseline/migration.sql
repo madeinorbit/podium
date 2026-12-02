@@ -807,6 +807,28 @@ CREATE TABLE "machine_nudges" (
 	CONSTRAINT "machine_nudges_pk" PRIMARY KEY("workspace_id","machine_id","topic")
 );
 --> statement-breakpoint
+CREATE TABLE "machine_report_heads" (
+	"machine_id" text COLLATE "C",
+	"database_id" text COLLATE "C",
+	"epoch" bigint DEFAULT 0 NOT NULL,
+	"saved_through" bigint DEFAULT 0 NOT NULL,
+	"updated_at" bigint NOT NULL,
+	"workspace_id" text COLLATE "C",
+	CONSTRAINT "machine_report_heads_pk" PRIMARY KEY("workspace_id","machine_id")
+);
+--> statement-breakpoint
+CREATE TABLE "machine_reports_parked" (
+	"machine_id" text COLLATE "C",
+	"epoch" bigint,
+	"seq" bigint,
+	"kind" text COLLATE "C" NOT NULL,
+	"body" text COLLATE "C" NOT NULL,
+	"error" text COLLATE "C" NOT NULL,
+	"parked_at" bigint NOT NULL,
+	"workspace_id" text COLLATE "C",
+	CONSTRAINT "machine_reports_parked_pk" PRIMARY KEY("workspace_id","machine_id","epoch","seq")
+);
+--> statement-breakpoint
 CREATE TABLE "machine_setting_state" (
 	"machine_id" text COLLATE "C",
 	"scope" text COLLATE "C",
@@ -2129,6 +2151,7 @@ CREATE UNIQUE INDEX "idx_machine_commands_seq" ON "machine_commands" ("workspace
 CREATE INDEX "idx_machine_commands_machine_state" ON "machine_commands" ("workspace_id","machine_id","state","seq");--> statement-breakpoint
 CREATE INDEX "idx_machine_commands_state_start_by" ON "machine_commands" ("workspace_id","state","start_by");--> statement-breakpoint
 CREATE INDEX "idx_machine_commands_state_ended" ON "machine_commands" ("workspace_id","state","ended_at");--> statement-breakpoint
+CREATE INDEX "idx_machine_reports_parked_kind" ON "machine_reports_parked" ("workspace_id","kind");--> statement-breakpoint
 CREATE INDEX "idx_maintenance_commands_applied_at" ON "maintenance_commands" ("workspace_id","applied_at","job_kind","run_key");--> statement-breakpoint
 CREATE INDEX "idx_message_reads_session" ON "message_reads" ("workspace_id","session_id");--> statement-breakpoint
 CREATE INDEX "idx_messages_delivered_to_time" ON "messages" ("workspace_id","delivered_to","created_at","id");--> statement-breakpoint

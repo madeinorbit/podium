@@ -983,6 +983,51 @@ export const machineCommandHeads = pgTable(
   ],
 )
 
+export const machineReportHeads = pgTable(
+  'machine_report_heads',
+  {
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'machineReportHeads'>['machineId']>(),
+    databaseId: textC('database_id').$type<SqliteRow<'machineReportHeads'>['databaseId']>(),
+    epoch: int8('epoch').notNull().default(0).$type<SqliteRow<'machineReportHeads'>['epoch']>(),
+    savedThrough: int8('saved_through')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'machineReportHeads'>['savedThrough']>(),
+    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'machineReportHeads'>['updatedAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'machineReportHeads'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'machine_report_heads_pk', columns: [table.workspaceId, table.machineId] }),
+  ],
+)
+
+export const machineReportsParked = pgTable(
+  'machine_reports_parked',
+  {
+    machineId: textC('machine_id')
+      .notNull()
+      .$type<SqliteRow<'machineReportsParked'>['machineId']>(),
+    epoch: int8('epoch').notNull().$type<SqliteRow<'machineReportsParked'>['epoch']>(),
+    seq: int8('seq').notNull().$type<SqliteRow<'machineReportsParked'>['seq']>(),
+    kind: textC('kind').notNull().$type<SqliteRow<'machineReportsParked'>['kind']>(),
+    body: textC('body').notNull().$type<SqliteRow<'machineReportsParked'>['body']>(),
+    error: textC('error').notNull().$type<SqliteRow<'machineReportsParked'>['error']>(),
+    parkedAt: int8('parked_at').notNull().$type<SqliteRow<'machineReportsParked'>['parkedAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'machineReportsParked'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'machine_reports_parked_pk',
+      columns: [table.workspaceId, table.machineId, table.epoch, table.seq],
+    }),
+    index('idx_machine_reports_parked_kind').on(table.workspaceId, table.kind),
+  ],
+)
+
 export const grantAudiences = pgTable(
   'grant_audiences',
   {

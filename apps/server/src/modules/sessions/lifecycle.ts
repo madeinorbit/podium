@@ -41,7 +41,12 @@ import type {
   PendingInteraction,
   SessionBindingAdoptLaunchInstruction,
 } from '@podium/protocol'
-import type { ControlMessage, TurnEvent, TurnReceipt } from '@podium/protocol/daemon'
+import type {
+  ControlMessage,
+  MachineReportBody,
+  TurnEvent,
+  TurnReceipt,
+} from '@podium/protocol/daemon'
 import type { MutationLedgerPort } from '@podium/sync'
 import type { AutoContinueController } from '../../auto-continue'
 import type { CommandPrincipal } from '../../command-principal'
@@ -65,7 +70,7 @@ import type { MachinesService, MachineUseResolver } from '../machines/service'
 import { resolveShellOwningIssue } from '../shells/service'
 import type { HeadlessService } from '../superagent/headless'
 import type { SessionClientControl } from './client-control'
-import type { SessionDaemonLifecycle } from './daemon-lifecycle'
+import type { ReportAfterCommit, SessionDaemonLifecycle } from './daemon-lifecycle'
 import type { SessionDaemonProjection } from './daemon-projection'
 import { type SessionFacts, SessionFactsReader, type SessionSeatFacts } from './facts'
 import { machineUseGateFor } from './handoff/access'
@@ -147,6 +152,48 @@ const DAEMON_FRAMES_FOR_PARKED: ReadonlySet<string> = new Set([
 ])
 
 /** Session lifecycle runtime + composition boundary (POD-1396 facade). */
+/** What the machine report mechanism knows about a reported session's row (POD-7725). */
+export interface SessionReportRow {
+  readonly status: Session['status']
+}
+
+/** The session side of machine reports (POD-7725); see {@link SessionLifecycle.machineReports}. */
+export interface SessionMachineReports {
+  /** The sessions among `sessionIds` whose row exists, is not deleted and is this machine's. */
+  owned(
+    machineId: MachineId,
+    sessionIds: readonly SessionId[],
+  ): Promise<Map<SessionId, SessionReportRow>>
+  /**
+   * Make `load` resident, hold the write turns of `write` while `inTurns` runs, then run
+   * `afterTurns` with its result while `load` is still resident.
+   */
+  hold<T>(
+    load: readonly SessionId[],
+    write: readonly SessionId[],
+    inTurns: () => Promise<T>,
+    afterTurns: (result: T) => Promise<void>,
+  ): Promise<void>
+  /** Put back on these live sessions what a rolled-back transaction installed. */
+  freshen(sessionIds: readonly SessionId[]): void
+  agentState(
+    machineId: MachineId,
+    body: MachineReportBody<'sessionAgentState'>,
+  ): Promise<ReportAfterCommit | undefined>
+  observationCheckpoint(
+    machineId: MachineId,
+    body: MachineReportBody<'sessionObservationCheckpoint'>,
+  ): Promise<undefined>
+  providerRebound(
+    machineId: MachineId,
+    body: MachineReportBody<'sessionProviderRebound'>,
+  ): Promise<ReportAfterCommit | undefined>
+  sessionEnded(
+    machineId: MachineId,
+    body: MachineReportBody<'sessionEnded'>,
+  ): Promise<ReportAfterCommit | undefined>
+}
+
 export class SessionLifecycle {
   /** Live maps — public: the composition root's cross-module closures (and the
    *  relay tests, via `(reg as any).sessions/.clients`) reach them directly. */
@@ -1133,6 +1180,47 @@ export class SessionLifecycle {
     } finally {
       if (held && sessionId !== undefined) this.residency.release(sessionId)
     }
+  }
+  /**
+   * THE SESSION SIDE OF MACHINE REPORTS (POD-7725), for `modules/machine-reports`. The
+   * mechanism checks ownership with {@link SessionMachineReports.owned}, holds the sessions of a
+   * batch with {@link SessionMachineReports.hold} and applies each report through its kind.
+   */
+  readonly machineReports: SessionMachineReports = {
+    owned: async (machineId, sessionIds) => {
+      const rows = await this.store.sessions.getSessions(sessionIds)
+      const out = new Map<SessionId, SessionReportRow>()
+      for (const [id, row] of rows) {
+        if (row.deletedAt || row.machineId !== machineId) continue
+        out.set(id as SessionId, { status: row.status as Session['status'] })
+      }
+      return out
+    },
+    hold: async (load, write, inTurns, afterTurns) => {
+      const held: SessionId[] = []
+      try {
+        for (const sessionId of load) {
+          if (
+            this.residency.hold(sessionId) ||
+            (await this.residency.acquire(sessionId, 'machine.report')) !== undefined
+          )
+            held.push(sessionId)
+        }
+        const result = await this.repository.holdSessionWrites(write, inTurns)
+        await afterTurns(result)
+      } finally {
+        for (const sessionId of held) this.residency.release(sessionId)
+      }
+    },
+    freshen: (sessionIds) => {
+      for (const sessionId of sessionIds) this.sessions.get(sessionId)?.freshenDurable()
+    },
+    agentState: (machineId, body) => this.daemonLifecycle.reportAgentState(machineId, body),
+    observationCheckpoint: (machineId, body) =>
+      this.daemonLifecycle.reportObservationCheckpoint(machineId, body),
+    providerRebound: (machineId, body) =>
+      this.daemonLifecycle.reportProviderRebound(machineId, body),
+    sessionEnded: (machineId, body) => this.daemonLifecycle.reportSessionEnded(machineId, body),
   }
   /** A parked row that is exited, not deleted, and has no queued input. */
   private async exitedWithNothingQueued(sessionId: SessionId): Promise<boolean> {

@@ -1,0 +1,634 @@
+/**
+ * THE ONE WAY A MACHINE'S REPORTS ARE SAVED (POD-7725; ADR 15 D4, D6, D7).
+ *
+ * One per workspace store, in every server process. Every decision is read from and written to
+ * the database; what is in memory is the per-machine order of frames and the counters.
+ *
+ * - THE HANDSHAKE. After every connect the daemon states its history (`machineReportsState`):
+ *   its database id, the epoch it holds, the highest number it ever gave out (`issued`) and the
+ *   highest "saved through" it was told (`confirmed`). The server always answers
+ *   `machineReportsResume` with its epoch and "saved through". It starts a NEW EPOCH (raised,
+ *   never lowered, "saved through" 0) when the history is another one: a different database id,
+ *   `issued` below "saved through" (the daemon's disk went back), `confirmed` above it (the
+ *   server's database went back), or a daemon epoch above the server's.
+ * - A BATCH (`machineReports`) of another epoch is not applied and is answered with resume.
+ *   Otherwise each report is checked before anything is applied: at or below "saved through" it
+ *   is a repeat and skipped; an unknown kind, a body over the kind's size or not of its shape, and
+ *   a session report about a session that does not exist or is not this machine's are REFUSED.
+ *   The rest are applied in number order in ONE transaction that also raises "saved through" to
+ *   the batch's last number. Then each kind's `afterCommit` runs, and the daemon is told
+ *   `machineReportsSaved` with the refusals.
+ * - A FAILED BATCH is applied again one report at a time, each in its own transaction with the
+ *   raise of "saved through". A report whose apply throws is PARKED (kept with its error in
+ *   `machine_reports_parked`) in a transaction that raises "saved through" past it, so the
+ *   reports after it are not held up. If parking fails too, the batch stops there: "saved
+ *   through" stays at the last saved report and the daemon sends the rest again.
+ *   {@link MachineReportService.reapplyParked} applies the parked reports of one kind again.
+ * - THE SESSIONS of a batch are made resident and their write turns held around its
+ *   transaction (`SessionMachineReports.hold`), so a session write queued elsewhere cannot wait
+ *   for the batch while the batch waits for it.
+ *
+ * COUNTERS (in memory, per process, since start): per kind, how many reports were applied,
+ * repeated, refused per reason and parked; per machine, how many reports wait on the machine and
+ * how old the oldest is, as its last handshake said. {@link MachineReportService.counters} reads
+ * them; {@link MachineReportService.logCounters} writes them as one log line.
+ */
+import { createLogger, describeError } from '@podium/logger'
+import type { MachineId, SessionId } from '@podium/model'
+import {
+  type ControlMessage,
+  jsonByteLength,
+  type MachineReportRefusal,
+  type MachineReportsMessage,
+  type MachineReportsStateMessage,
+} from '@podium/protocol/daemon'
+import type { SessionStore } from '../../store'
+import type { MachineReportHeads, ParkedMachineReport } from '../../store/machine-reports'
+import {
+  type MachineReportApplyContext,
+  type ReportKindDefinition,
+  type ReportKindRegistry,
+  subjectSessionId,
+} from './registry'
+
+const log = createLogger('server:machine-reports')
+
+/**
+ * "Saved through" or the epoch moved under a batch (another process saved some of it, or started
+ * a new epoch): the transaction is given up and the batch handled again from the database.
+ */
+class Moved extends Error {
+  constructor() {
+    super("the machine's saved-through moved under the batch")
+  }
+}
+
+/** How often one batch is handled again after {@link Moved} before it is answered with resume. */
+const MOVED_RETRIES = 2
+
+/** Parked reports one {@link MachineReportService.reapplyParked} call takes at most. */
+export const MACHINE_REPORT_REAPPLY_BATCH = 200
+
+/** The session side the mechanism needs; `SessionMachineReports` in production. */
+export interface MachineReportSessions {
+  owned(
+    machineId: MachineId,
+    sessionIds: readonly SessionId[],
+  ): Promise<Map<SessionId, { readonly status: string }>>
+  hold<T>(
+    load: readonly SessionId[],
+    write: readonly SessionId[],
+    inTurns: () => Promise<T>,
+    afterTurns: (result: T) => Promise<void>,
+  ): Promise<void>
+  freshen(sessionIds: readonly SessionId[]): void
+}
+
+export interface MachineReportServiceDeps<Ports> {
+  readonly store: SessionStore
+  readonly kinds: ReportKindRegistry<Ports>
+  /** The features the kinds apply through. */
+  readonly ports: Ports
+  readonly sessions: MachineReportSessions
+  /** Send a frame to the machine's daemon over this process's socket. */
+  readonly send: (machineId: MachineId, message: ControlMessage) => void
+  readonly now?: () => number
+}
+
+/** What the mechanism counted for one kind since this process started. */
+export interface MachineReportKindCounters {
+  /** Reports of this kind that arrived in a batch of the current epoch, repeats included. */
+  received: number
+  /** Their bodies' JSON size, in bytes. */
+  bytes: number
+  applied: number
+  repeated: number
+  parked: number
+  refused: Partial<Record<MachineReportRefusal, number>>
+}
+
+/** What the last handshake of a machine said about the reports waiting on it. */
+export interface MachineReportsWaiting {
+  readonly waiting: number
+  readonly oldestWaitingMs?: number
+  readonly at: number
+}
+
+interface Checked {
+  readonly seq: number
+  readonly kind: string
+  readonly body: unknown
+  readonly definition: ReportKindDefinition
+  readonly sessionId?: SessionId
+}
+
+interface Applied {
+  readonly item: Checked
+  readonly result: unknown
+}
+
+export class MachineReportService<Ports> {
+  private readonly chains = new Map<MachineId, Promise<void>>()
+  private readonly kindCounters = new Map<string, MachineReportKindCounters>()
+  private readonly waiting = new Map<MachineId, MachineReportsWaiting>()
+  private readonly now: () => number
+
+  constructor(private readonly deps: MachineReportServiceDeps<Ports>) {
+    this.now = deps.now ?? Date.now
+  }
+
+  private get store(): SessionStore {
+    return this.deps.store
+  }
+
+  /** The handshake. */
+  onState(machineId: MachineId, message: MachineReportsStateMessage): Promise<void> {
+    return this.serial(machineId, async () => {
+      this.waiting.set(machineId, {
+        waiting: message.waiting,
+        ...(message.oldestWaitingMs !== undefined
+          ? { oldestWaitingMs: message.oldestWaitingMs }
+          : {}),
+        at: this.now(),
+      })
+      const heads = await this.store.transact(async () => {
+        const now = this.now()
+        const held = await this.store.machineReports.heads(machineId, now)
+        const why = newEpochReason(held, message)
+        if (why === undefined) {
+          if (held.databaseId === message.databaseId) return held
+          const next = { ...held, databaseId: message.databaseId }
+          await this.store.machineReports.writeHeads(next, now)
+          return next
+        }
+        const next: MachineReportHeads = {
+          machineId,
+          databaseId: message.databaseId,
+          epoch: Math.max(held.epoch, message.epoch) + 1,
+          savedThrough: 0,
+        }
+        await this.store.machineReports.writeHeads(next, now)
+        log.info('machine reports start a new epoch', {
+          machineId,
+          why,
+          epoch: next.epoch,
+          previousEpoch: held.epoch,
+          savedThrough: held.savedThrough,
+          issued: message.issued,
+          confirmed: message.confirmed,
+        })
+        return next
+      })
+      this.resume(machineId, heads)
+      // One line per connect: the counters per kind, and what waits on each machine.
+      this.logCounters()
+    })
+  }
+
+  /** A batch of reports. */
+  onBatch(machineId: MachineId, message: MachineReportsMessage): Promise<void> {
+    return this.serial(machineId, async () => {
+      try {
+        await this.applyBatch(machineId, message, MOVED_RETRIES)
+      } catch (err) {
+        // The daemon sends nothing more until it is answered: answer with what is saved, and it
+        // sends what remains again.
+        log.error('a machine report batch could not be handled', {
+          machineId,
+          err: describeError(err),
+        })
+        this.resume(machineId, await this.store.machineReports.heads(machineId, this.now()))
+      }
+    })
+  }
+
+  /** The machine's socket in this process closed. */
+  onDisconnected(machineId: MachineId): void {
+    this.waiting.delete(machineId)
+  }
+
+  /** Resolves once every machine's frames so far are handled. For tests. */
+  async settled(): Promise<void> {
+    await Promise.allSettled([...this.chains.values()])
+  }
+
+  /**
+   * APPLY THE PARKED REPORTS OF ONE KIND AGAIN, oldest first, each in its own transaction that
+   * removes it when it applies; one that fails again stays parked with its new error. For an
+   * operator, once the cause is fixed. A session report about a session that is no longer the
+   * machine's is removed unapplied.
+   */
+  async reapplyParked(
+    kind: string,
+    limit = MACHINE_REPORT_REAPPLY_BATCH,
+  ): Promise<{ applied: number; failed: number; dropped: number }> {
+    const definition = this.deps.kinds.get(kind)
+    if (!definition) throw new Error(`no report kind '${kind}' is known`)
+    const outcome = { applied: 0, failed: 0, dropped: 0 }
+    for (const parked of await this.store.machineReports.parkedOfKind(kind, limit)) {
+      await this.serial(parked.machineId, async () => {
+        let body: unknown
+        try {
+          body = definition.kind.body.parse(JSON.parse(parked.body))
+        } catch (err) {
+          log.warn('a parked report no longer parses; removed', { kind, seq: parked.seq, err })
+          await this.store.transact(() =>
+            this.store.machineReports.unpark(parked.machineId, parked.epoch, parked.seq),
+          )
+          outcome.dropped += 1
+          return
+        }
+        const item: Checked = {
+          seq: parked.seq,
+          kind,
+          body,
+          definition,
+          ...(definition.subject === 'session' ? { sessionId: subjectSessionId(body) } : {}),
+        }
+        if (item.sessionId !== undefined) {
+          const owned = await this.deps.sessions.owned(parked.machineId, [item.sessionId])
+          if (!owned.has(item.sessionId)) {
+            await this.store.transact(() =>
+              this.store.machineReports.unpark(parked.machineId, parked.epoch, parked.seq),
+            )
+            outcome.dropped += 1
+            return
+          }
+        }
+        const ids = item.sessionId !== undefined ? [item.sessionId] : []
+        await this.deps.sessions.hold(
+          ids,
+          ids,
+          async () => {
+            try {
+              return await this.store.transact(async () => {
+                const result = await this.applyOne(parked.machineId, item)
+                await this.store.machineReports.unpark(parked.machineId, parked.epoch, parked.seq)
+                return { item, result } as Applied
+              })
+            } catch (err) {
+              this.deps.sessions.freshen(ids)
+              outcome.failed += 1
+              log.warn('a parked report failed again', {
+                kind,
+                machineId: parked.machineId,
+                seq: parked.seq,
+                err: describeError(err),
+              })
+              return undefined
+            }
+          },
+          async (applied) => {
+            if (!applied) return
+            outcome.applied += 1
+            await this.runAfterCommit(parked.machineId, [applied])
+          },
+        )
+      })
+    }
+    log.info('reapplied parked machine reports', { kind, ...outcome })
+    return outcome
+  }
+
+  /** Per kind and per machine, since this process started. */
+  counters(): {
+    kinds: Record<string, MachineReportKindCounters>
+    machines: Record<string, MachineReportsWaiting>
+  } {
+    return {
+      kinds: Object.fromEntries(
+        [...this.kindCounters].map(([kind, c]) => [kind, { ...c, refused: { ...c.refused } }]),
+      ),
+      machines: Object.fromEntries(this.waiting),
+    }
+  }
+
+  /** The parked reports, for the diagnostics: at most `limit`, oldest first per machine. */
+  async parked(limit = MACHINE_REPORT_REAPPLY_BATCH): Promise<ParkedMachineReport[]> {
+    return await this.store.machineReports.parkedAll(limit)
+  }
+
+  /** The counters as one log line. */
+  logCounters(): void {
+    log.info('machine report counters', this.counters())
+  }
+
+  // ---- the batch ------------------------------------------------------------------------------
+
+  private async applyBatch(
+    machineId: MachineId,
+    message: MachineReportsMessage,
+    retries: number,
+  ): Promise<void> {
+    const heads = await this.store.machineReports.heads(machineId, this.now())
+    if (message.epoch !== heads.epoch) {
+      log.info('a machine report batch of another epoch is not applied', {
+        machineId,
+        batchEpoch: message.epoch,
+        epoch: heads.epoch,
+      })
+      this.resume(machineId, heads)
+      return
+    }
+    const refused = new Map<number, MachineReportRefusal>()
+    const accepted: Checked[] = []
+    const refuse = (seq: number, kind: string, reason: MachineReportRefusal): void => {
+      refused.set(seq, reason)
+      const counters = this.count(kind)
+      counters.refused[reason] = (counters.refused[reason] ?? 0) + 1
+      log.warn('a machine report is refused', { machineId, seq, kind, reason })
+    }
+    let last = heads.savedThrough
+    for (const item of [...message.items].sort((a, b) => a.seq - b.seq)) {
+      const counters = this.count(item.kind)
+      const bytes = jsonByteLength(item.body)
+      counters.received += 1
+      counters.bytes += bytes
+      if (item.seq <= heads.savedThrough) {
+        counters.repeated += 1
+        continue
+      }
+      last = Math.max(last, item.seq)
+      const definition = this.deps.kinds.get(item.kind)
+      if (!definition) {
+        refuse(item.seq, item.kind, 'unknown-kind')
+        continue
+      }
+      if (bytes > definition.kind.maxBytes) {
+        refuse(item.seq, item.kind, 'too-large')
+        continue
+      }
+      const parsed = definition.kind.body.safeParse(item.body)
+      if (!parsed.success) {
+        refuse(item.seq, item.kind, 'invalid')
+        continue
+      }
+      let sessionId: SessionId | undefined
+      if (definition.subject === 'session') {
+        sessionId = subjectSessionId(parsed.data)
+        if (sessionId === undefined) {
+          refuse(item.seq, item.kind, 'invalid')
+          continue
+        }
+      }
+      accepted.push({
+        seq: item.seq,
+        kind: item.kind,
+        body: parsed.data,
+        definition,
+        ...(sessionId !== undefined ? { sessionId } : {}),
+      })
+    }
+    // OWNERSHIP, before any apply: one read for every session the batch names.
+    const named = [...new Set(accepted.flatMap((item) => item.sessionId ?? []))]
+    const owned = named.length > 0 ? await this.deps.sessions.owned(machineId, named) : new Map()
+    const toApply: Checked[] = []
+    for (const item of accepted) {
+      if (item.sessionId !== undefined && !owned.has(item.sessionId)) {
+        refuse(item.seq, item.kind, 'not-yours')
+        continue
+      }
+      toApply.push(item)
+    }
+    const write = [...new Set(toApply.flatMap((item) => item.sessionId ?? []))]
+    const load = write.filter((sessionId) => {
+      const status = owned.get(sessionId)?.status
+      const loads = toApply.some(
+        (item) => item.sessionId === sessionId && item.definition.loads === 'any',
+      )
+      return loads || status === 'starting' || status === 'live'
+    })
+    let through = heads.savedThrough
+    if (last === heads.savedThrough) {
+      // Only repeats: nothing to save.
+      this.deps.send(machineId, {
+        type: 'machineReportsSaved',
+        epoch: heads.epoch,
+        through,
+        refused: [],
+      })
+      return
+    }
+    let moved = false
+    await this.deps.sessions.hold(
+      load,
+      write,
+      async () => {
+        try {
+          const outcome = await this.saveAll(machineId, heads, toApply, last)
+          through = outcome.through
+          return outcome.applied
+        } catch (err) {
+          if (!(err instanceof Moved)) throw err
+          moved = true
+          return []
+        }
+      },
+      async (applied) => {
+        await this.runAfterCommit(machineId, applied)
+      },
+    )
+    if (moved) {
+      // Another process saved some of this batch or started a new epoch since "saved through"
+      // was read: handle the batch again from the database (its saved reports are repeats now,
+      // a batch of an old epoch is answered with resume).
+      if (retries > 0) {
+        await this.applyBatch(machineId, message, retries - 1)
+        return
+      }
+      this.resume(machineId, await this.store.machineReports.heads(machineId, this.now()))
+      return
+    }
+    this.deps.send(machineId, {
+      type: 'machineReportsSaved',
+      epoch: heads.epoch,
+      through,
+      refused: [...refused]
+        .filter(([seq]) => seq <= through)
+        .map(([seq, reason]) => ({ seq, reason })),
+    })
+  }
+
+  /**
+   * Apply the checked reports and move "saved through" from what `heads` read to `last`: in one
+   * transaction, or, when that fails, one report at a time with parking. Each transaction first
+   * moves "saved through" from the value it expects; when another process moved it meanwhile,
+   * {@link Moved} gives the batch up before anything is applied. Returns what was applied and the
+   * new "saved through".
+   */
+  private async saveAll(
+    machineId: MachineId,
+    heads: MachineReportHeads,
+    items: readonly Checked[],
+    last: number,
+  ): Promise<{ applied: Applied[]; through: number }> {
+    const { epoch } = heads
+    const move = async (expected: number, to: number): Promise<void> => {
+      if (
+        !(await this.store.machineReports.moveSavedThrough(
+          machineId,
+          epoch,
+          expected,
+          to,
+          this.now(),
+        ))
+      )
+        throw new Moved()
+    }
+    try {
+      const applied = await this.store.transact(async () => {
+        await move(heads.savedThrough, last)
+        const out: Applied[] = []
+        for (const item of items) out.push({ item, result: await this.applyOne(machineId, item) })
+        return out
+      })
+      for (const { item } of applied) this.count(item.kind).applied += 1
+      return { applied, through: last }
+    } catch (err) {
+      if (err instanceof Moved) throw err
+      log.warn('a machine report batch failed; applying it one report at a time', {
+        machineId,
+        reports: items.length,
+        err: describeError(err),
+      })
+    }
+    // What the rolled-back transaction installed on live sessions goes back first.
+    this.deps.sessions.freshen([...new Set(items.flatMap((item) => item.sessionId ?? []))])
+    const applied: Applied[] = []
+    let through = heads.savedThrough
+    for (const item of items) {
+      try {
+        const result = await this.store.transact(async () => {
+          await move(through, item.seq)
+          return await this.applyOne(machineId, item)
+        })
+        applied.push({ item, result })
+        this.count(item.kind).applied += 1
+        through = item.seq
+      } catch (err) {
+        if (err instanceof Moved) {
+          if (applied.length === 0) throw err
+          return { applied, through }
+        }
+        if (item.sessionId !== undefined) this.deps.sessions.freshen([item.sessionId])
+        const error = describeError(err)
+        try {
+          await this.store.transact(async () => {
+            await move(through, item.seq)
+            await this.store.machineReports.park(
+              {
+                machineId,
+                epoch,
+                seq: item.seq,
+                kind: item.kind,
+                body: JSON.stringify(item.body),
+                error: typeof error === 'string' ? error : JSON.stringify(error),
+              },
+              this.now(),
+            )
+          })
+        } catch (parkErr) {
+          // Nothing past the last saved report is confirmed: the daemon sends the rest again.
+          log.error('a machine report could not be parked; the batch stops', {
+            machineId,
+            seq: item.seq,
+            kind: item.kind,
+            err: describeError(parkErr),
+          })
+          return { applied, through }
+        }
+        this.count(item.kind).parked += 1
+        log.error('a machine report is parked', {
+          machineId,
+          seq: item.seq,
+          kind: item.kind,
+          err: error,
+        })
+        through = item.seq
+      }
+    }
+    // Refused reports after the last applied one are saved too.
+    if (last > through) {
+      try {
+        await this.store.transact(() => move(through, last))
+        through = last
+      } catch (err) {
+        log.error('could not raise saved-through past refused reports', {
+          machineId,
+          err: describeError(err),
+        })
+      }
+    }
+    return { applied, through }
+  }
+
+  private async applyOne(machineId: MachineId, item: Checked): Promise<unknown> {
+    return await item.definition.apply(item.body as never, this.context(machineId, item.seq))
+  }
+
+  private async runAfterCommit(machineId: MachineId, applied: readonly Applied[]): Promise<void> {
+    for (const { item, result } of applied) {
+      const step = item.definition.afterCommit
+      if (!step) continue
+      try {
+        await step(result, item.body as never, this.context(machineId, item.seq))
+      } catch (err) {
+        // The report is saved; what follows from it is not repeated.
+        log.error('a machine report step after commit failed', {
+          machineId,
+          seq: item.seq,
+          kind: item.kind,
+          err: describeError(err),
+        })
+      }
+    }
+  }
+
+  private context(machineId: MachineId, seq: number): MachineReportApplyContext<Ports> {
+    return { machineId, seq, now: this.now(), ports: this.deps.ports }
+  }
+
+  private resume(machineId: MachineId, heads: MachineReportHeads): void {
+    this.deps.send(machineId, {
+      type: 'machineReportsResume',
+      epoch: heads.epoch,
+      through: heads.savedThrough,
+      kinds: this.deps.kinds.names(),
+    })
+  }
+
+  private count(kind: string): MachineReportKindCounters {
+    let found = this.kindCounters.get(kind)
+    if (!found) {
+      found = { received: 0, bytes: 0, applied: 0, repeated: 0, parked: 0, refused: {} }
+      this.kindCounters.set(kind, found)
+    }
+    return found
+  }
+
+  /** One machine's frames in arrival order. */
+  private serial(machineId: MachineId, fn: () => Promise<void>): Promise<void> {
+    const prev = this.chains.get(machineId) ?? Promise.resolve()
+    const next = prev.then(fn, fn).catch((err: unknown) => {
+      log.error('a machine report frame failed', { machineId, err: describeError(err) })
+    })
+    this.chains.set(machineId, next)
+    void next.then(() => {
+      if (this.chains.get(machineId) === next) this.chains.delete(machineId)
+    })
+    return next
+  }
+}
+
+/** Why the daemon's history is not the one the server saved; `undefined` when it is. */
+export function newEpochReason(
+  held: MachineReportHeads,
+  stated: Pick<MachineReportsStateMessage, 'databaseId' | 'epoch' | 'issued' | 'confirmed'>,
+): string | undefined {
+  if (held.epoch === 0) return 'first-handshake'
+  if (held.databaseId !== null && held.databaseId !== stated.databaseId) return 'other-database'
+  if (stated.issued < held.savedThrough) return 'daemon-went-back'
+  if (stated.confirmed > held.savedThrough) return 'server-went-back'
+  if (stated.epoch > held.epoch) return 'daemon-epoch-ahead'
+  return undefined
+}

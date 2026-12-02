@@ -148,6 +148,12 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   machine_nudges: {
     text: 'machine_id topic workspace_id',
   },
+  machine_report_heads: {
+    text: 'machine_id database_id workspace_id',
+  },
+  machine_reports_parked: {
+    text: 'machine_id kind body error workspace_id',
+  },
   machine_commands: {
     json: 'body_json run_if_json result_json',
     text: 'id machine_id kind partition_key on_behalf_of state reason workspace_id',

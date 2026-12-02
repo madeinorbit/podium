@@ -178,6 +178,14 @@ export const TABLE_MANIFEST = {
     'machine',
     "one counter per machine of the workspace and topic (POD-7688), keyed by the machine's id",
   ),
+  machine_report_heads: workspace(
+    'machine',
+    "one machine's report epoch and saved-through number (POD-7725), keyed by the machine id of this workspace",
+  ),
+  machine_reports_parked: workspace(
+    'machine',
+    "a report of one machine of the workspace whose apply failed (POD-7725), keyed by the machine's id and the report's number",
+  ),
   machine_commands: workspace(
     'natural',
     'work handed to one machine of the workspace (POD-7688); the id is chosen from the thing it serves',

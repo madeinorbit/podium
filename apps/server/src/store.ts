@@ -137,6 +137,7 @@ import {
 import { LocksRepository } from './store/locks'
 import { MachineCommandsRepository } from './store/machine-commands'
 import { MachineNudgesRepository } from './store/machine-nudges'
+import { MachineReportsRepository } from './store/machine-reports'
 import { MachineSettingStateRepository } from './store/machine-setting-state'
 import { MachinesRepository, RETIRED_MACHINE_SENTINELS } from './store/machines'
 import { MaintenanceRepository } from './store/maintenance'
@@ -1189,6 +1190,7 @@ export class SessionStore {
   readonly machineSettingState: MachineSettingStateRepository
   /** Machine commands and each machine's command numbers (POD-7688). */
   readonly machineCommands: MachineCommandsRepository
+  readonly machineReports: MachineReportsRepository
   /** Nudges for the process holding a machine's socket (POD-7688). */
   readonly machineNudges: MachineNudgesRepository
   /** Blocking asks (POD-2020, spec §4) — durable so a stuck session is enumerable. */
@@ -1331,6 +1333,7 @@ export class SessionStore {
     this.readWatermarks = new ReadWatermarksRepository(this.queries)
     this.machineSettingState = new MachineSettingStateRepository(this.queries)
     this.machineCommands = new MachineCommandsRepository(this.queries)
+    this.machineReports = new MachineReportsRepository(this.queries)
     this.machineNudges = new MachineNudgesRepository(this.queries)
     this.workflows = new WorkflowsRepository(this.queries)
     this.agentProfiles = new AgentProfilesRepository(this.queries)

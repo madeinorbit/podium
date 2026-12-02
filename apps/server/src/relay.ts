@@ -213,6 +213,11 @@ import { ClientLogLevelDirector } from './modules/logs/level-director'
 import { LogIngestService } from './modules/logs/service'
 import { MachineCommandService } from './modules/machine-commands'
 import { MachineNudges, nudgeMachine } from './modules/machine-nudges'
+import {
+  type MachineReportPorts,
+  MachineReportService,
+  machineReportKinds,
+} from './modules/machine-reports'
 import { MACHINE_SETTINGS_NUDGE, MachineSettingsService } from './modules/machine-settings'
 import { MachineConditionTopic } from './modules/machines/condition-topic'
 import { routeMachineDiagnostic } from './modules/machines/diagnostics'
@@ -833,6 +838,8 @@ export class SessionRegistry {
   private readonly effectsRunner: EffectsRunner
   /** Machine commands (POD-7688): the hand-over, the reports and the sweep. */
   readonly machineCommands: MachineCommandService
+  /** Machine reports (POD-7725): the handshake and the batches of every machine's reports. */
+  readonly machineReports: MachineReportService<MachineReportPorts>
   /** Nudges for the process holding a machine's socket (POD-7688). */
   readonly machineNudges: MachineNudges
   /** A member's access change, made on any process, reaches their sockets here (POD-7288). */
@@ -6133,8 +6140,26 @@ export class SessionRegistry {
         )
       },
     })
+    // MACHINE REPORTS (POD-7725; ADR 15 D4, D6): everything a machine reports, saved through
+    // one mechanism. Answered only over this process's own socket of a daemon that accepted
+    // machine.reports.v1; an answer that cannot go is asked for again after the next connect.
+    this.machineReports = new MachineReportService<MachineReportPorts>({
+      store: this.store,
+      kinds: machineReportKinds(),
+      ports: { sessions: sessionsSvc.machineReports, machineCommands: this.machineCommands },
+      sessions: sessionsSvc.machineReports,
+      send: (machineId, message) => {
+        if (!machines.hasDaemon(machineId)) return
+        try {
+          void machines.toMachine(machineId, message).catch(() => undefined)
+        } catch {
+          // Refused: no report link. The daemon asks again after its next connect.
+        }
+      },
+    })
     this.bus.on('machine.disconnected', ({ machineId }) => {
       this.machineCommands.onDisconnected(machineId)
+      this.machineReports.onDisconnected(machineId)
       machineNudges.forget(machineId)
     })
     this.gateway = new DaemonMux({
@@ -6180,10 +6205,11 @@ export class SessionRegistry {
         machineCommands: {
           onCommandsReceived: (machineId, msg) =>
             void this.machineCommands.onCommandsReceived(machineId, msg),
-          onCommandStarted: (machineId, msg) =>
-            void this.machineCommands.onCommandStarted(machineId, msg),
-          onCommandResult: (machineId, msg) =>
-            void this.machineCommands.onCommandResult(machineId, msg),
+        },
+        machineReports: {
+          // Returned, so a routed frame settles once it is handled (production does not wait).
+          onState: (machineId, msg) => this.machineReports.onState(machineId, msg),
+          onBatch: (machineId, msg) => this.machineReports.onBatch(machineId, msg),
         },
         topics: createDaemonTopicIngress({
           producers: topicProducers,

@@ -217,11 +217,18 @@ export interface MachineSettingsDaemonPort {
 }
 
 /** Everything the mux is given. */
-/** Machine commands (POD-7688): the daemon's mark and its command reports, by machine. */
+/** Machine commands (POD-7688): the daemon's mark, by machine. */
 export interface MachineCommandsDaemonPort {
   onCommandsReceived(machineId: MachineId, msg: DaemonFrame<'machineCommandsReceived'>): void
-  onCommandStarted(machineId: MachineId, msg: DaemonFrame<'machineCommandStarted'>): void
-  onCommandResult(machineId: MachineId, msg: DaemonFrame<'machineCommandResult'>): void
+}
+
+/**
+ * Machine reports (POD-7725): the daemon's report handshake and its batches, by machine. The
+ * machine comes from the transport; a batch never names it.
+ */
+export interface MachineReportsDaemonPort {
+  onState(machineId: MachineId, msg: DaemonFrame<'machineReportsState'>): void | Promise<void>
+  onBatch(machineId: MachineId, msg: DaemonFrame<'machineReports'>): void | Promise<void>
 }
 
 export interface DaemonFeaturePorts {
@@ -238,4 +245,5 @@ export interface DaemonFeaturePorts {
   topics: TopicsDaemonPort
   machineSettings: MachineSettingsDaemonPort
   machineCommands: MachineCommandsDaemonPort
+  machineReports: MachineReportsDaemonPort
 }

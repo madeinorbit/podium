@@ -482,7 +482,7 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'apps/daemon/src/db/reports.ts',
-    line: 106,
+    line: 140,
     why: "DaemonReports.transaction: forwards to DaemonDatabase.transaction above, so a stored result and its report commit together on the daemon's database. Not a server span, for the reasons that row gives.",
   },
 ]
@@ -1722,6 +1722,16 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'apps/server/src/modules/machine-commands/service.ts#MachineCommandServiceDeps.mayUseMachine': {
     kind: 'contained',
     why: "the hand-over's access recheck for kinds declared with `recheck` (ADR 15). The composition root (relay.ts) reads the member's user row, then the fleet's ownership rows and machine grants, and returns `checkMachineUse`'s answer. Reads only; nothing is written or sent.",
+  },
+  // Machine reports (POD-7725). A kind is defined once with `defineReportKind`; the mechanism
+  // runs its `apply` inside the batch's transaction, by contract, after it checked the report.
+  'apps/server/src/modules/machine-reports/service.ts#MachineReportService.now': {
+    kind: 'contained',
+    why: "a clock read (Date.now unless a test passes its own) for the report record's and the parked report's timestamps; a rollback publishes no observation outside this process",
+  },
+  'apps/server/src/modules/machine-reports/registry.ts#ReportKindDefinition.apply': {
+    kind: 'opaque',
+    why: "a report kind's save, run by the machine report mechanism inside the batch's transaction with that transaction's store, after the mechanism checked the report's number, shape, size and ownership: a throw rolls the batch back and the report is parked. By contract it only writes to the database; what follows from the report runs in the kind's `afterCommit`, after the commit. The body is the feature's (`modules/machine-reports/definitions.ts` binds each kind to the feature that owns the record), analysed where the feature writes it down.",
   },
   // Machine settings (POD-7689). A definition's members are supplied by the
   // feature that owns the setting, with `defineMachineSetting`; each runs in

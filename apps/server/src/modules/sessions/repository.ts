@@ -588,6 +588,16 @@ export class SessionRepository {
    * (the state-model fixture, and any additionalWrite that itself persists)
    * proceeds immediately rather than waiting on its own tail.
    */
+  /**
+   * Hold the write turns of these sessions while `fn` runs (POD-7725): every write to one of them
+   * from inside `fn` re-enters, every write from elsewhere waits for `fn`. The machine report
+   * batch holds its sessions' turns around its one transaction, so a sibling write queued on one
+   * of them cannot wait for the batch while the batch waits for it.
+   */
+  holdSessionWrites<T>(sessionIds: readonly SessionId[], fn: () => Promise<T>): Promise<T> {
+    return this.enqueueSessionsWrite(sessionIds, fn)
+  }
+
   private enqueueSessionWrite<T>(sessionId: SessionId, fn: () => Promise<T>): Promise<T> {
     return this.enqueueSessionsWrite([sessionId], fn)
   }

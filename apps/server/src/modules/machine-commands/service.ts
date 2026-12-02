@@ -18,9 +18,10 @@
  *   signal between processes, and a poll that heals a lost signal). At most {@link MACHINE_COMMAND_SEND_WINDOW} commands go beyond
  *   the daemon's mark. A waiting command past `start_by` expires instead; a `recheck` kind whose
  *   member may no longer use the machine ends `failed` with `access-ended`.
- * - REPORTS. A start moves the command to `running`; a result ends it with a guarded update, so
- *   a repeated report changes nothing, and `onCommandEnded` handlers run in that transaction.
- *   Every report is confirmed after the commit, also one that was refused for its epoch.
+ * - REPORTS, machine reports (POD-7725) applied in the report batch's transaction. A start moves
+ *   the command to `running`; a result ends it with a guarded update, so a repeated report
+ *   changes nothing, and `onCommandEnded` handlers run in that transaction. The machine report
+ *   mechanism confirms them.
  * - THE SWEEP, on the effect sweep's cadence: waiting commands past `start_by` expire, and
  *   ended commands leave after {@link MACHINE_COMMAND_RETENTION_MS}.
  *
@@ -36,9 +37,8 @@ import {
   jsonByteLength,
   MACHINE_COMMAND_JSON_MAX_BYTES,
   MACHINE_COMMAND_SEND_WINDOW,
-  type MachineCommandResultMessage,
-  type MachineCommandStartedMessage,
   type MachineCommandsReceivedMessage,
+  type MachineReportBody,
 } from '@podium/protocol/daemon'
 import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
@@ -156,51 +156,55 @@ export class MachineCommandService {
     return this.serial(machineId, () => this.applyMark(machineId, message))
   }
 
-  onCommandStarted(machineId: MachineId, message: MachineCommandStartedMessage): Promise<void> {
-    return this.serial(machineId, async () => {
-      const heads = await this.store.machineCommands.heads(machineId, this.now())
-      if (message.epoch === heads.epoch) {
-        await this.store.transact(async () => {
-          await this.store.machineCommands.startReported(message.id, machineId, this.now())
-        })
-      } else {
-        log.warn('refused a machine command start report of another epoch', {
-          machineId,
-          id: message.id,
-          reportEpoch: message.epoch,
-          epoch: heads.epoch,
-        })
-      }
-      this.confirm(machineId, message.deliveryId, message.type)
-    })
+  /**
+   * A START REPORT (POD-7725: a machine report, applied in the report batch's transaction). A
+   * report of another epoch than the machine's commands changes nothing.
+   */
+  async reportStarted(
+    machineId: MachineId,
+    report: MachineReportBody<'machineCommandStarted'>,
+  ): Promise<void> {
+    const heads = await this.store.machineCommands.heads(machineId, this.now())
+    if (report.epoch !== heads.epoch) {
+      log.warn('refused a machine command start report of another epoch', {
+        machineId,
+        id: report.id,
+        reportEpoch: report.epoch,
+        epoch: heads.epoch,
+      })
+      return
+    }
+    await this.store.machineCommands.startReported(report.id, machineId, this.now())
   }
 
-  onCommandResult(machineId: MachineId, message: MachineCommandResultMessage): Promise<void> {
-    return this.serial(machineId, async () => {
-      const now = this.now()
-      const heads = await this.store.machineCommands.heads(machineId, now)
-      if (message.epoch === heads.epoch) {
-        const tooLarge = jsonByteLength(message.result) > MACHINE_COMMAND_JSON_MAX_BYTES
-        await this.store.transact(async () => {
-          const ended = await this.store.machineCommands.endReported(message.id, machineId, {
-            state: tooLarge ? 'failed' : message.state,
-            reason: tooLarge ? 'result-too-large' : (message.reason ?? null),
-            resultJson:
-              tooLarge || message.result === undefined ? null : JSON.stringify(message.result),
-            now,
-          })
-          if (ended) await announceEnded(this.store, [ended], this.kinds)
-        })
-      } else {
-        log.warn('refused a machine command result report of another epoch', {
-          machineId,
-          id: message.id,
-          reportEpoch: message.epoch,
-          epoch: heads.epoch,
-        })
-      }
-      this.confirm(machineId, message.deliveryId, message.type)
+  /**
+   * A RESULT REPORT (POD-7725: a machine report, applied in the report batch's transaction). The
+   * guarded end and the `onCommandEnded` handlers run in that transaction; a repeat changes
+   * nothing.
+   */
+  async reportResult(
+    machineId: MachineId,
+    report: MachineReportBody<'machineCommandResult'>,
+  ): Promise<void> {
+    const now = this.now()
+    const heads = await this.store.machineCommands.heads(machineId, now)
+    if (report.epoch !== heads.epoch) {
+      log.warn('refused a machine command result report of another epoch', {
+        machineId,
+        id: report.id,
+        reportEpoch: report.epoch,
+        epoch: heads.epoch,
+      })
+      return
+    }
+    const tooLarge = jsonByteLength(report.result) > MACHINE_COMMAND_JSON_MAX_BYTES
+    const ended = await this.store.machineCommands.endReported(report.id, machineId, {
+      state: tooLarge ? 'failed' : report.state,
+      reason: tooLarge ? 'result-too-large' : (report.reason ?? null),
+      resultJson: tooLarge || report.result === undefined ? null : JSON.stringify(report.result),
+      now,
     })
+    if (ended) await announceEnded(this.store, [ended], this.kinds)
   }
 
   /** The machine's socket in this process closed. */
@@ -446,10 +450,6 @@ export class MachineCommandService {
       bodyJson,
       now,
     })
-  }
-
-  private confirm(machineId: MachineId, deliveryId: string, reportType: string): void {
-    this.deps.send(machineId, { type: 'daemonReportConfirmed', deliveryId, reportType })
   }
 
   // ---- the sweep -------------------------------------------------------------------------------

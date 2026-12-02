@@ -125,15 +125,10 @@ const DISPATCH: Dispatcher = {
   spawnError: toSessions,
   reattachFailed: toSessions,
   sessionKillResult: toSessions,
-  // POD-7684: the sessions the daemon holds, and the durable end of one.
+  // POD-7684: the sessions the daemon holds.
   machineSessionsHeld: toSessions,
-  sessionEnded: toSessions,
   transcriptDelta: toSessions,
   title: toSessions,
-  // POD-7682: the session's whole agent state, as the daemon that owns it reports it.
-  sessionAgentState: toSessions,
-  sessionObservationCheckpoint: toSessions,
-  sessionProviderRebound: toSessions,
   agentColor: toSessions,
   agentModel: toSessions,
   agentMode: toSessions,
@@ -300,10 +295,11 @@ const DISPATCH: Dispatcher = {
   // ---- machine commands (POD-7688): filed under the AUTHENTICATED machine ----
   machineCommandsReceived: (ports, principal, msg) =>
     ports.machineCommands.onCommandsReceived(principal.machine, msg),
-  machineCommandStarted: (ports, principal, msg) =>
-    ports.machineCommands.onCommandStarted(principal.machine, msg),
-  machineCommandResult: (ports, principal, msg) =>
-    ports.machineCommands.onCommandResult(principal.machine, msg),
+
+  // ---- machine reports (POD-7725): filed under the AUTHENTICATED machine ----
+  machineReportsState: (ports, principal, msg) =>
+    ports.machineReports.onState(principal.machine, msg),
+  machineReports: (ports, principal, msg) => ports.machineReports.onBatch(principal.machine, msg),
 }
 
 /** Bus emits the mux owns (machine reachability is a gateway fact, not a session one). */
