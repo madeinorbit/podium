@@ -50,6 +50,19 @@ const picture = (seq: number, png = `png-${seq}`): DesktopFramePicture => ({
 })
 
 describe('DesktopView video and interrupted input', () => {
+  it('keeps input disabled when an old picture finishes after the control link is lost', async () => {
+    const { view, push, lose, fetchFrame } = world()
+    let answer: (frame: DesktopFramePicture) => void = () => {}
+    fetchFrame.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+    view.open()
+    push({ ...LIVE, takenOver: true, frame: { seq: 1, width: 1280, height: 800 } })
+    lose()
+    answer(picture(1))
+    await vi.waitFor(() => expect(view.frame?.seq).toBe(1))
+    expect(view.reconnecting).toBe(true)
+    expect(view.inputAvailable).toBe(false)
+    view.close()
+  })
   it('uses the media endpoint without fetching PNGs, with an explicit standard-stream fallback', async () => {
     const { view, push, server, fetchFrame } = world('https://podium.test/stream/')
     view.open()

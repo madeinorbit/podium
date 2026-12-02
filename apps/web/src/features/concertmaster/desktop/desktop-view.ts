@@ -76,6 +76,7 @@ export class DesktopView {
    * looks live.
    */
   @observable accessor reconnecting = false
+  @observable accessor controlLive = false
   /** The screen is shown in the large overlay. Only while live. */
   @observable accessor enlarged = false
   @observable accessor videoLive = false
@@ -118,6 +119,7 @@ export class DesktopView {
     return (
       this.takenOver &&
       this.phase === 'live' &&
+      this.controlLive &&
       !this.reconnecting &&
       (!this.videoUrl || this.videoLive)
     )
@@ -140,6 +142,11 @@ export class DesktopView {
     this.standardStream = false
     this.frame = undefined
     this.videoLive = false
+    if (this.retryTimer !== undefined) {
+      clearTimeout(this.retryTimer)
+      this.retryTimer = undefined
+      this.reconnecting = !this.controlLive
+    }
   }
 
   open(): void {
@@ -150,10 +157,11 @@ export class DesktopView {
     })
   }
 
-  close(): void {
+  @action close(): void {
     this.releaseInputs()
     this.release?.()
     this.release = undefined
+    this.controlLive = false
     this.opening += 1
     this.queue.length = 0
     this.wanted = undefined
@@ -163,6 +171,7 @@ export class DesktopView {
 
   @action private apply(state: TopicState<DesktopTopicPayload>): void {
     if (state.status === 'unknown') {
+      this.controlLive = false
       // The connection was declared lost: what is shown may be stale.
       if (this.state) this.reconnecting = true
       this.queue.length = 0
@@ -170,6 +179,7 @@ export class DesktopView {
     }
     if (state.status !== 'value') {
       if (state.status === 'closed') {
+        this.controlLive = false
         this.state = { state: 'unavailable', reason: `The desktop is ${state.reason}.` }
         this.clearPicture()
         this.reconnecting = false
@@ -177,6 +187,7 @@ export class DesktopView {
       return
     }
     const { frame, ...desktop } = state.value
+    this.controlLive = true
     if (!this.fetchFailed()) this.reconnecting = false
     if (!isNewerState(this.state, desktop)) return
     this.state = desktop
@@ -254,7 +265,7 @@ export class DesktopView {
 
   @action private settleFetch(failed: boolean): void {
     if (!failed) {
-      this.reconnecting = false
+      this.reconnecting = !this.controlLive
       return
     }
     this.reconnecting = true

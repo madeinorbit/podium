@@ -336,7 +336,7 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
   const busy = view.busy
   const live = phase === 'live'
   // The picture may be out of date: say so rather than look live (POD-7702).
-  const stale = live && (view.reconnecting || (videoUrl !== undefined && !view.videoLive))
+  const stale = live && (!view.controlLive || view.reconnecting || (videoUrl !== undefined && !view.videoLive))
   const tone = stale
     ? 'busy'
     : phase === 'live'
@@ -368,10 +368,10 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
 
   const controls = (
     <div className="flex flex-wrap items-center gap-2 text-[11.5px] [@media(pointer:coarse)]:[&_button]:min-h-10">
-      <StatusDot tone={tone} />
-      <span className="text-text-dim" data-testid="concertmaster-desktop-status">
-        {label}
-      </span>
+      <div className="flex items-center gap-2 max-sm:basis-full">
+        <StatusDot tone={tone} />
+        <span className="text-text-dim" data-testid="concertmaster-desktop-status">{label}</span>
+      </div>
       <span className="flex-1" />
       {live && !takenOver && (
         <Button

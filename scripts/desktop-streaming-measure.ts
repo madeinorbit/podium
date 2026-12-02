@@ -56,8 +56,9 @@ const ws=new WebSocket(location.origin.replace('http','ws')+'/frames');ws.onmess
 </script>`
 const videoViewer = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;background:#111}iframe{display:block;width:100%;height:auto;aspect-ratio:1280/800;border:0;pointer-events:none}</style><iframe src="/desktop-stream/session/${sessionId}/"></iframe><script>
 const probe=document.createElement('canvas');probe.width=360;probe.height=24;const x=probe.getContext('2d',{willReadFrequently:true});window.samples=[];window.shown=0;window.clickVisible=false;window.mediaLive=false;let last;
+window.addEventListener('pointerdown',()=>window.pointerAt=Date.now(),true);
 window.addEventListener('message',e=>{if(e.source===document.querySelector('iframe').contentWindow&&e.origin===location.origin&&e.data?.type==='podium-desktop-stream'&&typeof e.data.live==='boolean')window.mediaLive=e.data.live});
-function sample(){try{const d=document.querySelector('iframe').contentDocument;const surface=Array.from(d.querySelectorAll('video')).find(v=>v.readyState>=2&&v.videoWidth>=1000)||Array.from(d.querySelectorAll('canvas')).find(c=>c.width>=1000&&c.height>=700);if(surface){x.drawImage(surface,16,16,360,24,0,0,360,24);let stamp=0;for(let i=0;i<24;i++)if(x.getImageData(6+i*12,10,1,1).data[0]>128)stamp|=1<<i;window.clickVisible=x.getImageData(334,10,1,1).data[0]>200;if(stamp!==last){last=stamp;const age=((Date.now()&0xffffff)-stamp+0x1000000)%0x1000000;if(age<60000){window.samples.push(age);window.shown++}}}}catch{}requestAnimationFrame(sample)}sample();
+function sample(){try{const d=document.querySelector('iframe').contentDocument;const surface=Array.from(d.querySelectorAll('video')).find(v=>v.readyState>=2&&v.videoWidth>=1000)||Array.from(d.querySelectorAll('canvas')).find(c=>c.width>=1000&&c.height>=700);if(surface){x.drawImage(surface,16,16,360,24,0,0,360,24);let stamp=0;for(let i=0;i<24;i++)if(x.getImageData(6+i*12,10,1,1).data[0]>128)stamp|=1<<i;const clicked=x.getImageData(334,10,1,1).data[0]>200;if(clicked&&!window.clickVisible)window.clickVisibleAt=Date.now();window.clickVisible=clicked;if(stamp!==last){last=stamp;const age=((Date.now()&0xffffff)-stamp+0x1000000)%0x1000000;if(age<60000){window.samples.push(age);window.shown++}}}}catch{}requestAnimationFrame(sample)}sample();
 </script>`
 const manager = new DesktopManager({
   root,
@@ -398,6 +399,7 @@ try {
   const own = process.cpuUsage(ownCpu)
   const cpuWindow = (performance.now() - cpuBegan) / 1000
   const inputs: number[] = []
+  const inputTrace: { driverToVisibleMs: number; dispatchToSourceMs: number; dispatchToVisibleMs: number }[] = []
   await manager.handle(sessionId, { kind: 'takeover', on: true })
   if (phone) {
     await sourcePage.evaluate(() => {
@@ -429,16 +431,17 @@ try {
       )
     await sourcePage.waitForFunction("document.activeElement?.id === 'phone-input'")
     const text = 'Phone 日本語 😀'
-    const typed = viewerUi
-      ? (await page.getByRole('button', { name: 'Keyboard', exact: true }).click(),
-        await page.keyboard.insertText(text),
-        { ok: true })
-      : await desktopService.person(
+    if (viewerUi) {
+      await page.getByRole('button', { name: 'Keyboard', exact: true }).click()
+      await page.keyboard.insertText(text)
+    } else {
+      const typed = await desktopService.person(
           sessionId,
           { kind: 'input', events: [{ type: 'text', text }] },
           async () => true,
         )
-    if (!typed.ok) throw new Error('Phone text input was refused')
+      if (!typed.ok) throw new Error('Phone text input was refused')
+    }
     await sourcePage
       .waitForFunction(
         (text) => (document.getElementById('phone-input') as HTMLTextAreaElement)?.value === text,
@@ -465,7 +468,15 @@ try {
       else await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2)
     } else await page.evaluate("fetch('/input',{method:'POST'})")
     await page.waitForFunction(clicked, null, { polling: 'raf' })
-    inputs.push(performance.now() - start)
+    const driverToVisibleMs = performance.now() - start
+    if (viewerUi) {
+      const stamps = await page.evaluate('({pointer:window.pointerAt,visible:window.clickVisibleAt})') as { pointer: number; visible: number }
+      const sourceClick = await sourcePage.evaluate('clicked') as number
+      if (!stamps.pointer || stamps.visible < stamps.pointer) throw new Error('Missing input presentation timestamps')
+      const dispatchToVisibleMs = stamps.visible - stamps.pointer
+      inputs.push(dispatchToVisibleMs)
+      inputTrace.push({ driverToVisibleMs, dispatchToSourceMs: sourceClick - stamps.pointer, dispatchToVisibleMs })
+    } else inputs.push(driverToVisibleMs)
   }
   let reconnectMs: number | undefined
   if (mode === 'video') {
@@ -574,6 +585,7 @@ try {
       p95: percentile(inputs, 0.95),
       samples: inputs.length,
     },
+    inputTrace,
     producerMbitS: (motion.producerBytes * 8) / seconds / 1e6,
     viewerMbitS: (motion.viewerBytes * 8) / seconds / 1e6,
     reconnectMs,

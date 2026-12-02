@@ -5,13 +5,17 @@ import { DesktopVideo } from './DesktopVideo'
 
 const settings = (window as unknown as HappyWindow).happyDOM.settings
 let loadFrames = settings.disableIframePageLoading
+let disabledSuccess = settings.handleDisabledFileLoadingAsSuccess
 beforeEach(() => {
   loadFrames = settings.disableIframePageLoading
   settings.disableIframePageLoading = true
+  disabledSuccess = settings.handleDisabledFileLoadingAsSuccess
+  settings.handleDisabledFileLoadingAsSuccess = true
 })
 afterEach(() => {
   cleanup()
   settings.disableIframePageLoading = loadFrames
+  settings.handleDisabledFileLoadingAsSuccess = disabledSuccess
   vi.useRealTimers()
 })
 
