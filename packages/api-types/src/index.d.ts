@@ -532,9 +532,20 @@ declare const PodiumSettings: z.ZodObject<{
     }>>;
     /** Per harness, the credential a launch uses when it names none (credential management §9). */
     credentialDefaults: z.ZodDefault<z.ZodRecord<z.ZodEnum<["claude-code", "codex", "grok", "opencode", "cursor", "pi", "antigravity"]>, z.ZodBranded<z.ZodString, "CredentialId">>>;
+    /** A Concertmaster's chat: whether the murmur may use activity labels (POD-7528). */
+    concertmaster: z.ZodDefault<z.ZodObject<{
+        activityLabels: z.ZodDefault<z.ZodBoolean>;
+    }, "strip", z.ZodTypeAny, {
+        activityLabels: boolean;
+    }, {
+        activityLabels?: boolean | undefined;
+    }>>;
 }, "strip", z.ZodTypeAny, {
     issues: {
         assistantEnabled: boolean;
+    };
+    concertmaster: {
+        activityLabels: boolean;
     };
     roles: {
         superagent: {
@@ -632,6 +643,9 @@ declare const PodiumSettings: z.ZodObject<{
 }, {
     issues?: {
         assistantEnabled?: boolean | undefined;
+    } | undefined;
+    concertmaster?: {
+        activityLabels?: boolean | undefined;
     } | undefined;
     roles?: {
         superagent?: {
