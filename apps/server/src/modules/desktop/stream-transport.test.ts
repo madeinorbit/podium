@@ -1,0 +1,135 @@
+import { asMachineId, asSessionId } from '@podium/model'
+import type { DesktopAction } from '@podium/protocol'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { GatewaySocket } from '../../gateway/ws-send'
+import { DesktopService } from './service'
+import { DesktopStreamTransport, type DesktopStreamSocket } from './stream-transport'
+
+const SESSION = asSessionId('stream-session')
+const MACHINE = asMachineId('stream-machine')
+const ownerRequest = () => new Request('https://podium.test/desktop/stream-session/api/websockets')
+const transports: DesktopStreamTransport[] = []
+afterEach(() => { for (const transport of transports.splice(0)) transport.closeAll() })
+
+function fixture() {
+  let allowed = true
+  let signedIn = true
+  let marked = true
+  let running = true
+  const actions: DesktopAction[] = []
+  const service = new DesktopService({
+    enabled: () => true,
+    isConcertmaster: async () => marked,
+    live: (id) => running ? { sessionId: id, machineId: MACHINE } : undefined,
+    supports: () => true,
+    supportsStream: () => true,
+    picture: () => undefined,
+    run: async (_session, action) => {
+      actions.push(action)
+      return { ok: true, desktop: { state: 'live' },
+        ...(action.kind === 'stream-http' ? { stream: { status: 200, contentType: 'text/javascript', body: Buffer.from('/* video */').toString('base64') } } : {}) }
+    },
+  })
+  const transport = new DesktopStreamTransport({ service, access: async () => ({
+    mayDrive: async () => allowed, maintain: async () => signedIn, credentialId: 'device-1',
+  }) })
+  transports.push(transport)
+  return { service, transport, actions,
+    deny: () => { allowed = false }, signOut: () => { signedIn = false }, unmark: () => { marked = false }, stop: () => { running = false } }
+}
+
+function socket() {
+  const listeners = new Map<string, ((value?: string | Buffer) => void)[]>()
+  const sent: (string | Buffer)[] = []
+  const ws = {
+    readyState: 1, bufferedAmount: 0, ping() {},
+    send(value: string) { sent.push(value); return value.length },
+    sendBinary(value: Uint8Array) { sent.push(Buffer.from(value)); return value.byteLength },
+    terminate: vi.fn(),
+    on(name: string, callback: (value?: string | Buffer) => void) {
+      const current = listeners.get(name) ?? []
+      current.push(callback)
+      listeners.set(name, current)
+      return this
+    },
+  } as unknown as GatewaySocket
+  return { ws, sent, emit: (name: string, value?: string | Buffer) => { for (const callback of listeners.get(name) ?? []) callback(value) } }
+}
+
+async function open(f: ReturnType<typeof fixture>) {
+  const browser = socket()
+  const upgrade = await f.transport.upgrade(ownerRequest(), `/desktop/${SESSION}/api/websockets`) as DesktopStreamSocket
+  upgrade.open(browser.ws)
+  await vi.waitFor(() => expect(f.actions.some((action) => action.kind === 'stream-connect')).toBe(true))
+  const action = f.actions.find((action) => action.kind === 'stream-connect')
+  if (!action || action.kind !== 'stream-connect') throw new Error('No machine attachment requested')
+  const attach = new Request('https://podium.test/desktop-stream/attach', { headers: { authorization: `Bearer ${action.ticket}` } })
+  return { browser, upgrade, attach }
+}
+
+describe('sandbox desktop media transport', () => {
+  it('serves allowed assets only after the session-person gate, with no shared cache', async () => {
+    const f = fixture()
+    const asset = await f.transport.http(ownerRequest(), `/desktop/${SESSION}/selkies-core.js`)
+    expect(await asset.text()).toBe('/* video */')
+    expect(asset.headers.get('cache-control')).toContain('no-store')
+    expect((await f.transport.http(ownerRequest(), `/desktop/${SESSION}/api/tokens`)).status).toBe(404)
+    expect((await f.transport.http(ownerRequest(), `/desktop/${SESSION}/../secrets.js`)).status).toBe(404)
+    f.deny()
+    expect((await f.transport.http(ownerRequest(), `/desktop/${SESSION}/selkies-core.js`)).status).toBe(404)
+    expect(f.actions).toHaveLength(1)
+  })
+
+  it('requires live membership and ownership when issuing a stream', async () => {
+    const f = fixture()
+    f.deny()
+    expect((await f.transport.upgrade(ownerRequest(), `/desktop/${SESSION}/api/websockets`) as Response).status).toBe(404)
+    expect(f.actions).toHaveLength(0)
+  })
+
+  it('keeps internal transport operations inaccessible to agents and person commands', async () => {
+    const f = fixture()
+    const action = { kind: 'stream-http' as const, path: '/' }
+    await expect(f.service.agent(SESSION, action)).rejects.toThrow()
+    await expect(f.service.person(SESSION, action, async () => true)).rejects.toThrow()
+    expect(f.actions).toHaveLength(0)
+  })
+
+  it('pairs one machine ticket once and carries binary video outside the topic socket', async () => {
+    const f = fixture()
+    const { browser, attach } = await open(f)
+    browser.emit('message', 'hello')
+    const machine = socket()
+    const upgrade = await f.transport.upgrade(attach, '/desktop-stream/attach') as DesktopStreamSocket
+    upgrade.open(machine.ws)
+    expect(machine.sent).toEqual(['hello'])
+    machine.emit('message', Buffer.from([1, 2, 3]))
+    expect(browser.sent).toEqual([Buffer.from([1, 2, 3])])
+    expect((await f.transport.upgrade(attach, '/desktop-stream/attach') as Response).status).toBe(401)
+    browser.emit('close')
+    expect(machine.ws.terminate).toHaveBeenCalled()
+  })
+
+  it.each(['signOut', 'unmark', 'stop', 'deny'] as const)('ends authority when %s changes', async (change) => {
+    const f = fixture()
+    const { upgrade, attach } = await open(f)
+    f[change]()
+    expect(await upgrade.maintain()).toBe(false)
+    expect((await f.transport.upgrade(attach, '/desktop-stream/attach') as Response).status).toBe(401)
+  })
+
+  it('closes both peers under pressure and bounds pre-attachment input', async () => {
+    const f = fixture()
+    const { browser, attach } = await open(f)
+    const machine = socket()
+    const upgrade = await f.transport.upgrade(attach, '/desktop-stream/attach') as DesktopStreamSocket
+    upgrade.open(machine.ws)
+    browser.ws.bufferedAmount = 3 * 1024 * 1024
+    machine.emit('message', Buffer.alloc(100))
+    expect(browser.ws.terminate).toHaveBeenCalled()
+    expect(machine.ws.terminate).toHaveBeenCalled()
+    const second = await open(f)
+    second.browser.emit('message', Buffer.alloc(65 * 1024))
+    expect(second.browser.ws.terminate).toHaveBeenCalled()
+  })
+})

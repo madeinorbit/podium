@@ -110,6 +110,14 @@ describe('reading the selector', () => {
     expect(read('/trpc/x?workspace=a&workspace=b').kind).toBe('invalid')
     expect(read('/files/artifact/workspace/%E0%A4%A/iss/art/x').kind).toBe('invalid')
   })
+
+  it('binds embedded desktop assets and sockets through their workspace path', () => {
+    const url = `${ORIGIN}/desktop/workspace/ws_a/session-a/selkies-core.js`
+    expect(readWorkspaceSelectors(new Request(url))).toEqual({ kind: 'selectors', selectors: [{ source: 'desktop-path', value: 'ws_a' }] })
+    expect(entryPointOf('GET', '/desktop/workspace/ws_a/session-a/api/websockets', true, 'hosted').binding).toBe('member')
+    expect(entryPointOf('GET', '/desktop-stream/attach', true, 'hosted').binding).toBe('credential')
+    expect(readWorkspaceSelectors(new Request(`${ORIGIN}/desktop/workspace/%/session-a/`))).toEqual({ kind: 'invalid', source: 'desktop-path' })
+  })
 })
 
 const PASSWORDS = { alice: 'alice password 1', bea: 'bea password 22' }

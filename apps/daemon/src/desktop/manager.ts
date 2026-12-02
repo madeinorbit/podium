@@ -210,7 +210,7 @@ export class DesktopManager {
       ...state,
       ...(entry?.takenOver ? { takenOver: true } : {}),
       ...(entry?.revision !== undefined ? { revision: entry.revision } : {}),
-      streaming: findDesktopStreamWorker() ? 'video' : 'pictures',
+      ...(findDesktopStreamWorker() ? { streaming: 'video' as const } : {}),
     }
   }
 
