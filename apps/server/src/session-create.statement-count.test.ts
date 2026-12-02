@@ -330,7 +330,8 @@ describe('session create: pinned statement counts at 5 and 200', () => {
     // Credential resolution replaced the old accounts environment lookup (POD-6890).
     // The no-credential path no longer reads accounts, but still checks native opt-in.
     // POD-7594 (db531e59bf, review N4): a launch re-reads its owner's membership whether or not it carries a secret: 42 -> 43.
-    const counts = await expectConstantStatements(draft, 43)
+    // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 43 -> 42.
+    const counts = await expectConstantStatements(draft, 42)
     for (const tally of [counts.small, counts.large]) {
       expect([...tally.byQuery.keys()].some((key) => /from "accounts"/.test(key))).toBe(false)
       expect(
@@ -348,7 +349,7 @@ describe('session create: pinned statement counts at 5 and 200', () => {
   })
 
   it('in-process pin is armed', async () => {
-    await expectArmed(draft, 43, plantPerSession)
+    await expectArmed(draft, 42, plantPerSession)
   })
 
   // ROUND TRIPS ON HOSTED POSTGRES [POD-6992, POD-6958 design 2.11]: the driver calls that
@@ -357,7 +358,8 @@ describe('session create: pinned statement counts at 5 and 200', () => {
   // each on hosted Postgres; docs/measurements/pod-6958-hosted-round-trips.md.
   it('in process, a draft session in a repo: round trips', async () => {
     // POD-7594 (db531e59bf, review N4): a launch re-reads its owner's membership whether or not it carries a secret: 50 -> 51.
-    await expectConstantRoundTrips(draft, 51)
+    // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 51 -> 50.
+    await expectConstantRoundTrips(draft, 50)
   }, 60_000)
 
   it('in process, a session on an issue', async () => {
@@ -373,7 +375,8 @@ describe('session create: pinned statement counts at 5 and 200', () => {
       ),
       // POD-6890: the credential resolver removes the old accounts environment read: 46 -> 45.
       // POD-7594 (db531e59bf, review N4): a launch re-reads its owner's membership whether or not it carries a secret: 47 -> 48.
-      48,
+      // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 48 -> 47.
+      47,
     )
   })
 
@@ -428,11 +431,12 @@ describe('session create: pinned statement counts at 5 and 200', () => {
 
   onSqliteFeedTiming('over tRPC', async () => {
     // POD-6890: the same removed accounts environment read applies over tRPC: 106 -> 105.
-    await expectConstantStatements(trpc, 107)
+    // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 107 -> 106.
+    await expectConstantStatements(trpc, 106)
   })
 
   onSqliteFeedTiming('tRPC pin is armed', async () => {
-    await expectArmed(trpc, 107, plantPerSession)
+    await expectArmed(trpc, 106, plantPerSession)
   })
 
   onSqliteFeedTiming(
@@ -440,7 +444,8 @@ describe('session create: pinned statement counts at 5 and 200', () => {
     async () => {
       // The session's activity publication runs on a timer the create starts; at 200 rows
       // the create outlasts its delay, and its root read lands inside the window.
-      await expectConstantRoundTrips(trpc, 145, undefined, /idx_sessions_pending_activity/)
+      // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 145 -> 144.
+      await expectConstantRoundTrips(trpc, 144, undefined, /idx_sessions_pending_activity/)
     },
     60_000,
   )

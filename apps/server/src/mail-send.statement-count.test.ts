@@ -239,7 +239,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   const pgPublicationReason =
     'Postgres separates post-commit publication and held-mail eligibility into more passes; each reads its live retention floor, message/target records and authorization facts.'
   // POD-7597 (bd9965a2a4): an in-process session read no longer asks first whether the instance has an active admin, so the default principal's account read is gone: 93 -> 92 (pg 98 -> 97).
-  const trpcSessionStatements = { sqlite: 92, pg: 97, reason: pgPublicationReason }
+  // POD-7682: the session record no longer reads the runtime checkpoint's turn state, read once per session record build (two here): 92 -> 90 (pg 97 -> 95).
+  const trpcSessionStatements = { sqlite: 90, pg: 95, reason: pgPublicationReason }
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
   // operation, and so are its settings (`meta`, `user_preferences`). tRPC to a session
@@ -300,7 +301,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     await expectConstantRoundTrips(
       trpcToSession,
       // POD-7597 (bd9965a2a4): no active-admin read on a session read: 135 -> 134 (pg 140 -> 139).
-      pinnedCountFor({ sqlite: 134, pg: 139, reason: pgPublicationReason }, testStoreEngine()),
+      // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 134 -> 132 (pg 139 -> 137).
+      pinnedCountFor({ sqlite: 132, pg: 137, reason: pgPublicationReason }, testStoreEngine()),
     )
   })
 
@@ -331,7 +333,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-6920: derived change capture (no build before the write; one drain after it): 125 -> 99.
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read,
       // once per operation (the send and its delivery passes): 100 -> 98 (pg 111 -> 108).
-      { sqlite: 98, pg: 108, reason: pgPublicationReason },
+      // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 98 -> 96 (pg 108 -> 106).
+      { sqlite: 96, pg: 106, reason: pgPublicationReason },
     )
   })
 
@@ -347,7 +350,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // service's principalFor, which reads no session view (-1).
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read,
       // once per operation: 92 -> 90 (pg 100 -> 97).
-      { sqlite: 90, pg: 97, reason: pgPublicationReason },
+      // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 90 -> 88 (pg 97 -> 95).
+      { sqlite: 88, pg: 95, reason: pgPublicationReason },
     )
   })
 
@@ -404,7 +408,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-7558: unchanged; the member read (+1) is offset by queued input resolving
   // through principalFor instead of the session view (-1).
   // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 85 -> 84 (pg 87 -> 86).
-  const relaySessionStatements = { sqlite: 84, pg: 86, reason: pgPublicationReason }
+  // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 84 -> 82 (pg 86 -> 84).
+  const relaySessionStatements = { sqlite: 82, pg: 84, reason: pgPublicationReason }
 
   it('through the agent relay, to a running session', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): relayed messages.send to a session 110 -> 84.
@@ -419,7 +424,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     if (testStoreEngine() !== 'pg') {
       // POD-7558: unchanged (member read +1, queued input via principalFor -1).
       // POD-7597 (bd9965a2a4): no active-admin read on a session read: 121 -> 120.
-      await expectConstantRoundTrips(relayToSession, 120)
+      // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 120 -> 118.
+      await expectConstantRoundTrips(relayToSession, 118)
       return
     }
     // The independent 12-second activity tick can land during the slower PG

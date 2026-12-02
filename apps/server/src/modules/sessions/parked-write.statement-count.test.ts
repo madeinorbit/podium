@@ -165,7 +165,9 @@ describe('a write to a parked session: constant statements', () => {
         teardown: async (f) => await f.reg.dispose(),
       },
       // POD-6920: derived change capture (no build before the write; one drain after it): 34 -> 29.
-      29,
+      // POD-7682: the agent state is on the row; both record reads drop the runtime
+      // checkpoint's turn state: 29 -> 27.
+      27,
     )
   })
 })

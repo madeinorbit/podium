@@ -5,7 +5,8 @@
  * Each selection reads its candidate rows with one indexed query (two for a
  * Windows-style path), then the satellites of all of them with one query per
  * table (offers, draft times, observation checkpoints, runtime transcript
- * presence, runtime turn states since D2h). The fixture's sessions are not resident (an empty map), so every
+ * presence). The runtime turn states D2h added are read no more: the session's agent state is
+ * on its row (POD-7682). The fixture's sessions are not resident (an empty map), so every
  * answer comes from the database: the shape the map has once it holds running
  * sessions only.
  */
@@ -134,7 +135,7 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.all('pin'),
         (size) => size,
       ),
-      7,
+      6,
     )
   })
 
@@ -145,7 +146,7 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.resolve(f.ids, 'pin'),
         (size) => size,
       ),
-      7,
+      6,
     )
   })
 
@@ -156,7 +157,7 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.issueMembers(WORKTREE, ISSUE, 'pin'),
         () => 2,
       ),
-      8,
+      7,
     )
   })
 
@@ -167,7 +168,7 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.underPath(WORKTREE, 'pin'),
         () => 2,
       ),
-      7,
+      6,
     )
   })
 
@@ -178,7 +179,7 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.onMachine(f.store.hostMachine!.id, 'pin'),
         (size) => size,
       ),
-      7,
+      6,
     )
   })
 
@@ -189,7 +190,7 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.childrenOf([PARENT], 'pin'),
         () => 2,
       ),
-      7,
+      6,
     )
   })
 
@@ -214,7 +215,7 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.withResume({ kind: 'claude', value: 'conv-1' }, 'pin'),
         () => 1,
       ),
-      7,
+      6,
     )
   })
 
@@ -225,7 +226,7 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.referencingIssues([ISSUE], 'pin'),
         () => 1,
       ),
-      7,
+      6,
     )
   })
 
@@ -236,7 +237,7 @@ describe('durable session records: constant statements', () => {
         async (f) => (await f.records.page('', 100)).subjects,
         (size) => Math.min(size, 100),
       ),
-      7,
+      6,
     )
   })
 
@@ -247,7 +248,7 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.withIdPrefix('rec-', 'pin'),
         (size) => size - 1,
       ),
-      7,
+      6,
     )
   })
 })

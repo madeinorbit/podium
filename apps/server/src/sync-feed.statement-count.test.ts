@@ -438,12 +438,13 @@ describe('sync worker: pinned statement counts at 5 and 200', { timeout: fixture
   // with complete, unique issue/session output at both sizes.
   // POD-6881 adds the notice builder: 79 statements / 80 trips. The fixture
   // above carries a real recipient notice and the output check proves it arrives.
+  // POD-7682: the session record no longer reads the runtime checkpoint's turn state in either of its two session reads: 79 -> 77.
   it('a bootstrap for the owner', async () => {
-    await expectConstantStatements(bootstrap, 79)
+    await expectConstantStatements(bootstrap, 77)
   })
 
   it('a bootstrap pin is armed', async () => {
-    await expectArmed(bootstrap, 79, plantPerSessionRead)
+    await expectArmed(bootstrap, 77, plantPerSessionRead)
   })
 
   // ROUND TRIPS ON HOSTED POSTGRES [POD-6992, POD-6958 design 2.11]: the worker's read
@@ -451,7 +452,8 @@ describe('sync worker: pinned statement counts at 5 and 200', { timeout: fixture
   // About 2.6 ms each on hosted Postgres; docs/measurements/pod-6958-hosted-round-trips.md.
   it('a bootstrap for the owner: round trips', async () => {
     // Two sets of five independent session-record reads share pipelines (POD-7030).
-    // The 79 statements and the snapshot's closing round trip are unchanged.
+    // The 77 statements and the snapshot's closing round trip are unchanged; the two
+    // turn state reads POD-7682 removed shared pipelines with the other record reads.
     await expectConstantRoundTrips(bootstrap, 72, (_w, go) => countWorkerTrips(go))
   }, 60_000)
 

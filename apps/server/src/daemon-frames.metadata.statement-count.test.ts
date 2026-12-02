@@ -197,11 +197,12 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
   // POD-6283).
   it('title of one session among many', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): title 22 -> 15.
-    await expectConstantStatements(title, 15)
+    // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 15 -> 14.
+    await expectConstantStatements(title, 14)
   })
 
   it('title pin is armed', async () => {
-    await expectArmed(title, 15, plantPerSession('routeDaemonFrame'))
+    await expectArmed(title, 14, plantPerSession('routeDaemonFrame'))
   })
 
   const metrics = pin('hostMetrics', async (f) => await route(f, hostSample()))

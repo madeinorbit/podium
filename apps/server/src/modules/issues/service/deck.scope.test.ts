@@ -396,7 +396,8 @@ const rowsBySize: Fixture['rows'][] = []
 describe('the flight deck reads only its mission', () => {
   it('runs the same statements and fetches the same rows as unrelated history grows', async () => {
     rowsBySize.length = 0
-    await expectConstantStatements(scopePin, 23)
+    // POD-7682: the session records no longer read the runtime checkpoint's turn state: 23 -> 22.
+    await expectConstantStatements(scopePin, 22)
     expect(rowsBySize).toHaveLength(2)
     expect(rowsBySize[1]).toEqual(rowsBySize[0])
   })
