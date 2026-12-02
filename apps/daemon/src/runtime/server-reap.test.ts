@@ -21,6 +21,7 @@ import type { AgentSessionHandle } from '@podium/harness/driver/host'
 import type { SessionId } from '@podium/model'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
+import { memoryAgentStateOwner } from '../agent-state/testing'
 import { memoryMarkers, SessionAccessStore } from '../control/access'
 import type { DaemonContext } from '../control/context'
 import { sessionHandlers, stopSessionProcess } from '../control/session'
@@ -655,54 +656,54 @@ describe('startup reattach of a retired server session', () => {
     expect(killResult(sent)).toMatchObject({ killed: true })
   })
 
-  it.each(DRIVERS)(
-    'a denied non-not-found refusal leaves its journaled child alone',
-    async ({ driver, slot }) => {
-      const state: FakeProcessState = { alive: true, diesOn: 'SIGKILL' }
-      const { ctx, sent, journalCleared } = fakeCtx(slot, {
-        journalEntry: journalEntryFor(driver),
-      })
-      const io = fakeIo(state, corroborationFor(driver))
-      const transition = vi.fn(async () => ({
-        status: 'denied' as const,
-        event: 'reattach' as const,
-        reason: 'not-claimant' as const,
-        terminal: true as const,
-      }))
-      Object.assign(ctx, {
-        machineId: 'machine-1',
-        sessionBinding: { transition },
-        serverReapIo: io,
-      })
+  it.each(DRIVERS)('a denied non-not-found refusal leaves its journaled child alone', async ({
+    driver,
+    slot,
+  }) => {
+    const state: FakeProcessState = { alive: true, diesOn: 'SIGKILL' }
+    const { ctx, sent, journalCleared } = fakeCtx(slot, {
+      journalEntry: journalEntryFor(driver),
+    })
+    const io = fakeIo(state, corroborationFor(driver))
+    const transition = vi.fn(async () => ({
+      status: 'denied' as const,
+      event: 'reattach' as const,
+      reason: 'not-claimant' as const,
+      terminal: true as const,
+    }))
+    Object.assign(ctx, {
+      machineId: 'machine-1',
+      sessionBinding: { transition },
+      serverReapIo: io,
+    })
 
-      sessionHandlers.reattach(ctx, {
-        type: 'reattach',
+    sessionHandlers.reattach(ctx, {
+      type: 'reattach',
+      sessionId: SESSION,
+      durableLabel: `podium-x-${SESSION}`,
+      agentKind: 'codex',
+      cwd: '/tmp',
+      lastKnownGeometry: { cols: 80, rows: 24 },
+      binding: {
+        transitionId: `reattach:${SESSION}`,
+        machineAccess: 'allowed',
+        sessionAccess: 'allowed',
+        principal: { kind: 'user', userId: 'user-1' },
+      },
+    } as never)
+
+    await vi.waitFor(() =>
+      expect(sent).toContainEqual({
+        type: 'reattachFailed',
         sessionId: SESSION,
-        durableLabel: `podium-x-${SESSION}`,
-        agentKind: 'codex',
-        cwd: '/tmp',
-        lastKnownGeometry: { cols: 80, rows: 24 },
-        binding: {
-          transitionId: `reattach:${SESSION}`,
-          machineAccess: 'allowed',
-          sessionAccess: 'allowed',
-          principal: { kind: 'user', userId: 'user-1' },
-        },
-      } as never)
-
-      await vi.waitFor(() =>
-        expect(sent).toContainEqual({
-          type: 'reattachFailed',
-          sessionId: SESSION,
-          reason: 'session reattach claimed by another principal',
-        }),
-      )
-      expect(io.signals).toHaveLength(0)
-      expect(state.alive).toBe(true)
-      expect(journalCleared).toHaveLength(0)
-      expect(sent.some((message) => message.type === 'sessionKillResult')).toBe(false)
-    },
-  )
+        reason: 'session reattach claimed by another principal',
+      }),
+    )
+    expect(io.signals).toHaveLength(0)
+    expect(state.alive).toBe(true)
+    expect(journalCleared).toHaveLength(0)
+    expect(sent.some((message) => message.type === 'sessionKillResult')).toBe(false)
+  })
 })
 
 describe('startup adoption failure', () => {
@@ -770,61 +771,58 @@ describe('startup adoption failure', () => {
 })
 
 describe('startup adoption error boundaries', () => {
-  it.each(DRIVERS)(
-    'a throwing adoption reaps the journaled child',
-    async ({ driver, slot }) => {
-      const state: FakeProcessState = { alive: true, diesOn: 'SIGKILL' }
-      const { ctx, sent, journalCleared } = fakeCtx(slot, {
-        journalEntry: journalEntryFor(driver),
-      })
-      const io = fakeIo(state, corroborationFor(driver))
-      const transition = vi.fn(async () => ({
-        status: 'applied' as const,
-        event: 'reattach' as const,
-        binding: { transitionHistory: [] } as never,
-      }))
-      ctx.agentRuntime = {
-        ...ctx.agentRuntime,
-        adoptJournalled: async () => {
-          throw new Error('adoption unavailable')
-        },
-      } as never
-      Object.assign(ctx, {
-        machineId: 'machine-1',
-        sessionBinding: { transition },
-        serverReapIo: io,
-      })
+  it.each(DRIVERS)('a throwing adoption reaps the journaled child', async ({ driver, slot }) => {
+    const state: FakeProcessState = { alive: true, diesOn: 'SIGKILL' }
+    const { ctx, sent, journalCleared } = fakeCtx(slot, {
+      journalEntry: journalEntryFor(driver),
+    })
+    const io = fakeIo(state, corroborationFor(driver))
+    const transition = vi.fn(async () => ({
+      status: 'applied' as const,
+      event: 'reattach' as const,
+      binding: { transitionHistory: [] } as never,
+    }))
+    ctx.agentRuntime = {
+      ...ctx.agentRuntime,
+      adoptJournalled: async () => {
+        throw new Error('adoption unavailable')
+      },
+    } as never
+    Object.assign(ctx, {
+      machineId: 'machine-1',
+      sessionBinding: { transition },
+      serverReapIo: io,
+    })
 
-      sessionHandlers.reattach(ctx, {
-        type: 'reattach',
+    sessionHandlers.reattach(ctx, {
+      type: 'reattach',
+      sessionId: SESSION,
+      durableLabel: `podium-x-${SESSION}`,
+      agentKind: 'codex',
+      cwd: '/tmp',
+      lastKnownGeometry: { cols: 80, rows: 24 },
+      binding: {
+        transitionId: `reattach:${SESSION}`,
+        machineAccess: 'allowed',
+        sessionAccess: 'allowed',
+        principal: { kind: 'user', userId: 'user-1' },
+      },
+    } as never)
+
+    await vi.waitFor(() =>
+      expect(sent).toContainEqual({
+        type: 'reattachFailed',
         sessionId: SESSION,
-        durableLabel: `podium-x-${SESSION}`,
-        agentKind: 'codex',
-        cwd: '/tmp',
-        lastKnownGeometry: { cols: 80, rows: 24 },
-        binding: {
-          transitionId: `reattach:${SESSION}`,
-          machineAccess: 'allowed',
-          sessionAccess: 'allowed',
-          principal: { kind: 'user', userId: 'user-1' },
-        },
-      } as never)
-
-      await vi.waitFor(() =>
-        expect(sent).toContainEqual({
-          type: 'reattachFailed',
-          sessionId: SESSION,
-          reason: 'adoption unavailable',
-        }),
-      )
-      await vi.waitFor(() => expect(killResult(sent)).toBeDefined())
-      expect(transition).toHaveBeenCalledOnce()
-      expect(io.signals.map((signal) => signal.signal)).toEqual(['SIGTERM', 'SIGKILL'])
-      expect(state.alive).toBe(false)
-      expect(journalCleared).toEqual([SESSION])
-      expect(killResult(sent)).toMatchObject({ killed: true })
-    },
-  )
+        reason: 'adoption unavailable',
+      }),
+    )
+    await vi.waitFor(() => expect(killResult(sent)).toBeDefined())
+    expect(transition).toHaveBeenCalledOnce()
+    expect(io.signals.map((signal) => signal.signal)).toEqual(['SIGTERM', 'SIGKILL'])
+    expect(state.alive).toBe(false)
+    expect(journalCleared).toEqual([SESSION])
+    expect(killResult(sent)).toMatchObject({ killed: true })
+  })
 
   it('does not reap a child after adoption succeeded but state reporting failed', async () => {
     const state: FakeProcessState = { alive: true, diesOn: 'SIGKILL' }
@@ -854,6 +852,9 @@ describe('startup adoption error boundaries', () => {
       machineId: 'machine-1',
       sessionBinding: { transition },
       serverReapIo: fakeIo(state, { probe: true }),
+      // POD-7682: the adopted handle's state goes to the daemon's agent state owner, the read
+      // that fails here; a context without an owner never reads it.
+      agentState: memoryAgentStateOwner().owner,
     })
 
     sessionHandlers.reattach(ctx, {
@@ -938,7 +939,7 @@ describe('the choke point: every teardown frame lands in stopSessionProcess', ()
       backend: 'none',
       settingsDir: '/nonexistent/podium-test-settings',
       sessions: testSessions(),
-          durableLabelFor: (sessionId: SessionId) => `podium-${sessionId}`,
+      durableLabelFor: (sessionId: SessionId) => `podium-${sessionId}`,
       observers: { clearSession: () => {} },
       outputScheduler: { remove: () => {} },
       portableStateFence: { runSync: (fn: () => void) => fn() },
@@ -1031,7 +1032,9 @@ describe('the choke point: every teardown frame lands in stopSessionProcess', ()
     const state: FakeProcessState = { alive: true, diesOn: 'SIGTERM' }
     const { handle, calls } = fakeHandle({
       pid: 4321,
-      onStop: () => { state.alive = false },
+      onStop: () => {
+        state.alive = false
+      },
     })
     const { ctx } = wiringCtx(handle)
     Object.assign(ctx, { serverReapIo: fakeIo(state) })
@@ -1047,7 +1050,6 @@ describe('the choke point: every teardown frame lands in stopSessionProcess', ()
   })
 })
 
-
 describe('retirement evidence', () => {
   it('reports a surviving grandchild after the leader exits', async () => {
     const { handle } = fakeHandle({ pid: 42, scopeUnit: 'session.scope' })
@@ -1055,7 +1057,17 @@ describe('retirement evidence', () => {
     const io = fakeIo({ alive: false, diesOn: 'never' })
     io.scopeAlive = () => true
     let retired: boolean | undefined
-    await beginServerDriverReap(ctx, SESSION, { retire: false, completed: value => { retired = value } }, io)
+    await beginServerDriverReap(
+      ctx,
+      SESSION,
+      {
+        retire: false,
+        completed: (value) => {
+          retired = value
+        },
+      },
+      io,
+    )
     expect(retired).toBe(false)
     expect(killResult(sent)).toMatchObject({ killed: false })
     expect(io.systemctl.length).toBeGreaterThan(0)
@@ -1063,18 +1075,31 @@ describe('retirement evidence', () => {
 
   it('does not acknowledge a terminal lifecycle until the host finishes', async () => {
     let finish!: () => void
-    const stop = new Promise<void>(resolve => { finish = resolve })
+    const stop = new Promise<void>((resolve) => {
+      finish = resolve
+    })
     const sent: DaemonMessage[] = []
     const ctx = {
       agentRuntime: { handleFor: () => ({ binding: { family: 'terminal' }, stop: () => stop }) },
-      send: (message: DaemonMessage) => { sent.push(message) },
+      send: (message: DaemonMessage) => {
+        sent.push(message)
+      },
       access: new SessionAccessStore({ markers: memoryMarkers() }),
     } as unknown as DaemonContext
-    runtimeHandlers.runtimeLifecycleRequest(ctx, { type: 'runtimeLifecycleRequest', requestId: 'stop', sessionId: SESSION, verb: 'stop' })
+    runtimeHandlers.runtimeLifecycleRequest(ctx, {
+      type: 'runtimeLifecycleRequest',
+      requestId: 'stop',
+      sessionId: SESSION,
+      verb: 'stop',
+    })
     await Promise.resolve()
     expect(sent).toEqual([])
     finish()
-    await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({ result: { ok: true, retirement: 'confirmed' } })))
+    await vi.waitFor(() =>
+      expect(sent).toContainEqual(
+        expect.objectContaining({ result: { ok: true, retirement: 'confirmed' } }),
+      ),
+    )
   })
 
   it('a durable reap that throws reports unconfirmed rather than guessing', async () => {
@@ -1082,12 +1107,16 @@ describe('retirement evidence', () => {
     const ctx = {
       backend: 'host',
       durable: {
-        kill: async () => { throw new Error('scope bus unavailable') },
-        has: async () => { throw new Error('scope bus unavailable') },
+        kill: async () => {
+          throw new Error('scope bus unavailable')
+        },
+        has: async () => {
+          throw new Error('scope bus unavailable')
+        },
       },
       settingsDir: '/nonexistent/podium-test-settings',
       sessions: testSessions(),
-          durableLabelFor: (sessionId: SessionId) => `podium-${sessionId}`,
+      durableLabelFor: (sessionId: SessionId) => `podium-${sessionId}`,
       observers: { clearSession: () => {} },
       outputScheduler: { remove: () => {} },
       portableStateFence: { runSync: (fn: () => void) => fn() },
@@ -1114,7 +1143,9 @@ describe('retirement evidence', () => {
     let probes = 0
     const io = {
       ...fakeIo({ alive: true, diesOn: 'never' }),
-      signal: () => { throw new Error('signal bus unavailable') },
+      signal: () => {
+        throw new Error('signal bus unavailable')
+      },
       probeOpencode: async () => {
         probes += 1
         if (probes > 1) throw new Error('probe bus unavailable')
@@ -1131,7 +1162,6 @@ describe('retirement evidence', () => {
   })
 })
 
-
 it('lifecycle stop reaps a journal after registry loss without adopting a new process', async () => {
   const state: FakeProcessState = { alive: true, diesOn: 'SIGTERM' }
   const io = fakeIo(state, { cgroup: true })
@@ -1140,19 +1170,35 @@ it('lifecycle stop reaps a journal after registry loss without adopting a new pr
   })
   const adopt = vi.fn()
   Object.assign(ctx, {
-    backend: 'none', settingsDir: '/nonexistent/podium-test-settings',
+    backend: 'none',
+    settingsDir: '/nonexistent/podium-test-settings',
     sessions: testSessions(),
-    durableLabelFor: () => 'orphan', observers: { clearSession() {} },
-    outputScheduler: { remove() {} }, portableStateFence: { runSync: (fn: () => void) => fn() },
+    durableLabelFor: () => 'orphan',
+    observers: { clearSession() {} },
+    outputScheduler: { remove() {} },
+    portableStateFence: { runSync: (fn: () => void) => fn() },
     serverReapIo: io,
-    agentRuntime: { ...ctx.agentRuntime, handleFor: () => undefined, clearTerminal() {}, adoptFromJournal: adopt },
+    agentRuntime: {
+      ...ctx.agentRuntime,
+      handleFor: () => undefined,
+      clearTerminal() {},
+      adoptFromJournal: adopt,
+    },
   })
   runtimeHandlers.runtimeLifecycleRequest(ctx, {
-    type: 'runtimeLifecycleRequest', requestId: 'orphan-stop', sessionId: SESSION, verb: 'stop',
+    type: 'runtimeLifecycleRequest',
+    requestId: 'orphan-stop',
+    sessionId: SESSION,
+    verb: 'stop',
   })
-  await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({
-    type: 'runtimeLifecycleResult', result: { ok: true, retirement: 'confirmed' },
-  })))
+  await vi.waitFor(() =>
+    expect(sent).toContainEqual(
+      expect.objectContaining({
+        type: 'runtimeLifecycleResult',
+        result: { ok: true, retirement: 'confirmed' },
+      }),
+    ),
+  )
   expect(state.alive).toBe(false)
   expect(adopt).not.toHaveBeenCalled()
 })
