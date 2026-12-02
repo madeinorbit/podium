@@ -34,7 +34,7 @@ import type { MessageRow, SessionStore } from '../../store'
 import { OPERATOR } from '../../test-support/capabilities'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
-import { expectConstantStatements, quietShipping } from '../../test-support/statement-count'
+import { expectConstantStatements, quietBackgroundWork } from '../../test-support/statement-count'
 import { SuperagentService } from '../superagent'
 import { type MailHarness, mailHarness } from './characterization-support'
 import type { MessageDeliveryDeps } from './service'
@@ -271,7 +271,7 @@ async function heldIssueMail(size: number): Promise<HeldIssueMail> {
   const store = await openTestStore(':memory:')
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   await attachHostDaemon(reg, () => {}, { repos: ['/repo'] })
-  await quietShipping(reg)
+  await quietBackgroundWork(reg)
   const issue = await reg.issues.crud.create(reg.issues.reports.store.serverWriter, {
     repoPath: '/repo',
     title: 'Mail',

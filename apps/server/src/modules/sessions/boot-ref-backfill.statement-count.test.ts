@@ -28,7 +28,7 @@ import { openTestStore } from '../../test-support/open-test-store'
 import {
   expectConstantStatements,
   measureAtSizes,
-  quietShipping,
+  quietBackgroundWork,
   type StatementPin,
 } from '../../test-support/statement-count'
 
@@ -160,7 +160,7 @@ async function world(
     }
   })
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-  await quietShipping(reg)
+  await quietBackgroundWork(reg)
   return { store, reg, ids }
 }
 

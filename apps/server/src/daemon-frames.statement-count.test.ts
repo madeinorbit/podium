@@ -16,7 +16,7 @@ import {
   expectArmed,
   expectConstantStatements,
   type PinnedCounts,
-  quietShipping,
+  quietBackgroundWork,
   type StatementPin,
   type StatementTally,
   settledCommand,
@@ -131,7 +131,7 @@ async function fixture(size: number, contract = false): Promise<Fixture> {
     rehearseBoot: true,
   })
   await settledCommand(() => attachHostDaemon(reg, () => {}))
-  await quietShipping(reg)
+  await quietBackgroundWork(reg)
   // Complete the normal startup cursor load explicitly; later frames still
   // exercise the live durable board projection and all of its statements.
   await reg.modules.sessions.runtimeGateway.replayBoardProjection()

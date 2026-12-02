@@ -21,7 +21,7 @@ import { openTestStore } from './test-support/open-test-store'
 import { seedRows } from './test-support/seed-rows'
 import {
   expectConstantStatements,
-  quietShipping,
+  quietBackgroundWork,
   type StatementPin,
 } from './test-support/statement-count'
 
@@ -36,7 +36,7 @@ async function fixture(size: number, quiet: boolean): Promise<Fixture> {
   const store = await openTestStore(':memory:')
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   await attachHostDaemon(reg, () => {})
-  await quietShipping(reg)
+  await quietBackgroundWork(reg)
   await store.settings.setSettings({
     ...(await store.settings.getSettings()),
     hibernation: {

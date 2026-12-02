@@ -13,7 +13,7 @@ import { assignHostMachine } from '../test-support/host-daemon'
 import { rawSql } from '../test-support/issue-corpus'
 import { loggedRows } from '../test-support/logged-rows'
 import { openTestStore } from '../test-support/open-test-store'
-import { quietShipping } from '../test-support/statement-count'
+import { quietBackgroundWork } from '../test-support/statement-count'
 import { type RecordReads, serverRecordBuilders } from './record-builders'
 import { atParity, kindParity } from './record-parity'
 
@@ -37,7 +37,7 @@ describe('stored observations (POD-6765)', () => {
     }
     let expected: Map<string, unknown[]>
     try {
-      await quietShipping(registry)
+      await quietBackgroundWork(registry)
       await store.repos.addRepo('/repo', store.hostMachine!.id, undefined, 'POD')
       await store.machines.recordContext.setFleetChannel('edge')
       expect(await store.machines.recordContext.setFleetChannel('edge')).toBe(false)
@@ -185,7 +185,7 @@ describe('stored observations (POD-6765)', () => {
     const store = await openTestStore(':memory:')
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     try {
-      await quietShipping(registry)
+      await quietBackgroundWork(registry)
       await store.repos.addRepo('/repo', store.hostMachine!.id, undefined, 'POD')
       const issue = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
         repoPath: '/repo',

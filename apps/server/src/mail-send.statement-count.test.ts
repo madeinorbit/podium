@@ -34,7 +34,7 @@ import {
   expectConstantStatements,
   measureAtSizes,
   pinnedCountFor,
-  quietShipping,
+  quietBackgroundWork,
   type StatementPin,
   type StatementTally,
 } from './test-support/statement-count'
@@ -96,7 +96,7 @@ async function fixture(size: number, issueMail = true): Promise<Fixture> {
     },
     { repos: ['/repo'] },
   )
-  await quietShipping(reg)
+  await quietBackgroundWork(reg)
   const issue = await reg.issues.crud.create(reg.issues.reports.store.serverWriter, {
     repoPath: '/repo',
     title: 'Mail',

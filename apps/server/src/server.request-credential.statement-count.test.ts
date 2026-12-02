@@ -22,7 +22,7 @@ import { startServer } from './server'
 import type { SessionStore } from './store'
 import {
   expectConstantStatements,
-  quietShipping,
+  quietBackgroundWork,
   type StatementPin,
   type StatementTally,
 } from './test-support/statement-count'
@@ -51,7 +51,7 @@ async function boot(size: number): Promise<Fixture> {
   )
   process.env.PODIUM_STATE_DIR = stateDir
   const handle = await startServer({ janitorWorkerForTests: noJanitorWorkerForTests, port: 0 })
-  await quietShipping(handle.registry)
+  await quietBackgroundWork(handle.registry)
   // The registry holds the server's one store; the probe counts on its connection.
   const store = (handle.registry as unknown as { store: SessionStore }).store
   const f = { handle, store, stateDir, priorStateDir, cookie: '' }

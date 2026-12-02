@@ -316,17 +316,26 @@ export async function expectArmed<Fixture>(
 }
 
 /**
- * Stop the Shipping scheduler and finish its recovery pass before counting
- * [POD-6183]. A registry starts a 2-second scheduler tick when it is created
- * and a recovery pass when the host daemon connects, and awaits neither. At
- * the large size the setup outlasts one interval, so their order reads fell
- * inside the counted window on some runs and not others. The operations these
- * pins count never ship, so a fixture stops the timer and awaits one pass
- * (which runs after the connect pass on the executor's queue).
+ * Stop the registry's periodic background passes before counting.
+ *
+ * The Shipping scheduler, and finish its recovery pass [POD-6183]. A registry
+ * starts a 2-second scheduler tick when it is created and a recovery pass when
+ * the host daemon connects, and awaits neither. At the large size the setup
+ * outlasts one interval, so their order reads fell inside the counted window
+ * on some runs and not others. The operations these pins count never ship, so
+ * a fixture stops the timer and awaits one pass (which runs after the connect
+ * pass on the executor's queue).
+ *
+ * The machine nudge hub's healing poll [POD-7688]: every few seconds it reads
+ * the connected machines' counters, and a long counted operation caught one of
+ * those reads at one size and not the other. The operations these pins count
+ * raise no nudge; a nudge's signal still wakes the hub.
  */
-export async function quietShipping(reg: {
+export async function quietBackgroundWork(reg: {
   readonly shipping: { dispose(): void; reconcile(): Promise<void> }
+  readonly machineNudges: { stopPolling(): void }
 }): Promise<void> {
+  reg.machineNudges.stopPolling()
   reg.shipping.dispose()
   await reg.shipping.reconcile()
 }

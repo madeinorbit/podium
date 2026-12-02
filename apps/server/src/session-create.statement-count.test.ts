@@ -37,7 +37,7 @@ import {
   expectArmed,
   expectConstantStatements,
   measureAtSizes,
-  quietShipping,
+  quietBackgroundWork,
   type StatementPin,
 } from './test-support/statement-count'
 
@@ -80,7 +80,7 @@ async function fixture(size: number): Promise<Fixture> {
   const store = await openTestStore(':memory:')
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   await attachHostDaemon(reg, answeringRepoScans(reg), { repos: ['/repo'] })
-  await quietShipping(reg)
+  await quietBackgroundWork(reg)
   const owner = firstAdminMemberId()
   for (let i = 0; i < size; i++) {
     await store.machines.upsertMachine({

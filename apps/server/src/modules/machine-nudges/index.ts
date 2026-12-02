@@ -87,6 +87,15 @@ export class MachineNudges {
     }
   }
 
+  /**
+   * Stop the healing poll; signals still wake the hub. For statement-count fixtures, whose
+   * counted window must not catch a periodic read (`quietBackgroundWork`).
+   */
+  stopPolling(): void {
+    if (this.pollTimer !== undefined) clearInterval(this.pollTimer)
+    this.pollTimer = undefined
+  }
+
   async close(): Promise<void> {
     this.closed = true
     this.unsubscribe?.()

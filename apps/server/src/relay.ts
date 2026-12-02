@@ -833,7 +833,7 @@ export class SessionRegistry {
   /** Machine commands (POD-7688): the hand-over, the reports and the sweep. */
   readonly machineCommands: MachineCommandService
   /** Nudges for the process holding a machine's socket (POD-7688). */
-  private readonly machineNudges: MachineNudges
+  readonly machineNudges: MachineNudges
   /** Cron tick for scheduled automations (#470) — modules/automations. */
   private readonly automationScheduler: AutomationScheduler
   private readonly store: SessionStore

@@ -70,7 +70,7 @@ import { WorkflowsRepository } from '../store/workflows'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { emptyPgTestDatabase, testStoreEngine } from '../test-support/pg-test-database'
 import { useRealMigrationChain } from '../test-support/pre-migrated-store'
-import { quietShipping } from '../test-support/statement-count'
+import { quietBackgroundWork } from '../test-support/statement-count'
 import { type RecordReads, serverRecordBuilders } from './record-builders'
 
 const ENGINE = testStoreEngine()
@@ -101,7 +101,7 @@ async function sqliteCorpus(): Promise<SessionStore> {
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   try {
     await attachHostDaemon(reg, answeringRepoScans(reg), { repos: ['/repo'] })
-    await quietShipping(reg)
+    await quietBackgroundWork(reg)
     const owner = firstAdminMemberId()
     for (let i = 0; i < 2; i++) {
       await store.machines.upsertMachine({

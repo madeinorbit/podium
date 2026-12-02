@@ -19,7 +19,7 @@ import { openTestStore } from './test-support/open-test-store'
 import {
   expectArmed,
   expectConstantStatements,
-  quietShipping,
+  quietBackgroundWork,
   type StatementPin,
   settledCommand,
   settledOperation,
@@ -41,7 +41,7 @@ async function fixture(size: number): Promise<Fixture> {
     rehearseBoot: true,
   })
   await settledCommand(() => attachHostDaemon(reg, () => {}))
-  await quietShipping(reg)
+  await quietBackgroundWork(reg)
   // Complete the normal startup cursor load explicitly; later frames still
   // exercise the live durable board projection and all of its statements.
   await reg.modules.sessions.runtimeGateway.replayBoardProjection()

@@ -15,7 +15,7 @@ import { openTestStore } from './test-support/open-test-store'
 import {
   expectArmed,
   expectConstantStatements,
-  quietShipping,
+  quietBackgroundWork,
   type StatementPin,
   settledCommand,
   settledOperation,
@@ -95,7 +95,7 @@ const contextPin = (agentKind: 'codex' | 'opencode', bootstrap = true): Statemen
         { caps: [CAP_SESSION_ACCESS, CAP_CONTEXT_OBSERVATION_V1] },
       ),
     )
-    await quietShipping(reg)
+    await quietBackgroundWork(reg)
     const bind = async (sessionId: SessionId) => {
       await settledOperation(() =>
         reg.gateway.routeDaemonFrame(store.hostMachine!.id, {

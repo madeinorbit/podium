@@ -25,7 +25,7 @@ import { openTestStore } from './test-support/open-test-store'
 import {
   expectConstantStatements,
   type PinnedCounts,
-  quietShipping,
+  quietBackgroundWork,
   type StatementPin,
   type StatementTally,
 } from './test-support/statement-count'
@@ -41,7 +41,7 @@ async function fixture(size: number): Promise<Fixture> {
   const store = await openTestStore(':memory:')
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   await attachHostDaemon(reg, () => {})
-  await quietShipping(reg)
+  await quietBackgroundWork(reg)
   const ids: SessionId[] = []
   for (let i = 0; i < size; i++) {
     const { sessionId } = await reg.modules.sessions.createSession({

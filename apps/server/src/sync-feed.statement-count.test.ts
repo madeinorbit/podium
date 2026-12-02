@@ -60,7 +60,7 @@ import {
 import {
   expectArmed,
   expectConstantStatements,
-  quietShipping,
+  quietBackgroundWork,
   type StatementPin,
   type StatementTally,
   tallyOf,
@@ -117,7 +117,7 @@ async function world(size: number, delta = false): Promise<World> {
   // world's head is read: left to its timeout it wrote a checkout change 10 s
   // later, inside the delta's window on a slow enough run (POD-7061).
   await reg.modules.checkouts.rescan(store.hostMachine!.id)
-  await quietShipping(reg)
+  await quietBackgroundWork(reg)
   const owner = await firstAdminMemberId(store)
   const issues: IssueId[] = []
   for (let i = 0; i < size; i++) {

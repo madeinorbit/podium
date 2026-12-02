@@ -282,7 +282,7 @@ async function buildFixture(): Promise<Fixture> {
   // only in a repository a machine reports. It answers the connect scan; the Shipping
   // scheduler is stopped, so its tick never lands inside a measured window.
   const { attachHostDaemon } = await import('../apps/server/src/test-support/host-daemon')
-  const { quietShipping } = await import('../apps/server/src/test-support/statement-count')
+  const { quietBackgroundWork } = await import('../apps/server/src/test-support/statement-count')
   await attachHostDaemon(
     registry,
     (message) => {
@@ -296,7 +296,7 @@ async function buildFixture(): Promise<Fixture> {
     },
     { repos: ['/repo'] },
   )
-  await quietShipping(registry)
+  await quietBackgroundWork(registry)
   registry.gateway.attachDaemon('m1', () => {})
   registry.gateway.attachDaemon('m2', () => {})
   const issueIds: IssueId[] = []

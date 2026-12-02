@@ -15,7 +15,7 @@ import type { SessionStore } from './store'
 import { OPERATOR } from './test-support/capabilities'
 import { pinMachineChannel } from './test-support/machine-records'
 import { openTestStore } from './test-support/open-test-store'
-import { countStatements, quietShipping } from './test-support/statement-count'
+import { countStatements, quietBackgroundWork } from './test-support/statement-count'
 import { writeTestBackup } from './test-support/write-test-backup'
 
 /**
@@ -188,7 +188,7 @@ describe('read-only update space RPC', () => {
         checkedAt: 1,
         volumes: [],
       })
-      await quietShipping(registry)
+      await quietBackgroundWork(registry)
       // The machine writes' deliveries run before the count, not inside it.
       await registry.changeLedger.authority.settled()
       const counted = await countStatements(store, () =>

@@ -49,7 +49,7 @@ import { openTestStore } from './test-support/open-test-store'
 import {
   expectConstantStatements,
   type PinnedCounts,
-  quietShipping,
+  quietBackgroundWork,
   type StatementPin,
   type StatementTally,
 } from './test-support/statement-count'
@@ -77,7 +77,7 @@ async function fixture(size: number): Promise<Fixture> {
   const store = await openTestStore(':memory:')
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   await attachHostDaemon(reg, () => {}, { repos: ['/repo'] })
-  await quietShipping(reg)
+  await quietBackgroundWork(reg)
   const owner = firstAdminMemberId()
   const issue = await reg.issues.crud.create(reg.issues.reports.store.serverWriter, {
     repoPath: '/repo',

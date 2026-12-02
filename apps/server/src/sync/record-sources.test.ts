@@ -57,7 +57,7 @@ import { attachHostDaemon } from '../test-support/host-daemon'
 import { openTestStore } from '../test-support/open-test-store'
 import { testStoreEngine } from '../test-support/pg-test-database'
 import { seedRows } from '../test-support/seed-rows'
-import { quietShipping } from '../test-support/statement-count'
+import { quietBackgroundWork } from '../test-support/statement-count'
 import type { WriteContexts } from '../write-contexts'
 import currentTokens from './__fixtures__/kind-tokens.json'
 import frozen from './__fixtures__/one-row-oracles.json'
@@ -128,7 +128,7 @@ async function buildCorpus(): Promise<Corpus> {
     issueStore.serverWriter,
     async () => await store.repos.addRepo('/repo', store.hostMachine!.id),
   )
-  await quietShipping(reg)
+  await quietBackgroundWork(reg)
   const owner = await firstAdminMemberId(store)
   const writer = issueStore.serverWriter
   const ids: IssueId[] = []

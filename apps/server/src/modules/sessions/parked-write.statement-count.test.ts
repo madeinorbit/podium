@@ -45,7 +45,7 @@ import { RUNTIME_EVENT_LOG_KIND } from '../../store/events'
 import { OPERATOR } from '../../test-support/capabilities'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
-import { expectConstantStatements, quietShipping } from '../../test-support/statement-count'
+import { expectConstantStatements, quietBackgroundWork } from '../../test-support/statement-count'
 import { SuperagentService } from '../superagent'
 
 interface Fixture {
@@ -124,7 +124,7 @@ async function fixture(size: number): Promise<Fixture> {
     sessionResidency: { evictParked: true, sweepIntervalMs: 0 },
   })
   await attachHostDaemon(reg, () => {})
-  await quietShipping(reg)
+  await quietBackgroundWork(reg)
   const repos = new RepoRegistry(reg, reg.sessionStore)
   const superagent = await SuperagentService.create(reg.modules, repos, reg.sessionStore)
   const call = appRouter.createCaller({

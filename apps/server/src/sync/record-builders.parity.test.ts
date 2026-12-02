@@ -49,7 +49,7 @@ import { attachHostDaemon } from '../test-support/host-daemon'
 import { issueRowFixture } from '../test-support/issue-row'
 import { loggedRows } from '../test-support/logged-rows'
 import { openTestStore } from '../test-support/open-test-store'
-import { quietShipping } from '../test-support/statement-count'
+import { quietBackgroundWork } from '../test-support/statement-count'
 import type { WriteContexts } from '../write-contexts'
 import { DATABASE_ONLY_BUILDERS, type RecordReads, serverRecordBuilders } from './record-builders'
 import { atParity, type KindParity, kindParity, type PublishedRow } from './record-parity'
@@ -289,7 +289,7 @@ describe('record builders (POD-6763)', () => {
         issues.serverWriter,
         async () => await store.repos.addRepo('/repo', store.hostMachine!.id),
       )
-      await quietShipping(reg)
+      await quietBackgroundWork(reg)
       const owner = await firstAdminMemberId(store)
       const writer = reg.issues.reports.store.serverWriter
       const ids: IssueId[] = []
@@ -430,7 +430,7 @@ describe('record builders (POD-6763)', () => {
     let reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     try {
       await attachHostDaemon(reg, () => {}, { repos: ['/repo'] })
-      await quietShipping(reg)
+      await quietBackgroundWork(reg)
       const owner = await firstAdminMemberId(store)
       await reg.issues.crud.create(reg.issues.reports.store.serverWriter, {
         repoPath: '/repo',

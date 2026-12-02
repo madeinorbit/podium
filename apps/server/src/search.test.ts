@@ -17,7 +17,11 @@ import { forceFeature } from './test-support/features'
 import { attachHostDaemon, confirmingRetirement } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { seedRows } from './test-support/seed-rows'
-import { countStatements, quietShipping, type StatementTally } from './test-support/statement-count'
+import {
+  countStatements,
+  quietBackgroundWork,
+  type StatementTally,
+} from './test-support/statement-count'
 
 // Omni-search reads the full-text index, and whether a boot HAS one is the
 // `command-palette` flag (PDM-25). These tests are about the indexed path, so
@@ -98,7 +102,7 @@ function readsOf(tally: StatementTally, table: string): { count: number; queries
  * statement at all.
  */
 async function settle(registry: SessionRegistry): Promise<void> {
-  await quietShipping(registry)
+  await quietBackgroundWork(registry)
   registry.modules.funnel.flushDeltas()
   for (let attempt = 0; attempt < 40; attempt++) {
     const window = await countStatements(
