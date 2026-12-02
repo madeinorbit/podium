@@ -34,7 +34,7 @@ interface Pair {
 
 const MAX_PENDING = 64 * 1024
 const MAX_MEDIA = 4 * 1024 * 1024
-const MAX_BUFFER = 2 * 1024 * 1024
+const MAX_BUFFER = 256 * 1024
 
 export class DesktopStreamTransport {
   private readonly pending = new Map<string, Pair>()

@@ -22,6 +22,7 @@ const mode = process.env.DESKTOP_MEASURE_MODE ?? 'png'
 if (process.env.PODIUM_LOG_LEVEL === 'debug') { configureLevelsFromEnv(process.env); addSink(createConsoleSink()) }
 const linkMbit = Number(process.env.DESKTOP_MEASURE_MBIT ?? 0)
 const linkLatency = Number(process.env.DESKTOP_MEASURE_LATENCY_MS ?? 0)
+const warmupSeconds = Number(process.env.DESKTOP_MEASURE_WARMUP_SECONDS ?? 5)
 
 const duration = Number(process.env.DESKTOP_MEASURE_SECONDS ?? 12)
 const output = process.env.DESKTOP_MEASURE_OUT ?? '/tmp/desktop-streaming-png'
@@ -247,6 +248,8 @@ try {
     try { await readFile(forbiddenFile); throw new Error('Media transport executed a shell command') }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
   }
+  await page.waitForTimeout(warmupSeconds * 1000)
+  const startup = await page.evaluate('({samples:window.samples,shown:window.shown})') as { samples: number[]; shown: number }
   const cpu = await cpuTree()
   const ownCpu = process.cpuUsage()
   await page.evaluate('window.samples=[];window.shown=0')
@@ -326,6 +329,8 @@ try {
     width,
     height,
     seconds,
+    warmupSeconds,
+    startupFrameAgeMs: { median: percentile(startup.samples, 0.5), p95: percentile(startup.samples, 0.95), max: Math.max(...startup.samples), samples: startup.samples.length },
     link: { downstreamMbit: linkMbit || 'unlimited', additionalOneWayMs: linkLatency, simulation: 'fixture-only serialized downstream; no packet loss or OS network changes' },
     source:
       mode === 'video' ? 'production sandbox worker, daemon adapter and server relay; synthetic embedding page; loopback' : 'production DesktopManager; synthetic newest-picture HTTP viewer; loopback, no network delay',

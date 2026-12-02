@@ -12,7 +12,7 @@ import { type DesktopActionResult, DesktopStreamPath } from '@podium/protocol'
 import WebSocket, { type RawData } from 'ws'
 
 const MAX_ASSET = 2 * 1024 * 1024
-const MAX_BUFFER = 2 * 1024 * 1024
+const MAX_BUFFER = 256 * 1024
 const log = createLogger('daemon:desktop-stream')
 
 export function findDesktopStreamWorker(path = process.env.PATH ?? ''): string | undefined {
