@@ -7761,7 +7761,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             input: {
                 sessionId: string;
             };
-            output: Protocol.DesktopFramePicture | null;
+            output: (Protocol.DesktopFramePicture) | (null);
             meta: unknown;
         }>;
     };
