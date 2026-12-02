@@ -19,6 +19,12 @@ export interface DaemonObserver {
   observe(observation: AgentObservation): Promise<ReturnType<typeof acceptAgentObservation>>
   /** The checkpoint accepted last, or `null`. */
   checkpoint(): SessionObservationCheckpointV1 | null
+  /**
+   * A replacement observer replayed the stored checkpoint exactly under its own generation: the
+   * check refuses it as a duplicate, and the daemon reports the checkpoint again as
+   * `checkpoint_replayed`, which renews the server's terminal candidate.
+   */
+  replayCheckpoint(): Promise<void>
   /** Start a new observer generation (a reattach), keeping the checkpoint. */
   advance(generation: number, bindingVersion?: number, providerSessionId?: string | null): void
 }
@@ -73,6 +79,20 @@ export function daemonObserver(
         outcome: outcome.kind,
       } as never)
       return outcome
+    },
+    async replayCheckpoint() {
+      if (!checkpoint) throw new Error('no checkpoint to replay')
+      await route(machineId, {
+        type: 'sessionObservationCheckpoint',
+        deliveryId: next('checkpoint'),
+        sessionId: lease.sessionId,
+        provider: current.provider,
+        providerSessionId: current.providerSessionId ?? checkpoint.providerSessionId,
+        bindingVersion: current.bindingVersion,
+        observerGeneration: current.observerGeneration,
+        checkpoint,
+        outcome: 'checkpoint_replayed',
+      } as never)
     },
     checkpoint: () => checkpoint,
     advance(generation, bindingVersion = current.bindingVersion, providerSessionId) {

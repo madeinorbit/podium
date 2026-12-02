@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { attachTestClient } from './test-support/client-transport'
+import { daemonObserver } from './test-support/daemon-observer'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 
@@ -214,11 +215,20 @@ describe('isolated restart notification-storm acceptance', () => {
         if (!lease) throw new Error('missing observation lease')
         return lease.observationGeneration
       }
-      const deliver = (value: AgentObservation) =>
-        registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-          type: 'agentObservation',
-          observation: value,
-        })
+      // The daemon decides each observation against its own stored checkpoint (POD-7682). Its
+      // database survives every restart kind below, so the helper's checkpoint does too.
+      const observer = daemonObserver(
+        (machineId, message) => registry.gateway.routeDaemonFrame(machineId, message),
+        registry.sessionStore.hostMachine!.id,
+        {
+          sessionId: childId,
+          provider,
+          providerSessionId: null,
+          bindingVersion: 1,
+          observerGeneration: await currentGeneration(),
+        },
+      )
+      const deliver = (value: AgentObservation) => observer.observe(value)
       const frozen = (generation: number) =>
         observation({
           sessionId: childId,
@@ -244,33 +254,14 @@ describe('isolated restart notification-storm acceptance', () => {
       const bootstrapAcks: Array<{
         kind: 'initial' | RestartKind
         generation: number
-        result: Extract<ControlMessage, { type: 'agentObservationAck' }>['result']
+        result: Awaited<ReturnType<typeof deliver>>['kind']
       }> = []
       const deliverBootstrap = async (
         kind: 'initial' | RestartKind,
         value: AgentObservation,
       ): Promise<void> => {
-        const before = controls.filter(
-          (message) =>
-            message.type === 'agentObservationAck' &&
-            message.sessionId === childId &&
-            message.observerGeneration === value.observerGeneration,
-        ).length
-        await deliver(value)
-        const acks = controls.filter(
-          (message): message is Extract<ControlMessage, { type: 'agentObservationAck' }> =>
-            message.type === 'agentObservationAck' &&
-            message.sessionId === childId &&
-            message.observerGeneration === value.observerGeneration,
-        )
-        expect(acks).toHaveLength(before + 1)
-        const lastAck = acks.at(-1)
-        if (!lastAck) throw new Error('missing bootstrap acknowledgement')
-        bootstrapAcks.push({
-          kind,
-          generation: value.observerGeneration,
-          result: lastAck.result,
-        })
+        const verdict = await deliver(value)
+        bootstrapAcks.push({ kind, generation: value.observerGeneration, result: verdict.kind })
       }
       await deliverBootstrap('initial', frozen(await currentGeneration()))
       const frozenCheckpoint = (await store.observationCheckpoints.get(childId))?.checkpoint
@@ -279,6 +270,13 @@ describe('isolated restart notification-storm acceptance', () => {
         (await store.sessions.loadSessions()).find((row) => row.id === childId)?.lastActiveAt,
       ).toBe(originalRecency)
       expect(await store.observationCheckpoints.getTerminalCandidate(childId)).toBeNull()
+      // The first report of the frozen errored state is the only one the server ever sees: what
+      // it caused is the baseline the restarts below must not add to.
+      const baseline = {
+        ntfy: ntfy.mock.calls.length,
+        telegram: telegramRequest.mock.calls.length,
+        attention: web.filter((message) => message.type === 'attentionEvent').length,
+      }
 
       const bootstrapSnapshots: Array<{ kind: RestartKind; generation: number }> = []
       const restart = async (kind: RestartKind): Promise<void> => {
@@ -330,25 +328,17 @@ describe('isolated restart notification-storm acceptance', () => {
             ],
           })
         }
-        if (kind === 'server-only') {
-          const held = (await store.observationCheckpoints.get(childId))?.checkpoint
-          if (!held?.providerCursor) throw new Error('missing daemon-held checkpoint')
-          await deliverBootstrap(kind, {
-            ...frozen(generation),
-            providerCursor: held.providerCursor,
-            providerAt: held.providerAt,
-            providerTurnId: held.providerTurnId,
-            providerPromptId: held.providerPromptId,
-            turnEpoch: held.turnEpoch,
-            priorPhase: held.turnState.phase,
-            nextPhase: held.turnState.phase,
-            state: held.turnState,
-            transitionId: held.lastTransitionId ?? `${provider}:held-snapshot`,
-            sourceEventKind: 'daemon_held_snapshot',
-          })
-        } else {
-          await deliverBootstrap(kind, frozen(generation))
-        }
+        // The new observer folds the frozen history again under the new generation; the
+        // daemon's own checkpoint refuses it as a duplicate. A daemon whose last state report
+        // was not confirmed before the link dropped sends it again: an equal state.
+        observer.advance(generation)
+        await deliverBootstrap(kind, frozen(generation))
+        await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
+          type: 'sessionAgentState',
+          deliveryId: `${provider}:resent-${kind}-${generation}`,
+          sessionId: childId,
+          state: frozen(generation).state,
+        })
       }
 
       for (const kind of ['daemon-only', 'server-only', 'server-and-daemon'] as const) {
@@ -375,9 +365,12 @@ describe('isolated restart notification-storm acceptance', () => {
       ).toBe(0)
       expect(await store.observationCheckpoints.getTerminalCandidate(childId)).toBeNull()
       expect(await store.sync.listQueuedMessages(childId)).toEqual([])
-      expect(ntfy).not.toHaveBeenCalled()
+      expect(ntfy).toHaveBeenCalledTimes(baseline.ntfy)
+      expect(telegramRequest).toHaveBeenCalledTimes(baseline.telegram)
       expect(telegram).not.toHaveBeenCalled()
-      expect(web.filter((message) => message.type === 'attentionEvent')).toEqual([])
+      expect(web.filter((message) => message.type === 'attentionEvent')).toHaveLength(
+        baseline.attention,
+      )
       expect(await durableCounts(store, childId, parentId)).toEqual({
         phaseRows: 0,
         notificationFacts: 0,
@@ -439,11 +432,12 @@ describe('isolated restart notification-storm acceptance', () => {
       await registry.runStewardTick()
 
       const phaseEvents = await store.events.listEventsSince(0, { kinds: ['session.phase'] })
-      expect(
-        phaseEvents.map((event) => (event.payload as { transitionId: string }).transitionId),
-      ).toEqual([`${provider}:live-working`, `${provider}:live-terminal`])
-      expect(ntfy).toHaveBeenCalledTimes(1)
-      expect(telegramRequest).toHaveBeenCalledTimes(1)
+      expect(phaseEvents.map((event) => (event.payload as { phase: string }).phase)).toEqual([
+        'working',
+        'errored',
+      ])
+      expect(ntfy).toHaveBeenCalledTimes(baseline.ntfy + 1)
+      expect(telegramRequest).toHaveBeenCalledTimes(baseline.telegram + 1)
       expect(telegramRequest).toHaveBeenCalledWith({
         ownerUserId: firstAdminMemberId(),
         sessionId: childId,
@@ -452,7 +446,9 @@ describe('isolated restart notification-storm acceptance', () => {
       // Owner-routed requests are consumed by MessagingService at the server
       // composition root; the legacy ambient pusher must remain unused.
       expect(telegram).not.toHaveBeenCalled()
-      expect(web.filter((message) => message.type === 'attentionEvent')).toHaveLength(1)
+      expect(web.filter((message) => message.type === 'attentionEvent')).toHaveLength(
+        baseline.attention + 1,
+      )
       expect(
         await store.notificationFacts.hasActive(
           `sessionparentnudge:phase-reported:${childId}`,

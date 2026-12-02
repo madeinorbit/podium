@@ -7,6 +7,7 @@ import type { Session } from './modules/sessions/session'
 import type { SessionTerminalProof } from './modules/sessions/terminal-proof'
 import { SessionRegistry } from './relay'
 import type { TerminalCandidateFacts } from './store/types'
+import { daemonObserver } from './test-support/daemon-observer'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { seedMessage } from './test-support/seed-message'
@@ -134,11 +135,19 @@ async function harness({
     transitionId: 'bootstrap-working',
     state: runtime('working', 10),
   }
-  const observe = async (observation: AgentObservation) =>
-    await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-      type: 'agentObservation',
-      observation,
-    })
+  // The daemon decides each observation and reports the state and the checkpoint (POD-7682).
+  const observer = daemonObserver(
+    (machineId, message) => registry.gateway.routeDaemonFrame(machineId, message),
+    registry.sessionStore.hostMachine!.id,
+    {
+      sessionId,
+      provider: 'codex',
+      providerSessionId: null,
+      bindingVersion: 1,
+      observerGeneration: 1,
+    },
+  )
+  const observe = async (observation: AgentObservation) => await observer.observe(observation)
   await observe(base)
   const terminal: AgentObservation = {
     ...base,
@@ -186,7 +195,7 @@ async function harness({
       livePollSequence: generation,
       confirmedAt: at(21 + generation),
     })
-  return { registry, store, daemon, sessionId, base, terminal, observe, confirm }
+  return { registry, store, daemon, sessionId, base, terminal, observe, observer, confirm }
 }
 
 describe('durable terminal hibernation proof', () => {
@@ -346,7 +355,7 @@ describe('durable terminal hibernation proof', () => {
     })
     expect(await provenBoth(registry, h.sessionId)).toBe(false)
 
-    // A legacy frame remains effect-free and cannot renew the fenced proof.
+    // A state report alone cannot renew the fenced proof.
     await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
       type: 'sessionAgentState',
       deliveryId: 'test-agent-state',
@@ -355,16 +364,9 @@ describe('durable terminal hibernation proof', () => {
     })
     expect(await provenBoth(registry, h.sessionId)).toBe(false)
 
-    await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-      type: 'agentObservation',
-      observation: {
-        ...h.terminal,
-        observerGeneration: 2,
-        provenance: 'bootstrap',
-        transitionKind: 'snapshot',
-        receivedAt: at(51),
-      },
-    })
+    // The replacement observer replays the stored checkpoint exactly under generation 2.
+    h.observer.advance(2)
+    await h.observer.replayCheckpoint()
     const renewed = await h.store.observationCheckpoints.getTerminalCandidate(h.sessionId)
     expect(renewed?.facts).toMatchObject({ observerGeneration: 2, outputCount: 2 })
     expect(renewed?.confirmedAt).toBeTruthy()
@@ -764,15 +766,15 @@ describe('durable terminal hibernation proof', () => {
   it('cancels pass one on exact rebind and requires two polls after a new generation', async () => {
     const rebound = await harness()
     await rebound.registry.gateway.routeDaemonFrame(rebound.registry.sessionStore.hostMachine!.id, {
-      type: 'agentObservationRebind',
+      type: 'sessionProviderRebound',
+      deliveryId: 'proof-rebind',
       sessionId: rebound.sessionId,
       provider: 'codex',
-      providerSessionId: 'thread-1',
-      observerGeneration: 1,
-      bindingVersion: 1,
+      priorProviderSessionId: 'thread-1',
       nextProviderSessionId: 'thread-2',
       resumeKind: 'codex-thread',
-      rebindId: 'proof-rebind',
+      bindingVersion: 2,
+      observerGeneration: 2,
     })
     expect(
       await rebound.store.observationCheckpoints.getTerminalCandidate(rebound.sessionId),
