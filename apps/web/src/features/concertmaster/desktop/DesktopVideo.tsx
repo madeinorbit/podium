@@ -5,9 +5,11 @@ import { Button } from '@/components/ui/button'
 export function DesktopVideo({
   url,
   onConnectionChange,
+  onFallback,
 }: {
   readonly url: string
   readonly onConnectionChange: (live: boolean) => void
+  readonly onFallback?: () => void
 }): JSX.Element {
   const iframe = useRef<HTMLIFrameElement>(null)
   const [attempt, setAttempt] = useState(0)
@@ -88,6 +90,7 @@ export function DesktopVideo({
               >
                 Retry
               </Button>
+              {onFallback && <Button size="xs" variant="outline" onClick={onFallback}>Use standard stream</Button>}
             </div>
           ) : state === 'connecting' ? (
             'Connecting…'

@@ -24,7 +24,7 @@ import { observer } from 'mobx-react-lite'
 import {
   type JSX,
   type KeyboardEvent,
-  type MouseEvent,
+  type PointerEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -36,6 +36,9 @@ import { createPortal } from 'react-dom'
 import type { Trpc } from '@/app/trpc'
 import { Button } from '@/components/ui/button'
 import { type DesktopFrame, DesktopView, screenPoint } from './desktop-view'
+import { desktopVideoUrl } from './desktop-video-url'
+import { DesktopKeyboard } from './DesktopKeyboard'
+import { DesktopVideo } from './DesktopVideo'
 
 export interface ConcertmasterDesktopSectionProps {
   /** The pool and sync transport the dock's sections share; the desktop needs
@@ -154,6 +157,7 @@ export const ConcertmasterDesktopSection = observer(function ConcertmasterDeskto
         async (action) => await trpc.desktop.act.mutate({ sessionId, action }),
         sessionId,
         async () => await trpc.desktop.frame.mutate({ sessionId }),
+        desktopVideoUrl(hub.url, sessionId),
       ),
     [hub, trpc, sessionId],
   )
@@ -170,11 +174,16 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
 }: {
   readonly view: DesktopView
 }): JSX.Element {
-  const { canvasRef, painted } = useFrameCanvas(view.frame)
+  const videoUrl = view.videoUrl
+  const { canvasRef, painted } = useFrameCanvas(videoUrl ? undefined : view.frame)
   const surfaceRef = useRef<HTMLDivElement | null>(null)
+  const viewportRef = useRef<HTMLDivElement | null>(null)
+  const [actualSize, setActualSize] = useState(false)
   const phase = view.phase
   const state = view.state
   const takenOver = view.takenOver
+  const inputAvailable = view.inputAvailable
+  const mediaConnection = useCallback((live: boolean) => view.mediaConnection(live), [view])
   const size =
     view.frame ??
     (state?.width && state.height ? { width: state.width, height: state.height } : DEFAULT_SIZE)
@@ -198,6 +207,26 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
     if (takenOver) surfaceRef.current?.focus()
   }, [takenOver, expanded])
 
+  useEffect(() => {
+    const release = () => view.releaseInputs()
+    const hidden = () => { if (document.hidden) release() }
+    window.addEventListener('blur', release)
+    document.addEventListener('visibilitychange', hidden)
+    return () => {
+      window.removeEventListener('blur', release)
+      document.removeEventListener('visibilitychange', hidden)
+    }
+  }, [view])
+
+  // React's delegated wheel listener is passive. Prevent page scrolling only
+  // over the controlled desktop, with a non-passive listener on that surface.
+  useEffect(() => {
+    const surface = surfaceRef.current
+    const prevent = (event: globalThis.WheelEvent) => { if (view.inputAvailable) event.preventDefault() }
+    surface?.addEventListener('wheel', prevent, { passive: false })
+    return () => surface?.removeEventListener('wheel', prevent)
+  }, [view, expanded, phase])
+
   const point = useCallback(
     (event: { clientX: number; clientY: number }) => {
       const rect = surfaceRef.current?.getBoundingClientRect()
@@ -207,23 +236,56 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
   )
   const send = useCallback((event: DesktopInputEvent) => view.input(event), [view])
   const lastMove = useRef(0)
-  const onMouseMove = (event: MouseEvent) => {
-    if (!takenOver) return
+  const pointers = useRef(new Map<number, { clientX: number; clientY: number }>())
+  const gesture = useRef(false)
+  const touchCenter = () => {
+    const values = [...pointers.current.values()]
+    return { clientX: values.reduce((n, p) => n + p.clientX, 0) / values.length,
+      clientY: values.reduce((n, p) => n + p.clientY, 0) / values.length }
+  }
+  const onPointerMove = (event: PointerEvent) => {
+    if (!inputAvailable) return
+    if (pointers.current.size >= 2 && pointers.current.has(event.pointerId)) {
+      const before = touchCenter()
+      pointers.current.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY })
+      const after = touchCenter()
+      const dx = before.clientX - after.clientX, dy = before.clientY - after.clientY
+      if (actualSize && viewportRef.current) {
+        viewportRef.current.scrollLeft += dx
+        viewportRef.current.scrollTop += dy
+      } else {
+        const at = point(after)
+        if (at && Math.abs(dx) + Math.abs(dy) >= 2) send({ type: 'wheel', ...at,
+          dx: Math.max(-3, Math.min(3, Math.round(dx / 12))),
+          dy: Math.max(-3, Math.min(3, Math.round(dy / 12))) })
+      }
+      return
+    }
+    if (gesture.current) return
+    if (pointers.current.has(event.pointerId)) pointers.current.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY })
     const now = performance.now()
-    if (now - lastMove.current < 33) return
+    if (now - lastMove.current < 16) return
     lastMove.current = now
     const at = point(event)
     if (at) send({ type: 'move', ...at })
   }
-  const onMouseButton = (event: MouseEvent, down: boolean) => {
-    if (!takenOver) return
+  const onPointerButton = (event: PointerEvent, down: boolean) => {
+    if (!inputAvailable || (event.target as Element).closest('button')) return
     event.preventDefault()
-    if (down) surfaceRef.current?.focus()
+    if (down) {
+      surfaceRef.current?.focus({ preventScroll: true })
+      event.currentTarget.setPointerCapture?.(event.pointerId)
+      pointers.current.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY })
+      if (pointers.current.size > 1) { gesture.current = true; view.releaseInputs(); return }
+    } else {
+      pointers.current.delete(event.pointerId)
+      if (gesture.current) { if (pointers.current.size === 0) gesture.current = false; return }
+    }
     const at = point(event)
     if (at) send({ type: 'button', ...at, button: xButton(event.button), down })
   }
   const onWheel = (event: WheelEvent) => {
-    if (!takenOver) return
+    if (!inputAvailable) return
     const at = point(event)
     if (!at) return
     const notch = (delta: number) =>
@@ -231,7 +293,8 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
     send({ type: 'wheel', ...at, dx: notch(event.deltaX), dy: notch(event.deltaY) })
   }
   const onKey = (event: KeyboardEvent, down: boolean) => {
-    if (!takenOver) return
+    if (!inputAvailable) return
+    if ((event.target as Element).closest('button')) return
     event.preventDefault()
     event.stopPropagation()
     if (event.repeat && !down) return
@@ -241,7 +304,7 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
   const busy = view.busy
   const live = phase === 'live'
   // The picture may be out of date: say so rather than look live (POD-7702).
-  const stale = live && view.reconnecting
+  const stale = live && (view.reconnecting || (videoUrl !== undefined && !view.videoLive))
   const tone = stale
     ? 'busy'
     : phase === 'live'
@@ -258,7 +321,7 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
     : phase === 'live'
       ? takenOver
         ? 'You have control'
-        : 'Live'
+        : view.standardStream || state?.streaming === 'pictures' ? 'Live · standard stream' : 'Live'
       : phase === 'starting' || busy === 'start'
         ? 'Starting…'
         : phase === 'unavailable'
@@ -270,7 +333,7 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
               : 'Not started'
 
   const controls = (
-    <div className="flex items-center gap-2 text-[11.5px]">
+    <div className="flex flex-wrap items-center gap-2 text-[11.5px] [@media(pointer:coarse)]:[&_button]:min-h-10">
       <StatusDot tone={tone} />
       <span className="text-text-dim" data-testid="concertmaster-desktop-status">
         {label}
@@ -298,6 +361,14 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
         </Button>
       )}
       {live && (
+        <Button size="xs" variant="ghost" onClick={() => setActualSize((value) => !value)}>
+          {actualSize ? 'Fit' : '100%'}
+        </Button>
+      )}
+      {live && view.standardStream && state?.streaming === 'video' && (
+        <Button size="xs" variant="ghost" onClick={() => view.retryVideo()}>Retry video</Button>
+      )}
+      {live && (
         <Button
           size="xs"
           variant="ghost"
@@ -321,6 +392,7 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
     </div>
   )
   const screen = (
+    <div ref={viewportRef} className="overflow-auto rounded-md" style={{ maxHeight: expanded ? 'calc(100dvh - 180px)' : 420 }}>
     <div
       ref={surfaceRef}
       role="application"
@@ -329,23 +401,26 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
       className={`relative overflow-hidden rounded-md border bg-[#2b3340] outline-none ${
         takenOver ? 'cursor-default border-primary ring-2 ring-primary/40' : 'border-hairline-soft'
       }`}
-      style={{ aspectRatio: `${size.width} / ${size.height}` }}
-      onMouseMove={onMouseMove}
-      onMouseDown={(event) => onMouseButton(event, true)}
-      onMouseUp={(event) => onMouseButton(event, false)}
+      style={{ aspectRatio: `${size.width} / ${size.height}`, width: actualSize ? size.width : '100%', touchAction: takenOver ? 'none' : 'auto' }}
+      onPointerMove={onPointerMove}
+      onPointerDown={(event) => onPointerButton(event, true)}
+      onPointerUp={(event) => onPointerButton(event, false)}
+      onPointerCancel={() => { pointers.current.clear(); gesture.current = false; view.releaseInputs() }}
+      onLostPointerCapture={(event) => { if (pointers.current.delete(event.pointerId)) view.releaseInputs() }}
+      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) view.releaseInputs() }}
       onContextMenu={(event) => takenOver && event.preventDefault()}
       onWheel={onWheel}
       onKeyDown={(event) => onKey(event, true)}
       onKeyUp={(event) => onKey(event, false)}
       data-testid="concertmaster-desktop-screen"
     >
-      <canvas ref={canvasRef} className="block size-full" />
-      {!painted && (
+      {videoUrl ? <DesktopVideo key={videoUrl} url={videoUrl} onConnectionChange={mediaConnection} onFallback={() => view.useStandardStream()} /> : <canvas ref={canvasRef} className="block size-full" />}
+      {!videoUrl && !painted && (
         <div className="absolute inset-0 grid place-items-center text-[12px] text-white/70">
           {stale ? 'Reconnecting…' : 'Waiting for the first frame…'}
         </div>
       )}
-      {painted && stale && (
+      {!videoUrl && painted && stale && (
         <div
           className="pointer-events-none absolute inset-x-0 top-0 bg-black/60 px-2 py-1 text-[11px] text-white/85"
           data-testid="concertmaster-desktop-stale"
@@ -353,7 +428,7 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
           Reconnecting. This picture may be out of date.
         </div>
       )}
-      {!takenOver && view.frame?.cursor && (
+      {!videoUrl && !takenOver && view.frame?.cursor && (
         <svg
           viewBox="0 0 12 18"
           className="pointer-events-none absolute h-[18px] w-3 drop-shadow"
@@ -372,10 +447,13 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
         </svg>
       )}
     </div>
+    </div>
   )
+  const keyboard = takenOver && <DesktopKeyboard onText={(text) => send({ type: 'text', text })}
+    onKey={(key) => { send({ type: 'key', key, down: true }); send({ type: 'key', key, down: false }) }} />
   const takenOverNote = takenOver && (
     <p className="text-[11.5px] text-text-dim">
-      Your clicks and keys go to the desktop; the agent waits until you hand it back.
+      Your clicks and keys go to the desktop; the agent waits. Two fingers {actualSize ? 'pan the view' : 'scroll'}.
     </p>
   )
 
@@ -441,6 +519,7 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
             </div>
           )}
           {takenOverNote}
+          {keyboard}
         </>
       )}
       {view.error && (
@@ -452,18 +531,19 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
         expanded &&
         createPortal(
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6"
+            className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-2 sm:p-6"
             data-testid="concertmaster-desktop-overlay"
           >
             <div
               className="flex w-full flex-col gap-2 rounded-lg border border-hairline-soft bg-background p-3 shadow-xl"
               style={{
-                maxWidth: `min(1280px, calc((100vh - 140px) * ${size.width / size.height}))`,
+                maxWidth: `min(1280px, calc((100dvh - 180px) * ${size.width / size.height}))`,
               }}
             >
               {controls}
               {screen}
               {takenOverNote}
+              {keyboard}
             </div>
           </div>,
           document.body,

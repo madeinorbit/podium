@@ -371,10 +371,15 @@ try {
     await sourcePage.evaluate(() => {
       const field = document.createElement('textarea')
       field.id = 'phone-input'
-      field.style.cssText = 'position:fixed;opacity:0;pointer-events:none'
+      field.style.cssText = 'position:fixed;left:40px;top:100px;width:300px;height:80px'
       document.body.append(field)
       field.focus()
     })
+    await desktopService.person(sessionId, { kind: 'input', events: [
+      { type: 'button', x: 100, y: 120, button: 1, down: true },
+      { type: 'button', x: 100, y: 120, button: 1, down: false },
+    ] }, async () => true)
+    await sourcePage.waitForFunction("document.activeElement?.id === 'phone-input'")
     const text = 'Phone 日本語 😀'
     const typed = await desktopService.person(
       sessionId,

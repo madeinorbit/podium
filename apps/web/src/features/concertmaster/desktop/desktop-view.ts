@@ -84,6 +84,7 @@ export class DesktopView {
   private readonly queue: DesktopInputEvent[] = []
   private sending = false
   private releasePending = false
+  private inputTouched = false
   /** The newest picture the topic named. */
   private wanted: DesktopFrameInfo | undefined
   private fetching = false
@@ -294,6 +295,7 @@ export class DesktopView {
     if (kind === 'handback' || kind === 'stop') {
       this.queue.length = 0
       this.releasePending = false
+      this.inputTouched = false
     }
     if (kind === 'handback') this.enlarged = false
   }
@@ -301,7 +303,8 @@ export class DesktopView {
   /** Clear unsent input and release held keys/buttons after the current batch. */
   releaseInputs(): void {
     this.queue.length = 0
-    if (!this.takenOver || !this.release) return
+    if (!this.takenOver || !this.release || !this.inputTouched) return
+    this.inputTouched = false
     this.releasePending = true
     void this.flush()
   }
@@ -313,6 +316,7 @@ export class DesktopView {
       this.releaseInputs()
       return
     }
+    if ((event.type === 'key' || event.type === 'button') && event.down) this.inputTouched = true
     const last = this.queue[this.queue.length - 1]
     if (event.type === 'move' && last?.type === 'move') this.queue[this.queue.length - 1] = event
     else this.queue.push(event)
