@@ -4,35 +4,26 @@ import type { MetadataChange } from '@podium/protocol'
 import {
   type AuthorityPort,
   CHANGE_LOG_OBSERVER,
-  DEVICE_GRADE_PRINCIPAL,
-  extendBatch,
   type FeedScopingGrade,
   type ScopedChange,
-  type ScopedDelivery,
 } from '@podium/sync'
-import { type OnPublicationIdle, scheduleFeedFlush } from '../gateway/feed-serving'
 import { holdOperation } from '../store/executor/operation-scope'
 import type { EventBus } from './bus'
-import { perfPrincipal } from './perf/principal'
-import { perf } from './perf/registry'
 
 const log = createLogger('server:funnel')
 
 export interface WriteFunnelDeps {
-  onPublicationIdle?: OnPublicationIdle
-  /** The workspace whose writes this funnel publishes: its perf partition is keyed by it. */
+  /** The workspace whose writes this funnel commits. */
   workspaceId: WorkspaceId
   bus: EventBus
   /**
    * THE SERVING EDGE (POD-1203) — the one tail entity truth leaves through.
    *
-   * This replaces the two that used to be here: `fanOutSnapshot`, a full-list
-   * snapshot fan-out each feature drove by rebuilding its own list, and
-   * `sendDelta`, the raw `metadataDelta` send. The first is deleted outright; the
-   * second moved DOWN, into `gateway/feed-serving.ts`, where a frame is certified
-   * per connection and translated per negotiated wire version. What is left here
-   * is the ordering and the coalescing — this app's two contributions to the pipe
-   * — and nothing about message shapes at all.
+   * POD-7288: the funnel no longer hands it deliveries. Every live delivery comes from the
+   * serving edge's log tail (`gateway/feed-tail.ts`), which follows the database for the
+   * workspace whichever process wrote, so a write of this process and a write of another
+   * reach a device by the same route, in one order. What is left here is the flush barrier
+   * callers wait on.
    */
   serving: FeedServingPort
   /**
@@ -44,46 +35,25 @@ export interface WriteFunnelDeps {
    * their own ordered queue.
    */
   authority: AuthorityPort
-  /** A coalesced batch has reached the serving edge; reactions may observe its head. */
-  onPublished(seq: number): void
 }
 
 /** What the funnel needs of the serving edge. Narrow so a test can drive it. */
 export interface FeedServingPort {
-  publish(principal: typeof DEVICE_GRADE_PRINCIPAL, delivery: ScopedDelivery): void | Promise<void>
+  /** Publish what the serving edge holds for its sockets now. */
   flushPending(): void | Promise<void>
-  /** ADR 2 D1's `(feedId, epoch)`. Needed by the wire-v2 catch-up read, which is
-   *  an HTTP query and therefore has no frame to read identity off. */
-  identity():
-    | { readonly feedId: string; readonly epoch: string }
-    | Promise<{ readonly feedId: string; readonly epoch: string }>
-  /** ADR 2 D5's floor, from the SAME source every published frame reads it from. */
-  retentionFloor(): number | Promise<number>
+  /** Resolves once the log tail has handed on what it was given or woken for. */
+  logTail?(): { settled(): Promise<void> }
 }
 
 export class WriteFunnel {
   constructor(private readonly deps: WriteFunnelDeps) {
-    // Ledger-appended changes (commits + reconciles, #255/#256/#257) fire the
-    // bus event every change-log consumer subscribes to and feed the ordered
-    // delta pipe. Pipe FIRST, bus second (#247): a reentrant bus listener that
-    // commits again re-enters this bridge with LATER seqs before the outer
-    // batch would have queued — bus-first therefore delivered [N-1, N+1, N] and
-    // delta clients' cursors advanced past N without ever healing the gap.
-    // Enqueueing before the emit makes arrival order equal append order no
-    // matter what a listener does.
+    // Ledger-appended changes fire the bus event every in-process change-log
+    // consumer subscribes to (#255/#256/#257).
     //
-    // THE BUS IS THE SERVER'S OWN OBSERVER, NOT A CLIENT (POD-6285). It used to
-    // read the device-grade principal's slice, which was everything only because
-    // that user id had an all-read exception. It now subscribes as the named
-    // system observer, which sees the same rows, and the device-grade slice that
-    // feeds the serving edge below is an ordinary, owner-checked one.
-    //
-    // Registered AFTER the serving queue: the Authority delivers each batch to its
-    // subscribers in registration order, so the pipe still sees batch N before a
-    // bus listener can commit N+1 (#247).
-    deps.authority.subscribe(DEVICE_GRADE_PRINCIPAL, (delivery) => {
-      this.queue(delivery)
-    })
+    // THE BUS IS THE SERVER'S OWN OBSERVER, NOT A CLIENT (POD-6285): it
+    // subscribes as the named system observer. It hears the writes of THIS
+    // process only, which is what its reactions are for: a reaction runs in the
+    // process whose write caused it, never once per process (POD-7288).
     deps.authority.subscribe(CHANGE_LOG_OBSERVER, (delivery) => {
       if (delivery.kind !== 'batch') return
       const wire = delivery.changes.flatMap(toBusChange)
@@ -127,93 +97,25 @@ export class WriteFunnel {
     return this.deps.authority.visibilityGrade()
   }
 
-  // ---- THE ordered, coalesced delivery pipe (#256) ----
-  // Appends arrive in seq order from the single writer;
-  // `pending` preserves arrival order,
-  // so the flushed delivery is seq-ordered by construction.
-  private pending: ScopedDelivery[] = []
-  private cancelScheduledFlush: (() => void) | undefined
-  private publicationTail: Promise<void> = Promise.resolve()
-
-  private queue(delivery: ScopedDelivery): void {
-    this.pending.push(delivery)
-    if (this.cancelScheduledFlush) return
-    this.cancelScheduledFlush = scheduleFeedFlush(
-      () => this.flushDeltas(),
-      this.deps.onPublicationIdle,
-    )
-  }
-
-  /** Emit any coalesced (pending) delivery NOW. Deterministic seam for tests
-   *  and dispose; cancel the scheduled flush and its idle subscription. */
+  /**
+   * Publish NOW what the serving edge holds: the barrier callers (the session
+   * broadcast's full flush, tests, dispose) wait on. It waits for the pass the
+   * log tail is running first. Not for the Authority's queued delivery passes:
+   * a bus listener runs inside one, and waiting for it from there would wait for
+   * itself. Keeps the originating operation alive until it resolves.
+   */
   flushDeltas(): Promise<void> {
-    const work = [
-      this.publicationTail,
-      Promise.resolve(this.deps.serving.flushPending()).catch((err) => {
-        log.warn('coalesced feed publication failed', { err })
-      }),
-    ]
-    this.cancelScheduledFlush?.()
-    this.cancelScheduledFlush = undefined
-    if (this.pending.length > 0) {
-      // `feedPublish.total` IS `sessionsBroadcast.total`'s successor, and the
-      // equivalence is structural rather than asserted [POD-736]: the deleted
-      // phase timed one whole coalesced publication of session truth to every
-      // connection, and so does this — the burst is coalesced here, then framed
-      // and delivered once per connection inside `serving.publish`. There is no
-      // other tail; a client sees nothing this method did not push.
-      const t0 = performance.now()
-      const perfKey = perfPrincipal(this.deps.workspaceId, DEVICE_GRADE_PRINCIPAL)
-      const queued = this.pending
-      this.pending = []
-      const deliveries = coalesce(queued)
-      // `feedPublish.scope` is `sessionsBroadcast.list`'s successor: the work that
-      // decides WHAT this principal gets. The Authority evaluated the slice before
-      // handing it over (that cost lands in the committing write), so what is left
-      // to time on this side is the coalescing that merges the evaluated ranges.
-      perf.record('phase', 'feedPublish.scope', performance.now() - t0, perfKey)
-      for (const delivery of deliveries) {
-        this.deps.onPublished(delivery.throughSeq)
-        work.push(
-          Promise.resolve(this.deps.serving.publish(DEVICE_GRADE_PRINCIPAL, delivery)).catch(
-            (err) => {
-              log.warn('coalesced feed publication failed', { err })
-            },
-          ),
-        )
+    const completion = (async () => {
+      try {
+        await this.deps.serving.logTail?.().settled()
+        await this.deps.serving.flushPending()
+      } catch (err) {
+        log.warn('feed publication failed', { err })
       }
-      perf.record('phase', 'feedPublish.total', performance.now() - t0, perfKey)
-    }
-    // A second, empty flush must also wait for work an earlier flush handed to
-    // the asynchronous serving edge. Keep the originating operation alive until
-    // its publications finish, without changing when they are dispatched.
-    const completion = Promise.all(work).then(() => undefined)
-    this.publicationTail = completion
+    })()
     holdOperation(completion)
     return completion
   }
-}
-
-/**
- * Merge adjacent `batch` deliveries; never merge across a `rescope`.
- *
- * Range extension only, which is D13.2's rule and the same one the publisher's
- * watermark slot obeys: `(a, b]` then `(b, c]` is `(a, c]` and the rows keep
- * their order. `throughSeq` therefore comes from the LAST delivery merged — the
- * head of the evaluated range — and never from the last row, which is the
- * distinction that makes a watermark a watermark.
- */
-function coalesce(deliveries: readonly ScopedDelivery[]): ScopedDelivery[] {
-  const out: ScopedDelivery[] = []
-  for (const delivery of deliveries) {
-    const previous = out[out.length - 1]
-    if (delivery.kind === 'batch' && previous?.kind === 'batch') {
-      out[out.length - 1] = extendBatch(previous, delivery)
-      continue
-    }
-    out.push(delivery)
-  }
-  return out
 }
 
 /**

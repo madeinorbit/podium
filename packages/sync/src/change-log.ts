@@ -218,33 +218,45 @@ export async function* readChangesRange(
     if (!(await retainsAfter(store, from)))
       throw new ChangeRangeBootstrapRequired('compacted-or-unknown')
     if (rows.length === 0) return
-    const changes: SequencedChange[] = []
-    for (const r of rows) {
-      if (!MetadataEntityKind.safeParse(r.entity).success) continue
-      const base: SequencedChange = {
-        seq: r.seq,
-        entity: r.entity as MetadataEntityKind,
-        entityId: r.entityId,
-        op: r.op,
-      }
-      // Absent stays absent: the store maps a NULL column to no key.
-      if (r.originId !== undefined) base.originId = r.originId
-      if (r.causationId !== undefined) base.causationId = r.causationId
-      if (r.mutationId !== undefined) base.mutationId = r.mutationId
-      if (r.op === 'upsert') {
-        if (r.payload == null) throw new ChangeRangeBootstrapRequired('corrupt-payload')
-        let value: unknown
-        try {
-          value = JSON.parse(r.payload)
-        } catch {
-          throw new ChangeRangeBootstrapRequired('corrupt-payload')
-        }
-        changes.push({ ...base, value })
-      } else {
-        changes.push(base)
-      }
-    }
+    const changes = sequencedChangesOf(rows)
     from = rows[rows.length - 1]!.seq
     yield changes
   }
+}
+
+/**
+ * Stored rows as KERNEL rows ({@link SequencedChange}), in their order: the
+ * parsed value and the provenance exactly as stored (POD-6272). A row of an
+ * entity kind this build does not know is left out; its seq is still part of
+ * the range its reader certifies. An upsert whose payload is missing or not
+ * JSON throws {@link ChangeRangeBootstrapRequired} (`corrupt-payload`).
+ */
+export function sequencedChangesOf(rows: readonly ChangeLogReadRow[]): SequencedChange[] {
+  const changes: SequencedChange[] = []
+  for (const r of rows) {
+    if (!MetadataEntityKind.safeParse(r.entity).success) continue
+    const base: SequencedChange = {
+      seq: r.seq,
+      entity: r.entity as MetadataEntityKind,
+      entityId: r.entityId,
+      op: r.op,
+    }
+    // Absent stays absent: the store maps a NULL column to no key.
+    if (r.originId !== undefined) base.originId = r.originId
+    if (r.causationId !== undefined) base.causationId = r.causationId
+    if (r.mutationId !== undefined) base.mutationId = r.mutationId
+    if (r.op === 'upsert') {
+      if (r.payload == null) throw new ChangeRangeBootstrapRequired('corrupt-payload')
+      let value: unknown
+      try {
+        value = JSON.parse(r.payload)
+      } catch {
+        throw new ChangeRangeBootstrapRequired('corrupt-payload')
+      }
+      changes.push({ ...base, value })
+    } else {
+      changes.push(base)
+    }
+  }
+  return changes
 }

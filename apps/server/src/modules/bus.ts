@@ -205,8 +205,6 @@ export interface EventMap {
     next: import('@podium/runtime').PodiumConfig
   }
   /** Durable metadata oplog rows were appended (post-record, pre/post-fanout). */
-  /** The ordered metadata feed published through `seq`; projections may advance. */
-  'feed.published': { seq: number }
   'oplog.appended': { changes: MetadataChange[] }
   /** The conversation index changed and was broadcast. */
   'conversations.changed': { conversations: ConversationSummaryWire[] }

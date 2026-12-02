@@ -31,7 +31,7 @@ import type {
   SequencedChange,
   StoredChangeRow,
 } from './change-lifecycle'
-import type { ScopedBootstrap, ScopedDelivery } from './scoping'
+import type { PreparedBatch, ScopedBootstrap, ScopedDelivery } from './scoping'
 
 /**
  * The durable change log, as the Authority needs it.
@@ -274,6 +274,39 @@ export interface AccessMoveLogPort {
 export type ChangeSubscriber = (delivery: ScopedDelivery) => void
 
 /**
+ * POD-7288 — a batch THIS process committed, handed to a log tail without being
+ * read back: the rows as appended, the head of their range, and the
+ * principal-independent half of their scoping, already prepared by the commit's
+ * delivery pass. The tail takes it only when it continues its own position
+ * without a gap; otherwise it reads the log.
+ */
+export interface CommittedBatch {
+  readonly changes: readonly SequencedChange[]
+  readonly throughSeq: number
+  readonly prepared: PreparedBatch
+}
+
+/** Called once per committed batch, in append order, after the access moves are recorded. */
+export type CommittedListener = (batch: CommittedBatch) => void | Promise<void>
+
+/**
+ * POD-7288 — one read of the log after a position: the rows that follow it, in
+ * seq order, at most a page. `firstSeq` and `throughSeq` are the seqs of the
+ * first and last row READ, including rows of a kind this build does not know
+ * (left out of `changes`, but inside the range a delivery certifies). No row
+ * read: `firstSeq` is undefined and `throughSeq` is the position asked for.
+ */
+export interface CommittedPage {
+  readonly firstSeq: number | undefined
+  readonly throughSeq: number
+  /** How many rows the read returned: a full page means more may follow. */
+  readonly rowsRead: number
+  readonly changes: readonly SequencedChange[]
+  /** A row of the page could not be read (a missing or broken payload); `changes` is empty. */
+  readonly corrupt?: true
+}
+
+/**
  * THE AUTHORITY ROLE (ADR 1 D1, ADR 2 D10).
  *
  * The one role that arbitrates. POD-306 builds the Replica and Outbox against the
@@ -373,6 +406,35 @@ export interface AuthorityPort {
    * per-principal.
    */
   subscribe(principal: Principal, subscriber: ChangeSubscriber): () => void
+
+  /**
+   * POD-7288 — every batch this process commits, unscoped, once it is durable
+   * and its access moves are recorded, in append order. For a log tail's fast
+   * path only: a write by another process never arrives here. Returns an
+   * unsubscribe.
+   */
+  onCommitted(listener: CommittedListener): () => void
+
+  /**
+   * POD-7288 — ONE statement: the log rows after `from`, at most `limit`. The
+   * reader is told nothing about other principals; it scopes with
+   * {@link scopeEach}.
+   */
+  committedAfter(from: number, limit: number): Promise<CommittedPage>
+
+  /**
+   * POD-7288 — one batch evaluated for MANY principals: the batch is prepared
+   * once (or `prepared` is used, when the batch's commit already prepared it)
+   * and each principal's slice is scoped from it in memory, by the same
+   * evaluation site as every other delivery. Positional: one delivery per
+   * principal.
+   */
+  scopeEach(
+    principals: readonly Principal[],
+    changes: readonly SequencedChange[],
+    throughSeq: number,
+    prepared?: PreparedBatch,
+  ): Promise<readonly ScopedDelivery[]>
 }
 
 /** One write, as the funnel takes it. */

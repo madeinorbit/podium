@@ -31,7 +31,9 @@ import { extendBatch, FeedPublisher, humanOf } from '@podium/sync'
 import { perfPrincipal } from '../modules/perf/principal'
 import { perf } from '../modules/perf/registry'
 import { createFrameFlusher, runAtRoot, withReadScope } from '../publication-scope'
+import type { WorkspaceWakeUps } from '../store/workspace-wake-up'
 import { feedPeerTraceEnabled, traceFeedPeer } from './feed-peer-trace'
+import { FeedTail } from './feed-tail'
 import { type EdgePeer, type FeedFrame, WireFeedEdge } from './wire-feed-edge'
 
 /**
@@ -146,6 +148,11 @@ export interface FeedServingDeps {
   readonly workspaceId: WorkspaceId
   /** The kernel role. Both reads come from it, which is the whole point. */
   readonly authority: AuthorityPort
+  /**
+   * POD-7288 — "tell me when this workspace has new log rows". Live deliveries come from
+   * the log tail this signal wakes ({@link FeedTail}), whichever process wrote the rows.
+   */
+  readonly wakeUps: Pick<WorkspaceWakeUps, 'subscribe'>
 
   /** Persisted `(feedId, epoch)` — ADR 2 D1. */
   readonly identity: FeedIdentityRegistry
@@ -210,7 +217,16 @@ export class FeedServing {
   /** The wire version each connection's WORLD was expressed in. */
   private readonly servedVersion = new Map<string, number>()
   private readonly feedKeyByPeer = new Map<string, RoutingKey>()
-  private readonly authoritySubscriptionByKey = new Map<RoutingKey, () => void>()
+  /**
+   * POD-7288 — the principals with a socket here, by routing key, with their peers. The log
+   * tail scopes each batch for exactly these, and follows the log while there is one.
+   */
+  private readonly principalsByKey = new Map<
+    RoutingKey,
+    { readonly principal: Principal; readonly peers: Set<string> }
+  >()
+  /** POD-7288 — this process's tail of the workspace's log. See `feed-tail.ts`. */
+  private readonly tail: FeedTail
   private readonly pendingByPrincipal = new Map<
     string,
     { principal: Principal; deliveries: ScopedDelivery[] }
@@ -237,6 +253,26 @@ export class FeedServing {
       // there is nothing that can go stale (POD-376).
       visibilityGrade: () => deps.authority.visibilityGrade(),
     })
+    this.tail = new FeedTail({
+      workspaceId: deps.workspaceId,
+      wakeUps: deps.wakeUps,
+      authority: deps.authority,
+      principals: () => [...this.principalsByKey.values()].map(({ principal }) => principal),
+      deliver: (principal, delivery) => this.queue(principal, delivery),
+    })
+  }
+
+  /**
+   * POD-7288 — whether this process follows the workspace's log: while, and only while, a
+   * socket of the workspace is admitted here. Telemetry and tests.
+   */
+  followsLog(): boolean {
+    return this.tail.isFollowing()
+  }
+
+  /** POD-7288 — the log tail's reads since boot, and its pass in flight. Tests. */
+  logTail(): Pick<FeedTail, 'reads' | 'position' | 'settled'> {
+    return this.tail
   }
 
   /**
@@ -576,18 +612,19 @@ export class FeedServing {
     const key = principalRoutingKeyFromId(principalRoutingId(principal))
     if (this.feedKeyByPeer.get(peerId) === key) return
     this.releasePrincipal(peerId)
-    const wasEmpty = this.deps.subscriptions.subscribers(key).length === 0
     this.deps.subscriptions.subscribe(key, {
       subscriberId: asSubscriberId(peerId),
       principal: routingPrincipal,
     })
-    if (wasEmpty) {
-      this.authoritySubscriptionByKey.set(
-        key,
-        this.deps.authority.subscribe(principal, (delivery) => this.queue(principal, delivery)),
-      )
+    let held = this.principalsByKey.get(key)
+    if (held === undefined) {
+      held = { principal, peers: new Set() }
+      this.principalsByKey.set(key, held)
     }
+    held.peers.add(peerId)
     this.feedKeyByPeer.set(peerId, key)
+    // The first socket of the workspace on this process: follow its log (POD-7288).
+    this.tail.follow()
   }
 
   private releasePrincipal(peerId: string): void {
@@ -595,9 +632,11 @@ export class FeedServing {
     if (!key) return
     this.feedKeyByPeer.delete(peerId)
     this.deps.subscriptions.unsubscribe(key, asSubscriberId(peerId))
-    if (this.deps.subscriptions.subscribers(key).length !== 0) return
-    this.authoritySubscriptionByKey.get(key)?.()
-    this.authoritySubscriptionByKey.delete(key)
+    const held = this.principalsByKey.get(key)
+    held?.peers.delete(peerId)
+    if (held !== undefined && held.peers.size === 0) this.principalsByKey.delete(key)
+    // The last socket of the workspace left this process: stop reading its log (POD-7288).
+    if (this.principalsByKey.size === 0) this.tail.unfollow()
   }
 
   /**

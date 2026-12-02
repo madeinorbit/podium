@@ -92,6 +92,7 @@ import {
   ChangeRangeBootstrapRequired,
   type ChangeRef,
   retainsAfter,
+  sequencedChangesOf,
 } from '../change-log'
 import type {
   FeedScopingGrade,
@@ -109,6 +110,8 @@ import type {
   AuthorityCommitOutcome,
   AuthorityPort,
   ChangeSubscriber,
+  CommittedListener,
+  CommittedPage,
   PostCommitFollowUpPort,
   ProvenancePort,
   RecordSourcePort,
@@ -271,6 +274,8 @@ function stampProvenance(
 
 export class Authority implements AuthorityPort {
   private readonly subscribers = new Set<ScopedSubscription>()
+  /** POD-7288 — the log tails' fast path: this process's committed batches. */
+  private readonly committedListeners = new Set<CommittedListener>()
 
   constructor(private readonly deps: AuthorityDeps) {}
 
@@ -466,6 +471,51 @@ export class Authority implements AuthorityPort {
     return () => {
       this.subscribers.delete(subscription)
     }
+  }
+
+  /** See {@link AuthorityPort.onCommitted}. */
+  onCommitted(listener: CommittedListener): () => void {
+    this.committedListeners.add(listener)
+    return () => {
+      this.committedListeners.delete(listener)
+    }
+  }
+
+  /**
+   * See {@link AuthorityPort.committedAfter}. One statement: the range read
+   * with no upper bound but the page. No floor read: the rows a statement
+   * returns are rows the log holds, and a caller that needs them to follow
+   * `from` without a gap compares `firstSeq` with `from + 1`.
+   */
+  async committedAfter(from: number, limit: number): Promise<CommittedPage> {
+    const rows = await this.deps.store.changesInRange(from, Number.MAX_SAFE_INTEGER, limit)
+    const page = {
+      firstSeq: rows[0]?.seq,
+      throughSeq: rows[rows.length - 1]?.seq ?? from,
+      rowsRead: rows.length,
+    }
+    try {
+      return { ...page, changes: sequencedChangesOf(rows) }
+    } catch (error) {
+      if (!(error instanceof ChangeRangeBootstrapRequired)) throw error
+      return { ...page, changes: [], corrupt: true }
+    }
+  }
+
+  /** See {@link AuthorityPort.scopeEach}. */
+  async scopeEach(
+    principals: readonly Principal[],
+    changes: readonly SequencedChange[],
+    throughSeq: number,
+    prepared?: PreparedBatch,
+  ): Promise<readonly ScopedDelivery[]> {
+    if (principals.length === 0) return []
+    const batch = prepared ?? (await prepareBatch(this.scopingDeps(), changes))
+    const deliveries: ScopedDelivery[] = []
+    for (const principal of principals) {
+      deliveries.push(await this.scope(principal, changes, throughSeq, batch))
+    }
+    return deliveries
   }
 
   /**
@@ -939,6 +989,16 @@ export class Authority implements AuthorityPort {
       // Before any delivery: a device told of the move that reconnects at once
       // must find it recorded.
       await this.recordAccessMoves(changes, prepared)
+      // POD-7288: the log tails' fast path, awaited so that a pass that settles
+      // has handed its batch on. A tail delivers it only if it continues the
+      // tail's position; a throw is the tail's, not this commit's.
+      for (const listener of this.committedListeners) {
+        try {
+          await listener({ changes, throughSeq, prepared })
+        } catch (err) {
+          log.error('committed-batch listener threw', { throughSeq, err })
+        }
+      }
       for (const subscription of this.subscribers) {
         try {
           subscription.deliver(

@@ -136,23 +136,6 @@ export const REACTIONS = [
     principal: system(),
     scopeInvariant: 'Publishes connection state only; it performs no attributed write.',
   },
-  {
-    id: 'sessions.feed-cursor',
-    description: 'Advance the live session publication cursor after the ordered feed publishes.',
-    trigger: 'feed.published',
-    durability: 'in-memory',
-    replay: {
-      mode: 'none',
-      reason: 'Client bootstrap reads the durable authority cursor after restart.',
-    },
-    idempotency: { key: 'feed sequence', duplicatePolicy: 'coalesce' },
-    ordering: 'Global ledger sequence; cursors only advance monotonically.',
-    retry: 'The next publication advances to an equal or newer sequence.',
-    failureOwner: 'session publication coordinator',
-    observability: { registry: true, events: ['feed.published'], metrics: [] },
-    principal: system(),
-    scopeInvariant: 'Cursor maintenance is system-derived and performs no human-attributed write.',
-  },
   // `issues.session-derived-projection` IS GONE (POD-1574). It declared a durable
   // reaction reconciling issue projections after session-list changes; its
   // trigger `session.listChanged` was emitted behind a generation gate that no

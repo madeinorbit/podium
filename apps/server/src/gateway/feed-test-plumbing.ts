@@ -30,7 +30,7 @@ import type { SessionStore } from '../store'
 import { afterCommit, applyAfterCommit, spanOpen } from '../store/executor/executor'
 import { openTestStore } from '../test-support/open-test-store'
 import { type ClientPrincipal, userClientPrincipal } from './client-principal'
-import { FeedServing } from './feed-serving'
+import { FeedServing, type FeedServingDeps } from './feed-serving'
 
 export interface FeedTestPlumbing {
   readonly serving: FeedServing
@@ -83,6 +83,8 @@ export async function feedTestPlumbing(
      * process that exited between the commit and its pass.
      */
     postCommit?: PostCommitFollowUpPort
+    /** POD-7288 — the wake-up the log tail follows. Omitted: the store's own hub. */
+    wakeUps?: FeedServingDeps['wakeUps']
   } = {},
 ): Promise<FeedTestPlumbing> {
   const store = opts.store ?? (await openTestStore(':memory:'))
@@ -104,6 +106,7 @@ export async function feedTestPlumbing(
   const serving = new FeedServing({
     workspaceId: store.workspaceId,
     authority: ledger.authority,
+    wakeUps: opts.wakeUps ?? store.database.wakeUps,
     identity: new FeedIdentityRegistry(
       {
         readIdentity: async () => identity,

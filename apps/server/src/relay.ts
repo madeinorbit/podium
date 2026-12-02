@@ -1533,9 +1533,8 @@ export class SessionRegistry {
     })
     const issueArbitration = new IssueAuthorityArbitration(writes.system('issues.server'))
     // THE write funnel (modules/funnel): authorize → repo write → change append →
-    // broadcast. Bridges ledger appends onto the bus and runs THE ordered
-    // metadataDelta pipe (#256) — sendDelta is the one seam deltas reach
-    // clients through.
+    // broadcast. Bridges this process's ledger appends onto the bus; devices get
+    // every change from the serving edge's log tail (POD-7288).
     // THE SERVING EDGE (POD-1203). One feed, framed per connection by the kernel's
     // publisher, translated per negotiated wire version at the boundary. Feed
     // identity is PERSISTED (`readFeedIdentity`/`writeFeedIdentity`), because ADR
@@ -1701,6 +1700,8 @@ export class SessionRegistry {
       onPublicationIdle: (listener) => this.store.onPublicationIdle(listener),
       workspaceId: this.store.workspaceId,
       authority: ledger.authority,
+      // Live deliveries follow the log on this signal, whichever process wrote (POD-7288).
+      wakeUps: this.store.database.wakeUps,
       identity: new FeedIdentityRegistry(
         {
           readIdentity: async () => await this.store.sync.readFeedIdentity(),
@@ -1726,14 +1727,12 @@ export class SessionRegistry {
     this.syncDelta = { authority: ledger.authority, serving: feedServing }
 
     const funnel = new WriteFunnel({
-      onPublicationIdle: (listener) => this.store.onPublicationIdle(listener),
       workspaceId: this.store.workspaceId,
       bus: this.bus,
       // THE SAME Authority the Ledger facade wraps, not a second one (POD-305):
       // two over one store would each keep their own ordered broadcast queue.
       authority: ledger.authority,
       serving: feedServing,
-      onPublished: (seq) => this.bus.emit('feed.published', { seq }),
     })
     const installedIssueProjection = async (issueId: string) =>
       (await ledger.authority.installedValues('issueProjection', [issueId])).get(issueId) as
