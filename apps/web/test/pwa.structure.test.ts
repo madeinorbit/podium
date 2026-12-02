@@ -16,6 +16,7 @@ describe('installable PWA wiring', () => {
     expect(cfg).toContain("navigateFallback: '/index.html'")
     expect(cfg).toContain('navigateFallbackDenylist: NAVIGATION_FALLBACK_DENYLIST')
     expect(cfg).toContain("'/mobile': { target: BACKEND")
+    expect(cfg).toContain("'/desktop-stream': { target: BACKEND, ws: true")
     expect(cfg).toContain('\x27/version\x27: { target: BACKEND')
     expect(cfg).toContain('\x27/podium-build.json\x27: { target: BACKEND')
   })
@@ -39,6 +40,12 @@ describe('installable PWA wiring', () => {
     for (const url of ['/trpc/x', '/health', '/mobile', '/mobile/session/s1', '/daemon', '/auth']) {
       expect(denied(url)).toBe(true)
     }
+  })
+
+  it('lets the streaming iframe reach its authenticated backend in installed apps', () => {
+    expect(denied('/desktop-stream/session/s1/')).toBe(true)
+    expect(denied('/desktop-stream/workspace/work/session/s1/')).toBe(true)
+    expect(denied('/desktop-stream/session/s1/api/websockets')).toBe(true)
   })
 
   it('never shadows the hosted account and organization pages', () => {

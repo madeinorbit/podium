@@ -197,7 +197,9 @@ export class DesktopStreamWorker {
       remote.terminate()
       local?.terminate()
       this.connections.delete(ticket)
-      if (this.connections.size === 0) this.disconnected()
+      // Input is shared by the person's views. A departing controlling view
+      // must not leave a modifier held just because another view still watches.
+      this.disconnected()
       this.armIdle()
     }
     const send = (target: WebSocket, data: RawData | string, binary: boolean) => {
