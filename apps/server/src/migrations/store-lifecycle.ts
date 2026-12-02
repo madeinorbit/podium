@@ -515,7 +515,12 @@ export async function openSqliteSecondWriterLifecycle(
     latestDatabaseSnapshot: () => undefined,
     discoverDatabaseSnapshots: () => false,
     async closeSnapshots() {},
-    updateSigningKey: notHere('the update signing key'),
+    // The booting server created the key in this file's `server_secrets`: read it, never
+    // mint one. On this connection, inside an exclusive lease so nothing else runs on it.
+    updateSigningKey: async () =>
+      await store.exclusive(async () =>
+        readOrCreateUpdateSigningKey(database, { allowCreate: false }),
+      ),
   }
 }
 
