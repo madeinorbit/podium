@@ -177,8 +177,8 @@ describe('coarse runtime events across a daemon disconnect', () => {
         deliveryId: 'bootstrap-1',
         sessionId,
         event: {
-          t: 'state',
-          change: { kind: 'activity' },
+          t: 'turn',
+          ev: { ev: 'started', turnEpoch: 1, origin: 'human' },
           at: (await registry.modules.sessions.sessionById(sessionId))?.lastActiveAt ?? at,
           provenance: 'bootstrap',
           cursor: { segmentId: 'segment', components: { seq: 1 } },
@@ -254,8 +254,16 @@ describe('coarse runtime events across a daemon disconnect', () => {
         deliveryId: 'coarse-1',
         sessionId,
         event: {
-          t: 'state',
-          change: { kind: 'activity' },
+          t: 'item',
+          item: {
+            kind: 'complete',
+            item: {
+              id: 'coarse-1',
+              role: 'system',
+              text: 'retained across the disconnect',
+              ts: at,
+            },
+          },
           at,
           provenance: 'live',
           cursor: { segmentId: 'segment', components: { seq: 2 } },
@@ -302,8 +310,11 @@ describe('coarse runtime events across a daemon disconnect', () => {
         deliveryId: 'rejected-generation',
         sessionId,
         event: {
-          t: 'state',
-          change: { kind: 'activity' },
+          t: 'item',
+          item: {
+            kind: 'complete',
+            item: { id: 'rejected-generation', role: 'system', text: 'too far ahead', ts: at },
+          },
           at,
           provenance: 'live',
           cursor: { segmentId: 'segment', components: { seq: 3 } },
@@ -318,8 +329,8 @@ describe('coarse runtime events across a daemon disconnect', () => {
         deliveryId: 'rejected-purged-session',
         sessionId: asSessionId('purged-session'),
         event: {
-          t: 'state',
-          change: { kind: 'activity' },
+          t: 'turn',
+          ev: { ev: 'started', turnEpoch: 1, origin: 'human' },
           at,
           provenance: 'bootstrap',
           cursor: { segmentId: 'purged-segment', components: { seq: 1 } },
@@ -356,6 +367,8 @@ describe('coarse runtime events across a daemon disconnect', () => {
       ])
       // A stopped session's late bootstrap must retire from the outbox
       // without restoring and immediately evicting its runtime (POD-6713).
+      // A state event is the daemon's since POD-7682: the server refuses it
+      // before it looks the session up.
       await registry.gateway.routeDaemonFrame(machineId, { type: 'agentExit', sessionId, code: 0 })
       await settled()
       await registry.modules.sessions.flushActivity()
@@ -382,7 +395,7 @@ describe('coarse runtime events across a daemon disconnect', () => {
       expect(receipts.at(-1)).toEqual({
         deliveryId: 'stopped-bootstrap',
         outcome: 'rejected',
-        rejectionReason: 'session-not-running',
+        rejectionReason: 'state-owned-by-daemon',
       })
       expect(await registry.sessionStore.events.listRuntimeEvents(sessionId)).toHaveLength(2)
     } finally {
