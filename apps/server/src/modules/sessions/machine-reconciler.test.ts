@@ -282,11 +282,14 @@ describe('the held list, cases a to g of one pass', () => {
     expect(f.ended).toEqual([])
   })
 
+  // The one reattach this pass sends beyond S6: a survivor the daemon does not hold (an upgrade,
+  // or a lost record). A row whose label the daemon does not name (its probe said dead) is lost.
   it('orders a reattach, not an end, for a running row whose label lives but is not held', async () => {
     const survivor = session('survivor', 'live')
-    const f = fixture([survivor])
+    const dead = session('dead', 'live')
+    const f = fixture([survivor, dead])
     await f.reconciler.onSessionsHeld(principal, list([], [survivor.durableLabel]))
-    expect(f.ended).toEqual([])
+    expect(f.ended).toEqual([[dead.sessionId, LOST_REASON]])
     expect(f.kinds()).toEqual([
       `sessionAccessRefresh:${survivor.sessionId}`,
       `reattach:${survivor.sessionId}`,

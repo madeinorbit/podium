@@ -455,4 +455,57 @@ describe('the labels alive here that belong to no held session', () => {
     const list = await d.held.list('request-1')
     expect(list.otherDurableLabels.sort()).toEqual(['podium-nobody', label(stray)].sort())
   })
+
+  // The upgrade across POD-7684 (and any lost record): the daemon's held record is empty while a
+  // terminal agent lives in the durable host and a journalled engine's binding is alive. Both
+  // are named, the server orders each picked up again, the reattach is held, and the next list
+  // holds them. A binding whose process probe says dead is not named, so the server ends it.
+  it('after an upgrade with no record, names the survivors and holds them once reattached', async () => {
+    const term = asSessionId('upgrade-term')
+    const engine = asSessionId('upgrade-engine')
+    const gone = asSessionId('upgrade-gone')
+    const d = daemon(tempDir(), {
+      linked: true,
+      labels: [label(term)],
+      bindings: [term, engine, gone],
+      alive: (id) => id === term || id === engine,
+    })
+    const first = await d.held.list('request-1')
+    expect(first.sessions).toEqual([])
+    expect(first.otherDurableLabels.sort()).toEqual([label(term), label(engine)].sort())
+
+    // The server's reattach for each: held at once, and bound to the living process.
+    const reattach = (sessionId: SessionId, agentKind: string, extra = {}) =>
+      ({
+        type: 'reattach',
+        sessionId,
+        durableLabel: label(sessionId),
+        agentKind,
+        cwd: '/w',
+        lastKnownGeometry: { cols: 100, rows: 30 },
+        observationGeneration: 5,
+        ...extra,
+      }) as unknown as ReattachControl
+    d.held.holdReattach(reattach(term, 'claude-code'))
+    d.held.holdReattach(reattach(engine, 'codex', { requestedDriverId: 'codex-app-server' }))
+    emit(d, bindFrame(term, { observerGeneration: 5 }))
+    emit(
+      d,
+      bindFrame(engine, {
+        agentKind: 'codex',
+        driverId: 'codex-app-server',
+        observerGeneration: 5,
+      }),
+    )
+    // Holding a reattach starts no recovery of its own: the one the server ordered is the only one.
+    expect(d.recovered).toEqual([])
+
+    const next = await d.held.list('request-2')
+    expect(next.sessions.map((entry) => [entry.sessionId, entry.state]).sort()).toEqual([
+      [engine, 'running'],
+      [term, 'running'],
+    ])
+    expect(next.otherDurableLabels).toEqual([])
+    expect(next.otherDurableLabels).not.toContain(label(gone))
+  })
 })
