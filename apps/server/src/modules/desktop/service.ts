@@ -46,7 +46,7 @@ export interface DesktopLiveSession {
 
 export interface DesktopServiceDeps {
   /** The `concertmaster` feature, read on every call. */
-  enabled(): boolean
+  enabled(): boolean | Promise<boolean>
   isConcertmaster(sessionId: SessionId): Promise<boolean>
   /** The running session, or undefined when it is parked or gone. */
   live(sessionId: SessionId): DesktopLiveSession | undefined
@@ -73,7 +73,9 @@ export class DesktopService {
   constructor(private readonly deps: DesktopServiceDeps) {}
 
   private async gate(sessionId: SessionId): Promise<DesktopLiveSession> {
-    if (!this.deps.enabled()) throw new DesktopRefusal('unauthorized', DESKTOP_NOT_ENABLED)
+    if (!(await this.deps.enabled())) {
+      throw new DesktopRefusal('unauthorized', DESKTOP_NOT_ENABLED)
+    }
     if (!(await this.deps.isConcertmaster(sessionId))) {
       throw new DesktopRefusal('unauthorized', DESKTOP_NOT_A_CONCERTMASTER)
     }

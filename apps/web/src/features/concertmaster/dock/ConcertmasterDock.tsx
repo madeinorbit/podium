@@ -77,7 +77,8 @@ const Now = observer(function Now({
 }): JSX.Element {
   const session = here(pool.model('session', sessionId))
   const issue = session?.issueId ? here(pool.model('issue', session.issueId)) : undefined
-  const notes = issue?.activityNotes?.trim()
+  const loadedNotes = issue?.activityNotes
+  const notes = typeof loadedNotes === 'string' ? loadedNotes.trim() : undefined
   const [expanded, setExpanded] = useState(false)
   const name = session?.name || session?.title || 'Concertmaster'
   const activity = session ? chatActivity(session, false) : null
