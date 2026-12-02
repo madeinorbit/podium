@@ -508,7 +508,9 @@ export async function openSqliteSecondWriterLifecycle(
     schemaVersionForTransfer: notHere('the transfer'),
     checkpointForTransfer: notHere('the transfer'),
     setTransferFence: notHere('the transfer fence'),
-    retireImportedIdentityStorage: notHere('retiring the imported identity storage'),
+    // The file is at this build's newest migration (checked at open), so the retirement,
+    // which is the migrations, has run: nothing is left to apply, as on Postgres.
+    async retireImportedIdentityStorage() {},
     preflightUpdateBackup: () => ({ ok: false, detail: 'not on a second writer' }),
     seedUpdateBackup: async () => ({ seeded: false, reason: 'not on a second writer', ms: 0 }),
     discardUpdateBackupSeed() {},

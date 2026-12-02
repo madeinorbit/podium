@@ -48,8 +48,8 @@ const NOTICE_LATENCY_BOUND_MS = 250
 const SERVER_WRITE_WAIT_BOUND_MS = 150
 /** A request is answered within this (criterion 4). */
 const REQUEST_BOUND_MS = 100
-/** The writer's budget of row writes per transaction in the bulk case (criterion 4). */
-const WRITER_BUDGET_MS = 15
+/** The writer's transaction length in the bulk case, from first write to commit (criterion 4). */
+const WRITER_BUDGET_MS = 30
 
 const root = mkdtempSync(join(tmpdir(), 'second-writer-'))
 let databases = 0
@@ -364,8 +364,8 @@ describe('a second server process on the file', () => {
     current = await fixture()
     const { server, writer, path } = current
     const { ledger, scope } = ledgerOver(server, 'second-writer.server')
-    // Batches of up to 200 rows, each commit's writes cut at WRITER_BUDGET_MS: the lock is
-    // held for one budget plus the commit's own work, whatever a row costs.
+    // Batches of up to 200 rows, each sized to a WRITER_BUDGET_MS transaction from the last
+    // one's time per row: the lock is held about that long, whatever a row costs.
     const batch = 200
     const rows = 100_000
     const writing = writer.request<SecondWriterWrite>(
@@ -418,7 +418,7 @@ describe('a second server process on the file', () => {
     await Promise.all([asking, writingOnServer])
     http.stop(true)
     report(
-      `bulk: ${rows} rows in ${bulk.commits} commits (at most ${batch} rows, ${WRITER_BUDGET_MS} ms of writes) in ${(bulk.totalMs / 1000).toFixed(1)} s, ` +
+      `bulk: ${rows} rows in ${bulk.commits} commits (at most ${batch} rows, ${WRITER_BUDGET_MS} ms transactions) in ${(bulk.totalMs / 1000).toFixed(1)} s, ` +
         `longest writer commit ${bulk.longestCommitMs.toFixed(1)} ms`,
     )
     report(
