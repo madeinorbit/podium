@@ -295,6 +295,7 @@ export function createContextFixture(
     requestedEffort: 'high',
     configureFields: readonly ? [] : ['model', 'effort'],
     observedMode: 'default',
+    agentState: { phase: 'idle', since: sample.at, nativeSubagentCount: 0 },
   }
   const inventory = Inventory.parse({
     os: 'linux',
@@ -350,5 +351,12 @@ export function createContextFixture(
     session: pool.sessionObject(row.sessionId),
     other: pool.sessionObject('other-context-session'),
     publish,
+    setBusy: (busy: boolean) => pool.apply({
+      type: 'update',
+      rows: [{ kind: 'session', id: row.sessionId, value: {
+        ...row,
+        agentState: { phase: busy ? 'working' : 'idle', since: sample.at, nativeSubagentCount: 0 },
+      } as never }],
+    }),
   }
 }

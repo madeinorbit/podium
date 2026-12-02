@@ -1,5 +1,6 @@
 import type { ContextDetailApi } from '@podium/client-graph/context-detail'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PanelVisible } from '@/app/panel-visible'
 import { modelCatalogFixture } from '@/test-support/model-catalog-mock'
@@ -18,18 +19,20 @@ import { ContextUsageIndicator } from './ContextUsageIndicator'
 import { MailReply } from './mail-reply'
 import { SessionComposerControls } from './SessionComposerControls'
 
-const ports = vi.hoisted(() => ({ query: vi.fn(), configure: vi.fn() }))
+const ports = vi.hoisted(() => ({ query: vi.fn(), configure: vi.fn(), compact: vi.fn(), pool: null as import('@podium/client-graph/pool').MobxPool | null }))
 vi.mock('@podium/client-core/react', async (original) => ({
   ...(await original<typeof import('@podium/client-core/react')>()),
   useRequestClient: () => ({ sessions: { contextRead: { query: ports.query } } }),
-  useCommands: () => ({ sessions: { configure: ports.configure } }),
+  useCommands: () => ({ sessions: { configure: ports.configure, compact: ports.compact } }),
 }))
-vi.mock('@/app/store-worklist-pool', () => ({ useWorklistPool: () => null }))
+vi.mock('@/app/store-worklist-pool', () => ({ useWorklistPool: () => ports.pool }))
 vi.mock('./use-chat-context', () => ({ useChatMentions: () => [] }))
 
 let fixture: ReturnType<typeof createContextFixture>
 beforeEach(() => {
   fixture = createContextFixture()
+  ports.pool = null
+  ports.compact.mockReset().mockResolvedValue('synthetic-compact-effect')
   ports.query
     .mockReset()
     .mockImplementation(
@@ -334,6 +337,114 @@ describe('normalized context measurements', () => {
           : 'Attribution coverage unknown · List truncated',
       ),
     )
+  })
+})
+
+describe('context compaction', () => {
+  function compactable() {
+    fixture.pool.dispose()
+    fixture = createContextFixture('redesign', false, false, true)
+  }
+  function effect(status: 'succeeded' | 'failed', error?: { code: string; message: string }) {
+    fixture.pool.apply({ type: 'update', rows: [{ kind: 'effect', id: 'synthetic-compact-effect', value: {
+      id: 'synthetic-compact-effect', kind: 'session.compact', status, error,
+      createdAt: sample.at, updatedAt: sample.at,
+    } as never }] })
+  }
+
+  it('omits the action when the bound driver does not offer compaction', async () => {
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    expect(within(panel).queryByTestId('context-compact-footer')).toBeNull()
+    expect(ports.compact).not.toHaveBeenCalled()
+  })
+
+  it('offers compaction in the footer and submits only the deliberate request', async () => {
+    compactable()
+    ports.compact.mockImplementation(() => new Promise(() => {}))
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    await waitFor(() => expect(ports.query).toHaveBeenCalledTimes(1))
+    const footer = within(panel).getByRole('region', { name: 'Context actions' })
+    expect(panel.lastElementChild).toBe(footer)
+    const button = within(footer).getByRole('button', { name: 'Compact context' })
+    expect(button.getAttribute('type')).toBe('button')
+    expect(ports.compact).not.toHaveBeenCalled()
+    fireEvent.click(button)
+    expect(ports.compact).toHaveBeenCalledExactlyOnceWith(fixture.session.sessionId)
+    expect(button.getAttribute('aria-busy')).toBe('true')
+    expect(button.hasAttribute('disabled')).toBe(true)
+    expect(footer.textContent).toContain('Waiting for the agent to confirm.')
+    fireEvent.click(button)
+    expect(ports.compact).toHaveBeenCalledTimes(1)
+    expect(ports.query).toHaveBeenCalledTimes(1)
+    expect(rowText(panel, 'Used tokens')).toContain('262,313')
+  })
+
+  it('explains why a busy turn must finish and reacts when it ends', async () => {
+    compactable()
+    fixture.setBusy(true)
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    const button = within(panel).getByRole('button', { name: 'Compact context' })
+    expect(button.hasAttribute('disabled')).toBe(true)
+    expect(panel.textContent).toContain('Available after this turn finishes.')
+    fireEvent.click(button)
+    expect(ports.compact).not.toHaveBeenCalled()
+    act(() => fixture.setBusy(false))
+    expect(button.hasAttribute('disabled')).toBe(false)
+    expect(panel.textContent).toContain('Summarize this conversation to free up space.')
+    expect(ports.compact).not.toHaveBeenCalled()
+  })
+
+  it('keeps command availability independent of a missing context sample', async () => {
+    compactable()
+    fixture.publish(contextStates.pending)
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    expect(within(panel).getByRole('button', { name: 'Compact context' }).hasAttribute('disabled')).toBe(false)
+    expect(rowText(panel, 'Usage')).toContain('Unknown')
+    expect(ports.compact).not.toHaveBeenCalled()
+  })
+
+  it('reports a failed request and keeps the original reading', async () => {
+    compactable()
+    const failed = vi.spyOn(toast, 'error').mockReturnValue('synthetic-toast')
+    ports.compact.mockRejectedValue(new Error('Synthetic connection refused'))
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    const button = within(panel).getByRole('button', { name: 'Compact context' })
+    fireEvent.click(button)
+    await waitFor(() => expect(failed).toHaveBeenCalledWith('Compaction failed — Synthetic connection refused'))
+    expect(button.hasAttribute('disabled')).toBe(false)
+    expect(rowText(panel, 'Usage')).toContain('55% (estimated)')
+  })
+
+  it('waits for the existing effect record and presents a driver refusal', async () => {
+    compactable()
+    ports.pool = fixture.pool
+    const failed = vi.spyOn(toast, 'error').mockReturnValue('synthetic-toast')
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    const button = within(panel).getByRole('button', { name: 'Compact context' })
+    fireEvent.click(button)
+    expect(button.getAttribute('aria-busy')).toBe('true')
+    act(() => effect('failed', { code: 'busy', message: 'Synthetic busy refusal' }))
+    await waitFor(() => expect(failed).toHaveBeenCalledWith('Compaction failed — the agent is working; try again when its turn ends'))
+    expect(button.hasAttribute('disabled')).toBe(false)
+  })
+
+  it('reports driver acceptance without fabricating a lower measurement', async () => {
+    compactable()
+    ports.pool = fixture.pool
+    const accepted = vi.spyOn(toast, 'success').mockReturnValue('synthetic-toast')
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    fireEvent.click(within(panel).getByRole('button', { name: 'Compact context' }))
+    act(() => effect('succeeded'))
+    await waitFor(() => expect(accepted).toHaveBeenCalledWith('Compacting the context'))
+    expect(rowText(panel, 'Usage')).toContain('55% (estimated)')
+    expect(fixture.session.contextPercent).toBe(55.223789473684214)
   })
 })
 

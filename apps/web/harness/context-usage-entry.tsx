@@ -25,8 +25,10 @@ const fixture = createContextFixture(
   params.has('readonly'),
   params.has('compactable'),
 )
+if (params.has('busy')) fixture.setBusy(true)
 const provider = createSidebarFixture(0, Date.parse(measured.sample.at), true)
 const reads: { sample: unknown; aborted: boolean }[] = []
+const compactRequests: string[] = []
 const counts = { sends: 0, interrupts: 0, globalEscapes: 0 }
 const api: ContextDetailApi = {
   sessions: {
@@ -62,6 +64,8 @@ Object.assign(window, {
   __contextFixture: {
     reads,
     counts,
+    compactRequests,
+    setBusy: fixture.setBusy,
     publish: (name: ContextFixtureState) => fixture.publish(contextStates[name]),
     offline: () => fixture.live.online(fixture.row.machineId, false),
   },
@@ -82,7 +86,17 @@ createRoot(root).render(
     onFatalError={(message) => {
       throw new Error(message)
     }}
-    attachRuntime={(owner) => owner.attachPool(fixture.pool, () => fixture.pool.dispose())}
+    attachRuntime={(owner) => {
+      owner.attachPool(fixture.pool, () => fixture.pool.dispose())
+      // This isolated command witness never reaches a backend or changes the
+      // measurement. Keep it pending so the native button state can be checked.
+      Object.assign(owner.commands.sessions, {
+        compact: (sessionId: string) => {
+          compactRequests.push(sessionId)
+          return new Promise<string>(() => {})
+        },
+      })
+    }}
   >
     <main
       className="mx-auto flex min-h-screen w-full max-w-[48rem] flex-col bg-background text-foreground"

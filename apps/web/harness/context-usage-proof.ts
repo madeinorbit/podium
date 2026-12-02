@@ -69,6 +69,7 @@ try {
             __contextFixture: {
               reads: { aborted: boolean }[]
               counts: { sends: number; interrupts: number; globalEscapes: number }
+              compactRequests: string[]
             }
           }
         ).__contextFixture,
@@ -134,7 +135,7 @@ try {
       const p = await panel.boundingBox()
       assert.ok(p && p.x >= 0 && p.x + p.width <= width && p.y >= 0 && p.y + p.height <= 820)
       assert.equal(
-        await panel.evaluate((el) => el.scrollHeight > el.clientHeight),
+        await panel.getByTestId('context-usage-body').evaluate((el) => el.scrollHeight > el.clientHeight),
         true,
         'detail scrolls within its bound',
       )
@@ -282,6 +283,64 @@ try {
     submissions: 0,
   }
 
+  // The compact action is a pinned footer, independent of the scrolling
+  // measurement. These are command witnesses, not native compaction runs.
+  for (const [theme, width, compact] of [['light', 960, false], ['dark', 360, true]] as const) {
+    await page.setViewportSize({ width, height: 820 })
+    await page.goto(`${origin}/harness/context-usage.html?state=redesign&compactable&theme=${theme}${compact ? '&compact' : ''}`)
+    await ring.hover()
+    await expect(panel).toContainText('Last request')
+    const action = panel.getByRole('button', { name: 'Compact context', exact: true })
+    await expect(action).toBeVisible()
+    await expect(action).toBeEnabled()
+    await expect(action).toHaveAttribute('type', 'button')
+    await expect(action).toHaveAccessibleDescription('Summarize this conversation to free up space.')
+    assert.equal((await data()).compactRequests.length, 0)
+    await shot(`compact-ready-${theme}-${width}`)
+    const box = await action.boundingBox()
+    assert.ok(box && box.x >= 0 && box.x + box.width <= width)
+    await action.focus()
+    await page.keyboard.press('Enter')
+    await expect(action).toHaveAttribute('aria-busy', 'true')
+    await expect(action).toBeDisabled()
+    await expect(panel).toContainText('Waiting for the agent to confirm.')
+    // An actual second pointer click on the disabled button cannot submit twice.
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    assert.deepEqual((await data()).compactRequests, ['context-fixture'])
+    assert.equal((await data()).reads.length, 1)
+    assert.deepEqual((await data()).counts, { sends: 0, interrupts: 0, globalEscapes: 0 })
+    await expect(ring).toHaveText('55%')
+    await shot(`compact-pending-${theme}-${width}`)
+    await page.keyboard.press('Escape')
+    await expect(panel).not.toBeVisible()
+  }
+  await page.setViewportSize({ width: 360, height: 820 })
+  await page.goto(`${origin}/harness/context-usage.html?state=redesign&compactable&busy&compact&theme=dark`)
+  await ring.hover()
+  await expect(panel).toContainText('Last request')
+  const busyAction = panel.getByTestId('context-compact')
+  await expect(busyAction).toBeDisabled()
+  await expect(busyAction).toHaveAccessibleDescription('Available after this turn finishes.')
+  await shot('compact-waiting-for-turn')
+  await page.evaluate(() => (window as unknown as { __contextFixture: { setBusy: (busy: boolean) => void } }).__contextFixture.setBusy(false))
+  await expect(busyAction).toBeEnabled()
+  assert.equal((await data()).compactRequests.length, 0)
+
+  await page.goto(`${origin}/harness/context-usage.html?compactable&theme=light`)
+  await ring.hover()
+  await expect(panel).toContainText('Context composition')
+  const footer = panel.getByTestId('context-compact-footer')
+  const footerBefore = await footer.boundingBox()
+  const body = panel.getByTestId('context-usage-body')
+  assert.equal(await body.evaluate((el) => el.scrollHeight > el.clientHeight), true)
+  await body.evaluate((el) => { el.scrollTop = el.scrollHeight })
+  await expect(footer.getByRole('button', { name: 'Compact context' })).toBeVisible()
+  assert.deepEqual(await footer.boundingBox(), footerBefore)
+  await shot('compact-pinned-footer')
+  assert.equal((await data()).reads.length, 1)
+  assert.equal((await data()).compactRequests.length, 0)
+  report.compaction = { offeredByCapability: true, readyAndPending: ['light 960px', 'dark compact 360px'], waitsForTurn: true, becomesAvailableWithoutSubmitting: true, duplicateRequests: 0, composerSubmissions: 0, extraReads: 0, pinnedWhileBodyScrolls: true, nativeCompaction: 'Not run; isolated command witness only' }
+
   const touch = await browser.newContext({
     viewport: { width: 360, height: 820 },
     hasTouch: true,
@@ -301,6 +360,17 @@ try {
   await expect(touchPage.getByTestId('context-usage-panel')).not.toBeVisible()
   assert.equal((await data(touchPage)).counts.sends, 0)
   report.touch = { tapOpensSameBreakdown: true, reads: 1, closeDismisses: true, submissions: 0 }
+  await touchPage.goto(`${origin}/harness/context-usage.html?compact&compactable&state=redesign&theme=dark`)
+  await touchPage.getByTestId('context-usage').tap()
+  await expect(touchPage.getByTestId('context-usage-panel')).toContainText('Last request')
+  await touchPage.getByRole('button', { name: 'Compact context' }).tap()
+  await expect(touchPage.getByTestId('context-compact')).toHaveAttribute('aria-busy', 'true')
+  assert.deepEqual((await data(touchPage)).compactRequests, ['context-fixture'])
+  assert.equal((await data(touchPage)).counts.sends, 0)
+  assert.equal((await data(touchPage)).reads.length, 1)
+  await shot('touch-compact-action', touchPage)
+  await touchPage.getByRole('button', { name: 'Close context usage' }).tap()
+  await expect(touchPage.getByTestId('context-usage-panel')).not.toBeVisible()
   await touch.close()
   assert.deepEqual(errors, [])
   report.errors = errors

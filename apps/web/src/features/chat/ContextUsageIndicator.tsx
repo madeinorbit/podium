@@ -10,7 +10,7 @@ import type {
   ContextLastRequest,
   ContextQuantity,
 } from '@podium/model/browser'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, Shrink } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
 import { useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -217,11 +217,11 @@ const ContextCircle = observer(function ContextCircle({ session }: { session: Se
             className={cn(
               MENU_HOVER_CARD,
               'w-[338px] max-w-[calc(100vw-24px)] max-h-[min(32rem,var(--available-height))]',
-              'rounded-[12px] bg-popover px-[18px] py-4',
-              'overflow-y-auto overscroll-contain text-[11px] leading-relaxed outline-none [overflow-wrap:anywhere]',
+              'flex flex-col overflow-hidden rounded-[12px] bg-popover p-0',
+              'text-[11px] leading-relaxed outline-none',
             )}
           >
-            <div className="mb-4 flex items-center justify-between gap-3">
+            <div className="flex shrink-0 items-center justify-between gap-3 px-[18px] pb-3 pt-4">
               <Popover.Title className="text-[12px] font-medium text-text-strong">
                 Context usage
               </Popover.Title>
@@ -236,11 +236,16 @@ const ContextCircle = observer(function ContextCircle({ session }: { session: Se
                 </Popover.Close>
               </div>
             </div>
-            <ContextSummary session={session} />
+            <div
+              data-testid="context-usage-body"
+              className="min-h-0 overflow-y-auto overscroll-contain px-[18px] pb-4 [overflow-wrap:anywhere]"
+            >
+              <ContextSummary session={session} />
+              {open && <ContextBreakdown session={session} />}
+              <ContextMeasurementDetails session={session} />
+              <ContextBasisNote session={session} />
+            </div>
             <CompactAction session={session} />
-            {open && <ContextBreakdown session={session} />}
-            <ContextMeasurementDetails session={session} />
-            <ContextBasisNote session={session} />
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
@@ -275,6 +280,7 @@ const CompactAction = observer(function CompactAction({ session }: { session: Se
   const commands = useCommands<Trpc>()
   const pool = useWorklistPool()
   const [asking, setAsking] = useState(false)
+  const hintId = useId()
   if (!session.canCompact) return null
   const waits = session.compactWaitsForTurn
   const compact = () => {
@@ -303,25 +309,34 @@ const CompactAction = observer(function CompactAction({ session }: { session: Se
     )
   }
   return (
-    <div className="mt-2 flex items-center justify-between gap-3 border-t border-hairline-soft pt-2">
-      <p className="min-w-0 text-text-faint">
-        {waits
-          ? 'Available when the agent finishes its turn.'
-          : 'Summarize the conversation to free up context.'}
-      </p>
+    <section
+      aria-label="Context actions"
+      data-testid="context-compact-footer"
+      className="shrink-0 border-t border-hairline-soft bg-foreground/[0.025] px-[18px] py-3"
+    >
       <Button
         type="button"
         variant="outline"
-        size="xs"
+        size="sm"
+        className="h-8 w-full gap-2 rounded-[6px] border-hairline-bar bg-transparent text-[11px] font-medium text-text-strong shadow-none hover:bg-hairline-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring dark:border-hairline-bar dark:bg-transparent dark:hover:bg-hairline-soft"
         data-testid="context-compact"
+        aria-describedby={hintId}
         disabled={waits}
         pending={asking}
         pendingLabel="Compacting…"
         onClick={compact}
       >
-        Compact
+        <Shrink aria-hidden="true" className="size-3.5 text-text-dim" />
+        Compact context
       </Button>
-    </div>
+      <p id={hintId} role="status" className="mt-1.5 text-center text-[9px] leading-relaxed text-text-dim">
+        {asking
+          ? 'Waiting for the agent to confirm.'
+          : waits
+            ? 'Available after this turn finishes.'
+            : 'Summarize this conversation to free up space.'}
+      </p>
+    </section>
   )
 })
 
