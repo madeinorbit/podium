@@ -1,0 +1,205 @@
+/**
+ * MACHINE REPORTS ON THE WIRE (POD-7725; ADR 15 D4, D6, D7; design POD-7667).
+ *
+ * A report is something a machine tells the server that must not be lost. Every kind of report
+ * travels the same way, so the four things each kind used to do by hand (is this about a session
+ * on this machine, is it a repeat, save it, confirm it) are done once:
+ *
+ * - NUMBERS, NOT LISTS. Every report has a number on its machine that is never used twice. The
+ *   server keeps one number per machine, "saved through N", and moves it in the transaction that
+ *   saves a batch. A report at or below N is a repeat. Gaps are normal.
+ * - ONE ENVELOPE. `machineReports` carries the waiting reports in number order; the server
+ *   answers each batch with `machineReportsSaved`. `kind` is plain text: a new kind needs no new
+ *   message type and no routing entry.
+ * - A HANDSHAKE AFTER EVERY CONNECT. The daemon states its history with `machineReportsState`;
+ *   the server always answers `machineReportsResume`, and the daemon sends no batch before that.
+ * - EPOCHS, for a history that started over (a new disk, a restored backup on either side). The
+ *   server keeps the epoch per machine and only raises it; a batch of another epoch is not
+ *   applied and is answered with `machineReportsResume`.
+ *
+ * Both sides use these only once the other side accepted {@link CAP_MACHINE_REPORTS_V1}; without
+ * it the reports wait on the machine. There is no second path.
+ *
+ * Each kind is declared once here ({@link MACHINE_REPORT_KINDS}): its name, whether it is an event
+ * (every one arrives once, in order) or a value (only the newest per key must arrive), the shape
+ * of its body and its largest body. The daemon declares how it stores each kind; the server
+ * defines what the report is about and how it is saved.
+ */
+import { z } from 'zod'
+import {
+  MACHINE_COMMAND_JSON_MAX_BYTES,
+  MachineCommandResultReport,
+  MachineCommandStartedReport,
+} from './machine-commands'
+import { SessionEndedReport } from './machine-sessions-held'
+import {
+  SessionAgentStateReport,
+  SessionObservationCheckpointReport,
+  SessionProviderReboundReport,
+} from './session-agent-state'
+
+/** Both sides speak machine reports: handshake capability. */
+export const CAP_MACHINE_REPORTS_V1 = 'machine.reports.v1' as const
+
+/** The most reports one batch carries. */
+export const MACHINE_REPORT_BATCH_MAX_ITEMS = 256
+/** The most bytes of report bodies (their JSON text) one batch carries; one larger body goes alone. */
+export const MACHINE_REPORT_BATCH_MAX_BYTES = 1024 * 1024
+/** A kind's largest body, in bytes of its JSON text, unless the kind says otherwise. */
+export const MACHINE_REPORT_BODY_DEFAULT_MAX_BYTES = 64 * 1024
+
+/**
+ * Why the server refused a report. A refused report is not applied, does not stop the reports
+ * after it, and is deleted on the daemon, which counts it per kind and reason.
+ * - `unknown-kind`: the server does not know the kind.
+ * - `invalid`: the body does not fit the kind's shape.
+ * - `too-large`: the body is over the kind's largest size.
+ * - `not-yours`: the report is about a session of another machine or another workspace, or a
+ *   session that does not exist.
+ */
+export const MACHINE_REPORT_REFUSALS = [
+  'unknown-kind',
+  'invalid',
+  'too-large',
+  'not-yours',
+] as const
+export const MachineReportRefusal = z.enum(MACHINE_REPORT_REFUSALS)
+export type MachineReportRefusal = z.infer<typeof MachineReportRefusal>
+
+const Seq = z.number().int().nonnegative()
+const Epoch = z.number().int().nonnegative()
+const KindName = z.string().min(1).max(128)
+
+/**
+ * daemon → server, after every connect: the history this daemon holds. The server always
+ * answers with {@link MachineReportsResumeMessage}.
+ */
+export const MachineReportsStateMessage = z.object({
+  type: z.literal('machineReportsState'),
+  /** `database_id` of the daemon's database: a different one is a different history. */
+  databaseId: z.string().min(1),
+  /** The report epoch this daemon holds; 0 before the server ever gave it one. */
+  epoch: Epoch,
+  /** The highest number this daemon ever gave a report. */
+  issued: Seq,
+  /** The highest "saved through" the server ever told this daemon. */
+  confirmed: Seq,
+  /** How many reports wait on the machine, and how old the oldest is (ms); for diagnostics. */
+  waiting: Seq,
+  oldestWaitingMs: Seq.optional(),
+})
+export type MachineReportsStateMessage = z.infer<typeof MachineReportsStateMessage>
+
+/**
+ * server → daemon: the epoch the server holds for this machine and what it saved through. The
+ * answer to every {@link MachineReportsStateMessage}, and to a batch of another epoch. `kinds`
+ * names the kinds this server knows: a value of a kind it refused as unknown is reported again
+ * once it is listed here.
+ */
+export const MachineReportsResumeMessage = z.object({
+  type: z.literal('machineReportsResume'),
+  epoch: Epoch,
+  through: Seq,
+  kinds: z.array(KindName),
+})
+export type MachineReportsResumeMessage = z.infer<typeof MachineReportsResumeMessage>
+
+/** One report in a batch. `body` is checked against the kind's shape by the server. */
+export const MachineReportItem = z.object({
+  seq: Seq.min(1),
+  kind: KindName,
+  body: z.unknown(),
+})
+export type MachineReportItem = z.infer<typeof MachineReportItem>
+
+/** daemon → server: waiting reports, in number order. One batch is in flight at a time. */
+export const MachineReportsMessage = z.object({
+  type: z.literal('machineReports'),
+  epoch: Epoch,
+  items: z.array(MachineReportItem).min(1).max(MACHINE_REPORT_BATCH_MAX_ITEMS),
+})
+export type MachineReportsMessage = z.infer<typeof MachineReportsMessage>
+
+/** server → daemon: everything through `through` is saved, except the refused numbers. */
+export const MachineReportsSavedMessage = z.object({
+  type: z.literal('machineReportsSaved'),
+  epoch: Epoch,
+  through: Seq,
+  refused: z.array(z.object({ seq: Seq.min(1), reason: MachineReportRefusal })),
+})
+export type MachineReportsSavedMessage = z.infer<typeof MachineReportsSavedMessage>
+
+/** One kind of report, as both sides know it. */
+export interface MachineReportKindSpec<Body extends z.ZodTypeAny = z.ZodTypeAny> {
+  readonly kind: string
+  /** `event`: every one arrives once, in order. `value`: only the newest per key must arrive. */
+  readonly form: 'event' | 'value'
+  readonly body: Body
+  /** The largest body, in bytes of its JSON text. */
+  readonly maxBytes: number
+}
+
+/** Declare a kind of report: the default largest body is 64 KiB. */
+export function machineReportKind<Body extends z.ZodTypeAny>(spec: {
+  readonly kind: string
+  readonly form: 'event' | 'value'
+  readonly body: Body
+  readonly maxBytes?: number
+}): MachineReportKindSpec<Body> {
+  if (!KindName.safeParse(spec.kind).success) {
+    throw new Error(`a report kind name is 1 to 128 characters: '${spec.kind}'`)
+  }
+  return { ...spec, maxBytes: spec.maxBytes ?? MACHINE_REPORT_BODY_DEFAULT_MAX_BYTES }
+}
+
+/**
+ * EVERY KIND OF MACHINE REPORT. A kind is added here, defined on the server
+ * (`apps/server/src/modules/machine-reports/definitions.ts`) and declared on the daemon
+ * (`apps/daemon/src/db/report-kinds.ts`); a test on each side checks that it misses none.
+ */
+export const MACHINE_REPORT_KINDS = {
+  /** The session's whole agent state (POD-7682). */
+  sessionAgentState: machineReportKind({
+    kind: 'sessionAgentState',
+    form: 'value',
+    body: SessionAgentStateReport,
+  }),
+  /** The observer's accepted checkpoint (POD-7682). */
+  sessionObservationCheckpoint: machineReportKind({
+    kind: 'sessionObservationCheckpoint',
+    form: 'value',
+    body: SessionObservationCheckpointReport,
+  }),
+  /** The agent replaced its provider session (POD-7682). */
+  sessionProviderRebound: machineReportKind({
+    kind: 'sessionProviderRebound',
+    form: 'event',
+    body: SessionProviderReboundReport,
+  }),
+  /** A held session ended (POD-7684). */
+  sessionEnded: machineReportKind({
+    kind: 'sessionEnded',
+    form: 'event',
+    body: SessionEndedReport,
+  }),
+  /** A machine command started (POD-7688). */
+  machineCommandStarted: machineReportKind({
+    kind: 'machineCommandStarted',
+    form: 'event',
+    body: MachineCommandStartedReport,
+  }),
+  /** A machine command ended (POD-7688): its result may itself be 64 KiB, plus its reason. */
+  machineCommandResult: machineReportKind({
+    kind: 'machineCommandResult',
+    form: 'event',
+    body: MachineCommandResultReport,
+    maxBytes: MACHINE_COMMAND_JSON_MAX_BYTES + 8 * 1024,
+  }),
+} as const satisfies Record<string, MachineReportKindSpec>
+
+/** The body a kind spec declares, for code that holds the spec rather than its name. */
+export type MachineReportSpecBody<Spec extends MachineReportKindSpec> = z.infer<Spec['body']>
+export type MachineReportKindName = keyof typeof MACHINE_REPORT_KINDS
+export type MachineReportBody<K extends MachineReportKindName> = z.infer<
+  (typeof MACHINE_REPORT_KINDS)[K]['body']
+>

@@ -1,0 +1,190 @@
+{
+  "family": "machine-reports",
+  "note": "Golden wire fixtures (POD-360). Generated — regenerate with `bun run fixtures:wire:update`. `wire` is what a peer sends; `parseAdded` is what the schema defaults in; `parseChanged` must stay empty (parse is value-transparent); `encoded` pins the serialized bytes.",
+  "cases": [
+    {
+      "schema": "MachineReportItem",
+      "variant": "minimal",
+      "wire": {
+        "seq": 1,
+        "kind": "kind",
+        "body": {
+          "unknownFixture": "body"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"seq\":1,\"kind\":\"kind\",\"body\":{\"unknownFixture\":\"body\"}}"
+    },
+    {
+      "schema": "MachineReportItem",
+      "variant": "full",
+      "wire": {
+        "seq": 1,
+        "kind": "kind",
+        "body": {
+          "unknownFixture": "body"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"seq\":1,\"kind\":\"kind\",\"body\":{\"unknownFixture\":\"body\"}}"
+    },
+    {
+      "schema": "MachineReportRefusal",
+      "variant": "minimal",
+      "wire": "unknown-kind",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"unknown-kind\""
+    },
+    {
+      "schema": "MachineReportRefusal",
+      "variant": "full",
+      "wire": "unknown-kind",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"unknown-kind\""
+    },
+    {
+      "schema": "MachineReportsMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineReports",
+        "epoch": 1,
+        "items": [
+          {
+            "seq": 1,
+            "kind": "items[0].kind",
+            "body": {
+              "unknownFixture": "items[0].body"
+            }
+          }
+        ]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineReports\",\"epoch\":1,\"items\":[{\"seq\":1,\"kind\":\"items[0].kind\",\"body\":{\"unknownFixture\":\"items[0].body\"}}]}"
+    },
+    {
+      "schema": "MachineReportsMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineReports",
+        "epoch": 1,
+        "items": [
+          {
+            "seq": 1,
+            "kind": "items[0].kind",
+            "body": {
+              "unknownFixture": "items[0].body"
+            }
+          }
+        ]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineReports\",\"epoch\":1,\"items\":[{\"seq\":1,\"kind\":\"items[0].kind\",\"body\":{\"unknownFixture\":\"items[0].body\"}}]}"
+    },
+    {
+      "schema": "MachineReportsResumeMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineReportsResume",
+        "epoch": 1,
+        "through": 1,
+        "kinds": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineReportsResume\",\"epoch\":1,\"through\":1,\"kinds\":[]}"
+    },
+    {
+      "schema": "MachineReportsResumeMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineReportsResume",
+        "epoch": 1,
+        "through": 1,
+        "kinds": ["kinds[0]"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineReportsResume\",\"epoch\":1,\"through\":1,\"kinds\":[\"kinds[0]\"]}"
+    },
+    {
+      "schema": "MachineReportsSavedMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineReportsSaved",
+        "epoch": 1,
+        "through": 1,
+        "refused": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineReportsSaved\",\"epoch\":1,\"through\":1,\"refused\":[]}"
+    },
+    {
+      "schema": "MachineReportsSavedMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineReportsSaved",
+        "epoch": 1,
+        "through": 1,
+        "refused": [
+          {
+            "seq": 1,
+            "reason": "unknown-kind"
+          }
+        ]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineReportsSaved\",\"epoch\":1,\"through\":1,\"refused\":[{\"seq\":1,\"reason\":\"unknown-kind\"}]}"
+    },
+    {
+      "schema": "MachineReportsStateMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineReportsState",
+        "databaseId": "databaseId",
+        "epoch": 1,
+        "issued": 1,
+        "confirmed": 1,
+        "waiting": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineReportsState\",\"databaseId\":\"databaseId\",\"epoch\":1,\"issued\":1,\"confirmed\":1,\"waiting\":1}"
+    },
+    {
+      "schema": "MachineReportsStateMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineReportsState",
+        "databaseId": "databaseId",
+        "epoch": 1,
+        "issued": 1,
+        "confirmed": 1,
+        "waiting": 1,
+        "oldestWaitingMs": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineReportsState\",\"databaseId\":\"databaseId\",\"epoch\":1,\"issued\":1,\"confirmed\":1,\"waiting\":1,\"oldestWaitingMs\":1}"
+    }
+  ]
+}

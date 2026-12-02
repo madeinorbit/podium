@@ -6,6 +6,11 @@ import {
   ObservationProvider,
   SessionObservationCheckpointV1,
 } from './runtime-state.js'
+import {
+  SessionAgentStateReport,
+  SessionObservationCheckpointReport,
+  SessionProviderReboundReport,
+} from './session-agent-state.js'
 
 const checkpoint = {
   schemaVersion: 1 as const,
@@ -85,15 +90,11 @@ describe('causal observation wire compatibility', () => {
 
   it('round-trips the daemon-owned state, checkpoint and rebound reports (POD-7682)', () => {
     const state = {
-      type: 'sessionAgentState',
-      deliveryId: 'delivery-1',
       sessionId: asSessionId('podium-1'),
       state: { phase: 'working', since: '2026-05-01T00:00:00.000Z', nativeSubagentCount: 0 },
     }
-    expect(parseDaemonMessage(JSON.stringify(state))).toEqual(state)
+    expect(SessionAgentStateReport.parse(state)).toEqual(state)
     const stored = {
-      type: 'sessionObservationCheckpoint',
-      deliveryId: 'delivery-2',
       sessionId: asSessionId('podium-1'),
       provider: 'codex',
       providerSessionId: 'thread-1',
@@ -102,10 +103,8 @@ describe('causal observation wire compatibility', () => {
       checkpoint: SessionObservationCheckpointV1.parse(checkpoint),
       outcome: 'live_transition_accepted',
     }
-    expect(parseDaemonMessage(JSON.stringify(stored))).toEqual(stored)
+    expect(SessionObservationCheckpointReport.parse(stored)).toEqual(stored)
     const rebound = {
-      type: 'sessionProviderRebound',
-      deliveryId: 'delivery-3',
       sessionId: asSessionId('podium-1'),
       provider: 'codex',
       priorProviderSessionId: 'thread-1',
@@ -114,7 +113,14 @@ describe('causal observation wire compatibility', () => {
       bindingVersion: 3,
       observerGeneration: 8,
     }
-    expect(parseDaemonMessage(JSON.stringify(rebound))).toEqual(rebound)
+    expect(SessionProviderReboundReport.parse(rebound)).toEqual(rebound)
+    // They travel as machine reports (POD-7725), not as message types of their own.
+    for (const type of [
+      'sessionAgentState',
+      'sessionObservationCheckpoint',
+      'sessionProviderRebound',
+    ])
+      expect(() => parseDaemonMessage(JSON.stringify({ type, ...state }))).toThrow()
   })
 
   it('no longer carries the observation, rebind or ack messages (POD-7682)', () => {

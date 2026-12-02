@@ -3,32 +3,6 @@
   "note": "Golden wire fixtures (POD-360). Generated — regenerate with `bun run fixtures:wire:update`. `wire` is what a peer sends; `parseAdded` is what the schema defaults in; `parseChanged` must stay empty (parse is value-transparent); `encoded` pins the serialized bytes.",
   "cases": [
     {
-      "schema": "DaemonReportConfirmedMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "daemonReportConfirmed",
-        "deliveryId": "deliveryId",
-        "reportType": "reportType"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"daemonReportConfirmed\",\"deliveryId\":\"deliveryId\",\"reportType\":\"reportType\"}"
-    },
-    {
-      "schema": "DaemonReportConfirmedMessage",
-      "variant": "full",
-      "wire": {
-        "type": "daemonReportConfirmed",
-        "deliveryId": "deliveryId",
-        "reportType": "reportType"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"daemonReportConfirmed\",\"deliveryId\":\"deliveryId\",\"reportType\":\"reportType\"}"
-    },
-    {
       "schema": "MachineCommandCancelMessage",
       "variant": "minimal",
       "wire": {
@@ -114,11 +88,9 @@
       "encoded": "\"succeeded\""
     },
     {
-      "schema": "MachineCommandResultMessage",
+      "schema": "MachineCommandResultReport",
       "variant": "minimal",
       "wire": {
-        "type": "machineCommandResult",
-        "deliveryId": "deliveryId",
         "epoch": 1,
         "id": "id",
         "state": "succeeded"
@@ -126,14 +98,12 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"machineCommandResult\",\"deliveryId\":\"deliveryId\",\"epoch\":1,\"id\":\"id\",\"state\":\"succeeded\"}"
+      "encoded": "{\"epoch\":1,\"id\":\"id\",\"state\":\"succeeded\"}"
     },
     {
-      "schema": "MachineCommandResultMessage",
+      "schema": "MachineCommandResultReport",
       "variant": "full",
       "wire": {
-        "type": "machineCommandResult",
-        "deliveryId": "deliveryId",
         "epoch": 1,
         "id": "id",
         "state": "succeeded",
@@ -145,7 +115,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"machineCommandResult\",\"deliveryId\":\"deliveryId\",\"epoch\":1,\"id\":\"id\",\"state\":\"succeeded\",\"reason\":\"reason\",\"result\":{\"unknownFixture\":\"result\"}}"
+      "encoded": "{\"epoch\":1,\"id\":\"id\",\"state\":\"succeeded\",\"reason\":\"reason\",\"result\":{\"unknownFixture\":\"result\"}}"
     },
     {
       "schema": "MachineCommandsReceivedMessage",
@@ -202,32 +172,28 @@
       "encoded": "{\"type\":\"machineCommandsResume\",\"epoch\":1,\"after\":1}"
     },
     {
-      "schema": "MachineCommandStartedMessage",
+      "schema": "MachineCommandStartedReport",
       "variant": "minimal",
       "wire": {
-        "type": "machineCommandStarted",
-        "deliveryId": "deliveryId",
         "epoch": 1,
         "id": "id"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"machineCommandStarted\",\"deliveryId\":\"deliveryId\",\"epoch\":1,\"id\":\"id\"}"
+      "encoded": "{\"epoch\":1,\"id\":\"id\"}"
     },
     {
-      "schema": "MachineCommandStartedMessage",
+      "schema": "MachineCommandStartedReport",
       "variant": "full",
       "wire": {
-        "type": "machineCommandStarted",
-        "deliveryId": "deliveryId",
         "epoch": 1,
         "id": "id"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"machineCommandStarted\",\"deliveryId\":\"deliveryId\",\"epoch\":1,\"id\":\"id\"}"
+      "encoded": "{\"epoch\":1,\"id\":\"id\"}"
     }
   ]
 }

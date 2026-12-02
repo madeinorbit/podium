@@ -39,7 +39,9 @@ import {
   ServerMessage,
 } from './messages'
 // Daemon-plane frame: reachable only through the daemon subpath since POD-2470.
+import { SessionEndedReport } from './messages/machine-sessions-held'
 import { RuntimeQueueDrainAbandonedMessage } from './messages/runtime'
+import { SessionAgentStateReport } from './messages/session-agent-state'
 
 /**
  * A member id, as a FIXTURE (A2). These tests open no instance, so
@@ -791,13 +793,17 @@ describe('Layer 3 reattach messages', () => {
     expect(parseDaemonMessage(encode(msg))).toEqual(msg)
   })
 
-  it('round-trips a durable session end', () => {
-    const msg = {
-      type: 'sessionEnded' as const,
-      deliveryId: 'd1',
+  it('round-trips a durable session end, as a machine report (POD-7725)', () => {
+    const body = {
       sessionId: asSessionId('s1'),
       observerGeneration: 2,
       end: { kind: 'exited' as const, code: 0 },
+    }
+    expect(SessionEndedReport.parse(body)).toEqual(body)
+    const msg = {
+      type: 'machineReports' as const,
+      epoch: 1,
+      items: [{ seq: 4, kind: 'sessionEnded', body }],
     }
     expect(parseDaemonMessage(encode(msg))).toEqual(msg)
   })
@@ -1080,19 +1086,14 @@ describe('agent runtime state', () => {
     error: { class: 'rate_limit', retryable: true },
   }
 
-  it('round-trips a sessionAgentState daemon report', () => {
-    const msg = { type: 'sessionAgentState', deliveryId: 'd1', sessionId: asSessionId('s1'), state }
-    expect(parseDaemonMessage(encode(msg as never))).toEqual(msg)
+  it('round-trips a sessionAgentState report body', () => {
+    const body = { sessionId: asSessionId('s1'), state }
+    expect(SessionAgentStateReport.parse(body)).toEqual(body)
   })
 
   it('rejects an unknown phase', () => {
-    const bad = {
-      type: 'sessionAgentState',
-      deliveryId: 'd1',
-      sessionId: asSessionId('s1'),
-      state: { ...state, phase: 'napping' },
-    }
-    expect(() => parseDaemonMessage(JSON.stringify(bad))).toThrow()
+    const bad = { sessionId: asSessionId('s1'), state: { ...state, phase: 'napping' } }
+    expect(SessionAgentStateReport.safeParse(bad).success).toBe(false)
   })
 
   it('SessionMeta accepts an optional agentState', () => {

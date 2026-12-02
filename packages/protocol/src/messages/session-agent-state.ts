@@ -7,8 +7,8 @@
  * runs the observers' acceptance check itself, against the checkpoint it keeps, so no hook waits
  * for the server.
  *
- * Daemon to server, each a durable report that waits in the daemon's database until the server
- * answers with `daemonReportConfirmed`:
+ * Daemon to server, each a kind of machine report (`machine-reports.ts`, POD-7725): it waits in
+ * the daemon's database until the server says it saved it.
  * - `sessionAgentState`: the session's whole current agent state. A value: while it waits, only
  *   the newest one is kept, and a replaced one moves to the end of the send order.
  * - `sessionObservationCheckpoint`: the observer's accepted position. A value, like the state.
@@ -17,8 +17,10 @@
  * - `sessionProviderRebound`: the agent replaced its own provider session (for example `/new`)
  *   and the daemon now observes the new one. An event: every one is kept and sent in order.
  *
- * Sent only to a server that accepted {@link CAP_SESSION_AGENT_STATE_V1}. A daemon without it is
- * not given a second path: its sessions read as `unknown` until it updates.
+ * Reported only to a server that accepted `machine.reports.v1`. The capability
+ * {@link CAP_SESSION_AGENT_STATE_V1} still says the daemon owns the state (the server sends it the
+ * stored working time total); a daemon without it is not given a second path: its sessions read
+ * as `unknown` until it updates.
  */
 import { AgentRuntimeState, SessionIdField } from '@podium/model'
 import { z } from 'zod'
@@ -27,10 +29,8 @@ import { ObservationProvider, SessionObservationCheckpointV1 } from './runtime-s
 /** The daemon reports agent state as a value: handshake and build-report capability. */
 export const CAP_SESSION_AGENT_STATE_V1 = 'session.agent-state.v1' as const
 
-/** daemon → server, durable value: the session's whole agent state. */
-export const SessionAgentStateMessage = z.object({
-  type: z.literal('sessionAgentState'),
-  deliveryId: z.string().min(1),
+/** The body of the `sessionAgentState` report, a value: the session's whole agent state. */
+export const SessionAgentStateReport = z.object({
   sessionId: SessionIdField,
   /** Includes the working time total, the turn marker and the subagents. */
   state: AgentRuntimeState,
@@ -42,7 +42,7 @@ export const SessionAgentStateMessage = z.object({
    */
   replayed: z.literal(true).optional(),
 })
-export type SessionAgentStateMessage = z.infer<typeof SessionAgentStateMessage>
+export type SessionAgentStateReport = z.infer<typeof SessionAgentStateReport>
 
 /**
  * What the daemon's acceptance check answered for the observation that moved the checkpoint.
@@ -58,10 +58,8 @@ export const ObservationCheckpointOutcome = z.enum([
 ])
 export type ObservationCheckpointOutcome = z.infer<typeof ObservationCheckpointOutcome>
 
-/** daemon → server, durable value: the observer's accepted checkpoint. */
-export const SessionObservationCheckpointMessage = z.object({
-  type: z.literal('sessionObservationCheckpoint'),
-  deliveryId: z.string().min(1),
+/** The body of the `sessionObservationCheckpoint` report, a value: the accepted checkpoint. */
+export const SessionObservationCheckpointReport = z.object({
   sessionId: SessionIdField,
   provider: ObservationProvider,
   /** UNBRANDED BY DECISION: the PROVIDER's own session id, not Podium's. */
@@ -71,18 +69,14 @@ export const SessionObservationCheckpointMessage = z.object({
   checkpoint: SessionObservationCheckpointV1,
   outcome: ObservationCheckpointOutcome,
 })
-export type SessionObservationCheckpointMessage = z.infer<
-  typeof SessionObservationCheckpointMessage
->
+export type SessionObservationCheckpointReport = z.infer<typeof SessionObservationCheckpointReport>
 
 /**
- * daemon → server, durable event: the agent replaced its own provider session and the daemon
- * observes the new one under `bindingVersion` and `observerGeneration` (each one more than
- * before, as the server's own rebind counted them).
+ * The body of the `sessionProviderRebound` report, an event: the agent replaced its own provider
+ * session and the daemon observes the new one under `bindingVersion` and `observerGeneration`
+ * (each one more than before, as the server's own rebind counted them).
  */
-export const SessionProviderReboundMessage = z.object({
-  type: z.literal('sessionProviderRebound'),
-  deliveryId: z.string().min(1),
+export const SessionProviderReboundReport = z.object({
   sessionId: SessionIdField,
   provider: ObservationProvider,
   /** UNBRANDED BY DECISION: the PROVIDER's own session ids, not Podium's. */
@@ -92,12 +86,4 @@ export const SessionProviderReboundMessage = z.object({
   bindingVersion: z.number().int().positive(),
   observerGeneration: z.number().int().positive(),
 })
-export type SessionProviderReboundMessage = z.infer<typeof SessionProviderReboundMessage>
-
-/** The daemon reports about agent state that wait for the server's confirmation. */
-export const SESSION_AGENT_STATE_REPORT_TYPES = [
-  'sessionAgentState',
-  'sessionObservationCheckpoint',
-  'sessionProviderRebound',
-] as const
-export type SessionAgentStateReportType = (typeof SESSION_AGENT_STATE_REPORT_TYPES)[number]
+export type SessionProviderReboundReport = z.infer<typeof SessionProviderReboundReport>

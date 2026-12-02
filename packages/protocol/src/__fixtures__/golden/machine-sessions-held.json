@@ -222,11 +222,9 @@
       "encoded": "{\"kind\":\"recovery-failed\",\"reason\":\"reason\"}"
     },
     {
-      "schema": "SessionEndedMessage",
+      "schema": "SessionEndedReport",
       "variant": "minimal",
       "wire": {
-        "type": "sessionEnded",
-        "deliveryId": "deliveryId",
         "sessionId": "sessionId",
         "end": {
           "kind": "exited",
@@ -236,14 +234,12 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"sessionEnded\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"end\":{\"kind\":\"exited\",\"code\":1}}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"end\":{\"kind\":\"exited\",\"code\":1}}"
     },
     {
-      "schema": "SessionEndedMessage",
+      "schema": "SessionEndedReport",
       "variant": "full/arm0",
       "wire": {
-        "type": "sessionEnded",
-        "deliveryId": "deliveryId",
         "sessionId": "sessionId",
         "observerGeneration": 1,
         "end": {
@@ -254,14 +250,12 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"sessionEnded\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"observerGeneration\":1,\"end\":{\"kind\":\"exited\",\"code\":1}}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"observerGeneration\":1,\"end\":{\"kind\":\"exited\",\"code\":1}}"
     },
     {
-      "schema": "SessionEndedMessage",
+      "schema": "SessionEndedReport",
       "variant": "full/arm1",
       "wire": {
-        "type": "sessionEnded",
-        "deliveryId": "deliveryId",
         "sessionId": "sessionId",
         "observerGeneration": 2,
         "end": {
@@ -272,14 +266,12 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"sessionEnded\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"observerGeneration\":2,\"end\":{\"kind\":\"start-failed\",\"message\":\"end.message\"}}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"observerGeneration\":2,\"end\":{\"kind\":\"start-failed\",\"message\":\"end.message\"}}"
     },
     {
-      "schema": "SessionEndedMessage",
+      "schema": "SessionEndedReport",
       "variant": "full/arm2",
       "wire": {
-        "type": "sessionEnded",
-        "deliveryId": "deliveryId",
         "sessionId": "sessionId",
         "observerGeneration": 3,
         "end": {
@@ -290,7 +282,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"sessionEnded\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"observerGeneration\":3,\"end\":{\"kind\":\"recovery-failed\",\"reason\":\"end.reason\"}}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"observerGeneration\":3,\"end\":{\"kind\":\"recovery-failed\",\"reason\":\"end.reason\"}}"
     }
   ]
 }

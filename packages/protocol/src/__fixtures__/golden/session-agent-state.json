@@ -21,11 +21,9 @@
       "encoded": "\"snapshot_applied\""
     },
     {
-      "schema": "SessionAgentStateMessage",
+      "schema": "SessionAgentStateReport",
       "variant": "minimal",
       "wire": {
-        "type": "sessionAgentState",
-        "deliveryId": "deliveryId",
         "sessionId": "sessionId",
         "state": {
           "phase": "unknown",
@@ -36,14 +34,12 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"sessionAgentState\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"state\":{\"phase\":\"unknown\",\"since\":\"state.since\",\"nativeSubagentCount\":1}}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"state\":{\"phase\":\"unknown\",\"since\":\"state.since\",\"nativeSubagentCount\":1}}"
     },
     {
-      "schema": "SessionAgentStateMessage",
+      "schema": "SessionAgentStateReport",
       "variant": "full",
       "wire": {
-        "type": "sessionAgentState",
-        "deliveryId": "deliveryId",
         "sessionId": "sessionId",
         "state": {
           "phase": "unknown",
@@ -142,14 +138,12 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"sessionAgentState\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"state\":{\"phase\":\"unknown\",\"since\":\"state.since\",\"workingMsTotal\":1,\"nativeSubagentCount\":1,\"nativeSubagents\":[{\"id\":\"state.nativeSubagents[0].id\",\"type\":\"state.nativeSubagents[0].type\"}],\"awaitingSubagents\":true,\"idle\":{\"kind\":\"done\",\"summary\":\"state.idle.summary\"},\"need\":{\"kind\":\"question\",\"summary\":\"state.need.summary\",\"ask\":{\"toolName\":\"state.need.ask.toolName\",\"detail\":\"state.need.ask.detail\",\"canAlwaysAllow\":true},\"interview\":{\"questions\":[{\"question\":\"state.need.interview.questions[0].question\",\"header\":\"state.need.interview.questions[0].header\",\"multiSelect\":true,\"options\":[{\"label\":\"state.need.interview.questions[0].options[0].label\",\"description\":\"state.need.interview.questions[0].options[0].description\",\"preview\":\"state.need.interview.questions[0].options[0].preview\"}]}]}},\"error\":{\"class\":\"state.error.class\",\"retryable\":true,\"detail\":\"state.error.detail\"},\"compactingFrom\":{\"phase\":\"working\",\"awaitingSubagents\":true,\"idle\":{\"kind\":\"done\",\"summary\":\"state.compactingFrom.idle.summary\"},\"need\":{\"kind\":\"question\",\"summary\":\"state.compactingFrom.need.summary\",\"ask\":{\"toolName\":\"state.compactingFrom.need.ask.toolName\",\"detail\":\"state.compactingFrom.need.ask.detail\",\"canAlwaysAllow\":true},\"interview\":{\"questions\":[{\"question\":\"state.compactingFrom.need.interview.questions[0].question\",\"header\":\"state.compactingFrom.need.interview.questions[0].header\",\"multiSelect\":true,\"options\":[{\"label\":\"state.compactingFrom.need.interview.questions[0].options[0].label\",\"description\":\"state.compactingFrom.need.interview.questions[0].options[0].description\",\"preview\":\"state.compactingFrom.need.interview.questions[0].options[0].preview\"}]}]}},\"error\":{\"class\":\"state.compactingFrom.error.class\",\"retryable\":true,\"detail\":\"state.compactingFrom.error.detail\"}},\"observationGap\":{\"reason\":\"transcript_disabled\"},\"stateSource\":\"hook\",\"stateConfidence\":1,\"stateObservedAt\":\"state.stateObservedAt\",\"turnStartedAt\":\"state.turnStartedAt\"},\"replayed\":true}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"state\":{\"phase\":\"unknown\",\"since\":\"state.since\",\"workingMsTotal\":1,\"nativeSubagentCount\":1,\"nativeSubagents\":[{\"id\":\"state.nativeSubagents[0].id\",\"type\":\"state.nativeSubagents[0].type\"}],\"awaitingSubagents\":true,\"idle\":{\"kind\":\"done\",\"summary\":\"state.idle.summary\"},\"need\":{\"kind\":\"question\",\"summary\":\"state.need.summary\",\"ask\":{\"toolName\":\"state.need.ask.toolName\",\"detail\":\"state.need.ask.detail\",\"canAlwaysAllow\":true},\"interview\":{\"questions\":[{\"question\":\"state.need.interview.questions[0].question\",\"header\":\"state.need.interview.questions[0].header\",\"multiSelect\":true,\"options\":[{\"label\":\"state.need.interview.questions[0].options[0].label\",\"description\":\"state.need.interview.questions[0].options[0].description\",\"preview\":\"state.need.interview.questions[0].options[0].preview\"}]}]}},\"error\":{\"class\":\"state.error.class\",\"retryable\":true,\"detail\":\"state.error.detail\"},\"compactingFrom\":{\"phase\":\"working\",\"awaitingSubagents\":true,\"idle\":{\"kind\":\"done\",\"summary\":\"state.compactingFrom.idle.summary\"},\"need\":{\"kind\":\"question\",\"summary\":\"state.compactingFrom.need.summary\",\"ask\":{\"toolName\":\"state.compactingFrom.need.ask.toolName\",\"detail\":\"state.compactingFrom.need.ask.detail\",\"canAlwaysAllow\":true},\"interview\":{\"questions\":[{\"question\":\"state.compactingFrom.need.interview.questions[0].question\",\"header\":\"state.compactingFrom.need.interview.questions[0].header\",\"multiSelect\":true,\"options\":[{\"label\":\"state.compactingFrom.need.interview.questions[0].options[0].label\",\"description\":\"state.compactingFrom.need.interview.questions[0].options[0].description\",\"preview\":\"state.compactingFrom.need.interview.questions[0].options[0].preview\"}]}]}},\"error\":{\"class\":\"state.compactingFrom.error.class\",\"retryable\":true,\"detail\":\"state.compactingFrom.error.detail\"}},\"observationGap\":{\"reason\":\"transcript_disabled\"},\"stateSource\":\"hook\",\"stateConfidence\":1,\"stateObservedAt\":\"state.stateObservedAt\",\"turnStartedAt\":\"state.turnStartedAt\"},\"replayed\":true}"
     },
     {
-      "schema": "SessionObservationCheckpointMessage",
+      "schema": "SessionObservationCheckpointReport",
       "variant": "minimal",
       "wire": {
-        "type": "sessionObservationCheckpoint",
-        "deliveryId": "deliveryId",
         "sessionId": "sessionId",
         "provider": "claude-code",
         "providerSessionId": null,
@@ -184,14 +178,12 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"sessionObservationCheckpoint\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"provider\":\"claude-code\",\"providerSessionId\":null,\"bindingVersion\":1,\"observerGeneration\":1,\"checkpoint\":{\"schemaVersion\":1,\"podiumSessionId\":\"checkpoint.podiumSessionId\",\"provider\":\"claude-code\",\"providerSessionId\":null,\"bindingVersion\":1,\"lifecycleObservationGeneration\":1,\"providerCursor\":null,\"bootstrapCursor\":null,\"lastAcceptedLiveCursor\":null,\"turnEpoch\":1,\"providerTurnId\":null,\"providerPromptId\":null,\"turnState\":{\"phase\":\"unknown\",\"since\":\"checkpoint.turnState.since\",\"nativeSubagentCount\":1},\"terminalFence\":null,\"providerAt\":null,\"acceptedAt\":\"2026-01-02T03:04:05.000Z\",\"lastLiveReceiptAt\":null,\"lastTransitionId\":null},\"outcome\":\"snapshot_applied\"}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"provider\":\"claude-code\",\"providerSessionId\":null,\"bindingVersion\":1,\"observerGeneration\":1,\"checkpoint\":{\"schemaVersion\":1,\"podiumSessionId\":\"checkpoint.podiumSessionId\",\"provider\":\"claude-code\",\"providerSessionId\":null,\"bindingVersion\":1,\"lifecycleObservationGeneration\":1,\"providerCursor\":null,\"bootstrapCursor\":null,\"lastAcceptedLiveCursor\":null,\"turnEpoch\":1,\"providerTurnId\":null,\"providerPromptId\":null,\"turnState\":{\"phase\":\"unknown\",\"since\":\"checkpoint.turnState.since\",\"nativeSubagentCount\":1},\"terminalFence\":null,\"providerAt\":null,\"acceptedAt\":\"2026-01-02T03:04:05.000Z\",\"lastLiveReceiptAt\":null,\"lastTransitionId\":null},\"outcome\":\"snapshot_applied\"}"
     },
     {
-      "schema": "SessionObservationCheckpointMessage",
+      "schema": "SessionObservationCheckpointReport",
       "variant": "full",
       "wire": {
-        "type": "sessionObservationCheckpoint",
-        "deliveryId": "deliveryId",
         "sessionId": "sessionId",
         "provider": "claude-code",
         "providerSessionId": "providerSessionId",
@@ -360,14 +352,12 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"sessionObservationCheckpoint\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"provider\":\"claude-code\",\"providerSessionId\":\"providerSessionId\",\"bindingVersion\":1,\"observerGeneration\":1,\"checkpoint\":{\"schemaVersion\":1,\"podiumSessionId\":\"checkpoint.podiumSessionId\",\"provider\":\"claude-code\",\"providerSessionId\":\"checkpoint.providerSessionId\",\"bindingVersion\":1,\"lifecycleObservationGeneration\":1,\"providerCursor\":{\"segmentId\":\"checkpoint.providerCursor.segmentId\",\"predecessorSegmentId\":\"checkpoint.providerCursor.predecessorSegmentId\",\"pathHint\":\"checkpoint.providerCursor.pathHint\",\"device\":\"checkpoint.providerCursor.device\",\"inode\":\"checkpoint.providerCursor.inode\",\"integrity\":\"checkpoint.providerCursor.integrity\",\"components\":{\"checkpoint.providerCursor.components.key\":1}},\"bootstrapCursor\":{\"segmentId\":\"checkpoint.bootstrapCursor.segmentId\",\"predecessorSegmentId\":\"checkpoint.bootstrapCursor.predecessorSegmentId\",\"pathHint\":\"checkpoint.bootstrapCursor.pathHint\",\"device\":\"checkpoint.bootstrapCursor.device\",\"inode\":\"checkpoint.bootstrapCursor.inode\",\"integrity\":\"checkpoint.bootstrapCursor.integrity\",\"components\":{\"checkpoint.bootstrapCursor.components.key\":1}},\"lastAcceptedLiveCursor\":{\"segmentId\":\"checkpoint.lastAcceptedLiveCursor.segmentId\",\"predecessorSegmentId\":\"checkpoint.lastAcceptedLiveCursor.predecessorSegmentId\",\"pathHint\":\"checkpoint.lastAcceptedLiveCursor.pathHint\",\"device\":\"checkpoint.lastAcceptedLiveCursor.device\",\"inode\":\"checkpoint.lastAcceptedLiveCursor.inode\",\"integrity\":\"checkpoint.lastAcceptedLiveCursor.integrity\",\"components\":{\"checkpoint.lastAcceptedLiveCursor.components.key\":1}},\"turnEpoch\":1,\"providerTurnId\":\"checkpoint.providerTurnId\",\"providerPromptId\":\"checkpoint.providerPromptId\",\"turnState\":{\"phase\":\"unknown\",\"since\":\"checkpoint.turnState.since\",\"workingMsTotal\":1,\"nativeSubagentCount\":1,\"nativeSubagents\":[{\"id\":\"checkpoint.turnState.nativeSubagents[0].id\",\"type\":\"checkpoint.turnState.nativeSubagents[0].type\"}],\"awaitingSubagents\":true,\"idle\":{\"kind\":\"done\",\"summary\":\"checkpoint.turnState.idle.summary\"},\"need\":{\"kind\":\"question\",\"summary\":\"checkpoint.turnState.need.summary\",\"ask\":{\"toolName\":\"checkpoint.turnState.need.ask.toolName\",\"detail\":\"checkpoint.turnState.need.ask.detail\",\"canAlwaysAllow\":true},\"interview\":{\"questions\":[{\"question\":\"checkpoint.turnState.need.interview.questions[0].question\",\"header\":\"checkpoint.turnState.need.interview.questions[0].header\",\"multiSelect\":true,\"options\":[{\"label\":\"checkpoint.turnState.need.interview.questions[0].options[0].label\",\"description\":\"checkpoint.turnState.need.interview.questions[0].options[0].description\",\"preview\":\"checkpoint.turnState.need.interview.questions[0].options[0].preview\"}]}]}},\"error\":{\"class\":\"checkpoint.turnState.error.class\",\"retryable\":true,\"detail\":\"checkpoint.turnState.error.detail\"},\"compactingFrom\":{\"phase\":\"working\",\"awaitingSubagents\":true,\"idle\":{\"kind\":\"done\",\"summary\":\"checkpoint.turnState.compactingFrom.idle.summary\"},\"need\":{\"kind\":\"question\",\"summary\":\"checkpoint.turnState.compactingFrom.need.summary\",\"ask\":{\"toolName\":\"checkpoint.turnState.compactingFrom.need.ask.toolName\",\"detail\":\"checkpoint.turnState.compactingFrom.need.ask.detail\",\"canAlwaysAllow\":true},\"interview\":{\"questions\":[{\"question\":\"checkpoint.turnState.compactingFrom.need.interview.questions[0].question\",\"header\":\"checkpoint.turnState.compactingFrom.need.interview.questions[0].header\",\"multiSelect\":true,\"options\":[{\"label\":\"checkpoint.turnState.compactingFrom.need.interview.questions[0].options[0].label\",\"description\":\"checkpoint.turnState.compactingFrom.need.interview.questions[0].options[0].description\",\"preview\":\"checkpoint.turnState.compactingFrom.need.interview.questions[0].options[0].preview\"}]}]}},\"error\":{\"class\":\"checkpoint.turnState.compactingFrom.error.class\",\"retryable\":true,\"detail\":\"checkpoint.turnState.compactingFrom.error.detail\"}},\"observationGap\":{\"reason\":\"transcript_disabled\"},\"stateSource\":\"hook\",\"stateConfidence\":1,\"stateObservedAt\":\"checkpoint.turnState.stateObservedAt\",\"turnStartedAt\":\"checkpoint.turnState.turnStartedAt\"},\"terminalFence\":{\"turnEpoch\":1,\"providerCursor\":{\"segmentId\":\"checkpoint.terminalFence.providerCursor.segmentId\",\"predecessorSegmentId\":\"checkpoint.terminalFence.providerCursor.predecessorSegmentId\",\"pathHint\":\"checkpoint.terminalFence.providerCursor.pathHint\",\"device\":\"checkpoint.terminalFence.providerCursor.device\",\"inode\":\"checkpoint.terminalFence.providerCursor.inode\",\"integrity\":\"checkpoint.terminalFence.providerCursor.integrity\",\"components\":{\"checkpoint.terminalFence.providerCursor.components.key\":1}},\"verdict\":\"done\",\"transitionId\":\"checkpoint.terminalFence.transitionId\",\"closing\":true},\"providerAt\":\"2026-01-02T03:04:05.000Z\",\"acceptedAt\":\"2026-01-02T03:04:05.000Z\",\"lastLiveReceiptAt\":\"2026-01-02T03:04:05.000Z\",\"lastTransitionId\":\"checkpoint.lastTransitionId\",\"acceptedTransitionIds\":[\"checkpoint.acceptedTransitionIds[0]\"]},\"outcome\":\"snapshot_applied\"}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"provider\":\"claude-code\",\"providerSessionId\":\"providerSessionId\",\"bindingVersion\":1,\"observerGeneration\":1,\"checkpoint\":{\"schemaVersion\":1,\"podiumSessionId\":\"checkpoint.podiumSessionId\",\"provider\":\"claude-code\",\"providerSessionId\":\"checkpoint.providerSessionId\",\"bindingVersion\":1,\"lifecycleObservationGeneration\":1,\"providerCursor\":{\"segmentId\":\"checkpoint.providerCursor.segmentId\",\"predecessorSegmentId\":\"checkpoint.providerCursor.predecessorSegmentId\",\"pathHint\":\"checkpoint.providerCursor.pathHint\",\"device\":\"checkpoint.providerCursor.device\",\"inode\":\"checkpoint.providerCursor.inode\",\"integrity\":\"checkpoint.providerCursor.integrity\",\"components\":{\"checkpoint.providerCursor.components.key\":1}},\"bootstrapCursor\":{\"segmentId\":\"checkpoint.bootstrapCursor.segmentId\",\"predecessorSegmentId\":\"checkpoint.bootstrapCursor.predecessorSegmentId\",\"pathHint\":\"checkpoint.bootstrapCursor.pathHint\",\"device\":\"checkpoint.bootstrapCursor.device\",\"inode\":\"checkpoint.bootstrapCursor.inode\",\"integrity\":\"checkpoint.bootstrapCursor.integrity\",\"components\":{\"checkpoint.bootstrapCursor.components.key\":1}},\"lastAcceptedLiveCursor\":{\"segmentId\":\"checkpoint.lastAcceptedLiveCursor.segmentId\",\"predecessorSegmentId\":\"checkpoint.lastAcceptedLiveCursor.predecessorSegmentId\",\"pathHint\":\"checkpoint.lastAcceptedLiveCursor.pathHint\",\"device\":\"checkpoint.lastAcceptedLiveCursor.device\",\"inode\":\"checkpoint.lastAcceptedLiveCursor.inode\",\"integrity\":\"checkpoint.lastAcceptedLiveCursor.integrity\",\"components\":{\"checkpoint.lastAcceptedLiveCursor.components.key\":1}},\"turnEpoch\":1,\"providerTurnId\":\"checkpoint.providerTurnId\",\"providerPromptId\":\"checkpoint.providerPromptId\",\"turnState\":{\"phase\":\"unknown\",\"since\":\"checkpoint.turnState.since\",\"workingMsTotal\":1,\"nativeSubagentCount\":1,\"nativeSubagents\":[{\"id\":\"checkpoint.turnState.nativeSubagents[0].id\",\"type\":\"checkpoint.turnState.nativeSubagents[0].type\"}],\"awaitingSubagents\":true,\"idle\":{\"kind\":\"done\",\"summary\":\"checkpoint.turnState.idle.summary\"},\"need\":{\"kind\":\"question\",\"summary\":\"checkpoint.turnState.need.summary\",\"ask\":{\"toolName\":\"checkpoint.turnState.need.ask.toolName\",\"detail\":\"checkpoint.turnState.need.ask.detail\",\"canAlwaysAllow\":true},\"interview\":{\"questions\":[{\"question\":\"checkpoint.turnState.need.interview.questions[0].question\",\"header\":\"checkpoint.turnState.need.interview.questions[0].header\",\"multiSelect\":true,\"options\":[{\"label\":\"checkpoint.turnState.need.interview.questions[0].options[0].label\",\"description\":\"checkpoint.turnState.need.interview.questions[0].options[0].description\",\"preview\":\"checkpoint.turnState.need.interview.questions[0].options[0].preview\"}]}]}},\"error\":{\"class\":\"checkpoint.turnState.error.class\",\"retryable\":true,\"detail\":\"checkpoint.turnState.error.detail\"},\"compactingFrom\":{\"phase\":\"working\",\"awaitingSubagents\":true,\"idle\":{\"kind\":\"done\",\"summary\":\"checkpoint.turnState.compactingFrom.idle.summary\"},\"need\":{\"kind\":\"question\",\"summary\":\"checkpoint.turnState.compactingFrom.need.summary\",\"ask\":{\"toolName\":\"checkpoint.turnState.compactingFrom.need.ask.toolName\",\"detail\":\"checkpoint.turnState.compactingFrom.need.ask.detail\",\"canAlwaysAllow\":true},\"interview\":{\"questions\":[{\"question\":\"checkpoint.turnState.compactingFrom.need.interview.questions[0].question\",\"header\":\"checkpoint.turnState.compactingFrom.need.interview.questions[0].header\",\"multiSelect\":true,\"options\":[{\"label\":\"checkpoint.turnState.compactingFrom.need.interview.questions[0].options[0].label\",\"description\":\"checkpoint.turnState.compactingFrom.need.interview.questions[0].options[0].description\",\"preview\":\"checkpoint.turnState.compactingFrom.need.interview.questions[0].options[0].preview\"}]}]}},\"error\":{\"class\":\"checkpoint.turnState.compactingFrom.error.class\",\"retryable\":true,\"detail\":\"checkpoint.turnState.compactingFrom.error.detail\"}},\"observationGap\":{\"reason\":\"transcript_disabled\"},\"stateSource\":\"hook\",\"stateConfidence\":1,\"stateObservedAt\":\"checkpoint.turnState.stateObservedAt\",\"turnStartedAt\":\"checkpoint.turnState.turnStartedAt\"},\"terminalFence\":{\"turnEpoch\":1,\"providerCursor\":{\"segmentId\":\"checkpoint.terminalFence.providerCursor.segmentId\",\"predecessorSegmentId\":\"checkpoint.terminalFence.providerCursor.predecessorSegmentId\",\"pathHint\":\"checkpoint.terminalFence.providerCursor.pathHint\",\"device\":\"checkpoint.terminalFence.providerCursor.device\",\"inode\":\"checkpoint.terminalFence.providerCursor.inode\",\"integrity\":\"checkpoint.terminalFence.providerCursor.integrity\",\"components\":{\"checkpoint.terminalFence.providerCursor.components.key\":1}},\"verdict\":\"done\",\"transitionId\":\"checkpoint.terminalFence.transitionId\",\"closing\":true},\"providerAt\":\"2026-01-02T03:04:05.000Z\",\"acceptedAt\":\"2026-01-02T03:04:05.000Z\",\"lastLiveReceiptAt\":\"2026-01-02T03:04:05.000Z\",\"lastTransitionId\":\"checkpoint.lastTransitionId\",\"acceptedTransitionIds\":[\"checkpoint.acceptedTransitionIds[0]\"]},\"outcome\":\"snapshot_applied\"}"
     },
     {
-      "schema": "SessionProviderReboundMessage",
+      "schema": "SessionProviderReboundReport",
       "variant": "minimal",
       "wire": {
-        "type": "sessionProviderRebound",
-        "deliveryId": "deliveryId",
         "sessionId": "sessionId",
         "provider": "claude-code",
         "priorProviderSessionId": null,
@@ -379,14 +369,12 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"sessionProviderRebound\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"provider\":\"claude-code\",\"priorProviderSessionId\":null,\"nextProviderSessionId\":\"nextProviderSessionId\",\"resumeKind\":\"resumeKind\",\"bindingVersion\":1,\"observerGeneration\":1}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"provider\":\"claude-code\",\"priorProviderSessionId\":null,\"nextProviderSessionId\":\"nextProviderSessionId\",\"resumeKind\":\"resumeKind\",\"bindingVersion\":1,\"observerGeneration\":1}"
     },
     {
-      "schema": "SessionProviderReboundMessage",
+      "schema": "SessionProviderReboundReport",
       "variant": "full",
       "wire": {
-        "type": "sessionProviderRebound",
-        "deliveryId": "deliveryId",
         "sessionId": "sessionId",
         "provider": "claude-code",
         "priorProviderSessionId": "priorProviderSessionId",
@@ -398,7 +386,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"sessionProviderRebound\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"provider\":\"claude-code\",\"priorProviderSessionId\":\"priorProviderSessionId\",\"nextProviderSessionId\":\"nextProviderSessionId\",\"resumeKind\":\"resumeKind\",\"bindingVersion\":1,\"observerGeneration\":1}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"provider\":\"claude-code\",\"priorProviderSessionId\":\"priorProviderSessionId\",\"nextProviderSessionId\":\"nextProviderSessionId\",\"resumeKind\":\"resumeKind\",\"bindingVersion\":1,\"observerGeneration\":1}"
     }
   ]
 }

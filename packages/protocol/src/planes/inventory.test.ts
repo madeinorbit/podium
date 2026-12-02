@@ -202,8 +202,10 @@ describe('ADR 7 D3/D4/D5 — the ambiguous cases ship as resolved', () => {
   it('agent runtime state: daemon ingress and client sync feed', () => {
     expect(SERVER_PLANE_CLASS).not.toHaveProperty('sessionAgentStateChanged')
     expect(DAEMON_PLANE_CLASS).not.toHaveProperty('agentState')
-    // The daemon owns the state and reports it durably (POD-7682).
-    expect(DAEMON_PLANE_CLASS.sessionAgentState).toBe('control.entity')
+    // The daemon owns the state and reports it durably (POD-7682), as a machine report
+    // (POD-7725): no message of its own.
+    expect(DAEMON_PLANE_CLASS).not.toHaveProperty('sessionAgentState')
+    expect(DAEMON_PLANE_CLASS.machineReports).toBe('control.entity')
     expect(SERVER_PLANE_CLASS).not.toHaveProperty('metadataDelta')
     expect(SERVER_PLANE_CLASS.feedDelta).toBe('control.entity')
   })
@@ -310,8 +312,9 @@ describe('ADR 7 D2 — host↔server separation is a NAMED port rule', () => {
 
   it('names the host channels the specs call out (hooks, browser-open, resume-ref, PTY)', () => {
     for (const frame of [
-      // The daemon's state report replaced `agentState` (POD-7682).
-      'sessionAgentState',
+      // The daemon's state report replaced `agentState` (POD-7682); it travels as a machine
+      // report (POD-7725).
+      'machineReports',
       'title',
       'sessionResumeRef',
       'sessionResumeRefAck',

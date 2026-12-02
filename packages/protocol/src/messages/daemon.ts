@@ -67,12 +67,9 @@ import {
 } from './installs'
 import { InventoryReportMessage, ModelProbeResultMessage } from './inventory'
 import { AgentRelayRequestMessage } from './issues'
-import {
-  MachineCommandResultMessage,
-  MachineCommandStartedMessage,
-  MachineCommandsReceivedMessage,
-} from './machine-commands'
-import { MachineSessionsHeldMessage, SessionEndedMessage } from './machine-sessions-held'
+import { MachineCommandsReceivedMessage } from './machine-commands'
+import { MachineReportsMessage, MachineReportsStateMessage } from './machine-reports'
+import { MachineSessionsHeldMessage } from './machine-sessions-held'
 import { MachineSettingsHeldMessage } from './machine-settings'
 import { NativeBindingReceipt } from './native-binding'
 import { OauthLoopbackCallbackMessage, OauthLoopbackResultMessage } from './oauth-loopback'
@@ -92,11 +89,6 @@ import {
 } from './runtime'
 import { AgentObserverLiveConfirmationMessage } from './runtime-state'
 import { ServerEndpointResultMessage, ServerTransferResultMessage } from './server-transfer'
-import {
-  SessionAgentStateMessage,
-  SessionObservationCheckpointMessage,
-  SessionProviderReboundMessage,
-} from './session-agent-state'
 import { SessionAuthMessage } from './session-auth'
 import {
   ShippingEvidenceResultMessage,
@@ -333,24 +325,17 @@ export const DaemonMessage = z.discriminatedUnion('type', [
    *  only on a link that accepted `machine.settings.v1`. */
   MachineSettingsHeldMessage,
   /** Machine commands (POD-7688), appended at the END for index stability; sent only to a
-   *  server that accepted `CAP_MACHINE_COMMANDS_V1`. The two reports are durable. */
+   *  server that accepted `CAP_MACHINE_COMMANDS_V1`. Its reports are machine reports. */
   MachineCommandsReceivedMessage,
-  MachineCommandStartedMessage,
-  MachineCommandResultMessage,
-  /** The session's whole agent state, owned by the daemon (POD-7682). Appended at the END for
-   *  index stability; a durable value report, sent only to a server that accepted
-   *  `CAP_SESSION_AGENT_STATE_V1`. */
-  SessionAgentStateMessage,
-  /** The observer's accepted checkpoint (POD-7682), a durable value report. The server keeps a
-   *  copy for its terminal proof until POD-7681. Appended at the END. */
-  SessionObservationCheckpointMessage,
-  /** The agent replaced its provider session (POD-7682), a durable event report. Appended. */
-  SessionProviderReboundMessage,
   /** The sessions this daemon holds (POD-7684), the answer to `machineSessionsHeldRequest`; it
    *  replaces `durableSessionCensus`. Appended at the END. */
   MachineSessionsHeldMessage,
-  /** A held session ended (POD-7684): a durable event report. Appended at the END. */
-  SessionEndedMessage,
+  /** Machine reports (POD-7725): the daemon's handshake and its batches of reports, which carry
+   *  the agent state, checkpoint and rebind reports (POD-7682), the end of a held session
+   *  (POD-7684) and the machine command reports (POD-7688). Appended at the END; sent only to a
+   *  server that accepted `CAP_MACHINE_REPORTS_V1`. */
+  MachineReportsStateMessage,
+  MachineReportsMessage,
 ])
 export type DaemonMessage = z.infer<typeof DaemonMessage>
 

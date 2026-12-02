@@ -65,11 +65,11 @@ import {
 import { InventoryRequestMessage, ModelProbeRequestMessage } from './inventory'
 import { AgentRelayResultMessage } from './issues'
 import {
-  DaemonReportConfirmedMessage,
   MachineCommandCancelMessage,
   MachineCommandMessage,
   MachineCommandsResumeMessage,
 } from './machine-commands'
+import { MachineReportsResumeMessage, MachineReportsSavedMessage } from './machine-reports'
 import { MachineSessionsHeldRequestMessage } from './machine-sessions-held'
 import {
   MachineSettingDropMessage,
@@ -294,10 +294,14 @@ export const ControlMessage = z.discriminatedUnion('type', [
   MachineCommandMessage,
   MachineCommandCancelMessage,
   MachineCommandsResumeMessage,
-  DaemonReportConfirmedMessage,
   /** The sessions a daemon holds (POD-7684). Appended at the END for index stability; sent once
    *  after every connect, only to a daemon that accepted `CAP_MACHINE_SESSIONS_HELD_V1`. */
   MachineSessionsHeldRequestMessage,
+  /** Machine reports (POD-7725): the answer to the daemon's handshake, and the server's word that
+   *  a batch is saved. Appended at the END; sent only to a daemon that accepted
+   *  `CAP_MACHINE_REPORTS_V1`. */
+  MachineReportsResumeMessage,
+  MachineReportsSavedMessage,
 ])
 export type ControlMessage = z.infer<typeof ControlMessage>
 

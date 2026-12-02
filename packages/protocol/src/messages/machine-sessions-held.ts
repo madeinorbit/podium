@@ -14,9 +14,10 @@
  * Daemon to server:
  * - `machineSessionsHeld`: the answer, made off the connect path: one entry per held session,
  *   and the durable labels alive on the machine that belong to no held session.
- * - `sessionEnded`: a held session's process exited, its start failed or its recovery failed. A
- *   durable report: it is removed from the record and stored for the server in one daemon
- *   transaction, and waits until the server confirms it with `daemonReportConfirmed`.
+ * - the `sessionEnded` report (a kind of machine report, `machine-reports.ts`, POD-7725): a held
+ *   session's process exited, its start failed or its recovery failed. It is removed from the
+ *   record and stored for the server in one daemon transaction, and waits until the server says
+ *   it saved it.
  *
  * Neither the request nor the list is queued: a lost one is repeated by the next connect. Both
  * sides send these only once the other side accepted {@link CAP_MACHINE_SESSIONS_HELD_V1}. There is
@@ -97,16 +98,11 @@ export const SessionEnd = z.discriminatedUnion('kind', [
 ])
 export type SessionEnd = z.infer<typeof SessionEnd>
 
-/** daemon → server, durable event: a held session ended. */
-export const SessionEndedMessage = z.object({
-  type: z.literal('sessionEnded'),
-  deliveryId: z.string().min(1),
+/** The body of the `sessionEnded` report, an event: a held session ended. */
+export const SessionEndedReport = z.object({
   sessionId: SessionIdField,
   /** The observer generation the ended process ran under, when it had one. */
   observerGeneration: z.number().int().positive().optional(),
   end: SessionEnd,
 })
-export type SessionEndedMessage = z.infer<typeof SessionEndedMessage>
-
-/** The `type` of the durable end report, as the daemon's report store keys it. */
-export const SESSION_ENDED = 'sessionEnded' as const
+export type SessionEndedReport = z.infer<typeof SessionEndedReport>

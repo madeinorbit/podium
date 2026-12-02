@@ -15,13 +15,13 @@
  *   command has ended.
  * - `machineCommandsResume`: the server started a new epoch for this machine's history; the
  *   daemon takes the epoch and continues after `after`.
- * - `daemonReportConfirmed`: the server has stored the daemon report with this delivery id.
  *
  * Daemon to server:
  * - `machineCommandsReceived`: the daemon's database id, epoch and mark, after every connect and
  *   after every stored command.
- * - `machineCommandStarted` and `machineCommandResult`: durable reports, stored in the daemon's
- *   database until the server confirms them, each carrying the daemon's epoch.
+ * - the `machineCommandStarted` and `machineCommandResult` reports: kinds of machine report
+ *   (`machine-reports.ts`, POD-7725), stored in the daemon's database until the server says it
+ *   saved them, each carrying the command's epoch.
  *
  * Both sides send these only once the other side accepted {@link CAP_MACHINE_COMMANDS_V1}.
  * `kind` is plain text on the wire on purpose: a daemon that does not know a kind still stores
@@ -122,15 +122,6 @@ export const MachineCommandsResumeMessage = z.object({
 })
 export type MachineCommandsResumeMessage = z.infer<typeof MachineCommandsResumeMessage>
 
-/** server → daemon: the report with this delivery id is stored on the server. */
-export const DaemonReportConfirmedMessage = z.object({
-  type: z.literal('daemonReportConfirmed'),
-  deliveryId: z.string().min(1),
-  /** The report's own `type`, which the daemon's store keys it by. */
-  reportType: z.string().min(1),
-})
-export type DaemonReportConfirmedMessage = z.infer<typeof DaemonReportConfirmedMessage>
-
 /** daemon → server: what this daemon holds. */
 export const MachineCommandsReceivedMessage = z.object({
   type: z.literal('machineCommandsReceived'),
@@ -142,40 +133,30 @@ export const MachineCommandsReceivedMessage = z.object({
 })
 export type MachineCommandsReceivedMessage = z.infer<typeof MachineCommandsReceivedMessage>
 
-/** daemon → server, durable: the command has started. */
-export const MachineCommandStartedMessage = z.object({
-  type: z.literal('machineCommandStarted'),
-  deliveryId: z.string().min(1),
+/** The body of the `machineCommandStarted` report, an event: the command has started. */
+export const MachineCommandStartedReport = z.object({
+  /** The command's epoch, as the daemon received it. */
   epoch: Epoch,
   id: CommandId,
 })
-export type MachineCommandStartedMessage = z.infer<typeof MachineCommandStartedMessage>
+export type MachineCommandStartedReport = z.infer<typeof MachineCommandStartedReport>
 
-/** daemon → server, durable: the command has ended. */
-export const MachineCommandResultMessage = z.object({
-  type: z.literal('machineCommandResult'),
-  deliveryId: z.string().min(1),
+/** The body of the `machineCommandResult` report, an event: the command has ended. */
+export const MachineCommandResultReport = z.object({
   epoch: Epoch,
   id: CommandId,
   state: MachineCommandReportedEnd,
   reason: z.string().max(2000).optional(),
   result: z.unknown().optional(),
 })
-export type MachineCommandResultMessage = z.infer<typeof MachineCommandResultMessage>
+export type MachineCommandResultReport = z.infer<typeof MachineCommandResultReport>
 
 /** The server-to-daemon frame types of machine commands: sent only on a live link, never queued. */
 export const MACHINE_COMMAND_CONTROL_TYPES: ReadonlySet<string> = new Set([
   'machineCommand',
   'machineCommandCancel',
   'machineCommandsResume',
-  'daemonReportConfirmed',
 ])
-
-/** The daemon reports that wait for the server's {@link DaemonReportConfirmedMessage}. */
-export const MACHINE_COMMAND_REPORT_TYPES = [
-  'machineCommandStarted',
-  'machineCommandResult',
-] as const
 
 /** The UTF-8 byte length of a value's JSON text; `0` for `undefined`. */
 export function jsonByteLength(value: unknown): number {

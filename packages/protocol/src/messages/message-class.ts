@@ -322,14 +322,17 @@ export const CONTROL_PLANE_CLASS = {
   // MACHINE COMMANDS (POD-7688). The command, its cancel and the epoch change are acted on by
   // the daemon, so control · command like runtimeWatch; none of them needs a live path to be
   // kept, because each is read again from the server's database and sent after every connect.
-  // The report confirmation retires one stored report, like runtimeEventAck.
   machineCommand: 'control.command',
   machineCommandCancel: 'control.command',
   machineCommandsResume: 'control.command',
-  daemonReportConfirmed: 'control.command',
   // THE SESSIONS A DAEMON HOLDS (POD-7684). A request the daemon answers once; never queued,
   // because the next connect asks again: control · command, like machineSettingSet.
   machineSessionsHeldRequest: 'control.command',
+  // MACHINE REPORTS (POD-7725). The handshake answer and the word that a batch is saved: the
+  // daemon acts on both (it deletes what is saved and continues from the epoch), and a lost one
+  // is answered again after the next connect: control · command, like runtimeEventAck.
+  machineReportsResume: 'control.command',
+  machineReportsSaved: 'control.command',
 } as const satisfies Record<ControlMessage['type'], PlaneClass>
 
 /**
@@ -487,28 +490,18 @@ export const DAEMON_PLANE_CLASS = {
   // server stores, as sessionAuth is; a lost list is sent again after the next connect.
   machineSettingsHeld: 'control.entity',
   // MACHINE COMMANDS (POD-7688). The mark is restated after every connect and every stored
-  // command, so a lost one costs nothing: control · command. The started and result reports
-  // wait in the daemon's database until the server confirms them, and a lost one would leave a
-  // command's state wrong on the server: control · entity, like runtimeEvent.
+  // command, so a lost one costs nothing: control · command. Its reports are machine reports.
   machineCommandsReceived: 'control.command',
-  machineCommandStarted: 'control.entity',
-  machineCommandResult: 'control.entity',
-  // THE AGENT STATE THE DAEMON OWNS (POD-7682). A whole value that waits in the daemon's
-  // database until the server confirms it, so a lost one is sent again: control · entity, like
-  // runtimeEvent. It replaces the live agentState frame and the state change events.
-  sessionAgentState: 'control.entity',
-  // The observer's accepted checkpoint (POD-7682): a durable value like sessionAgentState.
-  // It replaces the agentObservation stream and its agentObservationAck.
-  sessionObservationCheckpoint: 'control.entity',
-  // The agent replaced its provider session (POD-7682): a durable event that waits in the
-  // daemon's database until confirmed. It replaces agentObservationRebind and its ack.
-  sessionProviderRebound: 'control.entity',
   // THE SESSIONS A DAEMON HOLDS (POD-7684). The answer to one request; a lost one is asked again
-  // after the next connect, so control · command, like the census it replaces. The end of a held
-  // session waits in the daemon's database until the server confirms it, and a lost one would
-  // leave a row reading running over a dead process: control · entity, like runtimeEvent.
+  // after the next connect, so control · command, like the census it replaces.
   machineSessionsHeld: 'control.command',
-  sessionEnded: 'control.entity',
+  // MACHINE REPORTS (POD-7725). The handshake is restated after every connect: control ·
+  // command. A batch carries reports that wait in the daemon's database until the server saved
+  // them, and a lost one would leave a fact missing on the server: control · entity, like
+  // runtimeEvent. It carries the agent state, checkpoint and rebind reports (POD-7682), the end
+  // of a held session (POD-7684) and the machine command reports (POD-7688).
+  machineReportsState: 'control.command',
+  machineReports: 'control.entity',
 } as const satisfies Record<DaemonMessage['type'], PlaneClass>
 
 // ---- Derived legacy vocabulary (ADR 7 D1 bridge; one migration window) ------

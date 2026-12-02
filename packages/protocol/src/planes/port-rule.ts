@@ -46,10 +46,9 @@ export const HOST_EDGE_FRAMES = [
   'agentModel',
   'agentMode',
   'agentObserverLiveConfirmation',
-  // The agent state the daemon owns and its observer checkpoint (POD-7682).
-  'sessionAgentState',
-  'sessionObservationCheckpoint',
-  'sessionProviderRebound',
+  // The machine reports (POD-7725), which carry the agent state the daemon owns and its
+  // observer checkpoint (POD-7682).
+  'machineReports',
   // Resume-ref receipts — explicitly "separate from the agent
   // command relay" in that spec's own words.
   'sessionResumeRef',

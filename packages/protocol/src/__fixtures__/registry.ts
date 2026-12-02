@@ -54,6 +54,7 @@ import * as issues from '../messages/issues'
 import * as localLink from '../messages/local-link'
 import * as logs from '../messages/logs'
 import * as machineCommands from '../messages/machine-commands'
+import * as machineReports from '../messages/machine-reports'
 import * as machineSessionsHeld from '../messages/machine-sessions-held'
 import * as machineSettings from '../messages/machine-settings'
 import * as messageClass from '../messages/message-class'
@@ -112,6 +113,8 @@ const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, un
   ['machine-settings', machineSettings],
   // Machine commands (POD-7688): arms of ControlMessage and DaemonMessage.
   ['machine-commands', machineCommands],
+  // Machine reports (POD-7725): arms of ControlMessage and DaemonMessage, and the report bodies.
+  ['machine-reports', machineReports],
   ['machine-sessions-held', machineSessionsHeld],
   ['maintenance', maintenance],
   ['message-class', messageClass],
