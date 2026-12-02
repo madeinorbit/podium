@@ -3035,7 +3035,7 @@
       "file": "apps/web/src/features/issues/IssueCompactControls.tsx",
       "holder": "IssueDecisionBand/IssueDecisionBand",
       "rule": "helper-consumer",
-      "tokens": "b54cf049794a5532feb4ad67ca76402246863a835e9ff4f9918b58f52cd02640",
+      "tokens": "6c480f7ebbfecf9535d5ce199c7f7e2f048ff162fb5d1bce19e0ef916f5dcadd",
       "gate": [
         "exit:then:5961ab3f21f15d525e29ace91a12d2406c352cc33eb153a4033b58c32d62ef51",
         "exit:then:dae7f5efa9a5ea03d6dcef84cd9fffd40dda04f8dfa5f1856874a136d90ca8d8"
@@ -3043,13 +3043,13 @@
       "origin": [
         "979b537a8dd83840e84403789bd2176d451abbbdfd7c4206aaa8a64c1a3b5b92"
       ],
-      "fingerprint": "81ea2a57ce989f178b884205ba1cd338aa518b0ee3cac3b1b213a523e2fbe92d",
+      "fingerprint": "c76ace3e67fd4c2fd3dae79458b912c06ee31d303dc4800140cd65880ff8316b",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of IssueDecisionBand",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-7088: the surrounding readers moved onto collections and stubs (or the file was renamed from use-inbox-data.ts), which changes this fingerprint; the collection bound and classification are unchanged. Predecessor: 81ea2a57ce989f178b884205ba1cd338aa518b0ee3cac3b1b213a523e2fbe92d (POD-7536: a Concertmaster's open ask joins the session-attention predicates this path reads; collection demand is unchanged).",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -3157,20 +3157,20 @@
       "file": "apps/web/src/features/issues/IssueCompactControls.tsx",
       "holder": "decisionLine/waiting",
       "rule": "consume:find",
-      "tokens": "3af9652d09ddbb8da7394f17b55bf6e55823a9b93b04dcb5a7aa71ad0352cb45",
+      "tokens": "fa2896da205ec6417695aa2659cc25d091362cb273360c9ce3d62051ba2c7082",
       "gate": [
         "exit:then:2ef8deae1345da2174aaad2570bb0df03371e08ee2e05018c7be8d8b67c07530"
       ],
       "origin": [
         "8d6d7ee40084a3beeed623168f6b8ca64f1207786d7bc73142a41ad6e4e120df"
       ],
-      "fingerprint": "66ecea6130fb3f4ff993e0b642b3b0f246a3b6625e3a24f7b2752d75698fb0e7",
+      "fingerprint": "0d2b6fc48db06d880349fead3f0f62b445d5076f6c719bbe231051dd35d1ff93",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of decisionLine/waiting",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:find carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "consume:find carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 66ecea6130fb3f4ff993e0b642b3b0f246a3b6625e3a24f7b2752d75698fb0e7 (POD-7536: a Concertmaster's open ask joins the session-attention predicates this path reads; collection demand is unchanged).",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -9084,7 +9084,7 @@
       "file": "apps/web/src/test-support/mock-screen-pool.ts",
       "holder": "useFixturePool/useMemo:callback/pool/sidebar/row/callback",
       "rule": "helper-consumer",
-      "tokens": "3f56c9f7bec7d5aae2f89e3e4a10b8ee34c1da5c11f359bdce3fc6440476ecf6",
+      "tokens": "05c811619155d0d8a263c57b0009a68c050bf9994c96dc5c5e895137022da9af",
       "gate": [
         "exit:then:2b4f18499c8215cdd61f2462bac62beed1908aa8157f047393ee49214db8ff66"
       ],
@@ -9093,13 +9093,13 @@
         "a835815122562d1d0dd22a71ddbd055fbfba7f823cba8712a4b31941ff575f25",
         "df5d4d9b95f08f3976065b4dd41d521ab013d5a12a6cca867792e569bf18a0db"
       ],
-      "fingerprint": "67a98b659663c79cb406a9c2eaab50cc915e4eb69e1647c550c90d20c575dbe3",
+      "fingerprint": "d6f2d278afab0204eb729d7ffc628af9bb453414ecee3efea60f2a994ade41b4",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Fixture sidebar projection over normalized synthetic issues (POD-5566)",
       "bound": "Test fixture collection; no production import caller. Exact taint remains monitored.",
-      "reason": "Test-only reference implementations changed to match addressed APIs. Conservative fixture taint retained, not a product regression or fixed runtime path. Session execution, presence and timestamp predicates now borrow shared model facts; the same collection and demand bounds remain. POD-2102 removes task color controls and tint props; the retained operation keeps its trigger and classification, with collection demand unchanged or reduced. POD-2239 removes progress compatibility fields; this retained path keeps its collection demand and classification. Predecessor: b00bdaef43c2b434d5a5ff46cc016086300043e14109a25220a18c660e17d3ce. Rebased onto tf.dev while retaining its fixture unread and historical-attachment behavior; the combined callback replaces parent fingerprint 781cf84c14c8452b4e325035e9d9c7abfb304dbcfa59c488a8c7d2fb34420a8d. Predecessor: 14cd9a018f1857b34d9448a14b34101ac44306c2efbd8f78ca96dec2a836af18.",
+      "reason": "Test-only reference implementations changed to match addressed APIs. Conservative fixture taint retained, not a product regression or fixed runtime path. Session execution, presence and timestamp predicates now borrow shared model facts; the same collection and demand bounds remain. POD-2102 removes task color controls and tint props; the retained operation keeps its trigger and classification, with collection demand unchanged or reduced. POD-2239 removes progress compatibility fields; this retained path keeps its collection demand and classification. Predecessor: b00bdaef43c2b434d5a5ff46cc016086300043e14109a25220a18c660e17d3ce. Rebased onto tf.dev while retaining its fixture unread and historical-attachment behavior; the combined callback replaces parent fingerprint 781cf84c14c8452b4e325035e9d9c7abfb304dbcfa59c488a8c7d2fb34420a8d. Predecessor: 14cd9a018f1857b34d9448a14b34101ac44306c2efbd8f78ca96dec2a836af18. Predecessor: 67a98b659663c79cb406a9c2eaab50cc915e4eb69e1647c550c90d20c575dbe3 (POD-7536: a Concertmaster's open ask joins the session-attention predicates this path reads; collection demand is unchanged).",
       "guard": "apps/web/src/features/worklist/SidebarUnified.search.test.tsx; exact fingerprint remains monitored."
     },
     {
@@ -12419,18 +12419,18 @@
       "file": "packages/client-core/src/focus.ts",
       "holder": "groupSessions",
       "rule": "loop:for-of",
-      "tokens": "48b60971a6afddb496dc7e017548387b21b39323de3c91ca23ab81db6fa651e1",
+      "tokens": "f8b2af090f803a32b7a4108a82aeb27796da71678ae6ffd6d468a2f4f77d4d8b",
       "gate": [],
       "origin": [
         "b35c161d625f81bed924324a61ffa52aabe76f931252467737b343714f61ca74"
       ],
-      "fingerprint": "fcc9f82f9197cd29ea749fd7342cbe2c7f5f48907048cd4d28cd719285deb99d",
+      "fingerprint": "72d29b3952957067bc39728652be7333ea4cadbe3fe4b0eff58fb6e3cf062833",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of groupSessions",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: f9f282e687f523ac025bd375741252365dcc8b84a555c0ff270d8865ae54e212 (POD-6646: a session's reconnecting is now derived from its machine's LiveStore condition, so the retired status left these session-status checks; collection demand is unchanged).",
+      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: f9f282e687f523ac025bd375741252365dcc8b84a555c0ff270d8865ae54e212 (POD-6646: a session's reconnecting is now derived from its machine's LiveStore condition, so the retired status left these session-status checks; collection demand is unchanged). Predecessor: fcc9f82f9197cd29ea749fd7342cbe2c7f5f48907048cd4d28cd719285deb99d (POD-7536: a Concertmaster's open ask joins the session-attention predicates this path reads; collection demand is unchanged).",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -14859,18 +14859,18 @@
       "file": "packages/client-core/src/values/compose/issues.ts",
       "holder": "issueNavList/views/map:callback/mine",
       "rule": "helper-consumer",
-      "tokens": "839a88c66bf9b184ce5207162b08e50e4233bee7a2cc4031f24a86f566add8c5",
+      "tokens": "0266e7f0cda5fcf32d8b18334568db566ed8d356c297b9bfdc75c96632ac3708",
       "gate": [],
       "origin": [
         "9d659bad3eab0207c98ae26b8b43d4a9e726e8c45aba6ead0be3deaee7eec503"
       ],
-      "fingerprint": "2a8f69b0840400040fee30738eb87a997339cf4e0058bc96cec5d7a1cea49614",
+      "fingerprint": "a426464109948acd6002a87a373c6387980ad426233ecb551a60af565c7860d3",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of issueNavList/views/map:callback/mine",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 8fe47d5436bb2170e5405a626c90edbfd8122efb8897e40c0f9652af8e21e2d2 (POD-6646: a session's reconnecting is now derived from its machine's LiveStore condition, so the retired status left these session-status checks; collection demand is unchanged).",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 8fe47d5436bb2170e5405a626c90edbfd8122efb8897e40c0f9652af8e21e2d2 (POD-6646: a session's reconnecting is now derived from its machine's LiveStore condition, so the retired status left these session-status checks; collection demand is unchanged). Predecessor: 2a8f69b0840400040fee30738eb87a997339cf4e0058bc96cec5d7a1cea49614 (POD-7536: a Concertmaster's open ask joins the session-attention predicates this path reads; collection demand is unchanged).",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -22962,18 +22962,18 @@
       "file": "packages/client-core/src/values/tray.ts",
       "holder": "workingSessionCount",
       "rule": "loop:for-of",
-      "tokens": "7e119fc4249f209c27e7ea9d64dc6f9d7bf648423ce119a5a39154dabc2a1c9d",
+      "tokens": "8bc84898faf3cf9fe343fd79402559bf3bdd2361c9bdae56f2b75971a098d946",
       "gate": [],
       "origin": [
         "3bda52ab8e2b39bea16cdd457c7f0e4d34f43e6ee983bdecd73dceb5a608cc1b"
       ],
-      "fingerprint": "317c7fe8f28cf5c96c002ed520e9f8dddaff751becf4f8550e9f47f68be5b8be",
+      "fingerprint": "0e8b0affcdb7566052badff7bbfecfad484498cc833b87d7bbfb2aff98ecc4cd",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of workingSessionCount",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: cbf1cf29952abb02f317ef47d3f8354e46b7510caa608368a03187df00e53d62 (POD-6646: a session's reconnecting is now derived from its machine's LiveStore condition, so the retired status left these session-status checks; collection demand is unchanged).",
+      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: cbf1cf29952abb02f317ef47d3f8354e46b7510caa608368a03187df00e53d62 (POD-6646: a session's reconnecting is now derived from its machine's LiveStore condition, so the retired status left these session-status checks; collection demand is unchanged). Predecessor: 317c7fe8f28cf5c96c002ed520e9f8dddaff751becf4f8550e9f47f68be5b8be (POD-7536: a Concertmaster's open ask joins the session-attention predicates this path reads; collection demand is unchanged).",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -40063,18 +40063,18 @@
       "file": "apps/web/src/test-support/mock-screen-pool.ts",
       "holder": "fixtureSidebarRow/timing",
       "rule": "helper-consumer",
-      "tokens": "64d1e6e5b25eeaf4b166c1a67c731cd1a3f56832244c71b30bd1a2c23a79afd2",
+      "tokens": "7d1db0d09f5059b42962ae23a3b6a105f346dc1ba81e045c3e40a9bf6137d236",
       "gate": [],
       "origin": [
         "bd72c61e292e15f8de7e07b36ad79c86b4371305412c544da410faa3ab91cb63"
       ],
-      "fingerprint": "39f22d24fd1fe5da6c7c415a3ad03fc3fbd537ffbe1a4b2465b469823ac35be6",
+      "fingerprint": "e4a59b45cbea2ffde3e06f6c0b7b5e9439b77c3a85114ce8e5d05914790823ca",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Fixture sidebar projection over normalized synthetic issues (POD-5566)",
       "bound": "Test fixture collection; no production import caller. Exact taint remains monitored.",
-      "reason": "Test-only reference implementations changed to match addressed APIs. Conservative fixture taint retained, not a product regression or fixed runtime path. Predecessor: 0b8e6ec7789865cf2a9f5f7b6ebce9d78b1a3f2af95dc4395068daf25a49bda8.",
+      "reason": "Test-only reference implementations changed to match addressed APIs. Conservative fixture taint retained, not a product regression or fixed runtime path. Predecessor: 0b8e6ec7789865cf2a9f5f7b6ebce9d78b1a3f2af95dc4395068daf25a49bda8. Predecessor: 39f22d24fd1fe5da6c7c415a3ad03fc3fbd537ffbe1a4b2465b469823ac35be6 (POD-7536: a Concertmaster's open ask joins the session-attention predicates this path reads; collection demand is unchanged).",
       "guard": "apps/web/src/features/worklist/SidebarUnified.search.test.tsx; exact fingerprint remains monitored."
     },
     {
