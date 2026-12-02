@@ -8,12 +8,18 @@ import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from '@playwright/test'
+import { asMachineId, asSessionId } from '@podium/model'
 import type { DesktopFramePicture, DesktopTopicPublish } from '@podium/protocol'
 import { DesktopManager } from '../apps/daemon/src/desktop/manager'
+import { NativeGatewaySocket } from '../apps/server/src/gateway/ws-server'
+import { DesktopService } from '../apps/server/src/modules/desktop/service'
+import { DesktopStreamTransport, type DesktopStreamSocket } from '../apps/server/src/modules/desktop/stream-transport'
+
+const mode = process.env.DESKTOP_MEASURE_MODE ?? 'png'
 
 const duration = Number(process.env.DESKTOP_MEASURE_SECONDS ?? 12)
 const output = process.env.DESKTOP_MEASURE_OUT ?? '/tmp/desktop-streaming-png'
-const sessionId = 'desktop-streaming-measure'
+const sessionId = asSessionId('desktop-streaming-measure')
 const width = 1280
 const height = 800
 const root = await mkdtemp(join(tmpdir(), 'podium-stream-measure-'))
@@ -31,9 +37,14 @@ const c=document.querySelector('canvas'),x=c.getContext('2d',{willReadFrequently
 async function pull(){if(pulling)return;pulling=true;try{while(want){want=false;const f=await(await fetch('/frame')).json();if(!f||seq===f.seq)continue;const b=await createImageBitmap(await(await fetch('data:image/png;base64,'+f.png)).blob());x.drawImage(b,0,0);b.close();seq=f.seq;window.shown++;let stamp=0;for(let i=0;i<24;i++)if(x.getImageData(22+i*12,26,1,1).data[0]>128)stamp|=1<<i;const age=((Date.now()&0xffffff)-stamp+0x1000000)%0x1000000;if(age<3000)window.samples.push(age)}}finally{pulling=false}}
 const ws=new WebSocket(location.origin.replace('http','ws')+'/frames');ws.onmessage=()=>{want=true;pull()};c.onpointerdown=()=>fetch('/input',{method:'POST'});
 </script>`
+const videoViewer = `<!doctype html><style>body{margin:0;background:#111}iframe{display:block;width:1280px;height:800px;border:0;pointer-events:none}</style><iframe src="/desktop/${sessionId}/"></iframe><script>
+const probe=document.createElement('canvas');probe.width=360;probe.height=24;const x=probe.getContext('2d',{willReadFrequently:true});window.samples=[];window.shown=0;window.clickVisible=false;let last;
+function sample(){try{const d=document.querySelector('iframe').contentDocument;const surface=Array.from(d.querySelectorAll('video')).find(v=>v.readyState>=2&&v.videoWidth>=1000)||Array.from(d.querySelectorAll('canvas')).find(c=>c.width>=1000&&c.height>=700);if(surface){x.drawImage(surface,16,16,360,24,0,0,360,24);let stamp=0;for(let i=0;i<24;i++)if(x.getImageData(6+i*12,10,1,1).data[0]>128)stamp|=1<<i;window.clickVisible=x.getImageData(334,10,1,1).data[0]>200;if(stamp!==last){last=stamp;const age=((Date.now()&0xffffff)-stamp+0x1000000)%0x1000000;if(age<60000){window.samples.push(age);window.shown++}}}}catch{}requestAnimationFrame(sample)}sample();
+</script>`
 const manager = new DesktopManager({
   root,
   env: () => ({}),
+  streamEndpoint: () => String(server.url).replace('http:', 'ws:') + 'desktop-stream/attach',
   send: (message) => {
     if (message.type !== 'topicPublish') return
     const value = message.payload as DesktopTopicPublish
@@ -46,13 +57,33 @@ const manager = new DesktopManager({
     server.publish('frames', String(newest.seq))
   },
 })
-const server = Bun.serve({
+const desktopService = new DesktopService({
+  enabled: () => true, isConcertmaster: async () => true,
+  live: (id) => ({ sessionId: id, machineId: asMachineId('measurement-machine') }),
+  supports: () => true, supportsStream: () => true, picture: () => newest,
+  run: async (_session, action) => await manager.handle(sessionId, action),
+})
+const relay = new DesktopStreamTransport({ service: desktopService,
+  access: async () => ({ mayDrive: async () => true, maintain: async () => true }) })
+let connectionsStarted = 0
+const server = Bun.serve<{ stream?: DesktopStreamSocket; adapter?: NativeGatewaySocket; machine?: boolean }>({
   hostname: '127.0.0.1',
   port: 0,
   async fetch(request, native) {
     const path = new URL(request.url).pathname
+    if (path.startsWith('/desktop/') || path === '/desktop-stream/attach') {
+      if (request.headers.get('upgrade') === 'websocket') {
+        const stream = await relay.upgrade(request, path)
+        if (stream instanceof Response) return stream
+        if (!stream) return new Response('not found', { status: 404 })
+        if (path.startsWith('/desktop/')) connectionsStarted++
+        if (native.upgrade(request, { data: { stream, machine: path === '/desktop-stream/attach' } })) return
+        return new Response('upgrade failed', { status: 400 })
+      }
+      return await relay.http(request, path)
+    }
     if (path === '/frames') {
-      if (native.upgrade(request)) return
+      if (native.upgrade(request, { data: {} })) return
       return new Response('upgrade required', { status: 426 })
     }
     if (path === '/source')
@@ -72,13 +103,25 @@ const server = Bun.serve({
       })
       return new Response('ok')
     }
-    return new Response(viewer, { headers: { 'content-type': 'text/html' } })
+    return new Response(mode === 'video' ? videoViewer : viewer, { headers: { 'content-type': 'text/html' } })
   },
   websocket: {
     open(socket) {
+      if (socket.data.stream) {
+        const adapter = new NativeGatewaySocket(socket as never)
+        socket.data.adapter = adapter
+        socket.data.stream.open(adapter)
+        return
+      }
       socket.subscribe('frames')
     },
-    message() {},
+    message(socket, message) {
+      if (measuring && socket.data.machine) { producerBytes += Buffer.byteLength(message); viewerBytes += Buffer.byteLength(message) }
+      socket.data.adapter?.emit('message', message)
+    },
+    close(socket) { socket.data.adapter?.emit('close') },
+    pong(socket) { socket.data.adapter?.emit('pong') },
+    drain(socket) { socket.data.adapter?.emit('drain') },
   },
 })
 
@@ -158,35 +201,47 @@ try {
     samples: number[]
     shown: number
   }
+  const motion = { frames, producerBytes, viewerBytes }
   const cpuSeconds = (await cpuTree()) - cpu
   const own = process.cpuUsage(ownCpu)
   const inputs: number[] = []
   await manager.handle(sessionId, { kind: 'takeover', on: true })
+  const clicked = mode === 'video' ? 'window.clickVisible' : "document.querySelector('canvas').getContext('2d').getImageData(350,26,1,1).data[0]>200"
   for (let attempt = 0; attempt < 8; attempt++) {
-    await sourcePage.reload()
-    await page.waitForFunction(
-      "document.querySelector('canvas').getContext('2d').getImageData(350,26,1,1).data[0]<50",
-    )
+    await sourcePage.evaluate('clicked=0')
+    await page.waitForFunction(`!(${clicked})`)
     const start = performance.now()
-    await page.locator('canvas').click({ position: { x: 600, y: 400 } })
+    await page.evaluate("fetch('/input',{method:'POST'})")
     await page.waitForFunction(
-      "document.querySelector('canvas').getContext('2d').getImageData(350,26,1,1).data[0]>200",
+      clicked,
       null,
       { polling: 'raf' },
     )
     inputs.push(performance.now() - start)
   }
+  let reconnectMs: number | undefined
+  if (mode === 'video') {
+    const before = connectionsStarted
+    const beganReconnect = performance.now()
+    relay.closeAll()
+    for (let tries = 0; connectionsStarted <= before && tries < 200; tries++) await page.waitForTimeout(50)
+    if (connectionsStarted <= before) throw new Error('Video did not reconnect')
+    const shown = await page.evaluate('window.shown') as number
+    await page.waitForFunction(`window.shown > ${shown + 3}`)
+    reconnectMs = performance.now() - beganReconnect
+    if (!manager.status(sessionId).takenOver) throw new Error('Reconnect lost takeover')
+  }
   await page.screenshot({ path: `${output}.png` })
   const screenshot = await manager.handle(sessionId, { kind: 'screenshot' })
   if (!screenshot.ok || !screenshot.screenshot) throw new Error('Agent screenshot failed')
   const report = {
-    mode: 'png',
+    mode,
     width,
     height,
     seconds,
     source:
-      'production DesktopManager; synthetic newest-picture HTTP viewer; loopback, no network delay',
-    captureFps: frames / seconds,
+      mode === 'video' ? 'production sandbox worker, daemon adapter and server relay; synthetic embedding page; loopback' : 'production DesktopManager; synthetic newest-picture HTTP viewer; loopback, no network delay',
+    captureFps: mode === 'video' ? null : motion.frames / seconds,
     presentedFps: sample.shown / seconds,
     frameAgeMs: {
       median: percentile(sample.samples, 0.5),
@@ -198,8 +253,9 @@ try {
       p95: percentile(inputs, 0.95),
       samples: inputs.length,
     },
-    producerMbitS: (producerBytes * 8) / seconds / 1e6,
-    viewerMbitS: (viewerBytes * 8) / seconds / 1e6,
+    producerMbitS: (motion.producerBytes * 8) / seconds / 1e6,
+    viewerMbitS: (motion.viewerBytes * 8) / seconds / 1e6,
+    reconnectMs,
     producerCpuPercent: ((own.user + own.system) / 1e6 / seconds) * 100,
     wholeFixtureCpuPercent: (cpuSeconds / seconds) * 100,
     agentScreenshot:
@@ -209,6 +265,7 @@ try {
   console.log(JSON.stringify(report, null, 2))
 } finally {
   stopWatching?.()
+  relay.closeAll()
   await viewerBrowser?.close()
   await sourceBrowser?.close()
   await manager.stopAll()
