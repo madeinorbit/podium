@@ -3,8 +3,9 @@
  *  through the real generic create, left queued (the network is off);
  *  ?newtask=1 opens the real New task dialog, whose Create with Start work now
  *  queues an `issue.start` that stays pending here (POD-6421); ?concertmaster=1
- *  marks the second task's agent as a Concertmaster with an open ask, the
- *  feature on (POD-7536). */
+ *  marks the second task's agent as a Concertmaster with two open asks
+ *  (POD-7536) and the seventh's as a working one, the feature on: their rows
+ *  draw the face and the Concertmaster's words (POD-7705). */
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider, useCommands } from '@podium/client-core/react'
 import { loadRecordDeclarations } from '@podium/client-core/records'
@@ -62,6 +63,17 @@ if (params.get('concertmaster')) {
         title: 'Concertmaster',
         concertmaster: true,
         concertmasterAskedAt: new Date(Date.now() - 7 * 60_000).toISOString(),
+        concertmasterAskCount: 2,
+      },
+    })
+  const working = synthetic.records.get('session:synthetic-session-6')
+  if (working)
+    synthetic.records.set('session:synthetic-session-6', {
+      ...working,
+      value: {
+        ...(working.value as object),
+        concertmaster: true,
+        agentState: { phase: 'working', since: new Date(Date.now() - 4 * 60_000).toISOString() },
       },
     })
   const preferences = resolveInstancePreferences(
