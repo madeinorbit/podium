@@ -663,6 +663,7 @@ describe.skipIf(process.env.PODIUM_SECOND_WRITER_MEASURE !== '1')(
           prefix: secondWriterKeyPrefix('seed'),
           count: rows,
           batch: 1_000,
+          keysPerUser: KEYS_PER_USER,
         })
         const size = inspect(
           path,
