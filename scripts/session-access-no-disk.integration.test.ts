@@ -7,8 +7,8 @@
  *
  *   the server: an on-disk store (database, its WAL, the command and event
  *     trail), a session start on a vault credential, the spawn frame it sends;
- *   the daemon: its state directory (binding store, engine journals, the
- *     credential markers), the real spawn handler with a real PTY child, a
+ *   the daemon: its state directory (binding store, its database with the
+ *     engine journals and the credential markers), the real spawn handler with a real PTY child, a
  *     turn carrying `access`, a malformed spawn frame through the frame guard;
  *   both: one log file at debug level.
  *
@@ -33,6 +33,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { type AccessMarker, SessionAccessStore } from '../apps/daemon/src/control/access'
 import type { DaemonContext } from '../apps/daemon/src/control/context'
 import { launchTerminalProcess, sessionHandlers } from '../apps/daemon/src/control/session'
+import type { SessionRecordStore } from '../apps/daemon/src/db'
+import {
+  releaseTestReportStores,
+  testSessionRecords,
+} from '../apps/daemon/src/fixtures/report-store'
 import { createFrameGuard } from '../apps/daemon/src/frame-guards'
 import { runtimeHandlers } from '../apps/daemon/src/runtime/handlers'
 import { createEngineJournal } from '../apps/daemon/src/session/journal.js'
@@ -49,6 +54,8 @@ const PLANTED = 'sk-FAKE-planted-nothing-on-disk-0007'
 const CANARY = 'canary-FAKE-logged-on-purpose-0007'
 
 let root = ''
+/** The daemon database's session records, under the daemon state directory (POD-7709). */
+let records: SessionRecordStore
 const saved: Record<string, string | undefined> = {}
 
 /** Every file under `dir`, recursively. */
@@ -88,6 +95,7 @@ beforeAll(() => {
   delete process.env.ANTHROPIC_API_KEY
   mkdirSync(process.env.HOME, { recursive: true })
   mkdirSync(process.env.PODIUM_STATE_DIR, { recursive: true })
+  records = testSessionRecords(join(process.env.PODIUM_STATE_DIR, 'runtime'))
 })
 
 afterAll(() => {
@@ -95,6 +103,7 @@ afterAll(() => {
     if (value === undefined) delete process.env[key]
     else process.env[key] = value
   }
+  releaseTestReportStores()
   rmSync(root, { recursive: true, force: true })
 })
 
@@ -127,9 +136,10 @@ function daemonContext(sent: DaemonMessage[]): DaemonContext {
     },
     hookEndpointFor: (id: string) => `http://127.0.0.1:1/hook/${id}`,
     agentRelayEndpointFor: (id: string) => `http://127.0.0.1:1/relay/${id}`,
-    // The production marker store: files under the daemon's state directory.
+    // The production marker store: session records in the daemon database, under the
+    // daemon's state directory.
     access: new SessionAccessStore({
-      markers: createEngineJournal<AccessMarker>({ namespace: 'session-access' }),
+      markers: createEngineJournal<AccessMarker>({ namespace: 'session-access', records }),
     }),
   } as unknown as DaemonContext
   ctx.agentRuntime = testTerminalRuntime(
@@ -223,8 +233,12 @@ describe('after a launch with a planted secret, nothing on disk holds it (accept
 
       // The search can find what is there.
       expect(occurrences(CANARY)).toEqual([logFile])
-      // The marker for the restart is on disk, and names the credential only.
-      expect(filesUnder(join(root, 'daemon-state', 'session-access')).length).toBeGreaterThan(0)
+      // The marker for the restart is in the daemon database, and names the credential only.
+      expect(JSON.parse(records.read('session-access', sessionId) ?? '{}')).toMatchObject({
+        credentialId: record.id,
+      })
+      // Closed, so the search below reads the database file and its log as they rest on disk.
+      releaseTestReportStores()
       // And the secret is nowhere.
       expect(occurrences(PLANTED)).toEqual([])
     } finally {
