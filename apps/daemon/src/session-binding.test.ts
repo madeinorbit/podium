@@ -140,7 +140,7 @@ describe('SessionBinding transition vocabulary', () => {
     ).toMatchObject({ status: 'rejected', reason: 'delegation-revision-conflict' })
   })
 
-  it('is exactly the six lifecycle events, including adopt and terminal retire', () => {
+  it('is exactly the seven lifecycle events, including adopt, terminal retire and recover', () => {
     expect(SESSION_BINDING_EVENTS).toEqual([
       'spawn',
       'reattach',
@@ -148,6 +148,8 @@ describe('SessionBinding transition vocabulary', () => {
       'headless-allocation',
       'adopt',
       'retire',
+      // POD-7684: the daemon picks up the sessions it holds by itself, at its start.
+      'recover',
     ])
   })
 
@@ -1260,25 +1262,39 @@ describe('SessionBinding transition vocabulary', () => {
   })
 })
 
-
 it('carries an outstanding native receipt through same-process reattach with a fresh ack token', async () => {
   const bindings = await store()
   const original = await spawn(bindings, 'receipt-reattach', 'codex', { attemptId: 'same-process' })
   await bindings.recordPendingCodexReceipt(original.sessionId, 'native', 'native-hook')
   const before = (await bindings.read(original.sessionId))!.observations.at(-1)!.receipt!
-  const rebound = applied(await bindings.transition({
-    event: 'reattach', transitionId: 'receipt-reattach:2', sessionId: original.sessionId,
-    claimantMachineId: machineA, machineAccess: 'allowed', sessionAccess: 'allowed',
-    principal: { kind: 'user', userId: alice }, requestedGeneration: 2,
-    delegation: serverDelegation(original.sessionId),
-  }))
+  const rebound = applied(
+    await bindings.transition({
+      event: 'reattach',
+      transitionId: 'receipt-reattach:2',
+      sessionId: original.sessionId,
+      claimantMachineId: machineA,
+      machineAccess: 'allowed',
+      sessionAccess: 'allowed',
+      principal: { kind: 'user', userId: alice },
+      requestedGeneration: 2,
+      delegation: serverDelegation(original.sessionId),
+    }),
+  )
   const after = rebound.observations.at(-1)!.receipt!
   expect(after).toMatchObject({ attemptId: 'same-process', observerGeneration: 2, ownerId: alice })
   expect(after.id).not.toBe(before.id)
   const frames: import('@podium/protocol/daemon').DaemonMessage[] = []
-  expect(await bindings.replayPendingReceiptForSession(original.sessionId, (frame) => frames.push(frame))).toBe(1)
+  expect(
+    await bindings.replayPendingReceiptForSession(original.sessionId, (frame) =>
+      frames.push(frame),
+    ),
+  ).toBe(1)
   expect(frames).toMatchObject([{ resume: { value: 'native' }, receipt: after }])
   const resume = { kind: 'codex-thread', value: 'native' }
-  expect(await bindings.acknowledgePendingReceipt(alice, original.sessionId, resume, before)).toBe(false)
-  expect(await bindings.acknowledgePendingReceipt(alice, original.sessionId, resume, after)).toBe(true)
+  expect(await bindings.acknowledgePendingReceipt(alice, original.sessionId, resume, before)).toBe(
+    false,
+  )
+  expect(await bindings.acknowledgePendingReceipt(alice, original.sessionId, resume, after)).toBe(
+    true,
+  )
 })
