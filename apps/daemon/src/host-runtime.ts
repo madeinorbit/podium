@@ -130,6 +130,7 @@ import type { RawData } from 'ws'
 import { type ProvisionedAccountHomeSource, provisionedAccountHome } from './account-home'
 import { createAgentRelayHub, startAgentRelayServer } from './agent-relay'
 import type { AgentStateOwner } from './agent-state'
+import { createBindingReaper } from './binding-reaper'
 import { BindingStore } from './binding-store'
 import { createBrowserOpenManager } from './browser-open'
 import { deliveryCaps } from './build-report'
@@ -470,7 +471,9 @@ export async function createDaemonHostRuntime(args: {
    * the context are both built below this line.
    */
   let inventoryReported = () => {}
-  const send = createFrameSink({
+  /** A session process of this daemon ended: arm the binding reaper (POD-7673). */
+  let agentExited = () => {}
+  const frameSink = createFrameSink({
     upstream: (frame) => {
       sendUpstream(frame)
       if (frame.type === 'inventoryReport') inventoryReported()
@@ -480,6 +483,10 @@ export async function createDaemonHostRuntime(args: {
     agentState: () => args.agentState,
     held: () => heldSessions,
   })
+  const send = (message: DaemonMessage): void => {
+    frameSink(message)
+    if (message.type === 'agentExit') agentExited()
+  }
   const config = loadConfig()
   const launch = opts.launch ?? agentLaunchCommand
   const { backend, available: durableAvailable } = selectDurableBackend(opts)
@@ -2084,7 +2091,6 @@ export async function createDaemonHostRuntime(args: {
   let disposed = false
   const hostDiskSample = createHostDiskSampler()
   const pushHostMetrics = (): void => {
-    void reapBindings().catch((err) => log.warn('quarantined binding cleanup failed', { err }))
     const sessionsMemory = scopeMonitor.sessionsMemory()
     // This daemon's last COMPLETE minute of event-loop accounting (loop-profile
     // design §7.1). Absent at level `off` (the handle is inert), and absent for
@@ -2143,7 +2149,6 @@ export async function createDaemonHostRuntime(args: {
   let recoveryGeneration = 0
   let bindingRecovery: Promise<void> | undefined
   let currentBindingFacts: BindingConfirmations | undefined
-  let reapingBindings = false
   /** Whether a process of session `id` still runs: its terminal, its
    *  driver's handle, its journalled server process, or its durable host. */
   const sessionProcessAlive = async (id: SessionId): Promise<boolean> => {
@@ -2165,16 +2170,18 @@ export async function createDaemonHostRuntime(args: {
     return (await durable?.has(sessions.get(id)?.label ?? ctx.durableLabelFor(id))) ?? false
   }
   bindingStore.setSourceProcessProbe(sessionProcessAlive)
-  const reapBindings = async (): Promise<void> => {
-    if (reapingBindings || disposed) return
-    reapingBindings = true
-    try {
-      await bindingStore.reapQuarantined(sessionProcessAlive, instance.codexReceiptDir)
-    } finally {
-      reapingBindings = false
-      readiness.quarantined(bindingStore.quarantinedCount)
-    }
-  }
+  // Quarantined bindings are cleaned up on the daemon's own timer, link or no
+  // link, watch or no watch (POD-7673). See binding-reaper.ts. A changed count
+  // reaches the server through the readiness record, which sends on its own.
+  const bindingReaper = createBindingReaper({
+    quarantinedCount: () => bindingStore.quarantinedCount,
+    clean: () => bindingStore.reapQuarantined(sessionProcessAlive, instance.codexReceiptDir),
+    cleaned: () => readiness.quarantined(bindingStore.quarantinedCount),
+    failed: (err) => log.warn('quarantined binding cleanup failed', { err }),
+    ...(opts.bindingReapIntervalMs ? { intervalMs: opts.bindingReapIntervalMs } : {}),
+  })
+  const reapBindings = (): Promise<void> => bindingReaper.reap()
+  agentExited = () => bindingReaper.arm()
   /** Once, after the first recovery: the rows the previous daemon left for
    *  sessions whose process did not survive are dropped (§6.2). */
   const dropStaleSessionInstalls = async (): Promise<void> => {
@@ -2190,6 +2197,7 @@ export async function createDaemonHostRuntime(args: {
   ): { convergedVersion?: string } => {
     currentBindingFacts = facts
     bindingStore.confirmInventory(machineId, facts)
+    bindingReaper.arm()
     if (recoveryRetry) clearTimeout(recoveryRetry)
     recoveryRetry = undefined
     const recoveryEpoch = readiness.begin(bindingStore.quarantinedCount)
@@ -2208,7 +2216,7 @@ export async function createDaemonHostRuntime(args: {
         .then(async () => {
           await reapBindings()
           // Only here, seconds after the server's read: the authorization is this
-          // connect's (POD-7534). Metrics-push reaps never retire history.
+          // connect's (POD-7534). The binding reaper's timed passes never retire history.
           // A failed retirement keeps the record; it never fails recovery.
           if (!disposed)
             await bindingStore
@@ -2291,6 +2299,7 @@ export async function createDaemonHostRuntime(args: {
     await bindingRecovery?.catch(() => {})
     if (disposed) return
     disposed = true
+    bindingReaper.close()
     if (recoveryRetry) clearTimeout(recoveryRetry)
     observers.stopAllTails()
     logForwarding.dispose()
@@ -2372,7 +2381,11 @@ export async function createDaemonHostRuntime(args: {
     recoverHeldSessions: async () => {
       await heldSessions?.recoverAll()
     },
-    bindingSessionIds: () => bindingStore.inventory(instance.codexReceiptDir),
+    bindingSessionIds: async () => {
+      const ids = await bindingStore.inventory(instance.codexReceiptDir)
+      bindingReaper.arm()
+      return ids
+    },
     receive: (raw) => withHarnessVersionReporting(send, () => frameGuard.receive(raw)),
     receiveBinaryInput: (metadata, payload) => frameGuard.receiveBinaryInput(metadata, payload),
     close,

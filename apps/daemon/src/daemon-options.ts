@@ -83,6 +83,8 @@ export interface DaemonOptions {
   durable?: DurableProcess
   discovery?: DaemonDiscoveryOptions
   metrics?: DaemonMetricsOptions
+  /** Test seam: how often quarantined bindings are cleaned up (POD-7673; default 15 s). */
+  bindingReapIntervalMs?: number
   hooks?: DaemonHooksOptions
   agentRelay?: { port?: number }
   workerClient?: DiscoveryWorkerClient

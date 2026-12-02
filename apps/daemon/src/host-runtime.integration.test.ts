@@ -10,6 +10,7 @@ import {
   asUserId,
   type SessionId,
 } from '@podium/model'
+import { topicKey } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { BindingStore } from './binding-store'
@@ -56,6 +57,7 @@ async function createCloseHost(
   runtime: TestAgentRuntime | ((sessions: SessionRegistry) => TestAgentRuntime),
   io: ServerReapIo,
   legacy = false,
+  bindingReapIntervalMs?: number,
 ): Promise<{
   host: Awaited<ReturnType<typeof createDaemonHostRuntime>>
   sent: DaemonMessage[]
@@ -106,6 +108,7 @@ async function createCloseHost(
         agentRelay: { port: 0 },
         discovery: { background: false, cachePath: ':memory:', homeDir: root },
         metrics: { background: false },
+        ...(bindingReapIntervalMs ? { bindingReapIntervalMs } : {}),
       },
       instance,
       build: buildReport({}, undefined, 'test'),
@@ -428,5 +431,119 @@ describe('detach-only daemon close', () => {
       await host.close()
       cleanup()
     }
+  })
+})
+
+describe('quarantined binding clean-up on the daemon timer (POD-7673)', () => {
+  const MACHINE = '11111111-1111-4111-8111-111111111111'
+  const CLOSED = asSessionId('closed-on-server')
+  const closedFacts = {
+    [CLOSED]: { owner: 'mem_alice', machineId: MACHINE, closed: true },
+  }
+
+  /** A host whose one session process is probed through its driver handle. */
+  async function hostWithClosedBinding(bindingReapIntervalMs: number) {
+    const session = { alive: true, probes: 0 }
+    const fixture = await createCloseHost(
+      {
+        registeredBindings: () => [],
+        serverHandleFor: () => undefined,
+        journalledServerProcess: () => undefined,
+        handleFor: (id: SessionId) => {
+          if (id !== CLOSED) return undefined
+          session.probes++
+          return session.alive ? { health: async () => ({ alive: true }) } : undefined
+        },
+        dispose: () => {},
+      } as unknown as TestAgentRuntime,
+      reapIo({ alive: false }),
+      false,
+      bindingReapIntervalMs,
+    )
+    const store = await BindingStore.open({
+      dir: join(fixture.root, 'runtime', 'session-bindings'),
+    })
+    await store.ensureBinding({
+      sessionId: CLOSED,
+      agentKind: 'claude-code',
+      claimantMachineId: asMachineId(MACHINE),
+      delegation: {
+        actor: asAgentIdentityId(CLOSED),
+        onBehalfOf: asUserId('mem_alice'),
+        grantedScope: { kind: 'none' },
+        parentBindingId: null,
+        revision: 1,
+      },
+    })
+    // The inventory before the dial, then the connect: the server says the
+    // session is closed while its process still runs, so it stays quarantined.
+    await fixture.host.bindingSessionIds()
+    fixture.host.connected(undefined, closedFacts)
+    await vi.waitFor(() => expect(session.probes).toBeGreaterThan(0))
+    return { ...fixture, store, session }
+  }
+
+  const samples = (sent: DaemonMessage[]) =>
+    sent.filter(
+      (message): message is Extract<DaemonMessage, { type: 'hostMetrics' }> =>
+        message.type === 'hostMetrics',
+    )
+
+  it('taking a metrics sample cleans nothing up', async () => {
+    // An hour: no timed pass can run inside this test.
+    const fixture = await hostWithClosedBinding(3_600_000)
+    try {
+      fixture.session.alive = false
+      const before = samples(fixture.sent).length
+      fixture.host.receive(
+        Buffer.from(
+          JSON.stringify({
+            type: 'topicWatch',
+            key: topicKey('machine.metrics', MACHINE),
+            on: true,
+          }),
+        ),
+      )
+      await vi.waitFor(() => expect(samples(fixture.sent).length).toBeGreaterThan(before))
+      // Give any clean-up a sample might have started the time to finish.
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(await fixture.store.read(CLOSED)).not.toBeNull()
+      expect(samples(fixture.sent).at(-1)?.quarantinedBindings).toBe(1)
+    } finally {
+      await fixture.host.close()
+      fixture.cleanup()
+    }
+  })
+
+  it('cleans up with the link down and no watch; the next connect reports readiness without the quarantine', async () => {
+    const fixture = await hostWithClosedBinding(50)
+    try {
+      fixture.host.linkLost()
+      fixture.session.alive = false
+      await vi.waitFor(async () => expect(await fixture.store.read(CLOSED)).toBeNull())
+
+      // Reconnect, still without any topicWatch.
+      fixture.sent.length = 0
+      await fixture.host.bindingSessionIds()
+      fixture.host.connected(undefined, {})
+      const first = samples(fixture.sent)[0]
+      expect(first?.daemonReadiness?.quarantinedBindings).toBe(0)
+      expect(first?.quarantinedBindings).toBe(0)
+      expect(fixture.sent.some((message) => message.type === 'topicPublish')).toBe(false)
+    } finally {
+      await fixture.host.close()
+      fixture.cleanup()
+    }
+  })
+
+  it('arms nothing once closed', async () => {
+    const fixture = await hostWithClosedBinding(50)
+    await fixture.host.close()
+    const probes = fixture.session.probes
+    fixture.session.alive = false
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(fixture.session.probes).toBe(probes)
+    expect(await fixture.store.read(CLOSED)).not.toBeNull()
+    fixture.cleanup()
   })
 })
