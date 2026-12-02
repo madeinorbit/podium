@@ -37,7 +37,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { resolveTrustedProxyHops } from '../../server'
 import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
-import { attachHostDaemon } from '../../test-support/host-daemon'
+import { answerHeldAsSurvivors, attachHostDaemon } from '../../test-support/host-daemon'
 import { seedLegacyKeyCredential } from '../../test-support/legacy-key-credential'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedMessage } from '../../test-support/seed-message'
@@ -888,10 +888,18 @@ describe('after the daemon reconnects (Task 5)', () => {
     return sessionId
   }
 
-  async function reconnect(reg: SessionRegistry): Promise<ControlMessage[]> {
+  /**
+   * The daemon comes back holding no record of its sessions, with the processes of `survivors`
+   * still alive: the server orders those picked up again from its list (POD-7684).
+   */
+  async function reconnect(
+    reg: SessionRegistry,
+    survivors: readonly SessionId[] = [],
+  ): Promise<ControlMessage[]> {
     reg.gateway.detachDaemon(reg.sessionStore.hostMachine!.id)
     const after: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => after.push(m))
+    await answerHeldAsSurvivors(reg, after, survivors)
     return after
   }
 
@@ -906,7 +914,7 @@ describe('after the daemon reconnects (Task 5)', () => {
     const { reg } = await makeRegistry(store)
     const keyed = await liveSession(reg, id)
     const bare = await liveSession(reg, null)
-    const after = await reconnect(reg)
+    const after = await reconnect(reg, [keyed, bare])
 
     const refresh = indexOf(after, 'sessionAccessRefresh', keyed)
     const reattach = indexOf(after, 'reattach', keyed)
@@ -932,7 +940,7 @@ describe('after the daemon reconnects (Task 5)', () => {
     const { reg } = await makeRegistry(store)
     const keyed = await liveSession(reg, id)
     await store.credentials.setStatus(id, 'attention', 'expired')
-    const after = await reconnect(reg)
+    const after = await reconnect(reg, [keyed])
     expect(indexOf(after, 'sessionAccessRefresh', keyed)).toBe(-1)
     expect(JSON.stringify(after)).not.toContain(FAKE_A)
     const refused = (await store.settingsAudit.list(100)).filter(
@@ -958,11 +966,14 @@ describe('after the daemon reconnects (Task 5)', () => {
     })
     try {
       reg.gateway.detachDaemon(store.hostMachine!.id)
+      const frames: ControlMessage[] = []
       await attachHostDaemon(reg, (message) => {
+        frames.push(message)
         if (message.type !== 'sessionAccessRefresh') return
         sent.push(message.sessionId)
         expect(committed).toEqual(sent)
       })
+      await answerHeldAsSurvivors(reg, frames, ids)
     } finally {
       audit.mockRestore()
     }
@@ -971,99 +982,43 @@ describe('after the daemon reconnects (Task 5)', () => {
     expect(added.filter((row) => row.command === 'credentials.deliver')).toHaveLength(ids.length)
   })
 
-  // POD-7574: an exited row's reattach is a passive probe that almost always
-  // fails, so its credential is read and audited only once the daemon binds it.
-  describe('an exited session on a terminal driver', () => {
-    const bindFrame = (sessionId: SessionId) => ({
-      type: 'bind' as const,
-      sessionId,
-      cmd: 'claude',
-      cwd: '/p',
-      agentKind: 'claude-code' as const,
-      geometry: { cols: 80, rows: 24 },
-      // A daemon binds a driver for every profiled agent: this one proves a PTY.
-      driverId: 'generic-pty',
-    })
-
-    async function exitedSessions(count: number) {
-      const store = await openTestStore(':memory:')
-      const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
-      const { reg } = await makeRegistry(store)
-      const host = store.hostMachine!.id
-      const sessionIds: SessionId[] = []
-      for (let n = 0; n < count; n++) {
-        const { sessionId } = await reg.modules.sessions.createSession({
-          agentKind: 'claude-code',
-          cwd: '/p',
-          credentialId: id,
-        })
-        await reg.gateway.routeDaemonFrame(host, bindFrame(sessionId))
-        await reg.gateway.routeDaemonFrame(host, { type: 'agentExit', sessionId, code: 0 })
-        sessionIds.push(sessionId)
-      }
-      const before = (await store.settingsAudit.list(100)).length
-      const audit = async (command: string) =>
-        (await store.settingsAudit.list(100)).slice(before).filter((row) => row.command === command)
-      return { store, id, reg, host, sessionIds, audit }
-    }
-
-    it('is probed without its access, and gets it only when the daemon binds it', async () => {
-      const { id, reg, host, sessionIds, audit } = await exitedSessions(2)
-      const [alive, dead] = sessionIds as [SessionId, SessionId]
-      const after = await reconnect(reg)
-
-      for (const sessionId of [alive, dead]) {
-        expect(indexOf(after, 'reattach', sessionId)).toBeGreaterThanOrEqual(0)
-        expect(indexOf(after, 'sessionAccessRefresh', sessionId)).toBe(-1)
-      }
-      expect(JSON.stringify(after)).not.toContain(FAKE_A)
-      expect(await audit('credentials.deliver')).toHaveLength(0)
-
-      // The dead one answers reattachFailed: nothing is read or recorded for it.
-      // So does another reattach of the live one, before its probe's bind
-      // (review F1): the frame names no attempt, and the debt stands.
-      for (const sessionId of [dead, alive]) {
-        await reg.gateway.routeDaemonFrame(host, {
-          type: 'reattachFailed',
-          sessionId,
-          reason: 'session not found',
-        })
-      }
-      // The live one binds: its access follows, after its audit row.
-      await reg.gateway.routeDaemonFrame(host, bindFrame(alive))
-      expect(indexOf(after, 'sessionAccessRefresh', alive)).toBeGreaterThan(
-        indexOf(after, 'reattach', alive),
-      )
-      expect(after[indexOf(after, 'sessionAccessRefresh', alive)]).toEqual({
-        type: 'sessionAccessRefresh',
-        sessionId: alive,
-        access: {
-          credentialId: id,
-          delivery: { kind: 'env', variable: 'ANTHROPIC_API_KEY', secret: FAKE_A },
-        },
+  // POD-7574 probed an exited row with a reattach and owed its credential to the bind. Since
+  // POD-7684 the server probes nothing: the daemon picks up what survives by itself, and an
+  // exited row is never ordered picked up from the list, so nothing of its credential is read.
+  it('an exited session is neither picked up nor given its access when the daemon returns', async () => {
+    const store = await openTestStore(':memory:')
+    const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
+    const { reg } = await makeRegistry(store)
+    const host = store.hostMachine!.id
+    const exited: SessionId[] = []
+    for (const driverId of ['generic-pty', undefined]) {
+      const { sessionId } = await reg.modules.sessions.createSession({
+        agentKind: 'claude-code',
+        cwd: '/p',
+        credentialId: id,
       })
-      expect(indexOf(after, 'sessionAccessRefresh', dead)).toBe(-1)
-      const delivered = await audit('credentials.deliver')
-      expect(delivered).toHaveLength(1)
-      expect(delivered[0]!.detail).toMatchObject({ sessionId: alive })
-      // Owed once: the next bind sends nothing more.
-      await reg.gateway.routeDaemonFrame(host, bindFrame(alive))
-      expect(after.filter((m) => m.type === 'sessionAccessRefresh')).toHaveLength(1)
-    })
-
-    // Review F8: the credential is judged at the bind, not at the probe.
-    it('is refused at the bind when its credential was revoked after the probe', async () => {
-      const { store, id, reg, host, sessionIds, audit } = await exitedSessions(1)
-      const [alive] = sessionIds as [SessionId]
-      const after = await reconnect(reg)
-      expect(indexOf(after, 'reattach', alive)).toBeGreaterThanOrEqual(0)
-      await store.credentials.setStatus(id, 'revoked')
-      await reg.gateway.routeDaemonFrame(host, bindFrame(alive))
-      expect(after.filter((m) => m.type === 'sessionAccessRefresh')).toHaveLength(0)
-      expect(JSON.stringify(after)).not.toContain(FAKE_A)
-      expect(await audit('credentials.deliver')).toHaveLength(0)
-      expect((await audit('credentials.refuse')).length).toBeGreaterThan(0)
-    })
+      await reg.gateway.routeDaemonFrame(host, {
+        type: 'bind',
+        sessionId,
+        cmd: 'claude',
+        cwd: '/p',
+        agentKind: 'claude-code',
+        geometry: { cols: 80, rows: 24 },
+        ...(driverId ? { driverId } : {}),
+      })
+      await reg.gateway.routeDaemonFrame(host, { type: 'agentExit', sessionId, code: 0 })
+      exited.push(sessionId)
+    }
+    const before = (await store.settingsAudit.list(100)).length
+    const after = await reconnect(reg, exited)
+    for (const sessionId of exited) {
+      expect(indexOf(after, 'reattach', sessionId)).toBe(-1)
+      expect(indexOf(after, 'sessionAccessRefresh', sessionId)).toBe(-1)
+      expect((await store.sessions.getSession(sessionId))?.status).toBe('exited')
+    }
+    expect(JSON.stringify(after)).not.toContain(FAKE_A)
+    const added = (await store.settingsAudit.list(100)).slice(before)
+    expect(added.filter((row) => row.command.startsWith('credentials.'))).toHaveLength(0)
   })
 
   // POD-7591: a refusal for a process that still runs stops it; it does not
@@ -1088,62 +1043,25 @@ describe('after the daemon reconnects (Task 5)', () => {
     const statusOf = async (store: SessionStore, sessionId: SessionId) =>
       (await store.sessions.getSession(sessionId))?.status
 
-    it('a survivor revoked while its daemon was away is stopped when it binds again', async () => {
+    it('a survivor revoked while its daemon was away is stopped as it is picked up again', async () => {
       const store = await openTestStore(':memory:')
       const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
       const { reg } = await makeRegistry(store)
-      const host = store.hostMachine!.id
       const keyed = await liveSession(reg, id)
       await store.credentials.setStatus(id, 'revoked')
-      const after = await reconnect(reg)
-      // The reattach still goes out, so the daemon binds what survives; no secret does.
+      const after = await reconnect(reg, [keyed])
+      // The reattach still goes out, so the daemon binds what survives; no secret does. The
+      // refusal is acted on at once (POD-7684): the stop follows the reattach on the same socket.
       expect(indexOf(after, 'reattach', keyed)).toBeGreaterThanOrEqual(0)
       expect(indexOf(after, 'sessionAccessRefresh', keyed)).toBe(-1)
-      expect(stopRequests(after, keyed)).toHaveLength(0)
-      await reg.gateway.routeDaemonFrame(host, {
-        type: 'bind',
-        sessionId: keyed,
-        cmd: 'claude',
-        cwd: '/p',
-        agentKind: 'claude-code',
-        geometry: { cols: 80, rows: 24 },
-      })
-      // Between turns: it stops now, flagged with the reason, the worktree untouched.
       expect(stopRequests(after, keyed)).toHaveLength(1)
-      expect(await statusOf(store, keyed)).not.toBe('live')
+      expect(after.indexOf(stopRequests(after, keyed)[0]!)).toBeGreaterThan(
+        indexOf(after, 'reattach', keyed),
+      )
+      // Flagged with the reason, the worktree untouched.
+      await vi.waitFor(async () => expect(await statusOf(store, keyed)).not.toBe('live'))
       expect(await flags(store, keyed, 'anthropic.api-key')).toHaveLength(1)
       expect(await refuses(store, keyed)).toHaveLength(1)
-      expect(JSON.stringify(after)).not.toContain(FAKE_A)
-    })
-
-    it('an exited PTY revoked after its probe is stopped at its bind, refused once (review N2)', async () => {
-      const store = await openTestStore(':memory:')
-      const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
-      const { reg } = await makeRegistry(store)
-      const host = store.hostMachine!.id
-      const bindFrame = {
-        type: 'bind' as const,
-        cmd: 'claude',
-        cwd: '/p',
-        agentKind: 'claude-code' as const,
-        geometry: { cols: 80, rows: 24 },
-        driverId: 'generic-pty',
-      }
-      const { sessionId } = await reg.modules.sessions.createSession({
-        agentKind: 'claude-code',
-        cwd: '/p',
-        credentialId: id,
-      })
-      await reg.gateway.routeDaemonFrame(host, { ...bindFrame, sessionId })
-      await reg.gateway.routeDaemonFrame(host, { type: 'agentExit', sessionId, code: 0 })
-      const after = await reconnect(reg)
-      expect(indexOf(after, 'reattach', sessionId)).toBeGreaterThanOrEqual(0)
-      await store.credentials.setStatus(id, 'revoked')
-      await reg.gateway.routeDaemonFrame(host, { ...bindFrame, sessionId })
-      await reg.gateway.routeDaemonFrame(host, { ...bindFrame, sessionId })
-      expect(after.filter((m) => m.type === 'sessionAccessRefresh')).toHaveLength(0)
-      expect(stopRequests(after, sessionId).length).toBeGreaterThanOrEqual(1)
-      expect(await refuses(store, sessionId)).toHaveLength(1)
       expect(JSON.stringify(after)).not.toContain(FAKE_A)
     })
 
@@ -1675,26 +1593,12 @@ describe('after the daemon reconnects (Task 5)', () => {
     })
   })
 
-  // Review F2: an exited row not proven a PTY keeps its refresh first, because
-  // its reattach may be an engine adopt that waits for the credential.
-  it('an exited session bound to no named driver gets its access before its reattach', async () => {
+  it('refuses a credential revoked while the held list yields', async () => {
     const store = await openTestStore(':memory:')
     const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
     const { reg } = await makeRegistry(store)
-    const host = store.hostMachine!.id
-    const sessionId = await liveSession(reg, id)
-    await reg.gateway.routeDaemonFrame(host, { type: 'agentExit', sessionId, code: 0 })
-    const after = await reconnect(reg)
-    const refresh = indexOf(after, 'sessionAccessRefresh', sessionId)
-    expect(refresh).toBeGreaterThanOrEqual(0)
-    expect(refresh).toBeLessThan(indexOf(after, 'reattach', sessionId))
-  })
-
-  it('refuses a credential revoked while the probe loop yields', async () => {
-    const store = await openTestStore(':memory:')
-    const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
-    const { reg } = await makeRegistry(store)
-    for (let i = 0; i < 3; i++) await liveSession(reg, id)
+    const ids: SessionId[] = []
+    for (let i = 0; i < 3; i++) ids.push(await liveSession(reg, id))
     const before = (await store.settingsAudit.list(100)).length
     const after: ControlMessage[] = []
     let now = 0
@@ -1718,6 +1622,7 @@ describe('after the daemon reconnects (Task 5)', () => {
           }, 0)
         }
       })
+      await answerHeldAsSurvivors(reg, after, ids)
       await revoke
     } finally {
       if (timer !== undefined) clearTimeout(timer)

@@ -404,6 +404,8 @@ describe('attach / detach orchestration', () => {
       // No adoption step: POD-318 writes every row under a real machine id from
       // boot, so an attaching daemon has nothing to claim — it becomes reachable.
       'machines.flushQueued',
+      // After the queued frames, so the held list covers every start sent before (POD-7684).
+      'machines.requestSessionsHeld',
       'sessions.onMachineAttached',
     ])
     expect(bus.emit).toHaveBeenCalledWith('machine.connected', { machineId: 'local' })

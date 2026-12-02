@@ -25,9 +25,9 @@
  * `confirmRetirement: false` and answers (or does not) itself.
  */
 
-import { firstAdminMemberId, type MachineId } from '@podium/model'
+import { firstAdminMemberId, type MachineId, type SessionId } from '@podium/model'
 import { CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS } from '@podium/protocol'
-import { CAP_MACHINE_SESSIONS_HELD_V1 } from '@podium/protocol/daemon'
+import { CAP_MACHINE_SESSIONS_HELD_V1, type ControlMessage } from '@podium/protocol/daemon'
 import { type DaemonLink, IN_PROCESS_DAEMON_LINK } from '../gateway/daemon-link-kind'
 import type { ControlSend, DaemonControlPeer } from '../gateway/daemon-ports'
 import type { SessionRegistry } from '../relay'
@@ -104,4 +104,32 @@ export function confirmingRetirement(
   return typeof transport === 'function'
     ? answering
     : { send: answering, sendInput: (input) => transport.sendInput(input) }
+}
+
+/**
+ * ANSWER THE SERVER'S HELD-SESSIONS REQUEST (POD-7684) as a daemon that keeps no record of what
+ * it runs: it holds no session, and the labels of `survivors` are alive on the machine. The
+ * server then orders each of those that is running picked up again (its credential first, then
+ * a `reattach`), and ends any other running row as lost. `frames` are what the fake daemon
+ * received since it attached; the last held-sessions request among them is answered.
+ */
+export async function answerHeldAsSurvivors(
+  registry: SessionRegistry,
+  frames: readonly ControlMessage[],
+  survivors: readonly SessionId[],
+): Promise<void> {
+  const request = frames.findLast((frame) => frame.type === 'machineSessionsHeldRequest')
+  if (request?.type !== 'machineSessionsHeldRequest') throw new Error('no held-sessions request')
+  const labels: string[] = []
+  for (const sessionId of survivors) {
+    const row = await registry.sessionStore.sessions.loadSession(sessionId)
+    if (!row) throw new Error(`no session row for ${sessionId}`)
+    labels.push(row.durableLabel)
+  }
+  await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
+    type: 'machineSessionsHeld',
+    requestId: request.requestId,
+    sessions: [],
+    otherDurableLabels: labels,
+  })
 }

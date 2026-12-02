@@ -19,7 +19,7 @@ import { failureNoticeId, spawnPromptMessageId } from '../../message-ids'
 import { SessionRegistry } from '../../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
-import { attachHostDaemon } from '../../test-support/host-daemon'
+import { answerHeldAsSurvivors, attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
 
 const registries: SessionRegistry[] = []
@@ -203,6 +203,7 @@ describe('resolved runtime driver projection', () => {
     reg.gateway.detachDaemon(reg.sessionStore.hostMachine!.id)
     daemon.length = 0
     await attachHostDaemon(reg, (message) => daemon.push(message))
+    await answerHeldAsSurvivors(reg, daemon, [sessionId])
 
     const reattach = daemon.find(
       (message): message is Extract<ControlMessage, { type: 'reattach' }> =>
@@ -289,6 +290,7 @@ describe('Claude SDK continuity projection', () => {
           result: { ok: true, retirement: 'confirmed' },
         })
     })
+    await answerHeldAsSurvivors(reloaded, daemon, [sessionId])
     const reattach = daemon.find(
       (message): message is Extract<ControlMessage, { type: 'reattach' }> =>
         message.type === 'reattach' && message.sessionId === sessionId,
@@ -334,6 +336,7 @@ describe('legacy selected-driver lifecycle compatibility', () => {
     registries.push(reloaded)
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reloaded, (message) => daemon.push(message))
+    await answerHeldAsSurvivors(reloaded, daemon, [sessionId])
     expect(
       daemon.find((message) => message.type === 'reattach' && message.sessionId === sessionId),
     ).toMatchObject({ requestedDriverId: 'opencode-server' })
@@ -442,6 +445,7 @@ describe('legacy selected-driver lifecycle compatibility', () => {
     registries.push(reloaded)
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reloaded, (message) => daemon.push(message))
+    await answerHeldAsSurvivors(reloaded, daemon, [sessionId])
     expect(
       daemon.find((message) => message.type === 'reattach' && message.sessionId === sessionId),
     ).not.toHaveProperty('requestedDriverId')
@@ -628,7 +632,8 @@ describe('driver admission recovery diagnosis', () => {
     const reloaded = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     registries.push(reloaded)
     const daemon: ControlMessage[] = []
-    await reloaded.gateway.attachDaemon(store.hostMachine!.id, (message) => daemon.push(message))
+    await attachHostDaemon(reloaded, (message) => daemon.push(message))
+    await answerHeldAsSurvivors(reloaded, daemon, [sessionId])
     const reattach = daemon.find(
       (message) => message.type === 'reattach' && message.sessionId === sessionId,
     )
