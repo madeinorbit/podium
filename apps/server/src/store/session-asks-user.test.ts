@@ -204,7 +204,7 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
     )
   }
 
-  async function runtime(id: string, turnState: AgentRuntimeState | undefined): Promise<void> {
+  async function runtime(id: string): Promise<void> {
     await pinned('runtime checkpoint upsert', () =>
       store.events.saveRuntimeEventCheckpoint({
         sessionId: asSessionId(id),
@@ -213,7 +213,6 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
         turnEpoch: 1,
         closedTurnEpoch: null,
         updatedAt: at(-1),
-        ...(turnState ? { turnState } : {}),
       }),
     )
   }
@@ -275,27 +274,24 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
     }
   })
 
-  it('follows the observation checkpoint over the row, and the row again once it is cleared', async () => {
+  it("follows the row alone: neither checkpoint's turn state overrides it (POD-7682)", async () => {
     const id = 's-checkpoint'
     await upsert(id, { agentState: state('needs_user') })
     await follows(id, true)
     await checkpoint(id, state('working'))
+    await follows(id, true)
+    await runtime(id)
+    await follows(id, true)
+    await upsert(id, { agentState: state('working') })
     await follows(id, false)
     await checkpoint(id, state('idle', 'question'))
-    await follows(id, true)
-    // The checkpoint keeps overriding a row that changes under it.
-    await upsert(id, { agentState: state('working') })
-    await follows(id, true)
-    await checkpoint(id, state('idle', 'done'))
     await follows(id, false)
-    await upsert(id, { agentState: state('errored') })
-    await follows(id, false)
-    // Deleting the lease: the row answers again.
+    await upsert(id, { agentState: state('idle', 'question') })
+    await follows(id, true)
+    // Deleting the lease or rebinding it leaves the row's answer.
     await store.observationCheckpoints.purge(asSessionId(id))
     await follows(id, true)
     await checkpoint(id, state('working'))
-    await follows(id, false)
-    // A rebind drops the checkpoint's state: the row answers again.
     const rebound = await store.observationCheckpoints.rebindExact({
       sessionId: asSessionId(id),
       provider: 'codex',
@@ -305,26 +301,6 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
       nextProviderSessionId: `thread-${id}-next`,
     })
     expect(rebound).toMatchObject({ kind: 'accepted' })
-    await follows(id, true)
-  })
-
-  it('follows the runtime turn state over the checkpoint and the row', async () => {
-    const id = 's-runtime'
-    await upsert(id, { agentState: state('needs_user') })
-    await checkpoint(id, state('errored'))
-    await follows(id, true)
-    await runtime(id, state('working'))
-    await follows(id, false)
-    await runtime(id, state('idle', 'approval'))
-    await follows(id, true)
-    await upsert(id, { agentState: state('working') })
-    await checkpoint(id, state('working'))
-    await follows(id, true)
-    await runtime(id, state('idle', 'done'))
-    await follows(id, false)
-    // No runtime turn state: the checkpoint answers again.
-    await checkpoint(id, state('needs_user'))
-    await runtime(id, undefined)
     await follows(id, true)
   })
 
@@ -384,7 +360,7 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
     await pinned('offer delete', () => store.sessions.clearOffer(fixtureWriteScope(), id))
     await follows(id, false)
     await checkpoint(id, state('needs_user'))
-    await follows(id, true)
+    await follows(id, false)
     await pinned('observation checkpoint delete', () => store.observationCheckpoints.purge(id))
     await follows(id, false)
     for (const size of [5, 200]) {
@@ -410,7 +386,7 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
       store.transact(async () => {
         await upsert(id, { agentState: state('needs_user') })
         expect(await column(id)).toBe(1)
-        await runtime(id, state('working'))
+        await upsert(id, { agentState: state('working') })
         expect(await column(id)).toBe(0)
         throw new Error('roll back asking inputs')
       }),
@@ -491,29 +467,29 @@ describe.runIf(testStoreEngine() === 'pg')('asks_user maintenance on Postgres (P
       })
       const sessions = (from: number, to: number) =>
         Array.from({ length: to - from }, (_, n) => session(`estimate-${from + n}`))
-      const leases = async (from: number, to: number) => {
+      // Since POD-7682 the offers are the one satellite the flag reads.
+      const offers = async (from: number, to: number) => {
         for (let n = from; n < to; n++)
-          await store.observationCheckpoints.advanceGeneration(
-            asSessionId(`estimate-${n}`),
-            'codex',
-            null,
-          )
+          await store.sessions.setOffer(fixtureWriteScope(), asSessionId(`estimate-${n}`), {
+            message: 'Ready',
+            actions: [],
+            createdAt: at(-30),
+          })
       }
       await store.sessions.upsertSessions(fixtureWriteScope(), sessions(0, 304))
-      await leases(0, 304)
+      await offers(0, 304)
       // Statistics that call both tables nearly empty while they hold 304 rows each, as they
       // stay through a transaction that grew them: no ANALYZE sees uncommitted rows, and a
       // plan made early keeps its estimates (POD-7587). Four rows over a thousand pages put
       // the planner's estimate for the tables' present size at about one row. No
       // autovacuum may correct them before the statement is planned.
-      for (const table of ['sessions', 'session_observation_checkpoints'])
+      for (const table of ['sessions', 'offers'])
         await raw.run(sql.raw(`ALTER TABLE ${table} SET (autovacuum_enabled = false)`))
       await raw.run(
-        sql`UPDATE pg_class SET reltuples = 4, relpages = 1000 WHERE oid IN ('sessions'::regclass, 'session_observation_checkpoints'::regclass)`,
+        sql`UPDATE pg_class SET reltuples = 4, relpages = 1000 WHERE oid IN ('sessions'::regclass, 'offers'::regclass)`,
       )
 
-      // A satellite write: one session's checkpoint saved over its lease, as `save` writes
-      // it. The store's drizzle is typed as SQLite's; on this engine it builds Postgres writes.
+      // A satellite write: one session's offer renewed, as `setOffer` writes it. The store's drizzle is typed as SQLite's; on this engine it builds Postgres writes.
       const { queries } = store as unknown as { queries: LegacyWorkspaceQueries }
       const pg = queries.rootDb as unknown as {
         update(table: unknown): {
@@ -522,18 +498,15 @@ describe.runIf(testStoreEngine() === 'pg')('asks_user maintenance on Postgres (P
           }
         }
       }
-      const checkpoints = pgSchema.sessionObservationCheckpoints
+      const offerTable = pgSchema.offers
       const write = captureWrite(
         pg
-          .update(checkpoints)
-          .set({
-            checkpointJson: JSON.stringify({ schemaVersion: 1, turnState: state('needs_user') }),
-            updatedAt: at(0),
-          })
+          .update(offerTable)
+          .set({ message: 'Ready again', createdAt: at(0) })
           .where(
             and(
-              eq(checkpoints.workspaceId, SELF_HOSTED_WORKSPACE_ID),
-              eq(checkpoints.sessionId, asSessionId('estimate-7')),
+              eq(offerTable.workspaceId, SELF_HOSTED_WORKSPACE_ID),
+              eq(offerTable.sessionId, asSessionId('estimate-7')),
             ),
           ),
       )
@@ -573,7 +546,7 @@ describe.runIf(testStoreEngine() === 'pg')('asks_user maintenance on Postgres (P
         .filter((node) => (node['Actual Loops'] ?? 0) > 2 && !readsCte(node))
         .map((node) => `${node['Node Type']} x${node['Actual Loops']}`)
       expect(repeated).toEqual([])
-      // The write applied, and the flag follows the checkpoint's turn state.
+      // The write applied, and the flag follows the renewed offer.
       expect(await column(store, 'estimate-7')).toBe(1)
     } finally {
       await store.close()

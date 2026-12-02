@@ -1,8 +1,10 @@
 /**
  * The asks_user derivation and the SQLite triggers that maintain it (POD-7123).
  *
- * The shipping SQLite schema is frozen in 20261117220206_session-asks-user and its
- * workspace rebuild, 20261118101338_workspace-keys. This declaration renders that
+ * The shipping SQLite schema is frozen in 20261117220206_session-asks-user, its
+ * workspace rebuild, 20261118101338_workspace-keys, and the agent-state rewrite
+ * 20261202022625_session-asks-user-row-only (POD-7682: the session row holds the one agent state the
+ * daemon reported, so no checkpoint overrides it). This declaration renders that
  * complete view and trigger set; the census compares it with the installed schema.
  * Postgres uses the same inputs and expression in captureWrite, without triggers.
  */
@@ -22,20 +24,6 @@ export const ASKING_INPUTS = [
     trigger: 'offers',
     sessionKey: 'session_id',
     columns: ['session_id', 'created_at'],
-    delete: true,
-  },
-  {
-    table: 'runtime_event_checkpoints',
-    trigger: 'runtime',
-    sessionKey: 'session_id',
-    columns: ['session_id', 'turn_state_json'],
-    delete: true,
-  },
-  {
-    table: 'session_observation_checkpoints',
-    trigger: 'checkpoint',
-    sessionKey: 'session_id',
-    columns: ['session_id', 'checkpoint_json'],
     delete: true,
   },
 ] as const
@@ -67,11 +55,12 @@ export const askingRef =
     `${alias}.${q(column)}`
 
 /**
- * The migration's view, over a session relation and its three satellite relations.
+ * The migration's view, over a session relation and its offers.
  * On Postgres a written satellite is its post-write image (RETURNING overlaid on the
  * statement snapshot), and a session write supplies its proposed column values.
- * JSON objects alone override the next source; SQL NULL, JSON null and scalars fall
- * through. An empty offer timestamp is never an offer in the published record.
+ * The agent state is the row's own when it is a JSON object (SQL NULL, JSON null and
+ * scalars read as none). An empty offer timestamp is never an offer in the published
+ * record.
  */
 export function askingSelect(
   d: RuleSqlDialect,
@@ -93,13 +82,7 @@ export function askingSelect(
         EXISTS (SELECT 1 FROM ${relation('offers')} AS o
           WHERE ${same('o')} AND o.created_at <> ${d.timestampFloor}
             AND (${row('last_input_at')} IS NULL OR NOT (${row('last_input_at')} > o.created_at))) AS offered,
-        coalesce(
-          (SELECT ${d.jsonObject('rt.turn_state_json')}
-            FROM ${relation('runtime_event_checkpoints')} AS rt WHERE ${same('rt')}),
-          (SELECT ${d.jsonObjectMember('oc.checkpoint_json', 'turnState')}
-            FROM ${relation('session_observation_checkpoints')} AS oc WHERE ${same('oc')}),
-          ${d.jsonObject(row('agent_state_json'))}
-        ) AS agent_state
+        ${d.jsonObject(row('agent_state_json'))} AS agent_state
       FROM `)}${from}${sql.raw(d.name === 'pg' ? ') AS __asks_state' : ')')}`
 }
 

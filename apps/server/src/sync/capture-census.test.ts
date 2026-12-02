@@ -242,13 +242,9 @@ describe('the write census (design 2.5)', () => {
       () => db.delete(t.offers).where(eq(t.offers.sessionId, sql.placeholder('id') as never)),
       () =>
         db
-          .update(t.runtimeEventCheckpoints)
-          .set({ turnStateJson: null })
-          .where(eq(t.runtimeEventCheckpoints.sessionId, sql.placeholder('id') as never)),
-      () =>
-        db
-          .delete(t.sessionObservationCheckpoints)
-          .where(eq(t.sessionObservationCheckpoints.sessionId, sql.placeholder('id') as never)),
+          .update(t.offers)
+          .set({ createdAt: '2026-11-17T00:00:00.000Z' })
+          .where(eq(t.offers.sessionId, sql.placeholder('id') as never)),
     ]
     for (const write of writes) {
       const plain = write().toSQL().sql
