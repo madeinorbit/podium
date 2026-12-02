@@ -338,7 +338,7 @@ describe('isolated restart notification-storm acceptance', () => {
           // The daemon survived: its observer resends the snapshot it holds, exactly.
           await deliverBootstrap(kind, {
             ...frozen(generation),
-            providerCursor: held.providerCursor,
+            providerCursor: held.providerCursor ?? frozen(generation).providerCursor,
             providerAt: held.providerAt,
             providerTurnId: held.providerTurnId,
             providerPromptId: held.providerPromptId,
