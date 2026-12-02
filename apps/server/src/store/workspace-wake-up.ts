@@ -12,14 +12,17 @@
  *   store calls it, and nobody names the transport.
  * - {@link WorkspaceWakeUps.subscribe} registers a callback for one workspace.
  *
- * TWO TRANSPORTS, chosen by the store's engine when the database opens (`StoreDatabase`):
+ * THE TRANSPORTS, chosen by the store's engine when the database opens (`StoreDatabase`):
  *
- * - SQLite is one process: {@link inProcessWakeUpTransport}, an event in the same process.
  * - Postgres may be many processes: `pgWakeUpTransport` (`workspace-wake-up-pg.ts`),
  *   `LISTEN` on one dedicated connection per process and `NOTIFY` sent after the commit as
  *   its own statement, never inside a write transaction.
+ * - A SQLite file may have several writers too (POD-7704): `localWakeUpTransport`
+ *   (`workspace-wake-up-local.ts`), a local socket the booting store serves and every other
+ *   writer connects to, which behaves as the Postgres one does.
+ * - An in-memory SQLite store (tests) has one connection: {@link inProcessWakeUpTransport}.
  *
- * THE POLL, in both: while a workspace has subscribers this process reads its feed head
+ * THE POLL, in each: while a workspace has subscribers this process reads its feed head
  * every {@link DEFAULT_WAKE_UP_POLL_MS} with ONE batched read for all of them
  * (`wake-up-reads.ts`), and wakes the subscribers of each head that moved. The transport
  * asks for one more poll whenever its listener (re)connects, because notifications sent
@@ -139,7 +142,7 @@ export interface WorkspaceWakeUps {
  * anything sent is received, so the hub polls once to cover what was sent before.
  */
 export interface WakeUpTransport {
-  readonly kind: 'in-process' | 'postgres'
+  readonly kind: 'in-process' | 'postgres' | 'local-socket'
   listen(receive: (key: WakeUpKey, signal: WakeUpSignal) => void, onReady: () => void): void
   /**
    * Send one `signal` per key ({@link WakeUpKey}). Keys are distinct. Rejects when the signals
