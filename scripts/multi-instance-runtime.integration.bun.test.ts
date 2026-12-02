@@ -809,7 +809,9 @@ describe('multi-instance runtime isolation', () => {
     } finally {
       rejected.close()
     }
-  })
+    // A source CLI boot alone takes about 4.8 s on an agent VM, at Bun's 5 s default; runCli
+    // itself allows 20 s.
+  }, 30_000)
 
   it('boots a healthy source CLI server and exits zero on graceful shutdown', async () => {
     const spec = makeSpec('blue', 'healthy-source-boot')
