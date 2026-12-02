@@ -17,6 +17,7 @@ const mockedModules = [
   '../modules/effects/published-input',
   '../modules/issue-events/feed',
   '../modules/message-feed/feed',
+  './kind-salts',
 ]
 
 afterEach(() => {
@@ -44,6 +45,7 @@ async function tokens(
     confirmedPerSession?: number
     noIssueWhere?: Where
     generations?: { kind: string; generation: number }[]
+    salts?: Record<string, string>
   } = {},
 ) {
   vi.resetModules()
@@ -136,6 +138,9 @@ async function tokens(
     ...(await original<typeof import('../modules/message-feed/feed')>()),
     CONFIRMED_PER_SESSION: options.confirmedPerSession ?? 20,
   }))
+  if (options.salts !== undefined) {
+    vi.doMock('./kind-salts', () => ({ KIND_SALTS: options.salts }))
+  } else vi.doUnmock('./kind-salts')
   const { readKindTokens } = await import('./kind-tokens')
   const sync = {
     readKindGenerations: async () => options.generations ?? [],
@@ -220,6 +225,14 @@ describe('record kind code inputs', () => {
     expect(changedKinds(await tokens({ handoff: false }), await tokens({ handoff: true }))).toEqual(
       ['session'],
     )
+  })
+
+  // POD-7682: a device that saved its session records before the agent state moved to the row
+  // holds the old token, sees the new one and reloads its session records once.
+  it('changes only session with the salt of the row-only agent state', async () => {
+    const { KIND_SALTS } = await import('./kind-salts')
+    const { session: _session, ...before } = KIND_SALTS
+    expect(changedKinds(await tokens({ salts: before }), await tokens())).toEqual(['session'])
   })
 
   it('changes only session when a declared driver family changes', async () => {

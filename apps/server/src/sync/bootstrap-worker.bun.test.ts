@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { gunzipSync, zstdDecompressSync } from 'node:zlib'
 import { HttpBootstrapSource, HttpDeltaSource } from '@podium/client-core/sync-stream'
-import { asIssueId, asMachineId, asUserId, issueEventRowId } from '@podium/model'
+import { asIssueId, asMachineId, asSessionId, asUserId, issueEventRowId } from '@podium/model'
 import { InMemoryReplicaStore, Replica } from '@podium/sync/replica'
 import { sql } from 'drizzle-orm'
 import { Hono } from 'hono'
@@ -609,6 +609,119 @@ it(
   },
   PG ? 300_000 : 60_000,
 )
+
+// POD-7682: the session record reads its agent state from the row alone. A device that saved
+// its session records before the upgrade may hold the checkpoint's merged state (working, on
+// an idle session) under the old session token. The new server's token differs (its salt), so
+// the device reloads its session records once and shows the row's state.
+it('a device holding a session record from before the row-only agent state gets the row value', async () => {
+  const f = await fixture()
+  try {
+    const sessionId = asSessionId('kept-idle')
+    const idle = { phase: 'idle', since: '2026-12-01T00:00:00.000Z', nativeSubagentCount: 0 }
+    await f.store.sessions.upsertSession(fixtureWriteScope(), {
+      id: sessionId,
+      ownerUserId: principal.user,
+      agentKind: 'claude-code',
+      cwd: '/r',
+      title: 'Kept idle',
+      name: null,
+      originKind: 'spawn',
+      conversationId: null,
+      resumeKind: null,
+      resumeValue: null,
+      status: 'live',
+      exitCode: null,
+      durableLabel: `podium-${sessionId}`,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      lastActiveAt: '2026-12-01T00:00:00.000Z',
+      lastOutputAt: null,
+      lastInputAt: null,
+      lastResumedAt: null,
+      archived: false,
+      workState: null,
+      machineId: f.store.hostMachine!.id,
+      headless: false,
+      issueId: null,
+      stoppedAt: null,
+      spawnedBy: null,
+      agentState: idle,
+    } as never)
+    await f.moveHead()
+    const deps = {
+      origin: 'https://example.test',
+      streamingFetch: {
+        fetch: async (url: string, init: RequestInit) => {
+          const headers = new Headers(init.headers)
+          headers.set('accept-encoding', 'identity')
+          return await f.app.fetch(new Request(url, { ...init, headers }))
+        },
+      },
+    }
+    const device = new InMemoryReplicaStore()
+    const replicaOver = () => {
+      const bootstraps = new HttpBootstrapSource(deps)
+      const deltas = new HttpDeltaSource(deps)
+      return new Replica({
+        store: device.cache,
+        unitOfWork: device.unitOfWork,
+        authority: {
+          bootstrap: bootstraps.bootstrap.bind(bootstraps),
+          changesRange: deltas.changesRange.bind(deltas),
+        },
+      })
+    }
+    const agentState = () =>
+      (device.cache.read('session', sessionId)?.value as { agentState?: unknown } | undefined)
+        ?.agentState
+    const first = replicaOver()
+    first.connect()
+    await first.settled()
+    first.transportDisconnected()
+    expect(agentState()).toMatchObject({ phase: 'idle' })
+    const current = device.cache.readKindTokens()!
+    // The session token the old release published: the same schema and code inputs, without
+    // the salt of the row-only agent state.
+    const { KIND_SALTS } = await import('./kind-salts')
+    const { kindDigestWithSalts } = await import('./kind-tokens')
+    const { session: _salt, ...oldSalts } = KIND_SALTS
+    const oldToken = `${kindDigestWithSalts('session', oldSalts)}:${current.session!.split(':')[1]}`
+    expect(oldToken).not.toBe(current.session)
+
+    // The saved copy as the old release left it, in one write: the record carrying the merged
+    // state the old server published, under the old session token, at the same cursor.
+    const saved = device.cache.read('session', sessionId)!
+    device.cache.applyAtomic({
+      operations: [
+        {
+          kind: 'upsert',
+          entity: 'session',
+          entityId: sessionId,
+          value: {
+            ...(saved.value as object),
+            agentState: { phase: 'working', since: idle.since, nativeSubagentCount: 0 },
+          },
+          provenance: saved.provenance,
+          asOf: saved.asOf ?? saved.provenance.seq,
+          force: true,
+        },
+      ],
+      cursor: device.cache.readCursor()!,
+      kindTokens: { ...current, session: oldToken },
+    })
+    expect(agentState()).toMatchObject({ phase: 'working' })
+
+    // The upgraded server: no row changed, but the session token did, so the device reloads.
+    const upgraded = replicaOver()
+    upgraded.connect()
+    await upgraded.settled()
+    expect(agentState()).toMatchObject({ phase: 'idle' })
+    expect(device.cache.readKindTokens()?.session).toBe(current.session)
+    upgraded.transportDisconnected()
+  } finally {
+    await f.close()
+  }
+})
 
 describe('snapshot delta producer', () => {
   const deltaPrincipal = (user: string) => ({ ...DEVICE_GRADE_PRINCIPAL, user: asUserId(user) })

@@ -9,8 +9,8 @@ import {
   instancePreferencesRecordOf,
   MAX_AGENT_PROFILE_CANDIDATES,
   RECORDS,
-  type Where,
   recordOf,
+  type Where,
   WorkflowStep,
   WorkflowStepEvidence,
 } from '@podium/model'
@@ -33,6 +33,7 @@ import {
 import { FEED_WINDOW } from '../modules/issue-events/feed'
 import { CONFIRMED_PER_SESSION } from '../modules/message-feed/feed'
 import { OOM_ATTRIBUTION_WINDOW_MS } from '../modules/sessions/session-record'
+import { KIND_SALTS } from './kind-salts'
 import { DATABASE_ONLY_BUILDERS } from './record-builders'
 
 // Code constants that influence a record's value or membership automatically
@@ -85,15 +86,8 @@ const codeInputs: Partial<Record<MetadataEntityKind, unknown>> = {
   message: { confirmedPerSession: CONFIRMED_PER_SESSION },
 }
 
-// Change the salt when a kind's published meaning changes in a way neither
-// its schema nor the code inputs above describe (for example a projection
-// algorithm). A data migration that rewrites a kind instead increments its
-// generation in the same migration, in every provisioned workspace (POD-6959
-// design 2.7; `kindGenerationBump` writes it for a list of kinds):
-// INSERT INTO sync_kind (workspace_id, kind, generation)
-// SELECT workspace_id, 'example', 1 FROM sync_feed WHERE true
-// ON CONFLICT (workspace_id, kind) DO UPDATE SET generation = sync_kind.generation + 1;
-const salts: Partial<Record<MetadataEntityKind, string>> = {}
+// A kind's published meaning changed in code, and a data migration's generation bump: both
+// in `kind-salts.ts`.
 
 // The scoped feed has its own schema for some kinds. Other kinds use the
 // opaque arm of the feed envelope and publish the value from MetadataChange.
@@ -130,7 +124,11 @@ function canonical(value: unknown): unknown {
   return value
 }
 
-function digestFor(kind: MetadataEntityKind, input: unknown = codeInputs[kind]): string {
+function digestFor(
+  kind: MetadataEntityKind,
+  input: unknown = codeInputs[kind],
+  salts: Partial<Record<MetadataEntityKind, string>> = KIND_SALTS,
+): string {
   const schema = schemas.get(kind)
   if (!schema) throw new Error(`No wire schema for sync kind ${kind}`)
   const salt = salts[kind] ?? ''
@@ -144,6 +142,18 @@ function digestFor(kind: MetadataEntityKind, input: unknown = codeInputs[kind]):
   )
 }
 const digests = kinds.map((kind) => digestFor(kind))
+
+/**
+ * A record kind's token digest under other salts: what a release with those salts published
+ * for this release's schema and code inputs. Tests use it to stand in for a device that saved
+ * the kind before a salt changed. Not the effect kind, whose input is the served executor set.
+ */
+export function kindDigestWithSalts(
+  kind: Exclude<MetadataEntityKind, 'effect'>,
+  salts: Partial<Record<MetadataEntityKind, string>>,
+): string {
+  return digestFor(kind, codeInputs[kind], salts)
+}
 
 export async function readKindTokens(
   sync: SyncRepository,
