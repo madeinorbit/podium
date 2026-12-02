@@ -9,8 +9,8 @@ import {
   CAP_CONVERSATION_PREPARE,
   CAP_CREDENTIAL_IDENTITY_GUARD,
   CAP_DAEMON_GEOMETRY_APPLIED,
-  CAP_DESKTOP_V1,
   CAP_DESKTOP_STREAM_V1,
+  CAP_DESKTOP_V1,
   CAP_HARNESS_HOMES,
   CAP_HARNESS_HOMES_GROK,
   CAP_HARNESS_HOMES_OPENCODE,
@@ -1455,7 +1455,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     get state() {
       return state
     },
-    get serverUrl() { return activeServerUrl },
+    get serverUrl() {
+      return activeServerUrl
+    },
     start() {
       if (!started) {
         started = true

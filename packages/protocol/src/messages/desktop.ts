@@ -39,12 +39,15 @@ export const CAP_DESKTOP_V1 = 'desktop.v1'
 export const CAP_DESKTOP_STREAM_V1 = 'desktop.stream.v1'
 
 /** Fixed worker resources; no arbitrary URL, file path or administration API. */
-export const DesktopStreamPath = z.string().max(4096).refine((path) => {
-  if (!/^\/[A-Za-z0-9_./-]*$/.test(path) || path.includes('//')) return false
-  if (path.split('/').some((part) => part === '.' || part === '..')) return false
-  if (path === '/' || path === '/api/status' || path === '/api/health') return true
-  return !path.startsWith('/api/') && /\.(js|css|json|wasm|png|svg|ico|woff2|txt)$/.test(path)
-}, 'Invalid desktop stream resource')
+export const DesktopStreamPath = z
+  .string()
+  .max(4096)
+  .refine((path) => {
+    if (!/^\/[A-Za-z0-9_./-]*$/.test(path) || path.includes('//')) return false
+    if (path.split('/').some((part) => part === '.' || part === '..')) return false
+    if (path === '/' || path === '/api/status' || path === '/api/health') return true
+    return !path.startsWith('/api/') && /\.(js|css|json|wasm|png|svg|ico|woff2|txt)$/.test(path)
+  }, 'Invalid desktop stream resource')
 
 export const DESKTOP_LIMITS = {
   /** Longest `type` text in one action. */
@@ -169,7 +172,10 @@ export const DesktopAction = z.discriminatedUnion('kind', [
   // allowlists below. In particular a browser cannot choose a relay URL.
   z.object({ kind: z.literal('stream-http'), path: DesktopStreamPath }),
   z.object({ kind: z.literal('stream-connect'), ticket: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }),
-  z.object({ kind: z.literal('stream-disconnect'), ticket: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }),
+  z.object({
+    kind: z.literal('stream-disconnect'),
+    ticket: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  }),
   /** The person's: take over (their input goes to the desktop, the agent's is refused) or hand back. */
   z.object({ kind: z.literal('takeover'), on: z.boolean() }),
   /** The person's input while they have taken over. */
@@ -225,11 +231,13 @@ export const DesktopActionResult = z.object({
   pid: z.number().int().optional(),
   log: z.string().max(4_096).optional(),
   /** Finite worker asset, outside the topic's lossy picture budget. */
-  stream: z.object({
-    status: z.number().int().min(200).max(599),
-    contentType: z.string().max(256),
-    body: z.string().max(3 * 1024 * 1024),
-  }).optional(),
+  stream: z
+    .object({
+      status: z.number().int().min(200).max(599),
+      contentType: z.string().max(256),
+      body: z.string().max(3 * 1024 * 1024),
+    })
+    .optional(),
 })
 export type DesktopActionResult = z.infer<typeof DesktopActionResult>
 

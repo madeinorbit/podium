@@ -92,16 +92,23 @@ export class DesktopService {
   }
 
   /** Used by each HTTP/media connection and periodically for held sockets. */
-  async authorizeStream(sessionId: SessionId, mayDrive: (id: SessionId) => Promise<boolean>): Promise<DesktopLiveSession> {
+  async authorizeStream(
+    sessionId: SessionId,
+    mayDrive: (id: SessionId) => Promise<boolean>,
+  ): Promise<DesktopLiveSession> {
     if (!(await mayDrive(sessionId))) throw new DesktopRefusal('not-found', 'unknown session')
     const session = await this.gate(sessionId)
-    if (!this.deps.supportsStream?.(session.machineId)) throw new DesktopRefusal('invalid', 'Update this machine to use enhanced streaming.')
+    if (!this.deps.supportsStream?.(session.machineId))
+      throw new DesktopRefusal('invalid', 'Update this machine to use enhanced streaming.')
     return session
   }
 
   async stream(
     sessionId: SessionId,
-    action: Extract<DesktopAction, { kind: 'stream-http' | 'stream-connect' | 'stream-disconnect' }>,
+    action: Extract<
+      DesktopAction,
+      { kind: 'stream-http' | 'stream-connect' | 'stream-disconnect' }
+    >,
     mayDrive: (id: SessionId) => Promise<boolean>,
   ): Promise<DesktopActionResult> {
     return await this.deps.run(await this.authorizeStream(sessionId, mayDrive), action)

@@ -46,8 +46,8 @@ import type {
 } from '@podium/protocol'
 import {
   CAP_CHECKOUT_CHANGED_V1,
-  CAP_DESKTOP_V1,
   CAP_DESKTOP_STREAM_V1,
+  CAP_DESKTOP_V1,
   CAP_MACHINE_PROCESSES_V1,
   CAP_TOPICS_V1,
   type DesktopTopicPublish,

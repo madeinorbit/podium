@@ -1214,7 +1214,8 @@ export async function createDaemonHostRuntime(args: {
     send,
     streamEndpoint: () => {
       const endpoint = new URL('/desktop-stream/attach', args.serverUrl?.() ?? opts.serverUrl)
-      endpoint.protocol = endpoint.protocol === 'https:' || endpoint.protocol === 'wss:' ? 'wss:' : 'ws:'
+      endpoint.protocol =
+        endpoint.protocol === 'https:' || endpoint.protocol === 'wss:' ? 'wss:' : 'ws:'
       if (opts.workspaceId) endpoint.searchParams.set('workspace', opts.workspaceId)
       return endpoint.toString()
     },

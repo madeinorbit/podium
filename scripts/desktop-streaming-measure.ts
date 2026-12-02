@@ -4,7 +4,7 @@
  * synthetic HTTP viewer preserves the current newest-picture fetch contract.
  * Run through remote-lane; never on the machine serving a live Podium backend.
  */
-import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from '@playwright/test'
@@ -55,20 +55,29 @@ const server = Bun.serve({
       if (native.upgrade(request)) return
       return new Response('upgrade required', { status: 426 })
     }
-    if (path === '/source') return new Response(source, { headers: { 'content-type': 'text/html' } })
+    if (path === '/source')
+      return new Response(source, { headers: { 'content-type': 'text/html' } })
     if (path === '/frame') {
       const body = JSON.stringify(newest ?? null)
       if (measuring) viewerBytes += Buffer.byteLength(body)
       return new Response(body, { headers: { 'content-type': 'application/json' } })
     }
     if (path === '/input') {
-      await manager.handle(sessionId, { kind: 'input', events: [{ type: 'button', x: 600, y: 400, button: 1, down: true }, { type: 'button', x: 600, y: 400, button: 1, down: false }] })
+      await manager.handle(sessionId, {
+        kind: 'input',
+        events: [
+          { type: 'button', x: 600, y: 400, button: 1, down: true },
+          { type: 'button', x: 600, y: 400, button: 1, down: false },
+        ],
+      })
       return new Response('ok')
     }
     return new Response(viewer, { headers: { 'content-type': 'text/html' } })
   },
   websocket: {
-    open(socket) { socket.subscribe('frames') },
+    open(socket) {
+      socket.subscribe('frames')
+    },
     message() {},
   },
 })
@@ -81,15 +90,23 @@ async function cpuTree(): Promise<number> {
     try {
       const raw = await readFile(`/proc/${name}/stat`, 'utf8')
       const parts = raw.slice(raw.lastIndexOf(')') + 2).split(' ')
-      rows.set(Number(name), { parent: Number(parts[1]), ticks: Number(parts[11]) + Number(parts[12]) })
-    } catch { /* a short-lived child exited */ }
+      rows.set(Number(name), {
+        parent: Number(parts[1]),
+        ticks: Number(parts[11]) + Number(parts[12]),
+      })
+    } catch {
+      /* a short-lived child exited */
+    }
   }
   let total = 0
   for (const [pid, row] of rows) {
     let ancestor = pid
     const seen = new Set<number>()
     while (ancestor && !seen.has(ancestor)) {
-      if (ancestor === process.pid) { total += row.ticks; break }
+      if (ancestor === process.pid) {
+        total += row.ticks
+        break
+      }
       seen.add(ancestor)
       ancestor = rows.get(ancestor)?.parent ?? 0
     }
@@ -98,7 +115,9 @@ async function cpuTree(): Promise<number> {
 }
 const percentile = (values: number[], fraction: number): number | null => {
   values.sort((a, b) => a - b)
-  return values.length ? values[Math.min(values.length - 1, Math.floor(values.length * fraction))] ?? null : null
+  return values.length
+    ? (values[Math.min(values.length - 1, Math.floor(values.length * fraction))] ?? null)
+    : null
 }
 
 let stopWatching: (() => void) | undefined
@@ -110,7 +129,14 @@ try {
     headless: false,
     env: { ...process.env, ...desktop.appEnv },
     viewport: { width, height },
-    args: ['--no-sandbox', '--disable-dev-shm-usage', `--app=${server.url}source`, '--start-fullscreen', '--window-position=0,0', `--window-size=${width},${height}`],
+    args: [
+      '--no-sandbox',
+      '--disable-dev-shm-usage',
+      `--app=${server.url}source`,
+      '--start-fullscreen',
+      '--window-position=0,0',
+      `--window-size=${width},${height}`,
+    ],
   })
   const sourcePage = sourceBrowser.pages()[0]
   if (!sourcePage) throw new Error('Source browser has no page')
@@ -128,30 +154,56 @@ try {
   await page.waitForTimeout(duration * 1000)
   measuring = false
   const seconds = (performance.now() - began) / 1000
-  const sample = await page.evaluate('({samples:window.samples,shown:window.shown})') as { samples: number[]; shown: number }
+  const sample = (await page.evaluate('({samples:window.samples,shown:window.shown})')) as {
+    samples: number[]
+    shown: number
+  }
   const cpuSeconds = (await cpuTree()) - cpu
   const own = process.cpuUsage(ownCpu)
   const inputs: number[] = []
   await manager.handle(sessionId, { kind: 'takeover', on: true })
   for (let attempt = 0; attempt < 8; attempt++) {
     await sourcePage.reload()
-    await page.waitForFunction("document.querySelector('canvas').getContext('2d').getImageData(350,26,1,1).data[0]<50")
+    await page.waitForFunction(
+      "document.querySelector('canvas').getContext('2d').getImageData(350,26,1,1).data[0]<50",
+    )
     const start = performance.now()
     await page.locator('canvas').click({ position: { x: 600, y: 400 } })
-    await page.waitForFunction("document.querySelector('canvas').getContext('2d').getImageData(350,26,1,1).data[0]>200", null, { polling: 'raf' })
+    await page.waitForFunction(
+      "document.querySelector('canvas').getContext('2d').getImageData(350,26,1,1).data[0]>200",
+      null,
+      { polling: 'raf' },
+    )
     inputs.push(performance.now() - start)
   }
   await page.screenshot({ path: `${output}.png` })
   const screenshot = await manager.handle(sessionId, { kind: 'screenshot' })
   if (!screenshot.ok || !screenshot.screenshot) throw new Error('Agent screenshot failed')
   const report = {
-    mode: 'png', width, height, seconds, source: 'production DesktopManager; synthetic newest-picture HTTP viewer; loopback, no network delay',
-    captureFps: frames / seconds, presentedFps: sample.shown / seconds,
-    frameAgeMs: { median: percentile(sample.samples, 0.5), p95: percentile(sample.samples, 0.95), samples: sample.samples.length },
-    inputToVisibleMs: { median: percentile(inputs, 0.5), p95: percentile(inputs, 0.95), samples: inputs.length },
-    producerMbitS: producerBytes * 8 / seconds / 1e6, viewerMbitS: viewerBytes * 8 / seconds / 1e6,
-    producerCpuPercent: (own.user + own.system) / 1e6 / seconds * 100, wholeFixtureCpuPercent: cpuSeconds / seconds * 100,
-    agentScreenshot: screenshot.screenshot.width === width && screenshot.screenshot.height === height,
+    mode: 'png',
+    width,
+    height,
+    seconds,
+    source:
+      'production DesktopManager; synthetic newest-picture HTTP viewer; loopback, no network delay',
+    captureFps: frames / seconds,
+    presentedFps: sample.shown / seconds,
+    frameAgeMs: {
+      median: percentile(sample.samples, 0.5),
+      p95: percentile(sample.samples, 0.95),
+      samples: sample.samples.length,
+    },
+    inputToVisibleMs: {
+      median: percentile(inputs, 0.5),
+      p95: percentile(inputs, 0.95),
+      samples: inputs.length,
+    },
+    producerMbitS: (producerBytes * 8) / seconds / 1e6,
+    viewerMbitS: (viewerBytes * 8) / seconds / 1e6,
+    producerCpuPercent: ((own.user + own.system) / 1e6 / seconds) * 100,
+    wholeFixtureCpuPercent: (cpuSeconds / seconds) * 100,
+    agentScreenshot:
+      screenshot.screenshot.width === width && screenshot.screenshot.height === height,
   }
   await writeFile(`${output}.json`, `${JSON.stringify(report, null, 2)}\n`)
   console.log(JSON.stringify(report, null, 2))

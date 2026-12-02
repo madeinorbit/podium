@@ -345,10 +345,15 @@ export class DesktopManager {
     if (entry.stream?.alive) return entry.stream
     if (entry.streamStarting) return await entry.streamStarting
     const executable = findDesktopStreamWorker()
-    if (!executable || !this.deps.streamEndpoint) throw new Error('Enhanced desktop streaming is not installed on this machine.')
+    if (!executable || !this.deps.streamEndpoint)
+      throw new Error('Enhanced desktop streaming is not installed on this machine.')
     const desktop = this.live(sessionId)
-    const starting = DesktopStreamWorker.start({ executable, sessionId,
-      env: { ...this.deps.env(sessionId), ...desktop.appEnv }, endpoint: this.deps.streamEndpoint })
+    const starting = DesktopStreamWorker.start({
+      executable,
+      sessionId,
+      env: { ...this.deps.env(sessionId), ...desktop.appEnv },
+      endpoint: this.deps.streamEndpoint,
+    })
     entry.streamStarting = starting
     try {
       const stream = await starting

@@ -103,12 +103,24 @@ export interface EntryPoint {
  */
 export const WORKSPACE_ENTRY_POINTS: readonly EntryPoint[] = [
   // Sockets.
-  { transport: 'socket', path: '/desktop-stream/attach', binding: 'credential',
-    why: 'one-use media tunnel credential, bound to a person-authorized session and its machine in this workspace' },
-  { transport: 'socket', path: '/desktop/', binding: 'member',
-    why: 'desktop media socket; only the session person, revalidated while connected' },
-  { transport: 'http', path: '/desktop/', binding: 'member',
-    why: 'desktop worker assets; authorized against the live session on every request' },
+  {
+    transport: 'socket',
+    path: '/desktop-stream/attach',
+    binding: 'credential',
+    why: 'one-use media tunnel credential, bound to a person-authorized session and its machine in this workspace',
+  },
+  {
+    transport: 'socket',
+    path: '/desktop/',
+    binding: 'member',
+    why: 'desktop media socket; only the session person, revalidated while connected',
+  },
+  {
+    transport: 'http',
+    path: '/desktop/',
+    binding: 'member',
+    why: 'desktop worker assets; authorized against the live session on every request',
+  },
   {
     transport: 'socket',
     path: '/client',
@@ -369,7 +381,8 @@ export function entryPointOf(
   mode: ServerMode = 'self-hosted',
   pluginRows: readonly EntryPoint[] = [],
 ): EntryPoint {
-  const transport = upgrade && (SOCKET_PATHS.has(pathname) || pathname.startsWith('/desktop/')) ? 'socket' : 'http'
+  const transport =
+    upgrade && (SOCKET_PATHS.has(pathname) || pathname.startsWith('/desktop/')) ? 'socket' : 'http'
   for (const entry of [...WORKSPACE_ENTRY_POINTS, ...pluginRows]) {
     if (entry.transport === transport && matches(entry, pathname)) return entry
   }
@@ -431,7 +444,11 @@ export function readWorkspaceSelectors(request: Request): SelectorRead {
   if (url.pathname.startsWith('/desktop/workspace/')) {
     const encoded = url.pathname.slice('/desktop/workspace/'.length).split('/')[0] ?? ''
     let decoded = ''
-    try { decoded = decodeURIComponent(encoded) } catch { /* refused below */ }
+    try {
+      decoded = decodeURIComponent(encoded)
+    } catch {
+      /* refused below */
+    }
     if (!add('desktop-path', decoded)) return { kind: 'invalid', source: 'desktop-path' }
   }
   return { kind: 'selectors', selectors }

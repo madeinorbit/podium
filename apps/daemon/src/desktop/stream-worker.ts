@@ -1,5 +1,5 @@
 /** Opaque transport adapter for the sandbox service's optional video worker. */
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { accessSync, constants } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -7,7 +7,7 @@ import { request } from 'node:http'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { DesktopStreamPath, type DesktopActionResult } from '@podium/protocol'
+import { type DesktopActionResult, DesktopStreamPath } from '@podium/protocol'
 import WebSocket, { type RawData } from 'ws'
 
 const MAX_ASSET = 2 * 1024 * 1024
@@ -16,7 +16,12 @@ const MAX_BUFFER = 2 * 1024 * 1024
 export function findDesktopStreamWorker(path = process.env.PATH ?? ''): string | undefined {
   for (const dir of path.split(delimiter).filter(Boolean)) {
     const candidate = join(dir, 'podium-desktop-stream')
-    try { accessSync(candidate, constants.X_OK); return candidate } catch { /* next */ }
+    try {
+      accessSync(candidate, constants.X_OK)
+      return candidate
+    } catch {
+      /* next */
+    }
   }
   return undefined
 }
@@ -32,48 +37,77 @@ export class DesktopStreamWorker {
     private readonly credential: string,
     private readonly endpoint: () => string,
   ) {
-    child.once('exit', () => { this.disconnectAll(); void rm(directory, { recursive: true, force: true }) })
+    child.once('exit', () => {
+      this.disconnectAll()
+      void rm(directory, { recursive: true, force: true })
+    })
     this.armIdle()
   }
 
-  get alive(): boolean { return !this.stopping && this.child.exitCode === null && this.child.signalCode === null }
-  get connected(): boolean { return this.connections.size > 0 }
-  private get socketPath(): string { return join(this.directory, 'broker.sock') }
+  get alive(): boolean {
+    return !this.stopping && this.child.exitCode === null && this.child.signalCode === null
+  }
+  get connected(): boolean {
+    return this.connections.size > 0
+  }
+  private get socketPath(): string {
+    return join(this.directory, 'broker.sock')
+  }
 
   static async start(options: {
-    executable: string; sessionId: string; env: Record<string, string>; endpoint: () => string
+    executable: string
+    sessionId: string
+    env: Record<string, string>
+    endpoint: () => string
   }): Promise<DesktopStreamWorker> {
     const directory = await mkdtemp(join(tmpdir(), 'podium-video-'))
     const credential = randomBytes(32).toString('base64url')
     const base = `/desktop/${options.sessionId}`
-    const child = spawn(options.executable, ['--socket', join(directory, 'broker.sock'), '--base-path', base], {
-      env: { ...process.env, ...options.env }, stdio: ['pipe', 'pipe', 'pipe'],
-    })
+    const child = spawn(
+      options.executable,
+      ['--socket', join(directory, 'broker.sock'), '--base-path', base],
+      {
+        env: { ...process.env, ...options.env },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      },
+    )
     // Engine logs can contain local paths; they never become a client error.
     child.stderr.resume()
     const worker = new DesktopStreamWorker(child, directory, base, credential, options.endpoint)
     try {
       await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => finish(new Error('The streaming worker did not become ready.')), 20_000)
+        const timer = setTimeout(
+          () => finish(new Error('The streaming worker did not become ready.')),
+          20_000,
+        )
         let line = ''
         const finish = (error?: Error) => {
           clearTimeout(timer)
           child.stdout.off('data', data)
           child.off('error', failed)
           child.off('exit', exited)
-          if (error) reject(error); else resolve()
+          if (error) reject(error)
+          else resolve()
         }
         const failed = () => finish(new Error('The streaming worker could not start.'))
         const exited = () => finish(new Error('The streaming worker exited during startup.'))
         const data = (chunk: Buffer) => {
           line += chunk.toString()
-          if (line.length > 4096) { failed(); return }
+          if (line.length > 4096) {
+            failed()
+            return
+          }
           if (!line.includes('\n')) return
           try {
             const ready = JSON.parse(line.slice(0, line.indexOf('\n')))
-            if (ready.ready !== true || ready.protocol !== 'sandbox.desktop.v1') { failed(); return }
+            if (ready.ready !== true || ready.protocol !== 'sandbox.desktop.v1') {
+              failed()
+              return
+            }
             finish()
-          } catch { failed() }
+          } catch {
+            failed()
+          }
         }
         child.once('error', failed)
         child.once('exit', exited)
@@ -93,20 +127,34 @@ export class DesktopStreamWorker {
     DesktopStreamPath.parse(path)
     this.armIdle()
     return await new Promise((resolve, reject) => {
-      const req = request({ socketPath: this.socketPath, path: this.base + path, method: 'GET',
-        headers: { authorization: `Bearer ${this.credential}` } }, (response) => {
-        const chunks: Buffer[] = []
-        let size = 0
-        response.on('data', (chunk: Buffer) => {
-          size += chunk.length
-          if (size > MAX_ASSET) { req.destroy(new Error('Streaming asset exceeds limit.')); return }
-          chunks.push(chunk)
-        })
-        response.on('error', reject)
-        response.on('end', () => resolve({ status: response.statusCode ?? 502,
-          contentType: response.headers['content-type'] ?? 'application/octet-stream',
-          body: Buffer.concat(chunks).toString('base64') }))
-      })
+      const req = request(
+        {
+          socketPath: this.socketPath,
+          path: this.base + path,
+          method: 'GET',
+          headers: { authorization: `Bearer ${this.credential}` },
+        },
+        (response) => {
+          const chunks: Buffer[] = []
+          let size = 0
+          response.on('data', (chunk: Buffer) => {
+            size += chunk.length
+            if (size > MAX_ASSET) {
+              req.destroy(new Error('Streaming asset exceeds limit.'))
+              return
+            }
+            chunks.push(chunk)
+          })
+          response.on('error', reject)
+          response.on('end', () =>
+            resolve({
+              status: response.statusCode ?? 502,
+              contentType: response.headers['content-type'] ?? 'application/octet-stream',
+              body: Buffer.concat(chunks).toString('base64'),
+            }),
+          )
+        },
+      )
       req.setTimeout(15_000, () => req.destroy(new Error('Streaming asset request timed out.')))
       req.on('error', reject)
       req.end()
@@ -114,11 +162,16 @@ export class DesktopStreamWorker {
   }
 
   connect(ticket: string): void {
-    if (!this.alive || this.connections.size >= 4) throw new Error('Desktop streaming is at capacity.')
+    if (!this.alive || this.connections.size >= 4)
+      throw new Error('Desktop streaming is at capacity.')
     if (this.connections.has(ticket)) throw new Error('Desktop stream is already connected.')
     clearTimeout(this.idle)
-    const remote = new WebSocket(this.endpoint(), { headers: { authorization: `Bearer ${ticket}` },
-      maxPayload: MAX_BUFFER, perMessageDeflate: false, handshakeTimeout: 15_000 })
+    const remote = new WebSocket(this.endpoint(), {
+      headers: { authorization: `Bearer ${ticket}` },
+      maxPayload: MAX_BUFFER,
+      perMessageDeflate: false,
+      handshakeTimeout: 15_000,
+    })
     let local: WebSocket | undefined
     let closed = false
     const queued: (string | Buffer)[] = []
@@ -132,19 +185,34 @@ export class DesktopStreamWorker {
       this.armIdle()
     }
     const send = (target: WebSocket, data: RawData | string, binary: boolean) => {
-      if (target.readyState !== WebSocket.OPEN || target.bufferedAmount > MAX_BUFFER) { close(); return }
-      target.send(data, { binary, compress: false }, (error) => { if (error) close() })
+      if (target.readyState !== WebSocket.OPEN || target.bufferedAmount > MAX_BUFFER) {
+        close()
+        return
+      }
+      target.send(data, { binary, compress: false }, (error) => {
+        if (error) close()
+      })
     }
     this.connections.set(ticket, close)
     remote.on('error', close).on('close', close)
     remote.on('message', (data, binary) => {
-      const bytes = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data)
-      if (bytes.length > 64 * 1024) { close(); return }
+      const bytes = Buffer.isBuffer(data)
+        ? data
+        : Array.isArray(data)
+          ? Buffer.concat(data)
+          : Buffer.from(data)
+      if (bytes.length > 64 * 1024) {
+        close()
+        return
+      }
       if (local?.readyState === WebSocket.OPEN) send(local, data, binary)
       else {
         const value = binary ? bytes : bytes.toString()
         queuedBytes += Buffer.byteLength(value)
-        if (queuedBytes > 64 * 1024) { close(); return }
+        if (queuedBytes > 64 * 1024) {
+          close()
+          return
+        }
         queued.push(value)
       }
     })
@@ -152,8 +220,10 @@ export class DesktopStreamWorker {
       if (closed) return
       local = new WebSocket(`ws://localhost${this.base}/api/websockets`, ['selkies'], {
         createConnection: () => connect(this.socketPath),
-        headers: { authorization: `Bearer ${this.credential}` }, maxPayload: 4 * 1024 * 1024,
-        perMessageDeflate: false, handshakeTimeout: 15_000,
+        headers: { authorization: `Bearer ${this.credential}` },
+        maxPayload: 4 * 1024 * 1024,
+        perMessageDeflate: false,
+        handshakeTimeout: 15_000,
       })
       local.on('error', close).on('close', close)
       local.on('message', (data, binary) => send(remote, data, binary))
@@ -164,12 +234,18 @@ export class DesktopStreamWorker {
     })
   }
 
-  disconnect(ticket: string): void { this.connections.get(ticket)?.() }
-  disconnectAll(): void { for (const close of [...this.connections.values()]) close() }
+  disconnect(ticket: string): void {
+    this.connections.get(ticket)?.()
+  }
+  disconnectAll(): void {
+    for (const close of [...this.connections.values()]) close()
+  }
   private armIdle(): void {
     clearTimeout(this.idle)
     if (this.connected || this.stopping) return
-    this.idle = setTimeout(() => { void this.stop() }, 30_000)
+    this.idle = setTimeout(() => {
+      void this.stop()
+    }, 30_000)
     this.idle.unref?.()
   }
   async stop(): Promise<void> {
@@ -181,8 +257,14 @@ export class DesktopStreamWorker {
     if (this.child.exitCode !== null || this.child.signalCode !== null) return
     this.child.kill('SIGTERM')
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => { this.child.kill('SIGKILL'); resolve() }, 6000)
-      this.child.once('exit', () => { clearTimeout(timer); resolve() })
+      const timer = setTimeout(() => {
+        this.child.kill('SIGKILL')
+        resolve()
+      }, 6000)
+      this.child.once('exit', () => {
+        clearTimeout(timer)
+        resolve()
+      })
     })
     await rm(this.directory, { recursive: true, force: true })
   }
