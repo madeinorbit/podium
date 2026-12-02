@@ -58,7 +58,31 @@ export function daemonObserver(
         observation,
         observation.receivedAt,
       )
-      if (outcome.kind === 'rejected') return outcome
+      if (outcome.kind === 'rejected') {
+        // As the daemon does: a bootstrap that replays the fenced checkpoint exactly is refused
+        // as a duplicate but proves the fence survived, so it is reported as replayed.
+        const held = checkpoint
+        if (
+          held?.terminalFence &&
+          observation.provenance === 'bootstrap' &&
+          observation.transitionId === held.lastTransitionId &&
+          JSON.stringify(observation.providerCursor) === JSON.stringify(held.providerCursor) &&
+          JSON.stringify(observation.state) === JSON.stringify(held.turnState)
+        ) {
+          await route(machineId, {
+            type: 'sessionObservationCheckpoint',
+            deliveryId: next('checkpoint'),
+            sessionId: lease.sessionId,
+            provider: current.provider,
+            providerSessionId: current.providerSessionId ?? held.providerSessionId,
+            bindingVersion: current.bindingVersion,
+            observerGeneration: current.observerGeneration,
+            checkpoint: held,
+            outcome: 'checkpoint_replayed',
+          } as never)
+        }
+        return outcome
+      }
       checkpoint = outcome.checkpoint
       // The driver folds the observation first; its state report leaves before the checkpoint's.
       await route(machineId, {

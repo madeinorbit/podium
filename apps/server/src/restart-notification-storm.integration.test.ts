@@ -332,7 +332,25 @@ describe('isolated restart notification-storm acceptance', () => {
         // daemon's own checkpoint refuses it as a duplicate. A daemon whose last state report
         // was not confirmed before the link dropped sends it again: an equal state.
         observer.advance(generation)
-        await deliverBootstrap(kind, frozen(generation))
+        const held = observer.checkpoint()
+        if (kind === 'server-only' && held) {
+          // The daemon survived: its observer resends the snapshot it holds, exactly.
+          await deliverBootstrap(kind, {
+            ...frozen(generation),
+            providerCursor: held.providerCursor,
+            providerAt: held.providerAt,
+            providerTurnId: held.providerTurnId,
+            providerPromptId: held.providerPromptId,
+            turnEpoch: held.turnEpoch,
+            priorPhase: held.turnState.phase,
+            nextPhase: held.turnState.phase,
+            state: held.turnState,
+            transitionId: held.lastTransitionId ?? `${provider}:held-snapshot`,
+            sourceEventKind: 'daemon_held_snapshot',
+          })
+        } else {
+          await deliverBootstrap(kind, frozen(generation))
+        }
         await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
           type: 'sessionAgentState',
           deliveryId: `${provider}:resent-${kind}-${generation}`,
