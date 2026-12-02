@@ -809,9 +809,13 @@ try {
       await page.evaluate('window.shown=0')
       await wide.evaluate('window.shown=0')
       await sourcePage.evaluate('window.workload(true)')
-      await Promise.all([page.waitForFunction('window.shown>10'), wide.waitForFunction('window.shown>10')])
+      await Promise.all([
+        page.waitForFunction('window.shown>10'),
+        wide.waitForFunction('window.shown>10'),
+      ])
       await page.waitForTimeout(1000)
-      if (connectionsStarted !== connectionsBefore) throw new Error('Concurrent viewers replaced one another')
+      if (connectionsStarted !== connectionsBefore)
+        throw new Error('Concurrent viewers replaced one another')
       await sourcePage.evaluate('window.workload(false)')
       console.log('Concurrent isolated video viewers verified')
     } finally {
