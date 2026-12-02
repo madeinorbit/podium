@@ -221,6 +221,7 @@ import { closeServerFast } from './shutdown'
 import { createSignInCarryOver, type SignInCarryOver } from './sign-in-carry-over'
 import { registerSignInRoutes } from './sign-in-routes'
 import { registerDesktopWebStatic, registerMobileRouting, registerWebStatic } from './static-web'
+import { DesktopStreamTransport } from './modules/desktop/stream-transport'
 import { StoreDatabase, storeLocation, storeMigratesAtBoot, storeWakeUpOptions } from './store'
 import { syncFeedPrincipal } from './sync/route-support'
 import { registerSyncRoutes } from './sync/routes'
@@ -1955,6 +1956,28 @@ export async function startServer(
   }
   const guard = clientAuthGuard({ memberOfRequest, renew: identity.workspace.renew })
   const boundary = readinessBoundary({ readiness, isHostLocal })
+  const desktopService = registry.modules.desktop
+  const desktopStreams = desktopService ? new DesktopStreamTransport({
+    service: desktopService,
+    frameAncestors: [...allowedOrigins, 'tauri://localhost', 'http://tauri.localhost'],
+    access: async (request) => {
+      const resolution = await memberOfRequest(observedRequest(request))
+      if (resolution.kind !== 'member') return undefined
+      const { memberId, role, deviceSignIn, principal } = resolution
+      const held = deviceSignIn ? { deviceSignInId: deviceSignIn.id, memberId, role }
+        : { sameMachine: true as const, memberId, role }
+      return {
+        mayDrive: (sessionId) => registry.modules.sessions.mayReachSession(principal.capability, sessionId),
+        maintain: () => identity.workspace.revalidate(held),
+        ...(deviceSignIn ? { credentialId: deviceSignIn.id } : {}),
+      }
+    },
+  }) : undefined
+  app.use('/desktop/*', cors())
+  app.use('/desktop/*', boundary)
+  app.use('/desktop/*', guard)
+  app.get('/desktop/*', (c) => desktopStreams
+    ? desktopStreams.http(c.req.raw, routedPath(c.req.raw)) : c.notFound())
   /**
    * Event-loop accounting, when the level installs it (it is started further
    * down, inside the listen promise). Declared at THIS scope — above the /trpc
@@ -2458,6 +2481,7 @@ export async function startServer(
       {
         allowedOrigins,
         onOriginRefused: reportOriginRefusal,
+        ...(desktopStreams ? { desktopStreams } : {}),
         daemonLink: (request) =>
           daemonLinkFactsOf(request, requestPeerAddresses.get(request), trustedProxyHops),
       },

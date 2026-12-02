@@ -58,6 +58,7 @@ export interface DesktopServiceDeps {
   run(session: DesktopLiveSession, action: DesktopAction): Promise<DesktopActionResult>
   /** Whether the machine's daemon runs desktops. */
   supports(machineId: MachineId): boolean
+  supportsStream?(machineId: MachineId): boolean
   /** The newest picture the session's machine published, while someone watches. */
   picture(sessionId: SessionId): DesktopFramePicture | undefined
 }
@@ -88,6 +89,22 @@ export class DesktopService {
     const live = this.deps.live(sessionId)
     if (!live) throw new DesktopRefusal('not-found', NOT_RUNNING)
     return live
+  }
+
+  /** Used by each HTTP/media connection and periodically for held sockets. */
+  async authorizeStream(sessionId: SessionId, mayDrive: (id: SessionId) => Promise<boolean>): Promise<DesktopLiveSession> {
+    if (!(await mayDrive(sessionId))) throw new DesktopRefusal('not-found', 'unknown session')
+    const session = await this.gate(sessionId)
+    if (!this.deps.supportsStream?.(session.machineId)) throw new DesktopRefusal('invalid', 'Update this machine to use enhanced streaming.')
+    return session
+  }
+
+  async stream(
+    sessionId: SessionId,
+    action: Extract<DesktopAction, { kind: 'stream-http' | 'stream-connect' | 'stream-disconnect' }>,
+    mayDrive: (id: SessionId) => Promise<boolean>,
+  ): Promise<DesktopActionResult> {
+    return await this.deps.run(await this.authorizeStream(sessionId, mayDrive), action)
   }
 
   /** The agent's action on its own session's desktop. */

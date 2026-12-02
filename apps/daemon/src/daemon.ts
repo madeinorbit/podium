@@ -135,6 +135,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   const runtimeEventOutbox = createRuntimeEventOutbox(instance.runtimeDir)
   const host = await createDaemonHostRuntime({
     options,
+    serverUrl: () => connection?.serverUrl ?? options.serverUrl,
     instance,
     build,
     installDir,

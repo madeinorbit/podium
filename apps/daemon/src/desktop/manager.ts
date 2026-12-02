@@ -35,6 +35,7 @@ import type { DaemonMessage } from '@podium/protocol/daemon'
 import type { TopicWatchRegistry } from '../topics/watch-registry'
 import { type Capture, VirtualDesktop } from './desktop'
 import { encodePng } from './png'
+import { DesktopStreamWorker, findDesktopStreamWorker } from './stream-worker'
 
 const log = createLogger('daemon:desktop')
 
@@ -74,6 +75,8 @@ export interface DesktopManagerDeps {
   readonly startDesktop?: typeof VirtualDesktop.start
   /** The clock revisions follow (tests pin it). */
   readonly now?: () => number
+  /** The daemon's own current server, never a URL supplied by a viewer. */
+  readonly streamEndpoint?: () => string
 }
 
 interface Entry {
@@ -91,6 +94,8 @@ interface Entry {
   revision?: number
   /** Ends a takeover nobody watches any more, unless a viewer returns first. */
   releaseTimer?: ReturnType<typeof setTimeout>
+  stream?: DesktopStreamWorker
+  streamStarting?: Promise<DesktopStreamWorker>
 }
 
 /** The first `Xvfb` on PATH, or in /usr/bin. */
@@ -205,6 +210,7 @@ export class DesktopManager {
       ...state,
       ...(entry?.takenOver ? { takenOver: true } : {}),
       ...(entry?.revision !== undefined ? { revision: entry.revision } : {}),
+      streaming: findDesktopStreamWorker() ? 'video' : 'pictures',
     }
   }
 
@@ -268,6 +274,17 @@ export class DesktopManager {
         for (const event of action.events) await desktop.input(event)
         return done()
       }
+      case 'release-input':
+        if (this.entry(sessionId).takenOver) await this.live(sessionId).releaseAll()
+        return done()
+      case 'stream-http':
+        return done({ stream: await (await this.streaming(sessionId)).http(action.path) })
+      case 'stream-connect':
+        ;(await this.streaming(sessionId)).connect(action.ticket)
+        return done()
+      case 'stream-disconnect':
+        this.entries.get(sessionId)?.stream?.disconnect(action.ticket)
+        return done()
       default:
         break
     }
@@ -323,6 +340,34 @@ export class DesktopManager {
     return desktop
   }
 
+  private async streaming(sessionId: string): Promise<DesktopStreamWorker> {
+    const entry = this.entry(sessionId)
+    if (entry.stream?.alive) return entry.stream
+    if (entry.streamStarting) return await entry.streamStarting
+    const executable = findDesktopStreamWorker()
+    if (!executable || !this.deps.streamEndpoint) throw new Error('Enhanced desktop streaming is not installed on this machine.')
+    const desktop = this.live(sessionId)
+    const starting = DesktopStreamWorker.start({ executable, sessionId,
+      env: { ...this.deps.env(sessionId), ...desktop.appEnv }, endpoint: this.deps.streamEndpoint })
+    entry.streamStarting = starting
+    try {
+      const stream = await starting
+      if (entry.streamStarting !== starting || entry.desktop !== desktop) {
+        await stream.stop()
+        throw new Error('The desktop stopped while streaming was starting.')
+      }
+      entry.stream = stream
+      return stream
+    } finally {
+      if (entry.streamStarting === starting) entry.streamStarting = undefined
+    }
+  }
+
+  /** A daemon control-link gap never leaves an independent media link alive. */
+  disconnectStreams(): void {
+    for (const entry of this.entries.values()) entry.stream?.disconnectAll()
+  }
+
   /** The running desktop, started when there is none. */
   private async running(sessionId: string): Promise<VirtualDesktop> {
     const entry = this.entry(sessionId)
@@ -369,6 +414,9 @@ export class DesktopManager {
         if (entry.desktop !== desktop) return
         entry.desktop = undefined
         entry.takenOver = false
+        void entry.stream?.stop()
+        entry.stream = undefined
+        entry.streamStarting = undefined
         this.cancelRelease(entry)
         this.setState(sessionId, { state: 'failed', reason: `The desktop stopped: ${why}` })
       }
@@ -401,6 +449,9 @@ export class DesktopManager {
     entry.starting = undefined
     entry.takenOver = false
     entry.lastFrame = undefined
+    entry.streamStarting = undefined
+    await entry.stream?.stop()
+    entry.stream = undefined
     this.cancelRelease(entry)
     if (desktop) await desktop.stop()
     if (entry.watchers === 0) this.entries.delete(sessionId)
@@ -465,7 +516,7 @@ export class DesktopManager {
 
     const sample = async () => {
       const desktop = entry.desktop
-      if (stopped || sampling || !desktop?.alive) return
+      if (stopped || sampling || !desktop?.alive || entry.stream?.connected) return
       sampling = true
       try {
         const capture: Capture = await desktop.capture()

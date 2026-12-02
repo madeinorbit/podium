@@ -47,6 +47,7 @@ import type {
 import {
   CAP_CHECKOUT_CHANGED_V1,
   CAP_DESKTOP_V1,
+  CAP_DESKTOP_STREAM_V1,
   CAP_MACHINE_PROCESSES_V1,
   CAP_TOPICS_V1,
   type DesktopTopicPublish,
@@ -3854,6 +3855,7 @@ export class SessionRegistry {
       supports: (machineId) => machines.daemonSupports(machineId, CAP_DESKTOP_V1),
       run: async (session, action) => await rpc.desktop(session, action),
       picture: (sessionId) => desktopTopic.frame(sessionId),
+      supportsStream: (machineId) => machines.daemonSupports(machineId, CAP_DESKTOP_STREAM_V1),
     })
     // A person's message joins that conversation once its delivery is
     // confirmed, after the delivery's commit and never inside it.

@@ -10,6 +10,7 @@ import {
   CAP_CREDENTIAL_IDENTITY_GUARD,
   CAP_DAEMON_GEOMETRY_APPLIED,
   CAP_DESKTOP_V1,
+  CAP_DESKTOP_STREAM_V1,
   CAP_HARNESS_HOMES,
   CAP_HARNESS_HOMES_GROK,
   CAP_HARNESS_HOMES_OPENCODE,
@@ -222,6 +223,7 @@ export interface DaemonConnectionDeps {
 
 export interface DaemonConnection {
   readonly state: DaemonConnectionState
+  readonly serverUrl: string
   start(): Promise<void>
   retryHandshake(): void
   sendOutput(batch: DaemonPtyOutputBatch): void
@@ -1167,6 +1169,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         CAP_HARNESS_INSTALL_CANCEL,
         // POD-7526: this daemon runs Concertmaster desktops and answers `desktopRequest`.
         CAP_DESKTOP_V1,
+        CAP_DESKTOP_STREAM_V1,
         // Credential management §9: this daemon places a conversation for
         // another credential's home before a resume (`conversationPrepareRequest`).
         CAP_CONVERSATION_PREPARE,
@@ -1452,6 +1455,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     get state() {
       return state
     },
+    get serverUrl() { return activeServerUrl },
     start() {
       if (!started) {
         started = true

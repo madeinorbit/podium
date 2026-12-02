@@ -351,6 +351,7 @@ export async function createDaemonHostRuntime(args: {
   build: PeerBuild
   installDir: string | undefined
   send: (message: DaemonMessage) => void
+  serverUrl?: () => string
   endpointHandoff: Pick<
     DaemonContext,
     | 'probeServerTransferCandidate'
@@ -1211,6 +1212,12 @@ export async function createDaemonHostRuntime(args: {
   // reaper takes them with the session.
   const desktops = new DesktopManager({
     send,
+    streamEndpoint: () => {
+      const endpoint = new URL('/desktop-stream/attach', args.serverUrl?.() ?? opts.serverUrl)
+      endpoint.protocol = endpoint.protocol === 'https:' || endpoint.protocol === 'wss:' ? 'wss:' : 'ws:'
+      if (opts.workspaceId) endpoint.searchParams.set('workspace', opts.workspaceId)
+      return endpoint.toString()
+    },
     env: (sessionId) => ({
       PODIUM_SESSION_ID: sessionId,
       ...(instance.instanceUuid ? { PODIUM_INSTANCE_UUID: instance.instanceUuid } : {}),
@@ -2216,6 +2223,7 @@ export async function createDaemonHostRuntime(args: {
    */
   const linkLost = (): void => {
     topicWatches.reset()
+    desktops.disconnectStreams()
   }
 
   const startConnectedServices = (): void => {

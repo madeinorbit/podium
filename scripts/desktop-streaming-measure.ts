@@ -120,17 +120,17 @@ try {
   await page.goto(String(server.url))
   stopWatching = manager.watch(sessionId)
   await page.waitForFunction('window.shown > 3')
-  await page.evaluate('window.samples=[];window.shown=0')
   const cpu = await cpuTree()
   const ownCpu = process.cpuUsage()
+  await page.evaluate('window.samples=[];window.shown=0')
   const began = performance.now()
   measuring = true
   await page.waitForTimeout(duration * 1000)
   measuring = false
   const seconds = (performance.now() - began) / 1000
+  const sample = await page.evaluate('({samples:window.samples,shown:window.shown})') as { samples: number[]; shown: number }
   const cpuSeconds = (await cpuTree()) - cpu
   const own = process.cpuUsage(ownCpu)
-  const sample = await page.evaluate('({samples:window.samples,shown:window.shown})') as { samples: number[]; shown: number }
   const inputs: number[] = []
   await manager.handle(sessionId, { kind: 'takeover', on: true })
   for (let attempt = 0; attempt < 8; attempt++) {

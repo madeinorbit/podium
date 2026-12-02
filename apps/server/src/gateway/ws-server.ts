@@ -23,6 +23,7 @@ import {
 } from '@podium/protocol'
 import { measureTask } from '@podium/runtime/task-attribution'
 import { CLIENT_ERROR_DIAGNOSTICS } from '../client-error-diagnostics'
+import type { DesktopStreamSocket, DesktopStreamTransport } from '../modules/desktop/stream-transport'
 
 export interface NativeServer<T> {
   readonly port: number
@@ -277,6 +278,7 @@ export function wsOriginVerdict(
 }
 
 export interface WsTransportDeps {
+  desktopStreams?: DesktopStreamTransport
   timers?: SweepTimers
   /**
    * The facts of a daemon's upgrade request, read the way sign-in reads them
@@ -302,7 +304,7 @@ export interface WsTransportDeps {
 }
 
 interface SocketData {
-  kind: 'client' | 'daemon' | 'machine'
+  kind: 'client' | 'daemon' | 'machine' | 'desktop'
   url: string
   /** The workspace the upgrade was bound to; the registry's own. */
   workspaceId: WorkspaceId
@@ -313,6 +315,7 @@ interface SocketData {
   credentialId?: string
   maintain?: () => Promise<boolean>
   socket?: NativeGatewaySocket
+  stream?: DesktopStreamSocket
 }
 
 type SocketEvent = 'message' | 'close' | 'pong' | 'drain'
@@ -487,6 +490,7 @@ export function attachWebSockets(
         else clientsByCredential.set(native.data.credentialId, new Set([socket]))
       }
       aliveClients.add(socket)
+      if (native.data.stream) { native.data.stream.open(socket); return }
       const id = wireClientSocket(socket, native.data.url, registry, {
         userId: native.data.userId,
         userRole: native.data.userRole,
@@ -557,6 +561,19 @@ export function attachWebSockets(
       // The decoded path, as the workspace edge and Hono read it, so the
       // socket paths and the edge's rows cannot disagree (POD-7309).
       const pathname = routedPath(request)
+      if (deps.desktopStreams && (pathname.startsWith('/desktop/') || pathname === '/desktop-stream/attach')) {
+        if (!isAllowedWsOrigin(request.headers.get('origin'), request.headers.get('host'), deps.allowedOrigins)) return new Response('Forbidden', { status: 403 })
+        const binding = await auth.bindWorkspace(request)
+        if ('refused' in binding) return new Response('Not Found', { status: binding.refused.status })
+        if (binding.workspaceId !== registry.sessionStore.workspaceId) return new Response('Not Found', { status: 404 })
+        const stream = await deps.desktopStreams.upgrade(request, pathname)
+        if (stream instanceof Response) return stream
+        if (!stream) return new Response('Not Found', { status: 404 })
+        const data: SocketData = { kind: 'desktop', url: request.url, workspaceId: binding.workspaceId,
+          stream, maintain: stream.maintain, ...(stream.credentialId ? { credentialId: stream.credentialId } : {}) }
+        if (!server.upgrade(request, { data })) return new Response('WebSocket upgrade failed', { status: 400 })
+        return undefined
+      }
       if (pathname !== '/client' && pathname !== '/daemon' && pathname !== '/machine') return null
 
       const rawVersion = url.searchParams.get('v') ?? url.searchParams.get('pv')
@@ -692,6 +709,7 @@ export function attachWebSockets(
       clientsByCredential.delete(credentialId)
     },
     async close() {
+      deps.desktopStreams?.closeAll()
       clientHeartbeat.stop()
       daemonHeartbeat.stop()
       for (const socket of clients) socket.terminate()

@@ -36,6 +36,15 @@ import { z } from 'zod'
 
 /** This daemon runs desktops and answers `desktopRequest`. */
 export const CAP_DESKTOP_V1 = 'desktop.v1'
+export const CAP_DESKTOP_STREAM_V1 = 'desktop.stream.v1'
+
+/** Fixed worker resources; no arbitrary URL, file path or administration API. */
+export const DesktopStreamPath = z.string().max(4096).refine((path) => {
+  if (!/^\/[A-Za-z0-9_./-]*$/.test(path) || path.includes('//')) return false
+  if (path.split('/').some((part) => part === '.' || part === '..')) return false
+  if (path === '/' || path === '/api/status' || path === '/api/health') return true
+  return !path.startsWith('/api/') && /\.(js|css|json|wasm|png|svg|ico|woff2|txt)$/.test(path)
+}, 'Invalid desktop stream resource')
 
 export const DESKTOP_LIMITS = {
   /** Longest `type` text in one action. */
@@ -82,6 +91,8 @@ export const DesktopState = z.object({
    * the highest it has seen and ignores an older report that arrives later.
    */
   revision: z.number().int().nonnegative().optional(),
+  /** The optional sandbox-service worker is installed on this machine. */
+  streaming: z.enum(['video', 'pictures']).optional(),
 })
 export type DesktopState = z.infer<typeof DesktopState>
 
@@ -152,6 +163,13 @@ export const DesktopAction = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('open'), command: z.string().min(1).max(DESKTOP_LIMITS.command) }),
   z.object({ kind: z.literal('cursor') }),
+  /** Person-only release on blur/reconnect; never replays input after a gap. */
+  z.object({ kind: z.literal('release-input') }),
+  // Internal server→daemon transport operations, excluded from both actor
+  // allowlists below. In particular a browser cannot choose a relay URL.
+  z.object({ kind: z.literal('stream-http'), path: DesktopStreamPath }),
+  z.object({ kind: z.literal('stream-connect'), ticket: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }),
+  z.object({ kind: z.literal('stream-disconnect'), ticket: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }),
   /** The person's: take over (their input goes to the desktop, the agent's is refused) or hand back. */
   z.object({ kind: z.literal('takeover'), on: z.boolean() }),
   /** The person's input while they have taken over. */
@@ -186,6 +204,7 @@ export const DESKTOP_PERSON_ACTIONS = [
   'stop',
   'takeover',
   'input',
+  'release-input',
 ] as const satisfies readonly DesktopActionKind[]
 
 /** What an action answers. */
@@ -205,6 +224,12 @@ export const DesktopActionResult = z.object({
   /** `open`: the started process and where its output goes. */
   pid: z.number().int().optional(),
   log: z.string().max(4_096).optional(),
+  /** Finite worker asset, outside the topic's lossy picture budget. */
+  stream: z.object({
+    status: z.number().int().min(200).max(599),
+    contentType: z.string().max(256),
+    body: z.string().max(3 * 1024 * 1024),
+  }).optional(),
 })
 export type DesktopActionResult = z.infer<typeof DesktopActionResult>
 
