@@ -32,7 +32,7 @@ export function DesktopVideo({
       deadline = setTimeout(expire, 12_000)
     }
     const messages = (event: MessageEvent) => {
-      if (event.source !== iframe.current?.contentWindow || event.origin !== new URL(url).origin)
+      if (event.source !== iframe.current?.contentWindow || event.origin !== 'null')
         return
       if (event.data?.type !== 'podium-desktop-stream' || typeof event.data.live !== 'boolean')
         return
@@ -64,7 +64,7 @@ export function DesktopVideo({
           src={url}
           title="Live Concertmaster desktop"
           tabIndex={-1}
-          sandbox="allow-scripts allow-same-origin"
+          sandbox="allow-scripts"
           allow="autoplay"
           referrerPolicy="no-referrer"
           className="pointer-events-none absolute inset-0 size-full border-0"

@@ -14,7 +14,8 @@ const ownerRequest = () =>
   new Request('https://podium.test/desktop-stream/session/stream-session/api/websockets')
 const transports: DesktopStreamTransport[] = []
 afterEach(() => {
-  for (const transport of transports.splice(0)) transport.closeAll()
+  for (const transport of transports.splice(0)) transport.dispose()
+  vi.useRealTimers()
 })
 
 function fixture(responseStatus = 200) {
@@ -22,11 +23,13 @@ function fixture(responseStatus = 200) {
   let signedIn = true
   let marked = true
   let running = true
+  let cookies = true
+  let machine = MACHINE
   const actions: DesktopAction[] = []
   const service = new DesktopService({
     enabled: () => true,
     isConcertmaster: async () => marked,
-    live: (id) => (running ? { sessionId: id, machineId: MACHINE } : undefined),
+    live: (id) => (running ? { sessionId: id, machineId: machine } : undefined),
     supports: () => true,
     supportsStream: () => true,
     picture: () => undefined,
@@ -49,17 +52,19 @@ function fixture(responseStatus = 200) {
   })
   const transport = new DesktopStreamTransport({
     service,
-    access: async () => ({
+    access: async () => cookies ? ({
       mayDrive: async () => allowed,
       maintain: async () => signedIn,
       credentialId: 'device-1',
-    }),
+    }) : undefined,
   })
   transports.push(transport)
   return {
     service,
     transport,
     actions,
+    loseBrowserCookie: () => { cookies = false },
+    move: () => { machine = asMachineId('another-machine') },
     deny: () => {
       allowed = false
     },
@@ -107,11 +112,20 @@ function socket() {
   }
 }
 
+async function view(f: ReturnType<typeof fixture>) {
+  const path = `/desktop-stream/session/${SESSION}/`
+  const result = await f.transport.http(new Request(`https://podium.test${path}`), path)
+  expect(result.status).toBe(307)
+  return new URL(result.headers.get('location') ?? '', 'https://podium.test')
+}
+
 async function open(f: ReturnType<typeof fixture>) {
   const browser = socket()
+  const url = await view(f)
+  url.pathname += 'api/websockets'
   const upgrade = (await f.transport.upgrade(
-    ownerRequest(),
-    `/desktop-stream/session/${SESSION}/api/websockets`,
+    new Request(url, { headers: { origin: 'null' } }),
+    url.pathname,
   )) as DesktopStreamSocket
   upgrade.open(browser.ws)
   await vi.waitFor(() =>
@@ -129,9 +143,10 @@ async function open(f: ReturnType<typeof fixture>) {
 describe('sandbox desktop media transport', () => {
   it('serves an authenticated empty-body reconnect probe without a Response body error', async () => {
     const f = fixture(204)
+    const url = await view(f)
     const response = await f.transport.http(
-      ownerRequest(),
-      `/desktop-stream/session/${SESSION}/api/websockets`,
+      new Request(url),
+      url.pathname + 'api/websockets',
     )
     expect(response.status).toBe(204)
     expect(await response.text()).toBe('')
@@ -162,25 +177,26 @@ describe('sandbox desktop media transport', () => {
   })
   it('serves allowed assets only after the session-person gate, with no shared cache', async () => {
     const f = fixture()
+    const url = await view(f)
     const asset = await f.transport.http(
-      ownerRequest(),
-      `/desktop-stream/session/${SESSION}/selkies-core.js`,
+      new Request(url),
+      url.pathname + 'selkies-core.js',
     )
     expect(await asset.text()).toBe('/* video */')
     expect(asset.headers.get('cache-control')).toContain('no-store')
     expect(
-      (await f.transport.http(ownerRequest(), `/desktop-stream/session/${SESSION}/api/tokens`))
+      (await f.transport.http(new Request(url), url.pathname + 'api/tokens'))
         .status,
     ).toBe(404)
     expect(
-      (await f.transport.http(ownerRequest(), `/desktop-stream/session/${SESSION}/../secrets.js`))
+      (await f.transport.http(new Request(url), url.pathname + '../secrets.js'))
         .status,
     ).toBe(404)
     f.deny()
     expect(
-      (await f.transport.http(ownerRequest(), `/desktop-stream/session/${SESSION}/selkies-core.js`))
+      (await f.transport.http(new Request(url), url.pathname + 'selkies-core.js'))
         .status,
-    ).toBe(404)
+    ).toBe(401)
     expect(f.actions).toHaveLength(1)
   })
 
@@ -189,13 +205,31 @@ describe('sandbox desktop media transport', () => {
     f.deny()
     expect(
       (
-        (await f.transport.upgrade(
-          ownerRequest(),
-          `/desktop-stream/session/${SESSION}/api/websockets`,
-        )) as Response
+        await f.transport.http(ownerRequest(), `/desktop-stream/session/${SESSION}/`)
       ).status,
     ).toBe(404)
     expect(f.actions).toHaveLength(0)
+  })
+
+  it('keeps the decoder opaque and uses only its scoped grant after bootstrap', async () => {
+    const f = fixture()
+    const url = await view(f)
+    f.loseBrowserCookie()
+    const response = await f.transport.http(new Request(url, { headers: { origin: 'null' } }), url.pathname)
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-security-policy')).toContain('sandbox allow-scripts;')
+    expect(response.headers.get('content-security-policy')).not.toContain('allow-same-origin')
+    expect(response.headers.get('access-control-allow-origin')).toBe('*')
+    expect((await f.transport.http(ownerRequest(), `/desktop-stream/session/${SESSION}/`)).status).toBe(401)
+    expect((await f.transport.http(new Request(url), url.pathname.replace(SESSION, 'other-session'))).status).toBe(401)
+  })
+
+  it('expires an unused decoder grant instead of creating a durable viewing credential', async () => {
+    vi.useFakeTimers()
+    const f = fixture()
+    const url = await view(f)
+    await vi.advanceTimersByTimeAsync(60_001)
+    expect((await f.transport.http(new Request(url), url.pathname)).status).toBe(401)
   })
 
   it('keeps internal transport operations inaccessible to agents and person commands', async () => {
@@ -231,6 +265,7 @@ describe('sandbox desktop media transport', () => {
     'unmark',
     'stop',
     'deny',
+    'move',
   ] as const)('ends authority when %s changes', async (change) => {
     const f = fixture()
     const { upgrade, attach } = await open(f)

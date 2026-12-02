@@ -150,7 +150,7 @@ import { ConvertingLake } from './migrations/lake-parts-conversion'
 import { registerMobilePairingRoutes } from './mobile-pairing-route'
 import { connectClient } from './modules/connect/client'
 import { ConnectPublisher } from './modules/connect/publisher'
-import { DesktopStreamTransport } from './modules/desktop/stream-transport'
+import { DesktopStreamTransport, isDesktopViewPath } from './modules/desktop/stream-transport'
 import { connectScanThroughEffect } from './modules/fleet/discovery-effects'
 import { LIVE_GRANT_KEYS_FILE_ENV, liveGrantKeySource } from './modules/live-grants/keys'
 import { registerLiveGrantRoutes } from './modules/live-grants/route'
@@ -1977,9 +1977,9 @@ export async function startServer(
         },
       })
     : undefined
-  app.use('/desktop-stream/*', cors())
+  app.use('/desktop-stream/*', (c, next) => isDesktopViewPath(routedPath(c.req.raw)) ? next() : cors()(c, next))
   app.use('/desktop-stream/*', boundary)
-  app.use('/desktop-stream/*', guard)
+  app.use('/desktop-stream/*', (c, next) => isDesktopViewPath(routedPath(c.req.raw)) ? next() : guard(c, next))
   app.get('/desktop-stream/*', (c) =>
     desktopStreams ? desktopStreams.http(c.req.raw, routedPath(c.req.raw)) : c.notFound(),
   )

@@ -105,6 +105,18 @@ export const WORKSPACE_ENTRY_POINTS: readonly EntryPoint[] = [
   // Sockets.
   {
     transport: 'socket',
+    path: '/desktop-stream/view/',
+    binding: 'credential',
+    why: 'opaque decoder proves an expiring media grant; its original session owner is revalidated by the media service',
+  },
+  {
+    transport: 'http',
+    path: '/desktop-stream/view/',
+    binding: 'credential',
+    why: 'opaque decoder assets prove an expiring media grant instead of carrying the person’s browser cookie',
+  },
+  {
+    transport: 'socket',
     path: '/desktop-stream/attach',
     binding: 'credential',
     why: 'one-use media tunnel credential, bound to a person-authorized session and its machine in this workspace',
@@ -381,6 +393,7 @@ export function entryPointOf(
   mode: ServerMode = 'self-hosted',
   pluginRows: readonly EntryPoint[] = [],
 ): EntryPoint {
+  pathname = pathname.replace(/^\/desktop-stream\/workspace\/[^/]+\//, '/desktop-stream/')
   const transport =
     upgrade && (SOCKET_PATHS.has(pathname) || pathname.startsWith('/desktop-stream/'))
       ? 'socket'

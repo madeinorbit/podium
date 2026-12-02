@@ -23,9 +23,10 @@ import {
 } from '@podium/protocol'
 import { measureTask } from '@podium/runtime/task-attribution'
 import { CLIENT_ERROR_DIAGNOSTICS } from '../client-error-diagnostics'
-import type {
-  DesktopStreamSocket,
-  DesktopStreamTransport,
+import {
+  type DesktopStreamSocket,
+  type DesktopStreamTransport,
+  isDesktopViewPath,
 } from '../modules/desktop/stream-transport'
 
 export interface NativeServer<T> {
@@ -573,7 +574,7 @@ export function attachWebSockets(
         (pathname.startsWith('/desktop-stream/') || pathname === '/desktop-stream/attach')
       ) {
         if (
-          !isAllowedWsOrigin(
+          !(isDesktopViewPath(pathname) && request.headers.get('origin') === 'null') && !isAllowedWsOrigin(
             request.headers.get('origin'),
             request.headers.get('host'),
             deps.allowedOrigins,
@@ -735,7 +736,7 @@ export function attachWebSockets(
       clientsByCredential.delete(credentialId)
     },
     async close() {
-      deps.desktopStreams?.closeAll()
+      deps.desktopStreams?.dispose()
       clientHeartbeat.stop()
       daemonHeartbeat.stop()
       for (const socket of clients) socket.terminate()

@@ -20,6 +20,7 @@ import { clientAuthGuard, registerAuthRoute } from './auth-route'
 import { createMemberOfRequest, type MemberOfRequest } from './identity/member-of-request'
 import { identitySeamDeps } from './identity/server-identity'
 import { registerMcpRoute } from './mcp-route'
+import { isDesktopViewPath } from './modules/desktop/stream-transport'
 import { registerMemberRoutes } from './member-routes'
 import { registerMobilePairingRoutes } from './mobile-pairing-route'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
@@ -45,6 +46,7 @@ const ORIGIN = 'https://podium.test'
 
 /** A concrete path an entry point answers. */
 function samplePath(entry: EntryPoint): string {
+  if (entry.path === '/desktop-stream/view/') return `/desktop-stream/view/${'v'.repeat(43)}/session/s1/${entry.transport === 'socket' ? 'api/websockets' : ''}`
   if (entry.path.endsWith('/')) return `${entry.path}sample`
   return entry.path
 }
@@ -126,6 +128,7 @@ describe('reading the selector', () => {
       ).binding,
     ).toBe('member')
     expect(entryPointOf('GET', '/desktop-stream/attach', true, 'hosted').binding).toBe('credential')
+    expect(entryPointOf('GET', `/desktop-stream/workspace/ws_a/view/${'v'.repeat(43)}/session/s1/`, false, 'hosted').binding).toBe('credential')
     expect(entryPointOf('GET', '/desktop', false, 'hosted').binding).toBe('unbound')
     expect(
       readWorkspaceSelectors(new Request(`${ORIGIN}/desktop-stream/workspace/%/session-a/`)),
@@ -229,8 +232,9 @@ describe('hosted edge, two workspaces in one database', () => {
     const hono = new Hono()
     hono.use('*', edge.middleware)
     const guard = clientAuthGuard({ memberOfRequest, renew: async () => new Headers() })
-    for (const prefix of ['/trpc/*', '/sync/*', '/live/*', '/files/*', '/desktop-stream/*'])
+    for (const prefix of ['/trpc/*', '/sync/*', '/live/*', '/files/*'])
       hono.use(prefix, guard)
+    hono.use('/desktop-stream/*', (c, next) => isDesktopViewPath(c.req.path) ? next() : guard(c, next))
     hono.use('/auth/*', edge.signedInGate)
     // A route nobody listed is bound and members only, by the same guard.
     hono.use('/some/*', guard)

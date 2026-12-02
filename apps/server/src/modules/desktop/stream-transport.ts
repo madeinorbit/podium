@@ -29,8 +29,23 @@ interface Pair {
   pendingBytes: number
   closed: boolean
   paired: boolean
+  grant: ViewGrant
   deadline: ReturnType<typeof setTimeout>
 }
+
+interface ViewGrant {
+  token: string
+  sessionId: SessionId
+  machineId: MachineId
+  access: DesktopStreamAccess
+  expiry?: ReturnType<typeof setTimeout>
+}
+
+const VIEW_PATH = /^\/desktop-stream\/view\/([A-Za-z0-9_-]{43})\/session\/([A-Za-z0-9_-]+)(\/.*)$/
+const canonical = (path: string) => path.replace(/^\/desktop-stream\/workspace\/[^/]+\//, '/desktop-stream/')
+
+/** These requests prove a scoped media grant, never an ambient member cookie. */
+export const isDesktopViewPath = (path: string): boolean => VIEW_PATH.test(canonical(path))
 
 const MAX_PENDING = 64 * 1024
 const MAX_MEDIA = 4 * 1024 * 1024
@@ -39,6 +54,7 @@ const MAX_BUFFER = 2 * 1024 * 1024
 export class DesktopStreamTransport {
   private readonly pending = new Map<string, Pair>()
   private readonly active = new Set<Pair>()
+  private readonly views = new Map<string, ViewGrant>()
   constructor(
     private readonly deps: {
       service: DesktopService
@@ -48,14 +64,33 @@ export class DesktopStreamTransport {
   ) {}
 
   private async valid(pair: Pair): Promise<boolean> {
-    if (pair.closed) return false
+    return !pair.closed && await this.validView(pair.grant)
+  }
+
+  private async validView(grant: ViewGrant): Promise<boolean> {
+    if (this.views.get(grant.token) !== grant) return false
     try {
-      if (!(await pair.access.maintain())) return false
-      const live = await this.deps.service.authorizeStream(pair.sessionId, pair.access.mayDrive)
-      return live.machineId === pair.machineId
-    } catch {
-      return false
-    }
+      if (await grant.access.maintain()) {
+        const live = await this.deps.service.authorizeStream(grant.sessionId, grant.access.mayDrive)
+        if (live.machineId === grant.machineId) return true
+      }
+    } catch { /* the original owner, machine or session is no longer reachable */ }
+    this.revokeView(grant)
+    return false
+  }
+
+  private revokeView(grant: ViewGrant): void {
+    clearTimeout(grant.expiry)
+    this.views.delete(grant.token)
+    for (const pair of [...this.active]) if (pair.grant === grant) this.close(pair)
+  }
+
+  private expireView(grant: ViewGrant): void {
+    clearTimeout(grant.expiry)
+    if (this.views.get(grant.token) !== grant || [...this.active].some((pair) => pair.grant === grant)) return
+    // Keep an interrupted decoder's grant briefly for its own reconnect.
+    grant.expiry = setTimeout(() => this.revokeView(grant), 60_000)
+    grant.expiry.unref?.()
   }
 
   private close(pair: Pair): void {
@@ -64,6 +99,7 @@ export class DesktopStreamTransport {
     clearTimeout(pair.deadline)
     this.pending.delete(pair.ticket)
     this.active.delete(pair)
+    this.expireView(pair.grant)
     pair.pending.length = 0
     pair.browser?.terminate()
     pair.machine?.terminate()
@@ -90,7 +126,7 @@ export class DesktopStreamTransport {
     request: Request,
     path: string,
   ): Promise<DesktopStreamSocket | Response | undefined> {
-    path = path.replace(/^\/desktop-stream\/workspace\/[^/]+\//, '/desktop-stream/')
+    path = canonical(path)
     if (path === '/desktop-stream/attach') {
       const ticket = request.headers.get('authorization')?.replace(/^Bearer /, '') ?? ''
       const pair = this.pending.get(ticket)
@@ -125,17 +161,12 @@ export class DesktopStreamTransport {
         },
       }
     }
-    const match = /^\/desktop-stream\/session\/([A-Za-z0-9_-]+)\/api\/websockets$/.exec(path)
-    if (!match?.[1]) return undefined
-    const sessionId = asSessionId(match[1])
-    const access = await this.deps.access(request)
-    if (!access) return new Response('Unauthorized', { status: 401 })
-    let machineId: MachineId
-    try {
-      machineId = (await this.deps.service.authorizeStream(sessionId, access.mayDrive)).machineId
-    } catch {
-      return new Response('Not Found', { status: 404 })
-    }
+    const match = VIEW_PATH.exec(path)
+    if (!match?.[1] || !match[2] || match[3] !== '/api/websockets') return undefined
+    const grant = this.views.get(match[1])
+    if (!grant || grant.sessionId !== match[2] || !(await this.validView(grant)))
+      return new Response('Unauthorized', { status: 401 })
+    const { sessionId, machineId, access } = grant
     if (
       this.active.size >= 128 ||
       [...this.active].filter((pair) => pair.sessionId === sessionId).length >= 4
@@ -152,10 +183,12 @@ export class DesktopStreamTransport {
       pendingBytes: 0,
       closed: false,
       paired: false,
+      grant,
       deadline: setTimeout(() => this.close(pair), 20_000),
     }
     pair.deadline.unref?.()
     this.active.add(pair)
+    clearTimeout(grant.expiry)
     this.pending.set(ticket, pair)
     return {
       ...(access.credentialId ? { credentialId: access.credentialId } : {}),
@@ -195,18 +228,41 @@ export class DesktopStreamTransport {
   }
 
   async http(request: Request, path: string): Promise<Response> {
-    path = path.replace(/^\/desktop-stream\/workspace\/[^/]+\//, '/desktop-stream/')
-    const match = /^\/desktop-stream\/session\/([A-Za-z0-9_-]+)(\/.*)$/.exec(path)
-    if (!match?.[1] || !match[2]) return new Response('Not Found', { status: 404 })
-    const resource = DesktopStreamPath.safeParse(match[2])
+    const publicPath = path
+    path = canonical(path)
+    const bootstrap = /^\/desktop-stream\/session\/([A-Za-z0-9_-]+)\/$/.exec(path)
+    if (bootstrap?.[1]) {
+      const access = await this.deps.access(request)
+      if (!access) return new Response('Unauthorized', { status: 401 })
+      try {
+        const sessionId = asSessionId(bootstrap[1])
+        const { machineId } = await this.deps.service.authorizeStream(sessionId, access.mayDrive)
+        if (this.views.size >= 128) return new Response('Too many desktop views', { status: 429 })
+        const token = randomBytes(32).toString('base64url')
+        const grant: ViewGrant = { token, sessionId, machineId, access }
+        this.views.set(token, grant)
+        this.expireView(grant)
+        // The redirect is the only cookie-authenticated document request.
+        // All decoder requests carry this view-only grant from an opaque origin.
+        const url = new URL(request.url)
+        url.pathname = publicPath.replace('/session/', `/view/${token}/session/`)
+        return new Response(null, { status: 307, headers: {
+          location: url.pathname + url.search, 'cache-control': 'private, no-store', 'referrer-policy': 'no-referrer',
+        } })
+      } catch { return new Response('Not Found', { status: 404 }) }
+    }
+    const match = VIEW_PATH.exec(path)
+    if (!match?.[1] || !match[2] || !match[3]) return new Response('Not Found', { status: 404 })
+    const resource = DesktopStreamPath.safeParse(match[3])
     if (!resource.success) return new Response('Not Found', { status: 404 })
-    const access = await this.deps.access(request)
-    if (!access) return new Response('Unauthorized', { status: 401 })
+    const grant = this.views.get(match[1])
+    if (!grant || grant.sessionId !== match[2] || !(await this.validView(grant)))
+      return new Response('Unauthorized', { status: 401 })
     try {
       const result = await this.deps.service.stream(
-        asSessionId(match[1]),
+        grant.sessionId,
         { kind: 'stream-http', path: resource.data },
-        access.mayDrive,
+        grant.access.mayDrive,
       )
       if (!result.ok || !result.stream)
         return new Response('Desktop stream is unavailable', { status: 503 })
@@ -220,8 +276,10 @@ export class DesktopStreamTransport {
             'cache-control': 'private, no-store',
             'referrer-policy': 'no-referrer',
             'x-content-type-options': 'nosniff',
+            'access-control-allow-origin': '*',
+            'cross-origin-resource-policy': 'cross-origin',
             'permissions-policy': 'camera=(), microphone=(), geolocation=()',
-            'content-security-policy': `default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; frame-ancestors 'self' ${(this.deps.frameAncestors ?? []).join(' ')}`,
+            'content-security-policy': `sandbox allow-scripts; default-src 'self'; script-src 'self' blob: 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'self' ws: wss:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src blob:; frame-ancestors 'self' ${(this.deps.frameAncestors ?? []).join(' ')}`,
           },
         },
       )
@@ -235,5 +293,10 @@ export class DesktopStreamTransport {
 
   closeAll(): void {
     for (const pair of [...this.active]) this.close(pair)
+  }
+
+  dispose(): void {
+    this.closeAll()
+    for (const grant of [...this.views.values()]) this.revokeView(grant)
   }
 }
