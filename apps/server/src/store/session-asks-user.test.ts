@@ -632,5 +632,57 @@ describe.runIf(testStoreEngine() === 'sqlite')(
         db.close()
       }
     })
+
+    it('recomputes it from the row alone, so a stale checkpoint turn state no longer asks (POD-7682)', () => {
+      const cut = DRIZZLE_MIGRATIONS.findIndex((m) =>
+        m.name.endsWith('_session-asks-user-row-only'),
+      )
+      expect(cut).toBeGreaterThan(0)
+      const db = openDatabase(':memory:')
+      try {
+        runDrizzleMigrations(db, DRIZZLE_MIGRATIONS.slice(0, cut))
+        const ws = SELF_HOSTED_WORKSPACE_ID
+        const ownerId = 'u-owner'
+        db.prepare(
+          "INSERT INTO users (workspace_id, id, display_name, role, created_at) VALUES (?, ?, 'Owner', 'admin', '2026-10-01')",
+        ).run(ws, ownerId)
+        const plant = (id: string, agentState: AgentRuntimeState) =>
+          db
+            .prepare(
+              `INSERT INTO sessions (workspace_id, id, agent_kind, cwd, title, origin_kind, status,
+               durable_label, created_at, last_active_at, machine_id, owner_user_id, agent_state_json)
+             VALUES (?, ?, 'codex', '/p', ?, 'spawn', 'live', ?, '2026-11-01', '2026-11-01', 'local', ?, ?)`,
+            )
+            .run(ws, id, id, `l-${id}`, ownerId, JSON.stringify(agentState))
+        // The rows say nobody is asked; the checkpoints the old view preferred still say "asking".
+        plant('r-stale-runtime', state('working'))
+        plant('r-stale-checkpoint', state('idle', 'done'))
+        plant('r-row-asks', state('needs_user'))
+        db.prepare(
+          `INSERT INTO runtime_event_checkpoints (workspace_id, session_id, observer_generation,
+           cursor_json, turn_epoch, updated_at, turn_state_json)
+         VALUES (?, 'r-stale-runtime', 1, '{}', 1, '2026-11-02', ?)`,
+        ).run(ws, JSON.stringify(state('needs_user')))
+        db.prepare(
+          `INSERT INTO session_observation_checkpoints (workspace_id, session_id, provider,
+           checkpoint_json, updated_at)
+         VALUES (?, 'r-stale-checkpoint', 'codex', ?, '2026-11-02')`,
+        ).run(ws, JSON.stringify({ turnState: state('idle', 'question') }))
+        const asking = () =>
+          (
+            db.prepare('SELECT id FROM sessions WHERE asks_user = 1 ORDER BY id').all() as {
+              id: SessionId
+            }[]
+          ).map((r) => r.id)
+        // Before the rewrite the stale checkpoints win over the rows.
+        expect(asking()).toEqual(['r-row-asks', 'r-stale-checkpoint', 'r-stale-runtime'])
+
+        runDrizzleMigrations(db, DRIZZLE_MIGRATIONS.slice(0, cut + 1))
+
+        expect(asking()).toEqual(['r-row-asks'])
+      } finally {
+        db.close()
+      }
+    })
   },
 )
