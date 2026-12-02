@@ -111,13 +111,13 @@ export const WORKSPACE_ENTRY_POINTS: readonly EntryPoint[] = [
   },
   {
     transport: 'socket',
-    path: '/desktop/',
+    path: '/desktop-stream/',
     binding: 'member',
     why: 'desktop media socket; only the session person, revalidated while connected',
   },
   {
     transport: 'http',
-    path: '/desktop/',
+    path: '/desktop-stream/',
     binding: 'member',
     why: 'desktop worker assets; authorized against the live session on every request',
   },
@@ -382,7 +382,7 @@ export function entryPointOf(
   pluginRows: readonly EntryPoint[] = [],
 ): EntryPoint {
   const transport =
-    upgrade && (SOCKET_PATHS.has(pathname) || pathname.startsWith('/desktop/')) ? 'socket' : 'http'
+    upgrade && (SOCKET_PATHS.has(pathname) || pathname.startsWith('/desktop-stream/')) ? 'socket' : 'http'
   for (const entry of [...WORKSPACE_ENTRY_POINTS, ...pluginRows]) {
     if (entry.transport === transport && matches(entry, pathname)) return entry
   }
@@ -441,8 +441,8 @@ export function readWorkspaceSelectors(request: Request): SelectorRead {
     }
     if (!add('artifact-path', decoded)) return { kind: 'invalid', source: 'artifact-path' }
   }
-  if (url.pathname.startsWith('/desktop/workspace/')) {
-    const encoded = url.pathname.slice('/desktop/workspace/'.length).split('/')[0] ?? ''
+  if (url.pathname.startsWith('/desktop-stream/workspace/')) {
+    const encoded = url.pathname.slice('/desktop-stream/workspace/'.length).split('/')[0] ?? ''
     let decoded = ''
     try {
       decoded = decodeURIComponent(encoded)

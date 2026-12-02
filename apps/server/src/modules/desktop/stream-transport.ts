@@ -90,7 +90,7 @@ export class DesktopStreamTransport {
     request: Request,
     path: string,
   ): Promise<DesktopStreamSocket | Response | undefined> {
-    path = path.replace(/^\/desktop\/workspace\/[^/]+\//, '/desktop/')
+    path = path.replace(/^\/desktop-stream\/workspace\/[^/]+\//, '/desktop-stream/')
     if (path === '/desktop-stream/attach') {
       const ticket = request.headers.get('authorization')?.replace(/^Bearer /, '') ?? ''
       const pair = this.pending.get(ticket)
@@ -125,7 +125,7 @@ export class DesktopStreamTransport {
         },
       }
     }
-    const match = /^\/desktop\/([A-Za-z0-9_-]+)\/api\/websockets$/.exec(path)
+    const match = /^\/desktop-stream\/session\/([A-Za-z0-9_-]+)\/api\/websockets$/.exec(path)
     if (!match?.[1]) return undefined
     const sessionId = asSessionId(match[1])
     const access = await this.deps.access(request)
@@ -195,8 +195,8 @@ export class DesktopStreamTransport {
   }
 
   async http(request: Request, path: string): Promise<Response> {
-    path = path.replace(/^\/desktop\/workspace\/[^/]+\//, '/desktop/')
-    const match = /^\/desktop\/([A-Za-z0-9_-]+)(\/.*)$/.exec(path)
+    path = path.replace(/^\/desktop-stream\/workspace\/[^/]+\//, '/desktop-stream/')
+    const match = /^\/desktop-stream\/session\/([A-Za-z0-9_-]+)(\/.*)$/.exec(path)
     if (!match?.[1] || !match[2]) return new Response('Not Found', { status: 404 })
     const resource = DesktopStreamPath.safeParse(match[2])
     if (!resource.success) return new Response('Not Found', { status: 404 })
@@ -211,7 +211,7 @@ export class DesktopStreamTransport {
       if (!result.ok || !result.stream)
         return new Response('Desktop stream is unavailable', { status: 503 })
       const { stream } = result
-      return new Response(Buffer.from(stream.body, 'base64'), {
+      return new Response([204, 205, 304].includes(stream.status) ? null : Buffer.from(stream.body, 'base64'), {
         status: stream.status,
         headers: {
           'content-type': stream.contentType,

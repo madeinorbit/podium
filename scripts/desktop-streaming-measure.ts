@@ -45,7 +45,7 @@ const c=document.querySelector('canvas'),x=c.getContext('2d',{willReadFrequently
 async function pull(){if(pulling)return;pulling=true;try{while(want){want=false;const f=await(await fetch('/frame')).json();if(!f||seq===f.seq)continue;const b=await createImageBitmap(await(await fetch('data:image/png;base64,'+f.png)).blob());x.drawImage(b,0,0);b.close();seq=f.seq;window.shown++;let stamp=0;for(let i=0;i<24;i++)if(x.getImageData(22+i*12,26,1,1).data[0]>128)stamp|=1<<i;const age=((Date.now()&0xffffff)-stamp+0x1000000)%0x1000000;if(age<3000)window.samples.push(age)}}finally{pulling=false}}
 const ws=new WebSocket(location.origin.replace('http','ws')+'/frames');ws.onmessage=()=>{want=true;pull()};c.onpointerdown=()=>fetch('/input',{method:'POST'});
 </script>`
-const videoViewer = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;background:#111}iframe{display:block;width:100%;height:auto;aspect-ratio:1280/800;border:0;pointer-events:none}</style><iframe src="/desktop/${sessionId}/"></iframe><script>
+const videoViewer = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;background:#111}iframe{display:block;width:100%;height:auto;aspect-ratio:1280/800;border:0;pointer-events:none}</style><iframe src="/desktop-stream/session/${sessionId}/"></iframe><script>
 const probe=document.createElement('canvas');probe.width=360;probe.height=24;const x=probe.getContext('2d',{willReadFrequently:true});window.samples=[];window.shown=0;window.clickVisible=false;let last;
 function sample(){try{const d=document.querySelector('iframe').contentDocument;const surface=Array.from(d.querySelectorAll('video')).find(v=>v.readyState>=2&&v.videoWidth>=1000)||Array.from(d.querySelectorAll('canvas')).find(c=>c.width>=1000&&c.height>=700);if(surface){x.drawImage(surface,16,16,360,24,0,0,360,24);let stamp=0;for(let i=0;i<24;i++)if(x.getImageData(6+i*12,10,1,1).data[0]>128)stamp|=1<<i;window.clickVisible=x.getImageData(334,10,1,1).data[0]>200;if(stamp!==last){last=stamp;const age=((Date.now()&0xffffff)-stamp+0x1000000)%0x1000000;if(age<60000){window.samples.push(age);window.shown++}}}}catch{}requestAnimationFrame(sample)}sample();
 </script>`
@@ -106,12 +106,12 @@ const server = Bun.serve<{ stream?: DesktopStreamSocket; adapter?: NativeGateway
   port: 0,
   async fetch(request, native) {
     const path = new URL(request.url).pathname
-    if (path.startsWith('/desktop/') || path === '/desktop-stream/attach') {
+    if (path.startsWith('/desktop-stream/session/') || path === '/desktop-stream/attach') {
       if (request.headers.get('upgrade') === 'websocket') {
         const stream = await relay.upgrade(request, path)
         if (stream instanceof Response) return stream
         if (!stream) return new Response('not found', { status: 404 })
-        if (path.startsWith('/desktop/')) connectionsStarted++
+        if (path.startsWith('/desktop-stream/session/')) connectionsStarted++
         if (native.upgrade(request, { data: { stream, machine: path === '/desktop-stream/attach' } })) return
         return new Response('upgrade failed', { status: 400 })
       }
@@ -237,7 +237,7 @@ try {
   if (mode === 'video') {
     // Send the engine's real input protocol through the authenticated media
     // path. The stream may own encoder feedback, but must never drive X11.
-    const raw = new WebSocket(String(server.url).replace('http:', 'ws:') + `desktop/${sessionId}/api/websockets`)
+    const raw = new WebSocket(String(server.url).replace('http:', 'ws:') + `desktop-stream/session/${sessionId}/api/websockets`)
     await new Promise<void>((resolve, reject) => {
       const deadline = setTimeout(() => reject(new Error('Media authority probe did not connect')), 10_000)
       raw.on('error', (error) => { clearTimeout(deadline); reject(error) })
@@ -279,6 +279,18 @@ try {
   const cpuWindow = (performance.now() - cpuBegan) / 1000
   const inputs: number[] = []
   await manager.handle(sessionId, { kind: 'takeover', on: true })
+  if (phone) {
+    await sourcePage.evaluate(() => {
+      const field = document.createElement('textarea'); field.id = 'phone-input'
+      field.style.cssText = 'position:fixed;opacity:0;pointer-events:none'
+      document.body.append(field); field.focus()
+    })
+    const text = 'Phone 日本語 😀'
+    const typed = await desktopService.person(sessionId, { kind: 'input', events: [{ type: 'text', text }] }, async () => true)
+    if (!typed.ok) throw new Error('Phone text input was refused')
+    await sourcePage.waitForFunction((text) => (document.getElementById('phone-input') as HTMLTextAreaElement)?.value === text, text)
+    await sourcePage.evaluate("document.getElementById('phone-input').remove()")
+  }
   const clicked = mode === 'video' ? 'window.clickVisible' : "document.querySelector('canvas').getContext('2d').getImageData(350,26,1,1).data[0]>200"
   for (let attempt = 0; attempt < 8; attempt++) {
     await sourcePage.evaluate('clicked=0')

@@ -569,7 +569,8 @@ export function attachWebSockets(
       const pathname = routedPath(request)
       if (
         deps.desktopStreams &&
-        (pathname.startsWith('/desktop/') || pathname === '/desktop-stream/attach')
+        request.headers.get('upgrade')?.toLowerCase() === 'websocket' &&
+        (pathname.startsWith('/desktop-stream/') || pathname === '/desktop-stream/attach')
       ) {
         if (
           !isAllowedWsOrigin(

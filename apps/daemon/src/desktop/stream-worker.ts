@@ -66,7 +66,7 @@ export class DesktopStreamWorker {
   }): Promise<DesktopStreamWorker> {
     const directory = await mkdtemp(join(tmpdir(), 'podium-video-'))
     const credential = randomBytes(32).toString('base64url')
-    const base = `/desktop/${options.sessionId}`
+    const base = `/desktop-stream/session/${options.sessionId}`
     const child = spawn(
       options.executable,
       ['--socket', join(directory, 'broker.sock'), '--base-path', base],

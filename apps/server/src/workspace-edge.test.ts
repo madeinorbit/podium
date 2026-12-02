@@ -112,17 +112,18 @@ describe('reading the selector', () => {
   })
 
   it('binds embedded desktop assets and sockets through their workspace path', () => {
-    const url = `${ORIGIN}/desktop/workspace/ws_a/session-a/selkies-core.js`
+    const url = `${ORIGIN}/desktop-stream/workspace/ws_a/session/session-a/selkies-core.js`
     expect(readWorkspaceSelectors(new Request(url))).toEqual({
       kind: 'selectors',
       selectors: [{ source: 'desktop-path', value: 'ws_a' }],
     })
     expect(
-      entryPointOf('GET', '/desktop/workspace/ws_a/session-a/api/websockets', true, 'hosted')
+      entryPointOf('GET', '/desktop-stream/workspace/ws_a/session/session-a/api/websockets', true, 'hosted')
         .binding,
     ).toBe('member')
     expect(entryPointOf('GET', '/desktop-stream/attach', true, 'hosted').binding).toBe('credential')
-    expect(readWorkspaceSelectors(new Request(`${ORIGIN}/desktop/workspace/%/session-a/`))).toEqual(
+    expect(entryPointOf('GET', '/desktop', false, 'hosted').binding).toBe('unbound')
+    expect(readWorkspaceSelectors(new Request(`${ORIGIN}/desktop-stream/workspace/%/session-a/`))).toEqual(
       { kind: 'invalid', source: 'desktop-path' },
     )
   })
@@ -224,7 +225,7 @@ describe('hosted edge, two workspaces in one database', () => {
     const hono = new Hono()
     hono.use('*', edge.middleware)
     const guard = clientAuthGuard({ memberOfRequest, renew: async () => new Headers() })
-    for (const prefix of ['/trpc/*', '/sync/*', '/live/*', '/files/*', '/desktop/*']) hono.use(prefix, guard)
+    for (const prefix of ['/trpc/*', '/sync/*', '/live/*', '/files/*', '/desktop-stream/*']) hono.use(prefix, guard)
     hono.use('/auth/*', edge.signedInGate)
     // A route nobody listed is bound and members only, by the same guard.
     hono.use('/some/*', guard)

@@ -1977,10 +1977,10 @@ export async function startServer(
         },
       })
     : undefined
-  app.use('/desktop/*', cors())
-  app.use('/desktop/*', boundary)
-  app.use('/desktop/*', guard)
-  app.get('/desktop/*', (c) =>
+  app.use('/desktop-stream/*', cors())
+  app.use('/desktop-stream/*', boundary)
+  app.use('/desktop-stream/*', guard)
+  app.get('/desktop-stream/*', (c) =>
     desktopStreams ? desktopStreams.http(c.req.raw, routedPath(c.req.raw)) : c.notFound(),
   )
   /**
