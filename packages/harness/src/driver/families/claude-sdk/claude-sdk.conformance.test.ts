@@ -1,5 +1,6 @@
 import type { SessionId, TranscriptItem } from '@podium/model'
 import { describe, expect, it } from 'vitest'
+import { markNeverSent } from '../../errors.js'
 import { pageHistory } from '../../history'
 import { PERMITTED_FAILURES } from '../../permitted-failures.js'
 import { testHarnessContext, testSessionTerms } from '../../testing/harness-context.js'
@@ -98,6 +99,14 @@ function makeWorld(): {
         done,
         // The fixture CLI acks every line it is handed.
         accepted: Promise.resolve(),
+        // A line written into the open turn joins its history at once, like
+        // the CLI recording it after the running tool call (POD-7707).
+        async steer({ turn: steered, userMessageUuid }) {
+          if (pending.get(input.sessionId) !== turn) {
+            throw markNeverSent(new Error('no open turn to steer'))
+          }
+          stored.push({ id: userMessageUuid, role: 'user', text: steered.text, ts: stamp() })
+        },
         interrupt() {
           turn.interrupted = true
         },

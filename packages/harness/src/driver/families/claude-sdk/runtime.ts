@@ -135,6 +135,18 @@ export interface ClaudeSdkTurnHandle {
   /** Teardown's interrupt: fire and forget, deliberately unacknowledged. */
   interrupt(): void | Promise<void>
   /**
+   * A further user line into this OPEN turn (POD-7707): the CLI fits it in
+   * after the running tool call, and the turn stays open until the CLI has
+   * answered it. Resolves on the CLI's ack of the line's uuid; rejects as
+   * never sent when no turn is open to steer. Optional: a host without it
+   * leaves `steer` to wait for the boundary.
+   */
+  steer?(input: {
+    turn: TurnInput
+    userMessageUuid: string
+    onTypingStarted?: () => void
+  }): Promise<void>
+  /**
    * The OPERATOR's interrupt, which owes an answer.
    *
    * Optional because not every host can offer one. A host without it is treated
@@ -1199,6 +1211,54 @@ export function createClaudeSdkRuntime(
     }
   }
 
+  /**
+   * STEER INTO THE OPEN TURN (POD-7707): the CLI reads the line after the
+   * running tool call, in the same turn, and the turn stays open until the CLI
+   * has answered it — so the turn epoch does not move. Answers `undefined`
+   * when there is no acked turn to steer (nothing was written). Like a turn's
+   * line, the ack proves custody only; the session file names the entry.
+   */
+  async function steerOpenTurn(
+    core: SessionCore,
+    input: TurnInput,
+    options: SendOptions,
+  ): Promise<TurnReceipt | undefined> {
+    const child = core.active
+    if (!core.turnOpen || core.delivering !== undefined || !child?.steer) return undefined
+    const epoch = core.turnEpoch
+    const userItemId =
+      input.id !== undefined ? claudeUserMessageUuid(input.id) : globalThis.crypto.randomUUID()
+    try {
+      await child.steer({
+        turn: input,
+        userMessageUuid: userItemId,
+        ...(options.onTypingStarted ? { onTypingStarted: options.onTypingStarted } : {}),
+      })
+    } catch (error) {
+      if (wasNeverSent(error)) return undefined
+      // WRITTEN, NEVER ACKED: unproven, like a turn's line (POD-4839).
+      if (!core.disposed && (options.onLateProof || options.onUnrecorded)) {
+        watchReceipt(core, userItemId, options, child.exited, true)
+      }
+      throw new DeliveryUnprovenError('claude-sdk steer', error)
+    }
+    core.textDeliveries += 1
+    if (core.disposed) {
+      options.onUnrecorded?.('Claude session closed before its transcript record was seen')
+    } else {
+      watchReceipt(core, userItemId, options, child.exited)
+    }
+    return {
+      outcome: 'accepted',
+      turnEpoch: epoch,
+      deliveredAs: 'steer',
+      provenBy: 'protocol-ack',
+      held: 'memory',
+      harnessRef: [{ kind: 'claude-uuid', id: userItemId }],
+      at: host.now(),
+    }
+  }
+
   /** Taken by a turn, or by a line the CLI has not acked yet. */
   const busy = (core: SessionCore): boolean => core.turnOpen || core.delivering !== undefined
 
@@ -1362,14 +1422,26 @@ export function createClaudeSdkRuntime(
       async send(input: TurnInput, options: SendOptions): Promise<TurnReceipt> {
         if (options.signal?.aborted)
           return { outcome: 'refused', refusal: { reason: 'not_running' } }
-        if (options.deliveryAttempt && (busy(core) || core.lease?.kind === 'human-controller')) {
-          return { outcome: 'refused', refusal: { reason: busy(core) ? 'busy' : 'lease_held' } }
+        if (options.deliveryAttempt && core.lease?.kind === 'human-controller') {
+          return { outcome: 'refused', refusal: { reason: 'lease_held' } }
+        }
+        // The daemon queue hands a row over only at a boundary, except a
+        // `steer` row into a running turn (POD-7707), which goes on below.
+        if (options.deliveryAttempt && busy(core) && options.delivery !== 'steer') {
+          return { outcome: 'refused', refusal: { reason: 'busy' } }
         }
         assertCurrent()
         if (!core.alive) return { outcome: 'refused', refusal: refuse('not_running') }
         if (core.interactions.size > 0) return { outcome: 'refused', refusal: refuse('needs_user') }
         if (core.lease?.kind === 'human-controller' && options.origin !== 'human') {
           return { outcome: 'refused', refusal: refuse('lease_held', core.lease.holder) }
+        }
+        if (options.delivery === 'steer' && busy(core)) {
+          const steered = await steerOpenTurn(core, input, options)
+          if (steered) return steered
+          // No turn open to steer yet (its line is not acked): a queue row
+          // waits for the daemon's next pass, never this driver's own queue.
+          if (options.deliveryAttempt) return { outcome: 'refused', refusal: refuse('busy') }
         }
         const deliveredAs: TurnDelivery =
           options.delivery === 'steer' || (options.delivery === 'interrupt' && !busy(core))
@@ -1605,7 +1677,9 @@ export function createClaudeSdkRuntime(
       undefined,
       () => core.alive,
       slots.deliveryJournal?.(core.sessionId),
-      undefined,
+      // The CLI reads a line written mid-turn after the running tool call
+      // (POD-7707): a person's chat joins the turn.
+      () => true,
       // A failed turn leaves the program at rest: the next row opens a new
       // turn over the protocol (POD-7624).
       true,

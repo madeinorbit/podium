@@ -150,16 +150,14 @@ export const permitsUnverifiedSend = (family: DriverFamily, driverId?: AcceptedD
  *                       becomes a SECOND turn that runs afterwards. See the
  *                       `no-native-steer` doc comment above.
  *
- * MEASURED HERE: `claude-sdk` exposes `interrupt()` and resumable turns, but no
- * in-flight steer verb; its conformance target therefore reports a visible queue
- * downgrade. ABSENT ON PURPOSE: `codex-app-server` has `turn/steer` and must
- * declare it. POD-3741 measured claude-pty declining native steer: the hooked
+ * ABSENT ON PURPOSE: `codex-app-server` has `turn/steer` and must declare it,
+ * and so must `claude-sdk` (POD-7707): its stream-json CLI queues a line
+ * written into a running turn and reads it after the running tool call, inside
+ * the same turn (measured on 2.1.334). POD-3741 measured claude-pty declining native steer: the hooked
  * terminal still has no in-flight append verb, just like generic-pty.
  */
 export const NO_NATIVE_STEER_DRIVERS = [
   'generic-pty',
-  // The Agent SDK exposes interrupt-and-resend/queueing, not an in-flight steer verb.
-  'claude-sdk',
   'opencode-server',
   // ACP exposes prompt queueing and cancel, but no in-flight steer method.
   'grok-acp',

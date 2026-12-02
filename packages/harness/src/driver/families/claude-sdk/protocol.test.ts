@@ -1113,3 +1113,107 @@ describe('the user line acknowledgement', () => {
     await expect(turn.accepted).resolves.toEqual({ uuid: minted, duplicate: false })
   })
 })
+
+describe('a line steered into the open turn (POD-7707, measured on claude 2.1.334)', () => {
+  const first = '11111111-1111-4111-8111-111111111111'
+  const steered = '22222222-2222-4222-8222-222222222222'
+  const callbacks = {
+    onPartialText: () => {},
+    onPermission: () => {},
+    onToolCall: () => {},
+    onToolResult: () => {},
+    emit: () => {},
+  }
+  const lifecycle = (uuid: string, state: string) =>
+    frame({ type: 'command_lifecycle', command_uuid: uuid, state })
+  const echo = (uuid: string) =>
+    frame({ type: 'user', isReplay: true, uuid, timestamp: '2026-12-02T13:23:38.145Z' })
+  const isPending = async (promise: Promise<unknown>): Promise<boolean> => {
+    const marker = Symbol('pending')
+    const winner = await Promise.race([
+      promise.then(
+        () => 'settled',
+        () => 'settled',
+      ),
+      new Promise((res) => setTimeout(() => res(marker), 0)),
+    ])
+    return winner === marker
+  }
+
+  async function openTurn() {
+    const fake = fakeTransport()
+    const client = createClaudeStreamClient(fake.transport, { sessionId: 'sess-steer' })
+    const turn = client.turn('run sleep', callbacks, { userMessageUuid: first })
+    answerInitialize(fake)
+    await vi.waitFor(() => expect(fake.writes.some((line) => line.includes(first))).toBe(true))
+    fake.emitLine(lifecycle(first, 'queued'))
+    fake.emitLine(lifecycle(first, 'started'))
+    await turn.accepted
+    return { fake, client, turn }
+  }
+
+  it('joins the turn after the tool call: one result answers both lines', async () => {
+    const { fake, turn } = await openTurn()
+    const steer = turn.steer('end with BANANA', { userMessageUuid: steered })
+    const line = JSON.parse(fake.writes.at(-1) ?? '{}')
+    expect(line).toMatchObject({ type: 'user', uuid: steered })
+    fake.emitLine(lifecycle(steered, 'queued'))
+    await expect(steer).resolves.toEqual({ uuid: steered, duplicate: false })
+    fake.emitLine(echo(steered))
+    fake.emitLine(lifecycle(steered, 'started'))
+    fake.emitLine(lifecycle(steered, 'completed'))
+    fake.emitLine(frame({ type: 'result', subtype: 'success', result: 'done. BANANA' }))
+    fake.emitLine(lifecycle(first, 'completed'))
+    await expect(turn.done).resolves.toMatchObject({ output: 'done. BANANA' })
+  })
+
+  it('stays open through the CLI turn a line queued during the final reply runs', async () => {
+    const { fake, turn } = await openTurn()
+    const steer = turn.steer('end with BANANA', { userMessageUuid: steered })
+    fake.emitLine(lifecycle(steered, 'queued'))
+    await steer
+    fake.emitLine(frame({ type: 'result', subtype: 'success', result: 'the story' }))
+    fake.emitLine(lifecycle(first, 'completed'))
+    // The CLI runs the steered line next: the turn is not over.
+    expect(await isPending(turn.done)).toBe(true)
+    fake.emitLine(lifecycle(steered, 'started'))
+    fake.emitLine(echo(steered))
+    fake.emitLine(frame({ type: 'result', subtype: 'success', result: 'BANANA' }))
+    await expect(turn.done).resolves.toMatchObject({ output: 'BANANA' })
+  })
+
+  it('stays open through a stop: the queued line still runs, and its reply ends the turn', async () => {
+    const { fake, turn } = await openTurn()
+    const steer = turn.steer('end with BANANA', { userMessageUuid: steered })
+    fake.emitLine(lifecycle(steered, 'queued'))
+    await steer
+    turn.interrupt()
+    fake.emitLine(frame({ type: 'result', subtype: 'error_during_execution', errors: [] }))
+    fake.emitLine(lifecycle(first, 'cancelled'))
+    expect(await isPending(turn.done)).toBe(true)
+    fake.emitLine(lifecycle(steered, 'started'))
+    fake.emitLine(frame({ type: 'result', subtype: 'success', result: 'BANANA' }))
+    await expect(turn.done).resolves.toMatchObject({ output: 'BANANA' })
+  })
+
+  it('settles with the held result when the CLI drops the line instead', async () => {
+    const { fake, turn } = await openTurn()
+    const steer = turn.steer('end with BANANA', { userMessageUuid: steered })
+    fake.emitLine(frame({ type: 'result', subtype: 'success', result: 'the story' }))
+    expect(await isPending(turn.done)).toBe(true)
+    fake.emitLine(lifecycle(steered, 'cancelled'))
+    await expect(steer).rejects.toThrow('cancelled')
+    await expect(turn.done).resolves.toMatchObject({ output: 'the story' })
+  })
+
+  it('refuses as never sent when no acked turn is open', async () => {
+    const { fake, turn } = await openTurn()
+    fake.emitLine(frame({ type: 'result', subtype: 'success', result: 'over' }))
+    await turn.done
+    const writes = fake.writes.length
+    await expect(turn.steer('late', { userMessageUuid: steered })).rejects.toThrow(
+      'no open Claude turn to steer',
+    )
+    expect(fake.writes.length).toBe(writes)
+  })
+})
