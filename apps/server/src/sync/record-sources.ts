@@ -60,6 +60,7 @@ import type { MetadataEntityKind } from '@podium/protocol'
 import type { CapturedRow } from '@podium/sync'
 import { type Column, getTableColumns, getTableName, type Table } from 'drizzle-orm'
 import {
+  concertmasterEntries,
   conversationSegments,
   conversations,
   deliveryReceipts,
@@ -1016,6 +1017,13 @@ export const RECORD_SOURCES: RecordSources = {
       pg: {
         rows: `{row}.${podiumEvents.kind.name} = '${RUNTIME_EVENT_LOG_KIND}' AND ({row}.${podiumEvents.payload.name} ->> 't') COLLATE "C" IN ('transcript-reset', 'item') AND ${ofLiveSession(podiumEvents.subject)}`,
       },
+    }),
+    // When a Concertmaster's oldest open ask was opened (POD-7536): an ask
+    // opened or settled. Rewording one, a say and a person's message change
+    // nothing the record carries.
+    own(concertmasterEntries, [concertmasterEntries.sessionId], (key) => str(key[0]), {
+      reads: [concertmasterEntries.status, concertmasterEntries.createdAt],
+      rows: `{row}.${concertmasterEntries.kind.name} = 'ask' AND ${ofLiveSession(concertmasterEntries.sessionId)}`,
     }),
     // The queued message count.
     own(queuedMessages, [queuedMessages.sessionId], (key) => str(key[0]), {

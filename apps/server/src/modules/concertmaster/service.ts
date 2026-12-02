@@ -94,6 +94,12 @@ export interface ConcertmasterDeps {
   ): Promise<MessageSendResult>
   /** A stored message by id, for the delivered-message record. */
   message(id: string): Promise<MessageRow | null>
+  /**
+   * An ask was opened: raise its person's attention (POD-7536). Called inside
+   * the ask's write; what it raises goes out once that write commits. Never
+   * fails the ask. Absent = nothing is raised (a test, a hand-built server).
+   */
+  asked?(sessionId: SessionId, ask: { number: number; title: string }): Promise<void>
 }
 
 export interface ConcertmasterAskSummary {
@@ -328,6 +334,7 @@ export class ConcertmasterService {
       ...(options !== undefined && options.length > 0 ? { options } : {}),
       createdAt,
     })
+    await this.deps.asked?.(sessionId, { number: row.number ?? 0, title })
     return { number: row.number ?? 0, entryId: row.id }
   }
 

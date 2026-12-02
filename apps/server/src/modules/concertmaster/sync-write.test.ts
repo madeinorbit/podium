@@ -5,7 +5,13 @@
  * reaching the agent, and the conversation as synced records.
  */
 
-import { asThreadId, INSTANCE_PREFERENCES_ROW_ID, type SessionId } from '@podium/model'
+import {
+  type AgentRuntimeState,
+  asThreadId,
+  firstAdminMemberId,
+  INSTANCE_PREFERENCES_ROW_ID,
+  type SessionId,
+} from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +21,7 @@ import {
   appliedReply,
   changeRows,
   envelope,
+  head,
   rowsOf,
   submit,
 } from '../sync-write/outbox-test-support'
@@ -247,5 +254,155 @@ describe('the concertmaster commands on the entry point', () => {
       },
       { timeout: 3000 },
     )
+  })
+
+  describe("raising its person's attention (POD-7536)", () => {
+    const owner = firstAdminMemberId()
+    async function owned(o: Oracle): Promise<SessionId> {
+      const { sessionId } = await o.reg.modules.sessions.createSession({
+        agentKind: 'claude-code',
+        cwd: '/w',
+        ownerUserId: owner,
+      })
+      appliedReply(await mark(o, sessionId))
+      return sessionId
+    }
+    function attention(o: Oracle) {
+      const raised: { sessionId: string; title: string; body: string; ownerUserId: string }[] = []
+      o.reg.bus.on('attention.raised', (event) => {
+        raised.push(event)
+      })
+      return raised
+    }
+    const askedAt = async (o: Oracle, sessionId: SessionId) =>
+      (await o.reg.modules.sessions.sessionById(sessionId))?.concertmasterAskedAt
+
+    it('an open ask makes the session record wait for its person, until it is settled', async () => {
+      const o = await makeOracle()
+      await enable(o)
+      const sessionId = await owned(o)
+      const raised = attention(o)
+      expect(await askedAt(o, sessionId)).toBeUndefined()
+
+      // A say is no ask: nothing waits, nothing is raised.
+      await agentSubmit(o, sessionId, 'concertmaster.say', { body: 'Looking into it.' })
+      expect(await askedAt(o, sessionId)).toBeUndefined()
+
+      const before = await head(o)
+      await agentSubmit(o, sessionId, 'concertmaster.ask', { title: 'Which database?' })
+      const [ask] = (await o.reg.modules.concertmaster?.conversation(sessionId)) ?? []
+      const opened = await askedAt(o, sessionId)
+      expect(opened).toBe(ask?.createdAt)
+      // The ask's own write republished the session record.
+      const after = (await changeRows(o)).filter((row) => row.seq > before)
+      expect(after.some((row) => row.entity === 'session' && row.entityId === sessionId)).toBe(true)
+      await vi.waitFor(() =>
+        expect(raised).toEqual([
+          {
+            sessionId,
+            ownerUserId: owner,
+            title: expect.stringMatching(/ needs you$/),
+            body: 'Which database?',
+          },
+        ]),
+      )
+
+      // A second ask keeps the oldest as the anchor.
+      await agentSubmit(o, sessionId, 'concertmaster.ask', {
+        kind: 'todo',
+        title: 'Rotate the key',
+      })
+      expect(await askedAt(o, sessionId)).toBe(opened)
+
+      // Settled, by the person and by the agent: the session stops waiting.
+      appliedReply(
+        await submit(
+          o,
+          envelope(
+            'concertmaster.respond',
+            { sessionId, entryId: ask?.entryId, response: 'answered', text: 'Postgres' },
+            'mut-respond-attention',
+          ),
+        ),
+      )
+      // The to-do is still open.
+      expect(await askedAt(o, sessionId)).toEqual(expect.any(String))
+      await agentSubmit(o, sessionId, 'concertmaster.retract', { number: 2 })
+      expect(await askedAt(o, sessionId)).toBeUndefined()
+    })
+
+    it('a turn that ends with a say notifies once; an ack, or no new say, notifies nothing', async () => {
+      const o = await makeOracle()
+      await enable(o)
+      const sessionId = await owned(o)
+      const raised = attention(o)
+      const at = new Date().toISOString()
+      const working: AgentRuntimeState = { phase: 'working', since: at, nativeSubagentCount: 0 }
+      const done: AgentRuntimeState = {
+        phase: 'idle',
+        since: at,
+        nativeSubagentCount: 0,
+        idle: { kind: 'done' },
+      }
+      const turnEnds = () =>
+        o.reg.bus.emit('session.stateChanged', {
+          sessionId,
+          ownerUserId: owner,
+          prev: working,
+          next: done,
+        })
+
+      await agentSubmit(o, sessionId, 'concertmaster.ack', { body: 'On it.' })
+      turnEnds()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(raised).toEqual([])
+
+      await agentSubmit(o, sessionId, 'concertmaster.say', {
+        body: 'Done: the fix is merged.\nDetails…',
+      })
+      await agentSubmit(o, sessionId, 'concertmaster.say', { body: 'Also: tests are green.' })
+      turnEnds()
+      await vi.waitFor(() =>
+        expect(raised).toEqual([
+          {
+            sessionId,
+            ownerUserId: owner,
+            title: expect.any(String),
+            body: 'Also: tests are green.',
+          },
+        ]),
+      )
+      // The next turn ends with no new say: nothing more.
+      turnEnds()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(raised).toHaveLength(1)
+    })
+
+    it('raises nothing while the feature is off', async () => {
+      const o = await makeOracle()
+      await enable(o)
+      const sessionId = await owned(o)
+      await agentSubmit(o, sessionId, 'concertmaster.say', { body: 'Result.' })
+      appliedReply(
+        await submit(
+          o,
+          envelope(
+            'records.instancePreferences.edit',
+            { id: INSTANCE_PREFERENCES_ROW_ID, patch: { experimental: { concertmaster: false } } },
+            'mut-flag-off',
+          ),
+        ),
+      )
+      const raised = attention(o)
+      const at = new Date().toISOString()
+      o.reg.bus.emit('session.stateChanged', {
+        sessionId,
+        ownerUserId: owner,
+        prev: { phase: 'working', since: at, nativeSubagentCount: 0 },
+        next: { phase: 'idle', since: at, nativeSubagentCount: 0, idle: { kind: 'done' } },
+      })
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(raised).toEqual([])
+    })
   })
 })

@@ -49,5 +49,5 @@ export const ISSUE_PAGE_SUMMARIES = {
     // The fallback list's shared close dialog names these concerns too.
     'asked', 'gitState', 'parentBranch'],
   session: ['sessionId', 'refIssueId', 'issueId', 'agentKind', 'headless', 'archived', 'status',
-    'lastActiveAt', 'name', 'title', 'resume', 'agentState', 'offer', 'handoffTarget', 'stoppedAt'],
+    'lastActiveAt', 'name', 'title', 'resume', 'agentState', 'offer', 'concertmasterAskedAt', 'handoffTarget', 'stoppedAt'],
 } as const

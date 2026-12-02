@@ -72,6 +72,30 @@ describe('shared focus selectors', () => {
     ).toBe('needsYou')
   })
 
+  it("puts a Concertmaster's open ask in needs-you, whatever the agent does (POD-7536)", () => {
+    const asked = { concertmasterAskedAt: '2026-07-01T01:00:00.000Z' }
+    expect(
+      attentionGroup(
+        meta({
+          sessionId: asSessionId('cm-working'),
+          agentState: working('2026-07-01T01:00:00.000Z'),
+          ...asked,
+        }),
+      ),
+    ).toBe('needsYou')
+    expect(
+      attentionGroup(meta({ sessionId: asSessionId('cm-parked'), status: 'hibernated', ...asked })),
+    ).toBe('needsYou')
+    expect(
+      attentionGroup(
+        meta({
+          sessionId: asSessionId('cm-none'),
+          agentState: working('2026-07-01T01:00:00.000Z'),
+        }),
+      ),
+    ).toBe('working')
+  })
+
   it('a process that has exited or hibernated is not working, however stale its last phase', () => {
     // A harness that emits no terminal event on an abrupt exit (Grok, killed
     // mid-turn) leaves its last live phase at 'working'. A gone process is not

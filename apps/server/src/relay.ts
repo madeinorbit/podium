@@ -33,6 +33,7 @@ import {
   asUserId,
   firstAdminMemberId,
   formatAgentError,
+  machinePathBasename,
   machinePathsEqual,
   mintDeviceId,
 } from '@podium/model'
@@ -124,6 +125,7 @@ import { AutomationScheduler } from './modules/automations/scheduler'
 import { AutomationsService } from './modules/automations/service'
 import { EventBus, type EventMap } from './modules/bus'
 import { CheckoutsService } from './modules/checkouts/service'
+import { ConcertmasterAttention } from './modules/concertmaster/attention'
 import { CONCERTMASTER_RULES } from './modules/concertmaster/briefing'
 import { DeliveredMessageWatch } from './modules/concertmaster/delivered'
 import { makeConcertmasterFeedCapture } from './modules/concertmaster/records'
@@ -336,6 +338,7 @@ import { changeLogCommit } from './store/change-log-commit'
 import type { EffectRow, EffectsRepository } from './store/effects'
 import { afterCommit, applyAfterCommit, spanOpen } from './store/executor/executor'
 import { currentReadScope, readScopeSlot } from './store/executor/read-scope'
+import { NotificationArbiter } from './store/notification-facts'
 import { readKindTokens } from './sync/kind-tokens'
 import { databaseRecords } from './sync/record-source'
 import type { SyncDeltaPorts } from './sync/route-support'
@@ -3754,7 +3757,33 @@ export class SessionRegistry {
         await sessionsSvc.setConcertmaster(writer, { sessionId, concertmaster: on }),
       send: async (writer, from, input) => await messagesSvc.send(writer, from, input),
       message: async (id) => await messagesSvc.message(id),
+      asked: async (sessionId, ask) => await concertmasterAttention.asked(sessionId, ask),
     })
+    // A Concertmaster raises its person's attention (POD-7536) through the one
+    // attention path: an ask opened, and a turn that ended with a say.
+    const resultFacts = new NotificationArbiter(this.store.notificationFacts, () =>
+      new Date(this.now()).toISOString(),
+    )
+    const concertmasterAttention = new ConcertmasterAttention({
+      isConcertmaster: async (sessionId) => await concertmaster.isConcertmaster(sessionId),
+      session: async (sessionId) => {
+        const row = await this.store.sessions.getSession(sessionId)
+        if (row === undefined) return undefined
+        return {
+          ...(row.ownerUserId ? { ownerUserId: row.ownerUserId } : {}),
+          name: row.name || row.title || machinePathBasename(row.cwd) || 'Concertmaster',
+        }
+      },
+      latestSay: async (sessionId) => await this.store.concertmaster.latestSay(sessionId),
+      claim: async (factKey, target, ttlMs) =>
+        await asSystemWrite(async () => await resultFacts.claim(factKey, target, { ttlMs })),
+      raise: (notice) => this.bus.emit('attention.raised', notice),
+      now: () => this.now(),
+    })
+    this.bus.on(
+      'session.stateChanged',
+      async (event) => await concertmasterAttention.stateChanged(event),
+    )
     // A Concertmaster's desktop (POD-7526): who may act on it, routed to the
     // live session's machine.
     const desktop = new DesktopService({

@@ -806,6 +806,7 @@ const DECLARED = defineSchema({
       harnessHandoff: { type: 'boolean', optional: true, source: meta(), note: 'Manifest capability used by the task menu handoff relation.' },
       headless: { type: 'boolean', optional: true, source: meta(), note: 'Structural membership filter on both session relations.' },
       concertmaster: { type: 'boolean', optional: true, source: meta(), note: 'The Concertmaster mark (POD-7211): with the feature on, its pane shows the curated chat.' },
+      concertmasterAskedAt: { type: 'isoDate', optional: true, source: meta(), note: "When a Concertmaster's oldest open ask was opened (POD-7536): the session waits for its person, like a standing offer, and this anchors the wait. The model answers it only while the `concertmaster` feature is on." },
       status: { type: 'string', optional: true, nullable: true, source: meta() },
       archived: { type: 'boolean', optional: true, source: meta(), note: 'Read-side filter (L1b), NOT a membership filter: the unread rollup must see the same seats (arms/hand/indexes.ts:26).' },
       lastActiveAt: { type: 'isoDate', source: meta() },

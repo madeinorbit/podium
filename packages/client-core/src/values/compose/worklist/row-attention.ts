@@ -309,7 +309,11 @@ export function rowMotionTiming(row: UnifiedWorkRow): MotionTiming {
     const issue = row.kind === 'issue' ? row.issue : undefined
     const anchor = earliest(sessions.filter((s) => motionPhase(s, issue) === 'waiting'))
     if (anchor) {
-      return { phase, sinceMs: Date.parse(anchor.offer?.createdAt ?? '') || since(anchor) }
+      return {
+        phase,
+        sinceMs:
+          Date.parse(anchor.concertmasterAskedAt ?? anchor.offer?.createdAt ?? '') || since(anchor),
+      }
     }
     if (row.kind === 'issue') {
       const pending = pendingDecisionStats(row)

@@ -335,7 +335,10 @@ function deckCrew(sessions: readonly SessionView[]): SessionView[] {
  */
 export function sessionNeedsHuman(session: SessionView): boolean {
   return (
-    session.agentState?.phase === 'needs_user' || sessionErrored(session) || Boolean(session.offer)
+    session.agentState?.phase === 'needs_user' ||
+    sessionErrored(session) ||
+    Boolean(session.offer) ||
+    Boolean(session.concertmasterAskedAt)
   )
 }
 
