@@ -131,7 +131,7 @@ export class DesktopView {
     if (!live) this.releaseInputs()
   }
 
-  @action useStandardStream(): void {
+  @action selectStandardStream(): void {
     this.releaseInputs()
     this.standardStream = true
     this.videoLive = false

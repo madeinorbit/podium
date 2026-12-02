@@ -478,7 +478,7 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
             key={videoUrl}
             url={videoUrl}
             onConnectionChange={mediaConnection}
-            onFallback={() => view.useStandardStream()}
+            onFallback={() => view.selectStandardStream()}
           />
         ) : (
           <canvas ref={canvasRef} className="block size-full" />

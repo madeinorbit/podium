@@ -63,7 +63,7 @@ function sample(){try{const d=document.querySelector('iframe').contentDocument;c
 const manager = new DesktopManager({
   root,
   env: () => ({}),
-  streamEndpoint: () => String(server.url).replace('http:', 'ws:') + 'desktop-stream/attach',
+  streamEndpoint: () => `${String(server.url).replace('http:', 'ws:')}desktop-stream/attach`,
   send: (message) => {
     if (message.type !== 'topicPublish') return
     const value = message.payload as DesktopTopicPublish
@@ -556,8 +556,9 @@ try {
       })
       const stamp = () =>
         standard.evaluate(() => {
-          const canvas = document.querySelector('canvas')!
-          return Array.from(canvas.getContext('2d')!.getImageData(16, 16, 288, 1).data).join(',')
+          const context = document.querySelector('canvas')?.getContext('2d')
+          if (!context) throw new Error('No standard-view picture')
+          return Array.from(context.getImageData(16, 16, 288, 1).data).join(',')
         })
       const first = await stamp()
       await standard.waitForTimeout(1200)
@@ -597,13 +598,15 @@ try {
     const referenceCanvas = document.createElement('canvas')
     referenceCanvas.width = 1280
     referenceCanvas.height = 800
-    const referenceContext = referenceCanvas.getContext('2d')!
+    const referenceContext = referenceCanvas.getContext('2d')
+    if (!referenceContext) throw new Error('No reference image context')
     referenceContext.drawImage(image, 0, 0)
     image.close()
     const outputCanvas = document.createElement('canvas')
     outputCanvas.width = 1280
     outputCanvas.height = 800
-    const outputContext = outputCanvas.getContext('2d')!
+    const outputContext = outputCanvas.getContext('2d')
+    if (!outputContext) throw new Error('No decoded image context')
     const frame = document.querySelector('iframe')
     const documentOfFrame = frame?.contentDocument
     const surface = documentOfFrame

@@ -137,7 +137,7 @@ function streamingDesktop(): DesktopView {
     async () => await (await fetch('/desktop-stream-fixture/frame')).json(),
     `${location.origin}/desktop-stream/session/${sessionId}/`,
   )
-  if (new URLSearchParams(location.search).get('standard') === '1') view.useStandardStream()
+  if (new URLSearchParams(location.search).get('standard') === '1') view.selectStandardStream()
   return view
 }
 

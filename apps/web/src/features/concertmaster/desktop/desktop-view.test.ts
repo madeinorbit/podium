@@ -75,7 +75,7 @@ describe('DesktopView video and interrupted input', () => {
     push({ ...LIVE, streaming: 'video', frame: { seq: 1, width: 1280, height: 800 } })
     expect(view.videoUrl).toBe('https://podium.test/stream/')
     expect(fetchFrame).not.toHaveBeenCalled()
-    view.useStandardStream()
+    view.selectStandardStream()
     await vi.waitFor(() => expect(view.frame?.seq).toBe(1))
     expect(view.videoUrl).toBeUndefined()
     view.retryVideo()
