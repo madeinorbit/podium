@@ -353,22 +353,24 @@ describe('context compaction', () => {
   function effect(status: 'succeeded' | 'failed', error?: { code: string; message: string }) {
     fixture.pool.apply({
       type: 'update',
-      rows: [{
-        kind: 'effect',
-        id: 'synthetic-compact-effect',
-        value: {
+      rows: [
+        {
+          kind: 'effect',
           id: 'synthetic-compact-effect',
-          kind: 'session.compact',
-          target: { kind: 'session', id: fixture.session.sessionId },
-          input: {},
-          cancelRequested: false,
-          effect: { status, error, attempts: 1 },
-          createdBy: 'synthetic-operator',
-          createdAt: sample.at,
-          updatedAt: sample.at,
-          revision: 1,
-        } as never,
-      }],
+          value: {
+            id: 'synthetic-compact-effect',
+            kind: 'session.compact',
+            target: { kind: 'session', id: fixture.session.sessionId },
+            input: {},
+            cancelRequested: false,
+            effect: { status, error, attempts: 1 },
+            createdBy: 'synthetic-operator',
+            createdAt: sample.at,
+            updatedAt: sample.at,
+            revision: 1,
+          } as never,
+        },
+      ],
     })
   }
 
