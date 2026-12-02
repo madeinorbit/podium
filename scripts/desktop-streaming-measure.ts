@@ -546,14 +546,20 @@ try {
     await page.waitForTimeout(500)
     const geometry = await page.evaluate(() => {
       const frame = document.querySelector('iframe')
-      return [...(frame?.contentDocument?.querySelectorAll('video,canvas') ?? [])].map((element) => {
-        const rect = element.getBoundingClientRect()
-        return { id: element.id, width: rect.width, height: rect.height }
-      })
+      return [...(frame?.contentDocument?.querySelectorAll('video,canvas') ?? [])].map(
+        (element) => {
+          const rect = element.getBoundingClientRect()
+          return { id: element.id, width: rect.width, height: rect.height }
+        },
+      )
     })
-    detailScaleVerified = geometry.some((rect) => Math.abs(rect.width - 1280) < 2 && Math.abs(rect.height - 800) < 2)
+    detailScaleVerified = geometry.some(
+      (rect) => Math.abs(rect.width - 1280) < 2 && Math.abs(rect.height - 800) < 2,
+    )
     if (!detailScaleVerified)
-      throw new Error(`100% video does not fill the native desktop pixel geometry: ${JSON.stringify(geometry)}`)
+      throw new Error(
+        `100% video does not fill the native desktop pixel geometry: ${JSON.stringify(geometry)}`,
+      )
     await gesture(-60, 0)
     detailPanVerified = await page
       .getByTestId('concertmaster-desktop-viewport')
@@ -580,7 +586,9 @@ try {
       const first = await stamp()
       await standard.waitForFunction((previous) => {
         const context = document.querySelector('canvas')?.getContext('2d')
-        return context && Array.from(context.getImageData(16, 16, 288, 1).data).join(',') !== previous
+        return (
+          context && Array.from(context.getImageData(16, 16, 288, 1).data).join(',') !== previous
+        )
       }, first)
       standardFallbackVerified = true
     } finally {
