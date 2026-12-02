@@ -209,6 +209,95 @@ describe('DesktopView (POD-7702)', () => {
   })
 })
 
+describe('DesktopView large view (POD-7724)', () => {
+  it('Take over opens the large view once the machine confirms; Hand back closes it at once', async () => {
+    const { view, act, push, answers } = world()
+    view.open()
+    push({ ...LIVE, revision: 1 })
+    expect(view.enlarged).toBe(false)
+    const taking = view.run('takeover')
+    // Not before the answer: a refusal must not flash the large view open.
+    expect(view.enlarged).toBe(false)
+    answers[0]?.({ ok: true, desktop: { ...LIVE, takenOver: true, revision: 2 } })
+    await taking
+    expect(view.takenOver).toBe(true)
+    expect(view.enlarged).toBe(true)
+    const handing = view.run('handback')
+    expect(act).toHaveBeenLastCalledWith({ kind: 'takeover', on: false })
+    expect(view.enlarged).toBe(false)
+    answers[1]?.({ ok: true, desktop: { ...LIVE, revision: 3 } })
+    await handing
+    expect(view.enlarged).toBe(false)
+  })
+
+  it('Hand back closes the large view the person had opened themselves too, even if it fails', async () => {
+    const { view, push, answers } = world()
+    view.open()
+    push({ ...LIVE, takenOver: true, revision: 1 })
+    view.enlarge(true)
+    expect(view.enlarged).toBe(true)
+    const handing = view.run('handback')
+    expect(view.enlarged).toBe(false)
+    answers[0]?.({ ok: false, error: 'busy', desktop: { ...LIVE, takenOver: true, revision: 1 } })
+    await handing
+    expect(view.takenOver).toBe(true)
+    expect(view.enlarged).toBe(false)
+  })
+
+  it('a refused or failed take over opens nothing', async () => {
+    const { view, act, push, answers } = world()
+    view.open()
+    push({ ...LIVE, revision: 1 })
+    const refused = view.run('takeover')
+    answers[0]?.({
+      ok: false,
+      error: 'The agent is mid-action.',
+      desktop: { ...LIVE, revision: 1 },
+    })
+    await refused
+    expect(view.enlarged).toBe(false)
+    expect(view.error).toMatch(/mid-action/)
+    act.mockRejectedValueOnce(new Error('offline'))
+    await view.run('takeover')
+    expect(view.enlarged).toBe(false)
+    expect(view.error).toBe('offline')
+  })
+
+  it('a take over whose answer is older than the topic (control already gone) opens nothing', async () => {
+    const { view, push, answers } = world()
+    view.open()
+    const taking = view.run('takeover')
+    push({ ...LIVE, revision: 21 })
+    answers[0]?.({ ok: true, desktop: { ...LIVE, takenOver: true, revision: 20 } })
+    await taking
+    expect(view.takenOver).toBe(false)
+    expect(view.enlarged).toBe(false)
+  })
+
+  it("follows this screen's clicks only: a take over or hand back from another device leaves the size alone", () => {
+    const { view, push } = world()
+    view.open()
+    push({ ...LIVE, revision: 1 })
+    push({ ...LIVE, takenOver: true, revision: 2 })
+    expect(view.enlarged).toBe(false)
+    view.enlarge(true)
+    push({ ...LIVE, revision: 3 })
+    expect(view.takenOver).toBe(false)
+    expect(view.enlarged).toBe(true)
+  })
+
+  it('closes when the desktop stops being live, and cannot open while it is not', () => {
+    const { view, push } = world()
+    view.open()
+    push(LIVE)
+    view.enlarge(true)
+    push({ state: 'stopped' })
+    expect(view.enlarged).toBe(false)
+    view.enlarge(true)
+    expect(view.enlarged).toBe(false)
+  })
+})
+
 describe('screenPoint', () => {
   it('maps a point on the scaled screen to screen pixels, clamped', () => {
     const rect = { left: 10, top: 20, width: 640, height: 400 }

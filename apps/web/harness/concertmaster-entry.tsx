@@ -2,7 +2,7 @@
 // materials (POD-7211): the ask card in every state, between the agent's
 // messages and the person's card.
 // bun --bun x vite --config harness/vite.concertmaster.config.ts
-// /harness/concertmaster.html?theme=light|dark&width=760|390&view=chat|dock|murmur|murmur-live|labels|labels-live
+// /harness/concertmaster.html?theme=light|dark&width=760|390&view=chat|dock|desktop|murmur|murmur-live|labels|labels-live
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
 import {
@@ -21,6 +21,7 @@ import {
 } from '@/features/chat/concertmaster/ConcertmasterAskCard'
 import { MurmurLine, useSteadyMurmur } from '@/features/chat/concertmaster/ConcertmasterMurmur'
 import { MurmurBot } from '@/lib/motion/MurmurBot'
+import { DesktopScene } from './concertmaster-desktop-scene'
 import '@/index.css'
 import '@/styles.css'
 
@@ -28,7 +29,7 @@ const params = new URLSearchParams(location.search)
 document.documentElement.dataset.theme = 'podium'
 document.documentElement.classList.toggle('dark', params.get('theme') === 'dark')
 const view = params.get('view') ?? 'chat'
-const dock = view === 'dock'
+const dock = view === 'dock' || view === 'desktop'
 const width = Number(params.get('width') ?? (dock ? 360 : 760))
 
 const at = (minute: number): string => `2026-11-20T09:${String(minute).padStart(2, '0')}:00.000Z`
@@ -429,6 +430,7 @@ function Faces() {
 const scenes: Record<string, () => JSX.Element> = {
   chat: Chat,
   dock: Dock,
+  desktop: DesktopScene,
   murmur: MurmurScene,
   faces: Faces,
   'murmur-live': MurmurLive,

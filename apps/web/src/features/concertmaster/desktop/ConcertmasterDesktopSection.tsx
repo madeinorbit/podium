@@ -9,7 +9,11 @@
  *
  * Mounted by the dock's Concertmaster tab, under the dock's own "Desktop"
  * heading (this draws the body only); it reaches the socket hub and the request
- * client itself.
+ * client itself. `ConcertmasterDesktopBody` draws a given view, for tests and
+ * the layout harness.
+ *
+ * Take over opens the large view and Hand back closes it (POD-7724); the view
+ * model decides, see `DesktopView`.
  */
 
 import { useRequestClient, useSocketHub } from '@podium/client-core/react'
@@ -157,7 +161,15 @@ export const ConcertmasterDesktopSection = observer(function ConcertmasterDeskto
     view.open()
     return () => view.close()
   }, [view])
+  return <ConcertmasterDesktopBody view={view} />
+})
 
+/** The section for an opened view. */
+export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBody({
+  view,
+}: {
+  readonly view: DesktopView
+}): JSX.Element {
   const { canvasRef, painted } = useFrameCanvas(view.frame)
   const surfaceRef = useRef<HTMLDivElement | null>(null)
   const phase = view.phase
@@ -167,24 +179,24 @@ export const ConcertmasterDesktopSection = observer(function ConcertmasterDeskto
     view.frame ??
     (state?.width && state.height ? { width: state.width, height: state.height } : DEFAULT_SIZE)
 
-  // Enlarged: the same screen in a large overlay, for working on it.
-  const [expanded, setExpanded] = useState(false)
-  useEffect(() => {
-    if (phase !== 'live') setExpanded(false)
-  }, [phase])
+  // Enlarged: the same screen in a large overlay, for working on it. Take over
+  // opens it, Hand back closes it.
+  const expanded = view.enlarged
   useEffect(() => {
     if (!expanded || takenOver) return
     const onEscape = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') setExpanded(false)
+      if (event.key === 'Escape') view.enlarge(false)
     }
     window.addEventListener('keydown', onEscape)
     return () => window.removeEventListener('keydown', onEscape)
-  }, [expanded, takenOver])
+  }, [view, expanded, takenOver])
 
-  // Take over puts the keyboard on the screen.
+  // Take over puts the keyboard on the screen, and keeps it there when the
+  // screen moves between the section and the large view.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: enlarging or shrinking mounts the screen anew
   useEffect(() => {
     if (takenOver) surfaceRef.current?.focus()
-  }, [takenOver])
+  }, [takenOver, expanded])
 
   const point = useCallback(
     (event: { clientX: number; clientY: number }) => {
@@ -289,13 +301,7 @@ export const ConcertmasterDesktopSection = observer(function ConcertmasterDeskto
         <Button
           size="xs"
           variant="ghost"
-          onClick={() => {
-            setExpanded((open) => !open)
-            // The screen moved to a new element: keep the keyboard on it.
-            requestAnimationFrame(() => {
-              if (view.takenOver) surfaceRef.current?.focus()
-            })
-          }}
+          onClick={() => view.enlarge(!expanded)}
           data-testid="concertmaster-desktop-expand"
         >
           {expanded ? 'Shrink' : 'Enlarge'}
@@ -382,7 +388,7 @@ export const ConcertmasterDesktopSection = observer(function ConcertmasterDeskto
             type="button"
             data-pressable
             className="text-foreground underline underline-offset-2"
-            onClick={() => setExpanded(false)}
+            onClick={() => view.enlarge(false)}
           >
             Bring it back here
           </button>

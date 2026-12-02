@@ -17,6 +17,14 @@
  * one shown is ignored, so a late topic value cannot undo a takeover the person
  * just saw succeed.
  *
+ * THE LARGE VIEW FOLLOWS THIS SCREEN'S TAKE OVER AND HAND BACK (POD-7724).
+ * A take over the machine confirms opens the enlarged view; a hand back closes
+ * it the moment the person asks. Only this screen's own clicks move it: a take
+ * over or hand back from another device changes who has control, never the
+ * size of the view someone is looking at here. A refused or failed take over
+ * opens nothing, so the large view never opens on a screen the person does not
+ * control.
+ *
  * Input is batched: events queue, and one request at a time carries what has
  * queued, with consecutive pointer moves folded into the last one, so a fast
  * mouse never builds a backlog behind a slow link.
@@ -68,6 +76,8 @@ export class DesktopView {
    * looks live.
    */
   @observable accessor reconnecting = false
+  /** The screen is shown in the large overlay. Only while live. */
+  @observable accessor enlarged = false
   private release?: () => void
   private readonly queue: DesktopInputEvent[] = []
   private sending = false
@@ -143,9 +153,16 @@ export class DesktopView {
     void this.pull()
   }
 
+  /** Not live: no picture, and nothing to show enlarged. */
   private clearPicture(): void {
     this.frame = undefined
     this.wanted = undefined
+    this.enlarged = false
+  }
+
+  /** The person's Enlarge, Shrink, Escape or "Bring it back here". */
+  @action enlarge(open: boolean): void {
+    this.enlarged = open && this.phase === 'live'
   }
 
   private fetchFailed(): boolean {
@@ -197,13 +214,22 @@ export class DesktopView {
     }, FRAME_RETRY_MS)
   }
 
-  @action private settle(result: DesktopActionResult | undefined, error?: string): void {
+  @action private settle(
+    result: DesktopActionResult | undefined,
+    error?: string,
+    kind?: 'start' | 'stop' | 'takeover' | 'handback',
+  ): void {
     this.busy = undefined
     if (result && isNewerState(this.state, result.desktop)) {
       this.state = result.desktop
       if (result.desktop.state !== 'live') this.clearPicture()
     }
     this.error = error ?? (result && !result.ok ? result.error : undefined)
+    // A take over opens the large view once the machine confirms the person
+    // has control; in the same change, so the enlarged screen gets the keys.
+    if (kind === 'takeover' && result?.ok && this.takenOver && this.phase === 'live') {
+      this.enlarged = true
+    }
   }
 
   /** A button's action: one at a time; its answer is the new state. */
@@ -217,7 +243,7 @@ export class DesktopView {
           ? { kind: 'takeover', on: false }
           : { kind }
     try {
-      this.settle(await this.act(desktopAction))
+      this.settle(await this.act(desktopAction), undefined, kind)
     } catch (error) {
       this.settle(undefined, error instanceof Error ? error.message : String(error))
     }
@@ -226,6 +252,8 @@ export class DesktopView {
   @action private begin(kind: string): void {
     this.busy = kind
     this.error = undefined
+    // Hand back closes the large view at once, whatever the machine answers.
+    if (kind === 'handback') this.enlarged = false
   }
 
   /** The person's input while they have taken over. */
