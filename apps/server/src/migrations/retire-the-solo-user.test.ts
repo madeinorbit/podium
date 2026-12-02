@@ -634,6 +634,8 @@ describe('retire-the-solo-user: every reference moves, in one transaction', () =
     const serving = new FeedServing({
       workspaceId: SELF_HOSTED_WORKSPACE_ID,
       authority: ledger.authority,
+      // No other writer here: the log tail is woken by this process's commits alone.
+      wakeUps: { subscribe: () => () => {} },
       identity: new FeedIdentityRegistry(
         {
           readIdentity: () => bootRepo.readFeedIdentity(),

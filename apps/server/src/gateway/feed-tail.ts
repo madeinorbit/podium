@@ -7,16 +7,22 @@
  * device never matters, and nothing has to know it.
  *
  * ONE TAIL PER WORKSPACE PER PROCESS, AND ONLY WHILE IT HAS A SOCKET HERE. The serving edge
- * of a workspace ({@link FeedServing}) calls {@link FeedTail.follow} when its first socket
- * arrives and {@link FeedTail.unfollow} when its last one leaves. Following subscribes to
+ * of a workspace ({@link FeedServing}) calls {@link FeedTail.attach} for every socket it admits
+ * (the first starts the tail) and {@link FeedTail.unfollow} when its last one leaves. Following subscribes to
  * the workspace's wake-up (`WorkspaceWakeUps.subscribe`) and to this process's own commits;
  * unfollowing drops both and forgets the position. A process with no socket for a workspace
  * reads nothing of its log, whoever writes it. Nothing here owns a workspace: a process that
  * restarts costs its devices a reconnect and a catch-up by cursor, nothing else.
  *
- * THE POSITION is the last sequence this tail handed on. It starts at the log head when the
- * tail starts, as the broadcast it replaces did: the gap of a socket that resumes from an
- * older cursor is the client's HTTP catch-up (`feed-serving.ts`, `serveResume`).
+ * THE POSITION is the last sequence this tail handed on. The tail starts at the position of
+ * the socket that made it start ({@link FeedTail.attach}): the head the admission read for
+ * a new socket, or the cursor a resuming socket brought, so the first read hands that
+ * socket everything after its own position. A socket that arrives while the tail follows is
+ * framed from the later of its own position and the tail's: what the tail has already
+ * handed on is never handed again, and a socket behind the tail is told so by its first
+ * frame, whose range starts above its cursor, and catches up over HTTP by cursor
+ * (`feed-serving.ts`, `serveResume`). Never the other way round: a socket framed below the
+ * tail's position would be certified a range the tail had handed on before it arrived.
  *
  * TWO WAYS A BATCH REACHES THE POSITION, ONE ORDER.
  *
@@ -61,7 +67,7 @@
 
 import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
-import type { Principal } from '@podium/protocol'
+import { type Principal, principalRoutingId } from '@podium/protocol'
 import type {
   AuthorityPort,
   CommittedBatch,
@@ -86,7 +92,7 @@ export interface FeedTailDeps {
   readonly workspaceId: WorkspaceId
   /** "Tell me when the workspace has new log rows": the store's wake-up hub. */
   readonly wakeUps: Pick<WorkspaceWakeUps, 'subscribe'>
-  readonly authority: Pick<AuthorityPort, 'cursor' | 'committedAfter' | 'scopeEach' | 'onCommitted'>
+  readonly authority: Pick<AuthorityPort, 'committedAfter' | 'scopeEach' | 'onCommitted'>
   /** The principals with a socket of this workspace on this process, now. */
   principals(): readonly Principal[]
   /** One principal's slice of one batch. Called in seq order. */
@@ -99,8 +105,8 @@ export interface FeedTailDeps {
 
 /** One period of following: from {@link FeedTail.follow} to {@link FeedTail.unfollow}. */
 interface Following {
-  /** The last seq handed on. Undefined until the first pass has read the head. */
-  position: number | undefined
+  /** The last seq handed on. */
+  position: number
   /** A wake-up arrived: the next pass reads the log. */
   wanted: boolean
   /** Batches this process committed, oldest first, not yet taken or dropped. */
@@ -124,18 +130,29 @@ export class FeedTail {
     return this.following !== undefined
   }
 
-  /** The last seq handed on, while following and once known. Telemetry and tests. */
+  /** The last seq handed on, while following. Telemetry and tests. */
   position(): number | undefined {
     return this.following?.position
   }
 
-  /** Start following, if not already. Idempotent. */
-  follow(): void {
-    if (this.following !== undefined) return
+  /**
+   * A socket of the workspace is admitted here at `from`, its own position. Start following
+   * at `from` if this process does not follow the workspace yet, and return the position the
+   * socket must be framed from: the later of `from` and the tail's. Synchronous, so the
+   * caller frames the socket from that position before the tail can hand anything on.
+   */
+  attach(from: number): number {
+    const following = this.following ?? this.start(from)
+    return Math.max(from, following.position)
+  }
+
+  private start(from: number): Following {
     const unsubscribes: Array<() => void> = []
     const following: Following = {
-      position: undefined,
-      wanted: false,
+      position: from,
+      // The first pass reads after `from`: a commit between the admission's read and the
+      // subscription below signalled nobody here.
+      wanted: true,
       handed: [],
       active: undefined,
       again: false,
@@ -162,8 +179,8 @@ export class FeedTail {
         void this.kick(following)
       }),
     )
-    // The first pass reads the head, so the position is known before the first wake-up.
     void this.kick(following)
+    return following
   }
 
   /** Stop following and forget the position. Idempotent. */
@@ -205,13 +222,8 @@ export class FeedTail {
 
   private async pass(following: Following): Promise<void> {
     try {
-      if (following.position === undefined) {
-        const head = await this.deps.authority.cursor()
-        if (this.following !== following) return
-        following.position = head
-      }
       while (this.following === following) {
-        const position = following.position as number
+        const position = following.position
         const handed = following.handed.shift()
         if (handed !== undefined) {
           const first = handed.changes[0]?.seq
@@ -277,28 +289,36 @@ export class FeedTail {
     return true
   }
 
-  /** Scope one batch for every principal here, once, and hand it on. */
+  /**
+   * Scope one batch for every principal here, once, and hand it on. A principal whose first
+   * socket arrived while the batch was scoped is scoped too before the position moves: its
+   * socket was framed from the position before this batch, and would otherwise be certified
+   * the batch's range without its rows.
+   */
   private async hand(
     following: Following,
     changes: readonly SequencedChange[],
     throughSeq: number,
     prepared?: PreparedBatch,
   ): Promise<void> {
-    const principals = this.deps.principals()
-    const deliveries = await this.deps.authority.scopeEach(
-      principals,
-      changes,
-      throughSeq,
-      prepared,
-    )
-    if (this.following !== following) return
+    const principals: Principal[] = []
+    const deliveries: ScopedDelivery[] = []
+    const scoped = new Set<string>()
+    for (;;) {
+      const missing = this.deps
+        .principals()
+        .filter((principal) => !scoped.has(principalRoutingId(principal)))
+      if (missing.length === 0) break
+      for (const principal of missing) scoped.add(principalRoutingId(principal))
+      const slices = await this.deps.authority.scopeEach(missing, changes, throughSeq, prepared)
+      if (this.following !== following) return
+      principals.push(...missing)
+      deliveries.push(...slices)
+    }
     this.handOn(following, throughSeq, principals, (index) => deliveries[index])
   }
 
-  /**
-   * Hand each principal its slice and move the position. A principal that arrived while the
-   * batch was scoped is not in it: its socket was placed at a head read before it arrived.
-   */
+  /** Hand each principal its slice and move the position. Synchronous. */
   private handOn(
     following: Following,
     throughSeq: number,

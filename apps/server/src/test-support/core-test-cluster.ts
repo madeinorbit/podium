@@ -54,6 +54,8 @@ export type CoreSessionOp =
 
 export type CoreTestCommand =
   | { type: 'setWakeUpsDropped'; id: number; dropped: boolean }
+  /** The serving edge's log tail of the Core's workspace, and its wake-up subscriptions (POD-7288). */
+  | { type: 'feedTail'; id: number }
   | ({ type: 'session'; id: number } & CoreSessionOp)
   | { type: 'watchWakeUps'; id: number }
   /** Write the test-only machine setting (POD-7689) and tell the settings service it changed. */
@@ -71,6 +73,7 @@ export type CoreTestCommand =
 export type CoreTestReply =
   | { type: 'ready'; port: number; workspaceId: string; cookie?: string }
   | { type: 'wakeUpsDropped'; id: number; count: number }
+  | { type: 'feedTailState'; id: number; state: CoreFeedTailState }
   | { type: 'watchingWakeUps'; id: number }
   | { type: 'wakeUp'; workspaceId: string }
   | { type: 'testSettingChanged'; id: number; result: string }
@@ -78,6 +81,18 @@ export type CoreTestReply =
   | { type: 'machineCommandDone'; id: number; value?: unknown; error?: string }
   | { type: 'sessionDone'; id: number; value?: unknown; error?: string }
   | { type: 'sessionRowDone'; id: number; value?: unknown; error?: string }
+
+/** A Core's log tail of its workspace (POD-7288), as `feedTail` reports it. */
+export interface CoreFeedTailState {
+  /** Whether the Core follows the workspace's log: while a socket of it is held there. */
+  readonly following: boolean
+  /** Log reads the tail issued since the Core started. */
+  readonly reads: number
+  /** The last sequence the tail handed on, while following. */
+  readonly position: number | null
+  /** The serving edge's live subscriptions to the workspace's wake-up. */
+  readonly wakeUpSubscriptions: number
+}
 
 /** A Core's wake-ups for its workspace, as a test watches them (`watchWakeUps`). */
 export interface CoreWakeUpWatch {
@@ -200,6 +215,7 @@ function spawnCore(
   signIn: { cookie?: string },
   wakeUpPollMs: number | undefined,
   machineSettings = false,
+  roles: string | undefined = undefined,
 ) {
   const stateDir = join(root, String(index))
   // Keep the test runtime's live-state guard and replace the deployment settings.
@@ -230,6 +246,7 @@ function spawnCore(
         PODIUM_UPDATE_FEED_POLLING: 'off',
         ...(wakeUpPollMs === undefined ? {} : { PODIUM_WAKE_UP_POLL_MS: String(wakeUpPollMs) }),
         ...(machineSettings ? { PODIUM_CORE_TEST_MACHINE_SETTINGS: '1' } : {}),
+        ...(roles === undefined ? {} : { PODIUM_SERVER_ROLES: roles }),
       },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     },
@@ -314,6 +331,18 @@ function spawnCore(
       )
       child.send({ type: 'setWakeUpsDropped', id, dropped } satisfies CoreTestCommand)
       return (await reply).count
+    },
+    async feedTail(): Promise<CoreFeedTailState> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'feedTailState' }> =>
+          reply.type === 'feedTailState' && reply.id === id,
+        () => describe('reading the log tail'),
+        5000,
+      )
+      child.send({ type: 'feedTail', id } satisfies CoreTestCommand)
+      return (await reply).state
     },
     async changeTestSetting(
       machineId: string,
@@ -435,8 +464,14 @@ export async function startCoreTestCluster(
     postgresProcesses = 2,
     wakeUpPollMs,
     machineSettings = false,
+    roles = {},
   }: {
     postgresProcesses?: number
+    /**
+     * The server roles of a process, by index (`PODIUM_SERVER_ROLES`); every role otherwise.
+     * Process 0 signs the fixture's browser in, so it keeps the `api` role.
+     */
+    roles?: Readonly<Record<number, string>>
     /** Define the test-only machine settings (POD-7689) in every Core. */
     machineSettings?: boolean
     /** Each Core's wake-up poll period (`PODIUM_WAKE_UP_POLL_MS`); the server default otherwise. */
@@ -480,7 +515,7 @@ export async function startCoreTestCluster(
     if (closing) throw new Error('Core test cluster is closed')
     const core =
       cores.get(index) ??
-      spawnCore(index, root, database?.url, signIn, wakeUpPollMs, machineSettings)
+      spawnCore(index, root, database?.url, signIn, wakeUpPollMs, machineSettings, roles[index])
     cores.set(index, core)
     try {
       return await core.ready
@@ -582,6 +617,13 @@ export async function startCoreTestCluster(
       const core = cores.get(index)
       if (!core?.route()) throw new Error(`Core process ${index} is not running`)
       return await core.setWakeUpsDropped(dropped)
+    },
+    /** Process `index`'s log tail of its workspace and its wake-up subscriptions (POD-7288). */
+    async feedTail(index: number): Promise<CoreFeedTailState> {
+      checkIndex(index)
+      const core = cores.get(index)
+      if (!core?.route()) throw new Error(`Core process ${index} is not running`)
+      return await core.feedTail()
     },
     /** Write the test-only machine setting on process `index` and call `changed` there. */
     async changeTestSetting(

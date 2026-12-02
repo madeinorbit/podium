@@ -539,12 +539,15 @@ export class FeedServing {
    * only it can do, which is to start framing live deliveries from a position the
    * replica can chain onto.
    *
-   * FRAMED FROM `cursor.seq`, NOT FROM THE HEAD. Positioning at the head would
-   * make the gap the heal's ONLY route, so a heal that fails or is slow would
-   * leave the replica accepting frames it cannot chain. From the client's own
-   * position, the first live delta certifies `(cursor.seq, …]` and chains
-   * exactly — the socket alone can carry the replica forward, and the heal
-   * becomes the shortcut it should be rather than the mechanism.
+   * FRAMED FROM `cursor.seq` WHEN THE LOG TAIL CAN SERVE IT, NOT FROM THE HEAD
+   * (POD-7288). When this connection starts the process's log tail, the tail
+   * starts at `cursor.seq` and its first read hands this connection `(cursor.seq,
+   * head]`: the socket alone carries the replica forward, and the HTTP catch-up is
+   * a shortcut. When the tail is already past `cursor.seq`, the connection is
+   * framed from the tail's position instead: the tail has handed `(cursor.seq,
+   * position]` on before this connection existed, so a frame from `cursor.seq`
+   * would certify rows it never carried. The first frame then starts above the
+   * replica's cursor, which is a gap the replica heals by cursor over HTTP.
    */
   private async serveResume(
     peer: FeedPeer,
@@ -587,8 +590,11 @@ export class FeedServing {
             },
     )
     this.servedVersion.set(peer.id, peer.wireVersion)
-    this.connections.set(peer.id, this.publisher.connect(peer.id, cursor.seq, principal))
-    this.retainPrincipal(peer.id, principal, routingPrincipal)
+    // POD-7288: framed from the later of its own position and this process's log tail, in
+    // the same turn as the tail is told: below the tail it would be certified a range the
+    // tail handed on before it arrived (`feed-tail.ts`).
+    const position = this.retainPrincipal(peer.id, principal, routingPrincipal, cursor.seq)
+    this.connections.set(peer.id, this.publisher.connect(peer.id, position, principal))
     const durationMs = performance.now() - t0
     // The counterpart of `feedBootstrap.total`, under its own name: a resumed
     // admission that showed up as a bootstrap would make the bootstrap numbers
@@ -608,9 +614,18 @@ export class FeedServing {
     }
   }
 
-  private retainPrincipal(peerId: string, principal: Principal, routingPrincipal: Principal): void {
+  /**
+   * Hold the peer's principal for the log tail, and return the position the peer is framed
+   * from (see {@link FeedTail.attach}).
+   */
+  private retainPrincipal(
+    peerId: string,
+    principal: Principal,
+    routingPrincipal: Principal,
+    from: number,
+  ): number {
     const key = principalRoutingKeyFromId(principalRoutingId(principal))
-    if (this.feedKeyByPeer.get(peerId) === key) return
+    if (this.feedKeyByPeer.get(peerId) === key) return this.tail.attach(from)
     this.releasePrincipal(peerId)
     this.deps.subscriptions.subscribe(key, {
       subscriberId: asSubscriberId(peerId),
@@ -623,8 +638,8 @@ export class FeedServing {
     }
     held.peers.add(peerId)
     this.feedKeyByPeer.set(peerId, key)
-    // The first socket of the workspace on this process: follow its log (POD-7288).
-    this.tail.follow()
+    // The first socket of the workspace on this process starts its log tail (POD-7288).
+    return this.tail.attach(from)
   }
 
   private releasePrincipal(peerId: string): void {

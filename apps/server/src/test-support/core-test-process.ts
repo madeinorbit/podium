@@ -4,6 +4,7 @@ import { addSink, createConsoleSink } from '@podium/logger'
 import { asMachineId, asSessionId, asUserId, type SessionId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { z } from 'zod'
+import type { FeedServing } from '../gateway/feed-serving'
 import {
   cancelMachineCommand,
   createMachineCommand,
@@ -55,6 +56,21 @@ wakeUps.receive = (workspaceId, signal) => {
   else receive(workspaceId, signal)
 }
 let stopWatching: (() => void) | undefined
+// Count the serving edge's subscriptions to the workspace's log wake-up (POD-7288): the log
+// tail is its only subscriber. The test's own watch below subscribes past this count.
+const subscribe = wakeUps.subscribe.bind(wakeUps)
+let tailSubscriptions = 0
+wakeUps.subscribe = (workspaceId, listener) => {
+  const unsubscribe = subscribe(workspaceId, listener)
+  if (workspaceId !== store.workspaceId) return unsubscribe
+  tailSubscriptions++
+  let active = true
+  return () => {
+    if (active) tailSubscriptions--
+    active = false
+    unsubscribe()
+  }
+}
 
 process.on('message', (command: CoreTestCommand) => {
   if (command.type === 'setWakeUpsDropped') {
@@ -65,6 +81,21 @@ process.on('message', (command: CoreTestCommand) => {
       count: dropped,
     } satisfies CoreTestReply)
     dropped = 0
+  }
+  if (command.type === 'feedTail') {
+    // The serving edge behind the port: the log tail is its own (POD-7288).
+    const serving = server.registry.syncDelta.serving as unknown as FeedServing
+    const tail = serving.logTail()
+    process.send?.({
+      type: 'feedTailState',
+      id: command.id,
+      state: {
+        following: serving.followsLog(),
+        reads: tail.reads,
+        position: tail.position() ?? null,
+        wakeUpSubscriptions: tailSubscriptions,
+      },
+    } satisfies CoreTestReply)
   }
   if (command.type === 'machineCommand') {
     const run = async (): Promise<unknown> => {
@@ -132,7 +163,7 @@ process.on('message', (command: CoreTestCommand) => {
   }
   if (command.type === 'watchWakeUps') {
     stopWatching?.()
-    stopWatching = wakeUps.subscribe(store.workspaceId, () =>
+    stopWatching = subscribe(store.workspaceId, () =>
       process.send?.({ type: 'wakeUp', workspaceId: store.workspaceId } satisfies CoreTestReply),
     )
     process.send?.({ type: 'watchingWakeUps', id: command.id } satisfies CoreTestReply)
@@ -238,9 +269,12 @@ if (process.env.PODIUM_CORE_TEST_SIGN_IN === '1') {
 }
 
 // Server boot schedules its real threads off the listen path. Expose the route
-// only after both workers are running so tests can immediately exercise them.
-while (server.syncWorker()?.state() !== 'running') await setTimeout(25)
-while (true) {
+// only after both workers are running so tests can immediately exercise them. A process
+// without the `api` role (POD-7288: a `worker`-only writer) runs neither the sync worker
+// nor the routes that report them.
+const servesApi = server.roles.has('api')
+while (servesApi && server.syncWorker()?.state() !== 'running') await setTimeout(25)
+while (servesApi) {
   const response = await fetch(`http://127.0.0.1:${server.port}/version`)
   const version = (await response.json()) as { components?: { janitor?: { state: string } } }
   if (version.components?.janitor?.state === 'running') break
