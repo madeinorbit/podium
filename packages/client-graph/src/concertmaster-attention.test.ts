@@ -29,7 +29,11 @@ const row = (patch: object = {}) =>
 
 function poolWith(value: SliceSession, feature: boolean) {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
-  seedInstancePreferences(pool, { experimental: { concertmaster: feature } })
+  // An edge feature: listed on the edge channel, then on as the person set it.
+  seedInstancePreferences(pool, {
+    deployment: { updateChannel: 'edge' },
+    experimental: { concertmaster: feature },
+  })
   pool.apply({
     type: 'replace',
     rows: [{ kind: 'session', id: value.sessionId, value: value as never }],

@@ -290,7 +290,9 @@ describe('the concertmaster commands on the entry point', () => {
 
       const before = await head(o)
       await agentSubmit(o, sessionId, 'concertmaster.ask', { title: 'Which database?' })
-      const [ask] = (await o.reg.modules.concertmaster?.conversation(sessionId)) ?? []
+      const ask = ((await o.reg.modules.concertmaster?.conversation(sessionId)) ?? []).find(
+        (entry) => entry.kind === 'ask',
+      )
       const opened = await askedAt(o, sessionId)
       expect(opened).toBe(ask?.createdAt)
       // The ask's own write republished the session record.
