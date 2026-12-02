@@ -20,7 +20,11 @@ import { CODEX_PLAN_PROVIDER_ID } from '../../../adapters/codex/plan-provider.js
 import { streamItemIdOf } from '../../../store/index.js'
 import type { AgentSessionHandle } from '../../driver.js'
 import type { RuntimeEvent } from '../../events.js'
-import { testEngineTerms, testHarnessContext, testSessionTerms } from '../../testing/harness-context.js'
+import {
+  testEngineTerms,
+  testHarnessContext,
+  testSessionTerms,
+} from '../../testing/harness-context.js'
 import { createMemoryDriverSlots } from '../../testing/index.js'
 import type { EngineBindingRecords } from '../engine-supervision.js'
 import steerDropped from './__fixtures__/steer-dropped-thread-read.json' with { type: 'json' }
@@ -593,6 +597,25 @@ describe('native steer — the thing no other driver in the fleet can do', () =>
     if (receipt.outcome !== 'accepted') return
     expect(receipt.deliveredAs).not.toBe('steer')
     expect(w.server.steers).toBe(0)
+    w.dispose()
+  })
+
+  it("steers a person's queued chat row into the running turn, not after it (POD-7707)", async () => {
+    // The server queues every chat as a `steer` row; the daemon queue must hand
+    // it to the open turn rather than hold it for the boundary.
+    const w = await world()
+    const first = await w.handle.send({ text: 'go' }, { origin: 'human', delivery: 'when-ready' })
+    expect(first.outcome).toBe('accepted')
+
+    const queued = await w.handle.send(
+      { id: 'msg-chat', rowId: 'msg-chat', text: 'also mention bananas' },
+      { origin: 'controller', delivery: 'steer' },
+    )
+    expect(queued).toMatchObject({ outcome: 'queued', deliveredAs: 'queue' })
+    for (let i = 0; i < 40 && w.server.steers === 0; i++) await settle()
+    // Into the OPEN turn, while it still runs.
+    expect(w.server.steers).toBe(1)
+    expect(w.server.turnStarts).toBe(1)
     w.dispose()
   })
 })

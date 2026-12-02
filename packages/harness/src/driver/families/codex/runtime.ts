@@ -2108,11 +2108,14 @@ export function createCodexRuntime(
       async send(input: TurnInput, options: SendOptions): Promise<TurnReceipt> {
         if (options.signal?.aborted)
           return { outcome: 'refused', refusal: { reason: 'not_running' } }
-        if (
-          options.deliveryAttempt &&
-          (busy(session) || session.lease?.kind === 'human-controller')
-        ) {
-          return { outcome: 'refused', refusal: { reason: busy(session) ? 'busy' : 'lease_held' } }
+        // The daemon queue hands this driver a row only at a boundary, except a
+        // `steer` row into a running turn (POD-7707): that one goes on to
+        // `turn/steer` below, and is refused `busy` there if it cannot steer.
+        if (options.deliveryAttempt && session.lease?.kind === 'human-controller') {
+          return { outcome: 'refused', refusal: { reason: 'lease_held' } }
+        }
+        if (options.deliveryAttempt && busy(session) && options.delivery !== 'steer') {
+          return { outcome: 'refused', refusal: { reason: 'busy' } }
         }
         if (session.disposed) return refuse('not_running')
         // ORDER MATTERS AND IS NOT ARBITRARY. An open ask blocks EVERY delivery,
@@ -2195,6 +2198,9 @@ export function createCodexRuntime(
               // is what a steer with no turn to steer actually is.
             }
           }
+          // A daemon queue row never takes this driver's own queue: refused
+          // `busy`, it stays the daemon's to retry at the boundary (POD-7707).
+          if (options.deliveryAttempt) return refuse('busy', 'no open turn to steer')
           session.queue.push({ input, options })
           return {
             outcome: 'queued',
@@ -2670,7 +2676,8 @@ export function createCodexRuntime(
       undefined,
       () => !session.disposed,
       slots.deliveryJournal?.(session.sessionId),
-      undefined,
+      // `turn/steer` puts a person's chat into the running turn (POD-7707).
+      () => true,
       // A failed turn leaves the program at rest: the next row opens a new
       // turn over the protocol (POD-7624).
       true,
