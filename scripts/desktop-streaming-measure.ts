@@ -415,7 +415,14 @@ try {
   measuring = true
   await page.waitForTimeout(3000)
   measuring = false
-  const idleMbitS = ((viewerBytes - idleStart) * 8) / 3 / 1e6
+  const refinementMbitS = ((viewerBytes - idleStart) * 8) / 3 / 1e6
+  // Measure a settled screen separately from the encoder's text refinement.
+  await page.waitForTimeout(12_000)
+  const settledStart = viewerBytes
+  measuring = true
+  await page.waitForTimeout(3000)
+  measuring = false
+  const idleMbitS = ((viewerBytes - settledStart) * 8) / 3 / 1e6
   await page.screenshot({ path: `${output}.png` })
   const screenshot = await manager.handle(sessionId, { kind: 'screenshot' })
   if (!screenshot.ok || !screenshot.screenshot) throw new Error('Agent screenshot failed')
@@ -495,6 +502,7 @@ try {
     producerMbitS: (motion.producerBytes * 8) / seconds / 1e6,
     viewerMbitS: (motion.viewerBytes * 8) / seconds / 1e6,
     reconnectMs,
+    refinementMbitS,
     idleMbitS,
     restingTextPsnrDb: textPsnr,
     daemonRelayCpuPercent: ((own.user + own.system) / 1e6 / cpuWindow) * 100,

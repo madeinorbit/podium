@@ -1,6 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DesktopKeyboard } from './DesktopKeyboard'
+
+afterEach(cleanup)
 
 describe('desktop phone keyboard', () => {
   it('sends committed IME text once and routes control keys separately', () => {
