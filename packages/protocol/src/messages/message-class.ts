@@ -222,8 +222,6 @@ export const CONTROL_PLANE_CLASS = {
   // A live session's access after a reconnect (credential management §8).
   sessionAccessRefresh: 'control.command',
   reattach: 'control.command',
-  agentObservationAck: 'control.command',
-  agentObservationRebindAck: 'control.command',
   kill: 'control.command',
   // Deliberate writer-lease takeover (POD-4434): one frame that changes what
   // the daemon does, and it carries no records.
@@ -414,10 +412,7 @@ export const DAEMON_PLANE_CLASS = {
   sessionKillResult: 'control.command',
   durableSessionCensus: 'control.command',
   title: 'stream.live',
-  agentState: 'stream.live',
-  agentObservation: 'stream.live',
   agentObserverLiveConfirmation: 'stream.live',
-  agentObservationRebind: 'control.command',
   agentColor: 'stream.live',
   // Harness-reported context-window usage (POD-1262): a runtime observation on the
   // same stream as agentState/agentModel, not a durable fact about the session.
@@ -503,6 +498,16 @@ export const DAEMON_PLANE_CLASS = {
   machineCommandsReceived: 'control.command',
   machineCommandStarted: 'control.entity',
   machineCommandResult: 'control.entity',
+  // THE AGENT STATE THE DAEMON OWNS (POD-7682). A whole value that waits in the daemon's
+  // database until the server confirms it, so a lost one is sent again: control · entity, like
+  // runtimeEvent. It replaces the live agentState frame and the state change events.
+  sessionAgentState: 'control.entity',
+  // The observer's accepted checkpoint (POD-7682): a durable value like sessionAgentState.
+  // It replaces the agentObservation stream and its agentObservationAck.
+  sessionObservationCheckpoint: 'control.entity',
+  // The agent replaced its provider session (POD-7682): a durable event that waits in the
+  // daemon's database until confirmed. It replaces agentObservationRebind and its ack.
+  sessionProviderRebound: 'control.entity',
 } as const satisfies Record<DaemonMessage['type'], PlaneClass>
 
 // ---- Derived legacy vocabulary (ADR 7 D1 bridge; one migration window) ------

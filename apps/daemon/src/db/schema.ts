@@ -176,3 +176,47 @@ export const machineCommandMarks = sqliteTable('machine_command_marks', {
   /** Milliseconds since the epoch of the last change. */
   updatedAt: integer('updated_at').notNull(),
 })
+
+/**
+ * THE AGENT STATE THE DAEMON OWNS (POD-7682; ADR 15 D2, D3): one row per session, the whole
+ * current `AgentRuntimeState` as JSON, including the working time total and the turn marker.
+ *
+ * Only the agent-state module writes it, and it writes the row and queues the
+ * `sessionAgentState` report in one transaction, so a kill at any moment loses neither or both.
+ * After a daemon restart reducing continues from this row; a row is kept after its session ends,
+ * so a resume on this machine carries the working time total over.
+ */
+export const sessionAgentState = sqliteTable('session_agent_state', {
+  sessionId: text('session_id').primaryKey(),
+  /** The whole state as JSON text. */
+  state: text('state').notNull(),
+  /** Milliseconds since the epoch of the last write of this row. */
+  updatedAt: integer('updated_at').notNull(),
+})
+
+/**
+ * THE OBSERVER'S CHECKPOINT, KEPT WHERE THE OBSERVATION IS MADE (POD-7682; ADR 15 D2, D4): one
+ * row per session of a causal provider (claude-code, codex, grok, antigravity).
+ *
+ * The daemon runs the acceptance check (`acceptAgentObservation`) against this row, and stores
+ * an accepted observation's checkpoint here, together with its `sessionObservationCheckpoint`
+ * report, before the observer handles the next hook. After a daemon restart the observer
+ * continues from it, so a hook accepted before the restart is not applied again.
+ *
+ * The lease columns say which observer the checkpoint belongs to. The generation comes from the
+ * server in the spawn and reattach messages; the binding version and the provider session id
+ * move when the agent replaces its own provider session (a `sessionProviderRebound` report).
+ */
+export const observationCheckpoints = sqliteTable('observation_checkpoints', {
+  sessionId: text('session_id').primaryKey(),
+  /** The observation provider (`OBSERVATION_PROVIDER_KINDS`). */
+  provider: text('provider').notNull(),
+  /** The provider's own session id, or NULL before the agent named one. */
+  providerSessionId: text('provider_session_id'),
+  bindingVersion: integer('binding_version').notNull(),
+  observerGeneration: integer('observer_generation').notNull(),
+  /** `SessionObservationCheckpointV1` as JSON, or NULL before the first accepted observation. */
+  checkpoint: text('checkpoint'),
+  /** Milliseconds since the epoch of the last write of this row. */
+  updatedAt: integer('updated_at').notNull(),
+})

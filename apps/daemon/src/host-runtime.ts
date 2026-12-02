@@ -129,6 +129,7 @@ import { fetchArtifact, PODIUM_UPDATE_PUBKEY } from '@podium/runtime/update-deli
 import type { RawData } from 'ws'
 import { type ProvisionedAccountHomeSource, provisionedAccountHome } from './account-home'
 import { createAgentRelayHub, startAgentRelayServer } from './agent-relay'
+import type { AgentStateOwner, AgentStateReports } from './agent-state'
 import { BindingStore } from './binding-store'
 import { createBrowserOpenManager } from './browser-open'
 import { deliveryCaps } from './build-report'
@@ -153,6 +154,7 @@ import {
   restartAfterGrant,
 } from './convergence'
 import type { DaemonOptions } from './daemon-options'
+import type { ObservationCheckpointStore } from './db'
 import { createDiscoveryLoop, DEFAULT_DISCOVERY_SCAN_INTERVAL_MS } from './discovery-loop'
 import { noDurableBackendDiagnostic, selectDurableBackend } from './durable-backend'
 import { createFrameGuard, type FrameGuard } from './frame-guards'
@@ -397,6 +399,11 @@ export async function createDaemonHostRuntime(args: {
   machineSettings?: import('./settings').DaemonSettings
   /** The machine-command runner (POD-7688), built over the daemon database. */
   machineCommands?: MachineCommandRunner
+  /** The one owner of each session's agent state and its report sender (POD-7682). */
+  agentState?: AgentStateOwner
+  agentStateReports?: AgentStateReports
+  /** The observer checkpoints in the daemon database (POD-7682). */
+  observationCheckpoints?: ObservationCheckpointStore
 }): Promise<DaemonHostRuntime> {
   if (process.env.PODIUM_REHEARSAL === '1')
     throw new Error('Daemon execution disabled during upgrade rehearsal')
@@ -451,6 +458,7 @@ export async function createDaemonHostRuntime(args: {
     },
     runtime: () => agentRuntime,
     context: () => context,
+    agentState: () => args.agentState,
   })
   const config = loadConfig()
   const launch = opts.launch ?? agentLaunchCommand
@@ -826,6 +834,12 @@ export async function createDaemonHostRuntime(args: {
     onTranscriptDirty: (path) => discoveryLoop.markConversationDirty(path),
     cwdTracker: sessionCwdTracker,
     onState: (observation) => terminalRuntime?.observeState(observation),
+    // POD-7682: the observers accept their own observations against the checkpoints in the
+    // daemon database and hand each one to the terminal driver in process.
+    onObservation: (observation) =>
+      terminalRuntime?.observe({ type: 'terminalObservation', observation }),
+    ...(args.observationCheckpoints ? { checkpoints: args.observationCheckpoints } : {}),
+    reportStored: (message) => args.agentStateReports?.stored(message),
     contextIdentity: (sessionId) =>
       terminalRuntime?.has(sessionId)
         ? terminalRuntime.contextIdentity(sessionId)
@@ -1312,6 +1326,8 @@ export async function createDaemonHostRuntime(args: {
     portableStateFence,
     shipping,
     ...(args.machineCommands ? { machineCommands: args.machineCommands } : {}),
+    ...(args.agentState ? { agentState: args.agentState } : {}),
+    ...(args.agentStateReports ? { agentStateReports: args.agentStateReports } : {}),
     promoteMachineAssignment: opts.promoteMachineAssignment,
     restartAfterTransfer:
       opts.restartAfterTransfer ??

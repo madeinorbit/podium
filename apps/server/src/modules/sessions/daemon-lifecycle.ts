@@ -1,17 +1,7 @@
-import { acceptAgentObservation } from '@podium/harness/metadata'
+import { isDeepStrictEqual } from 'node:util'
 import { createLogger } from '@podium/logger'
-import {
-  type AgentRuntimeState,
-  idleVerdictNeedsHuman,
-  type MachineId,
-  type SessionId,
-} from '@podium/model'
-import type {
-  DaemonPtyOutputBatch,
-  LiveServerMessage,
-  MachinePrincipal,
-  ObservationInputOrigin,
-} from '@podium/protocol'
+import type { AgentRuntimeState, MachineId, SessionId } from '@podium/model'
+import type { DaemonPtyOutputBatch, LiveServerMessage, MachinePrincipal } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import type { AutoContinueController } from '../../auto-continue'
 import type { BrowserOpenGateway } from '../../gateway/browser-open'
@@ -72,7 +62,6 @@ export interface SessionDaemonLifecyclePorts {
   mutateSessionView(sessionId: SessionId, mutate: (session: Session) => void): boolean
   onSessionActivity(sessionId: SessionId): void | Promise<void>
   onSessionAttention(sessionId: SessionId): void
-  onSessionTurnEnd(sessionId: SessionId): void
   emitSessionExited(sessionId: SessionId, code: number, spawnedBy?: string): Promise<void>
   toMachine(machineId: MachineId, message: ControlMessage): void
   now(): number
@@ -140,36 +129,11 @@ export interface SessionDaemonLifecyclePorts {
   }
 }
 
-function isAttentionPhase(state: AgentRuntimeState | undefined): boolean {
-  const phase = state?.phase
-  if (phase === 'needs_user' || phase === 'errored') return true
-  // The model owns which verdicts are a REQUEST: entering attention clears the
-  // session's snoozes and ends an "until next message" defer on its issue, so an
-  // ordinary turn that merely ended with open todos must NOT count (POD-415).
-  if (phase === 'idle') return idleVerdictNeedsHuman(state?.idle?.kind)
-  return false
-}
-
-function isExactFencedCheckpointReplay(
-  observation: Extract<SessionsDaemonFrame, { type: 'agentObservation' }>['observation'],
-  lease: ObservationLeaseRecord,
-): boolean {
-  const checkpoint = lease.checkpoint
-  return Boolean(
-    checkpoint?.terminalFence &&
-      observation.provenance === 'bootstrap' &&
-      observation.provider === lease.provider &&
-      observation.providerSessionId === lease.providerSessionId &&
-      observation.bindingVersion === lease.bindingVersion &&
-      observation.observerGeneration === lease.observationGeneration &&
-      observation.transitionId === checkpoint.lastTransitionId &&
-      observation.turnEpoch === checkpoint.turnEpoch &&
-      observation.providerTurnId === checkpoint.providerTurnId &&
-      observation.providerPromptId === checkpoint.providerPromptId &&
-      observation.providerAt === checkpoint.providerAt &&
-      observation.state.phase === checkpoint.turnState.phase &&
-      JSON.stringify(observation.state) === JSON.stringify(checkpoint.turnState) &&
-      JSON.stringify(observation.providerCursor) === JSON.stringify(checkpoint.providerCursor),
+/** Equal agent states, as JSON carries them: a second delivery of one report. */
+function sameAgentState(a: AgentRuntimeState | undefined, b: AgentRuntimeState): boolean {
+  return (
+    a !== undefined &&
+    isDeepStrictEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)))
   )
 }
 
@@ -308,58 +272,336 @@ export class SessionDaemonLifecycle {
     }
   }
 
-  private runtimeOwnsState(session: Session): boolean {
-    // Negotiated authority is independent of durable checkpoint readiness.
-    // Do not populate the gate's persisted-head set at bind time (POD-3791).
-    return session.hasBoundDriver || this.ports.runtimeEvents?.ready(session.sessionId) === true
+  /**
+   * THE AGENT STATE A DAEMON REPORTS (POD-7682; ADR 15 D2, D6). The daemon owns each session's
+   * agent state and reports the whole value; the server stores it and runs the reactions that
+   * concern people. Nothing here reduces, adds up or reorders: the daemon sends its values in
+   * order, and a second delivery of one is an equal state.
+   *
+   * - A report for a session that does not exist, belongs to another machine, or is not
+   *   `starting` or `live` is confirmed and dropped.
+   * - A state equal to the stored one is confirmed and changes nothing.
+   * - Otherwise one transaction stores the state, its working time total and the recency; then
+   *   the reactions run once ({@link agentStateReactions}) and the report is confirmed.
+   *
+   * A failure before the confirmation leaves the report on the daemon, which sends it again.
+   */
+  private async storeAgentState(
+    machineId: MachineId,
+    msg: Extract<SessionsDaemonFrame, { type: 'sessionAgentState' }>,
+  ): Promise<void> {
+    const confirm = (): void =>
+      this.toMachine(machineId, {
+        type: 'daemonReportConfirmed',
+        deliveryId: msg.deliveryId,
+        reportType: 'sessionAgentState',
+      })
+    const session = this.sessions.get(msg.sessionId)
+    if (
+      !session ||
+      session.machineId !== machineId ||
+      !['starting', 'live'].includes(session.status)
+    ) {
+      log.info('agent state report dropped', {
+        sessionId: msg.sessionId,
+        machineId,
+        reason: !session
+          ? 'unknown-session'
+          : session.machineId !== machineId
+            ? 'other-machine'
+            : 'not-running',
+        ...(session ? { status: session.status } : {}),
+      })
+      confirm()
+      return
+    }
+    const prev = session.agentState
+    if (sameAgentState(prev, msg.state)) {
+      confirm()
+      return
+    }
+    // Bound to the offer and input evidence present at ingress: a later offer must not be
+    // consumed by this earlier state when the writes below resume.
+    const offer = session.offer
+    const retireOffer =
+      offer !== undefined &&
+      prev?.phase !== 'working' &&
+      msg.state.phase === 'working' &&
+      Date.parse(msg.state.since) > Date.parse(offer.createdAt) &&
+      session.terminal.lastUserInputAtMs > Date.parse(offer.createdAt)
+    await this.write(session, (draft) => session.storeAgentState(msg.state, draft))
+    this.broadcastSessions()
+    await this.agentStateReactions(
+      session,
+      prev,
+      msg.state,
+      retireOffer ? offer?.createdAt : undefined,
+    )
+    confirm()
   }
 
   /**
-   * A new turn began: does it retire the session's standing offer
-   *? Only when the USER opened it — a turn forced by a
-   * stop-hook, mail delivery, cron or steward wake must leave an offer the
-   * human never saw standing [POD-118].
-   *
-   * `origin` is the causal ledger's normalized answer and is trusted whenever
-   * the provider supplies a real one. The codex and grok observers stamp every
-   * transition 'provider' (they track no origin), and the legacy path carries
-   * none at all, so those fall back to the evidence that path always used:
-   * input a person is responsible for, arriving after the offer was posted.
-   *
-   * Both call sites route through here so the two branches cannot drift apart
-   * again — the drift is what left the offer standing in the first place.
+   * THE ONE RUN OF THE REACTIONS TO A NEW AGENT STATE (POD-7682), after its commit. The rules are
+   * those of the runtime-event path before this change (`stateChanged` in session-wiring and the
+   * gate's board "attention"); where the observation path differed, report.md names it.
    */
-  private userOpenedTurn(
+  private async agentStateReactions(
     session: Session,
-    offerCreatedAt: string,
-    origin?: ObservationInputOrigin,
-  ): boolean {
-    switch (origin) {
-      case 'human':
-      case 'controller':
-        return true
-      case 'mail':
-      case 'auto_continue':
-      case 'steward':
-      case 'system':
-        return false
-      default:
-        return session.terminal.lastUserInputAtMs > Date.parse(offerCreatedAt)
+    prev: AgentRuntimeState | undefined,
+    next: AgentRuntimeState,
+    offerToRetire: string | undefined,
+  ): Promise<void> {
+    const sessionId = session.sessionId
+    await this.autoContinue.onStateChange(sessionId, next)
+    // Issue activity (the assistant digest and the board's recency).
+    this.bus.emit('issue.sessionDerived', { kind: 'activity', sessionId })
+    // The bus event and attention entered: the inbox drains on leaving needs_user, and the
+    // attention service notifies on entering it.
+    await this.inbox.stateChanged({ sessionId, prev, next })
+    if (offerToRetire !== undefined && session.offer?.createdAt === offerToRetire) {
+      await this.clearOffer(sessionId)
     }
+    if (
+      (prev?.phase === 'needs_user' || prev?.phase === 'errored') &&
+      next.phase !== 'needs_user' &&
+      next.phase !== 'errored'
+    ) {
+      await this.state.clearAllSnoozes(this.ports.writer, sessionId)
+    }
+    // The board's "attention" (the runtime event gate's rule, POD-7682 moved it here): a state
+    // that newly needs the user, or needs it for something else, ends an "until next message"
+    // defer on the issue that owns the session.
+    if (
+      next.phase === 'needs_user' &&
+      (prev?.phase !== 'needs_user' || !isDeepStrictEqual(prev.need, next.need))
+    )
+      this.ports.onSessionAttention(sessionId)
   }
 
-  /** The existing offer stamp is its identity, as on explicit dismissal. */
-  private offerForUserTurn(
-    session: Session,
-    eventAt: string,
-    origin?: ObservationInputOrigin,
-  ): string | undefined {
-    const offer = session.offer
-    return offer !== undefined &&
-      Date.parse(eventAt) > Date.parse(offer.createdAt) &&
-      this.userOpenedTurn(session, offer.createdAt, origin)
-      ? offer.createdAt
-      : undefined
+  /**
+   * THE SERVER'S COPY OF THE OBSERVER CHECKPOINT (POD-7682). KEPT ONLY UNTIL POD-7681
+   * (Daemon-decided hibernation) removes the server's terminal proof: hibernation and the reaper
+   * read the terminal candidate recorded here, and nothing else reads this copy.
+   *
+   * The daemon runs the acceptance check and owns the checkpoint; this stores it on the lease row
+   * as told, with no check of its own, when the report belongs to the lease's current observer
+   * (provider, binding, generation). A report of another observer (an older generation) is
+   * confirmed and dropped. In the same transaction the terminal candidate is recorded, cancelled
+   * or renewed by the rules the observation handler applied before.
+   *
+   * When this copy cannot follow the daemon (the server's database was restored, a reattach
+   * fenced a generation the daemon has not reported under yet) the lease's checkpoint is simply
+   * older or absent, and `terminalCandidateFacts` finds no proof in it: the result is "nothing
+   * to hibernate", never a proof the daemon's own checkpoint does not support.
+   */
+  private async storeObservationCheckpoint(
+    machineId: MachineId,
+    msg: Extract<SessionsDaemonFrame, { type: 'sessionObservationCheckpoint' }>,
+  ): Promise<void> {
+    const confirm = (): void =>
+      this.toMachine(machineId, {
+        type: 'daemonReportConfirmed',
+        deliveryId: msg.deliveryId,
+        reportType: 'sessionObservationCheckpoint',
+      })
+    const session = this.sessions.get(msg.sessionId)
+    if (
+      !session ||
+      session.machineId !== machineId ||
+      !['starting', 'live'].includes(session.status)
+    ) {
+      log.info('observation checkpoint report dropped', {
+        sessionId: msg.sessionId,
+        machineId,
+        reason: !session
+          ? 'unknown-session'
+          : session.machineId !== machineId
+            ? 'other-machine'
+            : 'not-running',
+      })
+      confirm()
+      return
+    }
+    const lease = await this.store.observationCheckpoints.get(msg.sessionId)
+    const checkpoint = msg.checkpoint
+    if (
+      !lease ||
+      lease.provider !== msg.provider ||
+      lease.observationGeneration !== msg.observerGeneration ||
+      lease.bindingVersion !== msg.bindingVersion ||
+      checkpoint.podiumSessionId !== msg.sessionId ||
+      (lease.providerSessionId !== null &&
+        checkpoint.providerSessionId !== null &&
+        lease.providerSessionId !== checkpoint.providerSessionId)
+    ) {
+      log.info('observation checkpoint report of another observer dropped', {
+        sessionId: msg.sessionId,
+        reportGeneration: msg.observerGeneration,
+        reportBindingVersion: msg.bindingVersion,
+        ...(lease
+          ? {
+              leaseGeneration: lease.observationGeneration,
+              leaseBindingVersion: lease.bindingVersion,
+            }
+          : {}),
+      })
+      confirm()
+      return
+    }
+    if (msg.outcome === 'checkpoint_replayed') {
+      // A replacement observer replayed the stored checkpoint exactly: the terminal fence
+      // survived the reattach. Renew only the generation and repaint counters of an unconsumed
+      // candidate; the repository refuses any changed work, input, binding or cursor fact.
+      const stored = lease.checkpoint
+      if (stored && JSON.stringify(stored) === JSON.stringify(checkpoint)) {
+        const facts = await this.terminalCandidateFacts(session, lease, stored)
+        if (facts) {
+          await this.store.observationCheckpoints.renewTerminalCandidate(
+            facts,
+            new Date(this.now()).toISOString(),
+          )
+        }
+      }
+      confirm()
+      return
+    }
+    // THE CHECKPOINT LANDS ON THE DRAFT [POD-3330], and the candidate facts below are derived
+    // from that same draft, as the hibernate path re-derives and compares them byte for byte.
+    const draft = this.draft(session)
+    session.applyObservationCheckpoint(checkpoint, false, draft)
+    const acceptedLive =
+      msg.outcome === 'live_transition_accepted' || msg.outcome === 'live_refresh_accepted'
+    if (acceptedLive) session.terminal.recordObservationActivity()
+    const acceptedLease: ObservationLeaseRecord = {
+      ...lease,
+      providerSessionId: lease.providerSessionId ?? checkpoint.providerSessionId,
+      checkpoint,
+      updatedAt: checkpoint.acceptedAt,
+    }
+    const candidateFacts = acceptedLive
+      ? await this.terminalCandidateFacts(session, acceptedLease, checkpoint, draft)
+      : null
+    await this.persistDraft(session, draft, async () => {
+      await this.store.observationCheckpoints.save(checkpoint)
+      if (acceptedLive) {
+        if (candidateFacts) {
+          await this.store.observationCheckpoints.recordTerminalCandidate(
+            candidateFacts,
+            checkpoint.acceptedAt,
+          )
+        } else {
+          await this.store.observationCheckpoints.cancelTerminalCandidate(session.sessionId)
+        }
+      }
+    })
+    confirm()
+  }
+
+  /**
+   * THE AGENT REPLACED ITS PROVIDER SESSION (for example Codex `/new`), POD-7682. The daemon has
+   * already moved its observer to the new provider session and reports it as an event. The
+   * server keeps its own check that no other Podium session owns the new provider session; when
+   * it passes, one transaction sets the resume reference, links the conversation and moves the
+   * lease copy. When it refuses, nothing changes: the refusal is logged with both session ids
+   * and the report is confirmed, since sending it again cannot change the answer.
+   */
+  private async applyProviderRebound(
+    machineId: MachineId,
+    msg: Extract<SessionsDaemonFrame, { type: 'sessionProviderRebound' }>,
+  ): Promise<void> {
+    const confirm = (): void =>
+      this.toMachine(machineId, {
+        type: 'daemonReportConfirmed',
+        deliveryId: msg.deliveryId,
+        reportType: 'sessionProviderRebound',
+      })
+    const refuse = (reason: string, extra: Record<string, unknown> = {}): void => {
+      log.warn('provider rebound refused', {
+        sessionId: msg.sessionId,
+        machineId,
+        reason,
+        nextProviderSessionId: msg.nextProviderSessionId,
+        ...extra,
+      })
+      confirm()
+    }
+    const session = this.sessions.get(msg.sessionId)
+    if (!session || session.machineId !== machineId) return refuse('unknown-session')
+    if (!['starting', 'live'].includes(session.status)) return refuse('not-running')
+    const lease = await this.store.observationCheckpoints.get(msg.sessionId)
+    const expectedProvider = harnessObservationProvider(session.agentKind)
+    const sessionBindingCompatible =
+      session.resume === undefined ||
+      (session.resume.kind === msg.resumeKind &&
+        (session.resume.value === msg.priorProviderSessionId ||
+          session.resume.value === msg.nextProviderSessionId))
+    // A pre-existing target binding is authority only when THIS session was explicitly launched
+    // to resume/handoff that exact thread. Otherwise a fresh observer's exact-looking rebind can
+    // cross-wire two Podium rows onto one provider transcript.
+    const explicitlyExpectedTarget =
+      session.resume?.kind === msg.resumeKind && session.resume.value === msg.nextProviderSessionId
+    // Any other session bound to the target thread, parked ones included.
+    const target = { kind: msg.resumeKind, value: msg.nextProviderSessionId }
+    const others = this.ports.records
+      ? await this.ports.records.withResume(target, 'observationRebind')
+      : [...this.sessions.values()].filter(
+          (s) => s.resume?.kind === target.kind && s.resume.value === target.value,
+        )
+    const owner = explicitlyExpectedTarget
+      ? undefined
+      : others.find((other) => other.sessionId !== session.sessionId)
+    if (owner) return refuse('target-owned-by-another-session', { ownerSessionId: owner.sessionId })
+    if (!lease || expectedProvider !== msg.provider || lease.provider !== msg.provider)
+      return refuse('provider-mismatch')
+    if (!sessionBindingCompatible) return refuse('resume-mismatch')
+
+    let outcome:
+      | Awaited<ReturnType<typeof this.store.observationCheckpoints.rebindExact>>
+      | undefined
+    try {
+      // THE DRAFT IS CUT HERE AND MUTATED INSIDE THE TRANSACTION [POD-3330], because what this
+      // write assigns is decided BY the transaction: the store's rebind either advances the
+      // lease copy or rejects it, and only the advanced case owns a new conversation identity.
+      const draft = this.draft(session)
+      await this.persistDraft(session, draft, async () => {
+        outcome = await this.store.observationCheckpoints.rebindExact({
+          sessionId: session.sessionId,
+          provider: msg.provider,
+          providerSessionId: msg.priorProviderSessionId,
+          bindingVersion: msg.bindingVersion - 1,
+          observationGeneration: msg.observerGeneration - 1,
+          nextProviderSessionId: msg.nextProviderSessionId,
+        })
+        if (outcome.kind === 'rejected') {
+          throw new Error(`provider rebound rejected for ${session.sessionId}`)
+        }
+        session.setResume({ kind: msg.resumeKind, value: msg.nextProviderSessionId }, draft)
+        if (outcome.disposition !== 'advanced') return
+        draft.conversationPodiumId = msg.priorProviderSessionId
+          ? await this.ports.memory.linkConversationSegment({
+              machineId: session.machineId,
+              newNativeId: msg.nextProviderSessionId,
+              priorNativeId: msg.priorProviderSessionId,
+              providerId: session.agentKind,
+            })
+          : await this.ports.memory.ensureConversationIdentity({
+              machineId: session.machineId,
+              nativeId: msg.nextProviderSessionId,
+              providerId: session.agentKind,
+            })
+      })
+    } catch (err) {
+      if (outcome?.kind !== 'rejected') throw err
+    }
+    if (!outcome) throw new Error(`missing provider rebound result for ${session.sessionId}`)
+    if (outcome.kind === 'rejected') {
+      return refuse(outcome.rejectionReason, {
+        leaseGeneration: outcome.lease.observationGeneration,
+        leaseBindingVersion: outcome.lease.bindingVersion,
+      })
+    }
+    if (outcome.disposition === 'advanced') this.broadcastSessions()
+    confirm()
   }
 
   handleOutput(principal: MachinePrincipal, batch: DaemonPtyOutputBatch): void {
@@ -628,300 +870,12 @@ export class SessionDaemonLifecycle {
         this.broadcastSessions()
         break
       }
-      case 'agentObservationRebind': {
-        const session = this.sessions.get(msg.sessionId)
-        if (!session || session.machineId !== machineId) break
-        if (!['starting', 'live'].includes(session.status)) break
-        const lease = await this.store.observationCheckpoints.get(msg.sessionId)
-        const expectedProvider = harnessObservationProvider(session.agentKind)
-        const sessionBindingCompatible =
-          session.resume === undefined ||
-          (session.resume.kind === msg.resumeKind &&
-            (session.resume.value === msg.providerSessionId ||
-              session.resume.value === msg.nextProviderSessionId))
-        // A pre-existing target binding is authority only when THIS session was
-        // explicitly launched to resume/handoff that exact thread. Otherwise a
-        // fresh observer's exact-looking rebind can cross-wire two Podium rows
-        // onto one provider transcript.
-        const explicitlyExpectedTarget =
-          session.resume?.kind === msg.resumeKind &&
-          session.resume.value === msg.nextProviderSessionId
-        // Any other session bound to the target thread, parked ones included.
-        const target = { kind: msg.resumeKind, value: msg.nextProviderSessionId }
-        const others = this.ports.records
-          ? await this.ports.records.withResume(target, 'observationRebind')
-          : [...this.sessions.values()].filter(
-              (s) => s.resume?.kind === target.kind && s.resume.value === target.value,
-            )
-        const targetOwnedByAnotherSession =
-          !explicitlyExpectedTarget && others.some((other) => other.sessionId !== session.sessionId)
-        if (
-          !lease ||
-          expectedProvider !== msg.provider ||
-          lease.provider !== msg.provider ||
-          !sessionBindingCompatible ||
-          targetOwnedByAnotherSession
-        ) {
-          if (!lease) break
-          this.toMachine(session.machineId, {
-            type: 'agentObservationRebindAck',
-            sessionId: session.sessionId,
-            provider: lease.provider,
-            rebindId: msg.rebindId,
-            priorObserverGeneration: msg.observerGeneration,
-            priorBindingVersion: msg.bindingVersion,
-            nextProviderSessionId: msg.nextProviderSessionId,
-            providerSessionId: lease.providerSessionId,
-            result: 'rejected',
-            rejectionReason: 'provider_binding_mismatch',
-            observerGeneration: lease.observationGeneration,
-            bindingVersion: lease.bindingVersion,
-            checkpoint: lease.checkpoint,
-          })
-          break
-        }
-
-        let outcome:
-          | Awaited<ReturnType<typeof this.store.observationCheckpoints.rebindExact>>
-          | undefined
-        try {
-          // THE DRAFT IS CUT HERE AND MUTATED INSIDE THE TRANSACTION [POD-3330],
-          // because what this write assigns is decided BY the transaction: the
-          // store's rebind either advances the binding or rejects it, and only
-          // the advanced case owns a new conversation identity. Assigning onto
-          // the live session (which is what this did) both published the new ref
-          // before the commit and left it standing when the commit threw.
-          const draft = this.draft(session)
-          await this.persistDraft(session, draft, async () => {
-            outcome = await this.store.observationCheckpoints.rebindExact({
-              sessionId: session.sessionId,
-              provider: msg.provider,
-              providerSessionId: msg.providerSessionId,
-              bindingVersion: msg.bindingVersion,
-              observationGeneration: msg.observerGeneration,
-              nextProviderSessionId: msg.nextProviderSessionId,
-            })
-            if (outcome.kind === 'rejected') {
-              throw new Error(`observation rebind rejected for ${session.sessionId}`)
-            }
-            session.setResume({ kind: msg.resumeKind, value: msg.nextProviderSessionId }, draft)
-            if (outcome.disposition !== 'advanced') return
-            draft.conversationPodiumId = msg.providerSessionId
-              ? await this.ports.memory.linkConversationSegment({
-                  machineId: session.machineId,
-                  newNativeId: msg.nextProviderSessionId,
-                  priorNativeId: msg.providerSessionId,
-                  providerId: session.agentKind,
-                })
-              : await this.ports.memory.ensureConversationIdentity({
-                  machineId: session.machineId,
-                  nativeId: msg.nextProviderSessionId,
-                  providerId: session.agentKind,
-                })
-          })
-        } catch (err) {
-          if (outcome?.kind !== 'rejected') throw err
-        }
-        if (!outcome) throw new Error(`missing observation rebind result for ${session.sessionId}`)
-        if (outcome.kind === 'rejected') {
-          this.toMachine(session.machineId, {
-            type: 'agentObservationRebindAck',
-            sessionId: session.sessionId,
-            provider: outcome.lease.provider,
-            rebindId: msg.rebindId,
-            priorObserverGeneration: msg.observerGeneration,
-            priorBindingVersion: msg.bindingVersion,
-            nextProviderSessionId: msg.nextProviderSessionId,
-            providerSessionId: outcome.lease.providerSessionId,
-            result: 'rejected',
-            rejectionReason: outcome.rejectionReason,
-            observerGeneration: outcome.lease.observationGeneration,
-            bindingVersion: outcome.lease.bindingVersion,
-            checkpoint: outcome.lease.checkpoint,
-          })
-          break
-        }
-        const rebound = outcome.lease
-        this.toMachine(session.machineId, {
-          type: 'agentObservationRebindAck',
-          sessionId: session.sessionId,
-          provider: rebound.provider,
-          rebindId: msg.rebindId,
-          priorObserverGeneration: msg.observerGeneration,
-          priorBindingVersion: msg.bindingVersion,
-          nextProviderSessionId: msg.nextProviderSessionId,
-          providerSessionId: rebound.providerSessionId,
-          result: 'accepted',
-          observerGeneration: rebound.observationGeneration,
-          bindingVersion: rebound.bindingVersion,
-          checkpoint: rebound.checkpoint,
-        })
-        if (outcome.disposition === 'advanced') {
-          this.broadcastSessions()
-        }
+      case 'sessionObservationCheckpoint': {
+        await this.storeObservationCheckpoint(machineId, msg)
         break
       }
-      case 'agentObservation': {
-        const observation = msg.observation
-        const session = this.sessions.get(observation.podiumSessionId)
-        if (!session || session.machineId !== machineId) break
-        if (!['starting', 'live'].includes(session.status)) break
-        // Bind retirement to the offer and input evidence present at ingress.
-        // Persistence and owner notification yield; a later offer must not be
-        // consumed by this earlier transition when those continuations resume.
-        const offerToRetire = this.offerForUserTurn(
-          session,
-          observation.receivedAt,
-          observation.inputOrigin,
-        )
-        const lease = await this.store.observationCheckpoints.get(observation.podiumSessionId)
-        const outcome =
-          observation.podiumSessionId !== session.sessionId || !lease
-            ? ({ kind: 'rejected', rejectionReason: 'legacy_unfenced_observation' } as const)
-            : acceptAgentObservation(
-                lease.checkpoint,
-                {
-                  provider: lease.provider,
-                  providerSessionId: lease.providerSessionId,
-                  bindingVersion: lease.bindingVersion,
-                  observationGeneration: lease.observationGeneration,
-                },
-                observation,
-                new Date(this.now()).toISOString(),
-              )
-
-        if (outcome.kind === 'rejected') {
-          // A replacement observer replays the exact durable checkpoint under
-          // its freshly fenced generation. The causal gate still rejects that
-          // duplicate for effects, but it proves the old terminal fence survived
-          // reattachment. Renew only the generation/repaint counters; the
-          // repository refuses any changed work, input, binding, or cursor fact.
-          if (lease && isExactFencedCheckpointReplay(observation, lease)) {
-            const checkpoint = lease.checkpoint
-            if (checkpoint) {
-              const facts = await this.terminalCandidateFacts(session, lease, checkpoint)
-              if (facts) {
-                await this.store.observationCheckpoints.renewTerminalCandidate(
-                  facts,
-                  new Date(this.now()).toISOString(),
-                )
-              }
-            }
-          }
-          this.toMachine(session.machineId, {
-            type: 'agentObservationAck',
-            sessionId: session.sessionId,
-            observerGeneration: observation.observerGeneration,
-            bindingVersion: observation.bindingVersion,
-            transitionId: observation.transitionId,
-            result: 'rejected',
-            rejectionReason: outcome.rejectionReason,
-            ...(lease?.checkpoint?.providerCursor
-              ? { acceptedCursor: lease.checkpoint.providerCursor }
-              : {}),
-            checkpoint: lease?.checkpoint ?? null,
-          })
-          break
-        }
-
-        const prev = session.agentState
-        // THE CHECKPOINT LANDS ON THE DRAFT [POD-3330], and the candidate facts
-        // below are derived from that same draft. `facts()` reads
-        // `lastActiveAt`, which this call advances, so facts derived from the
-        // live object here would describe the session as it was BEFORE the
-        // write — and the hibernate path re-derives them and compares
-        // byte-for-byte, so the mismatch would refuse a legitimate reap.
-        const draft = this.draft(session)
-        session.applyObservationCheckpoint(
-          outcome.checkpoint,
-          !this.runtimeOwnsState(session),
-          draft,
-        )
-        const acceptedLive =
-          outcome.kind === 'live_transition_accepted' || outcome.kind === 'live_refresh_accepted'
-        if (acceptedLive) session.terminal.recordObservationActivity()
-        const acceptedLease: ObservationLeaseRecord = {
-          ...(lease as ObservationLeaseRecord),
-          providerSessionId: outcome.checkpoint.providerSessionId,
-          checkpoint: outcome.checkpoint,
-          updatedAt: outcome.checkpoint.acceptedAt,
-        }
-        const candidateFacts = await this.terminalCandidateFacts(
-          session,
-          acceptedLease,
-          outcome.checkpoint,
-          draft,
-        )
-        await this.persistDraft(session, draft, async () => {
-          await this.store.observationCheckpoints.save(outcome.checkpoint)
-          if (acceptedLive) {
-            if (candidateFacts) {
-              await this.store.observationCheckpoints.recordTerminalCandidate(
-                candidateFacts,
-                outcome.checkpoint.acceptedAt,
-              )
-            } else {
-              await this.store.observationCheckpoints.cancelTerminalCandidate(session.sessionId)
-            }
-          }
-        })
-        const next = session.agentState ?? outcome.checkpoint.turnState
-
-        // The durable commit above is the release point for daemon-side
-        // bootstrap buffering.
-        this.toMachine(session.machineId, {
-          type: 'agentObservationAck',
-          sessionId: session.sessionId,
-          observerGeneration: observation.observerGeneration,
-          bindingVersion: observation.bindingVersion,
-          transitionId: observation.transitionId,
-          result: outcome.kind,
-          acceptedCursor: outcome.checkpoint.providerCursor,
-          checkpoint: outcome.checkpoint,
-        })
-
-        // Snapshot and same-phase refresh update display/checkpoint only. Every
-        // effect below is exclusive to one accepted causal live phase edge.
-        if (outcome.kind !== 'live_transition_accepted') break
-        await this.autoContinue.onStateChange(session.sessionId, next)
-        // The assistant digest is not part of the board/recency slice; keep its
-        // legacy activity trigger until a later consumer migration owns replay.
-        await this.ports.onSessionActivity(session.sessionId)
-        // Turn end (working → anything else) is the only moment new commits can
-        // appear — refresh the owning issue's git state [POD-98].
-        if (
-          !this.runtimeOwnsState(session) &&
-          prev?.phase === 'working' &&
-          next.phase !== 'working'
-        ) {
-          this.ports.onSessionTurnEnd(session.sessionId)
-        }
-        await this.inbox.stateChanged({
-          sessionId: session.sessionId,
-          prev,
-          next,
-          observation,
-        })
-        if (isAttentionPhase(prev) && !isAttentionPhase(next)) {
-          await this.state.clearAllSnoozes(this.ports.writer, session.sessionId)
-        }
-        if (!this.runtimeOwnsState(session) && !isAttentionPhase(prev) && isAttentionPhase(next)) {
-          this.ports.onSessionAttention(session.sessionId)
-        }
-        // A NEW turn opened after the offer means the conversation moved past
-        // it, so its suggested actions no longer apply. This is
-        // the path every causally-observed harness takes — the chat composer
-        // and the offer buttons clear directly in sendText, so what lands here
-        // is the continuation those never see: the user typing into the PTY.
-        // The event-time guard keeps a late or replayed turn_opened from
-        // consuming an offer that was posted after it.
-        if (
-          offerToRetire !== undefined &&
-          observation.transitionKind === 'turn_opened' &&
-          session.offer?.createdAt === offerToRetire
-        ) {
-          await this.clearOffer(session.sessionId)
-        }
+      case 'sessionProviderRebound': {
+        await this.applyProviderRebound(machineId, msg)
         break
       }
       case 'agentObserverLiveConfirmation': {
@@ -950,70 +904,8 @@ export class SessionDaemonLifecycle {
         )
         break
       }
-      case 'agentState': {
-        const session = this.sessions.get(msg.sessionId)
-        if (!session) break
-        if (!['starting', 'live'].includes(session.status)) break
-        // A contract bind selects causal state before its first durable event.
-        // Legacy-only sessions retain compatibility; durable heads also fence
-        // late frames during server restart, before a daemon binds again.
-        if (
-          this.runtimeOwnsState(session) ||
-          (await this.store.observationCheckpoints.get(msg.sessionId))?.checkpoint != null
-        ) {
-          log.warn('rejected a legacy unfenced observation', { sessionId: msg.sessionId })
-          break
-        }
-        const prev = session.agentState
-        const offerToRetire = this.offerForUserTurn(session, msg.state.since)
-        // Persisted so the advanced recency (lastActiveAt) is durable across a
-        // server restart — otherwise the row keeps its stale last-persisted time
-        // and the ordering jumps backward on every redeploy until events
-        // re-arrive. The fold itself is applied to the draft this commit
-        // persists [POD-3330]: `setAgentState` accumulates a compute total on
-        // top of the previous one, so it is exactly the write a second writer
-        // must not be able to capture half-finished.
-        const draft = this.draft(session)
-        session.setAgentState(msg.state, !this.runtimeOwnsState(session), draft)
-        const next = draft.agentState ?? msg.state
-        await this.persistDraft(session, draft)
-        await this.autoContinue.onStateChange(msg.sessionId, next)
-        // The assistant digest is not part of the board/recency slice; keep its
-        // legacy activity trigger until a later consumer migration owns replay.
-        await this.ports.onSessionActivity(msg.sessionId)
-        // Turn end (working → anything else) is the only moment new commits can
-        // appear — refresh the owning issue's git state [POD-98].
-        if (
-          !this.runtimeOwnsState(session) &&
-          prev?.phase === 'working' &&
-          next.phase !== 'working'
-        ) {
-          this.ports.onSessionTurnEnd(msg.sessionId)
-        }
-        // Synchronous fan-out to bus subscribers (NotifyService) — same ordering
-        // as the old direct notifyAttention call.
-        await this.inbox.stateChanged({ sessionId: msg.sessionId, prev, next })
-        if (isAttentionPhase(prev) && !isAttentionPhase(next)) {
-          await this.state.clearAllSnoozes(this.ports.writer, msg.sessionId)
-        }
-        // Entering an attention phase = a new message needs the user: end any
-        // "until next message" defer on the issue that owns this session.
-        if (!this.runtimeOwnsState(session) && !isAttentionPhase(prev) && isAttentionPhase(next)) {
-          this.ports.onSessionAttention(msg.sessionId)
-        }
-        // A NEW turn beginning after the offer was made means the conversation
-        // moved past it — its suggested actions no longer apply.
-        // This frame carries no input origin, so {@link userOpenedTurn} decides
-        // on input evidence. The event-time guard keeps a boot replay of the
-        // very turn that produced the offer from consuming it.
-        if (
-          offerToRetire !== undefined &&
-          prev?.phase !== 'working' &&
-          next.phase === 'working' &&
-          session.offer?.createdAt === offerToRetire
-        ) {
-          await this.clearOffer(msg.sessionId)
-        }
+      case 'sessionAgentState': {
+        await this.storeAgentState(machineId, msg)
         break
       }
       case 'runtimeInteractionAsked': {

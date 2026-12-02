@@ -1,4 +1,4 @@
-import { type AgentStateEvent, compareProviderCursor } from '@podium/harness/metadata'
+import { compareProviderCursor } from '@podium/harness/metadata'
 import { createLogger } from '@podium/logger'
 import type { AgentRuntimeState, SessionId } from '@podium/model'
 import type { InteractionEvent } from '@podium/protocol'
@@ -59,7 +59,7 @@ export type RuntimeEventGateResult =
         | 'invalid-event-time'
         | 'stale-observer-generation'
         | 'observer-generation-jump'
-        | 'replacement-requires-bootstrap'
+        | 'state-owned-by-daemon'
         | 'cursor-not-after-checkpoint'
         | 'unproven-segment-rotation'
         | 'turn-epoch-mismatch'
@@ -79,14 +79,6 @@ export interface RuntimeEventSessionProjection {
   /** A kernel OOM kill the machine's supervisor observed in this session's
    *  scope (POD-2413). Explains an exit; never causes one. */
   recordOomKill(at: string, draft: SessionDurableState): void
-}
-
-/** The state transition made by an accepted causal state event. The mutation
- * happens inside the session-ledger transaction; publication happens only
- * after that transaction commits. */
-export interface RuntimeStateProjection {
-  prev: AgentRuntimeState | undefined
-  next: AgentRuntimeState
 }
 
 export interface RuntimeEventGatePorts {
@@ -134,17 +126,6 @@ export interface RuntimeEventGatePorts {
     mutate: (draft: SessionDurableState) => void,
     additionalWrite: (draft: SessionDurableState) => void | Promise<void>,
   ): Promise<void>
-  /** Apply the normalized state event atomically with its runtime-event row. */
-  state?(input: {
-    sessionId: SessionId
-    change: AgentStateEvent
-    at: string
-    /** The draft this event's session write persists [POD-3330]. */
-    draft: SessionDurableState
-  }): RuntimeStateProjection | undefined
-  /** Publish the committed state to the same consumers as the compatibility
-   * agentState frame. This is deliberately downstream of {@link state}. */
-  stateChanged?(input: RuntimeStateProjection & { sessionId: SessionId }): Promise<void>
   /**
    * COARSE TURN BOUNDARIES, for the failure→interaction gate (POD-2414).
    *
@@ -260,46 +241,14 @@ function announcesAdoption(event: RuntimeEvent): boolean {
 /**
  * THE CLOSING TURN'S OWN LAST WORD (POD-4641).
  *
- * `turn/completed` closes the epoch, and a driver says what the turn left
- * behind right after it, in that same epoch: opencode, codex and grok-acp emit
- * the verdict first and then the state it folds (`turn_completed` /
- * `turn_failed`), and the terminal driver reconciles the turn's final
- * transcript items once it has seen the turn end. Rejecting those as late work
- * threw away the one state that says the agent stopped: the session read
- * Working forever, and the acceptance run's opencode session did exactly that
- * after its first answer.
- *
- * Only the CLOSED epoch itself, and only arms that cannot reopen it: a
- * verdict state lands idle or errored, and a complete item is the record the
- * turn already produced. `activity`, `prompt_submitted` and every other arm
- * stay fenced, and an older epoch never gets here (`turn-epoch-regressed`).
+ * `turn/completed` closes the epoch, and the terminal driver reconciles the turn's final
+ * transcript items once it has seen the turn end, in that same epoch. A complete item is the
+ * record the turn already produced, so it is admitted in the CLOSED epoch itself; every other
+ * arm stays fenced, and an older epoch never gets here (`turn-epoch-regressed`). The verdict
+ * states that also followed a close are the daemon's since POD-7682.
  */
 function endsClosedTurn(event: RuntimeEvent): boolean {
-  if (event.t === 'state') {
-    return event.change.kind === 'turn_completed' || event.change.kind === 'turn_failed'
-  }
   return event.t === 'item' && event.item.kind === 'complete'
-}
-
-/**
- * A LIVE SNAPSHOT THAT SAYS A CLOSED TURN IS STILL RUNNING (POD-4641).
- *
- * Snapshots are exempt from the closed-epoch fence because they carry
- * bookkeeping — subagent counts, attention, compaction — that can change after
- * a turn ends. `working` is not bookkeeping: it is a turn in progress, and a
- * new turn opens a new epoch with its own `turn/started`. A terminal driver's
- * screen poll published `working` a minute after grok's turn closed, still in
- * that epoch; it was accepted and the session stayed Working with no turn open
- * to ever end it. A bootstrap snapshot is a state restore, not an observation,
- * and keeps its exemption.
- */
-function reopensClosedTurn(event: RuntimeEvent): boolean {
-  return (
-    event.t === 'state' &&
-    event.provenance === 'live' &&
-    event.change.kind === 'state_snapshot' &&
-    (event.change.state as { phase?: string } | undefined)?.phase === 'working'
-  )
 }
 
 /**
@@ -403,10 +352,6 @@ export class RuntimeEventGate {
         results[index] = { kind: 'rejected', reason: 'invalid-event-time' }
         continue
       }
-      if (!head && event.provenance !== 'bootstrap' && event.observerGeneration !== 1) {
-        results[index] = { kind: 'rejected', reason: 'replacement-requires-bootstrap' }
-        continue
-      }
       if (head) {
         const decision = this.decide(head, event)
         if (decision.kind === 'rejected') {
@@ -458,10 +403,7 @@ export class RuntimeEventGate {
                 ),
               )
             }
-            await this.ports.events.saveRuntimeEventCheckpoint({
-              ...last,
-              turnState: draft.agentState ?? current?.turnState ?? null,
-            })
+            await this.ports.events.saveRuntimeEventCheckpoint(last)
           },
         )
         return ids
@@ -514,15 +456,13 @@ export class RuntimeEventGate {
     event: RuntimeEvent,
   ): Promise<RuntimeEventGateResult> {
     if (isRuntimeFineEvent(event)) return { kind: 'fine-live-only' }
+    // A session's agent state is the daemon's (POD-7682): it reports the whole value as
+    // `sessionAgentState`, and its state change events never leave the machine. One that
+    // arrives is not stored.
+    if (event.t === 'state') return { kind: 'rejected', reason: 'state-owned-by-daemon' }
     const session = this.ports.session(sessionId) ?? (await this.ports.readSession?.(sessionId))
     if (!session) return { kind: 'rejected', reason: 'unknown-session' }
     if (event.t === 'delivery') return await this.applyDelivery(sessionId, event)
-    // A delayed provider completion or reattach snapshot describes the old
-    // turn, not a new finish of a parked process. Keep transcript, delivery and
-    // process evidence admissible; only state must belong to a running session.
-    if (event.t === 'state' && (session.status === 'hibernated' || session.status === 'exited')) {
-      return { kind: 'rejected', reason: 'session-not-running' }
-    }
     if (!Number.isFinite(Date.parse(event.at))) {
       return { kind: 'rejected', reason: 'invalid-event-time' }
     }
@@ -532,11 +472,6 @@ export class RuntimeEventGate {
 
     const current = await this.ports.events.runtimeEventCheckpoint(sessionId)
     if (current) this.readySessions.add(sessionId)
-    // A brand-new generation-one stream can have an empty bootstrap snapshot.
-    // Its first event is live; replacement generations still need bootstrap.
-    if (!current && event.provenance !== 'bootstrap' && event.observerGeneration !== 1) {
-      return { kind: 'rejected', reason: 'replacement-requires-bootstrap' }
-    }
     if (current) {
       const decision = this.decide(current, event)
       if (decision.kind === 'rejected') return decision
@@ -578,8 +513,6 @@ export class RuntimeEventGate {
         updatedAt: new Date(this.ports.now()).toISOString(),
       }
       let eventId = 0
-      let stateProjection: RuntimeStateProjection | undefined
-      let stoppedBeforeWrite = false
       // BOTH SESSION WRITES LAND ON THE DRAFT THIS COMMIT PERSISTS [POD-3330].
       // They used to be assigned onto the live session in the two statements
       // above this one, where a durable failure left them standing and a
@@ -587,11 +520,6 @@ export class RuntimeEventGate {
       await this.ports.write(
         sessionId,
         (draft) => {
-          // Check again on the committed draft: checkpoint reads above yield,
-          // and an explicit stop can park the session while admission is pending.
-          stoppedBeforeWrite =
-            event.t === 'state' && (draft.status === 'hibernated' || draft.status === 'exited')
-          if (stoppedBeforeWrite) return
           if (event.t !== 'metadata' && event.t !== 'transcript-reset')
             session.recordRuntimeActivity(event.at, draft)
           /**
@@ -607,15 +535,6 @@ export class RuntimeEventGate {
             session.recordOomKill(event.at, draft)
         },
         async (draft) => {
-          if (stoppedBeforeWrite) return
-          if (event.t === 'state') {
-            stateProjection = this.ports.state?.({
-              sessionId,
-              change: event.change as AgentStateEvent,
-              at: event.at,
-              draft,
-            })
-          }
           eventId = await this.ports.events.appendEvent(
             {
               ts: event.at,
@@ -625,15 +544,9 @@ export class RuntimeEventGate {
             },
             { announce: false },
           )
-          // The session's turn state rides on the checkpoint row, in this same
-          // transaction (POD-6160 D2h): what a parked or restarted session shows.
-          await this.ports.events.saveRuntimeEventCheckpoint({
-            ...next,
-            turnState: draft.agentState ?? current?.turnState ?? null,
-          })
+          await this.ports.events.saveRuntimeEventCheckpoint(next)
         },
       )
-      if (stoppedBeforeWrite) return { kind: 'rejected', reason: 'session-not-running' }
       this.readySessions.add(sessionId)
       if (
         !current ||
@@ -642,9 +555,6 @@ export class RuntimeEventGate {
       )
         this.ports.contextAdmissionTransition?.(sessionId, event)
       await this.ports.events.announceEvent(eventId)
-      if (stateProjection) {
-        await this.ports.stateChanged?.({ sessionId, ...stateProjection })
-      }
       await this.scheduleBoardProjection()
       return { kind: 'accepted', eventId }
     })
@@ -821,23 +731,16 @@ export class RuntimeEventGate {
     }
 
     const replacing = event.observerGeneration > current.observerGeneration
-    if (replacing) {
-      if (event.observerGeneration !== current.observerGeneration + 1) {
-        return { kind: 'rejected', reason: 'observer-generation-jump' }
-      }
-      if (event.provenance !== 'bootstrap') {
-        return { kind: 'rejected', reason: 'replacement-requires-bootstrap' }
-      }
+    if (replacing && event.observerGeneration !== current.observerGeneration + 1) {
+      return { kind: 'rejected', reason: 'observer-generation-jump' }
     }
 
-    // A full bootstrap in the immediately succeeding lease is a state restore,
-    // not replayed activity. Its daemon-local sequence may restart at one.
-    const restoringState =
-      replacing &&
-      event.provenance === 'bootstrap' &&
-      event.t === 'state' &&
-      event.change.kind === 'state_snapshot'
-    if (restoringState) {
+    // THE FIRST EVENT OF THE IMMEDIATELY SUCCEEDING GENERATION RE-SEEDS THE CHECKPOINT. Its
+    // daemon-local sequence may restart at one; provider evidence may not go backwards. Until
+    // POD-7682 only a bootstrap state snapshot could do this, and a replacement stream had to
+    // open with one; state change events no longer reach the server (the daemon owns the
+    // state), so the first event of any arm opens the new generation.
+    if (replacing) {
       const { seq: _oldSequence, ...before } = current.cursor.components
       const { seq: _newSequence, ...after } = event.cursor.components
       if (
@@ -855,7 +758,7 @@ export class RuntimeEventGate {
       ) {
         return { kind: 'rejected', reason: 'cursor-not-after-checkpoint' }
       }
-      if (event.turnEpoch < current.turnEpoch)
+      if (event.turnEpoch < current.turnEpoch && event.t !== 'workspace' && event.t !== 'open-url')
         return { kind: 'rejected', reason: 'turn-epoch-regressed' }
       return { kind: 'accept' }
     }
@@ -870,10 +773,8 @@ export class RuntimeEventGate {
     if (
       !replacing &&
       event.provenance === 'bootstrap' &&
-      !(event.t === 'state' && event.change.kind === 'state_snapshot') &&
       event.t !== 'metadata' &&
       !(current.turnEpoch === 0 && event.turnEpoch === 0) &&
-      !(event.t === 'state' && event.change.kind === 'state_snapshot') &&
       event.t !== 'transcript-reset'
     ) {
       return { kind: 'rejected', reason: 'cursor-not-after-checkpoint' }
@@ -901,12 +802,10 @@ export class RuntimeEventGate {
     // browser auxiliaries join that set for the same reason: a commit observed
     // after completion is still that session's commit.
     if (current.closedTurnEpoch !== null && event.turnEpoch <= current.closedTurnEpoch) {
-      if (reopensClosedTurn(event)) return { kind: 'rejected', reason: 'terminal-epoch-closed' }
       if (
         event.t !== 'process' &&
         event.t !== 'binding' &&
         event.t !== 'metadata' &&
-        !(event.t === 'state' && event.change.kind === 'state_snapshot') &&
         event.t !== 'transcript-reset' &&
         event.t !== 'workspace' &&
         event.t !== 'open-url' &&
@@ -919,11 +818,6 @@ export class RuntimeEventGate {
       if (
         event.t !== 'workspace' &&
         event.t !== 'open-url' &&
-        !(
-          event.provenance === 'bootstrap' &&
-          event.t === 'state' &&
-          event.change.kind === 'state_snapshot'
-        ) &&
         (event.turnEpoch !== current.turnEpoch + 1 || !startsTurn(event))
       ) {
         return { kind: 'rejected', reason: 'turn-epoch-jump' }
@@ -1011,13 +905,5 @@ export class RuntimeEventGate {
       await ports.interaction?.({ sessionId, ev: event.ev })
     }
     if (closesTurn(event)) await ports.board({ kind: 'turnEnd', sessionId, eventId })
-    if (
-      event.t === 'state' &&
-      (event.change.kind === 'needs_user' ||
-        (event.change.kind === 'state_snapshot' &&
-          (event.change.state as { phase?: string } | undefined)?.phase === 'needs_user'))
-    ) {
-      await ports.board({ kind: 'attention', sessionId, eventId })
-    }
   }
 }

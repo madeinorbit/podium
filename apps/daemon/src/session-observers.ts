@@ -3,6 +3,7 @@ import {
   type AgentRuntimeState,
   type AgentStateEvent,
   type AgentStateProvider,
+  acceptAgentObservation,
   agentStateProviderFor,
   ClaudeCausalObserver,
   captureClaudeTranscript,
@@ -43,9 +44,15 @@ import {
 import { createLogger } from '@podium/logger'
 import { type AgentKind, CLAUDE_CODE_HARNESS_KIND, type SessionId } from '@podium/model'
 import type { DurableAttachment, ScreenReader } from '@podium/process/screen'
-import type { AgentObservation, ObservationInputOrigin } from '@podium/protocol'
+import type {
+  AgentObservation,
+  AgentObservationAck,
+  ObservationInputOrigin,
+  ProviderRebindAck,
+} from '@podium/protocol'
 import { ObservationProvider, SessionObservationCheckpointV1 } from '@podium/protocol'
 import type { CausalEnvelope, ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
+import type { ObservationCheckpointStore, StoredObservationLease } from './db'
 import { createGitCapture } from './git-capture'
 import { countTail, timeTask } from './loop-attribution'
 import type { SessionBinding } from './session-binding'
@@ -94,8 +101,22 @@ export interface SessionObserversDeps {
   /** The sole durable SessionBinding transition surface. */
   sessionBinding?: SessionBinding
   send(msg: DaemonMessage): void
-  /** Driver-private folded state; independent of the retiring legacy wire. */
+  /** The observers' folded reading, handed to the terminal driver; the driver's state change
+   *  events then reach the agent state owner (POD-7682). */
   onState?: (observation: TerminalStateObservation) => void
+  /** Each causal observation that passes its lease, handed to the terminal driver in process
+   *  (POD-7682). It used to reach the driver as the `agentObservation` frame on its way to the
+   *  server; nothing about it is sent now. */
+  onObservation?: (observation: AgentObservation) => void
+  /**
+   * THE OBSERVER CHECKPOINTS, IN THE DAEMON DATABASE (POD-7682; ADR 15 D2, D4). The daemon runs
+   * the acceptance check against these and stores an accepted checkpoint, with its report,
+   * before the observer handles the next hook. Absent (tests that build the observers by hand),
+   * the observers keep them in memory and report nothing.
+   */
+  checkpoints?: ObservationCheckpointStore
+  /** A report was just stored with a checkpoint or a rebind: send it now if the link is up. */
+  reportStored?: (message: DaemonMessage) => void
   /** Test/embedding override; production creates one ticker for this registry. */
   statTick?: StatTick
   /** Discovery homeDir override (tests / isolated HOME). */
@@ -183,9 +204,40 @@ type ClaudeInterruptProbe = { [CLAUDE_INTERRUPT_PROBE]: true; rewoundEpoch?: num
 const isClaudeInterruptProbe = (payload: unknown): payload is ClaudeInterruptProbe =>
   typeof payload === 'object' && payload !== null && CLAUDE_INTERRUPT_PROBE in payload
 
-export const CAUSAL_DELIVERY_RETRY_BASE_MS = 250
-export const CAUSAL_DELIVERY_RETRY_MAX_MS = 4_000
 const MAX_EARLY_SCREEN_BYTES = 256 * 1024
+
+/**
+ * A replacement observer replayed the stored checkpoint exactly, under its new generation
+ * (moved here from the server's observation handler, POD-7682). The acceptance check refuses it
+ * as a duplicate; it proves the terminal fence survived the reattach.
+ */
+function isExactFencedCheckpointReplay(
+  observation: AgentObservation,
+  lease: {
+    provider: string
+    providerSessionId: string | null
+    bindingVersion: number
+    observerGeneration: number
+  },
+  checkpoint: SessionObservationCheckpointV1,
+): boolean {
+  return Boolean(
+    checkpoint.terminalFence &&
+      observation.provenance === 'bootstrap' &&
+      observation.provider === lease.provider &&
+      observation.providerSessionId === lease.providerSessionId &&
+      observation.bindingVersion === lease.bindingVersion &&
+      observation.observerGeneration === lease.observerGeneration &&
+      observation.transitionId === checkpoint.lastTransitionId &&
+      observation.turnEpoch === checkpoint.turnEpoch &&
+      observation.providerTurnId === checkpoint.providerTurnId &&
+      observation.providerPromptId === checkpoint.providerPromptId &&
+      observation.providerAt === checkpoint.providerAt &&
+      observation.state.phase === checkpoint.turnState.phase &&
+      JSON.stringify(observation.state) === JSON.stringify(checkpoint.turnState) &&
+      JSON.stringify(observation.providerCursor) === JSON.stringify(checkpoint.providerCursor),
+  )
+}
 
 /**
  * All per-session observation state the daemon holds: agent-state trackers
@@ -274,6 +326,11 @@ export function createSessionObservers(deps: SessionObserversDeps) {
   }
   const causalLeases = new Map<string, CausalLease>()
   const claudeCausal = new Map<string, ClaudeCausalTracker>()
+  /**
+   * A provider rebind the daemon decided and whose answer the observer has not taken yet (one
+   * microtask, POD-7682). Observations made meanwhile wait here and are emitted under the new
+   * binding; a second rebind asked meanwhile is queued behind it.
+   */
   const pendingRebinds = new Map<
     SessionId,
     {
@@ -282,18 +339,44 @@ export function createSessionObservers(deps: SessionObserversDeps) {
       bindingVersion: number
       bufferedObservations: AgentObservation[]
       queuedRebinds: HarnessProviderRebind[]
-      retryAttempt: number
-      retryTimer?: ReturnType<typeof setTimeout>
     }
   >()
-  const pendingObservationDeliveries = new Map<
-    string,
-    {
-      observation: AgentObservation
-      retryAttempt: number
-      retryTimer?: ReturnType<typeof setTimeout>
-    }
-  >()
+  /**
+   * THE OBSERVER CHECKPOINTS (POD-7682). The daemon database's, or, for observers built without
+   * one (tests), a map that reports nothing.
+   */
+  const checkpoints: ObservationCheckpointStore =
+    deps.checkpoints ??
+    (() => {
+      const rows = new Map<string, StoredObservationLease>()
+      let next = 0
+      return {
+        read: (sessionId) => rows.get(sessionId),
+        fence: (lease) => {
+          rows.set(lease.sessionId, lease)
+        },
+        accept: (lease, checkpoint) => {
+          rows.set(lease.sessionId, { ...lease, checkpoint })
+          next += 1
+          return { type: 'sessionObservationCheckpoint', deliveryId: `memory-${next}` }
+        },
+        rebind: (rebound) => {
+          rows.set(rebound.sessionId, {
+            sessionId: rebound.sessionId,
+            provider: rebound.provider,
+            providerSessionId: rebound.nextProviderSessionId,
+            bindingVersion: rebound.bindingVersion,
+            observerGeneration: rebound.observerGeneration,
+            checkpoint: null,
+          })
+          next += 1
+          return { type: 'sessionProviderRebound', deliveryId: `memory-${next}` }
+        },
+      }
+    })()
+  const reportStored = (report: { type: string; deliveryId: string }): void => {
+    if (deps.checkpoints) deps.reportStored?.(report as DaemonMessage)
+  }
   const pendingClaudeOrigins = new Map<string, ObservationInputOrigin[]>()
   const MAX_PENDING_CLAUDE_ORIGINS = 64
   const claudeStarting = new Map<string, unknown[]>()
@@ -412,86 +495,109 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     })
   }
 
-  const observationDeliveryKey = (observation: AgentObservation): string =>
-    [
-      observation.podiumSessionId,
-      observation.observerGeneration,
-      observation.bindingVersion,
-      observation.transitionId,
-    ].join('\u0000')
-
-  const cancelObservationDelivery = (observation: AgentObservation): void => {
-    const key = observationDeliveryKey(observation)
-    const pending = pendingObservationDeliveries.get(key)
-    if (!pending) return
-    if (pending.retryTimer !== undefined) clearTimeout(pending.retryTimer)
-    pendingObservationDeliveries.delete(key)
-  }
-
-  const cancelSessionObservationDeliveries = (sessionId: SessionId): void => {
-    for (const pending of [...pendingObservationDeliveries.values()]) {
-      if (pending.observation.podiumSessionId === sessionId) {
-        cancelObservationDelivery(pending.observation)
+  /**
+   * THE ACCEPTANCE CHECK, WHERE THE OBSERVATION IS MADE (POD-7682; ADR 15 D3). The shared pure
+   * check (`acceptAgentObservation`) runs against the checkpoint this daemon stores. An accepted
+   * checkpoint is stored, with its `sessionObservationCheckpoint` report, in one transaction
+   * before the verdict goes back to the observer, so the next hook is handled from it. Nothing
+   * waits for the server: the report waits in the database and is sent when the link is up.
+   *
+   * The verdict reaches the observer one microtask later, as the server's answer used to, so the
+   * observers keep handling one observation at a time without being re-entered from inside
+   * their own emit.
+   */
+  const acceptObservation = (lease: CausalLease, observation: AgentObservation): void => {
+    const sessionId = observation.podiumSessionId
+    const stored = checkpoints.read(sessionId)
+    const checkpoint =
+      stored &&
+      stored.provider === lease.provider &&
+      stored.bindingVersion === lease.bindingVersion &&
+      stored.checkpoint?.podiumSessionId === sessionId
+        ? stored.checkpoint
+        : null
+    const leaseIdentity = {
+      provider: lease.provider,
+      providerSessionId: lease.providerSessionId,
+      bindingVersion: lease.bindingVersion,
+      observationGeneration: lease.observerGeneration,
+    }
+    const outcome = acceptAgentObservation(
+      checkpoint,
+      leaseIdentity,
+      observation,
+      new Date().toISOString(),
+    )
+    try {
+      if (outcome.kind !== 'rejected') {
+        reportStored(
+          checkpoints.accept(
+            {
+              sessionId,
+              provider: lease.provider,
+              providerSessionId: outcome.checkpoint.providerSessionId ?? lease.providerSessionId,
+              bindingVersion: lease.bindingVersion,
+              observerGeneration: lease.observerGeneration,
+            },
+            outcome.checkpoint,
+            outcome.kind,
+          ),
+        )
+      } else if (checkpoint && isExactFencedCheckpointReplay(observation, lease, checkpoint)) {
+        // A replacement observer replayed the stored checkpoint exactly under its new
+        // generation. The check refuses it as a duplicate, but it proves the terminal fence
+        // survived the reattach: report it so the server renews its terminal candidate.
+        reportStored(
+          checkpoints.accept(
+            {
+              sessionId,
+              provider: lease.provider,
+              providerSessionId: lease.providerSessionId,
+              bindingVersion: lease.bindingVersion,
+              observerGeneration: lease.observerGeneration,
+            },
+            checkpoint,
+            'checkpoint_replayed',
+          ),
+        )
       }
+    } catch (error) {
+      // The checkpoint could not be stored (the disk is full; the store logs the cause). The
+      // observer still gets the verdict and goes on: refusing would only make it boot again
+      // into the same full disk. What is lost is the position after a restart, which then
+      // replays from the last stored checkpoint; the server's copy, which never got a report,
+      // proves nothing it could hibernate on.
+      log.error('observation checkpoint not stored', {
+        sessionId,
+        transitionId: observation.transitionId,
+        err: error,
+      })
     }
+    const ack: AgentObservationAck =
+      outcome.kind === 'rejected'
+        ? {
+            sessionId,
+            observerGeneration: observation.observerGeneration,
+            bindingVersion: observation.bindingVersion,
+            transitionId: observation.transitionId,
+            result: 'rejected',
+            rejectionReason: outcome.rejectionReason,
+            ...(checkpoint?.providerCursor ? { acceptedCursor: checkpoint.providerCursor } : {}),
+            checkpoint,
+          }
+        : {
+            sessionId,
+            observerGeneration: observation.observerGeneration,
+            bindingVersion: observation.bindingVersion,
+            transitionId: observation.transitionId,
+            result: outcome.kind,
+            acceptedCursor: outcome.checkpoint.providerCursor,
+            checkpoint: outcome.checkpoint,
+          }
+    queueMicrotask(() => onObservationAck(ack))
   }
 
-  const transmitObservation = (
-    key: string,
-    pending: {
-      observation: AgentObservation
-      retryAttempt: number
-      retryTimer?: ReturnType<typeof setTimeout>
-    },
-  ): void => {
-    if (pendingObservationDeliveries.get(key) !== pending) return
-    const observation = pending.observation
-    const lease = causalLeases.get(observation.podiumSessionId)
-    if (
-      lease &&
-      !pendingRebinds.has(observation.podiumSessionId) &&
-      observation.provider === lease.provider &&
-      (lease.providerSessionId === null ||
-        observation.providerSessionId === lease.providerSessionId) &&
-      observation.observerGeneration === lease.observerGeneration &&
-      observation.bindingVersion === lease.bindingVersion
-    ) {
-      send({ type: 'agentObservation', observation })
-    }
-    const delay = Math.min(
-      CAUSAL_DELIVERY_RETRY_BASE_MS * 2 ** pending.retryAttempt,
-      CAUSAL_DELIVERY_RETRY_MAX_MS,
-    )
-    pending.retryTimer = setTimeout(() => {
-      pending.retryTimer = undefined
-      pending.retryAttempt = Math.min(pending.retryAttempt + 1, 4)
-      transmitObservation(key, pending)
-    }, delay)
-  }
-
-  const deliverObservation = (observation: AgentObservation): void => {
-    const key = observationDeliveryKey(observation)
-    if (pendingObservationDeliveries.has(key)) return
-    const pending = { observation, retryAttempt: 0 }
-    pendingObservationDeliveries.set(key, pending)
-    transmitObservation(key, pending)
-  }
-
-  const cancelObservationAckDelivery = (
-    msg: Extract<ControlMessage, { type: 'agentObservationAck' }>,
-    bindingVersion: number,
-  ): void => {
-    const key = [msg.sessionId, msg.observerGeneration, bindingVersion, msg.transitionId].join(
-      '\u0000',
-    )
-    const pending = pendingObservationDeliveries.get(key)
-    if (pending) cancelObservationDelivery(pending.observation)
-  }
-
-  const emitObservation = (
-    sessionId: SessionId,
-    observation: Extract<DaemonMessage, { type: 'agentObservation' }>['observation'],
-  ): void => {
+  const emitObservation = (sessionId: SessionId, observation: AgentObservation): void => {
     const pending = pendingRebinds.get(sessionId)
     if (pending) {
       pending.bufferedObservations.push(observation)
@@ -509,7 +615,8 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     )
       return
     applyCausalAgentState(sessionId, observation.state)
-    deliverObservation(observation)
+    deps.onObservation?.(observation)
+    acceptObservation(lease, observation)
   }
 
   async function applyClaudeHook(causal: ClaudeCausalTracker, payload: unknown): Promise<void> {
@@ -948,7 +1055,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
   const authoritativeClaudeCheckpoint = (
     sessionId: SessionId,
     causal: ClaudeCausalTracker,
-    msg: Extract<ControlMessage, { type: 'agentObservationAck' }>,
+    msg: AgentObservationAck,
   ): SessionObservationCheckpointV1 | null => {
     const lease = causalLeases.get(sessionId)
     const checkpoint = msg.checkpoint
@@ -975,7 +1082,6 @@ export function createSessionObservers(deps: SessionObserversDeps) {
   ): void => {
     const lease = causalLeases.get(sessionId)
     if (!lease) return
-    cancelSessionObservationDeliveries(sessionId)
     causal.stopConfirmationPoll?.()
     claudeCausal.delete(sessionId)
     causalLeases.set(sessionId, {
@@ -1000,7 +1106,6 @@ export function createSessionObservers(deps: SessionObserversDeps) {
   ): void => {
     const lease = causalLeases.get(sessionId)
     if (!lease) return
-    cancelSessionObservationDeliveries(sessionId)
     causal.stopConfirmationPoll?.()
     claudeStarting.set(sessionId, [
       {
@@ -1016,21 +1121,13 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     })
   }
 
-  const onObservationAck = (
-    msg: Extract<ControlMessage, { type: 'agentObservationAck' }>,
-  ): void => {
+  /** The daemon's verdict on one observation ({@link acceptObservation}), for the observer that
+   *  made it: only the exact live lease takes it. */
+  function onObservationAck(msg: AgentObservationAck): void {
     const lease = causalLeases.get(msg.sessionId)
     if (!lease || msg.observerGeneration !== lease.observerGeneration) return
+    if (msg.bindingVersion !== lease.bindingVersion) return
     const bound = observations.get(msg.sessionId)
-    // Claude accepted one-release acks before bindingVersion existed. New
-    // generic adapters require the exact binding fence.
-    if (
-      msg.bindingVersion === undefined &&
-      bound?.adapter.capabilities.observationProtocol !== 'claude-causal'
-    )
-      return
-    if (msg.bindingVersion !== undefined && msg.bindingVersion !== lease.bindingVersion) return
-    cancelObservationAckDelivery(msg, msg.bindingVersion ?? lease.bindingVersion)
     bound?.observation.onObservationAck?.(msg)
     const causal = claudeCausal.get(msg.sessionId)
     if (!causal) return
@@ -1145,77 +1242,88 @@ export function createSessionObservers(deps: SessionObserversDeps) {
   }
 
   function cancelPendingRebind(sessionId: SessionId): void {
-    const pending = pendingRebinds.get(sessionId)
-    if (!pending) return
-    if (pending.retryTimer !== undefined) clearTimeout(pending.retryTimer)
     pendingRebinds.delete(sessionId)
   }
 
-  function transmitPendingRebind(
-    sessionId: SessionId,
-    pending: typeof pendingRebinds extends Map<string, infer P> ? P : never,
-  ): void {
-    const lease = causalLeases.get(sessionId)
-    if (
-      !lease ||
-      pendingRebinds.get(sessionId) !== pending ||
-      lease.observerGeneration !== pending.observerGeneration ||
-      lease.bindingVersion !== pending.bindingVersion
-    )
-      return
-    if (pending.retryTimer !== undefined) clearTimeout(pending.retryTimer)
-    send({
-      type: 'agentObservationRebind',
-      sessionId,
-      provider: lease.provider,
-      providerSessionId: lease.providerSessionId,
-      observerGeneration: pending.observerGeneration,
-      bindingVersion: pending.bindingVersion,
-      nextProviderSessionId: pending.request.nextProviderSessionId,
-      resumeKind: pending.request.resumeKind,
-      rebindId: pending.request.rebindId,
-    })
-    const delay = Math.min(
-      CAUSAL_DELIVERY_RETRY_BASE_MS * 2 ** pending.retryAttempt,
-      CAUSAL_DELIVERY_RETRY_MAX_MS,
-    )
-    pending.retryTimer = setTimeout(() => {
-      pending.retryTimer = undefined
-      pending.retryAttempt = Math.min(pending.retryAttempt + 1, 4)
-      transmitPendingRebind(sessionId, pending)
-    }, delay)
-  }
-
+  /**
+   * THE AGENT REPLACED ITS PROVIDER SESSION (for example Codex `/new`), POD-7682. The daemon
+   * decides it at once, by the rules the server's rebind used to apply: the same provider session
+   * again changes nothing and hands back the stored checkpoint; another one advances the binding
+   * version and the generation by one and clears the checkpoint. The new lease and its
+   * `sessionProviderRebound` report are stored in one transaction, and observation goes on under
+   * the new binding without waiting. The server checks that no other Podium session owns the new
+   * provider session when the report arrives.
+   */
   function sendProviderRebind(sessionId: SessionId, rebind: HarnessProviderRebind): void {
     const lease = causalLeases.get(sessionId)
     if (!lease) return
     const pending = pendingRebinds.get(sessionId)
     if (pending) {
       if (
-        pending.request.rebindId === rebind.rebindId &&
-        pending.request.nextProviderSessionId === rebind.nextProviderSessionId
-      ) {
-        transmitPendingRebind(sessionId, pending)
-      } else if (!pending.queuedRebinds.some((queued) => queued.rebindId === rebind.rebindId)) {
+        pending.request.rebindId !== rebind.rebindId &&
+        !pending.queuedRebinds.some((queued) => queued.rebindId === rebind.rebindId)
+      )
         pending.queuedRebinds.push(rebind)
-      }
       return
     }
-    const next = {
+    pendingRebinds.set(sessionId, {
       request: rebind,
       observerGeneration: lease.observerGeneration,
       bindingVersion: lease.bindingVersion,
       bufferedObservations: [],
       queuedRebinds: [],
-      retryAttempt: 0,
+    })
+    const base = {
+      sessionId,
+      provider: lease.provider,
+      rebindId: rebind.rebindId,
+      priorObserverGeneration: lease.observerGeneration,
+      priorBindingVersion: lease.bindingVersion,
+      nextProviderSessionId: rebind.nextProviderSessionId,
+      result: 'accepted' as const,
     }
-    pendingRebinds.set(sessionId, next)
-    transmitPendingRebind(sessionId, next)
+    let ack: ProviderRebindAck
+    if (lease.providerSessionId === rebind.nextProviderSessionId) {
+      const stored = checkpoints.read(sessionId)
+      ack = {
+        ...base,
+        providerSessionId: lease.providerSessionId,
+        observerGeneration: lease.observerGeneration,
+        bindingVersion: lease.bindingVersion,
+        checkpoint:
+          stored?.provider === lease.provider && stored.bindingVersion === lease.bindingVersion
+            ? stored.checkpoint
+            : (lease.acceptedCheckpoint ?? null),
+      }
+    } else {
+      const rebound = {
+        sessionId,
+        provider: lease.provider,
+        priorProviderSessionId: lease.providerSessionId,
+        nextProviderSessionId: rebind.nextProviderSessionId,
+        resumeKind: rebind.resumeKind,
+        bindingVersion: lease.bindingVersion + 1,
+        observerGeneration: lease.observerGeneration + 1,
+      }
+      try {
+        reportStored(checkpoints.rebind(rebound))
+      } catch (error) {
+        // Not stored (the disk is full; the store logs the cause). Observation follows the new
+        // provider session anyway: the agent already moved there.
+        log.error('provider rebind not stored', { sessionId, err: error })
+      }
+      ack = {
+        ...base,
+        providerSessionId: rebind.nextProviderSessionId,
+        observerGeneration: rebound.observerGeneration,
+        bindingVersion: rebound.bindingVersion,
+        checkpoint: null,
+      }
+    }
+    queueMicrotask(() => onProviderRebindAck(ack))
   }
 
-  const onProviderRebindAck = (
-    msg: Extract<ControlMessage, { type: 'agentObservationRebindAck' }>,
-  ): void => {
+  function onProviderRebindAck(msg: ProviderRebindAck): void {
     const lease = causalLeases.get(msg.sessionId)
     const pending = pendingRebinds.get(msg.sessionId)
     if (!lease || !pending) return
@@ -1244,7 +1352,6 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     )
       return
     cancelPendingRebind(msg.sessionId)
-    cancelSessionObservationDeliveries(msg.sessionId)
     const acceptedCheckpoint =
       msg.checkpoint &&
       msg.checkpoint.podiumSessionId === msg.sessionId &&
@@ -1487,7 +1594,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
   const applyTrackedState = (
     sessionId: SessionId,
     next: AgentRuntimeState,
-    emitLegacyWireState: boolean,
+    handToDriver: boolean,
   ): void => {
     const tracker = trackers.get(sessionId)
     if (!tracker) return
@@ -1507,14 +1614,13 @@ export function createSessionObservers(deps: SessionObserversDeps) {
         const current = trackers.get(sessionId)?.state
         // Still tracked and still idle: apply the authoritative current state.
         if (trackers.get(sessionId) === tracker && current?.phase === 'idle') {
-          if (emitLegacyWireState) {
+          if (handToDriver) {
             deps.onState?.({
               sessionId,
               state: current,
               observerGeneration: tracker.observerGeneration,
               bindingVersion: tracker.bindingVersion,
             })
-            send({ type: 'agentState', sessionId, state: current })
           }
         }
       }, IDLE_TRANSITION_DEBOUNCE_MS)
@@ -1523,20 +1629,19 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     }
 
     cancelPendingIdleEmit(sessionId)
-    if (emitLegacyWireState) {
+    if (handToDriver) {
       deps.onState?.({
         sessionId,
         state: next,
         observerGeneration: tracker.observerGeneration,
         bindingVersion: tracker.bindingVersion,
       })
-      send({ type: 'agentState', sessionId, state: next })
     }
   }
 
   const applyCausalAgentState = (sessionId: SessionId, next: AgentRuntimeState): void => {
-    // The causal observation is the server wire authority; this local fold is
-    // solely for daemon consumers such as Draft Sync's idle injection gate.
+    // The causal observation reaches the driver as an observation; this local
+    // fold is solely for daemon consumers such as Draft Sync's idle injection gate.
     applyTrackedState(sessionId, next, false)
   }
 
@@ -1720,7 +1825,6 @@ export function createSessionObservers(deps: SessionObserversDeps) {
         bindingVersion: tracker.bindingVersion,
         bootstrap: true,
       })
-      send({ type: 'agentState', sessionId, state: next })
     }
   }
 
@@ -1757,7 +1861,6 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     // generation. Preserve only the identity above for fresh-lease adoption;
     // no delivery timer, pending effect, or provider callback may survive it.
     cancelPendingRebind(msg.sessionId)
-    cancelSessionObservationDeliveries(msg.sessionId)
     screenObservers.get(msg.sessionId)?.dispose()
     screenObservers.delete(msg.sessionId)
     pendingBindingHooks.delete(msg.sessionId)
@@ -1821,14 +1924,15 @@ export function createSessionObservers(deps: SessionObserversDeps) {
       msg.observationBindingVersion !== undefined
     ) {
       const checkpoint = SessionObservationCheckpointV1.safeParse(msg.observationCheckpoint)
-      const providerSessionId =
+      let providerSessionId =
         msg.observationProviderSessionId !== undefined
           ? msg.observationProviderSessionId
           : checkpoint.success
             ? checkpoint.data.providerSessionId
             : (msg.resume?.value ?? null)
+      let bindingVersion = msg.observationBindingVersion
       const resumeMatchesLease = msg.resume === undefined || msg.resume.value === providerSessionId
-      const acceptedCheckpoint =
+      let acceptedCheckpoint =
         checkpoint.success &&
         resumeMatchesLease &&
         checkpoint.data.podiumSessionId === msg.sessionId &&
@@ -1838,14 +1942,56 @@ export function createSessionObservers(deps: SessionObserversDeps) {
         checkpoint.data.lifecycleObservationGeneration <= msg.observationGeneration
           ? checkpoint.data
           : null
+      /**
+       * THE DAEMON'S OWN POSITION WINS (POD-7682). The checkpoint the message carries is the
+       * server's copy, which follows the daemon's reports and may be behind them (the link was
+       * down) or gone (its database was restored). When this daemon stores a lease for the same
+       * provider session, or one it rebound to while the server did not know yet, its own
+       * binding and checkpoint stand; the generation is always the message's.
+       */
+      const own = checkpoints.read(msg.sessionId)
+      if (
+        own &&
+        own.provider === observationProvider.data &&
+        own.bindingVersion >= msg.observationBindingVersion &&
+        (own.bindingVersion > msg.observationBindingVersion ||
+          providerSessionId === null ||
+          own.providerSessionId === null ||
+          own.providerSessionId === providerSessionId)
+      ) {
+        providerSessionId = own.providerSessionId ?? providerSessionId
+        bindingVersion = own.bindingVersion
+        acceptedCheckpoint =
+          own.checkpoint &&
+          own.checkpoint.podiumSessionId === msg.sessionId &&
+          own.checkpoint.provider === own.provider &&
+          own.checkpoint.bindingVersion === own.bindingVersion &&
+          (own.checkpoint.providerSessionId === null ||
+            own.checkpoint.providerSessionId === providerSessionId) &&
+          own.checkpoint.lifecycleObservationGeneration <= msg.observationGeneration
+            ? own.checkpoint
+            : null
+      }
       causalLeases.set(msg.sessionId, {
         provider: observationProvider.data,
         providerSessionId,
         observerGeneration: msg.observationGeneration,
-        bindingVersion: msg.observationBindingVersion,
+        bindingVersion,
         cwd: msg.cwd,
         acceptedCheckpoint,
       })
+      try {
+        checkpoints.fence({
+          sessionId: msg.sessionId,
+          provider: observationProvider.data,
+          providerSessionId,
+          bindingVersion,
+          observerGeneration: msg.observationGeneration,
+          checkpoint: acceptedCheckpoint,
+        })
+      } catch (error) {
+        log.error('observation lease not stored', { sessionId: msg.sessionId, err: error })
+      }
     }
     if (adapter) {
       const pathHint = pathHintOf(msg)
@@ -2028,9 +2174,8 @@ export function createSessionObservers(deps: SessionObserversDeps) {
         }
       }
     }
-    // Causal leases (Claude, Grok) skip this: bootEvents would emit on the
-    // rejected unfenced agentState wire. Those observers seed idle themselves
-    // on an empty bootstrap (GrokCausalObserver.finishBootstrap).
+    // Causal leases (Claude, Grok) skip this: their observers seed idle
+    // themselves on an empty bootstrap (GrokCausalObserver.finishBootstrap).
     if (provider?.bootEvents && !causalLeases.has(msg.sessionId)) {
       // const capture so the narrowing survives into the onFrame closure.
       const bootProvider = provider
@@ -2267,7 +2412,6 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     stopObservation(sessionId)
     causalLeases.delete(sessionId)
     cancelPendingRebind(sessionId)
-    cancelSessionObservationDeliveries(sessionId)
     pendingBindingHooks.delete(sessionId)
     const causal = claudeCausal.get(sessionId)
     causal?.stopConfirmationPoll?.()
@@ -2288,9 +2432,6 @@ export function createSessionObservers(deps: SessionObserversDeps) {
   const disposeObservers = (): void => {
     for (const id of [...pendingIdleEmits.keys()]) cancelPendingIdleEmit(id)
     for (const id of [...pendingRebinds.keys()]) cancelPendingRebind(id)
-    for (const pending of [...pendingObservationDeliveries.values()]) {
-      cancelObservationDelivery(pending.observation)
-    }
     for (const id of [...observations.keys()]) stopObservation(id)
     for (const observer of screenObservers.values()) observer.dispose()
     screenObservers.clear()
@@ -2306,8 +2447,6 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     onResize,
     trackedState,
     readInput,
-    onObservationAck,
-    onProviderRebindAck,
     onInterruptRequested,
     recordInputOrigin,
     clearSession,

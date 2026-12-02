@@ -3,17 +3,14 @@
  * (Moved from apps/daemon/src/runtime/grok-driver.ts in 1.5: the daemon
  * stops knowing this headless harness. Ports and facts as in
  * ../codex/session.ts.) */
+
+import { createLogger } from '@podium/logger'
+import type { AgentRuntimeState, HarnessAgent, SessionId } from '@podium/model'
+import { type DaemonMessage, isRuntimeFineEvent } from '@podium/protocol/daemon'
+import { attachKindsForDriver, configureFieldsForDriver } from '../../configure-catalog.js'
 import type { AgentSessionHandle } from '../../driver.js'
 import type { RuntimeEvent } from '../../events.js'
 import type { PendingInteraction } from '../../interactions.js'
-import { attachKindsForDriver, configureFieldsForDriver } from '../../configure-catalog.js'
-import {
-  GROK_ACP_DRIVER_ID,
-  type GrokAcpRuntime,
-  type GrokAcpRuntimeHost,
-  createGrokAcpRuntime,
-} from './runtime.js'
-import type { GrokEngineFacts } from './engine-facts.js'
 import { reportQueueAbandonment } from '../queue-report.js'
 import type {
   ServerFamilyJournalEntry,
@@ -21,14 +18,17 @@ import type {
   ServerSessionFramePorts,
 } from '../server-family.js'
 import type { SessionDriverSlots } from '../session-slots.js'
-import { createLogger } from '@podium/logger'
-import type { AgentRuntimeState, HarnessAgent, SessionId } from '@podium/model'
-import { type DaemonMessage, isRuntimeFineEvent } from '@podium/protocol/daemon'
+import type { GrokEngineFacts } from './engine-facts.js'
 import { grokAcpProcessKey } from './engine-host.js'
 import { GrokAcpRpcError } from './protocol.js'
+import {
+  createGrokAcpRuntime,
+  GROK_ACP_DRIVER_ID,
+  type GrokAcpRuntime,
+  type GrokAcpRuntimeHost,
+} from './runtime.js'
 
 const log = createLogger('harness:grok-session')
-
 
 export interface DaemonGrokRuntime extends GrokAcpRuntime {
   launch(input: ServerFamilyLaunch): Promise<void>
@@ -55,14 +55,17 @@ export interface GrokSessionDeps extends ServerSessionFramePorts {
 }
 
 export function createGrokSessionRuntime(deps: GrokSessionDeps): DaemonGrokRuntime {
-  const runtime = createGrokAcpRuntime({
-    ...deps.engine,
-    stageAttachment: deps.stageAttachment,
-    // A queue this driver loses becomes a durable server-side receipt
-    // correction, so the port is wired HERE, next to `send` (POD-2297).
-    onQueueAbandoned: reportQueueAbandonment(deps.facts.harnessKind, deps.send),
-    ...(deps.askUserGate ? { askUserGate: deps.askUserGate } : {}),
-  }, deps.driverSlots)
+  const runtime = createGrokAcpRuntime(
+    {
+      ...deps.engine,
+      stageAttachment: deps.stageAttachment,
+      // A queue this driver loses becomes a durable server-side receipt
+      // correction, so the port is wired HERE, next to `send` (POD-2297).
+      onQueueAbandoned: reportQueueAbandonment(deps.facts.harnessKind, deps.send),
+      ...(deps.askUserGate ? { askUserGate: deps.askUserGate } : {}),
+    },
+    deps.driverSlots,
+  )
 
   function translate(sessionId: SessionId, event: RuntimeEvent): void {
     const timingHandle = runtime.handleFor(sessionId)
@@ -77,15 +80,6 @@ export function createGrokSessionRuntime(deps: GrokSessionDeps): DaemonGrokRunti
         if (event.item.kind === 'complete') {
           deps.send({ type: 'transcriptDelta', sessionId, items: [event.item.item] })
         }
-        return
-      case 'state':
-        void runtime
-          .handleFor(sessionId)
-          ?.state()
-          .then((state: AgentRuntimeState) => {
-            deps.send({ type: 'agentState', sessionId, state })
-          })
-          .catch(() => undefined)
         return
       case 'interaction': {
         if (event.ev.ev !== 'asked') return
@@ -222,11 +216,6 @@ export function createGrokSessionRuntime(deps: GrokSessionDeps): DaemonGrokRunti
         // precisely is the case this field exists for.
         configureFields: [...configureFieldsForDriver(handle.binding.driver)],
         attachKinds: [...attachKindsForDriver(handle.binding.driver)],
-      })
-      deps.send({
-        type: 'agentState',
-        sessionId: input.sessionId,
-        state: await handle.state(),
       })
       if (initialPrompt) {
         await handle.send({ text: initialPrompt }, { origin: 'human', delivery: 'when-ready' })

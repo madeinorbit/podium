@@ -30,15 +30,9 @@
  * defect rather than tolerate a missing one.
  */
 
-import {
-  compareProviderCursor,
-  initialAgentState,
-  reduceAgentState,
-  type AgentStateEvent,
-} from '@podium/harness'
-import { type AgentRuntimeState, isProofOnlyItem, type SessionId } from '@podium/model'
-import type { ProviderCursor } from '@podium/protocol'
+import { isProofOnlyItem, type SessionId } from '@podium/model'
 import type { DaemonMessage } from '@podium/protocol/daemon'
+import type { AgentStateOwner } from './agent-state'
 import type { DaemonContext } from './control/context'
 import { nativeClientInteractionAnswered, nativeClientStateObserved } from './control/session'
 
@@ -49,19 +43,24 @@ export interface FrameSinkPorts {
   runtime(): { observe(message: DaemonMessage): boolean | void } | undefined
   /** The daemon context, once the bootstrap has one. */
   context(): DaemonContext | undefined
+  /** The one owner of each session's agent state (POD-7682), once it exists. */
+  agentState(): AgentStateOwner | undefined
 }
 
 export function createFrameSink(ports: FrameSinkPorts): (message: DaemonMessage) => void {
-  const states = new Map<
-    SessionId,
-    { generation: number; cursor: ProviderCursor; state: AgentRuntimeState }
-  >()
   const generations = new Map<SessionId, number>()
   return (message: DaemonMessage): void => {
-    const currentGeneration = 'sessionId' in message ? generations.get(message.sessionId) : undefined
-    const staleRuntimeEvent = message.type === 'runtimeEvent' &&
-      currentGeneration !== undefined && message.event.observerGeneration < currentGeneration
-    if (message.type === 'runtimeEvent' && Number.isSafeInteger(message.event.observerGeneration) && !staleRuntimeEvent) {
+    const currentGeneration =
+      'sessionId' in message ? generations.get(message.sessionId) : undefined
+    const staleRuntimeEvent =
+      message.type === 'runtimeEvent' &&
+      currentGeneration !== undefined &&
+      message.event.observerGeneration < currentGeneration
+    if (
+      message.type === 'runtimeEvent' &&
+      Number.isSafeInteger(message.event.observerGeneration) &&
+      !staleRuntimeEvent
+    ) {
       generations.set(message.sessionId, message.event.observerGeneration)
     }
     /**
@@ -74,27 +73,16 @@ export function createFrameSink(ports: FrameSinkPorts): (message: DaemonMessage)
       // contract stream. The binding store still retains its independent receipt.
       if (ports.runtime()?.observe(message) === true && message.type === 'sessionResumeRef') return
     }
-    // Fold the contract stream for native retry admission. Stale generations
-    // and replayed cursors cannot re-arm an attachment refused by newer state.
-    if (message.type === 'runtimeEvent' && message.event.t === 'state' && !staleRuntimeEvent) {
-      const event = message.event
-      const prior = states.get(message.sessionId)
-      const fresh =
-        !prior ||
-        event.observerGeneration > prior.generation ||
-        (event.observerGeneration === prior.generation &&
-          compareProviderCursor(prior.cursor, event.cursor) === 'after')
-      if (fresh) {
-        const state = reduceAgentState(
-          prior?.state ?? initialAgentState(event.at),
-          event.change as AgentStateEvent,
-          event.at,
-        )
-        states.set(message.sessionId, {
-          generation: event.observerGeneration,
-          cursor: event.cursor,
-          state,
-        })
+    /**
+     * THE AGENT STATE STAYS ON THE MACHINE (POD-7682). Every runtime event passes the one owner
+     * of the session's agent state, which keeps its turn bookkeeping; a state change event is
+     * folded there, stored with its `sessionAgentState` report, and goes no further: it is
+     * neither stored in the outbox nor sent. The owner drops stale generations and replayed
+     * cursors, so they cannot re-arm a native attachment refused by newer state.
+     */
+    if (message.type === 'runtimeEvent') {
+      const state = ports.agentState()?.observe(message.sessionId, message.event)
+      if (state) {
         const ctx = ports.context()
         if (ctx) {
           // The turn a turn-scoped interrupt is checked against (POD-6397).
@@ -103,6 +91,7 @@ export function createFrameSink(ports: FrameSinkPorts): (message: DaemonMessage)
           nativeClientStateObserved(ctx, message.sessionId, state)
         }
       }
+      if (message.event.t === 'state') return
     }
     /**
      * AND THE OTHER HALF OF THAT RE-ARM: AN ASK THAT WAS JUST ANSWERED.
@@ -118,7 +107,11 @@ export function createFrameSink(ports: FrameSinkPorts): (message: DaemonMessage)
      * because the driver's `observe` feeds the driver, and nothing under this tap
      * emits a frame.
      */
-    if (message.type === 'runtimeEvent' && message.event.t === 'interaction' && !staleRuntimeEvent) {
+    if (
+      message.type === 'runtimeEvent' &&
+      message.event.t === 'interaction' &&
+      !staleRuntimeEvent
+    ) {
       if (message.event.ev.ev === 'answered') {
         const ctx = ports.context()
         if (ctx) nativeClientInteractionAnswered(ctx, message.sessionId)

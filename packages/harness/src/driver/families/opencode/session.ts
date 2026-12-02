@@ -39,24 +39,27 @@
  * was — which is the whole of the "default-path sessions are unchanged" claim.
  */
 
-import type { AgentSessionHandle } from '../../driver.js'
-import type { RuntimeEvent } from '../../events.js'
-import type { PendingInteraction } from '../../interactions.js'
-import { attachKindsForDriver, configureFieldsForDriver } from '../../configure-catalog.js'
-import {
-  OPENCODE_SERVER_DRIVER_ID,
-  type OpencodeRuntime,
-  type OpencodeRuntimeHost,
-  createOpencodeRuntime,
-} from './runtime.js'
-import type { OpencodeEngineFlavor } from './engine-facts.js'
-import { reportQueueAbandonment } from '../queue-report.js'
-import type { ServerFamilyLaunch, ServerSessionFramePorts } from '../server-family.js'
-import type { SessionDriverSlots } from '../session-slots.js'
-import type { ServerFamilyJournalEntry } from '../server-family.js'
 import { createLogger } from '@podium/logger'
 import type { AgentRuntimeState, HarnessAgent, SessionId } from '@podium/model'
 import { type DaemonMessage, isRuntimeFineEvent } from '@podium/protocol/daemon'
+import { attachKindsForDriver, configureFieldsForDriver } from '../../configure-catalog.js'
+import type { AgentSessionHandle } from '../../driver.js'
+import type { RuntimeEvent } from '../../events.js'
+import type { PendingInteraction } from '../../interactions.js'
+import { reportQueueAbandonment } from '../queue-report.js'
+import type {
+  ServerFamilyJournalEntry,
+  ServerFamilyLaunch,
+  ServerSessionFramePorts,
+} from '../server-family.js'
+import type { SessionDriverSlots } from '../session-slots.js'
+import type { OpencodeEngineFlavor } from './engine-facts.js'
+import {
+  createOpencodeRuntime,
+  OPENCODE_SERVER_DRIVER_ID,
+  type OpencodeRuntime,
+  type OpencodeRuntimeHost,
+} from './runtime.js'
 
 const log = createLogger('harness:opencode-session')
 
@@ -71,7 +74,6 @@ export interface OpencodeSessionDeps extends ServerSessionFramePorts {
   flavor: OpencodeEngineFlavor
   engine: OpencodeRuntimeHost
 }
-
 
 export interface DaemonOpencodeRuntime extends OpencodeRuntime {
   /** Start a session on this driver and put it behind the contract. Resolves
@@ -99,20 +101,23 @@ export interface DaemonOpencodeRuntime extends OpencodeRuntime {
 }
 
 export function createOpencodeSessionRuntime(deps: OpencodeSessionDeps): DaemonOpencodeRuntime {
-  const runtime = createOpencodeRuntime({
-    ...deps.engine,
-    // A queue this driver loses becomes a durable server-side receipt
-    // correction, so the port is wired HERE, next to `send` (POD-2297).
-    onQueueAbandoned: reportQueueAbandonment(deps.flavor.harnessKind, deps.send),
-    ...(deps.askUserGate ? { askUserGate: deps.askUserGate } : {}),
-    reportObservedConfiguration: ({ sessionId, model, effort }) =>
-      deps.send({
-        type: 'agentModel',
-        sessionId,
-        model,
-        ...(effort ? { effort } : {}),
-      }),
-  }, deps.driverSlots)
+  const runtime = createOpencodeRuntime(
+    {
+      ...deps.engine,
+      // A queue this driver loses becomes a durable server-side receipt
+      // correction, so the port is wired HERE, next to `send` (POD-2297).
+      onQueueAbandoned: reportQueueAbandonment(deps.flavor.harnessKind, deps.send),
+      ...(deps.askUserGate ? { askUserGate: deps.askUserGate } : {}),
+      reportObservedConfiguration: ({ sessionId, model, effort }) =>
+        deps.send({
+          type: 'agentModel',
+          sessionId,
+          model,
+          ...(effort ? { effort } : {}),
+        }),
+    },
+    deps.driverSlots,
+  )
 
   /**
    * Fan one session's contract events out onto the daemon's frame stream.
@@ -164,16 +169,30 @@ export function createOpencodeSessionRuntime(deps: OpencodeSessionDeps): DaemonO
     deps.send({ type: 'sessionResumeRef', sessionId, resume, confidence: 'exact' })
   }
 
-  function sendState(sessionId: SessionId): void {
+  /**
+   * THE BADGE AT A LIVE TURN START (POD-7682). `deliver` folds the accepted prompt into
+   * `working` before the turn edge, and no state change event says so until the harness
+   * reports its next status. The driver's own folded state goes out as a state snapshot at the
+   * turn edge's position, so it reaches the daemon's agent state owner like any other state.
+   */
+  function publishTurnStartState(
+    sessionId: SessionId,
+    event: Extract<RuntimeEvent, { t: 'turn' }>,
+  ): void {
+    const { t: _t, ev: _ev, ...envelope } = event
     void runtime
       .handleFor(sessionId)
       ?.state()
       .then((state: AgentRuntimeState) => {
-        deps.send({ type: 'agentState', sessionId, state })
+        deps.send({
+          type: 'runtimeEvent',
+          sessionId,
+          event: { ...envelope, t: 'state', change: { kind: 'state_snapshot', state } },
+        })
       })
       .catch(() => {
-        // A state read that fails leaves the last badge in place, which is
-        // the last thing we actually observed. Better than clearing it.
+        // A state read that fails leaves the last state in place, which is the last thing
+        // we actually observed.
       })
   }
 
@@ -203,13 +222,6 @@ export function createOpencodeSessionRuntime(deps: OpencodeSessionDeps): DaemonO
         })
         return
       }
-      case 'state': {
-        // The badge. `state()` is the driver's own folded projection, so the
-        // frame carries the same value a `snapshot()` would — rather than this
-        // file re-folding the event vocabulary into a second reducer.
-        sendState(sessionId)
-        return
-      }
       case 'turn': {
         // `deliver` folds the accepted prompt into `working` before emitting
         // this edge. The server's later `session.status` event is not the
@@ -219,7 +231,7 @@ export function createOpencodeSessionRuntime(deps: OpencodeSessionDeps): DaemonO
         // Bootstrap replays prior turn edges; those must not overwrite the
         // current projection.
         if (event.provenance !== 'live' || event.ev.ev !== 'started') return
-        sendState(sessionId)
+        publishTurnStartState(sessionId, event)
         return
       }
       case 'interaction': {
@@ -335,32 +347,29 @@ export function createOpencodeSessionRuntime(deps: OpencodeSessionDeps): DaemonO
        */
       deps.sessionReady(handle.binding)
       deps.emitBind({
-          sessionId: input.sessionId,
-          cmd: `opencode serve (${handle.binding.driver})`,
-          cwd: spec.workdir,
-          agentKind: deps.flavor.harnessKind,
-          /**
-           * THE BIND FACT, AND FOR THIS FAMILY IT IS NOT OPTIONAL (POD-2023).
-           *
-           * The server records `driverId` on the row and keys its senders on
-           * its presence to decide the contract path. A terminal session that
-           * omitted it would take a slower route to the same place; a SERVER
-           * session that omitted it would be handed to a path that types at a
-           * PTY this session does not have — the write would go nowhere and
-           * report success.
-           *
-           * Stated outright rather than probed, because reaching this line IS
-           * the proof: the handle above was constructed and registered.
-           */
-          driverId: handle.binding.driver,
-          // POD-3087: what this driver's configure() can change, read off its own
-          // declaration so no consumer has to keep a second copy of it.
-          configureFields: [...configureFieldsForDriver(handle.binding.driver)],
-          attachKinds: [...attachKindsForDriver(handle.binding.driver)],
+        sessionId: input.sessionId,
+        cmd: `opencode serve (${handle.binding.driver})`,
+        cwd: spec.workdir,
+        agentKind: deps.flavor.harnessKind,
+        /**
+         * THE BIND FACT, AND FOR THIS FAMILY IT IS NOT OPTIONAL (POD-2023).
+         *
+         * The server records `driverId` on the row and keys its senders on
+         * its presence to decide the contract path. A terminal session that
+         * omitted it would take a slower route to the same place; a SERVER
+         * session that omitted it would be handed to a path that types at a
+         * PTY this session does not have — the write would go nowhere and
+         * report success.
+         *
+         * Stated outright rather than probed, because reaching this line IS
+         * the proof: the handle above was constructed and registered.
+         */
+        driverId: handle.binding.driver,
+        // POD-3087: what this driver's configure() can change, read off its own
+        // declaration so no consumer has to keep a second copy of it.
+        configureFields: [...configureFieldsForDriver(handle.binding.driver)],
+        attachKinds: [...attachKindsForDriver(handle.binding.driver)],
       })
-      // …and the first state, so the badge is right before the first event
-      // rather than after it.
-      deps.send({ type: 'agentState', sessionId: input.sessionId, state: await handle.state() })
       reportResumeRef(input.sessionId, handle)
       if (initialPrompt) {
         await handle.send({ text: initialPrompt }, { origin: 'human', delivery: 'when-ready' })

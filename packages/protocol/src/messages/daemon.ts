@@ -89,13 +89,13 @@ import {
   RuntimeSnapshotResultMessage,
   RuntimeStageAttachmentResultMessage,
 } from './runtime'
-import {
-  AgentObservationMessage,
-  AgentObservationRebindMessage,
-  AgentObserverLiveConfirmationMessage,
-  AgentStateMessage,
-} from './runtime-state'
+import { AgentObserverLiveConfirmationMessage } from './runtime-state'
 import { ServerEndpointResultMessage, ServerTransferResultMessage } from './server-transfer'
+import {
+  SessionAgentStateMessage,
+  SessionObservationCheckpointMessage,
+  SessionProviderReboundMessage,
+} from './session-agent-state'
 import { SessionAuthMessage } from './session-auth'
 import {
   ShippingEvidenceResultMessage,
@@ -241,10 +241,7 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   SessionKillResultMessage,
   DurableSessionCensusMessage,
   TitleMessage,
-  AgentStateMessage,
-  AgentObservationMessage,
   AgentObserverLiveConfirmationMessage,
-  AgentObservationRebindMessage,
   AgentColorMessage,
   AgentContextMessage,
   AgentModelMessage,
@@ -341,6 +338,15 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   MachineCommandsReceivedMessage,
   MachineCommandStartedMessage,
   MachineCommandResultMessage,
+  /** The session's whole agent state, owned by the daemon (POD-7682). Appended at the END for
+   *  index stability; a durable value report, sent only to a server that accepted
+   *  `CAP_SESSION_AGENT_STATE_V1`. */
+  SessionAgentStateMessage,
+  /** The observer's accepted checkpoint (POD-7682), a durable value report. The server keeps a
+   *  copy for its terminal proof until POD-7681. Appended at the END. */
+  SessionObservationCheckpointMessage,
+  /** The agent replaced its provider session (POD-7682), a durable event report. Appended. */
+  SessionProviderReboundMessage,
 ])
 export type DaemonMessage = z.infer<typeof DaemonMessage>
 

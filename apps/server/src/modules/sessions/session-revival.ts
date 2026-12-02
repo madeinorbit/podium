@@ -719,6 +719,9 @@ export class SessionRevival {
               : {}),
           }
         : {}),
+      // The working time total the daemon reported last (POD-7682): a daemon that holds no
+      // state for this session starts its own from it.
+      ...(session.workingMsTotal !== undefined ? { workingMsTotal: session.workingMsTotal } : {}),
       ...(session.resume ? { resume: session.resume } : {}),
       ...(session.lifecycleDriverRequest()
         ? { requestedDriverId: session.lifecycleDriverRequest() }

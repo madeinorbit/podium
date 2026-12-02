@@ -1554,7 +1554,8 @@ async function adoptServerDriverSession(
         configureFields: [...configureFieldsForDriver(live.binding.driver, live.binding.harness)],
         attachKinds: [...attachKindsForDriver(live.binding.driver)],
       })
-      ctx.send({ type: 'agentState', sessionId: msg.sessionId, state: await live.state() })
+      // The adopted handle's state reaches the one owner (POD-7682), not the server.
+      ctx.agentState?.restore(msg.sessionId, await live.state())
       log.info('reattached a live server-family session without a second adopt', {
         sessionId: msg.sessionId,
         driver: live.binding.driver,
@@ -1674,7 +1675,7 @@ async function adoptServerDriverSession(
       configureFields: [...configureFieldsForDriver(handle.binding.driver, handle.binding.harness)],
       attachKinds: [...attachKindsForDriver(handle.binding.driver)],
     })
-    ctx.send({ type: 'agentState', sessionId: msg.sessionId, state: await handle.state() })
+    ctx.agentState?.restore(msg.sessionId, await handle.state())
     log.info('adopted a surviving server-family session', {
       sessionId: msg.sessionId,
       driver: handle.binding.driver,
@@ -1751,7 +1752,7 @@ async function adoptHeadlessSession(ctx: DaemonContext, msg: ReattachControl): P
       configureFields: [...configureFieldsForDriver(handle.binding.driver, handle.binding.harness)],
       attachKinds: [...attachKindsForDriver(handle.binding.driver)],
     })
-    ctx.send({ type: 'agentState', sessionId: msg.sessionId, state: await handle.state() })
+    ctx.agentState?.restore(msg.sessionId, await handle.state())
     log.info('adopted surviving headless session', {
       sessionId: msg.sessionId,
       driver: handle.binding.driver,
@@ -1816,7 +1817,7 @@ async function adoptHeadlessSession(ctx: DaemonContext, msg: ReattachControl): P
         ],
         attachKinds: [...attachKindsForDriver(handle.binding.driver)],
       })
-      ctx.send({ type: 'agentState', sessionId: msg.sessionId, state: await handle.state() })
+      ctx.agentState?.restore(msg.sessionId, await handle.state())
       return true
     } catch (resumeError) {
       return fail(resumeError instanceof Error ? resumeError.message : String(resumeError))
@@ -1941,7 +1942,7 @@ async function resumeJournalledServerSession(
       configureFields: [...configureFieldsForDriver(handle.binding.driver, handle.binding.harness)],
       attachKinds: [...attachKindsForDriver(handle.binding.driver)],
     })
-    ctx.send({ type: 'agentState', sessionId: msg.sessionId, state: await handle.state() })
+    ctx.agentState?.restore(msg.sessionId, await handle.state())
     log.info('resumed a parked server-family session from its binding journal', {
       sessionId: msg.sessionId,
       driver: handle.binding.driver,
@@ -2715,12 +2716,10 @@ export async function recoverTerminalProcess(
   }
   const existing = ctx.sessions.get(msg.sessionId)?.terminal
   if (existing) {
-    // Capture legacy state before observer replacement. A freshly fenced
-    // reattach lease is authoritative even when this daemon still holds the PTY:
-    // rebuild the observer registry so every subsequent observation uses the new
-    // generation/binding/cursor fence. Causal adapters re-bootstrap a snapshot;
-    // they must not also publish this legacy agentState as a live effect.
-    const state = ctx.observers.trackedState(msg.sessionId)
+    // A freshly fenced reattach lease is authoritative even when this daemon still
+    // holds the PTY: rebuild the observer registry so every subsequent observation
+    // uses the new generation/binding/cursor fence. Causal adapters re-bootstrap a
+    // snapshot. The agent state itself stays with its owner (POD-7682).
     const hasAuthoritativeObservationLease =
       msg.observationGeneration !== undefined && msg.observationBindingVersion !== undefined
     if (hasAuthoritativeObservationLease) {
@@ -2774,16 +2773,6 @@ export async function recoverTerminalProcess(
         // every viewer — and the nudge is what put ptys back at a stale size. The
         // bind above requests the host picture for the server cache. Older servers
         // keep their redraw path, which repaints from the snapshot or ring.
-        // Re-push agent state for the same reason we re-seed the transcript below: a
-        // freshly restarted SERVER (the daemon survived) starts with NO agentState for
-        // this session, and an idle survivor fires no hook to re-establish it — so it
-        // would fall through the home board's `live → working` fallback and read as
-        // WORKING. We still hold the live tracker, so resend its current phase. Skip
-        // 'unknown' (nothing to assert) — a cold tracker is re-seeded by the fresh-bridge
-        // branch below, not here.
-        if (!hasAuthoritativeObservationLease && state && state.phase !== 'unknown') {
-          ctx.send({ type: 'agentState', sessionId: msg.sessionId, state })
-        }
         // Re-seed the transcript even though we already hold the bridge: a freshly
         // restarted SERVER (the daemon survived) has an empty per-session buffer, and
         // this already-held branch otherwise does no transcript work, so chat would
@@ -3212,8 +3201,6 @@ export const sessionHandlers: Pick<
   | 'input'
   | 'resize'
   | 'redraw'
-  | 'agentObservationAck'
-  | 'agentObservationRebindAck'
   | 'sessionResumeRefAck'
   | 'sessionPriority'
   | 'reclaimAttachments'
@@ -3222,6 +3209,9 @@ export const sessionHandlers: Pick<
   | 'sessionOpenUrlDismiss'
 > = {
   spawn: (ctx, msg) => {
+    // A new process for the session: the agent state owner carries the working time over, or
+    // starts from the server's total when it holds no state for the session (POD-7682).
+    ctx.agentState?.onSpawn(msg.sessionId, msg.workingMsTotal)
     void handleSpawn(ctx, msg).catch((err) => {
       ctx.send({
         type: 'spawnError',
@@ -3240,6 +3230,7 @@ export const sessionHandlers: Pick<
     })
   },
   reattach: (ctx, msg) => {
+    ctx.agentState?.onReattach(msg.sessionId, msg.workingMsTotal)
     void handleReattach(ctx, msg).catch((error) => {
       // A refused writer lease belongs to another/newer owner: nothing was
       // acquired, so nothing is reaped — and the log names the session, so a
@@ -3392,12 +3383,6 @@ export const sessionHandlers: Pick<
       case 'none':
         return
     }
-  },
-  agentObservationAck: (ctx, msg) => {
-    ctx.observers.onObservationAck(msg)
-  },
-  agentObservationRebindAck: (ctx, msg) => {
-    ctx.observers.onProviderRebindAck(msg)
   },
   sessionResumeRefAck: (ctx, msg) => {
     void ctx.sessionBinding

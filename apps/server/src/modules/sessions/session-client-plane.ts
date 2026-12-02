@@ -154,6 +154,9 @@ export class SessionClientPlane {
       // it back on `bind`. What this server knows W to be is not evidence about
       // the size a surviving agent has actually been running at.
       lastKnownGeometry: session.terminal.geometry,
+      // The working time total the daemon reported last (POD-7682): a daemon that holds no
+      // state for this session starts its own from it.
+      ...(session.workingMsTotal !== undefined ? { workingMsTotal: session.workingMsTotal } : {}),
       binding: authorReattachBinding({
         sessionId: session.sessionId,
         ...(session.delegation ? { delegation: session.delegation } : {}),

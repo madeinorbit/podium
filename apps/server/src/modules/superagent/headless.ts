@@ -323,6 +323,8 @@ export class HeadlessService {
       durableLabel: this.deps.durableLabelFor(session.sessionId),
       agentKind: session.agentKind,
       cwd: session.cwd,
+      // The working time total the daemon reported last (POD-7682).
+      ...(session.workingMsTotal !== undefined ? { workingMsTotal: session.workingMsTotal } : {}),
       geometry: this.deps.defaultGeometry(),
       binding,
       ...(observationLease
@@ -812,6 +814,9 @@ export class HeadlessService {
         cwd: input.cwd,
         lastKnownGeometry: this.deps.defaultGeometry(),
         resume: { kind: 'headless-session', value: input.resumeValue },
+        ...(session?.workingMsTotal !== undefined
+          ? { workingMsTotal: session.workingMsTotal }
+          : {}),
         ...(session && ownerUserId
           ? {
               binding: authorReattachBinding({

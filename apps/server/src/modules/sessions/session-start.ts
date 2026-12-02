@@ -842,6 +842,9 @@ export class SessionStart {
           }
         : {}),
       ...(input.resume ? { resume: input.resume } : {}),
+      // The working time total the daemon reported last (POD-7682): a daemon that holds no
+      // state for this session starts its own from it.
+      ...(session.workingMsTotal !== undefined ? { workingMsTotal: session.workingMsTotal } : {}),
       ...(input.initialPrompt ? { initialPrompt: input.initialPrompt } : {}),
       ...(input.instructions?.length ? { instructions: input.instructions } : {}),
       geometry: { ...DEFAULT_GEOMETRY },

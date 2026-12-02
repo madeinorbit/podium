@@ -42,15 +42,14 @@ export type AgentRelayFrame = (typeof AGENT_RELAY_FRAMES)[number]
 export const HOST_EDGE_FRAMES = [
   // Native harness hooks (instance-scoped /hooks or hook socket).
   'title',
-  'agentState',
   'agentColor',
   'agentModel',
   'agentMode',
-  'agentObservation',
-  'agentObservationAck',
-  'agentObservationRebind',
-  'agentObservationRebindAck',
   'agentObserverLiveConfirmation',
+  // The agent state the daemon owns and its observer checkpoint (POD-7682).
+  'sessionAgentState',
+  'sessionObservationCheckpoint',
+  'sessionProviderRebound',
   // Resume-ref receipts — explicitly "separate from the agent
   // command relay" in that spec's own words.
   'sessionResumeRef',

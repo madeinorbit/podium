@@ -47,17 +47,20 @@ import { attachKindsForDriver, configureFieldsForDriver } from '../../configure-
 import type { AgentSessionHandle } from '../../driver.js'
 import type { RuntimeEvent } from '../../events.js'
 import type { PendingInteraction } from '../../interactions.js'
+import { reportQueueAbandonment } from '../queue-report.js'
+import type {
+  ServerFamilyJournalEntry,
+  ServerFamilyLaunch,
+  ServerSessionFramePorts,
+} from '../server-family.js'
+import type { SessionDriverSlots } from '../session-slots.js'
+import type { CodexEngineFacts } from './engine-facts.js'
 import {
   CODEX_APP_SERVER_DRIVER_ID,
   type CodexRuntime,
   type CodexRuntimeHost,
   createCodexRuntime,
 } from './runtime.js'
-import type { CodexEngineFacts } from './engine-facts.js'
-import { reportQueueAbandonment } from '../queue-report.js'
-import type { ServerFamilyLaunch, ServerSessionFramePorts } from '../server-family.js'
-import type { SessionDriverSlots } from '../session-slots.js'
-import type { ServerFamilyJournalEntry } from '../server-family.js'
 
 const log = createLogger('harness:codex-session')
 
@@ -77,7 +80,6 @@ export interface CodexSessionDeps extends ServerSessionFramePorts {
   facts: CodexEngineFacts
   engine: CodexRuntimeHost
 }
-
 
 export interface DaemonCodexRuntime extends CodexRuntime {
   /** Start a session on this driver and put it behind the contract. Resolves
@@ -107,12 +109,15 @@ export interface DaemonCodexRuntime extends CodexRuntime {
 }
 
 export function createCodexSessionRuntime(deps: CodexSessionDeps): DaemonCodexRuntime {
-  const runtime = createCodexRuntime({
-    ...deps.engine,
-    // A queue this driver loses becomes a durable server-side receipt
-    // correction, so the port is wired HERE, next to `send` (POD-2297).
-    onQueueAbandoned: reportQueueAbandonment(deps.facts.harnessKind, deps.send),
-  }, deps.driverSlots)
+  const runtime = createCodexRuntime(
+    {
+      ...deps.engine,
+      // A queue this driver loses becomes a durable server-side receipt
+      // correction, so the port is wired HERE, next to `send` (POD-2297).
+      onQueueAbandoned: reportQueueAbandonment(deps.facts.harnessKind, deps.send),
+    },
+    deps.driverSlots,
+  )
 
   /**
    * Fan one session's contract events out onto the daemon's frame stream.
@@ -164,22 +169,7 @@ export function createCodexSessionRuntime(deps: CodexSessionDeps): DaemonCodexRu
         deps.send({ type: 'transcriptDelta', sessionId, items: [event.item.item] })
         return
       }
-      case 'state': {
-        // The badge. `state()` is the driver's own folded projection, so the
-        // frame carries the same value a `snapshot()` would — rather than this
-        // file re-folding the event vocabulary into a second reducer.
-        void runtime
-          .handleFor(sessionId)
-          ?.state()
-          .then((state: AgentRuntimeState) => {
-            deps.send({ type: 'agentState', sessionId, state })
-          })
-          .catch(() => {
-            // A state read that fails leaves the last badge in place, which is
-            // the last thing we actually observed. Better than clearing it.
-          })
-        return
-      }
+      // `state`: the contract event above reaches the daemon's agent state owner (POD-7682).
       case 'interaction': {
         // THE ASK GOES TO THE SERVER AGGREGATE, not to a driver-local list. W2
         // owns the durable row, and every surface reads it from there. A driver
@@ -296,30 +286,27 @@ export function createCodexSessionRuntime(deps: CodexSessionDeps): DaemonCodexRu
        */
       deps.sessionReady(handle.binding)
       deps.emitBind({
-          sessionId: input.sessionId,
-          cmd: `codex app-server (${handle.binding.driver})`,
-          cwd: spec.workdir,
-          agentKind: deps.facts.harnessKind,
-          /**
-           * THE BIND FACT, AND FOR THIS FAMILY IT IS NOT OPTIONAL (POD-2023's
-           * lesson, unchanged here). The server records `driverId` on the row
-           * and keys its senders on its presence to choose the contract path.
-           * A SERVER session that omitted it would be handed to a path that
-           * types at a PTY this session does not have — the write would go
-           * nowhere and report success.
-           *
-           * Stated outright rather than probed, because reaching this line IS
-           * the proof: the handle above was constructed and registered.
-           */
-          driverId: handle.binding.driver,
-          // POD-3087: what this driver's configure() can change, read off its own
-          // declaration so no consumer has to keep a second copy of it.
-          configureFields: [...configureFieldsForDriver(handle.binding.driver)],
-          attachKinds: [...attachKindsForDriver(handle.binding.driver)],
+        sessionId: input.sessionId,
+        cmd: `codex app-server (${handle.binding.driver})`,
+        cwd: spec.workdir,
+        agentKind: deps.facts.harnessKind,
+        /**
+         * THE BIND FACT, AND FOR THIS FAMILY IT IS NOT OPTIONAL (POD-2023's
+         * lesson, unchanged here). The server records `driverId` on the row
+         * and keys its senders on its presence to choose the contract path.
+         * A SERVER session that omitted it would be handed to a path that
+         * types at a PTY this session does not have — the write would go
+         * nowhere and report success.
+         *
+         * Stated outright rather than probed, because reaching this line IS
+         * the proof: the handle above was constructed and registered.
+         */
+        driverId: handle.binding.driver,
+        // POD-3087: what this driver's configure() can change, read off its own
+        // declaration so no consumer has to keep a second copy of it.
+        configureFields: [...configureFieldsForDriver(handle.binding.driver)],
+        attachKinds: [...attachKindsForDriver(handle.binding.driver)],
       })
-      // …and the first state, so the badge is right before the first event
-      // rather than after it.
-      deps.send({ type: 'agentState', sessionId: input.sessionId, state: await handle.state() })
       if (initialPrompt) {
         await handle.send({ text: initialPrompt }, { origin: 'human', delivery: 'when-ready' })
       }

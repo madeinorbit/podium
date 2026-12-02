@@ -12,5 +12,10 @@ export const machineCommandHandlers: Pick<
   machineCommand: (ctx, msg) => ctx.machineCommands?.onCommand(msg),
   machineCommandCancel: (ctx, msg) => ctx.machineCommands?.onCancel(msg),
   machineCommandsResume: (ctx, msg) => ctx.machineCommands?.onResume(msg),
-  daemonReportConfirmed: (ctx, msg) => ctx.machineCommands?.onReportConfirmed(msg),
+  // One confirmation for every stored daemon report: the agent state reports (POD-7682) are
+  // their sender's, every other type the machine-command runner's.
+  daemonReportConfirmed: (ctx, msg) => {
+    if (ctx.agentStateReports?.owns(msg.reportType)) ctx.agentStateReports.onReportConfirmed(msg)
+    else ctx.machineCommands?.onReportConfirmed(msg)
+  },
 }

@@ -3,6 +3,12 @@
  * from here only; it never sees a statement, a drizzle table or the connection.
  * `scripts/audit-daemon-db.ts` enforces both.
  */
+export {
+  type AgentStateStore,
+  agentStateReportKey,
+  openAgentStateStore,
+  SESSION_AGENT_STATE,
+} from './agent-state'
 export type { DaemonDatabase } from './connection'
 export { checkDaemonDatabaseIntegrity } from './integrity'
 export {
@@ -27,6 +33,15 @@ export {
   type DaemonMigrationPlan,
   NewerDaemonDatabaseError,
 } from './migrate'
+export {
+  type ObservationCheckpointStore,
+  observationCheckpointReportKey,
+  openObservationCheckpointStore,
+  type ProviderRebound,
+  SESSION_OBSERVATION_CHECKPOINT,
+  SESSION_PROVIDER_REBOUND,
+  type StoredObservationLease,
+} from './observation-checkpoints'
 export {
   type BeforeDaemonMigration,
   DAEMON_DATABASE_FILE,

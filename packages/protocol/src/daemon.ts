@@ -19,6 +19,7 @@ export * from './messages/fleet-logs'
 export * from './messages/machine-commands'
 export * from './messages/machine-settings'
 export * from './messages/runtime'
+export * from './messages/session-agent-state'
 export * from './messages/shipping'
 
 type DaemonWireMessage =

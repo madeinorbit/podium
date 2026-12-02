@@ -244,7 +244,6 @@ export interface SessionDurableState {
   spawnFailure: string | undefined
   agentState: AgentRuntimeState | undefined
   workingMsTotal: number | undefined
-  incomingWorkingMsTotal: number | undefined
   agentColor: string | undefined
   observedModel: string | undefined
   observedEffort: string | undefined
@@ -411,13 +410,11 @@ export class Session {
   /** Exact daemon diagnosis when a spawn never reached a running process. */
   spawnFailure: string | undefined
   agentState: AgentRuntimeState | undefined
-  /** The cumulative compute base, and the last incoming total it was folded
-   *  against. PUBLIC rather than private since POD-3330 — a durable projection
-   *  has to answer them from a DRAFT as well as from the live object, and the
-   *  draft is a plain bag. Still folded in exactly two places, {@link
-   *  setAgentState} and {@link applyObservationCheckpoint}. */
+  /** The working time total the daemon reports with the agent state (POD-7682). PUBLIC
+   *  rather than private since POD-3330 — a durable projection has to answer it from a DRAFT
+   *  as well as from the live object, and the draft is a plain bag. Written only by {@link
+   *  storeAgentState}; the server never adds to it. */
   workingMsTotal: number | undefined
-  incomingWorkingMsTotal: number | undefined
   /** The agent's `/color` identity accent (a named colour), learned from the
    *  transcript tail. Undefined = no colour (incl. Claude's 'default'/reset). */
   agentColor: string | undefined
@@ -980,39 +977,18 @@ export class Session {
   }
 
   /**
-   * Legacy unfenced state path. Kept during mixed deployment only; causal v1
-   * sessions bypass its daemon-counter reset heuristic.
+   * STORE THE AGENT STATE THE DAEMON REPORTED (POD-7682). The daemon owns the state, the working
+   * time total in it included; the server stores the value as told and never adds to it.
+   *
+   * Recency = the phase event-time (state.since), which is the real source-record time
+   * (transcript timestamp), never "now" — but MONOTONIC: a state that carries a stale event-time
+   * (a boot re-seed that read the wrong transcript, issue #94) must not sink the session below
+   * genuinely-older ones.
    */
-  setAgentState(
-    state: AgentRuntimeState,
-    advanceRecency = true,
-    d: SessionDurableFields = this,
-  ): void {
-    // The daemon reducer's total restarts at zero with each tracker. Persist only
-    // positive deltas within one tracker epoch on top of our durable total; a
-    // lower/reset incoming value becomes the next epoch's baseline.
-    const incomingTotal = state.workingMsTotal
-    if (incomingTotal !== undefined) {
-      if (d.workingMsTotal === undefined) {
-        d.workingMsTotal = incomingTotal
-      } else if (
-        d.incomingWorkingMsTotal !== undefined &&
-        incomingTotal >= d.incomingWorkingMsTotal
-      ) {
-        d.workingMsTotal += incomingTotal - d.incomingWorkingMsTotal
-      }
-      d.incomingWorkingMsTotal = incomingTotal
-    }
-    d.agentState =
-      d.workingMsTotal === undefined ? state : { ...state, workingMsTotal: d.workingMsTotal }
-    // Recency = the phase event-time (state.since), which is the real source-record
-    // time (transcript timestamp), never "now" — but MONOTONIC: a boot re-seed that
-    // read the wrong transcript (a subagent jsonl registered under the parent's
-    // native id, issue #94) carries a stale event-time; an authoritative set let it
-    // sink the session below genuinely-older ones and every reattach re-asserted
-    // it. The old stale-HIGH poisoning this could correct (mtime-derived stamps) is
-    // gone since seeds stamp the last DATED record, so regression buys nothing.
-    if (advanceRecency && state.since > d.lastActiveAt) d.lastActiveAt = state.since
+  storeAgentState(state: AgentRuntimeState, d: SessionDurableFields = this): void {
+    d.agentState = state
+    d.workingMsTotal = state.workingMsTotal
+    if (state.since > d.lastActiveAt) d.lastActiveAt = state.since
   }
 
   /** Adopt a `/color` value from the transcript. Treats Claude's "no colour"
@@ -1216,7 +1192,6 @@ export class Session {
       spawnFailure: this.spawnFailure,
       agentState: this.agentState ? structuredClone(this.agentState) : undefined,
       workingMsTotal: this.workingMsTotal,
-      incomingWorkingMsTotal: this.incomingWorkingMsTotal,
       agentColor: this.agentColor,
       observedModel: this.observedModel,
       observedEffort: this.observedEffort,
@@ -1299,7 +1274,6 @@ export class Session {
     this.spawnFailure = state.spawnFailure
     this.agentState = state.agentState ? structuredClone(state.agentState) : undefined
     this.workingMsTotal = state.workingMsTotal
-    this.incomingWorkingMsTotal = state.incomingWorkingMsTotal
     this.agentColor = state.agentColor
     this.observedModel = state.observedModel
     this.observedEffort = state.observedEffort

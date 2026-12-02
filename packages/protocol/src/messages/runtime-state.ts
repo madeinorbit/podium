@@ -1,4 +1,9 @@
-import { AgentPhase, AgentRuntimeState, OBSERVATION_PROVIDER_KINDS, SessionIdField } from '@podium/model'
+import {
+  AgentPhase,
+  AgentRuntimeState,
+  OBSERVATION_PROVIDER_KINDS,
+  SessionIdField,
+} from '@podium/model'
 import { z } from 'zod'
 
 // The session aggregate and the agent-runtime-state family it embeds live in
@@ -161,13 +166,6 @@ export const ObservationAcceptanceKind = z.enum([
 ])
 export type ObservationAcceptanceKind = z.infer<typeof ObservationAcceptanceKind>
 
-// daemon -> server
-export const AgentObservationMessage = z.object({
-  type: z.literal('agentObservation'),
-  observation: AgentObservation,
-})
-export type AgentObservationMessage = z.infer<typeof AgentObservationMessage>
-
 /** Provider-neutral proof of a later unchanged live observer poll. */
 export const AgentObserverLiveConfirmationMessage = z.object({
   type: z.literal('agentObserverLiveConfirmation'),
@@ -189,55 +187,35 @@ export type AgentObserverLiveConfirmationMessage = z.infer<
   typeof AgentObserverLiveConfirmationMessage
 >
 
-// server -> daemon. The durable commit precedes an accepted ack.
-export const AgentObservationAckMessage = z.object({
-  type: z.literal('agentObservationAck'),
+/**
+ * THE DAEMON'S ANSWER TO ONE OF ITS OWN OBSERVATIONS (POD-7682). Not a message: the daemon runs
+ * the acceptance check (`acceptAgentObservation`) where the observation is produced, against the
+ * checkpoint it keeps in its own database, and hands the verdict back to the observer that made
+ * it. Until POD-7682 this was the server's `agentObservationAck`; the shape is the same so the
+ * adapters' handling of it did not change.
+ */
+export const AgentObservationAck = z.object({
   sessionId: z.string().min(1).pipe(SessionIdField),
   observerGeneration: z.number().int().positive(),
-  /** Exact binding fence. Optional only so an older server ack remains parseable. */
-  bindingVersion: z.number().int().positive().optional(),
+  bindingVersion: z.number().int().positive(),
   transitionId: z.string().min(1),
   result: ObservationAcceptanceKind,
   rejectionReason: ObservationRejectionReason.optional(),
   acceptedCursor: ProviderCursor.nullable().optional(),
-  /** Authoritative durable state after acceptance or rejection. New daemons use
-   * this to rebootstrap after a causal disagreement instead of replaying the
-   * rejected live edge. Optional for rolling compatibility with older servers. */
+  /** The stored checkpoint after acceptance or rejection: an observer that disagrees with it
+   * boots again from it instead of replaying the rejected live edge. */
   checkpoint: SessionObservationCheckpointV1.nullable().optional(),
 })
-export type AgentObservationAckMessage = z.infer<typeof AgentObservationAckMessage>
+export type AgentObservationAck = z.infer<typeof AgentObservationAck>
 
 /**
- * A provider-confirmed native-session replacement (for example Codex `/new`).
- * The prior lease identity makes retries and late old-provider reports inert.
- * Acceptance always resets the provider cursor; the provider submits a normal
- * bootstrap only after the server returns the resulting lease.
+ * THE DAEMON'S ANSWER TO A PROVIDER-CONFIRMED NATIVE-SESSION REPLACEMENT (for example Codex
+ * `/new`), POD-7682. Not a message: the daemon advances its own binding at once and hands this
+ * back to the observer that asked; the server learns of it from the durable
+ * `sessionProviderRebound` report. Until POD-7682 this was the server's
+ * `agentObservationRebindAck`; the shape is the same so the adapters did not change.
  */
-export const AgentObservationRebindMessage = z.object({
-  type: z.literal('agentObservationRebind'),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  provider: ObservationProvider,
-  /** UNBRANDED BY DECISION: the PROVIDER's own session id, not Podium's. It sits
-   *  beside the branded `sessionId` above precisely because they are different
-   *  id spaces — a resume that rolls into a new provider session changes this and
-   *  keeps that. `ids/brands.ts` records that a harness-native id has no brand and
-   *  should not get one: it is evidence, not identity. */
-  providerSessionId: z.string().min(1).nullable(),
-  observerGeneration: z.number().int().positive(),
-  bindingVersion: z.number().int().positive(),
-  /** UNBRANDED BY DECISION: the PROVIDER's own session id, not Podium's. It sits
-   *  beside the branded `sessionId` above precisely because they are different
-   *  id spaces — a resume that rolls into a new provider session changes this and
-   *  keeps that. `ids/brands.ts` records that a harness-native id has no brand and
-   *  should not get one: it is evidence, not identity. */
-  nextProviderSessionId: z.string().min(1),
-  resumeKind: z.string().min(1),
-  rebindId: z.string().min(1),
-})
-export type AgentObservationRebindMessage = z.infer<typeof AgentObservationRebindMessage>
-
-export const AgentObservationRebindAckMessage = z.object({
-  type: z.literal('agentObservationRebindAck'),
+export const ProviderRebindAck = z.object({
   sessionId: z.string().min(1).pipe(SessionIdField),
   provider: ObservationProvider,
   rebindId: z.string().min(1),
@@ -259,11 +237,4 @@ export const AgentObservationRebindAckMessage = z.object({
   bindingVersion: z.number().int().positive(),
   checkpoint: SessionObservationCheckpointV1.nullable(),
 })
-export type AgentObservationRebindAckMessage = z.infer<typeof AgentObservationRebindAckMessage>
-// Harness-observed agent state changed (hooks-driven). Low-frequency: phase
-// transitions only, never per-frame. daemon -> server.
-export const AgentStateMessage = z.object({
-  type: z.literal('agentState'),
-  sessionId: SessionIdField,
-  state: AgentRuntimeState,
-})
+export type ProviderRebindAck = z.infer<typeof ProviderRebindAck>

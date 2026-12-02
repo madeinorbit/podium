@@ -182,7 +182,6 @@ export function durableStateFromInit(init: StoredSessionInit): SessionDurableSta
     // afterwards replace it with a causally fenced observation/runtime state.
     agentState: init.agentState ? structuredClone(init.agentState) : undefined,
     workingMsTotal: init.workingMsTotal,
-    incomingWorkingMsTotal: undefined,
     // Stored since POD-6764: a restart keeps what the transcript tail last
     // showed, and a move in flight keeps its target.
     agentColor: init.agentColor,
@@ -367,35 +366,22 @@ export function markConversationBound(d: Pick<SessionDurableFields, 'conversatio
   d.conversationBinding = 'bound'
 }
 
-/** Fold an accepted observation checkpoint into durable state. */
+/**
+ * Fold an observation checkpoint's activity time and provider thread into durable state. The
+ * agent state is not read from it: since POD-7682 the state is the daemon's, stored on the
+ * session row by its `sessionAgentState` report alone.
+ */
 export function applyObservationCheckpointTo(
   d: SessionDurableFields,
-  checkpoint: Pick<
-    SessionObservationCheckpointV1,
-    'turnState' | 'providerAt' | 'providerSessionId'
-  >,
+  checkpoint: Pick<SessionObservationCheckpointV1, 'providerAt' | 'providerSessionId'>,
   advanceRecency = true,
 ): void {
-  const state = checkpoint.turnState
-  d.workingMsTotal = state.workingMsTotal
-  d.incomingWorkingMsTotal = undefined
-  d.agentState = state
   const providerAt = checkpoint.providerAt
   if (advanceRecency && providerAt && providerAt > d.lastActiveAt) d.lastActiveAt = providerAt
   // An observer bound to a concrete provider thread is a conversation, even
   // if no `sessionResumeRef` ever reached us — this is the arm that closes the
   // gap for a harness whose id we learn only through the observation plane.
   if (checkpoint.providerSessionId) markConversationBound(d)
-}
-
-/**
- * Restore a runtime-driven session's turn state (POD-6160 D2h): the phase and
- * working time its runtime checkpoint recorded with its last event. Its
- * working total is the row's already; the state is what a restart lost.
- */
-export function applyRuntimeTurnStateTo(d: SessionDurableFields, state: AgentRuntimeState): void {
-  d.agentState = state
-  d.incomingWorkingMsTotal = undefined
 }
 
 /**

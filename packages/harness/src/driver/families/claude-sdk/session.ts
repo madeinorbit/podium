@@ -70,7 +70,6 @@ export async function emitClaudeBinding(
     configureFields: [...configureFieldsForDriver(handle.binding.driver)],
     attachKinds: [...attachKindsForDriver(handle.binding.driver)],
   })
-  ports.send({ type: 'agentState', sessionId: input.sessionId, state: await handle.state() })
   if (handle.binding.resume) {
     ports.send({
       type: 'sessionResumeRef',
@@ -294,12 +293,31 @@ export function createClaudeSdkSessionRuntime(deps: ClaudeSdkSessionDeps): Daemo
 
   const contractRuntime = createClaudeSdkRuntime(host, deps.driverSlots)
 
-  function sendState(sessionId: SessionId): void {
+  /**
+   * THE BADGE AT A LIVE TURN START (POD-7682). `deliver` folds the accepted prompt into
+   * `working` before the turn edge, and no state change event says so until the harness
+   * reports its next status. The driver's own folded state goes out as a state snapshot at the
+   * turn edge's position, so it reaches the daemon's agent state owner like any other state.
+   */
+  function publishTurnStartState(
+    sessionId: SessionId,
+    event: Extract<RuntimeEvent, { t: 'turn' }>,
+  ): void {
+    const { t: _t, ev: _ev, ...envelope } = event
     void runtime
       .handleFor(sessionId)
       ?.state()
-      .then((state: AgentRuntimeState) => deps.send({ type: 'agentState', sessionId, state }))
-      .catch(() => {})
+      .then((state: AgentRuntimeState) => {
+        deps.send({
+          type: 'runtimeEvent',
+          sessionId,
+          event: { ...envelope, t: 'state', change: { kind: 'state_snapshot', state } },
+        })
+      })
+      .catch(() => {
+        // A state read that fails leaves the last state in place, which is the last thing
+        // we actually observed.
+      })
   }
 
   function translate(sessionId: SessionId, event: RuntimeEvent): void {
@@ -316,11 +334,11 @@ export function createClaudeSdkSessionRuntime(deps: ClaudeSdkSessionDeps): Daemo
           deps.send({ type: 'transcriptDelta', sessionId, items: [event.item.item] })
         }
         return
-      case 'state':
-        sendState(sessionId)
-        return
+      // The state change events above reach the daemon's agent state owner (POD-7682); no
+      // badge frame of their own.
       case 'turn':
-        if (event.provenance === 'live' && event.ev.ev === 'started') sendState(sessionId)
+        if (event.provenance === 'live' && event.ev.ev === 'started')
+          publishTurnStartState(sessionId, event)
         return
       case 'interaction':
         if (event.ev.ev === 'asked') {

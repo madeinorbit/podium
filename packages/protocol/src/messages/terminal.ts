@@ -562,6 +562,12 @@ export const SpawnMessage = z.object({
    * at every process start; this frame type is never logged.
    */
   access: AccessField.optional(),
+  /**
+   * THE WORKING TIME TOTAL THE SERVER HOLDS (POD-7682). The daemon owns the total and keeps it in
+   * its own database; it starts from this one only when it holds no state for the session (the
+   * first start on this machine, or a new daemon database). Appended at the END.
+   */
+  workingMsTotal: z.number().nonnegative().optional(),
 })
 export const ReattachMessage = z.object({
   type: z.literal('reattach'),
@@ -628,6 +634,12 @@ export const ReattachMessage = z.object({
   /** Last durably accepted causal checkpoint. Optional for mixed-version
    * control messages; the daemon validates it with the canonical v1 schema. */
   observationCheckpoint: z.unknown().optional(),
+  /**
+   * THE WORKING TIME TOTAL THE SERVER HOLDS (POD-7682). The daemon owns the total and keeps it in
+   * its own database; it starts from this one only when it holds no state for the session (the
+   * first start on this machine, or a new daemon database). Appended at the END.
+   */
+  workingMsTotal: z.number().nonnegative().optional(),
 })
 export const KillMessage = z.object({
   type: z.literal('kill'),

@@ -15,7 +15,7 @@ import type { Dirent } from 'node:fs'
 import { open, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { AgentObservationAckMessage, ProviderCursor } from '@podium/protocol'
+import type { AgentObservationAck, ProviderCursor } from '@podium/protocol'
 import { fileMtimeIso } from '../../agent-state/boot-time.js'
 import {
   type AgentStateEvent,
@@ -60,7 +60,7 @@ const POLL_MS = 700
 export interface GrokStateObserver {
   readonly path: string | undefined
   stop(): void
-  onObservationAck?(ack: AgentObservationAckMessage): void
+  onObservationAck?(ack: AgentObservationAck): void
   /** HTTP lifecycle hooks. True = handled on the causal path. */
   onHookPayload?(payload: unknown): boolean
   /** Podium sent this session its Stop key; arms the Stop-hook fast path. */

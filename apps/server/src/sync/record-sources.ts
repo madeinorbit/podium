@@ -81,7 +81,6 @@ import {
   queuedMessages,
   repoPrefixes,
   repos,
-  runtimeEventCheckpoints,
   sessionDrafts,
   sessionObservationCheckpoints,
   sessions,
@@ -602,11 +601,12 @@ const notTombstoned = (deletedAt: Column): string => `{row}.${deletedAt.name} IS
 
 /**
  * WHAT A SESSION RECORD READS OF ITS OBSERVATION CHECKPOINT
- * (`applyObservationCheckpointTo`): the turn state, and whether the checkpoint
- * names a provider thread (which binds the conversation). Its `providerAt`
+ * (`applyObservationCheckpointTo`): whether the checkpoint names a provider
+ * thread (which binds the conversation). Not the turn state: since POD-7682 the
+ * record's agent state is the session row's own column. Its `providerAt`
  * moves only the record's activity time, which the record does not carry (it
  * carries the published one). Every accepted observation refresh rewrites the
- * checkpoint with new cursors and times and the same turn state; capturing the
+ * checkpoint with new cursors and times; capturing the
  * whole text rebuilt the session's record, a read of every satellite, once per
  * daemon frame, and in a burst of frames that was hundreds of single-session
  * builds that changed nothing (POD-6970). An unreadable checkpoint reads as
@@ -614,17 +614,14 @@ const notTombstoned = (deletedAt: Column): string => `{row}.${deletedAt.name} IS
  */
 const CHECKPOINT_JSON = `{row}.${sessionObservationCheckpoints.checkpointJson.name}`
 const CHECKPOINT_ON_RECORD: readonly string[] = [
-  `CASE WHEN json_valid(${CHECKPOINT_JSON}) THEN json_extract(${CHECKPOINT_JSON}, '$.turnState') END`,
   `CASE WHEN json_valid(${CHECKPOINT_JSON}) THEN json_extract(${CHECKPOINT_JSON}, '$.providerSessionId') IS NOT NULL END`,
 ]
 /**
  * {@link CHECKPOINT_ON_RECORD} on Postgres, where `checkpoint_json` is `json`,
- * always valid. The turn state comes off through `jsonb`, so it compares
- * semantically (as the machine documents do); a JSON `null` thread id reads as
- * none, as `json_extract` reads it on SQLite.
+ * always valid. A JSON `null` thread id reads as none, as `json_extract` reads
+ * it on SQLite.
  */
 const CHECKPOINT_ON_RECORD_PG: readonly string[] = [
-  `CASE WHEN json_typeof(${CHECKPOINT_JSON}) = 'object' THEN (${CHECKPOINT_JSON}::jsonb -> 'turnState')::text END`,
   `CASE WHEN json_typeof(${CHECKPOINT_JSON}) = 'object' THEN coalesce(json_typeof(${CHECKPOINT_JSON} -> 'providerSessionId'), 'null') <> 'null' END`,
 ]
 
@@ -1005,10 +1002,6 @@ export const RECORD_SOURCES: RecordSources = {
         pg: { derived: CHECKPOINT_ON_RECORD_PG },
       },
     ),
-    own(runtimeEventCheckpoints, [runtimeEventCheckpoints.sessionId], (key) => str(key[0]), {
-      reads: [runtimeEventCheckpoints.turnStateJson],
-      rows: `{row}.${runtimeEventCheckpoints.turnStateJson.name} IS NOT NULL AND ${ofLiveSession(runtimeEventCheckpoints.sessionId)}`,
-    }),
     // Whether the session has a runtime transcript: only resets and complete
     // items can change it.
     own(podiumEvents, [podiumEvents.subject], (key) => str(key[0]), {

@@ -95,8 +95,6 @@ const {
   issues,
   issueUserState,
   offers,
-  runtimeEventCheckpoints,
-  sessionObservationCheckpoints,
   sessions,
   sessionUserState,
   snoozes,
@@ -118,11 +116,12 @@ export const workspaceScope = (alias: string): RuleSql => ({
 /** A correlated read of `alias` joined on the row's workspace. */
 const sameWorkspaceAs = (alias: string): string => `${alias}.workspace_id = ${ROW}.workspace_id`
 
-/** A session's agent state as its record carries it: JSON text, or NULL. */
+/**
+ * A session's agent state as its record carries it: JSON text, or NULL. Since POD-7682 the
+ * session row holds the one stored value, the state the daemon reported.
+ */
 function sessionAgentState(d: RuleSqlDialect): string {
-  const runtime = `(SELECT ${d.jsonObject(`rt.${runtimeEventCheckpoints.turnStateJson.name}`)} FROM ${getTableName(runtimeEventCheckpoints)} AS rt WHERE ${sameWorkspaceAs('rt')} AND rt.${runtimeEventCheckpoints.sessionId.name} = ${col(sessions.id)})`
-  const checkpoint = `(SELECT ${d.jsonObjectMember(`oc.${sessionObservationCheckpoints.checkpointJson.name}`, 'turnState')} FROM ${getTableName(sessionObservationCheckpoints)} AS oc WHERE ${sameWorkspaceAs('oc')} AND oc.${sessionObservationCheckpoints.sessionId.name} = ${col(sessions.id)})`
-  return `coalesce(${runtime}, ${checkpoint}, ${d.jsonObject(col(sessions.agentStateJson))})`
+  return d.jsonObject(col(sessions.agentStateJson))
 }
 
 /** A session's offer as its record carries it: the offer's time, or NULL. */

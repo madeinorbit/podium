@@ -64,6 +64,7 @@ import * as search from '../messages/search'
 import * as server from '../messages/server'
 import * as serverTransfer from '../messages/server-transfer'
 import * as sessionAccess from '../messages/session-access'
+import * as sessionAgentState from '../messages/session-agent-state'
 import * as sessionAuth from '../messages/session-auth'
 import * as shipping from '../messages/shipping'
 import * as sync from '../messages/sync'
@@ -122,6 +123,8 @@ const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, un
   // what made an uncovered arm a failure rather than a declaration.
   ['runtime', runtime],
   ['runtime-state', runtimeState],
+  // The agent state the daemon owns (POD-7682): arms of DaemonMessage.
+  ['session-agent-state', sessionAgentState],
   ['search', search],
   ['server', server],
   ['server-transfer', serverTransfer],

@@ -78,6 +78,8 @@ export interface ReportStore {
   remove(deliveryId: string, type: string): StoredReport | undefined
   /** Every waiting report of one type, or of all types, in send order. Reads the backlog. */
   list(type?: string): StoredReport[]
+  /** Every waiting report of the given types, in the one send order. Reads those types' rows. */
+  listOf(types: readonly string[]): StoredReport[]
   /** How many reports of one type wait. Kept in memory: no read of the table. */
   count(type: string): number
   /**
@@ -86,6 +88,16 @@ export interface ReportStore {
    * so a result and its report can be stored together.
    */
   enqueueDurable<M extends DurableMessage>(message: M): string
+  /**
+   * THE VALUE KIND (ADR 15 D6) for any durable message: store `message` under `key`, removing
+   * the report that waits under the same key, and put it at the end of the send order under a
+   * new delivery id. Joins the caller's transaction. Returns the message as stored, delivery id
+   * included.
+   */
+  enqueueValue<M extends { readonly type: string }>(
+    key: string,
+    message: M,
+  ): M & { deliveryId: string }
   readDeliveryRecord(sessionId: string, rowId: string): DeliveryRecordRow | undefined
   /** Insert or replace the record of `(sessionId, rowId)`. */
   writeDeliveryRecord(record: DeliveryRecordRow): void
@@ -282,6 +294,16 @@ export function openReportStore(
       const rows = (type === undefined ? listAll.all() : listType.all(type)) as ReportRow[]
       return rows.map(toReport)
     },
+    listOf(types) {
+      if (types.length === 0) return []
+      const rows = sql
+        .prepare(
+          'SELECT delivery_id, type, body, value_key FROM reports ' +
+            `WHERE type IN (${types.map(() => '?').join(', ')}) ORDER BY seq`,
+        )
+        .all(...types) as ReportRow[]
+      return rows.map(toReport)
+    },
     count(type) {
       return counts.get(type) ?? 0
     },
@@ -293,6 +315,16 @@ export function openReportStore(
         body: JSON.stringify({ ...message, deliveryId }),
       })
       return deliveryId
+    },
+    enqueueValue(key, message) {
+      const stored = { ...message, deliveryId: randomUUID() }
+      store.insert({
+        deliveryId: stored.deliveryId,
+        type: message.type,
+        body: JSON.stringify(stored),
+        valueKey: key,
+      })
+      return stored
     },
     readDeliveryRecord(sessionId, rowId) {
       const row = selectRecord.get(sessionId, rowId) as RecordRow | undefined

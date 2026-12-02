@@ -12,12 +12,12 @@ import { createHash } from 'node:crypto'
 import type { AgentRuntimeState, SessionId } from '@podium/model'
 import type {
   AgentObservation,
-  AgentObservationAckMessage,
+  AgentObservationAck,
   ProviderCursor,
   SessionObservationCheckpointV1,
 } from '@podium/protocol'
-import { initialAgentState, reduceAgentState } from '../../observer.js'
 import { type AgentStateEvent, withStateChannelEvent } from '../../agent-state/types.js'
+import { initialAgentState, reduceAgentState } from '../../observer.js'
 
 export interface GrokObservationLease {
   podiumSessionId: SessionId
@@ -222,8 +222,7 @@ export class GrokCausalObserver {
     if (name === 'session_start') return true
     if (this.epochOpen) return true
     const base =
-      this.acceptedCursor ??
-      (segment ? this.cursorFor(segment, segment.integrityBytes ?? 0) : null)
+      this.acceptedCursor ?? (segment ? this.cursorFor(segment, segment.integrityBytes ?? 0) : null)
     if (!base) return false
     this.hookSequence = Math.max(this.hookSequence, base.components.hook ?? 0) + 1
     const record = isHookRecord(payload) ? payload : {}
@@ -330,8 +329,7 @@ export class GrokCausalObserver {
     segment?: GrokSegmentIdentity,
   ): boolean {
     const base =
-      this.acceptedCursor ??
-      (segment ? this.cursorFor(segment, segment.integrityBytes ?? 0) : null)
+      this.acceptedCursor ?? (segment ? this.cursorFor(segment, segment.integrityBytes ?? 0) : null)
     if (!base) return false
     this.pendingInterruptEpoch = null
     this.hookSequence = Math.max(this.hookSequence, base.components.hook ?? 0) + 1
@@ -377,7 +375,7 @@ export class GrokCausalObserver {
     return true
   }
 
-  acknowledge(ack: AgentObservationAckMessage): void {
+  acknowledge(ack: AgentObservationAck): void {
     const current = this.inFlight
     if (
       !current ||
@@ -519,7 +517,10 @@ export class GrokCausalObserver {
         // already opened silently (POD-4828): emit at the current epoch
         // without advancing — the epoch is already the hook's turn. Every
         // other already-open prompt dedupes, as before.
-        const forced = live === true && record.forceOpen === true && this.epochOpen === true &&
+        const forced =
+          live === true &&
+          record.forceOpen === true &&
+          this.epochOpen === true &&
           this.silentOpenEpoch === this.turnEpoch
         if (this.epochOpen && !forced) continue
         if (!forced) {
@@ -531,8 +532,10 @@ export class GrokCausalObserver {
         // them with the hook's nulls. A genuine live open keeps today's
         // behavior verbatim.
         if (forced) {
-          this.providerPromptId = nativeId(record.record, ['prompt_id', 'promptId']) ?? this.providerPromptId
-          this.providerTurnId = nativeId(record.record, ['turn_id', 'turnId']) ?? this.providerTurnId
+          this.providerPromptId =
+            nativeId(record.record, ['prompt_id', 'promptId']) ?? this.providerPromptId
+          this.providerTurnId =
+            nativeId(record.record, ['turn_id', 'turnId']) ?? this.providerTurnId
         } else {
           this.providerPromptId = nativeId(record.record, ['prompt_id', 'promptId'])
           this.providerTurnId = nativeId(record.record, ['turn_id', 'turnId'])

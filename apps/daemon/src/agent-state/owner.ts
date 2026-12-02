@@ -1,0 +1,233 @@
+/**
+ * THE ONE OWNER OF A SESSION'S AGENT STATE ON THE DAEMON (POD-7682; ADR 15 D2, D3, D4, D6).
+ *
+ * Every driver publishes what its agent does as state change events (`runtimeEvent` with
+ * `t: 'state'`): the driver-run agents directly, and the agents in a terminal through the
+ * terminal driver, which folds what the observers (hooks, transcript, screen) hand it. Those
+ * events end here. They are folded with the shared reducer into one `AgentRuntimeState` per
+ * session, which is stored in the daemon database together with the `sessionAgentState` report
+ * that carries the whole value to the server, in one transaction. State change events
+ * themselves never leave the machine.
+ *
+ * - ORDER. A state event of an older observer generation, or one whose cursor is not after the
+ *   last folded state event of its generation, is dropped: a replay cannot fold twice. The turn
+ *   rules the server's event gate applied to state events are kept here, where the events are:
+ *   a closed turn is not reopened by a late state, a state does not jump past a turn that never
+ *   opened, and a state of an older turn is dropped. A new observer generation starts the turn
+ *   bookkeeping from its own first event.
+ * - VALUE. A state equal to the stored one stores and reports nothing.
+ * - CONTINUITY. After a daemon restart the fold continues from the stored state. When a
+ *   session's process is replaced (a spawn of a session this daemon already holds state for),
+ *   the working time total and the turn marker carry over, and the rest follows the reducer's
+ *   rules for a rebuilt state (`carryAcrossRebuild`). With no stored state, the fold starts from
+ *   the working time total the server sent in the spawn or reattach message.
+ *
+ * Nothing here waits for the server: the report waits in the database and is sent when it can.
+ */
+import { isDeepStrictEqual } from 'node:util'
+import {
+  type AgentStateEvent,
+  carryAcrossRebuild,
+  compareProviderCursor,
+  initialAgentState,
+  reduceAgentState,
+} from '@podium/harness'
+import { createLogger } from '@podium/logger'
+import type { AgentRuntimeState, SessionId } from '@podium/model'
+import type { ProviderCursor } from '@podium/protocol'
+import type { DaemonMessage, RuntimeEvent } from '@podium/protocol/daemon'
+import type { AgentStateStore } from '../db'
+
+const log = createLogger('daemon:agent-state')
+
+type StateEvent = Extract<RuntimeEvent, { t: 'state' }>
+
+/** What the owner remembers per session between events. Rebuilt from events after a restart. */
+interface SessionOrder {
+  generation: number
+  /** The cursor of the last folded state event of this generation. */
+  stateCursor: ProviderCursor | undefined
+  /** The turn the stream is in, as the server's gate tracked it. */
+  turnEpoch: number
+  closedTurnEpoch: number | null
+}
+
+export interface AgentStateOwnerDeps {
+  readonly store: AgentStateStore
+  /** Hand a stored report to the sender; it goes out now when the link is up. */
+  readonly report: (message: DaemonMessage) => void
+  /** The stored state changed. */
+  readonly onChanged?: (sessionId: SessionId, state: AgentRuntimeState) => void
+  readonly now?: () => number
+}
+
+export interface AgentStateOwner {
+  /**
+   * Take one runtime event of a session. Every event moves the turn bookkeeping; a state event is
+   * folded. Returns the new state when the stored state changed.
+   */
+  observe(sessionId: SessionId, event: RuntimeEvent): AgentRuntimeState | undefined
+  /** A spawn: the session's process is (re)started. */
+  onSpawn(sessionId: SessionId, workingMsTotal: number | undefined): void
+  /** A reattach: the same process, adopted again. */
+  onReattach(sessionId: SessionId, workingMsTotal: number | undefined): void
+  /**
+   * A driver handle adopted or resumed by this daemon says what its agent is doing now: folded
+   * as a snapshot, so the stored working time total carries on.
+   */
+  restore(sessionId: SessionId, state: AgentRuntimeState): AgentRuntimeState | undefined
+  /** The stored state, or `undefined`. */
+  current(sessionId: SessionId): AgentRuntimeState | undefined
+}
+
+const closesTurn = (event: RuntimeEvent): boolean =>
+  event.t === 'turn' && (event.ev.ev === 'completed' || event.ev.ev === 'failed')
+
+const startsTurn = (event: RuntimeEvent): boolean => event.t === 'turn' && event.ev.ev === 'started'
+
+const isSnapshot = (event: StateEvent): boolean => event.change.kind === 'state_snapshot'
+
+const snapshotPhase = (event: StateEvent): string | undefined =>
+  event.change.kind === 'state_snapshot'
+    ? (event.change.state as { phase?: string } | undefined)?.phase
+    : undefined
+
+/**
+ * The turn rules the server's runtime event gate applied to state events (POD-4641, POD-4804),
+ * moved here with the events. `undefined` admits the event; otherwise the reason it is dropped.
+ */
+function turnRefusal(order: SessionOrder, event: StateEvent): string | undefined {
+  if (event.turnEpoch < order.turnEpoch) return 'turn-epoch-regressed'
+  if (order.closedTurnEpoch !== null && event.turnEpoch <= order.closedTurnEpoch) {
+    // A live snapshot that says a closed turn is still running (POD-4641).
+    if (event.provenance === 'live' && snapshotPhase(event) === 'working')
+      return 'terminal-epoch-closed'
+    // Snapshots carry bookkeeping (subagents, attention, compaction) that may change after a
+    // turn ends; the closing turn's own verdict may follow its close.
+    const endsClosedTurn =
+      event.turnEpoch === order.closedTurnEpoch &&
+      (event.change.kind === 'turn_completed' || event.change.kind === 'turn_failed')
+    if (!isSnapshot(event) && !endsClosedTurn) return 'terminal-epoch-closed'
+  }
+  if (event.turnEpoch > order.turnEpoch && !(event.provenance === 'bootstrap' && isSnapshot(event)))
+    return 'turn-epoch-jump'
+  return undefined
+}
+
+export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwner {
+  const now = deps.now ?? Date.now
+  const orders = new Map<SessionId, SessionOrder>()
+  /** Working time totals from spawn and reattach messages, for a session with no stored state. */
+  const seeds = new Map<SessionId, number>()
+
+  const store = (sessionId: SessionId, next: AgentRuntimeState): AgentRuntimeState | undefined => {
+    // Stored as JSON: compare and keep what a read returns, so `undefined` fields cannot make
+    // an equal state look changed.
+    const value = JSON.parse(JSON.stringify(next)) as AgentRuntimeState
+    let report: ReturnType<AgentStateStore['write']>
+    try {
+      report = deps.store.write(sessionId, value)
+    } catch (error) {
+      // Not stored (the disk is full; the report store logs the cause): the stored state stays
+      // the last one written, and the next change folds from it. Nothing is reported that is
+      // not stored.
+      log.error('agent state not stored', { sessionId, err: error })
+      return undefined
+    }
+    deps.onChanged?.(sessionId, value)
+    deps.report(report as DaemonMessage)
+    return value
+  }
+
+  const base = (sessionId: SessionId, at: string): AgentRuntimeState => {
+    const stored = deps.store.read(sessionId)
+    if (stored) return stored
+    return { ...initialAgentState(at), workingMsTotal: seeds.get(sessionId) ?? 0 }
+  }
+
+  /** Move the turn bookkeeping for any event of the stream, as the server's gate did. */
+  const advance = (order: SessionOrder, event: RuntimeEvent): void => {
+    order.turnEpoch =
+      event.t === 'workspace' || event.t === 'open-url'
+        ? Math.max(order.turnEpoch, event.turnEpoch)
+        : event.turnEpoch
+    if (closesTurn(event)) order.closedTurnEpoch = event.turnEpoch
+  }
+
+  return {
+    observe(sessionId, event) {
+      let order = orders.get(sessionId)
+      if (order && event.observerGeneration < order.generation) return undefined
+      if (!order || event.observerGeneration > order.generation) {
+        // A new observer generation starts its turn bookkeeping from its own first event.
+        order = {
+          generation: event.observerGeneration,
+          stateCursor: undefined,
+          turnEpoch: event.turnEpoch,
+          closedTurnEpoch: null,
+        }
+        orders.set(sessionId, order)
+      }
+      if (event.t !== 'state') {
+        // A delivery report is not on the activity timeline (POD-4796).
+        if (event.t === 'delivery') return undefined
+        const auxiliary = event.t === 'workspace' || event.t === 'open-url'
+        // The bookkeeping follows only what the server's gate admits: a turn opens one step
+        // ahead, an adoption re-seeds, and an older turn's event moves nothing.
+        if (!auxiliary && event.turnEpoch < order.turnEpoch) return undefined
+        if (!auxiliary && event.turnEpoch > order.turnEpoch) {
+          const opens = event.turnEpoch === order.turnEpoch + 1 && startsTurn(event)
+          const adopts = event.t === 'process' && event.ev.ev === 'adopted'
+          if (!opens && !adopts) return undefined
+        }
+        advance(order, event)
+        return undefined
+      }
+      if (
+        order.stateCursor !== undefined &&
+        compareProviderCursor(order.stateCursor, event.cursor) !== 'after'
+      )
+        return undefined
+      const refusal = turnRefusal(order, event)
+      if (refusal) {
+        log.debug('state event dropped', { sessionId, reason: refusal, kind: event.change.kind })
+        return undefined
+      }
+      order.stateCursor = event.cursor
+      advance(order, event)
+      const prev = base(sessionId, event.at)
+      const next = reduceAgentState(prev, event.change as AgentStateEvent, event.at)
+      if (next === prev) return undefined
+      if (isDeepStrictEqual(JSON.parse(JSON.stringify(next)), prev)) return undefined
+      return store(sessionId, next)
+    },
+    onSpawn(sessionId, workingMsTotal) {
+      orders.delete(sessionId)
+      const stored = deps.store.read(sessionId)
+      if (!stored) {
+        if (workingMsTotal !== undefined) seeds.set(sessionId, workingMsTotal)
+        return
+      }
+      // A new process for a session this daemon holds state for (a resume): the working time
+      // total and the turn marker carry over; the rest is rebuilt.
+      const at = new Date(now()).toISOString()
+      const rebuilt = carryAcrossRebuild(initialAgentState(at), stored)
+      if (isDeepStrictEqual(JSON.parse(JSON.stringify(rebuilt)), stored)) return
+      store(sessionId, rebuilt)
+    },
+    onReattach(sessionId, workingMsTotal) {
+      orders.delete(sessionId)
+      if (workingMsTotal !== undefined && !deps.store.read(sessionId))
+        seeds.set(sessionId, workingMsTotal)
+    },
+    restore(sessionId, state) {
+      const prev = base(sessionId, state.since)
+      const next = reduceAgentState(prev, { kind: 'state_snapshot', state }, state.since)
+      if (isDeepStrictEqual(JSON.parse(JSON.stringify(next)), prev)) return undefined
+      return store(sessionId, next)
+    },
+    current(sessionId) {
+      return deps.store.read(sessionId)
+    },
+  }
+}

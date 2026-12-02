@@ -97,13 +97,12 @@ export { DRIVER_IDS, RETIRED_DRIVER_IDS } from './manifest.js'
 // observers were the first thing to produce these events, not because folding
 // one requires the machine.
 //
-// The server needs the fold because it now owns the durable end of the same
-// plane: `runtime-event-gate.ts` classifies the change and `session-wiring.ts`
-// applies it to arrive at the state it persists and fans out. The alternative
-// on offer was a SECOND fold of one event type — the daemon's here, the
-// server's re-derived over there — and the two would not have stayed the same
-// function. That drift renders as a session whose phase depends on which side
-// you asked, which is the bug the single named reducer exists to prevent.
+// Since POD-7682 only the daemon folds: its agent state owner reduces each
+// session's state once and sends the server the whole value, and its observers
+// run the acceptance check where the observation is made. The server imports
+// neither. One named reducer still matters: a second fold of one event type
+// would not have stayed the same function, and that drift renders as a session
+// whose phase depends on which side you asked.
 export {
   acceptAgentObservation,
   compareProviderCursor,

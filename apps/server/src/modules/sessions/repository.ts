@@ -42,7 +42,7 @@ import { createLogger } from '@podium/logger'
 import type { SessionRecordReads } from './records'
 import { runtimeTranscriptDeltaFromEvent } from './runtime-transcript'
 import { Session, type SessionDurableState, type SessionVolatileField } from './session'
-import { applyRuntimeTurnStateTo, markConversationBound, storedSessionInit } from './session-record'
+import { markConversationBound, storedSessionInit } from './session-record'
 import type { SessionStatePrincipal, SessionStateService } from './session-state/service'
 import type { SessionView } from './view'
 
@@ -1129,7 +1129,6 @@ export class SessionRepository {
     const ids = rows.map((r) => r.id)
     const offers = await this.store.sessions.offersOf(ids)
     const checkpoints = await this.store.observationCheckpoints.checkpointsOf(ids)
-    const turnStates = await this.store.events.runtimeTurnStatesOf(ids)
     await this.state.stageDraftTimes(ids)
     const transcripts = await this.store.events.runtimeTranscriptAvailableOf(ids)
     for (const r of rows) {
@@ -1156,8 +1155,6 @@ export class SessionRepository {
       if (hasTranscript) this.unreplayedTranscripts.add(r.id)
       const checkpoint = checkpoints.get(r.id)
       if (checkpoint) session.applyObservationCheckpoint(checkpoint)
-      const turnState = turnStates.get(r.id)
-      if (turnState) applyRuntimeTurnStateTo(session, turnState)
       out.set(r.id, session)
     }
     return out
@@ -1254,9 +1251,6 @@ export class SessionRepository {
     // The DRAFT stamps of the sessions installed below, in one read (POD-6160:
     // draft documents themselves load when used, never at boot).
     await this.state.stageDraftTimes(ids)
-    // A runtime-driven session's turn state, recorded with its last runtime
-    // event (POD-6160 D2h): one read for the sessions installed below.
-    const runtimeTurnStates = await this.store.events.runtimeTurnStatesOf(ids)
     for (const r of storedRows) {
       let rowStarted = performance.now()
       const session = await this.sessionFromStoredRow(r, 'boot')
@@ -1281,8 +1275,6 @@ export class SessionRepository {
           this.autoContinue.onSessionRestored(session.sessionId, checkpoint.turnState)
         }
       }
-      const turnState = runtimeTurnStates.get(r.id)
-      if (turnState) applyRuntimeTurnStateTo(session, turnState)
       if (r.status !== session.status) await this.persist(this.ports.writers.boot, session)
     }
     log.info('boot session recovery breakdown', {

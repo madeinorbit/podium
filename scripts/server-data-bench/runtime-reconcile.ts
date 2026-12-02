@@ -238,7 +238,7 @@ async function turnEndArm() {
             },
     })
     runtime.observe({
-      type: 'agentObservation',
+      type: 'terminalObservation',
       observation: observation('turn_opened', 1, 'working'),
     })
     // The turn's one new record, which the live tail delivered.
@@ -257,7 +257,7 @@ async function turnEndArm() {
     const cpuStart = process.cpuUsage()
     const start = performance.now()
     runtime.observe({
-      type: 'agentObservation',
+      type: 'terminalObservation',
       observation: observation('turn_terminal', 2, 'idle'),
     })
     // The reconcile runs on its own; it is done when no frame was added for a

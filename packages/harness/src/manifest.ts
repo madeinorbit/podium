@@ -12,12 +12,12 @@ import type {
 import type {
   AgentInstruction,
   AgentObservation,
-  AgentObservationAckMessage,
-  AgentObservationRebindAckMessage,
+  AgentObservationAck,
   BuiltinHarnessKind,
   ObservationProvider,
   PortableCredentialKind,
   ProviderCursor,
+  ProviderRebindAck,
   QuotaHistorySampleWire,
   SessionObservationCheckpointV1,
 } from '@podium/protocol'
@@ -1064,10 +1064,12 @@ export interface HarnessObservation {
    *  re-pin policy. */
   /** UNBRANDED BY DECISION: a provider/harness-native thread id, not a Podium messaging ThreadId. */
   bindHookThread?(threadId: string): void
-  /** Server durability acknowledgement, routed only to the exact live lease. */
-  onObservationAck?(ack: AgentObservationAckMessage): void
-  /** Result of an exact native-session replacement request. */
-  onProviderRebindAck?(ack: AgentObservationRebindAckMessage): void
+  /** The daemon's verdict on one of this observation's observations, after the accepted
+   *  checkpoint is stored (POD-7682: no longer a server round trip). Routed only to the exact
+   *  live lease. */
+  onObservationAck?(ack: AgentObservationAck): void
+  /** Result of an exact native-session replacement request, decided by the daemon. */
+  onProviderRebindAck?(ack: ProviderRebindAck): void
   /** HTTP hook payload. Return true when the adapter handled it on the causal
    *  path so the host does not emit a legacy unfenced agentState. */
   onHookPayload?(payload: unknown): boolean

@@ -332,9 +332,10 @@ export const AgentRuntimeState = z.object({
    * THE TURN MARKER (POD-6397, ADR 12 D5 E2): which turn this state belongs
    * to, so a client can NAME the turn it asks to interrupt. It is the time the
    * turn opened (the `since` of the first state of the turn, from the daemon's
-   * report) and stays after the turn ends, until the next one opens. The server
-   * stamps it ({@link withTurnMarker}); the daemon never sends it. Absent on
-   * rows from before it, and on states no turn ever opened in.
+   * report) and stays after the turn ends, until the next one opens. Whoever
+   * reduces stamps it ({@link withTurnMarker}): since POD-7682 that is the
+   * daemon, which owns the state and sends it whole. Absent on rows from before
+   * it, and on states no turn ever opened in.
    */
   turnStartedAt: z.string().optional(),
 })

@@ -14,7 +14,6 @@
  * (activityFlushTimer is installed by SessionLifecycle before wiring).
  */
 
-import { type AgentStateEvent, initialAgentState, reduceAgentState } from '@podium/harness/metadata'
 import { createLogger } from '@podium/logger'
 import {
   AgentKind,
@@ -1258,46 +1257,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     interaction: async (input) => {
       await bag.interactionResolved?.(input)
     },
-    state: ({ sessionId, change, at, draft }) => {
-      const session = bag.sessions.get(sessionId)
-      if (!session) return undefined
-      const prev = draft.agentState
-      const base = prev ?? { ...initialAgentState(at), workingMsTotal: draft.workingMsTotal ?? 0 }
-      const next = reduceAgentState(base, change as AgentStateEvent, at)
-      if (next === base) return undefined
-      // The reducer starts from our durable total: it is not a resettable
-      // daemon counter. Commit it directly on the transaction's session draft.
-      // recordRuntimeActivity owns recency for this same event envelope.
-      draft.agentState = next
-      draft.workingMsTotal = next.workingMsTotal
-      draft.incomingWorkingMsTotal = undefined
-      return { prev, next: draft.agentState ?? next }
-    },
-    stateChanged: async ({ sessionId, prev, next }) => {
-      const session = bag.sessions.get(sessionId)
-      if (!session) return
-      const offer = session.offer
-      const retireOffer =
-        offer !== undefined &&
-        prev?.phase !== 'working' &&
-        next.phase === 'working' &&
-        Date.parse(next.since) > Date.parse(offer.createdAt) &&
-        session.terminal.lastUserInputAtMs > Date.parse(offer.createdAt)
-      await bag.autoContinue.onStateChange(sessionId, next)
-      // These are the same unmigrated consumers fed by a compatibility
-      // agentState frame. The causal event gate remains the single ingress;
-      // this callback only publishes its committed projection.
-      bag.bus.emit('issue.sessionDerived', { kind: 'activity', sessionId })
-      await inbox.stateChanged({ sessionId, prev, next })
-      if (retireOffer && session.offer?.createdAt === offer?.createdAt) {
-        await life.clearOffer(bag.deps.writers.daemon, sessionId)
-      }
-      if (prev?.phase === 'needs_user' || prev?.phase === 'errored') {
-        if (next.phase !== 'needs_user' && next.phase !== 'errored') {
-          await bag.state.clearAllSnoozes(bag.deps.writers.daemon, sessionId)
-        }
-      }
-    },
     now: () => bag.now(),
   })
   bag.runtimeEventGate = runtimeEventGate
@@ -1436,8 +1395,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       bag.bus.emitSettled('issue.sessionDerived', { kind: 'activity', sessionId }),
     onSessionAttention: (sessionId) =>
       bag.bus.emit('issue.sessionDerived', { kind: 'attention', sessionId }),
-    onSessionTurnEnd: (sessionId) =>
-      bag.bus.emit('issue.sessionDerived', { kind: 'turnEnd', sessionId }),
     emitSessionExited: (sessionId, code, spawnedBy) =>
       bag.emitSessionExited(sessionId, code, spawnedBy),
     toMachine: (machineId, message) => bag.toMachine(machineId, message),

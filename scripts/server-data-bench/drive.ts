@@ -25,7 +25,6 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CLAUDE_CODE_HARNESS_KIND } from '@podium/model'
 import type { BenchFixture } from './seed'
 import { parseArgs } from './seed'
 
@@ -33,13 +32,15 @@ import { parseArgs } from './seed'
  * Share of daemon frames by type, calibrated so the bench's SQL statements per daemon
  * frame land near the live server's (1.25, 24 h median, 2026-10-15). Live daemons'
  * acknowledgement counts put runtimeEvent and agentObservation at about one each; the
- * rest is terminal output. See docs/measurements/pod-6140-baseline.md § Load.
+ * rest is terminal output. See docs/measurements/pod-6140-baseline.md § Load. Since
+ * POD-7682 the daemon sends the agent state whole (`sessionAgentState`), in place of
+ * `agentObservation` and `agentState`; their shares are added together and not
+ * recalibrated.
  */
 export const FRAME_MIX = [
   ['agentFrameBatch', 0.9],
   ['runtimeEvent', 0.04],
-  ['agentObservation', 0.04],
-  ['agentState', 0.015],
+  ['sessionAgentState', 0.055],
   ['title', 0.005],
 ] as const
 export type FrameKind = (typeof FRAME_MIX)[number][0]
@@ -117,34 +118,10 @@ export function buildFrame(
           turnEpoch: 0,
         },
       }
-    case 'agentObservation':
+    case 'sessionAgentState':
       return {
-        type: 'agentObservation',
-        observation: {
-          podiumSessionId: sessionId,
-          provider: CLAUDE_CODE_HARNESS_KIND,
-          providerSessionId: null,
-          bindingVersion: 1,
-          providerTurnId: null,
-          providerPromptId: null,
-          observerGeneration: 1,
-          providerCursor: { segmentId: `bench-${sessionId}`, components: { seq: k } },
-          providerAt: null,
-          receivedAt: now,
-          sourceEventKind: 'assistant',
-          transitionKind: 'turn_opened',
-          provenance: 'live',
-          inputOrigin: 'human',
-          turnEpoch: 1,
-          priorPhase: 'idle',
-          nextPhase: 'working',
-          transitionId: `bench-${sessionId}-${k}`,
-          state: { phase: 'working', since: now, nativeSubagentCount: 0 },
-        },
-      }
-    case 'agentState':
-      return {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: `bench-state-${sessionId}-${k}`,
         sessionId,
         state: { phase: k % 2 ? 'working' : 'idle', since: now, nativeSubagentCount: 0 },
       }

@@ -14,7 +14,6 @@ import { type SessionSeatFacts, subjectFacts } from './facts'
 import { Session } from './session'
 import {
   applyObservationCheckpointTo,
-  applyRuntimeTurnStateTo,
   isRunningStatus,
   markConversationBound,
   projectSessionMeta,
@@ -119,7 +118,10 @@ export class SessionRecords {
    * Each session's current answer: the resident object when the session is in
    * the map, otherwise its durable record, in `all()`'s order.
    */
-  async resolve(sessionIds: Iterable<SessionId>, reader = 'resolve'): Promise<Map<SessionId, SessionSubject>> {
+  async resolve(
+    sessionIds: Iterable<SessionId>,
+    reader = 'resolve',
+  ): Promise<Map<SessionId, SessionSubject>> {
     const ids = [...new Set(sessionIds)]
     // The resident answers are taken NOW, before any await: a session that
     // leaves the map while its neighbours' records are read (its removal's own
@@ -140,7 +142,10 @@ export class SessionRecords {
    * the resident object where there is one, else the row's record, restored
    * with the satellites of all of them read together.
    */
-  async resolveRows(rows: readonly SessionRow[], reader = 'resolveRows'): Promise<SessionSubject[]> {
+  async resolveRows(
+    rows: readonly SessionRow[],
+    reader = 'resolveRows',
+  ): Promise<SessionSubject[]> {
     const resident = this.residentOf(rows.map((row) => row.id))
     const restored = new Map(
       (await this.fromRows(rows.filter((row) => !resident.has(row.id)))).map((record) => [
@@ -162,7 +167,10 @@ export class SessionRecords {
    * check in the operation, and invalidated by every write of the row), never
    * a full record. A deleted or unknown session has none.
    */
-  async ownershipOf(sessionId: SessionId, reader = 'ownership'): Promise<SessionOwnership | undefined> {
+  async ownershipOf(
+    sessionId: SessionId,
+    reader = 'ownership',
+  ): Promise<SessionOwnership | undefined> {
     const resident = this.ports.sessions.get(sessionId)
     if (resident) return ownershipFields(resident)
     const row = await this.ports.store.sessions.loadSession(sessionId)
@@ -179,7 +187,10 @@ export class SessionRecords {
   /** Every live (not deleted) session. A whole-table read: the full listings
    *  (`SessionView.list`) and nothing else. */
   async all(reader: string): Promise<SessionSubject[]> {
-    return await this.select(async () => await this.ports.store.sessions.loadSessions(), () => true)
+    return await this.select(
+      async () => await this.ports.store.sessions.loadSessions(),
+      () => true,
+    )
   }
 
   /**
@@ -188,16 +199,24 @@ export class SessionRecords {
    * statement or make anything resident (the boot's ledger baseline, POD-6160
    * D2g). `next` is the cursor of the following page, undefined after the last.
    */
-  async page(after: string, limit: number): Promise<{ subjects: SessionSubject[]; next: string | undefined }> {
+  async page(
+    after: string,
+    limit: number,
+  ): Promise<{ subjects: SessionSubject[]; next: string | undefined }> {
     // Resident sessions as they stand when asked, before any await.
     const residentNow = new Map(this.ports.sessions)
     const rows = await this.ports.store.sessions.sessionsPage(after, limit)
-    const resident = new Map(rows.flatMap((row) => {
-      const session = residentNow.get(row.id)
-      return session ? [[row.id, session] as const] : []
-    }))
+    const resident = new Map(
+      rows.flatMap((row) => {
+        const session = residentNow.get(row.id)
+        return session ? [[row.id, session] as const] : []
+      }),
+    )
     const records = new Map(
-      (await this.fromRows(rows.filter((row) => !resident.has(row.id)))).map((record) => [record.sessionId, record]),
+      (await this.fromRows(rows.filter((row) => !resident.has(row.id)))).map((record) => [
+        record.sessionId,
+        record,
+      ]),
     )
     const subjects: SessionSubject[] = []
     for (const row of rows) {
@@ -220,9 +239,7 @@ export class SessionRecords {
       ...(issueId ? await store.findSessionsByIssueIds([issueId]) : []),
       ...(worktreePath ? await store.sessionsUnderPath(worktreePath) : []),
     ]
-    return await this.select(rows, (s) =>
-      isIssueMember(worktreePath, issueId, s),
-    )
+    return await this.select(rows, (s) => isIssueMember(worktreePath, issueId, s))
   }
 
   /**
@@ -243,8 +260,12 @@ export class SessionRecords {
       issues.some((issue) => isIssueMember(issue.worktreePath, issue.issueId, s))
     const store = this.ports.store.sessions
     const subjects = await this.select(async () => {
-      const rows = await store.findSessionsByIssueIds([...new Set(issues.map((issue) => issue.issueId))])
-      const paths = new Set(issues.flatMap((issue) => (issue.worktreePath ? [issue.worktreePath] : [])))
+      const rows = await store.findSessionsByIssueIds([
+        ...new Set(issues.map((issue) => issue.issueId)),
+      ])
+      const paths = new Set(
+        issues.flatMap((issue) => (issue.worktreePath ? [issue.worktreePath] : [])),
+      )
       for (const path of paths) rows.push(...(await store.sessionsUnderPath(path)))
       return rows
     }, member)
@@ -276,7 +297,10 @@ export class SessionRecords {
   }
 
   /** Sessions in one of these statuses. */
-  async withStatuses(statuses: readonly Session['status'][], reader: string): Promise<SessionSubject[]> {
+  async withStatuses(
+    statuses: readonly Session['status'][],
+    reader: string,
+  ): Promise<SessionSubject[]> {
     const wanted = new Set(statuses)
     return await this.select(
       async () => await this.ports.store.sessions.sessionsWithStatuses([...wanted]),
@@ -305,19 +329,29 @@ export class SessionRecords {
   ): Promise<SessionSubject[]> {
     const store = this.ports.store.sessions
     if ('draft' in ref) {
-      return await this.select(async () => await store.sessionsOfDraft(ref.draft), (s) => s.refDraft === ref.draft)
+      return await this.select(
+        async () => await store.sessionsOfDraft(ref.draft),
+        (s) => s.refDraft === ref.draft,
+      )
     }
     const issueIds = new Set(await store.issueIdsWithSeq(ref.seq))
     return await this.select(
-      async () => (issueIds.size ? await store.sessionsOfBirthLetter([...issueIds], ref.letter) : []),
+      async () =>
+        issueIds.size ? await store.sessionsOfBirthLetter([...issueIds], ref.letter) : [],
       (s) => s.refLetter === ref.letter && s.refIssueId !== null && issueIds.has(s.refIssueId),
     )
   }
 
   /** The sessions bound to this conversation (their resume ref is this one). */
-  async withResume(resume: { kind: string; value: string }, reader: string): Promise<SessionSubject[]> {
+  async withResume(
+    resume: { kind: string; value: string },
+    reader: string,
+  ): Promise<SessionSubject[]> {
     return await this.select(
-      async () => (await this.ports.store.sessions.listSessionsByResumeValues([resume.value])).get(resume.value) ?? [],
+      async () =>
+        (await this.ports.store.sessions.listSessionsByResumeValues([resume.value])).get(
+          resume.value,
+        ) ?? [],
       (s) => s.resume?.kind === resume.kind && s.resume.value === resume.value,
     )
   }
@@ -369,7 +403,12 @@ export class SessionRecords {
     const rows = [
       ...(issueIds.size ? await store.seatFacts('issue', [...issueIds]) : []),
       ...(sessionIds.size ? await store.seatFacts('id', [...sessionIds]) : []),
-      ...(resumes.size ? await store.seatFacts('resume', resumeRefs.map((r) => r.value)) : []),
+      ...(resumes.size
+        ? await store.seatFacts(
+            'resume',
+            resumeRefs.map((r) => r.value),
+          )
+        : []),
     ]
     for (const row of rows) {
       if (residentIds.has(row.id) || out.has(row.id)) continue
@@ -390,7 +429,9 @@ export class SessionRecords {
     const residentIds = new Set(resident.map((session) => session.sessionId))
     const rows = new Map<SessionId, SessionRow>()
     for (const row of await candidates()) if (matches(rowFields(row))) rows.set(row.id, row)
-    const records = await this.fromRows([...rows.values()].filter((row) => !residentIds.has(row.id)))
+    const records = await this.fromRows(
+      [...rows.values()].filter((row) => !residentIds.has(row.id)),
+    )
     return this.listOrder([...resident, ...records])
   }
 
@@ -403,7 +444,8 @@ export class SessionRecords {
     const rank = new Map<SessionId, number>()
     let next = 0
     for (const id of this.ports.sessions.keys()) rank.set(id, next++)
-    const rankOf = (subject: SessionSubject) => rank.get(subject.sessionId) ?? Number.MAX_SAFE_INTEGER
+    const rankOf = (subject: SessionSubject) =>
+      rank.get(subject.sessionId) ?? Number.MAX_SAFE_INTEGER
     return subjects.sort((a, b) => byCreation(a, b) || rankOf(a) - rankOf(b))
   }
 
@@ -432,14 +474,13 @@ export class SessionRecords {
     if (records.length === 0) return records
     const ids = records.map((record) => record.sessionId)
     const store = this.ports.store
-    const [offers, draftTimes, checkpoints, transcripts, conversations, turnStates] = await Promise.all([
+    const [offers, draftTimes, checkpoints, transcripts, conversations] = await Promise.all([
       store.sessions.offersOf(ids),
       store.sessions.draftTimesOf(ids),
       // Only the checkpoint fields a record reads (POD-7575), never the whole text.
       store.observationCheckpoints.recordFactsOf(ids),
       store.events.runtimeTranscriptAvailableOf(ids),
       this.conversationIds(records),
-      store.events.runtimeTurnStatesOf(ids),
     ])
     for (const record of records) {
       // The order of the boot load (`SessionRepository.loadFromStore`): the row
@@ -462,8 +503,6 @@ export class SessionRecords {
       if (draftUpdatedAt !== undefined) record.draftUpdatedAt = draftUpdatedAt
       const checkpoint = checkpoints.get(record.sessionId)
       if (checkpoint) applyObservationCheckpointTo(record, checkpoint)
-      const turnState = turnStates.get(record.sessionId)
-      if (turnState) applyRuntimeTurnStateTo(record, turnState)
     }
     return records
   }
@@ -482,7 +521,10 @@ export class SessionRecords {
     }
     const out = new Map<MachineId, Map<string, ConversationId>>()
     for (const [machineId, nativeIds] of byMachine) {
-      out.set(machineId, await this.ports.store.conversations.registry.podiumIds(machineId, nativeIds))
+      out.set(
+        machineId,
+        await this.ports.store.conversations.registry.podiumIds(machineId, nativeIds),
+      )
     }
     return out
   }
@@ -560,7 +602,10 @@ function rowFields(row: SessionRow): SelectionFields {
     sessionId: row.id,
     status: row.status,
     headless: row.headless === true,
-    resume: row.resumeKind && row.resumeValue ? { kind: row.resumeKind, value: row.resumeValue } : undefined,
+    resume:
+      row.resumeKind && row.resumeValue
+        ? { kind: row.resumeKind, value: row.resumeValue }
+        : undefined,
     ...(row.issueId ? { issueId: row.issueId } : {}),
     cwd: row.cwd,
     machineId: row.machineId,
@@ -577,7 +622,10 @@ function rowFields(row: SessionRow): SelectionFields {
  * the record for the session topics), and its facts without the two readings
  * only a running process has (busy, context use).
  */
-export function durableView(subject: SessionSubject, options: { agentState?: boolean } = {}): unknown {
+export function durableView(
+  subject: SessionSubject,
+  options: { agentState?: boolean } = {},
+): unknown {
   const meta: Record<string, unknown> = { ...subjectMeta(subject) }
   const { busy: _busy, contextUsagePercent: _context, ...facts } = subjectFacts(subject)
   if (options.agentState === false) {

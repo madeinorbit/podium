@@ -48,6 +48,7 @@ import {
   CAP_DELIVERY_NOT_IN_CONVERSATION,
   CAP_MACHINE_COMMANDS_V1,
   CAP_RUNTIME_COMPACT,
+  CAP_SESSION_AGENT_STATE_V1,
   type DaemonMessage,
   isDurableRuntimeEvent,
   MACHINE_SETTINGS_CAPABILITY,
@@ -239,6 +240,8 @@ export interface DaemonConnection {
   acceptsMachineSettings(): boolean
   /** The live link accepted machine.commands.v1 (POD-7688). False while disconnected. */
   acceptsMachineCommands(): boolean
+  /** The live link accepted session.agent-state.v1 (POD-7682). False while disconnected. */
+  acceptsAgentState(): boolean
   send(msg: DaemonMessage): void
   quiesceEndpoint(transferId: string): void
   resumeEndpoint(transferId: string): void
@@ -1203,6 +1206,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         // POD-7688: this daemon stores, runs and reports machine commands; it sends the
         // machine-command frames only once the server accepts this.
         CAP_MACHINE_COMMANDS_V1,
+        // POD-7682: this daemon owns each session's agent state and reports the whole value;
+        // it sends those reports only once the server accepts this.
+        CAP_SESSION_AGENT_STATE_V1,
       ],
       ...(reportUpdateIdentity ? { build: deps.build } : {}),
       claims: {
@@ -1491,6 +1497,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     },
     acceptsMachineCommands() {
       return state === 'connected' && acceptedCaps.has(CAP_MACHINE_COMMANDS_V1)
+    },
+    acceptsAgentState() {
+      return state === 'connected' && acceptedCaps.has(CAP_SESSION_AGENT_STATE_V1)
     },
     sendOutput(batch) {
       if (socket && invalidSockets.has(socket)) return

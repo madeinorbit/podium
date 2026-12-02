@@ -6,6 +6,7 @@ import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import type { ProvisionedAccountHome } from '../account-home'
 import type { ConversationDeltaWire } from '../active-refresh'
 import type { AgentRelayHub } from '../agent-relay'
+import type { AgentStateOwner, AgentStateReports } from '../agent-state'
 import type { BindingStore } from '../binding-store'
 import type { BrowserOpenManager } from '../browser-open'
 import type { DaemonHarnessRuntime } from '../harness-runtime.js'
@@ -199,6 +200,10 @@ export interface DaemonContext {
   shipping: ShippingExecutionPlane
   /** Machine commands (POD-7688): stored, run once and reported from the daemon database. */
   machineCommands?: MachineCommandRunner
+  /** The one owner of each session's agent state (POD-7682), over the daemon database. */
+  agentState?: AgentStateOwner
+  /** Sends the agent state reports and takes their confirmations (POD-7682). */
+  agentStateReports?: AgentStateReports
 
   /** Starts the promoted server and returns only after the expected state is serving. */
   promoteMachineAssignment?: (input: {

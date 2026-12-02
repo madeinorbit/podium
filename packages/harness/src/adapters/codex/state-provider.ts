@@ -18,7 +18,7 @@ import type { AgentRuntimeState, SessionId } from '@podium/model'
 import { machinePathsEqual } from '@podium/model'
 import type {
   AgentObservation,
-  AgentObservationAckMessage,
+  AgentObservationAck,
   ProviderCursor,
   SessionObservationCheckpointV1,
 } from '@podium/protocol'
@@ -787,10 +787,10 @@ export class CodexCausalCursorObserver {
     return observation
   }
 
-  acknowledge(ack: AgentObservationAckMessage): boolean {
+  acknowledge(ack: AgentObservationAck): boolean {
     const pending = this.pending
     if (!pending) return false
-    const durableAck = ack as AgentObservationAckMessage & {
+    const durableAck = ack as AgentObservationAck & {
       bindingVersion?: number
       acceptedCursor?: ProviderCursor | null
     }
@@ -868,7 +868,7 @@ export interface CodexCausalStateOptions {
 
 export interface CodexStateObservation {
   stop(): void
-  onObservationAck(ack: AgentObservationAckMessage): void
+  onObservationAck(ack: AgentObservationAck): void
 }
 
 /**
@@ -1381,7 +1381,7 @@ export function observeCodexState(opts: {
     }
   }
 
-  const onObservationAck = (ack: AgentObservationAckMessage): void => {
+  const onObservationAck = (ack: AgentObservationAck): void => {
     const causal = opts.causal
     if (!causal) return
     if (

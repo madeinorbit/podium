@@ -5,6 +5,7 @@ import {
   CAP_CONTEXT_READ_V1,
   CAP_MACHINE_COMMANDS_V1,
   CAP_RUNTIME_COMPACT,
+  CAP_SESSION_AGENT_STATE_V1,
   MACHINE_SETTINGS_CAPABILITY,
 } from '@podium/protocol/daemon'
 import { verifyWithMachineKey } from '@podium/runtime/machine-credential'
@@ -189,6 +190,8 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
       // POD-7688: this server hands machine commands to a daemon that accepted this, and
       // reads its marks and command reports.
       CAP_MACHINE_COMMANDS_V1,
+      // POD-7682: this server stores the agent state a daemon reports as a whole value.
+      CAP_SESSION_AGENT_STATE_V1,
     ],
     transport: {
       endpoint: '/daemon',

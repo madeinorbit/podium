@@ -554,7 +554,16 @@ export interface TerminalStateObservation {
   bootstrap?: boolean
 }
 
-type TerminalObservation = DaemonMessage | ({ type: 'terminalState' } & TerminalStateObservation)
+/**
+ * What the driver observes: the daemon's outbound frames, the observers' folded state, and
+ * (POD-7682) each causal observation the observers made, handed over in process. The
+ * observation used to reach the driver as the `agentObservation` frame on its way to the server;
+ * the daemon now accepts it itself and nothing about it is sent.
+ */
+type TerminalObservation =
+  | DaemonMessage
+  | ({ type: 'terminalState' } & TerminalStateObservation)
+  | { type: 'terminalObservation'; observation: AgentObservation }
 
 export interface TerminalRuntime {
   contextIdentity(
@@ -1239,7 +1248,7 @@ export function createTerminalRuntime(
       return
     }
     const claimedId =
-      msg.type === 'agentObservation'
+      msg.type === 'terminalObservation'
         ? msg.observation.podiumSessionId
         : 'sessionId' in msg
           ? (msg.sessionId as SessionId)
@@ -1248,10 +1257,10 @@ export function createTerminalRuntime(
       holdUntilRegistered(claimedId, msg)
       return
     }
-    // `agentObservation` is keyed by `observation.podiumSessionId`, not by a
-    // top-level `sessionId` — it is the one frame whose session id lives inside
-    // its payload, so it is matched before the shared guard below.
-    if (msg.type === 'agentObservation') {
+    // `terminalObservation` is keyed by `observation.podiumSessionId`, not by a
+    // top-level `sessionId` — its session id lives inside its payload, so it is
+    // matched before the shared guard below.
+    if (msg.type === 'terminalObservation') {
       const observed = sessions.get(msg.observation.podiumSessionId)
       if (observed) applyObservation(observed, msg.observation)
       else holdUntilRegistered(msg.observation.podiumSessionId, msg)
@@ -1442,9 +1451,6 @@ export function createTerminalRuntime(
         )
         return
       }
-      case 'agentState':
-        // Legacy transport is no longer a driver input.
-        return
       case 'title': {
         const source = msg.source ?? 'native'
         if (source === 'osc' && harnessCapabilitiesFor(session.agentKind)?.oscTitle === false)

@@ -93,7 +93,6 @@ import {
   RuntimeStageAttachmentRequestMessage,
   RuntimeWatchMessage,
 } from './runtime'
-import { AgentObservationAckMessage, AgentObservationRebindAckMessage } from './runtime-state'
 import {
   ServerEndpointCommitRequestMessage,
   ServerEndpointProbeRequestMessage,
@@ -176,8 +175,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   KillMessage,
   StealWriterMessage,
   SessionBindingRetireMessage,
-  AgentObservationAckMessage,
-  AgentObservationRebindAckMessage,
   SessionResumeRefAckMessage,
   SessionResumeRefConflictMessage,
   TranscriptMirrorReadMessage,
