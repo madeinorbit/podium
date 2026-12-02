@@ -29,7 +29,7 @@ import {
   ApprovalOp,
   ClientMessage,
   describeApprovalOp,
-  isKnownMetadataChange,
+  isKnownFeedChange,
   parseClientMessage,
   parseDaemonHandshake,
   parseDaemonHandshakeReply,
@@ -353,39 +353,52 @@ describe('parseServerMessageLenient (per-element quarantine)', () => {
     archived: false,
   })
 
+  /** A feed frame over `(0, seq]` carrying `changes`: the frame every change rides since POD-7288. */
+  const feedDelta = (seq: number, changes: unknown[]) =>
+    JSON.stringify({
+      type: 'feedDelta',
+      feedId: 'feed-a',
+      epoch: 'epoch-a',
+      fromSeq: 0,
+      seq,
+      minAvailableSeq: 0,
+      changes,
+    })
+
   it('drops one poisoned session and keeps the rest (the original bug, survivable)', () => {
-    const raw = JSON.stringify({
-      type: 'metadataDelta',
-      seq: 3,
-      changes: [session('a', 'claude-code'), session('bad', 'auto'), session('c', 'codex')].map(
+    const raw = feedDelta(
+      3,
+      [session('a', 'claude-code'), session('bad', 'auto'), session('c', 'codex')].map(
         (value, index) => ({
           seq: index + 1,
           entity: 'session',
-          id: value.sessionId,
+          entityId: value.sessionId,
           op: 'upsert',
           value,
         }),
       ),
-    })
+    )
     const { message, dropped } = parseServerMessageLenient(raw)
     expect(dropped).toBe(1)
-    expect(message?.type === 'metadataDelta' && message.changes.map((c) => c.id)).toEqual([
+    expect(message?.type === 'feedDelta' && message.changes.map((c) => c.entityId)).toEqual([
       'a',
       'c',
     ])
   })
 
   it('passes a fully valid collection through unchanged (dropped=0)', () => {
-    const raw = JSON.stringify({
-      type: 'metadataDelta',
-      seq: 1,
-      changes: [
-        { seq: 1, entity: 'session', id: 'a', op: 'upsert', value: session('a', 'claude-code') },
-      ],
-    })
+    const raw = feedDelta(1, [
+      {
+        seq: 1,
+        entity: 'session',
+        entityId: 'a',
+        op: 'upsert',
+        value: session('a', 'claude-code'),
+      },
+    ])
     const { message, dropped } = parseServerMessageLenient(raw)
     expect(dropped).toBe(0)
-    expect(message?.type === 'metadataDelta' && message.changes.length).toBe(1)
+    expect(message?.type === 'feedDelta' && message.changes.length).toBe(1)
   })
 
   it('parses non-collection messages strictly', () => {
@@ -400,54 +413,46 @@ describe('parseServerMessageLenient (per-element quarantine)', () => {
     expect(() => parseServerMessageLenient('{not json')).toThrow()
   })
 
-  // Kind-tolerance (#258): a NEWER server may stream metadata
-  // changes for entity kinds this build doesn't know. Those rows must PASS the
-  // lenient parse (consumers ignore them but advance the cursor past them — a
-  // strict parse would quarantine → heal → same rows → heal-loop forever),
-  // while a KNOWN kind with an invalid value keeps being quarantined.
+  // Kind-tolerance (#258): a NEWER server may stream changes for entity kinds this
+  // build doesn't know. Those rows must PASS the lenient parse (consumers ignore them
+  // but advance the cursor past them — a strict parse would quarantine → heal → same
+  // rows → heal-loop forever), while a KNOWN kind with an invalid value keeps being
+  // quarantined.
   //
   // The unknown kind here is a synthetic future kind, not a real one: `machine`
   // used to serve this role, but it became a known kind (session companions),
   // so a machine row with a bogus value is now quarantined like any other
   // known-kind row rather than passing through.
-  it('passes an UNKNOWN entity kind through a metadataDelta (kind-tolerant)', () => {
-    const raw = JSON.stringify({
-      type: 'metadataDelta',
-      seq: 2,
-      changes: [
-        { seq: 1, entity: 'session', id: 's1', op: 'remove' },
-        {
-          seq: 2,
-          entity: 'a-kind-from-a-newer-server',
-          id: 'm1',
-          op: 'upsert',
-          value: { os: 'linux' },
-        },
-      ],
-    })
+  it('passes an UNKNOWN entity kind through a feedDelta (kind-tolerant)', () => {
+    const raw = feedDelta(2, [
+      { seq: 1, entity: 'session', entityId: 's1', op: 'remove' },
+      {
+        seq: 2,
+        entity: 'a-kind-from-a-newer-server',
+        entityId: 'm1',
+        op: 'upsert',
+        value: { os: 'linux' },
+      },
+    ])
     const { message, dropped } = parseServerMessageLenient(raw)
     expect(dropped).toBe(0)
-    expect(message?.type === 'metadataDelta' && message.changes.map((c) => c.entity)).toEqual([
+    expect(message?.type === 'feedDelta' && message.changes.map((c) => c.entity)).toEqual([
       'session',
       'a-kind-from-a-newer-server',
     ])
-    if (message?.type === 'metadataDelta') {
-      expect(message.changes.map((c) => isKnownMetadataChange(c))).toEqual([true, false])
+    if (message?.type === 'feedDelta') {
+      expect(message.changes.map((c) => isKnownFeedChange(c))).toEqual([true, false])
     }
   })
 
   it('still quarantines a KNOWN kind with an invalid value — never through the catch-all', () => {
-    const raw = JSON.stringify({
-      type: 'metadataDelta',
-      seq: 2,
-      changes: [
-        { seq: 1, entity: 'session', id: 's1', op: 'remove' },
-        { seq: 2, entity: 'session', id: 's2', op: 'upsert', value: { bogus: true } },
-      ],
-    })
+    const raw = feedDelta(2, [
+      { seq: 1, entity: 'session', entityId: 's1', op: 'remove' },
+      { seq: 2, entity: 'session', entityId: 's2', op: 'upsert', value: { bogus: true } },
+    ])
     const { message, dropped } = parseServerMessageLenient(raw)
     expect(dropped).toBe(1)
-    expect(message?.type === 'metadataDelta' && message.changes.map((c) => c.id)).toEqual(['s1'])
+    expect(message?.type === 'feedDelta' && message.changes.map((c) => c.entityId)).toEqual(['s1'])
   })
   // POD-4885: the delivery status grows (`accepted`). A message row is a KNOWN
   // kind, so a status the build did not know used to quarantine the row — and
@@ -455,34 +460,30 @@ describe('parseServerMessageLenient (per-element quarantine)', () => {
   // does not know as still on its way.
   describe('a chat message row whose delivery status is new (POD-4885)', () => {
     const messageRow = (status: string) =>
-      JSON.stringify({
-        type: 'metadataDelta',
-        seq: 1,
-        changes: [
-          {
-            seq: 1,
-            entity: 'message',
-            id: 'msg:s1:u1:m1',
-            op: 'upsert',
-            value: {
-              id: 'm1',
-              sessionId: 's1',
-              senderUserId: 'u1',
-              body: 'hello',
-              createdAt: '2026-09-29T00:00:00.000Z',
-              status,
-            },
+      feedDelta(1, [
+        {
+          seq: 1,
+          entity: 'message',
+          entityId: 'msg:s1:u1:m1',
+          op: 'upsert',
+          value: {
+            id: 'm1',
+            sessionId: 's1',
+            senderUserId: 'u1',
+            body: 'hello',
+            createdAt: '2026-09-29T00:00:00.000Z',
+            status,
           },
-        ],
-      })
+        },
+      ])
     const statusOf = (raw: string) => {
       const { message, dropped } = parseServerMessageLenient(raw)
       expect(dropped).toBe(0)
-      const change = message?.type === 'metadataDelta' ? message.changes[0] : undefined
-      if (!change || !isKnownMetadataChange(change) || change.entity !== 'message') {
+      const change = message?.type === 'feedDelta' ? message.changes[0] : undefined
+      if (!change || !isKnownFeedChange(change) || change.entity !== 'message') {
         throw new Error('the message row did not come through as a message')
       }
-      return change.value?.status
+      return (change as { value?: { status?: string } }).value?.status
     }
 
     it('keeps an accepted row as accepted', () => {

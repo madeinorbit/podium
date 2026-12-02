@@ -52,14 +52,15 @@ export const SessionResumeRefConflictMessage = z.object({
 })
 
 // ---- Browser client -> server: terminal control frames ----
-/** Client capability: the client consumes `metadataDelta` streams, so the server
- *  must stop sending it the full-list snapshot rebroadcasts (it still gets the
- *  attach-time bootstrap snapshots — those are its initial paint). */
+/** Client capability, kept as a hello string only: it once asked for the v1
+ *  `metadataDelta` frame, which POD-7288 removed (nothing produced it after the
+ *  POD-308 cutover; every change now rides `feedDelta`). Clients still announce it
+ *  and servers still accept it, so the client protocol did not change. */
 export const CAP_METADATA_DELTA = 'metadataDelta'
 /** Client capability: the client understands feed identity (ADR 2 D1/D5) — it
  *  holds the `(feedId, epoch, seq)` cursor TRIPLE rather than a bare seq, and
  *  it acts on the published `minAvailableSeq`. The server stamps those three
- *  fields onto this client's `metadataDelta` frames; a client without the cap
+ *  fields onto this client's entity frames; a client without the cap
  *  gets today's frame byte-for-byte.
  *
  *  Only meaningful alongside {@link CAP_METADATA_DELTA} (there is no frame to

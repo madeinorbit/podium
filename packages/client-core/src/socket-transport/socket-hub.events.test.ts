@@ -76,7 +76,6 @@ describe('SocketHub dispatch exhaustiveness (type-level)', () => {
     attentionEvent: noop,
     transcriptDelta: noop,
     turnPreview: noop,
-    metadataDelta: noop,
     headlessActivity: noop,
     sessionOpenUrl: noop,
     sessionOpenUrlResult: noop,

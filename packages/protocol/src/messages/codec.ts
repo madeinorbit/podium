@@ -3,11 +3,6 @@ import type { z } from 'zod'
 import { ClientMessage } from './client'
 import { FeedChangeLenient, type FeedDeltaMessage, FeedDeltaMessageLenient } from './feed'
 import { ServerMessage } from './server'
-import {
-  MetadataChangeLenient,
-  type MetadataDeltaMessage,
-  MetadataDeltaMessageLenient,
-} from './sync'
 
 // Codecs. parse* functions throw on malformed JSON (SyntaxError) or on a schema
 // mismatch (ZodError); callers handle both.
@@ -51,11 +46,6 @@ const QUARANTINABLE: Record<
   // ignores the row but advances its cursor past it — a newer server must not
   // heal-loop an older client), while a kind this build HAS an arm for carrying
   // an invalid value is still quarantined.
-  metadataDelta: {
-    key: 'changes',
-    element: MetadataChangeLenient,
-    envelope: MetadataDeltaMessageLenient,
-  },
   feedDelta: { key: 'changes', element: FeedChangeLenient, envelope: FeedDeltaMessageLenient },
 }
 
@@ -64,8 +54,7 @@ const QUARANTINABLE: Record<
  *  NEWER server may stream entity kinds this build doesn't know; consumers
  *  ignore those rows but must still see them to advance the cursor). */
 export type ServerMessageLenient =
-  | Exclude<ServerMessage, MetadataDeltaMessage | FeedDeltaMessage>
-  | MetadataDeltaMessageLenient
+  | Exclude<ServerMessage, FeedDeltaMessage>
   | FeedDeltaMessageLenient
 
 export interface LenientServerMessage {

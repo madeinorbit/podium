@@ -48,12 +48,6 @@ const fields: Array<{ family: string; schema: string; paths: string[]; variants?
     paths: ['value.legacyAssignee'],
     variants: ['full/arm1'],
   },
-  {
-    family: 'sync',
-    schema: 'MetadataDeltaMessage',
-    paths: ['changes.0.value.legacyAssignee'],
-    variants: ['full/arm1'],
-  },
 ]
 
 const corpus = buildCorpus()

@@ -60,7 +60,7 @@ import {
   UnknownFeedChange,
   validateFeedFrame,
 } from './feed'
-import { MetadataChangeOp, MetadataDeltaMessage, MetadataEntityKind } from './sync'
+import { MetadataChangeOp, MetadataEntityKind } from './sync'
 
 type Arm = { shape: Record<string, unknown> }
 const arms = FeedChange.options as unknown as Arm[]
@@ -287,19 +287,6 @@ describe('a v2 row carries the command that caused it (ADR 2 D8)', () => {
     const parsed = oldArm.safeParse({ ...repoRow, ...provenance })
     expect(parsed.success).toBe(true)
     expect(parsed.success && parsed.data).toEqual(repoRow)
-  })
-
-  it('leaves the v1 row without provenance', () => {
-    const parsed = MetadataDeltaMessage.parse({
-      type: 'metadataDelta',
-      seq: 5,
-      changes: [
-        { seq: 5, entity: 'repo', id: 'repo_1', op: 'upsert', value: repoRow.value, ...provenance },
-      ],
-    })
-    expect(parsed.changes).toEqual([
-      { seq: 5, entity: 'repo', id: 'repo_1', op: 'upsert', value: repoRow.value },
-    ])
   })
 })
 

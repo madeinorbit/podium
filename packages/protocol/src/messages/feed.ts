@@ -5,8 +5,8 @@
  * WHY A NEW FRAME FAMILY RATHER THAN A WIDER `metadataDelta`
  * ---------------------------------------------------------------------------
  *
- * `metadataDelta` (v1, `./sync.ts`) carries `{ seq, changes, fromExclusive? }`.
- * Three of its properties make it unable to express the scoped feed, and the
+ * `metadataDelta` (v1) carried `{ seq, changes, fromExclusive? }`; nothing produced
+ * it after POD-308, and POD-7288 removed it from the wire. Three of its properties make it unable to express the scoped feed, and the
  * third is the one that decides:
  *
  *  1. no feed identity — a bare integer cursor, which ADR 2 D1 calls meaningless;

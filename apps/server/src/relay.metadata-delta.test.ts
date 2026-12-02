@@ -63,7 +63,6 @@ describe('SessionRegistry metadata deltas', () => {
 
   const deltas = (inbox: ServerMessage[]): MetadataChange[] =>
     inbox.flatMap((message) => {
-      if (message.type === 'metadataDelta') return message.changes
       if (message.type !== 'feedDelta') return []
       return message.changes
         .filter((change) => change.op !== 'evict')
@@ -91,7 +90,7 @@ describe('SessionRegistry metadata deltas', () => {
     await expect.poll(() => deltas(subscriber.inbox.slice(before)).length).toBe(3)
     const published = subscriber.inbox.slice(before)
     expect(published.some((m) => m.type === 'feedDelta')).toBe(true)
-    expect(published.some((m) => m.type === 'metadataDelta')).toBe(false)
+    expect(published.some((m) => String(m.type) === 'metadataDelta')).toBe(false)
     expect(published.some((m) => String(m.type) === 'issuesChanged')).toBe(false)
     const changes = deltas(published)
     // Creating an issue also appends its event and user state.
@@ -301,7 +300,7 @@ describe('SessionRegistry metadata deltas', () => {
     expect(
       inbox.some((message) => message.type === 'feedResume' || message.type === 'feedDelta'),
     ).toBe(false)
-    expect(inbox.some((m) => m.type === 'metadataDelta')).toBe(false)
+    expect(inbox.some((m) => String(m.type) === 'metadataDelta')).toBe(false)
 
     await registry.clientGateway.routeClientFrame(id, {
       type: 'hello',

@@ -74,60 +74,6 @@ export type MetadataChangeOp = z.infer<typeof MetadataChangeOp>
 const metadataChangeArm = <E extends z.ZodTypeAny, V extends z.ZodTypeAny>(entity: E, value: V) =>
   changeRowArm('id', entity, MetadataChangeOp, value)
 
-// ---- Feed identity (ADR 2 D1) ----
-//
-// A cursor is meaningless without it. `seq` alone cannot distinguish "you are
-// up to date" from "you hold entities off a timeline that no longer exists":
-// restore the authority from a backup whose log ends at 400 while a client
-// holds 500, let the authority write 100 more changes, and `changesSince(500)`
-// finds cursor === max and answers `[]` — "up to date" — forever. The client's
-// 401..500 are phantoms from the dead timeline and nothing can ever detect it.
-// A replica's cursor is therefore the TRIPLE (feedId, epoch, seq); any mismatch
-// on either id is a RESET (re-bootstrap), never a heal.
-//
-// Both ids are OPAQUE and compared by EQUALITY ONLY. The epoch is a minted,
-// never-reused id — deliberately NOT a counter. The epoch lives in the database,
-// so restoring a backup restores the OLD epoch with the old seqs and the bump
-// must happen at restore time on the restored value: restore `epoch=3` → bump →
-// 4; restore THE SAME backup again → 3 again → bump → 4 AGAIN, a different
-// timeline wearing an epoch clients already accepted. A counter silently
-// re-collides in exactly the situation the epoch exists to catch. Ordering is
-// never needed — a replica only asks "is this the generation I hold?".
-const FeedIdShape = {
-  /** Stable identity of the feed — minted once per authority database. Changes
-   *  ONLY when the database is genuinely a different feed. This is also the
-   *  federation seam's authority/feed identity. */
-  feedId: z.string().min(1).optional(),
-  /** Identity of the current seq-continuity generation. The authority mints a
-   *  NEW one whenever it cannot guarantee its seqs continue the ones clients
-   *  hold: restore from backup, DB rebuild, any operator action that rewinds
-   *  `changes`.
-   *
-   *  NOT `SessionMeta.epoch`, which is an unrelated per-session PTY generation
-   *  counter living inside a change's `value`. This one identifies the FEED and
-   *  is a string precisely because it is never counted or ordered. The two never
-   *  meet — different scopes, different types — but they read alike at a glance,
-   *  so: this is the feed's, that one is a session's. */
-  epoch: z.string().min(1).optional(),
-  /** The lowest seq the authority can still DELIVER (ADR 2 D5) — the retention
-   *  horizon, published so a replica can tell it must re-bootstrap BEFORE
-   *  asking rather than after being refused.
-   *
-   *  Exactly: `minChangeSeq() ?? maxChangeSeq() + 1`. The fallback is what makes
-   *  the number total — a fully-pruned log can deliver nothing that exists, and
-   *  the next change it writes will be max + 1, which is true and precise.
-   *  Always >= 1 (seqs are 1-based).
-   *
-   *  The precise replica predicate is `cursor + 1 < minAvailableSeq` ⇒
-   *  re-bootstrap, which is the authority's own servability rule: it can serve
-   *  a cursor iff every change in (cursor, max] is retained, i.e. iff
-   *  cursor + 1 >= minAvailableSeq. (ADR 2 D7 rung 2 states the shorthand
-   *  `cursor < minAvailableSeq`; that is the same rule off by one, and errs
-   *  toward one needless re-bootstrap — safe, since the authority's answer is
-   *  the authority either way, but the exact form is free.) */
-  minAvailableSeq: z.number().int().positive().optional(),
-} as const
-
 /** The arm {@link metadataChangeArm} builds for one declared record type. */
 type MetadataChangeArmOf<D extends (typeof RECORDS)[number]> = ReturnType<
   typeof metadataChangeArm<z.ZodLiteral<D['kind']>, D['schema']>
@@ -189,34 +135,3 @@ export type UnknownMetadataChange = z.infer<typeof UnknownMetadataChange>
 
 export const MetadataChangeLenient = z.union([MetadataChange, UnknownMetadataChange])
 export type MetadataChangeLenient = MetadataChange | UnknownMetadataChange
-
-/** Narrow a leniently parsed change to the known union. `false` means "a newer
- *  server sent a kind this build doesn't know": ignore the row (NEVER fold it
- *  into some other entity's list) but still advance the cursor past it. */
-export function isKnownMetadataChange(change: MetadataChangeLenient): change is MetadataChange {
-  return MetadataEntityKind.options.includes(change.entity as MetadataEntityKind)
-}
-
-// A batch of oplog changes, sent only to clients that sent `caps: ['metadataDelta']`.
-// A view-filtered producer includes `fromExclusive`: omitted rows inside that
-// explicit global source range are authorized-hidden, not transport loss.
-export const MetadataDeltaMessage = z.object({
-  type: z.literal('metadataDelta'),
-  seq: z.number().int().positive(),
-  fromExclusive: z.number().int().nonnegative().optional(),
-  changes: z.array(MetadataChange),
-  ...FeedIdShape,
-})
-export type MetadataDeltaMessage = z.infer<typeof MetadataDeltaMessage>
-
-/** {@link MetadataDeltaMessage} as CONSUMERS parse it (kind-tolerant — see the
- *  lenient-parsing note above MetadataChangeLenient). Producers still emit and
- *  validate the strict shape. */
-export const MetadataDeltaMessageLenient = z.object({
-  type: z.literal('metadataDelta'),
-  seq: z.number().int().positive(),
-  fromExclusive: z.number().int().nonnegative().optional(),
-  changes: z.array(MetadataChangeLenient),
-  ...FeedIdShape,
-})
-export type MetadataDeltaMessageLenient = z.infer<typeof MetadataDeltaMessageLenient>

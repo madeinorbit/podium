@@ -204,7 +204,8 @@ describe('ADR 7 D3/D4/D5 — the ambiguous cases ship as resolved', () => {
     expect(DAEMON_PLANE_CLASS).not.toHaveProperty('agentState')
     // The daemon owns the state and reports it durably (POD-7682).
     expect(DAEMON_PLANE_CLASS.sessionAgentState).toBe('control.entity')
-    expect(SERVER_PLANE_CLASS.metadataDelta).toBe('control.entity')
+    expect(SERVER_PLANE_CLASS).not.toHaveProperty('metadataDelta')
+    expect(SERVER_PLANE_CLASS.feedDelta).toBe('control.entity')
   })
 
   it('drafts: the write is entity, the push is stream', () => {
@@ -258,7 +259,7 @@ describe('ADR 7 Amendment 1 D16 — new frames are not exempt from totality', ()
   it('classifies rescope as control · entity, and gives watermark/evict no frame', () => {
     expect(tableKeys(SCOPED_FEED_PLANE_CLASS)).toEqual(unionTypes(ScopedFeedServerMessage))
     expect(SCOPED_FEED_PLANE_CLASS.rescope).toBe('control.entity')
-    // ADR 2 Amd 1 D13: a watermark is metadataDelta with an empty change list.
+    // ADR 2 Amd 1 D13: a watermark is a feedDelta with an empty change list.
     const everyType = [
       ...Object.keys(SERVER_PLANE_CLASS),
       ...Object.keys(SCOPED_FEED_PLANE_CLASS),

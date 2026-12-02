@@ -478,22 +478,14 @@ describe('SocketHub', () => {
     hub.dispose()
   })
 
-  it('quarantines a poisoned session in a batch and still exposes the rest (lenient route)', () => {
+  it('quarantines a poisoned host in a batch and still exposes the rest (lenient route)', () => {
     const { sock, hub } = setup()
     hub.connect()
     sock.open()
-    const good = {
-      sessionId: 's1',
-      agentKind: 'claude-code',
-      title: 't',
-      cwd: '/w',
-      status: 'live',
-      createdAt: '2026-06-03T00:00:00.000Z',
-      lastActiveAt: '2026-06-03T00:00:00.000Z',
-      origin: { kind: 'spawn' },
-      archived: false,
-    }
-    const bad = { ...good, sessionId: 'bad', agentKind: 'auto' } // out-of-enum poison
+    const memory = { totalBytes: 1024, availableBytes: 512, swapTotalBytes: 0, swapFreeBytes: 0 }
+    const good = { hostname: 'h1', sampledAt: '2026-06-03T00:00:00.000Z', memory }
+    // A negative byte count: the schema refuses it (out-of-range poison).
+    const bad = { ...good, hostname: 'bad', memory: { ...memory, availableBytes: -1 } }
     // A real sink, not a console spy: the diagnostic travels as a record now.
     // No `minLevel`, so it follows the namespace level as production sinks do —
     // which is what keeps "the drop is observable" a claim about what a real
@@ -501,8 +493,9 @@ describe('SocketHub', () => {
     const captured: { level: string }[] = []
     const restore = addSink({ name: 'hub-test-capture', write: (r) => captured.push(r) })
     // Raw frame (bypasses the typed encode) carrying one poisoned element.
-    sock.onmessage?.({ data: JSON.stringify({ type: 'metadataDelta', seq: 2, changes: [good, bad].map((value, index) => ({ seq: index + 1, entity: 'session', id: value.sessionId, op: 'upsert', value })) }) })
-    // The whole list is NOT dropped — the good session survives, the bad one is gone…
+    // The feed's frames are parsed on the feed ingress queue; a host list takes this route.
+    sock.onmessage?.({ data: JSON.stringify({ type: 'hostMetricsChanged', hosts: [good, bad] }) })
+    // The whole list is NOT dropped — the good host survives, the bad one is gone…
     expect(hub.wireSkew()?.quarantined).toBe(1)
     // …and the drop is observable, not silent.
     expect(captured.filter((r) => r.level === 'warn').length).toBeGreaterThan(0)

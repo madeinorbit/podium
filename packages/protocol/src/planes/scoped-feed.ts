@@ -11,8 +11,8 @@ import { z } from 'zod'
  * member of the delete family (`evict`), and the `rescope` control frame. The
  * scoped-feed KERNEL is Phase 2 (POD-1077); the WIRE landing of these fields is
  * POD-308's cutover, and it lands them as their own frame family
- * (`../messages/feed.ts`) rather than by widening `metadataDelta` — see that
- * file's header for why the pre-cutover frame could not carry them.
+ * (`../messages/feed.ts`) rather than by widening the v1 `metadataDelta` (since
+ * removed) — see that file's header for why it could not carry them.
  */
 
 /**

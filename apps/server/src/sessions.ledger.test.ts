@@ -36,8 +36,8 @@ type ProjectionEvent = {
  * Session writes on the write-seam Ledger (#256): persist()
  * commits the row write and the declared SessionMeta change atomically;
  * kill commits the remove with the row tombstone; boot reconciles; and every
- * appended batch reaches delta clients through the funnel's ONE ordered
- * metadataDelta pipe. Registry-level tests pin the production wiring.
+ * appended batch reaches delta clients as ordered `feedDelta` frames from the
+ * log tail. Registry-level tests pin the production wiring.
  */
 describe('session writes on the write-seam Ledger (#256)', () => {
   const registries: SessionRegistry[] = []
@@ -152,7 +152,6 @@ describe('session writes on the write-seam Ledger (#256)', () => {
 
   const batches = (inbox: ServerMessage[]): { seq: number; changes: MetadataChange[] }[] =>
     inbox.flatMap((m) => {
-      if (m.type === 'metadataDelta') return [m]
       if (m.type !== 'feedDelta') return []
       return [
         {

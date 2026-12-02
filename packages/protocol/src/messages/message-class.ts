@@ -45,13 +45,6 @@ export type MessageSyncClass = (typeof MESSAGE_SYNC_CLASSES)[number]
 
 /** Server→client. Entity frames may ONLY be produced by the write funnel. */
 export const SERVER_PLANE_CLASS = {
-  // WIRE v1 (pre-cutover) oplog batch. Still classified because the frame still
-  // EXISTS — but after POD-308 nothing in the server produces it except the
-  // legacy v1 edge adapter, and it leaves with that adapter. Its covered range
-  // (`fromExclusive`) is OPTIONAL, which is why it could not become the scoped
-  // feed's frame: see `./feed.ts`.
-  metadataDelta: 'control.entity',
-
   // WIRE v2 (POD-308) — the scoped feed on the wire. All of them are
   // control.entity and none may ever be stream: a lost rescope or a lost
   // watermark is a permanent invisible gap, which is the failure ADR 2 D2

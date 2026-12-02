@@ -117,7 +117,7 @@ Rules (enforced from day one — the only early cost):
 
 Bespoke, defined in `@podium/protocol` (zod), building on plumbing that already exists: the single write funnel in the server store, the WS broadcast fan-out, and the proven `seq`/`sinceSeq` cursor-replay pattern from the PTY stream.
 
-- **Oplog (read path)** — every metadata write appends a change row with a server-assigned sequence number. Clients hold a cursor; catch-up is a `changesSince(cursor)` pull, live updates are `metadataDelta` WS pushes. Compaction past a cursor → full resync. Spec: `docs/spec/oplog-read-path.md`.
+- **Oplog (read path)** — every metadata write appends a change row with a server-assigned sequence number. Clients hold a cursor; catch-up is a `changesSince(cursor)` pull, live updates are `feedDelta` WS pushes, framed by each server process from its tail of the log (POD-7288). Compaction past a cursor → full resync. Spec: `docs/spec/oplog-read-path.md`.
 - **Outbox (write path)** — client/node-local ordered mutation queue with **client-generated idempotency IDs** (adopted protocol-wide from day one; retrofitting is painful). Applied optimistically, drained upstream on (re)connect. Reused three times: mobile→server, node→hub, and queued messages to offline daemons (the server holds the queue and delivers when the daemon dials back in).
 - **Conflicts (hub-arbitrated)** — *writer authority* for daemon-observed rows (session state has exactly one legitimate writer; a stale node can never clobber it); per-field last-writer-wins on event time for user-authored rows (issues, drafts, pins, snoozes, tab orders). Low contention by construction; no CRDTs.
 

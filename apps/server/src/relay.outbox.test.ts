@@ -831,7 +831,6 @@ describe('queueText (durable outbox sends)', () => {
       )
       .toBe(true)
     const changes = inbox.slice(before).flatMap((message) => {
-      if (message.type === 'metadataDelta') return message.changes
       if (message.type !== 'feedDelta') return []
       return message.changes
         .filter((change) => change.op !== 'evict')

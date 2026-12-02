@@ -6,7 +6,7 @@
  *
  * These two are here because the codebase's OWN replicated-entity taxonomy
  * names them in `MetadataEntityKind` in protocol's `messages/sync.ts`.
- * Anything that rides a `metadataDelta` is an entity.
+ * Anything that rides a `feedDelta` is an entity.
  *
  * ---------------------------------------------------------------------------
  * NOTES FOR THE ISSUES BEHIND THIS ONE (docs/multi-user-readiness.md, human

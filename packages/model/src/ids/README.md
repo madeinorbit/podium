@@ -176,7 +176,7 @@ never accept a kind the constructor cannot build.
 It is a **type, not a schema**, and never crosses the wire: `@podium/protocol`'s
 `MetadataEntityKind` is the wire enum, and a second zod enum of entity kinds here would be exactly
 the drift Phase 1 exists to delete. This union is a superset of that enum's five members (a key
-may name an artifact; a `metadataDelta` may not).
+may name an artifact; a `feedDelta` row may not).
 
 ### `(UserId, EntityId)` — the per-user state key
 

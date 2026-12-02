@@ -2029,7 +2029,6 @@ export class SocketHub {
       }
       this.connections.get(msg.sessionId)?._outcome(msg.outcome)
     },
-    metadataDelta: () => {},
     // ---- wire v2 (POD-308 built it, POD-376 consumes it) ----
     // WHICH WIRE THIS HUB SPEAKS IS PER CONNECTION, not per build. Without a
     // `feed` sink the hub sends no `wireVersion`, the server serves it through
@@ -2042,8 +2041,8 @@ export class SocketHub {
     // cursor bookkeeping, no gap detection, no heal — every one of those is the
     // kernel Replica's, and a transport that did any of them would be the second
     // place the ladder lives. Note in particular what is NOT done: this does not
-    // call `healMetadata()` on a suspect frame the way `metadataDelta` does. The
-    // v2 frame certifies its own range, so a gap is something the Replica sees in
+    // call `healMetadata()` on a suspect frame the way the removed v1 `metadataDelta`
+    // handler did. The v2 frame certifies its own range, so a gap is something the Replica sees in
     // `fromSeq` and resolves down its own ladder; healing from here would be the
     // transport deciding a rung. Parser quarantine counts are ignored here too.
     //

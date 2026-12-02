@@ -19,13 +19,9 @@ import {
   FeedResyncRequiredMessage,
 } from './feed'
 import { HeadlessActivityMessage } from './headless'
-import {
-  AttentionEventMessage,
-  HostMetricsChangedMessage,
-} from './host'
+import { AttentionEventMessage, HostMetricsChangedMessage } from './host'
 import { SetLogLevelMessage } from './logs'
 import { ServerRelocationMessage } from './server-transfer'
-import { MetadataDeltaMessage } from './sync'
 import {
   AgentExitMessage,
   AttachedMessage,
@@ -68,7 +64,6 @@ export const ServerMessage = z.discriminatedUnion('type', [
   AttentionEventMessage,
   TranscriptDeltaMessage,
   TurnPreviewMessage,
-  MetadataDeltaMessage,
   FeedDeltaMessage,
   FeedRescopeMessage,
   FeedResyncRequiredMessage,

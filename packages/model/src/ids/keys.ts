@@ -125,7 +125,7 @@ export const splitKeyParts = (sep: string, key: string, arity: number): string[]
  * zod enum of entity kinds in this package would be the drift class Phase 1
  * exists to delete. This union is a compile-time discriminator for key
  * construction, it never crosses the wire, and its members are a SUPERSET of
- * that enum's five (a key may name an artifact; a `metadataDelta` may not).
+ * that enum's five (a key may name an artifact; a `feedDelta` row may not).
  *
  * Adding a member means adding it in BOTH places below; {@link ENTITY_KINDS} is
  * the runtime half and `assertKindsMatch` makes a mismatch a compile error, so

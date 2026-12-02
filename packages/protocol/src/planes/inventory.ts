@@ -63,7 +63,7 @@ export const PRESENCE_ROOM_SERVER_PLANE_CLASS = {
  * Multi-user control-plane frames (Amendment 1 D16.3). `rescope` is a new frame
  * and is control · entity — it changes which durable rows a replica may hold and
  * must be ordered against the feed. A WATERMARK gains no row: ADR 2
- * Amendment 1 D13 makes it the existing `metadataDelta` frame with a covered
+ * Amendment 1 D13 makes it an entity frame (`feedDelta`) with a covered
  * range and an empty change list. `evict` gains no row either: it is a new value
  * in the change-op enum, not a frame.
  */

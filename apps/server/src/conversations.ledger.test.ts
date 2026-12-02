@@ -151,7 +151,6 @@ describe('conversation writes on the write-seam Ledger (#257)', () => {
   const deltaConversationChanges = (inbox: ServerMessage[]): MetadataChange[] =>
     inbox
       .flatMap((message) => {
-        if (message.type === 'metadataDelta') return message.changes
         if (message.type !== 'feedDelta') return []
         return message.changes
           .filter((change) => change.op !== 'evict')
@@ -337,7 +336,7 @@ describe('conversation writes on the write-seam Ledger (#257)', () => {
     const value = (changes[0] as { value?: ConversationRecordWire }).value
     expect(value?.name).toBe('My run')
     expect(value?.summary).toBe('sum')
-    // …and live on BOTH planes: the delta client got the metadataDelta…
+    // …and live on BOTH planes: the delta client got the feedDelta…
     // Capture completion does not await the serving edge's async feed framing.
     // Observe both clients receiving the committed row, not a timer duration.
     await expect
@@ -419,7 +418,7 @@ describe('conversation writes on the write-seam Ledger (#257)', () => {
       .poll(() => deltaConversationChanges(delta.inbox).some((change) => change.id === 'c1'))
       .toBe(true)
     // Diagnostics unchanged + a conversation change → cap clients get ONLY the
-    // metadataDelta (no snapshot re-send), and deltas carry no diagnostics.
+    // feedDelta (no snapshot re-send), and deltas carry no diagnostics.
     const before = delta.inbox.length
     await push(registry, [conv('c1', { title: 't2' })], {
       diagnostics: [{ severity: 'warning', message: 'scan hiccup' }],
