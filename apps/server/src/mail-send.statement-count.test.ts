@@ -469,7 +469,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       expect(families, detail).toEqual({
         // POD-7558: unchanged (member read +1, queued input via principalFor -1).
         // POD-7597 (bd9965a2a4): no active-admin read on a session read: 87 -> 86.
-        statement: 86 + activityScans + 2 * activityWrites,
+        // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 86 -> 84.
+        statement: 84 + activityScans + 2 * activityWrites,
         begin: 10 + activityWrites,
         commit: 10 + activityWrites,
         savepoint: 8,
