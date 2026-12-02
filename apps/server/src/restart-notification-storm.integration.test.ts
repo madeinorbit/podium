@@ -330,7 +330,8 @@ describe('isolated restart notification-storm acceptance', () => {
         }
         // The new observer folds the frozen history again under the new generation; the
         // daemon's own checkpoint refuses it as a duplicate. A daemon whose last state report
-        // was not confirmed before the link dropped sends it again: an equal state.
+        // was not confirmed before the link dropped sends it again: the state it holds, which
+        // after the live turn below is no longer the frozen one.
         observer.advance(generation)
         const held = observer.checkpoint()
         if (kind === 'server-only' && held) {
@@ -355,7 +356,7 @@ describe('isolated restart notification-storm acceptance', () => {
           type: 'sessionAgentState',
           deliveryId: `${provider}:resent-${kind}-${generation}`,
           sessionId: childId,
-          state: frozen(generation).state,
+          state: held?.turnState ?? frozen(generation).state,
         })
       }
 
