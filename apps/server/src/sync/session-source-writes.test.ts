@@ -216,7 +216,8 @@ describe('session source writes compare before they write', () => {
     }
     expect(builds).not.toHaveBeenCalled()
     expect(await f.changes(cursor)).toEqual([])
-    // The turn ends: the record's state moves, and is logged once.
+    // The turn ends in the checkpoint. The record reads the agent state from the session row
+    // alone, which the daemon's report writes (POD-7682), so it is not built for this either.
     cursor = await f.ledger.cursor()
     checkpoint.turnState = {
       phase: 'idle',
@@ -226,10 +227,8 @@ describe('session source writes compare before they write', () => {
     }
     checkpoint.acceptedAt = at(9_000)
     await save()
-    expect(builds).toHaveBeenCalled()
-    const ended = await f.changes(cursor)
-    expect(ended).toHaveLength(1)
-    expect(ended[0]?.value).toMatchObject({ agentState: { phase: 'idle' } })
+    expect(builds).not.toHaveBeenCalled()
+    expect(await f.changes(cursor)).toEqual([])
   })
 })
 
