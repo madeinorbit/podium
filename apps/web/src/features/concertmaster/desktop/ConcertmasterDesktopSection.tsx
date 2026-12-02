@@ -247,8 +247,11 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
 
   const point = useCallback(
     (event: { clientX: number; clientY: number }) => {
-      const rect = surfaceRef.current?.getBoundingClientRect()
-      return rect ? screenPoint(rect, event.clientX, event.clientY, size) : undefined
+      const surface = surfaceRef.current
+      if (!surface) return undefined
+      const rect = surface.getBoundingClientRect()
+      return screenPoint({ left: rect.left + surface.clientLeft, top: rect.top + surface.clientTop,
+        width: surface.clientWidth, height: surface.clientHeight }, event.clientX, event.clientY, size)
     },
     [size],
   )
@@ -449,7 +452,8 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
         }`}
         style={{
           aspectRatio: `${size.width} / ${size.height}`,
-          width: actualSize ? size.width : '100%',
+          width: actualSize ? size.width + 2 : '100%',
+          height: actualSize ? size.height + 2 : undefined,
           touchAction: takenOver ? 'none' : 'auto',
         }}
         onPointerMove={onPointerMove}

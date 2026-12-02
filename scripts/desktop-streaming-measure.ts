@@ -513,6 +513,7 @@ try {
   let touchScrollVerified: boolean | undefined
   let standardFallbackVerified: boolean | undefined
   let detailPanVerified: boolean | undefined
+  let detailScaleVerified: boolean | undefined
   if (viewerUi && phone) {
     const cdp = await page.context().newCDPSession(page)
     const gesture = async (dx: number, dy: number) => {
@@ -542,6 +543,14 @@ try {
     await sourcePage.waitForFunction('window.sourceWheel > 0')
     touchScrollVerified = true
     await page.getByRole('button', { name: '100%', exact: true }).click()
+    await page.waitForTimeout(500)
+    detailScaleVerified = await page.evaluate(() => {
+      const frame = document.querySelector('iframe')
+      const canvas = frame?.contentDocument?.querySelector('#videoCanvas')
+      const rect = canvas?.getBoundingClientRect()
+      return !!rect && Math.abs(rect.width - 1280) < 2 && Math.abs(rect.height - 800) < 2
+    })
+    if (!detailScaleVerified) throw new Error('100% video does not fill the native desktop pixel geometry')
     await gesture(-60, 0)
     detailPanVerified = await page
       .getByTestId('concertmaster-desktop-viewport')
@@ -676,6 +685,7 @@ try {
     phoneTextVerified: phone || undefined,
     touchScrollVerified,
     detailPanVerified,
+    detailScaleVerified,
     standardFallbackVerified,
     producerMbitS: (motion.producerBytes * 8) / seconds / 1e6,
     viewerMbitS: (motion.viewerBytes * 8) / seconds / 1e6,
