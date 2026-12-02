@@ -350,7 +350,11 @@ try {
   })
   if (mode === 'video') await page.addInitScript(videoProbe)
   const authorizePage = async (target: typeof page, url: string) => {
-    await target.context().addCookies([{ name: 'desktop-measure-person', value: 'fixture', url: new URL('/', url).href }])
+    await target
+      .context()
+      .addCookies([
+        { name: 'desktop-measure-person', value: 'fixture', url: new URL('/', url).href },
+      ])
   }
   const decoderFrame = () => {
     const frame = page
