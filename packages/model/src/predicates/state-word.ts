@@ -54,6 +54,8 @@ export interface SessionWordFacts {
   readonly spawnFailure?: string | null
   readonly stopReason?: string | null
   readonly offer?: unknown
+  /** A Concertmaster's open ask (POD-7536): Needs you. */
+  readonly concertmasterAskedAt?: string | null
   readonly agentState?: {
     readonly phase?: string | null
     readonly idle?: { readonly kind?: IdleVerdict['kind'] | null } | null

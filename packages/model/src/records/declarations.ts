@@ -212,6 +212,7 @@ const session = defineRecord({
     'viaHub',
     'upstreamStale',
     'queuedMessageCount',
+    'concertmasterAskedAt',
   ],
   links: {
     issueId: { to: 'issueProjection', why: 'The issue the session works on.' },

@@ -59,6 +59,8 @@ export interface SeatSessionFacts {
   readonly stopReason?: string | null
   readonly stoppedAt?: string | null
   readonly offer?: unknown
+  /** When a Concertmaster's oldest open ask was opened (POD-7536); absent = none open. */
+  readonly concertmasterAskedAt?: string | null
   readonly agentState?: {
     readonly phase?: string | null
     readonly since?: string | null
@@ -85,7 +87,8 @@ export interface SeatAttention {
    * AskUserQuestion or a trust dialog), or an open pending interaction row
    * (the same asks as the server stores them; they outlive the process). The
    * modal owns the session's terminal, so a coordinator's mail cannot answer
-   * it.
+   * it. Also a Concertmaster's open ask (POD-7536): its person answers it in
+   * the curated chat, and it outlives the process as an offer does.
    */
   readonly humanOnly: boolean
   /**
@@ -142,7 +145,10 @@ export function seatAttention(session: SeatSessionFacts, pendingInteractions = 0
   const phase = session.agentState?.phase
   return {
     error: sessionErrorFact(session),
-    humanOnly: pendingInteractions > 0 || (alive && phase === 'needs_user'),
+    humanOnly:
+      pendingInteractions > 0 ||
+      (alive && phase === 'needs_user') ||
+      Boolean(session.concertmasterAskedAt),
     ask:
       Boolean(session.offer) ||
       (alive &&
@@ -241,6 +247,7 @@ export function coordinatedSeat(
           error ? (alive ? stateSince : (ms(session.stoppedAt) ?? stateSince)) : null,
           attention.humanOnly && alive && state?.phase === 'needs_user' ? stateSince : null,
           interactions.count > 0 ? interactions.since : null,
+          ms(session.concertmasterAskedAt),
           !delegate && attention.ask
             ? session.offer
               ? (ms((session.offer as { createdAt?: string }).createdAt) ?? stateSince)

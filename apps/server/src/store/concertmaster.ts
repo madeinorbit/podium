@@ -199,6 +199,42 @@ const askOfNumber = prepared((db, t) =>
     .prepare(),
 )
 
+/**
+ * When the oldest still-open ask of each of a set of sessions was opened: the
+ * session record's `concertmasterAskedAt` (POD-7536). One statement per
+ * chunk of ids, sought by `idx_concertmaster_entries_session`.
+ */
+const openAskSinceOfIds = preparedFamily((db, t, size: number) =>
+  db
+    .select({
+      sessionId: t.concertmasterEntries.sessionId,
+      since: sql<string>`min(${t.concertmasterEntries.createdAt})`.as('since'),
+    })
+    .from(t.concertmasterEntries)
+    .where(
+      inWorkspace(
+        t.concertmasterEntries,
+        inListOf(t.concertmasterEntries.sessionId, size, 'ids'),
+        eq(t.concertmasterEntries.status, 'open'),
+      ),
+    )
+    .groupBy(t.concertmasterEntries.sessionId)
+    .prepare(),
+)
+
+/** One session's newest `say` (never an ack): what a turn's result notice names. */
+const latestSayOfSession = prepared((db, t) =>
+  db
+    .select(ENTRY_COLUMNS(t))
+    .from(t.concertmasterEntries)
+    .where(
+      inWorkspace(t.concertmasterEntries, sessionIs(t), eq(t.concertmasterEntries.kind, 'say')),
+    )
+    .orderBy(desc(t.concertmasterEntries.id))
+    .limit(1)
+    .prepare(),
+)
+
 const entryOfId = prepared((db, t) =>
   db
     .select(ENTRY_COLUMNS(t))
@@ -394,6 +430,31 @@ export class ConcertmasterRepository {
   async tail(sessionId: SessionId, limit: number): Promise<ConcertmasterEntryRow[]> {
     const newestFirst = await newestOfSession(this.db).all({ sessionId, limit: bounded(limit) })
     return newestFirst.reverse().map(rowOf)
+  }
+
+  /**
+   * When the oldest open ask of each session among `sessionIds` was opened;
+   * a session with no open ask has no entry. One statement per 500 ids.
+   */
+  async openAskSince(sessionIds: readonly SessionId[]): Promise<Map<SessionId, string>> {
+    const out = new Map<SessionId, string>()
+    const unique = [...new Set(sessionIds)]
+    for (let at = 0; at < unique.length; at += 500) {
+      const chunk = unique.slice(at, at + 500)
+      const size = inListSize(chunk.length)
+      for (const row of await openAskSinceOfIds(this.db, size).all(
+        inListValues(chunk, size, 'ids'),
+      )) {
+        if (row.since) out.set(row.sessionId, row.since)
+      }
+    }
+    return out
+  }
+
+  /** The session's newest `say`, or undefined when it has sent none. */
+  async latestSay(sessionId: SessionId): Promise<ConcertmasterEntryRow | undefined> {
+    const stored = await latestSayOfSession(this.db).get({ sessionId })
+    return stored === undefined ? undefined : rowOf(stored)
   }
 
   async addSay(say: NewConcertmasterSay): Promise<ConcertmasterEntryRow> {

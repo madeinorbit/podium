@@ -2798,6 +2798,7 @@ type Output_credentials_login = Pick<{
     archived: boolean;
     attachKinds?: ("client" | "engine")[] | undefined;
     concertmaster?: boolean | undefined;
+    concertmasterAskedAt?: string | undefined;
     configureFields?: string[] | undefined;
     conversationPodiumId?: (string & z.BRAND<"ConversationId">) | undefined;
     createdAt: string;
@@ -3028,6 +3029,7 @@ type Output_credentials_login = Pick<{
     archived: boolean;
     attachKinds?: ("client" | "engine")[] | undefined;
     concertmaster?: boolean | undefined;
+    concertmasterAskedAt?: string | undefined;
     configureFields?: string[] | undefined;
     conversationPodiumId?: (string & z.BRAND<"ConversationId">) | undefined;
     createdAt: string;
@@ -5173,6 +5175,7 @@ type Output_issues_get = (null) | ({
         archived: boolean;
         attachKinds?: ("client" | "engine")[] | undefined;
         concertmaster?: boolean | undefined;
+        concertmasterAskedAt?: string | undefined;
         configureFields?: string[] | undefined;
         conversationPodiumId?: (string & z.BRAND<"ConversationId">) | undefined;
         createdAt: string;

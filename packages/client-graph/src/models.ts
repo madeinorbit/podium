@@ -52,6 +52,7 @@ import {
   resolveFeatureStates,
 } from '@podium/protocol'
 import { type PodiumSettings, resolveRole } from '@podium/runtime'
+import { featureEnabled } from './instance-preferences'
 import { here, isGone, type Lookup, omitGone } from './lookup'
 import type { MessageModel, PendingInteractionModel } from './message-models'
 import { ReadObservation } from './read-observation'
@@ -1404,10 +1405,23 @@ export class SessionModel extends EntityModel {
     'machineId',
     'status',
     'messageDraft',
+    'concertmasterAskedAt',
   ])
 
   constructor(id: string, host: ModelHost) {
     super('session', id, host)
+  }
+
+  /**
+   * When this Concertmaster's oldest open ask was opened (POD-7536), and only
+   * while the `concertmaster` feature is on: the attention rules read it as
+   * the session waiting for its person, so with the feature off an ask nobody
+   * can see raises nothing.
+   */
+  @lazy get concertmasterAskedAt(): string | undefined {
+    const at = this.storedField('concertmasterAskedAt')
+    if (typeof at !== 'string' || at === '') return undefined
+    return featureEnabled(this.host, 'concertmaster') ? at : undefined
   }
 
   /** A failed launch on the person's too-old binary can explicitly install Podium's side. */
@@ -1887,7 +1901,8 @@ export class SessionModel extends EntityModel {
   get waitingTimer(): NonNullable<SidebarSessionFacts['waitingOpen']> {
     return {
       stateSince: this.stateSinceMs,
-      sinceMs: Date.parse(this.offer?.createdAt ?? '') || this.stateSinceMs,
+      sinceMs:
+        Date.parse(this.concertmasterAskedAt ?? this.offer?.createdAt ?? '') || this.stateSinceMs,
     }
   }
 

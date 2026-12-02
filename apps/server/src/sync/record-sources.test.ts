@@ -723,7 +723,12 @@ describe('record sources (POD-6920)', () => {
           .filter(
             (text) =>
               !text.includes('"sync_capture__inboxNotice__') &&
-              !text.includes('"sync_capture__concertmasterEntry__'),
+              !text.includes('"sync_capture__concertmasterEntry__') &&
+              // The session's open asks (POD-7536), its last source.
+              !(
+                text.includes('"sync_capture__session__') &&
+                text.includes(' ON "concertmaster_entries" ')
+              ),
           )
           .map((text) =>
             withoutWorkspaceTerms(text)

@@ -30,6 +30,7 @@ export const SESSION_PANE_SCHEMA = {
       'status',
       'agentState',
       'offer',
+      'concertmasterAskedAt',
       'issueId',
       'cwd',
       'machineId',

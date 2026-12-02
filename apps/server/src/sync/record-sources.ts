@@ -60,6 +60,7 @@ import type { MetadataEntityKind } from '@podium/protocol'
 import type { CapturedRow } from '@podium/sync'
 import { type Column, getTableColumns, getTableName, type Table } from 'drizzle-orm'
 import {
+  concertmasterEntries,
   conversationSegments,
   conversations,
   deliveryReceipts,
@@ -1060,6 +1061,13 @@ export const RECORD_SOURCES: RecordSources = {
       for (const path of firstKeys(changes))
         for (const row of await reads.store.sessions.sessionsUnderPath(path)) out.push(row.id)
       return out
+    }),
+    // When a Concertmaster's oldest open ask was opened (POD-7536): an ask
+    // opened or settled. Rewording one, a say and a person's message change
+    // nothing the record carries. Last, so the sources above keep their numbers.
+    own(concertmasterEntries, [concertmasterEntries.sessionId], (key) => str(key[0]), {
+      reads: [concertmasterEntries.status, concertmasterEntries.createdAt],
+      rows: `{row}.${concertmasterEntries.kind.name} = 'ask' AND ${ofLiveSession(concertmasterEntries.sessionId)}`,
     }),
   ],
 }

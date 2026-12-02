@@ -29,6 +29,9 @@ export function attentionGroup(s: SessionView): AttentionGroup {
   // Offers are explicit requests for a human decision. Reading the transcript
   // clears unread, but it must not make the offer (or its issue row) look idle.
   if (s.offer) return 'needsYou'
+  // A Concertmaster's open ask (POD-7536) waits for its person whatever the
+  // agent does meanwhile, like a question the agent blocks on.
+  if (s.concertmasterAskedAt) return 'needsYou'
   const phase = s.agentState?.phase
   if (phase === 'needs_user' || phase === 'errored') return 'needsYou'
   if (phase === 'idle') {
