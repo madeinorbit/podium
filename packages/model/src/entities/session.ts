@@ -717,6 +717,10 @@ export const SessionMetaEntity = z.object({
    *  conversation's asks; absent = no open ask, or not a Concertmaster. A
    *  client reads it only while the `concertmaster` feature is on. */
   concertmasterAskedAt: z.string().optional(),
+  /** How many asks of this Concertmaster are open (POD-7705): what its
+   *  sidebar row counts ("2 things need you"). Derived from the same open
+   *  asks as `concertmasterAskedAt`, present exactly when it is. */
+  concertmasterAskCount: z.number().int().positive().optional(),
   /** Agent action offer. Session-scoped channel for an agent to
    *  suggest next actions the user can pick — a freeform message plus zero..N
    *  buttons, each carrying an agent-authored prompt injected as a normal turn

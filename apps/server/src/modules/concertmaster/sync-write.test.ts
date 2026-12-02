@@ -278,6 +278,9 @@ describe('the concertmaster commands on the entry point', () => {
     }
     const askedAt = async (o: Oracle, sessionId: SessionId) =>
       (await o.reg.modules.sessions.sessionById(sessionId))?.concertmasterAskedAt
+    // How many asks the record counts open (POD-7705): its sidebar row's words.
+    const askCount = async (o: Oracle, sessionId: SessionId) =>
+      (await o.reg.modules.sessions.sessionById(sessionId))?.concertmasterAskCount
 
     it('an open ask makes the session record wait for its person, until it is settled', async () => {
       const o = await makeOracle()
@@ -297,6 +300,7 @@ describe('the concertmaster commands on the entry point', () => {
       )
       const opened = await askedAt(o, sessionId)
       expect(opened).toBe(ask?.createdAt)
+      expect(await askCount(o, sessionId)).toBe(1)
       // The ask's own write republished the session record.
       const after = (await changeRows(o)).filter((row) => row.seq > before)
       expect(after.some((row) => row.entity === 'session' && row.entityId === sessionId)).toBe(true)
@@ -317,6 +321,7 @@ describe('the concertmaster commands on the entry point', () => {
         title: 'Rotate the key',
       })
       expect(await askedAt(o, sessionId)).toBe(opened)
+      expect(await askCount(o, sessionId)).toBe(2)
 
       // Settled, by the person and by the agent: the session stops waiting.
       appliedReply(
@@ -331,8 +336,10 @@ describe('the concertmaster commands on the entry point', () => {
       )
       // The to-do is still open.
       expect(await askedAt(o, sessionId)).toEqual(expect.any(String))
+      expect(await askCount(o, sessionId)).toBe(1)
       await agentSubmit(o, sessionId, 'concertmaster.retract', { number: 2 })
       expect(await askedAt(o, sessionId)).toBeUndefined()
+      expect(await askCount(o, sessionId)).toBeUndefined()
     })
 
     it('a turn that ends with a say notifies once; an ack, or no new say, notifies nothing', async () => {

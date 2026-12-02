@@ -108,6 +108,7 @@ export function WorkRowShell({
   onDoubleClick,
   editor,
   marks,
+  statusMark,
   titleHint,
   testId,
   deemphasized = false,
@@ -144,6 +145,9 @@ export function WorkRowShell({
   editor?: ReactNode
   /** Line-2 marks that ride before the status word (unsaved, fleet glyphs). */
   marks?: ReactNode
+  /** Replaces the tone's status mark (a Concertmaster's face, POD-7705); the
+   *  line keeps its layout. */
+  statusMark?: ReactNode
   /** Native hover tooltip on the row (issue ids, #21). */
   titleHint?: string
   testId: string
@@ -261,7 +265,7 @@ export function WorkRowShell({
               data-tone={tone}
             >
               {marks}
-              <RowStatusMark tone={tone} />
+              {statusMark ?? <RowStatusMark tone={tone} />}
               <span className="flex min-w-0 flex-1 items-center gap-[5px] overflow-hidden whitespace-nowrap">
                 <span
                   data-testid="row-status-phrase"

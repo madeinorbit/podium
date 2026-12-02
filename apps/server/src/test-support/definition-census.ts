@@ -190,8 +190,8 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/notices.ts:openOfIds', SIZES],
   // A Concertmaster's conversation (POD-7211): the entries a record build names, chunked at 500.
   ['apps/server/src/store/concertmaster.ts:entriesOfIds', SIZES],
-  // The session record's open-ask times (POD-7536).
-  ['apps/server/src/store/concertmaster.ts:openAskSinceOfIds', SIZES],
+  // The session record's open-ask time and count (POD-7536, POD-7705).
+  ['apps/server/src/store/concertmaster.ts:openAsksOfIds', SIZES],
   ['apps/server/src/store/grants.ts:grantsOfResourceKeys', ['1x1', '2x4', '4x512']],
   ['apps/server/src/store/shipping.ts:activeOrdersOfLane', SIZES],
   ['apps/server/src/store/grants.ts:audiencesOf', SIZES],

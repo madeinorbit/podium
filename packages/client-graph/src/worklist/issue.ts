@@ -26,7 +26,9 @@ import type { IssueModel, ModelHost } from '../models'
 import type { Worklist } from './view-model'
 import { AttentionFields } from './attention'
 import { issueDisplayRef } from '@podium/protocol'
-import { rowVoiceDetail, rowVoiceState, type RowVoiceInput } from './voice'
+import { type ConcertmasterVoice, concertmasterVoice, rowVoiceDetail, rowVoiceState, type RowVoiceInput } from './voice'
+import { concertmasterRowMurmur } from '@podium/client-core/values'
+import { isConcertmasterSession } from '../concertmaster'
 import { DEFER_NEXT_MESSAGE } from '@podium/model/browser'
 
 /** A formal child counts in its parent's closure when cold (its load is queued) or past `proposed`. */
@@ -78,6 +80,25 @@ export class WorklistIssue implements HeldIssue, RowView {
   }
   @lazy get statusWord() {
     return this.voiceState.word
+  }
+
+  // Concertmaster (POD-7705)
+
+  /** The row's own seat that is a Concertmaster (marked, the feature on), if any. */
+  @lazy get concertmasterSession(): import('../models').SessionModel | null {
+    for (const session of this.sessions) if (isConcertmasterSession(this.host, session)) return session
+    return null
+  }
+  /** A Concertmaster's row voice: its face for the dot, its murmur or its
+   *  open asks for the word. Null on every other row, which keeps its own. */
+  @lazy({ equals: compareStructural }) get concertmasterVoice(): ConcertmasterVoice | null {
+    const session = this.concertmasterSession
+    if (session === null) return null
+    return concertmasterVoice(this.voice, this.voiceInput(), {
+      asks: session.concertmasterAskCount,
+      murmur: concertmasterRowMurmur(session),
+      working: this.visibleWorking,
+    })
   }
   @lazy get statusTone() {
     return this.voiceState.tone

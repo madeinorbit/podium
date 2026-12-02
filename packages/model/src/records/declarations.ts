@@ -213,6 +213,7 @@ const session = defineRecord({
     'upstreamStale',
     'queuedMessageCount',
     'concertmasterAskedAt',
+    'concertmasterAskCount',
   ],
   links: {
     issueId: { to: 'issueProjection', why: 'The issue the session works on.' },

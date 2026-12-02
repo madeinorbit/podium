@@ -20,7 +20,7 @@
  */
 
 import type { MessageRecordAttachment, SessionId, UserId } from '@podium/model'
-import { asc, desc, eq, gt, isNotNull, sql } from 'drizzle-orm'
+import { asc, count, desc, eq, gt, isNotNull, sql } from 'drizzle-orm'
 import type { concertmasterEntries } from '../migrations/schema'
 import { captureWrite } from '../sync/capture-pg'
 import { type ChangeLogCommit, inChangeLogTransaction } from './change-log-commit'
@@ -61,6 +61,12 @@ export interface ConcertmasterEntryRow {
   readonly answer: string | null
   readonly settledAt: string | null
   readonly settledBy: string | null
+}
+
+/** A session's open asks: when the oldest was opened, and how many there are. */
+export interface OpenAsks {
+  readonly since: string
+  readonly count: number
 }
 
 /** Runs every write as one change-log commit (POD-6920). */
@@ -200,15 +206,17 @@ const askOfNumber = prepared((db, t) =>
 )
 
 /**
- * When the oldest still-open ask of each of a set of sessions was opened: the
- * session record's `concertmasterAskedAt` (POD-7536). One statement per
- * chunk of ids, sought by `idx_concertmaster_entries_session`.
+ * When the oldest still-open ask of each of a set of sessions was opened, and
+ * how many are open: the session record's `concertmasterAskedAt` (POD-7536)
+ * and `concertmasterAskCount` (POD-7705). One statement per chunk of ids,
+ * sought by `idx_concertmaster_entries_session`.
  */
-const openAskSinceOfIds = preparedFamily((db, t, size: number) =>
+const openAsksOfIds = preparedFamily((db, t, size: number) =>
   db
     .select({
       sessionId: t.concertmasterEntries.sessionId,
       since: sql<string>`min(${t.concertmasterEntries.createdAt})`.as('since'),
+      count: count().as('count'),
     })
     .from(t.concertmasterEntries)
     .where(
@@ -433,19 +441,19 @@ export class ConcertmasterRepository {
   }
 
   /**
-   * When the oldest open ask of each session among `sessionIds` was opened;
-   * a session with no open ask has no entry. One statement per 500 ids.
+   * The open asks of each session among `sessionIds`: when the oldest was
+   * opened and how many there are. A session with no open ask has no entry.
+   * One statement per 500 ids.
    */
-  async openAskSince(sessionIds: readonly SessionId[]): Promise<Map<SessionId, string>> {
-    const out = new Map<SessionId, string>()
+  async openAsks(sessionIds: readonly SessionId[]): Promise<Map<SessionId, OpenAsks>> {
+    const out = new Map<SessionId, OpenAsks>()
     const unique = [...new Set(sessionIds)]
     for (let at = 0; at < unique.length; at += 500) {
       const chunk = unique.slice(at, at + 500)
       const size = inListSize(chunk.length)
-      for (const row of await openAskSinceOfIds(this.db, size).all(
-        inListValues(chunk, size, 'ids'),
-      )) {
-        if (row.since) out.set(row.sessionId, row.since)
+      for (const row of await openAsksOfIds(this.db, size).all(inListValues(chunk, size, 'ids'))) {
+        if (row.since && row.count > 0)
+          out.set(row.sessionId, { since: row.since, count: row.count })
       }
     }
     return out

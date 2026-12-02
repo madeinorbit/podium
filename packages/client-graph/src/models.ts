@@ -1406,6 +1406,7 @@ export class SessionModel extends EntityModel {
     'status',
     'messageDraft',
     'concertmasterAskedAt',
+    'concertmasterAskCount',
   ])
 
   constructor(id: string, host: ModelHost) {
@@ -1422,6 +1423,17 @@ export class SessionModel extends EntityModel {
     const at = this.storedField('concertmasterAskedAt')
     if (typeof at !== 'string' || at === '') return undefined
     return featureEnabled(this.host, 'concertmaster') ? at : undefined
+  }
+
+  /**
+   * How many of this Concertmaster's asks are open (POD-7705), under the same
+   * feature gate as {@link concertmasterAskedAt}: 0 with the feature off or
+   * no ask open. Its sidebar row counts them ("2 things need you").
+   */
+  @lazy get concertmasterAskCount(): number {
+    const count = this.storedField('concertmasterAskCount')
+    if (typeof count !== 'number' || count <= 0) return 0
+    return featureEnabled(this.host, 'concertmaster') ? count : 0
   }
 
   /** A failed launch on the person's too-old binary can explicitly install Podium's side. */
