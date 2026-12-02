@@ -178,12 +178,18 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
   const { canvasRef, painted } = useFrameCanvas(videoUrl ? undefined : view.frame)
   const surfaceRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
+  const pointers = useRef(new Map<number, { clientX: number; clientY: number }>())
+  const gesture = useRef(false)
+  const wheelRemainder = useRef({ x: 0, y: 0 })
   const [actualSize, setActualSize] = useState(false)
   const phase = view.phase
   const state = view.state
   const takenOver = view.takenOver
   const inputAvailable = view.inputAvailable
   const mediaConnection = useCallback((live: boolean) => view.mediaConnection(live), [view])
+  useEffect(() => {
+    if (!inputAvailable) { pointers.current.clear(); gesture.current = false }
+  }, [inputAvailable])
   const size =
     view.frame ??
     (state?.width && state.height ? { width: state.width, height: state.height } : DEFAULT_SIZE)
@@ -208,7 +214,7 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
   }, [takenOver, expanded])
 
   useEffect(() => {
-    const release = () => view.releaseInputs()
+    const release = () => { pointers.current.clear(); gesture.current = false; view.releaseInputs() }
     const hidden = () => { if (document.hidden) release() }
     window.addEventListener('blur', release)
     document.addEventListener('visibilitychange', hidden)
@@ -236,8 +242,6 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
   )
   const send = useCallback((event: DesktopInputEvent) => view.input(event), [view])
   const lastMove = useRef(0)
-  const pointers = useRef(new Map<number, { clientX: number; clientY: number }>())
-  const gesture = useRef(false)
   const touchCenter = () => {
     const values = [...pointers.current.values()]
     return { clientX: values.reduce((n, p) => n + p.clientX, 0) / values.length,
@@ -255,9 +259,13 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
         viewportRef.current.scrollTop += dy
       } else {
         const at = point(after)
-        if (at && Math.abs(dx) + Math.abs(dy) >= 2) send({ type: 'wheel', ...at,
-          dx: Math.max(-3, Math.min(3, Math.round(dx / 12))),
-          dy: Math.max(-3, Math.min(3, Math.round(dy / 12))) })
+        wheelRemainder.current.x += dx
+        wheelRemainder.current.y += dy
+        const x = Math.max(-3, Math.min(3, Math.trunc(wheelRemainder.current.x / 12)))
+        const y = Math.max(-3, Math.min(3, Math.trunc(wheelRemainder.current.y / 12)))
+        wheelRemainder.current.x -= x * 12
+        wheelRemainder.current.y -= y * 12
+        if (at && (x || y)) send({ type: 'wheel', ...at, dx: x, dy: y })
       }
       return
     }
@@ -276,7 +284,7 @@ export const ConcertmasterDesktopBody = observer(function ConcertmasterDesktopBo
       surfaceRef.current?.focus({ preventScroll: true })
       event.currentTarget.setPointerCapture?.(event.pointerId)
       pointers.current.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY })
-      if (pointers.current.size > 1) { gesture.current = true; view.releaseInputs(); return }
+      if (pointers.current.size > 1) { gesture.current = true; wheelRemainder.current = { x: 0, y: 0 }; view.releaseInputs(); return }
     } else {
       pointers.current.delete(event.pointerId)
       if (gesture.current) { if (pointers.current.size === 0) gesture.current = false; return }

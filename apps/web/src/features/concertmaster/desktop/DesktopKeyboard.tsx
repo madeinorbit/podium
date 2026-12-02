@@ -26,7 +26,7 @@ export function DesktopKeyboard({
     if (field.current) field.current.value = ''
   }
   return (
-    <div className="flex flex-wrap items-center gap-1" data-testid="concertmaster-desktop-keyboard">
+    <div className="flex flex-wrap items-center gap-1 [@media(pointer:coarse)]:[&_button]:min-h-10" data-testid="concertmaster-desktop-keyboard">
       <Button size="xs" variant="outline" onClick={() => field.current?.focus()}>
         Keyboard
       </Button>
@@ -38,7 +38,7 @@ export function DesktopKeyboard({
       <textarea
         ref={field}
         aria-label="Type into the desktop"
-        className="sr-only"
+        className="sr-only text-base"
         value={text}
         autoCapitalize="off"
         autoCorrect="off"

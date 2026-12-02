@@ -10,7 +10,7 @@ import { DesktopView, FRAME_RETRY_MS, screenPoint } from './desktop-view'
 
 const LIVE = { state: 'live' as const, width: 1280, height: 800 }
 
-function world() {
+function world(videoEndpoint?: string) {
   let onState: ((state: TopicState<DesktopTopicPayload>) => void) | undefined
   const release = vi.fn()
   const hub = {
@@ -35,7 +35,7 @@ function world() {
     if (server.down) throw new Error('fetch failed')
     return server.picture
   })
-  const view = new DesktopView(hub as never, act, 's1', fetchFrame)
+  const view = new DesktopView(hub as never, act, 's1', fetchFrame, videoEndpoint)
   const push = (value: DesktopTopicPayload) =>
     onState?.({ status: 'value', value, position: { epoch: 'e', seq: 1 } })
   const lose = () => onState?.({ status: 'unknown', since: 1 })
@@ -47,6 +47,60 @@ const picture = (seq: number, png = `png-${seq}`): DesktopFramePicture => ({
   width: 1280,
   height: 800,
   png,
+})
+
+describe('DesktopView video and interrupted input', () => {
+  it('uses the media endpoint without fetching PNGs, with an explicit standard-stream fallback', async () => {
+    const { view, push, server, fetchFrame } = world('https://podium.test/stream/')
+    view.open()
+    server.picture = picture(1)
+    push({ ...LIVE, streaming: 'video', frame: { seq: 1, width: 1280, height: 800 } })
+    expect(view.videoUrl).toBe('https://podium.test/stream/')
+    expect(fetchFrame).not.toHaveBeenCalled()
+    view.useStandardStream()
+    await vi.waitFor(() => expect(view.frame?.seq).toBe(1))
+    expect(view.videoUrl).toBeUndefined()
+    view.retryVideo()
+    expect(view.videoUrl).toBe('https://podium.test/stream/')
+    expect(view.frame).toBeUndefined()
+    view.close()
+  })
+
+  it('blocks input until video is live and releases held keys after its in-flight batch', async () => {
+    const { view, push, act, answers } = world('https://podium.test/stream/')
+    view.open()
+    push({ ...LIVE, streaming: 'video', takenOver: true })
+    view.input({ type: 'key', key: 'Shift', down: true })
+    expect(act).not.toHaveBeenCalled()
+    view.mediaConnection(true)
+    view.input({ type: 'key', key: 'Shift', down: true })
+    view.input({ type: 'key', key: 'a', down: true })
+    view.mediaConnection(false)
+    expect(view.inputAvailable).toBe(false)
+    answers[0]?.({ ok: true, desktop: { ...LIVE, streaming: 'video', takenOver: true } })
+    await vi.waitFor(() => expect(act).toHaveBeenCalledTimes(2))
+    expect(act.mock.calls[1]?.[0]).toEqual({ kind: 'release-input' })
+    answers[1]?.({ ok: true, desktop: { ...LIVE, streaming: 'video', takenOver: true } })
+    view.mediaConnection(true)
+    await Promise.resolve()
+    expect(act).toHaveBeenCalledTimes(2)
+    view.close()
+  })
+
+  it('discards unsent input across control-connection loss instead of replaying it on return', async () => {
+    const { view, push, lose, act, answers } = world()
+    view.open()
+    push({ ...LIVE, takenOver: true })
+    view.input({ type: 'move', x: 1, y: 1 })
+    view.input({ type: 'button', x: 10, y: 10, button: 1, down: true })
+    lose()
+    answers[0]?.({ ok: true, desktop: { ...LIVE, takenOver: true } })
+    await Promise.resolve()
+    push({ ...LIVE, takenOver: true })
+    await Promise.resolve()
+    expect(act).toHaveBeenCalledTimes(1)
+    view.close()
+  })
 })
 
 describe('DesktopView', () => {
