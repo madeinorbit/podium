@@ -78,9 +78,12 @@ export class DesktopView {
   @observable accessor reconnecting = false
   /** The screen is shown in the large overlay. Only while live. */
   @observable accessor enlarged = false
+  @observable accessor videoLive = false
+  @observable accessor standardStream = false
   private release?: () => void
   private readonly queue: DesktopInputEvent[] = []
   private sending = false
+  private releasePending = false
   /** The newest picture the topic named. */
   private wanted: DesktopFrameInfo | undefined
   private fetching = false
@@ -93,6 +96,7 @@ export class DesktopView {
     private readonly act: DesktopAct,
     readonly sessionId: string,
     private readonly fetchFrame: DesktopFetchFrame = async () => null,
+    private readonly videoEndpoint?: string,
   ) {}
 
   get phase(): DesktopPhase {
@@ -101,6 +105,33 @@ export class DesktopView {
 
   get takenOver(): boolean {
     return this.state?.takenOver === true
+  }
+
+  get videoUrl(): string | undefined {
+    return this.state?.streaming === 'video' && !this.standardStream ? this.videoEndpoint : undefined
+  }
+
+  get inputAvailable(): boolean {
+    return this.takenOver && this.phase === 'live' && !this.reconnecting && (!this.videoUrl || this.videoLive)
+  }
+
+  @action mediaConnection(live: boolean): void {
+    this.videoLive = live
+    if (!live) this.releaseInputs()
+  }
+
+  @action useStandardStream(): void {
+    this.releaseInputs()
+    this.standardStream = true
+    this.videoLive = false
+    void this.pull()
+  }
+
+  @action retryVideo(): void {
+    this.releaseInputs()
+    this.standardStream = false
+    this.frame = undefined
+    this.videoLive = false
   }
 
   open(): void {
@@ -112,6 +143,7 @@ export class DesktopView {
   }
 
   close(): void {
+    this.releaseInputs()
     this.release?.()
     this.release = undefined
     this.opening += 1
@@ -125,6 +157,7 @@ export class DesktopView {
     if (state.status === 'unknown') {
       // The connection was declared lost: what is shown may be stale.
       if (this.state) this.reconnecting = true
+      this.queue.length = 0
       return
     }
     if (state.status !== 'value') {
@@ -139,11 +172,13 @@ export class DesktopView {
     if (!this.fetchFailed()) this.reconnecting = false
     if (!isNewerState(this.state, desktop)) return
     this.state = desktop
+    if (!this.takenOver) this.queue.length = 0
     if (desktop.state !== 'live' || !frame) {
       if (desktop.state !== 'live') this.clearPicture()
       return
     }
     this.wanted = frame
+    if (this.videoUrl) return
     if (this.frame?.seq === frame.seq) {
       if (frame.cursor && !sameCursor(frame.cursor, this.frame.cursor)) {
         this.frame = { ...this.frame, cursor: frame.cursor }
@@ -158,6 +193,8 @@ export class DesktopView {
     this.frame = undefined
     this.wanted = undefined
     this.enlarged = false
+    this.videoLive = false
+    this.queue.length = 0
   }
 
   /** The person's Enlarge, Shrink, Escape or "Bring it back here". */
@@ -174,11 +211,11 @@ export class DesktopView {
    * Numbers are compared for equality only: they start again with a new daemon.
    */
   private async pull(): Promise<void> {
-    if (this.fetching || this.retryTimer !== undefined) return
+    if (this.videoUrl || this.fetching || this.retryTimer !== undefined) return
     const opening = this.opening
     this.fetching = true
     try {
-      while (this.opening === opening && this.wanted && this.wanted.seq !== this.frame?.seq) {
+      while (!this.videoUrl && this.opening === opening && this.wanted && this.wanted.seq !== this.frame?.seq) {
         const asked = this.wanted.seq
         const picture = await this.fetchFrame()
         if (this.opening !== opening) return
@@ -197,7 +234,7 @@ export class DesktopView {
   }
 
   @action private show(picture: DesktopFramePicture): void {
-    if (this.state?.state !== 'live') return
+    if (this.state?.state !== 'live' || this.videoUrl) return
     const cursor = this.wanted?.seq === picture.seq ? this.wanted.cursor : picture.cursor
     this.frame = { ...picture, ...(cursor ? { cursor } : {}) }
   }
@@ -222,6 +259,7 @@ export class DesktopView {
     this.busy = undefined
     if (result && isNewerState(this.state, result.desktop)) {
       this.state = result.desktop
+      if (!this.takenOver) this.queue.length = 0
       if (result.desktop.state !== 'live') this.clearPicture()
     }
     this.error = error ?? (result && !result.ok ? result.error : undefined)
@@ -253,12 +291,28 @@ export class DesktopView {
     this.busy = kind
     this.error = undefined
     // Hand back closes the large view at once, whatever the machine answers.
+    if (kind === 'handback' || kind === 'stop') {
+      this.queue.length = 0
+      this.releasePending = false
+    }
     if (kind === 'handback') this.enlarged = false
+  }
+
+  /** Clear unsent input and release held keys/buttons after the current batch. */
+  releaseInputs(): void {
+    this.queue.length = 0
+    if (!this.takenOver || !this.release) return
+    this.releasePending = true
+    void this.flush()
   }
 
   /** The person's input while they have taken over. */
   input(event: DesktopInputEvent): void {
-    if (!this.takenOver) return
+    if (!this.inputAvailable || this.busy === 'handback' || this.busy === 'stop') return
+    if (this.queue.length >= 192) {
+      this.releaseInputs()
+      return
+    }
     const last = this.queue[this.queue.length - 1]
     if (event.type === 'move' && last?.type === 'move') this.queue[this.queue.length - 1] = event
     else this.queue.push(event)
@@ -269,7 +323,13 @@ export class DesktopView {
     if (this.sending) return
     this.sending = true
     try {
-      while (this.queue.length > 0 && this.release) {
+      while ((this.queue.length > 0 || this.releasePending) && this.release) {
+        if (this.releasePending) {
+          this.releasePending = false
+          try { await this.act({ kind: 'release-input' }) } catch { /* the daemon also releases on disconnect */ }
+          continue
+        }
+        if (!this.inputAvailable) { this.queue.length = 0; break }
         const events = this.queue.splice(0, BATCH_MAX)
         try {
           const result = await this.act({ kind: 'input', events })
