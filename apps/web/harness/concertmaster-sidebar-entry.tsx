@@ -7,6 +7,7 @@
 // /harness/concertmaster-sidebar.html?theme=light|dark
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
+import { RuntimeProvider } from '@podium/client-core/react'
 import { seedInstancePreferences } from '@podium/client-graph/instance-preferences-fixture'
 import { MobxPool } from '@podium/client-graph/pool'
 import { worklistView } from '@podium/client-graph/worklist/view-model'
@@ -163,13 +164,17 @@ function States(): JSX.Element {
   )
 }
 
+// The row's not-saved mark asks the runtime for its pool; with none attached
+// it draws nothing, as on a row with no write in flight.
+const runtime = {} as never
+
 createRoot(document.getElementById('root') as HTMLElement).render(
-  <>
+  <RuntimeProvider runtime={runtime}>
     <style>
       {'html, body, #root { height: 100%; margin: 0; } body { background: var(--background); }'}
     </style>
     <main data-testid="scene" className="flex" style={{ width: 306 }}>
       <States />
     </main>
-  </>,
+  </RuntimeProvider>,
 )
