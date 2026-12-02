@@ -219,6 +219,12 @@ export function createBunSqliteDriver(options: BunDriverOptions): StoreDriver<Qu
           cacheFor(options.database),
         )
       }
+      // A background writer keeps its gap here, before the lease's first statement: the
+      // statements themselves run synchronously (`beginImmediate`).
+      if (lane !== 'read') {
+        const waiting = writer.pause()
+        if (waiting !== undefined) await waiting
+      }
       writer.checkForeignCommit()
       const exclusive = lane === 'exclusive'
       if (exclusive) options.database.exec(`PRAGMA busy_timeout = ${EXCLUSIVE_BUSY_TIMEOUT_MS}`)
@@ -273,8 +279,11 @@ function writerLimits(writer: SqliteWriterOptions): DriverLimits {
 interface WriterState {
   checkForeignCommit(): void
   readonly insideLock?: () => void
-  /** A background writer: wait out the gap since its last write transaction ended. */
-  pause(): Promise<void>
+  /**
+   * A background writer: wait out the gap since its last write transaction ended. Undefined
+   * when there is nothing to wait for, so a caller with no gap to keep never awaits.
+   */
+  pause(): Promise<void> | undefined
   /** A write transaction (or an implicit one) ended now. */
   ended(): void
 }
@@ -287,10 +296,11 @@ function writerState(options: BunDriverOptions): WriterState {
   return {
     checkForeignCommit: writer.checkForeignCommit,
     ...(writer.insideLock === undefined ? {} : { insideLock: writer.insideLock }),
-    async pause() {
-      if (gap <= 0) return
+    pause() {
+      if (gap <= 0) return undefined
       const left = endedAt + gap - performance.now()
-      if (left > 0) await new Promise((resolve) => setTimeout(resolve, Math.ceil(left)))
+      if (left <= 0) return undefined
+      return new Promise<void>((resolve) => setTimeout(resolve, Math.ceil(left)))
     },
     ended() {
       if (gap > 0) endedAt = performance.now()
@@ -357,13 +367,16 @@ function session(
   }
   /**
    * Take the write lock: `BEGIN IMMEDIATE`. On a writer connection a held lock fails at
-   * once (busy, retried above the transaction by the scheduler), and a background writer
-   * first waits out its gap ({@link SqliteWriterOptions}). Once the lock is held, no other
-   * connection can commit until it is released, so this is where a foreign commit is seen
-   * for the whole transaction.
+   * once (busy, retried above the transaction by the scheduler). Once the lock is held, no
+   * other connection can commit until it is released, so this is where a foreign commit is
+   * seen for the whole transaction.
+   *
+   * SYNCHRONOUS ON PURPOSE. The statement probe counts a statement by the synchronous body
+   * of `execute` and `executeBatch` (`statement-probe.ts`), so the lock and the statements
+   * it guards run with no await before them. A background writer's gap is waited out
+   * before that: when its lease opens, and in `begin`.
    */
-  const beginImmediate = async () => {
-    await writer?.pause()
+  const beginImmediate = (): void => {
     db.exec('BEGIN IMMEDIATE')
     try {
       writer?.checkForeignCommit()
@@ -408,7 +421,7 @@ function session(
       }
       if (writer.insideLock !== undefined) {
         // Checked inside the lock: the write runs in a transaction of its own.
-        await beginImmediate()
+        beginImmediate()
         try {
           const result = runOne(request)
           db.exec('COMMIT')
@@ -420,7 +433,6 @@ function session(
           writer.ended()
         }
       }
-      await writer.pause()
       try {
         return runOne(request)
       } finally {
@@ -445,7 +457,7 @@ function session(
        */
       const implicit = !open && role === 'owner'
       const boundary = open && role === 'owner' ? `podium_batch_${nextBatchBoundary++}` : undefined
-      if (implicit) await beginImmediate()
+      if (implicit) beginImmediate()
       else if (boundary) db.exec(`SAVEPOINT ${boundary}`)
       try {
         const results: StatementResult[] = []
@@ -473,7 +485,9 @@ function session(
       // construction. `exclusive` opens nothing by contract.
       if (lane !== 'write') return
       if (role !== 'owner') throw new Error(`cannot write on a ${role} session`)
-      await beginImmediate()
+      const waiting = writer?.pause()
+      if (waiting !== undefined) await waiting
+      beginImmediate()
       open = true
     },
     async commit() {
