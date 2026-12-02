@@ -7,12 +7,13 @@
  * device never matters, and nothing has to know it.
  *
  * ONE TAIL PER WORKSPACE PER PROCESS, AND ONLY WHILE IT HAS A SOCKET HERE. The serving edge
- * of a workspace ({@link FeedServing}) calls {@link FeedTail.attach} for every socket it admits
- * (the first starts the tail) and {@link FeedTail.unfollow} when its last one leaves. Following subscribes to
- * the workspace's wake-up (`WorkspaceWakeUps.subscribe`) and to this process's own commits;
- * unfollowing drops both and forgets the position. A process with no socket for a workspace
- * reads nothing of its log, whoever writes it. Nothing here owns a workspace: a process that
- * restarts costs its devices a reconnect and a catch-up by cursor, nothing else.
+ * of a workspace ({@link FeedServing}) calls {@link FeedTail.attach} for every socket it
+ * admits (the first starts the tail) and {@link FeedTail.unfollow} when its last one leaves.
+ * Following subscribes to the workspace's wake-up (`WorkspaceWakeUps.subscribe`) and to this
+ * process's own commits; unfollowing drops both and forgets the position. A process with no
+ * socket for a workspace reads nothing of its log, whoever writes it. Nothing here owns a
+ * workspace: a process that restarts costs its devices a reconnect and a catch-up by cursor,
+ * nothing else.
  *
  * THE POSITION is the last sequence this tail handed on. The tail starts at the position of
  * the socket that made it start ({@link FeedTail.attach}): the head the admission read for
@@ -52,7 +53,7 @@
  * commit in the order they are assigned. A writer holds the lock until its COMMIT is visible,
  * so the next writer assigns after it: a reader that sees seq N+1 committed also sees N. One
  * statement reads one snapshot, so the rows it returns after the position are a gap-free
- * prefix of the committed log. Report of POD-7288 gives the full READ COMMITTED argument.
+ * prefix of the committed log. The POD-7288 report gives the full READ COMMITTED argument.
  *
  * WHAT A PERMISSION CHANGE LOOKS LIKE HERE. Nothing special: the grant, membership or
  * ownership row that moved someone's access is itself a log row, and scoping its batch
