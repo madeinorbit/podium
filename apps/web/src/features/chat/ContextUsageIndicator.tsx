@@ -329,7 +329,11 @@ const CompactAction = observer(function CompactAction({ session }: { session: Se
         <Shrink aria-hidden="true" className="size-3.5 text-text-dim" />
         Compact context
       </Button>
-      <p id={hintId} role="status" className="mt-1.5 text-center text-[9px] leading-relaxed text-text-dim">
+      <p
+        id={hintId}
+        role="status"
+        className="mt-1.5 text-center text-[9px] leading-relaxed text-text-dim"
+      >
         {asking
           ? 'Waiting for the agent to confirm.'
           : waits
@@ -343,7 +347,6 @@ const CompactAction = observer(function CompactAction({ session }: { session: Se
 /** How long the device that asked follows the record: its one-minute start
  *  deadline, then the driver's answer. */
 const COMPACT_FOLLOW_MS = 2 * 60 * 1000
-
 
 function AccuracyBadge({ accuracy }: { accuracy: ContextQuantity['accuracy'] | undefined }) {
   return accuracy ? (

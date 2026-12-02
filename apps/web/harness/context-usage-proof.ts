@@ -135,7 +135,9 @@ try {
       const p = await panel.boundingBox()
       assert.ok(p && p.x >= 0 && p.x + p.width <= width && p.y >= 0 && p.y + p.height <= 820)
       assert.equal(
-        await panel.getByTestId('context-usage-body').evaluate((el) => el.scrollHeight > el.clientHeight),
+        await panel
+          .getByTestId('context-usage-body')
+          .evaluate((el) => el.scrollHeight > el.clientHeight),
         true,
         'detail scrolls within its bound',
       )
@@ -285,16 +287,23 @@ try {
 
   // The compact action is a pinned footer, independent of the scrolling
   // measurement. These are command witnesses, not native compaction runs.
-  for (const [theme, width, compact] of [['light', 960, false], ['dark', 360, true]] as const) {
+  for (const [theme, width, compact] of [
+    ['light', 960, false],
+    ['dark', 360, true],
+  ] as const) {
     await page.setViewportSize({ width, height: 820 })
-    await page.goto(`${origin}/harness/context-usage.html?state=redesign&compactable&theme=${theme}${compact ? '&compact' : ''}`)
+    await page.goto(
+      `${origin}/harness/context-usage.html?state=redesign&compactable&theme=${theme}${compact ? '&compact' : ''}`,
+    )
     await ring.hover()
     await expect(panel).toContainText('Last request')
     const action = panel.getByRole('button', { name: 'Compact context', exact: true })
     await expect(action).toBeVisible()
     await expect(action).toBeEnabled()
     await expect(action).toHaveAttribute('type', 'button')
-    await expect(action).toHaveAccessibleDescription('Summarize this conversation to free up space.')
+    await expect(action).toHaveAccessibleDescription(
+      'Summarize this conversation to free up space.',
+    )
     assert.equal((await data()).compactRequests.length, 0)
     await shot(`compact-ready-${theme}-${width}`)
     const box = await action.boundingBox()
@@ -315,14 +324,20 @@ try {
     await expect(panel).not.toBeVisible()
   }
   await page.setViewportSize({ width: 360, height: 820 })
-  await page.goto(`${origin}/harness/context-usage.html?state=redesign&compactable&busy&compact&theme=dark`)
+  await page.goto(
+    `${origin}/harness/context-usage.html?state=redesign&compactable&busy&compact&theme=dark`,
+  )
   await ring.hover()
   await expect(panel).toContainText('Last request')
   const busyAction = panel.getByTestId('context-compact')
   await expect(busyAction).toBeDisabled()
   await expect(busyAction).toHaveAccessibleDescription('Available after this turn finishes.')
   await shot('compact-waiting-for-turn')
-  await page.evaluate(() => (window as unknown as { __contextFixture: { setBusy: (busy: boolean) => void } }).__contextFixture.setBusy(false))
+  await page.evaluate(() =>
+    (
+      window as unknown as { __contextFixture: { setBusy: (busy: boolean) => void } }
+    ).__contextFixture.setBusy(false),
+  )
   await expect(busyAction).toBeEnabled()
   assert.equal((await data()).compactRequests.length, 0)
 
@@ -333,13 +348,25 @@ try {
   const footerBefore = await footer.boundingBox()
   const body = panel.getByTestId('context-usage-body')
   assert.equal(await body.evaluate((el) => el.scrollHeight > el.clientHeight), true)
-  await body.evaluate((el) => { el.scrollTop = el.scrollHeight })
+  await body.evaluate((el) => {
+    el.scrollTop = el.scrollHeight
+  })
   await expect(footer.getByRole('button', { name: 'Compact context' })).toBeVisible()
   assert.deepEqual(await footer.boundingBox(), footerBefore)
   await shot('compact-pinned-footer')
   assert.equal((await data()).reads.length, 1)
   assert.equal((await data()).compactRequests.length, 0)
-  report.compaction = { offeredByCapability: true, readyAndPending: ['light 960px', 'dark compact 360px'], waitsForTurn: true, becomesAvailableWithoutSubmitting: true, duplicateRequests: 0, composerSubmissions: 0, extraReads: 0, pinnedWhileBodyScrolls: true, nativeCompaction: 'Not run; isolated command witness only' }
+  report.compaction = {
+    offeredByCapability: true,
+    readyAndPending: ['light 960px', 'dark compact 360px'],
+    waitsForTurn: true,
+    becomesAvailableWithoutSubmitting: true,
+    duplicateRequests: 0,
+    composerSubmissions: 0,
+    extraReads: 0,
+    pinnedWhileBodyScrolls: true,
+    nativeCompaction: 'Not run; isolated command witness only',
+  }
 
   const touch = await browser.newContext({
     viewport: { width: 360, height: 820 },
@@ -360,7 +387,9 @@ try {
   await expect(touchPage.getByTestId('context-usage-panel')).not.toBeVisible()
   assert.equal((await data(touchPage)).counts.sends, 0)
   report.touch = { tapOpensSameBreakdown: true, reads: 1, closeDismisses: true, submissions: 0 }
-  await touchPage.goto(`${origin}/harness/context-usage.html?compact&compactable&state=redesign&theme=dark`)
+  await touchPage.goto(
+    `${origin}/harness/context-usage.html?compact&compactable&state=redesign&theme=dark`,
+  )
   await touchPage.getByTestId('context-usage').tap()
   await expect(touchPage.getByTestId('context-usage-panel')).toContainText('Last request')
   await touchPage.getByRole('button', { name: 'Compact context' }).tap()

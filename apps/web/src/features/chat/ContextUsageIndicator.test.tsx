@@ -19,7 +19,12 @@ import { ContextUsageIndicator } from './ContextUsageIndicator'
 import { MailReply } from './mail-reply'
 import { SessionComposerControls } from './SessionComposerControls'
 
-const ports = vi.hoisted(() => ({ query: vi.fn(), configure: vi.fn(), compact: vi.fn(), pool: null as import('@podium/client-graph/pool').MobxPool | null }))
+const ports = vi.hoisted(() => ({
+  query: vi.fn(),
+  configure: vi.fn(),
+  compact: vi.fn(),
+  pool: null as import('@podium/client-graph/pool').MobxPool | null,
+}))
 vi.mock('@podium/client-core/react', async (original) => ({
   ...(await original<typeof import('@podium/client-core/react')>()),
   useRequestClient: () => ({ sessions: { contextRead: { query: ports.query } } }),
@@ -346,10 +351,23 @@ describe('context compaction', () => {
     fixture = createContextFixture('redesign', false, false, true)
   }
   function effect(status: 'succeeded' | 'failed', error?: { code: string; message: string }) {
-    fixture.pool.apply({ type: 'update', rows: [{ kind: 'effect', id: 'synthetic-compact-effect', value: {
-      id: 'synthetic-compact-effect', kind: 'session.compact', status, error,
-      createdAt: sample.at, updatedAt: sample.at,
-    } as never }] })
+    fixture.pool.apply({
+      type: 'update',
+      rows: [
+        {
+          kind: 'effect',
+          id: 'synthetic-compact-effect',
+          value: {
+            id: 'synthetic-compact-effect',
+            kind: 'session.compact',
+            status,
+            error,
+            createdAt: sample.at,
+            updatedAt: sample.at,
+          } as never,
+        },
+      ],
+    })
   }
 
   it('omits the action when the bound driver does not offer compaction', async () => {
@@ -402,7 +420,9 @@ describe('context compaction', () => {
     fixture.publish(contextStates.pending)
     render(<ContextUsageIndicator session={fixture.session} />)
     const panel = await open()
-    expect(within(panel).getByRole('button', { name: 'Compact context' }).hasAttribute('disabled')).toBe(false)
+    expect(
+      within(panel).getByRole('button', { name: 'Compact context' }).hasAttribute('disabled'),
+    ).toBe(false)
     expect(rowText(panel, 'Usage')).toContain('Unknown')
     expect(ports.compact).not.toHaveBeenCalled()
   })
@@ -415,7 +435,9 @@ describe('context compaction', () => {
     const panel = await open()
     const button = within(panel).getByRole('button', { name: 'Compact context' })
     fireEvent.click(button)
-    await waitFor(() => expect(failed).toHaveBeenCalledWith('Compaction failed — Synthetic connection refused'))
+    await waitFor(() =>
+      expect(failed).toHaveBeenCalledWith('Compaction failed — Synthetic connection refused'),
+    )
     expect(button.hasAttribute('disabled')).toBe(false)
     expect(rowText(panel, 'Usage')).toContain('55% (estimated)')
   })
@@ -430,7 +452,11 @@ describe('context compaction', () => {
     fireEvent.click(button)
     expect(button.getAttribute('aria-busy')).toBe('true')
     act(() => effect('failed', { code: 'busy', message: 'Synthetic busy refusal' }))
-    await waitFor(() => expect(failed).toHaveBeenCalledWith('Compaction failed — the agent is working; try again when its turn ends'))
+    await waitFor(() =>
+      expect(failed).toHaveBeenCalledWith(
+        'Compaction failed — the agent is working; try again when its turn ends',
+      ),
+    )
     expect(button.hasAttribute('disabled')).toBe(false)
   })
 
