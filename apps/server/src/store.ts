@@ -96,6 +96,7 @@ import { provisionWorkspaceFeed } from './store/database'
 import { EffectsRepository } from './store/effects'
 import { EventsRepository } from './store/events'
 import type { QueryClient, StoreRefusal, WatchdogOptions } from './store/executor'
+import { runAtRoot } from './store/executor/context'
 import { dialectOf } from './store/executor/dialect-prepared'
 import {
   type RootStoreExecutor,
@@ -1541,19 +1542,31 @@ export class SessionStore {
    *   sets every column. Seen before the write's body runs, with the lock held, so no upsert
    *   is shaped by a hint the other writer made wrong.
    * - the repos registry drops its held read; it also checks before it serves.
-   * - the settings snapshot is read again, after the lease that saw the commit.
+   * - the settings snapshot is read again, after the lease that saw the commit, at the
+   *   ROOT scope: this runs inside that lease, often a write transaction, and the read must
+   *   not join it. One read at a time; a commit seen while one is pending is covered by it.
    *
    * A Postgres store never calls this (see `StoreLifecycle.onForeignCommit`).
    */
   private forgetForeignWrites(): void {
     this.sessions.forgetWriteHints()
     void this.repos.invalidateRegistry()
+    if (this.snapshotRereadPending) return
+    this.snapshotRereadPending = true
     setImmediate(() => {
-      this.settings.initializeSnapshot().catch((err: unknown) => {
-        log.warn('reading the settings snapshot again after a second writer failed', { err })
+      void runAtRoot(async () => {
+        this.snapshotRereadPending = false
+        try {
+          await this.settings.initializeSnapshot()
+        } catch (err) {
+          log.warn('reading the settings snapshot again after a second writer failed', { err })
+        }
       })
     })
   }
+
+  /** A settings snapshot read for a second writer's commit is scheduled and not yet begun. */
+  private snapshotRereadPending = false
 
   /**
    * The workspace's first boot steps, ahead of every reader of its rows: the

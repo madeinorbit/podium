@@ -469,7 +469,8 @@ describe('a second server process on the file', () => {
     http.stop(true)
     report(
       `bulk: ${rows} rows in ${bulk.commits} commits (at most ${batch} rows, ${WRITER_BUDGET_MS} ms transactions) in ${(bulk.totalMs / 1000).toFixed(1)} s, ` +
-        `longest writer commit ${bulk.longestCommitMs.toFixed(1)} ms`,
+        `longest writer commit ${bulk.longestCommitMs.toFixed(1)} ms, ` +
+        `lock held p50 ${bulk.holdP50Ms?.toFixed(1)} ms max ${bulk.holdMaxMs?.toFixed(1)} ms`,
     )
     report(
       `during bulk: ${serverWrites.length} server commits p50 ${percentile(serverWrites, 50).toFixed(1)} ms ` +
@@ -599,9 +600,16 @@ describe('6: caches that assumed one writer drop what the other writer changed',
           deployment: { ...before.deployment, updateChannel: 'edge' },
         }),
     })
-    // The server's next lease (here a read, as its next request would make) or the notice of
-    // that commit is where the server sees it; the snapshot is read again right after.
-    await server.sync.readFeedState()
+    // The server's next lease or the notice of that commit is where the server sees it; the
+    // snapshot is read again right after, outside that lease. Here the lease is a WRITE
+    // transaction, the case where a read joining the lease's scope would fail.
+    const onServer = ledgerOver(server, 'second-writer.server')
+    await writeLayoutKeys(server, onServer.ledger, onServer.scope, {
+      userId: 'settings',
+      prefix: secondWriterKeyPrefix('settings'),
+      count: 1,
+      batch: 1,
+    })
     const until = performance.now() + 2_000
     while (server.settings.layeredSettings().updateChannel !== 'edge') {
       if (performance.now() > until) throw new Error('the server still serves the old settings')

@@ -72,6 +72,9 @@ export interface SecondWriterWrite {
   readonly rows: number
   /** The longest time one commit took, lock wait included. */
   readonly longestCommitMs: number
+  /** With a budget: the median and longest time a commit held the lock. */
+  readonly holdP50Ms?: number
+  readonly holdMaxMs?: number
   readonly totalMs: number
 }
 
@@ -159,7 +162,19 @@ export function ledgerOver(
   const ledger = new Ledger({
     repo: store.sync,
     now: () => Date.now(),
-    transact: async (fn) => await store.transact(fn),
+    transact: async (fn) => {
+      // From the body's start (the lock is held) to the transaction's end: how long this
+      // commit held the file's write lock, for `writeLayoutKeys`' budget.
+      let held = performance.now()
+      try {
+        return await store.transact(async () => {
+          held = performance.now()
+          return await fn()
+        })
+      } finally {
+        lastHoldMs.set(ledger, performance.now() - held)
+      }
+    },
     postCommit: (step, label) => store.effect(step, label),
     applyCommit: { spanOpen, onCommit: applyAfterCommit },
     records: databaseRecords({
@@ -171,12 +186,14 @@ export function ledgerOver(
   return { ledger, scope: ledger.takeScopeMint().system(origin) }
 }
 
+/** The lock time of each ledger's last transaction (`ledgerOver`). */
+const lastHoldMs = new WeakMap<Ledger, number>()
+
 /**
  * Write `count` layout keys `<prefix><n>` through `ledger`: at most `batch` keys per commit.
  * With `budgetMs`, each commit takes as many keys as fit a transaction that long, sized from
- * the previous commit's time per key, from its first write to its commit (the lock is held
- * for all of it; most of a key's cost is the commit's capture drain and log append, not its
- * write). The budget is what bounds how long a background writer holds the file's lock,
+ * the previous commit's lock time per key, from the transaction's start to its end (most of
+ * a key's cost is the commit's capture drain and log append, not its write). The budget is what bounds how long a background writer holds the file's lock,
  * whatever a row costs: the server's write waits for about one such transaction (POD-7704).
  */
 export async function writeLayoutKeys(
@@ -199,15 +216,14 @@ export async function writeLayoutKeys(
   const started = performance.now()
   let longest = 0
   let commits = 0
+  const holds: number[] = []
   // With a budget, the first commit is small: its time per key sizes the next.
   let size = Number.isFinite(budget) ? Math.min(options.batch, 10) : options.batch
   for (let from = first; from < end; ) {
     const to = Math.min(end, from + size)
     const commitStarted = performance.now()
-    let writing = commitStarted
     await ledger.commit(scope, {
       write: async (writeScope) => {
-        writing = performance.now()
         for (let n = from; n < to; n++) {
           await store.layout.set(writeScope, userId, `${options.prefix}${n}`, n, isoNow())
         }
@@ -217,14 +233,23 @@ export async function writeLayoutKeys(
     longest = Math.max(longest, committed - commitStarted)
     commits++
     if (Number.isFinite(budget)) {
-      const perKey = Math.max(0.001, (committed - writing) / (to - from))
+      const held = lastHoldMs.get(ledger) ?? committed - commitStarted
+      const perKey = Math.max(0.001, held / (to - from))
+      holds.push(held)
       size = Math.max(1, Math.min(options.batch, Math.floor(budget / perKey)))
     }
     from = to
   }
+  holds.sort((a, b) => a - b)
   return {
     commits,
     rows: options.count,
+    ...(holds.length === 0
+      ? {}
+      : {
+          holdP50Ms: holds[Math.floor(holds.length / 2)] as number,
+          holdMaxMs: holds[holds.length - 1] as number,
+        }),
     longestCommitMs: longest,
     totalMs: performance.now() - started,
   }

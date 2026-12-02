@@ -177,6 +177,16 @@ test.each([
         key: TEST_MACHINE_SETTING,
         value: { minutes: 30 },
       })
+      // The sending process records the revision after the frame is out, in its own commit:
+      // wait for it rather than race it (a second writer of a SQLite file may wait its turn).
+      const until = Date.now() + 5_000
+      while (
+        ((await cluster.readTestSettingState(0, daemon.machineId)) as { sentRevision?: number })
+          ?.sentRevision !== 1 &&
+        Date.now() < until
+      ) {
+        await delay(25)
+      }
       expect(await cluster.readTestSettingState(0, daemon.machineId)).toMatchObject({
         sentRevision: 1,
       })
