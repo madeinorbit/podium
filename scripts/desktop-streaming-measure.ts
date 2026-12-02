@@ -33,6 +33,11 @@ const warmupSeconds = Number(process.env.DESKTOP_MEASURE_WARMUP_SECONDS ?? 5)
 const idleSettleSeconds = Number(process.env.DESKTOP_MEASURE_IDLE_SETTLE_SECONDS ?? 35)
 const phone = process.env.DESKTOP_MEASURE_PHONE === '1'
 const viewerUi = process.env.DESKTOP_MEASURE_VIEWER_UI === '1'
+let cleanupStep = 'measurement'
+process.once('SIGTERM', () => {
+  console.error(`Measurement terminated during ${cleanupStep}`)
+  process.exit(143)
+})
 
 const duration = Number(process.env.DESKTOP_MEASURE_SECONDS ?? 12)
 const output = process.env.DESKTOP_MEASURE_OUT ?? '/tmp/desktop-streaming-png'
@@ -703,11 +708,18 @@ try {
     await page.screenshot({ path: `${output}-handed-back.png` })
   }
 } finally {
+  cleanupStep = 'relay cleanup'
   stopWatching?.()
   relay.closeAll()
+  cleanupStep = 'viewer browser cleanup'
   await viewerBrowser?.close()
+  cleanupStep = 'viewer harness cleanup'
   await ui?.close()
+  cleanupStep = 'source browser cleanup'
   await sourceBrowser?.close()
+  cleanupStep = 'desktop worker cleanup'
   await manager.stopAll()
+  cleanupStep = 'HTTP fixture cleanup'
   await server.stop(true)
+  console.log('Measurement cleanup complete')
 }
