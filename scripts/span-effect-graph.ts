@@ -412,8 +412,8 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'packages/sync/src/authority/authority.ts',
-    line: 155,
-    why: 'the property that HOLDS the transact port; the port itself is named by its own entry in packages/sync/src/authority/ports.ts. (Was 131; POD-7552 imports the access-move port above it. Then 150: POD-7585 adds the replay bound, the flush wait and their docs above it. Then 155: POD-7593 imports the retention predicate above it.)',
+    line: 158,
+    why: 'the property that HOLDS the transact port; the port itself is named by its own entry in packages/sync/src/authority/ports.ts. (Was 131; POD-7552 imports the access-move port above it. Then 150: POD-7585 adds the replay bound, the flush wait and their docs above it. Then 155: POD-7593 imports the retention predicate above it. Then 158: POD-7288 imports the committed-batch listener types and the row parser above it.)',
   },
   {
     file: 'packages/sync/src/ledger.ts',
@@ -1449,6 +1449,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'packages/sync/src/authority/ports.ts#ChangeSubscriber.ChangeSubscriber': {
     kind: 'observable',
     why: 'subscriber delivery — POD-3260 ledger A row 3',
+  },
+  'packages/sync/src/authority/ports.ts#CommittedListener.CommittedListener': {
+    kind: 'observable',
+    why: "hands this process's committed batch to its log tails, which frame it to devices (POD-7288): delivery, like ChangeSubscriber — POD-3260 ledger A row 3",
   },
 
   /* --- the two choke points POD-3260 already fixed ------------------------ */
