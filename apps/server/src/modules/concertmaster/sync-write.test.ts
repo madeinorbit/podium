@@ -12,9 +12,11 @@ import {
   INSTANCE_PREFERENCES_ROW_ID,
   type SessionId,
 } from '@podium/model'
+import type { ServerMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { attachTestClient } from '../../test-support/client-transport'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { FAMILY_COMMAND_NAMES } from '../sync-write/family-commands'
 import {
@@ -378,6 +380,56 @@ describe('the concertmaster commands on the entry point', () => {
       turnEnds()
       await new Promise((resolve) => setTimeout(resolve, 50))
       expect(raised).toHaveLength(1)
+    })
+
+    it("reaches its person's hidden window as a notification: the ask, then the turn's say", async () => {
+      const o = await makeOracle()
+      await enable(o)
+      const sessionId = await owned(o)
+      // The person's window, in the background: the in-app notice is what the
+      // client turns into a browser or desktop notification.
+      const sent: ServerMessage[] = []
+      const client = attachTestClient(o.reg.clientGateway, (message) => sent.push(message))
+      await o.reg.clientGateway.routeClientFrame(client, { type: 'presence', visible: false })
+      const notices = () =>
+        sent.filter(
+          (message) => message.type === 'attentionEvent' && message.sessionId === sessionId,
+        )
+
+      await agentSubmit(o, sessionId, 'concertmaster.ask', { title: 'Ship the sidebar today?' })
+      await vi.waitFor(() =>
+        expect(notices()).toEqual([
+          {
+            type: 'attentionEvent',
+            sessionId,
+            title: expect.stringMatching(/ needs you$/),
+            body: 'Ship the sidebar today?',
+          },
+        ]),
+      )
+
+      // A turn reported by the daemon: working, a say, then idle.
+      const state = (phase: 'working' | 'idle'): AgentRuntimeState => ({
+        phase,
+        since: new Date().toISOString(),
+        nativeSubagentCount: 0,
+        ...(phase === 'idle' ? { idle: { kind: 'done' as const } } : {}),
+      })
+      const report = (next: AgentRuntimeState) =>
+        o.reg.gateway.routeDaemonFrame(o.store.hostMachine!.id, {
+          type: 'agentState',
+          sessionId,
+          state: next,
+        })
+      await report(state('working'))
+      await agentSubmit(o, sessionId, 'concertmaster.say', { body: 'The sidebar is merged.' })
+      await report(state('idle'))
+      await vi.waitFor(() =>
+        expect(notices().map((notice) => 'body' in notice && notice.body)).toEqual([
+          'Ship the sidebar today?',
+          'The sidebar is merged.',
+        ]),
+      )
     })
 
     it('raises nothing while the feature is off', async () => {

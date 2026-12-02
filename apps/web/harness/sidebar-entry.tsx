@@ -2,11 +2,19 @@
  *  ?board=1 draws the issue board beside it; ?fresh=<title> creates an issue
  *  through the real generic create, left queued (the network is off);
  *  ?newtask=1 opens the real New task dialog, whose Create with Start work now
- *  queues an `issue.start` that stays pending here (POD-6421). */
+ *  queues an `issue.start` that stays pending here (POD-6421); ?concertmaster=1
+ *  marks the second task's agent as a Concertmaster with an open ask, the
+ *  feature on (POD-7536). */
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider, useCommands } from '@podium/client-core/react'
 import { loadRecordDeclarations } from '@podium/client-core/records'
 import { setClockWakeSource } from '@podium/mobx-helpers'
+import {
+  INSTANCE_PREFERENCES_ROW_ID,
+  InstancePreferences,
+  instancePreferencesRecordOf,
+  resolveInstancePreferences,
+} from '@podium/model'
 import { asUserId } from '@podium/model/browser'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -42,6 +50,32 @@ const fallback = (target: unknown, path: string[] = []): unknown =>
       return typeof target === 'function' ? Reflect.apply(target, self, args) : Promise.resolve([])
     },
   })
+if (params.get('concertmaster')) {
+  // A Concertmaster that asked its person something seven minutes ago, beside
+  // the fixture's finished agents: the row should read as needing them.
+  const session = synthetic.records.get('session:synthetic-session-1')
+  if (session)
+    session.value = {
+      ...(session.value as object),
+      title: 'Concertmaster',
+      concertmaster: true,
+      concertmasterAskedAt: new Date(Date.now() - 7 * 60_000).toISOString(),
+    }
+  const preferences = resolveInstancePreferences(
+    instancePreferencesRecordOf(
+      InstancePreferences.parse({
+        deployment: { updateChannel: 'edge' },
+        experimental: { concertmaster: true },
+      }),
+    ),
+  )
+  synthetic.records.set(`instancePreferences:${INSTANCE_PREFERENCES_ROW_ID}`, {
+    entity: 'instancePreferences',
+    entityId: INSTANCE_PREFERENCES_ROW_ID,
+    value: { ...preferences, id: INSTANCE_PREFERENCES_ROW_ID },
+    provenance: { seq: 1 },
+  } as never)
+}
 const api = (params.get('board') ? fallback(synthetic.api) : synthetic.api) as typeof synthetic.api
 setClockWakeSource(browserClockWakeSource)
 document.documentElement.dataset.theme = 'podium'
