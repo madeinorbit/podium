@@ -176,6 +176,8 @@ export const DesktopAction = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('cursor') }),
   /** Person-only release on blur/reconnect; never replays input after a gap. */
   z.object({ kind: z.literal('release-input') }),
+  /** Refresh a short PNG-view lease while another device watches video. */
+  z.object({ kind: z.literal('watch-pictures') }),
   // Internal server→daemon transport operations, excluded from both actor
   // allowlists below. In particular a browser cannot choose a relay URL.
   z.object({ kind: z.literal('stream-http'), path: DesktopStreamPath }),
@@ -219,6 +221,7 @@ export const DESKTOP_PERSON_ACTIONS = [
   'takeover',
   'input',
   'release-input',
+  'watch-pictures',
 ] as const satisfies readonly DesktopActionKind[]
 
 /** What an action answers. */

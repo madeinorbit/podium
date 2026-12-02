@@ -147,7 +147,10 @@ const server = Bun.serve<{
   port: 0,
   async fetch(request, native) {
     const path = new URL(request.url).pathname
-    if (path === '/desktop-stream-fixture/status') return Response.json(manager.status(sessionId))
+    if (path === '/desktop-stream-fixture/status') {
+      const { png: _png, ...frame } = newest ?? { png: '' }
+      return Response.json({ ...manager.status(sessionId), ...(newest ? { frame } : {}) })
+    }
     if (path === '/desktop-stream-fixture/frame') return Response.json(newest ?? null)
     if (path === '/desktop-stream-fixture/action' && request.method === 'POST') {
       return Response.json(
@@ -503,6 +506,7 @@ try {
     if (!manager.status(sessionId).takenOver) throw new Error('Reconnect lost takeover')
   }
   let touchScrollVerified: boolean | undefined
+  let standardFallbackVerified: boolean | undefined
   let detailPanVerified: boolean | undefined
   if (viewerUi && phone) {
     const cdp = await page.context().newCDPSession(page)
@@ -541,6 +545,25 @@ try {
     await page.screenshot({ path: `${output}-text-detail.png` })
     await page.getByRole('button', { name: 'Fit', exact: true }).click()
     await cdp.detach()
+  }
+  if (ui) {
+    const standard = await viewerBrowser.newPage()
+    try {
+      await standard.goto(`${ui.url}&standard=1`)
+      await standard.waitForFunction(() => {
+        const canvas = document.querySelector('canvas')
+        return canvas && canvas.width === 1280
+      })
+      const stamp = () => standard.evaluate(() => {
+        const canvas = document.querySelector('canvas')!
+        return Array.from(canvas.getContext('2d')!.getImageData(16, 16, 288, 1).data).join(',')
+      })
+      const first = await stamp()
+      await standard.waitForTimeout(1200)
+      standardFallbackVerified = (await stamp()) !== first
+      if (!standardFallbackVerified) throw new Error('Standard viewer stopped updating beside video')
+    } finally { await standard.close(); await page.bringToFront() }
+    await page.waitForFunction('window.mediaLive === true')
   }
   await page.screenshot({ path: `${output}-motion.png` })
   await sourcePage.evaluate('window.workload(false)')
@@ -640,6 +663,7 @@ try {
     phoneTextVerified: phone || undefined,
     touchScrollVerified,
     detailPanVerified,
+    standardFallbackVerified,
     producerMbitS: (motion.producerBytes * 8) / seconds / 1e6,
     viewerMbitS: (motion.viewerBytes * 8) / seconds / 1e6,
     reconnectMs,

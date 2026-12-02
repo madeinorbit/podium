@@ -123,7 +123,7 @@ function streamingDesktop(): DesktopView {
       }
     },
   }
-  return new DesktopView(
+  const view = new DesktopView(
     hub as never,
     async (action) =>
       await (
@@ -137,6 +137,8 @@ function streamingDesktop(): DesktopView {
     async () => await (await fetch('/desktop-stream-fixture/frame')).json(),
     `${location.origin}/desktop-stream/session/${sessionId}/`,
   )
+  if (new URLSearchParams(location.search).get('standard') === '1') view.useStandardStream()
+  return view
 }
 
 export function DesktopScene(): JSX.Element {

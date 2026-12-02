@@ -85,6 +85,7 @@ export class DesktopView {
   private readonly queue: DesktopInputEvent[] = []
   private sending = false
   private releasePending = false
+  private pictureLease?: ReturnType<typeof setInterval>
   private inputTouched = false
   /** The newest picture the topic named. */
   private wanted: DesktopFrameInfo | undefined
@@ -134,12 +135,15 @@ export class DesktopView {
     this.releaseInputs()
     this.standardStream = true
     this.videoLive = false
+    this.watchPictures()
     void this.pull()
   }
 
   @action retryVideo(): void {
     this.releaseInputs()
     this.standardStream = false
+    clearInterval(this.pictureLease)
+    this.pictureLease = undefined
     this.frame = undefined
     this.videoLive = false
     if (this.retryTimer !== undefined) {
@@ -155,6 +159,17 @@ export class DesktopView {
     this.release = this.hub.subscribeTopic('session.desktop', this.sessionId, {
       onState: (state) => this.apply(state),
     })
+    this.watchPictures()
+  }
+
+  private watchPictures(): void {
+    if (!this.standardStream || !this.videoEndpoint || !this.release || this.pictureLease !== undefined) return
+    const refresh = () => {
+      if (this.state?.streaming === 'video' && this.phase === 'live' && this.controlLive)
+        void this.act({ kind: 'watch-pictures' }).catch(() => {})
+    }
+    refresh()
+    this.pictureLease = setInterval(refresh, 3000)
   }
 
   @action close(): void {
@@ -162,6 +177,8 @@ export class DesktopView {
     this.release?.()
     this.release = undefined
     this.controlLive = false
+    clearInterval(this.pictureLease)
+    this.pictureLease = undefined
     this.opening += 1
     this.queue.length = 0
     this.wanted = undefined

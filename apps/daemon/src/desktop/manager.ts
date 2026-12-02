@@ -96,6 +96,7 @@ interface Entry {
   releaseTimer?: ReturnType<typeof setTimeout>
   stream?: DesktopStreamWorker
   streamStarting?: Promise<DesktopStreamWorker>
+  picturesUntil?: number
 }
 
 /** The first `Xvfb` on PATH, or in /usr/bin. */
@@ -278,6 +279,9 @@ export class DesktopManager {
       }
       case 'release-input':
         if (this.entry(sessionId).takenOver) await this.live(sessionId).releaseAll()
+        return done()
+      case 'watch-pictures':
+        this.entry(sessionId).picturesUntil = this.now() + 10_000
         return done()
       case 'stream-http':
         return done({ stream: await (await this.streaming(sessionId)).http(action.path) })
@@ -526,7 +530,8 @@ export class DesktopManager {
 
     const sample = async () => {
       const desktop = entry.desktop
-      if (stopped || sampling || !desktop?.alive || entry.stream?.connected) return
+      if (stopped || sampling || !desktop?.alive) return
+      if (entry.stream?.connected && this.now() > (entry.picturesUntil ?? 0)) return
       sampling = true
       try {
         const capture: Capture = await desktop.capture()
