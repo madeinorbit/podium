@@ -136,6 +136,25 @@ export const REACTIONS = [
     principal: system(),
     scopeInvariant: 'Publishes connection state only; it performs no attributed write.',
   },
+  {
+    id: 'issues.git-watch-landing-base',
+    description:
+      "Bring every machine's watched refs up to date after the instance default base branch moved (POD-7677).",
+    trigger: 'settings.changed',
+    durability: 'in-memory',
+    replay: {
+      mode: 'none',
+      reason:
+        'The list is worked out from the database again on the next connect of each daemon (its setting read).',
+    },
+    idempotency: { key: 'machineId + list revision', duplicatePolicy: 'safe-repeat' },
+    ordering: 'EventBus listener order within one process.',
+    retry: 'No retry; the next daemon connect or watched issue write sends the current list.',
+    failureOwner: 'issues git ref watch',
+    observability: { registry: true, events: ['settings.changed'], metrics: [] },
+    principal: system(),
+    scopeInvariant: "Writes only the machines' watch lists and tips of this workspace.",
+  },
   // `issues.session-derived-projection` IS GONE (POD-1574). It declared a durable
   // reaction reconciling issue projections after session-list changes; its
   // trigger `session.listChanged` was emitted behind a generation gate that no

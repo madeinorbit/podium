@@ -3,6 +3,7 @@ import {
   asMachineId,
   type CredentialId,
   DEFER_NEXT_MESSAGE,
+  type GitProbeTarget,
   type IssueGitState,
   type IssueId,
   type IssueProjection,
@@ -10,8 +11,10 @@ import {
   isAgentFieldSet,
   isIssueStage,
   isSystemOwnedIssueStage,
+  issueRefsPattern,
   joinMachinePath,
   type MachineId,
+  probeGitState,
   type SessionId,
   type SessionMeta,
   spawnedByTag,
@@ -38,7 +41,6 @@ import {
 } from '../../sessions/terminal-lifetime'
 import { resolveShellOwningIssue } from '../../shells/service'
 import { deepestOwner } from '../folder-owner'
-import { issueRefsPattern, probeGitState } from '../git-state'
 import { IssueAssistantDigestModule } from './assistant'
 import type { IssueAttentionModule } from './attention'
 import type { IssueStore } from './core'
@@ -124,48 +126,6 @@ function sessionOwnerFor(row: IssueRow, opts?: { onBehalfOf?: UserId }): { owner
   const owner = opts?.onBehalfOf ?? row.ownerUserId
   return owner ? { ownerUserId: owner } : {}
 }
-
-/** Issues whose merge axis is a live question [POD-384]: a private worktree on a
- *  branch, still in the worklist. A shared checkout has no merge axis; an issue
- *  without a worktree has nowhere to probe from; and an archived or deleted row
- *  is off the sidebar, so a stale `ahead` on it strands nothing and buying a
- *  probe for it would let the fan-out grow with history instead of with work. */
-function watchesParentBranch(row: IssueRow): boolean {
-  return (
-    !row.deletedAt &&
-    !row.archived &&
-    row.worktreePath !== null &&
-    row.branch !== null &&
-    // No parent branch, nothing to watch it move against — and `rev-parse ''`
-    // is a round trip to the daemon to be told so, every tick.
-    row.parentBranch !== ''
-  )
-}
-
-/** Groups one machine/repo/ref for one `rev-parse`; JSON prevents path separator collisions. */
-function parentBranchKey(
-  machineId: MachineId | null | undefined,
-  repoPath: string,
-  ref: string,
-): string {
-  return JSON.stringify([machineId ?? '', repoPath, ref])
-}
-
-/** What one {@link parentBranchKey} group carries into the sweep: the machine/
- *  repo/ref the `rev-parse` needs, plus the issues answered by it. */
-type ParentBranchGroup = {
-  repoPath: string
-  /** The ref under watch — either an issue's parentBranch or the landing base. */
-  watchedRef: string
-  machineId: MachineId | null
-  ids: string[]
-}
-
-/** How many issues the parent-branch watch re-probes at once [POD-1085]. Each
- *  probe spawns ~6 git processes, so this is the real fan-out multiplier; 8
- *  keeps a landing on a busy main from spiking every core at once without
- *  meaningfully delaying the sweep (batches are sequential, the tick is 30s). */
-const GIT_PROBE_FANOUT = 8
 
 /**
  * Git-workflow capability: ONE issue's git life — worktree start/cleanup, PR/merge
@@ -2224,11 +2184,6 @@ export class IssueGitWorkflowModule {
   >()
   private gitCommitsBySession = new Map<string, string[]>()
   private gitTouchedBySession = new Map<string, Set<string>>()
-  /** Last observed tip of every parent branch under watch, keyed by
-   *  {@link parentBranchKey} — the movement detector for
-   *  {@link sweepParentBranchMovement}. It decides when to re-probe and never
-   *  answers a record read. */
-  private parentTips = new Map<string, string>()
 
   /** Capture daemon-reported git attribution and return the board refresh that
    * must complete before a durable runtime projector may advance. */
@@ -2393,120 +2348,6 @@ export class IssueGitWorkflowModule {
     return refresh.promise
   }
 
-  /**
-   * Parent-branch / landing-base movement watch [POD-384, POD-576].
-   *
-   * A merge is the one git event that SETTLES an issue's merge axis, and it
-   * almost never happens anywhere the three session-scoped triggers above can
-   * see it: agents are instructed to merge with `git -C <repo>` from their own
-   * checkout, and a human merges from a terminal. Neither writes a commit into
-   * the merged issue's worktree nor moves any of ITS sessions across a turn
-   * edge, so nothing re-probes and the cached `ahead > 0` keeps a finished issue
-   * out of the sidebar's closed fold indefinitely — it renders as a delivery
-   * that never landed, hours after it landed.
-   *
-   * So watch every ref a merge might move. That is the issue's cut
-   * {@link IssueRow.parentBranch} (in-app merge into the parent) AND, when the
-   * issue is stacked on something other than the landing base, the landing base
-   * itself (the hard-land-on-main path). A landed sibling cut-parent is the one
-   * category of parent that never moves again; watching only it is structurally
-   * blind to the land that actually settles the axis [POD-576].
-   *
-   * One `rev-parse` per (machine, repo, ref) group answers "did anything land?"
-   * for every issue in that group, and only a MOVED tip costs a probe — the
-   * steady state is one cheap git call per watched ref per tick.
-   *
-   * A tip seen for the first time is recorded, not acted on. Stored observations
-   * remain available across restart; the next issue event refreshes them without
-   * fanning out across every issue at boot.
-   */
-  async sweepParentBranchMovement(): Promise<void> {
-    // The landing base is per repository [POD-2065]; one registry read per
-    // (machine, repo) per sweep.
-    const landingBases = new Map<string, string>()
-    const landingBaseOf = async (row: IssueRow): Promise<string> => {
-      const key = parentBranchKey(row.machineId, row.repoPath, '')
-      let base = landingBases.get(key)
-      if (base === undefined) {
-        base = await this.store.landingBase(row.repoPath, row.machineId)
-        landingBases.set(key, base)
-      }
-      return base
-    }
-    const groups = new Map<string, ParentBranchGroup>()
-    const addToGroup = (row: IssueRow, ref: string) => {
-      if (ref === '') return
-      const key = parentBranchKey(row.machineId, row.repoPath, ref)
-      const group = groups.get(key)
-      if (group) {
-        if (!group.ids.includes(row.id)) group.ids.push(row.id)
-      } else {
-        groups.set(key, {
-          repoPath: row.repoPath,
-          watchedRef: ref,
-          machineId: row.machineId ?? null,
-          ids: [row.id],
-        })
-      }
-    }
-    // The live, unarchived issues with a worktree, in one SQL listing (POD-6194).
-    const watched = await this.store.deps.store.issues.listIssueRowsWhere({
-      repo: false,
-      live: true,
-      unarchived: true,
-      hasWorktree: true,
-      order: 'path-seq',
-    })
-    for (const row of watched) {
-      if (!watchesParentBranch(row)) continue
-      addToGroup(row, row.parentBranch)
-      // Stacked issue: also watch the landing base, because that is the ref the
-      // hard land procedure moves. Without this, a dead sibling parent freezes
-      // the watch forever (POD-576).
-      const landingBase = await landingBaseOf(row)
-      if (row.parentBranch !== landingBase) addToGroup(row, landingBase)
-    }
-    // Forget tips no live issue watches any more (closed out, worktree freed) so
-    // the map stays bounded by current work rather than by history.
-    for (const key of [...this.parentTips.keys()]) if (!groups.has(key)) this.parentTips.delete(key)
-
-    await Promise.all(
-      [...groups].map(async ([key, group]) => {
-        const res = await this.store.d
-          .repoOp(
-            'revParseVerify',
-            group.repoPath,
-            { ref: group.watchedRef },
-            // The row carries "no machine" as null; the rpc reads it as undefined
-            // (= pick by repo affinity). Narrowed here, at the one call, rather
-            // than by giving the group its own spelling of the field.
-            group.machineId ?? undefined,
-          )
-          .catch(() => ({ ok: false, output: '' }))
-        // An unreadable watched ref (offline machine, ref not there yet) leaves
-        // the last known tip intact: the next readable sweep compares against a
-        // real observation instead of treating recovery as movement.
-        if (!res.ok) return
-        const tip = res.output.trim()
-        if (tip === '') return
-        const seen = this.parentTips.get(key)
-        this.parentTips.set(key, tip)
-        if (seen === undefined || seen === tip) return
-        // Bounded fan-out [POD-1085]. One landing on a busy main re-probes every
-        // issue watching it, and each probe is ~6 git processes: at 50 issues an
-        // unbounded Promise.all launches ~300 at once and saturates the box for
-        // about a second. The work is identical either way — this only stops it
-        // arriving as one spike, so an operator's merge never competes with the
-        // watch for CPU. Sequential batches, not a queue: the group is small and
-        // the next tick is 30s away.
-        for (let i = 0; i < group.ids.length; i += GIT_PROBE_FANOUT) {
-          const batch = group.ids.slice(i, i + GIT_PROBE_FANOUT)
-          await Promise.all(batch.map(async (id) => await this.refreshGitState(id).catch(() => {})))
-        }
-      }),
-    )
-  }
-
   /** Run one coalesced probe and retain its issue's final state for publication. */
   private async probeGitStateOnce(
     id: string,
@@ -2528,32 +2369,38 @@ export class IssueGitWorkflowModule {
       const members = await this.store.sessionsFor(row)
       const attribution = this.gitAttributionFor(members)
       const landingBranch = await this.store.landingBase(row.repoPath, row.machineId)
-      const state = await probeGitState(
-        {
-          repoOp: async (op, opCwd, args, machineId) =>
-            await this.store.d.repoOp(op as never, opCwd, args, machineId),
-        },
-        {
-          cwd,
-          shared,
-          parentBranch: row.parentBranch,
-          // Authoritative merge-axis ancestry target [POD-576]: where work lands,
-          // not only where the branch was cut from.
-          landingBranch,
-          branch: row.branch,
-          machineId: row.machineId ?? undefined,
-          ...attribution,
-          // Restart-proof task axis: commits whose message carries the issue's
-          // marker ([POD-98] tag / Podium-Issue trailer) count even when the
-          // in-memory ledger is empty or the commits predate capture.
-          refsPattern: issueRefsPattern(await this.issueRef(row)),
-          // Landing stamp + the two bounds the marker fallback needs [POD-1085].
-          landedAt: row.landedAt ?? null,
-          createdAt: row.createdAt,
-          finished: this.store.isClosed(row) || row.stage === 'review',
-        },
-        this.store.now(),
-      )
+      const target: GitProbeTarget = {
+        cwd,
+        shared,
+        parentBranch: row.parentBranch,
+        // Authoritative merge-axis ancestry target [POD-576]: where work lands,
+        // not only where the branch was cut from.
+        landingBranch,
+        branch: row.branch,
+        machineId: row.machineId ?? undefined,
+        ...attribution,
+        // Restart-proof task axis: commits whose message carries the issue's
+        // marker ([POD-98] tag / Podium-Issue trailer) count even when the
+        // in-memory ledger is empty or the commits predate capture.
+        refsPattern: issueRefsPattern(await this.issueRef(row)),
+        // Landing stamp + the two bounds the marker fallback needs [POD-1085].
+        landedAt: row.landedAt ?? null,
+        createdAt: row.createdAt,
+        finished: this.store.isClosed(row) || row.stage === 'review',
+      }
+      // ONE machine query for the whole state (POD-7677): the daemon runs the probe over its
+      // local git. Test deps without it run the same function here, one request per git step.
+      const machineId = row.machineId ?? undefined
+      const state = this.store.d.gitStateProbe
+        ? await this.store.d.gitStateProbe(target, machineId, this.store.now())
+        : await probeGitState(
+            {
+              repoOp: async (op, opCwd, args, onMachine) =>
+                await this.store.d.repoOp(op as never, opCwd, args, onMachine),
+            },
+            target,
+            this.store.now(),
+          )
       // Discard it rather than overwrite the state the merge action settled.
       if (((await this.store.row(id))?.landedAt ?? null) !== landedAt) return undefined
       return { state, landedAt }

@@ -35,7 +35,7 @@ These are the models the eleven above were copied from. No change made.
 
 | Site | Model | Fence |
 |---|---|---|
-| `IssueGitWatch.sweep` — `modules/issues/git-watch.ts` | skip | `sweeping` |
+| ~~`IssueGitWatch.sweep` — `modules/issues/git-watch.ts`~~ (removed by POD-7677: the daemon watches the refs and reports a moved tip) | — | — |
 | `QuotaSampler.sampleNow` — `modules/quota-history/service.ts` | share the in-flight promise | `inFlight` |
 | `EventLogRetention.pruneNow` — `modules/events/retention.ts` | **coalesce** — overlapping triggers share one flight and fold into at most one follow-up pass | `pruneFlight` + `pruneRerunRequested` |
 | `SessionInbox.drain` — `modules/sessions/inbox.ts` | skip, keyed per session | `activeDrains` |

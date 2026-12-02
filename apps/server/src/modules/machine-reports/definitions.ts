@@ -4,6 +4,7 @@
  * owns the record; the mechanism (`service.ts`) does everything else.
  */
 import { MACHINE_REPORT_KINDS, type MachineReportKindSpec } from '@podium/protocol/daemon'
+import type { GitRefWatch } from '../issues/git-ref-watch'
 import type { MachineCommandService } from '../machine-commands/service'
 import type { ReportAfterCommit } from '../sessions/daemon-lifecycle'
 import type { SessionMachineReports } from '../sessions/lifecycle'
@@ -18,6 +19,8 @@ import {
 export interface MachineReportPorts {
   readonly sessions: SessionMachineReports
   readonly machineCommands: Pick<MachineCommandService, 'reportStarted' | 'reportResult'>
+  /** Git watching on the daemon (POD-7677). Absent: the kind is known and its reports dropped. */
+  readonly gitRefs?: Pick<GitRefWatch, 'applyTip' | 'tipMoved'>
 }
 
 const runAfter = async (after: ReportAfterCommit | undefined): Promise<void> => {
@@ -78,6 +81,16 @@ export const sessionTitleReport = define({
   apply: (body, ctx) => ctx.ports.sessions.title(ctx.machineId, body),
 })
 
+/** The tip of a ref the machine watches (POD-7677): a moved tip refreshes its issues. */
+export const gitRefTipReport = define({
+  kind: K.gitRefTip,
+  subject: 'machine',
+  apply: async (body, ctx) => (await ctx.ports.gitRefs?.applyTip(ctx.machineId, body)) ?? false,
+  afterCommit: (moved, body, ctx) => {
+    if (moved) ctx.ports.gitRefs?.tipMoved(ctx.machineId, body)
+  },
+})
+
 /** The kinds a production server knows. */
 export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
   return createReportKindRegistry<MachineReportPorts>([
@@ -88,5 +101,6 @@ export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
     machineCommandStartedReport,
     machineCommandResultReport,
     sessionTitleReport,
+    gitRefTipReport,
   ])
 }

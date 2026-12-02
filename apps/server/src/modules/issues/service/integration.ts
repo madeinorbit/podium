@@ -26,9 +26,10 @@ import type { IssueCommentsMailModule } from './mail'
  * POD-417 cut here for the reason POD-1606 cut the activity digest out. The
  * cohesive-owner argument this family is held to asks which fields a split would
  * force two owners to SHARE — and `integratingEpics` was never one of them. It is
- * the in-flight guard for this run and nothing else reads it; the four fields that
- * stayed behind (`gitRefreshes`, `gitCommitsBySession`, `gitTouchedBySession`,
- * `parentTips`) are the git projection, and no line below touches any of them.
+ * the in-flight guard for this run and nothing else reads it; the fields that
+ * stayed behind (`gitRefreshes`, `gitCommitsBySession`, `gitTouchedBySession`;
+ * `parentTips` moved to the daemon with POD-7677) are the git projection, and no
+ * line below touches any of them.
  * The two jobs shared an owner because both spend `repoOp` calls, which is a
  * dependency in common, not state.
  *

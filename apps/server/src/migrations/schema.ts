@@ -4389,6 +4389,51 @@ export const machineCommandHeads = sqliteTable(
 )
 
 /**
+ * THE REFS ONE MACHINE WATCHES (POD-7677): the value of its `git-watched-refs` machine setting as
+ * last worked out from the issues placed on it (the parent branch of each live issue with a
+ * worktree, and the landing base of a stacked one), and the revision the setting carries. The
+ * revision is raised only when the list changes. One row per machine that ever watched a ref.
+ */
+export const gitWatchLists = sqliteTable(
+  'git_watch_lists',
+  {
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    revision: integer().notNull(),
+    /** The watched refs as JSON: `[{ repoPath, ref }]`, sorted. */
+    refs: text().notNull(),
+    updatedAt: integer('updated_at').notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.machineId], name: 'git_watch_lists_pk' }),
+  ],
+)
+
+/**
+ * THE LAST TIP A MACHINE REPORTED FOR ONE WATCHED REF (POD-7677; `gitRefTip` report). A report
+ * that moves a stored tip refreshes the git state of the issues watching the ref; the first tip of
+ * a ref is stored and acts on nothing. Rows of refs the machine no longer watches are deleted
+ * when its list drops them.
+ */
+export const gitRefTips = sqliteTable(
+  'git_ref_tips',
+  {
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    repoPath: text('repo_path').notNull(),
+    ref: text().notNull(),
+    tip: text().notNull(),
+    updatedAt: integer('updated_at').notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.machineId, table.repoPath, table.ref],
+      name: 'git_ref_tips_pk',
+    }),
+  ],
+)
+
+/**
  * WHAT THE SERVER SAVED OF ONE MACHINE'S REPORTS (POD-7725): the report epoch the server gave
  * out and only raises, the id of the daemon database whose history this is, and "saved through":
  * every report of this epoch numbered at or below it is saved (applied, refused or parked). The

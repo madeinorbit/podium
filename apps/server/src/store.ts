@@ -109,6 +109,7 @@ import {
   type LegacyWorkspaceQueries,
   legacyWorkspaceQueries,
 } from './store/executor/sync-drizzle'
+import { GitWatchRepository } from './store/git-watch'
 import { GrantsRepository } from './store/grants'
 import { IdentityUpgradeRepository } from './store/identity-upgrade'
 import { InteractionsRepository } from './store/interactions'
@@ -1313,6 +1314,8 @@ export class SessionStore {
   /** Machine commands and each machine's command numbers (POD-7688). */
   readonly machineCommands: MachineCommandsRepository
   readonly machineReports: MachineReportsRepository
+  /** The refs each machine watches and their last reported tips (POD-7677). */
+  readonly gitWatch: GitWatchRepository
   /** Nudges for the process holding a machine's socket (POD-7688). */
   readonly machineNudges: MachineNudgesRepository
   /** Blocking asks (POD-2020, spec §4) — durable so a stuck session is enumerable. */
@@ -1461,6 +1464,7 @@ export class SessionStore {
     this.machineSettingState = new MachineSettingStateRepository(this.queries)
     this.machineCommands = new MachineCommandsRepository(this.queries)
     this.machineReports = new MachineReportsRepository(this.queries)
+    this.gitWatch = new GitWatchRepository(this.queries)
     this.machineNudges = new MachineNudgesRepository(this.queries)
     this.workflows = new WorkflowsRepository(this.queries)
     this.agentProfiles = new AgentProfilesRepository(this.queries)

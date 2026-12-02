@@ -178,6 +178,14 @@ export const TABLE_MANIFEST = {
     'machine',
     "one counter per machine of the workspace and topic (POD-7688), keyed by the machine's id",
   ),
+  git_watch_lists: workspace(
+    'machine',
+    "the refs one machine of the workspace watches and the revision of that list (POD-7677), keyed by the machine's id",
+  ),
+  git_ref_tips: workspace(
+    'machine',
+    "the last tip one machine of the workspace reported for a ref it watches (POD-7677), keyed by the machine's id, the repository and the ref",
+  ),
   machine_report_heads: workspace(
     'machine',
     "one machine's report epoch and saved-through number (POD-7725), keyed by the machine id of this workspace",

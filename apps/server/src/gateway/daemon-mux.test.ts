@@ -342,11 +342,14 @@ describe('machine scope and the writer class', () => {
         'runtimeContextReadResult',
         // Cancel-install (POD-7283) answers the same authenticated request path.
         'harnessCancelInstallResult',
+        // The whole git state of a checkout in one machine query (POD-7677).
+        'gitStateProbeResult',
       ]),
     )
     // 62 includes the cancel-install reply added in 8583965993. It was already
     // routed through toRpc; the count missed it when that branch was merged.
-    expect(rpcFrames.length).toBe(62)
+    // 63 with the git state probe's answer (POD-7677).
+    expect(rpcFrames.length).toBe(63)
     expect(rpcFrames).not.toContain('runtimeDraftResult')
     for (const type of rpcFrames) {
       const { ports, calls } = fakePorts()

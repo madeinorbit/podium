@@ -369,6 +369,25 @@ CREATE TABLE "effects" (
 	CONSTRAINT "effects_pk" PRIMARY KEY("workspace_id","id")
 );
 --> statement-breakpoint
+CREATE TABLE "git_ref_tips" (
+	"machine_id" text COLLATE "C",
+	"repo_path" text COLLATE "C",
+	"ref" text COLLATE "C",
+	"tip" text COLLATE "C" NOT NULL,
+	"updated_at" bigint NOT NULL,
+	"workspace_id" text COLLATE "C",
+	CONSTRAINT "git_ref_tips_pk" PRIMARY KEY("workspace_id","machine_id","repo_path","ref")
+);
+--> statement-breakpoint
+CREATE TABLE "git_watch_lists" (
+	"machine_id" text COLLATE "C",
+	"revision" bigint NOT NULL,
+	"refs" text COLLATE "C" NOT NULL,
+	"updated_at" bigint NOT NULL,
+	"workspace_id" text COLLATE "C",
+	CONSTRAINT "git_watch_lists_pk" PRIMARY KEY("workspace_id","machine_id")
+);
+--> statement-breakpoint
 CREATE TABLE "grant_audiences" (
 	"resource_kind" text COLLATE "C",
 	"resource_id" text COLLATE "C",

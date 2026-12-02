@@ -1145,9 +1145,11 @@ const janitorGroup: Group = {
 /**
  * What the server saved of each machine's reports (POD-7725): the heads (epoch, saved-through,
  * the daemon database) and the parked reports, the same machine and numbers in both workspaces.
+ * Beside them the refs each machine watches and the tips it reported (POD-7677), the same
+ * machine, repository and ref in both workspaces.
  */
 const machineReportsGroup: Group = {
-  name: 'machine reports',
+  name: 'machine reports and watched refs',
   ws: sessions.WS,
   seed: async (store, tag) => {
     const n = tag === 'a' ? 1 : 2
@@ -1167,6 +1169,8 @@ const machineReportsGroup: Group = {
       },
       n,
     )
+    await store.gitWatch.writeList(MACHINE, n, `[{"repoPath":"/r","ref":"${tag}"}]`, n)
+    await store.gitWatch.writeTip(MACHINE, '/r', 'main', `${tag}-tip`, n)
   },
   exercises: {
     machineReports: {
@@ -1180,6 +1184,19 @@ const machineReportsGroup: Group = {
         await store.machineReports.moveSavedThrough(MACHINE, n, 10 * n, 20 * n, 5)
         await store.machineReports.unpark(MACHINE, n, 3)
         await store.machineReports.heads(asMachineId('machine-2'), 5)
+      },
+    },
+    gitWatch: {
+      read: async ({ store }) => ({
+        list: await store.gitWatch.list(MACHINE),
+        machines: await store.gitWatch.listedMachines(),
+        tip: await store.gitWatch.tip(MACHINE, '/r', 'main'),
+        tips: await store.gitWatch.tips(MACHINE),
+      }),
+      write: async ({ store, tag }) => {
+        await store.gitWatch.writeList(MACHINE, 9, '[]', 9)
+        await store.gitWatch.writeTip(MACHINE, '/r', 'dev', `${tag}-dev`, 9)
+        await store.gitWatch.deleteTip(MACHINE, '/r', 'main')
       },
     },
   },

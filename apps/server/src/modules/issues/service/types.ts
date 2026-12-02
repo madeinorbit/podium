@@ -275,6 +275,17 @@ export interface IssueDeps {
     machineId?: MachineId,
   ): Promise<{ ok: boolean; output: string }>
   /**
+   * The whole git state of one checkout, in ONE machine query (POD-7677; ADR 15 D5): the daemon
+   * runs the shared probe over its local git. The relay always wires it. Absent (test deps): the
+   * shared probe runs here over {@link repoOp}, one request per git step.
+   */
+  gitStateProbe?(
+    target: import('@podium/model').GitProbeTarget,
+    machineId: MachineId | undefined,
+    /** The stamp of the state (`updatedAt`): the server's clock. */
+    now: string,
+  ): Promise<import('@podium/model').IssueGitState>
+  /**
    * Resolve the target an unpinned machine operation would choose for cwd.
    *
    * Worktree writers call this before their first operation, persist the result,
@@ -449,6 +460,12 @@ export interface IssueDeps {
     previousWorktreePath: string | null
     worktreePath: string | null
   }): void
+  /**
+   * A write changed where issues watch their parent branches (POD-7677): the places before and
+   * after. Called after the outermost commit, never for a write that rolled back. The relay brings
+   * the machines' `git-watched-refs` settings up to date.
+   */
+  onGitWatchChanged?(places: readonly import('../git-ref-watch').GitWatchPlace[]): void
   /** Shell lifetime verbs for the worktree-free trigger (POD-4525). The free
    *  removes the dock mapping, then parks/kills each freed shell per the same
    *  rule the stop path uses (teardown inputs with worktreeFreed true). Live

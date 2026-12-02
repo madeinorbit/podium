@@ -58,6 +58,8 @@ import {
 } from '@podium/protocol'
 import {
   CAP_MACHINE_COMMANDS_V1,
+  GIT_WATCHED_REFS_SETTING_KEY,
+  gitProbeTargetToWire,
   type MessageFailedCause,
   type QueueDrainAbandonedReason,
   type RuntimeAttachmentRef,
@@ -190,7 +192,7 @@ import { IssueAuthorityArbitration } from './modules/issues/authority-arbitratio
 import { IssueAutoArchive } from './modules/issues/auto-archive'
 import { IssueCommandDispatcher } from './modules/issues/dispatcher'
 import { issueGitEffectPort, registerIssueGitEffects } from './modules/issues/git-effects'
-import { IssueGitWatch } from './modules/issues/git-watch'
+import { GitRefWatch } from './modules/issues/git-ref-watch'
 import { readIssue, readIssues } from './modules/issues/issue-reader'
 import { PENDING_UPLOAD_SWEEP_MS, PendingUploadStore } from './modules/issues/pending-uploads'
 import { type ReassignmentFacts, reassignmentNotices } from './modules/issues/reassign-notice'
@@ -834,11 +836,11 @@ export class SessionRegistry {
   private readonly pendingUploadSweep: ReturnType<typeof setInterval> | undefined
   /** Read-gated auto-archive timers (issue #127) — modules/issues. */
   private readonly issueAutoArchive: IssueAutoArchive
-  /** Parent-branch movement watch (POD-384) — modules/issues. */
-  private readonly issueGitWatch: IssueGitWatch
   private readonly effectsRunner: EffectsRunner
   /** Machine commands (POD-7688): the hand-over, the reports and the sweep. */
   readonly machineCommands: MachineCommandService
+  /** The branches the daemons watch, and the refreshes a moved one starts (POD-7677). */
+  readonly gitRefWatch: GitRefWatch
   /** Machine reports (POD-7725): the handshake and the batches of every machine's reports. */
   readonly machineReports: MachineReportService<MachineReportPorts>
   /** Nudges for the process holding a machine's socket (POD-7688). */
@@ -2838,6 +2840,9 @@ export class SessionRegistry {
       codexComplete: async (machineId, input) => await rpc.codexComplete(machineId, input),
     }
 
+    // Forward-declared: the issue writes report watch changes to it, and it refreshes through
+    // the issue git workflow composed just below.
+    let gitRefWatch: GitRefWatch | undefined
     const issues = IssueService.compose({
       store: this.store,
       // MENTIONS IN COMMENTS (POD-6881): matched against the active members.
@@ -2945,6 +2950,9 @@ export class SessionRegistry {
         }),
       agentProfiles,
       repoOp: async (op, cwd, args, machineId) => await rpc.repoOp(op, cwd, args, machineId),
+      // One machine query answers an issue's whole git state (POD-7677).
+      gitStateProbe: async (target, machineId, now) =>
+        await rpc.gitStateProbe(gitProbeTargetToWire(target), now, machineId),
       readRepo: async (op, cwd, args, machineId) => await rpc.repoOp(op, cwd, args, machineId),
       resolveMachine: async (requested, cwd) => {
         try {
@@ -3012,6 +3020,13 @@ export class SessionRegistry {
       arbitrate: (writer) => issueArbitration.wrap(writer),
       onIssueCreated: (event) => this.bus.emit('issue.created', event),
       onIssueWorktreeMoved: (event) => this.bus.emit('issue.worktreeMoved', event),
+      // GIT WATCHING ON THE DAEMON (POD-7677): a write moved where issues watch their parent
+      // branches; called after the commit. The machines' `git-watched-refs` lists follow.
+      onGitWatchChanged: (places) => {
+        void gitRefWatch?.placesChanged(places).catch((err: unknown) => {
+          log.warn('could not update the watched refs', { err })
+        })
+      },
       onIssueClosed: async (input) => await stopClosedIssue?.(input),
       // AFTER THE COMMIT: a notice for a reassignment the span rolls back would
       // tell two people something that did not happen (POD-6287).
@@ -3022,6 +3037,31 @@ export class SessionRegistry {
           })
         }, 'issue-reassign-notice')
       },
+    })
+    // THE BRANCHES THE DAEMONS WATCH (POD-7677; ADR 15 D2, D6): no server timer asks a machine
+    // about branches. Each machine holds the refs to watch as its `git-watched-refs` setting and
+    // reports a moved tip; this refreshes the issues watching it.
+    gitRefWatch = new GitRefWatch({
+      store: this.store,
+      refresh: async (id) => await issues.gitWorkflow.refreshGitState(id),
+      settingChanged: async (machineId) =>
+        await this.modules.machineSettings?.changed(
+          'machine',
+          machineId,
+          GIT_WATCHED_REFS_SETTING_KEY,
+        ),
+    })
+    this.gitRefWatch = gitRefWatch
+    // The instance's default base branch is every repository's landing base without one of its own.
+    this.bus.on('settings.changed', ({ previous, next }) => {
+      if (
+        previous.gitWorkflow.defaultParentBranch.trim() ===
+        next.gitWorkflow.defaultParentBranch.trim()
+      )
+        return
+      void gitRefWatch?.landingBasesChanged().catch((err: unknown) => {
+        log.warn('could not update the watched refs after the default base branch moved', { err })
+      })
     })
     const applySessionDerived = async (event: EventMap['issue.sessionDerived']): Promise<void> => {
       switch (event.kind) {
@@ -5933,11 +5973,6 @@ export class SessionRegistry {
       issues.attention,
       systemPrincipal(this.store.workspaceId, 'expiry'),
     )
-    // STARTED, unlike the two retired timers around it: the watch refreshes only
-    // the ephemeral in-memory git-state cache, so there is no durable write for
-    // the janitor's fence to protect — see IssueGitWatch.
-    this.issueGitWatch = new IssueGitWatch(issues.gitWorkflow)
-    if (!backgroundDisabled) this.issueGitWatch.start()
     // Reads through the same fan-out `quota.summary` serves, so the sampler adds
     // no new path to the daemons — only a clock behind the one that exists.
     // A recorded window belongs to the reporting machine's custodian (POD-6300).
@@ -6152,7 +6187,11 @@ export class SessionRegistry {
     this.machineReports = new MachineReportService<MachineReportPorts>({
       store: this.store,
       kinds: machineReportKinds(),
-      ports: { sessions: sessionsSvc.machineReports, machineCommands: this.machineCommands },
+      ports: {
+        sessions: sessionsSvc.machineReports,
+        machineCommands: this.machineCommands,
+        gitRefs: this.gitRefWatch,
+      },
       sessions: sessionsSvc.machineReports,
       send: (machineId, message) => {
         if (!machines.hasDaemon(machineId)) return
@@ -6332,7 +6371,6 @@ export class SessionRegistry {
     this.modules.machines.dispose()
     this.modules.issueSessionLifecycle.dispose()
     this.issueAutoArchive.dispose()
-    this.issueGitWatch.dispose()
     this.automationScheduler.dispose()
     this.shipping.dispose()
     // Also drains any coalesced session broadcast + pending delta batch (the

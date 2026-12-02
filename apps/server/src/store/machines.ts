@@ -261,6 +261,9 @@ export const MACHINE_ID_SITES: readonly string[] = [
   'conversations.machine_id',
   'credential_machines.machine_id',
   'credential_placements.machine_id',
+  // Git watching on the daemon (POD-7677).
+  'git_ref_tips.machine_id',
+  'git_watch_lists.machine_id',
   'issues.machine_id',
   // Machine commands and nudges (POD-7688) and settings held by the daemon (POD-7689).
   'machine_command_heads.machine_id',

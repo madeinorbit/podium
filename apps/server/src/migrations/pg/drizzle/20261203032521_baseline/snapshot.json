@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "17d9e8a1-9d0c-4a12-8f02-23c7abdf7648",
+  "id": "3a9fa255-5d5e-4f00-850a-0108e6af0d28",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -153,6 +153,18 @@
     {
       "isRlsEnabled": false,
       "name": "effects",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "git_ref_tips",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "git_watch_lists",
       "entityType": "tables",
       "schema": "public"
     },
@@ -4276,6 +4288,149 @@
       "entityType": "columns",
       "schema": "public",
       "table": "effects"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "machine_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "git_ref_tips"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "repo_path",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "git_ref_tips"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "ref",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "git_ref_tips"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "tip",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "git_ref_tips"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "updated_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "git_ref_tips"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "workspace_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "git_ref_tips"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "machine_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "git_watch_lists"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "revision",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "git_watch_lists"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "refs",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "git_watch_lists"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "updated_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "git_watch_lists"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "workspace_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "git_watch_lists"
     },
     {
       "type": "text COLLATE \"C\"",
@@ -27682,6 +27837,30 @@
       "entityType": "pks",
       "schema": "public",
       "table": "effects"
+    },
+    {
+      "columns": [
+        "workspace_id",
+        "machine_id",
+        "repo_path",
+        "ref"
+      ],
+      "nameExplicit": true,
+      "name": "git_ref_tips_pk",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "git_ref_tips"
+    },
+    {
+      "columns": [
+        "workspace_id",
+        "machine_id"
+      ],
+      "nameExplicit": true,
+      "name": "git_watch_lists_pk",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "git_watch_lists"
     },
     {
       "columns": [

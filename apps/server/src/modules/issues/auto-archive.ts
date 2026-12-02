@@ -44,8 +44,8 @@ export class IssueAutoArchive {
 
   /** One read-gated auto-archive pass. Failures are logged, never thrown. */
   private async sweep(): Promise<void> {
-    // SINGLE-FLIGHT (POD-3258), the same fence its sibling {@link IssueGitWatch}
-    // already carries. `sweepAutoArchive` selects the read+done issues and
+    // SINGLE-FLIGHT (POD-3258), the same fence its former sibling, the server's
+    // parent-branch watch (removed by POD-7677), carried. `sweepAutoArchive` selects the read+done issues and
     // archives them in one pass; an overlapping pass would select the same rows
     // before the first had archived them and re-archive each one, doubling the
     // ledger entries a person sees. Skipped, not queued: the selection is a

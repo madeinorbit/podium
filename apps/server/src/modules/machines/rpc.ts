@@ -10,6 +10,7 @@ import type {
   GitRepositoryWire,
   HANDOFF_HARNESS_KINDS,
   HarnessAgent,
+  IssueGitState,
   IssueId,
   MachineId,
   MachineQuotaWire,
@@ -90,6 +91,8 @@ import type {
   ContextReadResult,
   ControlMessage,
   DaemonMessage,
+  GitProbeTargetWire,
+  GitStateProbeResultMessage,
   RuntimeConfigureResultMessage,
   RuntimeContextReadResultMessage,
   RuntimeHistoryResultMessage,
@@ -316,6 +319,10 @@ const MODEL_PROBE = daemonRequestKind<Record<string, ModelChoiceWire[]>>('mp')
 const CODEX_COMPLETE_TIMEOUT_MS = 125_000
 const CODEX_COMPLETE = daemonRequestKind<Payload<CodexCompleteResultMessage>>('cc')
 const DEV_ARTIFACT_PROBE = daemonRequestKind<Payload<DevArtifactProbeResultMessage>>('up')
+const GIT_STATE_PROBE = daemonRequestKind<Payload<GitStateProbeResultMessage>>('gs')
+/** The whole git state of a checkout is about six git processes on the machine, each bounded by
+ *  the daemon's own git timeout; one minute covers a slow disk without holding a refresh forever. */
+const GIT_STATE_PROBE_TIMEOUT_MS = 60_000
 const TRANSCRIPT_READ = daemonRequestKind<TranscriptSlice>('tr')
 const IMAGE_UPLOAD = daemonRequestKind<{ path: string; error?: string }>('iu')
 const FILE_READ = daemonRequestKind<Payload<FileReadResultMessage>>('fr')
@@ -467,6 +474,8 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
     void broker.settle(CODEX_COMPLETE, msg.requestId, machineId, payloadOf(msg)),
   devArtifactProbeResult: (broker, machineId, msg) =>
     void broker.settle(DEV_ARTIFACT_PROBE, msg.requestId, machineId, payloadOf(msg)),
+  gitStateProbeResult: (broker, machineId, msg) =>
+    void broker.settle(GIT_STATE_PROBE, msg.requestId, machineId, payloadOf(msg)),
   imageUploadResult: (broker, machineId, msg) =>
     void broker.settle(IMAGE_UPLOAD, msg.requestId, machineId, {
       path: msg.path,
@@ -1020,6 +1029,31 @@ export class DaemonRpcService {
       }),
       machineId,
     )
+  }
+
+  /**
+   * THE WHOLE GIT STATE OF ONE CHECKOUT IN ONE MACHINE QUERY (POD-7677; ADR 15 D5). The daemon
+   * runs the shared probe (`probeGitState` in `@podium/model`) over its local git and answers
+   * the state, so a refresh is one request where it was one `repoOp` per git step. Placement is
+   * {@link repoOp}'s: the issue's machine, else the machine holding the folder. Rejects when the
+   * machine refused, failed or did not answer, so the caller keeps its last state.
+   */
+  async gitStateProbe(
+    target: GitProbeTargetWire,
+    now: string,
+    machineId?: MachineId,
+  ): Promise<IssueGitState> {
+    const answer = await this.request(
+      GIT_STATE_PROBE,
+      GIT_STATE_PROBE_TIMEOUT_MS,
+      () => ({ ok: false, error: 'no daemon answered the git state question in time' }),
+      (requestId) => ({ type: 'gitStateProbeRequest', requestId, target, now }),
+      asMachineId(machineId ?? (await this.deps.resolveMachine(undefined, target.cwd))),
+    )
+    if (!answer.ok || !answer.state) {
+      throw new Error(answer.error ?? 'the machine could not read the git state')
+    }
+    return answer.state
   }
 
   /**

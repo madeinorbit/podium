@@ -983,6 +983,38 @@ export const machineCommandHeads = pgTable(
   ],
 )
 
+export const gitWatchLists = pgTable(
+  'git_watch_lists',
+  {
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'gitWatchLists'>['machineId']>(),
+    revision: int8('revision').notNull().$type<SqliteRow<'gitWatchLists'>['revision']>(),
+    refs: textC('refs').notNull().$type<SqliteRow<'gitWatchLists'>['refs']>(),
+    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'gitWatchLists'>['updatedAt']>(),
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'gitWatchLists'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'git_watch_lists_pk', columns: [table.workspaceId, table.machineId] }),
+  ],
+)
+
+export const gitRefTips = pgTable(
+  'git_ref_tips',
+  {
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'gitRefTips'>['machineId']>(),
+    repoPath: textC('repo_path').notNull().$type<SqliteRow<'gitRefTips'>['repoPath']>(),
+    ref: textC('ref').notNull().$type<SqliteRow<'gitRefTips'>['ref']>(),
+    tip: textC('tip').notNull().$type<SqliteRow<'gitRefTips'>['tip']>(),
+    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'gitRefTips'>['updatedAt']>(),
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'gitRefTips'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'git_ref_tips_pk',
+      columns: [table.workspaceId, table.machineId, table.repoPath, table.ref],
+    }),
+  ],
+)
+
 export const machineReportHeads = pgTable(
   'machine_report_heads',
   {
