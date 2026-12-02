@@ -21,12 +21,17 @@ import {
 } from '@podium/model'
 import {
   asDelegationRef,
+  CAP_REPO_ROOT_CHECK,
   CAP_SESSION_ACCESS,
   CLIENT_WIRE_VERSION,
   DriverSelectedMessage,
   type ServerMessage,
 } from '@podium/protocol'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import {
+  CAP_MACHINE_COMMANDS_V1,
+  CAP_MACHINE_SESSIONS_HELD_V1,
+  type ControlMessage,
+} from '@podium/protocol/daemon'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { memberFacts } from './store/fixtures/test-support'
 import { messageTestWriter, messageTestWriters } from './test-support/message-writer'
@@ -5322,10 +5327,22 @@ describe('hibernation', () => {
     const daemon: ControlMessage[] = []
     const lifecycle: string[] = []
     let target: SessionId | undefined
-    await attachHostDaemon(reg, (message) => {
-      daemon.push(message)
-      if (message.type === 'spawn' && message.sessionId === target) lifecycle.push('spawn')
-    })
+    // A daemon of this build: its end report is confirmed over the machine-commands link.
+    await attachHostDaemon(
+      reg,
+      (message) => {
+        daemon.push(message)
+        if (message.type === 'spawn' && message.sessionId === target) lifecycle.push('spawn')
+      },
+      {
+        caps: [
+          CAP_SESSION_ACCESS,
+          CAP_REPO_ROOT_CHECK,
+          CAP_MACHINE_SESSIONS_HELD_V1,
+          CAP_MACHINE_COMMANDS_V1,
+        ],
+      },
+    )
     const { sessionId } = await reg.modules.sessions.createSession({
       agentKind: 'grok',
       cwd: '/w',

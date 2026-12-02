@@ -6,10 +6,13 @@
  * row once. Runs on the engine of the lane (SQLite by default, Postgres in `server-store-pg`).
  */
 import type { SessionId } from '@podium/model'
-import type {
-  ControlMessage,
-  HeldSessionEntry,
-  MachineSessionsHeldMessage,
+import { CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS } from '@podium/protocol'
+import {
+  CAP_MACHINE_COMMANDS_V1,
+  CAP_MACHINE_SESSIONS_HELD_V1,
+  type ControlMessage,
+  type HeldSessionEntry,
+  type MachineSessionsHeldMessage,
 } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from '../../relay'
@@ -38,11 +41,23 @@ async function server() {
 type Server = Awaited<ReturnType<typeof server>>
 
 /** A daemon of this build connects; what the server sent it, and the request id it asked. */
+/** What a daemon of this build offers: the confirmations of its reports need the commands cap. */
+const CURRENT_DAEMON_CAPS = [
+  CAP_SESSION_ACCESS,
+  CAP_REPO_ROOT_CHECK,
+  CAP_MACHINE_SESSIONS_HELD_V1,
+  CAP_MACHINE_COMMANDS_V1,
+]
+
 async function connect(f: Server) {
   const sent: ControlMessage[] = []
-  await attachHostDaemon(f.reg, (message) => {
-    sent.push(message)
-  })
+  await attachHostDaemon(
+    f.reg,
+    (message) => {
+      sent.push(message)
+    },
+    { caps: CURRENT_DAEMON_CAPS },
+  )
   const request = sent.find((m) => m.type === 'machineSessionsHeldRequest') as
     | { requestId: string }
     | undefined
