@@ -20,9 +20,11 @@
  * burst of commits takes the global lock once. The payload is the workspace id and nothing
  * else.
  *
- * TWO CHANNELS, ONE PER SIGNAL. The log's ({@link WAKE_UP_CHANNEL}) and the machine nudges'
- * ({@link MACHINE_NUDGE_CHANNEL}, POD-7688), both listened to on the one listener connection.
- * The channel says which signal a notification is, so the payload stays the bare workspace id.
+ * ONE CHANNEL PER SIGNAL. The log's ({@link WAKE_UP_CHANNEL}), the machine nudges'
+ * ({@link MACHINE_NUDGE_CHANNEL}, POD-7688) and member access' ({@link MEMBER_ACCESS_CHANNEL},
+ * POD-7288), all listened to on the one listener connection. The channel says which signal a
+ * notification is; the payload is the signal's key (`WakeUpKey`): the bare workspace id, or
+ * for member access the workspace and the member.
  *
  * RECONNECT. When the listener's connection closes it is reopened with a bounded backoff
  * and `LISTEN` is sent again; once that succeeds the hub polls every subscribed workspace
@@ -30,7 +32,6 @@
  */
 
 import { createLogger } from '@podium/logger'
-import type { WorkspaceId } from '@podium/model'
 import postgres from 'postgres'
 import { PG_CONNECTION_PARAMETERS } from './executor/pg-types'
 import type { WakeUpSignal, WakeUpTransport } from './workspace-wake-up'
@@ -41,15 +42,17 @@ const log = createLogger('server:wake-up')
 export const WAKE_UP_CHANNEL = 'podium_workspace_wake_up'
 /** The channel of the machine-nudge signal (POD-7688). The payload names the workspace. */
 export const MACHINE_NUDGE_CHANNEL = 'podium_machine_nudge'
+/** The channel of the member-access signal (POD-7288). The payload names workspace and member. */
+export const MEMBER_ACCESS_CHANNEL = 'podium_member_access'
 
 const CHANNEL_OF: Readonly<Record<WakeUpSignal, string>> = {
   log: WAKE_UP_CHANNEL,
   'machine-nudge': MACHINE_NUDGE_CHANNEL,
+  'member-access': MEMBER_ACCESS_CHANNEL,
 }
-const SIGNAL_OF: ReadonlyMap<string, WakeUpSignal> = new Map<string, WakeUpSignal>([
-  [WAKE_UP_CHANNEL, 'log'],
-  [MACHINE_NUDGE_CHANNEL, 'machine-nudge'],
-])
+const SIGNAL_OF: ReadonlyMap<string, WakeUpSignal> = new Map(
+  Object.entries(CHANNEL_OF).map(([signal, channel]) => [channel, signal as WakeUpSignal]),
+)
 
 /** The listener connection's `application_name`, so an operator (or a test) can find it. */
 export const WAKE_UP_LISTENER_APPLICATION = 'podium-wake-up-listener'
@@ -62,7 +65,7 @@ const WAKE_UP_NOTIFIER_APPLICATION = 'podium-wake-up-notifier'
  */
 const NOTIFY_EACH =
   'SELECT pg_notify($1, ids.id) FROM json_array_elements_text(CAST(CAST($2 AS text) AS json)) AS ids(id)'
-const LISTENS = [WAKE_UP_CHANNEL, MACHINE_NUDGE_CHANNEL].map((channel) => `LISTEN ${channel}`)
+const LISTENS = Object.values(CHANNEL_OF).map((channel) => `LISTEN ${channel}`)
 
 /**
  * The listener's options. `onnotify` is postgres.js's own hook (its `listen` helper is
@@ -146,7 +149,7 @@ export function pgWakeUpTransport(options: PgWakeUpTransportOptions): WakeUpTran
         onnotice: () => undefined,
         onnotify: (channel, payload) => {
           const signal = SIGNAL_OF.get(channel)
-          if (signal !== undefined && payload.length > 0) receive(payload as WorkspaceId, signal)
+          if (signal !== undefined && payload.length > 0) receive(payload, signal)
         },
         // The connection dropped (the server restarted, the network, a terminated
         // backend). postgres.js reconnects at the next statement; the LISTEN is ours.
@@ -163,9 +166,9 @@ export function pgWakeUpTransport(options: PgWakeUpTransportOptions): WakeUpTran
       listening = subscribe()
     },
 
-    async send(workspaceIds, signal) {
-      if (closed || workspaceIds.length === 0) return
-      await openNotifier().unsafe(NOTIFY_EACH, [CHANNEL_OF[signal], JSON.stringify(workspaceIds)], {
+    async send(keys, signal) {
+      if (closed || keys.length === 0) return
+      await openNotifier().unsafe(NOTIFY_EACH, [CHANNEL_OF[signal], JSON.stringify(keys)], {
         prepare: true,
       })
     },
