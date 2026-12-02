@@ -74,6 +74,7 @@ import { type CollectionSpec, defineRecord } from './define-record'
 import {
   MachineConditionLive,
   SessionConditionLive,
+  SessionMurmurLabelLive,
   SessionTerminalStateLive,
 } from './live-payloads'
 import { ruleParam as param } from './rule'
@@ -194,6 +195,8 @@ const session = defineRecord({
   liveReadings: {
     'session.condition': SessionConditionLive,
     'session.terminalState': SessionTerminalStateLive,
+    // A Concertmaster's activity label for the call in flight (POD-7528).
+    'session.murmurLabel': SessionMurmurLabelLive,
   },
   derived: [
     'resumable',

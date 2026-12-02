@@ -10,6 +10,13 @@
  * transcript loads behind the curated chat, which is where the call in flight
  * is read from; it is not drawn.
  *
+ * ACTIVITY LABELS (POD-7528). While the murmur is on screen it holds the
+ * session's `murmurLabel` reading, and the server's labeller (the person's
+ * background model) writes a phrase for the call in flight in terms of their
+ * request. The label replaces the fixed phrase only while its call is the one
+ * in flight; until it arrives, and when labels are off or fail, the fixed
+ * phrase stands.
+ *
  * A PHRASE STAYS LONG ENOUGH TO READ. Calls come in bursts (three reads and a
  * search inside a second), and a phrase that flickers through them says
  * nothing. A new phrase in the same tone waits until the current one has stood
@@ -24,6 +31,7 @@ import {
   type Murmur,
   type MurmurOverride,
   type MurmurTool,
+  murmurLabelOverride,
   murmurOf,
   murmurStateOf,
 } from '@podium/client-core/values'
@@ -51,6 +59,7 @@ function callInFlight(view: ChatSurface['view']): MurmurTool | undefined {
   if (last.result !== undefined || last.item.toolResult !== undefined) return undefined
   const item = last.item
   return {
+    id: item.toolUseId ?? item.id,
     name: item.toolName,
     input: item.toolInput,
     title: item.toolTitle,
@@ -181,10 +190,13 @@ export const ConcertmasterMurmur = observer(function ConcertmasterMurmur({
 }: {
   chat: ChatSurface
   sessionId: SessionId
-  /** Replaces the fixed phrases, for a labeller that supplies its own. */
+  /** Replaces the fixed phrases; by default, the session's activity labels. */
   override?: MurmurOverride
 }): JSX.Element {
-  const shown = useSteadyMurmur(liveMurmur(chat, sessionId, override))
+  // Read whenever the murmur is mounted: holding the reading is what lets the
+  // server label calls, and only while this chat is on screen.
+  const label = chat.view.session?.murmurLabel
+  const shown = useSteadyMurmur(liveMurmur(chat, sessionId, override ?? murmurLabelOverride(label)))
   const announced = shown ? murmurAnnouncement(shown) : ''
   return (
     <>

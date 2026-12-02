@@ -27,6 +27,7 @@ import {
 import { useServerAiStatus } from '@/features/credentials/use-server-ai-status'
 import { issueAgentDescriptors } from '@/lib/issue-agents'
 import { PropertyMenu } from '@/lib/PropertyMenu'
+import { useFeature } from '@/lib/use-feature'
 import { useHarnessDescriptors } from '@/lib/use-harness-descriptors'
 import { useModelCatalogState } from '@/lib/use-model-catalog'
 import { SettingsPageSection } from '../settings-anchors'
@@ -355,6 +356,7 @@ const BackgroundModelSection = observer(function BackgroundModelSection({
   const models = source.kind === 'api' ? (BACKGROUND_MODELS[source.provider] ?? []) : []
   const defaultModel = source.kind === 'api' ? backgroundDefaultModel(source.provider) : AUTO
   const modelValue = backend.model || defaultModel
+  const concertmaster = useFeature('concertmaster')
   const marker = useServerAiStatus(native)
   const serverAi = marker?.harness === resolved.harness ? marker : undefined
   const lastError = serverAi?.lastError
@@ -406,6 +408,17 @@ const BackgroundModelSection = observer(function BackgroundModelSection({
               : []),
           ]}
           onChange={(model) => change({ model })}
+        />
+      )}
+      {concertmaster && (
+        <SwitchRow
+          setting="concertmaster.activityLabels"
+          label="Concertmaster activity labels"
+          description="A Concertmaster says what it is doing in terms of your request (“Checking why the login test fails”) instead of fixed phrases. Each label is a short call to this model, made only while you have its chat open."
+          value={settings.concertmaster.activityLabels}
+          onChange={(activityLabels) =>
+            patch({ concertmaster: { ...settings.concertmaster, activityLabels } })
+          }
         />
       )}
       {lastError && (

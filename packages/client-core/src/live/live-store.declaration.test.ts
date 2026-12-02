@@ -12,7 +12,10 @@ import {
   RecordLiveStore,
   unknownReading,
 } from './live-store'
-import { LegacyLiveStore } from './live-store.before.test.fixture'
+import {
+  LegacyLiveStore,
+  type LiveTopicKind as LegacyLiveTopicKind,
+} from './live-store.before.test.fixture'
 
 // This one declaration line adds an entire live value: no store registration,
 // map, demand callback or switch arm. It is deliberately not a production topic.
@@ -44,9 +47,16 @@ const values = {
     geometry: { cols: 132, rows: 43 },
     exit: { code: 0 },
   },
+  'session.murmurLabel': { callId: 'toolu_1', label: 'Checking the login flow' },
   'account.quota': { machines: [] },
   'account.usage': { hostname: 'host', buckets: [] },
 } satisfies Record<LiveTopicKind, unknown>
+
+/** The kinds the store held before declarations drove it: the parity fixture's set.
+ *  Kinds declared since (`session.murmurLabel`, POD-7528) have no legacy twin. */
+const LEGACY_KINDS = (Object.keys(values) as LiveTopicKind[]).filter(
+  (kind): kind is LiveTopicKind & LegacyLiveTopicKind => kind !== 'session.murmurLabel',
+)
 
 type Store = LiveStore | LegacyLiveStore
 function snapshot(store: Store) {
@@ -185,7 +195,7 @@ describe('old/new live-store answer parity', () => {
     const next = new LiveStore({ now: () => 9 })
     try {
       sameAnswers(old, next)
-      for (const kind of Object.keys(values) as LiveTopicKind[]) {
+      for (const kind of LEGACY_KINDS) {
         const value = values[kind]
         const steps: Array<Reading<unknown> | undefined> = [
           unknownReading(1),

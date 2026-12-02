@@ -156,6 +156,20 @@ export const AutoContinuePreferences = z.object({
 export type AutoContinuePreferences = z.infer<typeof AutoContinuePreferences>
 
 /**
+ * A Concertmaster's chat, as its person wants it (POD-7528).
+ *
+ * `activityLabels`: the murmur at the end of the chat may use short labels the
+ * person's background model writes for what the agent is doing, in place of
+ * the fixed phrases. On by default; it only takes effect when a background
+ * model is chosen, and each label spends that model's credential, so it is the
+ * person's own choice.
+ */
+export const ConcertmasterPreferences = z.object({
+  activityLabels: z.boolean().default(true),
+})
+export type ConcertmasterPreferences = z.infer<typeof ConcertmasterPreferences>
+
+/**
  * WHERE A NOTIFICATION GOES — routing, not secrets (ADR 9 D8 S4).
  *
  * `telegramChatId` is on this side deliberately and the matrix records the
@@ -224,6 +238,8 @@ export const PersonalPreferences = PerUserSingletonKey.extend({
    *  management §9 "Choosing for a session"). A harness absent here falls back
    *  to no credential: its own login on the machine. */
   credentialDefaults: CredentialDefaults.default({}),
+  /** A Concertmaster's chat (POD-7528). */
+  concertmaster: ConcertmasterPreferences.default({}),
 })
 export type PersonalPreferences = z.infer<typeof PersonalPreferences>
 

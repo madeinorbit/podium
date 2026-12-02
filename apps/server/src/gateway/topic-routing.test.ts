@@ -38,6 +38,7 @@ function fixture(use = true) {
     'session.terminalState': {},
     'session.condition': {},
     'session.desktop': {},
+    'session.murmurLabel': {},
   }
   const topics = new TopicRouting({
     subscriptions,
@@ -304,6 +305,7 @@ describe('revocation', () => {
         'session.terminalState': {},
         'session.condition': {},
         'session.desktop': {},
+        'session.murmurLabel': {},
       },
     })
     const sent: ServerMessage[] = []

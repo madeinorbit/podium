@@ -5,6 +5,7 @@ import {
   MURMUR_OVERRIDE_MAX,
   type MurmurState,
   type MurmurTool,
+  murmurLabelOverride,
   murmurOf,
   murmurPhrase,
   murmurStateOf,
@@ -350,6 +351,44 @@ describe('the override hook', () => {
       }),
     ).toBeNull()
     expect(asked).toBe(false)
+  })
+})
+
+describe("murmurLabelOverride: a labeller's label (POD-7528)", () => {
+  const label = { callId: 'toolu_1', label: 'Checking why the login test fails' }
+  const call = { id: 'toolu_1', name: 'Bash', input: 'bun test login.test.ts' }
+
+  it('shows the label while its own call is in flight, keeping the activity and gesture', () => {
+    const murmur = murmurOf('working', call, { override: murmurLabelOverride(label) })!
+    expect(murmur.phrase).toBe('Checking why the login test fails')
+    expect(murmur.activity).toBe('shell.tests')
+    expect(murmur.gesture).toBe('run')
+  })
+
+  it('keeps the fixed phrase for another call, no call, or no label yet', () => {
+    const other = murmurOf(
+      'working',
+      { ...call, id: 'toolu_2' },
+      {
+        override: murmurLabelOverride(label),
+      },
+    )
+    expect(other?.phrase).toBe('Running the tests')
+    expect(murmurOf('thinking', undefined, { override: murmurLabelOverride(label) })?.phrase).toBe(
+      'Thinking it over',
+    )
+    expect(
+      murmurOf('working', { ...call, id: undefined }, { override: murmurLabelOverride(label) })
+        ?.phrase,
+    ).toBe('Running the tests')
+    expect(murmurLabelOverride(undefined)).toBeUndefined()
+    expect(murmurLabelOverride(null)).toBeUndefined()
+  })
+
+  it('never shows a label in a waiting state, where no call is read', () => {
+    expect(
+      murmurOf('needs-answer', undefined, { override: murmurLabelOverride(label) })?.phrase,
+    ).toBe('Waiting for your answer')
   })
 })
 

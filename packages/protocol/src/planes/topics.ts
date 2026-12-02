@@ -61,6 +61,8 @@ export const SessionConditionPayload = recordOf('session').liveReadings['session
 export type SessionConditionPayload = z.infer<typeof SessionConditionPayload>
 export const SessionTerminalStatePayload = recordOf('session').liveReadings['session.terminalState']
 export type SessionTerminalStatePayload = z.infer<typeof SessionTerminalStatePayload>
+export const SessionMurmurLabelPayload = recordOf('session').liveReadings['session.murmurLabel']
+export type SessionMurmurLabelPayload = z.infer<typeof SessionMurmurLabelPayload>
 
 /**
  * `account.quota` — this account's plan quota (ADR 7 Amendment 2 D26,
@@ -262,6 +264,18 @@ export const TOPIC_KINDS = {
     minIntervalMs: 1_000,
     id: SessionId,
     payload: SessionConditionPayload,
+  },
+  /**
+   * A Concertmaster's activity label (POD-7528): a lightweight model's phrase
+   * for the call in flight, written only while someone watches the chat.
+   */
+  'session.murmurLabel': {
+    style: 'value',
+    producer: 'server',
+    visibility: 'session',
+    minIntervalMs: 250,
+    id: SessionId,
+    payload: SessionMurmurLabelPayload,
   },
   /**
    * A Concertmaster's desktop (POD-7526): its state and, while live, the screen

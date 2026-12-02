@@ -126,6 +126,7 @@ import { EventBus, type EventMap } from './modules/bus'
 import { CheckoutsService } from './modules/checkouts/service'
 import { CONCERTMASTER_RULES } from './modules/concertmaster/briefing'
 import { DeliveredMessageWatch } from './modules/concertmaster/delivered'
+import { MurmurLabelTopic } from './modules/concertmaster/murmur-labels'
 import { makeConcertmasterFeedCapture } from './modules/concertmaster/records'
 import { ConcertmasterService } from './modules/concertmaster/service'
 import { CostService } from './modules/cost/service'
@@ -175,7 +176,13 @@ import { HIBERNATION_HOLDER, HibernationMetricsDemand } from './modules/hosts/me
 import { MachineProcessesTopic } from './modules/hosts/processes-topic'
 import { HOST_COMMANDS_TRPC, type HostState, memoryBreakdownRoots } from './modules/hosts/registry'
 import { HostsService, type MemoryBreakdown } from './modules/hosts/service'
-import { complete, type OnMachineTransport } from './modules/inference/complete'
+import {
+  type CompleteInput,
+  type CompleteResult,
+  complete,
+  InferenceNotConfigured,
+  type OnMachineTransport,
+} from './modules/inference/complete'
 import { registerSessionAnswerEffect } from './modules/interactions/answer-effect'
 import { InteractionFeedPublisher } from './modules/interactions/feed'
 import { deliverToNativeMenu } from './modules/interactions/native-menu-delivery'
@@ -1571,6 +1578,8 @@ export class SessionRegistry {
       quota?: AccountQuotaTopic
       usage?: AccountUsageTopic
       sessionLive?: SessionLiveTopics
+      /** Podium's own model calls, on the composition's credential deps (built below). */
+      complete?: (input: CompleteInput) => Promise<CompleteResult>
     } = {}
     // POD-6764: a session's live readings. The producers live in the sessions
     // module, which is built further down.
@@ -1600,6 +1609,33 @@ export class SessionRegistry {
       send: (machineId, frame) => machines.toMachine(machineId, frame),
       publish: (id, value) => topics.publish('session.desktop', id, value),
     })
+    // A Concertmaster's activity labels (POD-7528): written by the session
+    // person's background model for the call in flight, only while someone
+    // has the chat open.
+    const murmurLabels = new MurmurLabelTopic({
+      actor: async (sessionId) => {
+        if (!(await featureEnabled('concertmaster'))) return null
+        const row = await this.store.sessions.getSession(sessionId)
+        if (!row || row.concertmaster !== true || row.deletedAt || !row.ownerUserId) return null
+        const owner = asUserId(row.ownerUserId)
+        const settings = await this.store.settings.getSettingsFor(owner)
+        return settings.concertmaster.activityLabels ? owner : null
+      },
+      transcript: (sessionId) => liveSessions.get(sessionId)?.terminal.transcriptItems(),
+      conversation: async (sessionId) =>
+        (await this.store.concertmaster.tail(sessionId, 8)).map((entry) => ({
+          kind: entry.kind,
+          body: entry.body,
+        })),
+      complete: async (input) => {
+        const run = topicLate.complete
+        if (!run) throw new InferenceNotConfigured('model calls are not wired yet')
+        return await run(input)
+      },
+      publish: (id, value) => topics.publish('session.murmurLabel', id, value),
+      now: () => this.now(),
+    })
+    this.bus.on('transcript.delta', ({ sessionId }) => murmurLabels.transcriptChanged(sessionId))
     const topicProducers: TopicProducers = {
       'machine.condition': { snapshot: (id) => machineConditions.snapshot(asMachineId(id)) },
       'machine.metrics': daemonTopicProducer({
@@ -1633,6 +1669,7 @@ export class SessionRegistry {
       // A Concertmaster's desktop (POD-7526): produced by the live session's
       // machine while someone watches.
       'session.desktop': desktopTopic,
+      'session.murmurLabel': murmurLabels,
       'account.events': {},
     }
     const topics: TopicRouting = new TopicRouting({
@@ -2829,6 +2866,17 @@ export class SessionRegistry {
       defaultMachineId: () => machines.defaultMachine().catch(() => undefined),
       codexComplete: async (machineId, input) => await rpc.codexComplete(machineId, input),
     }
+    // Podium's own model calls outside the issue service (activity labels, POD-7528).
+    topicLate.complete = async (input) =>
+      await complete(
+        {
+          store: this.store,
+          onMachine,
+          chatgptPlan: chatgptPlan.keeper,
+          onCredentialFailure: async (failure) => await planHealth.read().noteFailure(failure),
+        },
+        input,
+      )
 
     const issues = IssueService.compose({
       store: this.store,

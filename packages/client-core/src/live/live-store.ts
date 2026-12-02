@@ -35,6 +35,7 @@ import type {
   MachineConditionPayload,
   ServerFeatureFacts,
   SessionConditionPayload,
+  SessionMurmurLabelPayload,
   SessionTerminalStatePayload,
 } from '@podium/protocol'
 import { action, type ObservableMap, observable, observableRef, runInAction } from 'mobx'
@@ -92,6 +93,8 @@ export type MachineCondition = MachineConditionPayload
 export type SessionCondition = SessionConditionPayload
 /** Who controls one session's terminal, its size and its exit. */
 export type SessionTerminalState = SessionTerminalStatePayload
+/** A Concertmaster's activity label and the call it was written for, or null. */
+export type SessionMurmurLabel = SessionMurmurLabelPayload
 /** The session topics the store holds, each only while a reader watches it. */
 export type SessionLiveTopicKind = RecordLiveTopicOf<'session'>
 
@@ -305,6 +308,14 @@ export class LiveStore extends RecordLiveStore<typeof RECORDS> {
    */
   sessionTerminalStateOf(sessionId: string): Reading<SessionTerminalState> | undefined {
     return this.recordReading('session.terminalState', sessionId)
+  }
+
+  /**
+   * A Concertmaster's activity label for the call in flight (POD-7528). Held
+   * while somebody watches: the server asks the model only then.
+   */
+  sessionMurmurLabelOf(sessionId: string): Reading<SessionMurmurLabel> | undefined {
+    return this.recordReading('session.murmurLabel', sessionId)
   }
 
   /** The sessions somebody is watching a live reading of (the live feed's demand). */
