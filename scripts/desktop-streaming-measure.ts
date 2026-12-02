@@ -113,8 +113,10 @@ const desktopService = new DesktopService({
 })
 const relay = new DesktopStreamTransport({
   service: desktopService,
-  access: async (request) => request.headers.get('cookie')?.includes('desktop-measure-person=fixture')
-    ? { mayDrive: async () => true, maintain: async () => true } : undefined,
+  access: async (request) =>
+    request.headers.get('cookie')?.includes('desktop-measure-person=fixture')
+      ? { mayDrive: async () => true, maintain: async () => true }
+      : undefined,
 })
 let connectionsStarted = 0
 
@@ -342,14 +344,21 @@ try {
     deviceScaleFactor: phone ? 2 : 1,
   })
   page.setDefaultTimeout(20_000)
-  page.on('pageerror', error => console.error('Viewer script error:', error.message))
-  page.on('console', message => { if (message.type() === 'error') console.error('Viewer console:', message.text()) })
+  page.on('pageerror', (error) => console.error('Viewer script error:', error.message))
+  page.on('console', (message) => {
+    if (message.type() === 'error') console.error('Viewer console:', message.text())
+  })
   if (mode === 'video') await page.addInitScript(videoProbe)
   const authorizePage = async (target: typeof page, url: string) => {
     await target.context().addCookies([{ name: 'desktop-measure-person', value: 'fixture', url }])
   }
   const decoderFrame = () => {
-    const frame = page.frames().find(frame => frame.parentFrame() === page.mainFrame() && frame.url().includes('/desktop-stream/'))
+    const frame = page
+      .frames()
+      .find(
+        (frame) =>
+          frame.parentFrame() === page.mainFrame() && frame.url().includes('/desktop-stream/'),
+      )
     if (!frame) throw new Error('No isolated decoder frame')
     return frame
   }
@@ -362,7 +371,15 @@ try {
   await page.goto(ui?.url ?? String(server.url))
   stopWatching = manager.watch(sessionId)
   await page.waitForFunction('window.shown > 3')
-  let decoderIsolation: { origin: string; parentReadable: boolean; cookiesReadable: boolean; secureContext: boolean; videoDecoder: boolean } | undefined
+  let decoderIsolation:
+    | {
+        origin: string
+        parentReadable: boolean
+        cookiesReadable: boolean
+        secureContext: boolean
+        videoDecoder: boolean
+      }
+    | undefined
   if (mode === 'video') {
     await page.waitForFunction('window.mediaLive === true').catch(() => {
       throw new Error('The embedded media client did not report a live video pipeline')
@@ -374,12 +391,28 @@ try {
       await page.waitForTimeout(1000)
     }
     decoderIsolation = await decoderFrame().evaluate(() => {
-      let parentReadable = false, cookiesReadable = false
-      try { parentReadable = !!parent.document } catch {}
-      try { void document.cookie; cookiesReadable = true } catch {}
-      return { origin: window.origin, parentReadable, cookiesReadable, secureContext: isSecureContext, videoDecoder: 'VideoDecoder' in window }
+      let parentReadable = false,
+        cookiesReadable = false
+      try {
+        parentReadable = !!parent.document
+      } catch {}
+      try {
+        void document.cookie
+        cookiesReadable = true
+      } catch {}
+      return {
+        origin: window.origin,
+        parentReadable,
+        cookiesReadable,
+        secureContext: isSecureContext,
+        videoDecoder: 'VideoDecoder' in window,
+      }
     })
-    if (decoderIsolation.origin !== 'null' || decoderIsolation.parentReadable || decoderIsolation.cookiesReadable)
+    if (
+      decoderIsolation.origin !== 'null' ||
+      decoderIsolation.parentReadable ||
+      decoderIsolation.cookiesReadable
+    )
       throw new Error(`Decoder isolation failed: ${JSON.stringify(decoderIsolation)}`)
     // Send the engine's real input protocol through the authenticated media
     // path. The stream may own encoder feedback, but must never drive X11.
@@ -582,12 +615,10 @@ try {
     await page.getByRole('button', { name: '100%', exact: true }).click()
     await page.waitForTimeout(500)
     const geometry = await decoderFrame().evaluate(() => {
-      return [...document.querySelectorAll('video,canvas')].map(
-        (element) => {
-          const rect = element.getBoundingClientRect()
-          return { id: element.id, width: rect.width, height: rect.height }
-        },
-      )
+      return [...document.querySelectorAll('video,canvas')].map((element) => {
+        const rect = element.getBoundingClientRect()
+        return { id: element.id, width: rect.width, height: rect.height }
+      })
     })
     detailScaleVerified = geometry.some(
       (rect) => Math.abs(rect.width - 1280) < 2 && Math.abs(rect.height - 800) < 2,
@@ -655,7 +686,11 @@ try {
   const reference = await readFile(screenshot.screenshot.path)
   await writeFile(`${output}-reference.png`, reference)
   const textPsnr = await (mode === 'video' ? decoderFrame() : page).evaluate(async (base64) => {
-    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), char => char.charCodeAt(0))], { type: 'image/png' }))
+    const image = await createImageBitmap(
+      new Blob([Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))], {
+        type: 'image/png',
+      }),
+    )
     const referenceCanvas = document.createElement('canvas')
     referenceCanvas.width = 1280
     referenceCanvas.height = 800
@@ -668,13 +703,14 @@ try {
     outputCanvas.height = 800
     const outputContext = outputCanvas.getContext('2d')
     if (!outputContext) throw new Error('No decoded image context')
-    const surface = (Array.from(document.querySelectorAll('video')).find(
-          (video) => video.readyState >= 2 && video.videoWidth >= 1000,
-        ) ??
-        Array.from(document.querySelectorAll('canvas')).find(
-          (canvas) => canvas.width >= 1000 && canvas.height >= 700,
-        ))
-      ?? document.querySelector('canvas')
+    const surface =
+      Array.from(document.querySelectorAll('video')).find(
+        (video) => video.readyState >= 2 && video.videoWidth >= 1000,
+      ) ??
+      Array.from(document.querySelectorAll('canvas')).find(
+        (canvas) => canvas.width >= 1000 && canvas.height >= 700,
+      ) ??
+      document.querySelector('canvas')
     if (!surface) throw new Error('No decoded desktop surface')
     outputContext.drawImage(surface, 0, 0)
     const a = referenceContext.getImageData(20, 70, 900, 650).data
