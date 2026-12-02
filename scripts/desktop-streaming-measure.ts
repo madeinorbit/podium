@@ -8,6 +8,7 @@ import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from '@playwright/test'
+import WebSocket from 'ws'
 import { asMachineId, asSessionId } from '@podium/model'
 import type { DesktopFramePicture, DesktopTopicPublish } from '@podium/protocol'
 import { DesktopManager } from '../apps/daemon/src/desktop/manager'
@@ -33,7 +34,7 @@ let frames = 0
 let measuring = false
 const source = `<!doctype html><style>body{margin:0;background:#121827;color:#e5eaf2;font:18px monospace}canvas{display:block}</style><canvas width="1280" height="800"></canvas><script>
 const c=document.querySelector('canvas'),x=c.getContext('2d');let active=true,clicked=0;
-document.addEventListener('pointerdown',()=>clicked=Date.now());window.workload=(on)=>active=on;
+window.engineInputs=0;document.addEventListener('pointerdown',()=>{clicked=Date.now();window.engineInputs++});document.addEventListener('keydown',()=>window.engineInputs++);window.workload=(on)=>active=on;
 function paint(){if(active){const now=Date.now(),offset=(now/12)%30;x.fillStyle='#121827';x.fillRect(0,0,1280,800);x.font='18px monospace';for(let i=0;i<30;i++){x.fillStyle=i%3?'#dce4ef':'#72cbfa';x.fillText('Concertmaster  const result = await desktop.stream(); // sharp text 0123456789',24,90+i*30-offset)}x.fillStyle='#56d8a1';x.fillRect(1170,90+(now/3)%600,60,30);for(let i=0;i<24;i++){x.fillStyle=((now>>>i)&1)?'#fff':'#000';x.fillRect(16+i*12,16,12,24)}x.fillStyle=clicked?'#fff':'#000';x.fillRect(340,16,24,24)}requestAnimationFrame(paint)}paint();</script>`
 const viewer = `<!doctype html><style>body{margin:0;background:#111}canvas{width:1280px;height:800px}</style><canvas width="1280" height="800"></canvas><script>
 const c=document.querySelector('canvas'),x=c.getContext('2d',{willReadFrequently:true});window.samples=[];window.shown=0;let want=false,pulling=false,seq;
@@ -220,6 +221,29 @@ try {
   await page.goto(String(server.url))
   stopWatching = manager.watch(sessionId)
   await page.waitForFunction('window.shown > 3')
+  if (mode === 'video') {
+    // Send the engine's real input protocol through the authenticated media
+    // path. The stream may own encoder feedback, but must never drive X11.
+    const raw = new WebSocket(String(server.url).replace('http:', 'ws:') + `desktop/${sessionId}/api/websockets`)
+    await new Promise<void>((resolve, reject) => {
+      const deadline = setTimeout(() => reject(new Error('Media authority probe did not connect')), 10_000)
+      raw.on('error', reject)
+      raw.on('message', (message) => {
+        if (message.toString().startsWith('AUTH_SUCCESS,')) { clearTimeout(deadline); resolve() }
+      })
+    })
+    const forbiddenFile = join(root, 'media-command-must-not-run')
+    raw.send('kd,97')
+    raw.send('ku,97')
+    raw.send('m,32000,32000,1')
+    raw.send('m,32000,32000,0')
+    raw.send(`cmd,printf forbidden > ${forbiddenFile}`)
+    await page.waitForTimeout(500)
+    raw.terminate()
+    if (await sourcePage.evaluate('window.engineInputs') !== 0) throw new Error('Media transport injected desktop input')
+    try { await readFile(forbiddenFile); throw new Error('Media transport executed a shell command') }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+  }
   const cpu = await cpuTree()
   const ownCpu = process.cpuUsage()
   await page.evaluate('window.samples=[];window.shown=0')
