@@ -40,12 +40,18 @@ import { describe, expect, it } from 'vitest'
 import { sessionCommandCtx } from './modules/sessions/command-ctx'
 import { SessionView } from './modules/sessions/view'
 import { SessionRegistry } from './relay'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { attachHostDaemon } from './test-support/host-daemon'
 
 /** Capability shape a session-actor command arrives with — the relay builds it
- *  from the authenticated transport, never from a payload. */
+ *  from the authenticated transport, never from a payload, stamped with the
+ *  workspace the edge bound the call to (POD-7558). */
 const actorCapability = (sessionId: string) =>
-  ({ actorSessionId: asSessionId(sessionId), scopes: [] }) as never
+  ({
+    workspaceId: SELF_HOSTED_WORKSPACE_ID,
+    actorSessionId: asSessionId(sessionId),
+    scopes: [],
+  }) as never
 
 /**
  * Seed `count` sessions, the last `chainDepth + 1` of them a spawn chain, and
