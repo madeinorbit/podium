@@ -22,13 +22,11 @@ import { createLogger } from '@podium/logger'
 import { asSessionId, type SessionId } from '@podium/model'
 import type {
   DaemonMessage,
-  DaemonReportConfirmedMessage,
   HeldSessionBind,
   HeldSessionEntry,
   MachineSessionsHeldMessage,
   SessionEnd,
 } from '@podium/protocol/daemon'
-import type { AgentStateReports } from '../agent-state'
 import type { HeldSessionRecord, HeldSessionStore, ObservationCheckpointStore } from '../db'
 import type { ReattachControl, SpawnControl } from '../session-observers'
 
@@ -44,8 +42,6 @@ export const RECOVERING_AFTER_RESTART = 'picking the session up again after Podi
 
 export interface HeldSessionsDeps {
   readonly store: HeldSessionStore
-  /** Sends the stored `sessionEnded` reports and takes their confirmations. */
-  readonly reports: AgentStateReports
   readonly checkpoints?: ObservationCheckpointStore
   /** The observer generation the session's binding holds. */
   readonly bindingGeneration: (sessionId: SessionId) => Promise<number | undefined>
@@ -188,7 +184,6 @@ export class HeldSessions {
     }
     if (!report) return message
     log.info('held session ended', { sessionId, end: end.kind })
-    this.deps.reports.stored(report)
     return undefined
   }
 
@@ -260,15 +255,6 @@ export class HeldSessions {
         reason: err instanceof Error ? err.message : String(err),
       })
     }
-  }
-
-  /** Whether a confirmation of this report type is the held sessions'. */
-  ownsReport(reportType: string): boolean {
-    return this.deps.reports.owns(reportType)
-  }
-
-  onReportConfirmed(message: DaemonReportConfirmedMessage): void {
-    this.deps.reports.onReportConfirmed(message)
   }
 
   /** A recovery's process start began waiting for the credential. */

@@ -6,13 +6,14 @@ import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import type { ProvisionedAccountHome } from '../account-home'
 import type { ConversationDeltaWire } from '../active-refresh'
 import type { AgentRelayHub } from '../agent-relay'
-import type { AgentStateOwner, AgentStateReports } from '../agent-state'
+import type { AgentStateOwner } from '../agent-state'
 import type { BindingStore } from '../binding-store'
 import type { BrowserOpenManager } from '../browser-open'
 import type { DaemonHarnessRuntime } from '../harness-runtime.js'
 import type { HeldSessions } from '../held-sessions'
 import type { HarnessUpdater } from '../installs/updater'
 import type { MachineCommandRunner } from '../machine-commands/runner'
+import type { MachineReportSender } from '../machine-reports/sender'
 import type { OutputScheduler } from '../output-scheduler'
 import type { PortableStateFence } from '../portable-state-fence'
 import type { DaemonMachineRuntime } from '../runtime/machine-runtime'
@@ -203,8 +204,8 @@ export interface DaemonContext {
   machineCommands?: MachineCommandRunner
   /** The one owner of each session's agent state (POD-7682), over the daemon database. */
   agentState?: AgentStateOwner
-  /** Sends the agent state reports and takes their confirmations (POD-7682). */
-  agentStateReports?: AgentStateReports
+  /** The one sender of machine reports (POD-7725): takes the server's answers. */
+  machineReports?: MachineReportSender
   /** The sessions this daemon holds, over the daemon database (POD-7684). */
   heldSessions?: HeldSessions
 

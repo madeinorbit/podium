@@ -47,6 +47,7 @@ import {
   CAP_DELIVERY_ACCEPTED,
   CAP_DELIVERY_NOT_IN_CONVERSATION,
   CAP_MACHINE_COMMANDS_V1,
+  CAP_MACHINE_REPORTS_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
   CAP_RUNTIME_COMPACT,
   CAP_SESSION_AGENT_STATE_V1,
@@ -245,6 +246,8 @@ export interface DaemonConnection {
   acceptsAgentState(): boolean
   /** The live link accepted machine.sessions-held.v1 (POD-7684). False while disconnected. */
   acceptsSessionsHeld(): boolean
+  /** The live link accepted machine.reports.v1 (POD-7725). False while disconnected. */
+  acceptsMachineReports(): boolean
   send(msg: DaemonMessage): void
   quiesceEndpoint(transferId: string): void
   resumeEndpoint(transferId: string): void
@@ -1215,6 +1218,10 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         // POD-7684: this daemon holds its sessions, picks them up again after its own restart,
         // answers the server's list request and reports a session's end durably.
         CAP_MACHINE_SESSIONS_HELD_V1,
+        // POD-7725: every report this daemon makes (agent state, checkpoints, session ends,
+        // machine command reports) travels as a machine report; none goes out before the
+        // server accepts this.
+        CAP_MACHINE_REPORTS_V1,
       ],
       ...(reportUpdateIdentity ? { build: deps.build } : {}),
       claims: {
@@ -1509,6 +1516,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     },
     acceptsSessionsHeld() {
       return state === 'connected' && acceptedCaps.has(CAP_MACHINE_SESSIONS_HELD_V1)
+    },
+    acceptsMachineReports() {
+      return state === 'connected' && acceptedCaps.has(CAP_MACHINE_REPORTS_V1)
     },
     sendOutput(batch) {
       if (socket && invalidSockets.has(socket)) return

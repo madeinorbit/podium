@@ -471,6 +471,18 @@ export const APPROVED_CONTRACT_STEPS = new Map<string, ApprovedContractStep>([
   ],
 ])
 
+/** The daemon chain's contract steps (POD-7685), each one reviewed decision like the server's. */
+export const DAEMON_APPROVED_CONTRACT_STEPS = new Map<string, ApprovedContractStep>([
+  [
+    'apps/daemon/src/db/drizzle/20261202200600_machine-reports/migration.sql',
+    {
+      reason:
+        'POD-7725 (machine reports, brief: "numbers that are never used twice, a migration"): rebuilds the daemon\'s reports table with AUTOINCREMENT so a report number is never reused after the table empties; every row is copied with its number, and an older daemon refuses the newer database anyway',
+      admits: [{ kind: 'table-rebuild', table: 'reports' }],
+    },
+  ],
+])
+
 /** The findings an approved contract step does not admit. Each admission is
  *  spent once, so a second rebuild of the same table (or a second drop of the
  *  same column) still fails. */
@@ -776,11 +788,12 @@ export const CHAINS: readonly MigrationChain[] = [
     approvedContractSteps: APPROVED_CONTRACT_STEPS,
   },
   {
-    // The daemon's own database (POD-7685). No exemptions: every migration so far is additive.
+    // The daemon's own database (POD-7685). No historical exemptions; its contract steps are
+    // listed one by one.
     name: 'daemon',
     root: 'apps/daemon/src/db/drizzle',
     historicalAllowlist: new Set<string>(),
-    approvedContractSteps: new Map<string, ApprovedContractStep>(),
+    approvedContractSteps: DAEMON_APPROVED_CONTRACT_STEPS,
   },
 ]
 

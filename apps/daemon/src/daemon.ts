@@ -4,7 +4,7 @@ import type { DaemonPtyOutputBatch } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { SUPERVISOR_MACHINE_ID_ENV } from '@podium/runtime/machine-supervisor'
 import { workspaceRequestUrl } from '@podium/runtime/workspace-target'
-import { AgentStateReports, createAgentStateOwner } from './agent-state'
+import { createAgentStateOwner } from './agent-state'
 import { captureDaemonBootBuild } from './build-report'
 import { createDaemonConnection, type DaemonConnection } from './connection-state'
 import { disarmExitSeam } from './convergence'
@@ -12,6 +12,7 @@ import type { DaemonOptions } from './daemon-options'
 import {
   type DaemonDatabase,
   daemonDatabaseIdentity,
+  machineReportsOf,
   openAgentStateStore,
   openDaemonDatabaseAtStart,
   openHeldSessionStore,
@@ -19,10 +20,6 @@ import {
   openObservationCheckpointStore,
   openReportStore,
   openSessionRecordStore,
-  SESSION_AGENT_STATE,
-  SESSION_ENDED,
-  SESSION_OBSERVATION_CHECKPOINT,
-  SESSION_PROVIDER_REBOUND,
 } from './db'
 import { createDetachedRestart, waitForDetachedRestartParent } from './detached-restart'
 import { createDaemonHostRuntime } from './host-runtime'
@@ -30,6 +27,7 @@ import { bootstrapDaemonInstance } from './instance-bootstrap'
 import { importLegacyReportFiles } from './legacy-report-files'
 import { plainRemoteServerWarning } from './link-warning'
 import { MachineCommandRunner, machineCommandKinds } from './machine-commands'
+import { MachineReportSender } from './machine-reports'
 import type { PortableStateControl } from './portable-state-fence'
 import { createQueueDrainOutbox } from './queue-drain-outbox'
 import { createRuntimeEventOutbox, prepareRuntimeEventDelivery } from './runtime-event-outbox'
@@ -179,8 +177,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   const closeDatabaseAndReleaseGuards = (): void => {
     machineSettings.close()
     machineCommands.close()
-    agentStateReports.close()
-    sessionEndedReports.close()
+    machineReports.close()
     const open = database
     database = undefined
     try {
@@ -199,36 +196,29 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   })
   const queueDrainOutbox = createQueueDrainOutbox(reportStore)
   const runtimeEventOutbox = createRuntimeEventOutbox(reportStore)
-  // MACHINE COMMANDS (POD-7688): held in the daemon database, run once, reported through the
-  // same report store. Sends only on a link whose server accepted machine.commands.v1.
+  // MACHINE REPORTS (POD-7725): everything this machine reports to the server waits in the
+  // daemon database and goes through this one sender, after a handshake on every connect. Sends
+  // only on a link whose server accepted machine.reports.v1; without it the reports wait.
+  const databaseId = daemonDatabaseIdentity(reportStore.db).databaseId
+  const machineReports = new MachineReportSender({
+    store: machineReportsOf(reportStore).store,
+    databaseId,
+    send: (message) => connection?.send(message),
+    linked: () => connection?.acceptsMachineReports() ?? false,
+  })
+  // MACHINE COMMANDS (POD-7688): held in the daemon database and run once; their started and
+  // result reports are machine reports.
   const machineCommands = new MachineCommandRunner({
     store: openMachineCommandStore(reportStore.db, reportStore),
     kinds: machineCommandKinds,
-    databaseId: daemonDatabaseIdentity(reportStore.db).databaseId,
+    databaseId,
     send: (message) => connection?.send(message),
     linked: () => connection?.acceptsMachineCommands() ?? false,
   })
   // THE AGENT STATE THE DAEMON OWNS (POD-7682): one state per session, kept in the daemon
-  // database with its report in one transaction; the report waits there until the server
-  // confirms it. Sent only on a link whose server accepted session.agent-state.v1.
-  const agentStateReports = new AgentStateReports({
-    reports: reportStore,
-    types: [SESSION_AGENT_STATE, SESSION_OBSERVATION_CHECKPOINT, SESSION_PROVIDER_REBOUND],
-    send: (message) => connection?.send(message),
-    linked: () => connection?.acceptsAgentState() ?? false,
-  })
-  // THE SESSIONS THE DAEMON HOLDS (POD-7684): one row per session in the daemon database; the
-  // end of a held session is a durable report that waits there until the server confirms it.
-  // Sent only on a link whose server accepted machine.sessions-held.v1.
-  const sessionEndedReports = new AgentStateReports({
-    reports: reportStore,
-    types: [SESSION_ENDED],
-    send: (message) => connection?.send(message),
-    linked: () => connection?.acceptsSessionsHeld() ?? false,
-  })
+  // database with its machine report in one transaction.
   const agentState = createAgentStateOwner({
     store: openAgentStateStore(reportStore.db, reportStore),
-    report: (message) => agentStateReports.stored(message),
   })
   const host = await createDaemonHostRuntime({
     options,
@@ -259,11 +249,10 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     machineSettings,
     machineCommands,
     agentState,
-    agentStateReports,
+    machineReports,
     observationCheckpoints: openObservationCheckpointStore(reportStore.db, reportStore),
     heldSessionStore: openHeldSessionStore(reportStore.db, reportStore),
     sessionRecords: openSessionRecordStore(reportStore.db),
-    sessionEndedReports,
     acknowledgeQueueDrainReport: (reportId) => {
       if (connection) connection.acknowledgeQueueDrainReport(reportId)
       else queueDrainOutbox.acknowledge(reportId)
@@ -327,19 +316,15 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       // After every connect, the whole list (POD-7689): the server sends what is newer or
       // missing, and drops what no longer exists.
       machineSettings.linkUp()
-      // And the machine-command mark, then every waiting command report (POD-7688).
+      // And the machine-command mark (POD-7688).
       machineCommands.linkUp()
-      // And every waiting agent state report (POD-7682), and every waiting end of a held
-      // session (POD-7684).
-      agentStateReports.linkUp()
-      sessionEndedReports.linkUp()
+      // And the machine report handshake (POD-7725): the reports go once the server answered.
+      machineReports.linkUp()
       return booted
     },
     holdsSettings: true,
     onLinkLost: () => {
-      machineCommands.linkDown()
-      agentStateReports.linkDown()
-      sessionEndedReports.linkDown()
+      machineReports.linkDown()
       host.linkLost()
     },
     bindingSessionIds: host.bindingSessionIds,
@@ -395,6 +380,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     },
     async close(closeOpts) {
       machineCommands.close()
+      machineReports.close()
       try {
         await host.close(closeOpts)
         await connection?.close()

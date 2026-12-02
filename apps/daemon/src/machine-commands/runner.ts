@@ -10,22 +10,21 @@
  * - RUNNING: per partition, in number order, one at a time; other partitions do not wait. Just
  *   before the start, a cancel request ends the command `cancelled`, an unknown kind `failed`
  *   with `unknown-kind`, and a `run_if` the kind finds false `skipped`.
- * - FINISHING: the end state and the result report are one transaction (the store's). Reports
- *   wait in the daemon's database until the server confirms them; the command's row goes with
- *   its confirmed result.
+ * - FINISHING: the end state and the result report are one transaction (the store's). The
+ *   reports are machine reports (POD-7725): they wait in the daemon's database and the one
+ *   machine report sender sends them; the command's row goes once the server saved its result.
  * - CANCEL: before the start the command ends `cancelled`; while it runs, its signal is raised
  *   and whatever `run` returns is reported.
  * - DAEMON START: every `received` command continues; a `running` one is handled by its kind's
  *   `onRestart`. Nothing is retried silently.
  *
  * Nothing about a command lives only in memory here: what is held in memory (the runs going on
- * now, which reports went out on this link) is rebuilt from the database after a restart.
+ * now) is rebuilt from the database after a restart.
  */
 import { createLogger } from '@podium/logger'
 import {
   CAP_MACHINE_COMMANDS_V1,
   type DaemonMessage,
-  type DaemonReportConfirmedMessage,
   jsonByteLength,
   MACHINE_COMMAND_JSON_MAX_BYTES,
   MACHINE_COMMAND_UNKNOWN_KIND,
@@ -38,9 +37,6 @@ import type { CommandKindDefinition, CommandKinds, CommandRunContext } from './k
 
 const log = createLogger('daemon:machine-commands')
 
-/** How often reports the server has not confirmed are sent again while the link is up. */
-export const MACHINE_COMMAND_REPORT_RETRY_MS = 30_000
-
 export { CAP_MACHINE_COMMANDS_V1 }
 
 export interface MachineCommandRunnerDeps {
@@ -52,7 +48,6 @@ export interface MachineCommandRunnerDeps {
   readonly send: (message: DaemonMessage) => void
   /** The link is up and the server accepted {@link CAP_MACHINE_COMMANDS_V1}. */
   readonly linked: () => boolean
-  readonly retryMs?: number
 }
 
 interface ActiveRun {
@@ -63,9 +58,6 @@ interface ActiveRun {
 export class MachineCommandRunner {
   private readonly active = new Map<string, ActiveRun>()
   private readonly work = new Set<Promise<void>>()
-  /** Report delivery ids sent on the current link. */
-  private readonly sentOnLink = new Set<string>()
-  private retryTimer: ReturnType<typeof setInterval> | undefined
   private markQueued = false
   private pumpQueued = false
   private closed = false
@@ -77,25 +69,10 @@ export class MachineCommandRunner {
     this.pump()
   }
 
-  /** The link is up: state the mark, then send every waiting report. */
+  /** The link is up: state the mark. */
   linkUp(): void {
     if (this.closed || !this.deps.linked()) return
-    this.sentOnLink.clear()
     this.sendMark()
-    this.flushReports()
-    if (this.retryTimer === undefined) {
-      this.retryTimer = setInterval(() => {
-        this.sentOnLink.clear()
-        this.flushReports()
-      }, this.deps.retryMs ?? MACHINE_COMMAND_REPORT_RETRY_MS)
-      this.retryTimer.unref?.()
-    }
-  }
-
-  linkDown(): void {
-    this.sentOnLink.clear()
-    if (this.retryTimer !== undefined) clearInterval(this.retryTimer)
-    this.retryTimer = undefined
   }
 
   onCommand(message: MachineCommandMessage): void {
@@ -139,15 +116,9 @@ export class MachineCommandRunner {
     this.queueMark()
   }
 
-  onReportConfirmed(message: DaemonReportConfirmedMessage): void {
-    this.deps.store.confirm(message.deliveryId, message.reportType)
-    this.sentOnLink.delete(message.deliveryId)
-  }
-
   /** Stop taking work. Runs going on are left to end; a `running` row is recovered at the next start. */
   close(): void {
     this.closed = true
-    this.linkDown()
   }
 
   /** Resolves once nothing runs and nothing is queued. For tests. */
@@ -176,15 +147,6 @@ export class MachineCommandRunner {
       epoch,
       mark,
     })
-  }
-
-  private flushReports(): void {
-    if (!this.deps.linked()) return
-    for (const report of this.deps.store.pendingReports()) {
-      if (this.sentOnLink.has(report.deliveryId)) continue
-      this.sentOnLink.add(report.deliveryId)
-      this.deps.send(JSON.parse(report.body) as DaemonMessage)
-    }
   }
 
   private queuePump(): void {
@@ -273,7 +235,6 @@ export class MachineCommandRunner {
       }
     }
     if (!this.deps.store.start(command.id)) return
-    this.flushReports()
     await this.run(command.id, kind, body, context)
   }
 
@@ -328,7 +289,7 @@ export class MachineCommandRunner {
       jsonByteLength(end.result) > MACHINE_COMMAND_JSON_MAX_BYTES
         ? { state: 'failed' as const, reason: 'result-too-large' }
         : end
-    if (this.deps.store.finish(id, bounded)) this.flushReports()
+    this.deps.store.finish(id, bounded)
   }
 }
 

@@ -7,15 +7,17 @@
  *   repeat; one whose `after` is not the mark is a gap. Neither changes anything.
  * - STARTING sets `running` and queues the `machineCommandStarted` report.
  * - FINISHING stores the end state and queues the `machineCommandResult` report.
- * - CONFIRMING a result report removes the report and the command's row.
+ * - The server SAVING a result report removes the command's row (`report-kinds.ts`).
  *
- * The reports are rows of the shared `reports` table (POD-7687), queued through
- * {@link ReportStore.enqueueDurable}, which joins the transaction opened here.
+ * The reports are machine reports (POD-7725): event kinds whose `report` joins the transaction
+ * opened here.
  */
 import { createLogger } from '@podium/logger'
+import type { MachineReportBody } from '@podium/protocol/daemon'
 import type { SqlStatement } from '@podium/runtime/sqlite'
 import { connectionOf, type DaemonDatabase } from './connection'
-import type { ReportStore, StoredReport } from './reports'
+import { machineReportsOf } from './report-kinds'
+import type { ReportStore } from './reports'
 
 const log = createLogger('daemon:machine-commands')
 
@@ -93,13 +95,6 @@ export interface MachineCommandStore {
   finish(id: string, end: MachineCommandEnd, nowMs?: number): boolean
   /** Note that the server asked to stop the command. The command as it is now, or `undefined`. */
   requestCancel(id: string): HeldMachineCommand | undefined
-  /**
-   * The server confirmed a report: remove it, and for a result report the command's row too, in
-   * one transaction. False when no such report waits.
-   */
-  confirm(deliveryId: string, reportType: string): boolean
-  /** Every waiting started report, then every waiting result report, each in send order. */
-  pendingReports(): StoredReport[]
 }
 
 interface CommandRow {
@@ -155,6 +150,8 @@ export function openMachineCommandStore(
   reports: ReportStore,
   opts: { readonly now?: () => number } = {},
 ): MachineCommandStore {
+  const declared = machineReportsOf(reports).kinds
+  const kinds = { started: declared.machineCommandStarted, result: declared.machineCommandResult }
   const { sql } = connectionOf(db)
   const now = opts.now ?? Date.now
   const statement = (text: string): SqlStatement => sql.prepare(text)
@@ -186,9 +183,6 @@ export function openMachineCommandStore(
   const setCancel = statement(
     'UPDATE machine_commands SET cancel_requested = 1 ' +
       "WHERE id = ? AND state IN ('received', 'running')",
-  )
-  const deleteEnded = statement(
-    "DELETE FROM machine_commands WHERE id = ? AND state NOT IN ('received', 'running')",
   )
 
   const position = (): MachineCommandPosition => {
@@ -243,8 +237,7 @@ export function openMachineCommandStore(
       return reports.transaction(() => {
         const command = get(id)
         if (!command || setRunning.run(nowMs, id).changes === 0) return false
-        const started = { type: MACHINE_COMMAND_STARTED, epoch: command.epoch, id }
-        reports.enqueueDurable(started)
+        kinds.started.report({ epoch: command.epoch, id })
         return true
       })
     },
@@ -260,15 +253,13 @@ export function openMachineCommandStore(
           id,
         )
         if (moved.changes === 0) return false
-        const report = {
-          type: MACHINE_COMMAND_RESULT,
+        kinds.result.report({
           epoch: command.epoch,
           id,
           state: end.state,
           ...(end.reason !== undefined ? { reason: end.reason } : {}),
           ...(end.result !== undefined ? { result: end.result } : {}),
-        }
-        reports.enqueueDurable(report)
+        } as MachineReportBody<'machineCommandResult'>)
         return true
       })
     },
@@ -277,22 +268,6 @@ export function openMachineCommandStore(
         setCancel.run(id)
         return get(id)
       })
-    },
-    confirm(deliveryId, reportType) {
-      return reports.transaction(() => {
-        const removed = reports.remove(deliveryId, reportType)
-        if (!removed) return false
-        if (reportType === MACHINE_COMMAND_RESULT) {
-          const { id } = JSON.parse(removed.body) as { id?: unknown }
-          if (typeof id === 'string') deleteEnded.run(id)
-        }
-        return true
-      })
-    },
-    pendingReports() {
-      // Each type in its send order, starts first: a result applied before its start report
-      // leaves the start report nothing to change on the server.
-      return [...reports.list(MACHINE_COMMAND_STARTED), ...reports.list(MACHINE_COMMAND_RESULT)]
     },
   }
 }

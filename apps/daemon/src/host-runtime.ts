@@ -129,7 +129,7 @@ import { fetchArtifact, PODIUM_UPDATE_PUBKEY } from '@podium/runtime/update-deli
 import type { RawData } from 'ws'
 import { type ProvisionedAccountHomeSource, provisionedAccountHome } from './account-home'
 import { createAgentRelayHub, startAgentRelayServer } from './agent-relay'
-import type { AgentStateOwner, AgentStateReports } from './agent-state'
+import type { AgentStateOwner } from './agent-state'
 import { BindingStore } from './binding-store'
 import { createBrowserOpenManager } from './browser-open'
 import { deliveryCaps } from './build-report'
@@ -180,6 +180,7 @@ import { HarnessUpdater } from './installs/updater'
 import type { DaemonInstanceBootstrap } from './instance-bootstrap'
 import { dumpLoopTotals, reportLongTick, startLoopAttribution } from './loop-attribution'
 import type { MachineCommandRunner } from './machine-commands/runner'
+import type { MachineReportSender } from './machine-reports'
 import {
   composeMailContext,
   composeResponders,
@@ -407,19 +408,19 @@ export async function createDaemonHostRuntime(args: {
   machineSettings?: import('./settings').DaemonSettings
   /** The machine-command runner (POD-7688), built over the daemon database. */
   machineCommands?: MachineCommandRunner
-  /** The one owner of each session's agent state and its report sender (POD-7682). */
+  /** The one owner of each session's agent state (POD-7682). */
   agentState?: AgentStateOwner
-  agentStateReports?: AgentStateReports
+  /** The one sender of machine reports (POD-7725). */
+  machineReports?: MachineReportSender
   /** The observer checkpoints in the daemon database (POD-7682). */
   observationCheckpoints?: ObservationCheckpointStore
-  /** The sessions this daemon holds and the sender of their end reports (POD-7684). */
+  /** The sessions this daemon holds (POD-7684). */
   heldSessionStore?: HeldSessionStore
   /**
    * The daemon database's session records (POD-7709): the engine bindings, the credential
    * markers and the postures. Absent (tests): kept in this process's memory only.
    */
   sessionRecords?: SessionRecordStore
-  sessionEndedReports?: AgentStateReports
 }): Promise<DaemonHostRuntime> {
   if (process.env.PODIUM_REHEARSAL === '1')
     throw new Error('Daemon execution disabled during upgrade rehearsal')
@@ -858,7 +859,6 @@ export async function createDaemonHostRuntime(args: {
     onObservation: (observation) =>
       terminalRuntime?.observe({ type: 'terminalObservation', observation }),
     ...(args.observationCheckpoints ? { checkpoints: args.observationCheckpoints } : {}),
-    reportStored: (message) => args.agentStateReports?.stored(message),
     contextIdentity: (sessionId) =>
       terminalRuntime?.has(sessionId)
         ? terminalRuntime.contextIdentity(sessionId)
@@ -1357,7 +1357,7 @@ export async function createDaemonHostRuntime(args: {
     shipping,
     ...(args.machineCommands ? { machineCommands: args.machineCommands } : {}),
     ...(args.agentState ? { agentState: args.agentState } : {}),
-    ...(args.agentStateReports ? { agentStateReports: args.agentStateReports } : {}),
+    ...(args.machineReports ? { machineReports: args.machineReports } : {}),
     promoteMachineAssignment: opts.promoteMachineAssignment,
     restartAfterTransfer:
       opts.restartAfterTransfer ??
@@ -2049,10 +2049,9 @@ export async function createDaemonHostRuntime(args: {
   // Closes the cycle the `let context` declaration above describes. Nothing that
   // binds a session may move above this line — see that comment.
   context = ctx
-  if (args.heldSessionStore && args.sessionEndedReports) {
+  if (args.heldSessionStore) {
     heldSessions = new HeldSessions({
       store: args.heldSessionStore,
-      reports: args.sessionEndedReports,
       ...(args.observationCheckpoints ? { checkpoints: args.observationCheckpoints } : {}),
       bindingGeneration: async (sessionId) =>
         (await bindingStore.read(sessionId).catch(() => null))?.observationGeneration,

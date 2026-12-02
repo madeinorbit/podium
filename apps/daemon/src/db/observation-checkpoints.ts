@@ -4,7 +4,7 @@
  *
  * Each write and its report are one transaction:
  * - ACCEPTING an observation stores the checkpoint the daemon's acceptance check produced and
- *   queues it as the value `observation-checkpoint:<sessionId>` (`sessionObservationCheckpoint`).
+ *   sets it as the session's value of the `sessionObservationCheckpoint` machine report.
  * - REBINDING to a replaced provider session moves the lease (provider session id, binding
  *   version, generation), clears the checkpoint and queues the `sessionProviderRebound` event.
  * - FENCING a new generation (a spawn or reattach) only moves the row's lease; nothing is reported.
@@ -15,18 +15,15 @@
  * Only the session observers (`apps/daemon/src/session-observers.ts`) call this store.
  */
 import type { ObservationProvider, SessionObservationCheckpointV1 } from '@podium/protocol'
-import type { ObservationCheckpointOutcome } from '@podium/protocol/daemon'
+import type { MachineReportBody, ObservationCheckpointOutcome } from '@podium/protocol/daemon'
 import type { SqlStatement } from '@podium/runtime/sqlite'
 import { connectionOf, type DaemonDatabase } from './connection'
+import { machineReportsOf } from './report-kinds'
 import type { ReportStore } from './reports'
 
-/** The `type`s of the reports, as the report store keys them. */
+/** The kinds of the reports, as the report store keys them. */
 export const SESSION_OBSERVATION_CHECKPOINT = 'sessionObservationCheckpoint'
 export const SESSION_PROVIDER_REBOUND = 'sessionProviderRebound'
-
-/** The value key of a session's waiting checkpoint report. */
-export const observationCheckpointReportKey = (sessionId: string): string =>
-  `observation-checkpoint:${sessionId}`
 
 /** One session's observer lease and its accepted checkpoint, as stored. */
 export interface StoredObservationLease {
@@ -56,18 +53,18 @@ export interface ObservationCheckpointStore {
   fence(lease: StoredObservationLease): void
   /**
    * Store an accepted checkpoint and queue its `sessionObservationCheckpoint` report, in one
-   * transaction. Returns the report as stored, for the caller to send.
+   * transaction. Returns the report's body.
    */
   accept(
     lease: Omit<StoredObservationLease, 'checkpoint'>,
     checkpoint: SessionObservationCheckpointV1,
     outcome: ObservationCheckpointOutcome,
-  ): { type: string; deliveryId: string }
+  ): MachineReportBody<'sessionObservationCheckpoint'>
   /**
    * Move the lease to a replaced provider session, clear the checkpoint, and queue the
-   * `sessionProviderRebound` report, in one transaction. Returns the report as stored.
+   * `sessionProviderRebound` report, in one transaction. Returns the report's body.
    */
-  rebind(rebound: ProviderRebound): { type: string; deliveryId: string }
+  rebind(rebound: ProviderRebound): MachineReportBody<'sessionProviderRebound'>
 }
 
 interface Row {
@@ -105,6 +102,11 @@ export function openObservationCheckpointStore(
   reports: ReportStore,
   opts: { readonly now?: () => number } = {},
 ): ObservationCheckpointStore {
+  const declared = machineReportsOf(reports).kinds
+  const kinds = {
+    checkpoint: declared.sessionObservationCheckpoint,
+    rebound: declared.sessionProviderRebound,
+  }
   const { sql } = connectionOf(db)
   const now = opts.now ?? Date.now
   const statement = (text: string): SqlStatement => sql.prepare(text)
@@ -146,8 +148,7 @@ export function openObservationCheckpointStore(
     accept(lease, checkpoint, outcome) {
       return reports.transaction(() => {
         write(lease, checkpoint)
-        return reports.enqueueValue(observationCheckpointReportKey(lease.sessionId), {
-          type: SESSION_OBSERVATION_CHECKPOINT,
+        const body = {
           sessionId: lease.sessionId,
           provider: lease.provider,
           providerSessionId: lease.providerSessionId,
@@ -155,7 +156,9 @@ export function openObservationCheckpointStore(
           observerGeneration: lease.observerGeneration,
           checkpoint,
           outcome,
-        })
+        } as MachineReportBody<'sessionObservationCheckpoint'>
+        kinds.checkpoint.set(body)
+        return body
       })
     },
     rebind(rebound) {
@@ -170,9 +173,9 @@ export function openObservationCheckpointStore(
           },
           null,
         )
-        const message = { type: SESSION_PROVIDER_REBOUND, ...rebound }
-        const deliveryId = reports.enqueueDurable(message)
-        return { ...message, deliveryId }
+        const body = { ...rebound } as MachineReportBody<'sessionProviderRebound'>
+        kinds.rebound.report(body)
+        return body
       })
     },
   }

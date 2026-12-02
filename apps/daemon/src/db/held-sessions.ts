@@ -15,18 +15,19 @@
  *
  * Only the held-sessions module (`apps/daemon/src/held-sessions/`) calls this store.
  */
-import type { Geometry, ResumeRef } from '@podium/model'
+import { asSessionId, type Geometry, type ResumeRef } from '@podium/model'
 import type {
   HeldSessionBind,
   HeldSessionState,
+  MachineReportBody,
   SessionEnd,
-  SessionEndedMessage,
 } from '@podium/protocol/daemon'
 import type { SqlStatement } from '@podium/runtime/sqlite'
 import { connectionOf, type DaemonDatabase } from './connection'
+import { machineReportsOf } from './report-kinds'
 import type { ReportStore } from './reports'
 
-/** The `type` of the end report, as the report store keys it. */
+/** The kind of the end report, as the report store keys it. */
 export const SESSION_ENDED = 'sessionEnded'
 
 /** One held session, as stored. */
@@ -87,7 +88,7 @@ export interface HeldSessionStore {
    * The session ended: remove its row and store its `sessionEnded` report, in one transaction.
    * Returns the report as stored, or `undefined` when no row was held (nothing is stored then).
    */
-  end(sessionId: string, end: SessionEnd): SessionEndedMessage | undefined
+  end(sessionId: string, end: SessionEnd): MachineReportBody<'sessionEnded'> | undefined
   /** The server stopped the session: remove its row, report nothing. */
   release(sessionId: string): void
 }
@@ -152,6 +153,7 @@ export function openHeldSessionStore(
   reports: ReportStore,
   opts: { readonly now?: () => number } = {},
 ): HeldSessionStore {
+  const ended = machineReportsOf(reports).kinds.sessionEnded
   const { sql, relaxedTransaction } = connectionOf(db)
   const now = opts.now ?? Date.now
   const statement = (text: string): SqlStatement => sql.prepare(text)
@@ -272,16 +274,15 @@ export function openHeldSessionStore(
         const row = select.get(sessionId) as Row | undefined
         if (!row) return undefined
         remove.run(sessionId)
-        const message = {
-          type: SESSION_ENDED,
-          sessionId,
+        const body: MachineReportBody<'sessionEnded'> = {
+          sessionId: asSessionId(sessionId),
           ...(row.observer_generation !== null && row.observer_generation > 0
             ? { observerGeneration: row.observer_generation }
             : {}),
           end,
-        } as const
-        const deliveryId = reports.enqueueDurable(message)
-        return { ...message, deliveryId } as SessionEndedMessage
+        }
+        ended.report(body)
+        return body
       })
     },
     release(sessionId) {

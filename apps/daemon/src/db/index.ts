@@ -5,7 +5,6 @@
  */
 export {
   type AgentStateStore,
-  agentStateReportKey,
   openAgentStateStore,
   SESSION_AGENT_STATE,
 } from './agent-state'
@@ -30,6 +29,17 @@ export {
   openMachineCommandStore,
 } from './machine-commands'
 export {
+  type DeclaredReportKind,
+  type MachineReportPosition,
+  type MachineReportStore,
+  openMachineReportStore,
+  type ReportEvent,
+  type ReportEventOptions,
+  type ReportValue,
+  type ReportValueOptions,
+  reportValueKey,
+} from './machine-reports'
+export {
   type DaemonDatabaseIdentity,
   daemonDatabaseIdentity,
   readDaemonMeta,
@@ -42,7 +52,6 @@ export {
 } from './migrate'
 export {
   type ObservationCheckpointStore,
-  observationCheckpointReportKey,
   openObservationCheckpointStore,
   type ProviderRebound,
   SESSION_OBSERVATION_CHECKPOINT,
@@ -59,10 +68,12 @@ export {
   openDaemonDatabase,
   SLOW_MIGRATION_MS,
 } from './open'
+export { type DaemonReportKinds, type DaemonReports, machineReportsOf } from './report-kinds'
 export {
   type DeliveryRecordRow,
   type DurableMessage,
   isDiskFull,
+  type NumberedReport,
   openReportStore,
   type ReportStore,
   type StoredReport,

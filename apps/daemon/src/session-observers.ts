@@ -51,7 +51,12 @@ import type {
   ProviderRebindAck,
 } from '@podium/protocol'
 import { ObservationProvider, SessionObservationCheckpointV1 } from '@podium/protocol'
-import type { CausalEnvelope, ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
+import type {
+  CausalEnvelope,
+  ControlMessage,
+  DaemonMessage,
+  MachineReportBody,
+} from '@podium/protocol/daemon'
 import type { ObservationCheckpointStore, StoredObservationLease } from './db'
 import { createGitCapture } from './git-capture'
 import { countTail, timeTask } from './loop-attribution'
@@ -63,6 +68,11 @@ import {
 import type { SessionCwdTracker } from './worktree-resolve'
 
 const log = createLogger('daemon:session')
+
+/** A report the observers stored, as a test sees it: its kind as `type`, then its body. */
+export type ObserverReport =
+  | ({ type: 'sessionObservationCheckpoint' } & MachineReportBody<'sessionObservationCheckpoint'>)
+  | ({ type: 'sessionProviderRebound' } & MachineReportBody<'sessionProviderRebound'>)
 
 export type SpawnControl = Extract<ControlMessage, { type: 'spawn' }>
 export type ReattachControl = Extract<ControlMessage, { type: 'reattach' }>
@@ -111,12 +121,13 @@ export interface SessionObserversDeps {
   /**
    * THE OBSERVER CHECKPOINTS, IN THE DAEMON DATABASE (POD-7682; ADR 15 D2, D4). The daemon runs
    * the acceptance check against these and stores an accepted checkpoint, with its report,
-   * before the observer handles the next hook. Absent (tests that build the observers by hand),
-   * the observers keep them in memory; their reports still reach `reportStored`.
+   * before the observer handles the next hook; the machine report sender sends the reports.
+   * Absent (tests that build the observers by hand), the observers keep them in memory; their
+   * reports still reach `reportStored`.
    */
   checkpoints?: ObservationCheckpointStore
-  /** A report was just stored with a checkpoint or a rebind: send it now if the link is up. */
-  reportStored?: (message: DaemonMessage) => void
+  /** For tests: each report stored with a checkpoint or a rebind, as `{ type: kind, ...body }`. */
+  reportStored?: (report: ObserverReport) => void
   /** Test/embedding override; production creates one ticker for this registry. */
   statTick?: StatTick
   /** Discovery homeDir override (tests / isolated HOME). */
@@ -350,7 +361,6 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     deps.checkpoints ??
     (() => {
       const rows = new Map<string, StoredObservationLease>()
-      let next = 0
       return {
         read: (sessionId) => rows.get(sessionId),
         fence: (lease) => {
@@ -358,10 +368,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
         },
         accept: (lease, checkpoint, outcome) => {
           rows.set(lease.sessionId, { ...lease, checkpoint })
-          next += 1
           return {
-            type: 'sessionObservationCheckpoint',
-            deliveryId: `memory-${next}`,
             sessionId: lease.sessionId,
             provider: lease.provider,
             providerSessionId: lease.providerSessionId,
@@ -369,7 +376,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
             observerGeneration: lease.observerGeneration,
             checkpoint,
             outcome,
-          }
+          } as MachineReportBody<'sessionObservationCheckpoint'>
         },
         rebind: (rebound) => {
           rows.set(rebound.sessionId, {
@@ -380,14 +387,16 @@ export function createSessionObservers(deps: SessionObserversDeps) {
             observerGeneration: rebound.observerGeneration,
             checkpoint: null,
           })
-          next += 1
-          return { type: 'sessionProviderRebound', ...rebound, deliveryId: `memory-${next}` }
+          return { ...rebound } as MachineReportBody<'sessionProviderRebound'>
         },
       }
     })()
-  /** A report stored with its row, handed on to be sent at once when the link is up. */
-  const reportStored = (report: { type: string; deliveryId: string }): void => {
-    deps.reportStored?.(report as DaemonMessage)
+  /** A report stored with its row, shown to a test that asks. */
+  const reportStored = (
+    type: ObserverReport['type'],
+    body: MachineReportBody<'sessionObservationCheckpoint' | 'sessionProviderRebound'>,
+  ): void => {
+    deps.reportStored?.({ type, ...body } as ObserverReport)
   }
   const pendingClaudeOrigins = new Map<string, ObservationInputOrigin[]>()
   const MAX_PENDING_CLAUDE_ORIGINS = 64
@@ -546,6 +555,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     try {
       if (outcome.kind !== 'rejected') {
         reportStored(
+          'sessionObservationCheckpoint',
           checkpoints.accept(
             {
               sessionId,
@@ -563,6 +573,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
         // generation. The check refuses it as a duplicate, but it proves the terminal fence
         // survived the reattach: report it so the server renews its terminal candidate.
         reportStored(
+          'sessionObservationCheckpoint',
           checkpoints.accept(
             {
               sessionId,
@@ -1327,7 +1338,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
         observerGeneration: lease.observerGeneration + 1,
       }
       try {
-        reportStored(checkpoints.rebind(rebound))
+        reportStored('sessionProviderRebound', checkpoints.rebind(rebound))
       } catch (error) {
         // Not stored (the disk is full; the store logs the cause). Observation follows the new
         // provider session anyway: the agent already moved there.

@@ -12,7 +12,6 @@ export {
   registerCommandKind,
 } from './kinds'
 export {
-  MACHINE_COMMAND_REPORT_RETRY_MS,
   MachineCommandRunner,
   type MachineCommandRunnerDeps,
 } from './runner'

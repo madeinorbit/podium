@@ -35,7 +35,7 @@ import {
 import { createLogger } from '@podium/logger'
 import type { AgentRuntimeState, SessionId } from '@podium/model'
 import type { ProviderCursor } from '@podium/protocol'
-import type { DaemonMessage, RuntimeEvent } from '@podium/protocol/daemon'
+import type { RuntimeEvent } from '@podium/protocol/daemon'
 import type { AgentStateStore } from '../db'
 
 const log = createLogger('daemon:agent-state')
@@ -53,9 +53,8 @@ interface SessionOrder {
 }
 
 export interface AgentStateOwnerDeps {
+  /** Stores the state with its machine report; the machine report sender sends it. */
   readonly store: AgentStateStore
-  /** Hand a stored report to the sender; it goes out now when the link is up. */
-  readonly report: (message: DaemonMessage) => void
   /** The stored state changed. */
   readonly onChanged?: (sessionId: SessionId, state: AgentRuntimeState) => void
   readonly now?: () => number
@@ -128,9 +127,8 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
     // Stored as JSON: compare and keep what a read returns, so `undefined` fields cannot make
     // an equal state look changed.
     const value = JSON.parse(JSON.stringify(next)) as AgentRuntimeState
-    let report: ReturnType<AgentStateStore['write']>
     try {
-      report = deps.store.write(sessionId, value, replayed)
+      deps.store.write(sessionId, value, replayed)
     } catch (error) {
       // Not stored (the disk is full; the report store logs the cause): the stored state stays
       // the last one written, and the next change folds from it. Nothing is reported that is
@@ -139,7 +137,6 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
       return undefined
     }
     deps.onChanged?.(sessionId, value)
-    deps.report(report as DaemonMessage)
     return value
   }
 

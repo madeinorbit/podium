@@ -66,10 +66,14 @@ export const settings = sqliteTable(
  * or any other durable message (`enqueueDurable`). The row is inserted before the producer's
  * call returns and deleted when the server confirms its `delivery_id` after its own commit.
  *
- * - `seq` is the send order, shared by every kind of report. It is SQLite's row id, so a new row
- *   always sorts after every row still waiting, and a replaced value goes to the end.
- * - `type` is the message's own `type` (`runtimeEvent`, `runtimeQueueDrainAbandoned`, ...);
- *   `body` is the whole message as JSON, its delivery id included, exactly as it is sent.
+ * - `seq` is the send order, shared by every kind of report, and a machine report's number
+ *   (POD-7725). It is AUTOINCREMENT: SQLite keeps the highest number it ever gave out in
+ *   `sqlite_sequence`, in the same transaction as the insert, so a number is never used twice,
+ *   also after the table was empty, after a restart, or after a row was replaced. A new row always
+ *   sorts after every row still waiting, and a replaced value goes to the end.
+ * - `type` is the message's own `type` (`runtimeEvent`, `runtimeQueueDrainAbandoned`), and for a
+ *   machine report its kind (`sessionAgentState`, ...). `body` is the whole message as JSON, its
+ *   delivery id included, exactly as it is sent; for a machine report the report's body.
  * - `value_key` is set for a value (`enqueueValue`): only the newest report with one key waits,
  *   so an hour offline holds one state per key and not every state in between. NULL for an event.
  *
@@ -79,7 +83,7 @@ export const settings = sqliteTable(
 export const reports = sqliteTable(
   'reports',
   {
-    seq: integer('seq').primaryKey(),
+    seq: integer('seq').primaryKey({ autoIncrement: true }),
     /** The id the server confirms: `deliveryId`, or a queue-drain report's `reportId`. */
     deliveryId: text('delivery_id').notNull(),
     type: text('type').notNull(),
@@ -94,6 +98,28 @@ export const reports = sqliteTable(
     // Each kind is read in send order; the row id rides in every index entry.
     index('reports_type').on(table.type),
   ],
+)
+
+/**
+ * THE CURRENT VALUE OF EACH KEY OF A SIMPLE VALUE KIND OF MACHINE REPORT (POD-7725; ADR 15 D6).
+ *
+ * A value kind of report either keeps its current values in a table of its own (the agent state,
+ * the observer checkpoint) or here, so a simple kind needs no table of its own. The machine
+ * report mechanism writes a row and queues its report in one transaction, stores nothing for an
+ * unchanged value, and reads these rows to report every current value again when the server
+ * starts a new epoch.
+ */
+export const reportValues = sqliteTable(
+  'report_values',
+  {
+    kind: text('kind').notNull(),
+    key: text('key').notNull(),
+    /** The current value, the report's body as JSON. */
+    body: text('body').notNull(),
+    /** Milliseconds since the epoch of the last write of this row. */
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.kind, table.key] })],
 )
 
 /**

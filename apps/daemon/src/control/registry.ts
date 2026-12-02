@@ -6,6 +6,7 @@ import { heldSessionHandlers } from '../held-sessions/control'
 import { conversationHandlers } from '../homes/conversation'
 import { installHandlers } from '../installs/control'
 import { machineCommandHandlers } from '../machine-commands/control'
+import { machineReportHandlers } from '../machine-reports/control'
 import { contextReadHandlers } from '../runtime/context-reads'
 import { runtimeHandlers } from '../runtime/handlers'
 import { serverTransferHandlers } from '../server-transfer'
@@ -164,6 +165,7 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...shippingHandlers,
   ...uninstallHandlers,
   ...machineCommandHandlers,
+  ...machineReportHandlers,
   ...heldSessionHandlers,
   agentRelayResult: (ctx, msg) => ctx.agentRelayHub.onResult(msg),
   // A live session's credential again after a reconnect (credential

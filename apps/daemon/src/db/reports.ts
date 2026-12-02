@@ -43,6 +43,16 @@ export interface StoredReport {
   readonly valueKey?: string
 }
 
+/**
+ * A waiting report with its number (POD-7725): a machine report's `seq` is its number on this
+ * machine, never used twice (the table is AUTOINCREMENT).
+ */
+export interface NumberedReport extends StoredReport {
+  readonly seq: number
+  /** Milliseconds since the epoch when it was stored. */
+  readonly enqueuedAt: number
+}
+
 /** What the delivery queue keeps about one row it types; see `delivery_records` in schema.ts. */
 export interface DeliveryRecordRow {
   readonly sessionId: string
@@ -98,6 +108,30 @@ export interface ReportStore {
     key: string,
     message: M,
   ): M & { deliveryId: string }
+  /**
+   * MACHINE REPORTS (POD-7725). Store `report` like {@link insert} and return its number. Joins
+   * the caller's transaction. A value replaces the waiting report with the same key.
+   */
+  insertNumbered(report: Omit<StoredReport, 'deliveryId'>): number
+  /** The waiting reports of these types numbered above `after`, in number order, at most `limit`. */
+  numbered(types: readonly string[], after: number, limit: number): NumberedReport[]
+  /** Remove every waiting report of these types numbered at or below `through`; joins the caller's transaction. */
+  removeNumberedThrough(types: readonly string[], through: number): NumberedReport[]
+  /** Remove one waiting report by number; joins the caller's transaction. */
+  removeNumbered(seq: number): NumberedReport | undefined
+  /**
+   * Give a waiting report a new number at the end of the order, keeping everything else.
+   * Returns the new number, or `undefined` when no report has `seq`. Joins the caller's transaction.
+   */
+  renumber(seq: number): number | undefined
+  /** The highest number this table ever gave out (0 for none): `sqlite_sequence`. */
+  issued(): number
+  /** How many reports of these types wait, and when the oldest was stored. */
+  waiting(types: readonly string[]): { count: number; oldestAt: number | undefined }
+  /** Whether a value report with this key waits. */
+  waitsUnder(valueKey: string): boolean
+  /** Call `listener` after each commit that stored a report, with its type. Returns the unsubscribe. */
+  onStored(listener: (type: string) => void): () => void
   readDeliveryRecord(sessionId: string, rowId: string): DeliveryRecordRow | undefined
   /** Insert or replace the record of `(sessionId, rowId)`. */
   writeDeliveryRecord(record: DeliveryRecordRow): void
@@ -122,6 +156,19 @@ interface RecordRow {
   started_at: string | null
   outcome: string | null
 }
+
+interface NumberedRow extends ReportRow {
+  seq: number
+  enqueued_at: number
+}
+
+const toNumbered = (row: NumberedRow): NumberedReport => ({
+  ...toReport(row),
+  seq: row.seq,
+  enqueuedAt: row.enqueued_at,
+})
+
+const NUMBERED_COLUMNS = 'seq, delivery_id, type, body, value_key, enqueued_at'
 
 const toReport = (row: ReportRow): StoredReport => ({
   deliveryId: row.delivery_id,
@@ -188,6 +235,25 @@ export function openReportStore(
       'stored_at = excluded.stored_at, started_at = excluded.started_at, outcome = excluded.outcome',
   )
   const deleteRecord = statement('DELETE FROM delivery_records WHERE session_id = ? AND row_id = ?')
+  const selectBySeq = statement(`SELECT ${NUMBERED_COLUMNS} FROM reports WHERE seq = ?`)
+  const deleteBySeq = statement(`DELETE FROM reports WHERE seq = ? RETURNING ${NUMBERED_COLUMNS}`)
+  const reinsert = statement(
+    'INSERT INTO reports (delivery_id, type, value_key, body, enqueued_at) VALUES (?, ?, ?, ?, ?)',
+  )
+  const selectIssued = statement("SELECT seq FROM sqlite_sequence WHERE name = 'reports'")
+  const selectWaitsUnder = statement('SELECT 1 AS one FROM reports WHERE value_key = ?')
+  /** Statements over a list of types, prepared once per list length. */
+  const byTypes = new Map<string, SqlStatement>()
+  const typeStatement = (shape: string, count: number, text: (list: string) => string) => {
+    const key = `${shape}:${count}`
+    let prepared = byTypes.get(key)
+    if (!prepared) {
+      prepared = statement(text(Array.from({ length: count }, () => '?').join(', ')))
+      byTypes.set(key, prepared)
+    }
+    return prepared
+  }
+  const storedListeners = new Set<(type: string) => void>()
 
   // The one read of the whole table, at open; from here on the counts move with each commit.
   const counts = new Map<string, number>()
@@ -238,7 +304,7 @@ export function openReportStore(
 
   const insertInTransaction = (
     report: StoredReport,
-  ): { stored: boolean; replaced?: StoredReport } => {
+  ): { stored: boolean; replaced?: StoredReport; seq?: number } => {
     let replaced: StoredReport | undefined
     if (report.valueKey !== undefined) {
       const row = selectByKey.get(report.valueKey) as ReportRow | undefined
@@ -268,7 +334,12 @@ export function openReportStore(
       throw new Error(`report delivery id collision: ${report.deliveryId}`)
     }
     moveCount(report.type, 1)
-    return { stored: true, ...(replaced ? { replaced } : {}) }
+    if (storedListeners.size > 0) {
+      connection.afterCommit(() => {
+        for (const listener of storedListeners) listener(report.type)
+      })
+    }
+    return { stored: true, ...(replaced ? { replaced } : {}), seq: Number(result.lastInsertRowid) }
   }
 
   const store: ReportStore = {
@@ -325,6 +396,90 @@ export function openReportStore(
         valueKey: key,
       })
       return stored
+    },
+    insertNumbered(report) {
+      return guarded('enqueue', () =>
+        db.transaction(() => {
+          const outcome = insertInTransaction({ ...report, deliveryId: randomUUID() })
+          if (outcome.seq === undefined) throw new Error('a machine report was not stored')
+          return outcome.seq
+        }),
+      )
+    },
+    numbered(types, after, limit) {
+      if (types.length === 0 || limit <= 0) return []
+      const rows = typeStatement(
+        'numbered',
+        types.length,
+        (list) =>
+          `SELECT ${NUMBERED_COLUMNS} FROM reports WHERE type IN (${list}) AND seq > ? ` +
+          'ORDER BY seq LIMIT ?',
+      ).all(...types, after, limit) as NumberedRow[]
+      return rows.map(toNumbered)
+    },
+    removeNumberedThrough(types, through) {
+      if (types.length === 0) return []
+      return guarded('acknowledge', () =>
+        db.transaction(() => {
+          const rows = typeStatement(
+            'remove-through',
+            types.length,
+            (list) =>
+              `DELETE FROM reports WHERE type IN (${list}) AND seq <= ? ` +
+              `RETURNING ${NUMBERED_COLUMNS}`,
+          ).all(...types, through) as NumberedRow[]
+          for (const row of rows) moveCount(row.type, -1)
+          return rows.map(toNumbered).sort((a, b) => a.seq - b.seq)
+        }),
+      )
+    },
+    removeNumbered(seq) {
+      return guarded('acknowledge', () =>
+        db.transaction(() => {
+          const row = deleteBySeq.get(seq) as NumberedRow | undefined
+          if (!row) return undefined
+          moveCount(row.type, -1)
+          return toNumbered(row)
+        }),
+      )
+    },
+    renumber(seq) {
+      return guarded('enqueue', () =>
+        db.transaction(() => {
+          const row = selectBySeq.get(seq) as NumberedRow | undefined
+          if (!row) return undefined
+          deleteBySeq.run(seq)
+          const result = reinsert.run(
+            row.delivery_id,
+            row.type,
+            row.value_key,
+            row.body,
+            row.enqueued_at,
+          )
+          return Number(result.lastInsertRowid)
+        }),
+      )
+    },
+    issued() {
+      const row = selectIssued.get() as { seq: number } | undefined
+      return row ? Number(row.seq) : 0
+    },
+    waiting(types) {
+      if (types.length === 0) return { count: 0, oldestAt: undefined }
+      const row = typeStatement(
+        'waiting',
+        types.length,
+        (list) =>
+          `SELECT COUNT(*) AS n, MIN(enqueued_at) AS oldest FROM reports WHERE type IN (${list})`,
+      ).get(...types) as { n: number; oldest: number | null }
+      return { count: Number(row.n), oldestAt: row.oldest === null ? undefined : row.oldest }
+    },
+    waitsUnder(valueKey) {
+      return selectWaitsUnder.get(valueKey) !== undefined
+    },
+    onStored(listener) {
+      storedListeners.add(listener)
+      return () => storedListeners.delete(listener)
     },
     readDeliveryRecord(sessionId, rowId) {
       const row = selectRecord.get(sessionId, rowId) as RecordRow | undefined
