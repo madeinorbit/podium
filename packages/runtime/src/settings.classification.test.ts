@@ -209,6 +209,7 @@ describe('the composed blob still parses exactly as before', () => {
       deployment: {},
       daemonLink: { trustedNetworks: [] },
       credentialDefaults: {},
+      concertmaster: { activityLabels: true },
     })
   })
 
@@ -232,6 +233,7 @@ describe('the composed blob still parses exactly as before', () => {
       'deployment',
       'daemonLink',
       'credentialDefaults',
+      'concertmaster',
     ])
     expect(Object.keys(parsed.notifications)).toEqual([
       'web',
