@@ -1345,6 +1345,16 @@ describe('durable runtime observation gate', () => {
     await exitAfterTurnCompletion
 
     expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(3)
+    // The exit event is admitted to the stream but no longer ends the row: the daemon's durable
+    // end report does (POD-7684).
+    expect((await registry.modules.sessions.sessionById(sessionId))?.status).toBe('live')
+    await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
+      type: 'sessionEnded',
+      deliveryId: 'ended-after-turn',
+      sessionId,
+      observerGeneration: 1,
+      end: { kind: 'exited', code: 1 },
+    })
     expect((await registry.modules.sessions.sessionById(sessionId))?.status).toBe('exited')
 
     // The relay's interaction cleanup is intentionally fire-and-forget. Let
