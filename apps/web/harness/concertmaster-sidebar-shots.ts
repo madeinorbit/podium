@@ -44,4 +44,3 @@ for (const theme of ['dark', 'light'] as const) {
   await column.close()
 }
 await browser.close()
-console.log(`shots in ${out}`)
