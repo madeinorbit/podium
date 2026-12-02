@@ -240,7 +240,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     'Postgres separates post-commit publication and held-mail eligibility into more passes; each reads its live retention floor, message/target records and authorization facts.'
   // POD-7597 (bd9965a2a4): an in-process session read no longer asks first whether the instance has an active admin, so the default principal's account read is gone: 93 -> 92 (pg 98 -> 97).
   // POD-7682: the session record no longer reads the runtime checkpoint's turn state, read once per session record build (two here): 92 -> 90 (pg 97 -> 95).
-  const trpcSessionStatements = { sqlite: 90, pg: 95, reason: pgPublicationReason }
+  // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets (the send and its delivery pass): 90 -> 88 (pg 95 -> 90: on Postgres the commits publish separately, and each publication evaluated the slice).
+  const trpcSessionStatements = { sqlite: 88, pg: 90, reason: pgPublicationReason }
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
   // operation, and so are its settings (`meta`, `user_preferences`). tRPC to a session
@@ -302,7 +303,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       trpcToSession,
       // POD-7597 (bd9965a2a4): no active-admin read on a session read: 135 -> 134 (pg 140 -> 139).
       // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 134 -> 132 (pg 139 -> 137).
-      pinnedCountFor({ sqlite: 132, pg: 137, reason: pgPublicationReason }, testStoreEngine()),
+      // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 132 -> 130 (pg 137 -> 132).
+      pinnedCountFor({ sqlite: 130, pg: 132, reason: pgPublicationReason }, testStoreEngine()),
     )
   })
 
@@ -334,7 +336,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read,
       // once per operation (the send and its delivery passes): 100 -> 98 (pg 111 -> 108).
       // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 98 -> 96 (pg 108 -> 106).
-      { sqlite: 96, pg: 106, reason: pgPublicationReason },
+      // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 96 -> 94 (pg 106 -> 101).
+      { sqlite: 94, pg: 101, reason: pgPublicationReason },
     )
   })
 
@@ -351,7 +354,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read,
       // once per operation: 92 -> 90 (pg 100 -> 97).
       // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 90 -> 88 (pg 97 -> 95).
-      { sqlite: 88, pg: 95, reason: pgPublicationReason },
+      // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 88 -> 86 (pg 95 -> 93).
+      { sqlite: 86, pg: 93, reason: pgPublicationReason },
     )
   })
 
@@ -409,7 +413,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // through principalFor instead of the session view (-1).
   // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 85 -> 84 (pg 87 -> 86).
   // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 84 -> 82 (pg 86 -> 84).
-  const relaySessionStatements = { sqlite: 82, pg: 84, reason: pgPublicationReason }
+  // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 82 -> 80 (pg 84 -> 82).
+  const relaySessionStatements = { sqlite: 80, pg: 82, reason: pgPublicationReason }
 
   it('through the agent relay, to a running session', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): relayed messages.send to a session 110 -> 84.
@@ -425,7 +430,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7558: unchanged (member read +1, queued input via principalFor -1).
       // POD-7597 (bd9965a2a4): no active-admin read on a session read: 121 -> 120.
       // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 120 -> 118.
-      await expectConstantRoundTrips(relayToSession, 118)
+      // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 118 -> 116.
+      await expectConstantRoundTrips(relayToSession, 116)
       return
     }
     // The independent 12-second activity tick can land during the slower PG
@@ -470,7 +476,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
         // POD-7558: unchanged (member read +1, queued input via principalFor -1).
         // POD-7597 (bd9965a2a4): no active-admin read on a session read: 87 -> 86.
         // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 86 -> 84.
-        statement: 84 + activityScans + 2 * activityWrites,
+        // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets (two feed-floor reads, below): 84 -> 82.
+        statement: 82 + activityScans + 2 * activityWrites,
         begin: 10 + activityWrites,
         commit: 10 + activityWrites,
         savepoint: 8,
@@ -480,10 +487,11 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
         7 + activityWrites,
       )
       // Publication costs are fixed at both sizes, independently of the ticks.
+      // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: the two publications no longer read the feed floor for the device slice: 3 -> 1.
       expect(
         calls(/^statement \(root\): select "head_seq", "floor_seq" from "sync_feed"/),
         detail,
-      ).toBe(3)
+      ).toBe(1)
       expect(calls(/^statement \(root\): select "target"\."column1"/), detail).toBe(2)
     }
   })

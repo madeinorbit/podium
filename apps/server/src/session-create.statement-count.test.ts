@@ -331,7 +331,8 @@ describe('session create: pinned statement counts at 5 and 200', () => {
     // The no-credential path no longer reads accounts, but still checks native opt-in.
     // POD-7594 (db531e59bf, review N4): a launch re-reads its owner's membership whether or not it carries a secret: 42 -> 43.
     // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 43 -> 42.
-    const counts = await expectConstantStatements(draft, 42)
+    // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 42 -> 41.
+    const counts = await expectConstantStatements(draft, 41)
     for (const tally of [counts.small, counts.large]) {
       expect([...tally.byQuery.keys()].some((key) => /from "accounts"/.test(key))).toBe(false)
       expect(
@@ -359,7 +360,8 @@ describe('session create: pinned statement counts at 5 and 200', () => {
   it('in process, a draft session in a repo: round trips', async () => {
     // POD-7594 (db531e59bf, review N4): a launch re-reads its owner's membership whether or not it carries a secret: 50 -> 51.
     // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 51 -> 50.
-    await expectConstantRoundTrips(draft, 50)
+    // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 50 -> 49.
+    await expectConstantRoundTrips(draft, 49)
   }, 60_000)
 
   it('in process, a session on an issue', async () => {
@@ -376,7 +378,8 @@ describe('session create: pinned statement counts at 5 and 200', () => {
       // POD-6890: the credential resolver removes the old accounts environment read: 46 -> 45.
       // POD-7594 (db531e59bf, review N4): a launch re-reads its owner's membership whether or not it carries a secret: 47 -> 48.
       // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 48 -> 47.
-      47,
+      // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 47 -> 46.
+      46,
     )
   })
 
@@ -432,7 +435,8 @@ describe('session create: pinned statement counts at 5 and 200', () => {
   onSqliteFeedTiming('over tRPC', async () => {
     // POD-6890: the same removed accounts environment read applies over tRPC: 106 -> 105.
     // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 107 -> 106.
-    await expectConstantStatements(trpc, 106)
+    // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets (two commits): 106 -> 104.
+    await expectConstantStatements(trpc, 104)
   })
 
   onSqliteFeedTiming('tRPC pin is armed', async () => {
@@ -445,7 +449,8 @@ describe('session create: pinned statement counts at 5 and 200', () => {
       // The session's activity publication runs on a timer the create starts; at 200 rows
       // the create outlasts its delay, and its root read lands inside the window.
       // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 145 -> 144.
-      await expectConstantRoundTrips(trpc, 144, undefined, /idx_sessions_pending_activity/)
+      // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets (two commits): 144 -> 142.
+      await expectConstantRoundTrips(trpc, 142, undefined, /idx_sessions_pending_activity/)
     },
     60_000,
   )

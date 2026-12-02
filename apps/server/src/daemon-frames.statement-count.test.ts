@@ -286,7 +286,8 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
       ),
       // POD-6920: derived change capture (no build before the write; one drain after it): 24 -> 17.
       // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 17 -> 16.
-      16,
+      // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 16 -> 15.
+      15,
     )
     expect(counts.small.statements).toBeGreaterThan(0)
     expectGrantReads(counts, 0)
@@ -320,7 +321,8 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
       ),
       // POD-6920: derived change capture (no build before the write; one drain after it): 22 -> 15.
       // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 15 -> 14.
-      14,
+      // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 14 -> 13.
+      13,
     )
     expectGrantReads(counts, 0)
   })
@@ -594,7 +596,8 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     // instance has an active admin; the exit reads its session twice: 31 -> 29 on both
     // engines (795bd717b7 re-pinned the other frames, not this one).
     // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 29 -> 28.
-    const counts = await expectConstantStatements(exit, 28)
+    // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 28 -> 27.
+    const counts = await expectConstantStatements(exit, 27)
     expectGrantReads(counts, 0)
   })
 
@@ -639,7 +642,8 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       ),
       // POD-6920: derived change capture (no build before the write; one drain after it): 35 -> 30.
       // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 30 -> 29.
-      29,
+      // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 29 -> 28.
+      28,
     )
     expectGrantReads(counts, 0)
   })
@@ -687,7 +691,8 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 27 -> 26.
       // POD-7682: the value is stored as told (no checkpoint read, no reduction, no
       // runtime_event_checkpoints read for asks_user): 26 -> 24.
-      24,
+      // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 24 -> 23.
+      23,
     )
     // The accepted state is part of the existing row upsert, never a second write.
     for (const tally of [counts.small, counts.large])
@@ -740,7 +745,8 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       },
       // POD-6920: derived change capture (no build before the write; one drain after it): 50 -> 35.
       // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 35 -> 34.
-      34,
+      // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets (two commits): 34 -> 32.
+      32,
     )
     expectGrantReads(counts, 0)
   })

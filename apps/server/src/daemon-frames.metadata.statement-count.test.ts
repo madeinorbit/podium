@@ -198,7 +198,8 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
   it('title of one session among many', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): title 22 -> 15.
     // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 15 -> 14.
-    await expectConstantStatements(title, 14)
+    // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 14 -> 13.
+    await expectConstantStatements(title, 13)
   })
 
   it('title pin is armed', async () => {
@@ -255,7 +256,8 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
   it('inventoryReport that changes the machine', async () => {
     // Current inventory publication is 33 fixed statements at both fleet sizes.
     // Exact tool/version checks above prevent a skipped write from satisfying it.
-    await expectConstantStatements(report('1.0.0'), 33)
+    // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 33 -> 32.
+    await expectConstantStatements(report('1.0.0'), 32)
   })
 
   it('inventoryReport that repeats the last one', async () => {

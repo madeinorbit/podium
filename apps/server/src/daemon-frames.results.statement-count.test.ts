@@ -288,7 +288,8 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
     expect([latest(counts.small), appended(counts.small)], detail).toEqual([0, 1])
     expect([latest(counts.large), appended(counts.large)], detail).toEqual([0, 2])
     for (const tally of [counts.small, counts.large]) {
-      expect(tally.statements - latest(tally) - appended(tally), detail).toBe(10)
+      // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 10 -> 9.
+      expect(tally.statements - latest(tally) - appended(tally), detail).toBe(9)
     }
   })
 
@@ -390,7 +391,8 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
     // before publishing the notice/effect (POD-7153). Fixed cost 20 -> 21.
     // POD-7597 (bd9965a2a4): an in-process session read no longer asks first
     // whether the instance has an active admin: 21 -> 20.
-    await expectConstantStatements(approval, 20)
+    // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 20 -> 19.
+    await expectConstantStatements(approval, 19)
   })
 
   it('approvalExecResult pin is armed', async () => {

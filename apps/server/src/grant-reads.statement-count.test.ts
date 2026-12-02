@@ -241,4 +241,5 @@ const ISSUE_UPDATE = 57
 // POD-7682: the frame is the daemon's sessionAgentState report, not an observation. Stored
 // as told and followed by the state reactions (the queued-message tallies, the pending
 // interactions and the user preference read of the notice); no grant read: 17 -> 24.
-const AGENT_STATE = 24
+// POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 24 -> 23.
+const AGENT_STATE = 23

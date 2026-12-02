@@ -543,9 +543,10 @@ describe('client hello: pinned statement counts at 5 and 200', { timeout: fixtur
 
   const fresh = helloPin('hello without a cursor', async () => undefined)
 
-  // The head it is admitted at and the kind generations.
+  // The head it is admitted at and the kind generations. POD-7288: and the log tail's first
+  // read, from the socket's position, as the workspace's first socket starts it: 2 -> 3.
   it('a hello without a cursor is admitted at the head', async () => {
-    await expectConstantStatements(fresh, 2)
+    await expectConstantStatements(fresh, 3)
   })
 
   it('a hello pin is armed', async () => {
@@ -558,8 +559,9 @@ describe('client hello: pinned statement counts at 5 and 200', { timeout: fixtur
         ...(await (c.reg.syncDelta.serving as FeedServing).identity()),
         seq: c.from,
       })),
-      // The head, retention floor and kind generations.
-      3,
+      // The head, retention floor and kind generations. POD-7288: and the log tail's first
+      // read, from the cursor, as the workspace's first socket starts it: 3 -> 4.
+      4,
     )
   })
 
