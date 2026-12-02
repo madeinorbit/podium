@@ -160,6 +160,7 @@ import {
   planSecretScrub,
   type SecretScrubReport,
 } from '../secret-scrub'
+import { sqliteInsertBatches } from './batch'
 import {
   ALL_TABLES,
   applySchema,
@@ -712,7 +713,7 @@ export class SqliteSyncStore {
         }
         if (conflicts.length > 0) throw new SyncCommitConflict(conflicts)
       }
-      for (const op of draft.ops) this.db.prepare(op.sql).run(...op.params)
+      for (const op of entityWriteBatches(draft.ops)) this.db.prepare(op.sql).run(...op.params)
       this.db.exec('COMMIT')
     } catch (error) {
       try {
@@ -2167,12 +2168,33 @@ const deleteIndexOp = (principal: string, key: string): SqlOp => ({
   params: [principal, key],
 })
 
-const upsertEntityOp = (principal: string, row: EntityRecord): SqlOp => ({
-  sql: `INSERT INTO ${ENTITY_TABLE} (principal, entity, entity_id, value, revision, provenance, part, as_of)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(principal, entity, entity_id) DO UPDATE SET
+const ENTITY_INSERT = `INSERT INTO ${ENTITY_TABLE} (principal, entity, entity_id, value, revision, provenance, part, as_of) VALUES `
+const ENTITY_CONFLICT = ` ON CONFLICT(principal, entity, entity_id) DO UPDATE SET
           value = excluded.value, revision = excluded.revision, provenance = excluded.provenance,
-          part = excluded.part, as_of = excluded.as_of`,
+          part = excluded.part, as_of = excluded.as_of`
+const ENTITY_UPSERT = `${ENTITY_INSERT}(?,?,?,?,?,?,?,?)${ENTITY_CONFLICT}`
+
+/** Only adjacent upserts combine: a remove, cursor or outbox write keeps its exact position. */
+function* entityWriteBatches(ops: readonly SqlOp[]): Generator<SqlOp> {
+  for (let at = 0; at < ops.length; ) {
+    const op = ops[at] as SqlOp
+    if (op.sql !== ENTITY_UPSERT) {
+      yield op
+      at += 1
+      continue
+    }
+    function* adjacent(): Generator<SqlValue[]> {
+      while (at < ops.length && ops[at]?.sql === ENTITY_UPSERT) {
+        yield (ops[at] as SqlOp).params
+        at += 1
+      }
+    }
+    yield* sqliteInsertBatches(adjacent(), (params) => params, ENTITY_INSERT, ENTITY_CONFLICT)
+  }
+}
+
+const upsertEntityOp = (principal: string, row: EntityRecord): SqlOp => ({
+  sql: ENTITY_UPSERT,
   params: [
     principal,
     row.entity,

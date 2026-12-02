@@ -52,6 +52,30 @@ const syncMeta = {
   ...cursor,
 }
 
+it('keeps diagnostic failures outside replica admission and durable cleanup', async () => {
+  const storage = device()
+  const phases: string[] = []
+  const assembly = await openReplicaAssembly({
+    api: {} as never,
+    principal,
+    openStore,
+    settings: { storage, enumerateKeys: storage.keys, basePrefix: prefix },
+    httpSync,
+    onBootPhase(phase) {
+      phases.push(phase)
+      throw new Error('unavailable diagnostic sink')
+    },
+  })
+  try {
+    expect(assembly.principal).toEqual({ userId: 'alice', syncBoundaryId: 'installation-a' })
+    expect(phases).toContain('store-open.end')
+    expect(phases).toContain('kernel-create.end')
+    await expect(assembly.settled()).resolves.toBeUndefined()
+  } finally {
+    await assembly.dispose()
+  }
+})
+
 describe('shared replica reconnect recovery', () => {
   it('removes browser connectivity listeners if opening the assembly fails', async () => {
     const storage = device()
@@ -578,6 +602,34 @@ describe('shared replica write confirmation', () => {
 })
 
 describe('chat history database (POD-5801)', () => {
+  it('releases the entity store and preserves the boot error when async transcript close fails', async () => {
+    const storage = device()
+    const store = await openStore()
+    const close = vi.spyOn(store, 'close')
+    const transcriptClose = vi.fn(async () => {
+      throw new Error('native close failed')
+    })
+    await expect(
+      openReplicaAssembly({
+        api: {} as never,
+        principal,
+        openStore: async () => store,
+        settings: { storage, enumerateKeys: storage.keys, basePrefix: prefix },
+        httpSync,
+        transcripts: {
+          open: async () => ({ ...createMemoryTranscriptBackend(), close: transcriptClose }),
+          erase: async () => {},
+          whenIdle: () => () => {},
+        },
+        createProgress() {
+          throw new Error('boot failed')
+        },
+      }),
+    ).rejects.toThrow('boot failed')
+    expect(transcriptClose).toHaveBeenCalledOnce()
+    expect(close).toHaveBeenCalledOnce()
+  })
+
   function databases() {
     const opened = new Map<string, ReturnType<typeof createMemoryTranscriptBackend>>()
     const erased: string[] = []

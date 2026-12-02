@@ -28,6 +28,12 @@ export function createMobilePool(dev: boolean): MobilePool {
   const host = createPoolHost({
     start: () => {
       startupTiming.mark('pool.attach.start')
+      startupTiming.mark('pool.graph-import.start')
+    },
+    options: () => {
+      startupTiming.mark('pool.graph-import.end')
+      startupTiming.mark('pool.construct.start')
+      return {}
     },
     screens: [
       navigationPoolScreen,
@@ -35,6 +41,7 @@ export function createMobilePool(dev: boolean): MobilePool {
         id: 'mobile-screens',
         async attach(runtime, pool) {
           startupTiming.mark('pool.created')
+          startupTiming.mark('pool.construct.end')
           const [{ attachMobileScreens }, { attachIssuePageSource }] = await Promise.all([
             import('@podium/client-graph/mobile-screens'),
             import('@podium/client-graph/issue-page-source'),
@@ -54,8 +61,9 @@ export function createMobilePool(dev: boolean): MobilePool {
           startupTiming.mark('pool.worklist.end')
           try {
             // New Task's launch data is not on the first screen: it waits for
-            // the first route's layout, off the launch path (POD-2666).
-            await afterFirstRoute()
+            // launch reveal, without a timer competing with a slow first frame.
+            if (!(await afterFirstRoute(runtime))) return release
+            startupTiming.mark('pool.commands.start')
             const [{ CommandLaunchSource }, { commandLaunchViews }] = await Promise.all([
               import('@podium/client-graph/command-launch-source'),
               import('@podium/client-graph/command-launch-views'),
@@ -66,6 +74,7 @@ export function createMobilePool(dev: boolean): MobilePool {
               COMMAND_ENTITIES,
               () => new CommandLaunchSource(pool, runtime),
             )
+            startupTiming.mark('pool.commands.end')
           } catch (error) {
             release()
             throw error
@@ -82,8 +91,9 @@ export function createMobilePool(dev: boolean): MobilePool {
         }),
         async attach(runtime, pool) {
           // Settings, superagent, notices, inbox and session context draw no
-          // part of the first screen: they attach after its layout (POD-2666).
-          await afterFirstRoute()
+          // part of the first screen: they attach after reveal (POD-2666).
+          if (!(await afterFirstRoute(runtime))) return
+          startupTiming.mark('pool.shell.deferred-start')
           const {
             createMobileSettingsSource,
             MOBILE_SETTINGS_SOURCE_KEY,
@@ -123,7 +133,9 @@ export function createMobilePool(dev: boolean): MobilePool {
           const { attachMobileSessionContext } = await import(
             '@podium/client-graph/mobile-session-context'
           )
+          startupTiming.mark('pool.session-context.start')
           await attachMobileSessionContext(runtime, pool)
+          startupTiming.mark('pool.session-context.end')
         },
       },
     ],

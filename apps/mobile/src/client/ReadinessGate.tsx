@@ -56,6 +56,7 @@ export function ReadinessGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (demo) return
     if (serverProfile?.activation === 'offline-cache') {
+      startupTiming.mark('server.readiness.offline-cache')
       // Readiness is server-owned and cannot be inferred offline. A profile
       // admitted by ServerProfileGate is allowed only to read its already-bound
       // local replica, so do not turn missing diagnostics into a false block.
@@ -69,6 +70,7 @@ export function ReadinessGate({ children }: { children: ReactNode }) {
       .measure('server.readiness', () => fetchServerReadiness(config.httpOrigin))
       .then(
         (readiness) => {
+          startupTiming.mark(`server.readiness.${readiness.state}`)
           if (alive) setState(readiness)
         },
         async (cause: unknown) => {
@@ -79,6 +81,7 @@ export function ReadinessGate({ children }: { children: ReactNode }) {
             cause instanceof ReadinessAnswerError
               ? undefined
               : await heldOfflineStatus(profileRef.current)
+          startupTiming.mark(held ? 'server.readiness.cached' : 'server.readiness.unreachable')
           if (alive) setState(held ? 'offline' : 'unreachable')
         },
       )
@@ -185,7 +188,7 @@ export function ReadinessGate({ children }: { children: ReactNode }) {
   else if (state.state === 'ready') return <>{children}</>
   else displayState = state.state
   return (
-    <LaunchReadyView>
+    <LaunchReadyView screen="server-unavailable">
       <ReadinessScreen
         state={displayState}
         onRetry={retry}

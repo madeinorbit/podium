@@ -13,6 +13,10 @@ public final class PodiumPdfModule: Module {
   public func definition() -> ModuleDefinition {
     Name("PodiumPdf")
 
+    AsyncFunction("appendCache") { (uri: String, bytes: Data) in
+      try PdfCacheWriter.append(bytes, to: uri, cacheDirectory: self.appContext?.config.cacheDirectory)
+    }.runOnQueue(PdfCacheWriter.queue)
+
     View(PodiumPdfView.self) {
       Events("onZoomChange", "onLoadError", "onPullClose")
 
@@ -37,7 +41,10 @@ final class PodiumPdfView: ExpoView {
   let onPullClose = EventDispatcher()
 
   private let pdfView = PDFView()
+  private let loading = UIActivityIndicatorView(style: .medium)
+  private var sourceUri: String?
   private var loadedUri: String?
+  private var pendingLoad: PdfDocumentLoad?
   private var zoomed = false
   private weak var watchedScroller: UIScrollView?
 
@@ -50,12 +57,20 @@ final class PodiumPdfView: ExpoView {
     pdfView.pageShadowsEnabled = true
     pdfView.backgroundColor = .secondarySystemBackground
     addSubview(pdfView)
+    loading.hidesWhenStopped = true
+    addSubview(loading)
 
     NotificationCenter.default.addObserver(
       self,
       selector: #selector(scaleChanged),
       name: .PDFViewScaleChanged,
       object: pdfView
+    )
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(memoryWarning),
+      name: UIApplication.didReceiveMemoryWarningNotification,
+      object: nil
     )
 
     let doubleTap = UITapGestureRecognizer(target: self, action: #selector(toggleZoom(_:)))
@@ -64,6 +79,7 @@ final class PodiumPdfView: ExpoView {
   }
 
   deinit {
+    pendingLoad?.cancel()
     NotificationCenter.default.removeObserver(self)
   }
 
@@ -71,6 +87,7 @@ final class PodiumPdfView: ExpoView {
     super.layoutSubviews()
     let wasFit = !zoomed
     pdfView.frame = bounds
+    loading.center = CGPoint(x: bounds.midX, y: bounds.midY)
     updateScaleLimits()
     watchPulls()
     // A new size (first layout, rotation) keeps an unzoomed document fitted.
@@ -80,18 +97,62 @@ final class PodiumPdfView: ExpoView {
   }
 
   func load(_ uri: String?) {
+    dispatchPrecondition(condition: .onQueue(.main))
+    sourceUri = uri
     guard uri != loadedUri else { return }
+    clearDocument()
     loadedUri = uri
-    guard let uri, let url = URL(string: uri), let document = PDFDocument(url: url) else {
-      pdfView.document = nil
-      if uri != nil { onLoadError(["message": "This PDF could not be opened."]) }
-      return
+    guard let uri else { return }
+    loading.startAnimating()
+    pendingLoad = PdfDocumentLoader.shared.load(uri) { [weak self] result in
+      guard let self, self.loadedUri == uri else { return }
+      dispatchPrecondition(condition: .onQueue(.main))
+      self.pendingLoad = nil
+      self.loading.stopAnimating()
+      switch result {
+      case .success(let document):
+        // All PDFView/UIKit installation, fitting and gestures stay on main.
+        self.pdfView.document = document
+        self.updateScaleLimits()
+        self.pdfView.scaleFactor = self.pdfView.scaleFactorForSizeToFit
+        self.watchPulls()
+        self.report()
+      case .failure(let failure):
+        self.onLoadError(["message": failure.message, "uri": uri])
+      }
     }
-    pdfView.document = document
-    updateScaleLimits()
-    pdfView.scaleFactor = pdfView.scaleFactorForSizeToFit
-    watchPulls()
-    report()
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window == nil {
+      clearDocument()
+      loadedUri = nil
+    } else {
+      load(sourceUri)
+    }
+  }
+
+  private func clearDocument() {
+    pendingLoad?.cancel()
+    pendingLoad = nil
+    loading.stopAnimating()
+    watchedScroller?.panGestureRecognizer.removeTarget(self, action: #selector(panned(_:)))
+    watchedScroller = nil
+    pdfView.document = nil
+    if zoomed {
+      zoomed = false
+      onZoomChange(["zoomed": false])
+    }
+  }
+
+  @objc private func memoryWarning() {
+    guard let uri = loadedUri else { return }
+    clearDocument()
+    onLoadError([
+      "message": "The phone stopped this preview — the PDF is too heavy to render here.",
+      "uri": uri
+    ])
   }
 
   /// Listens to PDFKit's own pan (alongside it, never instead of it) for a

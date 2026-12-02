@@ -5,7 +5,9 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react'
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native'
 import { PhoneAgentSetupSheet } from '../components/AgentSetupSheet'
 import { PressableScale } from '../components/PressableScale'
+import { startupTiming } from '../lib/startup-timing'
 import { color, font, sans, space } from '../theme/theme'
+import { LaunchReadyView } from './launch-ready'
 import { useMobilePool } from './mobile-pool'
 import { useOptionalServerProfile } from './server-profile-context'
 import { finishProfileAgentSetup, profileAgentSetupFinished } from './server-profiles'
@@ -40,7 +42,9 @@ const ProfileAgentOnboarding = observer(function ProfileAgentOnboarding({
   const [attempt, setAttempt] = useState(0)
   const finish = useCallback(
     async (outcome: 'completed' | 'skipped') => {
-      await finishProfileAgentSetup(profileId, outcome)
+      await startupTiming.measure('agents.setup-save', () =>
+        finishProfileAgentSetup(profileId, outcome),
+      )
       setStatus('finished')
     },
     [profileId],
@@ -52,28 +56,35 @@ const ProfileAgentOnboarding = observer(function ProfileAgentOnboarding({
   useEffect(() => {
     let alive = true
     setError(false)
-    void profileAgentSetupFinished(profileId).then(
-      (finished) => {
-        if (alive) setStatus(finished ? 'finished' : 'pending')
-      },
-      () => {
-        if (alive) setError(true)
-      },
-    )
+    void startupTiming
+      .measure('agents.setup-check', () => profileAgentSetupFinished(profileId))
+      .then(
+        (finished) => {
+          if (alive) setStatus(finished ? 'finished' : 'pending')
+        },
+        () => {
+          if (alive) setError(true)
+        },
+      )
     return () => {
       alive = false
     }
   }, [profileId, attempt])
 
-  if (status === 'finished') return children
+  if (status === 'finished') {
+    startupTiming.mark('agents.setup-finished')
+    return children
+  }
   if (machineId) {
     return (
-      <PhoneAgentSetupSheet
-        machineId={machineId}
-        origin="onboarding"
-        onClose={() => {}}
-        onContinue={() => finish('completed')}
-      />
+      <LaunchReadyView screen="agent-setup">
+        <PhoneAgentSetupSheet
+          machineId={machineId}
+          origin="onboarding"
+          onClose={() => {}}
+          onContinue={() => finish('completed')}
+        />
+      </LaunchReadyView>
     )
   }
   if (status === 'pending' && !error) {
@@ -83,7 +94,11 @@ const ProfileAgentOnboarding = observer(function ProfileAgentOnboarding({
     <View style={styles.waiting}>
       {error ? (
         <>
-          <Text accessibilityRole="alert" style={styles.message}>
+          <Text
+            accessibilityRole="alert"
+            style={styles.message}
+            onLayout={() => startupTiming.usable('agent-setup')}
+          >
             Could not read or save your agent setup.
           </Text>
           <PressableScale

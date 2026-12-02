@@ -13,11 +13,13 @@
  *    is handed, not a field it can read back off a snapshot. It is shown ONCE,
  *    by the banner the composition root mounts over every route (POD-4662),
  *    and carries its own dismissal for the same reason `notice` does.
- *  - `notice` is the STORAGE degradation channel (ADR 6 D4.4's never-silent
+ *  - `notice` reports storage degradation (ADR 6 D4.4's never-silent
  *    posture): a degraded SQLite store, a legacy migration that could not carry
  *    queued work across, a discarded cursor. It carries its own dismissal so a
  *    warning acknowledged on one tab stays gone on the others. All three are
  *    produced while the replica is being ASSEMBLED — before a store exists at all.
+ *    Live compatibility reports share its surface, with a separate lifetime:
+ *    matching peers clear a version report without clearing storage warnings.
  *  - `eraseLocalData` erases this principal's SQLite + AsyncStorage namespace.
  *    It belongs to the assembly that opened them, and sign-out must be able to
  *    call it after the store is gone.
@@ -40,8 +42,13 @@ export interface MobileShell {
   /** The latest error notice, or null. Rendered over every route by the
    *  composition root's banner (`MobileShellSurface`), never per screen. */
   readonly error: { readonly message: string; dismiss(): void } | null
-  /** Storage degradation / migration loss the user is owed, or null. */
-  readonly notice: { readonly message: string; readonly tone?: NoticeTone; dismiss(): void } | null
+  /** Storage degradation, migration loss or live compatibility evidence, or null. */
+  readonly notice: {
+    readonly message: string
+    readonly tone?: NoticeTone
+    readonly source?: 'compatibility'
+    dismiss(): void
+  } | null
   /** Default sign-out policy: erase this principal's complete local namespace. */
   eraseLocalData(): Promise<void>
 }

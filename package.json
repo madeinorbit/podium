@@ -201,6 +201,7 @@
     "vitest": "5.0.0-beta.6"
   },
   "patchedDependencies": {
+    "expo-modules-core@57.0.22": "patches/expo-modules-core@57.0.22.patch",
     "@xterm/addon-web-links@0.11.0": "patches/@xterm%2Faddon-web-links@0.11.0.patch",
     "expo-symbols@57.0.3": "patches/expo-symbols@57.0.3.patch",
     "expo-sqlite@57.0.4": "patches/expo-sqlite@57.0.4.patch",

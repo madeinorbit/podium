@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 
+const viewportCalls = vi.hoisted(() => ({ scrollToIndex: vi.fn() }))
+
 vi.mock('expo-haptics', () => ({
   ImpactFeedbackStyle: { Light: 'light' },
   impactAsync: async () => {},
@@ -27,7 +29,10 @@ vi.mock('./TranscriptViewport', async () => {
     import('./TranscriptViewport.types').TranscriptViewportHandle,
     import('./TranscriptViewport.types').TranscriptViewportProps<unknown>
   >((props, ref) => {
-    useImperativeHandle(ref, () => ({ pinToNewest() {}, scrollToIndex() {} }))
+    useImperativeHandle(ref, () => ({
+      pinToNewest() {},
+      scrollToIndex: viewportCalls.scrollToIndex,
+    }))
     return (
       <div>
         <button type="button" onClick={() => props.onFollowChange?.(false)}>
@@ -53,7 +58,68 @@ vi.mock('./TranscriptViewport', async () => {
 const { TranscriptList } = await import('./TranscriptList')
 afterEach(() => {
   cleanup()
+  viewportCalls.scrollToIndex.mockClear()
   vi.useRealTimers()
+})
+
+it('keeps the Find viewport still as older pages arrive and scrolls on explicit next/previous', async () => {
+  const { TranscriptGraph } = await import('@podium/client-core/conversation')
+  const { MobileConversationPresentation, MobileTranscriptSearch } = await import(
+    '../lib/conversation-presentation'
+  )
+  const { shapeMobileChatRow } = await import('../lib/transcript-feed')
+  const { runInAction } = await import('mobx')
+  const graph = new TranscriptGraph([
+    { id: 'a', role: 'assistant', text: 'needle A' },
+    { id: 'b', role: 'assistant', text: 'needle B' },
+  ])
+  const presentation = new MobileConversationPresentation(graph, shapeMobileChatRow, (id) =>
+    graph.itemPosition(id),
+  )
+  const find = new MobileTranscriptSearch(presentation)
+  find.setQuery('needle')
+  const view = render(
+    <TranscriptList
+      presentation={presentation}
+      find={find}
+      live
+      transcriptQuestion={null}
+      onAnswer={async () => {}}
+    />,
+  )
+  try {
+    expect(viewportCalls.scrollToIndex).toHaveBeenLastCalledWith(
+      expect.objectContaining({ index: 0 }),
+    )
+    viewportCalls.scrollToIndex.mockClear()
+    act(() =>
+      runInAction(() => {
+        graph.apply({
+          changed: [{ id: 'old', role: 'assistant', text: 'needle older' }],
+          insertions: [{ id: 'old', before: 'a' }],
+        })
+        presentation.apply(graph.rowPublication)
+      }),
+    )
+    expect(find.search).toMatchObject({ activeRow: 1, position: 2, total: 3 })
+    expect(viewportCalls.scrollToIndex).not.toHaveBeenCalled()
+    act(() => find.moveCursor(1))
+    expect(viewportCalls.scrollToIndex).toHaveBeenLastCalledWith(
+      expect.objectContaining({ index: 2 }),
+    )
+    act(() => find.moveCursor(1))
+    expect(viewportCalls.scrollToIndex).toHaveBeenLastCalledWith(
+      expect.objectContaining({ index: 0 }),
+    )
+    act(() => find.moveCursor(-1))
+    expect(viewportCalls.scrollToIndex).toHaveBeenLastCalledWith(
+      expect.objectContaining({ index: 2 }),
+    )
+  } finally {
+    view.unmount()
+    presentation.dispose()
+    graph.dispose()
+  }
 })
 
 it('keeps a confirmed message below an older unresolved /compact without moving older rows', () => {

@@ -14,7 +14,6 @@ import { useMobileMemberRoster } from '../client/member-roster'
 import { useMobilePool, useMobilePoolProjection } from '../client/mobile-pool'
 import type { MobileTrpc } from '../client/trpc'
 import { useIssueCloseGuard } from '../client/use-issue-close'
-import { useSessionContextBooting } from '../client/use-session-context'
 import { WorkSkeleton } from '../components/LaunchPlaceholders'
 import { RefreshOffer } from '../components/RefreshOffer'
 import { Screen } from '../components/Screen'
@@ -71,7 +70,9 @@ const PoolWorkScreen = observer(function PoolWorkScreen() {
   const pool = useMobilePool()
   const model = useWorklistModel()
   const store = useCommands<MobileTrpc>()
-  const booting = useSessionContextBooting()
+  // Work owns this readiness: a cold incomplete sidebar loads, while cached
+  // and valid empty worlds display without the deferred session reader.
+  const booting = model?.desktop.loading ?? true
   const refresh = useRefreshableTab('work')
   const bottomInset = useContentBottomInset()
   const hasCloseBlockers = useIssueCloseGuard()
@@ -228,6 +229,7 @@ const PoolWorkScreen = observer(function PoolWorkScreen() {
         refresh={refresh}
         bottomInset={bottomInset}
         loading={booting}
+        startupReady={!booting}
         notices={
           <>
             <StorageNoticeAlert />

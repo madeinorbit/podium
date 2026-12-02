@@ -4,43 +4,57 @@ import {
   describeWireSkew,
   type LiveConnectionObservers,
 } from '@podium/client-core/live-connection'
-import { CLIENT_WIRE_VERSION } from '@podium/protocol'
+import { CLIENT_WIRE_VERSION, wireSchemaDigest } from '@podium/protocol'
 
 /** Native builds cannot obtain a new bundle by reloading a page. The phone's
  * remedy reports the same handshake evidence and names which peer to update. */
 export function mobileVersionObservers(options: {
   credentials: AccountCredentials
   fetchVersion: () => Promise<unknown>
-  report: (message: string) => void
+  report: (message: string | null) => void
 }): Pick<LiveConnectionObservers, 'onWireSkew' | 'onReconnect'> & { dispose(): void } {
   let disposed = false
   let recoveryAttempted = false
-  let severe = false
+  let wireNotice: ReturnType<typeof describeWireSkew> | null = null
+  let wireFailure: string | null = null
   let serverBehind: string | null = null
+  let latestCheck = 0
   // A refused reconnect re-checks every backoff step (POD-6940): an identical
   // sentence is not news, and repeating it would undo a dismissal.
-  let lastCheckReport: string | null = null
-  const reportCheck = (message: string): void => {
-    if (message === lastCheckReport) return
-    lastCheckReport = message
+  let lastReport: string | null = null
+  const reportCheck = (message: string | null): void => {
+    if (message === lastReport) return
+    lastReport = message
     options.report(message)
   }
   const unreadable =
     'This app build cannot read what the server is sending, so parts of it may be empty or stuck.'
   const check = async (): Promise<void> => {
+    const request = ++latestCheck
     const result = await checkWireVersion(options.fetchVersion)
-    if (disposed || !result) return
+    if (disposed || request !== latestCheck || !result) return
     if (result.verdict === 'ok') {
+      // Missing/malformed version fields are not proof that a known mismatch
+      // healed. Require both peers' wire and schema before retiring its report.
+      if (
+        result.server.wireVersion !== CLIENT_WIRE_VERSION ||
+        result.server.wireSchemaDigest !== wireSchemaDigest()
+      )
+        return
       serverBehind = null
-      lastCheckReport = null
+      // Matching peers do not repair rows/frames already dropped by this hub.
+      reportCheck(wireNotice?.message ?? null)
       return
     }
     if (result.verdict === 'client-too-new') {
       serverBehind = `Your server is running an older version of Podium than this app (wire ${result.server.wireVersion} against ${CLIENT_WIRE_VERSION}). Update your server to continue.`
-      reportCheck(severe ? `${unreadable} ${serverBehind}` : serverBehind)
+      reportCheck(wireFailure ? `${wireFailure} ${serverBehind}` : serverBehind)
     } else {
       serverBehind = null
-      if (severe) return
+      if (wireNotice?.severe) {
+        reportCheck(wireNotice.message)
+        return
+      }
       reportCheck(
         options.credentials.delivery === 'browser'
           ? 'This app and server are running different builds. Reload to pick up the build the server is serving.'
@@ -55,11 +69,12 @@ export function mobileVersionObservers(options: {
       const failure = notice.severe
         ? unreadable
         : `${skew.quarantined} item${skew.quarantined === 1 ? '' : 's'} from the server could not be read by this app build and are missing from these views.`
-      if (!severe || notice.severe) {
-        options.report(serverBehind ? `${failure} ${serverBehind}` : notice.message)
-        lastCheckReport = null
+      if (!wireNotice?.severe || notice.severe) {
+        wireNotice = notice
+        wireFailure = failure
+        lastReport = serverBehind ? `${failure} ${serverBehind}` : notice.message
+        options.report(lastReport)
       }
-      severe ||= notice.severe
       if (skew.refusedFrames <= 0 || recoveryAttempted) return
       recoveryAttempted = true
       void check()
@@ -69,6 +84,10 @@ export function mobileVersionObservers(options: {
     },
     dispose: () => {
       disposed = true
+      if (lastReport !== null) {
+        lastReport = null
+        options.report(null)
+      }
     },
   }
 }

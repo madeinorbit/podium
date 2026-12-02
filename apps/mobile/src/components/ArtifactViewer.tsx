@@ -1,3 +1,4 @@
+import { randomUUID } from '@podium/client-core/id'
 import { RequestAnswer } from '@podium/client-graph/request-answer'
 import type { IssuePanelArtifact } from '@podium/model'
 import { observer } from 'mobx-react-lite'
@@ -46,6 +47,7 @@ import {
   issueArtifactLabel,
   issueArtifactPreview,
 } from '../lib/issue-artifacts'
+import { discardPdfCache, type PdfCacheFile, writePdfCache } from '../lib/pdf-cache'
 import { useDismissOnRootLeave } from '../navigation/use-dismiss-on-root-leave'
 import { color, font, leading, mono, sans, space, spring } from '../theme/theme'
 import { ActivityModal as Modal } from './ActivityModal'
@@ -58,8 +60,6 @@ import { RichMarkdown } from './RichMarkdown'
 import { ZoomableImage } from './ZoomableImage'
 
 const HTML_CAP = 2 * 1024 * 1024
-/** PDFs are handed to PDFKit whole; past this the phone is the wrong place. */
-const PDF_CAP = 40 * 1024 * 1024
 /** How far a released drag must travel, or how fast, to close the viewer. */
 const CLOSE_DISTANCE = 120
 const CLOSE_VELOCITY = 800
@@ -106,7 +106,7 @@ type PdfViewComponent = ComponentType<{
   uri: string
   style?: StyleProp<ViewStyle>
   onZoomChange?: (event: { nativeEvent: { zoomed: boolean } }) => void
-  onLoadError?: (event: { nativeEvent: { message: string } }) => void
+  onLoadError?: (event: { nativeEvent: { message: string; uri: string } }) => void
   onPullClose?: () => void
 }>
 let pdfViewCache: PdfViewComponent | null | undefined
@@ -535,15 +535,8 @@ const HtmlWebView = observer(function HtmlWebView({
 })
 
 /** The slice of expo-file-system the PDF hand-off uses. */
-interface CacheFile {
-  readonly uri: string
-  readonly exists: boolean
-  create(options?: { overwrite?: boolean }): void
-  write(content: Uint8Array): void
-  delete(): void
-}
 interface CacheFiles {
-  File: new (directory: unknown, name: string) => CacheFile
+  File: new (directory: unknown, name: string) => Pick<PdfCacheFile, 'uri' | 'create' | 'delete'>
   Paths: { cache: unknown }
 }
 
@@ -572,48 +565,58 @@ const PdfPages = observer(function PdfPages({
   useEffect(() => {
     setFailed(null)
     if (!PdfView) return
-    let closed = false
-    let written: CacheFile | null = null
-    const discard = () => {
-      try {
-        if (written?.exists) written.delete()
-      } catch {}
-    }
-    void request.load(async () => {
-      const res = await fetchAuthenticatedAsset(url, bearer)
-      if (!res.ok) throw new Error(`Could not load (${res.status})`)
-      const bytes = new Uint8Array(await res.arrayBuffer())
-      if (bytes.byteLength > PDF_CAP) {
-        throw new Error(
-          `This PDF is over ${Math.round(PDF_CAP / (1024 * 1024))} MB — open it on a desktop.`,
-        )
-      }
-      // Lazily, like the views: the web bundle and the tests never load it.
-      const { File, Paths } = require('expo-file-system') as CacheFiles
-      const file = new File(Paths.cache, `artifact-${Date.now().toString(36)}.pdf`)
-      file.create({ overwrite: true })
-      file.write(bytes)
-      written = file
-      // Closed while the bytes were still coming: nothing will show this file.
-      if (closed) discard()
-      return file.uri
-    })
+    const controller = new AbortController()
+    let written: PdfCacheFile | null = null
+    void request
+      .load(async () => {
+        const res = await fetchAuthenticatedAsset(url, bearer, controller.signal)
+        if (!res.ok) throw new Error(`Could not load (${res.status})`)
+        if (controller.signal.aborted) throw new Error('PDF preparation cancelled.')
+        // Lazily, like the views: the web bundle and the tests never load it.
+        const { File, Paths } = require('expo-file-system') as CacheFiles
+        const native = (
+          require('expo') as {
+            requireNativeModule: (name: string) => {
+              appendCache: (uri: string, bytes: Uint8Array) => Promise<void>
+            }
+          }
+        ).requireNativeModule('PodiumPdf')
+        const file = new File(Paths.cache, `artifact-${randomUUID()}.pdf`)
+        written = {
+          uri: file.uri,
+          create: (options) => file.create(options),
+          append: (bytes) => native.appendCache(file.uri, bytes),
+          delete: () => file.delete(),
+        }
+        await writePdfCache(res, written, controller.signal)
+        return written.uri
+      })
+      .finally(() => {
+        // Aborting fetch also stops the native transport, not just stream delivery.
+        if (request.error) controller.abort()
+      })
     return () => {
-      closed = true
+      controller.abort()
       request.close()
-      discard()
+      if (written) discardPdfCache(written)
     }
   }, [request, bearer, url, PdfView])
-  if (!PdfView) return <Text style={styles.note}>This build cannot show PDFs.</Text>
   const error = failed ?? request.error
+  useEffect(() => {
+    if (error) onZoomChange(false)
+  }, [error, onZoomChange])
+  if (!PdfView) return <Text style={styles.note}>This build cannot show PDFs.</Text>
   if (error) return <Text style={styles.note}>{error}</Text>
   if (request.answer === undefined) return <Text style={styles.note}>Loading…</Text>
   return (
     <PdfView
+      key={request.answer}
       uri={request.answer}
       style={styles.fill}
       onZoomChange={(event) => onZoomChange(event.nativeEvent.zoomed)}
-      onLoadError={(event) => setFailed(event.nativeEvent.message)}
+      onLoadError={(event) => {
+        if (event.nativeEvent.uri === request.answer) setFailed(event.nativeEvent.message)
+      }}
       onPullClose={onPullClose}
     />
   )

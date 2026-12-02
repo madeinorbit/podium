@@ -26,7 +26,7 @@ import type { IssueModel, ModelHost } from '../models'
 import type { Worklist } from './view-model'
 import { AttentionFields } from './attention'
 import { issueDisplayRef } from '@podium/protocol'
-import { rowVoice } from './voice'
+import { rowVoiceDetail, rowVoiceState, type RowVoiceInput } from './voice'
 import { DEFER_NEXT_MESSAGE } from '@podium/model/browser'
 
 /** A formal child counts in its parent's closure when cold (its load is queued) or past `proposed`. */
@@ -56,24 +56,31 @@ export class WorklistIssue implements HeldIssue, RowView {
     const viewer = this.worklist.viewerMemberId, owner = this.issue.assignee
     return viewer && owner && owner !== viewer ? owner : undefined
   }
-  @lazy({ equals: compareStructural }) get voice() {
-    const progress = this.progress
-    return rowVoice({
+  /** Keep optional detail reads behind the voice branch that needs them. */
+  private voiceInput(): RowVoiceInput {
+    const row = this
+    return {
       issue: this.issue,
-      decision: this.decision,
-      phase: this.timing.phase,
-      working: this.visibleWorking,
-      awaitingFirstPrompt: this.awaitingFirstPrompt,
-      showsChildProgress: this.showsChildProgress,
-      progress: typeof progress === 'symbol' ? null : progress,
-      continuation: this.continuation,
-    })
+      get decision() { return row.decision },
+      get phase() { return row.visiblePhase },
+      get working() { return row.visibleWorking },
+      get awaitingFirstPrompt() { return row.awaitingFirstPrompt },
+      get showsChildProgress() { return row.showsChildProgress },
+      get progress() { const progress = row.progress; return typeof progress === 'symbol' ? null : progress },
+      get continuation() { return row.continuation },
+    }
+  }
+  @lazy({ equals: compareStructural }) private get voiceState() {
+    return rowVoiceState(this.voiceInput())
+  }
+  @lazy({ equals: compareStructural }) get voice() {
+    return rowVoiceDetail(this.voiceState, this.voiceInput())
   }
   @lazy get statusWord() {
-    return this.voice.word
+    return this.voiceState.word
   }
   @lazy get statusTone() {
-    return this.voice.tone
+    return this.voiceState.tone
   }
   @lazy get snoozeLabel() {
     const until = this.issue.deferUntil

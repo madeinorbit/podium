@@ -75,7 +75,8 @@ export interface TranscriptStoreBackend {
   remove(chats: readonly string[]): Promise<void>
   /** Close and delete the whole database. */
   erase(): Promise<void>
-  close(): void
+  /** Drain accepted work and release the native handle before deletion or profile disposal. */
+  close(): void | Promise<void>
 }
 
 /** True for the platform's "out of space" failures, which earn one clean-up and retry. */

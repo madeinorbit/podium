@@ -18,7 +18,7 @@ import { appearancePalette } from '../theme/theme'
 import TerminalDom from './TerminalDom'
 import type { TerminalControlState } from './terminal-control'
 import type { TerminalDomControlEvent, TerminalDomHandle } from './terminal-dom-bridge'
-import { encodeFrameBytes } from './terminal-dom-bridge'
+import { createTerminalOutputQueue } from './terminal-output-queue'
 
 /**
  * The NATIVE terminal pane: the same session surface as TerminalPane.web.tsx,
@@ -82,6 +82,7 @@ export function TerminalPane({
 
   const domRef = useRef<TerminalDomHandle>(null)
   const connRef = useRef<SessionConnection | null>(null)
+  const outputRef = useRef<ReturnType<typeof createTerminalOutputQueue> | null>(null)
   const onControlStateRef = useRef(onControlState)
   onControlStateRef.current = onControlState
 
@@ -121,12 +122,14 @@ export function TerminalPane({
 
   const onAttachTerminal = useCallback(async () => {
     if (connRef.current) return
+    const output = createTerminalOutputQueue((batch) => domRef.current?.output(batch))
+    outputRef.current = output
     const conn = hub.attach(sessionId, {
-      onFrame: (bytes) => domRef.current?.frame(encodeFrameBytes(bytes)),
-      onState: (state: ConnectionState) => domRef.current?.connState(state),
+      onFrame: output.frame,
+      onState: (state: ConnectionState) => output.state(state),
       // Only older servers use this callback; pictures reset through onFrame.
-      onReset: () => domRef.current?.reset(),
-      onAttached: () => domRef.current?.attached(),
+      onReset: output.reset,
+      onAttached: output.attached,
     })
     connRef.current = conn
     // Declare the rendered session BEFORE any fit/control message from the
@@ -136,15 +139,21 @@ export function TerminalPane({
     syncLease(activeRef.current)
     // Seed the webview's state mirror so its first synchronous `state()` reads
     // (role gating, epoch tracking) see the live connection, not the default.
-    domRef.current?.connState(conn.state())
+    output.state(conn.state())
   }, [hub, sessionId, syncLease])
 
   const onDetachTerminal = useCallback(async () => {
+    outputRef.current?.dispose()
+    outputRef.current = null
     if (!connRef.current) return
     connRef.current = null
     syncLease(false)
     hub.detach(sessionId)
   }, [hub, sessionId, syncLease])
+
+  const onOutputConsumed = useCallback(async (batchId: number) => {
+    outputRef.current?.consumed(batchId)
+  }, [])
 
   const onSendInput = useCallback(async (data: string) => {
     connRef.current?.sendInput(data)
@@ -169,6 +178,8 @@ export function TerminalPane({
   // native side is the detach of last resort. `hub.detach` is idempotent.
   useEffect(
     () => () => {
+      outputRef.current?.dispose()
+      outputRef.current = null
       releaseLeaseRef.current?.()
       releaseLeaseRef.current = null
       if (connRef.current) {
@@ -206,6 +217,7 @@ export function TerminalPane({
         rows={geometry?.rows}
         onAttachTerminal={onAttachTerminal}
         onDetachTerminal={onDetachTerminal}
+        onOutputConsumed={onOutputConsumed}
         onSendInput={onSendInput}
         onViewportRequest={onViewportRequest}
         onControlState={onControlEvent}

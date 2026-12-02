@@ -148,6 +148,10 @@ export const TranscriptViewport = forwardRef(function WebViewport<Item>(
   useImperativeHandle(
     ref,
     () => ({
+      retainPosition: scroll.releaseFollow,
+      cancelScrollToIndex() {
+        pendingTarget.current = null
+      },
       pinToNewest() {
         setRenderCount(RENDER_WINDOW)
         scroll.jumpToBottom()
@@ -162,7 +166,14 @@ export const TranscriptViewport = forwardRef(function WebViewport<Item>(
         }
       },
     }),
-    [data, keyExtractor, renderStart, scroll.jumpToBottom, scroll.scrollToBlock],
+    [
+      data,
+      keyExtractor,
+      renderStart,
+      scroll.jumpToBottom,
+      scroll.scrollToBlock,
+      scroll.releaseFollow,
+    ],
   )
   return (
     <ActivityViewportContext value={viewport}>

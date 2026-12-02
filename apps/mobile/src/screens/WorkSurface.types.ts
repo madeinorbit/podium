@@ -26,4 +26,6 @@ export interface WorkSurfaceProps {
   bottomInset: number
   notices: ReactNode
   loading: boolean
+  /** Launch diagnostics only; never gates rendering or input. */
+  startupReady?: boolean
 }

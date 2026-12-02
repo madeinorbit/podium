@@ -121,6 +121,7 @@ async function launch(preferences = false, withRow = false) {
     { usePersistedUiState },
     { useCollapsed },
     { useCollapsedSet },
+    { markFirstRoute },
   ] = await Promise.all([
     import('./MobileClientProvider'),
     import('./mobile-pool'),
@@ -129,6 +130,7 @@ async function launch(preferences = false, withRow = false) {
     import('../hooks/usePersistedUiState'),
     import('../hooks/useCollapsed'),
     import('../hooks/useCollapsedSet'),
+    import('./first-route'),
   ])
   const { PoolWorkRowSlot } = withRow
     ? await import('../screens/WorkListRow')
@@ -184,6 +186,8 @@ async function launch(preferences = false, withRow = false) {
   )
   const view = render(tree(status('alice')))
   await screen.findByTestId('app', undefined, { timeout: 10_000 })
+  // This fixture has no LaunchBoundary; model its real reveal explicitly.
+  act(() => markFirstRoute())
   return {
     seen,
     switchUser: async (member: string) => {
@@ -244,6 +248,7 @@ describe('mobile pool ownership', () => {
       release()
       await new Promise((resolve) => setTimeout(resolve, 20))
     })
+    await graphSettled()
     await waitFor(() => expect(app.seen.pool).toBeTruthy())
     await waitFor(() => expect(screen.queryByLabelText('Loading work')).toBeNull())
     expect(state.pools).toEqual([{ runtime: app.seen.runtime, disposed: false }])

@@ -79,22 +79,26 @@ export interface TerminalDomControlEvent extends TerminalControlView {
 
 /**
  * The imperative surface the native wrapper drives via the DOM ref proxy.
- * Methods only, arguments JSON-serializable — Expo serializes each call into
- * an `injectJavaScript` evaluation, which comfortably sustains PTY frame rates
- * (tens of small text frames per second).
+ * Methods only, arguments JSON-serializable. Output is bounded and acknowledged
+ * after parsing, rather than flooding Expo's `injectJavaScript` queue.
  */
 export interface TerminalDomHandle {
-  /** One PTY output frame, base64 of the raw bytes — see {@link encodeFrameBytes}. */
-  frame(b64: string): void
-  /** The native SessionConnection's latest full state. */
-  connState(state: BridgeConnectionState): void
-  /** Compatibility reset from an older server's `resumed: false` attach. */
-  reset(): void
-  /** The server confirmed the attach (PTY bound, ready for input). */
-  attached(): void
+  output(batch: TerminalDomBatch): void
   /** The header's explicit takeover — runs the MOUNT's takeControl so this
    *  phone's measured viewport rides on the claim (POD-724). */
   takeControl(): void
+}
+
+/** State/reset/attach share the output FIFO: none may overtake queued bytes. */
+export type TerminalDomEvent =
+  | { type: 'frame'; data: string }
+  | { type: 'state'; state: BridgeConnectionState }
+  | { type: 'reset' }
+  | { type: 'attached' }
+
+export interface TerminalDomBatch {
+  id: number
+  events: TerminalDomEvent[]
 }
 
 /** The native side of the bridge: async function props on the DOM component. */
@@ -104,6 +108,8 @@ export interface TerminalDomActions {
    *  renderer exists to receive the replay (mirrors POD-1613's gate). */
   onAttachTerminal(): Promise<void>
   onDetachTerminal(): Promise<void>
+  /** Local WebKit/xterm backpressure, independent of input and control. */
+  onOutputConsumed(batchId: number): Promise<void>
   onSendInput(data: string): Promise<void>
   /** The mount's size statement, verbatim — see SessionConnection.sendViewportRequest. */
   onViewportRequest(request: ViewportStatement): Promise<void>
@@ -140,6 +146,8 @@ export interface TerminalBridge {
     state(next: BridgeConnectionState): void
     reset(): void
     attached(): void
+    /** `afterWrite` waits for xterm to parse previously submitted bytes. */
+    batch(batch: TerminalDomBatch, afterWrite: (parsed: () => void) => void): void
   }
 }
 
@@ -155,6 +163,7 @@ export function createTerminalBridge(
   let cb: SessionCallbacks = {}
   let state = initialBridgeState(sessionId)
   let attached = false
+  let generation = 0
 
   const connection = {
     sessionId,
@@ -174,6 +183,7 @@ export function createTerminalBridge(
       // callbacks, exactly as the real hub's attach does for a live connection.
       if (!attached) {
         attached = true
+        generation += 1
         void actions.current.onAttachTerminal()
       }
       return connection as unknown as SessionConnection
@@ -182,6 +192,7 @@ export function createTerminalBridge(
       cb = {}
       if (attached) {
         attached = false
+        generation += 1
         void actions.current.onDetachTerminal()
       }
     },
@@ -197,6 +208,36 @@ export function createTerminalBridge(
       },
       reset: () => cb.onReset?.(),
       attached: () => cb.onAttached?.(),
+      batch: (batch, afterWrite) => {
+        const started = generation
+        let index = 0
+        const next = (): void => {
+          // A delayed parse callback must never deliver old output to a new mount.
+          if (!attached || started !== generation) return
+          while (index < batch.events.length) {
+            const event = batch.events[index++]
+            if (!event) break
+            switch (event.type) {
+              case 'frame':
+                cb.onFrame?.(decodeFrameBytes(event.data))
+                afterWrite(next)
+                return
+              case 'state':
+                state = event.state
+                cb.onState?.(state)
+                break
+              case 'reset':
+                cb.onReset?.()
+                break
+              case 'attached':
+                cb.onAttached?.()
+                break
+            }
+          }
+          void actions.current.onOutputConsumed(batch.id)
+        }
+        next()
+      },
     },
   }
 }

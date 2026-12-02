@@ -1,6 +1,6 @@
 import { fetch as expoFetch } from 'expo/fetch'
 import type { VideoSource } from 'expo-video'
-import { Platform, type ImageSourcePropType } from 'react-native'
+import { type ImageSourcePropType, Platform } from 'react-native'
 
 export const AUTHENTICATED_TEXT_PREVIEW_CAP = 512 * 1024
 
@@ -101,7 +101,11 @@ export function authenticatedVideoSource(url: string, bearer: string | null): Vi
   return headers ? { uri: url, headers } : { uri: url }
 }
 
-export function fetchAuthenticatedAsset(url: string, bearer: string | null): Promise<Response> {
+export function fetchAuthenticatedAsset(
+  url: string,
+  bearer: string | null,
+  signal?: AbortSignal,
+): Promise<Response> {
   // Expo SDK 57's native response exposes a lazy stream. Importing it directly
   // keeps headerless and compressed previews bounded even if the global fetch
   // configuration changes.
@@ -109,5 +113,6 @@ export function fetchAuthenticatedAsset(url: string, bearer: string | null): Pro
   return fetchAsset(url, {
     credentials: Platform.OS === 'web' ? 'include' : 'omit',
     headers: authenticatedAssetHeaders(bearer),
+    ...(signal ? { signal } : {}),
   })
 }
