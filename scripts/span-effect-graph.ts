@@ -482,7 +482,7 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'apps/daemon/src/db/reports.ts',
-    line: 94,
+    line: 106,
     why: "DaemonReports.transaction: forwards to DaemonDatabase.transaction above, so a stored result and its report commit together on the daemon's database. Not a server span, for the reasons that row gives.",
   },
 ]
