@@ -1967,6 +1967,8 @@ type Input_desktop_act = {
         x: number;
         y: number;
     } | {
+        kind: "release-input";
+    } | {
         kind: "screenshot";
     } | {
         kind: "start";
@@ -1974,6 +1976,15 @@ type Input_desktop_act = {
         kind: "status";
     } | {
         kind: "stop";
+    } | {
+        kind: "stream-connect";
+        ticket: string;
+    } | {
+        kind: "stream-disconnect";
+        ticket: string;
+    } | {
+        kind: "stream-http";
+        path: string;
     } | {
         kind: "takeover";
         on: boolean;

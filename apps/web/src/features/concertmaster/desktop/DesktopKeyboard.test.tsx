@@ -4,7 +4,8 @@ import { DesktopKeyboard } from './DesktopKeyboard'
 
 describe('desktop phone keyboard', () => {
   it('sends committed IME text once and routes control keys separately', () => {
-    const text = vi.fn(), key = vi.fn()
+    const text = vi.fn(),
+      key = vi.fn()
     render(<DesktopKeyboard onText={text} onKey={key} />)
     const field = screen.getByLabelText('Type into the desktop')
     fireEvent.compositionStart(field)

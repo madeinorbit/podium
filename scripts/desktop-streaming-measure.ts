@@ -9,17 +9,23 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from '@playwright/test'
 import { addSink, configureLevelsFromEnv, createConsoleSink } from '@podium/logger'
-import WebSocket from 'ws'
 import { asMachineId, asSessionId } from '@podium/model'
 import type { DesktopFramePicture, DesktopTopicPublish } from '@podium/protocol'
+import WebSocket from 'ws'
 import { DesktopManager } from '../apps/daemon/src/desktop/manager'
-import { NativeGatewaySocket } from '../apps/server/src/gateway/ws-server'
 import type { GatewaySocket } from '../apps/server/src/gateway/ws-send'
+import { NativeGatewaySocket } from '../apps/server/src/gateway/ws-server'
 import { DesktopService } from '../apps/server/src/modules/desktop/service'
-import { DesktopStreamTransport, type DesktopStreamSocket } from '../apps/server/src/modules/desktop/stream-transport'
+import {
+  type DesktopStreamSocket,
+  DesktopStreamTransport,
+} from '../apps/server/src/modules/desktop/stream-transport'
 
 const mode = process.env.DESKTOP_MEASURE_MODE ?? 'png'
-if (process.env.PODIUM_LOG_LEVEL === 'debug') { configureLevelsFromEnv(process.env); addSink(createConsoleSink()) }
+if (process.env.PODIUM_LOG_LEVEL === 'debug') {
+  configureLevelsFromEnv(process.env)
+  addSink(createConsoleSink())
+}
 const linkMbit = Number(process.env.DESKTOP_MEASURE_MBIT ?? 0)
 const linkLatency = Number(process.env.DESKTOP_MEASURE_LATENCY_MS ?? 0)
 const warmupSeconds = Number(process.env.DESKTOP_MEASURE_WARMUP_SECONDS ?? 5)
@@ -66,13 +72,18 @@ const manager = new DesktopManager({
   },
 })
 const desktopService = new DesktopService({
-  enabled: () => true, isConcertmaster: async () => true,
+  enabled: () => true,
+  isConcertmaster: async () => true,
   live: (id) => ({ sessionId: id, machineId: asMachineId('measurement-machine') }),
-  supports: () => true, supportsStream: () => true, picture: () => newest,
+  supports: () => true,
+  supportsStream: () => true,
+  picture: () => newest,
   run: async (_session, action) => await manager.handle(sessionId, action),
 })
-const relay = new DesktopStreamTransport({ service: desktopService,
-  access: async () => ({ mayDrive: async () => true, maintain: async () => true }) })
+const relay = new DesktopStreamTransport({
+  service: desktopService,
+  access: async () => ({ mayDrive: async () => true, maintain: async () => true }),
+})
 let connectionsStarted = 0
 
 /** A deterministic downstream link, confined to this fixture's own sockets. */
@@ -80,28 +91,53 @@ function viewerLink(native: NativeGatewaySocket): GatewaySocket {
   let pending = 0
   let available = performance.now()
   const timers = new Set<ReturnType<typeof setTimeout>>()
-  native.on('close', () => { for (const timer of timers) clearTimeout(timer); pending = 0 })
+  native.on('close', () => {
+    for (const timer of timers) clearTimeout(timer)
+    pending = 0
+  })
   const send = (value: string | Uint8Array) => {
     const bytes = typeof value === 'string' ? Buffer.byteLength(value) : value.byteLength
     const write = () => {
-      const result = typeof value === 'string' ? native.send(value, false) : native.sendBinary(value, false)
+      const result =
+        typeof value === 'string' ? native.send(value, false) : native.sendBinary(value, false)
       if (measuring && result !== 0) viewerBytes += bytes
       return result
     }
     if (!linkMbit && !linkLatency) return write()
-    available = Math.max(performance.now() + linkLatency, available) + (linkMbit ? bytes * 8 / (linkMbit * 1000) : 0)
+    available =
+      Math.max(performance.now() + linkLatency, available) +
+      (linkMbit ? (bytes * 8) / (linkMbit * 1000) : 0)
     pending += bytes
-    const timer = setTimeout(() => { timers.delete(timer); pending -= bytes; if (native.readyState === 1) write() }, Math.max(0, available - performance.now()))
+    const timer = setTimeout(
+      () => {
+        timers.delete(timer)
+        pending -= bytes
+        if (native.readyState === 1) write()
+      },
+      Math.max(0, available - performance.now()),
+    )
     timers.add(timer)
     return -1
   }
   return {
-    get readyState() { return native.readyState }, get bufferedAmount() { return pending + native.bufferedAmount },
-    send, sendBinary: send, terminate: () => native.terminate(), ping: () => native.ping(),
+    get readyState() {
+      return native.readyState
+    },
+    get bufferedAmount() {
+      return pending + native.bufferedAmount
+    },
+    send,
+    sendBinary: send,
+    terminate: () => native.terminate(),
+    ping: () => native.ping(),
     on: native.on.bind(native),
   } as GatewaySocket
 }
-const server = Bun.serve<{ stream?: DesktopStreamSocket; adapter?: NativeGatewaySocket; machine?: boolean }>({
+const server = Bun.serve<{
+  stream?: DesktopStreamSocket
+  adapter?: NativeGatewaySocket
+  machine?: boolean
+}>({
   hostname: '127.0.0.1',
   port: 0,
   async fetch(request, native) {
@@ -112,7 +148,10 @@ const server = Bun.serve<{ stream?: DesktopStreamSocket; adapter?: NativeGateway
         if (stream instanceof Response) return stream
         if (!stream) return new Response('not found', { status: 404 })
         if (path.startsWith('/desktop-stream/session/')) connectionsStarted++
-        if (native.upgrade(request, { data: { stream, machine: path === '/desktop-stream/attach' } })) return
+        if (
+          native.upgrade(request, { data: { stream, machine: path === '/desktop-stream/attach' } })
+        )
+          return
         return new Response('upgrade failed', { status: 400 })
       }
       return await relay.http(request, path)
@@ -125,7 +164,13 @@ const server = Bun.serve<{ stream?: DesktopStreamSocket; adapter?: NativeGateway
       return new Response(source, { headers: { 'content-type': 'text/html' } })
     if (path === '/frame') {
       const body = JSON.stringify(newest ?? null)
-      if (linkMbit || linkLatency) await new Promise((resolve) => setTimeout(resolve, linkLatency + (linkMbit ? Buffer.byteLength(body) * 8 / (linkMbit * 1000) : 0)))
+      if (linkMbit || linkLatency)
+        await new Promise((resolve) =>
+          setTimeout(
+            resolve,
+            linkLatency + (linkMbit ? (Buffer.byteLength(body) * 8) / (linkMbit * 1000) : 0),
+          ),
+        )
       if (measuring) viewerBytes += Buffer.byteLength(body)
       return new Response(body, { headers: { 'content-type': 'application/json' } })
     }
@@ -139,7 +184,9 @@ const server = Bun.serve<{ stream?: DesktopStreamSocket; adapter?: NativeGateway
       })
       return new Response('ok')
     }
-    return new Response(mode === 'video' ? videoViewer : viewer, { headers: { 'content-type': 'text/html' } })
+    return new Response(mode === 'video' ? videoViewer : viewer, {
+      headers: { 'content-type': 'text/html' },
+    })
   },
   websocket: {
     open(socket) {
@@ -155,9 +202,15 @@ const server = Bun.serve<{ stream?: DesktopStreamSocket; adapter?: NativeGateway
       if (measuring && socket.data.machine) producerBytes += Buffer.byteLength(message)
       socket.data.adapter?.emit('message', message)
     },
-    close(socket) { socket.data.adapter?.emit('close') },
-    pong(socket) { socket.data.adapter?.emit('pong') },
-    drain(socket) { socket.data.adapter?.emit('drain') },
+    close(socket) {
+      socket.data.adapter?.emit('close')
+    },
+    pong(socket) {
+      socket.data.adapter?.emit('pong')
+    },
+    drain(socket) {
+      socket.data.adapter?.emit('drain')
+    },
   },
 })
 
@@ -190,7 +243,9 @@ async function cpuTree(): Promise<{ total: number; encoder: number; display: num
           const command = await readFile(`/proc/${pid}/cmdline`, 'utf8')
           if (command.includes('selkies') || command.includes('worker.py')) encoder += row.ticks
           if (command.split('\0')[0]?.endsWith('/Xvfb')) display += row.ticks
-        } catch { /* the owned child exited */ }
+        } catch {
+          /* the owned child exited */
+        }
         break
       }
       seen.add(ancestor)
@@ -229,7 +284,12 @@ try {
   sourcePage.setDefaultTimeout(20_000)
   await sourcePage.goto(`${server.url}source`)
   viewerBrowser = await chromium.launch({ headless: true, args: ['--no-sandbox'] })
-  const page = await viewerBrowser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width, height }, isMobile: phone, hasTouch: phone, deviceScaleFactor: phone ? 2 : 1 })
+  const page = await viewerBrowser.newPage({
+    viewport: phone ? { width: 390, height: 844 } : { width, height },
+    isMobile: phone,
+    hasTouch: phone,
+    deviceScaleFactor: phone ? 2 : 1,
+  })
   page.setDefaultTimeout(20_000)
   await page.goto(String(server.url))
   stopWatching = manager.watch(sessionId)
@@ -237,13 +297,28 @@ try {
   if (mode === 'video') {
     // Send the engine's real input protocol through the authenticated media
     // path. The stream may own encoder feedback, but must never drive X11.
-    const raw = new WebSocket(String(server.url).replace('http:', 'ws:') + `desktop-stream/session/${sessionId}/api/websockets`)
+    const raw = new WebSocket(
+      String(server.url).replace('http:', 'ws:') +
+        `desktop-stream/session/${sessionId}/api/websockets`,
+    )
     await new Promise<void>((resolve, reject) => {
-      const deadline = setTimeout(() => reject(new Error('Media authority probe did not connect')), 10_000)
-      raw.on('error', (error) => { clearTimeout(deadline); reject(error) })
-      raw.on('close', (code, reason) => { clearTimeout(deadline); reject(new Error(`Media authority probe closed: ${code} ${reason.toString()}`)) })
+      const deadline = setTimeout(
+        () => reject(new Error('Media authority probe did not connect')),
+        10_000,
+      )
+      raw.on('error', (error) => {
+        clearTimeout(deadline)
+        reject(error)
+      })
+      raw.on('close', (code, reason) => {
+        clearTimeout(deadline)
+        reject(new Error(`Media authority probe closed: ${code} ${reason.toString()}`))
+      })
       raw.on('message', (message) => {
-        if (message.toString().startsWith('AUTH_SUCCESS,')) { clearTimeout(deadline); resolve() }
+        if (message.toString().startsWith('AUTH_SUCCESS,')) {
+          clearTimeout(deadline)
+          resolve()
+        }
       })
     })
     const forbiddenFile = join(root, 'media-command-must-not-run')
@@ -254,12 +329,20 @@ try {
     raw.send(`cmd,printf forbidden > ${forbiddenFile}`)
     await page.waitForTimeout(500)
     raw.terminate()
-    if (await sourcePage.evaluate('window.engineInputs') !== 0) throw new Error('Media transport injected desktop input')
-    try { await readFile(forbiddenFile); throw new Error('Media transport executed a shell command') }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+    if ((await sourcePage.evaluate('window.engineInputs')) !== 0)
+      throw new Error('Media transport injected desktop input')
+    try {
+      await readFile(forbiddenFile)
+      throw new Error('Media transport executed a shell command')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
   }
   await page.waitForTimeout(warmupSeconds * 1000)
-  const startup = await page.evaluate('({samples:window.samples,shown:window.shown})') as { samples: number[]; shown: number }
+  const startup = (await page.evaluate('({samples:window.samples,shown:window.shown})')) as {
+    samples: number[]
+    shown: number
+  }
   const cpuBegan = performance.now()
   const cpu = await cpuTree()
   const ownCpu = process.cpuUsage()
@@ -281,27 +364,35 @@ try {
   await manager.handle(sessionId, { kind: 'takeover', on: true })
   if (phone) {
     await sourcePage.evaluate(() => {
-      const field = document.createElement('textarea'); field.id = 'phone-input'
+      const field = document.createElement('textarea')
+      field.id = 'phone-input'
       field.style.cssText = 'position:fixed;opacity:0;pointer-events:none'
-      document.body.append(field); field.focus()
+      document.body.append(field)
+      field.focus()
     })
     const text = 'Phone 日本語 😀'
-    const typed = await desktopService.person(sessionId, { kind: 'input', events: [{ type: 'text', text }] }, async () => true)
+    const typed = await desktopService.person(
+      sessionId,
+      { kind: 'input', events: [{ type: 'text', text }] },
+      async () => true,
+    )
     if (!typed.ok) throw new Error('Phone text input was refused')
-    await sourcePage.waitForFunction((text) => (document.getElementById('phone-input') as HTMLTextAreaElement)?.value === text, text)
+    await sourcePage.waitForFunction(
+      (text) => (document.getElementById('phone-input') as HTMLTextAreaElement)?.value === text,
+      text,
+    )
     await sourcePage.evaluate("document.getElementById('phone-input').remove()")
   }
-  const clicked = mode === 'video' ? 'window.clickVisible' : "document.querySelector('canvas').getContext('2d').getImageData(350,26,1,1).data[0]>200"
+  const clicked =
+    mode === 'video'
+      ? 'window.clickVisible'
+      : "document.querySelector('canvas').getContext('2d').getImageData(350,26,1,1).data[0]>200"
   for (let attempt = 0; attempt < 8; attempt++) {
     await sourcePage.evaluate('clicked=0')
     await page.waitForFunction(`!(${clicked})`)
     const start = performance.now()
     await page.evaluate("fetch('/input',{method:'POST'})")
-    await page.waitForFunction(
-      clicked,
-      null,
-      { polling: 'raf' },
-    )
+    await page.waitForFunction(clicked, null, { polling: 'raf' })
     inputs.push(performance.now() - start)
   }
   let reconnectMs: number | undefined
@@ -309,9 +400,10 @@ try {
     const before = connectionsStarted
     const beganReconnect = performance.now()
     relay.closeAll()
-    for (let tries = 0; connectionsStarted <= before && tries < 200; tries++) await page.waitForTimeout(50)
+    for (let tries = 0; connectionsStarted <= before && tries < 200; tries++)
+      await page.waitForTimeout(50)
     if (connectionsStarted <= before) throw new Error('Video did not reconnect')
-    const shown = await page.evaluate('window.shown') as number
+    const shown = (await page.evaluate('window.shown')) as number
     await page.waitForFunction(`window.shown > ${shown + 3}`)
     reconnectMs = performance.now() - beganReconnect
     if (!manager.status(sessionId).takenOver) throw new Error('Reconnect lost takeover')
@@ -323,29 +415,47 @@ try {
   measuring = true
   await page.waitForTimeout(3000)
   measuring = false
-  const idleMbitS = (viewerBytes - idleStart) * 8 / 3 / 1e6
+  const idleMbitS = ((viewerBytes - idleStart) * 8) / 3 / 1e6
   await page.screenshot({ path: `${output}.png` })
   const screenshot = await manager.handle(sessionId, { kind: 'screenshot' })
   if (!screenshot.ok || !screenshot.screenshot) throw new Error('Agent screenshot failed')
   const reference = await readFile(screenshot.screenshot.path)
   await writeFile(`${output}-reference.png`, reference)
   const textPsnr = await page.evaluate(async (base64) => {
-    const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${base64}`)).blob())
-    const referenceCanvas = document.createElement('canvas'); referenceCanvas.width = 1280; referenceCanvas.height = 800
+    const image = await createImageBitmap(
+      await (await fetch(`data:image/png;base64,${base64}`)).blob(),
+    )
+    const referenceCanvas = document.createElement('canvas')
+    referenceCanvas.width = 1280
+    referenceCanvas.height = 800
     const referenceContext = referenceCanvas.getContext('2d')!
-    referenceContext.drawImage(image, 0, 0); image.close()
-    const outputCanvas = document.createElement('canvas'); outputCanvas.width = 1280; outputCanvas.height = 800
+    referenceContext.drawImage(image, 0, 0)
+    image.close()
+    const outputCanvas = document.createElement('canvas')
+    outputCanvas.width = 1280
+    outputCanvas.height = 800
     const outputContext = outputCanvas.getContext('2d')!
     const frame = document.querySelector('iframe')
     const documentOfFrame = frame?.contentDocument
-    const surface = documentOfFrame ? Array.from(documentOfFrame.querySelectorAll('video')).find((video) => video.readyState >= 2 && video.videoWidth >= 1000)
-      ?? Array.from(documentOfFrame.querySelectorAll('canvas')).find((canvas) => canvas.width >= 1000 && canvas.height >= 700) : document.querySelector('canvas')
+    const surface = documentOfFrame
+      ? (Array.from(documentOfFrame.querySelectorAll('video')).find(
+          (video) => video.readyState >= 2 && video.videoWidth >= 1000,
+        ) ??
+        Array.from(documentOfFrame.querySelectorAll('canvas')).find(
+          (canvas) => canvas.width >= 1000 && canvas.height >= 700,
+        ))
+      : document.querySelector('canvas')
     if (!surface) throw new Error('No decoded desktop surface')
     outputContext.drawImage(surface, 0, 0)
     const a = referenceContext.getImageData(20, 70, 900, 650).data
     const b = outputContext.getImageData(20, 70, 900, 650).data
-    let squared = 0, count = 0
-    for (let i = 0; i < a.length; i++) { if (i % 4 === 3) continue; squared += ((a[i] ?? 0) - (b[i] ?? 0)) ** 2; count++ }
+    let squared = 0,
+      count = 0
+    for (let i = 0; i < a.length; i++) {
+      if (i % 4 === 3) continue
+      squared += ((a[i] ?? 0) - (b[i] ?? 0)) ** 2
+      count++
+    }
     return squared === 0 ? 100 : 10 * Math.log10(255 ** 2 / (squared / count))
   }, reference.toString('base64'))
   const report = {
@@ -355,10 +465,21 @@ try {
     viewport: phone ? '390x844, touch emulation, DPR 2, Chromium' : '1280x800, Chromium',
     seconds,
     warmupSeconds,
-    startupFrameAgeMs: { median: percentile(startup.samples, 0.5), p95: percentile(startup.samples, 0.95), max: Math.max(...startup.samples), samples: startup.samples.length },
-    link: { downstreamMbit: linkMbit || 'unlimited', additionalOneWayMs: linkLatency, simulation: 'fixture-only serialized downstream; no packet loss or OS network changes' },
+    startupFrameAgeMs: {
+      median: percentile(startup.samples, 0.5),
+      p95: percentile(startup.samples, 0.95),
+      max: Math.max(...startup.samples),
+      samples: startup.samples.length,
+    },
+    link: {
+      downstreamMbit: linkMbit || 'unlimited',
+      additionalOneWayMs: linkLatency,
+      simulation: 'fixture-only serialized downstream; no packet loss or OS network changes',
+    },
     source:
-      mode === 'video' ? 'production sandbox worker, daemon adapter and server relay; synthetic embedding page; loopback' : 'production DesktopManager; synthetic newest-picture HTTP viewer; loopback, no network delay',
+      mode === 'video'
+        ? 'production sandbox worker, daemon adapter and server relay; synthetic embedding page; loopback'
+        : 'production DesktopManager; synthetic newest-picture HTTP viewer; loopback, no network delay',
     captureFps: mode === 'video' ? null : motion.frames / seconds,
     presentedFps: sample.shown / seconds,
     frameAgeMs: {
@@ -378,7 +499,14 @@ try {
     restingTextPsnrDb: textPsnr,
     daemonRelayCpuPercent: ((own.user + own.system) / 1e6 / cpuWindow) * 100,
     encoderCpuPercent: ((cpuFinal.encoder - cpu.encoder) / cpuWindow) * 100,
-    captureStackCpuPercent: (((own.user + own.system) / 1e6 + cpuFinal.encoder - cpu.encoder + cpuFinal.display - cpu.display) / cpuWindow) * 100,
+    captureStackCpuPercent:
+      (((own.user + own.system) / 1e6 +
+        cpuFinal.encoder -
+        cpu.encoder +
+        cpuFinal.display -
+        cpu.display) /
+        cpuWindow) *
+      100,
     wholeFixtureCpuPercent: ((cpuFinal.total - cpu.total) / cpuWindow) * 100,
     agentScreenshot:
       screenshot.screenshot.width === width && screenshot.screenshot.height === height,

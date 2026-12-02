@@ -76,11 +76,19 @@ export class DesktopStreamWorker {
       },
     )
     // Engine logs can contain local paths; they never become a client error.
-    child.stderr.on('data', (chunk: Buffer) => log.debug('sandbox worker', {
-      diagnostic: chunk.toString().slice(-4096).replaceAll(credential, '[redacted]'),
-    }))
-    const worker = new DesktopStreamWorker(child, directory, base, credential, options.endpoint,
-      options.disconnected ?? (() => {}))
+    child.stderr.on('data', (chunk: Buffer) =>
+      log.debug('sandbox worker', {
+        diagnostic: chunk.toString().slice(-4096).replaceAll(credential, '[redacted]'),
+      }),
+    )
+    const worker = new DesktopStreamWorker(
+      child,
+      directory,
+      base,
+      credential,
+      options.endpoint,
+      options.disconnected ?? (() => {}),
+    )
     try {
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(
@@ -202,7 +210,11 @@ export class DesktopStreamWorker {
       })
     }
     this.connections.set(ticket, close)
-    remote.on('error', (error) => { log.debug('relay connection failed', { error: error.message }); close() })
+    remote
+      .on('error', (error) => {
+        log.debug('relay connection failed', { error: error.message })
+        close()
+      })
       .on('close', close)
     remote.on('message', (data, binary) => {
       const bytes = Buffer.isBuffer(data)
@@ -234,8 +246,15 @@ export class DesktopStreamWorker {
         perMessageDeflate: false,
         handshakeTimeout: 15_000,
       })
-      local.on('error', (error) => { log.debug('worker socket failed', { error: error.message }); close() })
-        .on('close', (code, reason) => { log.debug('worker socket closed', { code, reason: reason.toString().slice(0, 256) }); close() })
+      local
+        .on('error', (error) => {
+          log.debug('worker socket failed', { error: error.message })
+          close()
+        })
+        .on('close', (code, reason) => {
+          log.debug('worker socket closed', { code, reason: reason.toString().slice(0, 256) })
+          close()
+        })
       local.on('message', (data, binary) => send(remote, data, binary))
       local.once('open', () => {
         for (const value of queued) send(local as WebSocket, value, typeof value !== 'string')

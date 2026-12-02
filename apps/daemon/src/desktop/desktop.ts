@@ -18,12 +18,12 @@
  */
 
 import { type ChildProcess, spawn } from 'node:child_process'
-import type { DesktopInputEvent } from '@podium/protocol'
 import { randomBytes } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, statSync, writeFileSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createLogger } from '@podium/logger'
+import type { DesktopInputEvent } from '@podium/protocol'
 import { keysymForChar, keysymForName, MODIFIER_KEYSYMS, parseChord } from './keysyms'
 import { BGRX, encodePng, type PixelSource } from './png'
 import {

@@ -211,17 +211,20 @@ export class DesktopStreamTransport {
       if (!result.ok || !result.stream)
         return new Response('Desktop stream is unavailable', { status: 503 })
       const { stream } = result
-      return new Response([204, 205, 304].includes(stream.status) ? null : Buffer.from(stream.body, 'base64'), {
-        status: stream.status,
-        headers: {
-          'content-type': stream.contentType,
-          'cache-control': 'private, no-store',
-          'referrer-policy': 'no-referrer',
-          'x-content-type-options': 'nosniff',
-          'permissions-policy': 'camera=(), microphone=(), geolocation=()',
-          'content-security-policy': `default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; frame-ancestors 'self' ${(this.deps.frameAncestors ?? []).join(' ')}`,
+      return new Response(
+        [204, 205, 304].includes(stream.status) ? null : Buffer.from(stream.body, 'base64'),
+        {
+          status: stream.status,
+          headers: {
+            'content-type': stream.contentType,
+            'cache-control': 'private, no-store',
+            'referrer-policy': 'no-referrer',
+            'x-content-type-options': 'nosniff',
+            'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+            'content-security-policy': `default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; frame-ancestors 'self' ${(this.deps.frameAncestors ?? []).join(' ')}`,
+          },
         },
-      })
+      )
     } catch (error) {
       return new Response(
         error instanceof DesktopRefusal ? 'Not Found' : 'Desktop stream is unavailable',

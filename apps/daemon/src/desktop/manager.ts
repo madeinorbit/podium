@@ -210,7 +210,9 @@ export class DesktopManager {
       ...state,
       ...(entry?.takenOver ? { takenOver: true } : {}),
       ...(entry?.revision !== undefined ? { revision: entry.revision } : {}),
-      ...(state.state === 'live' ? { streaming: findDesktopStreamWorker() ? 'video' as const : 'pictures' as const } : {}),
+      ...(state.state === 'live'
+        ? { streaming: findDesktopStreamWorker() ? ('video' as const) : ('pictures' as const) }
+        : {}),
     }
   }
 
@@ -353,7 +355,9 @@ export class DesktopManager {
       sessionId,
       env: { ...this.deps.env(sessionId), ...desktop.appEnv },
       endpoint: this.deps.streamEndpoint,
-      disconnected: () => { if (entry.takenOver) void desktop.releaseAll().catch(() => {}) },
+      disconnected: () => {
+        if (entry.takenOver) void desktop.releaseAll().catch(() => {})
+      },
     })
     entry.streamStarting = starting
     try {

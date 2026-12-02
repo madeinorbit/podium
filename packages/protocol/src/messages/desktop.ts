@@ -45,7 +45,13 @@ export const DesktopStreamPath = z
   .refine((path) => {
     if (!/^\/[A-Za-z0-9_./-]*$/.test(path) || path.includes('//')) return false
     if (path.split('/').some((part) => part === '.' || part === '..')) return false
-  if (path === '/' || path === '/api/status' || path === '/api/health' || path === '/api/websockets') return true
+    if (
+      path === '/' ||
+      path === '/api/status' ||
+      path === '/api/health' ||
+      path === '/api/websockets'
+    )
+      return true
     return !path.startsWith('/api/') && /\.(js|css|json|wasm|png|svg|ico|woff2|txt)$/.test(path)
   }, 'Invalid desktop stream resource')
 

@@ -10,7 +10,8 @@ import { type DesktopStreamSocket, DesktopStreamTransport } from './stream-trans
 
 const SESSION = asSessionId('stream-session')
 const MACHINE = asMachineId('stream-machine')
-const ownerRequest = () => new Request('https://podium.test/desktop-stream/session/stream-session/api/websockets')
+const ownerRequest = () =>
+  new Request('https://podium.test/desktop-stream/session/stream-session/api/websockets')
 const transports: DesktopStreamTransport[] = []
 afterEach(() => {
   for (const transport of transports.splice(0)) transport.closeAll()
@@ -128,7 +129,10 @@ async function open(f: ReturnType<typeof fixture>) {
 describe('sandbox desktop media transport', () => {
   it('serves an authenticated empty-body reconnect probe without a Response body error', async () => {
     const f = fixture(204)
-    const response = await f.transport.http(ownerRequest(), `/desktop-stream/session/${SESSION}/api/websockets`)
+    const response = await f.transport.http(
+      ownerRequest(),
+      `/desktop-stream/session/${SESSION}/api/websockets`,
+    )
     expect(response.status).toBe(204)
     expect(await response.text()).toBe('')
   })
@@ -136,27 +140,46 @@ describe('sandbox desktop media transport', () => {
     const f = fixture()
     const workspaceId = testWorkspaceId()
     const registry = { sessionStore: { workspaceId } } as unknown as SessionRegistry
-    const handle = attachWebSockets(registry, { bindWorkspace: async () => ({ workspaceId }) }, { desktopStreams: f.transport })
+    const handle = attachWebSockets(
+      registry,
+      { bindWorkspace: async () => ({ workspaceId }) },
+      { desktopStreams: f.transport },
+    )
     try {
-      expect(await handle.handleRequest(new Request(`https://podium.test/desktop-stream/session/${SESSION}/selkies-core.js`), {
-        port: 0, upgrade: () => false, stop() {},
-      })).toBeNull()
-    } finally { await handle.close() }
+      expect(
+        await handle.handleRequest(
+          new Request(`https://podium.test/desktop-stream/session/${SESSION}/selkies-core.js`),
+          {
+            port: 0,
+            upgrade: () => false,
+            stop() {},
+          },
+        ),
+      ).toBeNull()
+    } finally {
+      await handle.close()
+    }
   })
   it('serves allowed assets only after the session-person gate, with no shared cache', async () => {
     const f = fixture()
-    const asset = await f.transport.http(ownerRequest(), `/desktop-stream/session/${SESSION}/selkies-core.js`)
+    const asset = await f.transport.http(
+      ownerRequest(),
+      `/desktop-stream/session/${SESSION}/selkies-core.js`,
+    )
     expect(await asset.text()).toBe('/* video */')
     expect(asset.headers.get('cache-control')).toContain('no-store')
-    expect((await f.transport.http(ownerRequest(), `/desktop-stream/session/${SESSION}/api/tokens`)).status).toBe(
-      404,
-    )
     expect(
-      (await f.transport.http(ownerRequest(), `/desktop-stream/session/${SESSION}/../secrets.js`)).status,
+      (await f.transport.http(ownerRequest(), `/desktop-stream/session/${SESSION}/api/tokens`))
+        .status,
+    ).toBe(404)
+    expect(
+      (await f.transport.http(ownerRequest(), `/desktop-stream/session/${SESSION}/../secrets.js`))
+        .status,
     ).toBe(404)
     f.deny()
     expect(
-      (await f.transport.http(ownerRequest(), `/desktop-stream/session/${SESSION}/selkies-core.js`)).status,
+      (await f.transport.http(ownerRequest(), `/desktop-stream/session/${SESSION}/selkies-core.js`))
+        .status,
     ).toBe(404)
     expect(f.actions).toHaveLength(1)
   })

@@ -382,7 +382,9 @@ export function entryPointOf(
   pluginRows: readonly EntryPoint[] = [],
 ): EntryPoint {
   const transport =
-    upgrade && (SOCKET_PATHS.has(pathname) || pathname.startsWith('/desktop-stream/')) ? 'socket' : 'http'
+    upgrade && (SOCKET_PATHS.has(pathname) || pathname.startsWith('/desktop-stream/'))
+      ? 'socket'
+      : 'http'
   for (const entry of [...WORKSPACE_ENTRY_POINTS, ...pluginRows]) {
     if (entry.transport === transport && matches(entry, pathname)) return entry
   }
