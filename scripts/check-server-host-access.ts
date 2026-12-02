@@ -60,6 +60,10 @@ export const LOCAL_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
     reason: 'Creates and removes temporary databases for the executor test harness.',
   },
   {
+    path: 'store/workspace-wake-up-local.ts',
+    reason: 'Serves the wake-up socket of the processes on one SQLite file, beside that file.',
+  },
+  {
     path: 'store/executor/lane-intent-audit.ts',
     reason: 'Writes the opt-in statement-intent test-lane report.',
   },
