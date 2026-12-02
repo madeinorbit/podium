@@ -151,6 +151,18 @@ describe('isolated restart notification-storm acceptance', () => {
           controls.push(msg)
         })
         await bindKnownSessions()
+        // This fake daemon keeps no record of what it runs: after each connect it answers the
+        // server's list request with its sessions' labels as running but not held, and the
+        // server orders each one picked up again (POD-7684).
+        const request = controls.findLast((m) => m.type === 'machineSessionsHeldRequest')
+        if (request?.type !== 'machineSessionsHeldRequest') throw new Error('no held request')
+        const rows = await store.sessions.loadSessions()
+        await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
+          type: 'machineSessionsHeld',
+          requestId: request.requestId,
+          sessions: [],
+          otherDurableLabels: rows.map((row) => row.durableLabel),
+        })
       }
       await attach()
       await registry.modules.settings.setSettingsFor(
@@ -302,6 +314,13 @@ describe('isolated restart notification-storm acceptance', () => {
           attachTestClient(registry.clientGateway, (message) => web.push(message))
           await attach()
         }
+        await vi.waitFor(() =>
+          expect(
+            controls.some(
+              (message) => message.type === 'reattach' && message.sessionId === childId,
+            ),
+          ).toBe(true),
+        )
         const generation = await currentGeneration()
         const recovery = controls.find(
           (message) => message.type === 'reattach' && message.sessionId === childId,
