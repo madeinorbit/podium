@@ -1385,6 +1385,7 @@ CREATE TABLE "sessions" (
 	"desired_by_agent" text COLLATE "C",
 	"asks_user" boolean DEFAULT false NOT NULL,
 	"concertmaster" boolean DEFAULT false NOT NULL,
+	"title_locked" boolean DEFAULT false NOT NULL,
 	"workspace_id" text COLLATE "C",
 	CONSTRAINT "sessions_pk" PRIMARY KEY("workspace_id","id"),
 	CONSTRAINT "sessions_stop_reason_check" CHECK (stop_reason IS NULL OR stop_reason IN ('self', 'parent', 'forced', 'exited')),

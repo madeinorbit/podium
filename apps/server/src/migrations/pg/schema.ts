@@ -2951,6 +2951,10 @@ export const sessions = pgTable(
       .notNull()
       .default(false)
       .$type<SqliteRow<'sessions'>['concertmaster']>(),
+    titleLocked: boolean('title_locked')
+      .notNull()
+      .default(false)
+      .$type<SqliteRow<'sessions'>['titleLocked']>(),
     workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'sessions'>['workspaceId']>(),
   },
   (table) => [

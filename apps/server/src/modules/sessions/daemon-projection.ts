@@ -1,11 +1,14 @@
 import { compareProviderCursor } from '@podium/harness/metadata'
+import { createLogger } from '@podium/logger'
 import type { CredentialId, IssueId, MachineId, SessionId, TranscriptItem } from '@podium/model'
 import type {
   DaemonMessage,
+  MachineReportBody,
   RuntimeEvent,
   SessionMetadataChange,
   SessionMetadataObservation,
   SessionSnapshot,
+  SessionTitleSource,
 } from '@podium/protocol/daemon'
 import { contextObservationFromMetadata } from '@podium/protocol/daemon'
 import type { SessionsDaemonFrame } from '../../gateway/daemon-frame-routing'
@@ -13,8 +16,7 @@ import { harnessCapabilitiesFor, harnessUsesPromptTitleFallback } from '../../ha
 import {
   isCommandWrapperText,
   isGenericClaudeTitle,
-  isTransientTitle,
-  stripSpinnerFrame,
+  stableSessionTitle,
   titleFromPrompt,
 } from '../../title-filter'
 import { type ChosenCredential, judgeEffectiveAuth } from './effective-auth'
@@ -30,7 +32,6 @@ export type SessionProjectionDaemonFrame = Extract<
       | 'agentMode'
       | 'agentContext'
       | 'sessionAuth'
-      | 'title'
       | 'sessionResumeRef'
       | 'sessionCwd'
       | 'sessionGitActivity'
@@ -68,6 +69,8 @@ export interface SessionDaemonProjectionPorts {
   ): void
 }
 
+const log = createLogger('server:sessions')
+
 /** Applies daemon-observed metadata to the session projection and its module views. */
 export class SessionDaemonProjection {
   private readonly metadataSeen = new Map<SessionId, Map<string, SessionMetadataObservation>>()
@@ -82,17 +85,7 @@ export class SessionDaemonProjection {
     if (!session) return
     switch (change.kind) {
       case 'title':
-        if (
-          change.source === 'osc' &&
-          harnessCapabilitiesFor(session.agentKind)?.oscTitle === false
-        )
-          return
-        return this.handle(session.machineId, {
-          type: 'title',
-          sessionId,
-          title: change.title,
-          source: change.source,
-        })
+        return this.title(session, change.title, change.source)
       case 'model':
         return this.handle(session.machineId, {
           type: 'agentModel',
@@ -244,8 +237,55 @@ export class SessionDaemonProjection {
     if (!title) return
     await this.ports.write(session, (draft) => {
       session.setTitle(title, draft)
+      draft.titleLocked = true
     })
-    session.titleLocked = true
+  }
+
+  /**
+   * THE DAEMON'S `sessionTitle` REPORT (POD-7671), applied in its batch's transaction. The
+   * daemon filtered the title before it reported it; {@link title} runs the same stateless
+   * filters again and keeps what needs this server's state. A report for a session this server
+   * does not hold resident (it is not running) is ignored.
+   */
+  async reportTitle(
+    machineId: MachineId,
+    report: MachineReportBody<'sessionTitle'>,
+  ): Promise<undefined> {
+    const session = this.ports.sessions.get(report.sessionId as SessionId)
+    if (!session || session.machineId !== machineId) return undefined
+    await this.title(session, report.title, report.source)
+    return undefined
+  }
+
+  /**
+   * ONE TERMINAL TITLE, from the `sessionTitle` report or the runtime event stream (POD-7671).
+   *
+   * - The stateless filters run again ({@link stableSessionTitle}): the daemon is not trusted,
+   *   and a title they drop is ignored, not an error.
+   * - A generic Claude title does not replace a specific one; a specific one replaces it.
+   * - A specific title LOCKS the title (`title_locked`, stored with the session): the prompt
+   *   fallback ({@link promptTitle}) never overwrites a locked title, also after a restart, when
+   *   no title is reported again because the daemon's value did not change.
+   * - The row is written only when the title or the lock changes, so a title that arrives both
+   *   as a report and on the runtime event stream is written once.
+   */
+  private async title(session: Session, raw: string, source: SessionTitleSource): Promise<void> {
+    const title = stableSessionTitle(raw, {
+      source,
+      oscTitle: harnessCapabilitiesFor(session.agentKind)?.oscTitle,
+    })
+    if (title === undefined) {
+      log.debug('session title ignored', { sessionId: session.sessionId, source })
+      return
+    }
+    const generic = isGenericClaudeTitle(title)
+    if (generic && session.title && !isGenericClaudeTitle(session.title)) return
+    const lock = !generic
+    if (session.title === title && (session.titleLocked || !lock)) return
+    await this.ports.write(session, (draft) => {
+      session.setTitle(title, draft)
+      if (lock) draft.titleLocked = true
+    })
   }
 
   async handle(machineId: MachineId, message: SessionProjectionDaemonFrame): Promise<void> {
@@ -317,33 +357,6 @@ export class SessionDaemonProjection {
         // A live reading (POD-6764): nothing to persist. The broadcast
         // rechecks the session's held `session.condition` key.
         if (session.setContextUsagePercent(message.percent)) this.ports.broadcastSessions()
-        break
-      }
-      case 'title': {
-        const session = this.ports.sessions.get(message.sessionId)
-        if (!session || isCommandWrapperText(message.title)) break
-        if (
-          message.source === 'osc' &&
-          harnessCapabilitiesFor(session.agentKind)?.oscTitle === false
-        )
-          break
-        // Store the stable title rather than whichever spinner frame the PTY
-        // happened to report last.
-        const title = stripSpinnerFrame(message.title)
-        if (isGenericClaudeTitle(title) && session.title && !isGenericClaudeTitle(session.title)) {
-          break
-        }
-        if (!isTransientTitle(title)) {
-          // `titleLocked` is live-only, so a reattached harness must restore it
-          // even when the durable title already matches.
-          if (!isGenericClaudeTitle(title)) session.titleLocked = true
-          if (session.title !== title) {
-            const result: Promise<void> = this.ports.write(session, (draft) => {
-              session.setTitle(title, draft)
-            })
-            await result
-          }
-        }
         break
       }
       case 'sessionResumeRef':

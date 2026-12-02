@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "85644bc0-6371-4559-86aa-65f1a1a613e4",
+  "id": "69410697-cde9-41e9-86a4-c482b50c9a56",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -13708,6 +13708,19 @@
       "generated": null,
       "identity": null,
       "name": "concertmaster",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "sessions"
+    },
+    {
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "false",
+      "generated": null,
+      "identity": null,
+      "name": "title_locked",
       "entityType": "columns",
       "schema": "public",
       "table": "sessions"

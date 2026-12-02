@@ -164,7 +164,7 @@ export function durableStateFromInit(init: StoredSessionInit): SessionDurableSta
     conversationBinding: init.resume ? 'bound' : init.conversationBinding,
     lastActiveAt: init.lastActiveAt ?? init.createdAt,
     title: init.title,
-    titleLocked: false,
+    titleLocked: init.titleLocked === true,
     name: init.name || '',
     nameSource: init.nameSource || undefined,
     archived: init.archived === true,
@@ -314,6 +314,8 @@ export function storedSessionInit(
     ...(r.agentProfileId ? { agentProfileId: r.agentProfileId } : {}),
     archived: r.archived,
     ...(r.concertmaster ? { concertmaster: true } : {}),
+    // The lock survives a restart (POD-7671): an unchanged title is not reported again.
+    ...(r.titleLocked ? { titleLocked: true } : {}),
     stoppedAt: r.stoppedAt ?? null,
     stopReason: r.stopReason ?? null,
     ...(r.lifecycle ? { lifecycle: r.lifecycle } : {}),

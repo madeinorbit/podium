@@ -101,6 +101,9 @@ const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
     'recomputes the query-only sessions.asks_user flag from the session row alone (POD-7682); ' +
     'like 20261117220206_session-asks-user, no record value includes the flag ' +
     '(session-asks-user.test.ts checks the recomputed flag against the row)',
+  '20261202222348_session-title-locked':
+    'adds sessions.title_locked, default 0, without a backfill (POD-7671); the server-only ' +
+    'lock against the prompt-title fallback is part of no record value or wire payload',
 }
 
 // Released migrations are immutable. Each exception names a later corrective

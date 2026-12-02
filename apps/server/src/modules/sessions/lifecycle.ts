@@ -192,6 +192,7 @@ export interface SessionMachineReports {
     machineId: MachineId,
     body: MachineReportBody<'sessionEnded'>,
   ): Promise<ReportAfterCommit | undefined>
+  title(machineId: MachineId, body: MachineReportBody<'sessionTitle'>): Promise<undefined>
 }
 
 export class SessionLifecycle {
@@ -1221,6 +1222,7 @@ export class SessionLifecycle {
     providerRebound: (machineId, body) =>
       this.daemonLifecycle.reportProviderRebound(machineId, body),
     sessionEnded: (machineId, body) => this.daemonLifecycle.reportSessionEnded(machineId, body),
+    title: (machineId, body) => this.daemonLifecycle.reportTitle(machineId, body),
   }
   /** A parked row that is exited, not deleted, and has no queued input. */
   private async exitedWithNothingQueued(sessionId: SessionId): Promise<boolean> {

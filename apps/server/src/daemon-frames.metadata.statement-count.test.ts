@@ -4,7 +4,8 @@
  * fixed number of statements too, whatever the number of sessions on the
  * server, of machines in the fleet, or of items in the frame [POD-6227,
  * server-data rule 8]: terminal output in a batch, a terminal title, a host
- * sample as the daemon sends it (with its readiness), and an inventory report.
+ * sample as the daemon sends it (with its readiness), and an inventory report. The
+ * title is a `sessionTitle` machine report since POD-7671.
  * Each pin is proven armed: a read per row planted on the frame's own path
  * fails it.
  */
@@ -15,6 +16,7 @@ import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { fixtureInventory } from './test-support/daemon-inventory'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { reportHandshake, reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import {
   expectArmed,
@@ -78,6 +80,8 @@ async function fixture(size: number): Promise<Fixture> {
     )
     ids.push(sessionId)
   }
+  // The report handshake (POD-7725) happens once per connect, not per report: outside the count.
+  await reportHandshake(reg, reg.sessionStore.hostMachine!.id)
   await settle(reg)
   return { store, reg, ids }
 }
@@ -177,15 +181,19 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
     await expectArmed(batch, 0, plantPerSession('routeDaemonFrame'))
   })
 
+  // POD-7671: the title is a `sessionTitle` value report in a batch of its own.
   const title = pin(
-    'title',
-    async (f) =>
-      await route(f, {
-        type: 'title',
-        sessionId: f.ids[0],
-        title: 'Fixing the parser',
-        source: 'osc',
-      }),
+    'sessionTitle',
+    async (f) => {
+      await settledOperation(() =>
+        reportToServer(f.reg, f.reg.sessionStore.hostMachine!.id, 'sessionTitle', {
+          sessionId: f.ids[0]!,
+          title: 'Fixing the parser',
+          source: 'osc',
+        }),
+      )
+      await settle(f.reg)
+    },
     async (f) =>
       expect((await f.store.sessions.getSession(f.ids[0]!))?.title).toBe('Fixing the parser'),
   )
@@ -199,11 +207,14 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
     // POD-6920: derived change capture (no build before the write; one drain after it): title 22 -> 15.
     // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 15 -> 14.
     // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 14 -> 13.
-    await expectConstantStatements(title, 13)
+    // POD-7671: a `sessionTitle` value report in a batch of its own on the machine report
+    // mechanism (+4 per batch, as POD-7725 measured for sessionAgentState); the lock is a column
+    // of the same row upsert: 13 -> 17.
+    await expectConstantStatements(title, 17)
   })
 
   it('title pin is armed', async () => {
-    await expectArmed(title, 14, plantPerSession('routeDaemonFrame'))
+    await expectArmed(title, 18, plantPerSession('routeDaemonFrame'))
   })
 
   const metrics = pin('hostMetrics', async (f) => await route(f, hostSample()))

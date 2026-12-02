@@ -409,6 +409,14 @@ export const sessions = sqliteTable(
      * ordinary session (0).
      */
     concertmaster: integer({ mode: 'boolean' }).default(sql`0`).notNull(),
+    /**
+     * THE TITLE IS LOCKED (POD-7671): the agent set a specific title, or the first prompt
+     * named the session, so the prompt-title fallback no longer renames it. Stored because
+     * the daemon reports a title only when it changes: after a server restart an unchanged
+     * title is not reported again, and a lock held in memory would be lost. Additive: an
+     * existing row is unlocked (0), as it was after every restart before.
+     */
+    titleLocked: integer('title_locked', { mode: 'boolean' }).default(sql`0`).notNull(),
     ...workspaceColumn(),
   },
   (table) => [

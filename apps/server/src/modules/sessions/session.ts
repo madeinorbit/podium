@@ -119,6 +119,8 @@ export interface SessionInit {
   archived?: boolean
   /** The Concertmaster mark (POD-7211), restored from the row. */
   concertmaster?: boolean
+  /** The title is locked against the prompt-title fallback (POD-7671), restored from the row. */
+  titleLocked?: boolean
   workState?: WorkState
   /** WHO created this session (provenance, issue #60): 'user', 'issue:<id>',
    *  'superagent:<threadId>', … Absent = unknown (legacy row). */
@@ -356,9 +358,10 @@ export class Session {
   conversationBinding: ConversationBinding | undefined
   lastActiveAt: string
   title: string
-  /** Live heuristic (not persisted): a real title — the agent's own summary, or
-   *  the first-prompt fallback — has been set, so the generic "Claude Code"
-   *  placeholder must not overwrite it and the fallback shouldn't re-fire. */
+  /** A real title (the agent's own summary, or the first-prompt fallback) has
+   *  been set, so the prompt-title fallback must not re-fire. Stored with the
+   *  session (`title_locked`, POD-7671): the daemon reports a title only when it
+   *  changes, so a restarted server cannot re-learn the lock from a re-sent title. */
   titleLocked = false
   /** Curated name; empty = fall back to the live title. */
   name = ''
@@ -794,6 +797,7 @@ export class Session {
     this.conversationBinding = d.conversationBinding
     this.lastActiveAt = d.lastActiveAt
     this.title = d.title
+    this.titleLocked = d.titleLocked
     this.name = d.name
     this.nameSource = d.nameSource
     this.archived = d.archived
@@ -1288,6 +1292,7 @@ export class Session {
       nameSource: d.nameSource ?? null,
       archived: d.archived,
       concertmaster: d.concertmaster,
+      titleLocked: d.titleLocked,
       workState: d.workState ?? null,
       originKind: this.origin.kind,
       conversationId: this.origin.kind === 'resume' ? this.origin.conversationId : null,

@@ -72,6 +72,12 @@ export const machineCommandResultReport = define({
   apply: (body, ctx) => ctx.ports.machineCommands.reportResult(ctx.machineId, body),
 })
 
+export const sessionTitleReport = define({
+  kind: K.sessionTitle,
+  subject: 'session',
+  apply: (body, ctx) => ctx.ports.sessions.title(ctx.machineId, body),
+})
+
 /** The kinds a production server knows. */
 export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
   return createReportKindRegistry<MachineReportPorts>([
@@ -81,5 +87,6 @@ export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
     sessionEndedReport,
     machineCommandStartedReport,
     machineCommandResultReport,
+    sessionTitleReport,
   ])
 }

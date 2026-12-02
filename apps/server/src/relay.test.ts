@@ -1883,10 +1883,10 @@ describe('SessionRegistry', () => {
     attachTestClient(reg.clientGateway, c.send)
     c.sent.length = 0 // drop startup frames
 
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'title',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionTitle', {
       sessionId,
       title: '✳ rename functionality',
+      source: 'osc',
     })
 
     // The leading `✳` is a frame of the harness's own terminal spinner, not part
@@ -1916,10 +1916,10 @@ describe('SessionRegistry', () => {
     c.sent.length = 0
 
     for (const frame of ['✳', '✶', '✷', '✸']) {
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'title',
+      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionTitle', {
         sessionId,
         title: `${frame} rename functionality`,
+        source: 'osc',
       })
     }
 
@@ -1932,13 +1932,13 @@ describe('SessionRegistry', () => {
     ).toBe('rename functionality')
   })
 
-  it('a re-reported identical title still locks, so no prompt renames the session', async () => {
-    // `titleLocked` is live-only (SessionLiveOverlay carries no storage column)
-    // while `title` is durable, so a restarted server holds a titled but UNLOCKED
-    // session and the reattached harness re-reports the SAME title. Treating that
-    // as "nothing changed" and skipping the lock would leave the prompt-title
-    // fallback free to rename the session to its first prompt. Asserted through
-    // the consequence rather than the private flag.
+  /**
+   * THE LOCK SURVIVES A RESTART (POD-7671). The daemon reports a title only when its stable text
+   * changed, so a restarted server is NOT told the title again. The lock is stored with the
+   * session (`title_locked`); were it held in memory only, the prompt-title fallback would rename
+   * the session to its first prompt. Asserted through the consequence and on the row.
+   */
+  async function titledThenRestarted(title: string) {
     const file = join(trackTmp('podium-relay-'), 'podium.db')
     const store = await openTestStore(file, TEST_MACHINE)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
@@ -1947,43 +1947,43 @@ describe('SessionRegistry', () => {
       agentKind: 'claude-code',
       cwd: '/proj',
     })
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'title',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionTitle', {
       sessionId,
-      title: '✳ rename functionality',
+      title,
+      source: 'osc',
     })
     await reg.dispose()
     await store.close()
 
-    // THE RESTART. The row comes back titled; `titleLocked` does not come back
-    // at all, because nothing ever wrote it down.
-    const reg2 = await SessionRegistry.create(await openTestStore(file, TEST_MACHINE), undefined, {
-      instanceId: 'default',
-    })
+    // THE RESTART, and no title report after it.
+    const store2 = await openTestStore(file, TEST_MACHINE)
+    const reg2 = await SessionRegistry.create(store2, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg2, () => {})
-    const c = sink()
-    attachTestClient(reg2.clientGateway, c.send)
-
-    // The reattached harness re-reports the title it already had.
-    await reg2.gateway.routeDaemonFrame(reg2.sessionStore.hostMachine!.id, {
-      type: 'title',
-      sessionId,
-      title: '✶ rename functionality',
-    })
-    // Now a first prompt arrives. It must NOT rename the session.
+    // Now a first prompt arrives.
     await reg2.gateway.routeDaemonFrame(reg2.sessionStore.hostMachine!.id, {
       type: 'transcriptDelta',
       sessionId,
       items: [{ id: 'u1', role: 'user', text: 'Refactor the transcript reader', cursor: 'c1' }],
       tail: 'c1',
     })
+    const listed = (await reg2.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (s) => s.sessionId === sessionId,
+    )
+    const row = (await store2.sessions.getSessions([sessionId])).get(sessionId)
+    return { title: listed?.title, row }
+  }
 
-    expect(
-      (await reg2.modules.sessions.listSessions(undefined, 'rpc')).find(
-        (s) => s.sessionId === sessionId,
-      ),
-    ).toMatchObject({ title: 'rename functionality' })
-    expect(c.sent.filter((m) => ['sessionTitleChanged'].includes(m.type))).toEqual([])
+  it('the title lock survives a restart: no prompt renames a locked session', async () => {
+    const after = await titledThenRestarted('✳ rename functionality')
+    expect(after.title).toBe('rename functionality')
+    expect(after.row?.titleLocked).toBe(true)
+  })
+
+  it('an unlocked (generic) title is still replaced by the first prompt after a restart', async () => {
+    const after = await titledThenRestarted('Claude Code')
+    expect(after.title).toBe('Refactor the transcript reader')
+    // The prompt title locks too, and that is stored.
+    expect(after.row?.titleLocked).toBe(true)
   })
 
   it('ignores a title for an unknown session', async () => {
@@ -1992,11 +1992,13 @@ describe('SessionRegistry', () => {
     const c = sink()
     await attachCurrent(reg, c.send)
     c.sent.length = 0
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'title',
-      sessionId: asSessionId('nope'),
-      title: 'x',
-    })
+    expect(
+      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionTitle', {
+        sessionId: asSessionId('nope'),
+        title: 'x',
+        source: 'osc',
+      }),
+    ).toBe('not-yours')
     expect(c.sent).toEqual([])
   })
 
@@ -2014,10 +2016,10 @@ describe('SessionRegistry', () => {
     ])
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
     expect((await store.sessions.loadSessions()).at(0)).toMatchObject({ status: 'live' })
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'title',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionTitle', {
       sessionId,
       title: '✳ working',
+      source: 'osc',
     })
     // Persisted without the harness's spinner frame (POD-1607): the row must not
     // keep whichever frame the spinner happened to stop on.
@@ -3486,10 +3488,10 @@ describe('structured transcript channel', () => {
     })
     const client = sink()
     attachTestClient(reg.clientGateway, client.send)
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'title',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionTitle', {
       sessionId,
       title: '<command-name>/effort</command-name>',
+      source: 'osc',
     })
     expect(client.sent.filter((m) => ['sessionTitleChanged'].includes(m.type))).toEqual([])
   })

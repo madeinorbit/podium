@@ -259,6 +259,16 @@ describe('boolean columns round-trip at their NON-DEFAULT value', () => {
     await put({ id: 'flagged', archived: false, headless: true })
     expect((await sessions.getSession(asSessionId('flagged')))?.archived).toBe(false)
   })
+
+  it('stores the title lock (POD-7671): reads it back as true, absent when unlocked, and clears it', async () => {
+    await put({ id: 'plain' })
+    expect((await sessions.getSession(asSessionId('plain')))?.titleLocked).toBeUndefined()
+    await put({ id: 'locked', titleLocked: true })
+    expect((await sessions.getSession(asSessionId('locked')))?.titleLocked).toBe(true)
+    // `title_locked` is in the ON CONFLICT set: a second upsert carries the value it is given.
+    await put({ id: 'locked', titleLocked: false })
+    expect((await sessions.getSession(asSessionId('locked')))?.titleLocked).toBeUndefined()
+  })
 })
 
 describe('getSessions — the batched form of getSession', () => {

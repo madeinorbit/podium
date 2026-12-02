@@ -434,6 +434,8 @@ describe('ownership over the whole registry (6)', () => {
         }
       case 'sessionEnded':
         return { sessionId, end: { kind: 'exited', code: 0 } }
+      case 'sessionTitle':
+        return { sessionId, title: 'Fixing the parser', source: 'osc' }
       default:
         throw new Error(`no test body for the session kind '${kind}'`)
     }

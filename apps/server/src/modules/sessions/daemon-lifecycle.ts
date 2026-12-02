@@ -674,6 +674,11 @@ export class SessionDaemonLifecycle {
       this.ports.onSessionAttention(sessionId)
   }
 
+  /** The `sessionTitle` report (POD-7671): the projection applies it. */
+  reportTitle(machineId: MachineId, report: MachineReportBody<'sessionTitle'>): Promise<undefined> {
+    return this.daemonProjection.reportTitle(machineId, report)
+  }
+
   /**
    * THE SERVER'S COPY OF THE OBSERVER CHECKPOINT (POD-7682). KEPT ONLY UNTIL POD-7681
    * (Daemon-decided hibernation) removes the server's terminal proof: hibernation and the reaper

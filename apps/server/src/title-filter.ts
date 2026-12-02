@@ -1,5 +1,12 @@
 import { isTransientTitle, stripSpinnerFrame } from '@podium/harness/metadata'
-export { isCommandWrapperText, isGenericClaudeTitle, isTransientTitle, stripSpinnerFrame } from '@podium/harness/metadata'
+
+export {
+  isCommandWrapperText,
+  isGenericClaudeTitle,
+  isTransientTitle,
+  stableSessionTitle,
+  stripSpinnerFrame,
+} from '@podium/harness/metadata'
 
 /** A readable one-line title from a user prompt — the fast fallback while the
  *  agent's own title is still the generic placeholder. First non-empty line,

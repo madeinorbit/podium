@@ -268,6 +268,8 @@ export interface SessionRow {
   /** The Concertmaster mark (POD-7211). Optional so existing row literals stay
    *  valid; absent = an ordinary session. */
   concertmaster?: boolean
+  /** The title is locked against the prompt-title fallback (POD-7671). Absent = unlocked. */
+  titleLocked?: boolean
   /** Kanban column on the home board; null = unsorted. */
   workState: string | null
   /** The machine this session runs on. REQUIRED (POD-318): the server knows the host

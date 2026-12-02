@@ -128,7 +128,6 @@ const DISPATCH: Dispatcher = {
   // POD-7684: the sessions the daemon holds.
   machineSessionsHeld: toSessions,
   transcriptDelta: toSessions,
-  title: toSessions,
   agentColor: toSessions,
   agentModel: toSessions,
   agentMode: toSessions,

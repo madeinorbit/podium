@@ -254,10 +254,10 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       cwd: '/w',
     })
     const cursor = await cursorOf(registry)
-    await registry.gateway.routeDaemonFrame('m1', {
-      type: 'title',
+    await reportToServer(registry, registry.sessionStore.hostMachine!.id, 'sessionTitle', {
       sessionId,
       title: 'a real durable title',
+      source: 'native',
     })
     const healed = await feedDelta(registry, cursor, CHANGE_LOG_OBSERVER)
     const change = healed.changes.find(
