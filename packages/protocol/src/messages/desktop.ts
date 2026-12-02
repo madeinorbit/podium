@@ -106,6 +106,8 @@ const Chord = z.string().min(1).max(DESKTOP_LIMITS.chord)
 
 /** One event of the person's own input while they have taken over. */
 export const DesktopInputEvent = z.discriminatedUnion('type', [
+  /** Committed phone keyboard/IME text, still gated by the person's takeover. */
+  z.object({ type: z.literal('text'), text: z.string().min(1).max(DESKTOP_LIMITS.text) }),
   z.object({ type: z.literal('move'), x: Coordinate, y: Coordinate }),
   z.object({
     type: z.literal('button'),

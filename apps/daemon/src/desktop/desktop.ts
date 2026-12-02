@@ -18,6 +18,7 @@
  */
 
 import { type ChildProcess, spawn } from 'node:child_process'
+import type { DesktopInputEvent } from '@podium/protocol'
 import { randomBytes } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, statSync, writeFileSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
@@ -601,6 +602,9 @@ export class VirtualDesktop {
   /** One event from the live view. Coordinates are screen pixels. */
   async input(event: DesktopInputEvent): Promise<void> {
     switch (event.type) {
+      case 'text':
+        await this.type(event.text)
+        break
       case 'move': {
         const at = this.clamp(event.x, event.y)
         this.motion(at.x, at.y)
@@ -721,8 +725,4 @@ export class VirtualDesktop {
 }
 
 /** One event of the person's own input, as the live view sends it. */
-export type DesktopInputEvent =
-  | { type: 'move'; x: number; y: number }
-  | { type: 'button'; x: number; y: number; button: number; down: boolean }
-  | { type: 'wheel'; x: number; y: number; dx: number; dy: number }
-  | { type: 'key'; key: string; down: boolean }
+export type { DesktopInputEvent } from '@podium/protocol'
