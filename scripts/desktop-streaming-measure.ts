@@ -11,6 +11,7 @@ import { chromium } from '@playwright/test'
 import { addSink, configureLevelsFromEnv, createConsoleSink } from '@podium/logger'
 import { asMachineId, asSessionId } from '@podium/model'
 import type { DesktopFramePicture, DesktopTopicPublish } from '@podium/protocol'
+import { DesktopAction } from '@podium/protocol'
 import WebSocket from 'ws'
 import { DesktopManager } from '../apps/daemon/src/desktop/manager'
 import type { GatewaySocket } from '../apps/server/src/gateway/ws-send'
@@ -31,6 +32,7 @@ const linkLatency = Number(process.env.DESKTOP_MEASURE_LATENCY_MS ?? 0)
 const warmupSeconds = Number(process.env.DESKTOP_MEASURE_WARMUP_SECONDS ?? 5)
 const idleSettleSeconds = Number(process.env.DESKTOP_MEASURE_IDLE_SETTLE_SECONDS ?? 35)
 const phone = process.env.DESKTOP_MEASURE_PHONE === '1'
+const viewerUi = process.env.DESKTOP_MEASURE_VIEWER_UI === '1'
 
 const duration = Number(process.env.DESKTOP_MEASURE_SECONDS ?? 12)
 const output = process.env.DESKTOP_MEASURE_OUT ?? '/tmp/desktop-streaming-png'
@@ -144,6 +146,11 @@ const server = Bun.serve<{
   port: 0,
   async fetch(request, native) {
     const path = new URL(request.url).pathname
+    if (path === '/desktop-stream-fixture/status') return Response.json(manager.status(sessionId))
+    if (path === '/desktop-stream-fixture/frame') return Response.json(newest ?? null)
+    if (path === '/desktop-stream-fixture/action' && request.method === 'POST') {
+      return Response.json(await desktopService.person(sessionId, DesktopAction.parse(await request.json()), async () => true))
+    }
     if (path.startsWith('/desktop-stream/session/') || path === '/desktop-stream/attach') {
       if (request.headers.get('upgrade') === 'websocket') {
         const stream = await relay.upgrade(request, path)
@@ -266,6 +273,7 @@ const percentile = (values: number[], fraction: number): number | null => {
 let stopWatching: (() => void) | undefined
 let sourceBrowser: Awaited<ReturnType<typeof chromium.launchPersistentContext>> | undefined
 let viewerBrowser: Awaited<ReturnType<typeof chromium.launch>> | undefined
+let ui: Awaited<ReturnType<typeof import('../apps/web/harness/desktop-stream-viewer').desktopStreamViewer>> | undefined
 try {
   const desktop = await manager.start(sessionId)
   sourceBrowser = await chromium.launchPersistentContext(join(root, 'browser'), {
@@ -293,13 +301,25 @@ try {
     deviceScaleFactor: phone ? 2 : 1,
   })
   page.setDefaultTimeout(20_000)
-  await page.goto(String(server.url))
+  if (viewerUi) {
+    ui = await (await import('../apps/web/harness/desktop-stream-viewer')).desktopStreamViewer(String(server.url))
+    const probe = videoViewer.split('<script>')[1]?.split('</script>')[0]
+    if (!probe) throw new Error('No media measurement probe')
+    await page.addInitScript(probe)
+  }
+  await page.goto(ui?.url ?? String(server.url))
   stopWatching = manager.watch(sessionId)
   await page.waitForFunction('window.shown > 3')
   if (mode === 'video') {
     await page.waitForFunction('window.mediaLive === true').catch(() => {
       throw new Error('The embedded media client did not report a live video pipeline')
     })
+    if (viewerUi) {
+      await page.getByTestId('concertmaster-desktop-takeover').click()
+      await page.getByTestId('concertmaster-desktop-overlay').waitFor()
+      await page.waitForFunction('window.mediaLive === true')
+      await page.waitForTimeout(1000)
+    }
     // Send the engine's real input protocol through the authenticated media
     // path. The stream may own encoder feedback, but must never drive X11.
     const raw = new WebSocket(
@@ -375,13 +395,16 @@ try {
       document.body.append(field)
       field.focus()
     })
-    await desktopService.person(sessionId, { kind: 'input', events: [
+    const surface = viewerUi ? await page.getByTestId('concertmaster-desktop-screen').boundingBox() : null
+    if (surface) await page.touchscreen.tap(surface.x + surface.width * 100 / width, surface.y + surface.height * 120 / height)
+    else await desktopService.person(sessionId, { kind: 'input', events: [
       { type: 'button', x: 100, y: 120, button: 1, down: true },
       { type: 'button', x: 100, y: 120, button: 1, down: false },
     ] }, async () => true)
     await sourcePage.waitForFunction("document.activeElement?.id === 'phone-input'")
     const text = 'Phone 日本語 😀'
-    const typed = await desktopService.person(
+    const typed = viewerUi ? (await page.getByRole('button', { name: 'Keyboard', exact: true }).click(),
+      await page.keyboard.insertText(text), { ok: true }) : await desktopService.person(
       sessionId,
       { kind: 'input', events: [{ type: 'text', text }] },
       async () => true,
@@ -404,7 +427,12 @@ try {
     await sourcePage.evaluate('clicked=0')
     await page.waitForFunction(`!(${clicked})`)
     const start = performance.now()
-    await page.evaluate("fetch('/input',{method:'POST'})")
+    if (viewerUi) {
+      const rect = await page.getByTestId('concertmaster-desktop-screen').boundingBox()
+      if (!rect) throw new Error('No controlled desktop surface')
+      if (phone) await page.touchscreen.tap(rect.x + rect.width / 2, rect.y + rect.height / 2)
+      else await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2)
+    } else await page.evaluate("fetch('/input',{method:'POST'})")
     await page.waitForFunction(clicked, null, { polling: 'raf' })
     inputs.push(performance.now() - start)
   }
@@ -500,6 +528,7 @@ try {
       mode === 'video'
         ? 'production sandbox worker, daemon adapter and server relay; synthetic embedding page; loopback'
         : 'production DesktopManager; synthetic newest-picture HTTP viewer; loopback, no network delay',
+    viewer: viewerUi ? 'shipping ConcertmasterDesktopBody, fixture action/status transport' : 'synthetic embedding page',
     captureFps: mode === 'video' ? null : motion.frames / seconds,
     presentedFps: sample.shown / seconds,
     frameAgeMs: {
@@ -535,10 +564,18 @@ try {
   }
   await writeFile(`${output}.json`, `${JSON.stringify(report, null, 2)}\n`)
   console.log(JSON.stringify(report, null, 2))
+  if (viewerUi) {
+    await page.getByTestId('concertmaster-desktop-handback').click()
+    await page.getByTestId('concertmaster-desktop-overlay').waitFor({ state: 'detached' })
+    await page.waitForFunction('window.mediaLive === true')
+    await page.waitForTimeout(1000)
+    await page.screenshot({ path: `${output}-handed-back.png` })
+  }
 } finally {
   stopWatching?.()
   relay.closeAll()
   await viewerBrowser?.close()
+  await ui?.close()
   await sourceBrowser?.close()
   await manager.stopAll()
   await server.stop(true)

@@ -58,6 +58,7 @@ function screenPicture(): string {
 }
 
 function stubDesktop(): DesktopView {
+  if (new URLSearchParams(location.search).get('stream') === '1') return streamingDesktop()
   let revision = 1
   let takenOver = false
   let listener: ((value: DesktopTopicPayload) => void) | undefined
@@ -90,6 +91,34 @@ function stubDesktop(): DesktopView {
   }
   const png = screenPicture()
   return new DesktopView(hub as never, act, 's1', async () => ({ ...frame, png }))
+}
+
+/** Real worker/relay fixture, supplied only by the isolated measurement runner. */
+function streamingDesktop(): DesktopView {
+  const sessionId = 'desktop-streaming-measure'
+  const hub = {
+    subscribeTopic: (_kind: string, _id: string, listener: { onState?: (state: unknown) => void }) => {
+      let closed = false
+      let running = false
+      const read = async () => {
+        if (closed || running) return
+        running = true
+        try {
+          const value = await (await fetch('/desktop-stream-fixture/status')).json()
+          if (!closed) listener.onState?.({ status: 'value', value, position: { epoch: 'fixture', seq: 1 } })
+        } finally { running = false }
+      }
+      void read()
+      const timer = setInterval(() => void read(), 250)
+      return () => { closed = true; clearInterval(timer) }
+    },
+  }
+  return new DesktopView(hub as never,
+    async (action) => await (await fetch('/desktop-stream-fixture/action', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(action),
+    })).json(), sessionId,
+    async () => await (await fetch('/desktop-stream-fixture/frame')).json(),
+    `${location.origin}/desktop-stream/session/${sessionId}/`)
 }
 
 export function DesktopScene(): JSX.Element {
