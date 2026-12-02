@@ -277,7 +277,8 @@ describe('the corpus has teeth', () => {
     // open turn. Both arguments are in `../../permitted-failures.ts`.
     expect(() => assertNoNativeSteerEntitled('server', 'opencode-server')).not.toThrow()
     expect(() => assertNoNativeSteerEntitled('terminal', 'generic-pty')).not.toThrow()
-    expect(() => assertNoNativeSteerEntitled('server', 'claude-sdk')).not.toThrow()
+    // claude-sdk steers since POD-7707, so it is no longer entitled to decline.
+    expect(() => assertNoNativeSteerEntitled('server', 'claude-sdk')).toThrow()
   })
 
   /**
