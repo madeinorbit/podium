@@ -105,6 +105,7 @@ function world() {
     'session.terminalState': {},
     'session.condition': {},
     'session.desktop': desktopTopic,
+    'session.murmurLabel': {},
   }
   topics = new TopicRouting({
     subscriptions,
