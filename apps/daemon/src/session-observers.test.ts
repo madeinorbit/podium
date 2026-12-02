@@ -1085,11 +1085,11 @@ describe('Claude causal daemon emission', () => {
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
     })
     const observations = () => sent.filter((message) => message.type === 'driverObservation')
-    const ack = (
-      observation: AgentObservation,
-      result: Exclude<ReturnType<typeof acceptAgentObservation>, { kind: 'rejected' }>,
-    ) =>
-      await flushVerdicts()
+    // The daemon answers its own observations now; the test only lets that answer land.
+    const ack = async (
+      _observation: AgentObservation,
+      _result: Exclude<ReturnType<typeof acceptAgentObservation>, { kind: 'rejected' }>,
+    ) => flushVerdicts()
     try {
       observers.initSessionObservers(
         {
@@ -2721,7 +2721,6 @@ describe('Claude user interrupt ends the turn [POD-4633]', () => {
       const result = acceptAgentObservation(checkpoint, lease, observation, at)
       if (result.kind === 'rejected') throw new Error(result.rejectionReason)
       checkpoint = result.checkpoint
-      await flushVerdicts()
       return result
     }
     observers.initSessionObservers(
