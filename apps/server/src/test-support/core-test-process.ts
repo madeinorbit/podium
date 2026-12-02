@@ -1,7 +1,7 @@
 /** Bun child of the Core test cluster. The listener and server workers use production wiring. */
 import { setTimeout } from 'node:timers/promises'
 import { addSink, createConsoleSink } from '@podium/logger'
-import { asMachineId } from '@podium/model'
+import { asMachineId, type SessionId } from '@podium/model'
 import { z } from 'zod'
 import {
   cancelMachineCommand,
@@ -93,6 +93,37 @@ process.on('message', (command: CoreTestCommand) => {
       (error: unknown) =>
         process.send?.({
           type: 'machineCommandDone',
+          id: command.id,
+          error: error instanceof Error ? error.message : String(error),
+        } satisfies CoreTestReply),
+    )
+  }
+  if (command.type === 'session') {
+    const run = async (): Promise<unknown> => {
+      if (command.op === 'create') {
+        const { sessionId } = await server.registry.modules.sessions.createSession({
+          agentKind: command.agentKind as never,
+          cwd: '/proj',
+          machineId: asMachineId(command.machineId),
+        })
+        return { sessionId }
+      }
+      const sessionId = command.sessionId as SessionId
+      const session = await server.registry.modules.sessions.sessionById(sessionId)
+      const lease = await store.observationCheckpoints.get(sessionId)
+      return {
+        status: session?.status,
+        agentState: session?.agentState ?? null,
+        workingMsTotal: session?.workingMsTotal ?? null,
+        lease: lease ?? null,
+      }
+    }
+    void run().then(
+      (value) =>
+        process.send?.({ type: 'sessionDone', id: command.id, value } satisfies CoreTestReply),
+      (error: unknown) =>
+        process.send?.({
+          type: 'sessionDone',
           id: command.id,
           error: error instanceof Error ? error.message : String(error),
         } satisfies CoreTestReply),

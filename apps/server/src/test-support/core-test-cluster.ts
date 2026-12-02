@@ -36,8 +36,17 @@ export type CoreMachineCommandOp =
   | { op: 'get'; commandId: string }
   | { op: 'cancel'; commandId: string }
 
+/**
+ * A session operation a test runs inside a Core (POD-7682): create a session on a machine, or read
+ * what the Core's database holds for it (its agent state and its observer lease copy).
+ */
+export type CoreSessionOp =
+  | { op: 'create'; machineId: string; agentKind: string }
+  | { op: 'read'; sessionId: string }
+
 export type CoreTestCommand =
   | { type: 'setWakeUpsDropped'; id: number; dropped: boolean }
+  | ({ type: 'session'; id: number } & CoreSessionOp)
   | { type: 'watchWakeUps'; id: number }
   /** Write the test-only machine setting (POD-7689) and tell the settings service it changed. */
   | {
@@ -57,6 +66,7 @@ export type CoreTestReply =
   | { type: 'testSettingChanged'; id: number; result: string }
   | { type: 'testSettingState'; id: number; state: unknown }
   | { type: 'machineCommandDone'; id: number; value?: unknown; error?: string }
+  | { type: 'sessionDone'; id: number; value?: unknown; error?: string }
 
 /** A Core's wake-ups for its workspace, as a test watches them (`watchWakeUps`). */
 export interface CoreWakeUpWatch {
@@ -321,6 +331,20 @@ function spawnCore(
       child.send({ type: 'readTestSettingState', id, machineId } satisfies CoreTestCommand)
       return (await reply).state
     },
+    async session(op: CoreSessionOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'sessionDone' }> =>
+          reply.type === 'sessionDone' && reply.id === id,
+        () => describe('running a session operation'),
+        10_000,
+      )
+      child.send({ type: 'session', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
+    },
     async machineCommand(op: CoreMachineCommandOp): Promise<unknown> {
       const id = ++requestId
       const reply = waitForReply(
@@ -551,6 +575,13 @@ export async function startCoreTestCluster(
       const core = cores.get(index)
       if (!core?.route()) throw new Error(`Core process ${index} is not running`)
       return await core.readTestSettingState(machineId)
+    },
+    /** Create a session on a machine, or read what the database holds for one, in process `index`. */
+    async session(index: number, op: CoreSessionOp): Promise<unknown> {
+      checkIndex(index)
+      const core = cores.get(index)
+      if (!core?.route()) throw new Error(`Core process ${index} is not running`)
+      return await core.session(op)
     },
     /** Create, read or cancel a machine command inside process `index` (POD-7688). */
     async machineCommand(index: number, op: CoreMachineCommandOp): Promise<unknown> {
