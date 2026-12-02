@@ -471,13 +471,6 @@ export class SessionDaemonLifecycle {
   }
 
   /**
-   * A HELD SESSION ENDED (POD-7684; ADR 15 D5): the daemon's durable report of an exit, a failed
-   * start or a failed recovery. Applied like the frame it replaces, then confirmed, so the daemon
-   * removes its copy; a failure before the confirmation leaves the report on the daemon, which
-   * sends it again, and every arm is idempotent. The report carries the exit for the runtime
-   * stream as well: a `process exited` event no longer ends the row.
-   */
-  /**
    * A DAEMON REPORT'S SESSION, FROM ITS ROW (POD-7697). The server keeps nothing about a session
    * in memory that its row does not hold: a report can reach a process that has never loaded the
    * session (the daemon moved to it and flushes its reports before the held list is applied).
@@ -500,6 +493,13 @@ export class SessionDaemonLifecycle {
     else await apply()
   }
 
+  /**
+   * A HELD SESSION ENDED (POD-7684; ADR 15 D5): the daemon's durable report of an exit, a failed
+   * start or a failed recovery. Applied like the frame it replaces, then confirmed, so the daemon
+   * removes its copy; a failure before the confirmation leaves the report on the daemon, which
+   * sends it again, and every arm is idempotent. The report carries the exit for the runtime
+   * stream as well: a `process exited` event no longer ends the row.
+   */
   private async storeSessionEnded(
     machineId: MachineId,
     msg: Extract<SessionsDaemonFrame, { type: 'sessionEnded' }>,
