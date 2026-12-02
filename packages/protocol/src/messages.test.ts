@@ -1047,14 +1047,15 @@ describe('agent runtime state', () => {
     error: { class: 'rate_limit', retryable: true },
   }
 
-  it('round-trips an agentState daemon message', () => {
-    const msg = { type: 'agentState', sessionId: asSessionId('s1'), state }
+  it('round-trips a sessionAgentState daemon report', () => {
+    const msg = { type: 'sessionAgentState', deliveryId: 'd1', sessionId: asSessionId('s1'), state }
     expect(parseDaemonMessage(encode(msg as never))).toEqual(msg)
   })
 
   it('rejects an unknown phase', () => {
     const bad = {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: 'd1',
       sessionId: asSessionId('s1'),
       state: { ...state, phase: 'napping' },
     }

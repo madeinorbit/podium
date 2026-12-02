@@ -836,27 +836,27 @@ describe('Session', () => {
     expect(s.toRow()).toMatchObject({ status: 'exited', exitCode: 3 })
   })
 
-  it('setAgentState advances lastActiveAt to the phase event-time (state.since)', () => {
+  it('storeAgentState advances lastActiveAt to the phase event-time (state.since)', () => {
     const s = makeSession()
     expect(s.lastActiveAt).toBe(CREATED)
-    s.setAgentState(state('working', '2026-06-04T00:00:00.000Z'))
+    s.storeAgentState(state('working', '2026-06-04T00:00:00.000Z'))
     expect(s.lastActiveAt).toBe('2026-06-04T00:00:00.000Z')
   })
 
-  it('setAgentState never regresses lastActiveAt (a stale-timestamped seed must not sink the session)', () => {
+  it('storeAgentState never regresses lastActiveAt (a stale-timestamped seed must not sink the session)', () => {
     // lastActiveAt advances with the phase event-time but is MONOTONIC: a boot
     // re-seed that classified the wrong transcript (a subagent jsonl registered
     // under the parent's id, issue #94) carries an older event-time and must not
     // drag the session down the recency order. The state itself still updates.
     const s = makeSession()
-    s.setAgentState(state('idle', '2026-06-10T00:00:00.000Z'))
+    s.storeAgentState(state('idle', '2026-06-10T00:00:00.000Z'))
     expect(s.lastActiveAt).toBe('2026-06-10T00:00:00.000Z')
-    s.setAgentState(state('idle', '2026-06-04T00:00:00.000Z')) // stale re-seed
+    s.storeAgentState(state('idle', '2026-06-04T00:00:00.000Z')) // stale re-seed
     expect(s.lastActiveAt).toBe('2026-06-10T00:00:00.000Z')
     expect(s.agentState?.since).toBe('2026-06-04T00:00:00.000Z')
   })
 
-  it('preserves a persisted compute total when a reloaded old daemon omits it', () => {
+  it('stores the working time total the daemon reported, as told (POD-7682)', () => {
     const s = new Session({
       ownerUserId: firstAdminMemberId(),
       sessionId: asSessionId('s1'),
@@ -875,22 +875,13 @@ describe('Session', () => {
       awaitingRebind: true,
     })
 
-    s.setAgentState(state('idle', '2026-06-10T00:01:00.000Z'))
-    expect(s.agentState?.workingMsTotal).toBe(42_000)
-    expect(s.toRow().workingMsTotal).toBe(42_000)
-
-    s.setAgentState({
-      ...state('working', '2026-06-10T00:02:00.000Z'),
-      workingMsTotal: 50_000,
-    })
-    expect(s.agentState?.workingMsTotal).toBe(42_000)
-
-    s.setAgentState({
-      ...state('idle', '2026-06-10T00:03:00.000Z'),
-      workingMsTotal: 55_000,
-    })
-    expect(s.agentState?.workingMsTotal).toBe(47_000)
-    expect(s.toRow().workingMsTotal).toBe(47_000)
+    // The daemon keeps the total; the server neither adds to it nor keeps a higher old one.
+    s.storeAgentState({ ...state('working', '2026-06-10T00:02:00.000Z'), workingMsTotal: 50_000 })
+    expect(s.agentState?.workingMsTotal).toBe(50_000)
+    expect(s.toRow().workingMsTotal).toBe(50_000)
+    s.storeAgentState({ ...state('idle', '2026-06-10T00:03:00.000Z'), workingMsTotal: 55_000 })
+    expect(s.agentState?.workingMsTotal).toBe(55_000)
+    expect(s.toRow().workingMsTotal).toBe(55_000)
   })
 
   it('markLive (daemon reattach/bind) does NOT restamp lastActiveAt', () => {

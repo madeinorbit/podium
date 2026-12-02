@@ -659,7 +659,8 @@ if (process.env.PODIUM_E2E_QUEUE_POSITION === '1') {
       throw new Error(`PODIUM_E2E_QUEUE_POSITION: ${subject.label} never became live`)
     }
     await server.registry.modules.sessions.onSessionDaemonFrame(principal, {
-      type: 'agentState',
+      type: 'sessionAgentState',
+      deliveryId: `e2e-state-${crypto.randomUUID()}`,
       sessionId,
       state: {
         phase: 'working',
@@ -670,7 +671,8 @@ if (process.env.PODIUM_E2E_QUEUE_POSITION === '1') {
     setTimeout(() => {
       if (server.registry.modules.sessions.sessions.get(sessionId)?.status !== 'live') return
       void server.registry.modules.sessions.onSessionDaemonFrame(principal, {
-        type: 'agentState',
+        type: 'sessionAgentState',
+        deliveryId: `e2e-state-${crypto.randomUUID()}`,
         sessionId,
         state: {
           phase: 'idle',
@@ -763,7 +765,8 @@ if (process.env.PODIUM_E2E_PANEL_LIFECYCLE === '1') {
   // Idle, not working: hibernating mid-turn is refused (by the panel and by the
   // server), so the fixture must be parkable.
   await server.registry.modules.sessions.onSessionDaemonFrame(principal, {
-    type: 'agentState',
+    type: 'sessionAgentState',
+    deliveryId: `e2e-state-${crypto.randomUUID()}`,
     sessionId,
     state: {
       phase: 'idle',
@@ -821,7 +824,8 @@ if (process.env.PODIUM_E2E_TERMINAL_SIZING === '1') {
   )
   const principal = inProcessMachinePrincipal(hostMachineId())
   await server.registry.modules.sessions.onSessionDaemonFrame(principal, {
-    type: 'agentState',
+    type: 'sessionAgentState',
+    deliveryId: `e2e-state-${crypto.randomUUID()}`,
     sessionId,
     state: {
       phase: 'idle',
@@ -900,7 +904,8 @@ if (process.env.PODIUM_E2E_STALE_VERDICT === '1') {
   // tail into "Waiting for your answer". Stamped an hour ago, because the point
   // is that it belongs to a turn that is over.
   await server.registry.modules.sessions.onSessionDaemonFrame(principal, {
-    type: 'agentState',
+    type: 'sessionAgentState',
+    deliveryId: `e2e-state-${crypto.randomUUID()}`,
     sessionId,
     state: {
       phase: 'idle',
@@ -968,7 +973,8 @@ if (process.env.PODIUM_E2E_TRANSCRIPT_INCARNATION === '1') {
     resume: { kind: 'claude-session', value: nativeId },
   })
   await server.registry.modules.sessions.onSessionDaemonFrame(principal, {
-    type: 'agentState',
+    type: 'sessionAgentState',
+    deliveryId: `e2e-state-${crypto.randomUUID()}`,
     sessionId,
     state: {
       phase: 'idle',

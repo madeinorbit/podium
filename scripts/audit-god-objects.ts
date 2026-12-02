@@ -784,9 +784,9 @@ export const GOD_OBJECT_LEDGER: readonly LedgerEntry[] = [
     kind: 'cohesive-owner',
     budget: 850,
     review: 'POD-1385',
-    protectedState: ['onUnreadRearm', 'workingMsTotal', 'incomingWorkingMsTotal'],
+    protectedState: ['onUnreadRearm', 'workingMsTotal'],
     argument:
-      'The session entity itself — the in-memory object every other sessions module holds a reference to, carrying its durable fields, its volatile terminal counters and the publication authority. Its three fields are the working-time accumulators and the unread re-arm hook, which advance together on the same state transitions. This is a domain object rather than a service: splitting it would mean splitting the identity that the maps in lifecycle, repository and state are all keyed on. 507 of its 716 lines are code.',
+      'The session entity itself — the in-memory object every other sessions module holds a reference to, carrying its durable fields, its volatile terminal counters and the publication authority. Its two fields are the working time total the daemon reports (POD-7682) and the unread re-arm hook, which change together on the same state transitions. This is a domain object rather than a service: splitting it would mean splitting the identity that the maps in lifecycle, repository and state are all keyed on. 507 of its 716 lines are code.',
   },
   {
     file: 'apps/server/src/modules/messages/service.ts',
