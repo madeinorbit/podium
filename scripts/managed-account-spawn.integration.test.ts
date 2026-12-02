@@ -89,6 +89,8 @@ async function resolvedAccess(type: string, secret: string): Promise<AccessField
     settingsAudit: { append: async () => {} },
     // The owner uses their own credential: no grant is read for it, none exist.
     grants: { loadForResource: async () => [] },
+    // The owner is an active member: mayUse reads the acting account and each giver's row.
+    users: { get: async () => ({ id: OWNER }), hasMemberRow: async () => true },
   } as unknown as AccessDeps
   const plan = await resolveSessionAccess(deps, {
     harness: 'claude-code',
