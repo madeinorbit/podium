@@ -227,7 +227,8 @@ try {
     const raw = new WebSocket(String(server.url).replace('http:', 'ws:') + `desktop/${sessionId}/api/websockets`)
     await new Promise<void>((resolve, reject) => {
       const deadline = setTimeout(() => reject(new Error('Media authority probe did not connect')), 10_000)
-      raw.on('error', reject)
+      raw.on('error', (error) => { clearTimeout(deadline); reject(error) })
+      raw.on('close', (code, reason) => { clearTimeout(deadline); reject(new Error(`Media authority probe closed: ${code} ${reason.toString()}`)) })
       raw.on('message', (message) => {
         if (message.toString().startsWith('AUTH_SUCCESS,')) { clearTimeout(deadline); resolve() }
       })

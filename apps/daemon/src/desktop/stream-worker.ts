@@ -7,11 +7,13 @@ import { request } from 'node:http'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
+import { createLogger } from '@podium/logger'
 import { type DesktopActionResult, DesktopStreamPath } from '@podium/protocol'
 import WebSocket, { type RawData } from 'ws'
 
 const MAX_ASSET = 2 * 1024 * 1024
 const MAX_BUFFER = 2 * 1024 * 1024
+const log = createLogger('daemon:desktop-stream')
 
 export function findDesktopStreamWorker(path = process.env.PATH ?? ''): string | undefined {
   for (const dir of path.split(delimiter).filter(Boolean)) {
@@ -36,6 +38,7 @@ export class DesktopStreamWorker {
     private readonly base: string,
     private readonly credential: string,
     private readonly endpoint: () => string,
+    private readonly disconnected: () => void,
   ) {
     child.once('exit', () => {
       this.disconnectAll()
@@ -59,6 +62,7 @@ export class DesktopStreamWorker {
     sessionId: string
     env: Record<string, string>
     endpoint: () => string
+    disconnected?: () => void
   }): Promise<DesktopStreamWorker> {
     const directory = await mkdtemp(join(tmpdir(), 'podium-video-'))
     const credential = randomBytes(32).toString('base64url')
@@ -72,8 +76,11 @@ export class DesktopStreamWorker {
       },
     )
     // Engine logs can contain local paths; they never become a client error.
-    child.stderr.resume()
-    const worker = new DesktopStreamWorker(child, directory, base, credential, options.endpoint)
+    child.stderr.on('data', (chunk: Buffer) => log.debug('sandbox worker', {
+      diagnostic: chunk.toString().slice(-4096).replaceAll(credential, '[redacted]'),
+    }))
+    const worker = new DesktopStreamWorker(child, directory, base, credential, options.endpoint,
+      options.disconnected ?? (() => {}))
     try {
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(
@@ -182,6 +189,7 @@ export class DesktopStreamWorker {
       remote.terminate()
       local?.terminate()
       this.connections.delete(ticket)
+      if (this.connections.size === 0) this.disconnected()
       this.armIdle()
     }
     const send = (target: WebSocket, data: RawData | string, binary: boolean) => {

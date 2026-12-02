@@ -353,6 +353,7 @@ export class DesktopManager {
       sessionId,
       env: { ...this.deps.env(sessionId), ...desktop.appEnv },
       endpoint: this.deps.streamEndpoint,
+      disconnected: () => { if (entry.takenOver) void desktop.releaseAll().catch(() => {}) },
     })
     entry.streamStarting = starting
     try {
