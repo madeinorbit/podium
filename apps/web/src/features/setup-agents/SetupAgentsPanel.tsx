@@ -1,3 +1,5 @@
+import { machinePresence } from '@podium/model/browser'
+import { MachinePresenceDot } from '@/components/machine-presence'
 /**
  * THE "SET UP AGENTS" PANEL on web (POD-6858): the list of harnesses on one
  * machine, one harness's page, and its sign-in choice. Every answer comes from
@@ -12,6 +14,7 @@
 
 import { relativeTime } from '@podium/client-core/focus'
 import type {
+  AgentSetupBlock,
   AgentSetupDetail,
   AgentSetupGroup,
   AgentSetupItem,
@@ -27,6 +30,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleCheck,
+  Copy,
   X,
 } from 'lucide-react'
 import { createElement, type ReactNode, useEffect, useRef, useState } from 'react'
@@ -40,6 +44,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
 import { agentIconFor } from '@/lib/agent-tone'
+import { copyToClipboard } from '@/lib/clipboard'
 import { useAgeNow } from '@/lib/clock-hooks'
 import { cn } from '@/lib/utils'
 import type { SetupAgentsRequest } from './open-setup-agents'
@@ -128,10 +133,10 @@ function HarnessMark({ kind, size = 32 }: { kind: BuiltinHarnessKind; size?: num
 
 function Caption({ children, count }: { children: ReactNode; count?: number | string }) {
   return (
-    <p className="m-0 flex items-center gap-2 px-4 pt-4 pb-2 font-mono text-[9.5px] leading-none font-semibold tracking-[0.14em] text-muted-foreground uppercase sm:px-[22px]">
+    <p className="shell-type-micro m-0 flex items-center gap-2 px-4 pt-4 pb-2 font-mono font-semibold tracking-[0.14em] text-muted-foreground uppercase sm:px-[22px]">
       <span>{children}</span>
       {count !== undefined && (
-        <span className="rounded-full bg-muted px-1.5 py-[3px] font-sans text-[10.5px] font-medium tracking-normal normal-case">
+        <span className="shell-type-micro rounded-full bg-muted px-1.5 py-[3px] font-sans font-medium tracking-normal normal-case">
           {count}
         </span>
       )}
@@ -334,15 +339,7 @@ const MachineChip = observer(function MachineChip({
   onSwitchMachine?: (machineId: MachineId) => void
 }) {
   const others = (machines ?? []).filter((machine) => machine.id !== view.machine.id)
-  const dot = (
-    <span
-      aria-hidden="true"
-      className={cn(
-        'inline-block size-[7px] rounded-full',
-        view.machine.online ? 'bg-success' : 'bg-muted-foreground/50',
-      )}
-    />
-  )
+  const dot = <MachinePresenceDot machine={view.machine} className="size-[7px]" />
   const chip =
     'inline-flex h-11 max-w-[14rem] items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs text-foreground sm:h-[30px]'
   if (!onSwitchMachine || others.length === 0)
@@ -449,9 +446,11 @@ const ListPage = observer(function ListPage({
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2">
         {!view.reachable && !view.checking && (
           <p className="m-0 mx-4 mt-3 rounded-md bg-warning/10 px-3 py-2 text-xs text-warning sm:mx-[22px]">
-            {view.machine.online
+            {machinePresence(view.machine) === 'Online'
               ? `You can’t change agents on ${view.machineName}.`
-              : `${view.machineName} is offline. Installs and sign-in wait until it is back.`}
+              : machinePresence(view.machine) === 'Reconnecting'
+                ? `Reconnecting to ${view.machineName}. Installs and sign-in wait for its current status.`
+                : `${view.machineName} is offline. Installs and sign-in wait until it is back.`}
           </p>
         )}
         {view.checking ? (
@@ -499,6 +498,7 @@ function statusLine(item: AgentSetupItem): {
   tone: 'muted' | 'warn'
   role?: 'status' | 'alert'
   fix?: string
+  install?: AgentSetupBlock['install']
 } {
   switch (item.status) {
     case 'installing':
@@ -511,6 +511,7 @@ function statusLine(item: AgentSetupItem): {
         text: block?.reason ?? `Podium can’t install ${item.label} here.`,
         tone: 'warn',
         ...(block?.fix ? { fix: block.fix } : {}),
+        ...(block?.install ? { install: block.install } : {}),
       }
     }
     case 'not-installed': {
@@ -578,6 +579,8 @@ function RowControl({
           Sign in
         </Button>
       )
+    case 'installed':
+      return <Chip>Installed</Chip>
     case 'ready':
       if (item.signIn.state === 'signed-in') return <Chip tone="ok">Signed in</Chip>
       if (item.signIn.state === 'later') return <Chip>Sign in later</Chip>
@@ -648,9 +651,12 @@ const Row = observer(function Row({
         >
           {line.text}
         </p>
-        {line.fix && (
-          <p className="m-0 mt-0.5 font-mono text-[11.5px] text-warning break-words">{line.fix}</p>
+        {item.status === 'installed' && (
+          <p className="m-0 mt-0.5 text-[12.5px] leading-snug text-muted-foreground">
+            {item.signIn.stateLabel}
+          </p>
         )}
+        <InstallNextStep label={item.label} fix={line.fix} install={line.install} />
         {step && <ProgressBar {...(step.percent !== undefined ? { percent: step.percent } : {})} />}
       </div>
       <RowControl item={item} onSignIn={onSignIn} />
@@ -755,6 +761,49 @@ const ListFooter = observer(function ListFooter({
   )
 })
 
+function InstallNextStep({
+  label,
+  fix,
+  install,
+}: {
+  label: string
+  fix?: string
+  install?: AgentSetupBlock['install']
+}) {
+  return (
+    <>
+      {fix && <p className="m-0 mt-1 text-xs leading-snug text-muted-foreground">{fix}</p>}
+      {install?.kind === 'command' && (
+        <div className="mt-1 flex max-w-full items-start gap-1 rounded-md bg-muted px-2 py-1">
+          <code className="min-w-0 flex-1 whitespace-pre-wrap font-mono text-xs break-words">
+            {install.value}
+          </code>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="size-11 flex-none sm:size-8"
+            aria-label={`Copy ${label} install command`}
+            onClick={() => copyToClipboard(install.value, 'Install command copied')}
+          >
+            <Copy size={14} aria-hidden="true" />
+          </Button>
+        </div>
+      )}
+      {install?.kind === 'url' && (
+        <a
+          className="mt-1 inline-block text-xs text-primary underline"
+          href={install.value}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Open {label} downloads
+        </a>
+      )}
+    </>
+  )
+}
+
 // ---------------------------------------------------------------------------
 // One harness
 // ---------------------------------------------------------------------------
@@ -763,6 +812,7 @@ const STATUS_CHIP: Readonly<
   Record<AgentSetupItem['status'], { label: string; tone: 'ok' | 'muted' | 'warn' }>
 > = {
   ready: { label: 'Ready', tone: 'ok' },
+  installed: { label: 'Installed', tone: 'muted' },
   'needs-sign-in': { label: 'Needs sign-in', tone: 'muted' },
   'not-installed': { label: 'Not installed', tone: 'muted' },
   installing: { label: 'Installing', tone: 'muted' },
@@ -802,7 +852,7 @@ function Fact({
 
 function Notice({ children, tone = 'muted' }: { children: ReactNode; tone?: 'muted' | 'warn' }) {
   return (
-    <p
+    <div
       className={cn(
         'm-0 mx-4 mt-2 rounded-md px-3 py-2 text-xs leading-snug sm:mx-[22px]',
         tone === 'warn' ? 'bg-warning/10 text-warning' : 'bg-muted text-muted-foreground',
@@ -810,7 +860,7 @@ function Notice({ children, tone = 'muted' }: { children: ReactNode; tone?: 'mut
       {...(tone === 'warn' ? { role: 'alert' } : {})}
     >
       {children}
-    </p>
+    </div>
   )
 }
 
@@ -907,9 +957,11 @@ const DetailPage = observer(function DetailPage({
         {item.blocked && (
           <Notice tone="warn">
             {item.blocked.reason}
-            {item.blocked.fix && (
-              <span className="mt-1 block font-mono text-[11.5px]">{item.blocked.fix}</span>
-            )}
+            <InstallNextStep
+              label={item.label}
+              fix={item.blocked.fix}
+              install={item.blocked.install}
+            />
           </Notice>
         )}
         {item.prerequisites.map((prerequisite) => (
@@ -917,7 +969,16 @@ const DetailPage = observer(function DetailPage({
             {prerequisite.reason}
           </Notice>
         ))}
-        {detail.installReason && !item.blocked && <Notice>{detail.installReason}</Notice>}
+        {detail.installBlock && !item.blocked && (
+          <Notice>
+            {detail.installBlock.reason}
+            <InstallNextStep
+              label={item.label}
+              fix={detail.installBlock.fix}
+              install={detail.installBlock.install}
+            />
+          </Notice>
+        )}
         {detail.updateNotice && <Notice>{detail.updateNotice}</Notice>}
         {detail.sharingWarning && <Notice tone="warn">{detail.sharingWarning}</Notice>}
         {detail.ledgerNotice && <Notice tone="warn">{detail.ledgerNotice}</Notice>}

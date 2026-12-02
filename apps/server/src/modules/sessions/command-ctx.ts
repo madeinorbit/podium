@@ -19,12 +19,9 @@ import type {
 } from '@podium/model'
 import { asMutationId, mintDeviceId } from '@podium/model'
 import type { SyncSubmitRefusal, SyncSubmitReply } from '@podium/protocol'
-import {
-  attributionOf,
-  type CommandPrincipal,
-  onBehalfOfUser,
-  resolvePrincipal,
-} from '../../command-principal'
+import { TRPCError } from '@trpc/server'
+import { refusalKindCode } from '../../client-refusal'
+import { attributionOf, type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import {
   canManageMachineCustody,
   canSeeMachine,
@@ -331,7 +328,10 @@ export function lifecycleEditsFor(
       // No row: already gone, which is kill's pinned no-op.
       if (reply === undefined || reply.outcome === 'applied') return
       if (reply.refusal.kind === 'target-not-found') return
-      throw new Error(refusedEdit(reply.refusal).reason)
+      throw new TRPCError({
+        code: refusalKindCode(reply.refusal.kind),
+        message: refusedEdit(reply.refusal).reason,
+      })
     },
     // `sessions.create` as a `session.launch` effect record (POD-6398).
     create: async (input) => {
@@ -413,13 +413,12 @@ export function lifecycleEditsFor(
  * behaviour-preserving; it is the seam POD-1079 fills, not a new policy.
  */
 export async function visibleMachinesFor(
-  modules: Pick<RegistryModules, 'machines'>,
+  modules: Pick<RegistryModules, 'machines' | 'sessions'>,
   capability: Capability,
 ): Promise<Awaited<ReturnType<RegistryModules['machines']['listMachines']>>> {
-  return await machinesForPrincipal(
-    modules,
-    resolvePrincipal(capability, { parentSessionOf: () => undefined }),
-  )
+  // Resolved in the modules' own store (POD-7558): an agent's human is its
+  // root session's owner here, never the on-behalf-of its capability names.
+  return await machinesForPrincipal(modules, await modules.sessions.principalFor(capability))
 }
 
 /**
@@ -498,7 +497,7 @@ export interface FleetRepoRow {
  * drift with nobody watching.
  */
 export async function fleetViewFor(
-  modules: Pick<RegistryModules, 'machines'>,
+  modules: Pick<RegistryModules, 'machines' | 'sessions'>,
   capability: Capability,
   allRepos: FleetRepoRow[],
 ): Promise<{

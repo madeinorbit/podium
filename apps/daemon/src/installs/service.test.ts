@@ -1,4 +1,4 @@
-import { harnessHomeVariable } from '@podium/harness'
+import { harnessHasPodiumHome } from '@podium/harness'
 import type { InstallReleaseOptions, InstallReleaseResult } from '@podium/harness/inventory'
 import { BUILTIN_HARNESS_KINDS, type Inventory } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -34,7 +34,7 @@ describe('local install requests', () => {
   })
 
   it.each(
-    BUILTIN_HARNESS_KINDS.filter((kind) => !harnessHomeVariable(kind)),
+    BUILTIN_HARNESS_KINDS.filter((kind) => !harnessHasPodiumHome(kind)),
   )('refuses %s alongside a personal install before touching the vendor or ledger', async (kind) => {
     const snapshot = testHarnessSnapshot({ [kind]: `/personal/${kind}` })
     const service = new HarnessInstalls({
@@ -45,7 +45,8 @@ describe('local install requests', () => {
     })
     const result = await service.run('install', kind)
     expect(result.ok).toBe(false)
-    expect(result.error).toContain('no folder variable')
+    expect(result.error).toContain('next to yours yet')
+    expect(result.error).toContain('Update your own Cursor install.')
   })
   it('makes the home ready and publishes inventory before acknowledging a successful install', async () => {
     let finishReport: () => void = () => {}

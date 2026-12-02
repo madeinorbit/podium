@@ -6,6 +6,7 @@ import {
   asSessionId,
   type CheckoutWire,
   type CredentialView,
+  canonicalIssueCloseReason,
   type GitRepositoryWire,
   type LayoutWire,
   type MemberView,
@@ -96,6 +97,7 @@ import type {
   WorkflowWire,
 } from '@podium/model'
 import { NO_INTERACTIONS, type SeatInteractions } from '@podium/model/browser'
+import { SideMap } from '@podium/sync/side-state'
 import {
   action,
   compareShallow,
@@ -142,7 +144,7 @@ import type {
   SliceSession,
   SliceWorktree,
 } from './shared/slice-types'
-import type { CollectionLoaderPort, RowSourceEvent } from './shared/source'
+import type { CollectionLoaderPort, LoaderInstance, RowSourceEvent } from './shared/source'
 import {
   createObservableTables,
   ENTITIES,
@@ -422,14 +424,14 @@ export class MobxPool {
    * showable stays a filing candidate. Maintenance only, never read by a
    * derivation; kept from the session table's own changes.
    */
-  private readonly keepers = new Map<string, Set<string>>()
+  private readonly keepers = new SideMap<string, Set<string>>('pool.keepers')
   /** The issue each session was last judged to keep (`keepers`, inverted): what it lets go of. */
-  private readonly keeperOf = new Map<string, string>()
+  private readonly keeperOf = new SideMap<string, string>('pool.keeperOf')
   readonly sources = new PoolSources(this)
   /** The index's `positionVersion` the settings rows last saw. */
   private positionsSeen = -1
   /** Only demanded positions are retained; the device index owns the values. */
-  private readonly sourcePositions = new Map<string, number | undefined>()
+  private readonly sourcePositions = new SideMap<string, number | undefined>('pool.sourcePositions')
   private readonly sourcePositionDemand: ReturnType<typeof createDemandAtoms<string>> | undefined
   /** The device index's undeleted issue count, published with each batch. */
   private readonly issueCount = observable.box(0)
@@ -466,9 +468,9 @@ export class MobxPool {
    * built from. Null without one (a read-only pool). It writes visible rows
    * into the tables, so the one reader has nothing to lay over them.
    */
-  private transactions: PoolMutator | null = null
+  @observableRef private accessor transactions: PoolMutator | null = null
   /** The log whose spawn placeholders pool screens read (it owns sessions). */
-  private spawnLog: PoolMutator | null = null
+  @observableRef private accessor spawnLog: PoolMutator | null = null
   /** The one object per row, by entity: built on first request, never twice. */
   private readonly models: { readonly [E in EntityName]: Map<string, EntityModel> }
   private readonly target: IngestTarget
@@ -572,6 +574,13 @@ export class MobxPool {
     }
     this.graph = new PoolRelations({
       index: () => this.deviceIndex().relations,
+      ...(process.env.NODE_ENV !== 'production'
+        ? {
+            warningsEnabled: () => this.collections.available,
+            heldBy: (instance: LoaderInstance, view: object) =>
+              this.collections.observedBy(instance, view),
+          }
+        : {}),
       // A target is present when it is in memory (tracked).
       present: (entity, id) => tables[entity].has(id),
       ...(schema === undefined ? {} : { schema }),
@@ -598,6 +607,7 @@ export class MobxPool {
       lazy?.clock ??
       (locals.coarseNow === undefined ? deadlineClock : new DeadlineClock(locals.coarseNow))
     this.models = Object.fromEntries(
+      // side-state: identity: one model object per row; its facts are read from the tracked tables
       ENTITIES.map((entity) => [entity, new Map()]),
     ) as MobxPool['models']
     this.target = {
@@ -679,11 +689,12 @@ export class MobxPool {
                 : issue.headlessOccupied
         ) as IssueSessionFacts[typeof field]
       },
-      // A row the pool does not hold is not loaded for visibility.
+      // Visibility uses resident rows only. A disk-only peek can still answer
+      // LOADING; it is not an issue or session row and starts no load here.
       // untracked-read: visibility-issue-peek
-      issueRow: (id) => omitGone(this.row('issue', id, 'peek')) as SliceIssue | undefined,
+      issueRow: (id) => here(this.row('issue', id, 'peek')),
       // untracked-read: visibility-session-peek
-      sessionRow: (id) => omitGone(this.row('session', id, 'peek')) as SliceSession | undefined,
+      sessionRow: (id) => here(this.row('session', id, 'peek')),
       issue: (id) => this.knownIssue(id),
       session: (id) => worklistView(this).session(this.sessionObject(id)),
       passed: (t) => this.clock.passed(t),
@@ -756,7 +767,7 @@ export class MobxPool {
   row(entity: 'setupSession', id: string): Lookup<SetupSession>
   row(entity: 'preference', id: string): Lookup<PreferenceRow>
   row(entity: HeaderEntity, id: string): Lookup<object>
-  row(entity: EntityName, id: string, absent: 'peek'): Lookup<object>
+  row<E extends EntityName>(entity: E, id: string, absent: 'peek'): Lookup<PoolRows[E]>
   row<E extends EntityName>(entity: E, id: string, absent?: 'load' | 'mark'): Lookup<PoolRows[E]>
   row(
     entity: EntityName | HeaderEntity | SourceEntity | 'setupSession' | 'preference',
@@ -856,6 +867,18 @@ export class MobxPool {
     if (!this.collections.available) return this.issueCount.get()
     const byDeleted = this.collections.countBy('deletedAt')
     return byDeleted === LOADING ? LOADING : (byDeleted.get(null) ?? 0)
+  }
+
+  /** Successful top-level tasks over all history, without loading their bodies. */
+  @lazy get finishedTaskCount(): number | typeof LOADING {
+    // A pre-upgrade stub cannot distinguish tasks from phases until its shape reloads.
+    if (this.collections.someIssue((stub) => stub.type === undefined) !== false) return LOADING
+    return this.collections.countStubs('finished-tasks', (stub) => {
+      if (stub.stage !== 'done' || stub.deletedAt != null || stub.parentId != null) return false
+      if (stub.isDraftVessel || stub.type === 'phase' || stub.type === 'milestone') return false
+      const reason = canonicalIssueCloseReason(stub.closedReason)
+      return reason === null || reason === 'done'
+    })
   }
 
   /** TRACKED: undeleted issues the device holds whole; a lower bound of the count above. */
@@ -1011,7 +1034,7 @@ export class MobxPool {
   /** Attach the transaction log (POD-5431); one per pool, before any change.
    * `ownsSessions`: the transaction log paints
    * session rows, so the spawn placeholders are read from it too. */
-  attachTransactions(transactions: PoolMutator, ownsSessions = true): void {
+  @action attachTransactions(transactions: PoolMutator, ownsSessions = true): void {
     if (this.transactions !== null) {
       throw new WriteContractError('the pool already has a transaction log')
     }
@@ -1355,6 +1378,7 @@ function pickStub(id: string, row: Readonly<Record<string, unknown>>): IssueStub
     id,
     repoId: row['repoId'] as string | null | undefined,
     seq: row['seq'] as number | undefined,
+    type: row['type'] as string | undefined,
     stage: row['stage'] as string | undefined,
     closedReason: row['closedReason'] as string | null | undefined,
     archived: row['archived'] as boolean | undefined,

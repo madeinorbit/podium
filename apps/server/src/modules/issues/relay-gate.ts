@@ -1,7 +1,7 @@
-import { createLogger, describeError } from '@podium/logger'
-import type { MachineId, SessionId } from '@podium/model'
+import { createLogger } from '@podium/logger'
+import type { MachineId, SessionId, WorkspaceId } from '@podium/model'
 import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
-import { TRPCError } from '@trpc/server'
+import { CLIENT_ERROR_DIAGNOSTICS, failureForClient } from '../../client-error-diagnostics'
 import type { Capability } from '../../issue-authz'
 
 const log = createLogger('server:issues')
@@ -227,7 +227,13 @@ export interface AgentRelayGateDeps {
   ): Promise<unknown>
   /** Check this authenticated sender against the same session snapshot used
    * to derive authority. Missing or foreign sessions must mint no capability. */
-  capabilityForSession(sessionId: SessionId, machineId: MachineId): Capability | Promise<Capability>
+  capabilityForSession(
+    sessionId: SessionId,
+    machineId: MachineId,
+    /** The sending socket's bound workspace (POD-7558): the capability is
+     *  stamped with it, and refused if it is not this store's. */
+    boundWorkspace?: WorkspaceId,
+  ): Capability | Promise<Capability>
   toMachine(machineId: MachineId, msg: ControlMessage): void
   /**
    * After a successful agentRelayResult is on the wire. Used to arm self-stop
@@ -238,6 +244,9 @@ export interface AgentRelayGateDeps {
     msg: Extract<DaemonMessage, { type: 'agentRelayRequest' }>,
     result: unknown,
   ): void
+  /** Whether an unexpected failure's reply carries its cause chain
+   *  ({@link CLIENT_ERROR_DIAGNOSTICS}, the default). */
+  diagnostics?: boolean
 }
 
 /**
@@ -263,6 +272,8 @@ export class AgentRelayGate {
   async run(
     machineId: MachineId,
     msg: Extract<DaemonMessage, { type: 'agentRelayRequest' }>,
+    /** The workspace the sending daemon's socket was bound to (POD-7558). */
+    boundWorkspace?: WorkspaceId,
   ): Promise<void> {
     const reply = (r: { ok: boolean; result?: unknown; error?: string }): void =>
       this.deps.toMachine(machineId, { type: 'agentRelayResult', requestId: msg.requestId, ...r })
@@ -299,7 +310,7 @@ export class AgentRelayGate {
           ? bindEnvelopeContext(msg.input, msg.sessionId, machineId)
           : bindRelayContext(msg.router, msg.proc, msg.input, msg.sessionId, machineId)
       const result = this.deps.dispatch(
-        await this.deps.capabilityForSession(msg.sessionId, machineId),
+        await this.deps.capabilityForSession(msg.sessionId, machineId, boundWorkspace),
         msg.outsideScope,
         msg.router,
         msg.proc,
@@ -320,22 +331,20 @@ export class AgentRelayGate {
       // failing `podium lock` calls was invisible here (POD-3802 §2). `err`
       // rather than its message, because the logger walks `err.cause` and the
       // cause is where a store refusal lives.
+      // Expected refusals already carry their public message. Diagnostic class
+      // names and causes must not rewrite that contract. An unexpected failure
+      // answers with a generic sentence and the reference this line logs it
+      // under (POD-7617): its own message can be a store wrapper's SQL. Where
+      // diagnostics go to clients the chain follows the sentence (POD-7615).
+      const answer = failureForClient(err, this.deps.diagnostics ?? CLIENT_ERROR_DIAGNOSTICS)
       log.warn('agent command failed', {
         router: msg.router,
         proc: msg.proc,
         sessionId: msg.sessionId,
+        ...(answer.reference === undefined ? {} : { reference: answer.reference }),
         err,
       })
-      // Expected refusals already carry their public message. Diagnostic class
-      // names and causes must not rewrite that contract. Unexpected failures
-      // still include the cause that explains an opaque database wrapper.
-      reply({
-        ok: false,
-        error:
-          err instanceof TRPCError && err.code !== 'INTERNAL_SERVER_ERROR'
-            ? err.message
-            : describeError(err),
-      })
+      reply({ ok: false, error: answer.text })
     }
   }
 }

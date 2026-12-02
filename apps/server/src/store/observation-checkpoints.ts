@@ -2,10 +2,12 @@
 import { createLogger } from '@podium/logger'
 import type { SessionId } from '@podium/model'
 import { ObservationProvider, SessionObservationCheckpointV1 } from '@podium/protocol'
-import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, eq, isNotNull, isNull, type SQL, sql } from 'drizzle-orm'
 import type { sessionObservationCheckpoints } from '../migrations/schema'
 import { captureWrite } from '../sync/capture-pg'
+import { dialectOf } from './executor/dialect-prepared'
 import type {
+  StoreDrizzle,
   StoreTables,
   TransactionRunner,
   WorkspaceDb,
@@ -57,6 +59,18 @@ function sameFactsAcrossReattachment(
     JSON.stringify(previousStable) === JSON.stringify(nextStable)
   )
 }
+
+/** The checkpoint fields a durable session record reads (POD-7575). */
+export type CheckpointRecordFacts = Pick<
+  SessionObservationCheckpointV1,
+  'turnState' | 'providerAt' | 'providerSessionId'
+>
+const CheckpointRecordFacts = SessionObservationCheckpointV1.pick({
+  schemaVersion: true,
+  turnState: true,
+  providerAt: true,
+  providerSessionId: true,
+})
 
 export type ObservationRebindResult =
   | {
@@ -162,11 +176,88 @@ const checkpointedLeasesOfIds = preparedFamily((db, t, size: number) =>
     .prepare(),
 )
 
+/**
+ * WHAT A SESSION RECORD READS OF ITS CHECKPOINT (POD-7575), and nothing else:
+ * the schema version, the turn state, the provider time and the provider thread
+ * id (`applyObservationCheckpointTo`), as one small JSON object built by the
+ * database. The checkpoint's cursors, fence and accepted transition ids (about
+ * 11 KB on a live install) stay in the database: a browser's session-list
+ * rebuild read and parsed every one of them, 1-2.5 s per rebuild on dev.56. An
+ * unreadable checkpoint reads as NULL, as `mapRow` reads it as none.
+ */
+const CHECKPOINT_RECORD_KEYS = ['schemaVersion', 'turnState', 'providerAt', 'providerSessionId']
+function checkpointRecordFacts(db: StoreDrizzle, checkpoint: SQL): SQL<string | null> {
+  if (dialectOf(db) === 'pg') {
+    // ONE PARSE. Each `->` on a `json` value parses the whole text again, so four
+    // of them cost more database time than the bytes they saved (the bench,
+    // POD-7575). `json_to_record` parses it once and keeps each field as `json`;
+    // `json_typeof` reads only the first token.
+    const columns = sql.raw(CHECKPOINT_RECORD_KEYS.map((key) => `"${key}" json`).join(', '))
+    const fields = sql.raw(CHECKPOINT_RECORD_KEYS.map((key) => `'${key}', r."${key}"`).join(', '))
+    return sql<
+      string | null
+    >`CASE WHEN json_typeof(${checkpoint}) = 'object' THEN (SELECT json_build_object(${fields})::text FROM json_to_record(${checkpoint}) AS r(${columns})) END`
+  }
+  // SQLite caches recently parsed JSON (3.45+), so the extracts share one parse.
+  const fields = sql.join(
+    CHECKPOINT_RECORD_KEYS.map(
+      (key) => sql`${sql.raw(`'${key}'`)}, json_extract(${checkpoint}, ${sql.raw(`'$.${key}'`)})`,
+    ),
+    sql`, `,
+  )
+  return sql<string | null>`CASE WHEN json_valid(${checkpoint}) THEN json_object(${fields}) END`
+}
+
+/** {@link checkpointRecordFacts} of a known set of sessions; tombstones and rows
+ *  without a checkpoint excluded, as {@link checkpointedLeasesOfIds}. */
+const checkpointRecordFactsOfIds = preparedFamily((db, t, size: number) =>
+  db
+    .select({
+      sessionId: t.sessionObservationCheckpoints.sessionId,
+      facts: checkpointRecordFacts(db, sql`${t.sessionObservationCheckpoints.checkpointJson}`),
+    })
+    .from(t.sessionObservationCheckpoints)
+    .innerJoin(
+      t.sessions,
+      and(
+        sameWorkspace(t.sessions, t.sessionObservationCheckpoints),
+        eq(t.sessions.id, t.sessionObservationCheckpoints.sessionId),
+      ),
+    )
+    .where(
+      inWorkspace(
+        t.sessionObservationCheckpoints,
+        inListOf(t.sessionObservationCheckpoints.sessionId, size),
+        isNull(t.sessions.deletedAt),
+        isNotNull(t.sessionObservationCheckpoints.checkpointJson),
+      ),
+    )
+    .prepare(),
+)
+
 /** The leases of a known set of sessions, checkpoint or not (POD-7036): the
  *  host sample's terminal-proof pass reads every candidate's at once. */
 const leasesOfIds = preparedFamily((db, t, size: number) =>
   db
     .select(LEASE_COLUMNS(t))
+    .from(t.sessionObservationCheckpoints)
+    .where(
+      inWorkspace(
+        t.sessionObservationCheckpoints,
+        inListOf(t.sessionObservationCheckpoints.sessionId, size),
+      ),
+    )
+    .prepare(),
+)
+
+/** A set of sessions' lease identities, without the checkpoint (POD-7574). */
+const leaseIdentitiesOfIds = preparedFamily((db, t, size: number) =>
+  db
+    .select({
+      sessionId: t.sessionObservationCheckpoints.sessionId,
+      provider: t.sessionObservationCheckpoints.provider,
+      providerSessionId: t.sessionObservationCheckpoints.providerSessionId,
+    })
     .from(t.sessionObservationCheckpoints)
     .where(
       inWorkspace(
@@ -248,6 +339,43 @@ const advanceLeaseGeneration = prepared((db, t) =>
           t.sessionObservationCheckpoints.provider,
           param(t.sessionObservationCheckpoints.provider, 'provider'),
         ),
+      ),
+    )
+    .prepare(),
+)
+
+/**
+ * {@link advanceLeaseGeneration} for a set of one provider's leases that keep
+ * their provider identity (POD-7574): the COALESCE there changes nothing for them.
+ */
+const advanceLeaseGenerationsOfIds = preparedFamily((db, t, size: number) =>
+  db
+    .update(t.sessionObservationCheckpoints)
+    .set({
+      observationGeneration: sql`${t.sessionObservationCheckpoints.observationGeneration} + 1`,
+      updatedAt: P('updatedAt'),
+    })
+    .where(
+      inWorkspace(
+        t.sessionObservationCheckpoints,
+        eq(
+          t.sessionObservationCheckpoints.provider,
+          param(t.sessionObservationCheckpoints.provider, 'provider'),
+        ),
+        inListOf(t.sessionObservationCheckpoints.sessionId, size),
+      ),
+    )
+    .prepare(),
+)
+
+/** The consumed terminal candidates of a set of sessions, removed together (POD-7574). */
+const deleteTerminalCandidatesOfIds = preparedFamily((db, t, size: number) =>
+  db
+    .delete(t.sessionTerminalCandidates)
+    .where(
+      inWorkspace(
+        t.sessionTerminalCandidates,
+        inListOf(t.sessionTerminalCandidates.sessionId, size),
       ),
     )
     .prepare(),
@@ -589,6 +717,43 @@ export class ObservationCheckpointsRepository {
     return checkpoints
   }
 
+  /**
+   * {@link checkpointsOf} narrowed to what a durable session record reads
+   * (POD-7575): the turn state, provider time and provider thread id, built
+   * by the database, so a listing reads a few hundred bytes per session, not
+   * the whole checkpoint. One statement per 500 ids. Quarantined like the
+   * full read: an unreadable value is logged and the session has none.
+   */
+  async recordFactsOf(
+    sessionIds: readonly SessionId[],
+  ): Promise<Map<SessionId, CheckpointRecordFacts>> {
+    const facts = new Map<SessionId, CheckpointRecordFacts>()
+    for (let at = 0; at < sessionIds.length; at += 500) {
+      const chunk = sessionIds.slice(at, at + 500)
+      const size = inListSize(chunk.length)
+      for (const row of await checkpointRecordFactsOfIds(this.db, size).all(
+        inListValues(chunk, size),
+      )) {
+        if (row.facts == null) continue
+        try {
+          const parsed = CheckpointRecordFacts.safeParse(JSON.parse(row.facts))
+          if (!parsed.success) throw new Error(parsed.error.message)
+          facts.set(row.sessionId, {
+            turnState: parsed.data.turnState,
+            providerAt: parsed.data.providerAt,
+            providerSessionId: parsed.data.providerSessionId,
+          })
+        } catch (err) {
+          log.warn('ignoring a corrupt observation checkpoint', {
+            err,
+            sessionId: String(row.sessionId),
+          })
+        }
+      }
+    }
+    return facts
+  }
+
   async get(sessionId: SessionId): Promise<ObservationLeaseRecord | null> {
     return await this.read(sessionId)
   }
@@ -646,6 +811,97 @@ export class ObservationCheckpointsRepository {
       }
       return lease
     })
+  }
+
+  /**
+   * {@link advanceGeneration} for a set of sessions, in one transaction and a
+   * fixed number of statements per 500 sessions (POD-7574): a daemon attach
+   * fences every survivor it probes, thousands on a machine with that many
+   * exited sessions, and one transaction each was a commit and five statements
+   * each. Same result per session: a missing lease is opened, the generation
+   * advances, a provider id fills in only where none is stored, and a consumed
+   * proof is cancelled.
+   *
+   * A lease another provider holds is where `advanceGeneration` throws. Here it
+   * fails alone (POD-7574 review F5): that session is left untouched and is
+   * ABSENT from the result, and the rest are fenced. The caller decides.
+   */
+  async advanceGenerations(
+    entries: readonly {
+      sessionId: SessionId
+      provider: ObservationLeaseRecord['provider']
+      /** UNBRANDED BY DECISION: a provider/harness-native session id, not a Podium SessionId. */
+      providerSessionId: string | null
+    }[],
+  ): Promise<Map<SessionId, ObservationLeaseRecord>> {
+    const wanted = new Map(entries.map((entry) => [entry.sessionId, entry]))
+    if (wanted.size === 0) return new Map()
+    return await this.createOrJoinTransaction(async () => {
+      const updatedAt = new Date().toISOString()
+      const before = await this.leaseRowsOf([...wanted.keys()])
+      // Another provider's lease is not touched at all, its proof included.
+      for (const [sessionId, row] of before) {
+        if (row.provider !== wanted.get(sessionId)?.provider) wanted.delete(sessionId)
+      }
+      if (wanted.size === 0) return new Map()
+      const ids = [...wanted.keys()]
+      // Grouped by provider for the set update; a lease that is missing, or that
+      // takes the provider id it lacks, goes through the one-row statements.
+      const byProvider = new Map<ObservationLeaseRecord['provider'], SessionId[]>()
+      for (const entry of wanted.values()) {
+        const row = before.get(entry.sessionId)
+        if (!row || (row.providerSessionId === null && entry.providerSessionId !== null)) {
+          if (!row) await openLease(this.db).run({ ...entry, updatedAt })
+          await advanceLeaseGeneration(this.db).run({ ...entry, updatedAt })
+          continue
+        }
+        const group = byProvider.get(entry.provider) ?? []
+        group.push(entry.sessionId)
+        byProvider.set(entry.provider, group)
+      }
+      for (const [provider, group] of byProvider) {
+        for (let at = 0; at < group.length; at += 500) {
+          const chunk = group.slice(at, at + 500)
+          const size = inListSize(chunk.length)
+          await advanceLeaseGenerationsOfIds(this.db, size).run(
+            inListValues(chunk, size, 'in', { provider, updatedAt }),
+          )
+        }
+      }
+      // A spent proof does not survive its observer's life (see advanceGeneration).
+      const consumed = [...(await this.terminalCandidatesOf(ids))]
+        .filter(([, candidate]) => candidate.consumedAt)
+        .map(([sessionId]) => sessionId)
+      for (let at = 0; at < consumed.length; at += 500) {
+        const chunk = consumed.slice(at, at + 500)
+        const size = inListSize(chunk.length)
+        await deleteTerminalCandidatesOfIds(this.db, size).run(inListValues(chunk, size))
+      }
+      const leases = await this.leasesOf(ids)
+      // A lease another provider opened meanwhile (Postgres, READ COMMITTED).
+      for (const entry of wanted.values()) {
+        if (leases.get(entry.sessionId)?.provider !== entry.provider) leases.delete(entry.sessionId)
+      }
+      return leases
+    })
+  }
+
+  /** The raw lease rows of a set of sessions, unparsed: what the fence decides on. */
+  private async leaseRowsOf(
+    sessionIds: readonly SessionId[],
+  ): Promise<Map<SessionId, { provider: string; providerSessionId: string | null }>> {
+    const rows = new Map<SessionId, { provider: string; providerSessionId: string | null }>()
+    for (let at = 0; at < sessionIds.length; at += 500) {
+      const chunk = sessionIds.slice(at, at + 500)
+      const size = inListSize(chunk.length)
+      for (const row of await leaseIdentitiesOfIds(this.db, size).all(inListValues(chunk, size))) {
+        rows.set(row.sessionId as SessionId, {
+          provider: row.provider,
+          providerSessionId: row.providerSessionId,
+        })
+      }
+    }
+    return rows
   }
 
   /**

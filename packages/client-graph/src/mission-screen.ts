@@ -175,6 +175,22 @@ export class MissionScreen {
   @action setArchivedOpen(open: boolean): void {
     this.archivedOpen = open
   }
+  /**
+   * POD-7580 — the server refused the deck's tree (POD-7595). The deck never
+   * gets ready without it; the screen says it is not available instead of
+   * loading, and `retry` asks again.
+   */
+  @lazy get unavailable(): boolean {
+    return this.deck.treeUnavailable
+  }
+  /** POD-7580 — the open archive's instance was refused: the archive says it is not available. */
+  @lazy get archiveUnavailable(): boolean {
+    return this.archivedOpen && this.reader.archiveUnavailable(this.rootId)
+  }
+  /** Ask again for what the server refused (a view's "Try again", POD-7595). */
+  retry(): void {
+    this.pool.collections.retry()
+  }
 
   // The deck
   @lazy get refreshing(): boolean {
@@ -238,12 +254,14 @@ export class MissionScreen {
         const reads = [
           deck.topology,
           deck.progress,
-          deck.archivedCount,
           deck.headerReady,
           this.reader.issue(this.rootId),
           settled(() => deck.rowIds()),
           this.folds,
-          this.rootBodyHeld ? true : LOADING,
+          // A body the server refused (POD-7595) will not load by itself: the
+          // deck draws without it and says it is not available (POD-7580).
+          this.rootModel.descriptionUnavailable ? null : this.rootModel.description,
+          this.rootModel.activityNotesUnavailable ? null : this.rootModel.activityNotes,
         ]
         return !reads.includes(LOADING)
       }) === true
@@ -386,25 +404,9 @@ export class MissionScreen {
   @lazy get rootLeadSessionId(): string | undefined {
     return this.rootRow?.crewIds[0]
   }
-  /**
-   * The header reads the root's description and panel state line, the
-   * issue's body part (POD-7084): the deck asks for them when it opens and
-   * is ready once they are held (POD-7088). Only the root's, never a member's.
-   */
-  @lazy private get rootBodyHeld(): boolean {
-    const held = (collection: string) =>
-      this.pool.collections.held({ collection, args: { issueId: this.rootId }, part: 'main' })
-    const description = held('issueDescription.ofIssue'),
-      state = held('issuePanelState.ofIssue')
-    return description && state
-  }
   /** The root's bodies (POD-6921) come from its pool model, which reads their records. */
   private get rootModel() {
     return this.pool.issueObject(this.rootId)
-  }
-  @lazy get rootAuthoredBrief(): string {
-    const root = this.rootModel
-    return root.description.trim() || root.activityNotes?.trim() || ''
   }
   @lazy get rootFinished(): boolean {
     return isFinished(this.rootIssue)
@@ -428,18 +430,22 @@ export class MissionScreen {
     if (settled(() => this.root.visible) !== false) return progress
     // A phone can open a hidden root by id. The visible-root meter's fallback
     // must not count it as a unit; accepted formal children still count.
-    const stack = [...this.pool.graph.many('issue', this.rootId, 'children')]
+    // Behind deck.progress, so behind the root's tree: the children relation
+    // answers from it (POD-7580).
+    const childIds = (id: string) =>
+      requireLoaded(this.reader.facts(id).children.members).map((child) => child.id)
+    const stack = childIds(this.rootId)
     const seen = new Set<string>([this.rootId])
     while (stack.length) {
       const id = stack.pop()!
       if (seen.has(id)) continue
       seen.add(id)
-      const child = requireLoaded(omitGone(this.pool.row('issueBoardRow', id))) as
-        | IssueNavigationModel
-        | undefined
+      // The issue's own row (its stage and close), not the board's: the board
+      // source is not attached on every device, and its row never loads there.
+      const child = requireLoaded(this.reader.catalogIssue(id))
       if (!child || !this.reader.facts(child.id).visible) continue
       if (child.stage !== 'proposed' && !issueAbandoned(child)) return progress
-      stack.push(...this.pool.graph.many('issue', id, 'children'))
+      stack.push(...childIds(id))
     }
     return { total: 0, done: 0, working: 0, waiting: 0, todo: 0 }
   }
@@ -455,8 +461,16 @@ export class MissionScreen {
   @lazy get waitingCount(): number {
     return this.rootRow?.waitingAgentCount ?? 0
   }
-  @lazy get archivedCount(): number {
-    return requireLoaded(this.deck.archivedCount)
+  /**
+   * The archived sessions of the drawn rows, counted once the archive is
+   * open; undefined while it is closed. Counting them needs every row's
+   * history, which only an open archive holds (POD-7580), so a closed deck
+   * never downloads it; there is no count without it.
+   */
+  @lazy get archivedCount(): number | undefined | typeof LOADING {
+    // LOADING while the open archive loads, and while the server refuses it
+    // (`archiveUnavailable` says which): never a throw out of the section.
+    return this.archivedOpen ? settled(() => this.deck.archivedCount) : undefined
   }
   @lazy({ equals: compareStructural }) get note() {
     return this.deck.note
@@ -486,17 +500,21 @@ export class MissionScreen {
   @lazy get conversationMoved(): boolean {
     return (
       this.continuation?.kind === 'spinoff' &&
-      this.pool.graph.size('issue', this.rootId, 'children') === 0
+      requireLoaded(this.root.children.members).length === 0
     )
   }
   /** What this task wrote down before its conversation moved. */
-  @lazy get rootFindings(): string {
-    return this.rootModel.activityNotes?.trim() ?? ''
+  @lazy get rootFindings(): string | typeof LOADING {
+    const notes = this.rootModel.activityNotes
+    return notes === LOADING ? LOADING : (notes?.trim() ?? '')
   }
   /** Proposals this task filed as their own issues, in the deck's proposal rows. */
   @lazy({ equals: compareShallow }) get spinOffProposalIds(): readonly string[] {
-    return [...this.pool.graph.many('issue', this.rootId, 'spinOffs')]
-      .filter((id) => this.pool.graph.one('issue', id, 'discoveredFrom') === this.rootId)
+    // The root's spin-offs through their holding read (the edges into it,
+    // issueDep.toIssue), each one's origin through its lookup (POD-7580).
+    return requireLoaded(this.root.spinOffs.members)
+      .map((issue) => issue.id)
+      .filter((id) => requireLoaded(this.reader.originOf(id)) === this.rootId)
       .filter((id) => settled(() => this.full.task(id).proposed) === true)
       .sort()
   }

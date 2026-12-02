@@ -411,6 +411,43 @@ describe('Claude context mode and lifecycle strategies', () => {
       reason: { code: 'unverified-request-iterations' },
     })
   })
+  it('reads a ledger of one message iteration that restates the request as that request', () => {
+    const bound = bind('headless')
+    const usage = fixtures.storeAssistant.message.usage as Record<string, unknown>
+    const single = {
+      ...fixtures.storeAssistant,
+      message: {
+        ...fixtures.storeAssistant.message,
+        usage: {
+          ...usage,
+          iterations: [
+            {
+              type: 'message',
+              input_tokens: usage.input_tokens,
+              cache_read_input_tokens: usage.cache_read_input_tokens,
+              cache_creation_input_tokens: usage.cache_creation_input_tokens,
+              output_tokens: usage.output_tokens,
+            },
+          ],
+        },
+      },
+    }
+    expect(bound.session.observe(single, envelope())?.context.status).toBe('available')
+    const mismatched = {
+      ...single,
+      message: {
+        ...single.message,
+        usage: {
+          ...single.message.usage,
+          iterations: [{ type: 'message', input_tokens: 1, cache_read_input_tokens: 0 }],
+        },
+      },
+    }
+    expect(bound.session.observe(mismatched, envelope(2))?.context).toMatchObject({
+      status: 'unavailable',
+      reason: { code: 'unverified-request-iterations' },
+    })
+  })
   it('settles timeout/cancellation and ignores a disposed binding', async () => {
     const bound = bind('claude-sdk', { request: async () => new Promise(() => {}) })
     bound.session.observe({ type: 'unrelated' }, envelope())

@@ -207,6 +207,29 @@ export const SUBMIT_HOOK_LINK_WINDOW_MS = 1_000
 const LATER_PROMPT_LIMIT = 4
 const PROOF_WATCH_MS = 30 * 60_000
 
+/**
+ * THE TURN-END RECONCILE READS BACK ONLY TO WHAT IT ALREADY COVERED (POD-7429).
+ *
+ * The reconcile exists to pick up the turn's last records that the live tail
+ * had not delivered when the turn ended (Grok writes its chat history after the
+ * close). It used to read the newest 2,000 history items and emit every one
+ * this driver had not emitted itself. After a resume the driver holds only the
+ * reset's window, so every older item counted as missing: 1,788 historical
+ * items went out as live items after one first turn, and the server froze for
+ * 33 s folding them (POD-7414 finding 1).
+ *
+ * It now pages back from the newest item, {@link RECONCILE_PAGE} at a time,
+ * until it reaches the driver's covered item ({@link TranscriptCoverage}), and
+ * emits only what follows it. Without a proven covered item (a resume before
+ * its first reset, a store that rotated under the driver) it is a bounded
+ * catch-up: at most {@link RECONCILE_CATCH_UP_LIMIT} of the newest items.
+ * Either way it emits {@link RECONCILE_SLICE} items at a time and yields the
+ * event loop between slices.
+ */
+const RECONCILE_PAGE = 64
+export const RECONCILE_CATCH_UP_LIMIT = 512
+const RECONCILE_SLICE = 32
+
 // ---------------------------------------------------------------------------
 // The host port — TerminalHostPorts in ./host-ports.ts (POD-4785)
 // ---------------------------------------------------------------------------
@@ -253,6 +276,26 @@ type TranscriptPosition =
   | { kind: 'unknown' }
   | { kind: 'empty' }
   | { kind: 'at'; fileId: string; offset: number; sub: number }
+
+/**
+ * How much of the harness's transcript this driver has put on its stream
+ * (POD-7429): the turn-end reconcile's starting point.
+ *
+ * `through` names the newest item of the last reset, delta or reconcile, by the
+ * identity {@link DriverSession.transcriptVersions} keys. The server's buffer
+ * holds that reset and everything streamed after it, so an item at or before
+ * the covered one is either already there or older than the reset, which the
+ * server's buffer does not hold by design. `start` is an empty store (a fresh
+ * launch, an empty reset): every item is new. `unknown` is a resume or adopt
+ * before its first reset, where nothing proves what the server holds.
+ *
+ * From `unknown`, only a reset or a finished catch-up places it (a delta alone
+ * proves nothing older); deltas and reconciles then move it forward.
+ */
+type TranscriptCoverage =
+  | { kind: 'unknown' }
+  | { kind: 'start' }
+  | { kind: 'through'; identity: string }
 
 /**
  * One open accept watch: the prompt text it credits, how to tell it, and where
@@ -368,6 +411,13 @@ interface DriverSession {
   /** The furthest transcript position a delta has shown; each watch copies it
    *  when armed. See {@link TranscriptPosition}. */
   transcriptPosition: TranscriptPosition
+  /** What the stream already carries: the reconcile's start. */
+  transcriptCoverage: TranscriptCoverage
+  /** Bumped by every reset, so a reconcile that read across one stands down. */
+  transcriptResets: number
+  /** The turn-end reconcile in flight, and whether a later turn end asked again. */
+  reconciling?: Promise<void>
+  reconcileAgain?: { observerGeneration: number; bindingVersion: number }
   /**
    * USER turns in the harness's own transcript — the submit-verify baseline, and
    * the one number a receipt's `transcript-echo` proof rests on.
@@ -1117,7 +1167,7 @@ export function createTerminalRuntime(
     provenance: ObservationProvenance,
   ): void {
     for (const item of items) {
-      const identity = item.cursor ?? item.id
+      const identity = transcriptIdentity(item)
       const version = JSON.stringify(item)
       if (session.transcriptVersions.get(identity) === version) continue
       session.transcriptVersions.set(identity, version)
@@ -1248,8 +1298,13 @@ export function createTerminalRuntime(
         if (msg.reset) {
           session.transcriptVersions.clear()
           for (const item of shown) {
-            session.transcriptVersions.set(item.cursor ?? item.id, JSON.stringify(item))
+            session.transcriptVersions.set(transcriptIdentity(item), JSON.stringify(item))
           }
+          session.transcriptResets += 1
+          const newest = shown.at(-1)
+          session.transcriptCoverage = newest
+            ? { kind: 'through', identity: transcriptIdentity(newest) }
+            : { kind: 'start' }
           emit(
             session,
             {
@@ -1262,6 +1317,7 @@ export function createTerminalRuntime(
           )
         } else {
           emitTranscriptItems(session, shown, 'live')
+          coverThrough(session, shown)
         }
         return
       }
@@ -1690,38 +1746,113 @@ export function createTerminalRuntime(
     }
   }
 
-  async function reconcileTranscript(
+  /** One reconcile per session at a time; a turn end during one runs it again. */
+  function reconcileTranscript(
+    session: DriverSession,
+    fence: { observerGeneration: number; bindingVersion: number },
+  ): Promise<void> {
+    if (session.reconciling) {
+      session.reconcileAgain = fence
+      return session.reconciling
+    }
+    const run = (async () => {
+      let next: typeof fence | undefined = fence
+      while (next) {
+        session.reconcileAgain = undefined
+        await reconcileOnce(session, next)
+        next = session.reconcileAgain
+      }
+    })().finally(() => {
+      session.reconciling = undefined
+    })
+    session.reconciling = run
+    return run
+  }
+
+  /** See {@link RECONCILE_PAGE}: read back to the covered item, emit what follows. */
+  async function reconcileOnce(
     session: DriverSession,
     fence: { observerGeneration: number; bindingVersion: number },
   ): Promise<void> {
     const registration = registrations.get(session.sessionId)
     if (!registration) return
+    const resets = session.transcriptResets
+    const current = () =>
+      sessions.get(session.sessionId) === session &&
+      !session.disposed &&
+      session.observerGeneration === fence.observerGeneration &&
+      session.bindingVersion === fence.bindingVersion &&
+      // A reset re-seeded the server's buffer; this read predates it.
+      session.transcriptResets === resets
     try {
-      const items = (
-        await host.readHistory(
+      const coverage = session.transcriptCoverage
+      const covered = coverage.kind === 'through' ? coverage.identity : undefined
+      // Newest last, in store order.
+      let read: TranscriptItem[] = []
+      let from: RuntimeHistoryPage['head']
+      let found = -1
+      for (;;) {
+        const page = await host.readHistory(
           {
             sessionId: session.sessionId,
             agentKind: session.agentKind,
             cwd: registration.cwd,
             ...(session.resume ? { resume: session.resume } : {}),
           },
-          { limit: 2000 },
+          { limit: RECONCILE_PAGE, ...(from ? { from } : {}) },
         )
-      ).items
-      if (
-        sessions.get(session.sessionId) !== session ||
-        session.disposed ||
-        session.observerGeneration !== fence.observerGeneration ||
-        session.bindingVersion !== fence.bindingVersion
-      )
-        return
-      emitTranscriptItems(session, items, 'live')
+        if (!current()) return
+        read = [...page.items, ...read]
+        if (covered !== undefined) {
+          let at = page.items.length - 1
+          while (at >= 0 && transcriptIdentity(page.items[at]!) !== covered) at--
+          if (at >= 0) {
+            found = at
+            break
+          }
+        }
+        if (!page.hasMore || !page.head || read.length >= RECONCILE_CATCH_UP_LIMIT) break
+        from = page.head
+      }
+      const missing =
+        found >= 0
+          ? read.filter(
+              (item, index) =>
+                index > found ||
+                // A record this driver streamed and the store has since
+                // rewritten. Unknown items before the covered one are history
+                // older than the reset, which the stream never carries.
+                (session.transcriptVersions.has(transcriptIdentity(item)) &&
+                  session.transcriptVersions.get(transcriptIdentity(item)) !==
+                    JSON.stringify(item)),
+            )
+          : // No proven covered item: a bounded catch-up of the newest items.
+            read.slice(-RECONCILE_CATCH_UP_LIMIT)
+      for (let start = 0; start < missing.length; start += RECONCILE_SLICE) {
+        if (start > 0) {
+          await new Promise<void>((resolve) => host.setTimer(resolve, 0))
+          if (!current()) return
+        }
+        emitTranscriptItems(session, missing.slice(start, start + RECONCILE_SLICE), 'live')
+      }
+      // The stream now carries the store's newest item, whatever was missing.
+      // A delta that moved coverage during the read is newer still: keep it.
+      const newest = read.at(-1)
+      if (newest && session.transcriptCoverage === coverage)
+        session.transcriptCoverage = { kind: 'through', identity: transcriptIdentity(newest) }
     } catch (error) {
       log.warn('terminal transcript completion reconcile failed', {
         err: error,
         sessionId: session.sessionId,
       })
     }
+  }
+
+  /** A non-reset delta extends what the stream carries, once a reset placed it. */
+  function coverThrough(session: DriverSession, shown: readonly TranscriptItem[]): void {
+    const newest = shown.at(-1)
+    if (!newest || session.transcriptCoverage.kind === 'unknown') return
+    session.transcriptCoverage = { kind: 'through', identity: transcriptIdentity(newest) }
   }
 
   // -- the native submit link ----------------------------------------------
@@ -2490,6 +2621,10 @@ export function createTerminalRuntime(
       // has not seen; it starts `unknown` until a delta places it.
       transcriptPosition:
         registration.resume || registration.rebind ? { kind: 'unknown' } : { kind: 'empty' },
+      // The same rule for what the stream carries: a fresh store holds nothing.
+      transcriptCoverage:
+        registration.resume || registration.rebind ? { kind: 'unknown' } : { kind: 'start' },
+      transcriptResets: 0,
       userTurns: 0,
       alive: true,
       // STARTS FALSE EVEN ON AN ADOPT. The `bind` frame is what says the CLI is
@@ -3504,6 +3639,11 @@ const capabilityCache = new WeakMap<TerminalHarnessProfile, DriverCapabilities>(
  * whose cursor does not decode cannot be placed: it ends `empty` (the store
  * is no longer known to be empty) and leaves a known position as it was.
  */
+/** The identity {@link DriverSession.transcriptVersions} keys an item by. */
+function transcriptIdentity(item: TranscriptItem): string {
+  return item.cursor ?? item.id
+}
+
 function advancePosition(
   from: TranscriptPosition,
   items: readonly TranscriptItem[],

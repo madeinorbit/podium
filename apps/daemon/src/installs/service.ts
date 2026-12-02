@@ -219,6 +219,8 @@ export class HarnessInstalls {
           ? null
           : false
       const result = await (this.options.install ?? requestManagedInstall)(harness, own, {
+        platform: snapshot.inventory.os,
+        arch: snapshot.inventory.arch,
         harnessesDir,
         commandEnv: snapshot.commandEnvironment.env,
         requestedBy: 'person',

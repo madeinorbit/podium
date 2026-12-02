@@ -19,6 +19,7 @@ import { Circle, LayoutGrid, SquarePlus, SquareTerminal } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
 import type React from 'react'
 import { type JSX, useMemo, useState } from 'react'
+import { MachinePresenceDot } from '@/components/machine-presence'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -37,13 +38,13 @@ import {
   useOpenArtifactsTab,
 } from '@/features/files/artifacts-tab'
 import { FileTypeIcon } from '@/features/files/file-icon'
+import { SetupAgentsMenuItem } from '@/features/setup-agents/setup-agents-menu-item'
 import { agentLabel, agentMachineStatus, CapabilityAgentItem } from '@/lib/agent-capability'
 import { agentIconFor } from '@/lib/agent-tone'
 import { useResolvedDescriptors } from '@/lib/harness-descriptors'
 import type { issueAgentDescriptors } from '@/lib/issue-agents'
 import { MENU_HEADER, MENU_HEADER_REF, MENU_HINT, MENU_SECTION } from '@/lib/menu-surface'
 import { headlessRuntimeDrivers, runtimeDriverLabel } from '@/lib/runtime-driver-options'
-import { SetupAgentsMenuItem } from '@/lib/setup-agents-menu-item'
 import { useFeature } from '@/lib/use-feature'
 import {
   useCommandLaunchActions,
@@ -423,7 +424,9 @@ function ArtifactsItem({
       >
         <LayoutGrid className={`${MENU_GLYPH} text-text-dim`} aria-hidden="true" />
         <span className="min-w-0 flex-1">Artifacts</span>
-        {count > 0 && <span className={`${MENU_HINT} tabular-nums`}>{count}</span>}
+        {count !== LOADING && count > 0 && (
+          <span className={`${MENU_HINT} tabular-nums`}>{count}</span>
+        )}
       </DropdownMenuItem>
     </>
   )
@@ -551,10 +554,7 @@ function MachineSubmenu({
   return (
     <DropdownMenuSub>
       <DropdownMenuSubTrigger>
-        <Circle
-          className={`${MACHINE_DOT} ${machine.online ? 'fill-success text-success' : 'text-text-faint'}`}
-          aria-hidden="true"
-        />
+        <MachinePresenceDot machine={machine} />
         <span className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap">
           {machine.name}
         </span>

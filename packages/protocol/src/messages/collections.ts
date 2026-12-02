@@ -14,7 +14,14 @@
  * gets a collection definition, never a field on this request.
  */
 
-import { ChangeSeqField, recordOf, SlimIssueProjection } from '@podium/model'
+import {
+  ChangeSeqField,
+  FETCH_MAX_INSTANCES,
+  FETCH_MAX_KEYS,
+  packInstances as packModelInstances,
+  recordOf,
+  SlimIssueProjection,
+} from '@podium/model'
 import { z } from 'zod'
 import { CertifiedRangeFields } from './feed'
 
@@ -36,7 +43,14 @@ export const SortKey = z.array(Scalar).nonempty()
 export type SortKey = z.infer<typeof SortKey>
 
 /** Most instances one request may name; a loader batches below it. */
-export const COLLECTION_FETCH_MAX_INSTANCES = 200
+export const COLLECTION_FETCH_MAX_INSTANCES = FETCH_MAX_INSTANCES
+
+/**
+ * POD-7602 — most keys the keyed instances of one request may name together.
+ * A keyed instance counts once against {@link COLLECTION_FETCH_MAX_INSTANCES}
+ * however many keys it names.
+ */
+export const COLLECTION_FETCH_MAX_KEYS = FETCH_MAX_KEYS
 
 /**
  * One instance: a declared collection with its arguments. `via` names the
@@ -52,14 +66,49 @@ export const CollectionInstance = z.object({
   part: z.enum(['stub', 'main']).optional(),
   via: z.string().min(1).optional(),
   after: SortKey.optional(),
+  /**
+   * POD-7602 — a keyed collection (one argument, tested for equality) for
+   * each of these values of its argument: one statement answers them all,
+   * with a marker per key, as if each were asked alone. `args` then leaves
+   * that argument out.
+   */
+  keys: z.array(z.string().min(1)).min(1).max(COLLECTION_FETCH_MAX_KEYS).optional(),
+  /**
+   * POD-7609 — the device holds the records of this collection's instance
+   * with the same arguments complete as of feed number `seq` (a deck's tree,
+   * asked with its archive). The two collections' rules must be the same. The
+   * server sends only the members changed after `seq`, and still answers what
+   * the instance comes with. The marker is the instance's own.
+   */
+  rowsHeld: z
+    .object({ collection: z.string().min(1), seq: z.number().int().nonnegative() })
+    .optional(),
 })
 export type CollectionInstance = z.infer<typeof CollectionInstance>
 
 /** The body of `POST /sync/collections`. */
 export const CollectionFetchRequest = z.object({
-  instances: z.array(CollectionInstance).min(1).max(COLLECTION_FETCH_MAX_INSTANCES),
+  instances: z
+    .array(CollectionInstance)
+    .min(1)
+    .max(COLLECTION_FETCH_MAX_INSTANCES)
+    .refine(
+      (instances) =>
+        instances.reduce((sum, instance) => sum + (instance.keys?.length ?? 0), 0) <=
+        COLLECTION_FETCH_MAX_KEYS,
+      { message: `at most ${COLLECTION_FETCH_MAX_KEYS} keys in one request` },
+    ),
 })
 export type CollectionFetchRequest = z.infer<typeof CollectionFetchRequest>
+
+/**
+ * POD-7602 — the instances as they go on the wire: those of one keyed
+ * collection (with the same holder) become one keyed instance; every other
+ * instance goes as it is (`@podium/model` `packInstances`).
+ */
+export function packInstances(instances: readonly CollectionInstance[]): CollectionInstance[] {
+  return packModelInstances(instances) as CollectionInstance[]
+}
 
 /** One step of the first download, in the order the policy loads it. */
 export const PolicyStep = z.object({
@@ -108,6 +157,12 @@ export const CompleteInstance = z.object({
   range: CollectionRange.optional(),
   /** A paged instance's first page: how many records the whole instance holds for this viewer. */
   total: z.number().int().nonnegative().optional(),
+  /**
+   * POD-7609 — the instance was asked naming held rows, and the answer left
+   * out the members the device holds unchanged: they are among its members.
+   * Absent, every member was sent.
+   */
+  rowsHeld: z.literal(true).optional(),
 })
 export type CompleteInstance = z.infer<typeof CompleteInstance>
 
@@ -131,12 +186,17 @@ export const ISSUE_STUB_FIELDS: readonly string[] = recordOf('issueProjection').
 /**
  * The stub part of an issue record: its declared stub fields, picked from the
  * slim issue record, so state and parent have one home.
+ *
+ * `type` joined the stub after servers were already sending stubs without it
+ * (POD-2659), so it may be absent on the wire: a phone updated before its
+ * server must still finish its first download (POD-2666). Readers already
+ * treat a stub with no type as one whose shape has not reloaded yet.
  */
 export const IssueStubWire = SlimIssueProjection.pick(
   Object.fromEntries(ISSUE_STUB_FIELDS.map((field) => [field, true])) as {
     [K in keyof z.infer<typeof SlimIssueProjection>]?: true
   },
-)
+).partial({ type: true })
 export type IssueStubWire = z.infer<typeof IssueStubWire>
 
 /** One issue at stub level: the issue record's own entity, with only its stub part. */

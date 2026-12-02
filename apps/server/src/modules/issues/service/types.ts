@@ -17,7 +17,8 @@ import type { EntityChangeSpec, LedgerCommitOp, LedgerCommitResult } from '@podi
 import type { LinearIssue } from '../../../linear'
 import type { IssueRow, SessionStore } from '../../../store'
 import type { CompleteInput, CompleteResult } from '../../inference/complete'
-import type { SessionFacts } from '../../sessions/facts'
+import type { SessionFacts, SessionSeatFacts } from '../../sessions/facts'
+import type { SeatFactsQuery } from '../../sessions/records'
 import type { PendingUploadStore } from '../pending-uploads'
 
 /**
@@ -186,6 +187,10 @@ export interface IssueDeps {
   runningSessionFacts(): SessionFacts[]
   /** Every live (not deleted) session's facts, from the database (POD-6160). */
   readSessionFacts(): Promise<SessionFacts[]>
+  /** A flight deck's seat candidates (POD-7431): the live sessions on these
+   *  issues, with these ids or on these resume refs, as the few facts seats are
+   *  selected by, without reading any session's satellites. */
+  readSessionSeatFacts(query: SeatFactsQuery): Promise<SessionSeatFacts[]>
   /** One session's facts, from the database where it is not resident. */
   readSessionFactsById(sessionId: SessionId): Promise<SessionFacts | undefined>
   /** The member sessions of ONE issue, from the database (`sessionsForIssue`'s
@@ -219,8 +224,8 @@ export interface IssueDeps {
    *  (`shownSessionStatus`, ADR 12 D1); omitted by fixtures (not known). */
   machineOnline?(machineId: MachineId): boolean
   /** Settings as `forUser` sees them: their personal preferences on the
-   *  instance's. A spawn names the person it runs for (POD-6285); instance-tier
-   *  reads (git workflow, worktree GC) may omit it. */
+   *  instance's. Omitted means workspace defaults, with no member's personal
+   *  overlay. Launches resolve their member through IssueStore.settingsFor. */
   getSettings(forUser?: UserId): Promise<PodiumSettings>
   /** Spawn a session in the issue's worktree. `initialPrompt` hands the agent its
    *  first prompt at spawn (argv for capable agents, draft-seed fallback otherwise —

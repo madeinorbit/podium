@@ -8,12 +8,15 @@ import {
   type SyncUnitOfWork,
 } from '@podium/sync/replica'
 import type { PodiumClientApi } from '../api'
+import { platformIsOnline } from '../outbox'
+import { hasDomWindow } from '../platform-globals'
 import { asClientPrincipal, type ClientPrincipal } from '../principal'
 import {
   createKernelReplica,
   createSideCache,
   eraseLegacyTranscriptKeys,
   FeedSink,
+  inspectPrincipalNamespaces,
   parseReplicaNamespaceKey,
   preparePrincipalNamespace,
   type Replica,
@@ -64,6 +67,8 @@ export interface ReplicaSettings {
   /** Rejects if the bridge could not persist its writes. */
   flush?(): Promise<void>
   readonly storageEventApi?: Parameters<typeof createSideCache>[0]['storageEventApi']
+  /** Native cold-boot recovery; other browser owners can still be uploading. */
+  readonly recoverInterruptedDraftUploads?: boolean
 }
 
 export type ReplicaDegradation = { kind: 'store-not-adopted'; reason: string }
@@ -82,6 +87,10 @@ export interface TranscriptDatabases {
 }
 
 export interface OpenReplicaAssemblyOptions<T extends ReplicaDataStore> {
+  /** Process-local diagnostics only. No account IDs or row contents. */
+  readonly onBootPhase?: (
+    phase: `${'store-open' | 'namespace' | 'outbox-open' | 'kernel-create' | 'outbox-confirm'}.${'start' | 'end'}`,
+  ) => void
   readonly openStore: (onDegraded: (detail: unknown) => void) => Promise<T>
   readonly settings: ReplicaSettings
   readonly api: PodiumClientApi
@@ -129,6 +138,13 @@ export interface ReplicaAssembly<T extends ReplicaDataStore = ReplicaDataStore> 
 export async function openReplicaAssembly<T extends ReplicaDataStore>(
   options: OpenReplicaAssemblyOptions<T>,
 ): Promise<ReplicaAssembly<T>> {
+  const noteBootPhase = (phase: Parameters<NonNullable<typeof options.onBootPhase>>[0]): void => {
+    try {
+      options.onBootPhase?.(phase)
+    } catch {
+      /* Diagnostics cannot change admission or durability. */
+    }
+  }
   const identity = parseReplicaNamespaceKey(options.principal)
   const memberId = identity?.memberId ?? options.clientPrincipal
   if (!memberId || (identity && options.clientPrincipal && options.clientPrincipal !== memberId)) {
@@ -148,11 +164,13 @@ export async function openReplicaAssembly<T extends ReplicaDataStore>(
   let store: T
   let unavailableCause: unknown
   try {
+    noteBootPhase('store-open.start')
     store = await options.openStore((detail) => {
       const report = detail as { mode?: unknown; error?: unknown }
       if (report?.mode === 'unavailable') unavailableCause = report.error
       options.onDegraded?.(detail)
     })
+    noteBootPhase('store-open.end')
   } catch (error) {
     throw storageFailure(error)
   }
@@ -191,6 +209,7 @@ export async function openReplicaAssembly<T extends ReplicaDataStore>(
           ? unavailableCause
           : 'private replica storage is unavailable',
       )
+    noteBootPhase('namespace.start')
     for (const cleanup of options.pendingPrincipalCleanups ?? []) {
       const stale = preparePrincipalNamespace({
         ...settings,
@@ -205,9 +224,29 @@ export async function openReplicaAssembly<T extends ReplicaDataStore>(
       await erasePrincipal(stale, cleanup.principal)
       await cleanup.complete()
     }
-    const namespace = preparePrincipalNamespace({ ...settings, principal: options.principal, now })
+    // A namespace is a cache only after its durable authored-work region is
+    // known clean. Failure to read another workspace must never authorize loss.
+    const cleanPrincipals = new Set<string>()
+    for (const principal of inspectPrincipalNamespaces(settings)) {
+      if (principal === options.principal) continue
+      try {
+        if ((await store.viewFor(principal).outbox.read()).length === 0)
+          cleanPrincipals.add(principal)
+      } catch {
+        // Keep unreadable work; the acting workspace can still open normally.
+      }
+    }
+    const namespace = preparePrincipalNamespace({
+      ...settings,
+      principal: options.principal,
+      now,
+      canEvict: (principal) => cleanPrincipals.has(principal),
+    })
     for (const stalePrincipal of namespace.evictedPrincipals) {
-      await store.erasePrincipal(stalePrincipal)
+      // Never run the sign-out eraser during retention: another tab may have
+      // queued work since the clean check. Cache discard preserves every outbox row.
+      store.viewFor(stalePrincipal).cache.discardCache()
+      await store.settled()
       await eraseTranscripts(stalePrincipal)
     }
     // Chat history left the shared key space; its old keys go, unread.
@@ -232,6 +271,8 @@ export async function openReplicaAssembly<T extends ReplicaDataStore>(
         reason: adoption.reason,
       } satisfies ReplicaDegradation)
     }
+    noteBootPhase('namespace.end')
+    noteBootPhase('outbox-open.start')
     const createOutboxFn = await openKernelEngineOutbox({
       store: view.outbox,
       principal: memberId,
@@ -241,6 +282,7 @@ export async function openReplicaAssembly<T extends ReplicaDataStore>(
       // Late-bound: the replica is built below, after the queue it confirms.
       confirmedThrough: () => kernel?.cursor ?? null,
     })
+    noteBootPhase('outbox-open.end')
     side = createSideCache({
       ...settings,
       keyPrefix: namespace.keyPrefix,
@@ -298,6 +340,7 @@ export async function openReplicaAssembly<T extends ReplicaDataStore>(
     }
     const bootstraps = new HttpBootstrapSource(sourceDeps)
     const deltas = new HttpDeltaSource(sourceDeps)
+    noteBootPhase('kernel-create.start')
     const replicaKernel = new KernelReplica({
       store: view.cache,
       authority: {
@@ -371,13 +414,32 @@ export async function openReplicaAssembly<T extends ReplicaDataStore>(
       // The one loader (POD-7087): the visible view rides in the first
       // download, and what held records come with shares its window.
       view: () => loader?.takeView() ?? [],
-      request: (specs) => loader?.request(specs),
+      request: (specs, priority) => loader?.request(specs, priority),
       ...(options.memorySignals === undefined
         ? {}
         : { memory: { signals: options.memorySignals } }),
     })
+    noteBootPhase('kernel-create.end')
     kernel = replicaKernel
-    loader = new CollectionLoader({ replica: replicaKernel })
+    const dom = hasDomWindow() ? window : undefined
+    loader = new CollectionLoader({
+      replica: replicaKernel,
+      ...(dom === undefined
+        ? {}
+        : {
+            connectivity: {
+              isOnline: platformIsOnline,
+              subscribe(onChange: () => void) {
+                dom.addEventListener('online', onChange)
+                dom.addEventListener('offline', onChange)
+                return () => {
+                  dom.removeEventListener('online', onChange)
+                  dom.removeEventListener('offline', onChange)
+                }
+              },
+            },
+          }),
+    })
     // AT REST: what the persisted cursor already covers retires before anything
     // paints — a receipt at or below it, and every applied entry without a receipt
     // that an older build left behind (the stranded nulldisk clear). What is ahead
@@ -385,11 +447,13 @@ export async function openReplicaAssembly<T extends ReplicaDataStore>(
     // A store that cannot take this write is reported, never a reason to refuse
     // the open: the entries stay, and the next commit confirms them.
     if (replicaKernel.cursor !== null) {
+      noteBootPhase('outbox-confirm.start')
       try {
         await createOutboxFn.confirmThrough(replicaKernel.cursor)
       } catch (error) {
         options.onDegraded?.(error)
       }
+      noteBootPhase('outbox-confirm.end')
     }
     progress.begin(replicaKernel.posture)
     const sink = new FeedSink({ replica: replicaKernel })
@@ -405,8 +469,8 @@ export async function openReplicaAssembly<T extends ReplicaDataStore>(
       kindTokens: (tokens) => {
         if (!stopped) sink.kindTokens(tokens)
       },
-      requestRebootstrap: () => {
-        if (!stopped) sink.requestRebootstrap()
+      requestRebootstrap: (reason) => {
+        if (!stopped) sink.requestRebootstrap(reason)
       },
       helloFields: () => sink.helloFields(),
       connected: () => {
@@ -471,16 +535,21 @@ export async function openReplicaAssembly<T extends ReplicaDataStore>(
           await settled()
         } finally {
           store.close()
-          transcriptStore?.close()
+          await transcriptStore?.close()
         }
       },
     }
   } catch (error) {
     kernel?.disconnect()
     kernel?.stopMemory()
+    loader?.dispose()
     side?.dispose()
     transcriptCache?.dispose()
-    transcriptStore?.close()
+    try {
+      await transcriptStore?.close()
+    } catch {
+      // Preserve the boot failure and still release the entity store.
+    }
     store.close()
     throw error instanceof ReplicaGateError ? error : storageFailure(error)
   }

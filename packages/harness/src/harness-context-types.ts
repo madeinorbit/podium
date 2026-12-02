@@ -47,14 +47,17 @@ export type HarnessInstallationProvenance = 'managed' | 'external'
 /**
  * A Podium home the context runs in (credential management §10): the
  * harness's configuration directory for one credential, named by the
- * harness's own variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). The account HOME
- * stays as it is; only the harness's directory moves.
+ * harness's own variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), or by several
+ * folder variables pointed inside it (OpenCode's XDG folders, managed
+ * installs §4.7). The account HOME stays as it is; only the harness's folders
+ * move.
  */
 export interface HarnessHomeRef {
   /** `<credentialId>:<harness>`. */
   readonly id: string
   readonly dir: string
-  readonly variable: string
+  /** What the home sets in a child's environment (`harnessHomeEnv`). */
+  readonly env: Readonly<Record<string, string>>
 }
 
 /** Installation + account. Everything that touches a harness takes this. */

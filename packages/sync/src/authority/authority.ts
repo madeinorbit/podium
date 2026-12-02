@@ -86,17 +86,24 @@
 
 import { createLogger } from '@podium/logger'
 import type { ChangeProvenanceFields } from '@podium/model'
-import { type MetadataEntityKind, type Principal, principalRoutingId } from '@podium/protocol'
-import { type ChangeLogStore, ChangeRangeBootstrapRequired } from '../change-log'
+import { MetadataEntityKind, type Principal, principalRoutingId } from '@podium/protocol'
+import {
+  type ChangeLogStore,
+  ChangeRangeBootstrapRequired,
+  type ChangeRef,
+  retainsAfter,
+} from '../change-log'
 import type {
   FeedScopingGrade,
   FeedVisibilityPolicy,
   VisibilityAnchorPort,
+  VisibilityEdge,
 } from '../feed/visibility'
 import type { RecordIdsByKind } from '../record-builders'
 import { arbitrate } from './arbitration'
 import type { ScopedChange, SequencedChange, StagedChangeSpec } from './change-lifecycle'
 import type {
+  AccessMoveLogPort,
   AuthorityClock,
   AuthorityCommit,
   AuthorityCommitOutcome,
@@ -121,6 +128,23 @@ import {
 
 /** Both hosts, one namespace — see the note on `sync:ledger`. */
 const log = createLogger('sync:authority')
+
+/**
+ * POD-7585 — the most feed numbers one replay of the access moves evaluates. A
+ * longer unrecorded tail is not replayed: where recording started is raised
+ * past it, so a cursor below it is answered as "cannot tell" (a rescope)
+ * instead of a start-up or a pass reading that much of the log.
+ */
+export const ACCESS_MOVE_REPLAY_BOUND = 20_000
+
+/** POD-7585 — the page a replay of the access moves reads the log in. */
+const ACCESS_MOVE_REPLAY_PAGE = 1_000
+
+/**
+ * POD-7585 — how long a clean shutdown waits for the queued delivery passes
+ * before it raises the durable mark to wherever this process's mark is then.
+ */
+export const ACCESS_MOVE_FLUSH_WAIT_MS = 2_000
 
 export interface AuthorityDeps {
   /** The durable change log. Narrow by design — see `ChangeStorePort`. */
@@ -159,6 +183,14 @@ export interface AuthorityDeps {
   anchors: VisibilityAnchorPort
   /** D14.4's terminal-path bound. Defaults to {@link DEFAULT_RESCOPE_THRESHOLD}. */
   rescopeThreshold?: number
+  /**
+   * POD-7552 — each human's last access move, written by every delivery pass
+   * whose batch moved someone's access. Absent, nothing is recorded (the
+   * client adapters and most tests). POD-7585: a host that records calls
+   * {@link Authority.catchUpAccessMoves} when it starts and whenever it takes
+   * over a workspace's writes, so a move whose pass never ran is replayed.
+   */
+  accessMoves?: AccessMoveLogPort
   /**
    * The command now appending (ADR 2 D8; POD-6272). Read once per `commit`. Unset means no row is stamped, which is
    * what every caller outside the write entry point gets.
@@ -362,6 +394,11 @@ export class Authority implements AuthorityPort {
     through: number,
     pageRows: number,
   ): AsyncIterable<ScopedDelivery & { readonly fromSeq: number }> {
+    // POD-7593: refuse a cursor the log no longer serves BEFORE reading a page of
+    // payloads. The check after every page (`readChangesRange`) still guards a
+    // prune that commits during the read; this one only saves the first page.
+    if (from < through && !(await retainsAfter(this.deps.store, from)))
+      throw new ChangeRangeBootstrapRequired('compacted-or-unknown')
     yield* scopeChangesRange(
       this.deps.store,
       this.scopingDeps(),
@@ -439,6 +476,249 @@ export class Authority implements AuthorityPort {
    */
   async settled(): Promise<void> {
     await this.broadcastTail
+  }
+
+  // -------------------------------------------------------------------------
+  // THE RECORDED-THROUGH MARK (POD-7585)
+  // -------------------------------------------------------------------------
+  //
+  // A delivery pass records its batch's access moves AFTER the commit. A process
+  // that exits between the two, or a pass that fails, would lose the move for
+  // good, and a refused resume of that human would get a resync instead of a
+  // rescope. Writing the moves inside every append transaction would cost every
+  // write the edge reads under the workspace lock, so the passes keep writing
+  // them and a MARK says how far that is complete:
+  //
+  // - In memory, `recordedThrough` is a prefix: every change at or below it has
+  //   had its moves recorded. A pass extends it when its batch follows on; a
+  //   batch above it means changes this process never evaluated (a pass that
+  //   failed, another process's writes), and the pass replays them from the
+  //   log first. Quiet passes extend it for free.
+  // - In the database, the `#through` row of `sync_access_moves` holds a prefix
+  //   too. It is raised only by statements that write anyway: in the same
+  //   upsert as a pass's moves, by a replay, and once at a clean shutdown.
+  // - At start and at takeover, `catchUpAccessMoves` replays the log from the
+  //   durable mark to the head. Until it has, the process cannot tell, and a
+  //   refusal is answered as moved.
+  //
+  // Every prefix is a fact once true (a move is never lowered), so two of them
+  // combine by taking the larger, whichever of a pass and a replay finished
+  // first.
+
+  /** Every change at or below it has had its moves recorded. `null`: not known yet. */
+  private recordedThrough: number | null = null
+  /** The durable mark as this process last read or wrote it. */
+  private durableThrough = 0
+  private catchUp: Promise<void> | undefined
+  private catchUpFailed = false
+  /** Who waits for the mark to reach a seq ({@link whenAccessMovesRecordedThrough}). */
+  private readonly markWaiters = new Set<{ readonly seq: number; readonly wake: () => void }>()
+
+  /** See {@link AuthorityPort.accessMovesRecordedThrough}. */
+  accessMovesRecordedThrough(): number | null {
+    return this.deps.accessMoves === undefined ? null : this.recordedThrough
+  }
+
+  /** See {@link AuthorityPort.whenAccessMovesRecordedThrough}. */
+  async whenAccessMovesRecordedThrough(seq: number, withinMs: number): Promise<number | null> {
+    const reached = () => {
+      const mark = this.accessMovesRecordedThrough()
+      return mark !== null && mark >= seq
+    }
+    if (this.deps.accessMoves === undefined || withinMs <= 0 || reached()) {
+      return this.accessMovesRecordedThrough()
+    }
+    await new Promise<void>((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const waiter = {
+        seq,
+        wake: () => {
+          clearTimeout(timer)
+          this.markWaiters.delete(waiter)
+          resolve()
+        },
+      }
+      timer = setTimeout(waiter.wake, withinMs)
+      timer.unref?.()
+      this.markWaiters.add(waiter)
+    })
+    return this.accessMovesRecordedThrough()
+  }
+
+  /**
+   * POD-7585 — bring the recorded-through mark to the head: replay the access
+   * moves of every change after the mark (the durable one, at start) that no
+   * pass of this process recorded. Call it when the process starts and when it
+   * takes over a workspace's writes. One at a time; a second call while one
+   * runs joins it.
+   */
+  async catchUpAccessMoves(): Promise<void> {
+    if (this.deps.accessMoves === undefined) return
+    this.catchUp ??= this.runCatchUp().finally(() => {
+      this.catchUp = undefined
+    })
+    await this.catchUp
+  }
+
+  private async runCatchUp(): Promise<void> {
+    const port = this.deps.accessMoves
+    if (port === undefined) return
+    try {
+      if (this.recordedThrough === null) {
+        this.durableThrough = Math.max(this.durableThrough, await port.readRecordedThrough())
+      }
+      const from = this.recordedThrough ?? this.durableThrough
+      const head = await this.deps.store.maxChangeSeq()
+      await this.replayAccessMoves(from, head)
+      this.advanceRecordedThrough(head)
+      this.catchUpFailed = false
+      await this.persistRecordedThrough()
+    } catch (err) {
+      this.catchUpFailed = true
+      log.error('replaying the access moves after the recorded-through mark failed', { err })
+      throw err
+    }
+  }
+
+  /**
+   * POD-7585 — at a clean shutdown, once the queued passes ran: one statement
+   * that raises the durable mark to this process's, so the next start has no
+   * tail to replay. Best effort; a failure leaves the replay to the next start.
+   */
+  async flushAccessMoves(waitMs = ACCESS_MOVE_FLUSH_WAIT_MS): Promise<void> {
+    if (this.deps.accessMoves === undefined) return
+    try {
+      // Bounded: a pass stuck on the database must not hold the shutdown. The
+      // mark is a true prefix at every moment, so persisting it early is safe.
+      let timer: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([
+        this.settled(),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, waitMs)
+          timer.unref?.()
+        }),
+      ])
+      clearTimeout(timer)
+      await this.persistRecordedThrough()
+    } catch (err) {
+      log.warn('raising the recorded-through mark at shutdown failed', { err })
+    }
+  }
+
+  private advanceRecordedThrough(prefix: number): void {
+    const mark = Math.max(this.recordedThrough ?? prefix, prefix)
+    this.recordedThrough = mark
+    for (const waiter of this.markWaiters) if (waiter.seq <= mark) waiter.wake()
+  }
+
+  private async persistRecordedThrough(): Promise<void> {
+    const port = this.deps.accessMoves
+    const through = this.recordedThrough
+    if (port === undefined || through === null || through <= this.durableThrough) return
+    await port.recordAccessMoves(new Map(), through)
+    this.durableThrough = Math.max(this.durableThrough, through)
+  }
+
+  /**
+   * Record the moves of every change in `(from, through]` from the log, as the
+   * pass that should have recorded them would have: the same edges, over the
+   * retained rows. The rows are read by name only (no payloads), and only the
+   * kinds whose edges move access are evaluated. A range the log no longer
+   * holds, or one longer than {@link ACCESS_MOVE_REPLAY_BOUND}, is not
+   * replayed: recording is declared to start after it instead, the
+   * conservative "cannot tell".
+   *
+   * THE FLOOR IS READ AFTER EVERY PAGE, before that page's mark is written. A
+   * prune that ran during the replay deletes rows below the next page without
+   * an error, and a page read after it would silently skip them. The prune
+   * moves the floor in the same transaction as its delete, so a floor above the
+   * page's start means the page may have missed rows. A floor read BEFORE the
+   * page adds nothing to that (POD-7593): a range already pruned fails the same
+   * check after its first page, at the cost of one page of names.
+   */
+  private async replayAccessMoves(from: number, through: number): Promise<void> {
+    const port = this.deps.accessMoves
+    if (port === undefined || through <= from) return
+    if (through - from > ACCESS_MOVE_REPLAY_BOUND) {
+      log.warn(
+        'the unrecorded access-move tail is past the replay bound; recording starts after it',
+        { from, through },
+      )
+      await this.raiseRecordingStart(through)
+      return
+    }
+    let at = from
+    while (at < through) {
+      const refs = await this.changeRefs(at, through)
+      // After the read: a prune that committed before it has moved the floor.
+      if (!(await retainsAfter(this.deps.store, at))) {
+        log.warn(
+          'the unrecorded access-move tail is no longer in the log; recording starts after it',
+          { from, at, through },
+        )
+        await this.raiseRecordingStart(through)
+        return
+      }
+      const end = refs[refs.length - 1]?.seq
+      if (end === undefined) return
+      const relevant: SequencedChange[] = []
+      for (const ref of refs) {
+        if (!MetadataEntityKind.safeParse(ref.entity).success) continue
+        if (port.movesAccess?.(ref.entity) === false) continue
+        relevant.push({
+          seq: ref.seq,
+          entity: ref.entity as MetadataEntityKind,
+          entityId: ref.entityId,
+          op: 'upsert',
+        })
+      }
+      const edges =
+        relevant.length === 0
+          ? []
+          : await this.deps.anchors.visibilityEdges(
+              relevant.map(({ entity, entityId, seq }) => ({ entity, entityId, seq })),
+            )
+      const moves = this.movesOf(relevant, edges)
+      if (moves.size > 0) {
+        await port.recordAccessMoves(moves, end)
+        this.durableThrough = Math.max(this.durableThrough, end)
+      }
+      at = end
+    }
+  }
+
+  /** One page of `(from, through]` by name: the narrow read where the store has it. */
+  private async changeRefs(from: number, through: number): Promise<readonly ChangeRef[]> {
+    const store = this.deps.store
+    if (store.changeRefsInRange !== undefined) {
+      return await store.changeRefsInRange(from, through, ACCESS_MOVE_REPLAY_PAGE)
+    }
+    const rows = await store.changesInRange(from, through, ACCESS_MOVE_REPLAY_PAGE)
+    return rows.map(({ seq, entity, entityId }) => ({ seq, entity, entityId }))
+  }
+
+  private async raiseRecordingStart(seq: number): Promise<void> {
+    await this.deps.accessMoves?.raiseRecordingStart(seq)
+    this.durableThrough = Math.max(this.durableThrough, seq)
+  }
+
+  /** Each human an edge names, at the seq of the latest change that named them. */
+  private movesOf(
+    changes: readonly SequencedChange[],
+    edges: readonly (VisibilityEdge | null | undefined)[],
+  ): Map<string, number> {
+    const port = this.deps.accessMoves
+    const moves = new Map<string, number>()
+    for (const [index, edge] of edges.entries()) {
+      if (edge === null || edge === undefined) continue
+      const change = changes[index]
+      if (change === undefined || port?.movesAccess?.(change.entity) === false) continue
+      for (const human of edge.audience) {
+        const key = String(human)
+        moves.set(key, Math.max(moves.get(key) ?? 0, change.seq))
+      }
+    }
+    return moves
   }
 
   /** The principals currently subscribed, by stable id. Telemetry and tests. */
@@ -579,6 +859,50 @@ export class Authority implements AuthorityPort {
   private broadcastTail: Promise<void> = Promise.resolve()
 
   /**
+   * POD-7552 — every human a visibility edge of this batch names, at the seq of
+   * the latest change that named them. From the PREPARED batch, which every
+   * principal's delivery shares, not from the subscribers: a human with no
+   * device connected is the one a later resume needs it for. A failed write
+   * is logged and does not hold the delivery back; the rows are durable, and
+   * a device within retention still learns of the move from them.
+   *
+   * POD-7585 — and the recorded-through mark. When this batch follows the
+   * mark on, the mark follows it once its moves are written, and the durable
+   * mark rides in the moves' own upsert, so a quiet batch still writes
+   * nothing. When changes lie between the mark and this batch (a pass that
+   * failed, another process's writes), this batch's moves are still written
+   * at once, without a mark, and a catch-up in the background replays the gap:
+   * live delivery never waits on a replay, and a failed replay never holds
+   * back this batch's moves.
+   */
+  private async recordAccessMoves(
+    changes: readonly SequencedChange[],
+    prepared: PreparedBatch,
+  ): Promise<void> {
+    const port = this.deps.accessMoves
+    const first = changes[0]?.seq
+    const last = changes[changes.length - 1]?.seq
+    if (port === undefined || first === undefined || last === undefined) return
+    const mark = this.recordedThrough
+    const followsOn = mark !== null && mark >= first - 1
+    const gap = mark !== null && !followsOn
+    if ((gap || (mark === null && this.catchUpFailed)) && this.catchUp === undefined) {
+      this.catchUpAccessMoves().catch(() => undefined)
+    }
+    try {
+      const moves = this.movesOf(changes, prepared.edges)
+      const through = followsOn ? last : undefined
+      if (moves.size > 0) await port.recordAccessMoves(moves, through)
+      if (through !== undefined) {
+        if (moves.size > 0) this.durableThrough = Math.max(this.durableThrough, through)
+        this.advanceRecordedThrough(through)
+      }
+    } catch (err) {
+      log.error('recording the access moves of a batch failed', { throughSeq: last, err })
+    }
+  }
+
+  /**
    * Deliver a batch to every subscriber, in APPEND ORDER, even under reentrancy.
    *
    * THE BUG THIS SHAPE EXISTS TO PREVENT, which a naive loop reintroduces and no
@@ -612,6 +936,9 @@ export class Authority implements AuthorityPort {
       // and edges enter the synchronous per-subscriber loop.
       const throughSeq = changes[changes.length - 1]?.seq ?? 0
       const prepared = await prepareBatch(this.scopingDeps(), changes)
+      // Before any delivery: a device told of the move that reconnects at once
+      // must find it recorded.
+      await this.recordAccessMoves(changes, prepared)
       for (const subscription of this.subscribers) {
         try {
           subscription.deliver(

@@ -1,18 +1,20 @@
-import { isPersonCapability } from '@podium/model'
 import {
   type CommandDef,
   type CommandTransport,
   defineCommands,
   type LockCommandName,
 } from '@podium/commands'
+import { isPersonCapability, type WorkspaceId } from '@podium/model'
 import { lockNameProblem } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
-import { type CommandPrincipal, resolvePrincipal } from '../../command-principal'
+import type { CommandPrincipal } from '../../command-principal'
 import { authorize } from '../../issue-authz'
-import type { IssueCaller } from '../issues/command-ctx'
-import type { IssueService } from '../issues/service'
+import { HostedModeRefusal } from '../../server-mode'
 import type { FrontDoorTransport } from '../front-door'
+import type { IssueCaller } from '../issues/command-ctx'
+import { NO_SUCH_PROCEDURE } from '../issues/relay-gate'
+import type { IssueService } from '../issues/service'
 import { runPlainDef } from '../plain-command/entry'
 import type { LockCallerIdentity, LockHolderId, LockService } from './service'
 
@@ -68,6 +70,8 @@ function def<K extends LockCommandKind, In extends z.ZodTypeAny, Out>(
 }
 
 export interface LockCommandDeps {
+  /** The workspace of the lock store (POD-7483). */
+  workspaceId: WorkspaceId
   locks: LockService
   /** Issue seq lookup for holder labels (`issue:#<seq>`). */
   issues: IssueService
@@ -76,6 +80,12 @@ export interface LockCommandDeps {
    * Unknown / operator → null.
    */
   sessionWorkspace?(sessionId: LockHolderId): Promise<string | null>
+  /**
+   * `ServerCapabilities.operatorLocks`: a person without an agent session may
+   * hold leases as the shared `operator`. False on a hosted server, where such
+   * a write is refused. Absent: true, every self-hosted install.
+   */
+  operatorLocks?: boolean
 }
 
 /** Per-call execution context: caller identity + the LockService. */
@@ -102,6 +112,10 @@ export class LockCommandCtx {
     // UNKNOWN_RELAY_SESSION sentinel so it can never impersonate the operator.
     const sessionId: LockHolderId | null =
       cap.actorSessionId ?? (isPersonCapability(cap) ? null : UNKNOWN_RELAY_SESSION)
+    // A hosted workspace has many people and no single operator to hold as.
+    if (sessionId === null && this.deps.operatorLocks === false) {
+      throw new HostedModeRefusal('operator-lock')
+    }
     const issueId = cap.scope.kind === 'subtree' ? cap.scope.rootId : null
     let label = 'operator'
     if (issueId) {
@@ -137,12 +151,10 @@ export const UNKNOWN_RELAY_SESSION = 'unknown-session'
 // is the whole point — it fails at acquire time instead of at reset time.
 // Rules live in @podium/protocol so the CLI, the web read binding and this
 // schema cannot drift apart.
-const lockName = z
-  .string()
-  .superRefine((name, ctx) => {
-    const problem = lockNameProblem(name)
-    if (problem != null) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem })
-  })
+const lockName = z.string().superRefine((name, ctx) => {
+  const problem = lockNameProblem(name)
+  if (problem != null) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem })
+})
 
 // Shared input fragments. repoPath is REQUIRED: a lock is meaningless without
 // its repo scope; the CLI injects it from the cwd (repos.inferFromPath).
@@ -261,6 +273,7 @@ export class LockCommandDispatcher {
       name: `lock.${proc}`,
       def,
       principal,
+      workspaceId: this.deps.workspaceId,
       transport,
       input: rawInput,
       run: async (input) => await this.run(caller, proc, def, input),
@@ -271,19 +284,20 @@ export class LockCommandDispatcher {
   }
 
   /**
-   * Run one relayed command from RAW input. Undefined = no such procedure. A
-   * write takes the plain command path; `status` is a read, behind the guard.
+   * Run one relayed command from RAW input. Unknown names return NO_SUCH_PROCEDURE,
+   * distinct from a successful void result. A write takes the plain command path;
+   * `status` is a read, behind the guard.
    */
   async dispatch(
     caller: IssueCaller,
     proc: string,
     rawInput: unknown,
-    /** Who is asking, for the front door; an in-process caller's capability
-     *  read as a principal when absent. */
-    principal: () => Promise<CommandPrincipal> = async () =>
-      resolvePrincipal(caller.capability, { parentSessionOf: () => undefined }),
-  ): Promise<unknown | undefined> {
-    if (!Object.hasOwn(lockRegistry.defs, proc)) return undefined
+    /** Who is asking, for the front door: resolved by the caller's transport
+     *  in the store's own workspace (POD-7558), never read from the
+     *  capability alone. */
+    principal: () => Promise<CommandPrincipal>,
+  ): Promise<unknown> {
+    if (!Object.hasOwn(lockRegistry.defs, proc)) return NO_SUCH_PROCEDURE
     const def = (lockRegistry.defs as Record<string, AnyLockCommandDef>)[proc] as AnyLockCommandDef
     if (def.kind === 'mutation') {
       return await this.runPlain(caller, await principal(), 'relay', proc, rawInput)

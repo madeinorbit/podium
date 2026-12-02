@@ -79,8 +79,6 @@ type ReadyLease = Extract<MaintenanceHandshakeReply, { status: 'ready' }>
  * reader it names) is decided here.
  */
 export interface JanitorReads {
-  /** The workspace's earliest active admin, the janitor's boot check. */
-  earliestAdminId(): Promise<string | undefined>
   /** `stored` `wait` messages with no deadline, created at or before `cutoff`, by (created_at, id). */
   implicitExpiryPage(input: {
     cutoff: string
@@ -1003,6 +1001,18 @@ export class EventLogPrunePlanner {
   }
 }
 
+/**
+ * The highest seq a prune may delete: the row budget or the age budget, whichever
+ * reaches further, and NEVER the head row (POD-7593). An idle workspace whose
+ * rows have all aged out keeps its newest row, so its floor stays at or below its
+ * head and a bootstrap stamped at the head carries a floor every client's frame
+ * validator accepts (`floor <= seq`). An emptied log advertised `head + 1`, which
+ * clients refused on every retry.
+ */
+function pruneThreshold(feed: FeedBounds, keepRows: number): number {
+  return Math.min(Math.max(feed.headSeq - keepRows, feed.agedSeq ?? 0), feed.headSeq - 1)
+}
+
 /** Plan the workspace's change-log prune batches from durable facts. */
 export class ChangeLogPrunePlanner {
   constructor(
@@ -1017,7 +1027,7 @@ export class ChangeLogPrunePlanner {
       async (reads) => await reads.changeFeed(input.nowMs - input.maxAgeMs),
     )
     if (feed === undefined) return 0
-    const thresholdSeq = Math.max(feed.headSeq - input.keepRows, feed.agedSeq ?? 0)
+    const thresholdSeq = pruneThreshold(feed, input.keepRows)
     return Math.max(0, thresholdSeq - feed.floorSeq + 1)
   }
 
@@ -1029,7 +1039,7 @@ export class ChangeLogPrunePlanner {
     if (feed === undefined) return []
     // Appends commit contiguous seqs with the head; retention removes only a
     // prefix and advances the floor, so the eligible count is arithmetic.
-    const thresholdSeq = Math.max(feed.headSeq - input.keepRows, feed.agedSeq ?? 0)
+    const thresholdSeq = pruneThreshold(feed, input.keepRows)
     const eligible = thresholdSeq - feed.floorSeq + 1
     if (eligible <= 0) return []
     const limit = Math.min(Math.ceil(eligible / input.batchSize), CANDIDATE_LIMIT)
@@ -1625,8 +1635,11 @@ export async function startJanitor(options: {
  * of one workspace (every self-hosted install) and refuses to start on one of
  * several: observing a second workspace would hand its rows to the first's
  * store. Commands that name their workspace (POD-6962) lift this and run each
- * workspace's jobs in turn. The workspace must also have an active admin, the
- * member the server acts as.
+ * workspace's jobs in turn.
+ *
+ * No member is asked for. The janitor acts as nobody, and its work (expiry,
+ * archives, pruning) must go on while the workspace has no active admin, for
+ * example after its only admin is disabled (POD-7597).
  */
 async function servedWorkspace(database: JanitorDatabase): Promise<JanitorWorkspace> {
   const workspaces = await database.workspacesWithFeed()
@@ -1635,10 +1648,7 @@ async function servedWorkspace(database: JanitorDatabase): Promise<JanitorWorksp
       `janitor serves a database of one workspace; this one has ${workspaces.length} with a feed`,
     )
   }
-  const [workspace] = workspaces as [JanitorWorkspace]
-  const admin = await workspace.scan(async (reads) => await reads.earliestAdminId())
-  if (admin === undefined) throw new Error('janitor requires an active admin member')
-  return workspace
+  return workspaces[0] as JanitorWorkspace
 }
 
 // Re-export constants used by tests and planners for local defaults.

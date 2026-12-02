@@ -78,6 +78,7 @@ import {
   type SessionMeta,
   type UserId,
 } from '@podium/model'
+import { SideMap, SideSet } from '@podium/sync/side-state'
 import {
   draftIssueRow,
   type LaunchIssueRow,
@@ -117,6 +118,7 @@ export type LaunchRecord = Readonly<
   readonly id: string
 }
 
+// side-state: declaration: a fixed table, never written after module initialization
 const ENDED = new Set(['failed', 'expired', 'cancelled', 'unknown'])
 
 const PROPOSED_NOTICE = 'Filed as a proposal; an admin starts it.'
@@ -271,12 +273,15 @@ interface Painted {
 
 const PROJECTION_KEYS = Object.keys(IssueProjection.shape)
 
+/** A launch's failure notice, keyed so its retry can dismiss it alone. */
+const launchNoticeId = (sessionId: SessionId): string => `launch:${sessionId}`
+
 export class PoolLaunches {
   private disposed = false
   /** Launch placeholders this pool paints, by session id. */
-  private readonly painted = new Map<SessionId, Painted>()
+  private readonly painted = new SideMap<SessionId, Painted>('launches.painted')
   /** What this device knows of a start it made itself (its repo, its prompt). */
-  private readonly local = new Map<
+  private readonly local = new SideMap<
     SessionId,
     {
       target: SpawnTarget
@@ -286,24 +291,28 @@ export class PoolLaunches {
       description?: string
       brief?: string
     }
-  >()
-  private readonly settlers = new Map<SessionId, (started: boolean) => void>()
+  >('launches.local')
+  private readonly settlers = new SideMap<SessionId, (started: boolean) => void>(
+    'launches.settlers',
+  )
   /** Own named-task starts waiting to learn whether they became a proposal. */
-  private readonly proposals = new Map<SessionId, (proposed: boolean) => void>()
-  private readonly waiters = new Map<SessionId, Set<() => void>>()
+  private readonly proposals = new SideMap<SessionId, (proposed: boolean) => void>(
+    'launches.proposals',
+  )
+  private readonly waiters = new SideMap<SessionId, Set<() => void>>('launches.waiters')
   /** Failures already told, so a reload or a repaint never tells one twice. */
-  private readonly told = new Set<string>()
+  private readonly told = new SideSet<string>('launches.told')
   /** Starts whose create this device is still writing: live, though the queue
    *  may not list them yet. */
-  private readonly writing = new Set<SessionId>()
+  private readonly writing = new SideSet<SessionId>('launches.writing')
   /** Own starts whose record this pool has seen: from then on, the record's
    *  absence means it was dismissed. Before, it is on its way (the replica's
    *  commit that retires the entry is the one that brings the record). */
-  private readonly recorded = new Set<SessionId>()
+  private readonly recorded = new SideSet<SessionId>('launches.recorded')
   /** Starts whose create the server refused (POD-6622): no record will come.
    *  Painted ended with the refusal until dismissed here, or until a retry of
    *  the same create is queued again. */
-  private readonly refusedCreates = new Map<SessionId, Launch>()
+  private readonly refusedCreates = new SideMap<SessionId, Launch>('launches.refusedCreates')
 
   constructor(private readonly ports: PoolLaunchPorts) {}
 
@@ -492,6 +501,7 @@ export class PoolLaunches {
         this.hide(sessionId)
         this.ports.notices.error(
           `Couldn't start the ${subject} — ${error instanceof Error ? error.message : 'unknown error'}`,
+          launchNoticeId(sessionId),
         )
         this.settle(sessionId, false)
         this.answer(sessionId, false)
@@ -703,7 +713,7 @@ export class PoolLaunches {
     if (ended) {
       if (this.local.has(launch.sessionId) && !this.told.has(launch.effectId)) {
         this.told.add(launch.effectId)
-        this.ports.notices.error(this.failureText(launch))
+        this.ports.notices.error(this.failureText(launch), launchNoticeId(launch.sessionId))
       }
       this.settle(launch.sessionId, false)
       this.answer(launch.sessionId, false)
@@ -877,6 +887,8 @@ export class PoolLaunches {
   }
 
   private settle(sessionId: SessionId, started: boolean): void {
+    // An accepted retry (the same session id) resolves its earlier failure.
+    if (started) this.ports.notices.dismissError?.(launchNoticeId(sessionId))
     const settle = this.settlers.get(sessionId)
     if (settle === undefined) return
     this.settlers.delete(sessionId)

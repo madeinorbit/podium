@@ -19,7 +19,7 @@ import {
   readIdentityFromAuthContents,
 } from '../adapters/codex/auth-identity.js'
 import { fingerprintForLoginIdentity } from '../adapters/shared/login-identity.js'
-import { harnessLoginReadEnv } from '../registry.js'
+import { AGENT_MANIFESTS, harnessLoginReadEnv } from '../registry.js'
 import { AGENT_VERSION_PROBE_TIMEOUT_MS } from '../version-probe.js'
 import {
   buildInventory as buildInventoryWithEnv,
@@ -235,6 +235,19 @@ describe.skipIf(platform() === 'win32')(
 )
 
 describe('buildInventory', () => {
+  it('reports coded refusals and vendor install steps without adapter diagnostics', async () => {
+    const inventory = await buildInventory({ homeDir: home, exec: fakeExec({}) })
+    for (const agent of inventory.agents) {
+      expect(agent.management).not.toHaveProperty('reason')
+      const manifest = AGENT_MANIFESTS[agent.kind]
+      if (!manifest.managedInstall.supported) {
+        expect(agent.management?.reasonCode).toBe('managed-install-unsupported')
+        expect(agent.management?.manualInstall).toBeTruthy()
+        expect(JSON.stringify(agent.management)).not.toContain(manifest.managedInstall.reason)
+      }
+    }
+  })
+
   it('derives os and arch from the host', async () => {
     const inv = await buildInventory({ homeDir: home, exec: fakeExec({}) })
     expect(inv.os).toBe(platform() === 'darwin' ? 'darwin' : 'linux')
@@ -648,7 +661,7 @@ describe('buildInventory', () => {
     })
     // OpenCode has a local auth detector; a missing auth file is logged out.
     expect(byKind['opencode']!.login).toEqual({ state: 'out' })
-    expect(byKind['cursor']!.login).toEqual({ state: 'unknown' })
+    expect(byKind['cursor']!.login).toEqual({ state: 'out' })
     expect(byKind['claude-code']!.installed).toBe(false)
   })
 

@@ -17,6 +17,7 @@
 import { type AgentStateEvent, initialAgentState, reduceAgentState } from '@podium/harness/metadata'
 import { createLogger } from '@podium/logger'
 import {
+  AgentKind,
   asUserId,
   computePriorities,
   type MachineId,
@@ -55,7 +56,7 @@ import {
   SessionInbox,
   SYSTEM_INBOX_PRINCIPAL,
 } from './inbox'
-import { SessionLaunchConfig } from './launch-config'
+import { credentialNamedBy, SessionLaunchConfig } from './launch-config'
 import type { SessionLifecycle, SessionLifecycleDeps } from './lifecycle'
 import type { Session, SessionDurableState } from './session'
 
@@ -181,7 +182,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   bag.launchConfig = new SessionLaunchConfig({
     store,
     daemonSupports: (machineId, cap) => machines.daemonSupports(machineId, cap),
-    daemonLinkKind: (machineId) => deps.daemonLinkKind?.(machineId),
+    daemonLinkKind: async (machineId) => await deps.daemonLinkKind?.(machineId),
     ...(deps.issueToken ? { issueToken: deps.issueToken } : {}),
   })
   bag.naming = new SessionNaming({
@@ -202,6 +203,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     retireArchivedSurvivor: (sessionId) => bag.retireArchivedSurvivor(sessionId),
     reattachMessage: (session, machineId) =>
       sessionClientPlane.reattachMessageFor(session, machineId),
+    reattachMessages: (sessions, machineId) =>
+      sessionClientPlane.reattachMessagesFor(sessions, machineId),
     // The survivor's credential, resolved again for its owner now (a grant
     // may have ended while the daemon was away) and attached for the daemon
     // that just connected (credential management §8).
@@ -215,7 +218,23 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         machineId,
         sessionId: session.sessionId,
       })
-      if (!stored.ok || stored.credentialId === null) return undefined
+      if (!stored.ok) return { refused: stored.refusal, credentialId: null }
+      if (stored.credentialId === null) return undefined
+      // LEGACY(remove-after: 2027-02): names the credential an old account reads as on its row; removing it drops the write-back for sessions from before credentials
+      // The process holds this credential's secret from here on, so the row
+      // names it: a removal, an unshare or a member leaving finds the session by
+      // it, and its input hold is keyed by it (POD-7594, F5). A headless row
+      // keeps its account; it is found by that.
+      if (!session.credentialId && !session.headless) {
+        const credentialId = stored.credentialId
+        await bag.repository.write(
+          bag.deps.writers.daemon,
+          session,
+          (draft: SessionDurableState) => {
+            if (!draft.credentialId) draft.credentialId = credentialId
+          },
+        )
+      }
       const resolved = await bag.launchConfig.access({
         harness: session.agentKind,
         ...(session.lifecycleDriverRequest() ? { driverId: session.lifecycleDriverRequest() } : {}),
@@ -225,8 +244,27 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         sessionId: session.sessionId,
         refresh: true,
       })
-      if (!resolved.ok || !resolved.access) return undefined
+      if (!resolved.ok) return { refused: resolved.refusal, credentialId: stored.credentialId }
+      if (!resolved.access) return undefined
       return { type: 'sessionAccessRefresh', sessionId: session.sessionId, access: resolved.access }
+    },
+    // A bound process whose credential was refused (POD-7591): credential
+    // health flags and stops it when the refusal withdraws its right, at once
+    // or at its next turn boundary. A legacy account that resolved to no Podium
+    // credential holds no Podium secret, so nothing is stopped or held for it.
+    accessRefused: async (session, refused) => {
+      if (refused.credentialId === null) return
+      await deps.credentialAccessRefused?.(session.sessionId, refused.credentialId, refused.refused)
+    },
+    holdOnRefusal: (session, refused) => {
+      if (refused.credentialId === null) return
+      deps.credentialHoldOnRefusal?.(session.sessionId, refused.credentialId, refused.refused)
+    },
+    holdWhileJudged: (session) => {
+      if (session.credentialId) deps.credentialHold?.(session.sessionId, session.credentialId)
+    },
+    releaseRefusalHold: (sessionId, credentialId) => {
+      if (credentialId !== null) deps.credentialReleaseHold?.(sessionId, credentialId)
     },
     parkedOn: async (machineId) =>
       (await bag.records.onMachine(machineId, 'machineReconciler')).filter(
@@ -373,6 +411,24 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         : undefined
     },
     publish: (kind, sessionId, value) => bag.deps.publishSessionLive?.(kind, sessionId, value),
+    // POD-7657: a stopped session's last measurement, from its transcript.
+    // The row, as `stored` reads it: watching never makes a session resident.
+    transcriptContext: async (sessionId) => {
+      const row = await store.sessions.loadSession(sessionId)
+      if (!row || row.deletedAt || !row.resumeKind || !row.resumeValue) return undefined
+      const agentKind = AgentKind.safeParse(row.agentKind)
+      if (!agentKind.success) return undefined
+      const observation = await bag.rpc.transcriptContext(
+        {
+          sessionId,
+          agentKind: agentKind.data,
+          cwd: row.cwd,
+          resume: { kind: row.resumeKind, value: row.resumeValue },
+        },
+        row.machineId,
+      )
+      return observation?.context
+    },
   })
   bag.repository = new SessionRepository({
     sessions: bag.sessions,
@@ -501,7 +557,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     // The same allowed/denied answer the headed reattach probe computes.
     reattachMachineAccess: async (machineId) =>
       machineUseDecision(
-        systemPrincipal('session-rebind'),
+        systemPrincipal(store.workspaceId, 'session-rebind'),
         machineId,
         await ownershipSnapshotFromMachines(machines),
       ) === 'granted'
@@ -537,6 +593,9 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   })
   const inbox = new SessionInbox({
     getSession: (sessionId) => bag.sessions.get(sessionId),
+    // Rows to a session whose credential was withdrawn stay queued (POD-7591).
+    inputHeld: (session) =>
+      deps.credentialInputHeld?.(session.sessionId, credentialNamedBy(session)) ?? false,
     queue: {
       enqueue: (row) => {
         const actor = inboxActorColumns(row.principal.attribution.actor)
@@ -873,20 +932,29 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       bag.repository.mutateSessionView(sessionId, change, issueRelevant),
     broadcastSessions: () => bag.broadcastSessions(),
     pushPriorities: () => bag.pushPriorities(),
-    setDraft: async (principal, clientId, sessionId, text) => {
-      await bag
-        .sessionStateEnvelope()
-        .execute(
-          'sessions.setDraft',
-          { sessionId, edit: { kind: 'replace', text } },
-          sessionStatePrincipalFor(
-            userCommandPrincipal(asUserId(principal.user), principal.role),
-            clientId,
-          ),
-          'ws',
-        )
+    setDraft: async (principal, client, sessionId, text) => {
+      await bag.sessionStateEnvelope().execute(
+        'sessions.setDraft',
+        { sessionId, edit: { kind: 'replace', text } },
+        // The connection's workspace, not this registry's (POD-7483): the
+        // envelope refuses a client admitted by another workspace's gateway.
+        sessionStatePrincipalFor(
+          userCommandPrincipal(client.workspaceId, asUserId(principal.user), principal.role),
+          client.id,
+        ),
+        'ws',
+      )
     },
-    editDraft: (message, clientId) => bag.state.handleDraftEdit(message, clientId),
+    // Checked in the service against the connection's principal (POD-7561):
+    // its workspace, and read rights on the session.
+    editDraft: (principal, client, message) =>
+      bag.state.handleDraftEdit(
+        sessionStatePrincipalFor(
+          userCommandPrincipal(client.workspaceId, asUserId(principal.user), principal.role),
+          client.id,
+        ),
+        message,
+      ),
     sessionOwner: (sessionId) => ownership.sessionOwner(sessionId),
     machineUseFor: (principal, sessionId) => ownership.machineUseForClient(principal, sessionId),
     sessionRoomJoin: bag.deps.sessionRoomJoin
@@ -1245,13 +1313,31 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   // Complete runtime items are the shared terminal-to-transcript bridge. Capture
   // them at the accepted-event seam so live chat and restart hydration agree.
   // A parallel legacy transcriptDelta remains safe: SessionTerminal upserts it.
-  bag.runtimeGateway.onEvent(async (sessionId: SessionId, event: RuntimeEvent) => {
-    const delta = runtimeTranscriptDeltaFromEvent(event)
-    if (!delta) return
+  //
+  // ONE FOLD PER SLICE (POD-7429). The gateway hands the complete items one
+  // ingress transaction committed together; merging them into both buffers at
+  // once replaces one full merge and sort per item. A reset arrives in a slice of
+  // its own.
+  bag.runtimeGateway.onEvents(async (sessionId: SessionId, events: readonly RuntimeEvent[]) => {
+    const deltas = events.flatMap((event) => {
+      const delta = runtimeTranscriptDeltaFromEvent(event)
+      return delta ? [delta] : []
+    })
+    if (deltas.length === 0) return
     await bag.residency.withSession(sessionId, 'runtime.transcript', async () => {
       const session = bag.sessions.get(sessionId)
       if (!session) return
-      if (session.terminal.applyRuntimeDelta(delta.items, delta)) {
+      let becameAvailable = false
+      // Contiguous plain items fold together; a reset starts a new buffer.
+      for (let start = 0; start < deltas.length; ) {
+        const first = deltas[start]!
+        let end = start + 1
+        if (!first.reset) while (end < deltas.length && !deltas[end]!.reset) end++
+        const items = deltas.slice(start, end).flatMap((delta) => delta.items)
+        if (session.terminal.applyRuntimeDelta(items, first)) becameAvailable = true
+        start = end
+      }
+      if (becameAvailable) {
         await bag.repository.persist(bag.deps.writers.daemon, session)
         bag.broadcastSessions()
       }
@@ -1366,6 +1452,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       machineReconciler.reviveParkedButAlive(session, machineId, reason),
     onDurableSessionCensus: (principal, labels) =>
       machineReconciler.onDurableSessionCensus(principal, labels),
+    onSessionBound: (session, machineId, statusBeforeBind) =>
+      machineReconciler.onBound(session, machineId, statusBeforeBind),
     runtimeEvents: bag.runtimeGateway,
     queueDrainAbandoned: {
       record: async (msg) => {
@@ -1441,6 +1529,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   })
 
   const sessionClientPlane = new SessionClientPlane({
+    workspaceId: store.workspaceId,
     browserOpen: bag.browserOpen,
     clientControl: bag.clientControl,
     clients: bag.clients,

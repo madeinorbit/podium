@@ -25,6 +25,7 @@ export const piDescriptor: HarnessDescriptorData = {
     d: 'M3.5 5.5h17V8h-2.75v10.5h-2.5V8h-6.5v10.5h-2.5V8H3.5z',
   },
   brand: null,
+  manualInstall: 'https://github.com/earendil-works/pi/releases',
   login: {
     command: 'pi',
     installHint:

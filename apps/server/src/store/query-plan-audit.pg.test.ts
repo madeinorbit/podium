@@ -179,6 +179,10 @@ const MIN_MAX_SEEK =
   'one entry; the plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   [
+    'apps/server/src/store/collections.ts:collectionRows [|session.asking#ids#]',
+    'Reads idx_sessions_asking, the partial index containing only sessions that wait for the user. Postgres proves its boolean predicate from the literal asks_user = true and omits that redundant key from Index Cond, leaving workspace_id alone. The asking-shape test below requires this exact index; the read never walks session history (POD-7123).',
+  ],
+  [
     'apps/server/src/store/sessions.ts:anySession',
     'One-row existence probe for setup (POD-7118 from dev/mw): LIMIT 1 stops at the first stored session of the workspace, including tombstones. Reads at most one row regardless of history.',
   ],
@@ -191,14 +195,6 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   // The janitor's reads (POD-6993), as the SQLite audit lists them: each runs once per
   // janitor tick, in the janitor's worker on a read session of its own.
   ['apps/server/src/store/janitor-reads.ts:maxEventIdOf', MIN_MAX_SEEK],
-  [
-    'apps/server/src/store/janitor-reads.ts:eventPruneHeadOf',
-    "Walks the workspace's events oldest first along its key (workspace_id, id) and stops at the first prunable one: the cap is a prefix of the ids and the age cutoff starts at the oldest end, so the head is found at once whenever there is one.",
-  ],
-  [
-    'apps/server/src/store/janitor-reads.ts:eventPruneCountOf',
-    'Counts the prunable events (too old, or over the cap): the OR of age and cap has no one index, and the log is bounded by the retention policy it prunes to.',
-  ],
   [
     'apps/server/src/store/janitor-reads.ts:worktreeGcFirst',
     'Sorts the finished issues still holding a checkout: bounded by the checkouts on disk. SQLite finds them through idx_issues_worktree; on the seed half the issues have a worktree, so Postgres scans instead, which then costs less.',
@@ -292,7 +288,7 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   ['apps/server/src/store/events.ts:highestEventId', MIN_MAX_SEEK],
   [
     'apps/server/src/store/events.ts:deletePruneBatch',
-    'Reads the oldest events in id order and stops at the batch limit.',
+    'Two bounded arms (POD-7435): the oldest ids at or below the cap along (workspace_id, id), and the oldest ts below the cutoff along idx_podium_events_ts, each cut to a batch of candidates. The sort merges those at most two batches and keeps the lowest ids; it never reads the log.',
   ],
   [
     'apps/server/src/store/events.ts:subscriptionsOf',
@@ -643,10 +639,6 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
  * defers it (the SQLite audit's `SHAPE_DEBT`). The list may only shrink.
  */
 const SHAPE_DEBT: ReadonlyMap<string, string> = new Map([
-  [
-    'apps/server/src/store/collections.ts:collectionRows [|session.asking#ids#]',
-    "Who waits for the user, read from each live session's offer and checkpoints: on SQLite the derived column sessions.asks_user answers it through idx_sessions_asking, but on Postgres nothing writes that column yet (PG_UNMAINTAINED_COLUMNS), so the rule reads the workspace's live sessions and probes their satellites. Bounded by the live sessions; POD-7123 keeps the column on Postgres and returns this to the index.",
-  ],
   // Mirrored from the SQLite audit: the same statement, the same reason.
   [
     'apps/server/src/store/conversations/index.ts:searchConversations [like|any]',
@@ -701,6 +693,22 @@ const WS_LITERAL = `'${SELF_HOSTED_WORKSPACE_ID}'`
 
 /** Keyed `file:name [shape]`. Each is proven by the INDEXED BY test below. */
 const HINT_SHAPES: ReadonlyMap<string, HintShape> = new Map<string, HintShape>([
+  ...(
+    [
+      'apps/server/src/store/sessions.ts:seatFactsOfIssueIds [1]',
+      'apps/server/src/store/sessions.ts:seatFactsOfIssueIds [4]',
+    ] as const
+  ).map(
+    (key) =>
+      [
+        key,
+        {
+          alsoReads: 'idx_sessions_issue_archived',
+          reason:
+            "A flight deck's seat columns for a few issues (POD-7431). SQLite is told idx_sessions_issue; for a short list Postgres reads idx_sessions_issue_archived, whose key also starts (workspace_id, issue_id): the same sessions.",
+        },
+      ] as const,
+  ),
   [
     'apps/server/src/store/effects.ts:newestOnTargetIn [active]',
     {
@@ -1856,6 +1864,32 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
           name,
         ).toEqual([])
       }
+    }
+  })
+
+  it('reads numbered Concertmaster asks through the unique index without sorting', () => {
+    const asks = audited.filter(
+      (entry) => entry.key === 'apps/server/src/store/concertmaster.ts:asksOfSession',
+    )
+    expect(asks).toHaveLength(1)
+    for (const entry of asks) {
+      expect(indexesInPlan(entry.plan)).toContain('concertmaster_entries_ask_number')
+      expect(entry.findings, entry.sql).toEqual([])
+    }
+  })
+
+  it('reads every asking collection shape through idx_sessions_asking', () => {
+    const asking = audited.filter(
+      (entry) =>
+        entry.key === 'apps/server/src/store/collections.ts:collectionRows' &&
+        entry.sql.includes('r.asks_user = true'),
+    )
+    expect(asking.length).toBeGreaterThan(0)
+    for (const entry of asking) {
+      expect(indexesInPlan(entry.plan), String(entry.shape)).toContain('idx_sessions_asking')
+      expect(entry.sql).not.toMatch(
+        /\b(offers|runtime_event_checkpoints|session_observation_checkpoints)\b/,
+      )
     }
   })
 

@@ -21,12 +21,12 @@
 import { asMachineId, asUserId, firstAdminMemberId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
-import { resolvePrincipal } from './command-principal'
 import { SuperagentService } from './modules/superagent'
 import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
-import { OPERATOR } from './test-support/capabilities'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
+import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { openTestStore } from './test-support/open-test-store'
 
 /**
@@ -78,7 +78,9 @@ async function fleet() {
       repos,
       superagent,
       capability: OPERATOR,
-      principal: resolvePrincipal(OPERATOR, { parentSessionOf: () => undefined }),
+      principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
+        parentSessionOf: () => undefined,
+      }),
     }),
   }
 }

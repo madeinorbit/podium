@@ -234,6 +234,7 @@ export const CONTROL_PLANE_CLASS = {
   sessionResumeRefConflict: 'control.command',
   transcriptMirrorRead: 'bulk.bulk',
   transcriptPathsRequest: 'control.command',
+  transcriptContextRequest: 'control.command',
   sessionPriority: 'control.command',
   // POD-4524: the server's attach-TUI warm-park verdict. A command: it asks the
   // daemon to close one session's client terminal, and a lost one is simply a
@@ -300,6 +301,7 @@ export const CONTROL_PLANE_CLASS = {
   runtimeSnapshotRequest: 'control.command',
   runtimeContextReadRequest: 'control.command',
   runtimeContextReadCancel: 'control.command',
+  runtimeCompactRequest: 'control.command',
   runtimeHistoryRequest: 'control.command',
   /**
    * The desired watch level (POD-2293). `control.command` like every other

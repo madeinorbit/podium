@@ -2626,6 +2626,29 @@ export function createCodexRuntime(
         return { ok: true as const }
       },
 
+      /**
+       * `thread/compact/start` (POD-7657). Codex runs the compaction as a turn
+       * of its own; `turn/started` folds it as one this client did not open.
+       * Never while a turn runs: compacting under an open turn would race it.
+       */
+      async compact(): Promise<Refusal | { ok: true }> {
+        if (session.disposed) {
+          return { reason: 'not_running', detail: 'this codex session has ended' }
+        }
+        if (busy(session)) return { reason: 'busy' }
+        try {
+          await session.client.call(CODEX_METHODS.threadCompactStart, {
+            threadId: session.threadId,
+          })
+          return { ok: true }
+        } catch (err) {
+          return {
+            reason: 'unsupported',
+            detail: err instanceof Error ? err.message : String(err),
+          }
+        }
+      },
+
       async usage(): Promise<UsageSnapshot | Refusal> {
         // FROM THE STREAM, NOT A POLL. Codex pushes `thread/tokenUsage/updated`
         // unprompted, so the freshest answer is the one already folded — and an
@@ -2647,6 +2670,10 @@ export function createCodexRuntime(
       undefined,
       () => !session.disposed,
       slots.deliveryJournal?.(session.sessionId),
+      undefined,
+      // A failed turn leaves the program at rest: the next row opens a new
+      // turn over the protocol (POD-7624).
+      true,
     )
   }
 

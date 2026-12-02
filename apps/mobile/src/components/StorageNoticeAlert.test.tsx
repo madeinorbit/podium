@@ -64,4 +64,27 @@ describe('StorageNoticeAlert', () => {
 
     expect(screen.queryByRole('alert')).toBeNull()
   })
+
+  it('names compatibility when dismissing a build notice', () => {
+    const dismiss = vi.fn()
+    render(
+      <MobileShellProvider
+        value={{
+          error: null,
+          notice: {
+            message: 'This app and server are running different builds.',
+            source: 'compatibility',
+            dismiss,
+          },
+          eraseLocalData: async () => {},
+        }}
+      >
+        <StorageNoticeAlert />
+      </MobileShellProvider>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss compatibility notice' }))
+    expect(dismiss).toHaveBeenCalledOnce()
+    expect(screen.queryByLabelText('Dismiss offline storage alert')).toBeNull()
+  })
 })

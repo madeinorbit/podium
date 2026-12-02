@@ -67,7 +67,7 @@ export type UpdateView =
   | { state: 'none' }
   | { state: 'checking' }
   | { state: 'current'; version: string }
-  | { state: 'local-stale'; version: string }
+  | { state: 'local-stale'; version: string; notes?: { summary?: string; url?: string } }
   | { state: 'blocked'; version: string; blockedNote: string }
   | {
       state: 'available' | 'required'
@@ -180,6 +180,22 @@ function targetNotes(
   }
 }
 
+/** The notes for exactly `version`: a target or feed naming another build says nothing about it. */
+function notesForVersion(
+  input: UpdateInput,
+  version: string,
+): { summary?: string; url?: string } | undefined {
+  if (input.server.target?.version === version) return targetNotes(input.server.target.notes)
+  return input.desktopUpdate?.version === version && input.desktopUpdate.notes
+    ? { summary: input.desktopUpdate.notes }
+    : undefined
+}
+
+function localStale(input: UpdateInput, version: string): UpdateView {
+  const notes = notesForVersion(input, version)
+  return { state: 'local-stale', version, ...(notes ? { notes } : {}) }
+}
+
 /**
  * `touched` describes what the advertised target would move. A wire-skew
  * verdict describes something stronger: which running half must move before
@@ -234,7 +250,7 @@ function appPlace(input: UpdateInput): Place {
   return {
     kind: 'this-app',
     label: input.surface === 'desktop-remote' ? 'This app' : 'This tab',
-    effect: 'Reloads when the update is done',
+    effect: 'Asks to reload when the update is done',
     impact: 'interrupts',
   }
 }
@@ -258,7 +274,7 @@ function placesFor(input: UpdateInput): Place[] {
       effect:
         input.skew === 'schema-skew'
           ? 'Need matching builds and a restart'
-          : 'Server rebuilds and restarts. This tab reloads afterwards',
+          : 'Server rebuilds and restarts. This tab asks to reload afterwards',
       impact: 'interrupts',
     })
   }
@@ -690,17 +706,14 @@ export function describeUpdate(input: UpdateInput): UpdateView {
    * would have named a build that reloading provably does not produce.
    */
   if (places.length === 0 && input.assetsReplaced === true) {
-    return {
-      state: 'local-stale',
-      version: input.server.web?.appVersion ?? input.server.appVersion ?? version,
-    }
+    return localStale(input, input.server.web?.appVersion ?? input.server.appVersion ?? version)
   }
   if (places.length === 0 && blockedNote !== undefined) {
     return { state: 'blocked', version, blockedNote }
   }
   if (!required && places.length === 0) return { state: 'none' }
   if (input.fleet.startability?.startable === false && input.desktopUpdate === undefined) {
-    return required && input.touched.app ? { state: 'local-stale', version } : { state: 'none' }
+    return required && input.touched.app ? localStale(input, version) : { state: 'none' }
   }
 
   const result: Extract<UpdateView, { state: 'available' | 'required' }> = {

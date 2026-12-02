@@ -1,9 +1,18 @@
 import { ISSUE_COMMAND_NAMES, ISSUE_CONTRACTS } from '@podium/commands'
-import { asIssueId, asSessionId, asUserId, firstAdminMemberId, type UserId } from '@podium/model'
+import {
+  asIssueId,
+  asSessionId,
+  asUserId,
+  asWorkspaceId,
+  firstAdminMemberId,
+  type UserId,
+} from '@podium/model'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { SessionRegistry } from '../../relay'
+import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { INLINE_BODY_MAX } from '../../store/messages'
+import { seedAgentSessions } from '../../test-support/agent-session-rows'
 import { OPERATOR } from '../../test-support/capabilities'
 import { executionFactsOf } from '../../test-support/execution-facts'
 import { attachHostDaemon } from '../../test-support/host-daemon'
@@ -20,6 +29,15 @@ import { guardIssueCommand, issueRegistry } from './registry'
 async function reportingRegistry(): Promise<SessionRegistry> {
   const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
   await attachHostDaemon(registry, () => {}, { repos: ['/r'] })
+  // The agents these tests act as: each needs its session row, owned by the
+  // first admin, for its capability to resolve (POD-7558).
+  await seedAgentSessions(registry.sessionStore, [
+    'comment-agent',
+    'issueless-agent',
+    'sess_agent_creator',
+    'sess_coord',
+    'sess_types_agent',
+  ])
   return registry
 }
 
@@ -338,7 +356,9 @@ describe('guardIssueCommand authorization matrix', () => {
 
   it('reads pass for any role; writes are role-gated (viewer FORBIDDEN)', async () => {
     const reg = await fresh()
-    const viewer = { capability: { role: 'viewer', scope: { kind: 'all' } } } as const
+    const viewer = {
+      capability: { workspaceId: SELF_HOSTED_WORKSPACE_ID, role: 'viewer', scope: { kind: 'all' } },
+    } as const
     await expect(
       guardIssueCommand(viewer, commandAccess(reg.issues), 'list', issueRegistry.defs.list, {}),
     ).resolves.toBeUndefined()
@@ -364,7 +384,11 @@ describe('guardIssueCommand authorization matrix', () => {
       startNow: false,
     })
     const scoped = {
-      capability: { role: 'worker' as const, scope: { kind: 'subtree' as const, rootId: a.id } },
+      capability: {
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
+        role: 'worker' as const,
+        scope: { kind: 'subtree' as const, rootId: a.id },
+      },
     }
     await expect(
       guardIssueCommand(scoped, commandAccess(reg.issues), 'update', issueRegistry.defs.update, {
@@ -397,7 +421,11 @@ describe('guardIssueCommand authorization matrix', () => {
       startNow: false,
     })
     const scoped = {
-      capability: { role: 'worker' as const, scope: { kind: 'subtree' as const, rootId: a.id } },
+      capability: {
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
+        role: 'worker' as const,
+        scope: { kind: 'subtree' as const, rootId: a.id },
+      },
     }
     // The agent's own issue addressed by bare display seq must NOT trip the gate.
     await expect(
@@ -427,10 +455,18 @@ describe('guardIssueCommand authorization matrix', () => {
       startNow: false,
     })
     const scoped = {
-      capability: { role: 'worker' as const, scope: { kind: 'subtree' as const, rootId: epic.id } },
+      capability: {
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
+        role: 'worker' as const,
+        scope: { kind: 'subtree' as const, rootId: epic.id },
+      },
     }
     const viewer = {
-      capability: { role: 'viewer' as const, scope: { kind: 'all' as const } },
+      capability: {
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
+        role: 'viewer' as const,
+        scope: { kind: 'all' as const },
+      },
     }
     const cases = [
       ['archive', { id: child.id }, { id: outside.id }],
@@ -486,7 +522,11 @@ describe('guardIssueCommand authorization matrix', () => {
       startNow: false,
     })
     const scoped = {
-      capability: { role: 'worker' as const, scope: { kind: 'subtree' as const, rootId: a.id } },
+      capability: {
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
+        role: 'worker' as const,
+        scope: { kind: 'subtree' as const, rootId: a.id },
+      },
     }
     // mailSend addressed OUTSIDE the subtree passes (no target extractor).
     await expect(
@@ -558,6 +598,8 @@ describe('Shipping command boundary', () => {
       completedAt: '2026-08-13T10:00:00.000Z',
     }))
     const dispatcher = new IssueCommandDispatcher({
+      workspaceId: SELF_HOSTED_WORKSPACE_ID,
+      principalFor: async (capability) => await registry.modules.sessions.principalFor(capability),
       issues: registry.issues,
       directWriter: registry.issues.reports.store.serverWriter,
       shipping: {
@@ -585,6 +627,7 @@ describe('Shipping command boundary', () => {
   const agentCaller = (rootId: string, overrideScope = false) => {
     const actorSessionId = asSessionId('shipping-agent')
     const capability = {
+      workspaceId: SELF_HOSTED_WORKSPACE_ID,
       role: 'worker' as const,
       scope: { kind: 'subtree' as const, rootId: asIssueId(rootId) },
       actorSessionId,
@@ -594,6 +637,7 @@ describe('Shipping command boundary', () => {
       capability,
       principal: {
         kind: 'agent' as const,
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
         agentSessionId: actorSessionId,
         onBehalfOf: firstAdminMemberId(),
         capability,
@@ -624,6 +668,30 @@ describe('Shipping command boundary', () => {
     )
   })
 
+  it("refuses a caller whose principal is another workspace's, on dispatch and on run (POD-7483)", async () => {
+    const { registry, dispatcher, enqueueCurrent } = await harness()
+    const root = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
+      repoPath: '/r',
+      title: 'Root',
+      startNow: false,
+    })
+    const own = agentCaller(root.id)
+    const foreign = {
+      ...own,
+      principal: { ...own.principal, workspaceId: asWorkspaceId('ws_elsewhere') },
+    }
+
+    await expect(dispatcher.dispatch(foreign, 'issues', 'ship', {})).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+      message: 'not_workspace_member',
+    })
+    const def = issueRegistry.defs.ship
+    await expect(dispatcher.run(foreign, 'ship', def, {} as never)).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    })
+    expect(enqueueCurrent).not.toHaveBeenCalled()
+  })
+
   it('requires operator/unattached callers to name an id and requires a principal', async () => {
     const { registry, dispatcher, enqueueCurrent } = await harness()
     const root = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
@@ -635,6 +703,7 @@ describe('Shipping command boundary', () => {
       capability: OPERATOR,
       principal: {
         kind: 'user' as const,
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
         user: firstAdminMemberId(),
         capability: OPERATOR,
       },
@@ -685,7 +754,11 @@ describe('Shipping command boundary', () => {
     await expect(
       guardIssueCommand(
         {
-          capability: { role: 'viewer', scope: { kind: 'all' } },
+          capability: {
+            workspaceId: SELF_HOSTED_WORKSPACE_ID,
+            role: 'viewer',
+            scope: { kind: 'all' },
+          },
           overrideScope: true,
         },
         commandAccess(registry.issues),
@@ -1019,6 +1092,7 @@ describe('issue spawn provenance', () => {
       await registry.issueCommands.dispatch(
         {
           capability: {
+            workspaceId: SELF_HOSTED_WORKSPACE_ID,
             role: 'worker',
             scope: { kind: 'subtree', rootId: issue.id },
             actorSessionId: asSessionId('comment-agent'),
@@ -1071,6 +1145,7 @@ describe('issue spawn provenance', () => {
       await registry.issueCommands.dispatch(
         {
           capability: {
+            workspaceId: SELF_HOSTED_WORKSPACE_ID,
             role: 'worker',
             scope: { kind: 'subtree', rootId: issue.id },
             actorSessionId: asSessionId('comment-agent'),
@@ -1084,6 +1159,7 @@ describe('issue spawn provenance', () => {
       await registry.issueCommands.dispatch(
         {
           capability: {
+            workspaceId: SELF_HOSTED_WORKSPACE_ID,
             role: 'worker',
             scope: { kind: 'none' },
             actorSessionId: asSessionId('issueless-agent'),
@@ -1127,6 +1203,7 @@ describe('issue spawn provenance', () => {
       ).sessionId
       const caller = {
         capability: {
+          workspaceId: SELF_HOSTED_WORKSPACE_ID,
           role: 'worker',
           scope: { kind: 'subtree', rootId: issue.id },
           actorSessionId: parent,
@@ -1179,6 +1256,7 @@ describe('issue spawn provenance', () => {
       // Agent create → bare actor session id.
       const agentCaller = {
         capability: {
+          workspaceId: SELF_HOSTED_WORKSPACE_ID,
           role: 'worker' as const,
           scope: { kind: 'none' as const },
           actorSessionId: asSessionId('sess_agent_creator'),
@@ -1198,6 +1276,7 @@ describe('issue spawn provenance', () => {
       const claimed = (await registry.issueCommands.dispatch(
         {
           capability: {
+            workspaceId: SELF_HOSTED_WORKSPACE_ID,
             role: 'worker',
             scope: { kind: 'subtree', rootId: asIssueId(created.id) },
             actorSessionId: asSessionId('sess_coord'),
@@ -1308,6 +1387,7 @@ describe('issue mail read state is per reading session [POD-1379]', () => {
       const agent = (sessionId: string) =>
         ({
           capability: {
+            workspaceId: SELF_HOSTED_WORKSPACE_ID,
             role: 'worker' as const,
             scope: { kind: 'subtree' as const, rootId: issue.id },
             actorSessionId: asSessionId(sessionId),
@@ -1360,6 +1440,8 @@ describe('agent close while a session on the issue works [POD-5762]', () => {
     const registry = await reportingRegistry()
     registries.push(registry)
     const dispatcher = new IssueCommandDispatcher({
+      workspaceId: SELF_HOSTED_WORKSPACE_ID,
+      principalFor: async (capability) => await registry.modules.sessions.principalFor(capability),
       issues: registry.issues,
       directWriter: registry.issues.reports.store.serverWriter,
       shipping: {} as never,
@@ -1394,6 +1476,7 @@ describe('agent close while a session on the issue works [POD-5762]', () => {
 
   const agentCaller = (rootId: string) => {
     const capability = {
+      workspaceId: SELF_HOSTED_WORKSPACE_ID,
       role: 'worker' as const,
       scope: { kind: 'subtree' as const, rootId: asIssueId(rootId) },
       actorSessionId: self,
@@ -1403,6 +1486,7 @@ describe('agent close while a session on the issue works [POD-5762]', () => {
       capability,
       principal: {
         kind: 'agent' as const,
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
         agentSessionId: self,
         onBehalfOf: firstAdminMemberId(),
         capability,
@@ -1450,7 +1534,12 @@ describe('agent close while a session on the issue works [POD-5762]', () => {
     const { registry, dispatcher, issue } = await harness('working')
     const operator = {
       capability: OPERATOR,
-      principal: { kind: 'user' as const, user: firstAdminMemberId(), capability: OPERATOR },
+      principal: {
+        kind: 'user' as const,
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
+        user: firstAdminMemberId(),
+        capability: OPERATOR,
+      },
     }
 
     await dispatcher.dispatch(operator, 'issues', 'close', { id: issue.id })
@@ -1467,6 +1556,7 @@ describe('issue types and labels [POD-6106]', () => {
   const operator = { capability: OPERATOR }
   const agentOn = (rootId: string) => ({
     capability: {
+      workspaceId: SELF_HOSTED_WORKSPACE_ID,
       role: 'worker' as const,
       scope: { kind: 'subtree' as const, rootId: asIssueId(rootId) },
       actorSessionId: asSessionId('sess_types_agent'),

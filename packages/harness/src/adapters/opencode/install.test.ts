@@ -8,7 +8,11 @@ import { readInstallReceipt } from '../../inventory/install-receipt.js'
 import { installRelease } from '../../inventory/managed-install.js'
 import type { HarnessInstallPorts } from '../../manifest.js'
 import { declaredValue } from '../../manifest.js'
-import { harnessHomeVariable, serverDriverExecutable } from '../../registry.js'
+import {
+  harnessHasPodiumHome,
+  harnessHomeVariable,
+  serverDriverExecutable,
+} from '../../registry.js'
 import zipFixtures from './fixtures/archives.json'
 import { opencodeManifest } from './index.js'
 import { opencodeManagedInstall } from './install.js'
@@ -250,8 +254,10 @@ describe('OpenCode managed install', () => {
     }
   })
 
-  it('leaves folder admission and the separate preview executable outside this adapter', () => {
+  it('has a Podium home of folder variables and leaves the preview executable outside', () => {
+    // No single variable: the four XDG folder variables are its home (POD-7511).
     expect(harnessHomeVariable('opencode')).toBeUndefined()
+    expect(harnessHasPodiumHome('opencode')).toBe(true)
     expect(serverDriverExecutable('opencode2-server')).toBe('opencode2')
     expect(opencodeManifest.inventory.executable.names).toEqual(['opencode'])
   })

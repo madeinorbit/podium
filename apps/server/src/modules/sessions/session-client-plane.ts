@@ -5,7 +5,7 @@
  */
 
 import { createLogger } from '@podium/logger'
-import type { MachineId, SessionId } from '@podium/model'
+import type { MachineId, SessionId, WorkspaceId } from '@podium/model'
 import type {
   LiveServerMessage,
   MachinePrincipal,
@@ -18,6 +18,7 @@ import type { SessionsClientFrame } from '../../gateway/client-frame-routing'
 import type { ClientPrincipal } from '../../gateway/client-principal'
 import type { ClientConn } from '../../gateway/client-registry'
 import { machineUseDecision, ownershipSnapshotFromMachines } from '../../machine-access'
+import type { ObservationLeaseRecord } from '../../store/types'
 import type { DaemonRpcService } from '../machines/rpc'
 import type { MachinesService } from '../machines/service'
 import { authorReattachBinding } from './binding-mint'
@@ -28,6 +29,8 @@ import type { SessionTerminalProof } from './terminal-proof'
 const log = createLogger('server:sessions')
 
 export interface SessionClientPlanePorts {
+  /** The workspace of these sessions and machines (POD-7483). */
+  workspaceId: WorkspaceId
   browserOpen: any
   clientControl: import('./client-control').SessionClientControl
   clients: any
@@ -37,7 +40,7 @@ export interface SessionClientPlanePorts {
   repository: any
   rpc: Pick<DaemonRpcService, 'transcriptPathHint'>
   state: any
-  terminalProof: Pick<SessionTerminalProof, 'fence'>
+  terminalProof: Pick<SessionTerminalProof, 'fence' | 'fenceMany'>
 }
 
 export class SessionClientPlane {
@@ -63,6 +66,66 @@ export class SessionClientPlane {
    */
   async reattachMessageFor(session: Session, machineId: MachineId): Promise<ControlMessage> {
     const observationLease = await this.ports.terminalProof.fence(session)
+    return await this.reattachMessageOf(
+      session,
+      machineId,
+      observationLease,
+      await this.recoveryMachineAccess(machineId),
+    )
+  }
+
+  /**
+   * {@link reattachMessageFor} for a set of one machine's survivors (POD-7574):
+   * their fences in one transaction and the machine's ownership read once, where
+   * one at a time each probe was a fence commit and a read of every machine and
+   * its grants. A session whose fence failed (another provider holds its lease,
+   * where {@link reattachMessageFor} throws) has no message, and is logged.
+   */
+  async reattachMessagesFor(
+    sessions: readonly Session[],
+    machineId: MachineId,
+  ): Promise<ReadonlyMap<Session['sessionId'], ControlMessage>> {
+    const { leases, failed } = await this.ports.terminalProof.fenceMany(sessions)
+    const machineAccess = await this.recoveryMachineAccess(machineId)
+    const messages = new Map<Session['sessionId'], ControlMessage>()
+    for (const session of sessions) {
+      if (failed.has(session.sessionId)) {
+        log.warn('reattach probe not sent: another provider holds the observation lease', {
+          sessionId: session.sessionId,
+          machineId,
+        })
+        continue
+      }
+      messages.set(
+        session.sessionId,
+        await this.reattachMessageOf(
+          session,
+          machineId,
+          leases.get(session.sessionId),
+          machineAccess,
+        ),
+      )
+    }
+    return messages
+  }
+
+  /** Whether the system's rebind may use this machine, from its ownership now. */
+  private async recoveryMachineAccess(machineId: MachineId): Promise<'allowed' | 'denied'> {
+    return machineUseDecision(
+      systemPrincipal(this.ports.workspaceId, 'session-rebind'),
+      machineId,
+      await ownershipSnapshotFromMachines(this.ports.machines),
+    ) === 'granted'
+      ? 'allowed'
+      : 'denied'
+  }
+
+  private async reattachMessageOf(
+    session: Session,
+    machineId: MachineId,
+    observationLease: ObservationLeaseRecord | undefined,
+    recoveryMachineAccess: 'allowed' | 'denied',
+  ): Promise<ControlMessage> {
     const transcriptHint = await this.ports.rpc.transcriptPathHint(
       { kind: 'system', id: 'session-attach' },
       {
@@ -72,14 +135,6 @@ export class SessionClientPlane {
       },
     )
 
-    const recoveryMachineAccess =
-      machineUseDecision(
-        systemPrincipal('session-rebind'),
-        machineId,
-        await ownershipSnapshotFromMachines(this.ports.machines),
-      ) === 'granted'
-        ? 'allowed'
-        : 'denied'
     const requestedGeneration = observationLease?.observationGeneration ?? 1
     const driverRequest = session.reattachDriverRequest()
     return {
@@ -184,7 +239,7 @@ export class SessionClientPlane {
   /** Route a control message to the daemon that owns `machineId` (modules/machines);
    *  queued if that machine is briefly offline. Kept as a property so Session
    *  toDaemon closures and every internal call site bind through one seam. */
-  private readonly toMachine = (machineId: MachineId, msg: ControlMessage): void =>
+  private readonly toMachine = (machineId: MachineId, msg: ControlMessage): Promise<void> =>
     this.ports.machines.toMachine(machineId, msg)
 
   /**

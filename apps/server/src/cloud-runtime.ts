@@ -1,4 +1,5 @@
-import type { CLOUD_HARNESS_KINDS, SessionId, MachineId, IssueId } from '@podium/model'
+import type { CLOUD_HARNESS_KINDS, IssueId, MachineId, SessionId } from '@podium/model'
+import { CLIENT_REFUSAL, type RefusalCode } from './client-refusal'
 
 export type CloudRuntimeKind = 'cloud-machine' | 'cloud-agent'
 export type CloudRuntimeState = 'provisioning' | 'running' | 'stopped' | 'failed'
@@ -115,6 +116,9 @@ export interface CloudRuntime {
   metadata?: Record<string, unknown> | undefined
 }
 
+/** Expected provider refusals use CloudRuntimeUserError with authored user
+ * guidance, never raw response bodies or exception text. Other errors retain
+ * their internal detail for server logs. */
 export interface CloudRuntimeProvider {
   capabilities(): Promise<CloudProviderCapabilities>
   createCloudMachine(request: CloudMachineRequest): Promise<CloudRuntime>
@@ -130,9 +134,40 @@ export interface HostedCloudRuntimeProviderOptions {
   fetch?: typeof fetch
 }
 
-export class CloudRuntimeUnavailableError extends Error {
+/** A provider's deliberate, actionable refusal. The message is authored for the
+ * user, locally or in a documented provider user-message field, never arbitrary
+ * response text, a stack or a driver error. Only these explicit refusals may
+ * keep their text at the cloud service boundary. Provider token problems use
+ * PRECONDITION_FAILED; UNAUTHORIZED means Podium's login expired. */
+export class CloudRuntimeUserError extends Error {
+  get [CLIENT_REFUSAL](): RefusalCode {
+    return this.code
+  }
+  constructor(
+    readonly code: 'BAD_REQUEST' | 'FORBIDDEN' | 'PRECONDITION_FAILED' | 'TOO_MANY_REQUESTS',
+    message: string,
+  ) {
+    super(message)
+    this.name = 'CloudRuntimeUserError'
+  }
+}
+
+/** A server-wide credential failure, independent of any runtime's owner. */
+export class CloudRuntimeCredentialError extends CloudRuntimeUserError {
+  readonly status = 401
+
   constructor() {
-    super('cloud runtime provider is not configured')
+    super(
+      'PRECONDITION_FAILED',
+      "The cloud service rejected this server's credentials; ask your admin to check the cloud settings.",
+    )
+    this.name = 'CloudRuntimeCredentialError'
+  }
+}
+
+export class CloudRuntimeUnavailableError extends CloudRuntimeUserError {
+  constructor() {
+    super('PRECONDITION_FAILED', 'cloud runtime provider is not configured')
     this.name = 'CloudRuntimeUnavailableError'
   }
 }
@@ -167,6 +202,111 @@ export const disabledCloudRuntimeProvider: CloudRuntimeProvider = {
   },
 }
 
+/**
+ * Hosted control-plane error contract (all bodies are JSON):
+ * - 401 {error: 'unauthorized'}: this server's control-plane token was rejected.
+ * - 400 {error: 'invalid_request', issues: [...]}: an adapter bug, not user input.
+ * - 404 {error: 'not_found'}: an unknown runtime, absent on getRuntime only.
+ *
+ * Proposed user-actionable extension, pending control-plane support:
+ * {error: '<code>', message: '<authored user guidance>'}, with one of the codes
+ * below and any 4xx status (the control plane has not chosen statuses yet).
+ * The message must be 1–240 characters of single-line plain text, without HTML
+ * delimiters, controls, invisible formatting or lone surrogates. Consumers must
+ * render it as plain text, never Markdown or HTML. Runtime lookups suppress this
+ * guidance because the runtime's tenant is not yet verified. Error-body reads
+ * have a five-second deadline. A missing/invalid message,
+ * unknown code or non-4xx status remains a logged internal fault. Never show
+ * other response fields (issues, debug, etc.) or guess a refusal from its status.
+ */
+const hostedCloudUserFailures = [
+  { error: 'quota_exceeded', code: 'TOO_MANY_REQUESTS' },
+  { error: 'billing_required', code: 'PRECONDITION_FAILED' },
+  { error: 'region_unavailable', code: 'BAD_REQUEST' },
+  { error: 'plan_unavailable', code: 'PRECONDITION_FAILED' },
+  { error: 'repo_access_denied', code: 'FORBIDDEN' },
+] as const satisfies ReadonlyArray<{
+  error: string
+  code: CloudRuntimeUserError['code']
+}>
+
+class HostedCloudRuntimeHttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly providerCode: unknown,
+  ) {
+    // A bounded machine code helps correlate undocumented failures in the server
+    // log. Arbitrary body text is neither needed there nor safe for the caller.
+    const detail =
+      typeof providerCode === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(providerCode)
+        ? ` (${providerCode})`
+        : ''
+    super(`cloud control plane request failed: ${status}${detail}`)
+    this.name = 'HostedCloudRuntimeHttpError'
+  }
+}
+
+function hostedCloudError(status: number, body: unknown, allowUserErrors: boolean): Error {
+  const envelope =
+    typeof body === 'object' && body !== null && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
+      : undefined
+  const providerCode = envelope?.error
+  if (status === 401 && providerCode === 'unauthorized') {
+    return new CloudRuntimeCredentialError()
+  }
+
+  const refusal = hostedCloudUserFailures.find((failure) => failure.error === providerCode)
+  const message = envelope?.message
+  if (
+    allowUserErrors &&
+    refusal &&
+    status >= 400 &&
+    status < 500 &&
+    typeof message === 'string' &&
+    message.length <= 240 &&
+    message.trim().length > 0 &&
+    !/[<>\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(message)
+  ) {
+    return new CloudRuntimeUserError(refusal.code, message.trim())
+  }
+  return new HostedCloudRuntimeHttpError(status, providerCode)
+}
+
+/** A stalled body must not hold the caller open after the error headers arrive.
+ * Cancel via the reader, so the deadline also works with injected fetches that
+ * do not implement AbortSignal. Cancellation itself is not awaited. */
+async function readHostedCloudErrorBody(response: Response): Promise<unknown> {
+  const reader = response.body?.getReader()
+  if (!reader) return undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(undefined)
+      void reader.cancel().catch(() => {})
+    }, 5_000)
+  })
+  const read = async (): Promise<unknown> => {
+    try {
+      const decoder = new TextDecoder()
+      let text = ''
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) return JSON.parse(text + decoder.decode()) as unknown
+        text += decoder.decode(value, { stream: true })
+      }
+    } catch {
+      return undefined
+    }
+  }
+  try {
+    return await Promise.race([read(), timeout])
+  } finally {
+    clearTimeout(timer)
+    reader.releaseLock()
+  }
+}
+
 export function createHostedCloudRuntimeProvider({
   baseUrl,
   token,
@@ -174,13 +314,18 @@ export function createHostedCloudRuntimeProvider({
 }: HostedCloudRuntimeProviderOptions): CloudRuntimeProvider {
   const root = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`
 
-  async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  async function request<T>(
+    path: string,
+    init: RequestInit = {},
+    { allowUserErrors = true } = {},
+  ): Promise<T> {
     const headers = new Headers(init.headers)
     headers.set('authorization', `Bearer ${token}`)
     if (init.body !== undefined) headers.set('content-type', 'application/json')
     const response = await fetchImpl(new URL(path.replace(/^\//, ''), root), { ...init, headers })
     if (!response.ok) {
-      throw new Error(`cloud control plane request failed: ${response.status}`)
+      const body = await readHostedCloudErrorBody(response)
+      throw hostedCloudError(response.status, body, allowUserErrors)
     }
     return (await response.json()) as T
   }
@@ -198,14 +343,28 @@ export function createHostedCloudRuntimeProvider({
     createCloudAgent: async (body) => await post<CloudRuntime>('/v1/cloud-agents', body),
     async getRuntime(id) {
       try {
-        return await request<CloudRuntime>(`/v1/runtimes/${encodeURIComponent(id)}`)
+        // The service cannot check this runtime's tenant until it gets a record.
+        // A proposed refusal here could expose a foreign runtime's billing state.
+        return await request<CloudRuntime>(
+          `/v1/runtimes/${encodeURIComponent(id)}`,
+          {},
+          { allowUserErrors: false },
+        )
       } catch (error) {
-        if (error instanceof Error && error.message.endsWith(': 404')) return null
+        if (
+          error instanceof HostedCloudRuntimeHttpError &&
+          error.status === 404 &&
+          error.providerCode === 'not_found'
+        ) {
+          return null
+        }
         throw error
       }
     },
-    stopRuntime: async (id) => await post<CloudRuntime>(`/v1/runtimes/${encodeURIComponent(id)}/stop`),
-    wakeRuntime: async (id) => await post<CloudRuntime>(`/v1/runtimes/${encodeURIComponent(id)}/wake`),
+    stopRuntime: async (id) =>
+      await post<CloudRuntime>(`/v1/runtimes/${encodeURIComponent(id)}/stop`),
+    wakeRuntime: async (id) =>
+      await post<CloudRuntime>(`/v1/runtimes/${encodeURIComponent(id)}/wake`),
   }
 }
 

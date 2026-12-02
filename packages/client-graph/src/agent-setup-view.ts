@@ -13,6 +13,7 @@
  * a method a person's press calls.
  */
 
+import type { HarnessInstallBlock } from '@podium/harness/browser'
 import { companion, lazy } from '@podium/mobx-helpers'
 import type { BuiltinHarnessKind, SessionId } from '@podium/model'
 import type { HarnessActionResult, HarnessInstallAction } from '@podium/protocol'
@@ -113,6 +114,7 @@ export type AgentSetupStatus =
   | 'failed'
   | 'installing'
   | 'ready'
+  | 'installed'
   | 'needs-sign-in'
   | 'not-installed'
   | 'blocked'
@@ -122,6 +124,7 @@ export const AGENT_SETUP_GROUP_ORDER: readonly AgentSetupStatus[] = [
   'failed',
   'installing',
   'ready',
+  'installed',
   'needs-sign-in',
   'not-installed',
   'blocked',
@@ -131,6 +134,7 @@ export const AGENT_SETUP_GROUP_TITLE: Readonly<Record<AgentSetupStatus, string>>
   failed: 'Didn’t install',
   installing: 'Installing',
   ready: 'Ready',
+  installed: 'Installed',
   'needs-sign-in': 'Needs sign-in',
   'not-installed': 'Not installed',
   blocked: 'Can’t install here',
@@ -139,6 +143,7 @@ export const AGENT_SETUP_GROUP_TITLE: Readonly<Record<AgentSetupStatus, string>>
 /** Summary line order: what works first. */
 const SUMMARY_ORDER: readonly AgentSetupStatus[] = [
   'ready',
+  'installed',
   'installing',
   'needs-sign-in',
   'not-installed',
@@ -147,6 +152,7 @@ const SUMMARY_ORDER: readonly AgentSetupStatus[] = [
 ]
 const SUMMARY_WORDS: Readonly<Record<AgentSetupStatus, string>> = {
   ready: 'ready',
+  installed: 'installed',
   installing: 'installing',
   'needs-sign-in': 'needs sign-in',
   'not-installed': 'not installed',
@@ -184,6 +190,7 @@ export type AgentSignInState =
 export interface AgentSetupBlock {
   readonly reason: string
   readonly fix?: string
+  readonly install?: HarnessInstallBlock['install']
 }
 
 // ---------------------------------------------------------------------------
@@ -332,10 +339,7 @@ export class AgentSetupItem {
           }
     }
     if (this.installable) return undefined
-    return {
-      reason: this.row.installReason ?? `Podium can’t install ${this.label} on this machine.`,
-      ...(this.row.hasOwn ? { fix: `Update your own ${this.label} install.` } : {}),
-    }
+    return this.row.installBlock
   }
   /** Programs this harness needs here for one use (POD-7375): a warning, not a group. */
   @lazy({ equals: compareShallow }) get prerequisites(): readonly AgentSetupBlock[] {
@@ -354,12 +358,19 @@ export class AgentSetupItem {
   @lazy get status(): AgentSetupStatus {
     if (this.installing) return 'installing'
     if (this.failure) return 'failed'
-    if (this.usable) return this.signIn.ready ? 'ready' : 'needs-sign-in'
+    if (this.usable) {
+      if (this.signIn.ready) return 'ready'
+      return this.signIn.reported === 'unknown' ? 'installed' : 'needs-sign-in'
+    }
     return this.blocked ? 'blocked' : 'not-installed'
   }
-  /** Installed and either signed in or the person chose to sign in later. */
+  /** Runnable now; an unknown login is checked by the first session. */
   @lazy get readyToStart(): boolean {
-    return this.status === 'ready' || (this.status === 'needs-sign-in' && this.signIn.later)
+    return (
+      this.status === 'ready' ||
+      this.status === 'installed' ||
+      (this.status === 'needs-sign-in' && this.signIn.later)
+    )
   }
 
   // Actions on the list row
@@ -469,9 +480,9 @@ export class AgentSignIn {
   }
   /** The person's saved default credential for this harness, if any. */
   @lazy get savedCredentialId(): string | undefined {
-    return (
+    const id =
       this.view.preferences.credentialDefaults()[this.kind] ?? this.savingCredential ?? undefined
-    )
+    return this.savedCredentials.some((choice) => choice.id === id) ? id : undefined
   }
   @lazy get savedCredentialLabel(): string | undefined {
     const id = this.savedCredentialId
@@ -484,7 +495,7 @@ export class AgentSignIn {
 
   /** A session started now would not stop at sign-in. */
   @lazy get ready(): boolean {
-    return this.reported !== 'out' || this.savedCredentialId !== undefined
+    return this.reported === 'in' || this.savedCredentialId !== undefined
   }
 
   @lazy get state(): AgentSignInState {
@@ -504,14 +515,14 @@ export class AgentSignIn {
       case 'saved-credential':
         return `Uses ${this.savedCredentialLabel ?? 'a saved credential'}`
       case 'unknown':
-        return 'Sign-in is checked when a session starts'
+        return `Podium can’t see whether you’re signed in to ${this.item.label}; the first session asks if needed.`
       case 'opening':
         return 'Opening sign-in…'
       case 'signing-in':
         return 'Finish signing in in the terminal'
       case 'later':
         return 'Sessions ask you to sign in when they start'
-      case 'signed-out':
+      default:
         return 'Not signed in'
     }
   }
@@ -693,7 +704,12 @@ export class AgentSetupDetail {
     return this.row.updateNotice
   }
   @lazy get installReason(): string | undefined {
-    return this.row.managed ? undefined : this.row.installReason
+    if (this.row.managed) return undefined
+    const block = this.row.installBlock
+    return block ? `${block.reason} ${block.fix}` : undefined
+  }
+  @lazy get installBlock(): HarnessInstallBlock | undefined {
+    return this.row.managed ? undefined : this.row.installBlock
   }
   @lazy get sharingWarning(): string | undefined {
     return this.row.sharing

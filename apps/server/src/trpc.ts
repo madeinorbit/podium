@@ -1,5 +1,5 @@
 import { createLogger, describeError, type Logger } from '@podium/logger'
-import { credentialRefusalCode, type ServerReadiness } from '@podium/model'
+import { credentialRefusalCode, type ServerReadiness, type WorkspaceId } from '@podium/model'
 import type { MobileWebIdentity, ReleaseProposal, UpdateTarget } from '@podium/protocol'
 import type { LoopAccountingHandle } from '@podium/runtime/loop-accounting'
 import { attribute } from '@podium/runtime/loop-accounting'
@@ -15,11 +15,20 @@ import type {
   Simplify,
   UnsetMarker,
 } from '@trpc/server/unstable-core-do-not-import'
+import {
+  brandedRefusalInPlaceOfFault,
+  CLIENT_ERROR_DIAGNOSTICS,
+  failureReference,
+  isUnexpectedFailure,
+  unexpectedFailureMessage,
+} from './client-error-diagnostics'
+import { clientRefusalCode } from './client-refusal'
 import type { CloudRuntimeProvider } from './cloud-runtime'
-import type { CommandPrincipal } from './command-principal'
+import { actsInOrReport, type CommandPrincipal } from './command-principal'
 import type { Capability } from './issue-authz'
 import type { ConnectPublisher } from './modules/connect/publisher'
 import { credentialRefusalIn, refusalInPlaceOfFault } from './modules/credentials/refusal-error'
+import { foreignPrincipalRefusal } from './modules/front-door'
 import type { IssueCaller } from './modules/issues/command-ctx'
 import { IssueRevisionConflict } from './modules/issues/conflict'
 import { DEPLOYMENT, perf } from './modules/perf/registry'
@@ -45,7 +54,14 @@ const log = createLogger('server:trpc')
 export interface Context {
   registry: SessionRegistry
   repos: RepoRegistry
-  /** Stable hosted workspace identity for pre-auth join URLs; absent on self-hosted. */
+  /**
+   * The workspace the edge bound this request to (workspace-edge.ts); the
+   * registry above is its. Absent only for callers that are not requests (the
+   * in-process MCP surface, tests); a procedure never reads a workspace from
+   * its input.
+   */
+  boundWorkspace?: WorkspaceId
+  /** The workspace selector a joining machine sends (pre-auth join URLs); absent on plain self-hosted. */
   workspaceId?: string
   superagent: SuperagentService
   cloud?: CloudRuntimeProvider
@@ -77,7 +93,9 @@ export interface Context {
    *  handler may offer a crash to the emitter and may do nothing else with it,
    *  and in particular cannot read or write consent, which lives in config.json
    *  so that turning telemetry off works with no server. */
-  telemetry?: { emitter: Pick<TelemetryEmitter, 'buildUsageReport' | 'recordCrash'> }
+  telemetry?: {
+    emitter: Pick<TelemetryEmitter, 'buildUsageReport' | 'recordCrash' | 'recordGithubStar'>
+  }
   /** Accounts and their credentials (POD-1554). `auth.setPassword` writes the CALLER's
    *  credential, so the instance family needs the repository; optional because a context
    *  can be built without one, and the commands refuse rather than invent an account. */
@@ -148,6 +166,20 @@ export interface Context {
   servedMobileWeb?: () => MobileWebIdentity
 }
 
+/**
+ * The principal a request context carries, checked against the workspace of the
+ * registry it reached (POD-7483). Another workspace's principal is refused as a
+ * non-member (FORBIDDEN, naming neither workspace) and the defect is logged;
+ * the context is never built, so no procedure runs.
+ */
+export function contextPrincipal(
+  principal: CommandPrincipal,
+  workspaceId: WorkspaceId,
+): CommandPrincipal {
+  if (!actsInOrReport(principal, workspaceId, 'trpc-context')) throw foreignPrincipalRefusal()
+  return principal
+}
+
 /** The typed module seam router procs reach services through (ctx.modules when
  *  the context provides it, else the registry's composed set). */
 export function mods(ctx: Context): RegistryModules {
@@ -183,25 +215,64 @@ export function issueCaller(ctx: Context): IssueCaller {
  * why and offers the way out by the code, never by the sentence. The sentence
  * is the message, so a refusal carries no `causeChain`.
  *
- * Exported because it is the only testable seam here — `initTRPC.create()`
- * swallows the formatter, and `createCaller` never runs it.
+ * `diagnostics` off (production, {@link CLIENT_ERROR_DIAGNOSTICS}) sends neither
+ * the cause chain nor a stack: both are the server's own text (driver errors,
+ * install paths), and the server log keeps them (POD-7615). `conflict` and
+ * `refusalCode` are structured answers written for the client and always go.
+ *
+ * An unexpected failure ({@link isUnexpectedFailure}: tRPC's wrapper around a
+ * plain throw) answers with a generic sentence and `data.reference`, in either
+ * mode: its own message is the thrown error's, which for a store failure is the
+ * SQL statement (POD-7617). {@link logProcedureFailure} logs the error under the
+ * same reference. A refusal is written for the caller and keeps its message.
+ *
+ * The router's formatter. It is exported for tests that build a shape by hand;
+ * `createCaller` never runs it, so a test of the wire goes through tRPC's
+ * `getErrorShape` with `t._config`.
  */
-export function errorShapeWithCause<TShape extends { data: Record<string, unknown> }>(
+export function errorShapeWithCause<
+  TShape extends { message: string; data: Record<string, unknown> },
+>(
   shape: TShape,
-  error: { readonly cause?: unknown },
+  error: { readonly code?: string; readonly cause?: unknown },
+  diagnostics: boolean = CLIENT_ERROR_DIAGNOSTICS,
 ): TShape {
+  // A branded refusal the procedure middleware did not see (thrown before it,
+  // from context creation) still keeps its words; only a fault is replaced.
+  if (
+    error.code !== undefined &&
+    isUnexpectedFailure({ code: error.code, cause: error.cause }) &&
+    clientRefusalCode(error.cause) === undefined
+  ) {
+    const reference = failureReference(error)
+    return errorShapeWithCause(
+      {
+        ...shape,
+        message: unexpectedFailureMessage(reference),
+        data: { ...shape.data, reference },
+      },
+      { cause: error.cause },
+      diagnostics,
+    )
+  }
   const conflict = error.cause instanceof IssueRevisionConflict ? error.cause.detail : undefined
   const refused = credentialRefusalIn(error.cause)
   const refusalCode = refused ? credentialRefusalCode(refused.refusal) : undefined
   const causeChain =
-    refused || error.cause === undefined || error.cause === null
+    !diagnostics || refused || error.cause === undefined || error.cause === null
       ? undefined
       : describeError(error.cause)
-  if (conflict === undefined && causeChain === undefined && refusalCode === undefined) return shape
+  // tRPC adds `data.stack` only under `isDev`, which follows the same decision;
+  // dropping it here as well keeps one rule for every shape this returns.
+  const { stack: _stack, ...rest } = shape.data
+  const data = diagnostics ? shape.data : rest
+  if (conflict === undefined && causeChain === undefined && refusalCode === undefined) {
+    return data === shape.data ? shape : { ...shape, data }
+  }
   return {
     ...shape,
     data: {
-      ...shape.data,
+      ...data,
       ...(conflict === undefined ? {} : { conflict }),
       ...(causeChain === undefined ? {} : { causeChain }),
       ...(refusalCode === undefined ? {} : { refusalCode }),
@@ -234,6 +305,9 @@ export function logProcedureFailure(
     callType: type,
     path: path ?? '<unknown>',
     code: error.code,
+    // The reference the caller's answer names (POD-7617), so a reported
+    // reference finds this line.
+    ...(isUnexpectedFailure(error) ? { reference: failureReference(error) } : {}),
     // `err`, not `error.message`: a TRPCError keeps the real failure in
     // `cause`, the logger walks it recursively, and a message-only line is
     // what hid a store refusal behind Drizzle's wrapper (POD-3802 §2).
@@ -266,8 +340,11 @@ const core = initTRPC
   .context<Context>()
   .meta<RouteMeta>()
   .create({
+    // Not tRPC's default (`NODE_ENV !== 'production'`): the installed service
+    // sets no NODE_ENV, so every packaged server sent its stacks (POD-7615).
+    isDev: CLIENT_ERROR_DIAGNOSTICS,
     errorFormatter({ shape, error }) {
-      return errorShapeWithCause(shape, error)
+      return errorShapeWithCause(shape, error, CLIENT_ERROR_DIAGNOSTICS)
     },
   })
 
@@ -323,17 +400,21 @@ const oneOperation = core.middleware(
  * take that plain throw for a 500. Every procedure answers it as
  * `PRECONDITION_FAILED` with the sentence, and its code in the shape
  * ({@link errorShapeWithCause}).
+ *
+ * A domain refusal (`IssueRefusal`, `MailRefusal`, …) thrown plainly answers
+ * the same way with the code its class carries (`CLIENT_REFUSAL`, POD-7617):
+ * the formatter answers every other plain throw with a generic sentence.
  */
-const credentialRefusals = core.middleware(async ({ next }) => {
+const refusals = core.middleware(async ({ next }) => {
   const result = await next()
   if (result.ok) return result
-  const refused = refusalInPlaceOfFault(result.error)
+  const refused = refusalInPlaceOfFault(result.error) ?? brandedRefusalInPlaceOfFault(result.error)
   return refused ? { ...result, error: refused } : result
 })
 
 /** The base procedure: the always-on timing middleware, the operation scope,
- *  and credential refusals answered as refusals. */
-const baseProcedure = core.procedure.use(rpcTiming).use(oneOperation).use(credentialRefusals)
+ *  and refusals answered as refusals. */
+const baseProcedure = core.procedure.use(rpcTiming).use(oneOperation).use(refusals)
 
 // ---------------------------------------------------------------------------
 // The query-only builder (ADR 12 D9, POD-6593)
@@ -352,7 +433,7 @@ type IntersectIfDefined<A, B> = A extends UnsetMarker
  * `.subscription`. It is the builder every module gets as `t.procedure`, so a
  * module cannot build a write route: every write route is generated from a
  * registration by `modules/write-routes/`, which alone holds the full builder
- * ({@link claimWriteProcedureBuilder}). `write-routes.typecheck.ts` holds the
+ * ({@link writeProcedureBuilder}). `write-routes.typecheck.ts` holds the
  * missing `.mutation` with `@ts-expect-error`.
  *
  * The signatures are tRPC's own (`ProcedureBuilder`), without its compile-time
@@ -418,20 +499,12 @@ export const t = {
 /** The builder a write route is built from. */
 export type WriteProcedureBuilder = typeof baseProcedure
 
-let writeBuilderClaimed = false
-
 /**
- * The builder WRITE routes are made from, handed out ONCE (POD-6593). The
- * write-route generator claims it when it loads; any second claimant fails at
- * boot. So the one module that may build a mutation is the one that holds it,
- * and every write route is generated there from a registration.
+ * The full builder for the write-route generator. This is code, shared safely
+ * by every workspace; getting it never claims process-wide mutable state.
+ * `write-routes.test.ts` restricts this export's caller to the generator, and
+ * module procedures keep their query-only type.
  */
-export function claimWriteProcedureBuilder(): WriteProcedureBuilder {
-  if (writeBuilderClaimed) {
-    throw new Error(
-      'trpc: the write procedure builder is already claimed; write routes are generated by modules/write-routes/ only',
-    )
-  }
-  writeBuilderClaimed = true
+export function writeProcedureBuilder(): WriteProcedureBuilder {
   return baseProcedure
 }

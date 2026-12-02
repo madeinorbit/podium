@@ -5,18 +5,20 @@ import type {
 } from '@podium/client-core/socket-transport'
 import type { IssueId, SessionId } from '@podium/model'
 import { useCallback, useEffect, useRef } from 'react'
-import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native'
+import { type KeyboardEvent, LayoutAnimation, Platform, StyleSheet, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useConnected, useHub } from '../client/hooks'
 import {
   useSessionContextGeometry,
   useSessionContextSpawnPending as useSpawnPending,
 } from '../client/use-session-context'
-import { useKeyboardHeight } from '../hooks/useKeyboardHeight'
-import { color } from '../theme/theme'
+import { useKeyboardLift } from '../hooks/useKeyboardHeight'
+import { useReduceMotion } from '../hooks/useReduceMotion'
+import { appearancePalette } from '../theme/theme'
 import TerminalDom from './TerminalDom'
 import type { TerminalControlState } from './terminal-control'
 import type { TerminalDomControlEvent, TerminalDomHandle } from './terminal-dom-bridge'
-import { encodeFrameBytes } from './terminal-dom-bridge'
+import { createTerminalOutputQueue } from './terminal-output-queue'
 
 /**
  * The NATIVE terminal pane: the same session surface as TerminalPane.web.tsx,
@@ -60,12 +62,27 @@ export function TerminalPane({
   // component as two primitives. Its shared terminal hook waits briefly when
   // these have not arrived yet — see TerminalDomProps.
   const geometry = useSessionContextGeometry(sessionId)
-  // The keyboard belongs to the webview's focus, but UIKit's notifications are
-  // app-wide, so the native side still sees it come up. See ACCESSORY_INSET.
-  const keyboardUp = useKeyboardHeight() > 0 && Platform.OS === 'ios'
+  const insets = useSafeAreaInsets()
+  const reduceMotion = useReduceMotion()
+  const animateKeyboard = useCallback(
+    (event: KeyboardEvent) => {
+      if (Platform.OS !== 'ios' || !active || reduceMotion || event.duration <= 0) return
+      // Match KeyboardAvoidingView's UIKit timing and minimum accepted duration.
+      const duration = Math.max(10, event.duration)
+      LayoutAnimation.configureNext({
+        duration,
+        update: { duration, type: LayoutAnimation.Types[event.easing] || 'keyboard' },
+      })
+    },
+    [active, reduceMotion],
+  )
+  // The console container already reserves the home-indicator area. Only the
+  // remaining window overlap belongs here, including a hardware shortcut bar.
+  const keyboardInset = Math.max(0, useKeyboardLift(animateKeyboard) - insets.bottom)
 
   const domRef = useRef<TerminalDomHandle>(null)
   const connRef = useRef<SessionConnection | null>(null)
+  const outputRef = useRef<ReturnType<typeof createTerminalOutputQueue> | null>(null)
   const onControlStateRef = useRef(onControlState)
   onControlStateRef.current = onControlState
 
@@ -105,12 +122,14 @@ export function TerminalPane({
 
   const onAttachTerminal = useCallback(async () => {
     if (connRef.current) return
+    const output = createTerminalOutputQueue((batch) => domRef.current?.output(batch))
+    outputRef.current = output
     const conn = hub.attach(sessionId, {
-      onFrame: (bytes) => domRef.current?.frame(encodeFrameBytes(bytes)),
-      onState: (state: ConnectionState) => domRef.current?.connState(state),
+      onFrame: output.frame,
+      onState: (state: ConnectionState) => output.state(state),
       // Only older servers use this callback; pictures reset through onFrame.
-      onReset: () => domRef.current?.reset(),
-      onAttached: () => domRef.current?.attached(),
+      onReset: output.reset,
+      onAttached: output.attached,
     })
     connRef.current = conn
     // Declare the rendered session BEFORE any fit/control message from the
@@ -120,15 +139,21 @@ export function TerminalPane({
     syncLease(activeRef.current)
     // Seed the webview's state mirror so its first synchronous `state()` reads
     // (role gating, epoch tracking) see the live connection, not the default.
-    domRef.current?.connState(conn.state())
+    output.state(conn.state())
   }, [hub, sessionId, syncLease])
 
   const onDetachTerminal = useCallback(async () => {
+    outputRef.current?.dispose()
+    outputRef.current = null
     if (!connRef.current) return
     connRef.current = null
     syncLease(false)
     hub.detach(sessionId)
   }, [hub, sessionId, syncLease])
+
+  const onOutputConsumed = useCallback(async (batchId: number) => {
+    outputRef.current?.consumed(batchId)
+  }, [])
 
   const onSendInput = useCallback(async (data: string) => {
     connRef.current?.sendInput(data)
@@ -153,6 +178,8 @@ export function TerminalPane({
   // native side is the detach of last resort. `hub.detach` is idempotent.
   useEffect(
     () => () => {
+      outputRef.current?.dispose()
+      outputRef.current = null
       releaseLeaseRef.current?.()
       releaseLeaseRef.current = null
       if (connRef.current) {
@@ -164,60 +191,49 @@ export function TerminalPane({
   )
 
   return (
-    // The soft keyboard belongs to the webview's own focus, so the native side
-    // only has to keep the pane above it; inset padding when it shows.
-    <KeyboardAvoidingView behavior="padding" style={styles.pane}>
-      <View style={[styles.body, keyboardUp ? styles.bodyAboveAccessory : null]}>
-        <TerminalDom
-          ref={domRef}
-          dom={{
-            // The pane is one fixed page, never a scrolling document; the crop
-            // viewport inside owns panning. Transparent so `styles.pane` is the
-            // ground during webview startup — no white flash.
-            scrollEnabled: false,
-            contentInsetAdjustmentBehavior: 'never',
-            style: styles.webview,
-          }}
-          sessionId={sessionId}
-          active={active}
-          connected={connected}
-          spawnPending={spawnPending}
-          cols={geometry?.cols}
-          rows={geometry?.rows}
-          onAttachTerminal={onAttachTerminal}
-          onDetachTerminal={onDetachTerminal}
-          onSendInput={onSendInput}
-          onViewportRequest={onViewportRequest}
-          onControlState={onControlEvent}
-        />
-      </View>
-    </KeyboardAvoidingView>
+    <View
+      testID="terminal-keyboard-avoider"
+      style={[styles.pane, { paddingBottom: keyboardInset }]}
+    >
+      <TerminalDom
+        ref={domRef}
+        dom={{
+          // The pane is one fixed page, never a scrolling document; the crop
+          // viewport inside owns panning. Transparent so `styles.pane` is the
+          // ground during webview startup — no white flash.
+          scrollEnabled: false,
+          automaticallyAdjustContentInsets: false,
+          contentInsetAdjustmentBehavior: 'never',
+          // Expo's DOM webview forwards this to its WKWebView subclass.
+          // The page already provides Submit and the terminal key rows.
+          hideKeyboardAccessoryView: true,
+          style: styles.webview,
+        }}
+        sessionId={sessionId}
+        active={active}
+        connected={connected}
+        spawnPending={spawnPending}
+        cols={geometry?.cols}
+        rows={geometry?.rows}
+        onAttachTerminal={onAttachTerminal}
+        onDetachTerminal={onDetachTerminal}
+        onOutputConsumed={onOutputConsumed}
+        onSendInput={onSendInput}
+        onViewportRequest={onViewportRequest}
+        onControlState={onControlEvent}
+      />
+    </View>
   )
 }
-
-/**
- * WKWebView's own form accessory — the floating ⌃ ⌄ ✓ capsule iOS puts over the
- * keyboard for the focused xterm input — is a SEPARATE WINDOW. It is not part of
- * the keyboard frame KeyboardAvoidingView compensates for, so it lands on top of
- * the page: the terminal's last rows and the page's Submit/Newline/Paste bar go
- * under it, which are exactly the rows you are typing at (2026-08-28, device).
- * Nothing measures it, so this is its height plus the margin it floats on.
- */
-const ACCESSORY_INSET = 56
 
 const styles = StyleSheet.create({
   pane: {
     flex: 1,
     minHeight: 0,
     overflow: 'hidden',
-    // The page paints `color.bg` itself; this is the ground behind the webview
-    // while it boots, so the reveal is dark-on-dark.
-    backgroundColor: color.bg,
+    // Match the DOM page in either appearance, including webview startup.
+    backgroundColor: appearancePalette.dark.bg,
   },
-  // KeyboardAvoidingView owns its own paddingBottom while the keyboard is up, so
-  // the accessory inset has to ride on a child rather than fight it for the prop.
-  body: { flex: 1, minHeight: 0 },
-  bodyAboveAccessory: { paddingBottom: ACCESSORY_INSET },
   webview: {
     flex: 1,
     backgroundColor: 'transparent',

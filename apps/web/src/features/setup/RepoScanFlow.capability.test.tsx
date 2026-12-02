@@ -13,8 +13,10 @@ import '@/test-support/mock-core-store-handle'
  * of the fix: the coordinator is not offered, and the screen SAYS SO — because a
  * silently empty picker is the same defect wearing a different face.
  */
-import { cleanup, render, screen } from '@testing-library/react'
+import { liveFixture } from '@podium/client-graph/live-fixture'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { syncPoolFixture } from '@/test-support/pool-fixture'
 import { RepoScanFlow } from './RepoScanFlow'
 
 const browse = vi.fn(async (input?: { path?: string; machineId?: string }) => ({
@@ -135,16 +137,27 @@ describe('the empty state says WHICH situation the operator is in', () => {
     expect(screen.queryByText(/is offline — its folders/)).toBeNull()
   })
 
-  it('capable machine asleep: keeps it selected, and says to wake IT', async () => {
+  it.each([
+    { presence: 'Offline', stale: false },
+    { presence: 'Reconnecting', stale: true },
+  ])('capable machine $presence: keeps it selected and names its presence', async ({
+    presence,
+    stale,
+  }) => {
     open([SLEEPING])
-    // NOT the empty state, and that is the distinction working rather than a
-    // gap in it. kiwi can host repos; it is merely asleep. So it stays selected
-    // and named, and the screen gives the advice that WOULD work — which is the
-    // opposite of what the coordinator gets one test up. The two situations must
-    // not produce the same sentence, and here they do not.
-    expect(await screen.findByText(/kiwi is offline — its folders/)).toBeTruthy()
+    // onlineKnown is derived from the live reading. A lost connection makes
+    // that reading stale; a field on the synced machine row cannot do so.
+    if (stale) {
+      act(() =>
+        liveFixture(syncPoolFixture(store as never)).lost(Date.parse(SLEEPING.lastSeenAt) + 1_000),
+      )
+    }
+    // A capable host stays selected. Fresh offline and stale presence have
+    // different labels (POD-7540), but neither may browse or suggest pairing.
+    const notice = await screen.findByText(/folders can't be browsed right now/)
+    expect(notice.textContent).toContain(`kiwi · ${presence}`)
+    expect(browse).not.toHaveBeenCalled()
     expect(screen.queryByText(/No machine can host a repository/)).toBeNull()
-    // NOT "pair a machine": one already exists and can do the job.
     expect(screen.queryByText(/Pair a machine that runs the Podium daemon/)).toBeNull()
   })
 })

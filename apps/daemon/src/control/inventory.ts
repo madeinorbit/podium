@@ -17,6 +17,7 @@ import {
   type ProbeableAgent,
   probeAllModels,
 } from '@podium/harness'
+import { compactSupported } from '@podium/harness/driver'
 import { createLogger } from '@podium/logger'
 import { asMachineId, type DriverCapabilitiesWire, HarnessId, type Inventory } from '@podium/model'
 import type { BuiltinHarnessKind } from '@podium/protocol'
@@ -156,6 +157,7 @@ export function driverCapabilityInventory(
     if (Object.hasOwn(context, key)) continue
     // Every key came from a manifest or the admitted inventory, not a client.
     const declared = contextCapabilityFor(harness, driverId as AcceptedDriverId)
+    const compact = compactSupported(harness, driverId) ? { compact: true } : {}
     context[key] = declared.supported
       ? {
           capability: declared.value,
@@ -168,12 +170,14 @@ export function driverCapabilityInventory(
               message: 'Native context availability requires an attributable session observation',
             },
           },
+          ...compact,
         }
       : {
           availability: {
             status: 'unsupported',
             reason: { code: 'unsupported-implementation', message: declared.reason },
           },
+          ...compact,
         }
     catalog[driverId] = record ?? { context }
   }

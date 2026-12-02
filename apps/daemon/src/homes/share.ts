@@ -36,9 +36,11 @@ import {
   claudeHomeSharing,
   codexHomeSharing,
   grokHomeSharing,
+  opencodeHomeSharing,
   piHomeSharing,
   prepareAntigravityHomeLaunch,
   prepareClaudeHomeLaunch,
+  prepareOpencodeHomeLaunch,
 } from '@podium/harness'
 import type { HomeHarness } from '@podium/protocol'
 import type { HarnessHome } from './registry'
@@ -49,6 +51,7 @@ export const SHARED_ENTRIES = {
   [codexHomeSharing[0]]: codexHomeSharing[1],
   [grokHomeSharing[0]]: grokHomeSharing[1],
   [piHomeSharing[0]]: piHomeSharing[1],
+  [opencodeHomeSharing[0]]: opencodeHomeSharing[1],
   [antigravityHomeSharing[0]]: antigravityHomeSharing[1],
 } satisfies Readonly<Record<HomeHarness, readonly string[]>>
 
@@ -140,6 +143,8 @@ export function prepareHomeLaunch(home: HarnessHome, input: HomeLaunchInput): Li
     ...(input.deliveredEnv ? { deliveredEnv: input.deliveredEnv } : {}),
   })
   if (input.shareFrom) prepareAntigravityHomeLaunch(home, { defaultDir: input.shareFrom.dir })
+  // OpenCode's plugin that hands the agent's commands the person's own folders.
+  prepareOpencodeHomeLaunch(home)
   return report
 }
 

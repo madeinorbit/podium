@@ -15,42 +15,38 @@
  * for `@podium/harness/driver`. The sqlite-backed source stays host-only
  * behind `@podium/harness` (the daemon barrel), never here.
  */
+
+export type {
+  TranscriptAnnotation,
+  TranscriptAnnotationStore,
+} from './store/annotations.js'
 export {
   toolSummaryAnnotation,
   transcriptAnnotationStore,
   weaveAnnotations,
   withTranscriptAnnotations,
 } from './store/annotations.js'
-export type {
-  TranscriptAnnotation,
-  TranscriptAnnotationStore,
-} from './store/annotations.js'
+export type { ByteSource } from './store/byte-source.js'
+export { fileByteSource } from './store/byte-source.js'
+export type { CursorParts } from './store/cursor-codec.js'
 export {
-  SYNTHESIZED_ITEM_ID_PREFIX,
   decodeCursor,
   encodeCursor,
   recordUuid,
+  SYNTHESIZED_ITEM_ID_PREFIX,
   stampCursors,
 } from './store/cursor-codec.js'
-export type {
-  CursorParts,
-} from './store/cursor-codec.js'
-export {
-  fileByteSource,
-} from './store/byte-source.js'
-export type {
-  ByteSource,
-} from './store/byte-source.js'
-export {
-  fileIdFor,
-} from './store/file-chain.js'
-export type {
-  ChainEntry,
-} from './store/file-chain.js'
+export type { ChainEntry } from './store/file-chain.js'
+export { fileIdFor } from './store/file-chain.js'
 export type {
   HarnessRuntimeObservation,
   TranscriptRuntimeReader,
 } from './store/runtime.js'
+export type {
+  IndexWindowResult,
+  SliceOptions,
+  SliceResult,
+} from './store/slice.js'
 export {
   readFileItems,
   readIndexWindow,
@@ -60,40 +56,35 @@ export {
   sliceCacheStats,
 } from './store/slice.js'
 export type {
-  IndexWindowResult,
-  SliceOptions,
-  SliceResult,
-} from './store/slice.js'
+  TranscriptRecordMapper,
+  TranscriptSource,
+} from './store/source.js'
 export {
   fileChainSource,
   sliceItemsByAnchor,
 } from './store/source.js'
 export type {
-  TranscriptRecordMapper,
-  TranscriptSource,
-} from './store/source.js'
-export {
-  transcriptSourceFromGrammar,
-} from './store/store.js'
-export {
-  createSharedStatTick,
-  scheduleStatPoll,
-} from './store/stat-tick.js'
-export type {
   SharedStatTick,
   StatTick,
 } from './store/stat-tick.js'
 export {
+  createSharedStatTick,
+  scheduleStatPoll,
+} from './store/stat-tick.js'
+export {
+  transcriptChainPathsFromGrammar,
+  transcriptSourceFromGrammar,
+} from './store/store.js'
+export {
   streamIdOfCursor,
   streamItemIdOf,
 } from './store/stream-identity.js'
-export {
-  tailTranscript,
-} from './store/tailer.js'
 export type {
   TranscriptColorReader,
+  TranscriptTailer,
   TranscriptTailMeta,
   TranscriptTailOptions,
   TranscriptTailStatus,
-  TranscriptTailer,
 } from './store/tailer.js'
+export { tailTranscript } from './store/tailer.js'
+export { contextFromTranscript } from './store/transcript-context.js'

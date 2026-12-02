@@ -19,17 +19,16 @@ import {
   asUserId,
   CREDENTIAL_TYPE_IDS,
   CREDENTIAL_TYPES,
-  firstAdminMemberId,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { resolvePrincipal } from '../../command-principal'
 import { SessionRegistry } from '../../relay'
 import { RepoRegistry } from '../../repo-registry'
 import { appRouter } from '../../router'
+import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
-import { OPERATOR } from '../../test-support/capabilities'
+import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { acceptingProviderFetch } from '../../test-support/fake-provider'
 import { SuperagentService } from '../superagent'
 import { mayUse } from './may-use'
@@ -44,6 +43,7 @@ const MACHINE = asMachineId('machine:cred-elsewhere')
 const ORIGINAL = 'FAKE-sk-ant-original-6891'
 
 const member = (userId: UserId): Capability => ({
+  workspaceId: SELF_HOSTED_WORKSPACE_ID,
   role: 'worker',
   scope: { kind: 'owned', userId },
   actorUser: userId,
@@ -52,6 +52,7 @@ const member = (userId: UserId): Capability => ({
 
 /** A relayed agent session acting for the owner, as `capabilityForSession` mints it. */
 const AGENT_FOR_OWNER: Capability = {
+  workspaceId: SELF_HOSTED_WORKSPACE_ID,
   role: 'worker',
   scope: { kind: 'subtree', rootId: asIssueId('iss_cred_commands') },
   actorSessionId: asSessionId('ses_cred_commands'),
@@ -116,7 +117,9 @@ async function harness(type: string = 'anthropic.api-key'): Promise<Harness> {
       users: store.users,
       loginRequired: async () => true,
       capability,
-      principal: resolvePrincipal(capability, { parentSessionOf: () => undefined }),
+      principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, capability, {
+        parentSessionOf: () => undefined,
+      }),
     })
   return { store, as, credentialId: record.id }
 }
@@ -236,10 +239,11 @@ describe('acceptance 1: who may run which command', () => {
       // A sign-in on a machine (Task 9): MACHINE is the stranger's, so it is
       // `machine-not-allowed` for everyone else and, for its custodian, refused
       // because it is not connected; cancelling a sign-in nobody started is
-      // not found for all.
+      // not found for all. A login or a copy with no machine of the caller's to
+      // run it on is refused as a precondition (POD-7617), not a server fault.
       expected:
         name === 'login' || name === 'useOnMyMachines'
-          ? 'INTERNAL_SERVER_ERROR'
+          ? 'PRECONDITION_FAILED'
           : name === 'add' || name === 'chatgptSignInStart'
             ? 'applied'
             : name === 'chatgptSignInComplete'
@@ -455,6 +459,86 @@ describe('review focus', () => {
       }),
     )
     expect(refused.code).toBe('BAD_REQUEST')
+  })
+
+  it.each([
+    'manage',
+    undefined,
+  ] as const)('unsharing %s keeps downstream access gone after manage is restored', async (verb) => {
+    const { store, as, credentialId } = await harness()
+    const owner = as(member(OWNER))
+    await as(member(MANAGER)).credentials.share({
+      credentialId,
+      grantee: { userId: CAROL },
+      verb: 'manage',
+      acknowledgeDisclosure: true,
+    })
+    await as(member(CAROL)).credentials.share({
+      credentialId,
+      grantee: { userId: STRANGER },
+      verb: 'use',
+      acknowledgeDisclosure: true,
+    })
+    const record = await store.credentials.get(credentialId)
+    if (!record) throw new Error('credential missing')
+    expect(await mayUse(store, CAROL, record)).toBe('manage')
+    expect(await mayUse(store, STRANGER, record)).toBe('use')
+
+    expect(
+      await owner.credentials.unshare({ credentialId, grantee: { userId: MANAGER }, verb }),
+    ).toEqual({ ok: true, removed: true })
+    await owner.credentials.share({
+      credentialId,
+      grantee: { userId: MANAGER },
+      verb: 'manage',
+      acknowledgeDisclosure: true,
+    })
+    expect(await mayUse(store, MANAGER, record)).toBe('manage')
+    expect(await mayUse(store, CAROL, record)).toBeNull()
+    expect(await mayUse(store, STRANGER, record)).toBeNull()
+    expect(await mayUse(store, USER, record)).toBe('use')
+    await owner.credentials.share({
+      credentialId,
+      grantee: { userId: CAROL },
+      verb: 'manage',
+      acknowledgeDisclosure: true,
+    })
+    expect(await mayUse(store, CAROL, record)).toBe('manage')
+    expect(await mayUse(store, STRANGER, record)).toBeNull()
+  })
+
+  // POD-7594, operator decision on spec §12: the grants a removed manager gave
+  // stand, handed to the key's owner, and no edge names the removed person.
+  // They act on nothing: every command refuses them.
+  it('a removed manager can neither grant, revoke nor use the key, and what they gave stands', async () => {
+    const { store, as, credentialId } = await harness()
+    await outcomeOf(invoke(as(member(MANAGER)), 'share', credentialId))
+    expect(await mayUse(store, CAROL, { id: credentialId, ownerUserId: OWNER })).toBe('use')
+    await memberFacts(store).removeMember(MANAGER, OWNER)
+    const edges = await store.grants.listForResource('credential', credentialId)
+    expect(edges.some((e) => e.grantee === MANAGER || e.owner === MANAGER)).toBe(false)
+    const removed = as(member(MANAGER))
+    for (const name of [
+      'share',
+      'unshare',
+      'rename',
+      'renew',
+      'remove',
+      'allowMachine',
+      'disallowMachine',
+    ] as const) {
+      expect([name, await outcomeOf(invoke(removed, name, credentialId))]).not.toEqual([
+        name,
+        'applied',
+      ])
+    }
+    expect(await mayUse(store, MANAGER, { id: credentialId, ownerUserId: OWNER })).toBeNull()
+    // Nothing they tried took: the key, its name and its shares are as they were.
+    const record = await store.credentials.get(credentialId)
+    expect(record).toMatchObject({ status: 'ok', label: 'Team key' })
+    expect(await mayUse(store, USER, { id: credentialId, ownerUserId: OWNER })).toBe('use')
+    // What they gave before the removal stands.
+    expect(await mayUse(store, CAROL, { id: credentialId, ownerUserId: OWNER })).toBe('use')
   })
 
   it('sharing with a disabled member is refused', async () => {

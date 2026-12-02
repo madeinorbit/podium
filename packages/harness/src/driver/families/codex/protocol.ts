@@ -86,6 +86,9 @@ export const CODEX_METHODS = {
   turnStart: 'turn/start',
   turnSteer: 'turn/steer',
   turnInterrupt: 'turn/interrupt',
+  /** Compact the thread's context now (POD-7657; codex 0.169.0 schema). The
+   *  compaction runs as a turn the client did not start. */
+  threadCompactStart: 'thread/compact/start',
 } as const
 
 /** Server→client REQUESTS: the approval inversion, and the novel machinery of

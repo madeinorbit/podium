@@ -71,6 +71,7 @@ import { SessionStateRegistry } from './modules/sessions/session-state/registry'
 import { sessionSurfaceManifest } from './modules/sessions/trpc'
 import { scopedMutationId } from './modules/sync-write/legacy-receipt'
 import { appRouter } from './router'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { OPERATOR } from './test-support/capabilities'
 import { messageTestWriter, messageTestWriters } from './test-support/message-writer'
 import { seedRows } from './test-support/seed-rows'
@@ -141,6 +142,7 @@ function familyMutations(procedures = routerProcedures()): string[] {
 
 const human = (id: UserId, role: 'admin' | 'worker' = 'admin'): CommandPrincipal => ({
   kind: 'user',
+  workspaceId: SELF_HOSTED_WORKSPACE_ID,
   user: id,
   // POD-4667: POD-3960 layers admin `see` onto every owned row (D19.4b —
   // pinned in machine-access.test.ts: "an admin holds see + manage on every
@@ -148,14 +150,22 @@ const human = (id: UserId, role: 'admin' | 'worker' = 'admin'): CommandPrincipal
   // a colleague's box and the D20 oracle pin below would be unstatable.
   // Worker by explicit opt-in for the machine-oracle case, mirroring
   // command-plane.test.ts. Scope stays `all`.
-  capability: { role, scope: { kind: 'owned', userId: id }, actorUser: id, onBehalfOf: id },
+  capability: {
+    workspaceId: SELF_HOSTED_WORKSPACE_ID,
+    role,
+    scope: { kind: 'owned', userId: id },
+    actorUser: id,
+    onBehalfOf: id,
+  },
 })
 
 const agentFor = (sessionId: string, onBehalfOf: UserId): AgentCommandPrincipal => ({
   kind: 'agent',
+  workspaceId: SELF_HOSTED_WORKSPACE_ID,
   agentSessionId: asSessionId(sessionId),
   onBehalfOf,
   capability: {
+    workspaceId: SELF_HOSTED_WORKSPACE_ID,
     role: 'admin',
     scope: { kind: 'owned', userId: onBehalfOf },
     onBehalfOf,
@@ -433,8 +443,10 @@ describe('AC2 · framework idempotency is the single implementation', () => {
 
     // A DIFFERENT user (scope `owned` for themselves) replays the same id.
     const stranger = {
+      workspaceId: SELF_HOSTED_WORKSPACE_ID,
       userId: asUserId('user:stranger'),
       capability: {
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
         role: 'worker' as const,
         scope: { kind: 'owned' as const, userId: asUserId('user:stranger') },
       },
@@ -1103,8 +1115,13 @@ describe('AC7 · the command surface is not an existence oracle', () => {
       'sessions.rename',
       { sessionId, name: 'x' },
       {
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
         userId: asUserId('user:stranger'),
-        capability: { role: 'worker', scope: { kind: 'owned', userId: asUserId('user:stranger') } },
+        capability: {
+          workspaceId: SELF_HOSTED_WORKSPACE_ID,
+          role: 'worker',
+          scope: { kind: 'owned', userId: asUserId('user:stranger') },
+        },
         onBehalfOf: asUserId('user:stranger'),
         humanDirect: true,
       },

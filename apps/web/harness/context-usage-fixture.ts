@@ -1,3 +1,4 @@
+import { fullDevice } from '@podium/client-graph/full-device-fixture'
 /** Invented normalized observations. No native telemetry or provider calls. */
 import '@podium/client-graph/synced-models'
 import { liveFixture } from '@podium/client-graph/live-fixture'
@@ -248,8 +249,10 @@ export function createContextFixture(
   state: ContextFixtureState = 'reported',
   future = false,
   readonly = false,
+  /** The driver compacts on request (POD-7657): the overlay offers Compact. */
+  compactable = false,
 ) {
-  const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(sample.at) })
+  const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(sample.at) }))
   const agentKind = HarnessId.parse(future ? 'invented-context-harness' : 'codex')
   const driverId = 'synthetic-context-driver'
   const row = {
@@ -280,6 +283,7 @@ export function createContextFixture(
           [agentKind]: {
             capability: { summary: 'passive', detail: 'on-demand' },
             availability: { status: 'available' },
+            ...(compactable ? { compact: true } : {}),
           },
         },
       },

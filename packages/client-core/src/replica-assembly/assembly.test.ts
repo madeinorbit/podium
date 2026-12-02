@@ -14,7 +14,8 @@ import { UiPersistence } from '../ui/persistence'
 import { UiStore } from '../ui/ui-store'
 import { createMemoryRouterWindow, createRouter } from '../ui-state'
 import { emptyWorkspace, openTab } from '../values'
-import { openReplicaAssembly } from './assembly'
+import { openReplicaAssembly, type ReplicaAssembly } from './assembly'
+import { SyncProgressStore } from './progress'
 
 const principal = JSON.stringify(['installation-a', 'alice'])
 const prefix = 'test.replica'
@@ -51,7 +52,157 @@ const syncMeta = {
   ...cursor,
 }
 
+it('keeps diagnostic failures outside replica admission and durable cleanup', async () => {
+  const storage = device()
+  const phases: string[] = []
+  const assembly = await openReplicaAssembly({
+    api: {} as never,
+    principal,
+    openStore,
+    settings: { storage, enumerateKeys: storage.keys, basePrefix: prefix },
+    httpSync,
+    onBootPhase(phase) {
+      phases.push(phase)
+      throw new Error('unavailable diagnostic sink')
+    },
+  })
+  try {
+    expect(assembly.principal).toEqual({ userId: 'alice', syncBoundaryId: 'installation-a' })
+    expect(phases).toContain('store-open.end')
+    expect(phases).toContain('kernel-create.end')
+    await expect(assembly.settled()).resolves.toBeUndefined()
+  } finally {
+    await assembly.dispose()
+  }
+})
+
 describe('shared replica reconnect recovery', () => {
+  it('removes browser connectivity listeners if opening the assembly fails', async () => {
+    const storage = device()
+    const dom = new EventTarget()
+    const added = vi.spyOn(dom, 'addEventListener')
+    const removed = vi.spyOn(dom, 'removeEventListener')
+    const progress = new SyncProgressStore()
+    vi.spyOn(progress, 'begin').mockImplementation(() => {
+      throw new Error('assembly initialization failed')
+    })
+    vi.stubGlobal('window', dom)
+    try {
+      await expect(
+        openReplicaAssembly({
+          api: {} as never,
+          principal,
+          openStore,
+          settings: { storage, enumerateKeys: storage.keys, basePrefix: prefix },
+          httpSync,
+          createProgress: () => progress,
+        }),
+      ).rejects.toThrow('assembly initialization failed')
+      const listeners = added.mock.calls.filter(([type]) => type === 'online' || type === 'offline')
+      expect(listeners).toHaveLength(2)
+      for (const [type, listener] of listeners) expect(removed).toHaveBeenCalledWith(type, listener)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it.each([
+    new TypeError('NetworkError when attempting to fetch resource. (NS_ERROR_OFFLINE)'),
+    new DOMException('NS_ERROR_OFFLINE', 'AbortError'),
+  ])('settles a Firefox fetch failure offline before its offline event: %s', async (failure) => {
+    const storage = device()
+    const dom = new EventTarget()
+    let online = true
+    vi.stubGlobal('window', dom)
+    vi.stubGlobal('navigator', {
+      get onLine() {
+        return online
+      },
+    })
+    const instance = {
+      collection: 'issueDescription.ofIssue',
+      args: { issueId: 'unopened' },
+      part: 'main' as const,
+    }
+    let failCollection = true
+    const fetch = vi.fn(async (url: string, init: RequestInit) => {
+      const collection = url.endsWith('/sync/collections')
+      if (collection && failCollection) {
+        expect(init.signal?.aborted).toBe(false)
+        // Firefox can fail the request while the feed still appears live and
+        // before the browser has delivered the offline event.
+        online = false
+        throw failure
+      }
+      return syncResponse([
+        { ...syncMeta, mode: 'snapshot', totalRows: 0 },
+        ...(collection
+          ? [{ type: 'collectionComplete', ...cursor, instances: [instance] }]
+          : [
+              {
+                type: 'feedBootstrap',
+                ...cursor,
+                fromSeq: 0,
+                minAvailableSeq: 0,
+                changes: [],
+                last: true,
+              },
+            ]),
+        { type: 'syncComplete', transferId: syncMeta.transferId, seq: 10, records: 1, rows: 0 },
+      ])
+    })
+    let assembly: ReplicaAssembly | undefined
+    try {
+      assembly = await openReplicaAssembly({
+        api: {} as never,
+        principal,
+        openStore,
+        settings: { storage, enumerateKeys: storage.keys, basePrefix: prefix },
+        httpSync: { origin: 'https://sync.test', streamingFetch: { fetch } },
+      })
+      assembly.feed.connected(false)
+      const progress = assembly.progress
+      await vi.waitFor(() => expect(progress.getSnapshot().phase).toBe('ready'))
+      const loader = assembly.replica.loader?.()
+      if (!loader) throw new Error('assembly did not attach its collection loader')
+      const connections: boolean[] = []
+      loader.subscribe((change) => {
+        if (change === 'connection') connections.push(loader.online)
+      })
+      loader.request([instance], 'visible')
+      await loader.flush()
+      expect(loader.online).toBe(false)
+      expect(loader.status(instance)).toBe('offline')
+      expect(loader.wasRefused(instance)).toBe(false)
+      expect(connections).toEqual([false])
+      await loader.flush()
+      expect(fetch).toHaveBeenCalledTimes(2)
+
+      failCollection = false
+      online = true
+      dom.dispatchEvent(new Event('online'))
+      await loader.flush()
+      expect(loader.status(instance)).toBe('complete')
+      expect(fetch).toHaveBeenCalledTimes(3)
+      expect(connections).toEqual([false, true])
+
+      dom.dispatchEvent(new Event('offline'))
+      expect(loader.online).toBe(true) // The event alone is not connectivity evidence.
+      online = false
+      dom.dispatchEvent(new Event('offline'))
+      expect(loader.online).toBe(false)
+      expect(connections.at(-1)).toBe(false)
+      await assembly.dispose()
+      const count = connections.length
+      online = true
+      dom.dispatchEvent(new Event('online'))
+      expect(connections).toHaveLength(count)
+    } finally {
+      await assembly?.dispose()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it.each([
     'read-failed',
     'compressor-failed',
@@ -451,6 +602,34 @@ describe('shared replica write confirmation', () => {
 })
 
 describe('chat history database (POD-5801)', () => {
+  it('releases the entity store and preserves the boot error when async transcript close fails', async () => {
+    const storage = device()
+    const store = await openStore()
+    const close = vi.spyOn(store, 'close')
+    const transcriptClose = vi.fn(async () => {
+      throw new Error('native close failed')
+    })
+    await expect(
+      openReplicaAssembly({
+        api: {} as never,
+        principal,
+        openStore: async () => store,
+        settings: { storage, enumerateKeys: storage.keys, basePrefix: prefix },
+        httpSync,
+        transcripts: {
+          open: async () => ({ ...createMemoryTranscriptBackend(), close: transcriptClose }),
+          erase: async () => {},
+          whenIdle: () => () => {},
+        },
+        createProgress() {
+          throw new Error('boot failed')
+        },
+      }),
+    ).rejects.toThrow('boot failed')
+    expect(transcriptClose).toHaveBeenCalledOnce()
+    expect(close).toHaveBeenCalledOnce()
+  })
+
   function databases() {
     const opened = new Map<string, ReturnType<typeof createMemoryTranscriptBackend>>()
     const erased: string[] = []

@@ -77,3 +77,29 @@ To upgrade, change the Bun pin in `mise.toml` and the mirror in `package.json` t
 `mise use -g bun@<version>` supplies a default outside pinned projects; it does not override a
 checkout's pin. Install versions before using their shims; do not rely on automatic installation
 or fallback to another Bun on PATH. See [mise's shim guidance](https://mise.jdx.dev/dev-tools/shims.html).
+
+## Custom Bun install caches
+
+When using `BUN_INSTALL_CACHE_DIR`, select one **physical absolute path** before dependency
+setup and propagate that same value through Expo exports and native builds. Create the cache
+directory first, then resolve any filesystem aliases with `pwd -P`. From the checkout root:
+
+```sh
+bun_cache_dir=/absolute/path/to/custom-bun-cache
+mkdir -p "$bun_cache_dir"
+export BUN_INSTALL_CACHE_DIR="$(cd "$bun_cache_dir" && pwd -P)"
+bun run setup:worktree
+# Keep this export in the shell that runs Expo and Xcode.
+node apps/mobile/scripts/probe-metro-overlay.cjs /absolute/path/to/new-probe-output
+```
+
+The pinned Expo probe failed when the cache environment used an aliased absolute path while
+dependencies resolved to its physical path: Metro could not compute a present dependency's
+SHA-1 because it was outside the watched root. Passing the physical cache path completed the
+exports without reinstalling. The recipe above establishes that canonical value before both
+installation and export; it does not require clearing caches or changing the default cache.
+
+An independently launched Xcode app or build process needs the same exported setting. Keep
+the path in the local build environment, rather than committing a machine-specific location.
+See [native bundle validation](mobile-native-bundle-validation.md) for the bounded probe and
+the pinned Expo configuration contract.

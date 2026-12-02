@@ -141,6 +141,8 @@ export interface FakeAppServer {
   threadId: string | undefined
   /** Names written through Codex's non-turn persistence method. */
   threadNames: string[]
+  /** Thread ids `thread/compact/start` was called with (POD-7657). */
+  compactions: string[]
   /**
    * How many `turn/start` calls have been ACCEPTED.
    *
@@ -370,6 +372,7 @@ export function startFakeAppServer(options: FakeAppServerOptions = {}): FakeAppS
     alive: true,
     threadId: undefined,
     threadNames: [],
+    compactions: [],
     turnStarts: 0,
     lastTurnInput: undefined,
     lastTurnModel: undefined,
@@ -928,6 +931,10 @@ export function startFakeAppServer(options: FakeAppServerOptions = {}): FakeAppS
         server.completeTurn('interrupted')
         return
       }
+      case 'thread/compact/start':
+        server.compactions.push(String(params.threadId))
+        respond(id, {})
+        return
       case 'thread/fork': {
         const forked = `${server.threadId}-fork`
         threads.add(forked)

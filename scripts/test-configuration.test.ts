@@ -16,6 +16,12 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import desktopConfig from '../apps/desktop/vitest.config'
 import mobileConfig from '../apps/mobile/vitest.config'
+import {
+  readTestStoreEngines,
+  serverShardFiles,
+  storeShardFiles,
+  testStoreEngineProblems,
+} from '../apps/server/src/test-support/test-store-engines'
 import serverBoundaryConfig from '../apps/server/vitest.boundary.config'
 import serverPackageConfig from '../apps/server/vitest.config'
 import serverContractsConfig from '../apps/server/vitest.contracts.config'
@@ -46,7 +52,9 @@ import {
   parseEvidence,
   validateEvidence,
 } from './parity-release-proof'
+import { diffAgainstPlan, verify } from './server-test-shards'
 import { runWithHeavyTestLease } from './test-heavy'
+import { LANES } from './test-lanes'
 import {
   footer,
   LEAN_GATE_FILES,
@@ -110,12 +118,13 @@ const sharedSetupFiles = sharedVitestConfig.test.setupFiles.map((file) =>
   fileURLToPath(new URL(file, repoRoot)),
 )
 
-const smokeTestFiles = (dir: URL, prefix = ''): string[] =>
+const smokeTestFiles = (dir: string, prefix = ''): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const relative = prefix ? `${prefix}/${entry.name}` : entry.name
     if (entry.isDirectory()) {
       if (['.git', '.worktrees', '.claude', 'node_modules'].includes(entry.name)) return []
-      return smokeTestFiles(new URL(`${entry.name}/`, dir), relative)
+      // Directory names are filesystem paths; URL parsing treats # and ? as delimiters.
+      return smokeTestFiles(join(dir, entry.name), relative)
     }
     return /\.smoke\.test\.(?:ts|tsx)$/.test(entry.name) ? [relative] : []
   })
@@ -300,6 +309,8 @@ describe('test lane configuration', () => {
       // POD-6423: client files get the record declarations the app loads when it
       // opens its outbox; a no-op for server and daemon files.
       './test-record-declarations.ts',
+      // POD-7454: client files fail on side state read inside a derivation.
+      './test-side-state-guard.ts',
     ])
     const bunfig = readFileSync(new URL('../bunfig.toml', import.meta.url), 'utf8')
     expect(bunfig).toContain('preload = ["./test-hermetic-env.ts", "./test-hermetic-bun-hooks.ts"]')
@@ -309,10 +320,11 @@ describe('test lane configuration', () => {
     expect(config(webConfig).test?.setupFiles, 'web lost hermetic setup files').toEqual(
       sharedSetupFiles,
     )
-    // Mobile keeps the shared hermetic pair and adds `one-react.ts` last so a
+    // Mobile keeps shared hermetic setup and navigation boundaries, with `one-react.ts` last so a
     // dual-React checkout fails with a message that names the fix (3c11c8f43).
     expect(config(mobileConfig).test?.setupFiles, 'mobile lost hermetic setup files').toEqual([
       ...sharedSetupFiles,
+      fileURLToPath(new URL('../apps/mobile/test/navigation.ts', import.meta.url)),
       fileURLToPath(new URL('../apps/mobile/test/one-react.ts', import.meta.url)),
     ])
     for (const [name, appConfig] of [
@@ -394,6 +406,23 @@ describe('test lane configuration', () => {
     expect(files.filter((file) => !owned.has(file)).sort(), 'server tests without a lane').toEqual(
       [],
     )
+  })
+
+  it('keeps the generated server shard roster and Turbo inputs current [POD-7559]', () => {
+    // File ownership alone stays green when imports move a test between cache shards.
+    // This probe is in the lean gate, unlike server-test-shards.test.ts in the scripts lane.
+    const root = fileURLToPath(repoRoot)
+    expect(verify(root)).toEqual([])
+    expect(diffAgainstPlan(root), 'run bun scripts/server-test-shards.ts --write').toEqual([])
+    expect(
+      testStoreEngineProblems(
+        readTestStoreEngines(),
+        storeShardFiles(root),
+        serverShardFiles(root),
+        (file) => existsSync(join(root, file)),
+      ),
+      'cache shard changes must preserve the Postgres leg and its engine exclusions',
+    ).toEqual([])
   })
 
   it('keeps every server shard on the shared hermetic setup [POD-520]', () => {
@@ -501,6 +530,30 @@ describe('test lane configuration', () => {
     expect(normalized?.sequence?.groupOrder).toBe(1)
   })
 
+  it('discovers smoke tests through literal filesystem directory names', () => {
+    const root = mkdtempSync(join(tmpdir(), 'podium-smoke-discovery-'))
+    const tests = [
+      'apps/mobile/.expo/web/cache/production/images/icon-cover-#ffffff/cache.smoke.test.ts',
+      'packages/hash#name/nested.smoke.test.ts',
+      ...(process.platform === 'win32' ? [] : ['packages/query?name/nested.smoke.test.tsx']),
+      'packages/percent%2Fname/space and café/nested.smoke.test.ts',
+      'root.smoke.test.ts',
+    ]
+    const ignored = ['.git', '.worktrees', '.claude', 'node_modules'].map(
+      (dir) => `packages/${dir}/ignored.smoke.test.ts`,
+    )
+    try {
+      for (const file of [...tests, ...ignored, 'packages/ordinary.test.ts']) {
+        const path = join(root, file)
+        mkdirSync(dirname(path), { recursive: true })
+        writeFileSync(path, '')
+      }
+      expect(smokeTestFiles(root).sort()).toEqual(tests.sort())
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('keeps deterministic integration and real-agent smoke scopes explicit', () => {
     expect(config(integrationConfig).test?.include).toContain('apps/daemon/src/daemon.test.ts')
     for (const test of ptySmokeTests) {
@@ -513,7 +566,7 @@ describe('test lane configuration', () => {
       expect(config(integrationConfig).test?.include).not.toContain(test)
       expect(config(agentSmokeConfig).test?.include).toContain(test)
     }
-    expect(smokeTestFiles(new URL('../', import.meta.url)).sort()).toEqual(
+    expect(smokeTestFiles(fileURLToPath(repoRoot)).sort()).toEqual(
       [...ptySmokeTests, ...realAgentSmokeTests].sort(),
     )
     expect(config(integrationConfig).test?.projects).toBeUndefined()
@@ -629,7 +682,7 @@ describe('test lane configuration', () => {
     // `vitest run` and the footer, the resolution check and this guard all vanish
     // together, which is precisely the state POD-2728 was filed about.
     expect(pkg.scripts.test).toBe(
-      'bun run typecheck && bun run lint:span-effects && bun run lint:interaction-scans && bun run lint:mobx-private && bun run lint:untracked-reads && bun run lint:clock-reads && bun run lint:server-host-access && bun run lint:harness-ambient && bun run lint:public-emails && bun scripts/test-lean.ts',
+      'bun run typecheck && bun run lint:span-effects && bun run lint:interaction-scans && bun run lint:mobx-private && bun run lint:untracked-reads && bun run lint:clock-reads && bun run lint:server-host-access && bun run lint:harness-ambient && bun run lint:public-emails && bun run lint:relation-reads && bun scripts/test-lean.ts',
     )
     expect(pkg.scripts.test).not.toContain('scripts/test.ts')
     // THE SPAN-EFFECT GATE IS PART OF THE DEFAULT LANE [POD-3821]. It is in the
@@ -644,6 +697,10 @@ describe('test lane configuration', () => {
     // The repository is public: committed captures once carried an account address.
     // The text scan costs about two seconds, so it runs on every default gate.
     expect(pkg.scripts['lint:public-emails']).toBe('bun scripts/check-public-emails.ts')
+    // No relation reads an on-demand record without holding and loading it (POD-7547).
+    expect(pkg.scripts['lint:relation-reads']).toBe(
+      'bun --conditions=@podium/source scripts/check-relation-reads.ts',
+    )
     expect(pkg.scripts['lint:server-host-access']).toBe('bun scripts/check-server-host-access.ts')
     expect(pkg.scripts.lint).toContain(
       'bun run lint:clock-reads && bun run lint:server-host-access',
@@ -695,7 +752,7 @@ describe('test lane configuration', () => {
       'packages/client-graph/src/reader-queries.ts',
       'packages/mobx-helpers/src/debug-name.ts',
       'apps/web/src/app/workspace-mission-reads.ts',
-      'apps/mobile/src/lib/mission-session.ts',
+      'packages/client-graph/src/mission-seat.ts',
     ])
       expect(
         inputs.some((input) => input.endsWith(file)),
@@ -936,6 +993,11 @@ describe('test lane configuration', () => {
   })
 
   it('guards direct package validation and passes root ownership through Turbo', () => {
+    const laneEntry = new URL('./test-lane.ts', import.meta.url)
+    expect(readFileSync(laneEntry, 'utf8')).toContain('await runFocusedVitest(')
+    expect(readFileSync(new URL('./test-focused.ts', import.meta.url), 'utf8')).toContain(
+      'return runWithValidationAdmission(',
+    )
     const root = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
       workspaces: string[]
     }
@@ -960,6 +1022,17 @@ describe('test lane configuration', () => {
             script,
             `${pkg.name ?? file.pathname}#${name} must stay admission-free`,
           ).not.toContain('validation-admission.ts')
+          continue
+        }
+        const [runtime, entry, laneName, ...extra] = script.split(/\s+/)
+        if (entry && new URL(entry, file).href === laneEntry.href) {
+          expect(runtime).toBe('bun')
+          expect(extra).toEqual([])
+          const lane = laneName ? LANES[laneName] : undefined
+          expect(lane && resolve(fileURLToPath(new URL('../', import.meta.url)), lane.cwd)).toBe(
+            dirname(fileURLToPath(file)),
+          )
+          expect(lane?.admission).toMatch(/^(focused|heavy)$/)
           continue
         }
         expect(

@@ -35,9 +35,11 @@ import {
   COLLECTIONS,
   type Collection,
   clausesOf,
+  FetchBudget,
   firstAdminMemberId,
   type IssueId,
   interactionRowId,
+  keyedArgument,
   matchesWhere,
   type RuleArgs,
   recordOf,
@@ -45,13 +47,16 @@ import {
   testKind,
   type UserId,
 } from '@podium/model'
-import { type CollectionInstance, ISSUE_STUB_FIELDS, type Principal } from '@podium/protocol'
+import {
+  type CollectionInstance,
+  ISSUE_STUB_FIELDS,
+  type Principal,
+  packInstances,
+} from '@podium/protocol'
 import { DEVICE_GRADE_PRINCIPAL } from '@podium/sync'
 import { shapedValue } from '@podium/sync/bootstrap-worker'
 import { fixtureWriteScope } from '@podium/sync/testing'
-import { getTableName, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { sessions } from '../migrations/schema'
 import type { SessionStore } from '../store'
 import { auditedCollectionShapes } from '../store/collections'
 import type { SessionRow } from '../store/types'
@@ -62,8 +67,12 @@ import { bootstrapVisibility } from '../sync-worker/visibility'
 import { ruleDialectOfStore, runCollectionStatement } from '../test-support/collection-statement'
 import { issueRowFixture } from '../test-support/issue-row'
 import { openTestStore, testStoreLocation } from '../test-support/open-test-store'
-import { storeSql } from '../test-support/store-sql'
-import { CollectionRequestError, resolveInstance } from './collection-fetch'
+import {
+  CollectionAnswer,
+  CollectionRequestError,
+  type FetchPorts,
+  resolveInstance,
+} from './collection-fetch'
 import { resolveRule, ruleStatement, statementOfKey } from './collection-shapes'
 import { collectionTarget, isCollectionKind } from './collection-sql'
 import { firstDownload, policyFor } from './policy'
@@ -96,9 +105,26 @@ const TREE = [
     updatedAt: ago(20),
   },
   { id: 'iss_grand', seq: 3, parentId: 'iss_child', stage: 'backlog', updatedAt: ago(8) },
-  { id: 'iss_prop', seq: 4, parentId: null, stage: 'proposed', updatedAt: ago(2) },
+  // Superseded by the root (POD-7582: issueProjection.supersededBy).
+  {
+    id: 'iss_prop',
+    seq: 4,
+    parentId: null,
+    stage: 'proposed',
+    supersededBy: 'iss_root',
+    updatedAt: ago(2),
+  },
   { id: 'iss_arch', seq: 5, parentId: null, stage: 'review', archived: true, updatedAt: ago(3) },
-  { id: 'iss_lone', seq: 6, parentId: null, stage: 'backlog', updatedAt: ago(60) },
+  // Started by the owner's session: execution-private, so another person's copy
+  // carries no starter, and issueProjection.startedBy must not answer it to them.
+  {
+    id: 'iss_lone',
+    seq: 6,
+    parentId: null,
+    stage: 'backlog',
+    startedBySession: 's-live',
+    updatedAt: ago(60),
+  },
   // Closed 15 days ago, held by nothing but "recent": a browser's, not a phone's.
   {
     id: 'iss_month',
@@ -106,6 +132,7 @@ const TREE = [
     parentId: null,
     stage: 'done',
     closedReason: 'done',
+    duplicateOf: 'iss_root',
     updatedAt: ago(15),
   },
 ] as const
@@ -170,7 +197,12 @@ const SESSIONS: readonly PlantedSession[] = [
     row: { status: 'exited', lastActiveAt: ago(70) },
     rawAgentState: '{"phase":"needs_user"}',
   },
-  { id: 's-bob', owner: 'b', row: { status: 'live', issueId: 'iss_root' as IssueId } },
+  // Born under the root: session.bornOf answers it to its owner only.
+  {
+    id: 's-bob',
+    owner: 'b',
+    row: { status: 'live', issueId: 'iss_root' as IssueId, refIssueId: 'iss_root' as IssueId },
+  },
   {
     id: 's-bob-old',
     owner: 'b',
@@ -251,7 +283,15 @@ async function plant(store: SessionStore): Promise<{ owner: UserId }> {
   const machine = asMachineId(store.hostMachine!.id)
   for (const planted of SESSIONS) {
     const who = planted.owner === 'a' ? owner : BOB
-    await store.sessions.upsertSession(fixtureWriteScope(), sessionRow(planted, who, machine))
+    // The malformed state bypasses its schema, while the normal write path still
+    // maintains asks_user on Postgres (SQLite's triggers see every write).
+    const row = sessionRow(planted, who, machine)
+    await store.sessions.upsertSession(fixtureWriteScope(), {
+      ...row,
+      ...(planted.rawAgentState === undefined
+        ? {}
+        : { agentState: JSON.parse(planted.rawAgentState) as AgentRuntimeState }),
+    })
     if (planted.offerAt) {
       await store.sessions.setOffer(fixtureWriteScope(), asSessionId(planted.id), {
         message: 'Ready',
@@ -312,13 +352,6 @@ async function plant(store: SessionStore): Promise<{ owner: UserId }> {
       })
     }
   }
-  // A saved agent state the record builder drops: it fails the schema.
-  for (const planted of SESSIONS) {
-    if (planted.rawAgentState === undefined) continue
-    await storeSql(store).run(
-      sql`UPDATE ${sql.identifier(getTableName(sessions))} SET ${sql.identifier(sessions.agentStateJson.name)} = ${planted.rawAgentState} WHERE ${sql.identifier(sessions.id.name)} = ${planted.id}`,
-    )
-  }
   return { owner }
 }
 
@@ -336,6 +369,7 @@ let viewers: { name: string; user: UserId }[]
 const principalOf = (user: UserId): Principal => ({ ...DEVICE_GRADE_PRINCIPAL, user }) as Principal
 
 const base = (user: UserId) => ({
+  workspaceId: store.workspaceId,
   transferId: randomUUID(),
   principal: principalOf(user),
   feedId: 'feed',
@@ -388,7 +422,10 @@ const worlds = new Map<UserId, Map<string, Map<string, Record<string, unknown>>>
 async function worldOf(user: UserId) {
   // The worker's own read session on the store's engine (POD-7118): one snapshot.
   const session = await openWorkerReadSession(location)
-  const bundle = bootstrapVisibility(session.executor, { now: () => NOW })
+  const bundle = bootstrapVisibility(session.executor, {
+    now: () => NOW,
+    workspaceId: store.workspaceId,
+  })
   const out = new Map<string, Map<string, Record<string, unknown>>>()
   try {
     const { policy: rights, records } = await bundle.context
@@ -414,18 +451,24 @@ async function worldOf(user: UserId) {
   return out
 }
 
-/** The records of one instance's own answer: those before its marker. */
+/**
+ * The records of one instance's own answer: those of its kind before its
+ * marker. A collection that comes with others sends its marker after them
+ * (POD-7580), so its own records are the ones before the first of their
+ * markers.
+ */
 function membersOf(lines: readonly Line[], collection: string): Change[] {
+  const kind = COLLECTIONS.get(collection)?.of
   const out: Change[] = []
+  let own = true
   for (const line of lines) {
     if (line.type === 'collectionComplete') {
-      const own = (line.instances as { collection: string; via?: string }[]).some(
-        (instance) => instance.collection === collection && instance.via === undefined,
-      )
-      if (own) return out
+      const instances = line.instances as { collection: string; via?: string }[]
+      if (instances.some((i) => i.collection === collection && i.via === undefined)) return out
+      if (instances.some((i) => i.via === collection)) own = false
     }
-    if (line.type === 'feedBootstrap' || line.type === 'feedStubs')
-      out.push(...(line.changes as Change[]))
+    if (own && (line.type === 'feedBootstrap' || line.type === 'feedStubs'))
+      out.push(...(line.changes as Change[]).filter((change) => change.entity === kind))
   }
   throw new Error(`no marker for ${collection}`)
 }
@@ -521,6 +564,15 @@ describe('every declared collection answers its rule (acceptance 1)', () => {
     expect(owner.get('session')?.has('s-bob')).toBe(false)
     expect(owner.get('automationRun')?.size).toBe(3)
     expect(owner.get('issueDep')?.size).toBe(1)
+    // The new keyed collections each have a member to find (POD-7582); the
+    // starter of iss_lone reaches only the owner of its session.
+    expect(owner.get('issueProjection')?.get('iss_lone')?.['startedBySession']).toBe('s-live')
+    expect(worlds.get(BOB)!.get('issueProjection')?.get('iss_lone')).not.toHaveProperty(
+      'startedBySession',
+    )
+    expect(owner.get('issueProjection')?.get('iss_prop')?.['supersededBy']).toBe('iss_root')
+    expect(owner.get('issueProjection')?.get('iss_month')?.['duplicateOf']).toBe('iss_root')
+    expect(worlds.get(BOB)!.get('session')?.get('s-bob')?.['refIssueId']).toBe('iss_root')
     expect(worlds.get(BOB)!.get('automationRun')?.size).toBe(2)
   })
 
@@ -749,6 +801,65 @@ describe('a record arrives with what it comes with, each keyed instance marked',
     ).toBe(true)
   })
 
+  it('a tree comes with the edges into its issues, and each edge with the issue it comes from', async () => {
+    // POD-7580: a flight deck draws its rows' spin-offs and dependents from
+    // the tree. The edge iss_grand -> iss_root arrives as an edge into the
+    // root, and brings its source through issueDep.toIssue's own comes-with.
+    const lines = await fetchLines(viewers[0]!.user, [
+      { collection: 'issueProjection.tree', args: { root: 'iss_root' } },
+    ])
+    const marked = markersOf(lines).map(
+      (m) => `${m['via'] ?? ''}>${m['collection']}:${JSON.stringify(m['args'] ?? {})}`,
+    )
+    expect(marked).toEqual(
+      expect.arrayContaining([
+        'issueProjection.tree>issueDep.toIssue:{"issueId":"iss_root"}',
+        'issueProjection.tree>issueDep.toIssue:{"issueId":"iss_child"}',
+        'issueProjection.tree>issueDep.toIssue:{"issueId":"iss_grand"}',
+        'issueDep.toIssue>issueProjection.one:{"id":"iss_grand"}',
+      ]),
+    )
+    const arrived = changesOf(lines).map((c) => `${c.entity}:${c.entityId}`)
+    expect(arrived).toContain(
+      `issueDep:${[...worlds.get(viewers[0]!.user)!.get('issueDep')!.keys()][0]}`,
+    )
+    // Each record once, though the edge and its source arrive two ways.
+    expect(new Set(arrived).size).toBe(arrived.length)
+    // The tree's own marker comes last, after everything its issues come
+    // with: an answer that breaks off before it leaves the tree incomplete,
+    // never complete without its seats and edges (POD-7580, review S1).
+    const own = marked.indexOf('>issueProjection.tree:{"root":"iss_root"}')
+    expect(own).toBeGreaterThan(-1)
+    for (const [at, marker] of marked.entries())
+      if (marker.startsWith('issueProjection.tree>') || marker.startsWith('issueDep.toIssue>'))
+        expect(at, marker).toBeLessThan(own)
+  })
+
+  it("a tree's archive comes with each issue's archived sessions, the tree does not", async () => {
+    // POD-7580: a flight deck's open archive holds one instance for its tree.
+    const archive = await fetchLines(viewers[0]!.user, [
+      { collection: 'issueProjection.treeArchive', args: { root: 'iss_root' } },
+    ])
+    const archived = changesOf(archive)
+      .filter((c) => c.entity === 'session')
+      .map((c) => c.entityId)
+    expect(archived).toEqual(['s-arch'])
+    expect(
+      markersOf(archive).map(
+        (m) => `${m['via'] ?? ''}>${m['collection']}:${JSON.stringify(m['args'] ?? {})}`,
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        'issueProjection.treeArchive>session.ofIssue:{"issueId":"iss_root"}',
+        'issueProjection.treeArchive>session.ofIssue:{"issueId":"iss_grand"}',
+      ]),
+    )
+    const tree = await fetchLines(viewers[0]!.user, [
+      { collection: 'issueProjection.tree', args: { root: 'iss_root' } },
+    ])
+    expect(changesOf(tree).some((c) => c.entityId === 's-arch')).toBe(false)
+  })
+
   it('a pending ask comes with its session, and that session with its own', async () => {
     const lines = await fetchLines(viewers[0]!.user, [{ collection: 'pendingInteraction.all' }])
     const arrived = changesOf(lines).map((c) => `${c.entity}:${c.entityId}`)
@@ -849,6 +960,202 @@ describe('the first download arrives in the policy order, each collection closed
     expect(wholeIn(phone).has('issueProjection:iss_month')).toBe(false)
     expect(changesOf(phone).some((c) => c.entityId === 'iss_month' && c.part === 'stub')).toBe(true)
   }, 60_000)
+})
+
+// ---------------------------------------------------------------------------
+// POD-7602: a keyed collection's instances asked together
+// ---------------------------------------------------------------------------
+
+/** Values each keyed argument is asked with: ones the world holds, and one it does not. */
+const KEY_VALUES: Readonly<Record<string, readonly string[]>> = {
+  issueId: ['iss_root', 'iss_grand', 'iss_lone', 'absent'],
+  sessionId: ['s-live', 's-bob', 's-asking', 'absent'],
+  id: ['iss_grand', 'iss_root', 's-live', 's-bob', 'auto-a-run-0', 'absent'],
+}
+
+const recordsOf = (lines: readonly Line[]) =>
+  new Map(changesOf(lines).map((c) => [`${c.entity}:${c.entityId}:${c.part ?? ''}`, c.value]))
+
+const markerKeys = (lines: readonly Line[]) =>
+  new Set(
+    markersOf(lines).map(
+      (m) => `${m['via'] ?? ''}>${m['collection']}:${JSON.stringify(m['args'] ?? {})}:${m['part']}`,
+    ),
+  )
+
+describe('a keyed collection asked for many keys answers each as if asked alone (POD-7602)', () => {
+  const keyed = [...COLLECTIONS.values()].filter((c) => keyedArgument(c.id) !== undefined)
+
+  it('finds the keyed collections: per-issue and per-session ones, and the lookups', () => {
+    const ids = keyed.map((c) => c.id)
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        'session.ofIssue',
+        'session.bornOf',
+        'issueDep.ofIssue',
+        'issueDep.toIssue',
+        'issueProjection.one',
+        'session.one',
+      ]),
+    )
+    // A tree, a page or a policy collection is never packed.
+    for (const id of ['issueProjection.tree', 'issueProjection.byStage', 'session.live'])
+      expect(ids).not.toContain(id)
+    // The server reads each record's key from the one field its one clause
+    // tests: a saved column, never a JSON document (review finding 4).
+    for (const collection of keyed) {
+      const [clause, ...rest] = clausesOf(collection.where!)
+      expect(rest, collection.id).toEqual([])
+      expect(isCollectionKind(collection.of), collection.id).toBe(true)
+      if (!isCollectionKind(collection.of)) continue
+      const target = collectionTarget(collection.of)
+      for (const path of Object.keys(clause!))
+        expect(target.field(path)?.type, collection.id).not.toBe('json')
+    }
+  })
+
+  it('decides the records many keys name in one visibility pass per chunk, not one per key', async () => {
+    // issueProjection.startedBy tests an execution-private field, so each
+    // key's session is decided before the key is answered (POD-7582).
+    const passes: number[] = []
+    const policy = {
+      grade: 'per-principal',
+      decide: (_principal: Principal, ref: { entityId: string }) => ({
+        visible: ref.entityId !== 'hidden',
+      }),
+      forBootstrap: async (refs: readonly unknown[]) => {
+        passes.push(refs.length)
+        return policy
+      },
+    } as unknown as FetchPorts['visibility']
+    const asked: unknown[][] = []
+    const answer = new CollectionAnswer({
+      collections: {
+        keyed: async (_rule: unknown, args: Record<string, unknown>) => {
+          asked.push(args['sessionId'] as unknown[])
+          return []
+        },
+      } as unknown as FetchPorts['collections'],
+      records: { build: async () => [], streamAll: async function* () {} },
+      visibility: policy,
+      principal: principalOf(viewers[0]!.user),
+      now: NOW,
+      policyArgs: {},
+    })
+    const keys = [...Array.from({ length: 1200 }, (_, at) => `s-${at}`), 'hidden']
+    const markers: string[] = []
+    for await (const output of answer.instance(
+      resolveInstance({ collection: 'issueProjection.startedBy', keys }),
+    ))
+      if (output.type === 'complete')
+        for (const instance of output.instances) markers.push(String(instance.args?.['sessionId']))
+    // 1,201 keys: three passes of at most 500, then the keys the viewer may name.
+    expect(passes).toEqual([500, 500, 201])
+    // One keyed statement for the keys the viewer may name (padded to a list size).
+    expect(asked).toHaveLength(1)
+    expect(new Set(asked.flat())).toEqual(new Set(keys.slice(0, 1200)))
+    // Every key is marked, the refused one too (complete and empty).
+    expect(new Set(markers)).toEqual(new Set(keys))
+  })
+
+  for (const collection of keyed) {
+    it(`${collection.id}: the same records and markers, for both people`, async () => {
+      const param = keyedArgument(collection.id)!
+      const keys = KEY_VALUES[param] ?? ['absent']
+      for (const { name, user } of viewers) {
+        const together = await fetchLines(user, [
+          { collection: collection.id, part: 'main', keys: [...keys] },
+        ])
+        const records = new Map<string, unknown>()
+        const markers = new Set<string>()
+        for (const key of keys) {
+          const alone = await fetchLines(user, [
+            { collection: collection.id, args: { [param]: key } },
+          ])
+          for (const [at, value] of recordsOf(alone)) records.set(at, value)
+          for (const marker of markerKeys(alone)) markers.add(marker)
+        }
+        expect(recordsOf(together), `${collection.id} records for ${name}`).toEqual(records)
+        expect(markerKeys(together), `${collection.id} markers for ${name}`).toEqual(markers)
+        // Every key is marked, as its own instance.
+        for (const key of keys)
+          expect(markers.has(`>${collection.id}:${JSON.stringify({ [param]: key })}:main`)).toBe(
+            true,
+          )
+      }
+    }, 60_000)
+  }
+
+  it('a holder narrows a keyed instance as it narrows each key', async () => {
+    const keys = ['iss_root', 'iss_lone', 'iss_grand']
+    const user = viewers[0]!.user
+    const together = await fetchLines(user, [
+      { collection: 'session.ofIssue', via: 'issueProjection.sidebar', keys },
+    ])
+    const records = new Map<string, unknown>()
+    for (const key of keys)
+      for (const [at, value] of recordsOf(
+        await fetchLines(user, [
+          { collection: 'session.ofIssue', via: 'issueProjection.sidebar', args: { issueId: key } },
+        ]),
+      ))
+        records.set(at, value)
+    expect(recordsOf(together)).toEqual(records)
+    expect([...markerKeys(together)]).toEqual(
+      expect.arrayContaining(
+        keys.map(
+          (key) =>
+            `issueProjection.sidebar>session.ofIssue:${JSON.stringify({ issueId: key })}:main`,
+        ),
+      ),
+    )
+  })
+
+  it('refuses a keyed instance of a collection that is not keyed, or one that names its key twice', () => {
+    const refused: CollectionInstance[] = [
+      { collection: 'issueProjection.tree', keys: ['iss_root'] },
+      { collection: 'issueProjection.byStage', keys: ['done'] },
+      { collection: 'session.live', keys: ['x'] },
+      { collection: 'session.ofIssue', args: { issueId: 'x' }, keys: ['y'] },
+      { collection: 'issueProjection.one', part: 'stub', keys: ['x'] },
+    ]
+    for (const instance of refused)
+      expect(() => resolveInstance(instance), JSON.stringify(instance)).toThrow(
+        CollectionRequestError,
+      )
+  })
+
+  it('the wire packs a keyed collection per holder, and fills a fetch by its bounds', () => {
+    const packed = packInstances([
+      { collection: 'session.ofIssue', args: { issueId: 'a' } },
+      { collection: 'issueProjection.tree', args: { root: 'r' } },
+      { collection: 'session.ofIssue', args: { issueId: 'b' } },
+      { collection: 'session.ofIssue', args: { issueId: 'a' } },
+      { collection: 'session.ofIssue', args: { issueId: 'c' }, via: 'issueProjection.sidebar' },
+      { collection: 'issueProjection.byStage', args: { stage: 'done' }, after: ['x', 'y'] },
+    ])
+    expect(packed).toEqual([
+      { collection: 'session.ofIssue', part: 'main', keys: ['a', 'b'] },
+      { collection: 'issueProjection.tree', args: { root: 'r' } },
+      {
+        collection: 'session.ofIssue',
+        part: 'main',
+        via: 'issueProjection.sidebar',
+        keys: ['c'],
+      },
+      { collection: 'issueProjection.byStage', args: { stage: 'done' }, after: ['x', 'y'] },
+    ])
+    for (const instance of packed) expect(() => resolveInstance(instance)).not.toThrow()
+    const budget = new FetchBudget(2, 3)
+    expect(budget.take({ collection: 'session.ofIssue', args: { issueId: 'a' } })).toBe(true)
+    expect(budget.take({ collection: 'session.ofIssue', args: { issueId: 'b' } })).toBe(true)
+    expect(budget.take({ collection: 'issueProjection.tree', args: { root: 'r' } })).toBe(true)
+    // Two wire instances: a third does not fit, a key of the packed one does.
+    expect(budget.take({ collection: 'session.one', args: { sessionId: 's' } })).toBe(false)
+    expect(budget.take({ collection: 'session.ofIssue', args: { issueId: 'c' } })).toBe(true)
+    // Three keys: the fourth does not fit.
+    expect(budget.take({ collection: 'session.ofIssue', args: { issueId: 'd' } })).toBe(false)
+  })
 })
 
 // ---------------------------------------------------------------------------

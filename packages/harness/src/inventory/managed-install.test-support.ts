@@ -12,6 +12,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import type { BuiltinHarnessKind } from '@podium/model'
+import { antigravityVendorFixture } from '../adapters/antigravity/install.test-support.js'
 import { claudeVendorFixture } from '../adapters/claude-code/install.test-support.js'
 import { codexVendorFixture } from '../adapters/codex/install.test-support.js'
 import { cursorVendorFixture } from '../adapters/cursor/install.test-support.js'
@@ -247,6 +248,7 @@ export const fakeVendorFixture: VendorFixture = {
  * fails, naming the harness, until it does.
  */
 export const MANAGED_INSTALL_VENDOR_FIXTURES: Partial<Record<BuiltinHarnessKind, VendorFixture>> = {
+  antigravity: antigravityVendorFixture,
   'claude-code': claudeVendorFixture,
   codex: codexVendorFixture,
   cursor: cursorVendorFixture,

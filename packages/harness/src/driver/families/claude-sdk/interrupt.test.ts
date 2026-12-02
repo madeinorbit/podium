@@ -16,13 +16,13 @@ import type { SessionId, TranscriptItem } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import type { RuntimeEvent } from '../../host.js'
 import { testHarnessContext, testSessionTerms } from '../../testing/harness-context.js'
+import { createMemoryAttachmentStager, createMemoryDriverSlots } from '../../testing/index.js'
 import {
   type ClaudeSdkInterruptAck,
   type ClaudeSdkRuntimeHost,
   type ClaudeSdkTurnHandle,
   createClaudeSdkRuntime,
 } from './runtime.js'
-import { createMemoryDriverSlots, createMemoryAttachmentStager } from '../../testing/index.js'
 
 const SESSION = 'claude-sdk-interrupt' as SessionId
 const RESUME = '00000000-0000-4000-8000-0000000000a1'
@@ -234,6 +234,35 @@ describe('Claude SDK interrupt receipt', () => {
     expect(failed, 'an interrupted turn still closes as interrupted').toMatchObject({
       ev: { ev: 'failed', reason: 'interrupted' },
     })
+  })
+
+  // A STOP IS NOT A FAILURE. The SDK often ends an interrupted turn by throwing
+  // (an abort, a killed child) rather than winding the stream down. That turn
+  // used to fold `turn_failed`, leaving the session `errored`, and the delivery
+  // queue never types into an errored session: every message the operator sent
+  // after pressing interrupt failed after a minute as "agent not accepting
+  // input", and so did a continue. The other headless drivers (grok-acp,
+  // opencode) already fold an interrupted failure as an interrupted completion.
+  it('leaves the session idle and sendable when the interrupted turn ends by throwing', async () => {
+    const { session, turns, stream } = await startedSession({})
+
+    await session.interrupt()
+    turns[0]?.reject(new Error('Claude Code process aborted by user'))
+
+    await vi.waitFor(() => {
+      expect(stream.events.some((e) => e.t === 'turn' && e.ev.ev !== 'started')).toBe(true)
+    })
+    const state = await session.state()
+    expect(state.phase, 'an operator stop must not strand the session as errored').toBe('idle')
+    expect(state.idle).toEqual({ kind: 'interrupted' })
+    expect(interruptItems(stream.items())).toHaveLength(1)
+
+    const next = await session.send(
+      { text: 'carry on with something else' },
+      { origin: 'human', delivery: 'when-ready' },
+    )
+    expect(next.outcome, 'the next message must open a new turn').toBe('accepted')
+    expect(turns).toHaveLength(2)
   })
 
   it('treats a host with no confirmation channel as unconfirmed, never as accepted', async () => {

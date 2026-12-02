@@ -5,6 +5,8 @@ import {
   type IssueCloseScalarSubject,
   isEmptyDraftVessel,
   issueDisplayTitle,
+  type TaskStateWord,
+  taskStateWord,
 } from '@podium/client-core/values'
 import { clearCompanions, companion, keyedComputed, lazy } from '@podium/mobx-helpers'
 import { asIssueId } from '@podium/model/browser'
@@ -14,10 +16,12 @@ import { ISSUE_STUBS } from './collections'
 import { ISSUE_PAGE_SUMMARIES } from './issue-page-schema'
 import { here, omitGone } from './lookup'
 import { missions } from './mission'
-import { missionView } from './mission-view'
+import { missionView, settled } from './mission-view'
 import type { ModelOf, SessionModel } from './models'
 import type { MobxPool } from './pool'
 import { createQueryResult } from './query-result'
+import { type Holding, holdingInstanceOf } from './shared/holding-relations'
+import { SCHEMA } from './shared/schema'
 import { LOADING, type Loaded } from './worklist/rollup'
 
 /** The same pooled issue object, with the page schema's stored-field types.
@@ -30,7 +34,7 @@ export type DetailSession = SessionModel & SessionView
 /** These are data-layer query results of model identities. Display-only field
  * changes are read by the row observers and do not replace a roster. */
 function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
-  const child = createQueryResult<PageIssue>({
+  const childList = createQueryResult<PageIssue>({
     name: `IssueDetail@children:${issue.id}`,
     ids: () => pool.graph.many('issue', issue.id, 'treeChildren'),
     has: (id) => pool.queries.hasMember('issue', issue.id, 'treeChildren', id),
@@ -51,14 +55,25 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
     },
     subscribe: (changed) => pool.queries.onMembers('issue', issue.id, 'treeChildren', changed),
   })
+  // The child relation's hold (POD-7582): the issue's own subtree, or a
+  // wider tree already held, brings every sub-issue (POD-7579).
+  const child = {
+    get: (): Loaded<PageIssue[]> =>
+      pool.collections.subtreeHeld(issue.id) ? childList.get() : LOADING,
+    /** The server refused the subtree: `get` stays LOADING (POD-7595). */
+    unavailable: (): boolean => pool.collections.subtreeHolding(issue.id) === 'refused',
+    dispose: () => childList.dispose(),
+  }
   const seats = (
     name: string,
     relation: 'pageSessions' | 'missionSessions' | 'bornSessions',
     archived: boolean | undefined,
     keep: (session: SessionModel) => boolean,
     order?: (session: SessionModel) => string,
-  ) =>
-    createQueryResult<DetailSession>({
+    /** What the list waits for: the issue's sessions, or its tree (`seatsHeld`). */
+    hold: 'sessions' | 'tree' = 'sessions',
+  ) => {
+    const list = createQueryResult<DetailSession>({
       name: `IssueDetail@${name}:${issue.id}`,
       ids: () =>
         archived === false && relation !== 'bornSessions'
@@ -116,6 +131,17 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
         }
       },
     })
+    const holding = (): Holding =>
+      hold === 'tree'
+        ? pool.collections.treeHolding(issue.id)
+        : sessionsHolding(pool, issue.id, relation)
+    return {
+      get: (): Loaded<DetailSession[]> => (holding() === 'held' ? list.get() : LOADING),
+      /** The server refused what the list waits for: `get` stays LOADING (POD-7595). */
+      unavailable: (): boolean => holding() === 'refused',
+      dispose: () => list.dispose(),
+    }
+  }
   const members = seats('members', 'pageSessions', undefined, () => true)
   const liveMembers = seats('live-members', 'pageSessions', false, () => true)
   const active = seats(
@@ -135,6 +161,17 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
     (session) => session.open,
     (session) =>
       `${session.attention ? '0' : '1'}|${session.sessionId === issue.coordinatorSessionId ? '0' : '1'}|${String(9e15 - (session.activityMs ?? 0)).padStart(16, '0')}`,
+  )
+  // A sub-task row in the dock shows only what runs now: its open seats,
+  // behind the tree its parent already holds, never its whole history.
+  const dockOpen = seats(
+    'dock-open',
+    'missionSessions',
+    false,
+    (session) => session.open,
+    (session) =>
+      `${session.attention ? '0' : '1'}|${session.sessionId === issue.coordinatorSessionId ? '0' : '1'}|${String(9e15 - (session.activityMs ?? 0)).padStart(16, '0')}`,
+    'tree',
   )
   const dockRetired = seats(
     'dock-retired',
@@ -172,6 +209,7 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
     active,
     retired,
     dockActive,
+    dockOpen,
     dockRetired,
     moved,
     phone,
@@ -184,6 +222,7 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
         active,
         retired,
         dockActive,
+        dockOpen,
         dockRetired,
         moved,
         phone,
@@ -191,6 +230,88 @@ function createIssueDetailLists(issue: PageIssue, pool: MobxPool) {
       ])
         list.dispose()
     },
+  }
+}
+
+/** The instance each session relation's holding read holds, from the declarations. */
+const SESSION_HOLDS = {
+  pageSessions: holdingInstanceOf(SCHEMA, 'issue', 'pageSessions'),
+  missionSessions: holdingInstanceOf(SCHEMA, 'issue', 'missionSessions'),
+  bornSessions: holdingInstanceOf(SCHEMA, 'issue', 'bornSessions'),
+}
+
+/**
+ * The holding read of an issue's session relation (POD-7579): it holds the
+ * relation's collection instance (`session.ofIssue`) for the issue while it
+ * is observed and answers false until the device holds it complete, so a
+ * roster never shows only the sessions that happen to be in memory (a closed
+ * issue's live session without its history). One marker read, not a walk of
+ * the members: the rosters below keep their own incremental membership.
+ * `bornSessions` holds `session.bornOf` the same way (POD-7582).
+ */
+function sessionsHeld(
+  pool: MobxPool,
+  issueId: string,
+  relation: keyof typeof SESSION_HOLDS,
+): boolean {
+  return sessionsHolding(pool, issueId, relation) === 'held'
+}
+
+/**
+ * Where `sessionsHeld` stands (`Holding`). A history the server refused is
+ * not held, so no roster or count takes the sessions in memory for all of
+ * them, and it is not asked again because it is read (POD-7595, replacing
+ * POD-7579's narrow settle on what the device holds).
+ */
+function sessionsHolding(
+  pool: MobxPool,
+  issueId: string,
+  relation: keyof typeof SESSION_HOLDS,
+): Holding {
+  const instance = SESSION_HOLDS[relation]
+  if (instance === undefined) return 'held'
+  return pool.collections.holding(instance(issueId))
+}
+
+/**
+ * The open seats of an issue, without its archived history: the issue's tree
+ * (held from its top-level issue, one instance for the whole chain) comes
+ * with every session the flight deck shows (`DECK_SESSION_WHERE`: not
+ * archived, not headless, not a shell), and `session.live` (a policy
+ * collection) holds every starting or live one, shells included. A hibernated
+ * shell is the one open seat neither brings.
+ */
+export function seatsHeld(pool: MobxPool, issueId: string): boolean {
+  return pool.collections.treeHeld(issueId)
+}
+
+/**
+ * POD-7611 — the one state word a sub-task row ends in (`taskStateWord`),
+ * from what the page holds: the row's issue is in the tree the page holds
+ * (`IssuePageRow.children` waits for it), which brings the edges into it
+ * (`heldDependents`), and its confirmed workers are live sessions, every one
+ * of which the policy holds. LOADING while any of it is on its way: the row
+ * draws without its word, and asks nothing of its own.
+ */
+export function subTaskStateWord(child: PageIssue): Loaded<TaskStateWord | null> {
+  try {
+    const dependents = child.heldDependents
+    if (dependents === LOADING) return LOADING
+    return taskStateWord(
+      {
+        deletedAt: child.deletedAt,
+        needsHuman: child.needsHuman,
+        blocked: child.blocked,
+        dependents,
+        gitState: child.gitState,
+        childCount: child.childCount,
+        childDoneCount: child.childDoneCount,
+      },
+      child.confirmedWorkingAgents,
+    )
+  } catch (error) {
+    if (error === LOADING) return LOADING
+    throw error
   }
 }
 
@@ -234,7 +355,8 @@ export class IssuePageRow {
     const title = this.issue.authoredTitle
     if (!this.issue.isDraftVessel || (title.trim() && title.trim() !== 'Draft')) return title
     const members = this.lists.liveMembers.get()
-    if (members === LOADING) throw LOADING
+    // Its members still on their way: the draft keeps its own title for now.
+    if (members === LOADING) return title
     return issueDisplayTitle(
       {
         ...here(this.issue.row),
@@ -260,12 +382,29 @@ export class IssuePageRow {
     const reader = missionView(this.pool),
       present = reader.present(this.issue.id)
     if (present === LOADING) throw LOADING
+    // Its continuation reads the spin-offs: held here (`spinOffsHeld`).
+    // While they load the line says what is known without them (blocked,
+    // waiting, done, review), offline too (POD-7580).
+    void this.spinOffsHeld
     return reader.presence(this.issue, present, false, this.issue.id)
   }
   /** Where this task's work went on (a spin-off tip, a superseding task),
-   *  for the panel's one-line notice; null while an agent is still on it. */
+   *  for the panel's one-line notice; null while an agent is still on it.
+   *  Absent until the page holds the edges into its issue (`spinOffsHeld`),
+   *  so the panel draws while they load and offline (POD-7580). */
   @lazy get continuation() {
-    return missionView(this.pool).continuation(this.issue, false)
+    if (!this.spinOffsHeld) return null
+    const continuation = settled(() => missionView(this.pool).continuation(this.issue, false))
+    return continuation === LOADING ? null : continuation
+  }
+  /**
+   * POD-7580 — the page holds the edges into its one issue
+   * (`issue.spinOffs`, `issueDep.toIssue`): the mission reader reads an
+   * issue no tree covers from memory and holds nothing per issue, so the
+   * screen that shows the issue holds them. True once they are all here.
+   */
+  @lazy get spinOffsHeld(): boolean {
+    return this.pool.issueObject(this.issue.id).spinOffs.members !== LOADING
   }
   @lazy get hasTargets(): boolean {
     if (this.pool.collections.available) {
@@ -294,6 +433,26 @@ export class IssuePageRow {
   get children() {
     return this.lists.children.get() ?? EMPTY_CHILDREN
   }
+  /**
+   * POD-7595 — the server refused what a list waits for: it answers LOADING
+   * and will not load by itself. A screen says the list is unavailable and
+   * shows no rows, no empty state and no count.
+   */
+  get childrenUnavailable(): boolean {
+    return this.lists.children.unavailable()
+  }
+  /** The issue's session history (`session.ofIssue`) was refused: rosters and counts. */
+  get sessionsUnavailable(): boolean {
+    return this.lists.members.unavailable() || this.lists.dockActive.unavailable()
+  }
+  /** The sessions born on the issue (`session.bornOf`) were refused: "moved on". */
+  get movedOnUnavailable(): boolean {
+    return this.lists.moved.unavailable()
+  }
+  /** The issue's tree was refused: a dock sub-task row's open seats. */
+  get dockOpenUnavailable(): boolean {
+    return this.lists.dockOpen.unavailable()
+  }
   get memberSessions() {
     return this.lists.members.get() ?? EMPTY_DETAIL_SESSIONS
   }
@@ -305,6 +464,10 @@ export class IssuePageRow {
   }
   get dockActiveSessions() {
     return this.lists.dockActive.get() ?? EMPTY_DETAIL_SESSIONS
+  }
+  /** Open seats only, behind the tree hold: a dock sub-task row and "show in deck". */
+  get dockOpenSessions() {
+    return this.lists.dockOpen.get() ?? EMPTY_DETAIL_SESSIONS
   }
   get dockRetiredSessions() {
     return this.lists.dockRetired.get() ?? EMPTY_DETAIL_SESSIONS
@@ -318,12 +481,15 @@ export class IssuePageRow {
   get inspectorSessions() {
     return this.lists.inspector.get() ?? EMPTY_DETAIL_SESSIONS
   }
-  /** The displayed roster collapses resume twins; raw action membership does not. */
-  get rosterCount(): number {
+  /** The displayed roster collapses resume twins; raw action membership does not.
+   *  Every agent session over history, through the holding read (POD-7579). */
+  get rosterCount(): Loaded<number> {
+    if (!sessionsHeld(this.pool, this.issue.id, 'missionSessions')) return LOADING
     return this.pool.graph.subsetSize('issue', this.issue.id, 'missionSessions', 'agents')
   }
-  /** A closed retired fold reads IDs plus live exited seats, never archived payloads. */
-  get retiredCount(): number {
+  /** Every retired explicit session, shells included, behind the holding read. */
+  get retiredCount(): Loaded<number> {
+    if (!sessionsHeld(this.pool, this.issue.id, 'missionSessions')) return LOADING
     return this.pool.graph.subsetSize('issue', this.issue.id, 'missionSessions', 'retired')
   }
   dispose() {
@@ -358,11 +524,11 @@ export function createIssuePageViews(pool: MobxPool) {
     return row && row !== LOADING ? { ...row } : row
   }
   function attachedSessions(id: string): Loaded<SessionView[]> {
-    if (disposed) return LOADING
+    if (disposed || !sessionsHeld(pool, id, 'missionSessions')) return LOADING
     return roster(id, 'missionSessions').get()
   }
   function memberSessions(id: string): Loaded<SessionView[]> {
-    if (disposed) return LOADING
+    if (disposed || !sessionsHeld(pool, id, 'pageSessions')) return LOADING
     return roster(id, 'pageSessions').get()
   }
   function roster(
@@ -484,9 +650,32 @@ export function createIssuePageViews(pool: MobxPool) {
   function row(id: string): IssuePageRow {
     return companions(pool.issueObject(id) as PageIssue)
   }
-  function issue(id: string): Loaded<PageIssue> {
+  /**
+   * The page's issue. The page also reads the bodies it draws, through the
+   * model's fields: while the row is on its way their loads join its batch
+   * window instead of waiting a hop for it, and once it is here the page keeps
+   * holding them, with no release and retake when the sections mount (POD-7545).
+   * The page's own issue reads its sub-issues' tree and its sessions the same
+   * way: asked in the record's window, not a hop after it (POD-7602).
+   */
+  function issue(
+    id: string,
+    bodies: readonly PageBody[] = PAGE_BODIES,
+    /** The page itself, not a lookup (`destination`): it holds its tree and sessions too. */
+    page = bodies === PAGE_BODIES,
+  ): Loaded<PageIssue> {
     if (disposed) return LOADING
-    return readPageIssue(pool, id)
+    const found = readPageIssue(pool, id)
+    if (found !== undefined) {
+      readBodies(pool, id, bodies)
+      // Held while the page reads, as the bodies: no release and retake
+      // when the sections mount (POD-7545).
+      if (page) {
+        void pool.collections.subtreeHeld(id)
+        void sessionsHeld(pool, id, 'pageSessions')
+      }
+    }
+    return found
   }
   /** Resolve identity before any detail section subscribes to its own fields. */
   function panelIssue(args: {
@@ -496,7 +685,7 @@ export function createIssuePageViews(pool: MobxPool) {
   }): Loaded<PageIssue> {
     if (disposed) return LOADING
     if (args.issueId) {
-      const explicit = issue(args.issueId)
+      const explicit = issue(args.issueId, PANEL_BODIES)
       if (explicit === LOADING || (explicit && !explicit.deletedAt)) return explicit
     }
     if (args.sessionId) {
@@ -504,7 +693,7 @@ export function createIssuePageViews(pool: MobxPool) {
       try {
         if (seat.exists) {
           if (!seat.issueId) return undefined
-          const attached = issue(seat.issueId)
+          const attached = issue(seat.issueId, PANEL_BODIES)
           return attached === LOADING || (attached && !attached.archived && !attached.deletedAt)
             ? attached
             : undefined
@@ -515,17 +704,20 @@ export function createIssuePageViews(pool: MobxPool) {
       }
     }
     const id = pool.queries.containingIssueId(args.cwd)
-    return id ? issue(id) : undefined
+    return id ? issue(id, PANEL_BODIES) : undefined
   }
   function destination(id: string): Loaded<IssueViewModel> {
-    const target = issue(id)
+    const target = issue(id, PAGE_BODIES, false)
     if (target === LOADING) return LOADING
     if (!target || target.archived || target.deletedAt) return undefined
     const rootId = missions(pool).rootFor(id)
     if (rootId === LOADING) return LOADING
     if (!rootId) return undefined
-    const root = issue(rootId)
+    const root = issue(rootId, PAGE_BODIES, false)
     if (!root || root === LOADING) return root
+    // Only an empty draft is no destination: a root that would not be one
+    // even with no sessions is a destination without waiting for them.
+    if (!isEmptyDraftVessel(root, [])) return root
     const members = row(rootId).activeSessions
     return members === LOADING
       ? LOADING
@@ -588,6 +780,23 @@ export function readIssueCloseFacts(
 }
 
 /** Shared identity lookup for controls that have no detail-view rules. */
+/** The body fields a screen draws: the issue page both, the right-dock panel the description. */
+type PageBody = 'description' | 'brief'
+const PAGE_BODIES: readonly PageBody[] = ['description', 'brief']
+const PANEL_BODIES: readonly PageBody[] = ['description']
+
+/** Read body fields of an issue whose row is on its way: each read holds and loads its record. */
+function readBodies(pool: MobxPool, id: string, bodies: readonly PageBody[]): void {
+  const model = pool.issueObject(id)
+  for (const body of bodies) {
+    try {
+      void model[body]
+    } catch (error) {
+      if (error !== LOADING) throw error
+    }
+  }
+}
+
 export function readPageIssue(pool: MobxPool, id: string): Loaded<PageIssue> {
   const raw = omitGone(pool.row('issue', id))
   return !raw || raw === LOADING ? raw : (pool.issueObject(id) as PageIssue)

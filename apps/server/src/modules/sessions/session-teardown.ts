@@ -37,6 +37,7 @@ import { isIssueClosed } from '@podium/model'
 import { AUTO_ARCHIVE_READ_WINDOW_MS } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import type { WriteScope } from '@podium/sync'
+import { TRPCError } from '@trpc/server'
 import type { AutoContinueController } from '../../auto-continue'
 import { type CommandPrincipal, systemPrincipal } from '../../command-principal'
 import type { ClientRegistry } from '../../gateway/client-registry'
@@ -105,7 +106,7 @@ export interface SessionTeardownPorts {
   failMessagesToRemovedSessions?: (
     scope: WriteScope,
     sessionIds: readonly SessionId[],
-    opts?: { endedIssueId?: IssueId },
+    opts?: { endedIssueId?: IssueId; notifyOwnersPrompt?: boolean },
   ) => Promise<void>
   /** Issue meta / cwd ownership for stop/stopIssue. */
   issueAccess: DurableIssueAccessIndex
@@ -132,6 +133,7 @@ export class SessionTeardown {
   private async failUnresumableMessages(
     writer: SessionWriter,
     sessionId: SessionId,
+    opts: { notifyOwnersPrompt?: boolean } = {},
   ): Promise<void> {
     const parked = this.ports.sessions.get(sessionId)
     if (!parked || parked.status !== 'exited' || parked.agentKind === 'shell') return
@@ -139,7 +141,7 @@ export class SessionTeardown {
     if (fail) {
       // Orphaned mail is part of the park's decision, including a client archive.
       await writer.commit({
-        write: async (scope) => await fail(scope, [sessionId]),
+        write: async (scope) => await fail(scope, [sessionId], opts),
       })
     }
     await this.ports.store.sync.deleteQueuedMessagesForSession(sessionId)
@@ -198,7 +200,7 @@ export class SessionTeardown {
       return
     }
     if (!(await this.gracefulStopThenKill(session)))
-      throw new Error('process retirement was not confirmed')
+      throw new TRPCError({ code: 'TIMEOUT', message: 'process retirement was not confirmed' })
     this.ports.broadcastSessions()
   }
 
@@ -361,6 +363,19 @@ export class SessionTeardown {
        * jobs) — those fall back to `systemPrincipal('stop')`.
        */
       principal?: CommandPrincipal
+      /**
+       * End the process and park the row, and leave the worktree as it is: no
+       * unsaved-work guard, because nothing is freed or discarded. A stop the
+       * server makes for a withdrawn credential (POD-7591) must not be refused
+       * by a dirty tree, nor free an issue's worktree.
+       */
+      keepWorktree?: boolean
+      /**
+       * The stop is not the owner's doing (a withdrawn credential, POD-7594):
+       * a task the owner started the session with that is still queued fails
+       * with a notice to them too, not silently.
+       */
+      notifyOwner?: boolean
     },
     issues: SessionIssueWorkflowPort,
   ): Promise<{
@@ -386,7 +401,9 @@ export class SessionTeardown {
       },
       session,
     )
-    const issueId = ownerIssueId ?? (await this.ports.issueAccess.issueForCwd(session.cwd))
+    const issueId = input.keepWorktree
+      ? undefined
+      : (ownerIssueId ?? (await this.ports.issueAccess.issueForCwd(session.cwd)))
     const issue = issueId ? await this.ports.issueAccess.getMeta(issueId) : undefined
     const worktreePath = issue?.worktreePath ?? null
 
@@ -442,7 +459,9 @@ export class SessionTeardown {
           await this.ports.store.observationCheckpoints.cancelTerminalCandidate(input.sessionId),
       )
       this.ports.broadcastSessions()
-      await this.failUnresumableMessages(this.ports.writer, input.sessionId)
+      await this.failUnresumableMessages(this.ports.writer, input.sessionId, {
+        ...(input.notifyOwner ? { notifyOwnersPrompt: true } : {}),
+      })
     } else if (session.status !== 'hibernated' && session.status !== 'exited') {
       return { ok: false, reason: `cannot stop session in status '${session.status}'` }
     }
@@ -457,12 +476,13 @@ export class SessionTeardown {
       const stillUsing = liveSessionsUsingWorktree(
         worktreePath,
         this.ports.runningSessionFacts(),
+        issue?.machineId,
         input.sessionId,
       )
       if (stillUsing.length === 0) {
         const freed = await issues.freeWorktreeKeepBranch(
           issueId,
-          input.principal ?? systemPrincipal('stop'),
+          input.principal ?? systemPrincipal(this.ports.store.workspaceId, 'stop'),
           {
             force: input.force === true,
           },
@@ -588,7 +608,10 @@ export class SessionTeardown {
     // Only kill if still parked from stop (hibernated/exited) — never a live row.
     if (session.status !== 'hibernated' && session.status !== 'exited') return
     if (!(await this.gracefulStopThenKill(session)))
-      throw new Error('deferred process retirement was not confirmed')
+      throw new TRPCError({
+        code: 'TIMEOUT',
+        message: 'deferred process retirement was not confirmed',
+      })
   }
 
   /**
@@ -634,7 +657,7 @@ export class SessionTeardown {
       input.ownedBy === undefined ? all : await ownedSessions(this.ports.store, all, input.ownedBy)
     const stopped: string[] = []
     let deferredKill = false
-    const principal = input.principal ?? systemPrincipal('stop')
+    const principal = input.principal ?? systemPrincipal(this.ports.store.workspaceId, 'stop')
     // Non-self members first (immediate kill). Self last so sibling stops + free
     // finish before the caller's deferred kill is armed after the relay reply.
     const ordered = [
@@ -671,7 +694,11 @@ export class SessionTeardown {
     const current = await this.ports.issueAccess.getMeta(input.issueId)
     const wt = current?.worktreePath ?? null
     if (wt) {
-      const stillUsing = liveSessionsUsingWorktree(wt, this.ports.runningSessionFacts())
+      const stillUsing = liveSessionsUsingWorktree(
+        wt,
+        this.ports.runningSessionFacts(),
+        current?.machineId,
+      )
       if (stillUsing.length === 0) {
         const freed = await issues.freeWorktreeKeepBranch(input.issueId, principal, {
           force: input.force === true,

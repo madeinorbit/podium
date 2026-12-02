@@ -54,6 +54,14 @@ export interface SessionLiveTopicsDeps {
   readonly stored: (sessionId: SessionId) => Promise<StoredSessionLive | undefined>
   /** Hand the newest value to the topic routing (dropped when nobody holds it). */
   readonly publish: (kind: SessionLiveKind, sessionId: SessionId, value: unknown) => void
+  /**
+   * The last context measurement in the session's transcript on disk
+   * (POD-7657), asked only for a session that is not running and has no
+   * measurement of its own. Undefined when its machine cannot say.
+   */
+  readonly transcriptContext?: (
+    sessionId: SessionId,
+  ) => Promise<SessionConditionPayload['context'] | undefined>
 }
 
 const DEFAULT_GEOMETRY: Geometry = { cols: 80, rows: 24 }
@@ -115,15 +123,50 @@ function atRest<K extends SessionLiveKind>(kind: K, last: PayloadOf<K>): Payload
     const { geometry, exit } = last as SessionTerminalStatePayload
     return { controller: null, geometry, ...(exit ? { exit } : {}) } as PayloadOf<K>
   }
-  const { lastInputAt } = last as SessionConditionPayload
-  return { busy: false, requestsGated: 0, ...(lastInputAt ? { lastInputAt } : {}) } as PayloadOf<K>
+  const { lastInputAt, context, contextUsagePercent } = last as SessionConditionPayload
+  const resting = context && restingContext(context)
+  return {
+    busy: false,
+    requestsGated: 0,
+    ...(lastInputAt ? { lastInputAt } : {}),
+    ...(resting ? { context: resting } : {}),
+    ...(resting && contextUsagePercent !== undefined ? { contextUsagePercent } : {}),
+  } as PayloadOf<K>
+}
+
+/**
+ * THE LAST MEASUREMENT OUTLIVES THE PROCESS, AS STALE (POD-7657). A session
+ * that stops or is parked keeps showing how full its context was, marked as an
+ * old reading. Only a measurement is kept: a pending, unavailable or
+ * unsupported answer described the process that is gone.
+ */
+export function restingContext(
+  context: NonNullable<SessionConditionPayload['context']>,
+): SessionConditionPayload['context'] | undefined {
+  if (context.status === 'stale') return context
+  if (context.status !== 'available') return undefined
+  return {
+    ...context,
+    status: 'stale',
+    reason: { code: 'not-running', message: 'Last measurement; the session is not running' },
+  }
 }
 
 interface Sent {
   /** The last value handed to a subscriber, and its JSON for the equality check. */
   value?: unknown
   json?: string
+  /** The transcript was asked for this subscription's context (asked once). */
+  transcriptAsked?: boolean
+  /** Its answer, laid under the session's own readings while it is not running. */
+  transcriptContext?: SessionConditionPayload['context']
 }
+
+const measured = (context: SessionConditionPayload['context'] | undefined): boolean =>
+  context?.status === 'available' || context?.status === 'stale'
+
+const running = (status: Session['status'] | undefined): boolean =>
+  status === 'live' || status === 'starting'
 
 const KINDS: readonly SessionLiveKind[] = ['session.terminalState', 'session.condition']
 
@@ -156,7 +199,11 @@ export class SessionLiveTopics {
     sessionId: SessionId,
   ): PayloadOf<K> | undefined | Promise<PayloadOf<K> | undefined> {
     const session = this.deps.session(sessionId)
-    if (session) return this.remember(kind, sessionId, this.live(kind, session))
+    if (session) {
+      const value = this.remember(kind, sessionId, this.live(kind, session))
+      if (kind === 'session.condition') this.askTranscript(sessionId, session.status)
+      return value
+    }
     return this.deps.stored(sessionId).then((row) => {
       // It may have become resident while the row was read: the terminal wins.
       const now = this.deps.session(sessionId)
@@ -165,8 +212,34 @@ export class SessionLiveTopics {
       const value = (
         kind === 'session.terminalState' ? storedTerminalState(row) : storedCondition(row)
       ) as PayloadOf<K>
+      if (kind === 'session.condition') this.askTranscript(sessionId, row.status)
       return this.remember(kind, sessionId, value)
     })
+  }
+
+  /**
+   * A watched session that is not running and has no measurement of its own:
+   * ask its transcript once per subscription, and send the answer when it
+   * comes (POD-7657). A session that runs again, or measures, wins.
+   */
+  private askTranscript(sessionId: SessionId, status: Session['status']): void {
+    const sent = this.held['session.condition'].get(sessionId)
+    const ask = this.deps.transcriptContext
+    if (!sent || !ask || sent.transcriptAsked || running(status)) return
+    const current = (sent.value as SessionConditionPayload | undefined)?.context
+    const session = this.deps.session(sessionId)
+    if (measured(current) || measured(session?.contextObservation?.context)) return
+    sent.transcriptAsked = true
+    void ask(sessionId)
+      .then((context) => {
+        const now = this.held['session.condition'].get(sessionId)
+        if (now !== sent || !context || !measured(context)) return
+        sent.transcriptContext = context
+        this.send('session.condition', sessionId)
+      })
+      .catch(() => {
+        // A machine that cannot answer leaves the reading unknown.
+      })
   }
 
   /** A live reading of this session moved (its terminal's listener). */
@@ -193,9 +266,24 @@ export class SessionLiveTopics {
   }
 
   private live<K extends SessionLiveKind>(kind: K, session: Session): PayloadOf<K> {
-    return (
-      kind === 'session.terminalState' ? terminalStateOf(session) : conditionOf(session)
+    if (kind === 'session.terminalState') return terminalStateOf(session) as PayloadOf<K>
+    return this.withTranscript(
+      session.sessionId,
+      conditionOf(session),
+      running(session.status),
     ) as PayloadOf<K>
+  }
+
+  /** The transcript's reading fills in only for a session that is not running
+   *  and has no measurement of its own. */
+  private withTranscript(
+    sessionId: SessionId,
+    value: SessionConditionPayload,
+    isRunning: boolean,
+  ): SessionConditionPayload {
+    const context = this.held['session.condition'].get(sessionId)?.transcriptContext
+    if (!context || isRunning || measured(value.context)) return value
+    return { ...value, context }
   }
 
   private remember<K extends SessionLiveKind>(
@@ -221,7 +309,13 @@ export class SessionLiveTopics {
     const value = session
       ? this.live(kind, session)
       : sent.value !== undefined
-        ? atRest(kind, sent.value as PayloadOf<typeof kind>)
+        ? kind === 'session.condition'
+          ? this.withTranscript(
+              sessionId,
+              atRest(kind, sent.value as SessionConditionPayload) as SessionConditionPayload,
+              false,
+            )
+          : atRest(kind, sent.value as PayloadOf<typeof kind>)
         : undefined
     if (value === undefined) return
     const json = JSON.stringify(value)

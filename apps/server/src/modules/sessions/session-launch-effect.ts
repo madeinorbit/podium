@@ -46,7 +46,9 @@ import {
   type SessionId,
   type UserId,
 } from '@podium/model'
+import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
+import { isClientRefusal } from '../../client-error-diagnostics'
 import {
   attributionOf,
   type CommandPrincipal,
@@ -231,12 +233,18 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): {
   const mayUse = async (
     record: EffectRow,
     machineId: MachineId,
-    role: Parameters<typeof userCommandPrincipal>[1],
+    role: Parameters<typeof userCommandPrincipal>[2],
   ) => {
     const machines = deps.modules().machines
     const ownership = await ownershipSnapshotFromMachines(machines)
     if (record.createdBy === null) return false
-    if (checkMachineUse(userCommandPrincipal(record.createdBy, role), machineId, ownership))
+    if (
+      checkMachineUse(
+        userCommandPrincipal(deps.modules().workspaceId, record.createdBy, role),
+        machineId,
+        ownership,
+      )
+    )
       return false
     const agent = agentOf(record)
     const delegated = agent ? ownership.delegatedMachines?.(agent) : undefined
@@ -264,7 +272,11 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): {
         return launchFailed(error)
       }
     }
-    const capability = userCommandPrincipal(asUserId(writer.id), writer.role).capability
+    const capability = userCommandPrincipal(
+      deps.modules().workspaceId,
+      asUserId(writer.id),
+      writer.role,
+    ).capability
     // The start is the server acting for the record's writer, after its
     // commit: its issue writes (the draft, its files) are `sessions.lifecycle`.
     const ctx = await sessionCommandCtx(
@@ -444,9 +456,30 @@ const refused = (message: string): EffectOutcome => ({
 function launchFailed(error: unknown): EffectOutcome {
   const message = error instanceof Error ? error.message : String(error)
   const refusal = credentialRefusalIn(error)?.refusal
-  return refusal
-    ? { status: 'failed', error: { code: credentialRefusalCode(refusal), message } }
-    : refused(message)
+  if (refusal) return { status: 'failed', error: { code: credentialRefusalCode(refusal), message } }
+  // Any other refusal is `refused`; a fault is `failed`, so a caller that has
+  // only the record does not hand its text on as a refusal (POD-7617).
+  return isClientRefusal(error)
+    ? refused(message)
+    : { status: 'failed', error: { code: LAUNCH_FAULT, message } }
+}
+
+/** The record code of a launch that failed rather than refused. */
+const LAUNCH_FAULT = 'failed'
+
+/**
+ * The error a failed launch's caller gets when the run's own error is not in
+ * this process (`errorOf` no longer holds it, or another
+ * process ran the record): a refusal in its own words, a fault as a plain error,
+ * which every transport answers with a generic sentence (POD-7617).
+ */
+export function launchErrorOfRecord(
+  row: { readonly error?: { readonly code: string; readonly message: string } | undefined },
+  fallback: string,
+): Error {
+  const message = row.error?.message ?? fallback
+  if (row.error === undefined || row.error.code === LAUNCH_FAULT) return new Error(message)
+  return new TRPCError({ code: 'PRECONDITION_FAILED', message })
 }
 
 /**
@@ -524,10 +557,11 @@ export async function settledSpawnLaunch(
   if (settled?.status === 'failed') {
     throw (
       modules.sessionLaunches?.errorOf(effectId) ??
-      new Error(settled.error?.message ?? 'the agent could not start')
+      launchErrorOfRecord(settled, 'the agent could not start')
     )
   }
-  throw new Error(
-    `the agent's start is ${settled?.status ?? 'unknown'}; its session shows on the session list`,
-  )
+  throw new TRPCError({
+    code: 'TIMEOUT',
+    message: `the agent's start is ${settled?.status ?? 'unknown'}; its session shows on the session list`,
+  })
 }

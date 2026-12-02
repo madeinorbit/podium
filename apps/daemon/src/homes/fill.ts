@@ -6,7 +6,9 @@
  * Copied: instructions, skills, agents, commands, plugins and MCP servers
  * (Claude Code's `mcpServers` into the home's `.claude.json`, Pi's into the
  * home's `mcp.json`, the `[mcp_servers.*]` tables of Codex and Grok into the
- * home's `config.toml`). Never copied:
+ * home's `config.toml`, OpenCode's `opencode.json` without its permissions,
+ * update setting and provider keys into the home's `config/opencode/`).
+ * Never copied:
  * permissions, folder trust, hooks, update settings, logins, conversations.
  * Posture supplies what a launch needs.
  *
@@ -39,6 +41,9 @@ import {
   claudePodiumHomeFill,
   codexPodiumHomeFill,
   grokPodiumHomeFill,
+  opencodeHomeConfig,
+  opencodePodiumHomeFill,
+  parseJsonc,
   piPodiumHomeFill,
 } from '@podium/harness'
 import type { HomeHarness } from '@podium/protocol'
@@ -46,7 +51,7 @@ import { planTomlTablesReplace, tomlTablesUnder } from '../harness-home-toml'
 
 /** The person's side of one harness, read only. */
 export interface PersonFolder {
-  /** The harness's own directory: `~/.claude` (or `CLAUDE_CONFIG_DIR`), `~/.codex`, `~/.grok`, `~/.pi/agent`. */
+  /** The harness's own directory: `~/.claude` (or `CLAUDE_CONFIG_DIR`), `~/.codex`, `~/.grok`, `~/.pi/agent`, `~/.config/opencode`. */
   dir: string
   /** Claude Code's state file (`~/.claude.json`), where its MCP servers are. */
   claudeState?: string
@@ -78,13 +83,17 @@ export function fillPodiumHome(
   now: () => Date = () => new Date(),
 ): FillReport {
   const report: FillReport = { harness, copied: [], unchanged: [], left: [] }
-  const copy = new Copier(person.dir, homeDir)
+  // Where in the home the person's folder lands: the home itself, or for
+  // OpenCode its config folder two levels down (`config/opencode`).
+  const target =
+    harness === 'opencode' ? join(homeDir, opencodePodiumHomeFill[1].homeConfigDir) : homeDir
+  const copy = new Copier(person.dir, target)
   const entries = FILL_ENTRIES[harness]
   for (const entry of entries) {
     const source = join(person.dir, entry)
     if (!existsSync(source)) continue
     const before = copy.writes
-    const problems = copy.entry(source, join(homeDir, entry))
+    const problems = copy.entry(source, join(target, entry))
     for (const reason of problems) report.left.push({ entry, reason })
     if (copy.writes > before) report.copied.push(entry)
     else if (problems.length === 0) report.unchanged.push(entry)
@@ -102,6 +111,10 @@ export function fillPodiumHome(
     fillOne(report, `${file} mcpServers`, () =>
       fillJsonServers(join(person.dir, file), join(homeDir, file)),
     )
+  } else if (harness === 'opencode') {
+    for (const file of opencodePodiumHomeFill[1].configFiles) {
+      fillOne(report, file, () => fillOpencodeConfig(person.dir, target, file))
+    }
   } else if (harness !== 'antigravity') {
     const tables = CONFIG_TABLES[harness]
     fillOne(report, 'config.toml mcp_servers', () => fillTomlServers(person.dir, homeDir, tables))
@@ -167,6 +180,27 @@ function fillJsonServers(personPath: string, path: string): Outcome {
   })
 }
 
+/**
+ * The person's `opencode.json` (or `.jsonc`) into the home's file of the same
+ * name, without what `opencodeHomeConfig` leaves out, and with paths into the
+ * person's config folder moved to the home's. A key the home has and the
+ * person does not stays. Written as JSON, which OpenCode reads in either file.
+ */
+function fillOpencodeConfig(personDir: string, homeConfigDir: string, file: string): Outcome {
+  const personPath = join(personDir, file)
+  if (!existsSync(personPath)) return undefined
+  const person = asObject(parseJsonc(readFileSync(personPath, 'utf8')))
+  if (!person) return { reason: `the person’s ${file} is not a JSON object` }
+  const path = join(homeConfigDir, file)
+  const home = existsSync(path) ? asObject(parseJsonc(readFileSync(path, 'utf8'))) : undefined
+  if (existsSync(path) && !home) return { reason: `the home’s ${file} is not a JSON object` }
+  mkdirSync(homeConfigDir, { recursive: true, mode: 0o700 })
+  return writeJsonIfChanged(path, home, {
+    ...home,
+    ...rewritePaths(opencodeHomeConfig(person), personDir, homeConfigDir),
+  })
+}
+
 /** The person's `[mcp_servers.*]` tables into the home's `config.toml`. */
 function fillTomlServers(personDir: string, homeDir: string, root: readonly string[]): Outcome {
   const personPath = join(personDir, 'config.toml')
@@ -189,6 +223,7 @@ const FILL_ENTRIES = {
   [codexPodiumHomeFill[0]]: codexPodiumHomeFill[1].entries,
   [grokPodiumHomeFill[0]]: grokPodiumHomeFill[1].entries,
   [piPodiumHomeFill[0]]: piPodiumHomeFill[1].entries,
+  [opencodePodiumHomeFill[0]]: opencodePodiumHomeFill[1].entries,
   // Antigravity's Podium home is filled by its own launch preparation
   // (customizations linked from the shared folder), not copied here.
   antigravity: [],
@@ -199,7 +234,7 @@ const CONFIG_TABLES = {
   [codexPodiumHomeFill[0]]: codexPodiumHomeFill[1].configTables,
   [grokPodiumHomeFill[0]]: grokPodiumHomeFill[1].configTables,
 } satisfies Readonly<
-  Record<Exclude<HomeHarness, 'claude-code' | 'pi' | 'antigravity'>, readonly string[]>
+  Record<Exclude<HomeHarness, 'claude-code' | 'pi' | 'opencode' | 'antigravity'>, readonly string[]>
 >
 
 /**

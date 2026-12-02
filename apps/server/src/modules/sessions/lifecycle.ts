@@ -1,5 +1,7 @@
 import { createLogger } from '@podium/logger'
 import type {
+  AgentKind,
+  CredentialId,
   IssueId,
   MachineId,
   ResumeRef,
@@ -7,12 +9,8 @@ import type {
   SessionId,
   SessionMeta,
   TranscriptItem,
-} from '@podium/model'
-import {
-  type AgentKind,
-  type CredentialId,
-  spawnedByParentSessionId,
-  type UserId,
+  UserId,
+  WorkspaceId,
 } from '@podium/model'
 
 /**
@@ -46,10 +44,14 @@ import type {
 import type { ControlMessage, TurnEvent, TurnReceipt } from '@podium/protocol/daemon'
 import type { MutationLedgerPort } from '@podium/sync'
 import type { AutoContinueController } from '../../auto-continue'
-import { type CommandPrincipal, resolvePrincipalAsync } from '../../command-principal'
+import type { CommandPrincipal } from '../../command-principal'
 import type { BrowserOpenGateway } from '../../gateway/browser-open'
 import type { ClientPrincipal } from '../../gateway/client-principal'
-import type { ClientConn, ClientRegistry } from '../../gateway/client-registry'
+import type {
+  ClientBroadcastOptions,
+  ClientConn,
+  ClientRegistry,
+} from '../../gateway/client-registry'
 import type { SessionsDaemonFrame } from '../../gateway/daemon-frame-routing'
 import type { Capability } from '../../issue-authz'
 import { ownershipSnapshotFromMachines } from '../../machine-access'
@@ -65,7 +67,7 @@ import type { HeadlessService } from '../superagent/headless'
 import type { SessionClientControl } from './client-control'
 import type { SessionDaemonLifecycle } from './daemon-lifecycle'
 import type { SessionDaemonProjection } from './daemon-projection'
-import { type SessionFacts, SessionFactsReader } from './facts'
+import { type SessionFacts, SessionFactsReader, type SessionSeatFacts } from './facts'
 import { machineUseGateFor } from './handoff/access'
 import type { AssertMachineUse, HandoffCaller } from './handoff/ports'
 import type { AnswerChoice, InboxPrincipalReference, SessionInbox } from './inbox'
@@ -97,7 +99,7 @@ import type { SessionLiveTopics } from './live-topics'
 import type { SessionMachineReconciler } from './machine-reconciler'
 import type { SessionNaming } from './naming'
 import type { SessionBroadcastCoordinator } from './publication/broadcast'
-import type { SessionRecords } from './records'
+import type { SeatFactsQuery, SessionRecords } from './records'
 import type {
   SessionAdditionalWrite,
   SessionProjectionEvent,
@@ -173,7 +175,7 @@ export class SessionLifecycle {
   private readonly now!: () => number
   private readonly bus!: EventBus
   private readonly machines!: MachinesService
-  private readonly toMachine = (machineId: MachineId, msg: ControlMessage): void =>
+  private readonly toMachine = (machineId: MachineId, msg: ControlMessage): Promise<void> =>
     this.machines.toMachine(machineId, msg)
   private readonly rpc!: DaemonRpcService
   private readonly toPtyInput = (machineId: MachineId, input: DaemonPtyInputBatch): void =>
@@ -535,6 +537,12 @@ export class SessionLifecycle {
     return await this.facts.readBirthRefCandidates(ref)
   }
 
+  /** A flight deck's seat candidates (POD-7431): the live sessions on these
+   *  issues, with these ids or on these resume refs, without satellites. */
+  async readSessionSeatFacts(query: SeatFactsQuery): Promise<SessionSeatFacts[]> {
+    return await this.facts.readSeatFacts(query)
+  }
+
   /** The sessions spawned by any of these sessions, from the database. */
   async readSessionFactsSpawnedBy(parentIds: readonly SessionId[]): Promise<SessionFacts[]> {
     return await this.facts.readChildren(parentIds)
@@ -589,6 +597,11 @@ export class SessionLifecycle {
     memo?: SessionOwnerMemo,
   ): Promise<{ owner: UserId } | undefined> {
     return this.sessionAuthz.sessionOwner(sessionId, memo)
+  }
+  /** The principal behind a capability, resolved in this store (POD-7558);
+   *  see {@link SessionAuthz.principalFor}. */
+  principalFor(capability: Capability): Promise<CommandPrincipal> {
+    return this.sessionAuthz.principalFor(capability)
   }
   /** Sessions are private (POD-6283): does this caller's human own it? */
   mayReachSession(capability: Capability, sessionId: SessionId): Promise<boolean> {
@@ -646,8 +659,13 @@ export class SessionLifecycle {
   ): Promise<CredentialId | null | undefined> {
     return await credentialIdForRef(this.store, { ref, actingUserId: owner })
   }
-  capabilityForSession(sessionId: SessionId, senderMachineId?: MachineId): Promise<Capability> {
-    return this.sessionAuthz.capabilityForSession(sessionId, senderMachineId)
+  capabilityForSession(
+    sessionId: SessionId,
+    senderMachineId?: MachineId,
+    /** The sending socket's bound workspace; see {@link SessionAuthz.capabilityForSession}. */
+    boundWorkspace?: WorkspaceId,
+  ): Promise<Capability> {
+    return this.sessionAuthz.capabilityForSession(sessionId, senderMachineId, boundWorkspace)
   }
   inboxPrincipalForCapability(capability: Capability): Promise<InboxPrincipalReference> {
     return this.sessionAuthz.inboxPrincipalForCapability(capability)
@@ -873,6 +891,8 @@ export class SessionLifecycle {
       reapParked?: boolean
       stopReason?: 'self' | 'parent' | 'forced'
       principal?: CommandPrincipal
+      keepWorktree?: boolean
+      notifyOwner?: boolean
     },
     issues: SessionIssueWorkflowPort,
   ): Promise<{
@@ -1010,19 +1030,7 @@ export class SessionLifecycle {
   /** HOW A CALLER'S `use` RIGHTS ON A MACHINE ARE RESOLVED — the seam, deliberately */
   machineUseGate: (caller: HandoffCaller) => Promise<AssertMachineUse> = async (caller) =>
     machineUseGateFor({
-      principal: await resolvePrincipalAsync(caller.capability, {
-        // POD-381's delegation index, read from live rows: an agent's chain is
-        // walked from `spawnedBy`, so it roots at exactly one human and a sub-agent
-        // cannot carry a delegator its parent lacks (D16.2).
-        // One parser for the `session:<id>` tag (POD-362): it brands what it
-        // EXTRACTS while leaving the tag itself raw, which entities/session.ts
-        // records as deliberate. This was the third hand-rolled copy of the slice.
-        parentSessionOf: async (sessionId) =>
-          spawnedByParentSessionId(
-            // POD-1646: one field, one visibility check — not a full pass.
-            await this.sessionSpawnedBy(sessionId),
-          ),
-      }),
+      principal: await this.principalFor(caller.capability),
       ownership: await ownershipSnapshotFromMachines(this.machines),
     })
   /** Wake a hibernated/exited session under the same id. */
@@ -1138,7 +1146,7 @@ export class SessionLifecycle {
   transcriptFor(...args: any[]): TranscriptItem[] {
     return (this.sessionMetaOps as any).transcriptFor(...args)
   }
-  broadcastToClients(msg: LiveServerMessage, opts: { exceptClientId?: string } = {}): void {
+  broadcastToClients(msg: LiveServerMessage, opts: ClientBroadcastOptions = {}): void {
     this.clients.broadcast(msg, opts)
   }
   broadcastSessions(): void {

@@ -11,6 +11,7 @@
  * returns.
  */
 
+import { FETCH_MAX_INSTANCES, FETCH_MAX_KEYS, packInstances } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import {
   CollectionServer,
@@ -23,7 +24,7 @@ import { inMemoryInstantiation } from '../conformance/in-memory'
 import type { ConformanceStorage } from '../conformance/instantiation'
 import { policyBudgets, TEST_BUDGETS } from '../conformance/test-budgets'
 import { instanceKey } from './cache-state'
-import { CollectionLoader, type LoaderSchedule, oneRecord } from './loader'
+import { CollectionLoader, type LoaderOptions, type LoaderSchedule, oneRecord } from './loader'
 import { Replica } from './replica'
 import type { CachePolicy, InstanceRequest, InstanceSpec, ReplicaEvent } from './types'
 
@@ -89,6 +90,7 @@ function device(
   server: CollectionServer,
   onEvent?: (event: ReplicaEvent, d: Device) => void,
   memory: { readonly warmInstances?: number } = {},
+  connectivity?: LoaderOptions['connectivity'],
 ): Device {
   const { cache } = storage.viewFor('u-ada')
   const events: ReplicaEvent[] = []
@@ -101,14 +103,14 @@ function device(
     now: () => WORLD_NOW,
     ...(memory.warmInstances === undefined ? {} : { memory }),
     view: () => loader?.takeView() ?? [],
-    request: (specs) => loader?.request(specs),
+    request: (specs, priority) => loader?.request(specs, priority),
     onEvent: (event) => {
       events.push(event)
       loader?.onEvent(event)
       if (self !== undefined) onEvent?.(event, self)
     },
   })
-  loader = new CollectionLoader({ replica, schedule: timer.schedule })
+  loader = new CollectionLoader({ replica, schedule: timer.schedule, connectivity })
   self = { replica, loader, events, timer }
   return self
 }
@@ -204,6 +206,67 @@ describe('the loader batches lookups', () => {
 })
 
 describe('offline, a load does not start', () => {
+  it('observes the platform going offline while the feed stays live, then drains on online', async () => {
+    const server = new CollectionServer()
+    server.policy = POLICY
+    server.put(ISSUE, 'OLD', issue('OLD', { stage: 'done', closedReason: 'completed' }))
+    let online = true
+    let changed: (() => void) | undefined
+    const d = device(
+      await inMemoryInstantiation.open(),
+      server,
+      undefined,
+      {},
+      {
+        isOnline: () => online,
+        subscribe: (listener) => {
+          changed = listener
+          return () => {
+            changed = undefined
+          }
+        },
+      },
+    )
+    try {
+      d.replica.connect()
+      await settle(d)
+      const connections: boolean[] = []
+      d.loader.subscribe((change) => {
+        if (change === 'connection') connections.push(d.loader.online)
+      })
+      online = false
+      changed?.()
+      expect(d.replica.posture).toBe('live')
+      expect(connections).toEqual([false])
+      const one = oneRecord(ISSUE, 'OLD')
+      const before = server.fetches.length
+      d.loader.request([one], 'visible')
+      await settle(d)
+      expect(d.loader.status(one)).toBe('offline')
+      expect(server.fetches).toHaveLength(before)
+
+      online = true
+      changed?.()
+      await settle(d)
+      expect(connections).toEqual([false, true])
+      expect(d.loader.status(one)).toBe('complete')
+      expect(requestsNaming(server, one)).toBe(1)
+
+      online = false
+      changed?.()
+      expect(d.loader.status(one)).toBe('complete')
+      d.replica.disconnect()
+      online = true
+      changed?.()
+      expect(d.loader.online).toBe(false)
+      expect(d.loader.status(oneRecord(ISSUE, 'UNOPENED'))).toBe('offline')
+    } finally {
+      d.loader.dispose()
+      d.replica.disconnect()
+    }
+    expect(changed).toBeUndefined()
+  })
+
   it('the view reads "offline", nothing is sent, and the queue goes when the connection returns', async () => {
     const server = new CollectionServer()
     server.policy = POLICY
@@ -600,5 +663,516 @@ describe('a paged instance, a page at a time (POD-7158)', () => {
     const second = d.replica.isComplete(PAGE)
     expect(second?.range?.through).not.toEqual(first!.range!.through)
     expect(second?.total).toBe(25)
+  })
+})
+
+describe('what an open view holds through a gap the feed cannot bridge (POD-7538)', () => {
+  const BOARD: InstanceRequest = {
+    collection: 'issueProjection.byStage',
+    args: { stage: 'done' },
+    part: 'main',
+  }
+
+  /** Disconnect, let the server move past what it retains, and reconnect. */
+  async function gap(d: Device, server: CollectionServer, change: () => void): Promise<void> {
+    d.replica.disconnect()
+    change()
+    server.minAvailableSeq = server.head
+    d.replica.connect()
+    await settle(d)
+  }
+
+  it('a reload of a held instance that broke off is sent again while the device stays live', async () => {
+    const server = new CollectionServer()
+    server.policy = POLICY
+    server.put(ISSUE, 'R', issue('R'))
+    server.put(ISSUE, 'C', issue('C', { stage: 'done', closedReason: 'completed', parentId: 'R' }))
+    const d = device(await inMemoryInstantiation.open(), server)
+    d.replica.connect()
+    await settle(d)
+    const release = d.loader.show(tree('R'))
+    await settle(d)
+    expect(d.replica.isComplete(tree('R'))).toBeDefined()
+    // The tree's first reload after the load fails; the route itself stays up.
+    const collections = server.collections.bind(server)
+    let failures = 0
+    server.collections = (instances) => {
+      if (failures === 0 && instances.some((spec) => spec.collection === 'issueProjection.tree')) {
+        failures += 1
+        return (async function* () {
+          yield* []
+          throw new Error('the route failed')
+        })()
+      }
+      return collections(instances)
+    }
+    d.replica.disconnect()
+    server.put(
+      ISSUE,
+      'C',
+      issue('C', { stage: 'done', closedReason: 'completed', parentId: 'R', title: 'new C' }),
+    )
+    server.minAvailableSeq = server.head
+    d.replica.connect()
+    // The broken answer is reported once, as every failed fetch is.
+    await expect(settle(d)).rejects.toThrow('the route failed')
+    expect(d.replica.posture).toBe('live')
+    expect(d.replica.instanceStale(tree('R'))).toBe(true)
+    await settle(d)
+    // Retried with no reconnect: replaced, current, never left refreshing.
+    expect(failures).toBe(1)
+    expect(d.replica.posture).toBe('live')
+    expect(d.replica.instanceStale(tree('R'))).toBe(false)
+    expect((d.replica.view(ISSUE, 'C') as { title?: string } | undefined)?.title).toBe('new C')
+    release()
+  })
+
+  async function heldBoard() {
+    const server = new CollectionServer()
+    server.policy = POLICY
+    server.chunkRows = 50
+    server.pageRows = 10
+    for (let i = 1; i <= 25; i += 1)
+      server.put(ISSUE, `P${i}`, issue(`P${i}`, { stage: 'done', closedReason: 'completed' }))
+    const d = device(await inMemoryInstantiation.open(), server)
+    d.replica.connect()
+    await settle(d)
+    const release = d.loader.show(BOARD)
+    await settle(d)
+    const first = d.replica.isComplete(BOARD)
+    d.loader.request([{ ...BOARD, after: first!.range!.through! }], 'visible')
+    await settle(d)
+    const held = d.replica.isComplete(BOARD)!
+    const resident = () =>
+      Array.from({ length: 25 }, (_, i) => `P${i + 1}`).filter(
+        (id) => d.replica.view(ISSUE, id) !== undefined,
+      ).length
+    expect(resident()).toBe(20)
+    return { server, d, release, held, resident }
+  }
+
+  it('the next page of a board asked while it refreshes waits for its reload, then loads: no page is lost (POD-7560)', async () => {
+    const { server, d, release, held, resident } = await heldBoard()
+    d.replica.disconnect()
+    server.put(ISSUE, 'X', issue('X'))
+    server.minAvailableSeq = server.head
+    let open = (): void => {}
+    server.gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    d.replica.connect()
+    for (let i = 0; i < 50 && d.replica.posture !== 'bootstrapping'; i += 1) await ticks(1)
+    expect(d.replica.posture).toBe('bootstrapping')
+    // The operator scrolls the stale board to its end during the load.
+    await d.replica.load([{ ...BOARD, after: held.range!.through! }])
+    expect(d.replica.instanceStale(BOARD)).toBe(true)
+    expect(resident()).toBe(20)
+    server.gate = undefined
+    open()
+    await settle(d)
+    expect(d.replica.posture).toBe('live')
+    expect(d.replica.instanceStale(BOARD)).toBe(false)
+    // POD-7560: nobody asks again (mobile triage asks only when its length
+    // changes): the page that waited goes once the reload is in, below it.
+    expect(resident()).toBe(25)
+    expect(d.replica.isComplete(BOARD)?.range?.end).toBe(true)
+    release()
+  })
+
+  it('a page that waited for the reload is not asked once its view closes (POD-7560)', async () => {
+    const { server, d, release, held, resident } = await heldBoard()
+    d.replica.disconnect()
+    server.put(ISSUE, 'X', issue('X'))
+    server.minAvailableSeq = server.head
+    let open = (): void => {}
+    server.gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    const fetched = server.fetches.length
+    d.replica.connect()
+    for (let i = 0; i < 50 && d.replica.posture !== 'bootstrapping'; i += 1) await ticks(1)
+    await d.replica.load([{ ...BOARD, after: held.range!.through! }])
+    // The operator leaves the board before its reload.
+    release()
+    server.gate = undefined
+    open()
+    await settle(d)
+    // The reload follows the held pages; nothing asks below them.
+    const below = JSON.stringify(held.range!.through)
+    const later = server.fetches.slice(fetched)
+    expect(later.some((batch) => batch.some((spec) => JSON.stringify(spec.after) === below))).toBe(
+      false,
+    )
+    expect(resident()).toBeLessThanOrEqual(20)
+  })
+
+  it('a later page asked while its board reload is in flight waits for that answer (POD-7560)', async () => {
+    const { server, d, release, held, resident } = await heldBoard()
+    // The board's reload after the gap is held at the route.
+    const collections = server.collections.bind(server)
+    let open = (): void => {}
+    const gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    let asked = false
+    server.collections = (instances) => {
+      const answer = collections(instances)
+      const reload = instances.some(
+        (spec) => spec.collection === BOARD.collection && spec.after === undefined,
+      )
+      if (!reload || asked) return answer
+      asked = true
+      return (async function* () {
+        await gate
+        yield* answer
+      })()
+    }
+    d.replica.disconnect()
+    server.put(ISSUE, 'X', issue('X'))
+    server.minAvailableSeq = server.head
+    d.replica.connect()
+    for (let i = 0; i < 200 && !asked; i += 1) {
+      d.timer.due()
+      await ticks(1)
+    }
+    expect(asked).toBe(true)
+    expect(d.replica.posture).toBe('live')
+    expect(d.replica.instanceStale(BOARD)).toBe(true)
+    // The operator scrolls to the end while that reload is answered.
+    await d.replica.load([{ ...BOARD, after: held.range!.through! }])
+    expect(resident()).toBe(20)
+    open()
+    await settle(d)
+    expect(d.replica.instanceStale(BOARD)).toBe(false)
+    expect(resident()).toBe(25)
+    release()
+  })
+
+  it('a board reloaded over several pages takes the total of its new first page', async () => {
+    const { server, d, release, held } = await heldBoard()
+    expect(held.total).toBe(25)
+    await gap(d, server, () => server.drop(ISSUE, 'P1'))
+    expect(d.replica.instanceStale(BOARD)).toBe(false)
+    expect(d.replica.view(ISSUE, 'P1')).toBeUndefined()
+    expect(d.replica.isComplete(BOARD)?.range?.end).toBe(false)
+    expect(d.replica.isComplete(BOARD)?.total).toBe(24)
+    release()
+  })
+
+  it('a held paged instance reloads every page the device held, not only the first', async () => {
+    const server = new CollectionServer()
+    server.policy = POLICY
+    server.chunkRows = 50
+    server.pageRows = 10
+    for (let i = 1; i <= 25; i += 1)
+      server.put(ISSUE, `P${i}`, issue(`P${i}`, { stage: 'done', closedReason: 'completed' }))
+    const PAGE: InstanceRequest = {
+      collection: 'issueProjection.byStage',
+      args: { stage: 'done' },
+      part: 'main',
+    }
+    const d = device(await inMemoryInstantiation.open(), server)
+    d.replica.connect()
+    await settle(d)
+    const release = d.loader.show(PAGE)
+    await settle(d)
+    const first = d.replica.isComplete(PAGE)
+    d.loader.request([{ ...PAGE, after: first!.range!.through! }], 'visible')
+    await settle(d)
+    const held = d.replica.isComplete(PAGE)?.range
+    expect(held?.end).toBe(false)
+    const resident = () =>
+      Array.from({ length: 25 }, (_, i) => `P${i + 1}`).filter(
+        (id) => d.replica.view(ISSUE, id) !== undefined,
+      ).length
+    expect(resident()).toBe(20)
+    // While offline, something the board does not show changes.
+    await gap(d, server, () => server.put(ISSUE, 'X', issue('X')))
+    expect(d.replica.posture).toBe('live')
+    expect(d.replica.instanceStale(PAGE)).toBe(false)
+    // The open board stays where it was: both pages, the same range, current.
+    expect(d.replica.isComplete(PAGE)?.range).toEqual(held)
+    expect(resident()).toBe(20)
+    release()
+  })
+})
+
+describe('one fetch at a time, and a wait after a failed one (POD-6951 hotfix)', () => {
+  async function liveDevice(count: number) {
+    const server = new CollectionServer()
+    server.policy = POLICY
+    for (let i = 1; i <= count; i += 1)
+      server.put(ISSUE, `I${i}`, issue(`I${i}`, { stage: 'done', closedReason: 'completed' }))
+    const d = device(await inMemoryInstantiation.open(), server)
+    d.replica.connect()
+    await settle(d)
+    return { server, d }
+  }
+
+  it('a demand larger than one batch goes one fetch at a time', async () => {
+    // POD-7602: lookups are one keyed collection, so a fetch takes as many as
+    // the route's keys bound (FETCH_MAX_KEYS), not 200.
+    const count = FETCH_MAX_KEYS + 250
+    const { server, d } = await liveDevice(count)
+    const before = server.fetches.length
+    d.loader.request(Array.from({ length: count }, (_, i) => oneRecord(ISSUE, `I${i + 1}`)))
+    d.timer.due()
+    await d.loader.flush()
+    // The first window sends one batch; the rest waits for its answer.
+    expect(server.fetches.length - before).toBe(1)
+    expect(server.fetches[before]?.length).toBe(FETCH_MAX_KEYS)
+    await settle(d)
+    for (let i = 1; i <= count; i += 1)
+      expect(d.replica.isComplete(oneRecord(ISSUE, `I${i}`))).toBeDefined()
+  })
+
+  it('instances that do not pack fill a fetch to the route’s instance bound (POD-7602)', async () => {
+    const { server, d } = await liveDevice(3)
+    const before = server.fetches.length
+    // Each stage page is its own wire instance: 250 of them take two fetches.
+    const pages = Array.from({ length: FETCH_MAX_INSTANCES + 50 }, (_, i) => ({
+      collection: 'issueProjection.byStage',
+      args: { stage: `stage-${i}` },
+      part: 'main' as const,
+    }))
+    // A row's lookups pack into one more: they ride in the first fetch too.
+    d.loader.request([...pages.slice(0, FETCH_MAX_INSTANCES - 1), oneRecord(ISSUE, 'I1')])
+    d.loader.request([...pages.slice(FETCH_MAX_INSTANCES - 1), oneRecord(ISSUE, 'I2')])
+    d.timer.due()
+    await d.loader.flush()
+    const first = server.fetches[before]!
+    expect(first.length).toBe(FETCH_MAX_INSTANCES + 1)
+    expect(packInstances(first).length).toBe(FETCH_MAX_INSTANCES)
+    await settle(d)
+    expect(server.fetches.length - before).toBeGreaterThanOrEqual(2)
+    for (const page of pages) expect(d.replica.isComplete(page)).toBeDefined()
+  })
+
+  it('a failed fetch is not asked again until its wait ends', async () => {
+    const { server, d } = await liveDevice(3)
+    const collections = server.collections.bind(server)
+    let failures = 0
+    server.collections = (instances) => {
+      if (failures === 0) {
+        failures += 1
+        return (async function* () {
+          yield* []
+          throw new Error('queue-full')
+        })()
+      }
+      return collections(instances)
+    }
+    const before = server.fetches.length
+    d.loader.request([oneRecord(ISSUE, 'I1')])
+    d.timer.due()
+    await d.loader.flush().catch(() => undefined)
+    await d.replica.settled().catch(() => undefined)
+    expect(failures).toBe(1)
+    const failedAt = server.fetches.length
+    // More demand, and windows closing, while the wait runs: nothing is sent.
+    d.loader.request([oneRecord(ISSUE, 'I2')], 'visible')
+    await d.loader.flush()
+    await d.loader.flush()
+    expect(server.fetches.length).toBe(failedAt)
+    // The wait ends: both go in one fetch.
+    d.timer.due()
+    await d.loader.flush()
+    await d.replica.settled()
+    expect(server.fetches.length).toBeGreaterThan(before)
+    expect(d.replica.isComplete(oneRecord(ISSUE, 'I1'))).toBeDefined()
+    expect(d.replica.isComplete(oneRecord(ISSUE, 'I2'))).toBeDefined()
+  })
+})
+
+/**
+ * POD-7595 — a refused instance SETTLES. The server answered it in full
+ * without its marker; asking again because a view read it again only repeats
+ * the same answer. It is asked again only on a real trigger: the connection
+ * returns, this viewer's access changes, or a view retries it.
+ */
+describe('a refused instance settles until a real trigger', () => {
+  /** Withhold `collection`'s marker from every answer while `on`. */
+  function refusing(server: CollectionServer, collection: string): { on: boolean } {
+    const state = { on: true }
+    const answer = server.collections.bind(server)
+    server.collections = (instances) =>
+      (async function* () {
+        for await (const chunk of answer(instances))
+          yield !state.on || chunk.complete === undefined
+            ? chunk
+            : {
+                ...chunk,
+                complete: chunk.complete.filter((marker) => marker.collection !== collection),
+              }
+      })()
+    return state
+  }
+
+  async function refusedTree(connectivity?: LoaderOptions['connectivity']) {
+    const server = new CollectionServer()
+    server.policy = POLICY
+    server.put(ISSUE, 'R', issue('R', { stage: 'done', closedReason: 'completed' }))
+    const refusal = refusing(server, 'issueProjection.tree')
+    const d = device(await inMemoryInstantiation.open(), server, undefined, {}, connectivity)
+    d.replica.connect()
+    await settle(d)
+    d.loader.request([tree('R')], 'visible')
+    await settle(d)
+    expect(d.loader.wasRefused(tree('R'))).toBe(true)
+    expect(requestsNaming(server, tree('R'))).toBe(1)
+    return { server, d, refusal }
+  }
+
+  it('is not asked again however often it is read', async () => {
+    const { server, d } = await refusedTree()
+    for (let round = 0; round < 5; round += 1) {
+      d.loader.request([tree('R')], 'visible')
+      d.loader.show(tree('R'))()
+      await settle(d)
+    }
+    expect(requestsNaming(server, tree('R'))).toBe(1)
+    expect(d.loader.wasRefused(tree('R'))).toBe(true)
+  })
+
+  it('is asked again once when the connection returns', async () => {
+    const { server, d, refusal } = await refusedTree()
+    d.replica.disconnect()
+    expect(d.loader.wasRefused(tree('R'))).toBe(true)
+    refusal.on = false
+    d.replica.connect()
+    await settle(d)
+    expect(d.loader.wasRefused(tree('R'))).toBe(false)
+    // Nothing reads it: forgotten, not asked. The next read asks once.
+    d.loader.request([tree('R')], 'visible')
+    await settle(d)
+    expect(requestsNaming(server, tree('R'))).toBe(2)
+    expect(d.loader.isComplete(tree('R'))).toBeDefined()
+  })
+
+  it('is asked again when the platform comes back online', async () => {
+    let online = true
+    let changed: (() => void) | undefined
+    const { server, d } = await refusedTree({
+      isOnline: () => online,
+      subscribe: (listener) => {
+        changed = listener
+        return () => {
+          changed = undefined
+        }
+      },
+    })
+    online = false
+    changed?.()
+    expect(d.loader.wasRefused(tree('R'))).toBe(true)
+    online = true
+    changed?.()
+    expect(d.loader.wasRefused(tree('R'))).toBe(false)
+    d.loader.request([tree('R')], 'visible')
+    await settle(d)
+    expect(requestsNaming(server, tree('R'))).toBe(2)
+  })
+
+  it.each([
+    ['a kind reload', { type: 'kind-reload-installed' }],
+    [
+      'a readmitted record',
+      { type: 'upserted', record: { entity: ISSUE, entityId: 'X' }, readmitted: true },
+    ],
+    [
+      'a rebootstrap',
+      {
+        type: 'bootstrap-installed',
+        cause: 'rescope',
+        snapshotSeq: 1,
+        entityCount: 0,
+        bufferedFramesApplied: 0,
+      },
+    ],
+  ] as const)('is forgotten on an access change: %s', async (_name, event) => {
+    const { server, d } = await refusedTree()
+    const markers: string[] = []
+    d.loader.subscribe((change) => markers.push(change))
+    d.loader.onEvent(event as unknown as ReplicaEvent)
+    expect(d.loader.wasRefused(tree('R'))).toBe(false)
+    expect(markers).toContain('markers')
+    d.loader.request([tree('R')], 'visible')
+    await settle(d)
+    expect(requestsNaming(server, tree('R'))).toBe(2)
+  })
+
+  it('a record moving through the feed, or leaving the view, is no access change', async () => {
+    const { d } = await refusedTree()
+    d.loader.onEvent({ type: 'evicted', entity: ISSUE, entityId: 'X' } as unknown as ReplicaEvent)
+    expect(d.loader.wasRefused(tree('R'))).toBe(true)
+    // An install that is no rescope (a cold start's durable commit, a resume).
+    for (const cause of ['cold-start', 'resume', 'compacted'] as const)
+      d.loader.onEvent({
+        type: 'bootstrap-installed',
+        cause,
+        snapshotSeq: 1,
+        entityCount: 0,
+        bufferedFramesApplied: 0,
+      } as unknown as ReplicaEvent)
+    expect(d.loader.wasRefused(tree('R'))).toBe(true)
+    d.loader.onEvent({
+      type: 'upserted',
+      record: { entity: ISSUE, entityId: 'R' },
+      readmitted: false,
+    } as unknown as ReplicaEvent)
+    expect(d.loader.wasRefused(tree('R'))).toBe(true)
+  })
+
+  it("a retry or a reconnect during a failed fetch's wait waits for it: no burst", async () => {
+    const { server, d, refusal } = await refusedTree()
+    refusal.on = false
+    const collections = server.collections.bind(server)
+    let failures = 0
+    server.collections = (instances) => {
+      if (failures === 0) {
+        failures += 1
+        return (async function* () {
+          yield* []
+          throw new Error('queue-full')
+        })()
+      }
+      return collections(instances)
+    }
+    // Another instance's fetch fails: the wait starts.
+    d.loader.request([tree('Q')], 'visible')
+    d.timer.due()
+    await d.loader.flush().catch(() => undefined)
+    await d.replica.settled().catch(() => undefined)
+    expect(failures).toBe(1)
+    const failedAt = server.fetches.length
+    // A view retries the refused tree, and the connection comes back, inside the wait.
+    d.loader.retryRefused(tree('R'))
+    d.loader.request([tree('R')], 'visible')
+    d.replica.disconnect()
+    d.replica.connect()
+    await d.loader.flush()
+    await d.loader.flush()
+    expect(server.fetches.length).toBe(failedAt)
+    expect(requestsNaming(server, tree('R'))).toBe(1)
+    // The wait ends: the retried tree goes, once.
+    d.timer.due()
+    await settle(d)
+    expect(requestsNaming(server, tree('R'))).toBe(2)
+    expect(d.loader.isComplete(tree('R'))).toBeDefined()
+  })
+
+  it('is asked again when a view retries it, that instance alone', async () => {
+    const { server, d, refusal } = await refusedTree()
+    d.loader.request([tree('Q')], 'visible')
+    await settle(d)
+    expect(d.loader.wasRefused(tree('Q'))).toBe(true)
+    refusal.on = false
+    d.loader.retryRefused(tree('R'))
+    expect(d.loader.wasRefused(tree('R'))).toBe(false)
+    expect(d.loader.wasRefused(tree('Q'))).toBe(true)
+    d.loader.request([tree('R'), tree('Q')], 'visible')
+    await settle(d)
+    expect(requestsNaming(server, tree('R'))).toBe(2)
+    expect(requestsNaming(server, tree('Q'))).toBe(1)
+    expect(d.loader.isComplete(tree('R'))).toBeDefined()
   })
 })

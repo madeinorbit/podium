@@ -101,6 +101,12 @@ export interface OpencodeClient {
   /** v1's 204 precedes storage and proves no acceptance; wait for its text part. */
   prompt(sessionId: OpencodeSessionId, body: OpencodePromptBody): Promise<OpencodePromptAdmission>
   abort(sessionId: OpencodeSessionId): Promise<void>
+  /** `POST /session/{id}/summarize` (POD-7657): compact the session's context
+   *  with this model. Resolves when the server answers. */
+  summarize?(
+    sessionId: OpencodeSessionId,
+    model: { providerID: string; modelID: string },
+  ): Promise<void>
   messages(sessionId: OpencodeSessionId): Promise<readonly OpencodeMessageWithParts[]>
   /** V2 durable admissions not yet in the conversation. Absence from this
    * list never proves loss; reads can fail or race promotion. */
@@ -262,6 +268,10 @@ export function createOpencodeClient(config: OpencodeClientConfig): OpencodeClie
 
     async abort(sessionId) {
       await request('POST', `/session/${encodeURIComponent(sessionId)}/abort`, {})
+    },
+
+    async summarize(sessionId, model) {
+      await request('POST', `/session/${encodeURIComponent(sessionId)}/summarize`, model)
     },
 
     async messages(sessionId) {

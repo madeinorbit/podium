@@ -13,7 +13,7 @@ The `descriptor` and `catalog` Adapter sections (spec §4.1/§4.5) are NOT rows 
 | `credentials` | supported | supported | supported | declined | declined | supported | supported |
 | `usage` | supported | supported | supported | declined | declined | declined | supported |
 | `install` | supported | supported | supported | declined | declined | declined | supported |
-| `managedInstall` | supported | supported | supported | supported | supported | supported | declined |
+| `managedInstall` | supported | supported | supported | supported | supported | supported | supported |
 | `exec` | supported | supported | supported | supported | supported | supported | supported |
 | `headless` | supported | supported | supported | supported | supported | supported | supported |
 | `state` | supported | supported | supported | supported | supported | supported | supported |
@@ -22,11 +22,11 @@ The `descriptor` and `catalog` Adapter sections (spec §4.1/§4.5) are NOT rows 
 | `transcript` | supported | supported | supported | supported | supported | supported | supported |
 | `composer` | declined | supported | declined | declined | declined | declined | declined |
 | `handoffTranscript` | supported | supported | declined | declined | declined | declined | declined |
-| `conversationFile` | supported | supported | declined | declined | declined | supported | declined |
+| `conversationFile` | supported | supported | declined | supported | declined | supported | declined |
 | `classifyBrowserOpen` | supported | supported | declined | declined | declined | declined | supported |
 | `inventory.loginCommand` | supported | supported | supported | supported | declined | declined | supported |
 | `inventory.loginCommandProbe` | supported | declined | declined | declined | declined | declined | declined |
-| `inventory.loginIdentity` | supported | supported | supported | declined | declined | supported | supported |
+| `inventory.loginIdentity` | supported | supported | supported | declined | supported | supported | supported |
 | `inventory.portableCredential` | supported | supported | supported | declined | declined | declined | declined |
 | `runtime.server` | declined | supported | supported | supported | declined | declined | declined |
 | `runtime.embedded` | supported | declined | declined | declined | declined | declined | declined |
@@ -97,7 +97,7 @@ The `descriptor` and `catalog` Adapter sections (spec §4.1/§4.5) are NOT rows 
 - `transcript.sqliteLocator`: this harness stores transcripts in files — there is no database to locate
 - `credentials.transfer`: Grok credentials live in a plain file; no platform transfer applies
 
-## opencode — supported 15/36
+## opencode — supported 16/36
 
 - `credentials`: OpenCode credential portability is not supported yet
 - `usage`: OpenCode exposes no vendor quota endpoint and stores transcripts in SQLite — no harvest layout to declare yet
@@ -105,7 +105,6 @@ The `descriptor` and `catalog` Adapter sections (spec §4.1/§4.5) are NOT rows 
 - `instrumentation`: opencode posts no hook payloads; observation is poll-only over its event stream and store
 - `composer`: opencode needs no composer readiness heuristic; sessions drive through its server protocol
 - `handoffTranscript`: cross-machine handoff is not supported for opencode sessions
-- `conversationFile`: opencode declares no conversation file to move between its homes
 - `classifyBrowserOpen`: no catalogued opencode login/link domains yet — the daemon generic redirect_uri heuristic decides (POD-738)
 - `inventory.loginCommandProbe`: OpenCode login detection still uses its local authentication database
 - `inventory.loginIdentity`: OpenCode does not expose a stable local account identity yet
@@ -121,7 +120,7 @@ The `descriptor` and `catalog` Adapter sections (spec §4.1/§4.5) are NOT rows 
 - `transcript.recordColor`: opencode has no identity-colour record
 - `transcript.chainPaths`: opencode stores transcripts in SQLite — there are no files to chain
 
-## cursor — supported 9/34
+## cursor — supported 10/34
 
 - `credentials`: Cursor credential portability is not supported yet
 - `usage`: Cursor exposes no declared quota endpoint or transcript harvest layout yet
@@ -132,8 +131,7 @@ The `descriptor` and `catalog` Adapter sections (spec §4.1/§4.5) are NOT rows 
 - `conversationFile`: cursor declares no conversation file to move between its homes
 - `classifyBrowserOpen`: no catalogued cursor login/link domains yet — the daemon generic redirect_uri heuristic decides (POD-738)
 - `inventory.loginCommand`: Cursor does not expose a supported native login command yet
-- `inventory.loginCommandProbe`: Cursor has no supported native login-status command
-- `inventory.loginIdentity`: Cursor does not expose a stable local account identity yet
+- `inventory.loginCommandProbe`: Cursor status/whoami fetches account details over the network; inventory reads the local auth.json token pair
 - `inventory.portableCredential`: Cursor credential portability is not supported yet
 - `runtime.server`: no verified server mode: the public ACP registry lists Cursor as an agent, but nobody has probed cursor-agent the way POD-2025 probed grok — verify before turning this into a spec
 - `runtime.embedded`: cursor-agent ships no library to host in-process
@@ -171,9 +169,8 @@ The `descriptor` and `catalog` Adapter sections (spec §4.1/§4.5) are NOT rows 
 - `transcript.sqliteLocator`: this harness stores transcripts in files — there is no database to locate
 - `credentials.transfer`: Pi credentials live in a plain file; no platform transfer applies
 
-## antigravity — supported 18/38
+## antigravity — supported 19/38
 
-- `managedInstall`: Antigravity releases and updater not yet measured for a Podium-managed install
 - `composer`: Antigravity composer rendering varies by terminal; submit receipt verification uses native transcript echoes
 - `handoffTranscript`: The native conversation SQLite/protobuf stores have no verified portable export contract
 - `conversationFile`: antigravity declares no conversation file to move between its homes
@@ -193,6 +190,20 @@ The `descriptor` and `catalog` Adapter sections (spec §4.1/§4.5) are NOT rows 
 - `transcript.recordColor`: this harness does not report an identity colour in its records
 - `transcript.sqliteLocator`: this harness stores transcripts in files — there is no database to locate
 - `credentials.transfer`: Google subscription homes use native remote sign-in; automatic copying of OS-keyring credentials is not supported
+
+## Podium home
+
+Managed installs §4.7: the variables that run a harness in its Podium home (`<state>/homes/podium/<harness>`). A harness with a Podium home may be installed beside the person's own copy; one without only where the person has none.
+
+| harness | Podium home | variables |
+| --- | --- | --- |
+| claude-code | yes | `CLAUDE_CONFIG_DIR` |
+| codex | yes | `CODEX_HOME` |
+| grok | yes | `GROK_HOME` |
+| opencode | yes | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` |
+| cursor | no | — |
+| pi | yes | `PI_CODING_AGENT_DIR` |
+| antigravity | yes | `PODIUM_ANTIGRAVITY_HOME` |
 
 ## Default posture by launch mode
 

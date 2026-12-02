@@ -33,11 +33,12 @@
  * {@link SessionVisibility} remains an extra, narrowing filter.
  */
 
-import type { IssueTrackerCapabilities } from '../issues/service'
 import type { Capability, SessionId, SessionMeta, UserId } from '@podium/model'
 import { isSpawnedBy } from '@podium/model'
+import { CLIENT_REFUSAL, type RefusalCode } from '../../client-refusal'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import { checkIssueAccess, type IssueAccessIndex, mayReachPrivate } from '../../issue-authz'
+import type { IssueTrackerCapabilities } from '../issues/service'
 
 /**
  * The live-session facts this resolver needs — a PICK of the model's own
@@ -95,9 +96,7 @@ export interface SessionAccessDeps {
    *  REQUIRED since POD-3857. This resolver runs on the authorization path of
    *  essentially every command; the full-list port it used to fall back to made
    *  a by-id lookup cost a whole reader-scoped pass, and it is gone. */
-  sessionById(
-    sessionId: SessionId,
-  ): Promise<SessionTargetRow | undefined>
+  sessionById(sessionId: SessionId): Promise<SessionTargetRow | undefined>
   /** The live session ids that start with `prefix`, for unambiguous prefix
    *  resolution only. OPTIONAL so narrow fixtures that never exercise a prefix
    *  keep working. Production answers it with a range read on the primary key
@@ -136,9 +135,27 @@ export type SessionTarget =
 /** The message every absent target produces, on every command. */
 export const SESSION_NOT_FOUND = 'session not found'
 
+/**
+ * A refusal the session target gate makes BY ITS OWN RULE: not found, an
+ * agent's issueless target, machine `use`, an ambiguous prefix (POD-7612).
+ *
+ * It is still a plain `Error` with the same message and name, so every caller
+ * that reads the message reads it unchanged. The type is for a caller that maps
+ * errors: it tells the gate's answer from a failure of a read beneath it (a
+ * store or driver error), whose text is for the server log and never the client.
+ */
+export class SessionGateRefusal extends Error {
+  get [CLIENT_REFUSAL](): RefusalCode {
+    return this.message === SESSION_NOT_FOUND ? 'NOT_FOUND' : 'FORBIDDEN'
+  }
+}
+
 /** The message an ambiguous prefix produces — names the candidates, so it can
  *  never be mistaken for "the session is gone". Sorted for determinism. */
-export function ambiguousSessionPrefixMessage(prefix: string, candidates: readonly SessionId[]): string {
+export function ambiguousSessionPrefixMessage(
+  prefix: string,
+  candidates: readonly SessionId[],
+): string {
   const sorted = [...candidates].sort()
   return `ambiguous session id prefix '${prefix}' matches ${sorted.length} sessions: ${sorted.join(', ')}`
 }
@@ -162,7 +179,9 @@ export async function resolveSessionTarget(
     return (await reaches(session)) ? { kind: 'visible', session } : { kind: 'absent' }
   }
   if (!sessionId || !deps.sessionIdsWithPrefix) return { kind: 'absent' }
-  const prefixed = (await deps.sessionIdsWithPrefix(sessionId)).filter((id) => id.startsWith(sessionId))
+  const prefixed = (await deps.sessionIdsWithPrefix(sessionId)).filter((id) =>
+    id.startsWith(sessionId),
+  )
   if (prefixed.length === 0) return { kind: 'absent' }
   const visibleRows: SessionTargetRow[] = []
   const visibleIds: SessionId[] = []
@@ -175,7 +194,8 @@ export async function resolveSessionTarget(
     }
   }
   if (visibleRows.length === 0) return { kind: 'absent' }
-  if (visibleRows.length === 1) return { kind: 'visible', session: visibleRows[0] as SessionTargetRow }
+  if (visibleRows.length === 1)
+    return { kind: 'visible', session: visibleRows[0] as SessionTargetRow }
   return { kind: 'ambiguous', prefix: sessionId, candidates: [...visibleIds].sort() }
 }
 
@@ -201,12 +221,13 @@ export async function assertMayCommandSession(
   if (principal.kind === 'system') return
   // The private-class gate again, for a caller that did not resolve the target
   // through `resolveSessionTarget`: one answer, whichever door was used.
-  if (!(await ownerReaches(principal, session, deps))) throw new Error(SESSION_NOT_FOUND)
+  if (!(await ownerReaches(principal, session, deps)))
+    throw new SessionGateRefusal(SESSION_NOT_FOUND)
   // A person driving their own session needs nothing more: not write access to
   // the task it sits on (Bob drives his session on Alice's task), and no scope.
   if (principal.kind === 'user') return
   const capability: Capability = principal.capability
-  const targetIssueId = session.issueId ?? await deps.issues.issueForCwd(session.cwd)
+  const targetIssueId = session.issueId ?? (await deps.issues.issueForCwd(session.cwd))
   if (targetIssueId) {
     await checkIssueAccess(
       { capability, ...(overrideScope ? { overrideScope: true } : {}) },
@@ -225,6 +246,8 @@ export async function assertMayCommandSession(
     isSpawnedBy(session.spawnedBy, { kind: 'session', id: capability.actorSessionId })
   const confirmedStop = overrideScope === true && proc === 'sessions.stop'
   if (!isParent && !confirmedStop) {
-    throw new Error('target session has no issue; only its parent or the operator may message it')
+    throw new SessionGateRefusal(
+      'target session has no issue; only its parent or the operator may message it',
+    )
   }
 }

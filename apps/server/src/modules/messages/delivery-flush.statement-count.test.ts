@@ -29,6 +29,7 @@ import { userCommandPrincipal } from '../../command-principal'
 import { SessionRegistry } from '../../relay'
 import { RepoRegistry } from '../../repo-registry'
 import { appRouter } from '../../router'
+import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { MessageRow, SessionStore } from '../../store'
 import { OPERATOR } from '../../test-support/capabilities'
 import { attachHostDaemon } from '../../test-support/host-daemon'
@@ -42,8 +43,9 @@ const SENDER = asSessionId('sFrom')
 /** Measured on the polaris VM (POD-6231): 13. Now 12: the session owner check
  *  no longer reads the session's grant edges (`grants` by resource, one
  *  statement), because session grants are inert and the owner is the whole
- *  answer (design §4.1; a30edff62f, POD-6283). */
-const PASS_STATEMENTS = 12
+ *  answer (design §4.1; a30edff62f, POD-6283). Now 11: an in-process session
+ *  read no longer asks for the earliest admin first (POD-7597). */
+const PASS_STATEMENTS = 11
 
 const row = (
   id: string,
@@ -299,7 +301,7 @@ async function heldIssueMail(size: number): Promise<HeldIssueMail> {
     repos,
     superagent,
     capability: OPERATOR,
-    principal: userCommandPrincipal(firstAdminMemberId(), 'admin'),
+    principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin'),
   })
   for (let i = 0; i < size; i++) await call.messages.send({ to: issue.id, body: `held ${i}` })
   await settle(reg)

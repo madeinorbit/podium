@@ -1,4 +1,5 @@
 import { createWorklistPool } from '@podium/client-graph/create'
+import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { attachMobileScreens } from '@podium/client-graph/mobile-screens'
 import { LOADING } from '@podium/client-graph/worklist/rollup'
 import { onReactionError } from 'mobx'
@@ -11,7 +12,6 @@ import {
 import { openFenceFeeds } from '../../../../tests/worklist/harness/src/fence-feeds'
 import { FIXED_NOW } from '../../../../tests/worklist/harness/src/fixture/corpus'
 import { startScenarioEngine } from '../../../../tests/worklist/shared/src/scenarios'
-import { mostRelevantSession } from '../lib/mission-session'
 
 it('settles the phone mission for the closed corpus root i938', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -21,12 +21,8 @@ it('settles the phone mission for the closed corpus root i938', async () => {
   const ctx = await startScenarioEngine(1),
     feeds = openFenceFeeds(ctx, 'pooled')
   const handle = createWorklistPool(feeds.rows.source, feeds.locals.source)
-  const input = {
-    selectedId: 'i938',
-    mode: 'full' as const,
-    tasks: null,
-    selectSession: mostRelevantSession,
-  }
+  fullDevice(handle.pool)
+  const input = { selectedId: 'i938', mode: 'full' as const, tasks: null }
   let stop = () => {}
   try {
     await attachMobileScreens(handle.pool)

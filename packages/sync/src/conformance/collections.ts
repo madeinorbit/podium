@@ -107,6 +107,8 @@ function kernelOver(
     /** POD-7162's test hooks: the disk budget in bytes, and records per prune slice. */
     readonly diskBytes?: () => number
     readonly pruneSliceRows?: number
+    /** POD-7560 — the timer a marker walk that did not finish waits on. */
+    readonly schedule?: (run: () => void, ms: number) => () => void
   } = {},
 ): Booted {
   const { cache } = storage.viewFor(PRINCIPAL)
@@ -127,6 +129,7 @@ function kernelOver(
       options.onEvent?.(event)
     },
     ...(options.unitOfWork === undefined ? {} : { unitOfWork: options.unitOfWork }),
+    ...(options.schedule === undefined ? {} : { schedule: options.schedule }),
   })
   return { storage, cache, replica, events, clock, memory }
 }
@@ -170,6 +173,25 @@ function heldWhileArmed(storage: ConformanceStorage): {
   }
 }
 
+/** POD-7560 — timers driven by hand: what waits, for how long, and `fire()` runs it. */
+function manualTimers() {
+  const waits: { readonly run: () => void; readonly ms: number }[] = []
+  return {
+    waits,
+    schedule: (run: () => void, ms: number): (() => void) => {
+      const wait = { run, ms }
+      waits.push(wait)
+      return () => {
+        const at = waits.indexOf(wait)
+        if (at >= 0) waits.splice(at, 1)
+      }
+    },
+    fire(): void {
+      for (const wait of waits.splice(0)) wait.run()
+    },
+  }
+}
+
 /** Let the walk run until `done` says so (bounded). */
 async function until(done: () => boolean): Promise<void> {
   for (let i = 0; i < 400 && !done(); i += 1) await ticks(1)
@@ -179,7 +201,11 @@ async function boot(
   instantiation: SyncInstantiation,
   server: CollectionServer,
   storage?: ConformanceStorage,
-  options: { readonly warmInstances?: number } = {},
+  options: {
+    readonly warmInstances?: number
+    readonly onEvent?: (event: ReplicaEvent) => void
+    readonly schedule?: (run: () => void, ms: number) => () => void
+  } = {},
 ): Promise<Booted> {
   const booted = kernelOver(storage ?? (await instantiation.open()), server, undefined, options)
   booted.replica.connect()
@@ -223,6 +249,10 @@ const partOf = (cache: ReplicaCacheStore, entity: string, id: string) => {
 
 const marked = (cache: ReplicaCacheStore, spec: InstanceSpec): boolean =>
   cache.readInstances().has(instanceKey(spec))
+
+/** POD-7538 — the instance keeps its marker, flagged stale: behind the feed, still readable. */
+const markedStale = (cache: ReplicaCacheStore, spec: InstanceSpec): boolean =>
+  marked(cache, spec) && cache.readDiskIndex().instance(instanceKey(spec))?.stale === true
 
 /**
  * POD-7159 — what a record comes with is recorded on the record, not as a
@@ -689,7 +719,7 @@ export function describeCollectionStore(instantiation: SyncInstantiation): void 
         await replica.settled()
       })
 
-      it('a gap the feed cannot bridge drops the markers and reloads; the old rows stay readable meanwhile', async () => {
+      it('a gap the feed cannot bridge keeps the markers stale and reloads; the old rows stay readable meanwhile', async () => {
         const server = new CollectionServer()
         seedWorld(server)
         const booted = await boot(instantiation, server)
@@ -709,7 +739,9 @@ export function describeCollectionStore(instantiation: SyncInstantiation): void 
         replica.connect()
         await entered.promise
         await ticks()
-        expect(cache.readInstances().size).toBe(0)
+        // POD-7538: what the device showed stays complete, refreshing.
+        for (const spec of [LIVE, SIDEBAR, STUBS]) expect(markedStale(cache, spec)).toBe(true)
+        expect(replica.isComplete(SIDEBAR)).toBeDefined()
         expect(cache.read(ISSUE, 'A2')).toBeDefined()
         expect(cache.read(ISSUE, 'A1')).toBeDefined()
         gate.release()
@@ -720,12 +752,17 @@ export function describeCollectionStore(instantiation: SyncInstantiation): void 
         expect(cache.read(ISSUE, 'A2')).toBeUndefined()
         expect(cache.readRow(ISSUE, 'A2')).toBeUndefined()
         expect(cache.read(ISSUE, 'A3')).toBeDefined()
-        for (const spec of [LIVE, SIDEBAR, STUBS]) expect(marked(cache, spec)).toBe(true)
+        for (const spec of [LIVE, SIDEBAR, STUBS]) {
+          expect(marked(cache, spec)).toBe(true)
+          expect(markedStale(cache, spec)).toBe(false)
+        }
         expectMarkersTrue(cache, server)
       })
 
       for (const cause of ['rescope', 'resync-required'] as const) {
-        it(`a ${cause} walk withdraws every marker before it starts and marks its replacement`, async () => {
+        const before =
+          cause === 'rescope' ? 'withdraws every marker' : 'keeps every marker stale (POD-7538)'
+        it(`a ${cause} walk ${before} before it starts and marks its replacement`, async () => {
           const server = new CollectionServer()
           seedWorld(server)
           const { cache, replica } = await boot(instantiation, server)
@@ -742,13 +779,20 @@ export function describeCollectionStore(instantiation: SyncInstantiation): void 
           else replica.requestRebootstrap()
           await entered.promise
           await ticks()
-          expect(cache.readInstances().size).toBe(0)
+          // The viewer's rights changed: nothing in memory vouches for what it
+          // showed. Any other gap leaves it complete, stale, until replaced.
+          if (cause === 'rescope') expect(cache.readInstances().size).toBe(0)
+          else
+            for (const spec of [LIVE, SIDEBAR, STUBS]) expect(markedStale(cache, spec)).toBe(true)
           expect(cache.read(ISSUE, 'A1')).toBeDefined()
           gate.release()
           await replica.settled()
           await ticks()
           await replica.settled()
-          for (const spec of [LIVE, SIDEBAR, STUBS]) expect(marked(cache, spec)).toBe(true)
+          for (const spec of [LIVE, SIDEBAR, STUBS]) {
+            expect(marked(cache, spec)).toBe(true)
+            expect(markedStale(cache, spec)).toBe(false)
+          }
           expectMarkersTrue(cache, server)
         })
       }
@@ -2778,8 +2822,8 @@ export function describeCollectionStore(instantiation: SyncInstantiation): void 
         replica.connect()
         await entered.promise
         await ticks()
-        // During the reload: the policy's markers withdrawn, the tree's kept, stale.
-        for (const spec of [LIVE, SIDEBAR, STUBS]) expect(marked(cache, spec)).toBe(false)
+        // During the reload: every marker kept, stale (POD-7538).
+        for (const spec of [LIVE, SIDEBAR, STUBS]) expect(markedStale(cache, spec)).toBe(true)
         expect(cache.readInstances().has(key)).toBe(true)
         expect(replica.instanceStale(tree('A1'))).toBe(true)
         server.gate = undefined
@@ -2831,6 +2875,730 @@ export function describeCollectionStore(instantiation: SyncInstantiation): void 
         expect(titleOf(cache, 'D3')).toBe('new D3')
         expectMarkersTrue(cache, server)
         expectIndexTrue(cache, server, 'after the stale reload')
+      })
+
+      it('a gap keeps a held instance in memory complete and stale through the load, then replaces it whole (POD-7538)', async () => {
+        const server = world()
+        const booted = await boot(instantiation, server)
+        const { cache, replica } = booted
+        const release = replica.hold(tree('A1'))
+        await replica.load([tree('A1')])
+        await replica.settled()
+        await ticks()
+        await replica.settled()
+        expect(cache.readDiskIndex().inMemory(instanceKey(tree('A1')))).toBe(true)
+        // Offline: D1 is renamed and D3, which only the tree holds, is deleted.
+        replica.disconnect()
+        server.put(
+          ISSUE,
+          'D1',
+          issue('D1', {
+            stage: 'done',
+            closedReason: 'completed',
+            parentId: 'A1',
+            title: 'new D1',
+          }),
+        )
+        server.drop(ISSUE, 'D3')
+        server.minAvailableSeq = server.head
+        const gate = barrier()
+        const entered = barrier()
+        server.gate = gate.promise
+        const original = server.bootstrap.bind(server)
+        server.bootstrap = (...args) => {
+          entered.release()
+          return original(...args)
+        }
+        replica.connect()
+        await entered.promise
+        await ticks()
+        // The replacement is held back: what the screen showed is still there, refreshing.
+        expect(replica.posture).toBe('bootstrapping')
+        expect(replica.isComplete(tree('A1'))).toBeDefined()
+        expect(replica.instanceStale(tree('A1'))).toBe(true)
+        for (const spec of [LIVE, SIDEBAR, STUBS]) {
+          expect(replica.isComplete(spec)).toBeDefined()
+          expect(markedStale(cache, spec)).toBe(true)
+        }
+        expect(titleOf(cache, 'D1')).toBe('Issue D1')
+        expect(cache.read(ISSUE, 'D3')).toBeDefined()
+        // Every reader on the way finds the tree complete: never loading again.
+        const lapses: string[] = []
+        const check = (): void => {
+          if (replica.isComplete(tree('A1')) === undefined) lapses.push(replica.posture)
+          if (replica.isComplete(SIDEBAR) === undefined) lapses.push(`sidebar ${replica.posture}`)
+        }
+        server.gate = undefined
+        gate.release()
+        for (
+          let i = 0;
+          i < 400 && (replica.posture !== 'live' || replica.instanceStale(tree('A1')));
+          i += 1
+        ) {
+          check()
+          await ticks(1)
+        }
+        await replica.settled()
+        await ticks()
+        await replica.settled()
+        check()
+        expect(lapses).toEqual([])
+        // Replaced in place once live, with no read asking for it.
+        expect(replica.posture).toBe('live')
+        expect(replica.instanceStale(tree('A1'))).toBe(false)
+        expect(replica.isComplete(tree('A1'))).toBeDefined()
+        expect(titleOf(cache, 'D1')).toBe('new D1')
+        expect(cache.read(ISSUE, 'D3')).toBeUndefined()
+        expectMarkersTrue(cache, server)
+        expectIndexTrue(cache, server, 'after the held reload')
+        release()
+      })
+
+      it('a held instance in memory the viewer lost during the gap: reloaded right after the load, refused, and gone from memory and disk', async () => {
+        const server = world()
+        const { cache, replica, events } = await boot(instantiation, server)
+        const release = replica.hold(tree('A1'))
+        await replica.load([tree('A1')])
+        await replica.settled()
+        await ticks()
+        await replica.settled()
+        const key = instanceKey(tree('A1'))
+        replica.disconnect()
+        server.put(ISSUE, 'A3', issue('A3', { stage: 'planning' }))
+        server.minAvailableSeq = server.head
+        // While offline the viewer lost the tree: its answer comes back without it.
+        const original = server.collections.bind(server)
+        const asked: string[] = []
+        server.collections = (instances) => {
+          asked.push(...instances.map((spec) => instanceKey(spec)))
+          return (async function* () {
+            for await (const chunk of original(instances))
+              yield {
+                ...chunk,
+                changes: chunk.changes.filter(
+                  (change) => !(change.entity === ISSUE && ['D1', 'D3'].includes(change.entityId)),
+                ),
+                complete: (chunk.complete ?? []).filter((marker) => instanceKey(marker) !== key),
+              }
+          })()
+        }
+        const told = events.length
+        replica.connect()
+        await replica.settled()
+        await ticks()
+        await replica.settled()
+        await ticks()
+        await replica.settled()
+        // Asked again right after the load, with no read: refused, it leaves.
+        expect(replica.posture).toBe('live')
+        expect(asked).toContain(key)
+        expect(cache.readInstances().has(key)).toBe(false)
+        expect(replica.isComplete(tree('A1'))).toBeUndefined()
+        expect(replica.instanceStale(tree('A1'))).toBe(false)
+        // Its rows nothing else holds left memory; an issue keeps its stub.
+        for (const id of ['D1', 'D3']) {
+          expect(cache.read(ISSUE, id), id).toBeUndefined()
+          expect(cache.readDiskIndex().record(keyOf(ISSUE, id))?.level, id).not.toBe('main')
+        }
+        expect(
+          events.slice(told).some((event) => event.type === 'released' && event.entityId === 'D3'),
+        ).toBe(true)
+        release()
+      })
+
+      it('a gap drops the marker of a warm instance in memory, as before: the load sweeps a row only it held that the server deleted', async () => {
+        const server = world()
+        const { cache, replica } = await boot(instantiation, server)
+        // Read and let go: in memory, warm, no view holds it.
+        await replica.load([tree('A1')])
+        await replica.settled()
+        expect(cache.read(ISSUE, 'D3')).toBeDefined()
+        replica.disconnect()
+        server.drop(ISSUE, 'D3')
+        server.minAvailableSeq = server.head
+        replica.connect()
+        await replica.settled()
+        await ticks()
+        await replica.settled()
+        expect(replica.posture).toBe('live')
+        expect(marked(cache, tree('A1'))).toBe(false)
+        expect(cache.readRow(ISSUE, 'D3')).toBeUndefined()
+        expect(cache.readDiskIndex().record(keyOf(ISSUE, 'D3'))).toBeUndefined()
+        expectMarkersTrue(cache, server)
+      })
+
+      it('a rescope sweeps a row in memory that only an instance on disk still lists: it leaves memory and disk', async () => {
+        const server = new CollectionServer()
+        seedWorld(server)
+        server.answerComesWith = true
+        server.put(SESSION, 'S3', session('S3', { issueId: 'D2', status: 'hibernated' }))
+        const { cache, replica } = await boot(instantiation, server)
+        // D2's tree lists S3, then leaves memory: on disk only.
+        await replica.load([tree('D2')])
+        await replica.settled()
+        await replica.unload(instanceKey(tree('D2')))
+        expect(replica.isUnloaded(SESSION, 'S3')).toBe(true)
+        // A view looks S3 up: whole in memory again, through its one-record instance.
+        const one: InstanceSpec = { collection: 'session.one', args: { id: 'S3' }, part: 'main' }
+        const release = replica.hold(one)
+        await replica.load([one])
+        await replica.settled()
+        expect(cache.read(SESSION, 'S3')).toBeDefined()
+        // The viewer loses S3, and the server rescopes.
+        server.drop(SESSION, 'S3', 'evict')
+        await replica.receive({ kind: 'rescope', feedId: server.feedId, epoch: server.epoch })
+        await replica.settled()
+        await ticks()
+        await replica.settled()
+        // The disk-only tree stays, stale, for its reload; S3 does not stay in memory.
+        expect(replica.instanceStale(tree('D2'))).toBe(true)
+        expect(cache.read(SESSION, 'S3')).toBeUndefined()
+        expect(cache.readDiskIndex().record(keyOf(SESSION, 'S3'))).toBeUndefined()
+        release()
+      })
+
+      for (const kindMoved of [false, true])
+        it(`a heal after a load that never began replaces the stale policy markers with a partial load${kindMoved ? ', behind a kind repair (POD-7538)' : ' (POD-7538)'}`, async () => {
+          const server = world()
+          server.kindTokens = { issueProjection: 'v1', session: 'v1', sessionUserState: 'v1' }
+          const { cache, replica, events } = await boot(instantiation, server)
+          const bootstrap = server.bootstrap.bind(server)
+          server.bootstrap = () =>
+            (async function* () {
+              yield* []
+              throw new Error('the server is restarting')
+            })()
+          replica.requestRebootstrap()
+          await replica.settled()
+          await ticks()
+          await replica.settled()
+          // Every attempt failed before its first chunk: the old cursor, the markers stale.
+          expect(events.some((event) => event.type === 'bootstrap-failed')).toBe(true)
+          expect(replica.posture).toBe('stale')
+          expect(cache.readLoadingSince()).toBeNull()
+          for (const spec of [LIVE, SIDEBAR, STUBS]) expect(markedStale(cache, spec)).toBe(true)
+          // The server is back (after an update, one kind's shape moved) and the
+          // cursor is still in its retention: a heal.
+          server.bootstrap = bootstrap
+          const fullLoads = server.bootstraps
+          const fetched = server.fetches.length
+          const before = replica.stats()
+          const seen = events.length
+          server.put(ISSUE, 'A3', issue('A3', { stage: 'planning' }))
+          if (kindMoved) {
+            server.kindTokens = { ...server.kindTokens, session: 'v2' }
+            replica.observeKindTokens(server.kindTokens, server.policy)
+          }
+          replica.connect()
+          for (let round = 0; round < 3; round += 1) {
+            await replica.settled()
+            await ticks()
+          }
+          await replica.settled()
+          expect(replica.posture).toBe('live')
+          for (const spec of [LIVE, SIDEBAR, STUBS]) {
+            expect(marked(cache, spec), instanceKey(spec)).toBe(true)
+            expect(markedStale(cache, spec), instanceKey(spec)).toBe(false)
+          }
+          // The heal brought the rows current: no full download, only the markers asked for.
+          expect(server.bootstraps).toBe(fullLoads)
+          expect(server.fetches.length).toBeGreaterThan(fetched)
+          if (kindMoved) expect(cache.readKindTokens()?.session).toBe('v2')
+          expect(cache.read(ISSUE, 'A3')).toBeDefined()
+          expectMarkersTrue(cache, server)
+          // POD-7560: counted as a marker walk, not a bootstrap, and named so in its events.
+          expect(replica.stats().markerWalks - before.markerWalks).toBe(1)
+          if (!kindMoved) expect(replica.stats().bootstraps).toBe(before.bootstraps)
+          const later = events.slice(seen)
+          expect(later.filter((e) => e.type === 'heal' && e.cause === 'markers')).toHaveLength(1)
+          expect(later.some((e) => e.type === 'bootstrap-installed' && e.cause === 'markers')).toBe(
+            true,
+          )
+          expect(
+            later.some(
+              (e) =>
+                (e.type === 'heal' || e.type === 'bootstrap-installed') && e.cause === 'resume',
+            ),
+          ).toBe(false)
+        })
+
+      /** A gap whose load never began: the device stale, every policy marker stale. */
+      async function loadNeverBegan(booted: Booted, server: CollectionServer): Promise<void> {
+        const bootstrap = server.bootstrap.bind(server)
+        server.bootstrap = () =>
+          (async function* () {
+            yield* []
+            throw new Error('the server is restarting')
+          })()
+        booted.replica.requestRebootstrap()
+        await settleFully(booted)
+        expect(booted.replica.posture).toBe('stale')
+        for (const spec of [LIVE, SIDEBAR, STUBS])
+          expect(markedStale(booted.cache, spec)).toBe(true)
+        server.bootstrap = bootstrap
+      }
+
+      async function settleFully(booted: Booted): Promise<void> {
+        for (let round = 0; round < 3; round += 1) {
+          await booted.replica.settled()
+          await ticks()
+        }
+        await booted.replica.settled()
+      }
+
+      it('a marker walk that runs out of attempts goes back live and waits, doubling, instead of walking again with every frame (POD-7560)', async () => {
+        const server = world()
+        const timers = manualTimers()
+        const booted = await boot(instantiation, server, undefined, { schedule: timers.schedule })
+        const { cache, replica } = booted
+        await loadNeverBegan(booted, server)
+        // The feed is back, the collections route is not, for the policy's markers.
+        const policyKeys = new Set([LIVE, SIDEBAR, STUBS].map(instanceKey))
+        const collections = server.collections.bind(server)
+        let refused = 0
+        let down = true
+        server.collections = (instances) => {
+          if (!down || !instances.some((spec) => policyKeys.has(instanceKey(spec))))
+            return collections(instances)
+          refused += 1
+          return (async function* () {
+            yield* []
+            throw new Error('the route is down')
+          })()
+        }
+        const walks = replica.stats().markerWalks
+        replica.connect()
+        await settleFully(booted)
+        // Out of attempts: live over the current rows, the markers still stale, a retry in 1 s.
+        expect(refused).toBe(3)
+        expect(replica.posture).toBe('live')
+        expect(replica.trace).toContain('D6-MARKERS-DEFERRED')
+        for (const spec of [LIVE, SIDEBAR, STUBS]) expect(markedStale(cache, spec)).toBe(true)
+        expect(timers.waits.map((wait) => wait.ms)).toEqual([1000])
+        // A busy feed: each frame applies; none heals or walks again.
+        for (let i = 0; i < 3; i += 1) {
+          server.put(ISSUE, `F${i}`, issue(`F${i}`))
+          await feed(booted, server)
+        }
+        expect(cache.read(ISSUE, 'F2')).toBeDefined()
+        expect(replica.posture).toBe('live')
+        expect(refused).toBe(3)
+        expect(replica.stats().markerWalks - walks).toBe(1)
+        // The retry fails as well: the wait doubles.
+        timers.fire()
+        await settleFully(booted)
+        expect(refused).toBe(6)
+        expect(replica.posture).toBe('live')
+        expect(timers.waits.map((wait) => wait.ms)).toEqual([2000])
+        // A full load replaces every marker: nothing waits, and the next walk
+        // that fails waits 1 s again, not 4.
+        replica.requestRebootstrap()
+        await settleFully(booted)
+        for (const spec of [LIVE, SIDEBAR, STUBS]) expect(markedStale(cache, spec)).toBe(false)
+        expect(timers.waits).toEqual([])
+        await loadNeverBegan(booted, server)
+        replica.connect()
+        await settleFully(booted)
+        expect(refused).toBe(9)
+        expect(replica.posture).toBe('live')
+        expect(timers.waits.map((wait) => wait.ms)).toEqual([1000])
+        // The route is back: the next retry replaces the markers, and nothing waits.
+        down = false
+        timers.fire()
+        await settleFully(booted)
+        for (const spec of [LIVE, SIDEBAR, STUBS]) {
+          expect(marked(cache, spec), instanceKey(spec)).toBe(true)
+          expect(markedStale(cache, spec), instanceKey(spec)).toBe(false)
+        }
+        expect(timers.waits).toEqual([])
+        expect(replica.stats().markerWalks - walks).toBe(4)
+        expectMarkersTrue(cache, server)
+      })
+
+      /** The collections route down for the policy's markers; `hold` holds the first refusal until released. */
+      function policyRouteDown(server: CollectionServer, hold?: Promise<void>) {
+        const policyKeys = new Set([LIVE, SIDEBAR, STUBS].map(instanceKey))
+        const collections = server.collections.bind(server)
+        const state = { refused: 0, entered: barrier() }
+        server.collections = (instances) => {
+          if (!instances.some((spec) => policyKeys.has(instanceKey(spec))))
+            return collections(instances)
+          state.refused += 1
+          const held = state.refused === 1 ? hold : undefined
+          state.entered.release()
+          return (async function* () {
+            if (held !== undefined) await held
+            yield* []
+            throw new Error('the route is down')
+          })()
+        }
+        return state
+      }
+
+      it('a socket that drops during a marker walk that does not finish heals as the walk ends (POD-7560)', async () => {
+        const server = world()
+        const timers = manualTimers()
+        const booted = await boot(instantiation, server, undefined, { schedule: timers.schedule })
+        const { cache, replica } = booted
+        await loadNeverBegan(booted, server)
+        const gate = barrier()
+        const route = policyRouteDown(server, gate.promise)
+        replica.connect()
+        await route.entered.promise
+        expect(replica.posture).toBe('bootstrapping')
+        // During the walk the socket drops, and a change goes by unseen.
+        server.put(ISSUE, 'G1', issue('G1'))
+        replica.transportDisconnected()
+        const heals = replica.stats().heals
+        gate.release()
+        await settleFully(booted)
+        // The walk ran out, and the device caught up with no new frame.
+        expect(replica.trace).toContain('D6-MARKERS-DEFERRED')
+        expect(replica.stats().heals).toBeGreaterThan(heals)
+        expect(cache.read(ISSUE, 'G1')).toBeDefined()
+        expect(replica.posture).toBe('live')
+      })
+
+      it("a marker walk retry leaves a screen's load in flight alone (POD-7560)", async () => {
+        const server = world()
+        const timers = manualTimers()
+        const booted = await boot(instantiation, server, undefined, { schedule: timers.schedule })
+        const { replica } = booted
+        await loadNeverBegan(booted, server)
+        policyRouteDown(server)
+        replica.connect()
+        await settleFully(booted)
+        expect(timers.waits.map((wait) => wait.ms)).toEqual([1000])
+        // A view opens A1's tree; its answer is slow.
+        const down = server.collections.bind(server)
+        const gate = barrier()
+        const treeKey = instanceKey(tree('A1'))
+        server.collections = (instances) => {
+          const answer = down(instances)
+          if (!instances.some((spec) => instanceKey(spec) === treeKey)) return answer
+          return (async function* () {
+            await gate.promise
+            yield* answer
+          })()
+        }
+        const release = replica.hold(tree('A1'))
+        const loading = replica.load([tree('A1')]).then(
+          () => undefined,
+          (error: unknown) => error,
+        )
+        await ticks()
+        // The retry runs (and fails) while the tree's answer is on its way.
+        timers.fire()
+        await ticks()
+        gate.release()
+        expect(await loading).toBeUndefined()
+        await settleFully(booted)
+        expect(replica.isComplete(tree('A1'))).toBeDefined()
+        expect(
+          server.fetches.filter((batch) => batch.some((s) => instanceKey(s) === treeKey)),
+        ).toHaveLength(1)
+        release()
+      })
+
+      it('a marker walk whose answer carries a moved kind shape never restarts as a full download: a fresh instance stays complete (POD-7560)', async () => {
+        const server = world()
+        server.kindTokens = { issueProjection: 'v1', session: 'v1', sessionUserState: 'v1' }
+        const timers = manualTimers()
+        let watch: (() => void) | undefined
+        const booted = await boot(instantiation, server, undefined, {
+          schedule: timers.schedule,
+          onEvent: () => watch?.(),
+        })
+        const { cache, replica } = booted
+        await loadNeverBegan(booted, server)
+        // A view opens A1's tree while the device is offline: fresh, complete.
+        const release = replica.hold(tree('A1'))
+        await replica.load([tree('A1')])
+        await replica.settled()
+        expect(replica.isComplete(tree('A1'))).toBeDefined()
+        expect(replica.instanceStale(tree('A1'))).toBe(false)
+        let lapsed = false
+        watch = () => {
+          if (replica.isComplete(tree('A1')) === undefined) lapsed = true
+        }
+        // An update moved one kind's shape; only the collections answer says so.
+        server.kindTokens = { ...server.kindTokens, session: 'v2' }
+        const fullLoads = server.bootstraps
+        replica.connect()
+        await settleFully(booted)
+        timers.fire()
+        await settleFully(booted)
+        // No full download, so no marker dropped: the tree never left the screen.
+        expect(server.bootstraps).toBe(fullLoads)
+        expect(lapsed).toBe(false)
+        expect(replica.posture).toBe('live')
+        expect(replica.trace).toContain('D6-MARKERS-DEFERRED')
+        expect(replica.isComplete(tree('A1'))).toBeDefined()
+        // The kind repair took the new shape; the retry then replaced the markers.
+        expect(cache.readKindTokens()?.session).toBe('v2')
+        for (const spec of [LIVE, SIDEBAR, STUBS]) {
+          expect(marked(cache, spec), instanceKey(spec)).toBe(true)
+          expect(markedStale(cache, spec), instanceKey(spec)).toBe(false)
+        }
+        expectMarkersTrue(cache, server)
+        release()
+      })
+
+      it('a rescope withdraws a held instance in memory: nothing vouches for what the viewer may no longer see', async () => {
+        const server = world()
+        const { cache, replica } = await boot(instantiation, server)
+        const release = replica.hold(tree('A1'))
+        await replica.load([tree('A1')])
+        await replica.settled()
+        const gate = barrier()
+        const entered = barrier()
+        server.gate = gate.promise
+        const original = server.bootstrap.bind(server)
+        server.bootstrap = (...args) => {
+          entered.release()
+          return original(...args)
+        }
+        await replica.receive({ kind: 'rescope', feedId: server.feedId, epoch: server.epoch })
+        await entered.promise
+        await ticks()
+        expect(replica.isComplete(tree('A1'))).toBeUndefined()
+        expect(marked(cache, tree('A1'))).toBe(false)
+        server.gate = undefined
+        gate.release()
+        await replica.settled()
+        await ticks()
+        await replica.settled()
+        expectMarkersTrue(cache, server)
+        release()
+      })
+
+      /**
+       * POD-7552 — the load after a gap asks `since` the cursor the device held,
+       * and the first chunk says whether the viewer's access moved after it. Held
+       * at that first chunk, the answer shows what the screen did in between.
+       */
+      async function gapLoadPausedAtFirstChunk(accessMoved: boolean) {
+        const server = world()
+        const booted = await boot(instantiation, server)
+        const { replica } = booted
+        const release = replica.hold(tree('A1'))
+        await replica.load([tree('A1')])
+        await replica.settled()
+        const held = replica.cursor as Cursor
+        replica.disconnect()
+        // The viewer loses D3 while the device is offline, past the log's retention.
+        server.drop(ISSUE, 'D3', 'evict')
+        server.minAvailableSeq = server.head
+        if (accessMoved) server.accessMovedAt = server.head
+        const original = server.bootstrap.bind(server)
+        const first = barrier()
+        const resume = barrier()
+        server.bootstrap = (signal, view, since) => {
+          const answer = original(signal, view, since)
+          return (async function* () {
+            let chunks = 0
+            for await (const chunk of answer) {
+              yield chunk
+              chunks += 1
+              if (chunks === 1) {
+                first.release()
+                await resume.promise
+              }
+            }
+          })()
+        }
+        replica.connect()
+        await first.promise
+        await ticks()
+        return { ...booted, server, held, release, resume }
+      }
+
+      it("a load after a gap in which the viewer's access moved withdraws the held screens at its first chunk (POD-7552)", async () => {
+        const { cache, replica, server, held, release, resume } =
+          await gapLoadPausedAtFirstChunk(true)
+        expect(server.sinces.at(-1)).toEqual(held)
+        // The screen stops vouching for what it showed now, not once its reload answers.
+        expect(replica.isComplete(tree('A1'))).toBeUndefined()
+        expect(marked(cache, tree('A1'))).toBe(false)
+        resume.release()
+        for (let round = 0; round < 3; round += 1) {
+          await replica.settled()
+          await ticks()
+        }
+        await replica.settled()
+        expect(replica.posture).toBe('live')
+        expect(cache.read(ISSUE, 'D3')).toBeUndefined()
+        expect(cache.readDiskIndex().record(keyOf(ISSUE, 'D3'))?.level).not.toBe('main')
+        expectMarkersTrue(cache, server)
+        release()
+      })
+
+      it("a load after a gap in which the viewer's access did not move keeps the held screens, stale, past its first chunk (POD-7552)", async () => {
+        const { cache, replica, server, held, release, resume } =
+          await gapLoadPausedAtFirstChunk(false)
+        expect(server.sinces.at(-1)).toEqual(held)
+        expect(replica.isComplete(tree('A1'))).toBeDefined()
+        expect(replica.instanceStale(tree('A1'))).toBe(true)
+        resume.release()
+        for (let round = 0; round < 3; round += 1) {
+          await replica.settled()
+          await ticks()
+        }
+        await replica.settled()
+        expect(replica.posture).toBe('live')
+        expect(replica.isComplete(tree('A1'))).toBeDefined()
+        expectMarkersTrue(cache, server)
+        release()
+      })
+
+      it('a refused heal the server answers as a rescope runs one: the held screens are withdrawn (POD-7552)', async () => {
+        const server = world()
+        const { cache, replica, events } = await boot(instantiation, server)
+        const release = replica.hold(tree('A1'))
+        await replica.load([tree('A1')])
+        await replica.settled()
+        replica.disconnect()
+        server.drop(ISSUE, 'D3', 'evict')
+        const changesRange = server.changesRange.bind(server)
+        server.changesRange = async () => ({ kind: 'bootstrap-required', reason: 'rescope' })
+        const gate = barrier()
+        server.gate = gate.promise
+        const seen = events.length
+        replica.connect()
+        await ticks()
+        await ticks()
+        expect(replica.isComplete(tree('A1'))).toBeUndefined()
+        expect(events.slice(seen).some((e) => e.type === 'heal' && e.cause === 'rescope')).toBe(
+          true,
+        )
+        server.changesRange = changesRange
+        server.gate = undefined
+        gate.release()
+        for (let round = 0; round < 3; round += 1) {
+          await replica.settled()
+          await ticks()
+        }
+        await replica.settled()
+        expect(replica.posture).toBe('live')
+        expect(cache.read(ISSUE, 'D3')).toBeUndefined()
+        expectMarkersTrue(cache, server)
+        release()
+      })
+
+      it('a full load for another cause while a rescope is pending is the rescope: it withdraws the held screens at its first chunk (POD-7552)', async () => {
+        const server = world()
+        const booted = await boot(instantiation, server)
+        const { cache, replica } = booted
+        const release = replica.hold(tree('A1'))
+        const bootstrap = server.bootstrap.bind(server)
+        server.bootstrap = () =>
+          (async function* () {
+            yield* []
+            throw new Error('the server is restarting')
+          })()
+        await replica.receive({ kind: 'rescope', feedId: server.feedId, epoch: server.epoch })
+        await settleFully(booted)
+        expect(cache.readRescopePending()).toBe(true)
+        // The screen asks again and gets its tree, as of now.
+        await replica.load([tree('A1')])
+        await settleFully(booted)
+        expect(replica.isComplete(tree('A1'))).toBeDefined()
+        // Shed load: a resync, which on its own keeps the held tree on screen, stale.
+        const first = barrier()
+        const resume = barrier()
+        server.bootstrap = (signal, view, since) => {
+          const answer = bootstrap(signal, view, since)
+          return (async function* () {
+            let chunks = 0
+            for await (const chunk of answer) {
+              yield chunk
+              chunks += 1
+              if (chunks === 1) {
+                first.release()
+                await resume.promise
+              }
+            }
+          })()
+        }
+        replica.requestRebootstrap('shed-load')
+        await first.promise
+        await ticks()
+        expect(replica.isComplete(tree('A1'))).toBeUndefined()
+        expect(cache.readRescopePending()).toBe(false)
+        resume.release()
+        await settleFully(booted)
+        expect(replica.posture).toBe('live')
+        expectMarkersTrue(cache, server)
+        release()
+      })
+
+      it('a frame of another feed identity withdraws the held screens at once, as a rescope does (POD-7552)', async () => {
+        const server = world()
+        const booted = await boot(instantiation, server)
+        const { cache, replica } = booted
+        const release = replica.hold(tree('A1'))
+        await replica.load([tree('A1')])
+        await settleFully(booted)
+        const gate = barrier()
+        server.gate = gate.promise
+        server.put(ISSUE, 'A3', issue('A3'))
+        // The server was restored: its feed has another epoch.
+        const cursor = replica.cursor as Cursor
+        await replica.receive({ ...server.frameSince(cursor.seq), epoch: 'restored' })
+        await ticks()
+        expect(replica.isComplete(tree('A1'))).toBeUndefined()
+        expect(marked(cache, tree('A1'))).toBe(false)
+        server.gate = undefined
+        gate.release()
+        await settleFully(booted)
+        expect(replica.posture).toBe('live')
+        expectMarkersTrue(cache, server)
+        release()
+      })
+
+      it('a rescope whose load never began survives a restart and the next heal, then runs (POD-7538 P1, POD-7552)', async () => {
+        const server = world()
+        const storage = await instantiation.open()
+        const first = await boot(instantiation, server, storage)
+        const bootstrap = server.bootstrap.bind(server)
+        server.bootstrap = () =>
+          (async function* () {
+            yield* []
+            throw new Error('the server is restarting')
+          })()
+        await first.replica.receive({ kind: 'rescope', feedId: server.feedId, epoch: server.epoch })
+        await settleFully(first)
+        // Every attempt failed before its first chunk: stale, no load under way, the rescope kept.
+        expect(first.replica.posture).toBe('stale')
+        expect(first.cache.readLoadingSince()).toBeNull()
+        expect(first.cache.readRescopePending()).toBe(true)
+        // The app restarts; the server is back and the cursor is in its retention.
+        server.bootstrap = bootstrap
+        const fullLoads = server.bootstraps
+        server.put(ISSUE, 'A3', issue('A3', { stage: 'planning' }))
+        const restarted = kernelOver(storage, server)
+        expect(restarted.cache.readRescopePending()).toBe(true)
+        restarted.replica.connect()
+        await settleFully(restarted)
+        // The heal brought the rows current; the rescope's load ran after it, whole.
+        expect(restarted.replica.posture).toBe('live')
+        expect(server.bootstraps).toBe(fullLoads + 1)
+        expect(
+          restarted.events.some((event) => event.type === 'heal' && event.cause === 'rescope'),
+        ).toBe(true)
+        expect(restarted.cache.readRescopePending()).toBe(false)
+        expect(restarted.cache.read(ISSUE, 'A3')).toBeDefined()
+        for (const spec of [LIVE, SIDEBAR, STUBS]) {
+          expect(marked(restarted.cache, spec), instanceKey(spec)).toBe(true)
+          expect(markedStale(restarted.cache, spec), instanceKey(spec)).toBe(false)
+        }
+        expectMarkersTrue(restarted.cache, server)
+        // Done once: the next heal is an ordinary one.
+        const loads = server.bootstraps
+        restarted.replica.disconnect()
+        restarted.replica.connect()
+        await settleFully(restarted)
+        expect(server.bootstraps).toBe(loads)
       })
 
       it('a gap removes a row of an instance only on disk that the reload confirms is gone, and the reload drops what left it', async () => {

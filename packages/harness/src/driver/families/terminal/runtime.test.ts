@@ -80,6 +80,7 @@ import type { TerminalWriteRole } from './injection.js'
 import {
   createTerminalRuntime,
   EVENT_LOG_LIMIT,
+  RECONCILE_CATCH_UP_LIMIT,
   stateEventForObservation,
   type TerminalHarnessProfile,
   TerminalRecoveryRefusal,
@@ -3930,6 +3931,160 @@ describe('observation translation', () => {
     expect(session.binding.bindingVersion).toBe(2)
   })
 
+  describe('turn-end reconcile from the covered item (POD-7429)', () => {
+    const historyItem = (n: number, text = `History message ${n}`): TranscriptItem => ({
+      id: `history-${n}`,
+      cursor: `grok:chat_history.jsonl:${n * 100}:${n * 100 + 99}`,
+      role: n % 2 === 0 ? 'user' : 'assistant',
+      text,
+      ts: new Date(Date.UTC(2026, 7, 13) + n * 1_000).toISOString(),
+    })
+    const completeItems = (world: World) =>
+      world.frames.flatMap((frame) =>
+        frame.type === 'runtimeEvent' &&
+        frame.event.t === 'item' &&
+        frame.event.item.kind === 'complete'
+          ? [frame.event.item.item]
+          : [],
+      )
+    const turnEnd = (world: World, sessionId: SessionId, turnEpoch = 1) =>
+      world.observe(sessionId, {
+        provider: 'grok',
+        providerSessionId: 'native-grok',
+        observerGeneration: 2,
+        bindingVersion: 2,
+        transitionKind: 'turn_terminal',
+        turnEpoch,
+        priorPhase: 'working',
+        nextPhase: 'idle',
+        state: {
+          phase: 'idle',
+          since: '2026-08-14T00:00:02.000Z',
+          nativeSubagentCount: 0,
+          idle: { kind: 'done' },
+        },
+      })
+
+    it('emits only what follows the covered item after a resume, never the history before its reset', async () => {
+      // The POD-7414 shape: a resume re-tails 207 items, the store holds 1,788
+      // older ones, and the tail missed the turn's last record.
+      const history = Array.from({ length: 1_995 }, (_, n) => historyItem(n))
+      const reads: { limit: number }[] = []
+      const world = makeWorld({
+        readItems: async (_session, range) => {
+          reads.push(range)
+          return history
+        },
+      })
+      const session = await world.runtime
+        .driverFor('grok', GROK)
+        .resume({ kind: 'grok-session', value: 'native-grok' }, { ...SPEC, harness: 'grok' })
+      const sessionId = session.binding.sessionId
+      world.runtime.observe({
+        type: 'transcriptDelta',
+        sessionId,
+        items: history.slice(-207),
+        reset: true,
+      })
+      history.push(historyItem(1_995), historyItem(1_996))
+      world.runtime.observe({ type: 'transcriptDelta', sessionId, items: history.slice(-2) })
+      history.push(historyItem(1_997))
+      turnEnd(world, sessionId)
+
+      await vi.waitFor(() =>
+        expect(completeItems(world).map((item) => item.id)).toEqual([
+          'history-1995',
+          'history-1996',
+          'history-1997',
+        ]),
+      )
+      // One page reached the covered item: nothing was read back to 2,000.
+      expect(reads).toHaveLength(1)
+
+      // The next turn end starts from what the reconcile covered.
+      history.push(historyItem(1_998))
+      turnEnd(world, sessionId, 2)
+      await vi.waitFor(() =>
+        expect(
+          completeItems(world)
+            .map((item) => item.id)
+            .slice(3),
+        ).toEqual(['history-1998']),
+      )
+    })
+
+    it('re-emits a streamed record the store rewrote, and nothing older that it never streamed', async () => {
+      const history = Array.from({ length: 5 }, (_, n) => historyItem(n))
+      const world = makeWorld({ readItems: async () => history })
+      const session = await world.runtime
+        .driverFor('grok', GROK)
+        .create({ ...SPEC, harness: 'grok' })
+      const sessionId = session.binding.sessionId
+      world.runtime.observe({
+        type: 'transcriptDelta',
+        sessionId,
+        items: history.slice(2),
+        reset: true,
+      })
+      history[3] = historyItem(3, 'Rewritten tool result')
+      turnEnd(world, sessionId)
+      await vi.waitFor(() =>
+        expect(completeItems(world)).toEqual([historyItem(3, 'Rewritten tool result')]),
+      )
+    })
+
+    it('catches up at most the newest items when nothing proves what the stream carries', async () => {
+      const history = Array.from({ length: 1_995 }, (_, n) => historyItem(n))
+      const world = makeWorld({ readItems: async () => history })
+      const session = await world.runtime
+        .driverFor('grok', GROK)
+        .resume({ kind: 'grok-session', value: 'native-grok' }, { ...SPEC, harness: 'grok' })
+      const sessionId = session.binding.sessionId
+      // No reset yet: the resume's coverage is unknown.
+      turnEnd(world, sessionId)
+      await vi.waitFor(() =>
+        expect(completeItems(world).map((item) => item.id)).toEqual(
+          history.slice(-RECONCILE_CATCH_UP_LIMIT).map((item) => item.id),
+        ),
+      )
+      // The finished catch-up is the covered point for the next turn.
+      history.push(historyItem(1_995))
+      turnEnd(world, sessionId, 2)
+      await vi.waitFor(() =>
+        expect(
+          completeItems(world)
+            .slice(RECONCILE_CATCH_UP_LIMIT)
+            .map((item) => item.id),
+        ).toEqual(['history-1995']),
+      )
+    })
+
+    it('stands a catch-up down when a reset arrives between its slices', async () => {
+      const history = Array.from({ length: 1_995 }, (_, n) => historyItem(n))
+      const world = makeWorld({ readItems: async () => history })
+      const session = await world.runtime
+        .driverFor('grok', GROK)
+        .resume({ kind: 'grok-session', value: 'native-grok' }, { ...SPEC, harness: 'grok' })
+      const sessionId = session.binding.sessionId
+      let reset = false
+      world.onFrame((frame) => {
+        if (reset || frame.type !== 'runtimeEvent' || frame.event.t !== 'item') return
+        reset = true
+        world.runtime.observe({
+          type: 'transcriptDelta',
+          sessionId,
+          items: history.slice(-3),
+          reset: true,
+        })
+      })
+      turnEnd(world, sessionId)
+      await vi.waitFor(() => expect(reset).toBe(true))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      // The first slice went out before the reset; nothing after it did.
+      expect(completeItems(world)).toHaveLength(32)
+    })
+  })
+
   it('drops a completion read after disposal and same-id replacement', async () => {
     let inspected = 0
     const late: TranscriptItem = {
@@ -6400,6 +6555,7 @@ describe('terminal receipts from the history (POD-4905)', () => {
   it.each([
     'cursor',
     'pi',
+    'antigravity',
   ] as const)("%s's tolerance is unmeasured: a person's words are never credited, a wrapped message is", async (harness) => {
     const profile = testProfileFor(harness)
     if (!profile) throw new Error(`no profile for ${harness}`)

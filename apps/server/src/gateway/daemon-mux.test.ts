@@ -315,11 +315,13 @@ describe('machine scope and the writer class', () => {
         // The eleven harness install replies (managed installs §8, POD-7283).
         'harnessInstallResult',
         'runtimeContextReadResult',
+        // Cancel-install (POD-7283) answers the same authenticated request path.
+        'harnessCancelInstallResult',
       ]),
     )
     // The context read reply uses this same authenticated correlator.
-    // 63 with `desktopResult` (POD-7526). The base stood one behind its table at
-    // 62: `harnessCancelInstallResult` (POD-7471) was routed without the bump.
+    // 62 includes the cancel-install reply added in 8583965993; 63 with
+    // `desktopResult` (POD-7526).
     expect(rpcFrames).toEqual(
       expect.arrayContaining(['harnessCancelInstallResult', 'desktopResult']),
     )
@@ -327,10 +329,14 @@ describe('machine scope and the writer class', () => {
     expect(rpcFrames).not.toContain('runtimeDraftResult')
     for (const type of rpcFrames) {
       const { ports, calls } = fakePorts()
-      muxWith(ports).routeDaemonFrame(PRINCIPAL, sampleFrame(type))
-      const rpcCall = calls.find((c) => c.port === 'rpc')
+      const frame = sampleFrame(type)
+      muxWith(ports).routeDaemonFrame(PRINCIPAL, frame)
+      const rpcCalls = calls.filter((c) => c.port === 'rpc')
+      expect(rpcCalls, `'${type}' must settle exactly once`).toHaveLength(1)
+      const rpcCall = rpcCalls[0]
       expect(rpcCall?.method, `'${type}' did not reach the correlator`).toBe('settleDaemonReply')
       expect(rpcCall?.args[0]).toBe(PRINCIPAL.machine)
+      expect(rpcCall?.args[1]).toBe(frame)
     }
   })
 

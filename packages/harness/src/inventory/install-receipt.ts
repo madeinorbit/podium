@@ -25,6 +25,11 @@ export const ReleaseIntegrity = z.discriminatedUnion('kind', [
     digest: z.string().regex(/^[0-9a-f]{64}$/),
     publishedAt: z.string().optional(),
   }),
+  z.object({
+    kind: z.literal('sha512'),
+    digest: z.string().regex(/^[0-9a-f]{128}$/),
+    publishedAt: z.string().optional(),
+  }),
   z.object({ kind: z.literal('none'), reason: z.string().min(1) }),
 ])
 export type ReleaseIntegrity = z.infer<typeof ReleaseIntegrity>

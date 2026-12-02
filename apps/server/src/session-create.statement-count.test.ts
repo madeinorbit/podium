@@ -22,18 +22,21 @@ import { userCommandPrincipal } from './command-principal'
 import type { ControlSend } from './gateway/daemon-ports'
 import { FEED_WINDOW } from './modules/issue-events/feed'
 import { SuperagentService } from './modules/superagent'
+import { buildFocusBlock } from './modules/superagent/global'
 import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import { OPERATOR } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { testStoreEngine } from './test-support/pg-test-database'
-import { expectConstantRoundTrips } from './test-support/round-trip-count'
+import { countRoundTrips, expectConstantRoundTrips } from './test-support/round-trip-count'
 import {
   expectArmed,
   expectConstantStatements,
+  measureAtSizes,
   quietShipping,
   type StatementPin,
 } from './test-support/statement-count'
@@ -132,7 +135,7 @@ async function fixture(size: number): Promise<Fixture> {
     repos,
     superagent,
     capability: OPERATOR,
-    principal: userCommandPrincipal(owner, 'admin'),
+    principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, owner, 'admin'),
   })
   await settle(reg)
   return { store, reg, owner, issueId: issueId!, others, superagent, call }
@@ -164,6 +167,117 @@ const pin = (
     await f.store.close()
   },
 })
+
+// BEGIN FOCUS CENSUS: the benchmark adds this probe to its baseline test harness too.
+const focusPin: StatementPin<Fixture> = {
+  name: 'superagent user focus',
+  sizes: [1, 50],
+  setup: fixture,
+  target: (f) => f.store,
+  run: async (f) =>
+    await (
+      f.superagent as unknown as {
+        focusBlock(focus: {
+          visibleSessionIds: string[]
+          issueId: string
+          view: string
+        }): Promise<string>
+      }
+    ).focusBlock({ visibleSessionIds: f.others, issueId: f.issueId, view: 'workspace' }),
+  check: (result, _f, size) => {
+    expect(result).toEqual(expect.stringContaining('Issue in view:'))
+    expect(result).toEqual(expect.stringContaining('Also on screen:'))
+    expect(String(result).match(/ · codex · /g)).toHaveLength(size)
+  },
+  teardown: async (f) => {
+    f.superagent.dispose()
+    await f.reg.dispose()
+    await f.store.close()
+  },
+}
+
+it.runIf(process.env.PODIUM_ROUND_TRIP_REPORT === '1')(
+  'user focus: Postgres measurement',
+  async () => {
+    await measureAtSizes(focusPin)
+  },
+  120_000,
+)
+// END FOCUS CENSUS
+
+it('user focus: fixed statements for one and fifty visible sessions', async () => {
+  await expectConstantStatements(focusPin, 15)
+}, 120_000)
+
+it('user focus: fixed round trips for one and fifty visible sessions', async () => {
+  await expectConstantRoundTrips(focusPin, 6)
+}, 120_000)
+
+it('user focus pin is armed', async () => {
+  await expectArmed(focusPin, 15, (f) => {
+    const reports = f.reg.issues.reports
+    const original = reports.getMany.bind(reports)
+    const spy = vi.spyOn(reports, 'getMany').mockImplementation(async (ids, reader) => {
+      for (const id of ids) await f.store.issues.getIssue(id)
+      return await original(ids, reader)
+    })
+    return () => spy.mockRestore()
+  })
+}, 120_000)
+
+it('user focus preserves pane order, repeated panes, missing sessions and open issue details', async () => {
+  const f = await fixture(3)
+  try {
+    const [first, second, third] = f.others as [string, string, string]
+    const focus = {
+      view: 'workspace',
+      issueId: f.issueId,
+      openIssueId: f.issueId,
+      focusedSessionId: first,
+      visibleSessionIds: [third, first, third, 'missing-session', second],
+      worktreePath: '/repo',
+      filePath: '/repo/README.md',
+      openFilePaths: ['/repo/README.md', '/repo/notes.txt'],
+    }
+    // The previous serial path, through the same session/report readers and renderer.
+    const reader = f.superagent as unknown as {
+      focusBlock(input: typeof focus): Promise<string>
+      sessionInfo(
+        id: string,
+      ): Promise<NonNullable<Parameters<typeof buildFocusBlock>[0]['focused']> | undefined>
+    }
+    const issue = await f.reg.issues.reports.get(f.issueId)
+    if (!issue) throw new Error('generated issue missing')
+    const issueInfo = {
+      seq: issue.seq,
+      title: issue.title,
+      stage: issue.stage,
+      repoPath: issue.repoPath,
+    }
+    const focused = await reader.sessionInfo(first)
+    const others = await Promise.all(
+      focus.visibleSessionIds.filter((id) => id !== first).map((id) => reader.sessionInfo(id)),
+    )
+    const expected = buildFocusBlock({
+      ...focus,
+      now: '',
+      issue: issueInfo,
+      openIssue: issueInfo,
+      focused,
+      alsoVisible: others.filter(
+        (value): value is NonNullable<typeof value> => value !== undefined,
+      ),
+    })
+    const batch = vi.spyOn(f.reg.issues.reports, 'getMany')
+    const actual = await reader.focusBlock(focus)
+    expect(actual.split('\n').slice(1)).toEqual(expected?.split('\n').slice(1))
+    expect(batch).toHaveBeenCalledTimes(1)
+  } finally {
+    f.superagent.dispose()
+    await f.reg.dispose()
+    await f.store.close()
+  }
+}, 60_000)
 
 /** Plant a read per existing session of the fixture where creation reads the machine list. */
 const plantPerSession = (f: Fixture): (() => void) => {
@@ -207,11 +321,16 @@ describe('session create: pinned statement counts at 5 and 200', () => {
   // check. Constant at 5 and 200 sessions, as before.
   // The combined tRPC pin carries both deltas (51 + 7 + 31 = 89);
   // this merge resolution does not remeasure it.
+  // Feature policy now reads this workspace's settings instead of a boot snapshot.
+  // Launch instructions check both workflows and Concertmaster, so a create needs
+  // two more statements and round trips. Another process can change either flag;
+  // keeping the old in-memory feature policy would miss that change.
   it('in process, a draft session in a repo', async () => {
     // POD-6920 derived capture had put this at 41; the current resolver is measured below.
     // Credential resolution replaced the old accounts environment lookup (POD-6890).
     // The no-credential path no longer reads accounts, but still checks native opt-in.
-    const counts = await expectConstantStatements(draft, 40)
+    // POD-7594 (db531e59bf, review N4): a launch re-reads its owner's membership whether or not it carries a secret: 42 -> 43.
+    const counts = await expectConstantStatements(draft, 43)
     for (const tally of [counts.small, counts.large]) {
       expect([...tally.byQuery.keys()].some((key) => /from "accounts"/.test(key))).toBe(false)
       expect(
@@ -219,11 +338,17 @@ describe('session create: pinned statement counts at 5 and 200', () => {
           .filter(([key]) => /from "native_login_opt_ins"/.test(key))
           .reduce((n, [, count]) => n + count, 0),
       ).toBe(1)
+      // Four existing settings/model-catalog reads, plus the two live feature checks.
+      expect(
+        [...tally.byQuery]
+          .filter(([key]) => /from "workspace_meta"/.test(key))
+          .reduce((n, [, count]) => n + count, 0),
+      ).toBe(6)
     }
   })
 
   it('in-process pin is armed', async () => {
-    await expectArmed(draft, 40, plantPerSession)
+    await expectArmed(draft, 43, plantPerSession)
   })
 
   // ROUND TRIPS ON HOSTED POSTGRES [POD-6992, POD-6958 design 2.11]: the driver calls that
@@ -231,7 +356,8 @@ describe('session create: pinned statement counts at 5 and 200', () => {
   // statement or with the workspace lock, one per statement, one per COMMIT). About 2.6 ms
   // each on hosted Postgres; docs/measurements/pod-6958-hosted-round-trips.md.
   it('in process, a draft session in a repo: round trips', async () => {
-    await expectConstantRoundTrips(draft, 48)
+    // POD-7594 (db531e59bf, review N4): a launch re-reads its owner's membership whether or not it carries a secret: 50 -> 51.
+    await expectConstantRoundTrips(draft, 51)
   }, 60_000)
 
   it('in process, a session on an issue', async () => {
@@ -246,7 +372,8 @@ describe('session create: pinned statement counts at 5 and 200', () => {
           }),
       ),
       // POD-6890: the credential resolver removes the old accounts environment read: 46 -> 45.
-      45,
+      // POD-7594 (db531e59bf, review N4): a launch re-reads its owner's membership whether or not it carries a secret: 47 -> 48.
+      48,
     )
   })
 
@@ -263,13 +390,49 @@ describe('session create: pinned statement counts at 5 and 200', () => {
   // there is the Postgres driver's model of the same calls.
   const onSqliteFeedTiming = it.runIf(testStoreEngine() !== 'pg')
 
+  // The benchmark records the complete PG operation, including publications whose
+  // coalescing depends on I/O timing. The deterministic PG budget is pinned separately.
+  it.runIf(process.env.PODIUM_ROUND_TRIP_REPORT === '1' && testStoreEngine() === 'pg')(
+    'over tRPC: Postgres measurement',
+    async () => {
+      await measureAtSizes(trpc)
+    },
+    120_000,
+  )
+
+  it.runIf(process.env.PODIUM_ROUND_TRIP_REPORT === '1')(
+    'issue frame reads: Postgres measurement',
+    async () => {
+      const f = await fixture(50)
+      try {
+        const ids = [...(await f.store.sessions.getSessions(f.others as never)).values()].flatMap(
+          (row) => (row.issueId ? [row.issueId] : []),
+        )
+        const counted = await countRoundTrips(f.store, async () => {
+          await f.reg.issues.reports.readyList('/repo')
+          const reports = await f.reg.issues.reports.getMany(ids)
+          expect(reports.size).toBe(50)
+        })
+        expect(counted.roundTrips).toBeGreaterThan(0)
+        console.log(
+          `OPERATION-SAMPLE ${JSON.stringify({ name: 'issue frame reads (50)', size: 50, engine: testStoreEngine(), statements: counted.statements, roundTrips: counted.roundTrips, byCall: Object.fromEntries(counted.byCall) })}`,
+        )
+      } finally {
+        await f.superagent.dispose()
+        await f.reg.dispose()
+        await f.store.close()
+      }
+    },
+    120_000,
+  )
+
   onSqliteFeedTiming('over tRPC', async () => {
     // POD-6890: the same removed accounts environment read applies over tRPC: 106 -> 105.
-    await expectConstantStatements(trpc, 105)
+    await expectConstantStatements(trpc, 107)
   })
 
   onSqliteFeedTiming('tRPC pin is armed', async () => {
-    await expectArmed(trpc, 105, plantPerSession)
+    await expectArmed(trpc, 107, plantPerSession)
   })
 
   onSqliteFeedTiming(
@@ -277,7 +440,7 @@ describe('session create: pinned statement counts at 5 and 200', () => {
     async () => {
       // The session's activity publication runs on a timer the create starts; at 200 rows
       // the create outlasts its delay, and its root read lands inside the window.
-      await expectConstantRoundTrips(trpc, 143, undefined, /idx_sessions_pending_activity/)
+      await expectConstantRoundTrips(trpc, 145, undefined, /idx_sessions_pending_activity/)
     },
     60_000,
   )

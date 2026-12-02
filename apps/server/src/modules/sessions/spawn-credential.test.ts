@@ -16,6 +16,7 @@ import { harnessAccepts } from '@podium/harness/metadata'
 import {
   type AgentKind,
   asAccountId,
+  asThreadId,
   asUserId,
   CREDENTIAL_TYPES,
   type CredentialId,
@@ -29,6 +30,8 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type DaemonLink, daemonLinkFactsOf } from '../../gateway/daemon-link-kind'
+import { failureNoticeId, spawnPromptMessageId } from '../../message-ids'
+import { withPlainCommand } from '../../plain-command-scope'
 import { SessionRegistry } from '../../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { resolveTrustedProxyHops } from '../../server'
@@ -37,9 +40,11 @@ import { memberFacts } from '../../store/fixtures/test-support'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { seedLegacyKeyCredential } from '../../test-support/legacy-key-credential'
 import { openTestStore } from '../../test-support/open-test-store'
+import { seedMessage } from '../../test-support/seed-message'
 import { seedRows } from '../../test-support/seed-rows'
-import { ACCESS_REFUSAL_MESSAGES } from '../credentials/access'
+import { ACCESS_REFUSAL_MESSAGES, resolveSessionAccess } from '../credentials/access'
 import type { ChatgptTokenSet } from '../credentials/chatgpt-plan/openai'
+import { CREDENTIAL_COMMANDS_TRPC } from '../credentials/commands'
 import { CREDENTIAL_RESOURCE_KIND, mayUse } from '../credentials/may-use'
 import { sealCredentialSecret } from '../credentials/vault'
 import { CredentialRefusal } from './launch-config'
@@ -715,6 +720,18 @@ describe('an old account id and a key another member shared', () => {
       expect(JSON.stringify(daemon)).not.toContain(FAKE_A)
     })
 
+    // POD-7594, review F5: from its revival on, the row names what it runs on,
+    // so a removal, an unshare or Bob leaving finds the process by it.
+    it('names the key it revived on in its row', async () => {
+      const { store, reg, daemon, aliceKey, sessionId } = await upgraded(true)
+      if (!sessionId) throw new Error('no session')
+      expect(await store.sessions.liveSessionIdsOnCredential(aliceKey)).toEqual([])
+      const { result } = await wake(reg, daemon, sessionId)
+      expect(result).toEqual({ ok: true })
+      expect((await store.sessions.getSession(sessionId))?.credentialId).toBe(aliceKey)
+      expect(await store.sessions.liveSessionIdsOnCredential(aliceKey)).toEqual([sessionId])
+    })
+
     it("revives on Bob's own key once he connects one, though Alice's is still shared", async () => {
       const { store, reg, daemon, sessionId } = await upgraded(true)
       if (!sessionId) throw new Error('no session')
@@ -922,5 +939,795 @@ describe('after the daemon reconnects (Task 5)', () => {
       (row) => row.command === 'credentials.refuse',
     )
     expect(refused.length).toBeGreaterThan(0)
+  })
+
+  it('commits exactly one durable audit per refresh before sending it', async () => {
+    const store = await openTestStore(':memory:')
+    const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
+    const { reg } = await makeRegistry(store)
+    const ids = await Promise.all(Array.from({ length: 3 }, () => liveSession(reg, id)))
+    const before = (await store.settingsAudit.list(100)).length
+    const append = store.settingsAudit.append.bind(store.settingsAudit)
+    const committed: SessionId[] = []
+    const sent: SessionId[] = []
+    const audit = vi.spyOn(store.settingsAudit, 'append').mockImplementation(async (row) => {
+      await append(row)
+      if (row.command === 'credentials.deliver') {
+        committed.push((row.detail as { sessionId: SessionId }).sessionId)
+      }
+    })
+    try {
+      reg.gateway.detachDaemon(store.hostMachine!.id)
+      await attachHostDaemon(reg, (message) => {
+        if (message.type !== 'sessionAccessRefresh') return
+        sent.push(message.sessionId)
+        expect(committed).toEqual(sent)
+      })
+    } finally {
+      audit.mockRestore()
+    }
+    expect([...sent].sort()).toEqual([...ids].sort())
+    const added = (await store.settingsAudit.list(100)).slice(before)
+    expect(added.filter((row) => row.command === 'credentials.deliver')).toHaveLength(ids.length)
+  })
+
+  // POD-7574: an exited row's reattach is a passive probe that almost always
+  // fails, so its credential is read and audited only once the daemon binds it.
+  describe('an exited session on a terminal driver', () => {
+    const bindFrame = (sessionId: SessionId) => ({
+      type: 'bind' as const,
+      sessionId,
+      cmd: 'claude',
+      cwd: '/p',
+      agentKind: 'claude-code' as const,
+      geometry: { cols: 80, rows: 24 },
+      // A daemon binds a driver for every profiled agent: this one proves a PTY.
+      driverId: 'generic-pty',
+    })
+
+    async function exitedSessions(count: number) {
+      const store = await openTestStore(':memory:')
+      const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
+      const { reg } = await makeRegistry(store)
+      const host = store.hostMachine!.id
+      const sessionIds: SessionId[] = []
+      for (let n = 0; n < count; n++) {
+        const { sessionId } = await reg.modules.sessions.createSession({
+          agentKind: 'claude-code',
+          cwd: '/p',
+          credentialId: id,
+        })
+        await reg.gateway.routeDaemonFrame(host, bindFrame(sessionId))
+        await reg.gateway.routeDaemonFrame(host, { type: 'agentExit', sessionId, code: 0 })
+        sessionIds.push(sessionId)
+      }
+      const before = (await store.settingsAudit.list(100)).length
+      const audit = async (command: string) =>
+        (await store.settingsAudit.list(100)).slice(before).filter((row) => row.command === command)
+      return { store, id, reg, host, sessionIds, audit }
+    }
+
+    it('is probed without its access, and gets it only when the daemon binds it', async () => {
+      const { id, reg, host, sessionIds, audit } = await exitedSessions(2)
+      const [alive, dead] = sessionIds as [SessionId, SessionId]
+      const after = await reconnect(reg)
+
+      for (const sessionId of [alive, dead]) {
+        expect(indexOf(after, 'reattach', sessionId)).toBeGreaterThanOrEqual(0)
+        expect(indexOf(after, 'sessionAccessRefresh', sessionId)).toBe(-1)
+      }
+      expect(JSON.stringify(after)).not.toContain(FAKE_A)
+      expect(await audit('credentials.deliver')).toHaveLength(0)
+
+      // The dead one answers reattachFailed: nothing is read or recorded for it.
+      // So does another reattach of the live one, before its probe's bind
+      // (review F1): the frame names no attempt, and the debt stands.
+      for (const sessionId of [dead, alive]) {
+        await reg.gateway.routeDaemonFrame(host, {
+          type: 'reattachFailed',
+          sessionId,
+          reason: 'session not found',
+        })
+      }
+      // The live one binds: its access follows, after its audit row.
+      await reg.gateway.routeDaemonFrame(host, bindFrame(alive))
+      expect(indexOf(after, 'sessionAccessRefresh', alive)).toBeGreaterThan(
+        indexOf(after, 'reattach', alive),
+      )
+      expect(after[indexOf(after, 'sessionAccessRefresh', alive)]).toEqual({
+        type: 'sessionAccessRefresh',
+        sessionId: alive,
+        access: {
+          credentialId: id,
+          delivery: { kind: 'env', variable: 'ANTHROPIC_API_KEY', secret: FAKE_A },
+        },
+      })
+      expect(indexOf(after, 'sessionAccessRefresh', dead)).toBe(-1)
+      const delivered = await audit('credentials.deliver')
+      expect(delivered).toHaveLength(1)
+      expect(delivered[0]!.detail).toMatchObject({ sessionId: alive })
+      // Owed once: the next bind sends nothing more.
+      await reg.gateway.routeDaemonFrame(host, bindFrame(alive))
+      expect(after.filter((m) => m.type === 'sessionAccessRefresh')).toHaveLength(1)
+    })
+
+    // Review F8: the credential is judged at the bind, not at the probe.
+    it('is refused at the bind when its credential was revoked after the probe', async () => {
+      const { store, id, reg, host, sessionIds, audit } = await exitedSessions(1)
+      const [alive] = sessionIds as [SessionId]
+      const after = await reconnect(reg)
+      expect(indexOf(after, 'reattach', alive)).toBeGreaterThanOrEqual(0)
+      await store.credentials.setStatus(id, 'revoked')
+      await reg.gateway.routeDaemonFrame(host, bindFrame(alive))
+      expect(after.filter((m) => m.type === 'sessionAccessRefresh')).toHaveLength(0)
+      expect(JSON.stringify(after)).not.toContain(FAKE_A)
+      expect(await audit('credentials.deliver')).toHaveLength(0)
+      expect((await audit('credentials.refuse')).length).toBeGreaterThan(0)
+    })
+  })
+
+  // POD-7591: a refusal for a process that still runs stops it; it does not
+  // carry on with the secret it already holds.
+  describe('a running session whose credential is withdrawn', () => {
+    const BOB = asUserId('user:spawn-credential-withdrawn-bob')
+    const stopRequests = (frames: ControlMessage[], sessionId: SessionId) =>
+      frames.filter(
+        (m) =>
+          m.type === 'runtimeLifecycleRequest' && m.sessionId === sessionId && m.verb === 'stop',
+      )
+    const refuses = async (store: SessionStore, sessionId: SessionId) =>
+      (await store.settingsAudit.list(200)).filter(
+        (row) =>
+          row.command === 'credentials.refuse' &&
+          (row.detail as { sessionId?: string } | null)?.sessionId === sessionId,
+      )
+    const flags = async (store: SessionStore, sessionId: SessionId, label: string) =>
+      (await store.interactions.listOpen(sessionId)).filter((row) =>
+        JSON.stringify(row).includes(label),
+      )
+    const statusOf = async (store: SessionStore, sessionId: SessionId) =>
+      (await store.sessions.getSession(sessionId))?.status
+
+    it('a survivor revoked while its daemon was away is stopped when it binds again', async () => {
+      const store = await openTestStore(':memory:')
+      const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
+      const { reg } = await makeRegistry(store)
+      const host = store.hostMachine!.id
+      const keyed = await liveSession(reg, id)
+      await store.credentials.setStatus(id, 'revoked')
+      const after = await reconnect(reg)
+      // The reattach still goes out, so the daemon binds what survives; no secret does.
+      expect(indexOf(after, 'reattach', keyed)).toBeGreaterThanOrEqual(0)
+      expect(indexOf(after, 'sessionAccessRefresh', keyed)).toBe(-1)
+      expect(stopRequests(after, keyed)).toHaveLength(0)
+      await reg.gateway.routeDaemonFrame(host, {
+        type: 'bind',
+        sessionId: keyed,
+        cmd: 'claude',
+        cwd: '/p',
+        agentKind: 'claude-code',
+        geometry: { cols: 80, rows: 24 },
+      })
+      // Between turns: it stops now, flagged with the reason, the worktree untouched.
+      expect(stopRequests(after, keyed)).toHaveLength(1)
+      expect(await statusOf(store, keyed)).not.toBe('live')
+      expect(await flags(store, keyed, 'anthropic.api-key')).toHaveLength(1)
+      expect(await refuses(store, keyed)).toHaveLength(1)
+      expect(JSON.stringify(after)).not.toContain(FAKE_A)
+    })
+
+    it('an exited PTY revoked after its probe is stopped at its bind, refused once (review N2)', async () => {
+      const store = await openTestStore(':memory:')
+      const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
+      const { reg } = await makeRegistry(store)
+      const host = store.hostMachine!.id
+      const bindFrame = {
+        type: 'bind' as const,
+        cmd: 'claude',
+        cwd: '/p',
+        agentKind: 'claude-code' as const,
+        geometry: { cols: 80, rows: 24 },
+        driverId: 'generic-pty',
+      }
+      const { sessionId } = await reg.modules.sessions.createSession({
+        agentKind: 'claude-code',
+        cwd: '/p',
+        credentialId: id,
+      })
+      await reg.gateway.routeDaemonFrame(host, { ...bindFrame, sessionId })
+      await reg.gateway.routeDaemonFrame(host, { type: 'agentExit', sessionId, code: 0 })
+      const after = await reconnect(reg)
+      expect(indexOf(after, 'reattach', sessionId)).toBeGreaterThanOrEqual(0)
+      await store.credentials.setStatus(id, 'revoked')
+      await reg.gateway.routeDaemonFrame(host, { ...bindFrame, sessionId })
+      await reg.gateway.routeDaemonFrame(host, { ...bindFrame, sessionId })
+      expect(after.filter((m) => m.type === 'sessionAccessRefresh')).toHaveLength(0)
+      expect(stopRequests(after, sessionId).length).toBeGreaterThanOrEqual(1)
+      expect(await refuses(store, sessionId)).toHaveLength(1)
+      expect(JSON.stringify(after)).not.toContain(FAKE_A)
+    })
+
+    /** Alice (first admin, custodian of the host) and Bob, a member, on one registry. */
+    async function twoMembers() {
+      const store = await openTestStore(':memory:')
+      const alice = await firstAdminMemberId(store)
+      await memberFacts(store).create(
+        {
+          id: BOB,
+          displayName: 'Bob',
+          email: null,
+          role: 'member',
+          createdAt: AT,
+          disabledAt: null,
+        },
+        'not-a-real-hash',
+      )
+      const { reg, daemon } = await makeRegistry(store)
+      const host = store.hostMachine!.id
+      const as = (callerUserId: UserId) =>
+        ({ store, callerUserId, health: reg.modules.credentialHealth }) as const
+      const sessionOf = async (ownerUserId: UserId, credentialId: CredentialId) => {
+        const { sessionId } = await reg.modules.sessions.createSession({
+          agentKind: 'claude-code',
+          cwd: '/p',
+          credentialId,
+          ownerUserId,
+        })
+        await reg.gateway.routeDaemonFrame(host, {
+          type: 'bind',
+          sessionId,
+          cmd: 'claude',
+          cwd: '/p',
+          agentKind: 'claude-code',
+          geometry: { cols: 80, rows: 24 },
+        })
+        return sessionId
+      }
+      const phase = async (sessionId: SessionId, next: 'working' | 'idle', since: string) =>
+        await reg.gateway.routeDaemonFrame(host, {
+          type: 'agentState',
+          sessionId,
+          state: { phase: next, since, nativeSubagentCount: 0 },
+        })
+      const bobsSession = (credentialId: CredentialId) => sessionOf(BOB, credentialId)
+      const alicesSession = (credentialId: CredentialId) => sessionOf(alice, credentialId)
+      return { store, alice, reg, daemon, host, as, bobsSession, alicesSession, phase }
+    }
+
+    it('unshare stops a member session on the grant at once, a running turn cut', async () => {
+      const { store, alice, daemon, as, bobsSession, alicesSession, phase } = await twoMembers()
+      const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
+      await withPlainCommand('credentials.share', async () => {
+        await CREDENTIAL_COMMANDS_TRPC.share.handler(as(alice), {
+          credentialId: id,
+          grantee: { userId: BOB },
+          verb: 'use',
+          acknowledgeDisclosure: true,
+        })
+      })
+      const idle = await bobsSession(id)
+      const busy = await bobsSession(id)
+      await phase(busy, 'working', '2999-01-01T00:00:00.000Z')
+      // Alice's own session on her key is not touched.
+      const alices = await alicesSession(id)
+      await withPlainCommand('credentials.unshare', async () => {
+        await CREDENTIAL_COMMANDS_TRPC.unshare.handler(as(alice), {
+          credentialId: id,
+          grantee: { userId: BOB },
+          verb: 'use',
+        })
+      })
+      for (const sessionId of [idle, busy]) {
+        expect(stopRequests(daemon, sessionId)).toHaveLength(1)
+        expect(await statusOf(store, sessionId)).not.toBe('live')
+        expect(await flags(store, sessionId, 'anthropic.api-key')).toHaveLength(1)
+        expect(await refuses(store, sessionId)).toHaveLength(1)
+      }
+      expect(stopRequests(daemon, alices)).toHaveLength(0)
+      expect(await statusOf(store, alices)).toBe('live')
+    })
+
+    // POD-7594: a member who leaves stops every running session they own, by
+    // whatever path their membership ends.
+    it("disabling a member lets their running turn finish, then stops their sessions; the owner's runs on", async () => {
+      const { store, alice, reg, daemon, as, bobsSession, alicesSession, phase } =
+        await twoMembers()
+      const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
+      await withPlainCommand('credentials.share', async () => {
+        await CREDENTIAL_COMMANDS_TRPC.share.handler(as(alice), {
+          credentialId: id,
+          grantee: { userId: BOB },
+          verb: 'use',
+          acknowledgeDisclosure: true,
+        })
+      })
+      const idle = await bobsSession(id)
+      const busy = await bobsSession(id)
+      await phase(busy, 'working', '2999-01-01T00:00:00.000Z')
+      const alices = await alicesSession(id)
+      await memberFacts(store).disable(BOB, AT, alice)
+      // Between turns: stopped now. In a turn: it finishes first (let-finish),
+      // taking no input meanwhile.
+      await vi.waitFor(() => expect(stopRequests(daemon, idle)).toHaveLength(1), { timeout: 5000 })
+      await vi.waitFor(() => expect(reg.modules.credentialHealth.holdsInput(busy, id)).toBe(true))
+      expect(stopRequests(daemon, busy)).toHaveLength(0)
+      await phase(busy, 'idle', '2999-01-01T00:00:01.000Z')
+      await vi.waitFor(() => expect(stopRequests(daemon, busy)).toHaveLength(1))
+      for (const sessionId of [idle, busy]) {
+        expect(await statusOf(store, sessionId)).not.toBe('live')
+        expect(await flags(store, sessionId, 'was disabled')).toHaveLength(1)
+      }
+      expect(stopRequests(daemon, alices)).toHaveLength(0)
+      expect(await statusOf(store, alices)).toBe('live')
+    })
+
+    it('removing a member stops their sessions, removes their own keys everywhere, and no refresh resolves for them', async () => {
+      const { store, reg, alice, daemon, host, as, bobsSession } = await twoMembers()
+      const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
+      await withPlainCommand('credentials.share', async () => {
+        await CREDENTIAL_COMMANDS_TRPC.share.handler(as(alice), {
+          credentialId: id,
+          grantee: 'all-members',
+          verb: 'use',
+          acknowledgeDisclosure: true,
+        })
+      })
+      const bobsKey = await credential(store, {
+        type: 'openai.api-key',
+        secret: FAKE_B,
+        owner: BOB,
+      })
+      const bobs = await bobsSession(id)
+      // A shell runs on no credential at all; it stops too (security review F1).
+      const { sessionId: shell } = await reg.modules.sessions.createSession({
+        agentKind: 'shell',
+        cwd: '/p',
+        ownerUserId: BOB,
+      })
+      await reg.gateway.routeDaemonFrame(host, {
+        type: 'bind',
+        sessionId: shell,
+        cmd: 'bash',
+        cwd: '/p',
+        agentKind: 'shell',
+        geometry: { cols: 80, rows: 24 },
+      })
+      expect(await statusOf(store, shell)).toBe('live')
+      // Not the People page: the membership change itself (security review F2).
+      await memberFacts(store).removeMember(BOB, alice)
+      await vi.waitFor(() => expect(stopRequests(daemon, bobs)).toHaveLength(1), { timeout: 5000 })
+      await vi.waitFor(async () => expect(await statusOf(store, shell)).not.toBe('live'), {
+        timeout: 5000,
+      })
+      expect(await statusOf(store, bobs)).not.toBe('live')
+      expect(await flags(store, bobs, 'was removed')).toHaveLength(1)
+      // Bob's own key is removed everywhere, as the system's act.
+      await vi.waitFor(async () =>
+        expect((await store.credentials.get(bobsKey))?.status).toBe('revoked'),
+      )
+      expect(await store.credentials.latestSecret(bobsKey)).toBeNull()
+      const removal = (await store.settingsAudit.list(200)).find(
+        (row) =>
+          row.command === 'credentials.remove' &&
+          (row.detail as { credentialId?: string } | null)?.credentialId === bobsKey,
+      )
+      expect(removal).toMatchObject({ actorKind: 'system', onBehalfOf: null })
+      // The all-members grant stays for everyone else; Bob gets no refresh from it.
+      expect(
+        await resolveSessionAccess(store, {
+          harness: 'claude-code',
+          credentialId: id,
+          actingUserId: BOB,
+          machineId: host,
+        }),
+      ).toMatchObject({ ok: false, refusal: 'not-yours' })
+      expect(JSON.stringify(daemon.filter((m) => m.type === 'sessionAccessRefresh'))).not.toContain(
+        FAKE_A,
+      )
+    })
+
+    // Security review F4: the stop a disable left waiting will not happen.
+    it('enabling a member again lifts the stop their disable left waiting', async () => {
+      const { store, alice, reg, daemon, as, bobsSession, phase } = await twoMembers()
+      const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
+      await withPlainCommand('credentials.share', async () => {
+        await CREDENTIAL_COMMANDS_TRPC.share.handler(as(alice), {
+          credentialId: id,
+          grantee: { userId: BOB },
+          verb: 'use',
+          acknowledgeDisclosure: true,
+        })
+      })
+      const busy = await bobsSession(id)
+      await phase(busy, 'working', '2999-01-01T00:00:00.000Z')
+      await memberFacts(store).disable(BOB, AT, alice)
+      await vi.waitFor(() => expect(reg.modules.credentialHealth.holdsInput(busy, id)).toBe(true), {
+        timeout: 5000,
+      })
+      await vi.waitFor(async () => expect(await flags(store, busy, 'was disabled')).toHaveLength(1))
+      await memberFacts(store).enable(BOB, AT, alice)
+      await vi.waitFor(
+        () => expect(reg.modules.credentialHealth.holdsInput(busy, id)).toBe(false),
+        {
+          timeout: 5000,
+        },
+      )
+      await vi.waitFor(async () => expect(await flags(store, busy, 'was disabled')).toHaveLength(0))
+      await phase(busy, 'idle', '2999-01-01T00:00:01.000Z')
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(stopRequests(daemon, busy)).toHaveLength(0)
+      expect(await statusOf(store, busy)).toBe('live')
+    })
+
+    // The final review's note on a manager's disable: a disable is temporary.
+    // What the person shared stays usable; only their own sessions stop.
+    it("disabling the member who shared a key stops only that member's sessions", async () => {
+      const { store, reg, daemon, host, as, bobsSession } = await twoMembers()
+      const CAROL = asUserId('user:spawn-credential-withdrawn-carol')
+      await memberFacts(store).create(
+        {
+          id: CAROL,
+          displayName: 'Carol',
+          email: null,
+          role: 'member',
+          createdAt: AT,
+          disabledAt: null,
+        },
+        'not-a-real-hash',
+      )
+      // Carol's own key, sent by her to the host, shared with Bob.
+      const id = await credential(store, {
+        type: 'anthropic.api-key',
+        secret: FAKE_A,
+        owner: CAROL,
+      })
+      await store.credentials.allowMachine(id, host, CAROL)
+      await withPlainCommand('credentials.share', async () => {
+        await CREDENTIAL_COMMANDS_TRPC.share.handler(as(CAROL), {
+          credentialId: id,
+          grantee: { userId: BOB },
+          verb: 'use',
+          acknowledgeDisclosure: true,
+        })
+      })
+      const bobs = await bobsSession(id)
+      const { sessionId: carols } = await reg.modules.sessions.createSession({
+        agentKind: 'claude-code',
+        cwd: '/p',
+        credentialId: id,
+        ownerUserId: CAROL,
+      })
+      await reg.gateway.routeDaemonFrame(host, {
+        type: 'bind',
+        sessionId: carols,
+        cmd: 'claude',
+        cwd: '/p',
+        agentKind: 'claude-code',
+        geometry: { cols: 80, rows: 24 },
+      })
+      await memberFacts(store).disable(CAROL, AT, BOB)
+      await vi.waitFor(() => expect(stopRequests(daemon, carols)).toHaveLength(1), {
+        timeout: 5000,
+      })
+      expect(stopRequests(daemon, bobs)).toHaveLength(0)
+      expect(await statusOf(store, bobs)).toBe('live')
+      expect(await refuses(store, bobs)).toHaveLength(0)
+    })
+
+    // The sole-admin trace: disabling the only admin, who is also the host's
+    // custodian, must stop that person's own session as it stops anyone's. It
+    // did not: an in-process view read answers nothing while no admin is
+    // active, so the session read as not running. Its standing now comes from
+    // the session's facts. Each step is recorded, so a failure says where.
+    it("disabling the only admin stops that admin's own session", async () => {
+      const { store, alice, reg, daemon, alicesSession } = await twoMembers()
+      const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
+      const alices = await alicesSession(id)
+      const health = reg.modules.credentialHealth
+      const seen: string[] = []
+      const left = health.afterMemberLeft.bind(health)
+      health.afterMemberLeft = async (memberId, change) => {
+        seen.push(`left ${memberId === alice ? 'alice' : memberId} ${change}`)
+        await left(memberId, change)
+      }
+      const ports = health.sessions
+      const runningSessions = ports.runningSessions
+      ports.runningSessions = () => {
+        const all = runningSessions()
+        seen.push(
+          `running ${
+            all
+              .filter((r) => r.sessionId === alices)
+              .map((r) => (r.ownerUserId === alice ? 'alice' : r.ownerUserId))
+              .join(',') || 'missing'
+          }`,
+        )
+        return all
+      }
+      const standing = ports.standing
+      ports.standing = async (sessionId) => {
+        const answer = await standing(sessionId)
+        seen.push(`standing ${answer}`)
+        return answer
+      }
+      const flagOwnerLeft = ports.flagOwnerLeft
+      ports.flagOwnerLeft = async (sessionId, change, stops) => {
+        seen.push(`flag ${change} ${stops}`)
+        try {
+          await flagOwnerLeft(sessionId, change, stops)
+          seen.push('flagged')
+        } catch (err) {
+          seen.push(`flag failed: ${err instanceof Error ? err.message : String(err)}`)
+          throw err
+        }
+      }
+      const stop = health.sessions.stop
+      health.sessions.stop = async (sessionId) => {
+        seen.push('stop')
+        try {
+          await stop(sessionId)
+          seen.push('stopped')
+        } catch (err) {
+          seen.push(`stop failed: ${err instanceof Error ? err.message : String(err)}`)
+          throw err
+        }
+      }
+      await memberFacts(store).disable(alice, AT, BOB)
+      await vi
+        .waitFor(() => expect(seen).toContain('stopped'), { timeout: 5000 })
+        .catch(() => {
+          throw new Error(`the admin's session did not stop: ${JSON.stringify(seen)}`)
+        })
+      expect(seen[0]).toBe('left alice disabled')
+      expect(stopRequests(daemon, alices)).toHaveLength(1)
+    })
+
+    // Security review F6: a launch whose access was resolved before the removal
+    // committed sends no secret.
+    it('a launch in flight across the removal sends no secret', async () => {
+      const { store, alice, reg, daemon, as } = await twoMembers()
+      const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
+      await withPlainCommand('credentials.share', async () => {
+        await CREDENTIAL_COMMANDS_TRPC.share.handler(as(alice), {
+          credentialId: id,
+          grantee: 'all-members',
+          verb: 'use',
+          acknowledgeDisclosure: true,
+        })
+      })
+      // The removal commits while the launch reads the secret, after its access
+      // was resolved and before the row is registered.
+      const latestSecret = store.credentials.latestSecret.bind(store.credentials)
+      let removed = false
+      store.credentials.latestSecret = async (credentialId) => {
+        if (!removed) {
+          removed = true
+          await memberFacts(store).removeMember(BOB, alice)
+        }
+        return await latestSecret(credentialId)
+      }
+      await expect(
+        reg.modules.sessions.createSession({
+          agentKind: 'claude-code',
+          cwd: '/p',
+          credentialId: id,
+          ownerUserId: BOB,
+        }),
+      ).rejects.toThrow(ACCESS_REFUSAL_MESSAGES['not-yours'])
+      expect(removed).toBe(true)
+      expect(JSON.stringify(daemon)).not.toContain(FAKE_A)
+    })
+
+    // POD-7594, review F5: a headless session keeps its credential in its account.
+    it('unshare cuts the turn of a headless session that runs on the key as its account', async () => {
+      const { store, alice, reg, daemon, as } = await twoMembers()
+      const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
+      await withPlainCommand('credentials.share', async () => {
+        await CREDENTIAL_COMMANDS_TRPC.share.handler(as(alice), {
+          credentialId: id,
+          grantee: { userId: BOB },
+          verb: 'use',
+          acknowledgeDisclosure: true,
+        })
+      })
+      const { sessionId } = await reg.modules.sessions.headless.createHeadlessSession(
+        reg.modules.superagentTurnsWriter,
+        { ownerUserId: BOB, agentKind: 'claude-code', cwd: '/p', accountId: asAccountId(id) },
+      )
+      expect((await store.sessions.getSession(sessionId))?.credentialId).toBeUndefined()
+      const interrupt = vi.spyOn(reg.modules.sessions.headless, 'headlessInterrupt')
+      await withPlainCommand('credentials.unshare', async () => {
+        await CREDENTIAL_COMMANDS_TRPC.unshare.handler(as(alice), {
+          credentialId: id,
+          grantee: { userId: BOB },
+          verb: 'use',
+        })
+      })
+      // The turn in flight is cut; the row lives on with its thread, and its next
+      // turn is judged and refused.
+      expect(interrupt).toHaveBeenCalledWith(sessionId)
+      expect(stopRequests(daemon, sessionId)).toHaveLength(0)
+      expect(await refuses(store, sessionId)).toHaveLength(1)
+      expect(reg.modules.credentialHealth.holdsInput(sessionId, id)).toBe(false)
+    })
+
+    // The final review's nit: the owner's own task, still queued when a stop
+    // that was not theirs parks the session for good, fails with a notice.
+    it("the owner's queued task fails with a notice to them when the stop parks the session for good", async () => {
+      const { store, alice, reg, host, as } = await twoMembers()
+      const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
+      await withPlainCommand('credentials.share', async () => {
+        await CREDENTIAL_COMMANDS_TRPC.share.handler(as(alice), {
+          credentialId: id,
+          grantee: { userId: BOB },
+          verb: 'use',
+          acknowledgeDisclosure: true,
+        })
+      })
+      // It reported no resume ref, so a stop parks it as exited, and the task
+      // Bob started it with is still waiting for it.
+      const { sessionId } = await reg.modules.sessions.createSession({
+        agentKind: 'claude-code',
+        cwd: '/p',
+        credentialId: id,
+        ownerUserId: BOB,
+      })
+      await reg.gateway.routeDaemonFrame(host, {
+        type: 'bind',
+        sessionId,
+        cmd: 'claude',
+        cwd: '/p',
+        agentKind: 'claude-code',
+        geometry: { cols: 80, rows: 24 },
+      })
+      await seedMessage(store.messages, {
+        id: spawnPromptMessageId(sessionId),
+        threadId: asThreadId(spawnPromptMessageId(sessionId)),
+        inReplyTo: null,
+        fromKind: 'operator',
+        fromSession: null,
+        fromIssue: null,
+        toKind: 'session',
+        toId: sessionId,
+        kind: 'message',
+        urgency: 'next-turn',
+        lifecycle: 'wait',
+        body: 'the task Bob started it with',
+        expiresAt: null,
+        createdAt: AT,
+        deliveryStatus: 'stored',
+        deliveredAt: null,
+        deliveredTo: null,
+        ackedBy: null,
+        hop: 0,
+        clampedFrom: null,
+        remindedAt: null,
+      })
+      const prompt = spawnPromptMessageId(sessionId)
+      await withPlainCommand('credentials.unshare', async () => {
+        await CREDENTIAL_COMMANDS_TRPC.unshare.handler(as(alice), {
+          credentialId: id,
+          grantee: { userId: BOB },
+          verb: 'use',
+        })
+      })
+      await vi.waitFor(async () =>
+        expect((await store.messages.getMessage(prompt))?.deliveryStatus).toBe('failed'),
+      )
+      // The text stays in the ledger, and the owner is told.
+      expect((await store.messages.getMessage(prompt))?.body).toBe('the task Bob started it with')
+      const notice = await store.messages.getMessage(failureNoticeId(prompt))
+      expect(notice).toMatchObject({ fromKind: 'system', toKind: 'operator' })
+      expect(notice?.body).toContain('was not delivered')
+    })
+
+    it('a machine withdrawn lets the running turn end, takes no input meanwhile, then stops', async () => {
+      const { store, reg, daemon, host, as, bobsSession, phase } = await twoMembers()
+      // Bob's own key, sent by him to a machine Alice looks after.
+      const id = await credential(store, {
+        type: 'anthropic.api-key',
+        secret: FAKE_B,
+        owner: BOB,
+      })
+      await store.credentials.allowMachine(id, host, BOB)
+      const busy = await bobsSession(id)
+      // Resumable: a stop keeps its queue for the revival (one that never
+      // reported a resume ref cannot come back, and fails its rows with a notice).
+      await reg.gateway.routeDaemonFrame(host, {
+        type: 'sessionResumeRef',
+        sessionId: busy,
+        resume: { kind: 'claude-session', value: 'conv-withdrawn' },
+      })
+      await phase(busy, 'working', '2999-01-01T00:00:00.000Z')
+      await withPlainCommand('credentials.disallowMachine', async () => {
+        await CREDENTIAL_COMMANDS_TRPC.disallowMachine.handler(as(BOB), {
+          credentialId: id,
+          machineId: host,
+        })
+      })
+      expect(await flags(store, busy, 'anthropic.api-key')).toHaveLength(1)
+      expect(stopRequests(daemon, busy)).toHaveLength(0)
+      expect(reg.modules.credentialHealth.holdsInput(busy, id)).toBe(true)
+      // Input sent now reaches nothing, and stays queued (review F6).
+      expect(
+        await reg.modules.sessions.queueText({
+          writer: reg.modules.sessions.serverWriter,
+          sessionId: busy,
+          text: 'unsent work',
+        }),
+      ).toMatchObject({ ok: true, queued: true })
+      const handedOn = () =>
+        daemon.filter(
+          (m) =>
+            (m.type === 'runtimeDurableSendRequest' || m.type === 'runtimeSendRequest') &&
+            m.sessionId === busy,
+        )
+      const queued = async () => (await store.sync.listQueuedMessages(busy)).length
+      await vi.waitFor(async () => expect(await queued()).toBe(1))
+      expect(handedOn()).toHaveLength(0)
+      await phase(busy, 'idle', '2999-01-01T00:00:01.000Z')
+      await vi.waitFor(() => expect(stopRequests(daemon, busy)).toHaveLength(1))
+      expect(reg.modules.credentialHealth.holdsInput(busy, id)).toBe(false)
+      // Stopped, not delivered and not deleted: it goes out when the session runs again.
+      expect(handedOn()).toHaveLength(0)
+      expect(await queued()).toBe(1)
+    })
+  })
+
+  // Review F2: an exited row not proven a PTY keeps its refresh first, because
+  // its reattach may be an engine adopt that waits for the credential.
+  it('an exited session bound to no named driver gets its access before its reattach', async () => {
+    const store = await openTestStore(':memory:')
+    const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
+    const { reg } = await makeRegistry(store)
+    const host = store.hostMachine!.id
+    const sessionId = await liveSession(reg, id)
+    await reg.gateway.routeDaemonFrame(host, { type: 'agentExit', sessionId, code: 0 })
+    const after = await reconnect(reg)
+    const refresh = indexOf(after, 'sessionAccessRefresh', sessionId)
+    expect(refresh).toBeGreaterThanOrEqual(0)
+    expect(refresh).toBeLessThan(indexOf(after, 'reattach', sessionId))
+  })
+
+  it('refuses a credential revoked while the probe loop yields', async () => {
+    const store = await openTestStore(':memory:')
+    const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
+    const { reg } = await makeRegistry(store)
+    for (let i = 0; i < 3; i++) await liveSession(reg, id)
+    const before = (await store.settingsAudit.list(100)).length
+    const after: ControlMessage[] = []
+    let now = 0
+    let revoke: Promise<void> | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const get = store.credentials.get.bind(store.credentials)
+    const reader = vi.spyOn(store.credentials, 'get').mockImplementation(async (credentialId) => {
+      // On an async engine the revoke's I/O can outlive the yield timer.
+      if (revoke) await revoke
+      return await get(credentialId)
+    })
+    try {
+      reg.gateway.detachDaemon(store.hostMachine!.id)
+      await attachHostDaemon(reg, (message) => {
+        after.push(message)
+        if (message.type === 'sessionAccessRefresh' && timer === undefined) {
+          now += 12
+          timer = setTimeout(() => {
+            revoke = store.credentials.setStatus(id, 'revoked')
+          }, 0)
+        }
+      })
+      await revoke
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+      reader.mockRestore()
+      clock.mockRestore()
+    }
+    expect(revoke).toBeDefined()
+    expect(after.filter((message) => message.type === 'sessionAccessRefresh')).toHaveLength(1)
+    expect(after.filter((message) => message.type === 'reattach')).toHaveLength(3)
+    const added = (await store.settingsAudit.list(100)).slice(before)
+    expect(added.filter((row) => row.command === 'credentials.deliver')).toHaveLength(1)
+    expect(added.filter((row) => row.command === 'credentials.refuse')).toHaveLength(2)
   })
 })

@@ -665,6 +665,89 @@ describe('the stream client', () => {
     expect(failure).toMatchObject({ harnessSessionId: 'sess-6' })
   })
 
+  // THE CLI ENDS A STOPPED TURN WITH AN ERROR RESULT. Interrupted mid tool
+  // call, claude-code closes the turn with `error_during_execution` and an
+  // `[ede_diagnostic] ... stop_reason=tool_use` line, not `success`. That is
+  // the stop the operator asked for, and failing the turn on it is what turned
+  // every interrupt during a tool call into an errored session.
+  describe('a turn the operator interrupted', () => {
+    const stoppedTurn = (sessionId: string) => {
+      const fake = fakeTransport()
+      const client = createClaudeStreamClient(fake.transport, {})
+      const turn = client.turn('long', {
+        onPartialText: () => {},
+        onPermission: () => {},
+        onToolCall: () => {},
+        onToolResult: () => {},
+        emit: () => {},
+      })
+      completeTurn(fake, sessionId)
+      return { fake, client, turn }
+    }
+    const answerInterrupt = (fake: ReturnType<typeof fakeTransport>, subtype: string) => {
+      const interrupt = fake.writes
+        .map((line) => JSON.parse(line))
+        .find((msg) => msg.type === 'control_request' && msg.request?.subtype === 'interrupt')
+      fake.emitLine(
+        frame({
+          type: 'control_response',
+          response:
+            subtype === 'success'
+              ? { subtype, request_id: interrupt.request_id, response: {} }
+              : { subtype, request_id: interrupt.request_id, error: 'no turn running' },
+        }),
+      )
+    }
+    const ede = frame({
+      type: 'result',
+      subtype: 'error_during_execution',
+      errors: ['[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use'],
+    })
+
+    it('ends as the stop it was, not as a failure, when the CLI reports error_during_execution', async () => {
+      const { fake, client, turn } = stoppedTurn('sess-stop')
+      const ack = turn.requestInterrupt()
+      answerInterrupt(fake, 'success')
+      await expect(ack).resolves.toEqual({ outcome: 'accepted' })
+      fake.emitLine(ede)
+      await expect(turn.done).resolves.toMatchObject({ harnessSessionId: 'sess-stop' })
+      client.close()
+    })
+
+    it('ends as the stop when only the fire-and-forget poke went out', async () => {
+      const { fake, client, turn } = stoppedTurn('sess-poke')
+      turn.interrupt()
+      fake.emitLine(ede)
+      await expect(turn.done).resolves.toMatchObject({ harnessSessionId: 'sess-poke' })
+      client.close()
+    })
+
+    it('still fails on a real failure that arrives with the stop', async () => {
+      const { fake, client, turn } = stoppedTurn('sess-spend')
+      void turn.requestInterrupt()
+      answerInterrupt(fake, 'success')
+      fake.emitLine(
+        frame({
+          type: 'result',
+          subtype: 'error_during_execution',
+          errors: ["You've hit your monthly spend limit"],
+        }),
+      )
+      await expect(turn.done).rejects.toThrow(/monthly spend limit/)
+      client.close()
+    })
+
+    it('still fails when the CLI refused the interrupt', async () => {
+      const { fake, client, turn } = stoppedTurn('sess-refused')
+      const ack = turn.requestInterrupt()
+      answerInterrupt(fake, 'error')
+      await ack
+      fake.emitLine(ede)
+      await expect(turn.done).rejects.toThrow(/error_during_execution/)
+      client.close()
+    })
+  })
+
   it('declines elicitations, errors hooks, and stays silent on dialogs', async () => {
     const fake = fakeTransport()
     const client = createClaudeStreamClient(fake.transport, {})

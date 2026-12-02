@@ -1,7 +1,24 @@
 import type { IssueWithBodies } from '@podium/client-core/replica'
+import { LOADING } from '@podium/client-graph/loading'
 import { asArtifactId, asIssueId, type IssuePanelArtifact, type SessionOffer } from '@podium/model'
 import { describe, expect, it } from 'vitest'
-import { offerArtifactRows, resolveOfferArtifacts } from './offer-artifacts'
+import { offerArtifactRows as readRows, resolveOfferArtifacts } from './offer-artifacts'
+
+function offerArtifactRows(args: Parameters<typeof readRows>[0]) {
+  const rows = readRows(args)
+  if (rows === LOADING) throw new Error('Expected loaded artifacts')
+  return rows
+}
+
+it('preserves an unanswered panel instead of resolving an empty strip', () => {
+  expect(
+    readRows({
+      offer: offerFor(['proof.html']),
+      issue: { panel: LOADING } as IssueWithBodies,
+      httpOrigin: ORIGIN,
+    }),
+  ).toBe(LOADING)
+})
 
 // Offer evidence on the phone [POD-120]: the desktop's resolution, plus the
 // per-row draw/open facts the strip needs — kept pure so the mapping is
@@ -102,13 +119,15 @@ describe('offerArtifactRows', () => {
   })
   it('reserves the fourth slot for +N when the list overflows', () => {
     const paths = ['a.png', 'b.png', 'c.png', 'd.png', 'e.png']
-    const { rows, extra } = offerArtifactRows({
+    const { rows, extra, allRows } = offerArtifactRows({
       offer: offerFor(paths),
       issue: issue(paths.map((p) => art(p, '2026-08-20T00:00:00.000Z'))),
       httpOrigin: ORIGIN,
     })
     expect(rows.map((r) => r.label)).toEqual(['a.png', 'b.png', 'c.png'])
     expect(extra).toBe(2)
+    expect(allRows.map((row) => row.artifact.path)).toEqual(paths)
+    expect(rows[0]).toBe(allRows[0])
   })
 
   it('shows four artifacts when no overflow slot is needed', () => {
@@ -153,10 +172,10 @@ describe('offerArtifactRows', () => {
         issue: issue([art('real.png', '2026-08-20T00:00:00.000Z')]),
         httpOrigin: ORIGIN,
       }),
-    ).toEqual({ rows: [], extra: 0 })
+    ).toEqual({ rows: [], extra: 0, allRows: [] })
     expect(
       offerArtifactRows({ offer: offerFor(['shot.png']), issue: undefined, httpOrigin: ORIGIN }),
-    ).toEqual({ rows: [], extra: 0 })
+    ).toEqual({ rows: [], extra: 0, allRows: [] })
   })
 })
 

@@ -21,7 +21,7 @@
  *     expo exists. `sqlite-shim.test.ts` runs that mapping over a REAL engine
  *     wearing expo's method names, so the shim is evidence rather than a shape.
  *
- * EVERYTHING HERE IS SYNCHRONOUS, and that is the decisive difference from the web
+ * THE REPLICA SURFACE IS SYNCHRONOUS, and that is the decisive difference from the web
  * adapter. `ReplicaCacheStore`'s reads return values and `applyAtomic` returns
  * `void`; `SyncSpanParticipant.publish` "MUST NOT await". IndexedDB forced POD-374
  * to publish its mirror BEFORE durability for those `void` methods, because an
@@ -30,7 +30,8 @@
  * every publish in this adapter is strictly AFTER the commit — including the ones
  * POD-374 could not make wait. Choosing a driver's synchronous API is therefore a
  * D4.1/D10 requirement here, not a convenience, and an async-only driver would
- * reintroduce exactly the compromise this adapter avoids.
+ * reintroduce exactly the compromise this adapter avoids. Transcripts have a
+ * separate, awaitable port and use the async native adapter below.
  */
 
 /** What a bound parameter may be once a row has been serialized for storage. */
@@ -47,6 +48,59 @@ export interface SqlDatabaseLike {
   /** Statements with no parameters and no rows — DDL, and the transaction verbs. */
   exec(sql: string): void
   close(): void
+}
+
+/** Async-only consumers (transcripts) can await native I/O without changing the replica port. */
+export interface AsyncSqlDatabaseLike {
+  prepare(sql: string): {
+    run(...params: SqlValue[]): Promise<unknown>
+    get(...params: SqlValue[]): Promise<unknown>
+    all(...params: SqlValue[]): Promise<unknown[]>
+  }
+  exec(sql: string): Promise<void>
+  close(): Promise<void>
+}
+
+export interface ExpoSqliteAsyncExecuteResultLike {
+  getAllAsync(): Promise<unknown[]>
+  getFirstAsync(): Promise<unknown>
+}
+
+export interface ExpoSqliteAsyncDatabaseLike {
+  prepareAsync(source: string): Promise<{
+    executeAsync(params: SqlValue[]): Promise<ExpoSqliteAsyncExecuteResultLike>
+    finalizeAsync(): Promise<void>
+  }>
+  execAsync(source: string): Promise<void>
+  closeAsync(): Promise<void>
+}
+
+/** Expo dispatches these SQL calls to its native module queue, including COMMIT/fsync. */
+export function fromAsyncExpoSqlite(db: ExpoSqliteAsyncDatabaseLike): AsyncSqlDatabaseLike {
+  const withStatement = <T>(
+    sql: string,
+    use: (result: ExpoSqliteAsyncExecuteResultLike) => Promise<T>,
+  ) => {
+    return async (...params: SqlValue[]): Promise<T> => {
+      const statement = await db.prepareAsync(sql)
+      try {
+        return await use(await statement.executeAsync(params))
+      } finally {
+        await statement.finalizeAsync()
+      }
+    }
+  }
+  return {
+    prepare: (sql) => ({
+      run: withStatement(sql, async (result) => {
+        await result.getAllAsync()
+      }),
+      get: withStatement(sql, async (result) => (await result.getFirstAsync()) ?? undefined),
+      all: withStatement(sql, (result) => result.getAllAsync()),
+    }),
+    exec: (sql) => db.execAsync(sql),
+    close: () => db.closeAsync(),
+  }
 }
 
 /**

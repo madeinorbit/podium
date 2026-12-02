@@ -1,3 +1,4 @@
+import { installSideStateGuard } from '@podium/client-graph/side-state-guard'
 import { configureDevelopmentChecks } from '@podium/mobx-helpers'
 import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
@@ -6,13 +7,13 @@ import { Platform, StyleSheet, useColorScheme } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { AgentOutcomeHaptics } from '../components/AgentOutcomeHaptics'
 import { KeyboardRoot } from '../components/KeyboardRoot'
-import { MessageNoticeBanner } from '../components/MessageNoticeBanner'
 import { PodiumLinkHost } from '../components/PodiumLinkHost'
 import { VisualViewportRoot } from '../components/VisualViewportRoot'
 import { ReducedMotionProvider } from '../hooks/ReducedMotionProvider'
 import { useReduceMotion } from '../hooks/useReduceMotion'
 import { installBlurOnNavigate } from '../lib/blur-on-navigate'
 import { startMobileLogging } from '../lib/logging'
+import { startupTiming } from '../lib/startup-timing'
 import { color } from '../theme/theme'
 import { AgentOnboardingGate } from './AgentOnboardingGate'
 import { AuthGate } from './AuthGate'
@@ -33,6 +34,8 @@ const PlatformStatusBar = StatusBar as ComponentType<{
 // Before the first navigation, not inside an effect: the web stack's keyboard
 // manager reaches for this on the very first page change [POD-402].
 configureDevelopmentChecks(process.env.NODE_ENV === 'development')
+// Development warns when a screen reads side state it cannot track (POD-7454).
+if (process.env.NODE_ENV === 'development') installSideStateGuard('warn')
 installBlurOnNavigate()
 
 // AT MODULE SCOPE, BEFORE REACT, and that is the whole point of the placement:
@@ -82,14 +85,15 @@ function ConnectedApp({ children }: { children: ReactNode }) {
         </LaunchReadyView>
         {/* Over every route, where the router and the store both exist: a
             message that did not arrive is said on whatever screen is up. */}
-        <MessageNoticeBanner />
       </MobileClientProvider>
     </AuthGate>
   )
 }
 
 function RootLayoutContent({ Navigation }: { Navigation: ComponentType<RootNavigationProps> }) {
+  startupTiming.mark('root.render')
   const fontsReady = useLaunchFontsReady()
+  if (fontsReady) startupTiming.mark('fonts.ready')
   const reduceMotion = useReduceMotion()
   const colorScheme = useColorScheme()
   return (

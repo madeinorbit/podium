@@ -18,6 +18,7 @@ import { dedupeSessions } from '../../../tests/worklist/diagnostics/reference-st
 import { buildCorpus } from '../../../tests/worklist/harness/src/fixture/corpus'
 import { expectPoolOutput } from '../../../tests/worklist/harness/src/oracle/pool-output'
 import { seedCacheFromCorpus } from '../../../tests/worklist/shared/src/scenarios'
+import { fullDevice } from './full-device-fixture'
 import { headerView } from './header-views'
 import { MissionScreen, missionRootId } from './mission-screen'
 import { requireLoaded, settled } from './mission-view'
@@ -91,7 +92,8 @@ function newDeck(screen: MissionScreen) {
     workingCount: screen.workingCount,
     waitingCount: screen.waitingCount,
     progress: screen.progress,
-    archivedCount: screen.archivedCount,
+    // The deck's own count: the screen shows it only once the archive opens (POD-7580).
+    archivedCount: requireLoaded(screen.deck.archivedCount),
     note: screen.note,
     presence: screen.presence,
     continuation: continuationFacts(screen.continuation),
@@ -103,7 +105,6 @@ function newDeck(screen: MissionScreen) {
     rootStatus: screen.rootStatus,
     rootLead: screen.rootLeadSessionId,
     rootDraft: screen.rootDraftVessel,
-    rootBrief: screen.rootAuthoredBrief,
     strips: rows.map((row) => ({
       key: row.key,
       title: row.title,
@@ -147,11 +148,13 @@ function corpusPool(scale: 1 | 4, cold = false) {
     ...rawSessions.map((row) => [`session:${row.sessionId}`, row] as const),
   ])
   const pool = cold
-    ? new MobxPool({ selectedIssueId: null, coarseNow: corpus.fixedNow }, undefined, {
-        load: (entity: string, id: string) => input.get(`${entity}:${id}`),
-        schedule: () => () => {},
-      })
-    : new MobxPool({ selectedIssueId: null, coarseNow: corpus.fixedNow })
+    ? fullDevice(
+        new MobxPool({ selectedIssueId: null, coarseNow: corpus.fixedNow }, undefined, {
+          load: (entity: string, id: string) => input.get(`${entity}:${id}`),
+          schedule: () => () => {},
+        }),
+      )
+    : fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: corpus.fixedNow }))
   const ui = observableFixtureKeys(memoryUi())
   attachPreferenceSource(pool, ui)
   pool.sources.view('test.missionPreferences', () => ui)
@@ -256,7 +259,7 @@ for (const { label, scale, cold } of cases)
             await settle(pool)
             same(answers, `${rootId} ${mode}`, current)
             compared++
-            if (screen.archivedCount > 0) archived++
+            if (requireLoaded(screen.deck.archivedCount) > 0) archived++
             // Folds: close every branch, open them all, then a mixed map that
             // also names the one-agent leaves the default rule folds.
             const foldable = screen.foldable.map((row) => row.id)

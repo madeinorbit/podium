@@ -5,7 +5,9 @@
  */
 
 import type { MachineModel } from '@podium/client-graph'
+import type { AgentSetupView } from '@podium/client-graph/agent-setup-view'
 import { observer } from '@podium/client-graph/react'
+import { Section } from '@/features/settings/sections/shared'
 import { SetupAgentsPanel } from './SetupAgentsPanel'
 import { useAgentSetupView } from './use-agent-setup-view'
 
@@ -15,13 +17,21 @@ export const MachineAgentSetup = observer(function MachineAgentSetup({
   machine: MachineModel
 }) {
   const view = useAgentSetupView({ machine, origin: 'settings' })
+  return <MachineAgentSetupSection view={view} />
+})
+
+/** The same settings section in the real page and the stubbed layout harness. */
+export const MachineAgentSetupSection = observer(function MachineAgentSetupSection({
+  view,
+}: {
+  view: AgentSetupView
+}) {
   return (
-    <section aria-label="Harnesses" className="mt-6">
-      <h3 className="text-sm font-medium">Harnesses</h3>
-      <p className="settings-prose mt-1 mb-3 max-w-prose">
-        The agents Podium can run on this machine. Open one for its versions, updates and sign-in.
-        This is the same panel as Set up agents in the harness menus.
-      </p>
+    <Section
+      title="Harnesses"
+      hint="The agents Podium can run on this machine. Open one for its versions, updates and sign-in."
+      list={false}
+    >
       {view.checking ? (
         <p className="settings-prose" role="status">
           Checking which agents {view.machineName} has…
@@ -29,6 +39,6 @@ export const MachineAgentSetup = observer(function MachineAgentSetup({
       ) : (
         <SetupAgentsPanel view={view} variant="embedded" />
       )}
-    </section>
+    </Section>
   )
 })

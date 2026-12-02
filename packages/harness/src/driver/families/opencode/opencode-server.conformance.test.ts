@@ -33,8 +33,8 @@
 
 import type { SessionId, TranscriptItem } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
+import { DriverRefusalError } from '../../errors.js'
 import type { RuntimeEvent } from '../../events.js'
-import { attachmentKindFor } from '../../turns.js'
 // `assertAttachHonoursOneControlLease` is the assertion, not a copy of it: the
 // refusal arm below is judged by the same corpus function the run judges its
 // endpoint arm with. Imported from the module rather than the `testing/` barrel
@@ -47,11 +47,11 @@ import {
   testSessionTerms,
 } from '../../testing/harness-context.js'
 import type { ConformanceControl, ConformanceTarget } from '../../testing/index.js'
-import { runConformance } from '../../testing/index.js'
+import { createMemoryDriverSlots, runConformance } from '../../testing/index.js'
+import { attachmentKindFor } from '../../turns.js'
 import type { EngineBindingRecords } from '../engine-supervision.js'
-import { DriverRefusalError } from '../../errors.js'
-import { partToItems } from './map.js'
 import { createOpencodeClient, type OpencodeClient } from './client.js'
+import { partToItems } from './map.js'
 import { SERVER_PERMITTED_FAILURES } from './permitted-failures.js'
 import {
   createOpencodeRuntime,
@@ -65,7 +65,6 @@ import {
   type FakeOpencodeSession,
   startFakeOpencodeServer,
 } from './test-support/fake-server.js'
-import { createMemoryDriverSlots } from '../../testing/index.js'
 
 /**
  * A server per session, started on demand and remembered.
@@ -105,6 +104,7 @@ interface WorldOptions {
 function makeWorld(options: WorldOptions = {}): {
   target: ConformanceTarget
   prompt(sessionId: SessionId): ReturnType<FakeOpencodeServer['lastPrompt']>
+  summaries(sessionId: SessionId): ReturnType<FakeOpencodeServer['summaries']>
   failTurn(sessionId: SessionId): void
   goBusy(sessionId: SessionId): void
   goIdle(sessionId: SessionId): void
@@ -307,13 +307,7 @@ function makeWorld(options: WorldOptions = {}): {
     const items: TranscriptItem[] = []
     for (const message of session.messages) {
       for (const part of message.parts) {
-        items.push(
-          ...partToItems(
-            opencodeSessionId,
-            message.info as never,
-            part as never,
-          ),
-        )
+        items.push(...partToItems(opencodeSessionId, message.info as never, part as never))
       }
     }
     return items
@@ -554,6 +548,7 @@ function makeWorld(options: WorldOptions = {}): {
   return {
     observed,
     prompt: (sessionId) => serverFor(sessionId).lastPrompt(opencodeIdFor(sessionId)),
+    summaries: (sessionId) => serverFor(sessionId).summaries(opencodeIdFor(sessionId)),
     goBusy: (sessionId) => serverFor(sessionId).goBusy(opencodeIdFor(sessionId)),
     goIdle: (sessionId) => serverFor(sessionId).goIdle(opencodeIdFor(sessionId)),
     failTurn: (sessionId) =>
@@ -1194,4 +1189,26 @@ runConformance(target.createDriver, {
    * weakness the family does not permit and by exhibiting one it did not claim.
    */
   exemptions: SERVER_PERMITTED_FAILURES,
+})
+
+describe('opencode compaction on request (POD-7657)', () => {
+  it("summarizes with the session's model, and refuses while a turn runs", async () => {
+    const world = makeWorld()
+    const { driver, control } = world.target.createDriver()
+    try {
+      const handle = await driver.create({
+        ...world.target.spec(),
+        model: { model: 'anthropic/claude-opus-4-1' },
+      })
+      await handle.send({ text: 'hello' }, { origin: 'human', delivery: 'when-ready' })
+      expect(await handle.compact?.()).toEqual({ reason: 'busy' })
+      await control.completeTurn(handle.binding.sessionId)
+      await vi.waitFor(async () => expect(await handle.compact?.()).toEqual({ ok: true }))
+      expect(world.summaries(handle.binding.sessionId)).toEqual([
+        { providerID: 'anthropic', modelID: 'claude-opus-4-1' },
+      ])
+    } finally {
+      world.target.reset()
+    }
+  })
 })

@@ -88,6 +88,7 @@ import {
   resolveSessionTarget,
   SESSION_NOT_FOUND,
   type SessionAccessDeps,
+  SessionGateRefusal,
   type SessionTargetRow,
 } from './session-access'
 import type { ExplicitWake } from './session-revival'
@@ -335,16 +336,7 @@ export class SessionCommandCtx {
    * as a repeat.
    */
   assertMachineUse(machineId: MachineId): void {
-    // No sentinel exemption here: `machine-access.ts` resolves the local
-    // sentinels to a SYNTHESIZED host row owned by the instance owner, so they
-    // go through the same rules as any other machine. An early return here
-    // would have been an exemption, and M4 is precisely the case where the host
-    // machine must NOT be ambient team compute.
-    const failure = checkMachineUse(this.principal, machineId, this.deps.ownership)
-    if (!failure) return
-    throw new Error(
-      machineAccessMessage(failure, machineId, this.deps.ownership.rowFor(machineId)?.name),
-    )
+    assertMachineUseFor(this.principal, machineId, this.deps.ownership)
   }
 
   /**
@@ -359,23 +351,86 @@ export class SessionCommandCtx {
     sessionId: SessionId,
     proc: string,
   ): Promise<(SessionTargetRow & { machineId?: MachineId }) | undefined> {
-    const resolved = await resolveSessionTarget(this.principal, sessionId, this.deps.access)
-    if (resolved.kind === 'absent') return undefined
-    if (resolved.kind === 'ambiguous') {
-      throw new Error(ambiguousSessionPrefixMessage(resolved.prefix, resolved.candidates))
-    }
-    await assertMayCommandSession(
-      this.principal,
-      resolved.session,
-      proc,
-      this.deps.access,
-      this.overrideScope,
-    )
-    const row = await this.sessions.sessionById(resolved.session.sessionId)
-    // Commanding an existing session is execution on the machine it lives on.
-    if (row?.machineId !== undefined) this.assertMachineUse(row.machineId)
-    return row ?? resolved.session
+    const gated = await commandSessionTarget(this.principal, sessionId, proc, {
+      access: this.deps.access,
+      ownership: this.deps.ownership,
+      sessionById: (id) => this.sessions.sessionById(id),
+      ...(this.overrideScope !== undefined ? { overrideScope: this.overrideScope } : {}),
+    })
+    return gated === undefined ? undefined : (gated.row ?? gated.target)
   }
+}
+
+/**
+ * Machine `use` for `principal` on `machineId`, or a throw naming the machine.
+ *
+ * No sentinel exemption here: `machine-access.ts` resolves the local sentinels
+ * to a SYNTHESIZED host row owned by the instance owner, so they go through the
+ * same rules as any other machine. An early return here would have been an
+ * exemption, and M4 is precisely the case where the host machine must NOT be
+ * ambient team compute.
+ */
+export function assertMachineUseFor(
+  principal: CommandPrincipal,
+  machineId: MachineId,
+  ownership: MachineOwnershipIndex,
+): void {
+  const failure = checkMachineUse(principal, machineId, ownership)
+  if (!failure) return
+  throw new SessionGateRefusal(
+    machineAccessMessage(failure, machineId, ownership.rowFor(machineId)?.name),
+  )
+}
+
+/** What {@link commandSessionTarget} reads through. */
+export interface SessionTargetGateDeps {
+  readonly access: SessionAccessDeps
+  readonly ownership: MachineOwnershipIndex
+  readonly sessionById: SessionCommandServices['sessionById']
+  readonly overrideScope?: boolean
+}
+
+/**
+ * THE GATE ON AN EXISTING SESSION TARGET: may `principal` command it?
+ *
+ * Resolve the id through the ONE shared helper, run both gates (the owner, then
+ * an agent's issue scope), then machine `use` on the session's host, and hand
+ * back the full row. `undefined` when the target is absent OR out of the
+ * principal's reach: one answer, so the gate is no existence oracle, and
+ * nothing is acted on before the owner check passes.
+ *
+ * An ambiguous prefix THROWS naming the candidates, so it can never read as
+ * "the session is gone". A refusal past the owner check (scope, machine use)
+ * throws naming its rule: the target is the caller's own, so there is nothing
+ * left to hide.
+ *
+ * The session commands use it through {@link SessionCommandCtx.target}, and
+ * `cloud.moveSession` directly (POD-7606), so both gate one way.
+ */
+export async function commandSessionTarget(
+  principal: CommandPrincipal,
+  sessionId: SessionId,
+  proc: string,
+  deps: SessionTargetGateDeps,
+): Promise<
+  | {
+      readonly target: SessionTargetRow
+      readonly row: Awaited<ReturnType<SessionCommandServices['sessionById']>>
+    }
+  | undefined
+> {
+  const resolved = await resolveSessionTarget(principal, sessionId, deps.access)
+  if (resolved.kind === 'absent') return undefined
+  if (resolved.kind === 'ambiguous') {
+    throw new SessionGateRefusal(
+      ambiguousSessionPrefixMessage(resolved.prefix, resolved.candidates),
+    )
+  }
+  await assertMayCommandSession(principal, resolved.session, proc, deps.access, deps.overrideScope)
+  const row = await deps.sessionById(resolved.session.sessionId)
+  // Commanding an existing session is execution on the machine it lives on.
+  if (row?.machineId !== undefined) assertMachineUseFor(principal, row.machineId, deps.ownership)
+  return { target: resolved.session, row }
 }
 
 // ---------------------------------------------------------------------------
@@ -639,7 +694,8 @@ function sendHandler(lifecycle: 'wait' | 'wake', proc: string) {
       // A relayed agent's absent target throws; an operator's dead-letters. Both
       // POD-379-pinned, and they differ because the TRANSPORTS differ — not because
       // the target resolution does.
-      if (ctx.principal.kind === 'agent') throw new Error(SESSION_NOT_FOUND)
+      if (ctx.principal.kind === 'agent')
+        throw new TRPCError({ code: 'NOT_FOUND', message: SESSION_NOT_FOUND })
       return { ...UNADDRESSABLE_SEND }
     }
     // NO REFUSAL FOR A MACHINE THAT IS `reconnecting` (POD-4775). The server
@@ -778,14 +834,21 @@ export async function createSessionNow(ctx: SessionCommandCtx, input: CreateInpu
   // A shell has no driver to hand files to, so it refuses them before any
   // claim or spawn, as a send to one does (POD-2148).
   if (attachments?.length && rest.agentKind === 'shell') {
-    throw new Error('this agent cannot accept file attachments')
+    throw new TRPCError({
+      code: 'BAD_REQUEST',
+      message: 'this agent cannot accept file attachments',
+    })
   }
   // Explicit placement is gated BEFORE the target is prepared, because
   // preparing may clone a repository onto the target machine — a side effect
   // a denied principal must never cause.
   if (rest.machineId !== undefined) ctx.assertMachineUse(rest.machineId)
   const ownership = createdOwnership(ctx.principal)
-  if (!ownership.owner) throw new Error('session creation requires an accountable human owner')
+  if (!ownership.owner)
+    throw new TRPCError({
+      code: 'PRECONDITION_FAILED',
+      message: 'session creation requires an accountable human owner',
+    })
   // THE NAMED CREDENTIAL, BEFORE ANYTHING IS PREPARED (credential management
   // §9): an id the owner cannot use creates no clone, no draft and no session.
   if (rest.credentialId) {
@@ -813,15 +876,23 @@ export async function createSessionNow(ctx: SessionCommandCtx, input: CreateInpu
   // resolve it from the same principal.
   try {
     if (draftArtifacts?.length) {
-      if (!createdDraftId) throw new Error('draft artifacts require a newly-created draft issue')
+      if (!createdDraftId)
+        throw new TRPCError({
+          code: 'BAD_REQUEST',
+          message: 'draft artifacts require a newly-created draft issue',
+        })
       await ctx.deps.attachDraftArtifacts(createdDraftId, draftArtifacts)
     }
     // The task's files join its issue before the session exists, so the
     // first prompt's row can be staged the moment it is forwarded (POD-2148).
     if (attachments?.length) {
-      if (!rest.initialPrompt?.trim()) throw new Error('file attachments need a first prompt')
+      if (!rest.initialPrompt?.trim())
+        throw new TRPCError({
+          code: 'BAD_REQUEST',
+          message: 'file attachments need a first prompt',
+        })
       const refusal = await claimHeldUploads(ctx, issueId, attachments)
-      if (refusal) throw new Error(refusal)
+      if (refusal) throw new TRPCError({ code: 'BAD_REQUEST', message: refusal })
     }
     return await ctx.sessions.createSession({
       ...rest,
@@ -864,7 +935,11 @@ export async function resumeSessionNow(
 ): Promise<{ sessionId: SessionId }> {
   if (input.machineId !== undefined) ctx.assertMachineUse(input.machineId)
   const ownership = createdOwnership(ctx.principal)
-  if (!ownership.owner) throw new Error('session resume requires an accountable human owner')
+  if (!ownership.owner)
+    throw new TRPCError({
+      code: 'PRECONDITION_FAILED',
+      message: 'session resume requires an accountable human owner',
+    })
   // A resume landing on an EXISTING row keeps that row's provenance; the stamp
   // here is the fresh-spawn fallback only.
   return await ctx.sessions.resumeSession({

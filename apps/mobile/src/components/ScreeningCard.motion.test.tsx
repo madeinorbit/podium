@@ -1,4 +1,11 @@
 import type { IssueWithBodies } from '@podium/client-core/replica'
+import type { MobxPool } from '@podium/client-graph/pool'
+import {
+  FULL_BODIES,
+  openEmptyDevice,
+  putIssueWithBodies,
+  refuseCollections,
+} from '@podium/client-graph/test-support/empty-device.test.fixture'
 import { asIssueId } from '@podium/model'
 import { act, render } from '@testing-library/react'
 import { observable, runInAction } from 'mobx'
@@ -6,6 +13,7 @@ import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const motion = vi.hoisted(() => ({
+  pool: null as MobxPool | null,
   reduceMotion: false,
   gesture: undefined as
     | {
@@ -20,10 +28,14 @@ const motion = vi.hoisted(() => ({
   timingExecutions: [] as { target: number; suppressed: boolean }[],
 }))
 
+vi.mock('../client/mobile-pool', () => ({ useMobilePool: () => motion.pool }))
+
 vi.mock('../hooks/useReduceMotion', () => ({ useReduceMotion: () => motion.reduceMotion }))
 const settings = vi.hoisted(() => ({ model: undefined as { codingHarness: string } | undefined }))
 // My coding default is my synced settings record (POD-6673).
-vi.mock('../client/my-preferences', () => ({ useMyCodingHarness: () => settings.model?.codingHarness }))
+vi.mock('../client/my-preferences', () => ({
+  useMyCodingHarness: () => settings.model?.codingHarness,
+}))
 vi.mock('expo-haptics', () => ({
   ImpactFeedbackStyle: { Medium: 'medium' },
   impactAsync: vi.fn(async () => {}),
@@ -104,13 +116,84 @@ vi.mock('./ui', () => ({ Pill: () => null }))
 
 const { ScreeningCard } = await import('./ScreeningCard')
 
+it.each([false, true])('proposal bodies on an empty phone, offline=%s', async (offline) => {
+  const device = await openEmptyDevice({
+    world: (server) => putIssueWithBodies(server, 'proposal', { stage: 'proposed' }),
+  })
+  motion.pool = device.pool
+  if (offline) device.offline()
+  const view = render(
+    <ScreeningCard
+      issue={device.pool.issueObject('proposal') as unknown as IssueWithBodies}
+      repoName="podium"
+      onSkip={() => {}}
+      onOpen={() => {}}
+    />,
+  )
+  try {
+    expect(view.queryByText('No summary was filed with this proposal.')).toBeNull()
+    expect(view.getAllByText(offline ? 'Not available offline' : 'Loading…')).toHaveLength(2)
+    await act(async () => {
+      if (offline) device.online()
+      await device.untilIdle()
+    })
+    expect(view.getByText(FULL_BODIES.description)).toBeTruthy()
+    expect(view.getByText(FULL_BODIES.brief)).toBeTruthy()
+  } finally {
+    view.unmount()
+    device.dispose()
+    motion.pool = null
+  }
+})
+
+it('refused proposal bodies show not available and do not retry', async () => {
+  const device = await openEmptyDevice({
+    world: (server) => {
+      putIssueWithBodies(server, 'proposal', { stage: 'proposed' })
+      refuseCollections(
+        server,
+        (instance) =>
+          instance.collection === 'issueDescription.ofIssue' ||
+          instance.collection === 'issueBrief.ofIssue',
+      )
+    },
+  })
+  motion.pool = device.pool
+  const card = (
+    <ScreeningCard
+      issue={device.pool.issueObject('proposal') as unknown as IssueWithBodies}
+      repoName="podium"
+      onSkip={() => {}}
+      onOpen={() => {}}
+    />
+  )
+  const view = render(card)
+  try {
+    await act(() => device.untilIdle())
+    expect(view.getByLabelText('Description: Not available')).toBeTruthy()
+    expect(view.getByLabelText('Brief: Not available')).toBeTruthy()
+    expect(view.queryByText('Loading…')).toBeNull()
+    expect(view.queryByText('No summary was filed with this proposal.')).toBeNull()
+    view.rerender(card)
+    await act(() => device.untilIdle())
+    for (const collection of ['issueDescription.ofIssue', 'issueBrief.ofIssue'])
+      expect(
+        device.requested().filter((instance) => instance.collection === collection),
+      ).toHaveLength(1)
+  } finally {
+    view.unmount()
+    device.dispose()
+    motion.pool = null
+  }
+})
+
 it('shows and follows the Settings harness for an auto proposal', () => {
   settings.model = observable({ codingHarness: 'codex' })
   const view = render(
     <ScreeningCard
       issue={{ ...issue, defaultAgent: 'auto' }}
       repoName="podium"
-      onDecide={vi.fn()}
+      onSkip={vi.fn()}
       onOpen={vi.fn()}
     />,
   )
@@ -163,9 +246,9 @@ describe('ScreeningCard motion', () => {
   })
 
   it('uses the live preference for snap-back policy and preserves the fade callback', () => {
-    const onDecide = vi.fn()
+    const onSkip = vi.fn()
     const card = () => (
-      <ScreeningCard issue={issue} repoName="podium" onDecide={onDecide} onOpen={vi.fn()} />
+      <ScreeningCard issue={issue} repoName="podium" onSkip={onSkip} onOpen={vi.fn()} />
     )
     const view = render(card())
 
@@ -191,7 +274,7 @@ describe('ScreeningCard motion', () => {
       { target: 0, suppressed: true },
     ])
     expect(motion.springs.mock.calls.map(([, config]) => config.velocity)).toEqual([20, 1])
-    expect(onDecide).not.toHaveBeenCalled()
+    expect(onSkip).not.toHaveBeenCalled()
 
     motion.springs.mockClear()
     motion.springExecutions.length = 0
@@ -208,20 +291,19 @@ describe('ScreeningCard motion', () => {
       reduceMotion: 'never',
     })
     expect(motion.timingExecutions).toEqual([{ target: 0, suppressed: false }])
-    expect(onDecide).toHaveBeenCalledOnce()
-    expect(onDecide).toHaveBeenCalledWith('accepted')
+    expect(onSkip).toHaveBeenCalledOnce()
+    expect(onSkip).toHaveBeenCalledWith()
   })
 
   it.each([
-    { distance: 120, releaseVelocity: -1_200, verdict: 'accepted' },
-    { distance: -120, releaseVelocity: 1_200, verdict: 'declined' },
-  ] as const)('clamps opposing exit velocity for a $verdict distance commit', ({
+    { distance: 120, releaseVelocity: -1_200, side: 'right' },
+    { distance: -120, releaseVelocity: 1_200, side: 'left' },
+  ] as const)('clamps opposing exit velocity and only skips for a $side distance swipe', ({
     distance,
     releaseVelocity,
-    verdict,
   }) => {
-    const onDecide = vi.fn()
-    render(<ScreeningCard issue={issue} repoName="podium" onDecide={onDecide} onOpen={vi.fn()} />)
+    const onSkip = vi.fn()
+    render(<ScreeningCard issue={issue} repoName="podium" onSkip={onSkip} onOpen={vi.fn()} />)
 
     act(() => {
       motion.gesture?.onActivate()
@@ -236,6 +318,8 @@ describe('ScreeningCard motion', () => {
     expect(motion.springs).toHaveBeenCalledTimes(2)
     const [, config] = motion.springs.mock.calls[1] ?? []
     expect(config).toMatchObject({ velocity: 0 })
-    expect(onDecide).toHaveBeenCalledWith(verdict)
+    // A swipe never starts or declines a proposal: it only moves on [POD-2527].
+    expect(onSkip).toHaveBeenCalledOnce()
+    expect(onSkip).toHaveBeenCalledWith()
   })
 })

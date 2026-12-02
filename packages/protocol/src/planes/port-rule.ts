@@ -104,6 +104,7 @@ export const HOST_EDGE_FRAMES = [
   'runtimeSnapshotRequest',
   'runtimeContextReadRequest',
   'runtimeContextReadCancel',
+  'runtimeCompactRequest',
   'runtimeHistoryRequest',
   'runtimeSnapshotResult',
   'runtimeContextReadResult',
@@ -119,6 +120,7 @@ export const HOST_EDGE_FRAMES = [
   'transcriptMirrorResult',
   'transcriptPathsRequest',
   'transcriptPathsResult',
+  'transcriptContextRequest',
 ] as const
 export type HostEdgeFrame = (typeof HOST_EDGE_FRAMES)[number]
 

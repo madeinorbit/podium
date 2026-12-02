@@ -14,6 +14,8 @@
 
 import { asMutationId, type MutationId } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CollectionServer, issue, WORLD_NOW } from '../conformance/collection-server'
+import { inMemoryInstantiation } from '../conformance/in-memory'
 import { type InMemoryOutbox, InMemoryReplicaStore } from './memory-store'
 import type { OptimisticOverlayPort, RetirementEvidence, RetirementIntent } from './overlay'
 import type { CacheOperation, KnownKindValidatorPort, SyncSpan } from './ports'
@@ -1581,8 +1583,9 @@ describe('the optimistic-overlay reducer seam', () => {
     )
     // The load's first chunk commits on its own (POD-7086); it cannot count as
     // part of the end of the load, which carries the frames and retirements.
+    // The other is the rescope's pending mark, durable until its load begins (POD-7552).
     expect(h.store.cache.readLoadingSince()).toBe(10)
-    expect(h.store.transactions - beforeRecovery).toBe(1)
+    expect(h.store.transactions - beforeRecovery).toBe(2)
     const beforeInstall = h.store.transactions
     channel.push(bootstrapChunk(10, [], true))
     await h.replica.settled()
@@ -2768,6 +2771,53 @@ describe('incremental range healing', () => {
   })
 })
 
+describe('a marker walk that does not finish (POD-7560)', () => {
+  it('goes back live over the current rows, its markers stale, and waits for its retry', async () => {
+    const server = new CollectionServer()
+    server.put('issueProjection', 'A1', issue('A1'))
+    const { cache } = (await inMemoryInstantiation.open()).viewFor('u-ada')
+    const waits: number[] = []
+    const replica = new Replica({
+      store: cache,
+      authority: server,
+      now: () => WORLD_NOW,
+      schedule: (_run, ms) => {
+        waits.push(ms)
+        return () => {}
+      },
+    })
+    live.push(replica)
+    const settle = async (): Promise<void> => {
+      for (let round = 0; round < 4; round += 1) {
+        await replica.settled()
+        await nextTask()
+      }
+    }
+    replica.connect()
+    await settle()
+    expect(replica.posture).toBe('live')
+    // A gap whose load never begins, then a heal whose marker walk cannot reach its route.
+    const failing = () =>
+      (async function* () {
+        yield* []
+        throw new Error('the server is restarting')
+      })()
+    const bootstrap = server.bootstrap.bind(server)
+    server.bootstrap = failing
+    replica.requestRebootstrap()
+    await settle()
+    expect(replica.posture).toBe('stale')
+    server.bootstrap = bootstrap
+    server.collections = failing
+    replica.connect()
+    await settle()
+    expect(replica.trace).toContain('D6-MARKERS-DEFERRED')
+    expect(replica.posture).toBe('live')
+    expect(waits).toEqual([1000])
+    expect(replica.stats().markerWalks).toBe(1)
+  })
+})
+
 describe('transition-table totality — the table must AGREE with the machine', () => {
   it('every row of the ADR transition table is driven by this suite', () => {
     const declared = REPLICA_TRANSITIONS.map((row) => row.id)
@@ -2853,5 +2903,45 @@ const CAUSES: Record<RebootstrapCause, true> = {
   'kind-shape': true,
   'cold-start': true,
   resume: true,
+  markers: true,
 }
 void CAUSES
+
+describe('recovery diagnostic details', () => {
+  it.each([
+    'feed-identity-mismatch',
+    'future-cursor',
+    'compacted-or-unknown',
+  ])('preserves the HTTP refusal reason %s', async (reason) => {
+    const h = harness()
+    await bootstrapped(h, 10, [])
+    h.replica.disconnect()
+    h.events.length = 0
+    h.authority.changesRangeQueue = [{ kind: 'bootstrap-required', reason }]
+    h.replica.connect()
+    await h.replica.settled()
+    expect(h.events.filter((e) => e.type === 'heal')).toMatchObject([
+      { cause: 'gap', reason: 'resume' },
+      { cause: reason === 'feed-identity-mismatch' ? 'epoch-mismatch' : 'compacted', reason },
+    ])
+  })
+
+  it('preserves socket refusals and the local backlog reason on the same recovery ladder', async () => {
+    const h = harness()
+    await bootstrapped(h, 10, [])
+    h.events.length = 0
+    await h.replica.receive({
+      kind: 'resync-required',
+      feedId: FEED_ID,
+      epoch: EPOCH,
+      reason: 'future-cursor',
+    })
+    await h.replica.settled()
+    h.replica.requestRebootstrap('backlog-bound')
+    await h.replica.settled()
+    expect(h.events.filter((e) => e.type === 'heal')).toMatchObject([
+      { cause: 'resync-required', reason: 'future-cursor' },
+      { cause: 'resync-required', reason: 'backlog-bound' },
+    ])
+  })
+})

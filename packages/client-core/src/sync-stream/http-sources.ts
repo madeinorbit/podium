@@ -2,6 +2,9 @@ import {
   CLIENT_TYPE_HEADER,
   type ClientType,
   type CollectionInstance,
+  packInstances,
+  SYNC_ACCESS_MOVED_HEADER,
+  SYNC_BOOTSTRAP_SINCE_PARAMS,
   SYNC_CONTENT_TYPE,
   SyncBootstrapRequired,
   type SyncMeta,
@@ -99,6 +102,7 @@ async function request(
     ...(deps.clientType === undefined ? {} : { [CLIENT_TYPE_HEADER]: deps.clientType }),
     ...(body === undefined ? {} : { 'content-type': 'application/json' }),
     ...extra,
+    ...attempt?.headers,
   }
   try {
     response = await port.fetch(deps.origin.replace(/\/$/, '') + path, {
@@ -197,13 +201,25 @@ export function bootstrapViewQuery(
   let query: string | undefined
   for (const request of view) {
     if (fitted.length >= BOOTSTRAP_VIEW_MAX_INSTANCES) break
-    const next = [...fitted, wireInstance(request)]
+    // A first download replaces what the device holds: it names no held rows.
+    const { rowsHeld: _held, ...instance } = wireInstance(request)
+    const next = [...fitted, instance]
     const candidate = new URLSearchParams({ view: JSON.stringify(next) }).toString()
     if (candidate.length > BOOTSTRAP_VIEW_MAX_QUERY_CHARS) break
     fitted.push(next[next.length - 1] as CollectionInstance)
     query = candidate
   }
   return query
+}
+
+/** POD-7552 — the cursor the device held before a full load, as the bootstrap's query. */
+export function bootstrapSinceQuery(since: Cursor | undefined): string | undefined {
+  if (since === undefined) return undefined
+  return new URLSearchParams({
+    [SYNC_BOOTSTRAP_SINCE_PARAMS.feedId]: since.feedId,
+    [SYNC_BOOTSTRAP_SINCE_PARAMS.epoch]: since.epoch,
+    [SYNC_BOOTSTRAP_SINCE_PARAMS.seq]: String(since.seq),
+  }).toString()
 }
 
 /** One fetch per attempt; the replica owns the bounded restart ladder. */
@@ -220,9 +236,12 @@ export class HttpBootstrapSource {
   async *bootstrap(
     signal?: AbortSignal,
     view?: readonly InstanceRequest[],
+    since?: Cursor,
   ): AsyncGenerator<BootstrapChunk> {
-    const query = bootstrapViewQuery(view)
-    const path = query === undefined ? '/sync/bootstrap' : `/sync/bootstrap?${query}`
+    const query = [bootstrapViewQuery(view), bootstrapSinceQuery(since)]
+      .filter((part) => part !== undefined)
+      .join('&')
+    const path = query === '' ? '/sync/bootstrap' : `/sync/bootstrap?${query}`
     yield* this.answer('bootstrap', path, signal, undefined)
   }
 
@@ -232,7 +251,8 @@ export class HttpBootstrapSource {
     signal?: AbortSignal,
   ): AsyncGenerator<BootstrapChunk> {
     yield* this.answer('collections', '/sync/collections', signal, {
-      instances: instances.map(wireInstance),
+      // POD-7602: the instances of one keyed collection go as one, answered by one statement.
+      instances: packInstances(instances.map(wireInstance)),
     })
   }
 
@@ -264,6 +284,13 @@ export class HttpBootstrapSource {
       }
       let meta: SyncMeta | undefined
       let policy: CachePolicy | undefined
+      // POD-7552: rides on the first chunk the Replica sees, as the policy does.
+      let accessMoved = response.headers.get(SYNC_ACCESS_MOVED_HEADER) === '1'
+      const firstOnly = (): { accessMoved?: true } => {
+        if (!accessMoved) return {}
+        accessMoved = false
+        return { accessMoved: true }
+      }
       for await (const record of records(
         response,
         this.deps,
@@ -279,18 +306,25 @@ export class HttpBootstrapSource {
         } else if (record.type === 'feedBootstrap') {
           const chunk = toBootstrapChunk(record, meta!.kindTokens)
           // The policy rides on the first chunk the Replica sees.
-          yield { ...chunk, last: false, ...(policy === undefined ? {} : { policy }) }
+          yield {
+            ...chunk,
+            last: false,
+            ...(policy === undefined ? {} : { policy }),
+            ...firstOnly(),
+          }
           policy = undefined
         } else if (record.type === 'feedStubs') {
           yield {
             ...toStubChunk(record, meta!.kindTokens),
             ...(policy === undefined ? {} : { policy }),
+            ...firstOnly(),
           }
           policy = undefined
         } else if (record.type === 'collectionComplete') {
           yield {
             ...toMarkerChunk(record, meta!.kindTokens),
             ...(policy === undefined ? {} : { policy }),
+            ...firstOnly(),
           }
           policy = undefined
         } else if (record.type === 'syncComplete' && meta) {
@@ -305,6 +339,7 @@ export class HttpBootstrapSource {
             last: true,
             kindTokens: meta.kindTokens,
             ...(policy === undefined ? {} : { policy }),
+            ...firstOnly(),
           }
         }
       }
@@ -328,6 +363,7 @@ function wireInstance(request: InstanceRequest): CollectionInstance {
     ...(request.after === undefined
       ? {}
       : { after: request.after as unknown as NonNullable<CollectionInstance['after']> }),
+    ...(request.rowsHeld === undefined ? {} : { rowsHeld: request.rowsHeld }),
   }
 }
 

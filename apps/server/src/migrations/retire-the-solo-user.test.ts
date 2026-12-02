@@ -641,7 +641,7 @@ describe('retire-the-solo-user: every reference moves, in one transaction', () =
         },
         () => 'unexpected-mint',
       ),
-      retention: { minAvailableSeq: () => bootRepo.minChangeSeq() },
+      retention: { minAvailableSeq: () => bootRepo.minAvailableSeq() },
       subscriptions: new SubscriptionRegistry(),
       diagnostics: () => [],
     })

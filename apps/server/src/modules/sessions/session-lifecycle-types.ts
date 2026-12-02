@@ -87,6 +87,40 @@ export interface SessionLifecycleDeps {
   bus: EventBus
   /** Lazy source-message re-authorization; resolved on every inbox drain. */
   authorizeQueuedMessage?(messageId: string): Promise<import('./inbox').InboxAuthorizationDecision>
+  /**
+   * A bound process's credential was refused when judged again (POD-7591):
+   * credential health flags and stops the session when the refusal withdraws
+   * its right, at once or at its next turn boundary by the refusal.
+   */
+  credentialAccessRefused?(
+    sessionId: SessionId,
+    credentialId: import('@podium/model').CredentialId,
+    refusal: import('@podium/model').AccessRefusal,
+  ): Promise<void>
+  /**
+   * Hold a session's input from the moment a reattach probe's refresh is
+   * refused, before its bind makes it live (POD-7591, review F3); release it
+   * when that refusal is dropped (a launch bind, a detach).
+   */
+  credentialHoldOnRefusal?(
+    sessionId: SessionId,
+    credentialId: import('@podium/model').CredentialId,
+    refusal: import('@podium/model').AccessRefusal,
+  ): void
+  /** Hold a session's input unconditionally while its credential is judged. */
+  credentialHold?(sessionId: SessionId, credentialId: import('@podium/model').CredentialId): void
+  credentialReleaseHold?(
+    sessionId: SessionId,
+    credentialId: import('@podium/model').CredentialId,
+  ): void
+  /**
+   * Whether the session takes no input now: its own credential was withdrawn
+   * and its stop has not run (POD-7591). The inbox keeps the rows queued.
+   */
+  credentialInputHeld?(
+    sessionId: SessionId,
+    credentialId: import('@podium/model').CredentialId | null,
+  ): boolean
   /** Dead-letter the durable source intent after a drain-time refusal or a
    *  daemon failure; `cause` names why when the daemon said (POD-4775). */
   rejectQueuedMessage?(
@@ -101,7 +135,7 @@ export interface SessionLifecycleDeps {
     /** The removal's own commit scope (POD-6602): the failures are its write. */
     scope: WriteScope,
     sessionIds: readonly SessionId[],
-    opts?: { endedIssueId?: IssueId },
+    opts?: { endedIssueId?: IssueId; notifyOwnersPrompt?: boolean },
   ): Promise<void>
   /** Store a spawn's task prompt as the parent session's message to the child
    *  (POD-4778); answers its id. */
@@ -264,7 +298,7 @@ export interface SessionLifecycleDeps {
    * management §8), `registry.daemonLinks.daemonLinkKind`. Absent: no daemon
    * reads as connected, so a vault credential is refused, never sent.
    */
-  daemonLinkKind?(machineId: MachineId): DaemonLinkKind | undefined
+  daemonLinkKind?(machineId: MachineId): Promise<DaemonLinkKind | undefined>
   /**
    * Issues the token a session on a type Podium renews runs on (the ChatGPT
    * plan keeper, epic Task 15). Absent: such a credential is refused.

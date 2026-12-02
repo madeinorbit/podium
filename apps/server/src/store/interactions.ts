@@ -56,6 +56,7 @@ import {
   preparedFamily,
   WORKSPACE,
 } from './executor/sync-drizzle'
+import { bareColumns, throughIndex } from './index-hints'
 
 /** One stored ask. The JSON columns are parsed on the way out, so callers get
  *  the wire shape and never a string. */
@@ -234,6 +235,27 @@ const openInteractionsOfIds = preparedFamily((db, t, size: number) =>
         ),
       ),
     )
+    .prepare(),
+)
+
+/** How many asks each of these sessions has open (POD-7431); a session with
+ *  none has no row. Through the open asks' partial index by name, keyed by
+ *  session: without it SQLite walks every open ask of the workspace. */
+const openCountsOfSessions = preparedFamily((db, t, size: number) =>
+  db
+    .select({
+      sessionId: bareColumns(t.pendingInteractions).sessionId,
+      open: sql<number>`count(*)`.mapWith(Number),
+    })
+    .from(throughIndex(db, t.pendingInteractions, 'idx_pending_interactions_fingerprint'))
+    .where(
+      inWorkspace(
+        t.pendingInteractions,
+        inListOf(t.pendingInteractions.sessionId, size, 'ids'),
+        sql`${t.pendingInteractions.status} = 'asked'`,
+      ),
+    )
+    .groupBy(t.pendingInteractions.sessionId)
     .prepare(),
 )
 
@@ -497,6 +519,22 @@ export class InteractionsRepository {
       ? await openInteractionsOfSession(this.db).all({ sessionId })
       : await openInteractions(this.db).all()
     return rows.map(toRow)
+  }
+
+  /** The open asks of each of these sessions, counted in SQL: one read per
+   *  500 sessions. A session with none is absent. */
+  async openCountsOf(sessionIds: readonly SessionId[]): Promise<Map<SessionId, number>> {
+    const unique = [...new Set(sessionIds)]
+    const out = new Map<SessionId, number>()
+    for (let at = 0; at < unique.length; at += 500) {
+      const chunk = unique.slice(at, at + 500)
+      const size = inListSize(chunk.length)
+      for (const row of await openCountsOfSessions(this.db, size).all(
+        inListValues(chunk, size, 'ids'),
+      ))
+        out.set(row.sessionId, row.open)
+    }
+    return out
   }
 
   /** The open asks among these ids, in no particular order: one read per

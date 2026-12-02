@@ -1830,7 +1830,6 @@ type Input_cloud_createAgent = {
         resumeRef?: string | undefined;
         sessionId: string;
     };
-    tenantId: string;
 };
 type Input_cloud_createMachine = {
     displayName: string;
@@ -1842,7 +1841,6 @@ type Input_cloud_createMachine = {
         ref?: string | undefined;
     };
     size: "large" | "medium" | "small";
-    tenantId: string;
 };
 type Input_cloud_moveSession = {
     hibernateLocal?: boolean | undefined;
@@ -1854,7 +1852,6 @@ type Input_cloud_moveSession = {
     };
     sessionId: string;
     size?: "large" | "medium" | "small" | undefined;
-    tenantId: string;
 };
 type Input_conversations_search = {
     after?: undefined | {
@@ -6013,7 +6010,10 @@ type Output_machines_applyUpdate = {
                 management?: undefined | {
                     homeVariable?: string | undefined;
                     installable: boolean;
+                    manualInstall?: string | undefined;
+                    manualInstallKind?: "command" | "url" | undefined;
                     reason?: string | undefined;
+                    reasonCode?: string | undefined;
                     updateNotice?: string | undefined;
                 };
                 missingPrerequisites?: undefined | {
@@ -6051,6 +6051,7 @@ type Output_machines_applyUpdate = {
                         detail: "none" | "on-demand";
                         summary: "explicit" | "passive" | "passive-and-explicit";
                     };
+                    compact?: boolean | undefined;
                 }>>;
             }> | undefined;
             homePath?: string | undefined;
@@ -6228,7 +6229,10 @@ type Output_machines_uninstall = {
                 management?: undefined | {
                     homeVariable?: string | undefined;
                     installable: boolean;
+                    manualInstall?: string | undefined;
+                    manualInstallKind?: "command" | "url" | undefined;
                     reason?: string | undefined;
+                    reasonCode?: string | undefined;
                     updateNotice?: string | undefined;
                 };
                 missingPrerequisites?: undefined | {
@@ -6266,6 +6270,7 @@ type Output_machines_uninstall = {
                         detail: "none" | "on-demand";
                         summary: "explicit" | "passive" | "passive-and-explicit";
                     };
+                    compact?: boolean | undefined;
                 }>>;
             }> | undefined;
             homePath?: string | undefined;
@@ -6853,15 +6858,25 @@ type Output_settings_telegramSetupPoll = ({
 }) | ({
     status: "expired";
 });
-type Output_setup_channel = {
+type Output_setup_channel = ({
+    channel: FleetUpdateChannel;
+    channelSource: "default" | "settings";
+    configured: FleetUpdateChannel;
+    desktopUpdateEndpoint?: undefined;
+    envForced: false;
+    scope: "workspace";
+    updateScope?: undefined;
+    updateScopeSource?: undefined;
+}) | ({
     channel: FleetUpdateChannel;
     channelSource: SettingSource;
     configured: FleetUpdateChannel;
     desktopUpdateEndpoint: string | undefined;
     envForced: boolean;
+    scope?: undefined;
     updateScope: UpdateScope;
     updateScopeSource: SettingSource;
-};
+});
 type Output_setup_complete = {
     agentExecutionLockout?: boolean | undefined;
     agentHome?: string | undefined;
@@ -6914,7 +6929,7 @@ type Output_setup_complete = {
     updateScope?: "all" | "fleet-only" | undefined;
     workspaceId?: string | undefined;
 };
-type Output_setup_info = {
+type Output_setup_info = ({
     allowedOrigins: string[];
     allowedOriginsSource: SettingSource;
     appUrl: null | string;
@@ -6925,13 +6940,21 @@ type Output_setup_info = {
     networkOption: "cloudflare-tunnel" | "manual" | "tailscale-funnel" | "tailscale-serve" | null;
     publicUrl: null | string;
     publicUrlSource: SettingSource;
+    scope?: undefined;
     serverUrl: null | string;
     stableLink: null | string;
     transcriptLake: TranscriptLakeMode;
     transcriptLakeSource: SettingSource;
     tunnelHealth?: TunnelHealth | null | undefined;
-};
-type Output_setup_provenance = {
+}) | ({
+    scope: "workspace";
+    transcriptLake: TranscriptLakeMode;
+    transcriptLakeSource: "default" | "settings";
+});
+type Output_setup_provenance = (Partial<Record<"agentHome" | "agentRelayPort" | "allowedOrigins" | "appUrl" | "connectBaseUrl" | "connectProbeKeys" | "hookPort" | "mode" | "port" | "publicUrl" | "updateFeed" | "updateFeedPolling" | "updateScope", never>> & Record<"authOpenMode" | "connectEnabled" | "telemetryCrash" | "telemetryInstallId" | "telemetrySince" | "telemetryUsage" | "transcriptLake" | "updateChannel", {
+    env?: never;
+    source: "default" | "settings";
+}>) | ({
     agentHome: {
         env?: string;
         source: SettingSource;
@@ -7016,10 +7039,14 @@ type Output_setup_provenance = {
         env?: string;
         source: SettingSource;
     };
-};
+});
 type Output_telemetry_preview = (null) | ({
     arch: "arm64" | "other" | "x64";
     features: Partial<Record<"issues", boolean>>;
+    githubStar?: undefined | {
+        clicked: Partial<Record<"finished_task" | "new_prompt", number>>;
+        shown: Partial<Record<"finished_task" | "new_prompt", number>>;
+    };
     installAge: "0d" | "1-7d" | "31-90d" | "8-30d" | "90d+";
     installId: string;
     machines: "1" | "2-5" | "20+" | "6-20";
@@ -9627,6 +9654,16 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 [k: string]: unknown;
             } & {});
             output: Output_telemetry_preview;
+            meta: unknown;
+        }>;
+        "recordGithubStar": TRPC.TRPCMutationProcedure<{
+            input: {
+                event: "clicked" | "shown";
+                surface: "finished_task" | "new_prompt";
+            };
+            output: {
+                ok: true;
+            };
             meta: unknown;
         }>;
         "resetId": TRPC.TRPCMutationProcedure<{

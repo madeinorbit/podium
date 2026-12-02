@@ -278,6 +278,15 @@ export function describeSyncRepositoryGolden(open: OpenSyncRepositoryFixture): v
       expect((await repo.changesInRange(0, 2, 10)).map((r) => r.seq)).toEqual([1, 2])
       expect((await repo.changesInRange(1, 3, 1)).map((r) => r.seq)).toEqual([2])
       expect(await repo.changesInRange(2, 2, 10)).toEqual([])
+      // POD-7585: the same range by name only, for a replay of the access moves.
+      expect(await repo.changeRefsInRange(0, 3, 2)).toEqual([
+        { seq: 1, entity: 'issueProjection', entityId: 'i1' },
+        { seq: 2, entity: 'issueProjection', entityId: 'i2' },
+      ])
+      expect(await repo.changeRefsInRange(2, 3, 10)).toEqual([
+        { seq: 3, entity: 'issueProjection', entityId: 'i3' },
+      ])
+      expect(await repo.changeRefsInRange(3, 3, 10)).toEqual([])
     })
 
     it('leaves NOTHING behind when a later chunk of one append fails', async () => {
@@ -419,6 +428,14 @@ export function describeSyncRepositoryGolden(open: OpenSyncRepositoryFixture): v
       await append(10, 1_000)
       expect(await repo.planChangePrune({ keepRows: 4, maxAgeMs: 10_000, now: 5_000 })).toEqual({
         thresholdSeq: 6,
+      })
+    })
+
+    it('never plans the head row, even when every row has aged out', async () => {
+      // POD-7593: an emptied log advertises floor head + 1, which clients refuse.
+      await append(3, 1_000)
+      expect(await repo.planChangePrune({ keepRows: 0, maxAgeMs: 1, now: 5_000 })).toEqual({
+        thresholdSeq: 2,
       })
     })
 
@@ -742,6 +759,81 @@ export function describeSyncRepositoryGolden(open: OpenSyncRepositoryFixture): v
     })
   })
 
+  describe('the access moves (POD-7552)', () => {
+    it('keeps the latest move of each human, in one statement per hundred humans', async () => {
+      expect(await repo.accessMovedAfter('u-1', 0)).toBe(false)
+      await repo.recordAccessMoves(new Map([['u-1', 7]]))
+      await repo.recordAccessMoves(
+        new Map([
+          ['u-1', 4],
+          ['u-2', 9],
+        ]),
+      )
+      expect(
+        // A migrated store also holds the row naming where recording started.
+        await stored(
+          "SELECT workspace_id, human_id, seq FROM sync_access_moves WHERE human_id <> '' ORDER BY human_id",
+        ),
+      ).toEqual([
+        { workspace_id: SUITE_WORKSPACE_ID, human_id: 'u-1', seq: 7 },
+        { workspace_id: SUITE_WORKSPACE_ID, human_id: 'u-2', seq: 9 },
+      ])
+      expect(await repo.accessMovedAfter('u-1', 6)).toBe(true)
+      expect(await repo.accessMovedAfter('u-1', 7)).toBe(false)
+      expect(await repo.accessMovedAfter('u-3', 0)).toBe(false)
+      const many = new Map(Array.from({ length: 150 }, (_, i) => [`m-${i}`, 20 + i] as const))
+      const statements = await fixture().record(() => repo.recordAccessMoves(many))
+      expect(statements.filter((text) => /sync_access_moves/i.test(text))).toHaveLength(2)
+      expect(await repo.accessMovedAfter('m-149', 168)).toBe(true)
+      await repo.recordAccessMoves(new Map())
+    })
+
+    it('answers a cursor below where recording started as moved: it cannot tell', async () => {
+      // What the migration writes, at a head of 5.
+      await fixture().seed("DELETE FROM sync_access_moves WHERE human_id = ''")
+      await fixture().seed(
+        `INSERT INTO sync_access_moves (workspace_id, human_id, seq) VALUES ('${SUITE_WORKSPACE_ID}', '', 5)`,
+      )
+      expect(await repo.accessMovedAfter('u-1', 4)).toBe(true)
+      expect(await repo.accessMovedAfter('u-1', 5)).toBe(false)
+      await repo.recordAccessMoves(new Map([['u-1', 8]]))
+      expect(await repo.accessMovedAfter('u-1', 7)).toBe(true)
+      expect(await repo.accessMovedAfter('u-1', 8)).toBe(false)
+    })
+
+    // POD-7585: the recorded-through mark, raised only by statements that write anyway.
+    it('keeps the recorded-through mark in the moves upsert, and never lowers it', async () => {
+      await fixture().seed("DELETE FROM sync_access_moves WHERE human_id = ''")
+      // Before any pass raised it, a replay starts where recording started.
+      expect(await repo.readRecordedThrough()).toBe(0)
+      await fixture().seed(
+        `INSERT INTO sync_access_moves (workspace_id, human_id, seq) VALUES ('${SUITE_WORKSPACE_ID}', '', 5)`,
+      )
+      expect(await repo.readRecordedThrough()).toBe(5)
+      const statements = await fixture().record(() =>
+        repo.recordAccessMoves(new Map([['u-1', 8]]), 9),
+      )
+      expect(statements.filter((text) => /sync_access_moves/i.test(text))).toHaveLength(1)
+      expect(await repo.readRecordedThrough()).toBe(9)
+      // The mark is not a human: nobody's access moved at it.
+      expect(await repo.accessMovedAfter('u-1', 8)).toBe(false)
+      await repo.recordAccessMoves(new Map(), 7)
+      expect(await repo.readRecordedThrough()).toBe(9)
+      await repo.recordAccessMoves(new Map(), 12)
+      expect(await repo.readRecordedThrough()).toBe(12)
+    })
+
+    it('raises where recording started, and the mark with it, when a tail cannot be replayed', async () => {
+      const statements = await fixture().record(() => repo.raiseRecordingStart(20))
+      expect(statements.filter((text) => /sync_access_moves/i.test(text))).toHaveLength(1)
+      expect(await repo.readRecordedThrough()).toBe(20)
+      expect(await repo.accessMovedAfter('u-1', 19)).toBe(true)
+      expect(await repo.accessMovedAfter('u-1', 20)).toBe(false)
+      await repo.raiseRecordingStart(3)
+      expect(await repo.accessMovedAfter('u-1', 19)).toBe(true)
+    })
+  })
+
   describe('the feed identity', () => {
     it('is null before it is minted, or the provisioned identity', async () => {
       const identity = await repo.readFeedIdentity()
@@ -855,18 +947,35 @@ export function describeTenantFeed(open: OpenSyncRepositoryFixture): void {
     expect(await b.readFeedState()).toEqual({ headSeq: first, floorSeq: 1 })
   })
 
+  it('keeps each workspace its own access moves (POD-7552)', async () => {
+    const a = await tenant('a'),
+      b = await tenant('b')
+    await b.recordAccessMoves(new Map([['u-1', 30]]))
+    expect(await a.accessMovedAfter('u-1', 0)).toBe(false)
+    await a.recordAccessMoves(new Map([['u-1', 2]]))
+    expect(await b.accessMovedAfter('u-1', 29)).toBe(true)
+    expect(await a.accessMovedAfter('u-1', 2)).toBe(false)
+    // POD-7585: and its own recorded-through mark.
+    await b.recordAccessMoves(new Map(), 40)
+    expect(await a.readRecordedThrough()).toBeLessThan(40)
+    expect(await b.readRecordedThrough()).toBe(40)
+  })
+
   it('prunes only its tenant, persists the empty floor and never reuses a committed number', async () => {
     const a = await tenant('a'),
       b = await tenant('b')
     await a.appendChanges(rows(4), 1)
     await b.appendChanges(rows(4), 100)
+    // Every row has aged out, and the plan still keeps the head row (POD-7593).
     const plan = await a.planChangePrune({ keepRows: 1, maxAgeMs: 10, now: 100 })
-    expect(plan.thresholdSeq).toBe(4)
+    expect(plan.thresholdSeq).toBe(3)
     expect(await a.pruneChangeBatch(plan, 2)).toBe(2)
     expect(await a.readFeedState()).toEqual({ headSeq: 4, floorSeq: 3 })
-    expect(await a.pruneChangeBatch(plan, 2)).toBe(2)
+    // A log emptied by an older planner: the floor is head + 1, in one read.
+    expect(await a.pruneChangeBatch({ thresholdSeq: 4 }, 2)).toBe(2)
     expect(await a.readFeedState()).toEqual({ headSeq: 4, floorSeq: 5 })
     expect(await a.minChangeSeq()).toBeNull()
+    expect(await a.minAvailableSeq()).toBe(5)
     expect(await (await tenant('a')).appendChanges(rows(1), 101)).toEqual([5])
     expect(await b.readFeedState()).toEqual({ headSeq: 4, floorSeq: 1 })
     expect(await b.changesSince(0)).toHaveLength(4)
@@ -955,8 +1064,8 @@ export function describeTenantFeed(open: OpenSyncRepositoryFixture): void {
     expect([...(await b.changesWithPrior([1, 2, 3, 4, 5])).keys()].sort()).toEqual([1, 2])
     // A prune in A leaves B's floor and rows alone.
     const plan = await a.planChangePrune({ keepRows: 0, maxAgeMs: 0, now: 100 })
-    expect(await a.pruneChangeBatch(plan, 10)).toBe(5)
-    expect(await a.readFeedState()).toEqual({ headSeq: 5, floorSeq: 6 })
+    expect(await a.pruneChangeBatch(plan, 10)).toBe(4)
+    expect(await a.readFeedState()).toEqual({ headSeq: 5, floorSeq: 5 })
     expect(await b.readFeedState()).toEqual(bBefore)
     expect(await b.changesSince(0)).toEqual(bChanges)
   })

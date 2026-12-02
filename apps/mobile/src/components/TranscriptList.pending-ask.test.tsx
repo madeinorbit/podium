@@ -10,7 +10,31 @@
 import type { TranscriptItem } from '@podium/model'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { act, type ComponentType, Suspense, startTransition, useState } from 'react'
+import type { TextInputProps } from 'react-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+const findInput = vi.hoisted(() => ({
+  platform: 'web' as 'web' | 'ios' | 'android',
+  props: undefined as TextInputProps | undefined,
+}))
+vi.mock('react-native', async (original) => {
+  const rn = await original<typeof import('react-native')>()
+  const { forwardRef } = await import('react')
+  return {
+    ...rn,
+    Platform: {
+      ...rn.Platform,
+      get OS() {
+        return findInput.platform
+      },
+    },
+    TextInput: forwardRef<import('react-native').TextInput, TextInputProps>((props, ref) => {
+      if (props.accessibilityLabel === 'Find in transcript') findInput.props = props
+      const { podiumLiteralPunctuation: _literal, ...webProps } = props
+      return <rn.TextInput {...webProps} ref={ref} />
+    }),
+  }
+})
 
 const markdownRenders = vi.hoisted(() => new Map<string, number>())
 const transcriptBuilds = vi.hoisted(() => vi.fn())
@@ -26,6 +50,8 @@ const searchWork = vi.hoisted(() => ({
 
 afterEach(() => {
   cleanup()
+  findInput.platform = 'web'
+  findInput.props = undefined
   markdownRenders.clear()
   transcriptBuilds.mockClear()
   viewportData.length = 0
@@ -61,6 +87,7 @@ vi.mock('./TranscriptViewport', async (importOriginal) => {
   return { ...actual, TranscriptViewport: CapturingViewport }
 })
 vi.mock('./RichMarkdown', () => ({
+  RichMarkdownInline: ({ text }: { text: string }) => <>{text}</>,
   RichMarkdown: ({ text }: { text: string }) => {
     markdownRenders.set(text, (markdownRenders.get(text) ?? 0) + 1)
     return <span>{text}</span>
@@ -124,6 +151,10 @@ vi.mock('../lib/transcript-feed', async (importOriginal) => {
     },
   }
 })
+vi.mock('@podium/client-core/react', async (original) => ({
+  ...(await original<object>()),
+  useMailBody: () => ({ status: 'ready', body: 'Fetched pointer body' }),
+}))
 vi.mock('../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }))
 vi.mock('../client/hooks', () => ({
   useUiState: () => ({ get: () => null, set: () => {}, subscribe: () => () => {} }),
@@ -170,6 +201,73 @@ const fromState = (): TranscriptItem => {
 }
 
 describe('TranscriptList pendingAsk', () => {
+  it.each([
+    'ios',
+    'android',
+    'web',
+  ] as const)('opts only iOS transcript Find into literal native punctuation (%s)', (platform) => {
+    findInput.platform = platform
+    render(
+      <TranscriptList
+        items={[]}
+        live={false}
+        transcriptQuestion={null}
+        onAnswer={async () => {}}
+      />,
+    ).rerender(
+      <TranscriptList
+        items={[]}
+        live={false}
+        transcriptQuestion={null}
+        onAnswer={async () => {}}
+        findRequest={1}
+      />,
+    )
+    expect(findInput.props?.podiumLiteralPunctuation).toBe(platform === 'ios' ? true : undefined)
+    expect(findInput.props?.smartInsertDelete).toBe(platform === 'ios' ? false : undefined)
+    expect(findInput.props?.keyboardType).toBeUndefined()
+  })
+
+  const punctuationQueries = [
+    '"did the login"',
+    "'did the login'",
+    'work--all',
+    'work---all',
+    '„did the login“',
+    '‘did the login’',
+    'work–all',
+    'work—all',
+    'Grüße 東京 e\u0301',
+  ]
+  it.each(
+    punctuationQueries,
+  )('keeps entered punctuation and Unicode distinct while navigating matches: %s', (query) => {
+    const props = {
+      items: punctuationQueries.flatMap((text, index) => [
+        { id: `punctuation:${index}:user`, role: 'user' as const, text },
+        { id: `punctuation:${index}:assistant`, role: 'assistant' as const, text },
+      ]),
+      live: false,
+      transcriptQuestion: null,
+      onAnswer: async () => {},
+    }
+    const view = render(<TranscriptList {...props} />)
+    view.rerender(<TranscriptList {...props} findRequest={1} />)
+    const input = screen.getByLabelText('Find in transcript') as HTMLInputElement
+    fireEvent.change(input, { target: { value: query } })
+    expect(input.value).toBe(query)
+    expect(screen.getByText('1/2')).toBeTruthy()
+    fireEvent.click(screen.getByLabelText('Next match'))
+    expect(screen.getByText('2/2')).toBeTruthy()
+    fireEvent.click(screen.getByLabelText('Previous match'))
+    expect(screen.getByText('1/2')).toBeTruthy()
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 })
+    expect(screen.getByText('2/2')).toBeTruthy()
+    fireEvent.click(screen.getByLabelText('Next match'))
+    expect(screen.getByText('1/2')).toBeTruthy()
+    expect(input.value).toBe(query)
+  })
+
   it('renders and answers the source-owned raw question', async () => {
     const question = fromState()
     const onAnswer = vi.fn(async () => {})
@@ -209,7 +307,9 @@ describe('TranscriptList pendingAsk', () => {
           onAnswer={onAnswer}
         />,
       )
-      expect(screen.getByText('▋').parentElement?.textContent).toContain('Latest answer')
+      expect(screen.getByText('▋').closest('[data-row-key]')?.textContent).toContain(
+        'Latest answer',
+      )
       expect(tailWork.rowIterations).toBe(0)
       rerender(
         <TranscriptList
@@ -227,6 +327,45 @@ describe('TranscriptList pendingAsk', () => {
     }
     expect(samples[1]).toEqual({ ...samples[0], scale: 4 })
     console.log('[actual phone assistant tail work1x4x]', JSON.stringify(samples))
+  })
+
+  it.each([
+    'did the login',
+    'login',
+    'git status --short',
+    'POD-7635',
+    '"did the login"',
+    'größer 東京 e\u0301',
+  ])('keeps the Find query %j literal and navigates its matches', (query) => {
+    const items: TranscriptItem[] = [
+      { id: 'first', role: 'user', text: `First: ${query}` },
+      { id: 'second', role: 'assistant', text: `Second: ${query}` },
+    ]
+    const props = { transcriptQuestion: null, items, live: false, onAnswer: async () => {} }
+    const view = render(<TranscriptList {...props} />)
+    view.rerender(<TranscriptList {...props} findRequest={1} />)
+    const input = screen.getByLabelText('Find in transcript') as HTMLInputElement
+    expect(input.getAttribute('autocapitalize')).toBe('none')
+    expect(input.getAttribute('autocorrect')).toBe('off')
+    const previous = screen.getByLabelText('Previous match')
+    const next = screen.getByLabelText('Next match')
+    expect(previous.getAttribute('aria-disabled')).toBe('true')
+    expect(next.getAttribute('aria-disabled')).toBe('true')
+
+    for (let length = 1; length <= query.length; length++) {
+      fireEvent.change(input, { target: { value: query.slice(0, length) } })
+    }
+    expect(input.value).toBe(query)
+    expect(screen.getByText('1/2')).toBeTruthy()
+    expect(previous.getAttribute('aria-disabled')).not.toBe('true')
+    expect(next.getAttribute('aria-disabled')).not.toBe('true')
+    fireEvent.click(next)
+    expect(screen.getByText('2/2')).toBeTruthy()
+    fireEvent.click(previous)
+    expect(screen.getByText('1/2')).toBeTruthy()
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 })
+    expect(screen.getByText('2/2')).toBeTruthy()
+    expect(input.value).toBe(query)
   })
 
   it('does no closed Find work and moves between matches without rereading history at 1x/4x', () => {
@@ -514,44 +653,14 @@ describe('TranscriptList pendingAsk', () => {
   })
 })
 
-it('discloses the retained Bash input and its capture state inside a work run', () => {
-  const command = 'echo "$HOME" && printf "%s" 42'
-  const { container } = render(
-    <TranscriptList
-      transcriptQuestion={null}
-      live={false}
-      onAnswer={async () => {}}
-      items={[
-        {
-          id: 'bash-row',
-          role: 'tool',
-          text: '',
-          toolName: 'Bash',
-          toolTitle: 'Check home',
-          toolInput: command,
-          toolExecution: {
-            kind: 'commands',
-            inputs: [{ kind: 'command', toolName: 'Bash', text: command, capture: 'complete' }],
-            status: 'running',
-          },
-        },
-      ]}
-    />,
-  )
-  fireEvent.click(screen.getByLabelText(/^Expand work run:/))
-  expect(screen.queryByLabelText('Copy retained input')).toBeNull()
-  fireEvent.click(screen.getByLabelText(`Expand ${command}`))
-  expect(screen.getByLabelText('Copy retained input').parentElement?.textContent).toContain(command)
-  expect(screen.queryByText('The record may contain only an input preview.')).toBeNull()
-  expect(container.textContent).toContain(
-    'The transcript does not establish whether output was returned.',
-  )
-})
+// Upstream also pinned its unified command-execution disclosure here
+// (954b4c6b2a, "Expand <command>" / "Copy retained input"). The phone keeps
+// dev/tf's Murmur transcript rows, which draw tool runs their own way.
 
 // POD-2143: an oversized mail reaches the agent as a one-line inbox pointer
 // with no body. The phone shows it as an envelope that says where the body
 // went — never an empty card, never the person's own bubble.
-it('renders an inbox pointer as an envelope that says where its body went', () => {
+it('renders an inbox pointer as a note whose opened well loads the body', () => {
   render(
     <TranscriptList
       transcriptQuestion={null}
@@ -570,9 +679,9 @@ it('renders an inbox pointer as an envelope that says where its body went', () =
       ]}
     />,
   )
-  expect(screen.getByText('Internal')).toBeTruthy()
-  expect(screen.getByText(/Delivered via the inbox/)).toBeTruthy()
-  expect(screen.getByText(/podium mail show msg_big/)).toBeTruthy()
+  // The preview stays quiet; disclosure mounts the shared body reader.
+  fireEvent.click(screen.getByLabelText(/^Open note from POD-2128/))
+  expect(screen.getByText('Fetched pointer body')).toBeTruthy()
   expect(screen.queryByText(/podium issue mail inbox/)).toBeNull()
 })
 
@@ -601,7 +710,7 @@ describe('TranscriptList pending delivery captions', () => {
     expect(screen.queryByText('sending…')).toBeNull()
   })
 
-  it('offers "Send again" and Dismiss on a message the server says did not arrive', () => {
+  it('offers an inline failure mark and restores a server failure to the composer', () => {
     const onSendAgainPending = vi.fn()
     const onRetryPending = vi.fn()
     render(
@@ -616,12 +725,44 @@ describe('TranscriptList pending delivery captions', () => {
         pendingTurns={[turn({ failed: 'not delivered · session torn down', notice: 'failed' })]}
       />,
     )
-    expect(screen.getByText('not delivered')).toBeTruthy()
+    expect(screen.getByLabelText('Message not delivered')).toBeTruthy()
     expect(screen.queryByText('Try again')).toBeNull()
-    fireEvent.click(screen.getByLabelText('Send again'))
+    fireEvent.click(screen.getByRole('button', { name: 'Not Delivered — Tap to retry' }))
     expect(onSendAgainPending).toHaveBeenCalledTimes(1)
     expect(onRetryPending).not.toHaveBeenCalled()
     expect(screen.getByLabelText('Dismiss')).toBeTruthy()
+  })
+
+  it('retries a local failure through the existing retry handler and keeps refused sends disabled', () => {
+    const retry = vi.fn(),
+      sendAgain = vi.fn()
+    const view = render(
+      <TranscriptList
+        transcriptQuestion={null}
+        items={[]}
+        live
+        onAnswer={async () => {}}
+        onRetryPending={retry}
+        onSendAgainPending={sendAgain}
+        pendingTurns={[turn({ failed: 'Offline' })]}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Not Delivered — Tap to retry' }))
+    expect(retry).toHaveBeenCalledWith(expect.objectContaining({ id: 'msg_1' }))
+    expect(sendAgain).not.toHaveBeenCalled()
+    view.rerender(
+      <TranscriptList
+        transcriptQuestion={null}
+        items={[]}
+        live
+        onAnswer={async () => {}}
+        onRetryPending={retry}
+        onSendAgainPending={sendAgain}
+        pendingTurns={[turn({ failed: 'Refused', retryable: false })]}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: /Tap to retry/ })).toBeNull()
+    expect(screen.getByText('Not Delivered')).toBeTruthy()
   })
 
   it('says an unknown message may already have arrived before offering it again', () => {
@@ -635,8 +776,13 @@ describe('TranscriptList pending delivery captions', () => {
         pendingTurns={[turn({ delivery: 'unknown', notice: 'unknown' })]}
       />,
     )
-    expect(screen.getByText('not confirmed — it may or may not have arrived')).toBeTruthy()
-    expect(screen.getByLabelText('Send again — it may already have arrived')).toBeTruthy()
+    expect(
+      screen.getByText('It may already have arrived. Tap to review before sending again.'),
+    ).toBeTruthy()
+    expect(
+      screen.getByRole('button', { name: 'Not Confirmed — Tap to review before sending again' }),
+    ).toBeTruthy()
+    expect(screen.queryByText('Not Delivered — Tap to retry')).toBeNull()
   })
 })
 
@@ -802,6 +948,10 @@ it('discloses note members of a mixed stretch on the phone', () => {
   )
   expect(screen.queryByText(/needle in the note/)).toBeNull()
   fireEvent.click(screen.getByLabelText(/^Expand work run:/))
+  expect(screen.queryByText(/needle in the note/)).toBeNull()
+  fireEvent.click(screen.getByLabelText(/^Open note from system:steward|^Open note from steward/))
   expect(screen.getByText(/needle in the note/)).toBeTruthy()
-  expect(screen.getByText('Internal')).toBeTruthy()
+  expect(
+    screen.getByLabelText(/^Close note from system:steward|^Close note from steward/),
+  ).toBeTruthy()
 })

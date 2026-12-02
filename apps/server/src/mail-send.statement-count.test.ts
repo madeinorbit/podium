@@ -21,16 +21,19 @@ import { SuperagentService } from './modules/superagent'
 import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import { OPERATOR } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
-import { expectConstantRoundTrips } from './test-support/round-trip-count'
+import { testStoreEngine } from './test-support/pg-test-database'
+import { countRoundTrips, expectConstantRoundTrips } from './test-support/round-trip-count'
 import {
   describeGrowth,
   expectArmed,
   expectConstantStatements,
   measureAtSizes,
+  pinnedCountFor,
   quietShipping,
   type StatementPin,
   type StatementTally,
@@ -50,6 +53,7 @@ interface Fixture {
   superagent: SuperagentService
   call: ReturnType<typeof appRouter.createCaller>
   replies: Map<string, (reply: RelayResult) => void>
+  finishActivityTicks(): Promise<void>
 }
 
 async function settle(reg: SessionRegistry): Promise<void> {
@@ -68,6 +72,20 @@ async function settle(reg: SessionRegistry): Promise<void> {
 async function fixture(size: number, issueMail = true): Promise<Fixture> {
   const store = await openTestStore(':memory:')
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+  // Retain each timer's complete flush so a counted window cannot end halfway
+  // through its scan/write/commit footprint, or inherit one started during setup.
+  const activityTicks = new Set<Promise<void>>()
+  const flushActivity = reg.modules.sessions.flushActivity.bind(reg.modules.sessions)
+  vi.spyOn(reg.modules.sessions, 'flushActivity').mockImplementation(() => {
+    const tick = flushActivity().finally(() => {
+      activityTicks.delete(tick)
+    })
+    activityTicks.add(tick)
+    return tick
+  })
+  const finishActivityTicks = async () => {
+    while (activityTicks.size > 0) await Promise.all(activityTicks)
+  }
   const replies = new Map<string, (reply: RelayResult) => void>()
   await attachHostDaemon(
     reg,
@@ -114,7 +132,7 @@ async function fixture(size: number, issueMail = true): Promise<Fixture> {
     repos,
     superagent,
     capability: OPERATOR,
-    principal: userCommandPrincipal(firstAdminMemberId(), 'admin'),
+    principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin'),
   })
   for (let i = 0; i < size + CONFIRMED_PER_SESSION; i++) {
     await call.messages.send({ to: target, body: `earlier ${i}` })
@@ -127,7 +145,18 @@ async function fixture(size: number, issueMail = true): Promise<Fixture> {
     await settle(reg)
     if (((await store.sync.queuedMessageCounts([target])).get(target) ?? 0) === 0) break
   }
-  return { store, reg, issueId: issue.id, sender, target, others, superagent, call, replies }
+  return {
+    store,
+    reg,
+    issueId: issue.id,
+    sender,
+    target,
+    others,
+    superagent,
+    call,
+    replies,
+    finishActivityTicks,
+  }
 }
 
 let relayed = 0
@@ -188,7 +217,11 @@ const plantPerSession = (f: Fixture): (() => void) => {
   return () => spy.mockRestore()
 }
 
-describe('mail send: pinned statement counts at 5 and 200 (held issue mail: 5 and 150)', () => {
+// These are work budgets, not latency budgets: each case also builds hundreds of
+// sessions and messages before counting. That setup takes 15–22 seconds on a shared
+// SQLite VM; retain the PG lane's 90-second allowance and give SQLite 60 seconds.
+const fixtureTimeout = testStoreEngine() === 'pg' ? 90_000 : 60_000
+describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () => {
   // A send to a session on an issue also queues a delivery pass for the
   // issue's held mail. These pins hold that mail out (the earlier mail went to
   // the session); the "holds mail" pins below count it in.
@@ -198,6 +231,15 @@ describe('mail send: pinned statement counts at 5 and 200 (held issue mail: 5 an
     async (f) => await f.call.messages.send({ to: f.target, body: 'counted' }),
     sessionMailOnly,
   )
+  // Postgres yields between commits, so these sends have more publication/eligibility
+  // passes than SQLite: each reads the live retention floor and changed message/target
+  // records; a held-mail pass also rechecks its sender and issue. The query breakdowns
+  // are constant at both fixture sizes. These are reads of current committed facts,
+  // not repeated lookups inside a per-message loop.
+  const pgPublicationReason =
+    'Postgres separates post-commit publication and held-mail eligibility into more passes; each reads its live retention floor, message/target records and authorization facts.'
+  // POD-7597 (bd9965a2a4): an in-process session read no longer asks first whether the instance has an active admin, so the default principal's account read is gone: 93 -> 92 (pg 98 -> 97).
+  const trpcSessionStatements = { sqlite: 92, pg: 97, reason: pgPublicationReason }
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
   // operation, and so are its settings (`meta`, `user_preferences`). tRPC to a session
@@ -226,13 +268,28 @@ describe('mail send: pinned statement counts at 5 and 200 (held issue mail: 5 an
   // check and for the handler) 53 -> 66, 61 -> 74, 19 -> 26; mailSend 25 -> 26.
   // POD-6864: re-measured on integrate/6253-sync-log 964ad37114 at both
   // sizes: to a session 119 -> 118, its issue holding mail 126 -> 125.
+  // Feature policy now reads this workspace's settings rather than a boot snapshot.
+  // DeliveredMessageWatch checks the Concertmaster flag after a session delivery
+  // commits, even when it is off. That required live read adds one statement and
+  // one round trip to each session send; issue-only sends do not deliver a session.
   it('over tRPC, to a running session', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): tRPC messages.send to a session 118 -> 92.
-    await expectConstantStatements(trpcToSession, 92)
+    const counts = await expectConstantStatements(trpcToSession, trpcSessionStatements)
+    for (const tally of [counts.small, counts.large]) {
+      expect(
+        [...tally.byQuery]
+          .filter(([key]) => /from "workspace_meta"/.test(key))
+          .reduce((n, [, count]) => n + count, 0),
+      ).toBe(1)
+      // A shell send never starts native-login propagation.
+      expect([...tally.byQuery.keys()].some((key) => /from "native_login_opt_ins"/.test(key))).toBe(
+        false,
+      )
+    }
   })
 
   it('tRPC pin is armed', async () => {
-    await expectArmed(trpcToSession, 92, plantPerSession)
+    await expectArmed(trpcToSession, trpcSessionStatements, plantPerSession)
   })
 
   // ROUND TRIPS ON HOSTED POSTGRES [POD-6992, POD-6958 design 2.11]: the driver calls that
@@ -240,8 +297,12 @@ describe('mail send: pinned statement counts at 5 and 200 (held issue mail: 5 an
   // statement or with the workspace lock, one per statement, one per COMMIT). About 2.6 ms
   // each on hosted Postgres; docs/measurements/pod-6958-hosted-round-trips.md.
   it('over tRPC, to a running session: round trips', async () => {
-    await expectConstantRoundTrips(trpcToSession, 134)
-  }, 60_000)
+    await expectConstantRoundTrips(
+      trpcToSession,
+      // POD-7597 (bd9965a2a4): no active-admin read on a session read: 135 -> 134 (pg 140 -> 139).
+      pinnedCountFor({ sqlite: 134, pg: 139, reason: pgPublicationReason }, testStoreEngine()),
+    )
+  })
 
   // The pass attempts every held message, and each attempt read the issue's
   // members and its sender's machine ownership on its own: 100 statements
@@ -268,7 +329,9 @@ describe('mail send: pinned statement counts at 5 and 200 (held issue mail: 5 an
         async (f) => await f.call.messages.send({ to: f.target, body: 'counted' }),
       ),
       // POD-6920: derived change capture (no build before the write; one drain after it): 125 -> 99.
-      99,
+      // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read,
+      // once per operation (the send and its delivery passes): 100 -> 98 (pg 111 -> 108).
+      { sqlite: 98, pg: 108, reason: pgPublicationReason },
     )
   })
 
@@ -279,7 +342,12 @@ describe('mail send: pinned statement counts at 5 and 200 (held issue mail: 5 an
         async (f) => await relay(f, 'send', { to: f.target, body: 'counted' }),
       ),
       // POD-6920: derived change capture (no build before the write; one drain after it): 117 -> 91.
-      91,
+      // POD-7558: unchanged. The relayed sender's human is checked for
+      // membership (+1), and queued input resolves through the session
+      // service's principalFor, which reads no session view (-1).
+      // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read,
+      // once per operation: 92 -> 90 (pg 100 -> 97).
+      { sqlite: 90, pg: 97, reason: pgPublicationReason },
     )
   })
 
@@ -323,7 +391,8 @@ describe('mail send: pinned statement counts at 5 and 200 (held issue mail: 5 an
         async (f) => await f.call.messages.send({ to: f.issueId, body: 'counted' }),
       ),
       // POD-6920: derived change capture (no build before the write; one drain after it): 17 -> 20.
-      20,
+      // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 20 -> 19.
+      19,
     )
   })
 
@@ -332,19 +401,85 @@ describe('mail send: pinned statement counts at 5 and 200 (held issue mail: 5 an
     async (f) => await relay(f, 'send', { to: f.target, body: 'counted' }),
     sessionMailOnly,
   )
+  // POD-7558: unchanged; the member read (+1) is offset by queued input resolving
+  // through principalFor instead of the session view (-1).
+  // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 85 -> 84 (pg 87 -> 86).
+  const relaySessionStatements = { sqlite: 84, pg: 86, reason: pgPublicationReason }
 
   it('through the agent relay, to a running session', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): relayed messages.send to a session 110 -> 84.
-    await expectConstantStatements(relayToSession, 84)
+    await expectConstantStatements(relayToSession, relaySessionStatements)
   })
 
   it('relay pin is armed', async () => {
-    await expectArmed(relayToSession, 84, plantPerSession)
+    await expectArmed(relayToSession, relaySessionStatements, plantPerSession)
   })
 
   it('through the agent relay, to a running session: round trips (POD-6992)', async () => {
-    await expectConstantRoundTrips(relayToSession, 120)
-  }, 60_000)
+    if (testStoreEngine() !== 'pg') {
+      // POD-7558: unchanged (member read +1, queued input via principalFor -1).
+      // POD-7597 (bd9965a2a4): no active-admin read on a session read: 121 -> 120.
+      await expectConstantRoundTrips(relayToSession, 120)
+      return
+    }
+    // The independent 12-second activity tick can land during the slower PG
+    // fixture. Pin every call family, not an aggregate that conflates ticks with
+    // mail. Count complete ticks, however many elapsed time permits: a clean tick
+    // scans once; a dirty tick also upserts activity and drains capture in its own
+    // transaction. Every other statement and transaction remains accounted for.
+    const counts = await measureAtSizes({
+      ...relayToSession,
+      count: async (f, run) => {
+        await f.finishActivityTicks()
+        const trips = await countRoundTrips(f.store, async () => {
+          const result = await run()
+          // Exercise multiple complete ticks on every run without waiting for
+          // wall-clock timers. Timer-started flushes are retained and awaited too.
+          await f.reg.modules.sessions.flushActivity()
+          await f.reg.modules.sessions.flushActivity()
+          await f.finishActivityTicks()
+          return result
+        })
+        return { result: trips.result, statements: trips.roundTrips, byQuery: trips.byCall }
+      },
+    })
+    const detail = describeGrowth(counts.small, counts.large)
+    for (const tally of [counts.small, counts.large]) {
+      const calls = (pattern: RegExp) =>
+        [...tally.byQuery].reduce((n, [key, count]) => n + (pattern.test(key) ? count : 0), 0)
+      const activityScans = calls(
+        /^statement \(root\): select "id" from "sessions".*"published_last_active_at"/,
+      )
+      const activityWrites =
+        calls(/^statement \(write\): with "__capture_w" as \(insert into "sessions"/) - 1
+      expect(activityScans, detail).toBeGreaterThanOrEqual(2)
+      expect(activityWrites, detail).toBeGreaterThanOrEqual(0)
+      expect(activityWrites, detail).toBeLessThanOrEqual(activityScans)
+      const families: Record<string, number> = {}
+      for (const [key, count] of tally.byQuery) {
+        const family = key.split(' ', 1)[0] ?? key
+        families[family] = (families[family] ?? 0) + count
+      }
+      expect(families, detail).toEqual({
+        // POD-7558: unchanged (member read +1, queued input via principalFor -1).
+        // POD-7597 (bd9965a2a4): no active-admin read on a session read: 87 -> 86.
+        statement: 86 + activityScans + 2 * activityWrites,
+        begin: 10 + activityWrites,
+        commit: 10 + activityWrites,
+        savepoint: 8,
+        'release-savepoint': 8,
+      })
+      expect(calls(/^statement \(write\): delete from "sync_capture"/), detail).toBe(
+        7 + activityWrites,
+      )
+      // Publication costs are fixed at both sizes, independently of the ticks.
+      expect(
+        calls(/^statement \(root\): select "head_seq", "floor_seq" from "sync_feed"/),
+        detail,
+      ).toBe(3)
+      expect(calls(/^statement \(root\): select "target"\."column1"/), detail).toBe(2)
+    }
+  })
 
   it('through the agent relay, to its own issue', async () => {
     await expectConstantStatements(
@@ -353,6 +488,8 @@ describe('mail send: pinned statement counts at 5 and 200 (held issue mail: 5 an
         async (f) => await relay(f, 'send', { to: f.issueId, body: 'counted' }),
       ),
       // POD-6920: derived change capture (no build before the write; one drain after it): 28 -> 33.
+      // POD-7558: the sender's human is checked for membership (one users read): 33 -> 34.
+      // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 34 -> 33.
       33,
     )
   })
@@ -364,11 +501,17 @@ describe('mail send: pinned statement counts at 5 and 200 (held issue mail: 5 an
         async (f) => await relay(f, 'mailSend', { id: f.issueId, body: 'counted' }, 'issues'),
       ),
       // POD-6920: derived change capture (no build before the write; one drain after it): 26 -> 31.
-      31,
+      // POD-7558: the dispatcher resolves the agent in the store (its session row, its
+      // owner, the owner's member row) instead of through the session view, which also
+      // read the issue and the session's queued-message count: 31 -> 29.
+      // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 29 -> 28.
+      28,
     )
   })
 })
 
 // Measured on the polaris VM (POD-6218). POD-6525: the counted send's target
 // check reads the sender's account for its role floor, once: 1 -> 2.
-const HELD_PASS_USERS_READS = 2
+// POD-7597 (bd9965a2a4): the default principal's account (the active admin an
+// in-process session read asked for) is no longer read: 2 -> 1.
+const HELD_PASS_USERS_READS = 1

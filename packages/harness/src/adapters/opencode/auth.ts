@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { HarnessEnvironment } from '../../manifest.js'
 
 export type OpencodeLogin = {
   state: 'in' | 'out'
@@ -19,8 +20,9 @@ export type OpencodeLogin = {
  * `harnessDetectLogin`, and `db.js` pulls SQLite in behind it. The duplicated
  * segment is the cheaper of the two costs.
  */
-export function opencodeAuthPath(homeDir: string): string {
-  return join(homeDir, '.local', 'share', 'opencode', 'auth.json')
+export function opencodeAuthPath(homeDir: string, env: HarnessEnvironment = {}): string {
+  const dataHome = env.XDG_DATA_HOME?.trim() || join(homeDir, '.local', 'share')
+  return join(dataHome, 'opencode', 'auth.json')
 }
 
 /**
@@ -36,10 +38,14 @@ export function opencodeAuthPath(homeDir: string): string {
  * home, a freshly provisioned instance home) are therefore told the truth, and
  * a server-family session started under that home really would have no
  * credential to answer with. [POD-2772]
+ *
+ * `env` is the account env: its `XDG_DATA_HOME` moves the data folder, as it
+ * moves OpenCode's own, so a read for the Podium home (managed installs §4.7)
+ * answers for the login there and never for the person's.
  */
-export function detectOpencodeLogin(homeDir: string): OpencodeLogin {
+export function detectOpencodeLogin(homeDir: string, env: HarnessEnvironment = {}): OpencodeLogin {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(opencodeAuthPath(homeDir), 'utf8'))
+    const parsed: unknown = JSON.parse(readFileSync(opencodeAuthPath(homeDir, env), 'utf8'))
     if (!isRecord(parsed)) return { state: 'out' }
     const providers = Object.entries(parsed)
       .filter(([, value]) => hasCredential(value))

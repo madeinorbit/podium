@@ -246,7 +246,7 @@ export const TABLE_MANIFEST = {
     origin: 'schema',
     idgen: 'natural',
     reason:
-      "install secrets only (INSTALL_SECRET_KEYS: installation key, update signing keys, identity signing secret); a workspace's own secrets moved to workspace_secrets (POD-7013)",
+      "install secrets only (INSTALL_SECRET_KEYS: installation key, update signing keys, identity signing secret, live grant keys); a workspace's own secrets moved to workspace_secrets (POD-7013)",
     hard: true,
   },
   session_drafts: workspace('natural', 'per session'),
@@ -337,6 +337,10 @@ export const TABLE_MANIFEST = {
     "the workspace's feed head and floor; already keyed by tenant_id; it is also the workspace's provisioning row (contract C4)",
   ),
   sync_kind: workspace('natural', 'kind generations; already keyed (tenant_id, kind)'),
+  sync_access_moves: workspace(
+    'natural',
+    "each human's last access move in the workspace's feed, keyed (workspace_id, human_id)",
+  ),
   applied_mutations: workspace(
     'client',
     'the mutation dedupe ledger; mutation ids come from clients, so a global key would let one workspace mark another workspace mutation as applied',
@@ -608,6 +612,7 @@ export const INSTALL_META_KEYS: readonly KeyPattern[] = [
   // (store/legacy-plaintext.ts), about the database file, not a workspace's rows.
   { key: 'legacy-plaintext' },
   { key: 'legacy-plaintext:snapshots' },
+  { key: 'legacy-plaintext:compacted-at' },
 ]
 
 /**
@@ -647,6 +652,8 @@ export const INSTALL_SECRET_KEYS: readonly KeyPattern[] = [
   { key: 'updates.signingKey' },
   { key: 'updates.signingKeyAnchor' },
   { key: 'identity.signingSecret' },
+  // The self-hosted live grant key ring (POD-7311); hosted reads its ring from configuration.
+  { key: 'liveGrants.signingKeys' },
 ]
 
 /** THE WORKSPACE SECRETS, now in `workspace_secrets`; moved as {@link WORKSPACE_META_KEYS}. */

@@ -17,9 +17,8 @@
  *     ledger;
  *   · a QUERY is served iff its `WORKFLOW_QUERIES` entry says so.
  *
- * An unknown proc returns `undefined`, which is what the relay's dispatcher
- * reads as "not my router" — unchanged, and the reason the return type is not
- * simply `Promise<unknown>`.
+ * An unknown proc returns `NO_SUCH_PROCEDURE`, distinct from a successful
+ * command's void result, so the relay can shape its missing-procedure reply.
  *
  * THE TRANSPORT IS A PARAMETER, not a literal in the body, and that is a
  * testability decision taken deliberately. Every workflow declaration currently
@@ -33,7 +32,10 @@
 
 import type { TransportTag } from '@podium/commands'
 import { refusalSentence } from '@podium/protocol'
+import { TRPCError } from '@trpc/server'
+import { refusalKindCode } from '../../client-refusal'
 import type { CommandPrincipal } from '../../command-principal'
+import { NO_SUCH_PROCEDURE } from '../issues/relay-gate'
 import type { SyncWriteEntry } from '../sync-write/entry'
 import { mutationIdOf } from '../sync-write/route-adapter'
 import {
@@ -79,7 +81,10 @@ export function workflowRelayWrite(
     )
     if (reply.outcome === 'applied') return reply.result
     if (cause !== undefined) throw cause
-    throw new Error(`${command}: ${refusalSentence(reply.refusal)}`)
+    throw new TRPCError({
+      code: refusalKindCode(reply.refusal.kind),
+      message: `${command}: ${refusalSentence(reply.refusal)}`,
+    })
   }
 }
 
@@ -90,15 +95,17 @@ export async function dispatchWorkflowRpc(
   raw: unknown,
   transport: TransportTag = 'relay',
   write?: WorkflowRelayWrite,
-): Promise<unknown | undefined> {
+): Promise<unknown> {
   if (isWorkflowCommand(proc)) {
-    // NOT `undefined`. A proc that exists but is not served here is a REFUSAL,
-    // not an absence: returning `undefined` would let the relay fall through to
-    // the next router and report "unknown proc", which tells a caller that a
+    // A proc that exists but is not served here is a REFUSAL, not an absence:
+    // returning NO_SUCH_PROCEDURE would tell a caller that a
     // command it may not reach does not exist — and then stops telling them the
     // day someone adds `relay` to its exposure.
     if (!isWorkflowProcExposedOn(proc, transport)) {
-      throw new Error(`workflows.${proc} is not available over the ${transport} transport`)
+      throw new TRPCError({
+        code: 'BAD_REQUEST',
+        message: `workflows.${proc} is not available over the ${transport} transport`,
+      })
     }
     // A write has one door, the sync write entry point; without one, nothing is
     // written (default-closed: no path quietly runs the handler itself).
@@ -107,12 +114,15 @@ export async function dispatchWorkflowRpc(
   }
   if (isWorkflowQuery(proc)) {
     if (!isWorkflowQueryExposedOn(proc, transport)) {
-      throw new Error(`workflows.${proc} is not available over the ${transport} transport`)
+      throw new TRPCError({
+        code: 'BAD_REQUEST',
+        message: `workflows.${proc} is not available over the ${transport} transport`,
+      })
     }
     const query = WORKFLOW_QUERIES[proc as WorkflowQueryName]
     const input = query.input.parse(raw ?? {})
     const run = query.run as (s: WorkflowService, i: unknown, c: WorkflowCaller) => unknown
     return await Promise.resolve(run(service, input, caller))
   }
-  return undefined
+  return NO_SUCH_PROCEDURE
 }

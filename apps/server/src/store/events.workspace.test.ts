@@ -561,6 +561,7 @@ describe('the interactions repository reads and writes only its own workspace', 
       expect(ids(await ix.listOpen(), tag)).toEqual([ixn(1)])
       expect(ids(await ix.listOpen(sid(1)), tag)).toEqual([ixn(1)])
       expect(ids(await ix.openOfIds([ixn(1), ixn(9)]), tag)).toEqual([ixn(1)])
+      expect([...(await ix.openCountsOf([sid(1), sid(2)])).entries()]).toEqual([[sid(1), 1]])
       expect(ids(await ix.listForSession(sid(1)), tag)).toEqual([1, 2, 3].map((n) => ixn(n)))
     }
   })
@@ -689,6 +690,10 @@ describe('the observation checkpoints repository reads and writes only its own w
       const checkpoints = await oc.checkpointsOf([sid(1), only(other)])
       expect([...checkpoints.keys()]).toEqual([sid(1)])
       onlyOwn([...checkpoints.values()], tag)
+      // The record's narrow read (POD-7575) is scoped the same way.
+      const facts = await oc.recordFactsOf([sid(1), only(other)])
+      expect([...facts.keys()]).toEqual([sid(1)])
+      expect(facts.get(sid(1))?.providerSessionId).toBe(checkpoints.get(sid(1))?.providerSessionId)
       expect((await oc.get(sid(1)))?.providerSessionId).toBe(`${tag}-thread-${sid(1)}`)
       expect((await oc.get(sid(2)))?.providerSessionId).toBe(`${tag}-thread-s2b`)
       expect((await oc.getTerminalCandidate(sid(1)))?.facts.terminalTransitionId).toBe(
@@ -732,6 +737,10 @@ describe('the observation checkpoints repository reads and writes only its own w
         expect.any(String),
       )
       await oc.advanceGeneration(sid(1), 'codex', `${tag}-thread-${sid(1)}`)
+      // The set fence (POD-7574), at ids both hold.
+      await oc.advanceGenerations([
+        { sessionId: sid(1), provider: 'codex', providerSessionId: `${tag}-thread-${sid(1)}` },
+      ])
       await oc.cancelTerminalCandidate(sid(3))
       await oc.purge(sid(2))
       expect(await rowsOf(store, other)).toEqual(before)

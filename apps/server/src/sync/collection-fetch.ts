@@ -41,12 +41,17 @@ import {
   clausesOf,
   type FieldTest,
   fieldOfPath,
+  ISSUE_EXECUTION_PRIVATE_FIELDS,
+  isParam,
+  keyedArgument,
   matchesWhere,
   pathsRead,
   type RecordDeclaration,
+  type RowsHeld,
   type RuleArgs,
   recordOf,
   type Scalar,
+  sameRows,
   testKind,
   type Where,
 } from '@podium/model'
@@ -80,7 +85,7 @@ import {
 export { CollectionRequestError }
 
 /** Records built per call: the builders' batched reads take a page at a time. */
-const BUILD_CHUNK = 500
+export const BUILD_CHUNK = 500
 
 /** Rounds of "comes with" an answer may take; the declarations need four. */
 const MAX_COMES_WITH_ROUNDS = 8
@@ -102,6 +107,12 @@ export interface FetchPorts {
   readonly now: number
   /** The policy's numbers (`recentDays`). */
   readonly policyArgs: RuleArgs
+  /**
+   * POD-7609 — the ids of `kind` changed after feed number `seq`, up to the
+   * answer's own; `undefined` when the server cannot tell (the log no longer
+   * reaches back that far, or holds too much since). Absent: never.
+   */
+  readonly changedSince?: (kind: string, seq: number) => Promise<ReadonlySet<string> | undefined>
 }
 
 /** One record as it goes out: the viewer's value, and the part sent. */
@@ -124,6 +135,10 @@ export interface ResolvedInstance {
   /** The instance's own arguments, as the client named them. */
   readonly args: CollectionArgs
   readonly after?: readonly Scalar[]
+  /** POD-7602 — a keyed collection for each of these values of its one argument. */
+  readonly keys?: readonly string[]
+  /** POD-7609 — the device holds this instance's records, through another collection's, as of a feed number. */
+  readonly rowsHeld?: RowsHeld
 }
 
 const sameKeys = (a: readonly string[], b: readonly string[]) =>
@@ -135,6 +150,11 @@ export function resolveInstance(instance: CollectionInstance): ResolvedInstance 
   const declaration = recordOf(rule.kind)
   if (declaration === undefined)
     throw new CollectionRequestError(`${rule.kind} is not a declared record type`)
+  if (instance.keys !== undefined) {
+    if (instance.rowsHeld !== undefined)
+      throw new CollectionRequestError(`${rule.id}: a keyed instance names no held rows`)
+    return resolveKeyed(instance, rule, declaration)
+  }
   const args = instance.args ?? {}
   if (!sameKeys(Object.keys(args), rule.params)) {
     throw new CollectionRequestError(
@@ -156,13 +176,49 @@ export function resolveInstance(instance: CollectionInstance): ResolvedInstance 
   }
   if ((rule.where !== undefined || page !== undefined) && !isCollectionKind(rule.kind))
     throw new CollectionRequestError(`${rule.kind} has no table a rule can read`)
+  const held = instance.rowsHeld
+  // POD-7609: the held instance must hold exactly this instance's records.
+  if (
+    held !== undefined &&
+    (rule.via !== undefined || part !== 'main' || !sameRows(rule.collection.id, held.collection))
+  )
+    throw new CollectionRequestError(`${rule.id} does not hold the records of ${held.collection}`)
   return {
     rule,
     declaration,
     part,
     args,
     ...(instance.after === undefined ? {} : { after: instance.after as readonly Scalar[] }),
+    ...(held === undefined ? {} : { rowsHeld: { collection: held.collection, seq: held.seq } }),
   }
+}
+
+/**
+ * POD-7602 — a keyed instance: a collection keyed by its one argument
+ * (`keyedArgument`), at its main part, for many values of that argument.
+ */
+function resolveKeyed(
+  instance: CollectionInstance,
+  rule: ResolvedRule,
+  declaration: RecordDeclaration,
+): ResolvedInstance {
+  const param = keyedArgument(instance.collection)
+  // Each record's key is read from its saved field: a JSON one would need
+  // the SQL's superset rechecked per key (POD-7602 review).
+  if (
+    param === undefined ||
+    rule.where === undefined ||
+    !isCollectionKind(rule.kind) ||
+    readsJson(rule.kind, rule.where)
+  )
+    throw new CollectionRequestError(`${rule.id} is not a keyed collection`)
+  if (instance.args !== undefined && Object.keys(instance.args).length > 0)
+    throw new CollectionRequestError(`${rule.id}: a keyed instance names its ${param} in keys`)
+  if (instance.after !== undefined)
+    throw new CollectionRequestError(`${rule.id}: a keyed instance is not paged`)
+  if ((instance.part ?? rule.collection.part) !== 'main')
+    throw new CollectionRequestError(`${rule.id}: a keyed instance is at its main part`)
+  return { rule, declaration, part: 'main', args: {}, keys: [...new Set(instance.keys)] }
 }
 
 /** The rule without its `descendantsOf` tests, which only SQL can walk; `undefined` when none is left. */
@@ -183,6 +239,59 @@ function readsJson(kind: CollectionKind, where: Where | undefined): boolean {
   return pathsRead(where).some((path) => target.field(fieldOfPath(path))?.type === 'json')
 }
 
+/** Whether a rule selects through the parent link (`descendantsOf`): membership moves with a parent. */
+const walksParents = (where: Where): boolean =>
+  clausesOf(where).some((clause) =>
+    Object.values(clause).some((test) => testKind(test as FieldTest) === 'descendantsOf'),
+  )
+
+/**
+ * POD-7609 — the members the device holds unchanged: none changed after its
+ * held rows' number. Under a rule that walks the parent link, a member is
+ * held only when its parent is a held member too, or it is the top of the
+ * set: an issue moved under the tree changes alone, and the descendants it
+ * brings, which the device never held, go out with it.
+ */
+function heldMembers(
+  instance: ResolvedInstance,
+  members: readonly Visible[],
+  changed: ReadonlySet<string>,
+): Set<string> {
+  const unchanged = members.filter((record) => !changed.has(record.id))
+  const link = instance.declaration.parentLink
+  if (link === undefined || instance.rule.where === undefined || !walksParents(instance.rule.where))
+    return new Set(unchanged.map((record) => record.id))
+  const parentOf = new Map(members.map((record) => [record.id, record.built[link]]))
+  const decided = new Map<string, boolean>()
+  const isHeld = (id: string): boolean => {
+    const path: string[] = []
+    let at: string | undefined = id
+    let answer = true
+    while (at !== undefined) {
+      const known = decided.get(at)
+      if (known !== undefined) {
+        answer = known
+        break
+      }
+      if (changed.has(at)) {
+        answer = false
+        path.push(at)
+        break
+      }
+      path.push(at)
+      const parent = parentOf.get(at)
+      // The top of the set: its parent is not a member.
+      at =
+        typeof parent === 'string' && parentOf.has(parent) && !path.includes(parent)
+          ? parent
+          : undefined
+    }
+    for (const step of path) decided.set(step, answer)
+    return answer
+  }
+  return new Set(unchanged.filter((record) => isHeld(record.id)).map((record) => record.id))
+}
+
 const chunks = <T>(items: readonly T[], size: number): T[][] => {
   const out: T[][] = []
   for (let at = 0; at < items.length; at += size) out.push(items.slice(at, at + size))
@@ -190,6 +299,20 @@ const chunks = <T>(items: readonly T[], size: number): T[][] => {
 }
 
 const keyOf = (kind: string, id: string) => `${kind}\u0000${id}`
+
+/** The field a keyed rule tests against its argument (`issueId` for `session.ofIssue`). */
+function keyedField(where: Where, param: string): string | undefined {
+  for (const [path, test] of Object.entries(clausesOf(where)[0] ?? {}))
+    if (
+      typeof test === 'object' &&
+      test !== null &&
+      'eq' in test &&
+      isParam(test.eq) &&
+      test.eq.param === param
+    )
+      return path
+  return undefined
+}
 
 /** One record after the rights check: its value as built and as this viewer receives it. */
 interface Visible {
@@ -215,12 +338,34 @@ export class CollectionAnswer {
 
   /** Answer one instance and everything it comes with. */
   async *instance(instance: ResolvedInstance): AsyncGenerator<FetchOutput> {
+    if (instance.keys !== undefined) {
+      yield* this.keyed(instance, instance.keys)
+      return
+    }
     const { rule, part } = instance
+    if (!(await this.mayName(instance))) {
+      // Complete and empty: the device holds the answer, and it reveals nothing.
+      yield {
+        type: 'complete',
+        instances: [
+          {
+            collection: rule.collection.id,
+            ...(Object.keys(instance.args).length === 0 ? {} : { args: instance.args }),
+            part,
+            ...(rule.via === undefined ? {} : { via: rule.via }),
+          },
+        ],
+      }
+      return
+    }
     if (part === 'stub') {
       yield* this.stubs(instance)
       return
     }
     const members: Visible[] = []
+    /** POD-7609 — the members sent again, when the device holds the rest. */
+    let ownArrivals: Visible[] | undefined
+    let heldRows = false
     let range: CompleteInstance['range']
     let total: number | undefined
     if (rule.collection.page !== undefined) {
@@ -243,13 +388,40 @@ export class CollectionAnswer {
         rule.kind,
         await this.ports.collections.select(rule, this.args(instance), this.ports.now),
       )
+      const changed = await this.changedSinceHeld(instance)
       for (const batch of chunks(ids, BUILD_CHUNK)) {
         const visible = await this.built(rule.kind, batch, rule.where, instance)
         members.push(...visible)
+        if (changed !== undefined) continue
         const out = this.fresh(rule.kind, visible)
         if (out.length > 0) yield { type: 'records', records: out }
       }
+      if (changed !== undefined) {
+        // POD-7609: a member the device holds unchanged is not sent again, and
+        // counts as sent for the rest of the answer. What it comes with as a
+        // record arrived with the instance that holds it, and the feed keeps
+        // it current: only what this collection itself comes with is answered.
+        const held = heldMembers(instance, members, changed)
+        const resend = members.filter((record) => !held.has(record.id))
+        for (const id of held) this.whole.add(keyOf(rule.kind, id))
+        for (const batch of chunks(resend, BUILD_CHUNK)) {
+          const out = this.fresh(rule.kind, batch)
+          if (out.length > 0) yield { type: 'records', records: out }
+        }
+        ownArrivals = resend
+        heldRows = true
+      }
     }
+    const arrived = new Map<string, Visible[]>([[rule.kind, ownArrivals ?? members]])
+    for (const entry of rule.collection.comesWith ?? []) {
+      const holder = resolveRule(entry.collection, rule.collection.id)
+      yield* this.comesWith(rule.kind, instance.declaration, members, entry, holder, arrived)
+    }
+    // The instance's marker comes after what its collection comes with
+    // (POD-7580): the device records a comes-with only at the answer's end,
+    // so a marker sent first left a tree complete without its seats and
+    // edges when the answer broke off after it. Now an answer that breaks off
+    // there leaves the instance incomplete, and it is asked again.
     yield {
       type: 'complete',
       instances: [
@@ -260,15 +432,151 @@ export class CollectionAnswer {
           ...(rule.via === undefined ? {} : { via: rule.via }),
           ...(range === undefined ? {} : { range }),
           ...(total === undefined ? {} : { total }),
+          // POD-7609: the device's held rows are among the members.
+          ...(heldRows ? { rowsHeld: true as const } : {}),
         },
       ],
+    }
+    yield* this.closure(arrived)
+  }
+
+  /**
+   * POD-7609 — the instance's members changed after the feed number its held
+   * rows are as of, or `undefined` when every member goes out (no rows held,
+   * or the server cannot tell which changed).
+   */
+  private async changedSinceHeld(
+    instance: ResolvedInstance,
+  ): Promise<ReadonlySet<string> | undefined> {
+    const held = instance.rowsHeld
+    if (held === undefined || this.ports.changedSince === undefined) return undefined
+    return await this.ports.changedSince(instance.rule.kind, held.seq)
+  }
+
+  /**
+   * POD-7602 — a keyed collection for many keys: one statement per
+   * `KEYED_CHUNK` keys instead of one per instance, a marker per key as if
+   * each were asked alone, then what the members come with, once for all.
+   */
+  private async *keyed(
+    instance: ResolvedInstance,
+    keys: readonly string[],
+  ): AsyncGenerator<FetchOutput> {
+    const { rule } = instance
+    const param = rule.params[0]!
+    const marker = (key: string): CompleteInstance => ({
+      collection: rule.collection.id,
+      args: { [param]: key },
+      part: 'main',
+      ...(rule.via === undefined ? {} : { via: rule.via }),
+    })
+    // A key the viewer may not name is complete and empty, as alone (POD-7582).
+    const { named, refused } = await this.nameableKeys(instance, param, keys)
+    const members: Visible[] = []
+    const kind = rule.kind as CollectionKind
+    const field = keyedField(rule.where!, param)
+    for (const batch of chunks(named, KEYED_CHUNK)) {
+      const args = paddedArgs({ ...this.ports.policyArgs, [param]: batch })
+      const ids = this.ids(kind, await this.ports.collections.keyed(rule, args, this.ports.now))
+      for (const chunk of chunks(ids, BUILD_CHUNK)) {
+        const records = await this.ports.records.build(kind as MetadataEntityKind, chunk)
+        // Each record is checked with the key its own field names, as the
+        // narrow instance of that key would check it.
+        const visible = await this.visible(kind, records, rule.where, (record) => ({
+          args: {
+            [param]: (field === undefined
+              ? null
+              : ((record.value as Record<string, unknown>)[field] ?? null)) as Scalar,
+          },
+        }))
+        members.push(...visible)
+        const out = this.fresh(kind, visible)
+        if (out.length > 0) yield { type: 'records', records: out }
+      }
     }
     const arrived = new Map<string, Visible[]>([[rule.kind, members]])
     for (const entry of rule.collection.comesWith ?? []) {
       const holder = resolveRule(entry.collection, rule.collection.id)
       yield* this.comesWith(rule.kind, instance.declaration, members, entry, holder, arrived)
     }
+    // Each key's marker after what its collection comes with, as alone (POD-7580).
+    for (const batch of chunks([...named, ...refused], 1000))
+      yield { type: 'complete', instances: batch.map(marker) }
     yield* this.closure(arrived)
+  }
+
+  /**
+   * POD-7582: whether the viewer may ask this instance. A rule that tests a
+   * field the viewer's copy of an issue hides (its execution-private
+   * pointers: the session that started it, its checkout, machine and
+   * coordinator) answers only a viewer who may see the record its argument
+   * names. Anyone else gets no members, so the answer cannot reveal which
+   * issues point there; shaping alone would hide the field but not the
+   * membership. A test of such a field that names no record (a path, an
+   * empty test) is never answered.
+   */
+  private async mayName(instance: ResolvedInstance): Promise<boolean> {
+    const refs = this.namedRefs(instance)
+    if (refs === false) return false
+    if (refs.length === 0) return true
+    const policy = await this.prepared(refs)
+    return refs.every((ref) => policy.decide(this.ports.principal, ref).visible)
+  }
+
+  /**
+   * The records an instance's arguments name through fields the viewer's
+   * copy hides (`mayName`): the viewer must see each of them. `false` when
+   * such a test names no record, so the instance is never answered.
+   */
+  private namedRefs(instance: { rule: ResolvedRule; args: CollectionArgs }): EntityRef[] | false {
+    const { rule } = instance
+    if (rule.where === undefined || rule.kind !== 'issueProjection') return []
+    const links: Readonly<Record<string, { readonly to: string }>> =
+      recordOf(rule.kind)?.links ?? {}
+    const hidden: ReadonlySet<string> = new Set(ISSUE_EXECUTION_PRIVATE_FIELDS)
+    const args = this.args(instance)
+    const refs: EntityRef[] = []
+    for (const clause of clausesOf(rule.where))
+      for (const [path, test] of Object.entries(clause)) {
+        const field = fieldOfPath(path)
+        if (!hidden.has(field)) continue
+        const to = links[field]?.to
+        const named =
+          typeof test === 'object' && test !== null && 'eq' in test && isParam(test.eq)
+            ? args[test.eq.param]
+            : undefined
+        if (to === undefined || typeof named !== 'string') return false
+        refs.push({ entity: to as MetadataEntityKind, entityId: named })
+      }
+    return refs
+  }
+
+  /**
+   * `mayName` for many keys of one keyed instance: the records they name are
+   * decided in batches of `BUILD_CHUNK`, one visibility pass each, never one
+   * per key (POD-7602 review).
+   */
+  private async nameableKeys(
+    instance: ResolvedInstance,
+    param: string,
+    keys: readonly string[],
+  ): Promise<{ named: string[]; refused: string[] }> {
+    const named: string[] = []
+    const refused: string[] = []
+    const asked: { key: string; refs: EntityRef[] }[] = []
+    for (const key of keys) {
+      const refs = this.namedRefs({ rule: instance.rule, args: { [param]: key } })
+      if (refs === false) refused.push(key)
+      else if (refs.length === 0) named.push(key)
+      else asked.push({ key, refs })
+    }
+    for (const batch of chunks(asked, BUILD_CHUNK)) {
+      const policy = await this.prepared(batch.flatMap((entry) => entry.refs))
+      for (const { key, refs } of batch)
+        if (refs.every((ref) => policy.decide(this.ports.principal, ref).visible)) named.push(key)
+        else refused.push(key)
+    }
+    return { named, refused }
   }
 
   /** The arguments a statement binds: the instance's and the policy's. */
@@ -304,8 +612,9 @@ export class CollectionAnswer {
     kind: string,
     records: readonly BuiltRecord[],
     where: Where | undefined,
-    instance: { args: CollectionArgs },
+    of: { args: CollectionArgs } | ((record: BuiltRecord) => { args: CollectionArgs }),
   ): Promise<Visible[]> {
+    const instance = (record: BuiltRecord) => (typeof of === 'function' ? of(record) : of)
     const check =
       where !== undefined && isCollectionKind(kind) && readsJson(kind, where)
         ? checkableWhere(where)
@@ -316,21 +625,34 @@ export class CollectionAnswer {
         : records.filter((record) =>
             matchesWhere(check, record.value as Record<string, unknown>, {
               now: this.ports.now,
-              args: this.args(instance),
+              args: this.args(instance(record)),
             }),
           )
     if (held.length === 0) return []
     const entity = kind as MetadataEntityKind
     const policy = await this.prepared(held.map((record) => ({ entity, entityId: record.id })))
+    // The fields the rule reads, and its test as the viewer's copy is checked
+    // (POD-7582): a record whose shaping changes a field the rule reads is
+    // kept only while the rule still holds for what the viewer receives.
+    const fields = where === undefined ? [] : [...new Set(pathsRead(where).map(fieldOfPath))]
+    const asReceived = where === undefined ? undefined : checkableWhere(where)
     const out: Visible[] = []
     for (const record of held) {
       const ref: EntityRef = { entity, entityId: record.id }
       if (!policy.decide(this.ports.principal, ref).visible) continue
-      out.push({
-        id: record.id,
-        built: record.value as Readonly<Record<string, unknown>>,
-        shaped: shapedValue(policy, this.ports.principal, ref, record.value),
-      })
+      const built = record.value as Readonly<Record<string, unknown>>
+      const shaped = shapedValue(policy, this.ports.principal, ref, record.value)
+      const received = shaped as Readonly<Record<string, unknown>>
+      if (
+        asReceived !== undefined &&
+        fields.some((field) => received[field] !== built[field]) &&
+        !matchesWhere(asReceived, received, {
+          now: this.ports.now,
+          args: this.args(instance(record)),
+        })
+      )
+        continue
+      out.push({ id: record.id, built, shaped })
     }
     return out
   }
@@ -623,7 +945,18 @@ export class CollectionAnswer {
         })),
       }
     }
-    if (fresh.length > 0) arrived.set(target.kind, [...(arrived.get(target.kind) ?? []), ...fresh])
+    if (fresh.length === 0) return
+    arrived.set(target.kind, [...(arrived.get(target.kind) ?? []), ...fresh])
+    // A comes-with collection brings its own comes-with too (POD-7580): the
+    // edges into a tree's issues come with the issues they come from, as a
+    // held instance of that collection would. Only the fresh records: one
+    // sent earlier in this answer arrived with its own comes-with.
+    const declaration = recordOf(target.kind)
+    if (declaration === undefined) return
+    for (const nested of target.collection.comesWith ?? []) {
+      const holder = resolveRule(nested.collection, target.collection.id)
+      yield* this.comesWith(target.kind, declaration, fresh, nested, holder, arrived)
+    }
   }
 
   /**

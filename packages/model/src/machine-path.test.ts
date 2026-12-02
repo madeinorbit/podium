@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
   isAbsoluteMachinePath,
+  isMachinePathForOs,
   isMachinePathWithinRoot,
   isValidMachinePath,
   joinMachinePath,
   machinePathAncestors,
   machinePathBasename,
   machinePathDirname,
+  machinePathHasDotSegment,
   machinePathHasSuffix,
   machinePathKey,
   machinePathRelativeToRoot,
@@ -125,7 +127,6 @@ it('infers Windows only from an explicit root and keeps POSIX backslashes litera
   expect(machinePathSeparator('C:relative')).toBe('/')
 })
 
-
 describe('machine path identity', () => {
   it.each([
     ['C:\\src\\Podium\\', 'c:/src/podium'],
@@ -142,9 +143,14 @@ describe('machine path identity', () => {
   })
 })
 
-
 describe('machine paths: review namespace and segment guards', () => {
-  it.each(['.. ', '...', '.. .', 'name.', 'name '])('rejects ambiguous Windows segment %s before normalization', segment => {
+  it.each([
+    '.. ',
+    '...',
+    '.. .',
+    'name.',
+    'name ',
+  ])('rejects ambiguous Windows segment %s before normalization', (segment) => {
     const root = String.raw`C:\repo`
     const path = root + '\\' + segment
     expect(isValidMachinePath(path)).toBe(false)
@@ -159,7 +165,11 @@ describe('machine paths: review namespace and segment guards', () => {
     expect(isValidMachinePath('/repo/' + segment)).toBe(true)
     expect(normalizeMachinePath('/repo/' + segment)).toBe('/repo/' + segment)
   })
-  it.each(['C:/shot.png', String.raw`\a\b.png`, String.raw`\\a\b.png`])('interprets %s within a POSIX root as a relative name', path => {
+  it.each([
+    'C:/shot.png',
+    String.raw`\a\b.png`,
+    String.raw`\\a\b.png`,
+  ])('interprets %s within a POSIX root as a relative name', (path) => {
     expect(isAbsoluteMachinePath(path, '/wt')).toBe(false)
     expect(resolveMachinePath('/wt', path)).toBe('/wt/' + path)
     expect(machinePathRelativeToRoot('/wt', path)).toBe(path)
@@ -179,7 +189,6 @@ it.each([
 ])('machine paths: ancestor roots for %s', (path, ancestors) => {
   expect(machinePathAncestors(path)).toEqual(ancestors)
 })
-
 
 describe('machine paths: conservative Windows case comparisons', () => {
   it('slices original segments even when Unicode lowercase would change their length', () => {
@@ -215,4 +224,188 @@ describe('machine paths: conservative Windows case comparisons', () => {
 // A cwd is an absolute machine path, not a root-relative file token.
 it('does not place an absolute POSIX cwd under a Windows checkout', () => {
   expect(isMachinePathWithinRoot(String.raw`C:\src\podium`, '/src/podium/src/app')).toBe(false)
+})
+
+// POD-7311 review F1: a literal POSIX prefix test counted `/repo/../.ssh` as inside `/repo`.
+describe('machine path containment refuses dot segments', () => {
+  it.each([
+    [
+      'POSIX',
+      '/home/alice/repo',
+      [
+        '/home/alice/repo/../.ssh/id_ed25519',
+        '/home/alice/repo/..',
+        '/home/alice/repo/./src',
+        '/home/alice/repo/src/../../x',
+        '/home/alice/repo/.',
+      ],
+    ],
+    [
+      'POSIX root with a trailing slash',
+      '/home/alice/repo/',
+      ['/home/alice/repo/../.ssh', '/home/alice/repo//..//x'],
+    ],
+    [
+      'Windows',
+      String.raw`C:\Users\alice\repo`,
+      [
+        String.raw`C:\Users\alice\repo\..\.ssh\id_ed25519`,
+        'c:/Users/alice/repo/../secret',
+        String.raw`C:\Users\alice\repo\.\src`,
+        String.raw`C:\Users\alice\repo\src\..\x`,
+        String.raw`C:\Users\alice\repo/./x`,
+      ],
+    ],
+    [
+      'UNC',
+      String.raw`\\nas\share\repo`,
+      [
+        String.raw`\\nas\share\repo\..\other`,
+        '//nas/share/repo/../other'.replace(/\//g, '\\'),
+        String.raw`\\nas\share\repo\.\x`,
+        String.raw`\\nas\share\repo\x\..\..\..\y`,
+      ],
+    ],
+  ])('%s: refuses a path under %s that has a dot segment', (_name, root, paths) => {
+    for (const path of paths) {
+      expect(machinePathHasDotSegment(path, root)).toBe(true)
+      expect(isMachinePathWithinRoot(root, path)).toBe(false)
+      expect(machinePathRelativeToRoot(root, path)).toBeNull()
+      expect(machinePathAncestors(path)).toEqual([])
+    }
+  })
+
+  it.each([
+    ['/home/alice/repo/..', '/home/alice/repo/../x'],
+    ['/home/alice/./repo', '/home/alice/./repo/x'],
+    [String.raw`C:\Users\alice\repo\..`, String.raw`C:\Users\alice\repo\..\x`],
+    [String.raw`\\nas\share\repo\.`, String.raw`\\nas\share\repo\.\x`],
+  ])('refuses a root with a dot segment: %s', (root, path) => {
+    expect(isMachinePathWithinRoot(root, path)).toBe(false)
+    expect(isMachinePathWithinRoot(root, root)).toBe(false)
+    expect(machinePathRelativeToRoot(root, path)).toBeNull()
+  })
+
+  it.each([
+    ['/home/alice/repo', '/home/alice/repo/src/x.ts', 'src/x.ts'],
+    ['/home/alice/repo', '/home/alice/repo/.config/..rc/...', '.config/..rc/...'],
+    [String.raw`C:\Users\alice\repo`, 'c:/users/ALICE/repo/.git/x', String.raw`.git\x`],
+    [String.raw`\\nas\share\repo`, String.raw`\\NAS\share\repo\.hidden`, '.hidden'],
+  ])('still admits names that only start with a dot under %s', (root, path, relative) => {
+    expect(machinePathHasDotSegment(path, root)).toBe(false)
+    expect(isMachinePathWithinRoot(root, path)).toBe(true)
+    expect(machinePathRelativeToRoot(root, path)).toBe(relative)
+  })
+
+  it('keeps POSIX backslashes literal: `a\\..\\b` is one name, not a parent', () => {
+    expect(machinePathHasDotSegment(String.raw`/repo/a\..\b`)).toBe(false)
+    expect(isMachinePathWithinRoot('/repo', String.raw`/repo/a\..\b`)).toBe(true)
+    expect(machinePathHasDotSegment(String.raw`a\..\b`, String.raw`C:\repo`)).toBe(true)
+  })
+
+  it('admits a relative `./` token but never one that climbs, even back inside', () => {
+    expect(machinePathRelativeToRoot('/repo', './shot.png')).toBe('shot.png')
+    expect(machinePathRelativeToRoot(String.raw`C:\repo`, String.raw`.\shots\a.png`)).toBe(
+      String.raw`shots\a.png`,
+    )
+    expect(machinePathRelativeToRoot('/repo', '../repo/x.ts')).toBeNull()
+    expect(machinePathRelativeToRoot('/repo', 'src/../x.ts')).toBeNull()
+    expect(machinePathRelativeToRoot(String.raw`C:\repo`, String.raw`src\..\x.ts`)).toBeNull()
+    // A caller that holds a token resolves it first, then asks.
+    expect(machinePathRelativeToRoot('/repo', resolveMachinePath('/repo', 'src/../x.ts'))).toBe(
+      'x.ts',
+    )
+  })
+
+  it('agrees between the literal membership test and the ancestor index', () => {
+    for (const path of [
+      '/repo/../etc',
+      '/repo/./src',
+      String.raw`C:\repo\..\etc`,
+      String.raw`\\nas\share\..\x`,
+    ]) {
+      const ancestors = machinePathAncestors(path)
+      expect(ancestors.some((root) => isMachinePathWithinRoot(root, path))).toBe(false)
+      expect(
+        isMachinePathWithinRoot('/repo', path) ||
+          isMachinePathWithinRoot(String.raw`C:\repo`, path),
+      ).toBe(false)
+    }
+  })
+})
+
+// POD-7501 F3: Win32 may read `..::$INDEX_ALLOCATION` as the parent folder.
+describe('machine path containment refuses dot segments with an NTFS stream suffix', () => {
+  it.each([
+    [String.raw`C:\repo`, String.raw`C:\repo\..::$INDEX_ALLOCATION\secret`],
+    [String.raw`C:\repo`, String.raw`C:\repo\.::$DATA`],
+    [String.raw`C:\repo`, 'c:/repo/..:$I30:$INDEX_ALLOCATION/x'],
+    [String.raw`\\nas\share\repo`, String.raw`\\nas\share\repo\..::$INDEX_ALLOCATION\x`],
+  ])('under %s refuses %s', (root, path) => {
+    expect(machinePathHasDotSegment(path, root)).toBe(true)
+    expect(isMachinePathWithinRoot(root, path)).toBe(false)
+    expect(machinePathRelativeToRoot(root, path)).toBeNull()
+    expect(machinePathAncestors(path)).toEqual([])
+  })
+
+  // POD-7503: Windows trims trailing dots and spaces from the name before the
+  // stream suffix too, so these are `..` with a stream, spelled past the dot test.
+  it.each([
+    String.raw`C:\repo\.. ::$INDEX_ALLOCATION\x`,
+    String.raw`C:\repo\...::$INDEX_ALLOCATION\x`,
+    String.raw`C:\repo\...::x`,
+    String.raw`C:\repo\name.::$DATA`,
+    String.raw`C:\repo\name ::$DATA`,
+  ])('refuses %s, a trailing dot or space before the stream suffix', (path) => {
+    const root = String.raw`C:\repo`
+    expect(isValidMachinePath(path)).toBe(false)
+    expect(isMachinePathWithinRoot(root, path)).toBe(false)
+    expect(machinePathRelativeToRoot(root, path)).toBeNull()
+  })
+
+  it('refuses a stream-suffixed dot root and relative token', () => {
+    const root = String.raw`C:\repo\..::$INDEX_ALLOCATION`
+    expect(isMachinePathWithinRoot(root, String.raw`${root}\x`)).toBe(false)
+    expect(
+      machinePathRelativeToRoot(String.raw`C:\repo`, String.raw`..::$INDEX_ALLOCATION\x`),
+    ).toBeNull()
+    expect(machinePathRelativeToRoot(String.raw`C:\repo`, String.raw`.::$DATA\x`)).toBeNull()
+  })
+
+  it('still admits a stream on an ordinary name, and POSIX names with colons', () => {
+    expect(isMachinePathWithinRoot(String.raw`C:\repo`, String.raw`C:\repo\a.txt::$DATA`)).toBe(
+      true,
+    )
+    expect(machinePathHasDotSegment('/repo/..:x/.:y')).toBe(false)
+    expect(isMachinePathWithinRoot('/repo', '/repo/..:x')).toBe(true)
+    expect(isMachinePathWithinRoot('/repo', '/repo/...::x')).toBe(true)
+    expect(isMachinePathWithinRoot('/repo', '/repo/.. ::$INDEX_ALLOCATION')).toBe(true)
+  })
+})
+
+// POD-7501 F4: `''` plus `/` is a prefix of every absolute POSIX path.
+describe('machine path containment refuses an empty root', () => {
+  it.each(['/etc', '/', 'relative', ''])('`` does not contain %s', (path) => {
+    expect(isMachinePathWithinRoot('', path)).toBe(false)
+    expect(machinePathRelativeToRoot('', path)).toBeNull()
+  })
+})
+
+// POD-7501 F2: registration refuses a path spelled for another OS.
+describe('isMachinePathForOs', () => {
+  it.each([
+    ['/home/a/repo', 'linux', true],
+    ['/Users/a/repo', 'darwin', true],
+    [String.raw`C:\Users\a\repo`, 'linux', false],
+    [String.raw`\\nas\share\repo`, 'darwin', false],
+    ['relative/repo', 'linux', false],
+    [String.raw`C:\Users\a\repo`, 'win32', true],
+    ['c:/Users/a/repo', 'win32', true],
+    [String.raw`\\nas\share\repo`, 'win32', true],
+    ['/c/Users/a/repo', 'win32', false],
+    ['//nas/share/repo', 'win32', false],
+    [String.raw`repo\x`, 'win32', false],
+  ] as const)('%s on %s is %s', (path, os, expected) => {
+    expect(isMachinePathForOs(path, os)).toBe(expected)
+  })
 })

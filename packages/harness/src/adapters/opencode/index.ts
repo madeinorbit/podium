@@ -18,6 +18,7 @@ import { opencodeContext } from './context.js'
 import { opencodeCredentials } from './credentials.js'
 import { opencodeDescriptor } from './descriptor.js'
 import { createOpencodeConversationProvider } from './discovery.js'
+import { opencodeHomeFolders } from './home.js'
 import { opencodeInstall, opencodeManagedInstall } from './install.js'
 import { opencodeDataRoot, opencodeDbPathForSession } from './paths.js'
 import { opencodePosture } from './posture.js'
@@ -72,7 +73,9 @@ export const opencodeManifest: AgentManifest = {
   // The XDG base dirs OpenCode keeps its data, config, state and cache under.
   // A named account drops the operator's values (POD-6604), so its folders
   // derive from its HOME; XDG_RUNTIME_DIR and the system search paths stay.
+  // Together they are OpenCode's Podium home (managed installs §4.7, home.ts).
   environment: {
+    homeFolders: opencodeHomeFolders,
     removeInherited: [],
     operatorSelectors: ['XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME'],
   },
@@ -434,7 +437,12 @@ export const opencodeManifest: AgentManifest = {
   ),
 
   handoffTranscript: unsupported('cross-machine handoff is not supported for opencode sessions'),
-  conversationFile: unsupported('opencode declares no conversation file to move between its homes'),
+  // A Podium session's conversation is its own store outside both homes
+  // (home.ts), so moving it between them copies nothing.
+  conversationFile: supported({
+    outsideHomes: true,
+    locateInHome: async () => undefined,
+  }),
 
   classifyBrowserOpen: unsupported(
     'no catalogued opencode login/link domains yet — the daemon generic redirect_uri heuristic decides (POD-738)',

@@ -2526,6 +2526,10 @@ export function createGrokAcpRuntime(
       undefined,
       () => !session.disposed,
       slots.deliveryJournal?.(session.sessionId),
+      undefined,
+      // A failed turn leaves the program at rest: the next row opens a new
+      // turn over the protocol (POD-7624).
+      true,
     )
   }
 

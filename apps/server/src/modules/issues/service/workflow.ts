@@ -19,6 +19,7 @@ import {
 } from '@podium/model'
 import { formatIssueRef, type WorktreeGcObservation } from '@podium/protocol'
 import { resolveSpawnDefaults } from '@podium/runtime'
+import { TRPCError } from '@trpc/server'
 import {
   type CommandAttribution,
   type CommandPrincipal,
@@ -365,7 +366,10 @@ export class IssueGitWorkflowModule {
    * because the vetting below needs a concrete harness.
    */
   private async issueLaunch(
-    row: Pick<IssueRow, 'id' | 'parentId' | 'machineId' | 'repoPath'> & {
+    row: Pick<
+      IssueRow,
+      'id' | 'parentId' | 'machineId' | 'repoPath' | 'ownerUserId' | 'createdByOnBehalfOf'
+    > & {
       agentProfileId?: string | null
     },
     fields: { agent: string; model: string; effort: string },
@@ -392,7 +396,7 @@ export class IssueGitWorkflowModule {
         : null
     let agent = launch?.agentKind ?? fields.agent
     if (!isAgentFieldSet(agent)) {
-      agent = resolveSpawnDefaults(await this.store.d.getSettings(forUser), {
+      agent = resolveSpawnDefaults(await this.store.settingsFor(row, forUser), {
         agentKind: 'auto',
       }).agentKind
     }
@@ -535,10 +539,12 @@ export class IssueGitWorkflowModule {
       : undefined
     const profileChanged =
       explicitProfileId !== undefined && explicitProfileId !== (row.agentProfileId ?? null)
+    // The person this start runs for, whose preferences fill every default.
+    const starter = sessionOwnerFor(row, opts).ownerUserId
     // Switching harness at start discards the stored model/effort: they were chosen
     // for the OLD harness and its slugs mean nothing on the new one.
     const switching = Boolean(
-      agentKind && (await this.crud().switchesHarness(row.defaultAgent, agentKind)),
+      agentKind && (await this.crud().switchesHarness(row, agentKind, starter)),
     )
     const agent = agentKind ?? (profileChanged ? 'auto' : row.defaultAgent)
     const stored = {
@@ -546,8 +552,6 @@ export class IssueGitWorkflowModule {
       model: switching || profileChanged ? 'auto' : row.defaultModel,
       effort: switching || profileChanged ? 'auto' : row.defaultEffort,
     }
-    // The person this start runs for, whose preferences fill every default.
-    const starter = sessionOwnerFor(row, opts).ownerUserId
     // The credential it named, for that person, before any worktree or spawn:
     // an unknown or ambiguous reference changes nothing (credential management §9).
     const credentialId = await this.launchCredential(opts?.credential, starter)
@@ -572,7 +576,7 @@ export class IssueGitWorkflowModule {
       agentKind: launch.agent,
       explicit: { model: opts?.model ?? 'auto', effort: opts?.effort ?? 'auto' },
       issueProfile: launch.issueProfile,
-      settings: await this.store.d.getSettings(starter),
+      settings: await this.store.settingsFor(row, starter),
       catalog:
         startMachineId === undefined
           ? null
@@ -607,7 +611,10 @@ export class IssueGitWorkflowModule {
     } else if (row.branch) {
       const ensured = await this.ensureWorktree(id, startMachineId)
       if (!ensured.ok || !ensured.worktreePath) {
-        throw new Error(ensured.output || 'failed to recreate worktree from branch')
+        throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message: ensured.output || 'failed to recreate worktree from branch',
+        })
       }
       path = ensured.worktreePath
     } else {
@@ -682,7 +689,11 @@ export class IssueGitWorkflowModule {
           // already had its start point shipped, so a missing parent is not why.
           (startRepoPath === row.repoPath
             ? await this.missingParentBranch(row, worktreeMachineId)
-            : null) ?? new Error(`worktree add failed: ${res.output}`)
+            : null) ??
+          new TRPCError({
+            code: 'PRECONDITION_FAILED',
+            message: `worktree add failed: ${res.output}`,
+          })
         )
       }
       // POD-665: the daemon just created this worktree out from under connected
@@ -786,15 +797,16 @@ export class IssueGitWorkflowModule {
         (dep) => dep.type === 'discovered-from',
       )?.toId
       if (originId) {
-        void this.releaseWorktreeIfIdle(originId, systemPrincipal('start')).catch(
-          (err: unknown) => {
-            log.warn('could not release vacated origin worktree', {
-              err,
-              originId,
-              issueId: row.id,
-            })
-          },
-        )
+        void this.releaseWorktreeIfIdle(
+          originId,
+          systemPrincipal(this.store.deps.store.workspaceId, 'start'),
+        ).catch((err: unknown) => {
+          log.warn('could not release vacated origin worktree', {
+            err,
+            originId,
+            issueId: row.id,
+          })
+        })
       }
       return {
         ...wire,
@@ -925,6 +937,7 @@ export class IssueGitWorkflowModule {
     const worktreePath = planned.worktreePath
     const branch = planned.branch
     const { parentBranch, repoPath } = planned
+    // Keep the same machine for every git step; repo paths can match on other machines.
     const machineId = planned.machineId ?? undefined
     /** The issue as COMMITTED right now, for the report. A read wants no draft. */
     const issueNow = async (): Promise<IssueProjection> =>
@@ -932,12 +945,17 @@ export class IssueGitWorkflowModule {
     const gw = (await this.store.d.getSettings()).gitWorkflow
     if (kind === 'rebase') {
       await stage('rebasing')
-      const r = await this.store.d.repoOp('rebase', worktreePath, { parentBranch })
+      const r = await this.store.d.repoOp('rebase', worktreePath, { parentBranch }, machineId)
       return { ...r, issue: await issueNow() }
     }
     if (kind === 'pr') {
       await stage('creating')
-      const r = await this.store.d.repoOp('prCreate', worktreePath, { branch, parentBranch })
+      const r = await this.store.d.repoOp(
+        'prCreate',
+        worktreePath,
+        { branch, parentBranch },
+        machineId,
+      )
       const row = await this.store.draftOrThrow(id)
       if (r.ok) {
         const url = r.output.match(/https?:\/\/\S+/)?.[0]
@@ -948,7 +966,7 @@ export class IssueGitWorkflowModule {
     // merge
     if (gw.autoRebaseBeforeMerge) {
       await stage('rebasing')
-      const rb = await this.store.d.repoOp('rebase', worktreePath, { parentBranch })
+      const rb = await this.store.d.repoOp('rebase', worktreePath, { parentBranch }, machineId)
       if (!rb.ok) return { ...rb, issue: await issueNow() }
     }
     // mergeFfOnly runs on the repo root (parent-branch checkout), NOT the worktree.
@@ -958,7 +976,7 @@ export class IssueGitWorkflowModule {
     // crash-loop the backend. Instead, GUARD: only merge if the root is already on the
     // parent branch; otherwise fail clearly without merging.
     await stage('checking')
-    const st = await this.store.d.repoOp('status', repoPath)
+    const st = await this.store.d.repoOp('status', repoPath, undefined, machineId)
     const current = this.parseCurrentBranch(st.output)
     if (current !== parentBranch) {
       return {
@@ -976,7 +994,7 @@ export class IssueGitWorkflowModule {
       .repoOp('revParseVerify', repoPath, { ref: branch }, machineId)
       .catch(() => ({ ok: false, output: '' }))
     await stage('merging')
-    const r = await this.store.d.repoOp('mergeFfOnly', repoPath, { branch })
+    const r = await this.store.d.repoOp('mergeFfOnly', repoPath, { branch }, machineId)
     if (r.ok) {
       await stage('closing')
       const sha = tip.ok && tip.output.trim() !== '' ? tip.output.trim() : undefined
@@ -1674,7 +1692,7 @@ export class IssueGitWorkflowModule {
           row.id,
           'system:resume',
           fallbackNotice,
-          systemPrincipal('resume'),
+          systemPrincipal(this.store.deps.store.workspaceId, 'resume'),
         )
       } catch (error) {
         log.warn('could not record the resume branch change in an issue comment', {
@@ -2042,7 +2060,10 @@ export class IssueGitWorkflowModule {
       if (!row.branch) throw new IssueRefusal('issue not started')
       return this.ensureWorktree(id).then(async (ensured) => {
         if (!ensured.ok || !ensured.worktreePath) {
-          throw new Error(ensured.output || 'failed to recreate worktree from branch')
+          throw new TRPCError({
+            code: 'PRECONDITION_FAILED',
+            message: ensured.output || 'failed to recreate worktree from branch',
+          })
         }
         return await this.spawnAddedSession(id, agentKind, opts)
       })
@@ -2093,7 +2114,7 @@ export class IssueGitWorkflowModule {
         model: row.defaultModel,
         effort: row.defaultEffort,
       },
-      settings: await this.store.d.getSettings(starter),
+      settings: await this.store.settingsFor(row, starter),
       catalog:
         sessionMachineId === undefined || sessionMachineId === null
           ? null

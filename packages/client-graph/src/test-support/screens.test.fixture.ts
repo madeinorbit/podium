@@ -138,6 +138,29 @@ export function phoneMissionReaders(device: Device, selectedId: string): ScreenR
   }
 }
 
+/** The visible body fields of the redesigned phone's reader surfaces. */
+export const PHONE_BODY_FIELDS = {
+  taskOverview: ['description', 'brief', 'panel', 'activityNotes'],
+  taskSheet: ['description', 'panel', 'activityNotes', 'notesUpdatedAt'],
+  proposal: ['description', 'brief'],
+  offer: ['panel'],
+  chatUpload: ['chatUploads'],
+} as const
+
+export function phoneBodyReaders(
+  device: Device,
+  id: string,
+  surface: keyof typeof PHONE_BODY_FIELDS,
+) {
+  const issue = device.pool.issueObject(id)
+  const content = () =>
+    Object.fromEntries(PHONE_BODY_FIELDS[surface].map((field) => [field, issue[field]]))
+  return {
+    content,
+    loading: () => Object.values(content()).includes(LOADING),
+  }
+}
+
 /** The page of a stage column. */
 export const stagePage = (stage: string): InstanceSpec => ({
   collection: 'issueProjection.byStage',
@@ -167,7 +190,7 @@ export function boardReaders(
   }
 }
 
-/** The issue page of one issue: the record, its children and its sessions. */
+/** The issue page of one issue: the record, its children, its sessions and its description and brief. */
 export function issuePageReaders(device: Device, id: string): ScreenReaders {
   const views = issuePages(device.pool)
   return {
@@ -176,7 +199,12 @@ export function issuePageReaders(device: Device, id: string): ScreenReaders {
       if (issue === LOADING) return true
       if (issue === undefined) return false
       const row = views.row(id)
-      return (row.children as unknown) === LOADING || (row.memberSessions as unknown) === LOADING
+      // The page draws the description and the brief, which load on read
+      // (POD-7545). Its blocks read in one pass, each in its own component
+      // (`IssueSubIssues`, `IssueSessionsBlock`): every read is made, so one
+      // still loading never keeps the next from asking (POD-7602).
+      const reads: unknown[] = [row.children, row.memberSessions, issue.description, issue.brief]
+      return reads.includes(LOADING)
     },
     close: () => views.dispose(),
   }

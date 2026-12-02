@@ -87,6 +87,7 @@ export type RuntimePrimitive =
   | 'lease'
   // extended
   | 'configure'
+  | 'compact'
   | 'openUrl'
   | 'title'
   | 'accentColor'
@@ -153,6 +154,7 @@ export const RUNTIME_PRIMITIVE_TIER = {
   // the browser-open relay, session titles and the
   // board's accent colours all degrade cleanly when a driver declines.
   configure: 'extended',
+  compact: 'extended',
   'context.summary': 'extended',
   'context.detail': 'extended',
   // Machine accounting and accounts. Extended because every one of them

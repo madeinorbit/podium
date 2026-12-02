@@ -67,6 +67,7 @@ import type { Capability } from '../issue-authz'
 import { type PrivateResourceAccess, privateResourceAccess } from '../private-resources'
 import type { RegistryModules, SessionRegistry } from '../relay'
 import type { RepoRegistry } from '../repo-registry'
+import type { ServerCapabilities } from '../server-mode'
 import type { UsersRepository } from '../store/users'
 import { type Context, mods, t } from '../trpc'
 import { sessionStatePrincipalFor } from './sessions/session-state/registry'
@@ -93,6 +94,8 @@ import { sessionStatePrincipalFor } from './sessions/session-state/registry'
 export interface FamilyState {
   readonly modules: RegistryModules
   readonly repos: RepoRegistry
+  /** Server installation capabilities, distinct from the caller's authority. */
+  readonly capabilities?: ServerCapabilities | undefined
   /**
    * The opt-in telemetry emitter, present only when the server was
    * assembled with one. On the bundle for the same reason as `repos`: exactly one
@@ -149,6 +152,13 @@ export interface FamilyState {
    * at construction. Defaulting in two places is how the two diverge.
    */
   readonly cloud?: Context['cloud']
+  /**
+   * The workspace the edge bound this request to (`Context.boundWorkspace`),
+   * absent only for callers that are not requests. A family that acts for a
+   * workspace outside this database (`cloud`: the provider's tenant) reads it
+   * here and never from its input (ADR 13).
+   */
+  readonly boundWorkspace?: Context['boundWorkspace']
   /**
    * THE INSTANCE'S OWN LIFECYCLE, and the ability to turn it over (POD-2766).
    *
@@ -467,6 +477,7 @@ export const privateResourceAccessFor = (ctx: Context): PrivateResourceAccess =>
 export const familyState = (ctx: Context): FamilyState => ({
   modules: mods(ctx),
   repos: ctx.repos,
+  capabilities: ctx.registry.capabilities,
   telemetry: ctx.telemetry,
   store: ctx.registry.sessionStore,
   ...(ctx.users ? { users: ctx.users } : {}),
@@ -475,6 +486,7 @@ export const familyState = (ctx: Context): FamilyState => ({
   ...(ctx.loginPolicy ? { loginPolicy: ctx.loginPolicy } : {}),
   hostLocalRequest: ctx.hostLocalRequest,
   cloud: ctx.cloud,
+  ...(ctx.boundWorkspace ? { boundWorkspace: ctx.boundWorkspace } : {}),
   ...(ctx.readiness ? { readiness: ctx.readiness } : {}),
   ...(ctx.requestCoordinatorRestart
     ? { requestCoordinatorRestart: ctx.requestCoordinatorRestart }

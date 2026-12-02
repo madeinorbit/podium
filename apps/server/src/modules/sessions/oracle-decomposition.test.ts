@@ -24,8 +24,9 @@ import type { ServerMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentCommandPrincipal } from '../../command-principal'
+import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { memberFacts } from '../../store/fixtures/test-support'
 import { attachHostDaemon } from '../../test-support/host-daemon'
-import { seedRaw } from '../../test-support/seed-rows'
 import { sealCredentialSecret } from '../credentials/vault'
 import { mailHarness } from '../messages/characterization-support'
 import {
@@ -44,41 +45,42 @@ const BOB = asUserId('user:bob')
 const ALICE_SESSION = asSessionId('10000000-0000-4000-8000-000000000001')
 const BOB_SESSION = asSessionId('20000000-0000-4000-8000-000000000002')
 
-function seedUser(
+async function seedUser(
   store: Awaited<ReturnType<typeof makeOracle>>['store'],
   id: UserId,
   displayName: string,
-): void {
-  // User lifecycle writes are intentionally absent from UsersRepository.
-  // @ts-expect-error test-only seed through SessionStore's private connection
-  const db = store.db as {
-    exec(sql: string): void
-    prepare(sql: string): { run(...a: unknown[]): unknown; get(...a: unknown[]): unknown }
-  }
-  // A raw fixture write reaches the tables, not the log (POD-6920).
-  seedRaw(db, () =>
-    db
-      .prepare(
-        "INSERT INTO users (workspace_id, id, display_name, role, created_at, disabled_at) VALUES (?, ?, ?, 'member', '2026-08-01T00:00:00.000Z', NULL)",
-      )
-      .run(store.workspaceId, id, displayName),
-  )
+): Promise<void> {
+  await memberFacts(store).create({
+    id,
+    displayName,
+    role: 'member',
+    createdAt: '2026-08-01T00:00:00.000Z',
+    disabledAt: null,
+  })
 }
 
 function delegatedAgent(sessionId: SessionId, onBehalfOf: UserId): AgentCommandPrincipal {
   return {
     kind: 'agent',
+    workspaceId: SELF_HOSTED_WORKSPACE_ID,
     agentSessionId: sessionId,
     onBehalfOf,
     // A persisted unscoped delegation, held to its own human's member rights
     // (design §2.3, §4.1; POD-6288). It names its human, not the first admin.
-    capability: { role: 'admin', scope: { kind: 'all' }, actorSessionId: sessionId, onBehalfOf },
+    capability: {
+      workspaceId: SELF_HOSTED_WORKSPACE_ID,
+      role: 'admin',
+      scope: { kind: 'all' },
+      actorSessionId: sessionId,
+      onBehalfOf,
+    },
     chain: [],
   }
 }
 
 function sessionStatePrincipal(agent: AgentCommandPrincipal): SessionStatePrincipal {
   return {
+    workspaceId: agent.workspaceId,
     userId: agent.onBehalfOf,
     capability: agent.capability,
     actorSessionId: agent.agentSessionId,
@@ -120,8 +122,8 @@ async function ownConnectionOnHost(
 
 async function twoUserOracle() {
   const o = await makeOracle()
-  seedUser(o.store, ALICE, 'Alice')
-  seedUser(o.store, BOB, 'Bob')
+  await seedUser(o.store, ALICE, 'Alice')
+  await seedUser(o.store, BOB, 'Bob')
   await ownConnectionOnHost(o.store, ALICE)
   await ownConnectionOnHost(o.store, BOB)
   const alice = await o.reg.modules.sessions.createSession({
@@ -182,7 +184,11 @@ describe('oracle: two-user SessionService fixture', () => {
     expect(await f.o.reg.modules.sessions.sessionOwner(f.bob.sessionId)).toEqual({ owner: BOB })
     const narrowBob: SessionStatePrincipal = {
       ...sessionStatePrincipal(f.agents.bob),
-      capability: { role: 'worker', scope: { kind: 'self', userId: BOB } },
+      capability: {
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
+        role: 'worker',
+        scope: { kind: 'self', userId: BOB },
+      },
     }
     expect(
       (await f.o.reg.modules.sessions.listSessions(narrowBob, 'rpc'))
@@ -548,10 +554,7 @@ describe('oracle: spawn placement fails closed', () => {
   it(`${MUST_NOT_CHANGE}: denied and offline are distinct, neither spawns, and the same online machine succeeds when use is allowed`, async () => {
     const o = await makeOracle({
       machineId: asMachineId('online'),
-      offlineMachines: [
-        { id: asMachineId('online'), name: 'Online' },
-        { id: asMachineId('offline'), name: 'Offline' },
-      ],
+      offlineMachines: [{ id: asMachineId('offline'), name: 'Offline' }],
     })
     const sessions = async () =>
       (await o.reg.modules.sessions.listSessions(undefined, 'rpc')).length
@@ -565,7 +568,7 @@ describe('oracle: spawn placement fails closed', () => {
           use: () => 'denied',
         }),
       ),
-    ).toBe("you do not have access to run agents on machine 'Online'")
+    ).toBe("you do not have access to run agents on machine 'Fixture machine'")
     expect(await sessions()).toBe(0)
 
     expect(
@@ -580,6 +583,9 @@ describe('oracle: spawn placement fails closed', () => {
     ).toBe("machine 'Offline' is offline")
     expect(await sessions()).toBe(0)
 
+    // The fixture reports inventory asynchronously. The successful launch needs
+    // that report persisted; on Postgres it can still be probing at this point.
+    await o.reg.modules.machines.waitForInventory(o.machineId)
     expect(
       (
         await o.reg.modules.sessions.createSession({

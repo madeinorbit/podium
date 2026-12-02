@@ -11,19 +11,20 @@ At the end of an ordinary runtime-affecting task, run:
     bun run test
 
 This is the lean confidence gate. The root `test` script in `package.json` runs cached,
-lock-free typecheck and static checks, including the span-effect lint, then seven exact hermetic
-files with one worker: four boot/configuration probes and the Postgres store's three
-database-free checks:
+lock-free typecheck and static checks, including the span-effect lint, then eight exact hermetic
+files with one worker: four boot/configuration probes, the Postgres store's three
+database-free checks and one screen fetch budget:
 
 | Test file | What it cheaply protects |
 | --- | --- |
 | `packages/runtime/src/boot.test.ts` | Runtime boot/configuration assembly |
 | `apps/server/src/router.setup.test.ts` | Server router construction and required wiring |
 | `apps/daemon/src/connection-state.test.ts` | Daemon connection-state startup contract |
-| `scripts/test-configuration.test.ts` | Lane membership, exclusions, hermetic setup, and the lean gate's own composition |
+| `scripts/test-configuration.test.ts` | Lane membership, exclusions, hermetic setup, generated server shard membership/inputs, engine lists, and the lean gate's own composition |
 | `apps/server/src/migrations/pg/schema-parity.test.ts` | The Postgres schema twin matches the SQLite schema table for table, in the native types of each column's class (POD-6978) |
 | `apps/server/src/store/dialect-census.test.ts` | Every store query definition builds on the Postgres tables; the ones that still need a Postgres form are listed with their task (POD-6978) |
 | `apps/server/src/migrations/pg/chain-parity.test.ts` | The Postgres baseline migration is what the schema twin renders, and the SQLite and Postgres chains name the same changes (POD-6981) |
+| `packages/client-graph/src/screen-budgets.lean.test.ts` | The flight deck and the issue page of a small workspace open with a fixed number of fetches and wire instances, so a screen that asks one instance per row fails (POD-7602); the full set of main screens on a 1,000-issue workspace is in `screen-loads.test.ts`, in the client-graph unit lane |
 
 It does not run the package sweep, repository rewrite audits, real processes, PTYs,
 ports, browsers, performance probes, or agent CLIs. It deliberately does not take `test:heavy`: this bounded one-worker probe neither waits behind
@@ -72,6 +73,14 @@ two commands sequentially on the finished candidate. Rerun affected checks after
 failure or changing the candidate. Once a candidate is green, don't repeat validation without
 a new change, failure or unresolved concern. "More confidence" without a concrete risk is not
 a reason to add a lane.
+
+## Client data fixtures
+
+A pool without a loader is incomplete: collection `held` and `treeHeld` return `false`, and their status readers return `loading`, even if some rows were seeded. A layout or interaction fixture that supplies every row must declare `fullDevice(new MobxPool(...))`, importing the shared helper from `@podium/client-graph/full-device-fixture`. Use the same helper in Storybook and `apps/web/harness`; do not introduce local overrides of collection completeness.
+
+Tests of on-demand data, missing records, offline behavior or the collections a screen requests use the empty-device harness instead: `mountOnEmptyDevice` in `apps/web/src/test-support/empty-device.ts`, or `openEmptyDevice` in `packages/client-graph/src/test-support/empty-device.test.fixture.ts` for a view model. The real pool, loader and Replica start with policy collections only; the fake server supplies only requested instances. Assert content after `untilIdle()` and, when relevant, the instances in `requestedKeys()`. A screen merely stopping loading is insufficient. See [Frontend data: testing a screen on an empty device](frontend-data.md#testing-a-screen-on-an-empty-device) for setup and known-defect `it.fails` tests.
+
+After tightening fixture behavior, classify new failures before adding `fullDevice`: a fixture that intentionally supplies all data needs the declaration; a screen that never reads its holding accessor needs a fix or an expected-failure test on an empty device. A full fixture must never conceal the latter.
 
 ## Disposable VPS lab
 
@@ -218,10 +227,13 @@ uses the same browser device sign-in, including after a restart. `enrollDaemon(i
 pairs a test machine through that Core. `connectDaemon(index, daemon)` opens an authenticated
 socket to the chosen Core with the enrolled key. Close the socket when the test is done.
 `kill(index)` sends `SIGKILL` and waits for the child to exit. `start(index)` reopens a killed
-slot on the same database. `setWakeUpsDropped(index, true)` gates only that Core's in-process
-scheduler-idle signal. The 50 ms frame flusher deadline still delivers the local feed, and
-toggling the gate back returns the number of callbacks dropped. POD-7292 moves the switch onto
-the cross-process workspace wake-up interface. Close the cluster in `finally` to stop the
+slot on the same database. `setWakeUpsDropped(index, true)` drops the workspace wake-up
+signals that Core receives: the in-process event on SQLite, the notifications on Postgres.
+Its poll still wakes subscribers, so a test can show that a dropped signal is healed.
+Toggling the gate back returns the number of signals dropped. `watchWakeUps(index)`
+subscribes that Core to its workspace's wake-ups and counts them; `reach(n)` waits for the
+count to reach `n`. Pass `wakeUpPollMs` to `startCoreTestCluster` for a poll short enough
+for a test. Close the cluster in `finally` to stop the
 remaining children before dropping the database. `close()` reports unrequested exits with
 the Core process output.
 
@@ -259,12 +271,25 @@ store is complete (POD-6994). A new store test file runs on both engines by defa
 tests the executor or driver directly gets the leg's engine from `openEngineHarness()`
 (`store/executor/harness.ts`) or `createPgStoreExecutor`. A file outside the store shard that
 must also hold on Postgres (a boot-wiring file, a server started on a Postgres URL) is listed
-under `beyondStoreShard` with the reason.
-`src/store/test-store-engines.test.ts` refuses a list entry that is not a store-shard file,
-a SQLite-only entry without a reason, a file in both lists, and a `beyondStoreShard` entry
-that is a store-shard file, is missing or has no reason. Every store-shard file is on the leg
+under `beyondStoreShard` with the reason. `bun scripts/server-test-shards.ts --write`
+automatically retains portable files there when import changes move them out of the store
+cache shard; a move back removes the override. SQLite-only and pending exclusions apply in
+every shard. Cache affinity does not decide which database engines a test must cover.
+`src/store/test-store-engines.test.ts` and the lean configuration gate refuse an entry that
+is not a server-shard file, a SQLite-only entry without a reason, conflicting lists, and a
+`beyondStoreShard` entry that is a store-shard file, is missing or has no reason. The lean
+gate also re-derives the server manifest and Turbo inputs, so a complete but stale roster
+fails before it can silently change the Postgres leg. Every store-shard file is on the leg
 unless a list names it, so one that fails on Postgres fails the leg by name. To see which
 pending files pass now, run the leg with `PODIUM_TEST_STORE_PG_LEG=pending`.
+
+**Shards.** The whole leg runs longer than a test VM's 50-minute run limit, so run it there
+as four shards, one after another: `PODIUM_TEST_STORE_PG_SHARD=1/4 bun run test:lane --
+server-store-pg`, then `2/4`, `3/4` and `4/4` (POD-7604). Every leg file is in exactly one
+shard; the isolation pair is always in shard 1, together. The files are dealt round-robin in
+path order (`pgLegShard` in `test-support/test-store-engines.ts`), so a directory's files
+spread over the shards. Named files and the shard switch do not mix: a named file outside
+the shard is not collected. CI runs the whole leg in one job.
 
 **Workers and the tmpfs.** The local test server keeps its data on a 2,048 MiB tmpfs. Each
 worker holds the clones of its file, about 13 MB each, until they are dropped: a test's own

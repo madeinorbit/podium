@@ -21,6 +21,7 @@ import {
 } from '@podium/model'
 import {
   asDelegationRef,
+  CAP_SESSION_ACCESS,
   CLIENT_WIRE_VERSION,
   DriverSelectedMessage,
   type ServerMessage,
@@ -36,17 +37,20 @@ import { clientSessionViews } from './test-support/session-views'
 const TEST_MACHINE = asMachineId('machine-under-test')
 
 import { fixtureWriteScope } from '@podium/sync/testing'
-import { resolvePrincipalAsync, userCommandPrincipal } from './command-principal'
+import { userCommandPrincipal } from './command-principal'
 import { feedPrincipalOf } from './gateway/client-principal'
 import { CredentialHealth } from './modules/credentials/health'
+import { REPO_ROOT_UNCHECKED } from './modules/machines/refused-send'
 import { MessageDeliveryService } from './modules/messages/service'
 import { sessionCommandCtx } from './modules/sessions/command-ctx'
 import { dispatchSessionCommand } from './modules/sessions/command-plane'
 import { SessionRuntimeGateway } from './modules/sessions/runtime-gateway'
 import { ShippingService } from './modules/shipping/service'
 import { SessionRegistry } from './relay'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionRow } from './store'
 import { SessionStore } from './store'
+import { permissiveFixturePrincipalAsync } from './test-support/capabilities'
 import { captureLogs } from './test-support/capture-logs'
 import { attachTestClient } from './test-support/client-transport'
 import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
@@ -753,7 +757,7 @@ describe('SessionRegistry', () => {
     })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (message) => daemon.push(message), { repos: ['/w'] })
-    const principal = userCommandPrincipal(firstAdminMemberId(), 'admin')
+    const principal = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin')
     const operator = {
       actor: { kind: 'operator' as const, id: null },
       capability: principal.capability,
@@ -860,7 +864,7 @@ describe('SessionRegistry', () => {
         cwd: '/w',
       })
     ).sessionId
-    const principal = userCommandPrincipal(firstAdminMemberId(), 'admin')
+    const principal = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin')
     const operator = {
       actor: { kind: 'operator' as const, id: null },
       capability: principal.capability,
@@ -892,11 +896,15 @@ describe('SessionRegistry', () => {
     const coordinatorCaller = {
       actor: { kind: 'session' as const, id: coordinator },
       capability: coordinatorCapability,
-      principal: await resolvePrincipalAsync(coordinatorCapability, {
-        parentSessionOf: () => undefined,
-        onBehalfOfFor: async (candidate) =>
-          (await reg.modules.sessions.sessionOwner(candidate))?.owner,
-      }),
+      principal: await permissiveFixturePrincipalAsync(
+        SELF_HOSTED_WORKSPACE_ID,
+        coordinatorCapability,
+        {
+          parentSessionOf: () => undefined,
+          onBehalfOfFor: async (candidate) =>
+            (await reg.modules.sessions.sessionOwner(candidate))?.owner,
+        },
+      ),
       onBehalfOf: firstAdminMemberId(),
     }
     await reg.modules.workflows.execute(coordinatorCaller, 'assignStep', {
@@ -909,11 +917,15 @@ describe('SessionRegistry', () => {
       {
         actor: { kind: 'session', id: worker },
         capability: workerCapability,
-        principal: await resolvePrincipalAsync(workerCapability, {
-          parentSessionOf: () => undefined,
-          onBehalfOfFor: async (candidate) =>
-            (await reg.modules.sessions.sessionOwner(candidate))?.owner,
-        }),
+        principal: await permissiveFixturePrincipalAsync(
+          SELF_HOSTED_WORKSPACE_ID,
+          workerCapability,
+          {
+            parentSessionOf: () => undefined,
+            onBehalfOfFor: async (candidate) =>
+              (await reg.modules.sessions.sessionOwner(candidate))?.owner,
+          },
+        ),
         onBehalfOf: firstAdminMemberId(),
       },
       'checkpoint',
@@ -2395,9 +2407,10 @@ describe('SessionRegistry', () => {
       const reported = await meta()
       expect(reported?.launchPosture).toEqual(report)
       expect(reported?.driverFamily).toBe('terminal')
-      expect(postureNotices(reported as SessionMeta)).toEqual([
-        'Pi cannot run in the chosen mode here: Pi has no approval gate, so it cannot ask first',
-      ])
+      // Client-core owns the notice wording; this pins the server's reported inputs.
+      expect(postureNotices(reported as SessionMeta)).toEqual(
+        postureNotices({ agentKind: 'pi', launchPosture: report }),
+      )
 
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, decision)
       expect((await meta())?.launchPosture).toBeUndefined()
@@ -4185,7 +4198,10 @@ describe('hibernation', () => {
    * up, and the deferred sample acts once it ends.
    */
   it('defers daemon inventory and idle-pressure writes across the transfer fence', async () => {
-    vi.useFakeTimers()
+    // Store shutdown drains workspace wake-ups on setImmediate; keep host turns real.
+    vi.useFakeTimers({
+      toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+    })
     vi.setSystemTime(new Date('2026-08-18T00:00:00.000Z'))
     const store = await SessionStore.open(':memory:', { id: TEST_MACHINE })
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
@@ -5054,7 +5070,7 @@ describe('hibernation', () => {
 
       const ctx = await sessionCommandCtx(
         reg.modules,
-        userCommandPrincipal(firstAdminMemberId(), 'admin').capability,
+        userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin').capability,
       )
       const first = await dispatchSessionCommand(ctx, 'sendText', {
         sessionId,
@@ -6148,7 +6164,10 @@ describe('reconnect identity (hello reclaim)', () => {
     })
 
     it('clears the persisted draft immediately when the composer empties (send)', async () => {
-      vi.useFakeTimers()
+      // Store shutdown drains workspace wake-ups on setImmediate; keep host turns real.
+      vi.useFakeTimers({
+        toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+      })
       try {
         const store = await openTestStore(':memory:', TEST_MACHINE)
         const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
@@ -6182,20 +6201,28 @@ describe('reconnect identity (hello reclaim)', () => {
 })
 
 describe('session drafts — versioned (POD-859)', () => {
+  // A real session of the connected member's: a draft edit of a session that
+  // does not exist, or that its sender cannot read, is refused (POD-7561).
   async function draftReg(store?: SessionStore) {
     store ??= await openTestStore(':memory:', TEST_MACHINE)
-    return { reg: await SessionRegistry.create(store, undefined, { instanceId: 'default' }), store }
+    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    await attachHostDaemon(reg)
+    const { sessionId } = await reg.modules.sessions.createSession({
+      agentKind: 'shell',
+      cwd: '/p',
+    })
+    return { reg, store, sessionId: asSessionId(sessionId) }
   }
 
   it('draftEdit broadcasts a versioned sessionDraftChanged to every client', async () => {
-    const { reg } = await draftReg()
+    const { reg, sessionId } = await draftReg()
     const a: ServerMessage[] = []
     const b: ServerMessage[] = []
     const idA = attachTestClient(reg.clientGateway, (m) => a.push(m))
     attachTestClient(reg.clientGateway, (m) => b.push(m))
     await reg.clientGateway.routeClientFrame(idA, {
       type: 'draftEdit',
-      sessionId: asSessionId('sess'),
+      sessionId,
       baseRev: 0,
       text: 'hi',
     })
@@ -6207,19 +6234,19 @@ describe('session drafts — versioned (POD-859)', () => {
   })
 
   it('assigns monotonically increasing revs', async () => {
-    const { reg } = await draftReg()
+    const { reg, sessionId } = await draftReg()
     const b: ServerMessage[] = []
     const idA = attachTestClient(reg.clientGateway, () => {})
     attachTestClient(reg.clientGateway, (m) => b.push(m))
     await reg.clientGateway.routeClientFrame(idA, {
       type: 'draftEdit',
-      sessionId: asSessionId('s'),
+      sessionId,
       baseRev: 0,
       text: 'a',
     })
     await reg.clientGateway.routeClientFrame(idA, {
       type: 'draftEdit',
-      sessionId: asSessionId('s'),
+      sessionId,
       baseRev: 1,
       text: 'ab',
     })
@@ -6230,14 +6257,14 @@ describe('session drafts — versioned (POD-859)', () => {
   })
 
   it('rejects a stale edit and replies to the sender with the current doc', async () => {
-    const { reg } = await draftReg()
+    const { reg, sessionId } = await draftReg()
     const a: ServerMessage[] = []
     const b: ServerMessage[] = []
     const idA = attachTestClient(reg.clientGateway, (m) => a.push(m))
     const idB = attachTestClient(reg.clientGateway, (m) => b.push(m))
     await reg.clientGateway.routeClientFrame(idA, {
       type: 'draftEdit',
-      sessionId: asSessionId('s'),
+      sessionId,
       baseRev: 0,
       text: 'from A',
     })
@@ -6245,7 +6272,7 @@ describe('session drafts — versioned (POD-859)', () => {
     b.length = 0
     await reg.clientGateway.routeClientFrame(idB, {
       type: 'draftEdit',
-      sessionId: asSessionId('s'),
+      sessionId,
       baseRev: 0,
       text: 'from B',
     })
@@ -7161,6 +7188,7 @@ describe('listDir routing', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
+    await reg.sessionStore.repos.addRepo('/w', reg.sessionStore.hostMachine!.id)
 
     const p = reg.modules.rpc.listDir({
       machineId: reg.sessionStore.hostMachine!.id,
@@ -7185,6 +7213,125 @@ describe('listDir routing', () => {
     const r = await p
     expect(r.ok).toBe(true)
     expect(r.entries).toEqual([{ name: 'src', isDir: true }])
+  })
+
+  // POD-7501: the daemon realpaths the root and this repository, so a root that is a
+  // symlink inside the repository (text match) still cannot leave it on disk.
+  it('hands every root-addressed file request the registered repository it matched', async () => {
+    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    const daemon: ControlMessage[] = []
+    await attachHostDaemon(reg, (m) => daemon.push(m))
+    const machineId = reg.sessionStore.hostMachine!.id
+    await reg.sessionStore.repos.addRepo('/w', machineId)
+    await reg.sessionStore.repos.addRepo('/w/nested', machineId)
+    const root = '/w/nested/escape'
+    void reg.modules.rpc.listDir({ machineId, root })
+    void reg.modules.rpc.readFile({ machineId, root, path: `${root}/a` })
+    void reg.modules.rpc.readAsset({ machineId, root, path: 'a.png' })
+    void reg.modules.rpc.writeFile({ machineId, root, path: `${root}/a`, content: 'x' })
+    const types = ['dirListRequest', 'fileReadRequest', 'fileAssetRequest', 'fileWriteRequest']
+    await expect.poll(() => types.every((type) => daemon.some((m) => m.type === type))).toBe(true)
+    for (const type of types) {
+      const frame = daemon.find((m) => m.type === type) as { repoRoot?: string } | undefined
+      expect(frame?.repoRoot, type).toBe('/w/nested')
+    }
+  })
+
+  it('refuses a root under no registered repository without asking the daemon', async () => {
+    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    const daemon: ControlMessage[] = []
+    await attachHostDaemon(reg, (m) => daemon.push(m))
+    const machineId = reg.sessionStore.hostMachine!.id
+    await reg.sessionStore.repos.addRepo('/w', machineId)
+    const root = '/elsewhere'
+    const refusal = 'root is not a known repository path'
+    expect(await reg.modules.rpc.listDir({ machineId, root })).toMatchObject({
+      ok: false,
+      error: refusal,
+    })
+    expect(await reg.modules.rpc.readFile({ machineId, root, path: `${root}/a` })).toMatchObject({
+      ok: false,
+      error: refusal,
+    })
+    expect(await reg.modules.rpc.readAsset({ machineId, root, path: `${root}/a` })).toMatchObject({
+      ok: false,
+      error: refusal,
+    })
+    expect(
+      await reg.modules.rpc.writeFile({ machineId, root, path: `${root}/a`, content: 'x' }),
+    ).toMatchObject({ ok: false, error: refusal })
+    expect(daemon.filter((m) => m.type.startsWith('file') || m.type === 'dirListRequest')).toEqual(
+      [],
+    )
+  })
+
+  // POD-7503: the git panel and file search name a folder by the caller's text too.
+  it('hands a caller-rooted repo op its repository, and a server-record op none', async () => {
+    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    const daemon: ControlMessage[] = []
+    await attachHostDaemon(reg, (m) => daemon.push(m))
+    const machineId = reg.sessionStore.hostMachine!.id
+    await reg.sessionStore.repos.addRepo('/w', machineId)
+    void reg.modules.rpc.rootRepoOp('lsFiles', '/w/escape', undefined, machineId)
+    void reg.modules.rpc.repoOp('statusProbe', '/worktrees/elsewhere', undefined, machineId)
+    await expect.poll(() => daemon.filter((m) => m.type === 'repoOpRequest').length).toBe(2)
+    const ops = daemon.filter((m) => m.type === 'repoOpRequest')
+    expect(ops.find((m) => m.op === 'lsFiles')).toMatchObject({ cwd: '/w/escape', repoRoot: '/w' })
+    expect(ops.find((m) => m.op === 'statusProbe')).not.toHaveProperty('repoRoot')
+    expect(await reg.modules.rpc.rootRepoOp('lsFiles', '/elsewhere', undefined, machineId)).toEqual(
+      { ok: false, output: 'root is not a known repository path' },
+    )
+  })
+
+  // An older daemon drops `repoRoot` unseen and would follow the link, so nothing
+  // root-addressed goes to it; a server-record op still does.
+  it('refuses root-addressed requests to a daemon that cannot check them', async () => {
+    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    const daemon: ControlMessage[] = []
+    await attachHostDaemon(reg, (m) => daemon.push(m), { caps: [CAP_SESSION_ACCESS] })
+    const machineId = reg.sessionStore.hostMachine!.id
+    await reg.sessionStore.repos.addRepo('/w', machineId)
+    const root = '/w'
+    const error = REPO_ROOT_UNCHECKED
+    const rpc = reg.modules.rpc
+    expect(await rpc.listDir({ machineId, root })).toMatchObject({ ok: false, error })
+    expect(await rpc.readFile({ machineId, root, path: '/w/a' })).toMatchObject({
+      ok: false,
+      error,
+    })
+    expect(await rpc.readAsset({ machineId, root, path: 'a.png' })).toMatchObject({
+      ok: false,
+      error,
+    })
+    expect(await rpc.writeFile({ machineId, root, path: '/w/a', content: 'x' })).toMatchObject({
+      ok: false,
+      error,
+    })
+    expect(await rpc.rootRepoOp('logPanel', root, undefined, machineId)).toEqual({
+      ok: false,
+      output: error,
+    })
+    expect(daemon.filter((m) => 'repoRoot' in m)).toEqual([])
+    void rpc.repoOp('statusProbe', root, undefined, machineId)
+    await expect.poll(() => daemon.some((m) => m.type === 'repoOpRequest')).toBe(true)
+  })
+
+  it('never parks a root-addressed request for whichever daemon attaches next', async () => {
+    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    await assignHostMachine(reg.sessionStore)
+    const machineId = reg.sessionStore.hostMachine!.id
+    await reg.sessionStore.repos.addRepo('/w', machineId)
+    expect(await reg.modules.rpc.listDir({ machineId, root: '/w' })).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/no daemon is connected/),
+    })
+    expect(await reg.modules.rpc.rootRepoOp('lsFiles', '/w', undefined, machineId)).toMatchObject({
+      ok: false,
+      output: expect.stringMatching(/no daemon is connected/),
+    })
+    const daemon: ControlMessage[] = []
+    await attachHostDaemon(reg, (m) => daemon.push(m), { caps: [CAP_SESSION_ACCESS] })
+    expect(daemon.filter((m) => 'repoRoot' in m)).toEqual([])
   })
 })
 

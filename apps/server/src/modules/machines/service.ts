@@ -3,6 +3,7 @@ import {
   bundledDescriptorFor,
   gateHarnessVersion,
   HARNESS_VERSION_POLICIES,
+  harnessInstallBlock,
 } from '@podium/harness/browser'
 import { createLogger, describeError } from '@podium/logger'
 import type { DaemonReadiness, SessionId } from '@podium/model'
@@ -18,6 +19,7 @@ import {
   asUserId,
   HOST_REPOS,
   type Inventory,
+  isMachinePathForOs,
   isMachinePathWithinRoot,
   type MachineAccessWire,
   type MachineComponent,
@@ -40,6 +42,7 @@ import {
   type UserId,
 } from '@podium/model'
 import type {
+  BindingConfirmation,
   BindingConfirmations,
   DaemonHandshake,
   DaemonPtyInputBatch,
@@ -55,6 +58,7 @@ import type {
 } from '@podium/protocol'
 import {
   CAP_CREDENTIAL_IDENTITY_GUARD,
+  CAP_REPO_ROOT_CHECK,
   CAP_SESSION_ACCESS,
   SERVER_MOVE_CAPABILITY,
   supervisorGenerationOf,
@@ -81,6 +85,7 @@ import { enrollSetupMachine, readSetupEnrollment } from '../../setup-enrollment'
 import type { MachineRecord, SessionStore } from '../../store'
 import { afterCommit, spanOpen } from '../../store/executor/executor'
 import type { CompareMachineRecords } from '../../store/machine-record-writes'
+import type { RawBindingConfirmations } from '../../store/sessions'
 import type { SettingsAuditRow } from '../../store/settings-audit'
 import type { SyncCommandWriter } from '../../write-contexts'
 import type { EventBus } from '../bus'
@@ -99,7 +104,7 @@ import {
   reportsManagedInstalls,
 } from './install-notices'
 import { storedMachineRecordFacts } from './record-facts'
-import { RefusedSendError } from './refused-send'
+import { REPO_ROOT_UNCHECKED, RefusedSendError } from './refused-send'
 import { supersedeMachine } from './supersession'
 import { UpdateSpaceRequests } from './update-space-requests'
 import { deriveVersionState } from './version-state'
@@ -156,6 +161,33 @@ function carriesVaultKey(message: ControlMessage): boolean {
     message.type === 'serverTransferPromoteRequest' &&
     message.vaultDataKey !== undefined &&
     message.vaultDataKey !== null
+  )
+}
+
+/** How often a send judges again a link whose socket was replaced while it was judged. */
+const LINK_JUDGE_ATTEMPTS = 3
+const LINK_KEPT_CHANGING = 'its daemon connection kept changing while the server judged it'
+
+/** What a send that went out, or was queued, at once returns. */
+const SENT: Promise<void> = Promise.resolve()
+
+/**
+ * A frame that may go only over a link the server judged safe, so its send
+ * reads the link's kind first (credential management §7, §8; POD-7484): an
+ * access with a secret, a login-file export or install, a server promotion.
+ */
+/** A root-addressed file or repo-op frame: it names the repository its root must
+ *  resolve inside, which only a daemon with {@link CAP_REPO_ROOT_CHECK} checks. */
+function carriesRepoRoot(message: ControlMessage): boolean {
+  return 'repoRoot' in message && message.repoRoot !== undefined
+}
+
+function judgedAtSend(message: ControlMessage): boolean {
+  return (
+    message.type === 'credentialExportRequest' ||
+    message.type === 'credentialInstallRequest' ||
+    carriesAccessSecret(message) ||
+    carriesVaultKey(message)
   )
 }
 
@@ -355,10 +387,11 @@ export interface MachinesDeps {
   instanceId: string
   /**
    * The server's judgement of a connected daemon's connection (credential
-   * management §8). Read at the send, so a frame carrying a secret never goes
-   * to a socket judged `plain`. Absent: only the capability is checked.
+   * management §8). Read at the send, from the workspace's settings as they are
+   * then (POD-7484), so a frame carrying a secret never goes to a socket judged
+   * `plain`. Absent: only the capability is checked.
    */
-  daemonLinkKind?: (machineId: MachineId) => DaemonLinkKind | undefined
+  daemonLinkKind?: (machineId: MachineId) => Promise<DaemonLinkKind | undefined>
   /** Public half of the server update-signing key, sent on every successful machine hello. */
   updatePubkey?: () => string
   /** Old-key-signed path published with the current update key. */
@@ -426,20 +459,35 @@ export interface MachinesDeps {
  * cannot learn another person's sessions by naming them. The daemon confirms a
  * binding only when its fact names this machine, so a withheld fact only ever
  * means "quarantine", never "run".
+ *
+ * RETIREMENT (POD-7534). A disclosed fact may also authorize the machine to
+ * retire its committed source record of a session that moved away: the session
+ * is open, owned, delegated, placed on ANOTHER machine, and no handoff of it is
+ * in flight (a return to this machine included). The daemon still checks its
+ * own evidence before removing anything. An undisclosed id never carries it.
  */
 export function disclosedBindingFacts(
-  facts: BindingConfirmations,
+  facts: RawBindingConfirmations,
   machineId: MachineId,
   custodian: UserId | null,
 ): BindingConfirmations {
   return Object.fromEntries(
-    Object.entries(facts).map(([id, fact]) => [
-      id,
-      fact.machineId === machineId ||
-      (fact.owner !== null && isPrivateOwner(custodian, asUserId(fact.owner)))
-        ? fact
-        : { owner: null, machineId: null, closed: false },
-    ]),
+    Object.entries(facts).map(([id, raw]): [string, BindingConfirmation] => {
+      const { handoffInFlight, ...fact } = raw
+      if (
+        fact.machineId !== machineId &&
+        (fact.owner === null || !isPrivateOwner(custodian, asUserId(fact.owner)))
+      )
+        return [id, { owner: null, machineId: null, closed: false }]
+      const retirable =
+        fact.owner !== null &&
+        fact.machineId !== null &&
+        fact.machineId !== machineId &&
+        !fact.closed &&
+        fact.delegation !== undefined &&
+        handoffInFlight !== true
+      return [id, retirable ? { ...fact, retireHandoffHistory: true } : fact]
+    }),
   )
 }
 
@@ -599,6 +647,14 @@ export class MachinesService {
   // forget spawn — and it is the layer BELOW the broker, which sends through
   // `toMachine` and never learns whether a message went out or was parked.
   private readonly pendingByMachine = new Map<string, PendingDaemonDelivery[]>()
+  /**
+   * THE SEND ORDER WHILE A LINK IS JUDGED (POD-7484). A frame that may go only
+   * over a safe link waits for the link's kind, which reads the workspace's
+   * settings. Every frame sent to that machine meanwhile waits behind it, so
+   * frames still reach a daemon in the order they were sent. The tail of each
+   * machine's chain, present only while one is in flight; never rejects.
+   */
+  private readonly sendOrder = new Map<MachineId, Promise<void>>()
   /**
    * Latest durable inventory report received while the server-transfer fence owns
    * SQLite. Inventory is a replaceable machine fact, so one entry per machine is
@@ -1120,32 +1176,55 @@ export class MachinesService {
     return this.daemonCaps.get(machineId)?.has(cap) === true
   }
 
-  /** Why a frame carrying a secret may not go to this machine now, if it may not. */
-  private secretUnsafe(machineId: MachineId): string | undefined {
+  /** Why a frame carrying a secret may not go to this machine's link of `kind`, if it may not. */
+  private secretUnsafe(machineId: MachineId, kind: DaemonLinkKind | undefined): string | undefined {
     if (!this.daemons.has(machineId)) return 'no daemon is connected'
     if (!this.daemonSupports(machineId, CAP_SESSION_ACCESS)) return 'its daemon is too old'
-    return this.linkUnsafe(machineId)
+    return this.linkUnsafe(machineId, kind)
   }
 
-  /** Why a secret may not go to `machineId`'s live daemon link now, if it may not. */
-  private linkUnsafe(machineId: MachineId): string | undefined {
+  /** Why a secret may not go to `machineId`'s live daemon link of `kind`, if it may not. */
+  private linkUnsafe(machineId: MachineId, kind: DaemonLinkKind | undefined): string | undefined {
     if (!this.daemons.has(machineId)) return 'no daemon is connected'
-    if (this.deps.daemonLinkKind?.(machineId) === 'plain') return 'its connection is not encrypted'
+    if (kind === 'plain') return 'its connection is not encrypted'
     return undefined
   }
 
   /**
-   * Why a login file may not cross `machineId`'s live daemon link now, if it may
-   * not (credential management §8; POD-6906 S2). Stricter than the access rule:
-   * a link the server has not classified is refused too, because a login file
-   * is a harness's whole sign-in, not one session's access.
+   * Why a login file may not cross a live daemon link of `kind`, if it may not
+   * (credential management §8; POD-6906 S2). Stricter than the access rule: a
+   * link the server has not classified is refused too, because a login file is
+   * a harness's whole sign-in, not one session's access.
    */
-  loginLinkUnsafe(machineId: MachineId): string | undefined {
+  private loginKindUnsafe(
+    machineId: MachineId,
+    kind: DaemonLinkKind | undefined,
+  ): string | undefined {
     if (!this.daemons.has(machineId)) return 'no daemon is connected'
-    const kind = this.deps.daemonLinkKind?.(machineId)
     if (kind === 'plain') return 'its connection is not encrypted'
     if (kind === undefined) return 'the server cannot tell whether its connection is encrypted'
     return undefined
+  }
+
+  /** The connected daemon's link kind, judged now; undefined without a judge or a daemon. */
+  private async linkKindNow(machineId: MachineId): Promise<DaemonLinkKind | undefined> {
+    return await this.deps.daemonLinkKind?.(machineId)
+  }
+
+  /**
+   * Why a login file may not cross `machineId`'s live daemon link now, if it
+   * may not, judged with the workspace's settings as they are now. A preflight:
+   * the send judges again.
+   */
+  async loginLinkUnsafe(machineId: MachineId): Promise<string | undefined> {
+    for (let attempt = 0; attempt < LINK_JUDGE_ATTEMPTS; attempt++) {
+      const transport = this.daemons.get(machineId)
+      if (transport === undefined) return 'no daemon is connected'
+      const kind = await this.linkKindNow(machineId)
+      // A socket that replaced the judged one is judged on its own.
+      if (this.daemons.get(machineId) === transport) return this.loginKindUnsafe(machineId, kind)
+    }
+    return LINK_KEPT_CHANGING
   }
 
   /** Wait briefly for the live daemon's first inventory, requesting it now. */
@@ -1175,9 +1254,76 @@ export class MachinesService {
     for (const settle of waiters ?? []) settle()
   }
 
-  /** Route a control message to the daemon that owns `machineId`; queue it if that
-   *  machine is briefly offline (flushed in order on its next attach). */
-  readonly toMachine = (machineId: MachineId, msg: ControlMessage): void => {
+  /**
+   * Route a control message to the daemon that owns `machineId`; queue it if
+   * that machine is briefly offline (flushed in order on its next attach).
+   *
+   * Settles once the frame was sent, queued or dropped. A refusal
+   * (`RefusedSendError` and the others below) means nothing was sent and
+   * nothing queued: a frame refused without waiting throws, one refused after
+   * waiting rejects. A frame that may go only over a safe link (one holding
+   * a secret, a login-file request, a server promotion) is judged against the
+   * workspace's settings as they are at the send (POD-7484), so its caller must
+   * await this; any other frame goes out before this returns unless one such
+   * judgement for the same machine is still in flight, and then right behind it.
+   */
+  readonly toMachine = (machineId: MachineId, msg: ControlMessage): Promise<void> => {
+    if (!judgedAtSend(msg) && !this.sendOrder.has(machineId)) {
+      // Refused at once, it throws at once, as every caller has relied on.
+      this.deliverControl(machineId, msg, undefined)
+      return SENT
+    }
+    return this.inSendOrder(machineId, async () => {
+      if (!judgedAtSend(msg)) {
+        this.deliverControl(machineId, msg, undefined)
+        return
+      }
+      for (let attempt = 0; ; attempt++) {
+        const transport = this.daemons.get(machineId)
+        const kind = transport === undefined ? undefined : await this.linkKindNow(machineId)
+        // Sent at once after the judgement, with no await between: the frame
+        // goes to the very socket that was judged.
+        if (this.daemons.get(machineId) === transport) {
+          this.deliverControl(machineId, msg, kind)
+          return
+        }
+        if (attempt + 1 >= LINK_JUDGE_ATTEMPTS) {
+          throw new RefusedSendError(
+            `refusing to send ${msg.type} to ${machineId}: ${LINK_KEPT_CHANGING}`,
+          )
+        }
+      }
+    })
+  }
+
+  /** Run `send` after every frame already waiting for `machineId`, in order. */
+  private inSendOrder(machineId: MachineId, send: () => Promise<void>): Promise<void> {
+    const sent = (this.sendOrder.get(machineId) ?? Promise.resolve()).then(send)
+    const tail = sent.then(
+      () => {},
+      () => {},
+    )
+    this.sendOrder.set(machineId, tail)
+    void tail.then(() => {
+      if (this.sendOrder.get(machineId) === tail) this.sendOrder.delete(machineId)
+    })
+    // A caller that does not await a frame it may drop (every frame that is
+    // not judged at the send) must not raise an unhandled rejection; a caller
+    // that awaits still receives the refusal.
+    sent.catch(() => {})
+    return sent
+  }
+
+  /**
+   * The send itself, synchronous: every fence, then the socket or the offline
+   * queue. `kind` is the judgement of the live link, made just before for a
+   * frame judged at the send.
+   */
+  private deliverControl(
+    machineId: MachineId,
+    msg: ControlMessage,
+    kind: DaemonLinkKind | undefined,
+  ): void {
     if (this.revokedMachines.has(machineId)) return
     // One-off context reads/cancellations belong to the currently connected
     // peer. Never queue a native probe for a later opening or older peer.
@@ -1186,12 +1332,25 @@ export class MachinesService {
       (!this.daemons.has(machineId) || !this.daemonSupports(machineId, CAP_CONTEXT_READ_V1))
     )
       throw new RefusedSendError('Context read transport is disconnected or unsupported')
+    // A ROOT CHECKED AGAINST ITS REPOSITORY IS NEVER QUEUED (POD-7503). The frame
+    // names the repository so the daemon can refuse a symlinked root; an older
+    // daemon drops that field unseen and would follow the link. Parked, the frame
+    // would reach whatever daemon attaches next, older or not.
+    if (
+      carriesRepoRoot(msg) &&
+      (!this.daemons.has(machineId) || !this.daemonSupports(machineId, CAP_REPO_ROOT_CHECK))
+    )
+      throw new RefusedSendError(
+        this.daemons.has(machineId)
+          ? REPO_ROOT_UNCHECKED
+          : `no daemon is connected to ${machineId}`,
+      )
     // A LOGIN FILE CROSSES ONLY A SAFE LINK AND IS NEVER QUEUED (credential
     // management §8; POD-6906 S2). The install carries the file; the export asks
     // the daemon to send it back over the same link. Both are judged at the send,
     // for propagation and for the legacy pairing copy alike.
     if (msg.type === 'credentialExportRequest' || msg.type === 'credentialInstallRequest') {
-      const unsafe = this.loginLinkUnsafe(machineId)
+      const unsafe = this.loginKindUnsafe(machineId, kind)
       if (unsafe) {
         throw new RefusedSendError(
           `refusing to ${msg.type === 'credentialExportRequest' ? 'ask for' : 'send'} a login file ${msg.type === 'credentialExportRequest' ? 'from' : 'to'} ${machineId}: ${unsafe}`,
@@ -1206,16 +1365,17 @@ export class MachinesService {
       msg.propagation &&
       !this.daemonSupports(machineId, CAP_CREDENTIAL_IDENTITY_GUARD)
     ) {
-      throw new Error(
-        `Upgrade the daemon on ${machineId} before copying a login: the current peer cannot enforce account identity preservation.`,
-      )
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: `Upgrade the daemon on ${machineId} before copying a login: the current peer cannot enforce account identity preservation.`,
+      })
     }
     // A SECRET IS NEVER QUEUED (credential management §8). The access was
     // attached for the daemon connected when the launch was resolved; if that
     // socket went away or was replaced by an older daemon or a plain link since,
     // the frame is refused here rather than parked for whatever connects next.
     if (carriesAccessSecret(msg)) {
-      const unsafe = this.secretUnsafe(machineId)
+      const unsafe = this.secretUnsafe(machineId, kind)
       if (unsafe) {
         throw new RefusedSendError(`refusing to send a credential to ${machineId}: ${unsafe}`)
       }
@@ -1229,7 +1389,7 @@ export class MachinesService {
     // the transfer's own preflight, so only the live link is judged here.
     if (msg.type === 'serverTransferPromoteRequest') {
       const unsafe = carriesVaultKey(msg)
-        ? this.linkUnsafe(machineId)
+        ? this.linkUnsafe(machineId, kind)
         : this.daemons.has(machineId)
           ? undefined
           : 'no daemon is connected'
@@ -1274,6 +1434,15 @@ export class MachinesService {
 
   /** Route canonical PTY bytes without re-encoding on a capable daemon transport. */
   readonly toPtyInput = (machineId: MachineId, input: DaemonPtyInputBatch): void => {
+    // Typed bytes keep their place behind a frame whose link is being judged.
+    if (this.sendOrder.has(machineId)) {
+      void this.inSendOrder(machineId, async () => this.deliverPtyInput(machineId, input))
+      return
+    }
+    this.deliverPtyInput(machineId, input)
+  }
+
+  private deliverPtyInput(machineId: MachineId, input: DaemonPtyInputBatch): void {
     if (this.revokedMachines.has(machineId)) return
     if (input.bytes.byteLength === 0) return
     const transport = this.daemons.get(machineId)
@@ -1293,7 +1462,11 @@ export class MachinesService {
    *  Hub role only — without an injected pairing manager this server does not
    *  accept new machines, so minting is a caller error, surfaced loudly. */
   mintPairingCode(grant: PairingGrant = {}): string {
-    if (!this.deps.pairing) throw new Error('inbound pairing is disabled on this server')
+    if (!this.deps.pairing)
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: 'inbound pairing is disabled on this server',
+      })
     return this.deps.pairing.mint(grant)
   }
 
@@ -1317,16 +1490,31 @@ export class MachinesService {
   ): Promise<string> {
     return credentials.withMachineTransition(this.enrollmentHost, id, async () => {
       const row = await this.deps.store.machines.getMachine(id)
-      if (!row?.revokedAt) throw new Error('replacement requires a revoked machine')
-      if (row.supersededBy) throw new Error('superseded machine identities cannot be re-enrolled')
+      if (!row?.revokedAt)
+        throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message: 'replacement requires a revoked machine',
+        })
+      if (row.supersededBy)
+        throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message: 'superseded machine identities cannot be re-enrolled',
+        })
       if (
         !byAdmin &&
         (!grant.ownerUserId || (await this.deps.store.machines.custodian(id)) !== grant.ownerUserId)
       ) {
-        throw new Error('replacement requires an administrator or the machine grantee')
+        throw new TRPCError({
+          code: 'FORBIDDEN',
+          message: 'replacement requires an administrator or the machine grantee',
+        })
       }
       const incarnation = await this.deps.store.machines.credentialIncarnation(id)
-      if (!incarnation) throw new Error('replacement credential is absent')
+      if (!incarnation)
+        throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message: 'replacement credential is absent',
+        })
       return this.mintPairingCode({
         ...grant,
         replaceMachineId: id,
@@ -1514,7 +1702,10 @@ export class MachinesService {
     // Reconfiguring an enrolled server never replaces its credential or personal grantee.
     if (existing) {
       if (existing.revokedAt)
-        throw new Error('host machine is revoked; explicit replacement enrollment required')
+        throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message: 'host machine is revoked; explicit replacement enrollment required',
+        })
       await this.deps.store.transact(async () => {
         if (passwordHash) await this.setupPassword(actor, passwordHash)
         await this.grantHostMachineIfUnowned(actor)
@@ -1689,11 +1880,19 @@ export class MachinesService {
           message: `you do not have access to run agents on machine '${machine.name}'`,
         })
       case 'no-daemon':
-        throw new Error(machineRejectionMessage(machine.name, 'no-daemon', `run ${agentKind}`))
+        throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message: machineRejectionMessage(machine.name, 'no-daemon', `run ${agentKind}`),
+        })
       case 'offline':
         throw new TRPCError({
           code: 'PRECONDITION_FAILED',
           message: `machine '${machine.name}' is offline`,
+        })
+      case 'reconnecting':
+        throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message: machineRejectionMessage(machine.name, 'reconnecting', `run ${agentKind}`),
         })
       case 'inventory-unavailable':
         throw new TRPCError({
@@ -1706,13 +1905,15 @@ export class MachinesService {
           message: `could not determine whether ${agentKind} is installed on machine '${machine.name}' (probe ${agentProbeTimeoutDescription(machine, agentKind)}); retry`,
         })
       case 'agents-disabled':
-        throw new Error(
-          machineRejectionMessage(machine.name, 'agents-disabled', `run ${agentKind}`),
-        )
+        throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message: machineRejectionMessage(machine.name, 'agents-disabled', `run ${agentKind}`),
+        })
       case 'agents-unavailable':
-        throw new Error(
-          machineRejectionMessage(machine.name, 'agents-unavailable', `run ${agentKind}`),
-        )
+        throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message: machineRejectionMessage(machine.name, 'agents-unavailable', `run ${agentKind}`),
+        })
       case 'harness-missing': {
         const label =
           this.harnessDescriptorsFor(machineId)?.find((descriptor) => descriptor.kind === agentKind)
@@ -1720,18 +1921,20 @@ export class MachinesService {
           bundledDescriptorFor(agentKind)?.label ??
           agentKind
         const harness = machine.inventory?.agents.find((agent) => agent.kind === agentKind)
+        const installBlock = harnessInstallBlock(agentKind, harness?.management, machine.inventory)
         const blockers = [
-          ...(harness?.management?.installable === false
+          ...(installBlock
             ? [
-                harness.management.reason?.trim() ||
-                  'Installation through Podium is not supported on this machine.',
+                installBlock.reason,
+                installBlock.fix,
+                ...(installBlock.install ? [installBlock.install.value] : []),
               ]
             : []),
           ...(harness?.missingPrerequisites?.map((prerequisite) => prerequisite.message) ?? []),
         ]
         const guidance =
           blockers.length > 0
-            ? `Podium can't install it here. ${blockers.join(' ')}`
+            ? `${installBlock ? '' : "Podium can't install it here. "}${blockers.join(' ')}`
             : `Install it from Set up agents… in any harness menu, or in Settings › Machines › ${machine.name}.`
         throw new TRPCError({
           code: 'PRECONDITION_FAILED',
@@ -1768,10 +1971,14 @@ export class MachinesService {
     use?: MachineUseResolver,
   ): Promise<void> {
     const machine = (await this.listMachines(use)).find((candidate) => candidate.id === machineId)
-    if (!machine) throw new Error(`unknown machine '${machineId}'`)
+    if (!machine)
+      throw new TRPCError({ code: 'NOT_FOUND', message: `unknown machine '${machineId}'` })
     const rejection = machineRejection(machine, requirement)
     if (rejection === undefined) return
-    throw new Error(machineRejectionMessage(machine.name, rejection, action))
+    throw new TRPCError({
+      code: 'PRECONDITION_FAILED',
+      message: machineRejectionMessage(machine.name, rejection, action),
+    })
   }
 
   /** The verdict {@link requireCapability} would throw on, without throwing —
@@ -1812,12 +2019,31 @@ export class MachinesService {
    * checks. Everything that then ACTS on the repo still goes through the live
    * check in {@link requireMachineForRepo}.
    */
-  async requireRepoHostStructure(machineId: MachineId): Promise<void> {
+  async requireRepoHostStructure(machineId: MachineId, repoPath?: string): Promise<void> {
     const machine = (await this.listMachines()).find((candidate) => candidate.id === machineId)
-    if (!machine) throw new Error(`unknown machine '${machineId}'`)
+    if (!machine)
+      throw new TRPCError({ code: 'NOT_FOUND', message: `unknown machine '${machineId}'` })
     const rejection = structuralEligibility(machine, HOST_REPOS)
-    if (rejection === undefined) return
-    throw new Error(machineRejectionMessage(machine.name, rejection, 'host repositories'))
+    if (rejection !== undefined)
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: machineRejectionMessage(machine.name, rejection, 'host repositories'),
+      })
+    // POD-7501: the path helpers take a path's syntax from its spelling. A POSIX
+    // spelling on a Windows machine keeps `\` literal in every server check while
+    // the machine treats it as a separator, so `x\..\..` would pass them as one
+    // name. A machine that has not reported its OS yet is not judged here; the
+    // daemon's realpath check still holds the root inside the repository.
+    const os = machine.inventory?.os
+    if (repoPath !== undefined && os !== undefined && !isMachinePathForOs(repoPath, os)) {
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message:
+          os === 'win32'
+            ? `repo path must be a Windows path (C:\\… or \\\\server\\share\\…) on ${machine.name}: ${repoPath}`
+            : `repo path must be a POSIX path starting with / on ${machine.name}: ${repoPath}`,
+      })
+    }
   }
 
   /**
@@ -1837,20 +2063,25 @@ export class MachinesService {
     // function predates the seam and guards the hottest path.
     const machine = (await this.listMachines()).find((candidate) => candidate.id === machineId)
     if (machine && structuralEligibility(machine, HOST_REPOS) === 'no-daemon') {
-      throw new Error(machineRejectionMessage(name, 'no-daemon', 'host repositories'))
+      throw new TRPCError({
+        code: 'SERVICE_UNAVAILABLE',
+        message: machineRejectionMessage(name, 'no-daemon', 'host repositories'),
+      })
     }
     if (!this.daemons.has(machineId)) {
-      throw new Error(
-        `machine '${name}' is offline — bring its daemon online or clear the issue's machine pin`,
-      )
+      throw new TRPCError({
+        code: 'SERVICE_UNAVAILABLE',
+        message: `machine '${name}' is offline — bring its daemon online or clear the issue's machine pin`,
+      })
     }
     const hasRepo = (await this.deps.store.repos.listRepos(machineId)).some((r) =>
       isMachinePathWithinRoot(r.path, repoPath),
     )
     if (!hasRepo) {
-      throw new Error(
-        `machine '${name}' has no repo registered at ${repoPath} — clone/register the repo on that machine or clear the issue's machine pin`,
-      )
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: `machine '${name}' has no repo registered at ${repoPath} — clone/register the repo on that machine or clear the issue's machine pin`,
+      })
     }
   }
 
@@ -2395,7 +2626,8 @@ export class MachinesService {
     writer?: MachineRecordWriter,
   ): Promise<void> {
     const machine = await this.deps.store.machines.getMachine(id)
-    if (!machine || machine.revokedAt) throw new Error(`unknown or revoked machine '${id}'`)
+    if (!machine || machine.revokedAt)
+      throw new TRPCError({ code: 'NOT_FOUND', message: `unknown or revoked machine '${id}'` })
     await this.deps.store.machines.setUpdateChannel(id, channel, writer)
   }
 
@@ -2413,23 +2645,28 @@ export class MachinesService {
     },
   ): Promise<void> {
     const machine = await this.deps.store.machines.getMachine(id)
-    if (!machine || machine.revokedAt) throw new Error(`unknown machine '${id}'`)
+    if (!machine || machine.revokedAt)
+      throw new TRPCError({ code: 'NOT_FOUND', message: `unknown machine '${id}'` })
     const custodian = await this.deps.store.machines.custodian(id)
     if (
       attribution.manage?.(id) === false ||
       (custodian !== attribution.onBehalfOf &&
         (await this.deps.store.users.roleOf(asUserId(attribution.onBehalfOf))) !== 'admin')
     ) {
-      throw new Error('only the machine owner or an admin may change sharing')
+      throw new TRPCError({
+        code: 'FORBIDDEN',
+        message: 'only the machine owner or an admin may change sharing',
+      })
     }
     // THE GRANT-TIME WARNING (POD-6300; design §2.4, Q1). Giving another
     // person `use` puts their agents under this machine's one OS account beside
     // the custodian's. There is no accept step, so the grantor is shown the
     // warning and acknowledges it before the grant is written.
     if (verb === 'use' && attribution.acknowledgeSharedMachine === false && custodian !== grantee) {
-      throw new Error(
-        `${SHARED_MACHINE_ACCOUNT_WARNING} Share again with the warning acknowledged to give this person use of the machine.`,
-      )
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: `${SHARED_MACHINE_ACCOUNT_WARNING} Share again with the warning acknowledged to give this person use of the machine.`,
+      })
     }
     const actorKind = attribution.actor.startsWith('session:')
       ? 'agent'
@@ -2487,18 +2724,25 @@ export class MachinesService {
     } = {},
   ): Promise<void> {
     const machine = await this.deps.store.machines.getMachine(id)
-    if (!machine || machine.revokedAt) throw new Error(`unknown machine '${id}'`)
+    if (!machine || machine.revokedAt)
+      throw new TRPCError({ code: 'NOT_FOUND', message: `unknown machine '${id}'` })
     const custodian = await this.deps.store.machines.custodian(id)
     if (
       context.manage?.(id) === false ||
       (custodian !== owner && (await this.deps.store.users.roleOf(asUserId(owner))) !== 'admin')
     ) {
-      throw new Error('only the machine owner or an admin may change sharing')
+      throw new TRPCError({
+        code: 'FORBIDDEN',
+        message: 'only the machine owner or an admin may change sharing',
+      })
     }
     // The custodian's own edges come and go with custody (transfer, release),
     // never through unshare.
     if (grantee === custodian) {
-      throw new Error('the custodian’s own access cannot be removed; transfer custody instead')
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: 'the custodian’s own access cannot be removed; transfer custody instead',
+      })
     }
     await this.deps.store.transact(async () => {
       if (!(await this.deps.store.grants.remove('machine', id, grantee, verb))) return

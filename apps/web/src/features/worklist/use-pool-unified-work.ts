@@ -1,7 +1,7 @@
 import { beginSwitch } from '@podium/client-core/perf'
 import { useClientRuntime } from '@podium/client-core/react'
 import type { SessionView } from '@podium/client-core/session-values'
-import { allTabIds, pickPaneSession, workspaceKeyFor } from '@podium/client-core/values'
+import { allTabIds, rememberedTab, taskOpenSeat, workspaceKeyFor } from '@podium/client-core/values'
 import type { MobxPool } from '@podium/client-graph'
 import { LOADING } from '@podium/client-graph/loading'
 import { omitGone } from '@podium/client-graph/lookup'
@@ -16,7 +16,9 @@ import { runInAction } from 'mobx'
 import { useMemo, useRef } from 'react'
 import { useOperatorFocus } from '@/app/operator-focus'
 import { readIssueMenuOrigins } from '@/features/issues/issue-menu-readers'
+import { queuedTitleEdit } from '@/features/issues/issue-text-save'
 import type { UnifiedIssueRowMenuData } from './UnifiedIssueRow'
+import type { OpenedOn } from './use-inline-rename'
 
 /** Addressed mission target seam shared with the dock's task panel. It reads the raw
  * parent relation so an archived ancestor stops the walk, as in navigation. */
@@ -81,7 +83,9 @@ export function poolMissionContains(
       issue.deps?.some((dep) => dep.type === 'discovered-from')
     )
       return false
-    const starter = pool.graph.one('issue', member, 'startedBy')
+    // The sender by the id the issue names, looked up: a sender the device
+    // does not hold answers LOADING and loads, never "no sender" (POD-7581).
+    const starter = issue.startedBySession
     if (!starter) return false
     const sender = omitGone(pool.row('session', starter))
     if (sender === LOADING) return LOADING
@@ -100,7 +104,10 @@ function sessionMembership(
 ): Map<string, SessionView[]> {
   const byIssue = new Map<string, SessionView[]>()
   // Navigation already has the mission. R2 supplies its retained, non-headless
-  // candidates without reading or grouping every other session's row.
+  // candidates without reading or grouping every other session's row. It
+  // reads what the policy holds (POD-7581): the pane a click opens is an
+  // unarchived session of an open issue, a live or asking one, or one active
+  // in the last N days; an older or archived one never becomes the pane.
   const retained = issueIds ? new Set<string>() : undefined
   if (issueIds && retained)
     for (const id of issueIds) {
@@ -129,6 +136,21 @@ function sessionMembership(
 
 export type ArchiveIssueTree = { rootId: string; ids: readonly string[]; queued: boolean }
 
+/** What the archive cascade reads of an issue: its stub on a device, its row in a fixture. */
+function archiveFacts(
+  pool: MobxPool,
+  id: string,
+): Pick<SliceIssue, 'archived' | 'deletedAt'> | typeof LOADING | undefined {
+  if (pool.collections.available) {
+    // The resident row first, so an archive the server has not confirmed yet
+    // stops the walk and Undo does not restore it (POD-7581).
+    const stub = omitGone(pool.stub(id))
+    if (stub === undefined || stub === LOADING) return stub
+    return { archived: stub.archived, deletedAt: stub.deletedAt ?? null }
+  }
+  return omitGone(pool.row('issue', id)) as SliceIssue | typeof LOADING | undefined
+}
+
 function poolArchiveBatch(
   pool: MobxPool,
   rootIds: readonly string[],
@@ -142,15 +164,20 @@ function poolArchiveBatch(
       const id = stack.pop()!
       if (seen.has(id)) continue
       seen.add(id)
-      // The relation index includes cold children. Their declared summaries
-      // provide archive state without warming the entire subtree.
-      const row = omitGone(pool.row('issue', id))
+      // The stubs answer every child over all history (POD-7581): the
+      // server's cascade archives a child the device holds no row of, so
+      // Undo must name it too. No child row is held or loaded.
+      const row = archiveFacts(pool, id)
       if (row === LOADING) return LOADING
       if (!row) throw new Error('Could not load all tasks to archive')
       // The server stops its cascade at an archived or deleted child too.
       if (row.archived || row.deletedAt) continue
       ids.push(id)
-      stack.push(...pool.graph.many('issue', id, 'treeChildren'))
+      const children = pool.collections.available
+        ? pool.collections.childIds(id)
+        : pool.graph.many('issue', id, 'treeChildren')
+      if (children === LOADING) return LOADING
+      stack.push(...children)
     }
     if (ids.length) trees.push({ rootId, ids, queued: false })
   }
@@ -207,19 +234,21 @@ export function createPoolWorkActions(
       const issue = omitGone(pool.row('issue', issueId)) as SliceIssue | typeof LOADING | undefined
       return issue === undefined || issue === LOADING ? null : issue.coordinatorSessionId
     }
+    // The order is `taskOpenSeat`, shared with the phone (POD-2432); a saved
+    // layout is its first step, restored whole rather than as one tab.
     const target =
       paneSession ??
       (restoreLayout
         ? null
-        : pickPaneSession(
-            [...members.values()],
-            null,
-            [],
-            [coordinatorOf(id), coordinatorOf(rootId)],
-          ))
+        : taskOpenSeat({
+            members: [...members.values()],
+            remembered: null,
+            taskCoordinatorSessionId: coordinatorOf(id),
+            rootCoordinatorSessionId: coordinatorOf(rootId),
+          }))
     // A task click restores its whole layout. Opening a fallback session here
     // would replace its saved artifact selection or move focus between panes.
-    const remembered = layout?.panes[layout.focusedPaneId]?.activeTabId
+    const remembered = rememberedTab(layout)
     trace(target ?? (remembered ? asSessionId(remembered) : null), asIssueId(id))
     batch(() => {
       const worklist = worklistView(pool)
@@ -249,8 +278,14 @@ export function createPoolWorkActions(
       runtime.ui.setOpenIssueId(id)
       runtime.ui.setView('issues')
     },
-    renameIssue: (id: string, title: string) => {
-      void commands.issues.update(id, { title })
+    // The rename names the revision it was cut from (POD-7556).
+    renameIssue: (id: string, title: string, opened?: OpenedOn) => {
+      const row = allowImperativeRead(() => omitGone(pool.row('issue', id)))
+      void commands.issues.update(
+        id,
+        { title },
+        queuedTitleEdit(opened, row === LOADING ? undefined : (row ?? undefined)),
+      )
     },
     archiveIssue: (id: string) => commands.issues.archive(id),
     captureArchiveBatch: (rootIds: readonly string[]) =>

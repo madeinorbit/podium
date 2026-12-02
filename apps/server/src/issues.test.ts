@@ -39,6 +39,7 @@ import { MODEL_CATALOG_VERSION } from './model-catalog'
 import { complete } from './modules/inference/complete'
 import { PendingUploadStore } from './modules/issues/pending-uploads'
 import { type IssueDeps, IssueService } from './modules/issues/service'
+import { IssueAssistantDigestModule } from './modules/issues/service/assistant'
 import { ARTIFACT_READ_CAP_BYTES } from './modules/issues/service/crud'
 import { issueTestPlumbing } from './modules/issues/service/test-plumbing'
 import { sameWorktreePath } from './modules/issues/service/worktree-safety'
@@ -57,7 +58,7 @@ import { metasAsFacts, sessionReadPorts } from './test-support/session-facts'
 
 /** The fixture's caller. `addComment` requires a principal (POD-1315) — these
  *  tests exercise the operator seam, so they say so rather than defaulting. */
-const AS_OPERATOR = userCommandPrincipal(firstAdminMemberId(), 'admin')
+const AS_OPERATOR = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin')
 
 async function harness(sessions: SessionMeta[] = [], opts: { originUrl?: string } = {}) {
   const store = await openTestStore(':memory:', TEST_MACHINE_ID)
@@ -121,6 +122,7 @@ function streamedMember(member: { bytes: Buffer; contentType: string } | undefin
 const sess = (cwd: string, phase = 'working'): SessionMeta =>
   ({
     sessionId: cwd,
+    machineId: TEST_MACHINE_ID,
     agentKind: 'claude-code',
     title: 't',
     cwd,
@@ -3211,9 +3213,12 @@ describe('IssueService.action', () => {
     const { svc, deps, id } = await started()
     const r = await svc.gitWorkflow.action(id, 'rebase')
     expect(r.ok).toBe(true)
-    expect(deps.repoOp).toHaveBeenCalledWith('rebase', '/r/.worktrees/issue-1-x', {
-      parentBranch: 'main',
-    })
+    expect(deps.repoOp).toHaveBeenCalledWith(
+      'rebase',
+      '/r/.worktrees/issue-1-x',
+      { parentBranch: 'main' },
+      TEST_MACHINE_ID,
+    )
   })
 
   it('pr captures the PR url from output', async () => {
@@ -3236,7 +3241,12 @@ describe('IssueService.action', () => {
     await svc.gitWorkflow.action(id, 'merge')
     // revParseVerify reads the tip we are about to land, for the POD-1085 stamp.
     expect(calls).toEqual(['rebase', 'status', 'revParseVerify', 'mergeFfOnly'])
-    expect(deps.repoOp).toHaveBeenCalledWith('mergeFfOnly', '/r', { branch: 'issue/1-x' })
+    expect(deps.repoOp).toHaveBeenCalledWith(
+      'mergeFfOnly',
+      '/r',
+      { branch: 'issue/1-x' },
+      TEST_MACHINE_ID,
+    )
   })
 
   // POD-1085, asserted through the wire rather than the row: what the sidebar
@@ -3686,6 +3696,67 @@ describe('IssueService assistant', () => {
     return { svc: await IssueService.create(deps), deps }
   }
 
+  it.each([
+    TEST_MACHINE_ID,
+    asMachineId('assistant-remote'),
+  ])('activity on %s refreshes its own issue when machines share a worktree path', async (activeMachine) => {
+    const { svc, deps } = await harnessWithLlm('{"activityNotes":"digest","blockedBy":[]}')
+    const store = deps.store
+    const repoPath = '/shared/repo'
+    const worktreePath = `${repoPath}/.worktrees/shared`
+    const machines = [TEST_MACHINE_ID, asMachineId('assistant-remote')]
+    await seedRows(store, async () => {
+      for (const machineId of machines) {
+        await store.machines.upsertMachine({
+          id: machineId,
+          name: machineId,
+          hostname: machineId,
+          tokenHash: 'test',
+          ownerUserId: firstAdminMemberId(),
+          assignment: { server: false, agentExecution: true },
+        })
+        await store.repos.addRepo(repoPath, machineId, 'https://example.com/team/repo.git')
+      }
+    })
+    const writer = svc.reports.store.serverWriter
+    const issues = []
+    for (const machineId of machines) {
+      const issue = await svc.crud.create(writer, {
+        repoPath,
+        title: `Checkout on ${machineId}`,
+        startNow: false,
+        machineId,
+      })
+      issues.push(await svc.crud.update(writer, issue.id, { worktreePath }))
+    }
+    const owner = issues.find((issue) => issue.machineId === activeMachine)!
+    const session = {
+      ...sess(`${worktreePath}/src`),
+      sessionId: asSessionId(`assistant-activity-${activeMachine}`),
+      machineId: activeMachine,
+    }
+    deps.sessionById = vi.fn(async () => session)
+    const candidates = vi.spyOn(store.issues, 'worktreeOwnerCandidates')
+    const refresh = vi
+      .spyOn(IssueAssistantDigestModule.prototype, 'refreshAssistant')
+      .mockResolvedValue(owner)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await svc.gitWorkflow.onSessionActivity(session.sessionId)
+
+      expect(candidates).toHaveBeenCalledExactlyOnceWith([session.cwd])
+      await vi.advanceTimersByTimeAsync(119_999)
+      expect(refresh).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(refresh).toHaveBeenCalledExactlyOnceWith(owner.id)
+    } finally {
+      vi.clearAllTimers()
+      vi.useRealTimers()
+      refresh.mockRestore()
+      candidates.mockRestore()
+    }
+  })
+
   it('refreshAssistant writes activity notes + suggestion and broadcasts', async () => {
     const { svc } = await harnessWithLlm(
       '{"activityNotes":"making progress","suggestedStage":"in_progress","suggestedReason":"plan done","blockedBy":[],"dependencyNote":""}',
@@ -3705,6 +3776,52 @@ describe('IssueService assistant', () => {
     const issues = svc.reports.store.deps.store.issues
     expect((await issues.panel.state(c.id))?.text).toBe('making progress')
     expect((await issues.getIssue(c.id))?.suggestedStage).toBe('in_progress')
+  })
+
+  it('freezes one machine choice for an unpinned assistant refresh', async () => {
+    const { svc, deps } = await harnessWithLlm('{"activityNotes":"digest","blockedBy":[]}')
+    const c = await svc.crud.create(svc.reports.store.serverWriter, {
+      repoPath: '/r',
+      title: 'Legacy',
+      startNow: false,
+    })
+    await svc.crud.update(svc.reports.store.serverWriter, c.id, { worktreePath: '/r/wt' })
+    await svc.crud.update(svc.reports.store.serverWriter, c.id, { machineId: null })
+    const selected = asMachineId('assistant-checkout')
+    deps.resolveMachine = vi
+      .fn()
+      .mockResolvedValueOnce(selected)
+      .mockResolvedValue(asMachineId('other-checkout'))
+    vi.mocked(deps.repoOp).mockClear()
+
+    await svc.gitWorkflow.refreshAssistant(c.id)
+
+    expect(deps.resolveMachine).toHaveBeenCalledExactlyOnceWith(undefined, '/r/wt')
+    expect(vi.mocked(deps.repoOp).mock.calls).toEqual([
+      ['status', '/r/wt', undefined, selected],
+      ['log', '/r/wt', undefined, selected],
+    ])
+  })
+
+  it('leaves the digest unchanged when no checkout machine can be resolved', async () => {
+    const { svc, deps } = await harnessWithLlm('{"activityNotes":"new digest","blockedBy":[]}')
+    const c = await svc.crud.create(svc.reports.store.serverWriter, {
+      repoPath: '/r',
+      title: 'Legacy',
+      startNow: false,
+    })
+    await svc.crud.update(svc.reports.store.serverWriter, c.id, { worktreePath: '/r/wt' })
+    await svc.crud.update(svc.reports.store.serverWriter, c.id, { machineId: null })
+    deps.resolveMachine = vi.fn(async () => undefined)
+    vi.mocked(deps.repoOp).mockClear()
+    const complete = vi.spyOn(deps, 'complete')
+
+    const result = await svc.gitWorkflow.refreshAssistant(c.id)
+
+    expect(result.id).toBe(c.id)
+    expect(deps.repoOp).not.toHaveBeenCalled()
+    expect(complete).not.toHaveBeenCalled()
+    expect(await deps.store.issues.panel.state(c.id)).toBeUndefined()
   })
 
   it('a refused server-AI call stays non-throwing but records the actionable error (POD-4805)', async () => {
@@ -5076,6 +5193,30 @@ describe('IssueService orphans (P2b)', () => {
     expect(orphans[0]!.id).toBe(a.id)
   })
 
+  it('resolves and reads an unpinned checkout only once per report', async () => {
+    const { svc, deps } = await harness()
+    for (const title of ['First', 'Second']) {
+      await svc.crud.create(svc.reports.store.serverWriter, {
+        repoPath: '/r',
+        title,
+        startNow: false,
+      })
+    }
+    const selected = asMachineId('history-checkout')
+    deps.resolveMachine = vi
+      .fn()
+      .mockResolvedValueOnce(selected)
+      .mockResolvedValue(asMachineId('other-checkout'))
+    const log = vi
+      .fn<IssueDeps['repoOp']>()
+      .mockResolvedValue({ ok: true, output: 'abc issue/1-first issue/2-second' })
+    deps.repoOp = log
+
+    expect((await svc.reports.orphans('/r')).map((issue) => issue.seq)).toEqual([1, 2])
+    expect(deps.resolveMachine).toHaveBeenCalledExactlyOnceWith(undefined, '/r')
+    expect(log).toHaveBeenCalledExactlyOnceWith('log', '/r', undefined, selected)
+  })
+
   it('returns [] when repoOp(log) fails', async () => {
     const { svc, deps } = await harness()
     await svc.crud.create(svc.reports.store.serverWriter, {
@@ -5952,7 +6093,10 @@ describe('IssueService.cleanup (issue #71)', () => {
     const alice = asUserId('user:alice')
     expect(alice).not.toBe(firstAdminMemberId())
 
-    const r = await h.svc.gitWorkflow.cleanup(w.id, userCommandPrincipal(alice, 'member'))
+    const r = await h.svc.gitWorkflow.cleanup(
+      w.id,
+      userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, alice, 'member'),
+    )
     expect(r.ok).toBe(true)
     const audit = (await h.store.issues.listIssueComments(w.id)).find(
       (c) => c.author === 'system:cleanup' && c.body.includes(WT),
@@ -6218,6 +6362,24 @@ describe('IssueService.integrate (issue #70)', () => {
     expect(r.ok).toBe(false)
     expect(r.output).toMatch(/no closed child .* recorded branch/)
     expect(calls).toEqual([])
+  })
+
+  it('freezes one machine choice for every git call in an unpinned integration', async () => {
+    const h = await harness()
+    const { epic } = await epicWith(h, [{}])
+    const selected = asMachineId('integration-checkout')
+    h.deps.resolveMachine = vi
+      .fn()
+      .mockResolvedValueOnce(selected)
+      .mockResolvedValue(asMachineId('other-checkout'))
+    scriptOps(h.deps, (op) => (op === 'status' ? GONE : undefined))
+
+    const result = await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
+
+    expect(result.ok).toBe(true)
+    expect(h.deps.resolveMachine).toHaveBeenCalledExactlyOnceWith(undefined, '/r')
+    expect(vi.mocked(h.deps.repoOp).mock.calls.length).toBeGreaterThan(0)
+    expect(vi.mocked(h.deps.repoOp).mock.calls.every((call) => call[3] === selected)).toBe(true)
   })
 
   it('fresh run: rebuild-reset op order (worktreeAddReset from root, ff merges in worktree), comment + event', async () => {
@@ -6522,7 +6684,10 @@ describe('IssueService.integrate (issue #70)', () => {
     const alice = asUserId('user:alice')
     expect(alice).not.toBe(firstAdminMemberId())
 
-    const r = await h.svc.gitWorkflow.integrate(epic.id, userCommandPrincipal(alice, 'member'))
+    const r = await h.svc.gitWorkflow.integrate(
+      epic.id,
+      userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, alice, 'member'),
+    )
     expect(r.ok).toBe(true)
     const audit = (await h.store.issues.listIssueComments(epic.id)).find(
       (c) => c.author === 'system:integrate',
@@ -8524,7 +8689,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     const result = await h.svc.gitWorkflow.tryWorktreeGcObserved(
       await observationFor(h, id, 'propose'),
       DUE,
-      systemPrincipal('expiry'),
+      systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
     )
 
     expect(result).toEqual({ outcome: 'proposed' })
@@ -8548,7 +8713,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     const result = await h.svc.gitWorkflow.tryWorktreeGcObserved(
       await observationFor(h, id, 'auto'),
       DUE,
-      systemPrincipal('expiry'),
+      systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
     )
 
     expect(result).toEqual({ outcome: 'freed' })
@@ -8566,7 +8731,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     const result = await h.svc.gitWorkflow.tryWorktreeGcObserved(
       await observationFor(h, id, 'auto'),
       DUE,
-      systemPrincipal('expiry'),
+      systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
     )
 
     expect(result.outcome).toBe('refused')
@@ -8599,7 +8764,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     const result = await h.svc.gitWorkflow.tryWorktreeGcObserved(
       await observationFor(h, id, 'auto'),
       DUE,
-      systemPrincipal('expiry'),
+      systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
     )
 
     expect(result).toEqual({ outcome: 'precondition' })
@@ -8616,7 +8781,11 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     await h.svc.crud.update(h.svc.reports.store.serverWriter, id, { worktreePath: null })
 
     expect(
-      await h.svc.gitWorkflow.tryWorktreeGcObserved(observed, DUE, systemPrincipal('expiry')),
+      await h.svc.gitWorkflow.tryWorktreeGcObserved(
+        observed,
+        DUE,
+        systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
+      ),
     ).toEqual({
       outcome: 'precondition',
     })
@@ -8633,14 +8802,14 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
       await h.svc.gitWorkflow.tryWorktreeGcObserved(
         await observationFor(h, id, 'auto'),
         DUE,
-        systemPrincipal('expiry'),
+        systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
       ),
     ).toEqual({ outcome: 'precondition' })
     expect(
       await h.svc.gitWorkflow.tryWorktreeGcObserved(
         await observationFor(h, id, 'propose', 30),
         DUE,
-        systemPrincipal('expiry'),
+        systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
       ),
     ).toEqual({ outcome: 'precondition' })
     expect((await h.svc.reports.get(id))!.worktreePath).not.toBeNull()
@@ -8654,7 +8823,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
       await h.svc.gitWorkflow.tryWorktreeGcObserved(
         await observationFor(h, id, 'auto'),
         DUE,
-        systemPrincipal('expiry'),
+        systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
       ),
     ).toEqual({ outcome: 'precondition' })
     expect((await h.svc.reports.get(id))!.worktreePath).not.toBeNull()
@@ -8668,7 +8837,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
       await h.svc.gitWorkflow.tryWorktreeGcObserved(
         await observationFor(h, id, 'auto'),
         Date.parse(CLOSED_AT) + 5 * 24 * 3600_000,
-        systemPrincipal('expiry'),
+        systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
       ),
     ).toEqual({ outcome: 'not-due' })
   })
@@ -8772,7 +8941,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
       await h.svc.gitWorkflow.tryWorktreeGcObserved(
         await observationFor(h, pinned, 'auto'),
         DUE,
-        systemPrincipal('expiry'),
+        systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
       ),
     ).toEqual({ outcome: 'freed' })
     expect(ops).toHaveBeenCalledWith('worktreeRemove', '/r', expect.any(Object), remote)
@@ -8781,11 +8950,94 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
       await h.svc.gitWorkflow.tryWorktreeGcObserved(
         await observationFor(h, unresolved, 'auto'),
         DUE,
-        systemPrincipal('expiry'),
+        systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
       ),
     ).toEqual({ outcome: 'refused', reason: 'no machine for this worktree: /r' })
     expect(ops).not.toHaveBeenCalled()
     expect((await h.svc.reports.get(unresolved))?.worktreePath).toBe(row.worktreePath)
+  })
+
+  it.each([
+    'inventory',
+    'release',
+    'propose',
+    'auto',
+  ] as const)('%s checks shared-path occupancy only on the worktree machine', async (operation) => {
+    const sessions: SessionMeta[] = []
+    const h = await gcHarness(
+      { mode: operation === 'auto' ? 'auto' : 'propose', afterDays: 14 },
+      sessions,
+    )
+    const remote = asMachineId('gc-shared-path-remote')
+    const path = '/r/.worktrees/shared'
+    await seedRows(h.store, async () => await h.store.repos.addRepo('/r', remote))
+    const occupied = await closedIssueWithCheckout(h, {
+      title: 'Occupied machine',
+      path,
+      machineId: TEST_MACHINE_ID,
+    })
+    const idle = await closedIssueWithCheckout(h, {
+      title: 'Idle machine',
+      path,
+      machineId: remote,
+    })
+    // An unattached resident still physically occupies the tree.
+    sessions.push({ ...sess(`${path}/src`), machineId: TEST_MACHINE_ID })
+    h.deps.repoOp = vi.fn(async (op) => ({
+      ok: true,
+      output:
+        op === 'worktreeList'
+          ? gitWorktreeList([
+              { path: '/r', branch: 'main' },
+              { path, branch: 'issue/shared' },
+            ])
+          : op === 'status'
+            ? '## issue/shared\n'
+            : '',
+    }))
+
+    if (operation === 'inventory') {
+      const inventory = await h.svc.gitWorkflow.listReclaimableWorktrees(DUE)
+      expect(inventory.candidates).toEqual([
+        expect.objectContaining({ issueId: idle, machineId: remote, present: true }),
+      ])
+    } else if (operation === 'release') {
+      expect(
+        await h.svc.gitWorkflow.releaseWorktreeIfIdle(
+          occupied,
+          systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
+        ),
+      ).toMatchObject({ freed: false, reason: expect.stringContaining('live session') })
+      expect(
+        await h.svc.gitWorkflow.releaseWorktreeIfIdle(
+          idle,
+          systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
+        ),
+      ).toEqual({ freed: true })
+    } else {
+      expect(
+        await h.svc.gitWorkflow.tryWorktreeGcObserved(
+          await observationFor(h, occupied, operation),
+          DUE,
+          systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
+        ),
+      ).toEqual({ outcome: 'precondition' })
+      expect(
+        await h.svc.gitWorkflow.tryWorktreeGcObserved(
+          await observationFor(h, idle, operation),
+          DUE,
+          systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
+        ),
+      ).toEqual({ outcome: operation === 'auto' ? 'freed' : 'proposed' })
+    }
+
+    expect((await h.svc.reports.get(occupied))?.worktreePath).toBe(path)
+    const removes = vi.mocked(h.deps.repoOp).mock.calls.filter(([op]) => op === 'worktreeRemove')
+    expect(removes).toEqual(
+      operation === 'release' || operation === 'auto'
+        ? [['worktreeRemove', '/r', { path }, remote]]
+        : [],
+    )
   })
 
   it('reports a git worktree that no issue row claims as an orphan', async () => {
@@ -8860,7 +9112,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     )
 
     const result = await h.svc.gitWorkflow.releaseReclaimableWorktrees(
-      systemPrincipal('expiry'),
+      systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'expiry'),
       DUE,
     )
 
@@ -9335,12 +9587,18 @@ describe('landing verdict over real git (POD-2151)', () => {
     try {
       await r.land('A')
       const old = await r.worktree()
-      await r.svc.gitWorkflow.freeWorktreeKeepBranch(r.id, systemPrincipal('test'))
+      await r.svc.gitWorkflow.freeWorktreeKeepBranch(
+        r.id,
+        systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'test'),
+      )
       r.calls.length = 0
       await r.svc.gitWorkflow.refreshGitState(r.id, old)
       expect((await r.svc.reports.get(r.id))!.gitState).toMatchObject({ merged: true, ahead: 0 })
       expect(r.calls.filter((c) => c.cwd === old)).toEqual([])
-      const cleaned = await r.svc.gitWorkflow.cleanup(r.id, systemPrincipal('test'))
+      const cleaned = await r.svc.gitWorkflow.cleanup(
+        r.id,
+        systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'test'),
+      )
       expect(cleaned.ok).toBe(true)
       expect((await r.svc.reports.store.row(r.id))?.branch).toBeNull()
       r.calls.length = 0

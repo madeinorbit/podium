@@ -19,10 +19,12 @@
  */
 import { mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
 import { stateDir } from '@podium/runtime/config'
 import { MACHINE_UPDATE_GRANT_ENV, readMachineUpdateJournal } from '@podium/runtime/machine-update'
 import { openDatabase, type SqlDatabase } from '@podium/runtime/sqlite'
+import { releaseCarriesNewMigrations } from '@podium/runtime/update-schema'
 import {
   importUpdateSigningKey,
   readOrCreateUpdateSigningKey,
@@ -38,10 +40,23 @@ import type { RootStoreExecutor, StoreExecutorOptions } from '../store/executor/
 import { sweepOldNativeLoginTransfers } from '../store/native-login-transfer-sweep'
 import { openStoreDatabase, storeEngineFor } from '../store-database'
 import { dropChangeCapture, installChangeCapture } from '../sync/capture-triggers'
-import { type BackupPreflight, backupSpaceShortfall, measureBackupSpace } from './backup'
+import {
+  type BackupPreflight,
+  backupSpaceShortfall,
+  freeDiskBytes,
+  measureBackupSpace,
+} from './backup'
+import { type BackupSeedOutcome, discardBackupSeed, writeBackupSeed } from './backup-seed'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
-import { latestAppliedMigration, runDrizzleMigrations } from './index'
+import {
+  appliedDrizzleNames,
+  latestAppliedMigration,
+  runDrizzleMigrations,
+  UPGRADE_SPACE_FACTOR,
+} from './index'
 import { SnapshotVerifier, type SnapshotVerifierDeps } from './snapshot-verifier'
+
+const log = createLogger('server:migrations')
 
 /** The executor's report sinks, which the store defines once for every engine. */
 export type StoreLifecycleSinks = Pick<
@@ -66,6 +81,8 @@ export interface StoreLifecycleOptions {
   readonly migrateAtBoot?: boolean
   /** Postgres only: the connection pool's size. */
   readonly poolSize?: number
+  /** Postgres only: when a growing write transaction re-plans (`PgDriverOptions`). */
+  readonly replanRowsWritten?: number | null
   /** A boot stage's timing, reported as `store.ts` reports its own. */
   readonly stage: (name: string, startedAt: number) => void
 }
@@ -112,6 +129,16 @@ export interface StoreLifecycle {
   retireImportedIdentityStorage(): Promise<void>
   /** Can this disk hold the pre-migration backup the successor takes at boot? */
   preflightUpdateBackup(): BackupPreflight
+  /**
+   * Copy the database, while it serves, into the seed the successor's boot backup
+   * starts from (`backup-seed.ts`), when the release declares a migration this
+   * database has not applied (or declares nothing). Best effort; never throws.
+   */
+  seedUpdateBackup(target: {
+    schema?: { migrations?: readonly string[] }
+  }): Promise<BackupSeedOutcome>
+  /** Remove a seed an update that will not restart has left behind. */
+  discardUpdateBackupSeed(): void
   /** The newest verified recovery snapshot's path, from metadata only. */
   latestDatabaseSnapshot(): string | undefined
   /** Reconcile the snapshot catalogue and queue at most one verifier; whether one started. */
@@ -240,6 +267,19 @@ export async function openSqliteStoreLifecycle(
       const shortfall = backupSpaceShortfall(measureBackupSpace(path))
       return shortfall === undefined ? { ok: true } : { ok: false, detail: shortfall }
     },
+    async seedUpdateBackup(target) {
+      if (memory) return { seeded: false, reason: 'in-memory store', ms: 0 }
+      const outcome = await seedBackupFor(resolve(path), target, async () => [
+        ...(await store.exclusive(async () => appliedDrizzleNames(db))),
+      ])
+      if (outcome.seeded)
+        log.info('pre-migration backup seed written', { bytes: outcome.bytes, ms: outcome.ms })
+      else log.info('no pre-migration backup seed', { reason: outcome.reason, ms: outcome.ms })
+      return outcome
+    },
+    discardUpdateBackupSeed() {
+      if (!memory) discardBackupSeed(resolve(path))
+    },
     latestDatabaseSnapshot() {
       return memory ? undefined : snapshotVerifier.verifiedFallbackPath()
     },
@@ -253,6 +293,34 @@ export async function openSqliteStoreLifecycle(
     // always read it.
     updateSigningKey: async (opts) => readOrCreateUpdateSigningKey(stateDir(), opts),
   }
+}
+
+/**
+ * Seed the successor's boot backup unless the release provably carries no migration
+ * this database lacks: then the successor boots with nothing pending and takes no
+ * backup. A release that declares nothing is seeded (it may migrate).
+ */
+export async function seedBackupFor(
+  dbPath: string,
+  target: { schema?: { migrations?: readonly string[] } },
+  readApplied: () => Promise<string[]>,
+  freeBytes: (dir: string) => number = freeDiskBytes,
+): Promise<BackupSeedOutcome> {
+  const started = performance.now()
+  if (releaseCarriesNewMigrations(target, await readApplied()) === false) {
+    discardBackupSeed(dbPath)
+    return {
+      seeded: false,
+      reason: 'the release carries no new migration',
+      ms: performance.now() - started,
+    }
+  }
+  // THE BOOT'S OWN REQUIREMENT (review F1): below it the boot refuses the upgrade
+  // anyway, so a seed would only take disk from the server that is still serving.
+  // At or above it, the serving database keeps at least 1.5 times its size free
+  // after the seed.
+  const requiredBytes = Math.ceil(UPGRADE_SPACE_FACTOR * measureBackupSpace(dbPath).needed)
+  return await writeBackupSeed(dbPath, { requiredBytes, freeBytes })
 }
 
 /** Connection setup and migration bracket, owned by the exclusive boot lane. */

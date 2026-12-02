@@ -3,6 +3,9 @@ import type { ListRenderItem, ScrollViewProps } from 'react-native'
 
 export interface TranscriptViewportHandle {
   pinToNewest(): void
+  /** Enter reading before a disclosure changes the content's height. */
+  retainPosition?(): void
+  cancelScrollToIndex?(): void
   scrollToIndex(options: { index: number; animated: boolean; viewPosition?: number }): void
 }
 
@@ -18,6 +21,8 @@ export interface TranscriptViewportProps<Item> extends ScrollViewProps {
   renderItem: ListRenderItem<Item>
   ListEmptyComponent?: ReactElement
   ListFooterComponent?: ReactElement
+  /** Opaque chrome overlays the native scroll frame without resizing it. */
+  visibleInsets?: { top: number; bottom: number }
   moreAbove?: boolean
   loadingOlder?: boolean
   onLoadOlder?: () => void

@@ -366,6 +366,40 @@ describe('explicit machine supersession', () => {
 })
 
 describe('machine installs verbs', () => {
+  it('prints shared person-facing reasons and fixes instead of adapter notes', async () => {
+    const machine: MachineWire = {
+      id: asMachineId('setup-machine'),
+      name: 'Build box',
+      hostname: 'build-box.example.com',
+      lastSeenAt: '2026-11-24T00:00:00Z',
+      online: true,
+      use: 'granted',
+      inventory: {
+        os: 'linux',
+        arch: 'arm64',
+        tools: [],
+        agents: [
+          {
+            kind: 'grok',
+            installed: false,
+            login: { state: 'unknown' },
+            management: {
+              installable: false,
+              reasonCode: 'platform-unsupported',
+              reason: 'this harness has no folder variable; adapter implementation note',
+              manualInstall: 'curl -fsSL https://x.ai/cli/install.sh | bash',
+            },
+          },
+        ],
+      },
+    }
+    const result = await runMachineCli(['installs', 'list', 'Build box'], fakeClient([machine], []))
+    expect(result).toContain('Podium can’t install Grok on Linux arm64 yet.')
+    expect(result).toContain('Run: curl -fsSL https://x.ai/cli/install.sh | bash')
+    expect(result).not.toContain('folder variable')
+    expect(result).not.toContain('implementation note')
+  })
+
   it('lists an install whose updates belong to the vendor', async () => {
     const machine: MachineWire = {
       ...ludovico,

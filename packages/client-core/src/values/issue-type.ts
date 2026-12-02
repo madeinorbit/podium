@@ -5,6 +5,7 @@ import type {
   SessionId,
   SlimIssueProjection,
 } from '@podium/model'
+import type { LOADING } from '../loading'
 export interface IssueView {
   id: string
 
@@ -25,21 +26,25 @@ export interface IssueView {
   dependents: Array<{ id: IssueId; type: string }>
 }
 
-
 export interface IssueSessionRollups {
   unread: boolean
   sessionSummary: { total: number; byPhase: Record<string, number> }
+  /**
+   * POD-7581: the device does not hold this issue's sessions (a board card
+   * of an issue that is not open), so its session count is unknown. A
+   * surface then states no number; running sessions are always held.
+   */
+  sessionsUnknown: true
 }
-
 
 /** An issue as the pool shows it. Brief, description, panel items and the
  * state paragraph join their own synced records (POD-6921). */
 export type IssueViewModel = Omit<SlimIssueProjection, 'worktreePath' | 'branch'> &
   Omit<IssueView, 'id'> &
   Partial<IssueSessionRollups> & {
-    panel?: IssuePanel
-    activityNotes?: string
-    notesUpdatedAt?: string
+    panel?: IssuePanel | typeof LOADING
+    activityNotes?: string | typeof LOADING
+    notesUpdatedAt?: string | typeof LOADING
     worktreePath: string | null
     branch: string | null
     readAt: string | null
@@ -68,16 +73,28 @@ export type IssueBodyValues = {
 
 /**
  * An issue's bodies as a screen reads them (POD-6921). `IssueModel` answers
- * them from the issue's synced body and panel records, which load at start
- * with everything else; a painted row (a fixture, a demo) carries them itself.
+ * them from the issue's synced body and panel records, which the device holds
+ * only once something reads them (POD-7545): every body field
+ * answers `LOADING` until then. A painted row (a fixture, a demo) carries them
+ * itself.
  */
 export type IssueBodyFields = {
-  readonly brief?: string | undefined
-  readonly panel?: IssuePanel | undefined
-  readonly activityNotes?: string | undefined
-  readonly notesUpdatedAt?: string | undefined
-  /** The human summary's text; empty when there is none. */
-  readonly description: string
+  /** The agent brief; absent when there is none; `LOADING` until it is on the device. */
+  readonly brief?: string | undefined | typeof LOADING
+  readonly panel?: IssuePanel | undefined | typeof LOADING
+  readonly activityNotes?: string | undefined | typeof LOADING
+  readonly notesUpdatedAt?: string | undefined | typeof LOADING
+  /** The human summary's text; empty when there is none; `LOADING` until it is on the device. */
+  readonly description: string | typeof LOADING
+  /**
+   * POD-7595 — the server refused the brief's or the description's records:
+   * the field answers `LOADING` and will not load by itself. Absent on a
+   * painted row, which carries its text.
+   */
+  readonly briefUnavailable?: boolean
+  readonly descriptionUnavailable?: boolean
+  readonly activityNotesUnavailable?: boolean
+  readonly panelUnavailable?: boolean
 }
 
 /** An issue a screen shows with its bodies: `IssueModel` and `PageIssue` are one. */

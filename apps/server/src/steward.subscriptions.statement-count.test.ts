@@ -1,3 +1,5 @@
+import { systemPrincipal } from './command-principal'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { TEST_MACHINE_ID } from './test-support/machine-id'
 /**
  * A steward poll reads only the subscriptions that can match its events
@@ -103,6 +105,7 @@ async function setup(size: number): Promise<Fixture> {
   const issues = await IssueService.create(issueDeps)
   const sendNotice = vi.fn()
   const deps: StewardDeps = {
+    principal: systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'steward'),
     writer: issues.reports.store.serverWriter,
     store: store.events,
     facts: store.notificationFacts,
@@ -198,7 +201,8 @@ describe('steward subscription matching (POD-6208)', () => {
   // statement or with the workspace lock, one per statement, one per COMMIT). About 2.6 ms
   // each on hosted Postgres; docs/measurements/pod-6958-hosted-round-trips.md.
   it('makes a fixed number of round trips', async () => {
-    await expectConstantRoundTrips(pin, 80)
+    // POD-7030: independent report joins share batches; all 76 statements remain.
+    await expectConstantRoundTrips(pin, 53)
   }, 60_000)
 
   it('reads the same subscription rows, however many cannot match', async () => {

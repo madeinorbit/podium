@@ -450,9 +450,9 @@ export class TerminalView {
     this.forceRepaint()
   }
 
-  write(data: string | Uint8Array): void {
+  write(data: string | Uint8Array, onParsed?: () => void): void {
     if (this.disposed) return
-    this.term.write(data)
+    this.term.write(data, onParsed)
   }
 
   clear(): void {

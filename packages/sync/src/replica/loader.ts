@@ -28,8 +28,9 @@
  * collection definition, never a branch in this file.
  */
 
-import { COLLECTIONS, recordOf } from '@podium/model'
+import { COLLECTIONS, FetchBudget, recordOf } from '@podium/model'
 import { instanceKey } from './cache-state'
+import { SideMap, SideSet } from './side-state'
 import type {
   InstanceRecord,
   InstanceRequest,
@@ -42,8 +43,9 @@ import type {
 /** The batch window: requests within it load in one request. */
 export const LOADER_WINDOW_MS = 50
 
-/** Most instances one request names (the route's bound, `COLLECTION_FETCH_MAX_INSTANCES`). */
-const MAX_INSTANCES = 200
+/** POD-7538 — the first and the longest wait before a stale reload that broke off is sent again. */
+export const STALE_RETRY_MS = 1_000
+export const STALE_RETRY_MAX_MS = 60_000
 
 /** Arms a timer; returns its cancel. Tests pass a manual one. */
 export type LoaderSchedule = (run: () => void, ms: number) => () => void
@@ -90,6 +92,11 @@ export interface LoaderOptions {
   readonly replica: LoaderReplica
   readonly windowMs?: number
   readonly schedule?: LoaderSchedule
+  /** The platform may know the network is down before the feed socket closes. */
+  readonly connectivity?: {
+    isOnline(): boolean
+    subscribe(onChange: () => void): () => void
+  }
 }
 
 /** Counted for tests and meters. */
@@ -133,18 +140,34 @@ export class CollectionLoader {
   readonly stats: LoaderStats = { requests: 0, instances: 0, viewInstances: 0, notifications: 0 }
   private readonly replica: LoaderReplica
   private readonly schedule: LoaderSchedule
-  private readonly queue = new Map<string, Queued>()
+  private readonly connectivity: LoaderOptions['connectivity']
+  private readonly stopConnectivity: (() => void) | undefined
+  private readonly queue = new SideMap<string, Queued>('loader.queue')
   /** Sent and not answered yet; a key here is never sent again. */
-  private readonly inFlight = new Map<string, InstanceRequest>()
+  private readonly inFlight = new SideMap<string, InstanceRequest>('loader.inFlight')
+  /** POD-7560 — later pages held in the queue while their instance's answer was in flight. */
+  private readonly waited = new SideSet<string>('loader.waited')
   /** Sent in the first download's view step; back to the queue if it ends without them. */
-  private readonly riding = new Map<string, InstanceRequest>()
+  private readonly riding = new SideMap<string, InstanceRequest>('loader.riding')
   /** POD-7159 — records to read from disk in the next window. */
-  private readonly diskRecords = new Map<string, { readonly entity: string; readonly id: string }>()
-  private readonly listeners = new Set<(change: LoaderChange) => void>()
+  private readonly diskRecords = new SideMap<
+    string,
+    { readonly entity: string; readonly id: string }
+  >('loader.diskRecords')
+  private readonly listeners = new SideSet<(change: LoaderChange) => void>('loader.listeners')
   private cancel: (() => void) | null = null
+  /** POD-7538 — the timer of the next stale reload retry, and the wait after it. */
+  private retryCancel: (() => void) | null = null
+  private retryMs = STALE_RETRY_MS
+  /**
+   * One fetch to the server at a time. The server runs a few fetches for
+   * every client together and refuses the rest; sending every batch at once
+   * had a large screen's demand refused and asked again in a loop.
+   */
+  private sending = false
   /** Inside a burst of the Replica's events: what moved, told once when it ends. */
   private burst = 0
-  private readonly moved = new Set<LoaderChange>()
+  private readonly moved = new SideSet<LoaderChange>('loader.moved')
   private connected = false
   private disposed = false
   /** The device started empty and its first download has not finished. */
@@ -156,6 +179,14 @@ export class CollectionLoader {
     this.schedule = options.schedule ?? realSchedule
     this.connected = isConnected(this.replica.posture)
     this.fresh = !this.replica.canFetch
+    this.connectivity = options.connectivity
+    this.wasOnline = this.online
+    this.stopConnectivity = this.connectivity?.subscribe(() => {
+      if (this.disposed) return
+      this.reconnected()
+      this.notify('connection')
+      if (this.queue.size > 0) this.arm()
+    })
   }
 
   /**
@@ -179,8 +210,21 @@ export class CollectionLoader {
     for (const request of requests) {
       const key = instanceKey(request)
       if (this.held(request)) continue
-      if (this.inFlight.has(key) || this.riding.has(key)) continue
-      this.refusedKeys.delete(key)
+      if (this.riding.has(key)) continue
+      // A refused instance is asked again only on a real trigger (reconnect,
+      // access change, `retryRefused`), never because a reader read it.
+      if (this.refusedKeys.has(key)) continue
+      const sending = this.inFlight.get(key)
+      // POD-7560: a later page of a held instance, asked while another
+      // position of it is answered (a stale board's whole reload), is
+      // queued rather than dropped: `flush` sends it once that answer is in.
+      if (
+        sending !== undefined &&
+        (request.after === undefined ||
+          samePosition(sending.after, request.after) ||
+          this.replica.isComplete(request) === undefined)
+      )
+        continue
       const queued = this.queue.get(key)
       if (queued !== undefined) {
         if (priority === 'visible' && queued.priority !== 'visible') {
@@ -221,7 +265,7 @@ export class CollectionLoader {
   /** How a view reads an instance. Offline only for what neither memory nor disk holds. */
   status(spec: InstanceSpec): LoadStatus {
     if (this.replica.isComplete(spec) !== undefined) return 'complete'
-    return this.connected || this.replica.onDevice?.(spec) === true ? 'loading' : 'offline'
+    return this.online || this.replica.onDevice?.(spec) === true ? 'loading' : 'offline'
   }
 
   /**
@@ -276,7 +320,7 @@ export class CollectionLoader {
 
   /** Whether the device has a connection to load over (the view's "not available offline"). */
   get online(): boolean {
-    return this.connected
+    return this.connected && this.connectivity?.isOnline() !== false
   }
 
   /** The marker of an instance the device holds complete. */
@@ -355,6 +399,7 @@ export class CollectionLoader {
         const connected = isConnected(event.posture)
         const moved = connected !== this.connected
         this.connected = connected
+        this.reconnected()
         // A first download that ended without its view step gives those back.
         if (event.previous === 'bootstrapping' && event.posture !== 'bootstrapping') this.unride()
         if (moved) this.notify('connection')
@@ -364,17 +409,29 @@ export class CollectionLoader {
       case 'markers':
         for (const [key, request] of this.riding)
           if (this.replica.isComplete(request) !== undefined) this.riding.delete(key)
+        // An instance completed another way (a reload, the feed): no longer refused.
+        for (const [key, spec] of this.refusedKeys)
+          if (this.replica.isComplete(spec) !== undefined) this.refusedKeys.delete(key)
         this.notify('markers')
         return
       case 'cursor':
         if (this.queue.size > 0 && this.replica.canFetch) this.arm()
         return
       case 'upserted':
+        // A readmitted record came back into this viewer's view: access changed.
+        if (event.readmitted) this.accessChanged()
+        if (hasStub(event.record.entity)) this.notify('stubs')
+        return
       case 'stub-upserted':
         if (hasStub(event.record.entity)) this.notify('stubs')
         return
+      case 'kind-reload-installed':
+        this.accessChanged()
+        return
       case 'released':
       case 'removed':
+      // An eviction only narrows this viewer's access: it cannot turn a
+      // refusal into an answer, so it is no trigger.
       case 'evicted':
       // POD-7160: a feed change written to disk only moves its stub too.
       case 'unloaded':
@@ -384,6 +441,10 @@ export class CollectionLoader {
       // store's memory (POD-7122), not when they are durable.
       case 'load-installed':
       case 'bootstrap-installed':
+        // A rescope: this viewer's rights changed (Amendment 1 D14.4). Other
+        // installs (the first download's durable commit, a policy walk, a
+        // resume) change no access and are no trigger.
+        if (event.type === 'bootstrap-installed' && event.cause === 'rescope') this.accessChanged()
         if (this.fresh) {
           this.fresh = false
           this.notify('markers')
@@ -414,18 +475,41 @@ export class CollectionLoader {
     // Without a connection, or before the first download has a feed, nothing
     // can start from the server: the queue waits for the connection or the
     // cursor. What the device answers from disk goes now (POD-7159).
-    const offline = !this.connected || !this.replica.canFetch
+    const offline = !this.online || !this.replica.canFetch
     const queued = [...this.queue.values()]
       .sort((a, b) => rank(a.priority) - rank(b.priority))
       .map((entry) => entry.request)
     const batch: InstanceRequest[] = []
-    for (const request of queued) {
+    // One fetch, filled by what goes on the wire (POD-7602): the instances of
+    // one keyed collection go as one, so a screen of rows fits in one fetch.
+    const budget = new FetchBudget()
+    // A fetch in flight, or the wait after a failed one: the queue waits.
+    const blocked = this.sending || this.retryCancel !== null
+    for (const queuedRequest of queued) {
+      let request = queuedRequest
       const key = instanceKey(request)
+      if (request.after !== undefined && this.inFlight.has(key)) {
+        // POD-7560: a later page waits for its instance's answer in flight
+        // (`send` arms again when it ends), then goes below what the device
+        // holds after it.
+        this.waited.add(key)
+        continue
+      }
+      if (this.waited.delete(key) && request.after !== undefined) {
+        const range = this.replica.isComplete(request)?.range
+        if (range?.through !== undefined && !range.end) {
+          request = { ...request, after: range.through }
+          this.queue.set(key, { request, priority: this.queue.get(key)?.priority ?? 'background' })
+        }
+      }
       if (this.held(request)) {
         this.queue.delete(key)
         continue
       }
       if (offline && this.replica.onDevice?.(request) !== true) continue
+      // One batch per fetch; the rest goes when its answer is in.
+      // What does not fit waits; a key of a keyed instance already taken still fits.
+      if (blocked || !budget.take(request)) continue
       this.queue.delete(key)
       batch.push(request)
     }
@@ -433,17 +517,20 @@ export class CollectionLoader {
       await Promise.all(sends)
       return
     }
-    for (let at = 0; at < batch.length; at += MAX_INSTANCES)
-      sends.push(this.send(batch.slice(at, at + MAX_INSTANCES)))
+    sends.push(this.send(batch))
     await Promise.all(sends)
   }
 
   /** Forget everything; nothing further starts. */
   dispose(): void {
     this.disposed = true
+    this.stopConnectivity?.()
     this.cancel?.()
     this.cancel = null
+    this.retryCancel?.()
+    this.retryCancel = null
     this.queue.clear()
+    this.waited.clear()
     this.diskRecords.clear()
     this.listeners.clear()
   }
@@ -471,6 +558,7 @@ export class CollectionLoader {
       requests.filter((request) => this.replica.onDevice?.(request) === true).map(instanceKey),
     )
     for (const request of requests) this.inFlight.set(instanceKey(request), request)
+    this.sending = true
     this.stats.requests += 1
     this.stats.instances += requests.length
     let failed = false
@@ -480,30 +568,66 @@ export class CollectionLoader {
       // The answer broke off (the connection dropped mid-answer): what it
       // installed stays, and the rest is asked again.
       failed = true
+      // A browser can reject a fetch before delivering its offline event.
+      // Read the platform and feed state, never the browser's error text.
+      if (!this.online) this.notify('connection')
     } finally {
-      for (const request of requests) this.inFlight.delete(instanceKey(request))
+      this.sending = false
+      for (const request of requests) {
+        const key = instanceKey(request)
+        if (this.inFlight.get(key) === request) this.inFlight.delete(key)
+      }
     }
     if (this.disposed) return
+    // POD-7560: a later page that waited for this answer goes now.
+    if (requests.some((request) => this.waited.has(instanceKey(request)))) this.arm()
+    let retry = false
     for (const request of requests) {
       const key = instanceKey(request)
       if (this.replica.isComplete(request) !== undefined) {
         // A stale disk load requests its replacement before this send has
         // left inFlight. Keep that handoff: it was deduplicated while the
         // disk answer landed, and reconnect must still reload it. Only a
-        // disk answer queues here; a failed server reload never spins.
+        // disk answer queues here at once.
         if (fromDevice.has(key) && this.replica.instanceStale?.(request) === true) {
           if (!this.queue.has(key)) this.queue.set(key, { request, priority: 'background' })
           if (this.connected) this.arm()
+        } else if (failed && this.replica.instanceStale?.(request) === true) {
+          // POD-7538: a stale reload that broke off goes again: after a wait
+          // that doubles from 1 s to 60 s, and, like every request queued
+          // again, with the next burst or cursor move. A screen never stays
+          // refreshing for ever.
+          if (!this.queue.has(key)) this.queue.set(key, { request, priority: 'background' })
+          retry = true
         }
         continue
       }
-      // Queued again without arming: it goes with the next burst, cursor or
-      // connection, never in a loop of its own against a failing route.
+      // Queued again behind the wait that doubles from 1 s to 60 s: a failing
+      // route (the server's queue full) is never asked again on every burst
+      // or cursor move.
       if (failed) {
         if (!this.queue.has(key)) this.queue.set(key, { request, priority: 'background' })
-      } else this.refusedKeys.add(key)
+        retry = true
+      } else this.refusedKeys.set(key, request)
+    }
+    if (retry) this.retryLater()
+    else {
+      if (!failed) this.retryMs = STALE_RETRY_MS
+      // The rest of the queue goes now that this answer is in.
+      if (this.queue.size > 0 && this.replica.canFetch) this.arm()
     }
     this.notify('markers')
+  }
+
+  /** POD-7538 — send the queue again after the current wait, then double the wait. */
+  private retryLater(): void {
+    if (this.retryCancel !== null || this.disposed) return
+    const wait = this.retryMs
+    this.retryMs = Math.min(this.retryMs * 2, STALE_RETRY_MAX_MS)
+    this.retryCancel = this.schedule(() => {
+      this.retryCancel = null
+      if (this.queue.size > 0) this.arm()
+    }, wait)
   }
 
   /**
@@ -523,12 +647,45 @@ export class CollectionLoader {
     return range === undefined || range.end || !samePosition(range.through, request.after)
   }
 
-  /** Answered in full without a marker: the server will not say this one is complete. */
-  private readonly refusedKeys = new Set<string>()
+  /**
+   * Answered in full without a marker: the server will not say this one is
+   * complete (POD-7595). A refused instance SETTLES: `request` drops it, so a
+   * reader that reads it again asks for nothing. It is asked again only on a
+   * real trigger: the connection returns (`reconnected`), this viewer's
+   * access changes (`accessChanged`), or a view retries it (`retryRefused`).
+   */
+  private readonly refusedKeys = new SideMap<string, InstanceSpec>('loader.refusedKeys')
+  /** The last connection state `reconnected` saw: a refusal is forgotten on the way back up. */
+  private wasOnline = false
 
   /** Whether an answer came back in full without this instance's marker. */
   wasRefused(spec: InstanceSpec): boolean {
     return this.refusedKeys.has(instanceKey(spec))
+  }
+
+  /**
+   * Forget a refusal (POD-7595): the instance, or every refused one, may be
+   * asked for again. The views hear the markers moved, and a reader that
+   * still reads the instance asks for it. A view's explicit retry.
+   */
+  retryRefused(spec?: InstanceSpec): void {
+    if (this.disposed || this.refusedKeys.size === 0) return
+    if (spec === undefined) this.refusedKeys.clear()
+    else if (!this.refusedKeys.delete(instanceKey(spec))) return
+    this.notify('markers')
+  }
+
+  /** The connection came back: what the server refused may be answered now. */
+  private reconnected(): void {
+    const online = this.online
+    const back = online && !this.wasOnline
+    this.wasOnline = online
+    if (back) this.retryRefused()
+  }
+
+  /** This viewer's access may have changed: every refusal is asked again. */
+  private accessChanged(): void {
+    this.retryRefused()
   }
 
   private unride(): void {
@@ -542,7 +699,8 @@ export class CollectionLoader {
   }
 
   private arm(): void {
-    if (this.cancel !== null || this.disposed) return
+    // While a failed fetch's wait runs, its timer arms the queue when it ends.
+    if (this.cancel !== null || this.retryCancel !== null || this.disposed) return
     this.cancel = this.schedule(() => {
       this.cancel = null
       void this.flush()

@@ -29,13 +29,13 @@ import {
 } from '../manifest.js'
 import {
   AGENT_MANIFESTS,
-  harnessHomeVariable,
+  harnessHomeVariables,
   harnessLoginReadEnv,
   unmetHideFromCommandsPrerequisites,
 } from '../registry.js'
 import { AGENT_VERSION_PROBE_TIMEOUT_MS } from '../version-probe.js'
 import { installerEnvFor, managedInstallEnv } from './managed-install.js'
-import { managedInstallRefusal } from './requested-install.js'
+import { managedInstallRefusal, manualInstallFacts } from './requested-install.js'
 
 const log = createLogger('harness:inventory')
 const execFileAsync = promisify(execFile)
@@ -732,16 +732,18 @@ export async function buildResolvedInventory(
         const own = result.executable ? true : agent.installed === null ? null : false
         const refusal = managedInstallRefusal(agent.kind, own)
         const section = manifest.managedInstall
-        const reason = !section.supported ? section.reason : refusal
-        const homeVariable = harnessHomeVariable(agent.kind)
+        const reasonCode = !section.supported ? 'managed-install-unsupported' : refusal
+        // The wire field says a Podium home exists; clients read it as that.
+        const homeVariable = harnessHomeVariables(agent.kind).join(' ') || undefined
         const updateNotice = agent.install?.managed?.vendorUpdated
           ? `${manifest.descriptor.label} updates itself. Podium installed it once and leaves updates to the vendor.`
           : declaredValue(section)?.updateNotice
         const row = {
           ...agent,
           management: {
-            installable: !reason,
-            ...(reason ? { reason } : {}),
+            installable: !reasonCode,
+            ...(reasonCode ? { reasonCode } : {}),
+            ...(reasonCode ? manualInstallFacts(agent.kind, hostPlatform) : {}),
             ...(homeVariable ? { homeVariable } : {}),
             ...(updateNotice ? { updateNotice } : {}),
           },

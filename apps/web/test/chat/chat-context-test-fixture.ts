@@ -1,4 +1,5 @@
 import { disposeFixtureUi } from '@podium/client-core/test-support/ui'
+import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import '@podium/client-graph/synced-models'
 import { DraftStore } from '@podium/client-core/conversation'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
@@ -48,6 +49,9 @@ import {
   DEFAULT_HARNESS_AGENT,
   type SessionId,
 } from '@podium/model/browser'
+
+/** These are raw fixture rows, before the pool gives body reads a loading answer. */
+type FixtureIssue = Omit<IssueViewModel, keyof IssueBodyValues> & IssueBodyValues
 
 import { noticeFixture } from '../../../../tests/worklist/diagnostics/notice-fixture'
 import { checkChatContext } from './chat-context-check'
@@ -134,7 +138,7 @@ export async function createChatContextFixture(resumeTwins = false) {
             ],
           }
         : undefined,
-  })) as unknown as (IssueViewModel & IssueBodyValues)[] // bodies painted on (POD-6767)
+  })) as unknown as FixtureIssue[] // bodies painted on (POD-6767)
   let messages = data.messages,
     interactions = [...data.interactions].reverse()
   let queued = [
@@ -266,16 +270,18 @@ export async function createChatContextFixture(resumeTwins = false) {
       for (const fn of listeners) fn()
     },
   } as unknown as Store
-  const pool = new MobxPool(
-    { coarseNow: Date.parse('2026-10-01T13:00:00Z'), selectedIssueId: null },
-    undefined,
-    {
-      load: (entity, id) =>
-        (entity === 'issue' ? issues : rawSessions).find(
-          (row) => ('id' in row ? row.id : row.sessionId) === id,
-        ) as never,
-      schedule: () => () => {},
-    },
+  const pool = fullDevice(
+    new MobxPool(
+      { coarseNow: Date.parse('2026-10-01T13:00:00Z'), selectedIssueId: null },
+      undefined,
+      {
+        load: (entity, id) =>
+          (entity === 'issue' ? issues : rawSessions).find(
+            (row) => ('id' in row ? row.id : row.sessionId) === id,
+          ) as never,
+        schedule: () => () => {},
+      },
+    ),
   )
   pool.apply({
     type: 'replace',
@@ -299,7 +305,7 @@ export async function createChatContextFixture(resumeTwins = false) {
       },
     ],
   })
-  const publishArtifacts = (issue: IssueViewModel & IssueBodyValues) => {
+  const publishArtifacts = (issue: FixtureIssue) => {
     pool.apply({
       type: 'update',
       rows: (issue.panel?.artifacts ?? []).map((artifact, position) => {

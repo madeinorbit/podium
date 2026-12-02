@@ -2,6 +2,7 @@ import {
   gateHarnessVersion,
   HARNESS_VERSION_POLICIES,
   type HarnessVersionPolicy,
+  harnessInstallBlock,
 } from '@podium/harness/browser'
 import { type HarnessActionResult, HarnessInstallAction, InstallHarness } from '@podium/protocol'
 /**
@@ -28,6 +29,7 @@ import { type HarnessActionResult, HarnessInstallAction, InstallHarness } from '
 import { makeRelayIssueClient } from '@podium/issue-client'
 import {
   type AgentInventory,
+  type Inventory,
   type MachineId,
   type MachineWire,
   machineByRef,
@@ -320,7 +322,7 @@ export async function runMachineCli(
             ok: true,
             data: { machineId: machine.id, agents },
           })
-        : `${machine.name} (${machine.id})\n${agents.map(installDescription).join('\n') || 'No harness inventory reported.'}`
+        : `${machine.name} (${machine.id})\n${agents.map((agent) => installDescription(agent, machine.inventory)).join('\n') || 'No harness inventory reported.'}`
     if (!client.harnessInstalls)
       throw new MachineCliError('This server cannot manage harness installs. Update Podium.')
     const action = HarnessInstallAction.parse(verb)
@@ -484,7 +486,10 @@ export async function machineCliMain(argv: string[]): Promise<void> {
   }
 }
 
-function installDescription(agent: AgentInventory): string {
+function installDescription(
+  agent: AgentInventory,
+  platform?: Pick<Inventory, 'os' | 'arch'>,
+): string {
   const managed = agent.install?.managed
   const own =
     agent.install?.external ??
@@ -515,7 +520,10 @@ function installDescription(agent: AgentInventory): string {
     lines.push(
       agent.installed === null ? '  Installation unknown; check again.' : '  Not installed',
     )
-  if (agent.management?.reason) lines.push(`  ${agent.management.reason}`)
+  const block = harnessInstallBlock(agent.kind, agent.management, platform)
+  if (block) lines.push(`  ${block.reason}`, `  ${block.fix}`)
+  if (block?.install)
+    lines.push(`  ${block.install.kind === 'command' ? 'Run' : 'Download'}: ${block.install.value}`)
   if (managed?.lastError) lines.push(`  ${managed.lastError.message}`)
   return lines.join('\n')
 }

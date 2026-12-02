@@ -63,11 +63,32 @@ A **view** is a feature the user sees: the worklist, mission, issue detail, laun
    - The only "ID → object" maps allowed are: the pool's models, `companion()` maps, the view registry (`pool.sources.view`), the data layer's indexes and the LiveStore's readings (frozen values replaced whole, never objects with fields of their own).
    - A view that opens and closes gets a new view model per opening. Its root component creates it, and closing drops it together with its companions. Anything that must survive a reopen goes into the UiStore, on purpose.
    - Always-on views (the worklist) keep one view model.
+   - **Side state** (POD-7454). In `packages/client-graph` and `packages/sync/src/replica`, a Map or Set kept past one call (a class field, a constructor field, a module value) is a `SideMap`/`SideSet` from `@podium/sync/side-state`, or carries `// side-state: <identity|signal|declaration|snapshot|scratch>: <reason>` on the line above (`bun run lint:untracked-reads`). A derivation that reads one fails its test (development builds warn): nothing re-runs it when the collection changes. Read a tracked value instead. Where a signal the reader observes already carries the change, wrap the read in `signalledRead` and tag it like an `untracked` read in `clock.ts`.
 10. **Time.**
     - The current time comes from the shared clock, which ticks only while something watches it, at the reader's precision (seconds under an hour, minutes above). Only small label and timer components read it. No `Date.now()` in derived fields, and no intervals in components.
     - A change due at a known moment (a record leaving a list, evidence expiring, a snooze ending) is a deadline: one timer for the next due one, re-checked when the app wakes, becomes visible or regains focus.
     - Polling runs only while its view is visible; a server push replaces it wherever possible.
     - Request answers never poll: the owning view model declares its topic signal or related pool change, or a focus/visibility fallback when no trigger exists. It unsubscribes and drops the answer on close. Source sampling belongs to a demand-bound topic producer (ADR 7 Amendment 2).
+
+## Fields backed by on-demand records
+
+Holding follows reading for model relations too: **the read is the request**. A field
+backed by a separate on-demand record returns its value or `LOADING`, never an empty
+value in place of data that has not arrived. The observed read holds its collection
+and uses the loader's batch window; closing the view releases the hold. A previously
+complete answer stays readable while refreshing, and an offline first read shows
+"not available offline" through `pool.collections.reading`.
+
+Read the model field or relation getter and handle `LOADING` explicitly. Editors
+must not open from an unloaded value, and commands must refuse to save over it.
+Lists must not read body fields per row: that requests a separate body instance for
+every issue. Development builds warn when one view holds more than 20 body instances,
+and warn about raw graph or link reads that bypass holding relation getters.
+
+Test these reads with the [empty-device harness](#testing-a-screen-on-an-empty-device),
+including content assertions after loading; full-device fixtures cannot prove the
+request happened. The phone follows in its own phase, after the new phone design
+(POD-7554 / POD-7555).
 
 ## How to
 
@@ -110,6 +131,27 @@ A **view** is a feature the user sees: the worklist, mission, issue detail, laun
 - **Load on request:** an `@action` sets `loading = true` and awaits the call. Then, inside `runInAction`, it stores the result (or the error) and sets `loading = false`. It ignores a response that a newer request has superseded.
 - **Create a record:** the form fields are UI state, and submitting calls the create command.
 - **Edit a record with several fields:** call `const d = draftOf(issue)` when the form opens (import it from `@podium/client-graph/write/draft-of`; it is kept out of the package index so it stays out of the startup bundle). Inputs read and write `d.title` and `d.stage`; untouched fields keep following the live record. Use `d.isDirty` and `d.reset()`; `d.submit()` sends one combined edit. For another kind of record, write its `draftOf` with `draft(record, { fields, save })`. A single inline field keeps its text in its component.
+
+## Testing a screen on an empty device
+
+A pool without a loader cannot prove that a collection is complete: `held` and `treeHeld` answer `false`, and `status` and `treeStatus` answer `loading`. Putting rows in the pool does not establish completeness. The empty-device harness uses the real `MobxPool`, `CollectionLoader` and kernel Replica, a device that starts with only the policy collections of a real start, and a fake server that holds every record but answers only the instances the device asked for, recording each request.
+
+Use it when a screen test checks data that is not guaranteed to be on the device: an issue's body (description, brief, todos, artifacts, deferred items, state line), any other record of group `body`, `windowed` or `byRule`, a closed or old record, or a record a view looks up by id. Use it too when the test is about what a screen asks the server for, or how it behaves offline.
+
+A layout, Storybook or interaction fixture that intentionally supplies complete data declares that promise at its construction site:
+
+```ts
+import { fullDevice } from '@podium/client-graph/full-device-fixture'
+
+const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: 0 }))
+```
+
+`fullDevice(pool)` explicitly vouches for the fixture's supplied collections, including empty ones: `held` and `treeHeld` answer `true`, and the status readers answer `complete`. It preserves the resident-row reader route, so parity tests still compare that route with the device-store implementation; it invents no loader, markers or stubs. It rejects a pool that already has a loader, and attaching a device store clears the declaration. Use this one helper for full-device fixtures in web, phone and `apps/web/harness`; a plain pool remains appropriate for a test of resident rows that needs no completeness claim. Never use the helper to fix a screen that does not ask for its data. Such a regression belongs on the empty-device harness, with content assertions.
+
+- Screen tests: `mountOnEmptyDevice(element, { world })` from `apps/web/src/test-support/empty-device.ts`. Its header shows the three mocks that bind the app's pool and client-core hooks to the device. `untilIdle()` runs the device until the loader has nothing due; `requested()` and `requestedKeys()` list what was asked for; `offline()` and `online()` switch the connection; `commands` and `requests` record what the screen sent; `hold(instance)` holds an instance by hand, as a control.
+- View-model tests: `openEmptyDevice({ world })` from `packages/client-graph/src/test-support/empty-device.test.fixture.ts`, and `observe(make, read)` to open a view model as a screen would.
+- Write the world as the server syncs it: `putIssueWithBodies(server, id)` writes the issue record without its body fields and each body as its own record.
+- Assert what the screen shows, and, where it matters, what it asked for. A known defect is an `it.fails` with a comment naming the task that fixes it, next to a passing test that mounts the same screen, so the expected failure cannot hide a screen that did not mount.
 
 ## What a change must show
 

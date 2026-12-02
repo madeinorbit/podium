@@ -10,8 +10,8 @@ import { MachineRecordWrites } from './machine-record-writes'
  */
 
 import type { GrantVerb } from '@podium/model'
-import { GRANT_VERBS } from '@podium/model'
-import { asc, count, eq, type SQL, sql } from 'drizzle-orm'
+import { ALL_MEMBERS_GRANTEE, GRANT_VERBS } from '@podium/model'
+import { asc, eq, type SQL, sql } from 'drizzle-orm'
 import type { grants } from '../migrations/schema'
 import { operationLoader } from './executor/operation-loader'
 import type {
@@ -236,12 +236,25 @@ const oneEdge = (t: StoreTables): SQL | undefined =>
     eq(t.grants.verb, param(t.grants.verb, 'verb')),
   )
 
-const countEdge = prepared((db, t) =>
-  db.select({ n: count() }).from(t.grants).where(oneEdge(t)).prepare(),
-)
-
 const deleteEdge = prepared((db, t) =>
   captureWrite(db.delete(t.grants).where(oneEdge(t)).returning()).prepare(),
+)
+
+/** A revoked credential manager's downstream edges, through the resource's primary-key prefix. */
+const deleteGrantsGivenOnResource = preparedFamily((db, t, size: number) =>
+  captureWrite(
+    db
+      .delete(t.grants)
+      .where(
+        inWorkspace(
+          t.grants,
+          eq(t.grants.resourceKind, param(t.grants.resourceKind, 'resourceKind')),
+          eq(t.grants.resourceId, param(t.grants.resourceId, 'resourceId')),
+          inListOf(t.grants.owner, size, 'granters'),
+        ),
+      )
+      .returning(),
+  ).prepare(),
 )
 
 const deleteGrantsOfGrantee = prepared((db, t) =>
@@ -249,6 +262,118 @@ const deleteGrantsOfGrantee = prepared((db, t) =>
     db
       .delete(t.grants)
       .where(inWorkspace(t.grants, eq(t.grants.grantee, param(t.grants.grantee, 'grantee'))))
+      .returning(),
+  ).prepare(),
+)
+
+/** The group grantee every member is in (`ALL_MEMBERS_GRANTEE`); never a manager. */
+const ALL_MEMBERS = ALL_MEMBERS_GRANTEE
+
+/** The resource kind of a credential's grant edges (`CREDENTIAL_RESOURCE_KIND`). */
+const CREDENTIAL_KIND = 'credential'
+
+/**
+ * The credentials one person owns, by id (POD-7594, final review N1): read
+ * through `idx_credentials_owner`, so the shares of a removed member's keys can
+ * end in the removal's own transaction.
+ */
+const credentialIdsOfOwner = prepared((db, t) =>
+  db
+    .select({ id: t.credentials.id })
+    .from(t.credentials)
+    .where(
+      inWorkspace(
+        t.credentials,
+        eq(t.credentials.ownerUserId, param(t.credentials.ownerUserId, 'ownerUserId')),
+      ),
+    )
+    .prepare(),
+)
+
+/** Every grant on these credentials, through the primary key's `(resource_kind, resource_id)`. */
+const deleteGrantsOfCredentials = preparedFamily((db, t, size: number) =>
+  captureWrite(
+    db
+      .delete(t.grants)
+      .where(
+        inWorkspace(
+          t.grants,
+          eq(t.grants.resourceKind, param(t.grants.resourceKind, 'resourceKind')),
+          inListOf(t.grants.resourceId, size, 'resourceIds'),
+        ),
+      )
+      .returning(),
+  ).prepare(),
+)
+
+/**
+ * The credentials a person manages without owning them, by their incoming
+ * `manage` edges (POD-7594, final review 2): the only keys on which they can
+ * have given anything. Through `idx_grants_grantee`.
+ */
+const credentialsManagedBy = prepared((db, t) =>
+  db
+    .select({ id: t.grants.resourceId })
+    .from(t.grants)
+    .where(
+      inWorkspace(
+        t.grants,
+        eq(t.grants.grantee, param(t.grants.grantee, 'grantee')),
+        eq(t.grants.resourceKind, param(t.grants.resourceKind, 'resourceKind')),
+        eq(t.grants.verb, param(t.grants.verb, 'verb')),
+      ),
+    )
+    .prepare(),
+)
+
+/** The owners of these credentials, through the credentials primary key. */
+const ownersOfCredentials = preparedFamily((db, t, size: number) =>
+  db
+    .select({ id: t.credentials.id, owner: t.credentials.ownerUserId })
+    .from(t.credentials)
+    .where(inWorkspace(t.credentials, inListOf(t.credentials.id, size, 'ids')))
+    .prepare(),
+)
+
+/**
+ * The edges one person gave on these credentials, handed to a new granter: the
+ * key's owner (POD-7594, final review 2). Through the primary key's
+ * `(resource_kind, resource_id)` prefix.
+ */
+const reparentGrantsOnCredentials = preparedFamily((db, t, size: number) =>
+  captureWrite(
+    db
+      .update(t.grants)
+      .set({ owner: sql.placeholder('newOwner') })
+      .where(
+        inWorkspace(
+          t.grants,
+          eq(t.grants.resourceKind, param(t.grants.resourceKind, 'resourceKind')),
+          inListOf(t.grants.resourceId, size, 'resourceIds'),
+          eq(t.grants.owner, param(t.grants.owner, 'formerOwner')),
+        ),
+      )
+      .returning(),
+  ).prepare(),
+)
+
+/**
+ * The edges one person gave on these credentials that no longer reach the
+ * owner (POD-7594, M1 check R1): dead already, so they go with the person
+ * rather than come back on a re-invite. Through the primary key's prefix.
+ */
+const deleteGrantsGivenOnCredentials = preparedFamily((db, t, size: number) =>
+  captureWrite(
+    db
+      .delete(t.grants)
+      .where(
+        inWorkspace(
+          t.grants,
+          eq(t.grants.resourceKind, param(t.grants.resourceKind, 'resourceKind')),
+          inListOf(t.grants.resourceId, size, 'resourceIds'),
+          eq(t.grants.owner, param(t.grants.owner, 'formerOwner')),
+        ),
+      )
       .returning(),
   ).prepare(),
 )
@@ -579,30 +704,225 @@ export class GrantsRepository {
     })
   }
 
-  /** Revocation of one verb. Returns whether an edge was actually removed, so a
-   *  caller can tell "revoked" from "there was nothing to revoke" without a
-   *  second read that could race the delete. */
+  /**
+   * Revoke one verb. Revoking credential manage also deletes everything given
+   * through it, in the same transaction, so a later re-grant restores nothing.
+   * Returns whether an edge was actually removed, from the delete's own rows.
+   */
   async remove(
     resourceKind: string,
     resourceId: string,
     grantee: string,
     verb: GrantVerb,
   ): Promise<boolean> {
+    return (await this.revoke(resourceKind, resourceId, grantee, verb)).length > 0
+  }
+
+  /**
+   * {@link remove}, answering with every edge the revocation deleted: the named
+   * edge first, then what a credential manage revocation ended with it (POD-7605:
+   * the audit names the shares a cascade ended). Empty when nothing was removed.
+   */
+  async revoke(
+    resourceKind: string,
+    resourceId: string,
+    grantee: string,
+    verb: GrantVerb,
+  ): Promise<GrantRow[]> {
     return this.machineRecordWrites.compare(async () => {
       const edge = { resourceKind, resourceId, grantee, verb }
-      const before = await countEdge(this.db).get(edge)
-      await this.committed.write(async () => {
+      let ended: GrantSelection[] = []
+      const result = await this.committed.write(async () => {
         await this.noteVisibilityAudience(resourceKind, resourceId, grantee)
-        return await deleteEdge(this.db).all(edge)
+        const deleted = await deleteEdge(this.db).all(edge)
+        ended = deleted
+        if (resourceKind !== CREDENTIAL_KIND || verb !== 'manage' || deleted.length === 0) {
+          return deleted
+        }
+        const [credential] = await ownersOfCredentials(this.db, 1).all(
+          inListValues([resourceId], 1, 'ids'),
+        )
+        // Ownership is implicit: a redundant incoming edge cannot revoke it.
+        if (grantee === credential?.owner) return deleted
+        const edges = await this.listForResource(resourceKind, resourceId)
+        const children = new Map<string, string[]>()
+        for (const grant of edges) {
+          if (
+            grant.verb === 'manage' &&
+            grant.grantee !== credential?.owner &&
+            grant.grantee !== ALL_MEMBERS
+          ) {
+            const group = children.get(grant.owner) ?? []
+            group.push(grant.grantee)
+            children.set(grant.owner, group)
+          }
+        }
+        // The primary key permits one incoming manage edge per person. Each
+        // manager below the revoked edge therefore depends on that edge alone.
+        // A Set also terminates malformed cycles; the credential owner is never
+        // a dependent manager, even if an edge points back to them.
+        const dependent = new Set([grantee])
+        for (const granter of dependent) {
+          for (const child of children.get(granter) ?? []) dependent.add(child)
+        }
+        const granters = [...dependent]
+        for (let at = 0; at < granters.length; at += 500) {
+          const chunk = granters.slice(at, at + 500)
+          const size = inListSize(chunk.length)
+          const rows = await deleteGrantsGivenOnResource(this.db, size).all(
+            inListValues(chunk, size, 'granters', { resourceKind, resourceId }),
+          )
+          for (const row of rows) deleted.push(row)
+        }
+        return deleted
       }, 'delete')
       this.resourceGrants.invalidate()
-      const removed = (before?.n ?? 0) > 0
-      if (removed) this.visibilityRevisionValue += 1
-      return removed
+      if (result.changes > 0) this.visibilityRevisionValue += 1
+      return ended.flatMap((row) => grantFromRow(row) ?? [])
     })
   }
 
   /** Member removal revokes their incoming rights, preserving everyone else's shares. */
+  /**
+   * Remove every grant on the credentials `ownerUserId` owns (a removed member,
+   * POD-7594): one read of their ids, then one delete per 500 of them.
+   */
+  async removeCredentialGrantsOfOwner(ownerUserId: string): Promise<void> {
+    const ids = (await credentialIdsOfOwner(this.db).all({ ownerUserId })).map((row) => row.id)
+    if (ids.length === 0) return
+    await this.machineRecordWrites.compare(async () => {
+      let changes = 0
+      for (let at = 0; at < ids.length; at += 500) {
+        const chunk = ids.slice(at, at + 500)
+        const size = inListSize(chunk.length)
+        const result = await this.committed.write(
+          async () =>
+            await deleteGrantsOfCredentials(this.db, size).all(
+              inListValues(chunk, size, 'resourceIds', { resourceKind: CREDENTIAL_KIND }),
+            ),
+          'delete',
+        )
+        changes += result.changes
+      }
+      this.resourceGrants.invalidate()
+      if (changes > 0) this.visibilityRevisionValue += 1
+    })
+  }
+
+  /**
+   * A member is being removed (POD-7594, operator decision and final review 2):
+   * the `use` and `manage` edges they gave on someone else's key are handed to
+   * that key's owner, so the people they shared it with keep access, the owner
+   * can revoke it, and no edge needs the removed person. Run before their
+   * incoming grants are deleted; nothing they held then comes back if the
+   * same member id is invited again.
+   *
+   * ONLY WHAT STILL REACHES THE OWNER (M1 check, R1). Per key, the managers are
+   * worked out from the owner as `accessFrom` does: the owner, then whoever a
+   * manager with a member row (`hasMemberRow`) gave `manage`. Where the person
+   * is one of them, their edges are handed over; where the owner had already
+   * cut the chain above them, their edges are dead and are deleted, so the
+   * removal never revives access the owner took back.
+   */
+  async reparentCredentialGrantsGivenBy(
+    formerOwner: string,
+    hasMemberRow: (ids: readonly string[]) => Promise<ReadonlySet<string>>,
+  ): Promise<void> {
+    const managed = [
+      ...new Set(
+        (
+          await credentialsManagedBy(this.db).all({
+            grantee: formerOwner,
+            resourceKind: CREDENTIAL_KIND,
+            verb: 'manage',
+          })
+        ).map((row) => row.id),
+      ),
+    ]
+    if (managed.length === 0) return
+    const ownerOf = new Map<string, string>()
+    for (let at = 0; at < managed.length; at += 500) {
+      const chunk = managed.slice(at, at + 500)
+      const size = inListSize(chunk.length)
+      for (const row of await ownersOfCredentials(this.db, size).all(
+        inListValues(chunk, size, 'ids'),
+      )) {
+        if (row.owner !== formerOwner) ownerOf.set(row.id, row.owner)
+      }
+    }
+    const edgesOf = await this.listForResources(CREDENTIAL_KIND, [...ownerOf.keys()])
+    const givers = new Set<string>()
+    for (const [id, edges] of edgesOf) {
+      givers.add(ownerOf.get(id) ?? '')
+      for (const edge of edges) givers.add(edge.owner)
+    }
+    givers.delete('')
+    const live = await hasMemberRow([...givers])
+    const handOver = new Map<string, string[]>()
+    const dead: string[] = []
+    for (const [id, owner] of ownerOf) {
+      const edges = edgesOf.get(id) ?? []
+      const managers = new Set<string>([owner])
+      let grew = true
+      while (grew) {
+        grew = false
+        for (const edge of edges) {
+          if (
+            edge.verb === 'manage' &&
+            edge.grantee !== ALL_MEMBERS &&
+            !managers.has(edge.grantee) &&
+            managers.has(edge.owner) &&
+            live.has(edge.owner)
+          ) {
+            managers.add(edge.grantee)
+            grew = true
+          }
+        }
+      }
+      if (managers.has(formerOwner)) handOver.set(owner, [...(handOver.get(owner) ?? []), id])
+      else dead.push(id)
+    }
+    await this.machineRecordWrites.compare(async () => {
+      let changes = 0
+      for (const [newOwner, ids] of handOver) {
+        for (let at = 0; at < ids.length; at += 500) {
+          const chunk = ids.slice(at, at + 500)
+          const size = inListSize(chunk.length)
+          const result = await this.committed.write(
+            async () =>
+              await reparentGrantsOnCredentials(this.db, size).all(
+                inListValues(chunk, size, 'resourceIds', {
+                  resourceKind: CREDENTIAL_KIND,
+                  formerOwner,
+                  newOwner,
+                }),
+              ),
+            // The reparented rows, as they are now.
+            'upsert',
+          )
+          changes += result.changes
+        }
+      }
+      for (let at = 0; at < dead.length; at += 500) {
+        const chunk = dead.slice(at, at + 500)
+        const size = inListSize(chunk.length)
+        const result = await this.committed.write(
+          async () =>
+            await deleteGrantsGivenOnCredentials(this.db, size).all(
+              inListValues(chunk, size, 'resourceIds', {
+                resourceKind: CREDENTIAL_KIND,
+                formerOwner,
+              }),
+            ),
+          'delete',
+        )
+        changes += result.changes
+      }
+      this.resourceGrants.invalidate()
+      if (changes > 0) this.visibilityRevisionValue += 1
+    })
+  }
+
   async removeAllForGrantee(grantee: string): Promise<void> {
     await this.machineRecordWrites.compare(async () => {
       const result = await this.committed.write(

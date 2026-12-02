@@ -112,7 +112,7 @@ async function world() {
       {
         store: s,
         daemonSupports: (_m, cap) => cap === CAP_SESSION_ACCESS,
-        daemonLinkKind: () => 'local',
+        daemonLinkKind: async () => 'local',
         issueToken: async (cid, to) => {
           const issued = await keeper.issue(cid, { minLeftMs: SESSION_TOKEN_MIN_LEFT_MS })
           expiryOf.set(issued.token, issued.expiresAt)
@@ -140,6 +140,7 @@ async function world() {
     now: () => now,
     sessions: {
       liveSessionIds: async () => [...sessions.keys()],
+      runningSessions: () => [],
       standing: async (id) => sessions.get(id)?.standing ?? 'not-running',
       restartWithResume: async (id) => {
         if (sessions.get(id)?.standing === 'in-turn') return { ok: false, reason: 'in a turn' }
@@ -147,7 +148,12 @@ async function world() {
         return { ok: true }
       },
       stop: async () => {},
-      flagRemoved: async () => {},
+      flagWithdrawn: async () => {},
+      accessOf: async () => ({ ok: true }),
+      flagOwnerLeft: async () => {},
+      unflagWithdrawn: async () => {},
+      unflagOwnerLeft: async () => {},
+      inputReleased: () => {},
     },
   })
   const settle = async () => {

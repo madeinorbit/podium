@@ -1,11 +1,10 @@
-import { readMachineState } from '@podium/runtime/local-machine'
-import { SessionDelegation } from '@podium/model'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Dirent } from 'node:fs'
 import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { manifestFor } from '@podium/harness'
 import type { TerminalProofWatch } from '@podium/harness/driver/host'
+import { createLogger } from '@podium/logger'
 import {
   AgentDelegation,
   type AgentIdentityId,
@@ -17,11 +16,13 @@ import {
   type ConversationId,
   type DelegationScope,
   type MachineId,
+  SessionDelegation,
   type SessionId,
   type UserId,
 } from '@podium/model'
 import type { BindingConfirmations } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
+import { readMachineState } from '@podium/runtime/local-machine'
 
 /**
  * This is the DAEMON binding-store version. It is deliberately unrelated to the
@@ -35,6 +36,45 @@ const MANIFEST_NAME = 'manifest.json'
 const BINDINGS_DIR = 'bindings'
 const RECEIPT_NAME = /^([\w.-]+)\.json$/
 const CLAIM_NAME = /^([\w.-]+?)\.json\.\d+\.[0-9a-f-]+\.ack$/
+const log = createLogger('daemon:binding-store')
+
+type BindingRecoveryState = 'confirmed' | 'quarantined' | 'retained-handoff-history'
+
+/**
+ * How long a committed source record of a session that moved away is kept
+ * after its transfer settled, at minimum (POD-7534). After that it is retired
+ * at the first connect whose server authorization and local checks pass.
+ */
+export const HANDOFF_HISTORY_RETENTION_MS = 14 * 24 * 60 * 60 * 1000
+
+/** One retirement pass, as machine-wide counts only (no session identities). */
+export interface HandoffHistoryRetirement {
+  retired: number
+  /** Within the retention window, or the settle time is unreadable or in the future. */
+  heldForRetention: number
+  /** A pending server acknowledgement, terminal proof watch or spooled receipt. */
+  heldForEvidence: number
+  heldForProcess: number
+  /** The record or its classification changed since inventory (a later transfer or a return). */
+  heldForChange: number
+  /** This connect's server facts did not authorize retirement. */
+  notAuthorized: number
+}
+
+/** Inventory's view of one committed source export: the exact transfer it saw. */
+interface InventoriedExport {
+  machineId: MachineId
+  transferId: string
+}
+
+/** What a return adoption over handoff history was admitted with (POD-7534). */
+interface ReturnAdoptionGate {
+  generation: number
+  seen: InventoriedExport
+  placement: MachineId
+  receiptDir: string
+  probe: (id: SessionId) => Promise<boolean>
+}
 
 /**
  * `exporting` and `adopting` are deliberately NON-LIVE ownership states.
@@ -124,6 +164,12 @@ export interface BindingTransfer {
   settledAt: string | null
   /** State restored when a claim aborts. `null` means no row predated import. */
   priorState: BindingState | null
+  /**
+   * The whole committed source record a return adoption claimed over
+   * (POD-7534). An abort of that claim restores it exactly (only the transition
+   * receipts carry forward), so the record is that handoff history again.
+   */
+  priorBinding?: SessionBindingRecord
 }
 export interface BindingTransitionReceipt {
   transitionId: string
@@ -950,6 +996,16 @@ async function readDirectory(dir: string): Promise<Dirent<string>[]> {
   }
 }
 
+/** The spooled Codex receipt and claim files a session still has in `dir`. */
+async function spooledReceiptNames(dir: string, sessionId: SessionId): Promise<string[]> {
+  return (await readDirectory(dir))
+    .filter((entry) => {
+      const match = RECEIPT_NAME.exec(entry.name) ?? CLAIM_NAME.exec(entry.name)
+      return entry.isFile() && match?.[1] === sessionId
+    })
+    .map((entry) => entry.name)
+}
+
 interface LegacyReceipt {
   sessionId: SessionId
   nativeId: string
@@ -1019,33 +1075,146 @@ function migrationObservationId(parts: readonly string[]): string {
   return `legacy:${createHash('sha256').update(parts.join('\u0000')).digest('hex').slice(0, 24)}`
 }
 
+function committedSourceExport(binding: SessionBindingRecord): boolean {
+  const transfer = binding.transfer
+  return (
+    binding.state === 'exported' &&
+    binding.attemptId === null &&
+    transfer?.side === 'source' &&
+    transfer.phase === 'committed' &&
+    transfer.fromMachineId === binding.claimantMachineId &&
+    typeof transfer.toMachineId === 'string' &&
+    transfer.toMachineId.length > 0 &&
+    transfer.toMachineId !== binding.claimantMachineId &&
+    typeof transfer.transferId === 'string' &&
+    transfer.transferId.length > 0 &&
+    typeof transfer.claimedAt === 'string' &&
+    transfer.claimedAt.length > 0 &&
+    typeof transfer.settledAt === 'string' &&
+    transfer.settledAt.length > 0
+  )
+}
+
 export class BindingStore {
   private confirmedMachineId: MachineId | undefined
   private recoveryGeneration = 0
-  private recovery = new Map<SessionId, 'confirmed' | 'quarantined'>()
+  private recovery = new Map<SessionId, BindingRecoveryState>()
+  private recoveryReasons = new Map<SessionId, string>()
   private closedBindings = new Set<SessionId>()
+  /** Parsed evidence from this connect inventory, never execution authority. */
+  private inventoriedExports = new Map<SessionId, InventoriedExport>()
+  /** History ids this connect's server facts authorized for retirement (POD-7534). */
+  private retirementAuthorized = new Set<SessionId>()
+  /** The placement this connect's server facts disclosed for each history id. */
+  private historyPlacements = new Map<SessionId, MachineId>()
+  /** Return adoptions claimed over history, until they commit or abort. */
+  private returnAdoptions = new Map<SessionId, { seen: InventoriedExport; placement: MachineId }>()
+  private receiptDir: string | undefined
+  private sourceProcessProbe: ((id: SessionId) => Promise<boolean>) | undefined
 
+  /**
+   * The host's live-process probe, required before a return adoption may claim
+   * over handoff history. Without one, returns keep the history refusal.
+   */
+  setSourceProcessProbe(probe: (id: SessionId) => Promise<boolean>): void {
+    this.sourceProcessProbe = probe
+  }
+
+  /**
+   * Whether a target claim would pass BOTH history gates now: addressing, and the
+   * record, evidence, spool and live-process checks. The import runs this before
+   * it touches any file, because unpacking resets the retained worktree and
+   * overwrites the transcript. True for an id this store does not fence at all;
+   * the write chain runs every check again when the claim itself arrives.
+   */
+  async admitsTargetClaim(input: SessionBindingTransition): Promise<boolean> {
+    if (!this.isQuarantined(input.sessionId)) return true
+    const gate = this.returnAdoptionGate(input)
+    if (!gate) return false
+    return this.serialized(input.sessionId, async () => {
+      try {
+        return await this.returnAdoptionAdmitted(input, gate, await this.read(input.sessionId))
+      } catch {
+        return false
+      }
+    })
+  }
+
+  /** A history id for which a return is plausible, so its import frames may reach the gates. */
+  retainsHandoffHistory(sessionId: SessionId): boolean {
+    return (
+      this.recovery.get(sessionId) === 'retained-handoff-history' &&
+      this.historyPlacements.has(sessionId) &&
+      this.receiptDir !== undefined &&
+      this.sourceProcessProbe !== undefined
+    )
+  }
+  private malformedBindings = new Set<SessionId>()
+
+  /** History keeps the same execution fence as unresolved recovery. */
   isQuarantined(sessionId: SessionId): boolean {
-    return this.recovery.get(sessionId) === 'quarantined'
+    const state = this.recovery.get(sessionId)
+    return state === 'quarantined' || state === 'retained-handoff-history'
   }
 
   get quarantinedCount(): number {
     return [...this.recovery.values()].filter((state) => state === 'quarantined').length
   }
 
+  private setRecovery(
+    id: SessionId,
+    state: BindingRecoveryState | undefined,
+    reason: string,
+  ): void {
+    if (state === undefined) this.recovery.delete(id)
+    else this.recovery.set(id, state)
+    const previous = this.recoveryReasons.get(id)
+    const next =
+      state === 'quarantined' || state === 'retained-handoff-history' ? reason : undefined
+    if (previous === next) return
+    if (next === undefined) this.recoveryReasons.delete(id)
+    else this.recoveryReasons.set(id, next)
+    // Machine-wide diagnostics carry reasons only. Session identities and local
+    // transfer evidence must not escape through a machine's health readout/logs.
+    log.info('binding recovery status changed', { state: state ?? 'removed', reason })
+  }
+
   async inventory(codexReceiptDir: string): Promise<SessionId[]> {
     const ids = new Set<SessionId>()
+    const committedExports = new Map<SessionId, InventoriedExport>()
+    const malformed = new Set<SessionId>()
     this.confirmedMachineId = undefined
-    this.recoveryGeneration += 1
+    const generation = ++this.recoveryGeneration
     for (const entry of await readDirectory(join(this.dir, BINDINGS_DIR))) {
       if (!entry.isFile() || !entry.name.endsWith('.json')) continue
       const stem = entry.name.slice(0, -5)
       const id = asSessionId(Buffer.from(stem, 'base64url').toString('utf8'))
       if (!id || fileStem(id) !== stem) continue
       ids.add(id)
+      try {
+        const binding = await this.read(id)
+        if (binding && binding.sessionId !== id) throw new Error('binding identity mismatch')
+        if (binding && committedSourceExport(binding))
+          committedExports.set(id, {
+            machineId: binding.claimantMachineId,
+            transferId: binding.transfer?.transferId ?? '',
+          })
+      } catch {
+        malformed.add(id)
+      }
     }
     for (const receipt of await legacyReceipts(codexReceiptDir)) ids.add(receipt.sessionId)
+    if (generation !== this.recoveryGeneration) return [...ids].sort()
+    this.inventoriedExports = committedExports
+    this.retirementAuthorized.clear()
+    this.historyPlacements.clear()
+    this.returnAdoptions.clear()
+    this.receiptDir = codexReceiptDir
+    this.malformedBindings = malformed
     this.recovery = new Map([...ids].map((id) => [id, 'quarantined']))
+    for (const id of this.recoveryReasons.keys()) {
+      if (!ids.has(id)) this.setRecovery(id, undefined, 'binding removed')
+    }
     this.closedBindings.clear()
     return [...ids].sort()
   }
@@ -1053,24 +1222,45 @@ export class BindingStore {
   confirmInventory(machineId: MachineId, facts?: BindingConfirmations): void {
     this.confirmedMachineId = facts === undefined ? undefined : machineId
     // A missing field means an old server: skip recovery, preserving its behavior.
+    this.retirementAuthorized.clear()
+    this.historyPlacements.clear()
     if (facts === undefined) {
-      this.recovery.clear()
+      for (const id of this.recovery.keys())
+        this.setRecovery(id, undefined, 'confirmation unavailable')
       this.closedBindings.clear()
       return
     }
     for (const id of this.recovery.keys()) {
       const fact = facts[id]
-      this.recovery.set(
-        id,
-        fact?.owner &&
-          fact.owner !== 'user:sole' &&
-          fact.machineId === machineId &&
-          !fact.closed &&
-          fact.delegation !== undefined
-          ? 'confirmed'
-          : 'quarantined',
-      )
       if (fact?.closed) this.closedBindings.add(id)
+      else this.closedBindings.delete(id)
+      if (!fact?.owner || fact.owner === 'user:sole' || !fact.machineId) {
+        this.setRecovery(id, 'quarantined', 'confirmation unavailable')
+        continue
+      }
+      if (fact.closed) {
+        this.setRecovery(id, 'quarantined', 'session closed')
+        continue
+      }
+      if (fact.delegation === undefined) {
+        this.setRecovery(id, 'quarantined', 'missing delegation')
+        continue
+      }
+      if (this.malformedBindings.has(id)) {
+        this.setRecovery(id, 'quarantined', 'malformed state')
+        continue
+      }
+      if (fact.machineId === machineId) {
+        this.setRecovery(id, 'confirmed', 'placement confirmed')
+        continue
+      }
+      if (this.inventoriedExports.get(id)?.machineId === machineId) {
+        this.setRecovery(id, 'retained-handoff-history', 'retained handoff history')
+        this.historyPlacements.set(id, fact.machineId as MachineId)
+        if (fact.retireHandoffHistory === true) this.retirementAuthorized.add(id)
+      } else {
+        this.setRecovery(id, 'quarantined', 'placement mismatch')
+      }
     }
   }
 
@@ -1094,8 +1284,193 @@ export class BindingStore {
         if (entry.isFile() && match?.[1] === id)
           await rm(join(receiptDir, entry.name), { force: true })
       }
-      this.recovery.delete(id)
+      this.setRecovery(id, undefined, 'deletion confirmed')
       this.closedBindings.delete(id)
+    }
+  }
+
+  /**
+   * RETURN ADOPTION OVER HISTORY (POD-7534), first gate, before the write chain.
+   * Only a server-authorized target CLAIM of a return handoff to this machine,
+   * from the placement this connect's server facts disclosed, for a transfer
+   * other than the one that took the session away. Anything else keeps the
+   * history refusal.
+   */
+  private returnAdoptionGate(input: SessionBindingTransition): ReturnAdoptionGate | undefined {
+    if (input.event !== 'adopt' || input.role !== 'target' || input.phase !== 'claim') return
+    if (input.machineAccess !== 'allowed' || !input.adoption?.serverDelegation) return
+    if (this.recovery.get(input.sessionId) !== 'retained-handoff-history') return
+    const machineId = this.confirmedMachineId
+    const seen = this.inventoriedExports.get(input.sessionId)
+    const placement = this.historyPlacements.get(input.sessionId)
+    const receiptDir = this.receiptDir
+    const probe = this.sourceProcessProbe
+    if (!machineId || !seen || !placement || receiptDir === undefined || !probe) return
+    if (input.toMachineId !== machineId || seen.machineId !== machineId) return
+    if (input.fromMachineId === machineId || input.fromMachineId !== placement) return
+    if (input.transferId.length === 0 || input.transferId === seen.transferId) return
+    return { generation: this.recoveryGeneration, seen, placement, receiptDir, probe }
+  }
+
+  /** Second gate, inside the write chain: the same re-read checks as retirement, minus retention. */
+  private async returnAdoptionAdmitted(
+    input: SessionBindingTransition,
+    gate: ReturnAdoptionGate,
+    current: SessionBindingRecord | null,
+  ): Promise<boolean> {
+    const stillHistory = () =>
+      gate.generation === this.recoveryGeneration &&
+      this.recovery.get(input.sessionId) === 'retained-handoff-history' &&
+      this.historyPlacements.get(input.sessionId) === gate.placement
+    if (!stillHistory() || !current) return false
+    if (
+      current.sessionId !== input.sessionId ||
+      !committedSourceExport(current) ||
+      current.claimantMachineId !== gate.seen.machineId ||
+      current.transfer?.transferId !== gate.seen.transferId ||
+      current.transitionHistory.some((entry) => entry.transitionId === input.transitionId)
+    )
+      return false
+    if (
+      current.observations.some((entry) => entry.pendingServerAck !== undefined) ||
+      (current.terminalProofWatches?.length ?? 0) > 0 ||
+      (await spooledReceiptNames(gate.receiptDir, input.sessionId)).length > 0
+    )
+      return false
+    if (await gate.probe(input.sessionId)) return false
+    return stillHistory()
+  }
+
+  /** Lift the history fence for an admitted claim; restore it if that claim aborts. */
+  private afterReturnAdoptionStep(
+    input: SessionBindingTransition,
+    gate: ReturnAdoptionGate | undefined,
+    changed: SessionBindingRecord,
+  ): void {
+    const id = input.sessionId
+    if (gate) {
+      this.retirementAuthorized.delete(id)
+      this.inventoriedExports.delete(id)
+      this.historyPlacements.delete(id)
+      this.closedBindings.delete(id)
+      this.returnAdoptions.set(id, { seen: gate.seen, placement: gate.placement })
+      this.setRecovery(id, undefined, 'return adoption')
+      return
+    }
+    const returning = this.returnAdoptions.get(id)
+    if (!returning || input.event !== 'adopt' || input.role !== 'target') return
+    if (input.phase === 'commit') this.returnAdoptions.delete(id)
+    if (input.phase !== 'abort') return
+    this.returnAdoptions.delete(id)
+    if (
+      !committedSourceExport(changed) ||
+      changed.transfer?.transferId !== returning.seen.transferId
+    )
+      return
+    this.inventoriedExports.set(id, returning.seen)
+    this.historyPlacements.set(id, returning.placement)
+    this.setRecovery(id, 'retained-handoff-history', 'retained handoff history')
+  }
+
+  /**
+   * RETIRE HANDOFF HISTORY (POD-7534). Remove the committed source record of a
+   * session that moved to another machine, once all of these hold:
+   *
+   * - this connect's server facts authorized it (`retireHandoffHistory`: open,
+   *   owned, delegated, placed elsewhere, no handoff in flight);
+   * - no source process is alive;
+   * - inside the session's write chain, the record is still the exact committed
+   *   export inventory saw (same transfer), so a later transfer or a return
+   *   adoption is never removed;
+   * - no local evidence is outstanding (pending server acknowledgement, terminal
+   *   proof watch, spooled Codex receipt or claim);
+   * - `retentionMs` has elapsed since the transfer settled.
+   *
+   * Call it only right after a connect's recovery: the authorization is that
+   * connect's server read. A reconnect (new inventory) aborts the pass.
+   */
+  async retireHandoffHistory(
+    hasProcess: (id: SessionId) => Promise<boolean>,
+    receiptDir: string,
+    retentionMs: number = HANDOFF_HISTORY_RETENTION_MS,
+  ): Promise<HandoffHistoryRetirement> {
+    const generation = this.recoveryGeneration
+    const result: HandoffHistoryRetirement = {
+      retired: 0,
+      heldForRetention: 0,
+      heldForEvidence: 0,
+      heldForProcess: 0,
+      heldForChange: 0,
+      notAuthorized: 0,
+    }
+    const candidates = [...this.recovery]
+      .filter(([, state]) => state === 'retained-handoff-history')
+      .map(([id]) => id)
+    for (const id of candidates) {
+      if (generation !== this.recoveryGeneration) break
+      const seen = this.inventoriedExports.get(id)
+      if (!this.retirementAuthorized.has(id) || !seen) {
+        result.notAuthorized += 1
+        continue
+      }
+      // A reconnect ends the pass; this one id losing its authorization (a return
+      // claimed it while the pass was queued) skips only that id.
+      const stillAuthorized = () =>
+        this.recovery.get(id) === 'retained-handoff-history' && this.retirementAuthorized.has(id)
+      const outcome = await this.serialized(id, async () => {
+        if (generation !== this.recoveryGeneration) return 'aborted' as const
+        if (!stillAuthorized()) return 'heldForChange' as const
+        let current: SessionBindingRecord | null
+        try {
+          current = await this.read(id)
+        } catch {
+          return 'heldForChange' as const
+        }
+        if (
+          !current ||
+          current.sessionId !== id ||
+          !committedSourceExport(current) ||
+          current.claimantMachineId !== seen.machineId ||
+          current.transfer?.transferId !== seen.transferId
+        )
+          return 'heldForChange' as const
+        if (
+          current.observations.some((entry) => entry.pendingServerAck !== undefined) ||
+          (current.terminalProofWatches?.length ?? 0) > 0 ||
+          (await spooledReceiptNames(receiptDir, id)).length > 0
+        )
+          return 'heldForEvidence' as const
+        const settled = Date.parse(current.transfer?.settledAt ?? '')
+        const now = Date.parse(this.now())
+        if (!Number.isFinite(settled) || !Number.isFinite(now) || now - settled < retentionMs)
+          return 'heldForRetention' as const
+        if (await hasProcess(id)) return 'heldForProcess' as const
+        // The probe is asynchronous: a reconnect may have re-inventoried meanwhile.
+        if (generation !== this.recoveryGeneration) return 'aborted' as const
+        if (!stillAuthorized()) return 'heldForChange' as const
+        await rm(this.pathFor(id), { force: true })
+        this.retirementAuthorized.delete(id)
+        this.inventoriedExports.delete(id)
+        this.closedBindings.delete(id)
+        this.setRecovery(id, undefined, 'handoff history retired')
+        return 'retired' as const
+      })
+      if (outcome === 'aborted') break
+      result[outcome] += 1
+    }
+    if (candidates.length > 0) log.info('handoff history retirement pass', { ...result })
+    return result
+  }
+
+  /** Run `work` in the session's write chain, after any write already queued. */
+  private async serialized<T>(sessionId: SessionId, work: () => Promise<T>): Promise<T> {
+    const prior = this.writes.get(sessionId) ?? Promise.resolve()
+    const next = prior.catch(() => undefined).then(work)
+    this.writes.set(sessionId, next)
+    try {
+      return await next
+    } finally {
+      if (this.writes.get(sessionId) === next) this.writes.delete(sessionId)
     }
   }
 
@@ -1499,7 +1874,10 @@ export class BindingStore {
    * delegation reference and identity evidence.
    */
   async transition(input: SessionBindingTransition): Promise<SessionBindingTransitionOutcome> {
-    if (this.isQuarantined(input.sessionId))
+    const overHistory = this.isQuarantined(input.sessionId)
+      ? this.returnAdoptionGate(input)
+      : undefined
+    if (this.isQuarantined(input.sessionId) && !overHistory)
       return transitionRejected(input.event, 'binding-missing')
     // Authorization runs before arbitration. The lower layer therefore never
     // reads the binding for a caller policy has reduced to `not-found`, and its
@@ -1515,6 +1893,10 @@ export class BindingStore {
     const prior = this.writes.get(input.sessionId) ?? Promise.resolve()
     const next = prior.then(async (): Promise<SessionBindingTransitionOutcome> => {
       const current = await this.read(input.sessionId)
+      // Same refusal as a missing row: a return that fails any re-read check is
+      // indistinguishable from one that reached a machine with no history.
+      if (overHistory && !(await this.returnAdoptionAdmitted(input, overHistory, current)))
+        return transitionRejected(input.event, 'binding-missing')
       if (current?.transitionHistory.some((entry) => entry.transitionId === input.transitionId)) {
         return { status: 'unchanged', event: input.event, binding: current }
       }
@@ -1866,6 +2248,7 @@ export class BindingStore {
                 claimedAt: input.at,
                 settledAt: null,
                 priorState: current?.state ?? null,
+                ...(overHistory && current ? { priorBinding: current } : {}),
               },
               state: 'adopting',
               createdAt: current?.createdAt ?? input.at,
@@ -1896,16 +2279,20 @@ export class BindingStore {
               if (current.transfer.phase !== 'claimed') {
                 return transitionRejected(input.event, 'transfer-conflict')
               }
-              changed = {
-                ...current,
-                state: current.transfer.priorState ?? 'retired',
-                retiredAt: current.transfer.priorState === null ? input.at : current.retiredAt,
-                transfer: {
-                  ...current.transfer,
-                  phase: 'aborted',
-                  settledAt: input.at,
-                },
-              }
+              const priorBinding = current.transfer.priorBinding
+              // An aborted return adoption restores the source history it claimed over.
+              changed = priorBinding
+                ? { ...priorBinding, transitionHistory: current.transitionHistory }
+                : {
+                    ...current,
+                    state: current.transfer.priorState ?? 'retired',
+                    retiredAt: current.transfer.priorState === null ? input.at : current.retiredAt,
+                    transfer: {
+                      ...current.transfer,
+                      phase: 'aborted',
+                      settledAt: input.at,
+                    },
+                  }
             } else {
               if (
                 current.transfer.phase !== 'committed' ||
@@ -1972,6 +2359,7 @@ export class BindingStore {
             : entry)
       }
       await atomicBindingWrite(this.pathFor(input.sessionId), changed)
+      this.afterReturnAdoptionStep(input, overHistory, changed)
       return { status: 'applied', event: input.event, binding: changed }
     })
 
@@ -2101,12 +2489,12 @@ export class BindingStore {
         if (!binding) {
           const delegation = input.legacyDelegationForSession?.(receipt.sessionId)
           if (!delegation) {
-            this.recovery.set(receipt.sessionId, 'quarantined')
+            this.setRecovery(receipt.sessionId, 'quarantined', 'missing delegation')
             unresolved = true
             continue
           }
           if (!machineId) {
-            this.recovery.set(receipt.sessionId, 'quarantined')
+            this.setRecovery(receipt.sessionId, 'quarantined', 'confirmation unavailable')
             unresolved = true
             continue
           }
@@ -2122,7 +2510,11 @@ export class BindingStore {
           !this.bindingAcceptsNativeKind(binding, 'codex-thread') ||
           this.bindingOwner(binding) === null
         ) {
-          this.recovery.set(receipt.sessionId, 'quarantined')
+          this.setRecovery(
+            receipt.sessionId,
+            'quarantined',
+            this.bindingOwner(binding) === null ? 'missing delegation' : 'malformed state',
+          )
           unresolved = true
           continue
         }
@@ -2262,8 +2654,16 @@ export class BindingStore {
 
     for (const snapshot of snapshots.values()) {
       const delegation = input.legacyDelegationForSession?.(snapshot.sessionId)
-      if (this.isQuarantined(snapshot.sessionId) || !machineId || !delegation) {
-        this.recovery.set(snapshot.sessionId, 'quarantined')
+      if (this.isQuarantined(snapshot.sessionId)) {
+        unresolved = true
+        continue
+      }
+      if (!machineId || !delegation) {
+        this.setRecovery(
+          snapshot.sessionId,
+          'quarantined',
+          !delegation ? 'missing delegation' : 'confirmation unavailable',
+        )
         unresolved = true
         continue
       }

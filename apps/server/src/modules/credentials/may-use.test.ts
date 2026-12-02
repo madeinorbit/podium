@@ -102,19 +102,23 @@ describe('mayUse', () => {
     expect(await mayUse(store, CAROL, credential)).toBeNull()
   })
 
-  it('a grant from a member who was disabled no longer counts', async () => {
+  // POD-7594: a disable is temporary. What the person shared stays shared;
+  // only they themselves may use nothing until they are enabled again.
+  it('a grant from a member who was disabled still counts; the disabled manager uses nothing', async () => {
     await grant(MANAGER, 'manage', OWNER)
     await grant(CAROL, 'use', MANAGER)
     expect(await mayUse(store, CAROL, credential)).toBe('use')
     await memberFacts(store).disable(MANAGER, new Date().toISOString())
-    expect(await mayUse(store, CAROL, credential)).toBeNull()
+    expect(await mayUse(store, CAROL, credential)).toBe('use')
+    expect(await mayUse(store, MANAGER, credential)).toBeNull()
   })
 
-  it("nobody else may use a disabled owner's credential", async () => {
+  it("a disabled owner's shared credential stays usable by the people it was shared with", async () => {
     await grant(ALL_MEMBERS_GRANTEE, 'use', OWNER)
     expect(await mayUse(store, BOB, credential)).toBe('use')
     await memberFacts(store).disable(OWNER, new Date().toISOString())
-    expect(await mayUse(store, BOB, credential)).toBeNull()
+    expect(await mayUse(store, BOB, credential)).toBe('use')
+    expect(await mayUse(store, OWNER, credential)).toBeNull()
   })
 
   it('removing a member leaves the all-members grant in place', async () => {
@@ -124,5 +128,96 @@ describe('mayUse', () => {
     const edges = await store.grants.listForResource('credential', credential.id)
     expect(edges.map((e) => e.grantee)).toEqual([ALL_MEMBERS_GRANTEE])
     expect(await mayUse(store, CAROL, credential)).toBe('use')
+  })
+
+  // POD-7594: a removal ends the shares of the keys the person owns, in its own
+  // transaction (final review N1); the grants they gave as a manager on someone
+  // else's key stand (operator decision), handed to that key's owner, and no
+  // edge names the removed person, so a re-invite with the same id restores
+  // nothing (final review 2).
+  it("removing a member ends the shares of their keys, keeps what they gave on another's key, and a re-invite restores nothing", async () => {
+    await grant(MANAGER, 'manage', OWNER)
+    await grant(CAROL, 'use', MANAGER)
+    const managers = await store.credentials.insert({
+      ownerUserId: MANAGER,
+      label: 'Manager key',
+      type: 'anthropic.api-key',
+    })
+    await store.grants.upsert({
+      resourceKind: 'credential',
+      resourceId: managers.id,
+      grantee: BOB,
+      verb: 'use',
+      owner: MANAGER,
+      visibility: 'secret',
+      createdAt: new Date().toISOString(),
+      actorKind: 'user',
+      actorId: MANAGER,
+      onBehalfOf: MANAGER,
+    })
+    expect(await mayUse(store, BOB, managers)).toBe('use')
+    await memberFacts(store).removeMember(MANAGER, ADMIN)
+    // Their own key: no share left, before any cleanup runs.
+    expect(await store.grants.listForResource('credential', managers.id)).toEqual([])
+    expect(await mayUse(store, BOB, managers)).toBeNull()
+    // What they gave on the owner's key stands, given now by the owner.
+    const edges = await store.grants.listForResource('credential', credential.id)
+    expect(edges.some((e) => e.grantee === MANAGER || e.owner === MANAGER)).toBe(false)
+    expect(edges.find((e) => e.grantee === CAROL)?.owner).toBe(OWNER)
+    expect(await mayUse(store, CAROL, credential)).toBe('use')
+    expect(await mayUse(store, MANAGER, credential)).toBeNull()
+    // Invited again under the same id: nothing they held comes back.
+    await memberFacts(store).enable(MANAGER, new Date().toISOString(), ADMIN)
+    expect(await store.users.get(MANAGER)).toBeDefined()
+    expect(await mayUse(store, MANAGER, credential)).toBeNull()
+    expect(await mayUse(store, CAROL, credential)).toBe('use')
+    // The owner revokes it like any other share.
+    expect(await store.grants.remove('credential', credential.id, CAROL, 'use')).toBe(true)
+    expect(await mayUse(store, CAROL, credential)).toBeNull()
+  })
+
+  // POD-7594, M1 check R1: a removal hands over only what still reaches the
+  // owner. A chain the owner had already cut stays cut.
+  it('a removal never revives a chain the owner had cut, not even after a re-invite', async () => {
+    // The owner gives the manager `manage`; the manager gives Carol `manage`;
+    // Carol gives Bob `use`. Then the owner takes the manager's edge back.
+    await grant(MANAGER, 'manage', OWNER)
+    await grant(CAROL, 'manage', MANAGER)
+    await grant(BOB, 'use', CAROL)
+    expect(await mayUse(store, BOB, credential)).toBe('use')
+    expect(await store.grants.remove('credential', credential.id, MANAGER, 'manage')).toBe(true)
+    expect(await mayUse(store, BOB, credential)).toBeNull()
+    await memberFacts(store).removeMember(CAROL, ADMIN)
+    // Nothing was handed to the owner: Bob stays refused, and no edge Carol
+    // gave is left to come back.
+    expect(await mayUse(store, BOB, credential)).toBeNull()
+    const edges = await store.grants.listForResource('credential', credential.id)
+    expect(edges.some((e) => e.owner === CAROL || e.grantee === CAROL)).toBe(false)
+    // Invited again and given `manage` afresh: what Carol gave before is gone.
+    await memberFacts(store).enable(CAROL, new Date().toISOString(), ADMIN)
+    await grant(CAROL, 'manage', OWNER)
+    expect(await mayUse(store, CAROL, credential)).toBe('manage')
+    expect(await mayUse(store, BOB, credential)).toBeNull()
+  })
+
+  // POD-7594, review F2: a refresh or a re-judge for a person who left says no.
+  it('a member who was removed may use nothing, through the all-members grant included', async () => {
+    await grant(ALL_MEMBERS_GRANTEE, 'use', OWNER)
+    await grant(BOB, 'use', OWNER)
+    expect(await mayUse(store, BOB, credential)).toBe('use')
+    await memberFacts(store).removeMember(BOB, ADMIN)
+    expect(await mayUse(store, BOB, credential)).toBeNull()
+    expect(await mayUse(store, CAROL, credential)).toBe('use')
+  })
+
+  it('a member who was disabled may use nothing, their own credential and a manage grant included', async () => {
+    await grant(MANAGER, 'manage', OWNER)
+    expect(await mayUse(store, MANAGER, credential)).toBe('manage')
+    await memberFacts(store).disable(MANAGER, new Date().toISOString())
+    expect(await mayUse(store, MANAGER, credential)).toBeNull()
+    await memberFacts(store).disable(OWNER, new Date().toISOString())
+    expect(await mayUse(store, OWNER, credential)).toBeNull()
+    await memberFacts(store).enable(OWNER, new Date().toISOString())
+    expect(await mayUse(store, OWNER, credential)).toBe('owner')
   })
 })

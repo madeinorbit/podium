@@ -20,7 +20,13 @@ import type {
   UsageBucketWire,
   UsageSourceWire,
 } from '@podium/model'
-import { asMachineId, resolveMachinePath } from '@podium/model'
+import {
+  asMachineId,
+  machinePathSegments,
+  machinePathSeparator,
+  machinePathsEqual,
+  resolveMachinePath,
+} from '@podium/model'
 import type {
   AccessField,
   BrowseDirsResultMessage,
@@ -76,12 +82,15 @@ import {
   CAP_DESKTOP_V1,
   CAP_HARNESS_INSTALL_CANCEL,
   CAP_HARNESS_INSTALLS,
+  CAP_REPO_ROOT_CHECK,
+  CAP_TRANSCRIPT_CONTEXT,
   CAP_TRANSCRIPT_PATHS,
   type HarnessActionResult,
   type HarnessInstallAction,
   SERVER_TRANSFER_MAX_CHUNK_BYTES,
 } from '@podium/protocol'
 import type {
+  ContextObservation,
   ContextReadResult,
   ControlMessage,
   DaemonMessage,
@@ -100,10 +109,12 @@ import type {
   TurnDelivery,
   TurnReceipt,
 } from '@podium/protocol/daemon'
-import { contextReadFailure } from '@podium/protocol/daemon'
+import { CAP_RUNTIME_COMPACT, contextReadFailure } from '@podium/protocol/daemon'
 import { TRPCError } from '@trpc/server'
 import { knownPathsFor } from '../../file-relay-policy'
 import type { RpcDaemonFrame, RpcDaemonFrameType } from '../../gateway/daemon-frame-routing'
+import { inferRepoFromRoots } from '../../repo-registry'
+import { normalizeRepoPath } from '../../store/repos'
 import {
   DaemonRequestBroker,
   type DaemonRequestKind,
@@ -118,9 +129,12 @@ import { type HandoffStageToken, stageTokenAsFrozenWireField } from '../sessions
 import { sessionPostureFor } from '../sessions/session-posture'
 import { mergeLatestTranscriptPage } from '../sessions/terminal'
 import type { ServerPlacement } from '../updates/service'
+import { isRefusedSend, REPO_ROOT_UNCHECKED } from './refused-send'
 
 const SCAN_TIMEOUT_MS = 10_000
 const FILE_RPC_TIMEOUT_MS = 10_000
+/** The refusal for a root under no registered repository (the allowlist's words). */
+const UNKNOWN_ROOT = 'root is not a known repository path'
 // A browse is one readdir, but it may hit a cold/spun-down disk on a remote
 // machine — generous enough to ride that out, short enough that the picker's
 // spinner doesn't outlive the user's patience.
@@ -237,7 +251,7 @@ interface DaemonRpcDeps {
     MemoryService,
     'canReadSession' | 'transcriptPathHint' | 'readTranscriptFromLake' | 'transcriptHasPredecessors'
   >
-  toMachine(machineId: MachineId, msg: ControlMessage): void
+  toMachine(machineId: MachineId, msg: ControlMessage): void | Promise<void>
   /** Explicit deployment placement; absence refuses local-machine operations. */
   serverPlacement?: ServerPlacement
   defaultMachine(): MachineId | Promise<MachineId>
@@ -251,6 +265,16 @@ interface DaemonRpcDeps {
   onlineMachineIds(): MachineId[]
   getSession(sessionId: SessionId): Promise<RpcSessionView | undefined>
   portableStateFence?: PortableStateWriteFence
+  /** The registered repository roots on a machine (POD-7501). A root-addressed file
+   *  or repo-op request carries the one its root is under, for the daemon's
+   *  realpath check; absent, every root-addressed request is refused. */
+  repoPaths?(machineId: MachineId): Promise<string[]>
+  /** The linked worktrees of the registered repositories on a machine, as its
+   *  last scan found them (the `checkout` records, POD-6644). A repo op may name
+   *  one that lives outside its repository, such as the sibling the assistant's
+   *  `create_worktree` makes (POD-7505); the daemon then checks that git's data
+   *  there is the repository's own. */
+  worktreeCheckouts?(machineId: MachineId): Promise<ReadonlyArray<{ path: string; root: string }>>
 }
 
 /** A daemon reply's payload: the message minus its wire plumbing. */
@@ -368,6 +392,8 @@ const log = createLogger('server:daemon-rpc')
  *  release so the fan-in remains total over the frames the gateway routes. */
 const RUNTIME_HISTORY = daemonRequestKind<Payload<RuntimeHistoryResultMessage>>('rh')
 const RUNTIME_SNAPSHOT = daemonRequestKind<Payload<RuntimeSnapshotResultMessage>>('rn')
+/** A transcript tail read off disk; bounded so a stuck read never pins a topic. */
+const TRANSCRIPT_CONTEXT_TIMEOUT_MS = 5_000
 const CONTEXT_READ = daemonRequestKind<Payload<RuntimeContextReadResultMessage>>('ctxr')
 const RUNTIME_CONFIGURE = daemonRequestKind<Payload<RuntimeConfigureResultMessage>>('rc')
 
@@ -694,6 +720,46 @@ export class DaemonRpcService {
         )
   }
 
+  canReadTranscriptContext(machineId: MachineId): boolean {
+    return (
+      this.deps.hasDaemon(machineId) &&
+      this.deps.daemonSupports?.(machineId, CAP_TRANSCRIPT_CONTEXT) === true
+    )
+  }
+
+  /**
+   * The last context measurement in a stopped session's transcript (POD-7657).
+   * Undefined when the daemon cannot say: unsupported, disconnected, timed out,
+   * or no measurement in the file. Answered on the context-read reply frame.
+   */
+  async transcriptContext(
+    input: { sessionId: SessionId; agentKind: AgentKind; cwd: string; resume: ResumeRef },
+    machineId: MachineId,
+  ): Promise<ContextObservation | undefined> {
+    if (!this.canReadTranscriptContext(machineId)) return undefined
+    const read = { intent: 'summary', timeoutMs: TRANSCRIPT_CONTEXT_TIMEOUT_MS } as const
+    try {
+      const reply = await this.broker.request({
+        kind: CONTEXT_READ,
+        machineId,
+        timeoutMs: TRANSCRIPT_CONTEXT_TIMEOUT_MS,
+        build: (requestId) => ({ type: 'transcriptContextRequest', requestId, ...input }),
+        onTimeout: () => ({
+          sessionId: input.sessionId,
+          result: contextReadFailure(read, 'unavailable', 'timed-out', 'Context read timed out'),
+        }),
+      })
+      if (reply.sessionId !== input.sessionId) return undefined
+      const answer = reply.result
+      return answer.intent === 'summary' && answer.result.status === 'observation'
+        ? answer.result.observation
+        : undefined
+    } catch {
+      // The daemon can disconnect between the support check and the send.
+      return undefined
+    }
+  }
+
   async scan(): Promise<ScanResult> {
     return await this.request(
       SCAN,
@@ -985,7 +1051,48 @@ export class DaemonRpcService {
     )
   }
 
-  /** Allowlisted git op on a dev machine (superagent tools). */
+  /**
+   * {@link repoOp} IN A FOLDER A CALLER NAMED (POD-7503): the git panel, file
+   * search and the superagent's tools. The folder must sit under a registered
+   * repository, and the daemon resolves both and refuses a folder outside it, so
+   * a symlink inside a repository cannot point git at another checkout. Server
+   * records (issue worktrees, registered repositories, session folders) keep
+   * {@link repoOp}: a worktree may live outside every registered repository.
+   *
+   * A folder under no registered repository may still be one of a repository's
+   * linked worktrees on record (POD-7505): the request then names both, and the
+   * daemon refuses unless the folder is in that worktree and git's data there is
+   * the repository's.
+   */
+  async rootRepoOp(
+    op: RepoOp,
+    root: string,
+    args?: Record<string, string>,
+    machineId?: MachineId,
+  ): Promise<OpResult> {
+    return await this.rootRequest(
+      {
+        kind: REPO_OP,
+        timeoutMs: 35_000,
+        onTimeout: () => ({ ok: false, output: 'no daemon answered the git request in time' }),
+        refuse: (error) => ({ ok: false, output: error }),
+        root,
+        machineId: asMachineId(machineId ?? (await this.deps.resolveMachine(undefined, root))),
+        worktrees: true,
+      },
+      (requestId, repoRoot, worktreeRoot) => ({
+        type: 'repoOpRequest',
+        requestId,
+        op,
+        cwd: root,
+        ...(args ? { args } : {}),
+        repoRoot,
+        ...(worktreeRoot !== undefined ? { worktreeRoot } : {}),
+      }),
+    )
+  }
+
+  /** Allowlisted git op on a dev machine, in a folder the server holds on record. */
   async repoOp(
     op: RepoOp,
     cwd: string,
@@ -1224,6 +1331,33 @@ export class DaemonRpcService {
         cancelRowId,
         ...(turn !== undefined ? { turn } : {}),
       }),
+      machineId,
+    )
+  }
+
+  /**
+   * Compact a session's context now (POD-7657). The daemon answers on the
+   * lifecycle result; a daemon that never accepted the capability is told
+   * nothing and the answer is `unsupported`.
+   */
+  async runtimeCompact(
+    sessionId: SessionId,
+    machineId: MachineId,
+  ): Promise<Payload<RuntimeLifecycleResultMessage>> {
+    if (this.deps.daemonSupports?.(machineId, CAP_RUNTIME_COMPACT) !== true) {
+      return {
+        sessionId,
+        result: {
+          reason: this.deps.hasDaemon(machineId) ? 'unsupported' : 'not_running',
+          detail: 'this machine cannot compact on request',
+        },
+      }
+    }
+    return await this.request(
+      RUNTIME_LIFECYCLE,
+      RUNTIME_VERB_TIMEOUT_MS,
+      () => ({ sessionId, result: { reason: 'not_running' as const } }),
+      (requestId) => ({ type: 'runtimeCompactRequest', requestId, sessionId }),
       machineId,
     )
   }
@@ -2130,18 +2264,112 @@ export class DaemonRpcService {
     )
   }
 
+  /**
+   * A REQUEST ADDRESSED BY A CALLER'S ROOT (POD-7501, POD-7503): a file read,
+   * write or listing, or a repo op whose folder came from a caller. The callers'
+   * allowlists match the root as text; the daemon is the one that can see a
+   * symlinked root, so the frame names the registered repository the root
+   * matched and the daemon checks both realpaths.
+   *
+   * Refused here, as `refuse(reason)`, before any daemon is asked: a root under
+   * no registered repository, and a connected daemon that predates the check
+   * (it would drop `repoRoot` unseen and follow the link). The machines service
+   * judges the frame again at the send, so a daemon that changed in between, or
+   * none at all, refuses it there rather than parking it.
+   */
+  private async rootRequest<T>(
+    spec: {
+      kind: DaemonRequestKind<T>
+      timeoutMs: number
+      onTimeout: () => T
+      refuse: (error: string) => T
+      root: string
+      machineId: MachineId
+      /** Also match the repositories' linked worktrees on record. Repo ops only:
+       *  only the daemon's git check can tell a worktree's data is the repo's. */
+      worktrees?: boolean
+    },
+    build: (requestId: string, repoRoot: string, worktreeRoot?: string) => ControlMessage,
+  ): Promise<T> {
+    const { machineId } = spec
+    const roots = (await this.deps.repoPaths?.(machineId)) ?? []
+    let repoRoot = inferRepoFromRoots(roots, spec.root)
+    let worktreeRoot: string | undefined
+    if (repoRoot === undefined && spec.worktrees) {
+      const worktree = await this.worktreeOnRecord(machineId, roots, spec.root)
+      repoRoot = worktree?.root
+      worktreeRoot = worktree?.path
+    }
+    if (repoRoot === undefined) return spec.refuse(UNKNOWN_ROOT)
+    if (
+      this.deps.hasDaemon(machineId) &&
+      this.deps.daemonSupports?.(machineId, CAP_REPO_ROOT_CHECK) !== true
+    )
+      return spec.refuse(REPO_ROOT_UNCHECKED)
+    try {
+      return await this.request(
+        spec.kind,
+        spec.timeoutMs,
+        spec.onTimeout,
+        (requestId) => build(requestId, repoRoot, worktreeRoot),
+        machineId,
+      )
+    } catch (error) {
+      if (isRefusedSend(error)) return spec.refuse(error.message)
+      throw error
+    }
+  }
+
+  /** The innermost linked worktree on record that holds `root`, with the
+   *  registered repository it belongs to; undefined when that repository is no
+   *  longer registered on the machine. */
+  private async worktreeOnRecord(
+    machineId: MachineId,
+    registered: readonly string[],
+    root: string,
+  ): Promise<{ path: string; root: string } | undefined> {
+    const worktrees = (await this.deps.worktreeCheckouts?.(machineId)) ?? []
+    const path = inferRepoFromRoots(
+      worktrees.map((w) => w.path),
+      root,
+    )
+    if (path === undefined) return undefined
+    const worktree = worktrees.find((w) => machinePathsEqual(normalizeRepoPath(w.path), path))
+    const repo =
+      worktree &&
+      registered.find((r) =>
+        machinePathsEqual(normalizeRepoPath(r), normalizeRepoPath(worktree.root)),
+      )
+    return repo !== undefined && worktree ? { path, root: repo } : undefined
+  }
+
+  /** The machine a root-addressed file request goes to, named or the default. */
+  private async fileMachine(machineId: MachineId | undefined): Promise<MachineId> {
+    return machineId ?? asMachineId(await this.deps.defaultMachine())
+  }
+
   async listDir(input: {
     machineId?: MachineId
     root: string
     path?: string
   }): Promise<Omit<DirListResultMessage, 'type' | 'requestId'>> {
     const path = input.path ?? input.root
-    return await this.request(
-      DIR_LIST,
-      FILE_RPC_TIMEOUT_MS,
-      () => ({ ok: false, path, entries: [], error: 'timeout' }),
-      (requestId) => ({ type: 'dirListRequest', requestId, root: input.root, path }),
-      input.machineId,
+    return await this.rootRequest(
+      {
+        kind: DIR_LIST,
+        timeoutMs: FILE_RPC_TIMEOUT_MS,
+        onTimeout: () => ({ ok: false, path, entries: [], error: 'timeout' }),
+        refuse: (error) => ({ ok: false, path, entries: [], error }),
+        root: input.root,
+        machineId: await this.fileMachine(input.machineId),
+      },
+      (requestId, repoRoot) => ({
+        type: 'dirListRequest',
+        requestId,
+        root: input.root,
+        path,
+        repoRoot,
+      }),
     )
   }
 
@@ -2169,18 +2397,23 @@ export class DaemonRpcService {
         session.machineId,
       )
     }
-    return await this.request(
-      FILE_READ,
-      FILE_RPC_TIMEOUT_MS,
-      () => ({ ok: false, path: input.path, error: 'timeout' }),
-      (requestId) => ({
+    return await this.rootRequest(
+      {
+        kind: FILE_READ,
+        timeoutMs: FILE_RPC_TIMEOUT_MS,
+        onTimeout: () => ({ ok: false, path: input.path, error: 'timeout' }),
+        refuse: (error) => ({ ok: false, path: input.path, error }),
+        root: input.root,
+        machineId: await this.fileMachine(input.machineId),
+      },
+      (requestId, repoRoot) => ({
         type: 'fileReadRequest',
         requestId,
         cwd: input.root,
         path: input.path,
         knownPath: false,
+        repoRoot,
       }),
-      input.machineId,
     )
   }
 
@@ -2221,20 +2454,25 @@ export class DaemonRpcService {
     // daemon sandbox as fileReadRequest — cwd = the worktree root. Artifact paths
     // may be worktree-relative; the daemon realpaths them, so absolutize here.
     const absPath = resolveMachinePath(input.root, input.path)
-    return await this.request(
-      FILE_ASSET,
-      FILE_RPC_TIMEOUT_MS,
-      () => ({ ok: false, path: input.path, error: 'timeout' }),
-      (requestId) => ({
+    return await this.rootRequest(
+      {
+        kind: FILE_ASSET,
+        timeoutMs: FILE_RPC_TIMEOUT_MS,
+        onTimeout: () => ({ ok: false, path: input.path, error: 'timeout' }),
+        refuse: (error) => ({ ok: false, path: input.path, error }),
+        root: input.root,
+        machineId: await this.fileMachine(input.machineId),
+      },
+      (requestId, repoRoot) => ({
         type: 'fileAssetRequest',
         requestId,
         cwd: input.root,
         path: absPath,
         knownPath: false,
+        repoRoot,
         ...(input.offset !== undefined ? { offset: input.offset } : {}),
         ...(input.length !== undefined ? { length: input.length } : {}),
       }),
-      input.machineId,
     )
   }
 
@@ -2243,13 +2481,14 @@ export class DaemonRpcService {
       | { sessionId: SessionId; path: string; content: string; baseHash?: string }
       | { machineId?: MachineId; root: string; path: string; content: string; baseHash?: string },
   ): Promise<Omit<FileWriteResultMessage, 'type' | 'requestId'>> {
-    const build = (requestId: string, cwd: string) => ({
+    const build = (requestId: string, cwd: string, repoRoot?: string) => ({
       type: 'fileWriteRequest' as const,
       requestId,
       cwd,
       path: input.path,
       content: input.content,
       ...(input.baseHash ? { baseHash: input.baseHash } : {}),
+      ...(repoRoot !== undefined ? { repoRoot } : {}),
     })
     if ('sessionId' in input) {
       const session = await this.deps.getSession(input.sessionId)
@@ -2262,12 +2501,17 @@ export class DaemonRpcService {
         session.machineId,
       )
     }
-    return await this.request(
-      FILE_WRITE,
-      FILE_RPC_TIMEOUT_MS,
-      () => ({ ok: false, error: 'timeout' }),
-      (requestId) => build(requestId, input.root),
-      input.machineId,
+    if (writesIntoGitDir(input.root, input.path)) return { ok: false, error: GIT_DIR_WRITE }
+    return await this.rootRequest(
+      {
+        kind: FILE_WRITE,
+        timeoutMs: FILE_RPC_TIMEOUT_MS,
+        onTimeout: () => ({ ok: false, error: 'timeout' }),
+        refuse: (error) => ({ ok: false, error }),
+        root: input.root,
+        machineId: await this.fileMachine(input.machineId),
+      },
+      (requestId, repoRoot) => build(requestId, input.root, repoRoot),
     )
   }
 
@@ -2651,4 +2895,32 @@ export class DaemonRpcService {
     const settle = RPC_REPLY_SETTLERS[msg.type] as ReplySettler<SettledFrameType>
     settle(this.broker, machineId, msg)
   }
+}
+
+/** What a root-addressed save into a `.git` folder answers, here and on the daemon. */
+const GIT_DIR_WRITE = 'refusing to write inside .git'
+
+/**
+ * A ROOT-ADDRESSED SAVE INTO A `.git` FOLDER (POD-7505), judged on the text.
+ *
+ * Git takes instructions from there: `.git/config` (`core.fsmonitor` runs a
+ * program on the next `git status`, `core.worktree` moves the working tree),
+ * `.git/hooks`, and a `.git` file in a subfolder points git at another
+ * repository. A save from the app has no business there. The daemon judges the
+ * resolved path again (a symlink can hide the segment from this text); this
+ * refusal only keeps the request from leaving. Compared as Windows compares
+ * names: case-insensitively, cut at an NTFS stream suffix, without trailing
+ * dots and spaces, and with the 8.3 short name `GIT~1` on a Windows root.
+ */
+export function writesIntoGitDir(root: string, path: string): boolean {
+  // Every segment, the root's too: a root may itself name `<repo>/.git`. No
+  // repository is registered under a folder named `.git`.
+  const windows = machinePathSeparator(root) === '\\'
+  return machinePathSegments(resolveMachinePath(root, path), root).some((segment) => {
+    // A Windows name ends at its first `:` (an NTFS stream: `.git::$DATA` is
+    // `.git`, as git's `is_ntfs_dotgit` reads it).
+    const cut = windows ? (segment.split(':')[0] ?? '') : segment
+    const name = cut.toLowerCase().replace(/[. ]+$/u, '')
+    return name === '.git' || (windows && /^git~\d+$/u.test(name))
+  })
 }

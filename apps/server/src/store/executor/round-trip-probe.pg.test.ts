@@ -34,6 +34,7 @@ import type { QueryClient } from './driver'
 import { createStoreExecutor, type RootStoreExecutor, workspaceContext } from './executor'
 import { createPgStoreDriver } from './pg-driver'
 import { pgQueryLayer } from './pg-drizzle'
+import { withReadBatch } from './read-batch'
 import {
   injectRoundTripLatency,
   instrumentDriver,
@@ -170,6 +171,34 @@ const SHAPES: readonly Shape[] = [
       await s.watermarks.getRecapWatermark(READER, SESSION)
       await s.watermarks.setRecapWatermark(READER, SESSION, 'evt_1', AT)
     },
+  },
+  {
+    name: 'independent root reads share one explicit batch',
+    roundTrips: 1,
+    run: async (s) =>
+      await withReadBatch(
+        async () =>
+          await Promise.all([
+            s.executor.drizzle.all('SELECT 1 AS one'),
+            s.executor.drizzle.all('SELECT 2 AS two'),
+          ]),
+      ),
+  },
+  {
+    name: 'independent snapshot reads share one batch, then COMMIT',
+    roundTrips: 2,
+    run: async (s) =>
+      await s.executor.read(
+        async () =>
+          await withReadBatch(
+            async () =>
+              await Promise.all([
+                s.executor.drizzle.all('SELECT 1 AS one'),
+                s.executor.drizzle.all('SELECT 2 AS two'),
+              ]),
+          ),
+        WORKSPACE,
+      ),
   },
 ]
 

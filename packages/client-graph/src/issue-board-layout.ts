@@ -485,7 +485,7 @@ export function createBoardLayout(pool: MobxPool) {
       : stagePage(options.stage)
   const columnHeld = keyedComputed('IssueBoard.columnHeld', (key: string): boolean => {
     const options: BoardColumnOptions = JSON.parse(key)
-    if (!pool.collections.available) return true
+    if (!pool.collections.available) return pool.collections.held(pageOf(options))
     // No collection holds archived or deleted issues by stage.
     if (options.filter.archived || options.filter.deleted) return false
     if (
@@ -496,6 +496,28 @@ export function createBoardLayout(pool: MobxPool) {
     if (pool.collections.pageEnded(pageOf(options))) return true
     return false
   })
+  /**
+   * Whether the server refused the page a column reads (POD-7581): the
+   * column then shows "Not available", never "Nothing in" or a count from
+   * the cards the device happens to hold. A column the device holds whole
+   * is available. A refused page has no marker, so it is not held whole.
+   */
+  const columnUnavailable = keyedComputed(
+    'IssueBoard.columnUnavailable',
+    (key: string): boolean => {
+      if (!pool.collections.available) return false
+      const options: BoardColumnOptions = JSON.parse(key)
+      if (options.filter.archived || options.filter.deleted) return false
+      // The sidebar collection holds the open stages whole. Reading whether the
+      // page was refused asks for nothing: only the column's reader holds it.
+      if (
+        (SIDEBAR_STAGES as readonly string[]).includes(options.stage) &&
+        pool.collections.complete(SIDEBAR)
+      )
+        return false
+      return pool.collections.refused(pageOf(options))
+    },
+  )
   /** The repositories at each filtered project path, by their own records. */
   const reposAt = (paths: readonly string[]): Set<string> => {
     const keys = new Set(paths.map(machinePathKey)),
@@ -619,6 +641,8 @@ export function createBoardLayout(pool: MobxPool) {
     columnCount: (options: BoardColumnOptions) => columnCount(columnKey(options)),
     /** Whether the device holds the whole column; otherwise its page is on its way. */
     columnHeld: (options: BoardColumnOptions) => columnHeld(columnKey(options)),
+    /** Whether the server refused the column's page: the column is not available. */
+    columnUnavailable: (options: BoardColumnOptions) => columnUnavailable(columnKey(options)),
     dropIndex(options: BoardColumnOptions & { id: string }) {
       const { id, ...columnOptions } = options
       const ids = columnIds(columnKey(columnOptions))
@@ -661,6 +685,7 @@ export function createBoardLayout(pool: MobxPool) {
         sortKey,
         columnIds,
         columnHeld,
+        columnUnavailable,
         columnCount,
         roots,
         inColumn,
@@ -686,6 +711,7 @@ export function createBoardLayout(pool: MobxPool) {
         sortKey,
         columnIds,
         columnHeld,
+        columnUnavailable,
         columnCount,
         roots,
         inColumn,

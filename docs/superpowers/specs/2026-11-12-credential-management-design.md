@@ -426,7 +426,7 @@ user. So where a credential goes decides who can obtain it.
 - the stored secret is deleted;
 - every machine with a placement is told to remove it, and a machine that is offline keeps the
   placement as "removal pending", visibly, until it confirms;
-- sessions still running on it are flagged and stopped at their next turn boundary;
+- sessions still running on it are flagged and stopped at once, their current turn cut;
 - who did it is written to the event log.
 
 **Removing is not always revoking.** Where the provider offers it, removal also withdraws the
@@ -434,8 +434,63 @@ access at the provider: the vendor's sign-out for a home, OpenAI's revocation ca
 ChatGPT plan. An API key or a Claude token stays valid at the provider until the person revokes
 it there, and the dialog says so.
 
-When a member is removed from the instance, their credentials are removed everywhere and the
-access they shared ends with them.
+When a member is removed from the instance, by any path (the People page, the control plane,
+single sign-on), their credentials are removed everywhere, recorded as the system's act, and
+the access they shared on those credentials ends with them. A person who was removed or
+disabled may use no credential, their own included: the resolver refuses them with
+`not-yours` (POD-7594). A disable is temporary: what the person shared stays usable by the
+people they shared it with, and comes back with them on a re-enable.
+
+**Access withdrawn from a running session** (POD-7591) is judged at four points:
+
+- when a grant ends (`unshare`) or a machine is withdrawn (`disallowMachine`), for each
+  running session on that credential;
+- when a daemon reattaches a process, for the refresh it is owed;
+- when a credential is removed, for every session on it;
+- when a member is removed or disabled, by any path (POD-7594): for each running session on a
+  credential its owner did not make, since the member may own that credential or have given
+  its grant.
+
+**A member who leaves stops every running session they own** (POD-7594), whatever it runs
+on: a credential, a machine's own login, a shell. A removal is about the workspace, not only
+the secret. A removal stops them at once. A disable lets each one finish its current turn,
+its input held, and then stops it, as the members' policy for running agents says
+(`let-finish`). A re-enable before then lifts the stops that wait, and withdraws their flags.
+A launch whose access was resolved before the change sends no secret: membership is read
+again right before the row is registered.
+
+A headless session keeps its credential as its account, and is found by it. Its turn is cut
+and its next turn is refused; the row stays with its thread. A session from before
+credentials names the credential its old account reads as on its row from its next revival
+or reattach on, and is found by it from then.
+
+A refusal that withdraws the session's right flags the session with the reason and stops it:
+
+- **At once, its current turn cut:** `revoked` (removal included), `not-found` and `not-yours`
+  (a grant taken back). A turn can run for an hour, and a key someone withdrew on purpose must
+  not stay in use that long.
+- **At its next turn boundary:** `machine-not-allowed`, `wrong-type` and
+  `own-credential-required`. Until then the session takes no queued input; its rows stay
+  queued and are delivered once it runs again on a credential it may use. A turn that never
+  ends is cut after 30 minutes, and a stop that failed is tried again after the same time
+  (POD-7594).
+
+The stop ends the process and parks the row. The transcript and the worktree are kept. A
+session that never reported a resume ref parks for good, and its queued rows fail with a
+notice to their senders; the task its owner started it with included, since the stop was not
+the owner's doing.
+
+A delivery condition leaves the process running: `needs-attention`, `not-on-this-machine`,
+`daemon-too-old`, `connection-not-encrypted` and `machine-offline`. `not-on-this-machine`
+comes from the machine's reported logins, which change with a late or expired report, and it
+concerns a home login into which Podium put no secret.
+
+A release that narrows which credential types a harness accepts stops the affected running
+sessions at their first reconnect after the upgrade (`wrong-type`).
+
+Two alternatives were rejected. Pausing the process would leave the secret in its
+environment. Cutting its network would need an egress proxy, which a daemon on a person's own
+machine does not have.
 
 ## 9. Using it
 
@@ -767,9 +822,16 @@ and for ChatGPT plans other than Plus and Pro.
 - The owner can give `use` to another member or to all members. "All members" is the group
   grantee the grants design already names as a planned addition; connections shared with
   everyone today (`shared_with` `"*"`) need it on the first day.
-- Like every grant it is checked at each use, not copied: take the grant away, or remove the
-  person who gave it, and the access is gone at the next launch or call. A session may use a
-  credential only if the person it acts for owns it or holds `use` on it.
+- Like every grant it is checked at each use, not copied: take the grant away and the access is
+  gone at the next launch or call. A session may use a credential only if the person it acts
+  for is a member who may act, and owns it or holds `use` on it.
+- **A grant outlives the person who gave it** (operator decision, POD-7594). When Alice, a
+  manager of Carol's key, gave Bob `use` and Alice is then disabled or removed, Bob keeps
+  access. Only Alice's own keys and sessions go: her sessions stop, and on a removal the keys
+  she owns are removed everywhere and their shares end in the removal's own transaction. On a
+  removal, what Alice gave on Carol's key is handed to Carol, as if Carol had given it, and
+  every grant to Alice goes; inviting Alice again restores none of it. Carol, the key's
+  owner, can revoke what Alice gave at any time, like any other share.
 - **Use means the other person can obtain it.** Until a broker keeps secrets out of processes
   (section 15), someone who runs a session on a shared key or token on their own machine can
   read it there. The share dialog says so for every type.

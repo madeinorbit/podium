@@ -1,18 +1,21 @@
 import type {
+  AgentSetupBlock,
   AgentSetupDetail,
   AgentSetupItem,
   AgentSetupView,
 } from '@podium/client-graph/agent-setup-view'
 import type { HarnessInstallAction } from '@podium/protocol'
+import * as Clipboard from 'expo-clipboard'
 import { observer } from 'mobx-react-lite'
 import { type ReactNode, useState } from 'react'
-import { ActivityIndicator, StyleSheet, Switch, Text, View } from 'react-native'
+import { ActivityIndicator, Linking, StyleSheet, Switch, Text, View } from 'react-native'
 import {
   adaptiveColor,
   appearancePalette,
   color,
   font,
   leading,
+  mono,
   radius,
   sans,
   space,
@@ -189,7 +192,6 @@ const SetupRow = observer(function SetupRow({ item }: { item: AgentSetupItem }) 
               .join(' · ')}
         </Text>
         {item.installing ? <InstallProgress item={item} /> : null}
-        {item.blocked?.fix ? <Text style={styles.caption}>{item.blocked.fix}</Text> : null}
       </View>
     </>
   )
@@ -246,10 +248,31 @@ const SetupRow = observer(function SetupRow({ item }: { item: AgentSetupItem }) 
       </View>
     )
   }
+  if (item.blocked) {
+    return (
+      <View>
+        <PressableScale
+          accessibilityRole="button"
+          accessibilityLabel={`${item.label}, details`}
+          onPress={() => {
+            item.view.setFocus(item.kind)
+            item.view.openDetail(item.kind)
+          }}
+          style={[styles.row, styles.blockedRow]}
+        >
+          {content}
+          <Text style={styles.chevron}>›</Text>
+        </PressableScale>
+        <View style={styles.blockedStep}>
+          <ManualInstallStep label={item.label} block={item.blocked} />
+        </View>
+      </View>
+    )
+  }
   return (
     <PressableScale
       accessibilityRole="button"
-      accessibilityLabel={`${item.label}, ${item.status === 'ready' ? 'ready' : (item.progressLabel ?? 'details')}`}
+      accessibilityLabel={`${item.label}, ${item.status === 'ready' ? 'ready' : item.status === 'installed' ? 'installed' : (item.progressLabel ?? 'details')}`}
       onPress={() => {
         item.view.setFocus(item.kind)
         item.view.openDetail(item.kind)
@@ -261,6 +284,60 @@ const SetupRow = observer(function SetupRow({ item }: { item: AgentSetupItem }) 
     </PressableScale>
   )
 })
+
+function ManualInstallStep({ label, block }: { label: string; block: AgentSetupBlock }) {
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const install = block.install
+  const copy = async () => {
+    if (!install) return
+    try {
+      setCopyState((await Clipboard.setStringAsync(install.value)) ? 'copied' : 'failed')
+    } catch {
+      setCopyState('failed')
+    }
+  }
+  return (
+    <View>
+      {block.fix ? <Text style={styles.caption}>{block.fix}</Text> : null}
+      {install?.kind === 'command' ? (
+        <View style={styles.commandChip}>
+          <Text selectable style={styles.installCommand}>
+            {install.value}
+          </Text>
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel={`Copy ${label} install command`}
+            onPress={(event) => {
+              event.stopPropagation()
+              void copy()
+            }}
+            style={styles.rowAction}
+          >
+            <Text style={styles.link}>{copyState === 'copied' ? 'Copied' : 'Copy'}</Text>
+          </PressableScale>
+        </View>
+      ) : null}
+      {install?.kind === 'url' ? (
+        <PressableScale
+          accessibilityRole="link"
+          accessibilityLabel={`Open ${label} downloads`}
+          onPress={(event) => {
+            event.stopPropagation()
+            void Linking.openURL(install.value)
+          }}
+          style={styles.rowAction}
+        >
+          <Text style={styles.link}>Open {label} downloads</Text>
+        </PressableScale>
+      ) : null}
+      {copyState === 'failed' ? (
+        <Text accessibilityRole="alert" style={styles.error}>
+          Couldn’t copy the command. Select it to copy.
+        </Text>
+      ) : null}
+    </View>
+  )
+}
 
 const InstallProgress = observer(function InstallProgress({ item }: { item: AgentSetupItem }) {
   const percent = item.installStep?.percent
@@ -354,13 +431,19 @@ const HarnessPage = observer(function HarnessPage({ detail }: { detail: AgentSet
           ) : null}
         </View>
       ) : null}
-      {[detail.sharingWarning, detail.ledgerNotice, detail.installReason, detail.updateNotice]
+      {[detail.sharingWarning, detail.ledgerNotice, detail.updateNotice]
         .filter(Boolean)
         .map((note) => (
           <Text key={note} style={styles.notice}>
             {note}
           </Text>
         ))}
+      {detail.installBlock ? (
+        <View style={styles.notice}>
+          <Text style={styles.body}>{detail.installBlock.reason}</Text>
+          <ManualInstallStep label={detail.item.label} block={detail.installBlock} />
+        </View>
+      ) : null}
       {detail.item.prerequisites.map((block) => (
         <Text key={block.reason} style={styles.notice}>
           {block.reason} {block.fix}
@@ -636,6 +719,16 @@ const groupBackground = adaptiveColor(
   appearancePalette.dark.surface,
 )
 const styles = StyleSheet.create({
+  commandChip: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 4,
+    marginTop: 4,
+    padding: 8,
+    borderRadius: 6,
+    backgroundColor: color.tertiaryFill,
+  },
+  installCommand: { ...mono(400), flex: 1, fontSize: 12 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -689,6 +782,14 @@ const styles = StyleSheet.create({
   actionRow: { minHeight: 44 },
   pauseSwitch: { height: 31, width: 51 },
   rowText: { flex: 1, minWidth: 0, gap: 3 },
+  blockedRow: { borderBottomWidth: 0 },
+  blockedStep: {
+    paddingLeft: space.md + 32 + space.md,
+    paddingRight: space.md,
+    paddingBottom: space.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: color.hairline,
+  },
   rowTitle: { ...sans(500), color: color.text, fontSize: font.body },
   body: { ...sans(), color: color.body, fontSize: font.body, lineHeight: leading(font.body) },
   caption: { ...sans(), color: color.textDim, fontSize: font.tiny, lineHeight: leading(font.tiny) },

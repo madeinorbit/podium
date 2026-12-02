@@ -2,7 +2,9 @@ import {
   BUNDLED_DESCRIPTORS,
   gateHarnessVersion,
   HARNESS_VERSION_POLICIES,
+  type HarnessInstallBlock,
   type HarnessVersionPolicy,
+  harnessInstallBlock,
 } from '@podium/harness/browser'
 import { lazy } from '@podium/mobx-helpers'
 import type { BuiltinHarnessKind, HarnessInstallProgress } from '@podium/model'
@@ -141,7 +143,10 @@ export class MachineHarness {
     return `${this.managed.active?.version ?? 'No usable release'} · managed by Podium${this.managed.paused ? ' · updates paused' : ''}`
   }
   @lazy get installReason(): string | undefined {
-    return this.inventory?.management?.reason
+    return this.installBlock?.reason
+  }
+  @lazy({ equals: compareShallow }) get installBlock(): HarnessInstallBlock | undefined {
+    return harnessInstallBlock(this.kind, this.inventory?.management, this.machine.inventory)
   }
   @lazy get updateNotice(): string | undefined {
     return this.managed ? this.inventory?.management?.updateNotice : undefined

@@ -20,7 +20,7 @@
  *  - REMOVE EVERYWHERE: the secrets go, the record becomes `revoked`, each
  *    placement is removed (or stays `removal-pending` until its machine
  *    confirms), and each session still running on it is flagged and stopped at
- *    its next turn boundary.
+ *    once, its turn cut (POD-7591; before, at its next turn boundary).
  *
  * It reaches sessions, notices and machines only through the ports below, which
  * the composition root binds; a port left out does nothing, so a hand-built
@@ -30,7 +30,19 @@
  * intent, not a copy of a table: if the server restarts first it is lost, and the
  * session keeps its old process until it is revived (when it gets the new secret).
  * A stop after removal is not lost: every turn boundary of a session also checks
- * whether its credential was removed.
+ * whether its credential was removed. A stop after a withdrawn grant or machine
+ * (POD-7591) is: but a restarted server probes every survivor again when its
+ * daemon reattaches, with a refresh that the resolver refuses, and that refusal
+ * stops it.
+ *
+ *  - WITHDRAWN: a grant that ends or a machine withdrawn re-judges each running
+ *    session on the credential; a refresh refused for a running process does the
+ *    same, and so does a member removed or disabled (POD-7594). A withdrawal
+ *    (`WITHDRAWS_ACCESS`) flags and stops it: at once, its turn cut, when the
+ *    credential is gone or its grant was taken back (`STOPS_AT_ONCE`); otherwise
+ *    at its next turn boundary, and at the latest after
+ *    {@link TURN_STOP_CEILING_MS} (POD-7594). Until the stop has run, no queued
+ *    input reaches it.
  */
 
 import { createLogger, describeError } from '@podium/logger'
@@ -45,7 +57,8 @@ import {
 } from '@podium/model'
 import type { SessionStore } from '../../store'
 import type { CredentialRecord } from '../../store/credentials'
-import { recordCredentialEvent } from './events'
+import { type AccessRefusal, STOPS_AT_ONCE, WITHDRAWS_ACCESS } from './access'
+import { MEMBERSHIP_ACTOR, recordCredentialEvent, type SystemCredentialActor } from './events'
 import { CREDENTIAL_RESOURCE_KIND } from './may-use'
 import type { Placements } from './placements'
 
@@ -72,6 +85,13 @@ export const CREDENTIAL_TURN_BOUNDARY: ReadonlySet<string> = new Set([
 ])
 /** A reason is cut to this length before it is stored or shown. */
 const REASON_MAX = 300
+/**
+ * The longest a stop waits for a turn boundary (POD-7594). A turn that never
+ * ends (a hung tool, a harness that never reports `idle`) is cut then, so "at its
+ * next turn boundary" has a worst case. A failed stop is tried again after the
+ * same time.
+ */
+export const TURN_STOP_CEILING_MS = 30 * 60_000
 
 // ---------------------------------------------------------------------------
 // Ports
@@ -108,22 +128,88 @@ export type SessionStanding = 'in-turn' | 'between-turns' | 'not-running'
 
 /** What this module asks of the running sessions. Bound by the composition root. */
 export interface CredentialSessionPort {
-  /** The live sessions that run on this credential. */
+  /**
+   * The live sessions that run on this credential: by the session's credential,
+   * and the headless sessions that name it as their account (POD-7594, F5).
+   */
   liveSessionIds(credentialId: CredentialId): Promise<SessionId[]>
+  /**
+   * Every running session, read from memory with no await (POD-7594): each with
+   * its owner and the credential its row names, `null` for none (a machine's own
+   * login, a shell) or for an account from before credentials that only the
+   * resolver can read. Synchronous, so a member's sessions are held before
+   * anything awaits (review F5).
+   */
+  runningSessions(): RunningSession[]
   standing(sessionId: SessionId): Promise<SessionStanding>
   /** Stop the harness and start it again with resume, under the same session. */
   restartWithResume(sessionId: SessionId): Promise<{ ok: boolean; reason?: string }>
   stop(sessionId: SessionId): Promise<void>
-  /** Tell the people watching the session that its credential was removed. */
-  flagRemoved(sessionId: SessionId, credential: { id: CredentialId; label: string }): Promise<void>
+  /**
+   * Tell the people watching the session that it may no longer use its
+   * credential: `revoked` when it was removed, otherwise the withdrawal the
+   * resolver refused with (POD-7591). `stops` says whether it stops now, its
+   * turn cut, or at the end of its current turn. A second flag for the same
+   * stop follows only when it moved from the turn's end to now (POD-7594).
+   */
+  flagWithdrawn(
+    sessionId: SessionId,
+    credential: { id: CredentialId; label: string },
+    refusal: AccessRefusal,
+    stops: 'now' | 'at-turn-end',
+  ): Promise<void>
+  /**
+   * Judge a running session's credential again for its owner and machine, as a
+   * launch would: no secret is read and nothing is delivered. A refusal is
+   * recorded on the trail by the resolver, and names the credential the session
+   * runs on, read as a revival reads it (its account for a headless session or
+   * one from before credentials, POD-7594). A session on no credential is `ok`.
+   */
+  accessOf(
+    sessionId: SessionId,
+  ): Promise<{ ok: true } | { ok: false; refusal: AccessRefusal; credentialId: CredentialId }>
+  /**
+   * Tell the people watching the session that the person it runs for was
+   * removed or disabled (POD-7594): it stops now, or at the end of its turn.
+   */
+  flagOwnerLeft(
+    sessionId: SessionId,
+    change: 'removed' | 'disabled',
+    stops: 'now' | 'at-turn-end',
+  ): Promise<void>
+  /**
+   * Withdraw the credential flag on this session: the stop it announced will
+   * not happen (a re-enable made the resolver allow it again).
+   */
+  unflagWithdrawn(sessionId: SessionId): Promise<void>
+  /**
+   * Withdraw the "was disabled" flags on every session of this person, running
+   * or not: they were enabled again (POD-7594, final review nits).
+   */
+  unflagOwnerLeft(memberId: UserId): Promise<void>
+  /** The session's input hold ended without a stop: deliver what waited for it. */
+  inputReleased(sessionId: SessionId): void
+}
+
+/** One running session, as {@link CredentialSessionPort.runningSessions} lists it. */
+export interface RunningSession {
+  sessionId: SessionId
+  ownerUserId: UserId
+  credentialId: CredentialId | null
 }
 
 export const NO_SESSIONS: CredentialSessionPort = {
   liveSessionIds: async () => [],
+  runningSessions: () => [],
   standing: async () => 'not-running',
   restartWithResume: async () => ({ ok: false, reason: 'no session runtime' }),
   stop: async () => {},
-  flagRemoved: async () => {},
+  flagWithdrawn: async () => {},
+  accessOf: async () => ({ ok: true }),
+  flagOwnerLeft: async () => {},
+  unflagWithdrawn: async () => {},
+  unflagOwnerLeft: async () => {},
+  inputReleased: () => {},
 }
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
@@ -138,6 +224,16 @@ export interface CredentialHealthDeps {
   /** The provider calls of verification. Defaults to the global `fetch`. */
   fetch?: FetchLike
   now?: () => number
+  /** Runs `run` after `ms`; the default is an unref'd timer. Tests drive it. */
+  schedule?: (ms: number, run: () => void) => { cancel(): void }
+  /** Defaults to {@link TURN_STOP_CEILING_MS}. */
+  turnStopCeilingMs?: number
+}
+
+const scheduleTimer = (ms: number, run: () => void): { cancel(): void } => {
+  const timer = setTimeout(run, ms)
+  timer.unref?.()
+  return { cancel: () => clearTimeout(timer) }
 }
 
 // ---------------------------------------------------------------------------
@@ -319,7 +415,32 @@ export function httpStatusOf(err: unknown): number | undefined {
 export const attentionNoticeKey = (id: CredentialId): string => `credential-attention:${id}`
 export const expiringNoticeKey = (id: CredentialId): string => `credential-expiring:${id}`
 
-type PendingAction = { kind: 'restart' } | { kind: 'stop'; credential: { id: CredentialId } }
+/**
+ * What a waiting stop and its input hold are for (POD-7594): the credential that
+ * was withdrawn, or the person who left. A credential's stop is the session's
+ * only while it still runs on that credential (review F1 of POD-7591); a
+ * person's holds whatever the session runs on, until it ran or they return.
+ */
+type StopKey = CredentialId | `member:${string}`
+const memberKey = (id: UserId): StopKey => `member:${id}`
+const isMemberKey = (key: StopKey): boolean => key.startsWith('member:')
+
+type StopMode = 'now' | 'at-turn-end'
+type PendingAction = { kind: 'restart' } | { kind: 'stop'; key: StopKey; mode: StopMode }
+
+/** How many sessions a member's leaving judges or stops at the same time (review F5). */
+const MEMBER_STOP_PARALLELISM = 8
+
+async function inParallel(tasks: (() => Promise<void>)[], width: number): Promise<void> {
+  let next = 0
+  const lane = async () => {
+    while (next < tasks.length) {
+      const task = tasks[next++]
+      if (task) await task()
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(width, tasks.length) }, lane))
+}
 
 export class CredentialHealth {
   private readonly store: HealthStore
@@ -330,11 +451,26 @@ export class CredentialHealth {
   placements: Pick<Placements, 'removePlacement'> | undefined
   /** Restarts and stops waiting for a session's next turn boundary. */
   private readonly pending = new Map<SessionId, PendingAction>()
+  /**
+   * Sessions that take no input until their credential stop has run (POD-7591),
+   * keyed by the credential that was withdrawn: a session that moved to another
+   * credential takes input again (review F1). Set before any await (review F3),
+   * already when a reattach probe's refresh was refused; cleared when the stop
+   * succeeds, when the session is found not running (a stop whose kill was not
+   * confirmed still parked the row), or when a refusal at the probe is dropped.
+   */
+  private readonly holding = new Map<SessionId, StopKey>()
+  /** The ceiling of each stop that waits (POD-7594), by session. */
+  private readonly ceilings = new Map<SessionId, { key: StopKey; cancel(): void }>()
+  private readonly schedule: NonNullable<CredentialHealthDeps['schedule']>
+  private readonly turnStopCeilingMs: number
 
   constructor(deps: CredentialHealthDeps) {
     this.store = deps.store
     this.fetchImpl = deps.fetch ?? ((input, init) => fetch(input, init))
     this.now = deps.now ?? Date.now
+    this.schedule = deps.schedule ?? scheduleTimer
+    this.turnStopCeilingMs = deps.turnStopCeilingMs ?? TURN_STOP_CEILING_MS
     this.notices = deps.notices ?? NO_NOTICES
     this.sessions = deps.sessions ?? NO_SESSIONS
     this.placements = deps.placements
@@ -458,9 +594,12 @@ export class CredentialHealth {
   /**
    * Remove everywhere (§8): secrets deleted and the record `revoked`, its grants
    * gone, every placement removed or left `removal-pending`, every running
-   * session flagged and stopped at its next turn boundary, and the event.
+   * session flagged and stopped at once, its turn cut (POD-7591), and the event.
    */
-  async removeEverywhere(credentialId: CredentialId, actorUserId: UserId): Promise<void> {
+  async removeEverywhere(
+    credentialId: CredentialId,
+    actorUserId: UserId | SystemCredentialActor,
+  ): Promise<void> {
     const record = await this.store.credentials.get(credentialId)
     if (!record || record.status === 'revoked') return
     await this.store.credentials.remove(credentialId)
@@ -482,14 +621,263 @@ export class CredentialHealth {
       }
     }
     for (const sessionId of await this.sessions.liveSessionIds(credentialId)) {
-      await this.flagAndStop(sessionId, record)
+      await this.flagAndStop(sessionId, record, 'revoked')
     }
   }
 
-  /** A member was removed: each of their credentials is removed everywhere. */
-  async removeMemberCredentials(memberId: UserId, actorUserId: UserId): Promise<void> {
+  /**
+   * A grant on the credential ended or a machine was withdrawn from it
+   * (`credentials.unshare`, `credentials.disallowMachine`), POD-7591. Each
+   * session running on it is judged again; one the resolver now refuses with a
+   * withdrawal is flagged and stopped: at once when the grant was taken back,
+   * at its next turn boundary when a machine was withdrawn.
+   * A session that does not run holds no secret: its next revival is judged
+   * then.
+   */
+  async afterWithdraw(record: Pick<CredentialRecord, 'id' | 'label'>): Promise<void> {
+    for (const sessionId of await this.sessions.liveSessionIds(record.id)) {
+      await this.judgeRunning(sessionId, record)
+    }
+  }
+
+  /**
+   * A member was removed or disabled (POD-7594).
+   *
+   * EVERY RUNNING SESSION THE MEMBER OWNS STOPS, whatever it runs on: a
+   * credential, a machine's own login, a shell (security review F1). A removal
+   * is about the workspace, not only the secret: such a process keeps the
+   * machine's login, the worktree and whatever the machine can push to. A
+   * removal stops it at once, its turn cut; a disable keeps the members' policy
+   * of letting running agents finish (`runningAgentPolicy: 'let-finish'`): it
+   * finishes its current turn and then stops, bounded by
+   * {@link TURN_STOP_CEILING_MS}. Its input is held from now on in both cases.
+   *
+   * Every session on a credential its owner did not make is judged again for
+   * its own owner (review F2 of POD-7591): the member may own that credential or
+   * have given its grant as a manager. A withdrawal stops it as a withdrawn
+   * credential does.
+   *
+   * Every affected session is held before the first await, and they are stopped
+   * and judged side by side, so one slow daemon does not leave the rest taking
+   * input (review F5). A launch that registered while this ran is found by a
+   * second look at the running sessions at the end (review F6).
+   *
+   * Runs after the membership change commits. Never throws.
+   */
+  async afterMemberLeft(memberId: UserId, change: 'removed' | 'disabled'): Promise<void> {
+    const key = memberKey(memberId)
+    let running: RunningSession[]
+    try {
+      running = this.sessions.runningSessions()
+    } catch (err) {
+      log.warn('could not list the running sessions after a member left', { err, memberId })
+      return
+    }
+    const owned = running.filter((r) => r.ownerUserId === memberId)
+    for (const r of owned) this.holding.set(r.sessionId, key)
+    const onOthersKeys = running.filter(
+      (r): r is RunningSession & { credentialId: CredentialId } =>
+        r.ownerUserId !== memberId && r.credentialId !== null,
+    )
+    let judged: (RunningSession & { credentialId: CredentialId })[] = []
+    try {
+      const ids = [...new Set(onOthersKeys.map((r) => r.credentialId))]
+      // Removed credentials are left out: such a session is judged, and refused.
+      const owners = new Map(
+        (await this.store.credentials.getMany(ids)).map((c) => [c.id, c.ownerUserId]),
+      )
+      judged = onOthersKeys.filter((r) => owners.get(r.credentialId) !== r.ownerUserId)
+    } catch (err) {
+      log.warn('could not read the credentials of the sessions a member may have shared', {
+        err,
+        memberId,
+      })
+    }
+    const heldHere = new Set<SessionId>()
+    for (const r of judged) {
+      if (this.holding.has(r.sessionId)) continue
+      this.holding.set(r.sessionId, r.credentialId)
+      heldHere.add(r.sessionId)
+    }
+    const stopped = new Set(owned.map((r) => r.sessionId))
+    await inParallel(
+      [
+        ...owned.map((r) => async () => await this.stopForOwner(r.sessionId, memberId, change)),
+        ...judged.map(
+          (r) => async () =>
+            await this.judgeRunning(r.sessionId, { id: r.credentialId }, undefined, {
+              preHeld: heldHere.has(r.sessionId),
+            }),
+        ),
+      ],
+      MEMBER_STOP_PARALLELISM,
+    )
+    // A launch that resolved its access before the change and registered while
+    // the above ran (review F6).
+    for (const r of this.sessions.runningSessions()) {
+      if (r.ownerUserId !== memberId || stopped.has(r.sessionId)) continue
+      this.holding.set(r.sessionId, key)
+      await this.stopForOwner(r.sessionId, memberId, change)
+    }
+  }
+
+  /**
+   * A member was enabled again (POD-7594, review F4): the stops their disable
+   * left waiting will not happen. Each one is dropped, its input released and
+   * its flag withdrawn; so is a credential's stop on one of their sessions, or
+   * on a key its owner did not make, that the resolver now allows.
+   */
+  async afterMemberReturned(memberId: UserId): Promise<void> {
+    const key = memberKey(memberId)
+    let running: RunningSession[]
+    try {
+      running = this.sessions.runningSessions()
+    } catch (err) {
+      log.warn('could not list the running sessions after a member returned', { err, memberId })
+      return
+    }
+    const lifted: RunningSession[] = []
+    for (const r of running) {
+      const action = this.pending.get(r.sessionId)
+      if (action?.kind !== 'stop') {
+        if (this.holding.get(r.sessionId) === key) this.unhold(r.sessionId)
+        continue
+      }
+      if (action.key === key) {
+        this.dropStop(r.sessionId, key)
+        lifted.push(r)
+        continue
+      }
+      if (isMemberKey(action.key) || action.mode === 'now') continue
+      try {
+        const access = await this.sessions.accessOf(r.sessionId)
+        if (!access.ok) continue
+        this.dropStop(r.sessionId, action.key)
+        await this.sessions.unflagWithdrawn(r.sessionId)
+      } catch (err) {
+        log.warn('could not lift a stop after a member returned', {
+          err,
+          sessionId: r.sessionId,
+        })
+      }
+    }
+    try {
+      await this.sessions.unflagOwnerLeft(memberId)
+    } catch (err) {
+      log.warn('could not withdraw the flags of a member who returned', { err, memberId })
+    }
+    // A member stop may have taken the place of a credential stop that still
+    // stands (a machine withdrawn meanwhile): judge each lifted session again,
+    // and a withdrawal stops it as before (final review N3).
+    await inParallel(
+      lifted.map(
+        (r) => async () =>
+          await this.judgeRunning(r.sessionId, r.credentialId ? { id: r.credentialId } : undefined),
+      ),
+      MEMBER_STOP_PARALLELISM,
+    )
+  }
+
+  /** Stop a session because the person it runs for left (POD-7594, review F1). */
+  private async stopForOwner(
+    sessionId: SessionId,
+    memberId: UserId,
+    change: 'removed' | 'disabled',
+  ): Promise<void> {
+    try {
+      await this.stopFor(sessionId, memberKey(memberId), change === 'removed', async (stops) => {
+        await this.sessions.flagOwnerLeft(sessionId, change, stops)
+      })
+    } catch (err) {
+      log.warn('could not stop a session after its owner left', { err, sessionId })
+    }
+  }
+
+  /**
+   * Judge one running session's credential again and stop it on a withdrawal.
+   * When the credential is known, the session is held from before the first
+   * await (review N-b), and the hold is released when the judgement passes,
+   * unless a stop now waits or someone else held it first. A thrown error is
+   * logged and leaves the process (fail-open: its next revival is judged).
+   */
+  private async judgeRunning(
+    sessionId: SessionId,
+    expected?: Pick<CredentialRecord, 'id'> & Partial<Pick<CredentialRecord, 'label'>>,
+    /** `at-turn-end`: let the current turn finish even for an at-once refusal. */
+    stops?: 'at-turn-end',
+    /** The caller already held it for this judgement (review F5). */
+    opts: { preHeld?: boolean } = {},
+  ): Promise<void> {
+    const heldHere =
+      opts.preHeld === true || (expected !== undefined && !this.holding.has(sessionId))
+    if (heldHere && expected) this.holding.set(sessionId, expected.id)
+    try {
+      if ((await this.sessions.standing(sessionId)) === 'not-running') return
+      const access = await this.sessions.accessOf(sessionId)
+      if (access.ok || !WITHDRAWS_ACCESS.has(access.refusal)) return
+      const label =
+        (access.credentialId === expected?.id ? expected.label : undefined) ??
+        (await this.labelOf(access.credentialId))
+      await this.flagAndStop(sessionId, { id: access.credentialId, label }, access.refusal, stops)
+    } catch (err) {
+      log.warn('could not judge a running session after its access was withdrawn', {
+        err,
+        sessionId,
+      })
+    } finally {
+      if (heldHere && expected) this.releaseHold(sessionId, expected.id)
+    }
+  }
+
+  /** The credential's label for a flag; a read that fails names it plainly (review N-a). */
+  private async labelOf(credentialId: CredentialId): Promise<string> {
+    try {
+      return (await this.store.credentials.get(credentialId))?.label ?? 'its credential'
+    } catch (err) {
+      log.warn('could not read a withdrawn credential for its label', { err, credentialId })
+      return 'its credential'
+    }
+  }
+
+  /**
+   * A running session's credential was refused when it was judged again (a
+   * refresh to a daemon that reattached it, POD-7591). A withdrawal flags it and
+   * stops it, at once or at its next turn boundary by the refusal; any other
+   * refusal leaves the process alone.
+   */
+  async accessWithdrawn(
+    sessionId: SessionId,
+    credentialId: CredentialId,
+    refusal: AccessRefusal,
+  ): Promise<void> {
+    if (!WITHDRAWS_ACCESS.has(refusal)) return
+    // Held before the label is read (review F3). A read that fails still stops
+    // the session, under a plain name (review N-a).
+    this.holding.set(sessionId, credentialId)
+    const label = await this.labelOf(credentialId)
+    await this.flagAndStop(sessionId, { id: credentialId, label }, refusal)
+  }
+
+  /**
+   * A member was removed: each of their credentials is removed everywhere. Run
+   * from the membership change itself, so a removal by the control plane or by
+   * single sign-on deletes the secrets and the home placements too (POD-7594,
+   * security review F2), recorded as the system's act.
+   */
+  async removeMemberCredentials(
+    memberId: UserId,
+    actorUserId: UserId | SystemCredentialActor = MEMBERSHIP_ACTOR,
+  ): Promise<void> {
+    // One that fails does not keep the rest (final review N1): each is tried.
     for (const record of await this.store.credentials.listVisibleTo(memberId)) {
-      await this.removeEverywhere(record.id, actorUserId)
+      try {
+        await this.removeEverywhere(record.id, actorUserId)
+      } catch (err) {
+        log.warn('could not remove a credential of a removed member', {
+          err,
+          credentialId: record.id,
+        })
+      }
     }
   }
 
@@ -530,14 +918,18 @@ export class CredentialHealth {
    */
   async onTurnBoundary(sessionId: SessionId, credentialId: CredentialId | null): Promise<void> {
     const action = this.pending.get(sessionId)
-    if (action) {
+    if (action?.kind === 'stop' && !isMemberKey(action.key) && action.key !== credentialId) {
+      // The session moved to another credential: that stop is not its own any
+      // more, and a revival never inherits it (review F1).
+      this.dropStop(sessionId, action.key)
+    } else if (action) {
       await this.run(sessionId, action)
       return
     }
     if (credentialId === null) return
     const record = await this.store.credentials.get(credentialId)
     if (record?.status === 'revoked')
-      await this.run(sessionId, { kind: 'stop', credential: record })
+      await this.run(sessionId, { kind: 'stop', key: record.id, mode: 'now' })
   }
 
   /**
@@ -558,13 +950,141 @@ export class CredentialHealth {
     return this.pending.get(sessionId)?.kind
   }
 
-  private async flagAndStop(sessionId: SessionId, record: CredentialRecord): Promise<void> {
+  /**
+   * Whether the session must take no input: its credential was withdrawn or
+   * removed, or the person it runs for left (POD-7594), and its stop has not
+   * run yet (POD-7591). The inbox keeps its queued rows queued (review F6).
+   */
+  holdsInput(sessionId: SessionId, credentialId: CredentialId | null): boolean {
+    const held = this.holding.get(sessionId)
+    if (held === undefined) return false
+    return isMemberKey(held) || held === credentialId
+  }
+
+  /**
+   * A reattach probe's refresh was refused and its reattach went out (POD-7591,
+   * review F3): hold the session's input now, so nothing starts a turn between
+   * its bind going live and the refusal being acted on.
+   */
+  holdFor(sessionId: SessionId, credentialId: CredentialId, refusal: AccessRefusal): void {
+    if (WITHDRAWS_ACCESS.has(refusal)) this.hold(sessionId, credentialId)
+  }
+
+  /** Hold the session's input while its credential is judged again (review F3). */
+  hold(sessionId: SessionId, credentialId: CredentialId): void {
+    if (this.holding.has(sessionId)) return
+    this.holding.set(sessionId, credentialId)
+  }
+
+  /** A hold above ended without a withdrawal (a dropped refusal, a judgement that passed): release it, not a stop's. */
+  releaseHold(sessionId: SessionId, credentialId: CredentialId): void {
+    const action = this.pending.get(sessionId)
+    if (action?.kind === 'stop' && action.key === credentialId) return
+    if (this.holding.get(sessionId) === credentialId) this.unhold(sessionId)
+  }
+
+  /** End a hold, and let what waited for it go out (POD-7594). */
+  private unhold(sessionId: SessionId): void {
+    this.holding.delete(sessionId)
     try {
-      await this.sessions.flagRemoved(sessionId, { id: record.id, label: record.label })
+      this.sessions.inputReleased(sessionId)
     } catch (err) {
-      log.warn('could not flag a session on a removed credential', { err, sessionId })
+      log.warn('could not deliver the input a hold kept', { err, sessionId })
     }
-    this.pending.set(sessionId, { kind: 'stop', credential: { id: record.id } })
+  }
+
+  private dropStop(sessionId: SessionId, key: StopKey): void {
+    const action = this.pending.get(sessionId)
+    if (action?.kind === 'stop' && action.key === key) this.pending.delete(sessionId)
+    if (this.holding.get(sessionId) === key) this.unhold(sessionId)
+    const ceiling = this.ceilings.get(sessionId)
+    if (ceiling?.key === key) {
+      ceiling.cancel()
+      this.ceilings.delete(sessionId)
+    }
+  }
+
+  /**
+   * Bound the wait of a stop for a turn boundary (POD-7594, review F9): after
+   * {@link TURN_STOP_CEILING_MS} a stop still waiting for this key runs, and
+   * cuts the turn. One ceiling per session; a stop that ran cancels it.
+   */
+  private armCeiling(sessionId: SessionId, key: StopKey): void {
+    const armed = this.ceilings.get(sessionId)
+    if (armed?.key === key) return
+    armed?.cancel()
+    const timer = this.schedule(this.turnStopCeilingMs, () => {
+      if (this.ceilings.get(sessionId)?.key === key) this.ceilings.delete(sessionId)
+      const action = this.pending.get(sessionId)
+      if (action?.kind !== 'stop' || action.key !== key) return
+      log.warn('a stop waited too long for a turn boundary; the turn is cut', { sessionId })
+      void this.run(sessionId, action).catch((err: unknown) => {
+        log.warn('the ceiling stop of a session failed', { err, sessionId })
+      })
+    })
+    this.ceilings.set(sessionId, { key, cancel: () => timer.cancel() })
+  }
+
+  private async flagAndStop(
+    sessionId: SessionId,
+    credential: Pick<CredentialRecord, 'id' | 'label'>,
+    refusal: AccessRefusal,
+    stops?: 'at-turn-end',
+  ): Promise<void> {
+    await this.stopFor(
+      sessionId,
+      credential.id,
+      stops !== 'at-turn-end' && STOPS_AT_ONCE.has(refusal),
+      async (mode) => {
+        await this.sessions.flagWithdrawn(
+          sessionId,
+          { id: credential.id, label: credential.label },
+          refusal,
+          mode,
+        )
+      },
+    )
+  }
+
+  /**
+   * Flag a session and stop it for `key`: now, its turn cut, or at its next
+   * turn boundary. Held before any await (review F3). Flagged once per session
+   * and key (review F8), and again only when a stop that waited for the turn's
+   * end must now run at once, so the flag never says the turn will finish when
+   * it was cut (POD-7594, review F7). A stop that waits never weakens one that
+   * was to run now.
+   */
+  private async stopFor(
+    sessionId: SessionId,
+    key: StopKey,
+    now: boolean,
+    flag: (mode: StopMode) => Promise<void>,
+  ): Promise<void> {
+    const waiting = this.pending.get(sessionId)
+    const same = waiting?.kind === 'stop' && waiting.key === key
+    const mode: StopMode = now || (same && waiting.mode === 'now') ? 'now' : 'at-turn-end'
+    const flagged = same && (waiting.mode === 'now' || mode === 'at-turn-end')
+    this.pending.set(sessionId, { kind: 'stop', key, mode })
+    this.holding.set(sessionId, key)
+    const standing = await this.sessions.standing(sessionId)
+    if (standing === 'not-running') {
+      // Parked: nothing holds the secret, and its next revival is judged. No
+      // flag that would tell it a turn was cut (review F8).
+      this.dropStop(sessionId, key)
+      return
+    }
+    if (!flagged) {
+      try {
+        await flag(mode)
+      } catch (err) {
+        log.warn('could not flag a session that is being stopped', { err, sessionId })
+      }
+    }
+    if (mode === 'now') {
+      await this.run(sessionId, { kind: 'stop', key, mode })
+      return
+    }
+    this.armCeiling(sessionId, key)
     await this.actIfBetweenTurns(sessionId)
   }
 
@@ -576,6 +1096,7 @@ export class CredentialHealth {
     if (standing === 'not-running') {
       // Nothing holds the old secret; the next revival resolves afresh.
       this.pending.delete(sessionId)
+      if (action.kind === 'stop') this.dropStop(sessionId, action.key)
       return
     }
     await this.run(sessionId, action)
@@ -583,11 +1104,31 @@ export class CredentialHealth {
 
   private async run(sessionId: SessionId, action: PendingAction): Promise<void> {
     this.pending.delete(sessionId)
-    try {
-      if (action.kind === 'stop') {
+    if (action.kind === 'stop') {
+      try {
         await this.sessions.stop(sessionId)
-        return
+        this.dropStop(sessionId, action.key)
+      } catch (err) {
+        log.warn('a session that is being stopped did not stop', { err, sessionId })
+        // A stop whose kill was not confirmed has still parked the row and queued
+        // the kill: nothing waits for a turn boundary that will not come (review
+        // F1). A restart's probe or the census judges any survivor again.
+        const standing = await this.sessions.standing(sessionId).catch(() => 'in-turn' as const)
+        if (standing === 'not-running') {
+          this.dropStop(sessionId, action.key)
+          return
+        }
+        // Still running: fail closed. The input stays held and the stop is tried
+        // again at the next turn boundary, or after the ceiling if no boundary
+        // comes (POD-7594), unless another action took its place.
+        if (!this.pending.has(sessionId)) {
+          this.pending.set(sessionId, action)
+          this.armCeiling(sessionId, action.key)
+        }
       }
+      return
+    }
+    try {
       const restarted = await this.sessions.restartWithResume(sessionId)
       if (!restarted.ok) {
         // A turn began between the check and the stop: wait for its end.

@@ -16,6 +16,9 @@
  *    (POD-7161, an idle tick over budget).
  * 4. Back and forth (POD-7161): a screen left less than the warm set's grace
  *    ago comes back from memory: no disk load, no server request.
+ * 5. Fetches and wire instances (POD-7602): in a 1,000-issue workspace, a
+ *    screen whose rows each read their own relations opens with a fixed
+ *    number of fetches and wire instances, never one per row.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import type { CollectionServer } from '../../sync/src/conformance/collection-server'
@@ -34,6 +37,7 @@ import {
   issueValue,
   openDevice,
 } from './test-support/device.test.fixture'
+import { BUDGETS, expectWithinBudget } from './test-support/screen-budgets.test.fixture'
 import {
   boardReaders,
   DECLARED_HOPS,
@@ -405,4 +409,28 @@ describe('back and forth within the grace (POD-7161)', () => {
       back.close()
     }
   })
+})
+
+// ---------------------------------------------------------------------------
+// POD-7602: fetches and wire instances, whatever the number of rows
+// ---------------------------------------------------------------------------
+
+/**
+ * The brief's workspace: a mission of 1,000 issues, plus the sidebar's 100
+ * open ones. The deck at 1,000 rows opens in about 4 s of CPU in this harness
+ * (POD-7608); an earlier 100 s came from uncommitted code, not from the deck.
+ * Each screen logs its wall time (`SCREEN-OPEN`), the deck's being the
+ * 1,000-issue probe.
+ */
+const WORKSPACE = { issues: 1000, open: 100 } as const
+
+describe('opening a main screen of a 1,000-issue mission takes a fixed number of fetches (POD-7602)', () => {
+  for (const screen of BUDGETS)
+    it(`${screen.name}: at most ${screen.fetches} fetches and ${screen.wire} wire instances`, async () => {
+      const started = performance.now()
+      await expectWithinBudget(screen, WORKSPACE, (world) => device({ world }))
+      console.log(
+        `SCREEN-OPEN screen=${screen.name} issues=${WORKSPACE.issues} ms=${(performance.now() - started).toFixed(0)}`,
+      )
+    }, 60_000)
 })

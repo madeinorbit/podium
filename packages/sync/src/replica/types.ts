@@ -190,6 +190,12 @@ export interface BootstrapChunk {
   readonly complete?: readonly CompleteMarker[]
   /** The serving app policy (`syncMeta.policy`), on the answer's first chunk. */
   readonly policy?: CachePolicy
+  /**
+   * POD-7552 — on a full load's first chunk: the viewer's access moved after
+   * the cursor the load was asked `since`, or the server cannot tell. The load
+   * is then a rescope: what the device shows may no longer be the viewer's.
+   */
+  readonly accessMoved?: true
   readonly last: boolean
   /** Transfer header metadata, certified when the last chunk arrives. */
   readonly kindTokens: KindTokens
@@ -199,11 +205,20 @@ export interface BootstrapChunk {
 export interface CompleteMarker extends InstanceSpec {
   readonly range?: InstanceRange
   readonly total?: number
+  /** POD-7609 — the answer left out the held rows the request named: they are members too. */
+  readonly rowsHeld?: true
 }
 
 /** An instance as a fetch asks for it: a paged one may continue below a position. */
 export interface InstanceRequest extends InstanceSpec {
   readonly after?: readonly InstanceScalar[]
+  /**
+   * POD-7609 — on the wire only, never part of the instance's key: the device
+   * holds the records of `collection`'s instance with the same arguments
+   * complete as of `seq` (`@podium/model` `rowsHeldSources`), so the answer
+   * sends only those changed since.
+   */
+  readonly rowsHeld?: { readonly collection: string; readonly seq: number }
 }
 
 /**
@@ -258,6 +273,12 @@ export type RebootstrapCause =
    * without a marker load again (POD-7086), nothing else.
    */
   | 'resume'
+  /**
+   * POD-7538, POD-7560 — not a download: after a heal brought the rows
+   * current, a partial load replaces the policy markers a gap left stale.
+   * Counted apart from bootstraps (`ReplicaStats.markerWalks`).
+   */
+  | 'markers'
 
 /**
  * An entity as the Replica holds it: value, opaque revision, and envelope provenance beside it — never inside it.
@@ -403,6 +424,8 @@ export type ReplicaEvent =
   | { readonly type: 'evicted'; readonly entity: string; readonly entityId: string }
   | { readonly type: 'cursor'; readonly cursor: Cursor; readonly watermarkOnly: boolean }
   | { readonly type: 'posture'; readonly posture: Posture; readonly previous: Posture }
+  /** A filtered kind repair finished without changing the replica's posture. */
+  | { readonly type: 'kind-reload-installed' }
   | {
       readonly type: 'heal-progress'
       readonly framesCommitted: number
@@ -417,6 +440,8 @@ export type ReplicaEvent =
       readonly rung: HealRung
       readonly cause: RebootstrapCause | 'gap'
       readonly partial?: true
+      /** Diagnostic detail from the refusal or local bound, not a ladder decision. */
+      readonly reason?: string
     }
   /**
    * POD-7122 — a load's records and markers are all in the device store's
@@ -458,7 +483,10 @@ export interface ReplicaStats {
    */
   readonly pendingGaps: number
   readonly heals: number
+  /** Downloads and kind repairs; a marker walk is not one (`markerWalks`). */
   readonly bootstraps: number
+  /** POD-7560 — partial loads that only replaced the stale policy markers after a heal. */
+  readonly markerWalks: number
   readonly framesApplied: number
   readonly watermarksApplied: number
   /** Times memory shrank the warm set and unloaded something (POD-7161: idle, background, warning). */

@@ -68,6 +68,7 @@ import { AgentRelayResultMessage } from './issues'
 import { OauthLoopbackCancelMessage, OauthLoopbackRequestMessage } from './oauth-loopback'
 import {
   RuntimeAnswerRequestMessage,
+  RuntimeCompactRequestMessage,
   RuntimeConfigureRequestMessage,
   RuntimeContextReadCancelMessage,
   RuntimeContextReadRequestMessage,
@@ -116,6 +117,7 @@ import {
   StealWriterMessage,
 } from './terminal'
 import {
+  TranscriptContextRequestMessage,
   TranscriptMirrorReadMessage,
   TranscriptPathsRequestMessage,
   TranscriptReadRequestMessage,
@@ -269,6 +271,11 @@ export const ControlMessage = z.discriminatedUnion('type', [
   /** Stop a running harness install (POD-7471). Appended at the END for index
    *  stability; sent only to a daemon that accepted `CAP_HARNESS_INSTALL_CANCEL`. */
   HarnessCancelInstallRequestMessage,
+  /** POD-7657, appended at the END for index stability. Compact: sent only
+   *  with CAP_RUNTIME_COMPACT. Transcript context: only with
+   *  CAP_TRANSCRIPT_CONTEXT. */
+  RuntimeCompactRequestMessage,
+  TranscriptContextRequestMessage,
   /** Run one action on a Concertmaster's desktop (POD-7526). Appended at the END
    *  for index stability; sent only to a daemon that accepted `CAP_DESKTOP_V1`. */
   DesktopRequestMessage,

@@ -182,8 +182,8 @@ So the binary follows the home: the person's folder gets the person's binary,
 and a Podium home gets the managed binary when there is one.
 
 With only a managed install there is no person's login to run, so the
-machine's own login of a harness with a folder variable lives in the Podium
-home (POD-7494): a session on no credential and the native sign-in terminal
+machine's own login of a harness with a Podium home lives in that home
+(POD-7494): a session on no credential and the native sign-in terminal
 (Settings, Set up agents) run there on the managed binary, and the inventory
 reports that home's login as the harness's.
 
@@ -285,12 +285,15 @@ homes, stays as built.
    existing copy into the target home (the same path as switching a session's
    credential).
 
-### 4.7 Harnesses with no folder variable
+### 4.7 Which harnesses have a Podium home
 
-Podium homes exist for Claude Code, Codex, Grok and Pi. OpenCode's XDG
-directory variables work together, and
-Cursor's dedicated variables leave some writes in the person's home. Section 9
-records the measured paths.
+Podium homes exist for Claude Code, Codex, Grok, Pi and OpenCode. For the
+first four one variable moves the harness's whole folder. OpenCode has no such
+variable; its four XDG folder variables together are its home. Cursor's
+dedicated variables leave some writes in the person's home, so Cursor has
+none. Section 9 records the measured paths. The adapter declares the home
+(`harnessHasPodiumHome`, `harnessHomeVariables` in the registry), and the
+support matrix lists it.
 
 Grok's home is `GROK_HOME`, which moves `auth.json`, `config.toml`, logs,
 hooks and sessions together. Its login reaches a home only as a sign-in folder
@@ -340,9 +343,63 @@ handoff, which Pi still does not support. Two limits remain:
   entry to a provider key from the environment, so later sessions there on a
   passed-in key for the same provider run on that login.
 
-Until an adapter uses the measured overrides for its harness, Podium can
-manage it only on a machine where the person has no install of their own.
-The install action and machine setup both enforce this rule.
+OpenCode's home (POD-7511) is `<state>/homes/podium/opencode/` with
+`config/`, `data/`, `state/` and `cache/` inside it: `XDG_CONFIG_HOME`,
+`XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` point at them, so
+OpenCode's config, login (`auth.json`), database, snapshots, logs, state and
+caches are the home's. The adapter declares them as `homeFolders`. Like Pi,
+OpenCode has no sign-in folders: its passed-in lines are API keys
+(Anthropic, OpenAI, OpenRouter), and `opencode auth login` run in the Podium
+home (the native sign-in terminal, where only Podium's copy is installed)
+writes the home's `auth.json`. The person's own login keeps their binary and
+folders. A daemon offers OpenCode homes with `harness.homes.opencode.v1`;
+the server asks for one, and moves an OpenCode conversation, only from a
+daemon that does.
+
+The fill copies, from the person's `~/.config/opencode` into the home's
+`config/opencode/`: `AGENTS.md`; the `agent(s)`, `command(s)`, `mode(s)`,
+`plugin(s)`, `tool(s)`, `skill(s)` and `themes` folders; `package.json`
+(the packages the person's plugins need, installed again by OpenCode);
+`tui.json`; and `opencode.json` / `opencode.jsonc` without `permission` (at
+the top and in each agent and mode), `autoupdate`, and the `apiKey` and
+`headers` of each provider's `options`. Paths into the person's folder are
+moved to the home's. It never copies anything of the data, state or cache
+folders (`auth.json`, `opencode.db`, snapshots, `model.json`), `node_modules`,
+the lock files or `.gitignore`. Posture supplies permissions at launch.
+
+XDG variables are read by every program, not only OpenCode: `gh` keeps its
+login under `XDG_CONFIG_HOME/gh` and git reads `XDG_CONFIG_HOME/git/config`.
+So the home also carries the person's own value of each variable as
+`PODIUM_PERSON_<variable>`, and before each launch Podium writes a plugin
+into the home's `config/opencode/plugins/` whose `shell.env` hook sets them
+back for every command the agent runs (OpenCode's shell tool and terminal).
+Measured: the agent's command saw the person's four folders; without the
+plugin it saw the home's.
+
+Conversations are in neither folder. A Podium terminal session keeps its own
+store, `~/.local/share/podium/opencode/<hash>.db` (`OPENCODE_DB`), and the
+server driver keeps its sessions in the daemon's state folder, so a
+conversation moves between the person's side and the Podium home with no
+copy: the adapter declares its conversation file as kept outside the homes.
+Measured both ways between an own 1.18.16 and a managed 1.19.6 on one
+store. Three limits remain:
+
+- The MCP and LSP servers OpenCode starts itself see the home's XDG folders.
+  An MCP server that keeps its own login under `~/.config` does not find it
+  in a Podium-home session.
+- Snapshots (what `/undo` restores) stay in the home they were taken in, so
+  a turn made on the other side cannot be undone after a move. A terminal
+  session older than the per-session store (before 2026-08-26) keeps its
+  conversation in the shared `opencode.db` of the folder it ran in and is not
+  found in the other one.
+- A machine that had only Podium's OpenCode before this change ran it in the
+  default folders, so a sign-in made there stays there; the machine's own
+  login is now the Podium home's and asks for a sign-in again. Nothing is
+  moved or removed.
+
+Cursor still has no Podium home. Podium can manage it only on a machine where
+the person has no install of their own. The install action and machine setup
+both enforce this rule.
 
 A managed install that runs with the default home shares that home if the
 person installs their own copy later. The harness row shows both installs
@@ -645,9 +702,21 @@ bounded lab runs in POD-7267.
 | OpenCode 1.19.6 | `OPENCODE_DISABLE_AUTOUPDATE=1` | The loopback turn wrote its database, cache, logs, config and state under the supplied XDG roots. It also created `~/.opencode/.gitignore` and temporary files. Both executables stayed byte-identical. |
 | Pi 1.6.0 | `PI_SKIP_VERSION_CHECK=1` | The flag skips the version request. A loopback turn wrote the model store and transcript under `PI_CODING_AGENT_DIR`. The release and vendor install stayed byte-identical. Pi's explicit updater is `pi update`. |
 | Cursor 2026.11.19-f005e9d | `--disable-auto-update` on agent launch, or `"channel":"static"` in `cli-config.json` | The released CLI accepts the hidden flag and its updater guard recognizes both controls. Normal startup still writes the compile cache and `~/.cursor/agent-cli-state.json`. An explicit update of the July build installed the November release under `~/.local/share/cursor-agent/versions/`, repointed the `agent` and `cursor-agent` links and wrote a `cursor` shim under `~/.local/bin`. |
+| Antigravity 1.5.16 | `AGY_CLI_DISABLE_AUTO_UPDATE=true` in the launch environment, for every command Podium runs on a managed release | Without the switch, a `--print` turn, a terminal start and `agy models` each read the release manifest and replaced the running executable inside the release folder within seconds, keeping the old one as `agy.<n>.old` beside it, and wrote `updater/update.lock`, `update_status.json` and `last_check.timestamp` under the selected `--gemini_dir`. With the switch, the same three runs made no request and left the release byte-identical. `--version`, `--help` and `acp --login` never start the updater. An explicit `agy update` ignores the switch; Podium never runs it. |
 
 For the person's own install, posture takes care of update menus while the
 person retains their update policy.
+
+**Antigravity's updater (POD-7512).** agy's background updater checks once
+per start, at most every 15 minutes per `--gemini_dir`. It downloads the
+manifest's archive, checks the SHA-512 and renames the new binary over the
+running one. To measure it without a vendor release, the hidden
+`--release_base_url` flag pointed agy at a local server that offered 1.5.99.
+Sessions already carry the switch through the adapter's `environment.set`.
+The model listing and other account commands do not go through that layer,
+so the account command adds the switch whenever the installation is
+managed. The person's own install keeps its updater outside Podium's
+sessions.
 
 **Codex's copy in the home.** On both versions, `codex app-server` over stdio
 served a complete turn from the invoking release and created no daemon
@@ -807,7 +876,7 @@ On a machine's harness list:
 | The person's own, too old | "2.1.100 · your install · too old for Podium" | Install a current version |
 | Managed | "2.1.311 · managed by Podium · checked 2 h ago" | Check now, Go back to 2.1.305, Pause updates, Take my settings, Remove |
 | Both | both lines | the actions of each |
-| Both, sharing one folder (no folder variable, 4.7) | both lines and "sharing one folder" | Remove Podium's copy |
+| Both, sharing one folder (no Podium home, 4.7) | both lines and "sharing one folder" | Remove Podium's copy |
 | Managed, installing | "Installing 2.1.318…" | none |
 
 Podium says nothing when an update succeeds. It raises one notice per harness
@@ -826,15 +895,39 @@ that names the conversations stored there.
 
 These are the stable release and archive observations on 2026-11-20. The
 POD-7267 report has the exact fetch commands, hashes and launch results.
+Antigravity was measured on 2026-11-24 (POD-7512).
 
 | Harness | Stable pointer | File and integrity | Home and managed install implications |
 |---|---|---|---|
 | **Claude Code** | `downloads.claude.ai/claude-code-releases/stable` → 2.1.311 | `<version>/<platform>/claude` and `manifest.json` SHA-256. Windows entries are `win32-x64/claude.exe` and `win32-arm64/claude.exe`. | Direct download. `CLAUDE_CONFIG_DIR` contains state and sessions. Managed posture sets `disableDeepLinkRegistration: "disable"` in the Podium home's settings so the copy does not register an OS URL handler. A terminal start still creates `~/.claude/ssh` and `~/.config/anthropic`; see below. On Linux a passed-in key or token goes in on an inherited pipe (POD-7378): Claude reads `CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR` or `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR`, the secret is in no environment, argument or file, and `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` is not set, so Linux needs no `bwrap` and no empty mount points are created. Claude reads the descriptor through `/proc/self/fd`, so macOS and Windows keep the variable and the scrub switch, which needs no `bwrap` there. See below. |
 | **Codex** | `releases.openai.com/codex/channels/latest` → 0.171.0, with [GitHub Releases](https://github.com/openai/codex/releases/latest) as installer fallback | `codex-package-<target>.tar.gz` or `.tar.zst`, with `bin/codex` plus helpers and resources. SHA-256 in `codex-package_SHA256SUMS`. | Keep the complete release package. `CODEX_HOME` contains session state and any daemon copy. See 6.3 for the version pin. |
 | **Grok** | `x.ai/cli/stable` → 1.0.89 | `grok-<version>-<platform>`, direct binary. The installer checks the binary runs. No published checksum was found in the installer or at the asset's `.sha256` URL. | `GROK_HOME` directs `auth.json`, config, logs and session storage into the same folder. A live login refresh was outside the lab's available credentials. Grok's Podium home and sign-in folders use it (4.7). |
-| **OpenCode** | [GitHub releases/latest](https://api.github.com/repos/anomalyco/opencode/releases/latest) → v1.19.6 | `opencode-linux-x64.tar.gz` opens to a top-level `opencode`. The GitHub API asset `digest` matches the archive SHA-256. | One override for all state was not found. `OPENCODE_CONFIG_DIR` is config only. Together the XDG config, data, state and cache variables redirected the session database and file-backed key. The personal `~/.opencode/.gitignore` write remained. The `--version` probe alone creates empty default XDG config, data, state and cache folders (POD-7277). |
+| **OpenCode** | [GitHub releases/latest](https://api.github.com/repos/anomalyco/opencode/releases/latest) → v1.19.6 | `opencode-linux-x64.tar.gz` opens to a top-level `opencode`. The GitHub API asset `digest` matches the archive SHA-256. | One override for all state was not found. `OPENCODE_CONFIG_DIR` is config only. Together the XDG config, data, state and cache variables redirected the session database and file-backed key. The personal `~/.opencode/.gitignore` write remained in POD-7277's run. The `--version` probe alone creates empty default XDG config, data, state and cache folders (POD-7277). OpenCode's Podium home uses the four variables (4.7). Measured on 2026-11-24 (POD-7511, own 1.18.16 beside managed 1.19.6): a session with a tool call, `opencode auth login`, `opencode models`, `opencode stats` and a conversation moved into the Podium home left the person's `~/.config/opencode`, `~/.local/share/opencode`, `~/.local/state/opencode`, `~/.cache/opencode` and `~/.opencode` byte-identical, modification times included; `~/.opencode/.gitignore` was not written in that run. |
 | **Pi** | `pi.dev/api/installer/releases/latest` → 1.6.0, also present in [GitHub Releases](https://github.com/earendil-works/pi/releases/tag/v1.6.0) | `pi-linux-x64.tar.gz` contains `pi/pi` and its assets. GitHub publishes `SHA256SUMS` and per-asset digests. The installer API separately publishes npm package integrity. | Direct download of the complete standalone bundle. `PI_CODING_AGENT_DIR` moves `auth.json`, settings, model state and sessions. The managed install's version and identity probes create empty `auth.json` and `models-store.json` under the default `~/.pi/agent` when absent (POD-7278); they run in a throwaway home. Pi's Podium home uses the variable (4.7). |
-| **Cursor** | `DashboardService/GetCliDownloadUrl` at `api2.cursor.sh`, with `channel=prod`, returned 2026.11.19-f005e9d and its download prefix. | `linux/x64/agent-cli-package.tar.gz` strips one `dist-package/` directory. Keep the launcher, Node and its assets together. The adjacent `agent-cli-package.tar.gz.sha256` matched the archive. | No single variable found. `CURSOR_CONFIG_DIR` moved config, `CURSOR_DATA_DIR` directed project storage, and Linux file auth uses XDG config. Agent CLI state still used `~/.cursor` with both dedicated variables. See 4.7. |
+| **Cursor** | `DashboardService/GetCliDownloadUrl` at `api2.cursor.sh`, with `channel=prod`, returned 2026.11.19-f005e9d and its download prefix. | `linux/x64/agent-cli-package.tar.gz` strips one `dist-package/` directory. Keep the launcher, Node and its assets together. The adjacent `agent-cli-package.tar.gz.sha256` matched the archive. | No single variable found. `CURSOR_CONFIG_DIR` moves `cli-config.json`; Linux file auth stays at `XDG_CONFIG_HOME/cursor/auth.json`, defaulting to `~/.config/cursor/auth.json`, independently of that selector. `CURSOR_DATA_DIR` directed project storage, while Agent CLI state still used `~/.cursor` with both dedicated variables. Inventory reads the token pair locally and matches cached account details to its subject. See 4.7 and the login measurement below. |
+| **Antigravity** | `antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/<platform>.json` → 1.5.16 on 2026-11-24. The platforms are install.sh's names: `linux_amd64`, `linux_arm64`, the two `_musl` variants, `darwin_amd64`, `darwin_arm64`, `windows_amd64` and `windows_arm64`. One manifest per platform, always the newest release ("Stable Version: 1.5.16. Rolled out to 100%"). There is no per-version URL, so a pointer that moves during an install fails it and the next check installs the newer release. | The manifest gives `version`, `url` and `sha512`. The archive is at `storage.googleapis.com/antigravity-public/antigravity-cli/<version>-<build>/<dir>/<file>`. Unix archives are `.tar.gz` with a single top-level `antigravity` file (275 MB on Linux x64, 231 MB on macOS arm64), and install.sh copies it to `agy`. Windows gets a bare `.exe`. The published SHA-512 matched both archives that were fetched. The receipt records it as `sha512`. | The binary runs from any folder and `--version` prints `1.5.16`. A managed session uses `PODIUM_ANTIGRAVITY_HOME` and passes it to agy as `--gemini_dir`. install.sh itself appends a `PATH` line to `.bashrc`, `.profile`, `.zshrc` and fish's `config.fish`, and leaves an empty `~/.cache/antigravity/staging`, so the managed install does not run it. Measured on a lab VM: the person's own install via install.sh, then the managed download, `--version`, `--help`, `--print`, terminal starts, `agy models` and `acp --login` from a release folder, all with `--gemini_dir` in a Podium home. The person's home, their `agy` and their shell profiles hash-listed byte-identical before and after. The updater's own files landed in the Podium home. See 6.3 for the updater switch. |
+
+**Cursor login (POD-7514).** On an isolated Linux VM, Cursor Agent
+2026.07.23-e383d2b's `status` and its `whoami` alias read the file's
+`accessToken` and `refreshToken`. A synthetic pair with future expiry and a
+pair with both tokens expired produced the same "Logged in (unable to fetch
+user details)" result. No login printed "Not logged in"; an access token
+alone printed "Partially authenticated (missing refresh token)". All exited
+0, so neither the exit code nor the account fetch validates token freshness.
+These were synthetic credentials; successful account retrieval with a live
+provider login was not measured.
+
+The traced commands took 1.6–2.6 seconds, performed DNS lookups (and HTTPS
+connections with a token pair), created `cli-config.json` under the config
+selector, and wrote temporary logs and the Node compile cache. Before/after
+hashes of `~/.cursor` and `~/.config/cursor` showed the new config file and
+unchanged auth-file bytes. `CURSOR_CONFIG_DIR` alone did not relocate auth;
+`XDG_CONFIG_HOME` did. Inventory therefore reads the saved token pair without
+running either command or refreshing tokens. It reports cached email or
+display name only when `cli-config.json`'s `authInfo.authId` matches the
+access token's `sub`, otherwise a generic Cursor login. Named account homes
+drop the operator's config and auth-folder selectors. The default macOS
+keychain backend remains unknown; explicit file storage can be read locally.
 
 **Model lists (POD-7390).** The first model catalog read after Podium starts
 comes from a client opening the app. It makes the daemon run each harness's
@@ -1097,8 +1190,9 @@ removal.
 10. **The Podium home is filled by copying from the person's folder where there
     is one, once and on request.** Permissions, trust and hooks are never
     copied (4.5).
-11. **A harness with no folder variable is managed only where the person has no
-    install of their own**, until a variable is measured. If the person installs
+11. **A harness with no Podium home is managed only where the person has no
+    install of their own**, until its overrides are measured and used (Cursor
+    today; OpenCode got its home from its XDG variables, POD-7511). If the person installs
     their own copy later, the row says so and offers to remove Podium's (4.7).
 12. **Posture's and credential access's per-session files stay files.** Only
     the install record, which is queried across sessions, is a table (6.2).
@@ -1106,6 +1200,12 @@ removal.
     request or when Podium leaves the machine** (section 7).
 14. **All six harnesses are targets.** Claude Code, Codex and Grok first, then
     OpenCode, Pi and Cursor (section 9).
+15. **OpenCode's Podium home is its four XDG folder variables, and a plugin
+    gives the agent's commands the person's folders back** (POD-7511, 4.7).
+    Without the plugin, `gh` and git in a Podium-home session would read and
+    write inside the home and lose the person's logins and settings. The
+    fill drops the person's permissions, update setting and provider keys
+    from `opencode.json`; everything else in it is copied.
 
 ### Not in this phase
 

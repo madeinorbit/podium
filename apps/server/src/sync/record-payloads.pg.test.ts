@@ -40,6 +40,7 @@ import { SessionStore } from '../store'
 import { AgentProfilesRepository } from '../store/agent-profiles'
 import { AutomationsRepository } from '../store/automations'
 import { CheckoutsRepository } from '../store/checkouts'
+import { ConcertmasterRepository } from '../store/concertmaster'
 import { ConversationsRepository } from '../store/conversations'
 import { EffectsRepository } from '../store/effects'
 import { EventsRepository } from '../store/events'
@@ -172,12 +173,13 @@ async function sqliteCorpus(): Promise<SessionStore> {
       superagent,
       // The operator as `test-support/capabilities.ts` mints it, for this store's admin.
       capability: {
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
         role: 'admin',
         scope: { kind: 'owned', userId: owner },
         actorUser: owner,
         onBehalfOf: owner,
       },
-      principal: userCommandPrincipal(owner, 'admin'),
+      principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, owner, 'admin'),
     })
     for (let i = 0; i < 3; i++) {
       await call.messages.send({
@@ -269,6 +271,8 @@ function pgRecordReads(executor: RootStoreExecutor<QueryClient>): RecordReads {
     agentProfiles: new AgentProfilesRepository(queries),
     workflows: new WorkflowsRepository(queries),
     checkouts: new CheckoutsRepository(queries),
+    // The Concertmaster's conversation entries are a record kind (a1277c5057).
+    concertmaster: new ConcertmasterRepository(queries),
     settings: new SettingsRepository(queries),
     machines,
     grants,

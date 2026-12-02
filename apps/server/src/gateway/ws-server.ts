@@ -8,9 +8,21 @@
  */
 
 import { createLogger } from '@podium/logger'
-import type { ServerReadiness, UserId, UserRole } from '@podium/model'
-import { CAP_SYNC_HTTP_V1, fencedMemberOf, memberFenceRefuses, WireVersionOffer, negotiateVersion, CLIENT_WIRE_VERSION, MIN_CLIENT_WIRE_VERSION, DAEMON_WIRE_VERSION, MIN_DAEMON_WIRE_VERSION, SIGN_IN_ENDED_CLOSE } from '@podium/protocol'
+import type { ServerReadiness, UserId, UserRole, WorkspaceId } from '@podium/model'
+import {
+  CAP_SYNC_HTTP_V1,
+  CLIENT_WIRE_VERSION,
+  DAEMON_WIRE_VERSION,
+  fencedMemberOf,
+  MIN_CLIENT_WIRE_VERSION,
+  MIN_DAEMON_WIRE_VERSION,
+  memberFenceRefuses,
+  negotiateVersion,
+  SIGN_IN_ENDED_CLOSE,
+  WireVersionOffer,
+} from '@podium/protocol'
 import { measureTask } from '@podium/runtime/task-attribution'
+import { CLIENT_ERROR_DIAGNOSTICS } from '../client-error-diagnostics'
 
 export interface NativeServer<T> {
   readonly port: number
@@ -70,23 +82,55 @@ export interface NativeServeOptions<T> {
   /** Seconds; see {@link HTTP_IDLE_TIMEOUT_S}. Bun's maximum is 255. */
   idleTimeout?: number
   tls?: { key: string; cert: string }
-  websocket: NativeWebSocketHandler<T>
+  /** Absent in a server process without the `sync` role (POD-7332): it upgrades nothing. */
+  websocket?: NativeWebSocketHandler<T>
   fetch(
     request: Request,
     server: NativeServer<T>,
   ): Response | undefined | Promise<Response | undefined>
+  /** Bun's development mode; {@link CLIENT_ERROR_DIAGNOSTICS} when absent. */
+  development?: boolean
 }
 
+/** What Bun.serve itself receives: the options plus the error handler below. */
+interface BunServeOptions<T> extends NativeServeOptions<T> {
+  development: boolean
+  error(error: Error): Response
+}
+
+/**
+ * Bun.serve, with its error answer fixed (POD-7615).
+ *
+ * A throw that escapes `fetch` (the websocket upgrade's database reads, a
+ * plugin) never reaches Hono's `onError`; Bun answers it. Left to itself Bun
+ * picks its HTML error page, with the message, stack and source excerpts,
+ * whenever `development` is on, and `development` defaults from NODE_ENV, which
+ * an installed service does not set. So the mode follows the same production
+ * rule as the tRPC shapes, and every such throw is logged in full here and
+ * answered with one plain sentence, in either mode: the log is where a stack
+ * belongs, and the upgrade path is reached before any credential is checked.
+ */
 export function serveNative<T>(options: NativeServeOptions<T>): NativeServer<T> {
   const runtime = globalThis as typeof globalThis & {
-    Bun: { serve<U>(options: NativeServeOptions<U>): NativeServer<U> }
+    Bun: { serve<U>(options: BunServeOptions<U>): NativeServer<U> }
   }
-  return runtime.Bun.serve(options)
+  return runtime.Bun.serve({
+    ...options,
+    development: options.development ?? CLIENT_ERROR_DIAGNOSTICS,
+    error(error) {
+      log.warn('request failed outside the router', { err: error })
+      return new Response('Internal Server Error', {
+        status: 500,
+        headers: { 'content-type': 'text/plain; charset=utf-8' },
+      })
+    },
+  })
 }
 
 import type { SessionRegistry } from '../relay'
-import { wireClientSocket } from './client-socket'
+import { routedPath } from '../workspace-edge'
 import { userClientPrincipal } from './client-principal'
+import { wireClientSocket } from './client-socket'
 import {
   ACCEPT_PLAIN_DAEMON_LINKS,
   type DaemonLinkFacts,
@@ -134,7 +178,23 @@ export interface WsClientRefusal {
   refused: { status: 400 | 401 | 403; body: { error: string } }
 }
 
+/** The upgrade's workspace, or the edge's refusal (workspace-edge.ts). */
+export type WsWorkspaceBinding =
+  | { workspaceId: WorkspaceId }
+  | { refused: { status: 400 | 401 | 403 | 404; body: { error: string; message?: string } } }
+
 export interface WsAuthOptions {
+  /**
+   * THE WORKSPACE EDGE FOR SOCKETS (POD-7309): every upgrade of /client,
+   * /daemon and /machine is bound to one workspace before anything else reads
+   * it. A socket bound to a workspace other than this registry's is refused:
+   * its machine rows, members and sessions are another workspace's.
+   *
+   * REQUIRED (POD-7558): a socket's binding is the workspace its relayed
+   * agent commands are stamped with, so a composition cannot leave it out and
+   * serve sockets bound to nothing.
+   */
+  bindWorkspace: (request: Request) => Promise<WsWorkspaceBinding>
   readinessForClient?: () => ServerReadiness
   authorizeClient?: (request: Request) => boolean
   userForClient?: (request: Request) => UserId | undefined
@@ -244,6 +304,8 @@ export interface WsTransportDeps {
 interface SocketData {
   kind: 'client' | 'daemon' | 'machine'
   url: string
+  /** The workspace the upgrade was bound to; the registry's own. */
+  workspaceId: WorkspaceId
   /** How a daemon's request reached the server (credential management §8). */
   link?: DaemonLinkFacts
   userId?: UserId
@@ -337,7 +399,7 @@ export class NativeGatewaySocket implements GatewaySocket {
  */
 export function attachWebSockets(
   registry: SessionRegistry,
-  auth: WsAuthOptions = {},
+  auth: WsAuthOptions,
   deps: WsTransportDeps = {},
 ): WsHandle {
   const clients = new Set<NativeGatewaySocket>()
@@ -407,7 +469,7 @@ export function attachWebSockets(
         daemons.add(socket)
         aliveDaemons.add(socket)
         if (native.data.kind === 'machine') wireMachineSocket(socket, registry)
-        else wireDaemonSocket(socket, registry, native.data.link)
+        else wireDaemonSocket(socket, registry, native.data.workspaceId, native.data.link)
         return
       }
       clients.add(socket)
@@ -492,24 +554,29 @@ export function attachWebSockets(
     websocket,
     async handleRequest(request, server) {
       const url = new URL(request.url)
-      const pathname = url.pathname
+      // The decoded path, as the workspace edge and Hono read it, so the
+      // socket paths and the edge's rows cannot disagree (POD-7309).
+      const pathname = routedPath(request)
       if (pathname !== '/client' && pathname !== '/daemon' && pathname !== '/machine') return null
 
       const rawVersion = url.searchParams.get('v') ?? url.searchParams.get('pv')
-      const support = pathname === '/client'
-        ? { wire: CLIENT_WIRE_VERSION, min: MIN_CLIENT_WIRE_VERSION }
-        : { wire: DAEMON_WIRE_VERSION, min: MIN_DAEMON_WIRE_VERSION }
+      const support =
+        pathname === '/client'
+          ? { wire: CLIENT_WIRE_VERSION, min: MIN_CLIENT_WIRE_VERSION }
+          : { wire: DAEMON_WIRE_VERSION, min: MIN_DAEMON_WIRE_VERSION }
       const offered = {
         min: Number(url.searchParams.get('vmin') ?? rawVersion),
         max: Number(rawVersion),
       }
-      if (rawVersion !== null && (!WireVersionOffer.safeParse(offered).success || !negotiateVersion(offered, support).ok)) {
+      if (
+        rawVersion !== null &&
+        (!WireVersionOffer.safeParse(offered).success || !negotiateVersion(offered, support).ok)
+      ) {
         return new Response('Upgrade Required', { status: 426 })
       }
       // Capabilities must be advertised before upgrade as well as in hello:
       // an HTTP 426 cannot be sent once the WebSocket has been accepted.
-      if (pathname === '/client' &&
-        !url.searchParams.getAll('cap').includes(CAP_SYNC_HTTP_V1)) {
+      if (pathname === '/client' && !url.searchParams.getAll('cap').includes(CAP_SYNC_HTTP_V1)) {
         return new Response('Upgrade Required: sync.http.v1', { status: 426 })
       }
       const origin = request.headers.get('origin')
@@ -526,6 +593,24 @@ export function attachWebSockets(
           headers: { connection: 'close' },
         })
       }
+
+      // Bound before the credential is read: a daemon's handshake is checked
+      // against this registry's machine rows, a client's member against its
+      // memberships, so the registry must be the bound workspace's.
+      const binding = await auth.bindWorkspace(request)
+      if ('refused' in binding) {
+        return new Response(JSON.stringify(binding.refused.body), {
+          status: binding.refused.status,
+          headers: { connection: 'close', 'content-type': 'application/json' },
+        })
+      }
+      if (binding.workspaceId !== registry.sessionStore.workspaceId) {
+        return new Response(JSON.stringify({ error: 'workspace_not_served' }), {
+          status: 404,
+          headers: { connection: 'close', 'content-type': 'application/json' },
+        })
+      }
+      const workspaceId = binding.workspaceId
 
       let data: SocketData
       if (pathname === '/client') {
@@ -563,6 +648,7 @@ export function attachWebSockets(
         data = {
           kind: 'client',
           url: request.url,
+          workspaceId,
           userId,
           userRole,
           ...(resolved?.maintain ? { maintain: resolved.maintain } : {}),
@@ -570,7 +656,8 @@ export function attachWebSockets(
         }
       } else {
         const link = deps.daemonLink?.(request)
-        if (link !== undefined && registry.daemonLinks.kindOf(link) === 'plain') {
+        // Judged with the bound workspace's trusted networks as they are now.
+        if (link !== undefined && (await registry.daemonLinks.kindOf(link)) === 'plain') {
           // LEGACY(remove-after: 2027-02): accepts a plain ws daemon connection from another computer so local-network installs survive the upgrade; removing it refuses such a daemon at connect
           const accepted = deps.acceptPlainDaemonLinks ?? ACCEPT_PLAIN_DAEMON_LINKS
           if (!accepted) {
@@ -587,6 +674,7 @@ export function attachWebSockets(
         data = {
           kind: pathname === '/machine' ? 'machine' : 'daemon',
           url: request.url,
+          workspaceId,
           ...(link !== undefined ? { link } : {}),
         }
       }

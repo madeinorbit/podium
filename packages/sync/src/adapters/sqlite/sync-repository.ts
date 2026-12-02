@@ -61,6 +61,7 @@ import {
   WORKSPACE,
   type WorkspaceHandle,
 } from './prepared'
+import { ACCESS_MOVES_SINCE, ACCESS_MOVES_THROUGH } from './schema'
 import type {
   CaptureWrite,
   QueuedMessagesTable,
@@ -73,6 +74,9 @@ export { type SyncTables, sqliteSyncTables } from './binding'
 
 // The shared helpers, typed for this adapter's instance and tables. The same
 // functions, so each definition's registered site is still its own line.
+/** Rows per access-move upsert (humans and marks): three bound values each. */
+const ACCESS_MOVE_CHUNK = 100
+
 const prepared: <P>(
   build: (db: StoreDrizzle, t: SyncTables) => P,
 ) => PreparedAccessor<StoreDrizzle, P> = preparedOn
@@ -244,6 +248,23 @@ const changesAfter = prepared((db, t) =>
     })
     .from(t.changes)
     .where(inWorkspace(t.changes, gt(t.changes.seq, param(t.changes.seq, 'cursor'))))
+    .orderBy(asc(t.changes.seq))
+    .limit(sql.placeholder('limit'))
+    .prepare(),
+)
+
+/** POD-7585 — {@link changesBetween} without the payloads: a replay of the access moves. */
+const changeRefsBetween = prepared((db, t) =>
+  db
+    .select({ seq: t.changes.seq, entity: t.changes.entity, entityId: t.changes.entityId })
+    .from(t.changes)
+    .where(
+      inWorkspace(
+        t.changes,
+        gt(t.changes.seq, param(t.changes.seq, 'from')),
+        lte(t.changes.seq, param(t.changes.seq, 'through')),
+      ),
+    )
     .orderBy(asc(t.changes.seq))
     .limit(sql.placeholder('limit'))
     .prepare(),
@@ -438,6 +459,45 @@ const deleteAppliedMutationsBatch = prepared((db, t) => {
     .where(inWorkspace(t.appliedMutations, inArray(t.appliedMutations.mutationId, oldest)))
     .prepare()
 })
+
+/**
+ * POD-7552 — raise each named human's last access move to `seq${i}`, never
+ * lower it: a batch evaluated out of order cannot take a move back. Keyed by
+ * its ROW COUNT, as {@link insertChangeRows}.
+ */
+const upsertAccessMoves = preparedFamily((db, t, rows: number) =>
+  db
+    .insert(t.syncAccessMoves)
+    .values(
+      Array.from({ length: rows }, (_, i) => ({
+        workspaceId: WORKSPACE,
+        humanId: sql.placeholder(`human${i}`),
+        seq: sql.placeholder(`seq${i}`),
+      })),
+    )
+    .onConflictDoUpdate({
+      target: [t.syncAccessMoves.workspaceId, t.syncAccessMoves.humanId],
+      set: {
+        seq: sql`case when ${t.syncAccessMoves.seq} > excluded.seq then ${t.syncAccessMoves.seq} else excluded.seq end`,
+      },
+    })
+    .prepare(),
+)
+
+/** POD-7552 — the later of one human's last access move and where recording started: two
+ *  primary-key seeks. */
+const lastAccessMove = prepared((db, t) =>
+  db
+    .select({ seq: max(t.syncAccessMoves.seq) })
+    .from(t.syncAccessMoves)
+    .where(
+      inWorkspace(
+        t.syncAccessMoves,
+        inArray(t.syncAccessMoves.humanId, [sql.placeholder('human'), ACCESS_MOVES_SINCE]),
+      ),
+    )
+    .prepare(),
+)
 
 const currentFeedIdentity = prepared((db, t) =>
   db
@@ -738,6 +798,15 @@ export class SyncRepository {
    */
   sessionRecordWrite?: <T>(write: () => Promise<T>) => Promise<T>
 
+  /**
+   * Rows were appended to this workspace's change log. Runs once per append, after its
+   * statements: before the enclosing transaction commits when the append joined one, after
+   * the append's own commit otherwise. So the hook defers anything external to the commit
+   * (the server registers a post-commit effect that publishes the workspace wake-up,
+   * POD-7292). Installed by composition.
+   */
+  onAppended?: () => void
+
   private async writeQueue<T>(write: () => Promise<T>): Promise<T> {
     return this.sessionRecordWrite ? await this.sessionRecordWrite(write) : await write()
   }
@@ -845,6 +914,7 @@ export class SyncRepository {
       }
       for (let i = 0; i < rows.length; i++) seqs.push(first + i)
     })
+    this.onAppended?.()
     return seqs
   }
 
@@ -913,6 +983,16 @@ export class SyncRepository {
     return (await this.readFeedState()).headSeq
   }
 
+  /**
+   * ADR 2 D5's total floor in one statement (POD-7593): `floor_seq` is
+   * `coalesce(min(seq), head + 1)` by construction (seeded so, and moved only by
+   * the prune in the same transaction as its delete), so a fully pruned log
+   * reads `head + 1` here and never a null a caller must interpret.
+   */
+  async minAvailableSeq(): Promise<number> {
+    return (await this.readFeedState()).floorSeq
+  }
+
   /** Lowest RETAINED seq, or null when the log is empty. */
   async minChangeSeq(): Promise<number | null> {
     const { headSeq, floorSeq } = await this.readFeedState()
@@ -939,6 +1019,16 @@ export class SyncRepository {
     return rows.map((r) => mapChangeLogReadRow(r))
   }
 
+  /** POD-7585 — exactly (from, through] by name only, with a bounded page size. One statement. */
+  async changeRefsInRange(
+    from: number,
+    through: number,
+    limit: number,
+  ): Promise<{ seq: number; entity: string; entityId: string }[]> {
+    const rows = await changeRefsBetween(this.db).all({ from, through, limit })
+    return rows.map((r) => ({ seq: Number(r.seq), entity: r.entity, entityId: r.entityId }))
+  }
+
   /**
    * Head-only retention: drop rows beyond the row budget (keep the newest
    * `keepRows`) OR older than the age budget — whichever deletes MORE. The old
@@ -954,7 +1044,8 @@ export class SyncRepository {
     maxAgeMs: number
     now: number
   }): Promise<ChangePrunePlan> {
-    const rowCapSeq = (await this.maxChangeSeq()) - opts.keepRows
+    const headSeq = await this.maxChangeSeq()
+    const rowCapSeq = headSeq - opts.keepRows
     // Force the covering (workspace_id, event_time, seq) index: the age lookup
     // seeks this tenant's time range and reads seq without loading log payloads.
     // seq must be explicit because the composite primary key is not the rowid.
@@ -962,7 +1053,11 @@ export class SyncRepository {
     const aged = await newestAgedSeq(this.db).get({
       before: opts.now - opts.maxAgeMs,
     })
-    return { thresholdSeq: Math.max(rowCapSeq, aged?.seq ?? 0) }
+    // POD-7593: never the head row. A log with rows keeps its floor at or below
+    // its head, so every frame stamped at the head carries a floor the clients'
+    // validators accept (`floor <= seq`), and an idle workspace whose rows all
+    // aged out keeps one row instead of emptying to floor `head + 1`.
+    return { thresholdSeq: Math.min(Math.max(rowCapSeq, aged?.seq ?? 0), headSeq - 1) }
   }
 
   /**
@@ -1291,6 +1386,68 @@ export class SyncRepository {
       proc: r.proc as string,
       queuedAt: Number(r.queuedAt),
     }))
+  }
+
+  // ---- access moves (POD-7552) ----
+
+  /**
+   * Record the feed number of each human's latest access move: a visibility
+   * edge named them in its audience at that seq. A seq below the stored one
+   * changes nothing. With `through`, the recorded-through mark rides in the
+   * same statement as one more row (POD-7585). One statement per
+   * {@link ACCESS_MOVE_CHUNK} rows.
+   */
+  async recordAccessMoves(moves: ReadonlyMap<string, number>, through?: number): Promise<void> {
+    const entries: [string, number][] = [
+      ...(through === undefined ? [] : [[ACCESS_MOVES_THROUGH, through] as [string, number]]),
+      ...moves,
+    ]
+    await this.upsertAccessMoveRows(entries)
+  }
+
+  /**
+   * POD-7585 — the recorded-through mark, or where recording started when that
+   * is later (a change below it cannot be told about anyway). One statement.
+   */
+  async readRecordedThrough(): Promise<number> {
+    const row = await lastAccessMove(this.db).get({ human: ACCESS_MOVES_THROUGH })
+    return row?.seq === null || row?.seq === undefined ? 0 : Number(row.seq)
+  }
+
+  /**
+   * POD-7585 — the changes up to `seq` cannot be replayed: recording starts
+   * there, and the recorded-through mark is at least there. One statement.
+   */
+  async raiseRecordingStart(seq: number): Promise<void> {
+    await this.upsertAccessMoveRows([
+      [ACCESS_MOVES_SINCE, seq],
+      [ACCESS_MOVES_THROUGH, seq],
+    ])
+  }
+
+  private async upsertAccessMoveRows(entries: readonly [string, number][]): Promise<void> {
+    if (entries.length === 0) return
+    await this.createOrJoinTransaction(async () => {
+      for (let start = 0; start < entries.length; start += ACCESS_MOVE_CHUNK) {
+        const chunk = entries.slice(start, start + ACCESS_MOVE_CHUNK)
+        const values: Record<string, unknown> = {}
+        chunk.forEach(([human, seq], i) => {
+          values[`human${i}`] = human
+          values[`seq${i}`] = seq
+        })
+        await upsertAccessMoves(this.db, chunk.length).run(values)
+      }
+    })
+  }
+
+  /**
+   * Did this human's access move after `seq`, or can the server not tell (a
+   * cursor below where recording started)? One statement.
+   */
+  async accessMovedAfter(human: string, seq: number): Promise<boolean> {
+    const row = await lastAccessMove(this.db).get({ human })
+    const last = row?.seq === null || row?.seq === undefined ? 0 : Number(row.seq)
+    return last > seq
   }
 
   async readKindGenerations(): Promise<{ kind: string; generation: number }[]> {

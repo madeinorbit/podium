@@ -2,10 +2,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { createRef, type ReactElement, type Ref } from 'react'
 import { Keyboard } from 'react-native'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  insideReader,
-  measureWork,
-} from '../../../../tests/worklist/harness/src/work-meter'
+import { insideReader, measureWork } from '../../../../tests/worklist/harness/src/work-meter'
 import { TranscriptViewport } from './TranscriptViewport'
 import type { TranscriptViewportHandle } from './TranscriptViewport.types'
 
@@ -278,6 +275,27 @@ describe('phone web viewport', () => {
         new Set(observers.flatMap((observer) => [...observer.targets])).size,
       ).toBeLessThanOrEqual(83)
     }
+  })
+  it('retains the reading anchor when a disclosure inserts many child slots', () => {
+    const ref = createRef<TranscriptViewportHandle>()
+    const data = Array.from({ length: 60 }, (_, at) => `row-${at}`)
+    const { container, getByTestId, rerender } = render(content(data, { viewportRef: ref }))
+    resized()
+    const scroller = getByTestId('transcript-scroller')
+    const header = container.querySelector('[data-row-key="row-56"]')!
+    const top = header.getBoundingClientRect().top
+    act(() => ref.current?.retainPosition?.())
+    const expanded = [
+      ...data.slice(0, 57),
+      ...Array.from({ length: 160 }, (_, at) => `child-${at}`),
+      ...data.slice(57),
+    ]
+    rerender(content(expanded, { viewportRef: ref }))
+    resized()
+    expect(container.querySelector('[data-row-key="row-56"]')).toBe(header)
+    expect(header.getBoundingClientRect().top).toBeCloseTo(top)
+    expect(container.querySelector('[data-row-key="child-0"]')).not.toBeNull()
+    expect(scroller.scrollTop).toBeLessThan(scroller.scrollHeight - scroller.clientHeight)
   })
   it('reveals held history before requesting older disk pages, without replacing the reader', () => {
     const older = vi.fn()

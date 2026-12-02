@@ -1,5 +1,6 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef } from 'react'
 import { type LayoutChangeEvent, StyleSheet, View } from 'react-native'
+import { type StartupScreen, startupTiming } from '../lib/startup-timing'
 
 /**
  * THE ROUTE-READY SIGNAL, SEPARATED FROM THE SPLASH THAT CONSUMES IT (POD-712).
@@ -17,6 +18,16 @@ import { type LayoutChangeEvent, StyleSheet, View } from 'react-native'
 
 const LaunchReadyContext = createContext<(() => void) | null>(null)
 const NOOP_READY_SIGNAL = () => {}
+
+/** UI transitions that must finish before the first route is revealed. A
+ * late caller gets null and must leave the already-visible layout at rest. */
+const LaunchTransitionContext = createContext<
+  ((onExpired: () => void) => (() => void) | null) | null
+>(null)
+export const LaunchTransitionProvider = LaunchTransitionContext.Provider
+export function useLaunchTransitionHold() {
+  return useContext(LaunchTransitionContext)
+}
 
 export interface LaunchSplashStatus {
   readonly label: string
@@ -74,16 +85,23 @@ export function useLaunchSplashStatus(source: LaunchSplashStatusSource): void {
  * early: it proves React mounted a component, not that native/web layout has a
  * page-shaped frame ready to replace launch chrome.
  */
-export function LaunchReadyView({ children }: { children: ReactNode }) {
+export function LaunchReadyView({
+  children,
+  screen,
+}: {
+  children: ReactNode
+  screen?: StartupScreen
+}) {
   const markReady = useLaunchReadySignal()
   const didMark = useRef(false)
   const onLayout = useCallback(
     (_event: LayoutChangeEvent) => {
       if (didMark.current) return
       didMark.current = true
+      if (screen) startupTiming.usable(screen)
       markReady()
     },
-    [markReady],
+    [markReady, screen],
   )
   return (
     <View style={styles.content} onLayout={onLayout} testID="launch-ready-view">

@@ -41,10 +41,12 @@ import type { IssueId, MachineId, ResumeRef, SessionId, SessionMeta, UserId } fr
 import { type AgentKind, asSessionId } from '@podium/model'
 import type { SessionBindingAdoptLaunchInstruction } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
+import { TRPCError } from '@trpc/server'
 import type { AutoContinueController } from '../../auto-continue'
 import { type ResolvedLaunchSelection, resolveLaunchSelection } from '../../model-validation'
 import { soleMemberFor } from '../../sole-member'
 import type { SessionStore } from '../../store'
+import { ACCESS_REFUSAL_MESSAGES } from '../credentials/access'
 import type { DurableIssueAccessIndex } from '../issues/access-index'
 import type { DaemonRpcService } from '../machines/rpc'
 import type { MachinesService, MachineUseResolver } from '../machines/service'
@@ -104,7 +106,8 @@ export interface SessionRevivalPorts {
    *  projection (POD-6160: from the database where they are not resident). */
   readSessionFactsByMachine(machineId: MachineId): Promise<SessionFacts[]>
   broadcastSessions(): void
-  toMachine(machineId: MachineId, message: ControlMessage): void
+  /** Awaited for a frame that carries a secret: its link is judged at the send. */
+  toMachine(machineId: MachineId, message: ControlMessage): void | Promise<void>
   /** Fresh-mint path of resume — owned by SessionStart, task rule included. */
   spawn: SessionStart['spawn']
   startTask: SessionStart['startTask']
@@ -182,7 +185,7 @@ export class SessionRevival {
     // another person's conversation neither wakes their session nor mints a
     // parallel one. It answers as a conversation that does not exist.
     if (existing && input.ownerUserId !== undefined && existing.ownerUserId !== input.ownerUserId) {
-      throw new Error('session not found')
+      throw new TRPCError({ code: 'NOT_FOUND', message: 'session not found' })
     }
     if (existing) {
       if (existing.status === 'hibernated' || existing.status === 'exited') {
@@ -190,9 +193,13 @@ export class SessionRevival {
           { sessionId: existing.sessionId, ...input.wake },
           issues,
         )
-        if (!woke.ok) throw new Error(woke.reason ?? 'failed to resume parked session')
+        if (!woke.ok)
+          throw new TRPCError({
+            code: 'PRECONDITION_FAILED',
+            message: woke.reason ?? 'failed to resume parked session',
+          })
       } else if (input.wake !== undefined) {
-        throw new Error(EXPLICIT_WAKE_ON_LIVE)
+        throw new TRPCError({ code: 'PRECONDITION_FAILED', message: EXPLICIT_WAKE_ON_LIVE })
       } else {
         // Reopening a still-live but long-idle session also resets its hibernation
         // timer — the user is back on it even with no new message. (resurrectSession
@@ -651,10 +658,23 @@ export class SessionRevival {
       ...(session.agentProfileId ? { agentProfileId: session.agentProfileId } : {}),
       existingOnly: true,
     })
+    // A revival in flight across its owner's leaving (POD-7594, security review
+    // F6): its access may have been resolved before a removal or a disable
+    // committed. Read again right before the row becomes `starting`, from which
+    // on that change stops it; nothing is sent for someone who is no longer a
+    // member, with a secret or without (final review N4), and nothing is left
+    // to undo.
+    if (!(await this.ports.store.users.get(session.ownerUserId))) {
+      return { ok: false, reason: ACCESS_REFUSAL_MESSAGES['not-yours'] }
+    }
     await this.ports.repository.write(this.ports.writer, session, (draft) => {
       draft.cwd = cwd
       draft.status = 'starting'
       draft.exitCode = undefined
+      // A session from before credentials revives on the credential its old
+      // account reads as now; the row names it from here on, so a removal, an
+      // unshare or a member leaving finds this process by it (POD-7594, F5).
+      if (!draft.credentialId && access.credentialId) draft.credentialId = access.credentialId
       if (selection) session.setRequestedModel(selection, draft)
       // Waking a session resets its hibernation idle timer — otherwise a stale
       // lastActiveAt makes it immediately eligible to be parked again.
@@ -663,7 +683,8 @@ export class SessionRevival {
     // The durable commit suspends; retirement must still prevent a launch.
     if (session.archived) return { ok: false, reason: 'session is archived' }
     const observationLease = await this.ports.terminalProof.fence(session)
-    this.ports.toMachine(session.machineId, {
+    // Awaited: a spawn carrying a secret is judged against the link at the send.
+    await this.ports.toMachine(session.machineId, {
       type: 'spawn',
       sessionId,
       durableLabel: session.durableLabel,

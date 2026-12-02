@@ -746,6 +746,58 @@ export function harnessHomeVariable(kind: AgentKind | string): string | undefine
 }
 
 /**
+ * WHETHER `kind` HAS A PODIUM HOME (managed installs §4.3, §4.7): a home
+ * Podium makes and runs the harness in, apart from the person's own folders.
+ * Either one variable moves the harness's whole folder
+ * ({@link harnessHomeVariable}), or the adapter declares several folder
+ * variables that together do (`environment.homeFolders`, OpenCode). Only
+ * such a harness may be installed by Podium beside the person's own copy.
+ */
+export function harnessHasPodiumHome(kind: AgentKind | string): boolean {
+  return harnessHomeVariables(kind).length > 0
+}
+
+/** The variables a Podium home of `kind` sets; empty without one. */
+export function harnessHomeVariables(kind: AgentKind | string): readonly string[] {
+  const folders = manifestFor(kind)?.environment.homeFolders
+  if (folders) return Object.keys(folders.variables)
+  const variable = harnessHomeVariable(kind)
+  return variable ? [variable] : []
+}
+
+/**
+ * The environment that runs `kind` in the Podium-made home `dir`: its one
+ * home variable set to `dir`, or each declared folder variable set to its
+ * folder inside `dir`. With `person` (the account scope before the move), a
+ * folder-variable home also carries the person's own value of each variable
+ * under the declared prefix, for the commands the agent runs. A value already
+ * carried (a scope moved twice) is kept. Undefined for a harness without a
+ * Podium home.
+ */
+export function harnessHomeEnv(
+  kind: AgentKind | string,
+  dir: string,
+  person?: { readonly home: string; readonly env: Readonly<Record<string, string | undefined>> },
+): Record<string, string> | undefined {
+  const folders = manifestFor(kind)?.environment.homeFolders
+  if (!folders) {
+    const variable = harnessHomeVariable(kind)
+    return variable ? { [variable]: dir } : undefined
+  }
+  const env: Record<string, string> = {}
+  for (const [variable, folder] of Object.entries(folders.variables)) {
+    env[variable] = join(dir, folder.dir)
+    if (!person) continue
+    const carried = `${folders.personEnvPrefix}${variable}`
+    env[carried] =
+      person.env[carried]?.trim() ||
+      person.env[variable]?.trim() ||
+      join(person.home, folder.personDefault)
+  }
+  return env
+}
+
+/**
  * THE ENVIRONMENT A LOGIN READ MUST RUN UNDER TO ANSWER FOR `credentialHome`
  * (POD-2692) — and it is the environment the CHILD gets, deliberately, because
  * that is the whole point.

@@ -46,6 +46,7 @@ import type {
   TurnReceipt,
 } from '@podium/protocol/daemon'
 import type { LedgerWriter } from '@podium/sync'
+import { TRPCError } from '@trpc/server'
 import type { CommandPrincipal } from '../../command-principal'
 import type { ClientPrincipal } from '../../gateway/client-principal'
 import type { ClientConn } from '../../gateway/client-registry'
@@ -489,6 +490,13 @@ export interface InboxAttentionPort {
 
 export interface SessionInboxDeps {
   getSession(sessionId: SessionId): Session | undefined
+  /**
+   * The session takes no input now: its credential was withdrawn and its stop
+   * has not run (POD-7591). The drain stops and every row STAYS QUEUED (review
+   * F6): a person's unsent message is never deleted for it, and goes out once
+   * the session runs again on a credential it may use.
+   */
+  inputHeld?(session: Session): boolean
   queue: InboxQueuePort
   daemon: SessionInputGatewayPort
   authorization: InboxAuthorizationPort
@@ -1464,6 +1472,7 @@ export class SessionInbox {
         }
         if (binding.ids.has(row.id)) continue
         if (!this.deps.contractDeliver || !this.deps.queue.reserveDelivery) return
+        if (this.deps.inputHeld?.(session)) return
         const allowed = await this.deps.authorization.authorizeAtDrain({
           sessionId,
           principal: row.principal,
@@ -2025,6 +2034,8 @@ export class SessionInbox {
           )
           return
         }
+        // Held for a withdrawn credential: the row stays queued (POD-7591).
+        if (this.deps.inputHeld?.(session)) return
         // The security boundary is HERE, immediately before the daemon gateway.
         // Nothing accepted at enqueue is trusted now.
         const authorized = await this.deps.authorization.authorizeAtDrain({
@@ -2328,9 +2339,18 @@ export class SessionInbox {
     sessionId: SessionId,
     request: ViewportRequest,
   ): Promise<boolean> {
-    void principal
     const session = this.deps.getSession(sessionId)
     if (!session) return false
+    // A viewport claim takes control just like requestControl. A refused
+    // claim remains a measurement, without promoting its sender.
+    if (
+      request.claimControl &&
+      this.deps.authorizeDrive &&
+      !(await this.deps.authorizeDrive(principal, sessionId))
+    ) {
+      request = { ...request, claimControl: false }
+    }
+    if (this.deps.getSession(sessionId) !== session) return false
     const controllerChanged = session.terminal.handleViewportRequest(client.id, request)
     return (await this.reconcileActiveRenderer(sessionId)) || controllerChanged
   }
@@ -2393,7 +2413,10 @@ export const inboxActorColumns = (
   actor: ActorRef,
 ): { actorKind: 'user' | 'agent' | 'system'; actorId: string } => {
   if (actor.kind === 'machine') {
-    throw new Error('machine principals cannot originate session inbox input')
+    throw new TRPCError({
+      code: 'FORBIDDEN',
+      message: 'machine principals cannot originate session inbox input',
+    })
   }
   return {
     actorKind: actor.kind,

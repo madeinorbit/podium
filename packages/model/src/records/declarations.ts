@@ -154,6 +154,13 @@ export const DECK_SESSION_WHERE = {
   agentKind: { not: 'shell' },
 } as const
 
+/** The sessions a flight deck's archive lists on an issue: archived roster seats (`SessionModel.rosterEligible`). */
+export const DECK_ARCHIVE_SESSION_WHERE = {
+  archived: true,
+  headless: { not: true },
+  agentKind: { not: 'shell' },
+} as const
+
 /**
  * A session that waits for the user, by saved fields only (design "Asking"):
  * an open offer (the `offers` row), or an agent state that asks for the user
@@ -262,6 +269,10 @@ const session = defineRecord({
       'issueId',
       'The sessions of one issue: what an issue comes with, and the issue page.',
     ),
+    bornOf: ofIssue(
+      'refIssueId',
+      'The sessions whose reference was minted under one issue, wherever they work now: what `issue.bornSessions` holds (POD-7582).',
+    ),
     one: one('sessionId'),
   },
   why: 'One agent or shell session.',
@@ -280,6 +291,7 @@ const issueProjection = defineRecord({
     'repoId',
     'seq',
     // State
+    'type',
     'stage',
     'closedReason',
     'archived',
@@ -347,8 +359,25 @@ const issueProjection = defineRecord({
           where: DECK_SESSION_WHERE,
           why: 'An issue in a tree a flight deck shows comes with the sessions the deck shows.',
         },
+        {
+          collection: 'issueDep.toIssue',
+          why: 'And with the edges into it, each with the issue it comes from: the deck draws its spin-offs and dependents, which sit outside the tree (POD-7580).',
+        },
       ],
       why: 'All issues under one top-level issue: the view that opens it holds it.',
+    },
+    // Declared after `tree`: the child relations' tree is the first collection on the parent link.
+    treeArchive: {
+      part: 'main',
+      where: { parentId: { descendantsOf: param('root') } },
+      comesWith: [
+        {
+          collection: 'session.ofIssue',
+          where: DECK_ARCHIVE_SESSION_WHERE,
+          why: "An issue in the tree comes with the archived sessions a deck's archive lists.",
+        },
+      ],
+      why: "The tree's issues again, each with its archived sessions: what a flight deck's open archive holds, one instance for the whole deck, never one per row (POD-7580).",
     },
     byStage: {
       part: 'main',
@@ -379,6 +408,19 @@ const issueProjection = defineRecord({
       },
       why: 'One page of a stage under a priority filter: a board column whose count the stub cannot answer, so its total comes with the page.',
     },
+    startedBy: {
+      part: 'main',
+      where: { startedBySession: { eq: param('sessionId') } },
+      why: 'The issues one session started: what `session.startedIssues` and `missionStartedIssues` hold (POD-7582).',
+    },
+    supersededBy: ofIssue(
+      'supersededBy',
+      'The issues one issue supersedes: what `issue.supersededIssues` holds (POD-7582).',
+    ),
+    duplicateOf: ofIssue(
+      'duplicateOf',
+      'The issues marked duplicates of one issue: what `issue.duplicateIssues` holds (POD-7582).',
+    ),
     one: one('id'),
   },
   why: 'The issue record without its body: the unit of work.',
@@ -399,6 +441,19 @@ const issueDep = defineRecord({
   },
   collections: {
     ofIssue: ofIssue('fromId', 'The dependency edges of one issue.'),
+    toIssue: {
+      ...ofIssue(
+        'toId',
+        'The edges that name one issue as their target, each with the issue that depends: what `issue.spinOffs` and `pageDependents` hold (POD-7582).',
+      ),
+      comesWith: [
+        {
+          collection: 'issueProjection.one',
+          key: 'fromId',
+          why: 'An incoming edge is read through the issue that depends, whose deps list carries it.',
+        },
+      ],
+    },
   },
   why: 'One issue dependency edge.',
 })

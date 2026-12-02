@@ -31,9 +31,11 @@ import { modChord } from '@/lib/mod-chord'
 import { cn } from '@/lib/utils'
 import { SessionNameEditor } from '@/lib/WorkerLabel'
 import { currentWorkspaceSlug } from '@/lib/workspace-request'
-import { inlineRenameEditor, useInlineRename } from '../worklist/use-inline-rename'
+import { inlineRenameEditor, type OpenedOn, useInlineRename } from '../worklist/use-inline-rename'
+import { BodyPending } from './BodyPending'
 import { type FirstArtifactAnchorProps, useFirstArtifactAnchor } from './first-artifact-tip'
 import { IssueCompactControls } from './IssueCompactControls'
+import { IssueLoadingBlock } from './IssueLoadingBlock'
 import { IssueStatusPicker } from './IssueStatusPicker'
 import { issueIdTitle } from './issue-card'
 import { IssueAge } from './issue-page/IssueAge'
@@ -41,6 +43,7 @@ import { useIssueHistory } from './issue-page/IssueHistory'
 import { edgeIssue, useIssueEdgeResolver } from './issue-page/issue-edges'
 import { issueObserver as observer } from './issue-page/issue-observer'
 import { useIssuePageContext } from './issue-page/issue-page-data'
+import { queuedTitleEdit } from './issue-text-save'
 import { useIssueStatusApply } from './use-issue-status-apply'
 
 // THE CALM COLUMN (POD-2077). One scroll, read top to bottom: the name and its
@@ -210,12 +213,16 @@ const InspectHead = observer(function InspectHead({
    *  body. Never `issue.title` (POD-1618): a draft carries the composer's
    *  placeholder there. */
   title: string
-  onRename: (next: string) => void
+  /** `opened`: the stored title and revision the editor opened on (POD-7556). */
+  onRename: (next: string, opened?: OpenedOn) => void
   /** Expand the displayed task into its full issue page. */
   onOpenFullScreen?: () => void
   subtasks?: ReactNode
 }): JSX.Element {
-  const rename = useInlineRename(title, onRename)
+  const rename = useInlineRename(title, onRename, () => ({
+    text: issue.title,
+    revision: issue.revision,
+  }))
   const renameEditor = inlineRenameEditor(rename, ({ value, onCommit, onCancel }) => (
     <SessionNameEditor
       value={value}
@@ -283,6 +290,8 @@ function initials(name: string): string {
 
 /** How many comments the column shows before folding the older ones. */
 const COMMENTS_SHOWN = 3
+const NO_CHILDREN: readonly PageIssue[] = []
+const NO_RELATIONS: Exclude<PageIssue['relationGroups'], typeof LOADING> = []
 
 /**
  * The thread, oldest first, then the field to add to it. Comment bodies are
@@ -509,13 +518,13 @@ const ArtifactsPart = observer(function ArtifactsPart({
     openArtifact: useUiValue('openArtifact'),
   }
   const panel = issue.panel
-  const all = panel?.artifacts ?? []
+  const all = panel === LOADING ? [] : (panel?.artifacts ?? [])
   // Files people attached in the issue's chats (POD-2148) are kept for the
   // chat's thumbnails, not published: they sit under their own folded heading
   // so they never crowd out what the agent put up for review.
   const artifacts = all.filter((a) => a.chatUploadId === undefined)
   const chatUploads = all.filter((a) => a.chatUploadId !== undefined)
-  const deferred = panel?.deferred ?? []
+  const deferred = panel === LOADING ? [] : (panel?.deferred ?? [])
   // An issue with no dedicated worktree is worked in the repo's primary
   // checkout — serve its artifacts from there.
   const root = issue.worktreePath ?? issue.repoPath
@@ -530,6 +539,8 @@ const ArtifactsPart = observer(function ArtifactsPart({
 
   const tipAnchor = useFirstArtifactAnchor('panel', artifacts.length > 0 ? issue.id : undefined)
 
+  if (panel === LOADING)
+    return <BodyPending value={LOADING} what="issue panel" unavailable={issue.panelUnavailable} />
   if (all.length === 0 && deferred.length === 0) return null
 
   const srcOf = (a: IssuePanelArtifact): string | null =>
@@ -845,11 +856,13 @@ export const IssuePanelBody = observer(function IssuePanelBody({
     (target: IssueViewModel): void => {
       const root = page.views.destination(target.id)
       if (!root || typeof root === 'symbol') return
-      const resolved = page.views.row(target.id).dockActiveSessions
-      if (!resolved || typeof resolved === 'symbol') return
       setSelectedIssueId(root.id)
       setFocusedIssueId(target.id)
       void markIssueRead(target.id)
+      // The task's open seats, behind its tree. Still on their way, there is
+      // no session to put on screen yet: the move itself always happens.
+      const seats = page.views.row(target.id).dockOpenSessions
+      const resolved = seats && typeof seats !== 'symbol' ? seats : []
       const targetSession =
         resolved.find((session) => session.sessionId === target.coordinatorSessionId) ??
         resolved.reduce<(typeof resolved)[number] | undefined>(
@@ -888,21 +901,29 @@ export const IssuePanelBody = observer(function IssuePanelBody({
     [onNavigate, markIssueRead, showInDeck],
   )
 
-  const children = detail.children
-  if (children === LOADING) throw LOADING
+  // The sub-issues come with the issue's tree, held while this reads it
+  // (POD-7579). Until it is here (or offline) the panel draws without the
+  // subtasks line rather than blanking whole.
+  const heldChildren = detail.children
+  const children = heldChildren === LOADING ? NO_CHILDREN : heldChildren
   const continuation = issue ? detail.continuation : null
-  const relations = issue.relationGroups
+  // The issues that depend on this one load with their edges (POD-7579):
+  // until then the panel draws with the parent link only, rather than blank.
+  const heldRelations = issue.relationGroups
+  const relations = heldRelations === LOADING ? NO_RELATIONS : heldRelations
 
   if (!issue) return <IssuePanelEmpty />
 
   const openChildren = children.filter((c) => !isFinished(c))
   const doneChildren = children.filter((c) => isFinished(c))
-  const notesAt = issue.notesUpdatedAt ?? issue.updatedAt
+  const notesAt =
+    issue.notesUpdatedAt === LOADING ? LOADING : (issue.notesUpdatedAt ?? issue.updatedAt)
   const title = detail.title
   // UNCAUGHT, like every other outboxed curation write: the queue keeps a
   // rejected write and surfaces it in the recovery surface with its own toast.
-  const renameIssue = (next: string): void => {
-    void updateIssue(issue.id, { title: next })
+  // It names the revision it was cut from (POD-7556).
+  const renameIssue = (next: string, opened?: OpenedOn): void => {
+    void updateIssue(issue.id, { title: next }, queuedTitleEdit(opened, issue))
   }
 
   // Relations, one group per kind, the parent first. Unresolvable targets keep
@@ -936,7 +957,12 @@ export const IssuePanelBody = observer(function IssuePanelBody({
               : undefined
           }
           subtasks={
-            children.length > 0 ? (
+            detail.childrenUnavailable ? (
+              // Refused (POD-7595): no count; it will not load by itself.
+              <span className="text-[12px] text-text-dim" data-testid="dock-subtasks-unavailable">
+                Subtasks not available
+              </span>
+            ) : children.length > 0 ? (
               <button
                 data-pressable
                 type="button"
@@ -951,123 +977,147 @@ export const IssuePanelBody = observer(function IssuePanelBody({
           }
         />
 
-        {/* Where the work went on, when it left this task (a spin-off hop,
+        <IssueLoadingBlock key={issue.id}>
+          {/* Where the work went on, when it left this task (a spin-off hop,
             a superseding task): one quiet line under the status row, and the
             way there. */}
-        {continuation && (
-          <ContinuationLine
-            text={continuation.full}
-            target={
-              continuation.target ? (edgeIssue(resolve(continuation.target.id)) ?? null) : null
-            }
-            onOpen={openLinked}
-          />
-        )}
-
-        {showSubtasks && children.length > 0 && (
-          <div className="-mt-2 flex flex-col" data-testid="dock-subissues" data-part="Subtasks">
-            {openChildren.map((sub) => (
-              <DockChildRow
-                key={sub.id}
-                sub={sub}
-                views={page.views}
-                onOpen={openLinked}
-                onStatusPick={rowStatus.pick}
-              />
-            ))}
-            {doneChildren.map((sub) => (
-              <LinkRow key={sub.id} issue={sub} onOpen={openLinked} onStatusPick={rowStatus.pick} />
-            ))}
-          </div>
-        )}
-
-        {/* The task in the author's own words, uncapped (POD-516 r3 #2). */}
-        {issue.description.trim() && (
-          <p
-            className="text-[13px] leading-5 whitespace-pre-wrap text-foreground [text-wrap:pretty]"
-            data-testid="dock-description"
-          >
-            {issue.description}
-          </p>
-        )}
-
-        {/* The agent's latest posted update: quiet and clamped to four lines,
-            because the chat beside this column is where the work is narrated.
-            A click unfolds the whole text. */}
-        {issue.activityNotes?.trim() && (
-          <div
-            className="-mt-2 flex flex-col gap-1"
-            data-testid="dock-current-update"
-            data-part="Current update"
-          >
-            <span className="text-[11px] text-text-faint">
-              Agent status
-              {notesAt ? (
-                <>
-                  {' '}
-                  · <IssueAge stamp={notesAt} />
-                </>
-              ) : null}
-            </span>
-            <ClampedText
-              text={issue.activityNotes}
-              className="text-muted-foreground"
-              testId="dock-current-update-body"
+          {continuation && (
+            <ContinuationLine
+              text={continuation.full}
+              target={
+                continuation.target ? (edgeIssue(resolve(continuation.target.id)) ?? null) : null
+              }
+              onOpen={openLinked}
             />
-          </div>
-        )}
+          )}
 
-        <ArtifactsPart
-          issue={issue}
-          machineId={machineId}
-          onViewAll={() =>
-            onViewAllArtifacts
-              ? onViewAllArtifacts(issue.id)
-              : openArtifactsTab(issue.id, issue.worktreePath ?? issue.repoPath)
-          }
-        />
-
-        {linkCount > 0 && (
-          <PanelSection
-            title="Relations"
-            count={linkCount}
-            testId="dock-relations"
-            className="gap-1"
-          >
-            <div className="flex flex-col">
-              {linkGroups.map((group) => (
-                <div
-                  key={group.label}
-                  className="flex flex-col border-t border-hairline-soft py-[3px]"
-                  data-testid={group.label === 'Parent' ? 'dock-parent' : undefined}
-                >
-                  {group.ids.map((id, index) => {
-                    const target = edgeIssue(resolve(id))
-                    const label = index === 0 ? group.label : ''
-                    return target ? (
-                      <LinkRow
-                        key={id}
-                        issue={target}
-                        label={label}
-                        onOpen={openLinked}
-                        onStatusPick={rowStatus.pick}
-                      />
-                    ) : (
-                      <div key={id} className="flex h-[26px] items-center gap-2 text-[12.5px]">
-                        <span className="w-[78px] flex-none truncate text-[11px] text-text-faint">
-                          {label}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-text-faint">
-                          {id}
-                        </span>
-                      </div>
-                    )
-                  })}
-                </div>
+          {showSubtasks && children.length > 0 && (
+            <div className="-mt-2 flex flex-col" data-testid="dock-subissues" data-part="Subtasks">
+              {openChildren.map((sub) => (
+                <DockChildRow
+                  key={sub.id}
+                  sub={sub}
+                  views={page.views}
+                  onOpen={openLinked}
+                  onStatusPick={rowStatus.pick}
+                />
+              ))}
+              {doneChildren.map((sub) => (
+                <LinkRow
+                  key={sub.id}
+                  issue={sub}
+                  onOpen={openLinked}
+                  onStatusPick={rowStatus.pick}
+                />
               ))}
             </div>
-          </PanelSection>
-        )}
+          )}
+
+          {/* The task in the author's own words, uncapped (POD-516 r3 #2). It
+            loads on read (POD-7545): quiet until it is on the device. */}
+          {issue.description === LOADING ? (
+            <BodyPending
+              value={LOADING}
+              what="description"
+              unavailable={issue.descriptionUnavailable}
+            />
+          ) : (
+            issue.description.trim() && (
+              <p
+                className="text-[13px] leading-5 whitespace-pre-wrap text-foreground [text-wrap:pretty]"
+                data-testid="dock-description"
+              >
+                {issue.description}
+              </p>
+            )
+          )}
+
+          {/* The agent's latest posted update: quiet and clamped to four lines,
+            because the chat beside this column is where the work is narrated.
+            A click unfolds the whole text. */}
+          {issue.activityNotes === LOADING ? (
+            <BodyPending
+              value={LOADING}
+              what="state line"
+              unavailable={issue.activityNotesUnavailable}
+            />
+          ) : (
+            issue.activityNotes?.trim() && (
+              <div
+                className="-mt-2 flex flex-col gap-1"
+                data-testid="dock-current-update"
+                data-part="Current update"
+              >
+                <span className="text-[11px] text-text-faint">
+                  Agent status
+                  {notesAt && notesAt !== LOADING ? (
+                    <>
+                      {' '}
+                      · <IssueAge stamp={notesAt} />
+                    </>
+                  ) : null}
+                </span>
+                <ClampedText
+                  text={issue.activityNotes}
+                  className="text-muted-foreground"
+                  testId="dock-current-update-body"
+                />
+              </div>
+            )
+          )}
+
+          <ArtifactsPart
+            issue={issue}
+            machineId={machineId}
+            onViewAll={() =>
+              onViewAllArtifacts
+                ? onViewAllArtifacts(issue.id)
+                : openArtifactsTab(issue.id, issue.worktreePath ?? issue.repoPath)
+            }
+          />
+
+          {linkCount > 0 && (
+            <PanelSection
+              title="Relations"
+              count={linkCount}
+              testId="dock-relations"
+              className="gap-1"
+            >
+              <div className="flex flex-col">
+                {linkGroups.map((group) => (
+                  <div
+                    key={group.label}
+                    className="flex flex-col border-t border-hairline-soft py-[3px]"
+                    data-testid={group.label === 'Parent' ? 'dock-parent' : undefined}
+                  >
+                    {group.ids.map((id, index) => {
+                      const target = edgeIssue(resolve(id))
+                      const label = index === 0 ? group.label : ''
+                      return target ? (
+                        <LinkRow
+                          key={id}
+                          issue={target}
+                          label={label}
+                          onOpen={openLinked}
+                          onStatusPick={rowStatus.pick}
+                        />
+                      ) : (
+                        <div key={id} className="flex h-[26px] items-center gap-2 text-[12.5px]">
+                          <span className="w-[78px] flex-none truncate text-[11px] text-text-faint">
+                            {label}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-text-faint">
+                            {id}
+                          </span>
+                        </div>
+                      )
+                    })}
+                  </div>
+                ))}
+              </div>
+            </PanelSection>
+          )}
+        </IssueLoadingBlock>
 
         <CommentsPart issue={issue} />
       </div>
@@ -1091,7 +1141,9 @@ const DockChildRow = observer(function DockChildRow({
   onOpen: (issue: IssueViewModel) => void
   onStatusPick: (issue: IssueViewModel, value: string) => void
 }) {
-  const sessions = views.row(sub.id).dockActiveSessions
+  // Open seats only, behind the tree the panel already holds for its
+  // sub-tasks: never one whole session history per row (POD-7579).
+  const sessions = views.row(sub.id).dockOpenSessions
   if (sessions === LOADING) throw LOADING
   const state = operationalState(sub, sessions)
   const errored = state.state === 'error'

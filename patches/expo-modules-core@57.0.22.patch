@@ -1,0 +1,44 @@
+--- a/ios/Core/ModuleRegistry.swift
++++ b/ios/Core/ModuleRegistry.swift
+@@ -1,3 +1,23 @@
++import Foundation
++import os.log
++
++private let podiumStartupRegistrationLog = OSLog(subsystem: "dev.podium.mobile", category: "startup")
++
++// Native module definitions execute on the JS thread before the application
++// entrypoint. This is registration time, never an SQLite I/O measurement.
++private func podiumRegistrationMark(_ name: String, _ durationMs: Double? = nil) {
++  var value: [String: Any] = [
++    "version": 1, "name": name,
++    "uptimeMs": ProcessInfo.processInfo.systemUptime * 1000,
++    "mainThread": Thread.isMainThread
++  ]
++  if let durationMs { value["durationMs"] = durationMs }
++  if let data = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]),
++    let json = String(data: data, encoding: .utf8) {
++    os_log("%{public}@", log: podiumStartupRegistrationLog, type: .default, "[podium-startup-native] " + json)
++  }
++}
++
+ public final class ModuleRegistry: Sequence {
+   public typealias Element = ModuleHolder
+ 
+@@ -66,9 +86,17 @@
+    Registers modules exported by given modules provider.
+    */
+   public func register(fromProvider provider: ModulesProviderProtocol) {
++    let started = ProcessInfo.processInfo.systemUptime
++    podiumRegistrationMark("expo.module-registration.start")
+     provider.getModuleClasses().forEach { module, name in
++      let moduleStarted = ProcessInfo.processInfo.systemUptime
+       register(moduleType: module, name: name)
++      let durationMs = (ProcessInfo.processInfo.systemUptime - moduleStarted) * 1000
++      if durationMs >= 16 {
++        podiumRegistrationMark("expo.register." + (name ?? String(describing: module)), durationMs)
++      }
+     }
++    podiumRegistrationMark("expo.module-registration.end", (ProcessInfo.processInfo.systemUptime - started) * 1000)
+   }
+ 
+   /**

@@ -76,7 +76,7 @@ import {
   WORKSPACE,
 } from './executor/sync-drizzle'
 import { requireUserId } from './helpers'
-import { bareColumns } from './index-hints'
+import { bareColumns, throughIndex } from './index-hints'
 import { prefixUpperBound } from './prefix-range'
 import type { RepoPlaces } from './repos'
 import type {
@@ -87,6 +87,7 @@ import type {
   SessionDriverCapabilities,
   SessionLifecycleRow,
   SessionRow,
+  SessionSeatRow,
   SessionStatusPersisted,
   SnoozeMap,
 } from './types'
@@ -206,6 +207,7 @@ const bindingFactsOfIds = preparedFamily((db, t, size: number) =>
       machineId: t.sessions.machineId,
       deletedAt: t.sessions.deletedAt,
       delegation: t.sessions.delegation,
+      handoffTargetMachineId: t.sessions.handoffTargetMachineId,
     })
     .from(t.sessions)
     .where(inWorkspace(t.sessions, inListOf(t.sessions.id, size)))
@@ -298,6 +300,52 @@ const liveSessionsOfResumeValues = preparedFamily((db, t, size: number) =>
 const liveSessionsOfIssueIds = preparedFamily((db, t, size: number) =>
   sessionsWhere(db, t, and(inListOf(t.sessions.issueId, size), isNull(t.sessions.deletedAt))),
 )
+
+/**
+ * THE COLUMNS A FLIGHT DECK PICKS ITS SEATS BY (POD-7431): mission membership,
+ * resume identity, liveness and the birth ref. No payload column and no
+ * satellite: the deck projects only the sessions it selects.
+ */
+function seatFactsWhere(db: StoreDrizzle, t: StoreTables, where: SQL, index?: string) {
+  const c = bareColumns(t.sessions)
+  return db
+    .select({
+      id: c.id,
+      agentKind: c.agentKind,
+      issueId: c.issueId,
+      resumeKind: c.resumeKind,
+      resumeValue: c.resumeValue,
+      headless: c.headless,
+      archived: c.archived,
+      status: c.status,
+      refIssueId: c.refIssueId,
+      refLetter: c.refLetter,
+      refDraft: c.refDraft,
+      cwd: c.cwd,
+      machineId: c.machineId,
+    })
+    .from(index ? throughIndex(db, t.sessions, index) : sql`${t.sessions}`)
+    .where(inWorkspace(t.sessions, where, isNull(t.sessions.deletedAt)))
+    .prepare()
+}
+
+// Through `idx_sessions_issue` by name: a mission of a few hundred issues
+// would otherwise read every session under the operator's statistics, which
+// price a few hundred seeks above one scan (POD-7034, POD-7118).
+const seatFactsOfIssueIds = preparedFamily((db, t, size: number) =>
+  seatFactsWhere(db, t, inListOf(t.sessions.issueId, size), 'idx_sessions_issue'),
+)
+const seatFactsOfIds = preparedFamily((db, t, size: number) =>
+  seatFactsWhere(db, t, inListOf(t.sessions.id, size)),
+)
+const seatFactsOfResumeValues = preparedFamily((db, t, size: number) =>
+  seatFactsWhere(db, t, inListOf(t.sessions.resumeValue, size)),
+)
+const SEAT_FACTS = {
+  issue: seatFactsOfIssueIds,
+  id: seatFactsOfIds,
+  resume: seatFactsOfResumeValues,
+} as const
 
 /** The folded cwd `idx_sessions_cwd_folded` indexes; repeat it exactly. */
 const foldedCwd = (t: StoreTables) => sql`lower(replace(${t.sessions.cwd}, '/', '\\'))`
@@ -1684,6 +1732,16 @@ const upsertDraftDoc = prepared((db, t) =>
   ).prepare(),
 )
 
+/**
+ * The raw placement facts of named sessions. `handoffInFlight` is server-only
+ * input to the connect disclosure (`disclosedBindingFacts`): it never travels as
+ * is, and is present only when a handoff of the session has not yet settled.
+ */
+export type RawBindingConfirmations = Record<
+  string,
+  import('@podium/protocol').BindingConfirmation & { handoffInFlight?: true }
+>
+
 /** Run a session-row write as a change-log commit: a liveness change moves
  *  the session's confirmed message window, and the commit drains the
  *  database's change capture in the same transaction (POD-6920). */
@@ -1781,10 +1839,8 @@ export class SessionsRepository {
   /** The placement facts of the requested ids, across machines. Raw facts: the
    * connect path discloses only what the machine may learn
    * (`disclosedBindingFacts`, `modules/machines/service.ts`, POD-6286). */
-  async bindingConfirmations(
-    ids: readonly string[],
-  ): Promise<import('@podium/protocol').BindingConfirmations> {
-    const result: import('@podium/protocol').BindingConfirmations = Object.fromEntries(
+  async bindingConfirmations(ids: readonly string[]): Promise<RawBindingConfirmations> {
+    const result: RawBindingConfirmations = Object.fromEntries(
       ids.map((id) => [id, { owner: null, machineId: null, closed: false }]),
     )
     if (ids.length === 0) return result
@@ -1798,6 +1854,7 @@ export class SessionsRepository {
         machineId: row.machineId,
         closed: row.deletedAt !== null,
         ...(row.delegation ? { delegation: row.delegation } : {}),
+        ...(row.handoffTargetMachineId ? { handoffInFlight: true as const } : {}),
       }
     return result
   }
@@ -1983,6 +2040,36 @@ export class SessionsRepository {
       const size = inListSize(chunk.length)
       const rows = await liveSessionsOfIssueIds(this.db, size).all(inListValues(chunk, size))
       out.push(...rows.map(mapSession))
+    }
+    return out
+  }
+
+  /**
+   * The seat columns of the live sessions on these issues, with these ids, or
+   * with these resume values (POD-7431), unordered: one read per 500 keys
+   * through `idx_sessions_issue`, the primary key or `idx_sessions_resume_machine`.
+   */
+  async seatFacts(by: keyof typeof SEAT_FACTS, keys: readonly string[]): Promise<SessionSeatRow[]> {
+    const out: SessionSeatRow[] = []
+    for (const chunk of chunked([...new Set(keys)])) {
+      const size = inListSize(chunk.length)
+      for (const r of await SEAT_FACTS[by](this.db, size).all(inListValues(chunk, size))) {
+        out.push({
+          id: r.id,
+          agentKind: r.agentKind,
+          issueId: r.issueId ?? null,
+          resumeKind: r.resumeKind ?? null,
+          resumeValue: r.resumeValue ?? null,
+          headless: r.headless === true,
+          archived: r.archived === true,
+          status: r.status as SessionStatusPersisted,
+          refIssueId: r.refIssueId ?? null,
+          refLetter: r.refLetter ?? null,
+          refDraft: r.refDraft ?? null,
+          cwd: r.cwd,
+          machineId: r.machineId,
+        })
+      }
     }
     return out
   }

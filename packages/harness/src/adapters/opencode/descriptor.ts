@@ -27,6 +27,7 @@ export const opencodeDescriptor: HarnessDescriptorData = {
     d: 'M16 6H8v12h8V6zm4 16H4V2h16v20z',
   },
   brand: null,
+  manualInstall: 'https://github.com/anomalyco/opencode/releases',
   login: {
     command: 'opencode auth login',
     installHint:

@@ -264,6 +264,7 @@ const EFFECT_LABELS: Readonly<Record<string, string>> = {
   'session.launch': 'Start the agent',
   'session.interrupt': 'Interrupt',
   'session.configure': 'Change the model or effort',
+  'session.compact': 'Compact the context',
   'session.handoff': 'Hand off the session',
   'session.answer': 'Answer the question',
   'issue.start': 'Start a new task',

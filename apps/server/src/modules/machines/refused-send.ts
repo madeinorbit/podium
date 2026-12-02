@@ -8,9 +8,19 @@
  * the target never saw the frame: a caller may treat the request as not begun.
  * Its own module so a caller can test for it without loading the machines service.
  */
+
+import { CLIENT_REFUSAL, type RefusalCode } from '../../client-refusal'
 export class RefusedSendError extends Error {
+  get [CLIENT_REFUSAL](): RefusalCode {
+    return 'SERVICE_UNAVAILABLE'
+  }
   override readonly name = 'RefusedSendError'
 }
 
 export const isRefusedSend = (error: unknown): error is RefusedSendError =>
   error instanceof RefusedSendError
+
+/** Why a root-addressed file or repo-op request did not go to a connected daemon:
+ *  it predates the on-disk check of a root against its repository (POD-7503). */
+export const REPO_ROOT_UNCHECKED =
+  "this machine's Podium is too old to check a folder against its repository; update Podium on it"

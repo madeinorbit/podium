@@ -1,26 +1,48 @@
-import { SyncWorkerError, type SyncWorkerClient } from '../sync-worker/worker-client'
 import { randomUUID } from 'node:crypto'
+import type { WorkspaceId } from '@podium/model'
 import {
   CLIENT_TYPE_HEADER,
   ClientType,
   CollectionFetchRequest,
   CollectionInstance,
+  type Principal,
+  parseSyncBootstrapSince,
   parseSyncDeltaQuery,
   principalRoutingId,
+  SYNC_ACCESS_MOVED_HEADER,
   SyncBootstrapRequiredReason,
-  type Principal,
+  syncRecoveryReason,
 } from '@podium/protocol'
+import type { Hono } from 'hono'
 import { z } from 'zod'
-import { workspaceBoundToRequest } from '../file-artifact-route'
+import { type SyncWorkerClient, SyncWorkerError } from '../sync-worker/worker-client'
 import { CollectionRequestError, resolveInstance } from './collection-fetch'
 import { UnavailableCollectionError } from './collection-shapes'
-import type { Hono } from 'hono'
-import { negotiateContentCoding, syncResponseHeaders, syncRefusal, observeSyncTransfer, logSyncTransfer, transferLog, type SyncTransferMetrics, type SyncDeltaPorts } from './route-support'
+import {
+  collectionSummary,
+  logSyncTransfer,
+  negotiateContentCoding,
+  observeSyncTransfer,
+  type SyncDeltaPorts,
+  type SyncTransferMetrics,
+  syncRecoveryContext,
+  syncRefusal,
+  syncResponseHeaders,
+  transferLog,
+} from './route-support'
 
 export interface SyncRouteDeps extends SyncDeltaPorts {
   principal(request: Request): Promise<Principal | undefined>
+  /**
+   * The workspace the request is bound to (workspace-edge.ts `boundWorkspaceOf`),
+   * never one the request names (POD-7118, POD-7309).
+   */
+  workspaceOf(request: Request): WorkspaceId
   pageRows?: number
-  worker?: () => Pick<SyncWorkerClient, 'bootstrap'> & Partial<Pick<SyncWorkerClient, 'delta' | 'collections'>> | undefined
+  worker?: () =>
+    | (Pick<SyncWorkerClient, 'bootstrap'> &
+        Partial<Pick<SyncWorkerClient, 'delta' | 'collections'>>)
+    | undefined
 }
 
 /** The most instances a first download's visible view may name. */
@@ -65,6 +87,12 @@ function parseView(url: URL): ParsedInstances {
   }
   const parsed = z.array(CollectionInstance).max(VIEW_MAX_INSTANCES).safeParse(raw)
   if (!parsed.success) return { ok: false, error: 'invalid view instances' }
+  // The view names narrow instances only; a keyed one goes over the fetch route (POD-7602).
+  if (parsed.data.some((instance) => instance.keys !== undefined))
+    return { ok: false, error: 'a view names no keyed instance' }
+  // A first download replaces what the device holds (POD-7609).
+  if (parsed.data.some((instance) => instance.rowsHeld !== undefined))
+    return { ok: false, error: 'a view names no held rows' }
   return publishedInstances(parsed.data)
 }
 
@@ -80,8 +108,10 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
     if (!principal) return syncRefusal('noFeedPrincipal', 'authenticated feed principal required')
     const clientType = clientTypeOf(c.req.raw)
     if (!clientType.ok) return c.json({ error: 'unknown client type' }, 400)
-    const view = parseView(new URL(c.req.url))
+    const url = new URL(c.req.url)
+    const view = parseView(url)
     if (!view.ok) return c.json({ error: view.error }, 400)
+    const since = parseSyncBootstrapSince(url.searchParams)
     const coding = negotiateContentCoding(c.req.raw.headers.get('accept-encoding'))
     if (coding === 'not-acceptable') return c.body(null, 406)
     const routingId = String(principalRoutingId(principal))
@@ -94,8 +124,18 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
     const clientId = c.req.raw.headers.get('podium-sync-client')?.slice(0, 64) || undefined
     const reservationKey = clientId ? `${routingId} ${clientId}` : transferId
     const metrics: SyncTransferMetrics = {
-      transferId, principal: routingId, coding, startedAt: performance.now(),
-      captureMs: 0, bytesIn: 0, bytesOut: 0, rows: 0, records: 0, outcome: 'running',
+      transferId,
+      principal: routingId,
+      coding,
+      startedAt: performance.now(),
+      mode: 'bootstrap',
+      ...syncRecoveryContext(c.req.raw),
+      captureMs: 0,
+      bytesIn: 0,
+      bytesOut: 0,
+      rows: 0,
+      records: 0,
+      outcome: 'running',
     }
     const abort = new AbortController()
     // Reserve before awaiting identity, so concurrent retries cannot overtake
@@ -105,7 +145,9 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
       // DEBUG, not info: `logSyncTransfer` already reports the outcome at info.
       // This says only who did it, which is the one fact that line cannot carry.
       transferLog.debug('sync bootstrap superseded', {
-        principal: routingId, supersededTransferId: superseded.transferId, transferId,
+        principal: routingId,
+        supersededTransferId: superseded.transferId,
+        transferId,
       })
       superseded.abort.abort(new SyncWorkerError('cancelled'))
     }
@@ -120,6 +162,16 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
       if (!worker) throw new SyncWorkerError('unavailable')
       const { feedId, epoch } = await deps.serving.identity()
       if (signal.aborted) throw new SyncWorkerError('cancelled')
+      // POD-7552: the device reloads over what it held at `since`. When the viewer's
+      // access moved after it, the device must drop what it shows at once. Read
+      // before the transfer starts, so nothing here can strand a running transfer;
+      // a failed read answers as moved (FeedServing.accessMovedAfter).
+      const accessMoved =
+        since !== undefined &&
+        since.feedId === feedId &&
+        since.epoch === epoch &&
+        (await deps.serving.accessMovedAfter(principal, since.seq))
+      if (signal.aborted) throw new SyncWorkerError('cancelled')
       const transfer = worker.bootstrap(
         {
           transferId,
@@ -127,7 +179,7 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
           feedId,
           epoch,
           encoding: coding,
-          workspaceId: workspaceBoundToRequest(c),
+          workspaceId: deps.workspaceOf(c.req.raw),
           ...(clientType.value && { clientType: clientType.value }),
           ...(view.value.length > 0 && { view: view.value }),
         },
@@ -150,7 +202,11 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
       await transfer.meta // Worker acknowledgement precedes HTTP 200.
       const headers = syncResponseHeaders(coding)
       headers.set('Podium-Transfer-Id', transferId)
-      return new Response(observeSyncTransfer(transfer.body, metrics, () => {}), { headers })
+      if (accessMoved) headers.set(SYNC_ACCESS_MOVED_HEADER, '1')
+      return new Response(
+        observeSyncTransfer(transfer.body, metrics, () => {}),
+        { headers },
+      )
     } catch (error) {
       release()
       if (!completionOwnsLog) {
@@ -175,17 +231,35 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
     if (active >= 4) return syncRefusal('admissionFull', 'delta capacity exhausted')
     active++
     let released = false
-    const release = () => { if (!released) { released = true; active-- } }
+    const release = () => {
+      if (!released) {
+        released = true
+        active--
+      }
+    }
     const transferId = randomUUID()
     const metrics: SyncTransferMetrics = {
-      transferId, principal: String(principalRoutingId(principal)), coding, startedAt: performance.now(),
-      captureMs: 0, bytesIn: 0, bytesOut: 0, rows: 0, records: 0, outcome: 'running',
+      transferId,
+      principal: String(principalRoutingId(principal)),
+      coding,
+      startedAt: performance.now(),
+      mode: 'delta',
+      ...syncRecoveryContext(c.req.raw),
+      captureMs: 0,
+      bytesIn: 0,
+      bytesOut: 0,
+      rows: 0,
+      records: 0,
+      outcome: 'running',
     }
     let completionOwnsLog = false
     try {
       const { feedId, epoch } = await deps.serving.identity()
       if (query.data.feedId !== feedId || query.data.epoch !== epoch) {
         release()
+        metrics.outcome = 'bootstrap-required'
+        metrics.recoveryReason = 'feed-identity'
+        logSyncTransfer(metrics)
         return syncRefusal('bootstrapRequired', 'feed-identity-mismatch')
       }
       const worker = deps.worker?.()
@@ -198,7 +272,7 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
           feedId,
           epoch,
           encoding: coding,
-          workspaceId: workspaceBoundToRequest(c),
+          workspaceId: deps.workspaceOf(c.req.raw),
           from: query.data.from,
           to: query.data.to,
           pageRows: deps.pageRows ?? 500,
@@ -215,22 +289,40 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
           metrics.captureMs = captured.phases.capture?.ms ?? 0
         }
         metrics.outcome = reason ?? captured?.outcome ?? 'complete'
+        if (SyncBootstrapRequiredReason.safeParse(reason).success)
+          metrics.recoveryReason = syncRecoveryReason(reason)
         release()
         logSyncTransfer(metrics)
       })
       await transfer.meta
       const headers = syncResponseHeaders(coding)
       headers.set('Podium-Transfer-Id', transferId)
-      return new Response(observeSyncTransfer(transfer.body, metrics, () => {}), { headers })
+      return new Response(
+        observeSyncTransfer(transfer.body, metrics, () => {}),
+        { headers },
+      )
     } catch (error) {
       release()
       if (!completionOwnsLog) {
         metrics.outcome = error instanceof SyncWorkerError ? error.reason : 'admission-failed'
+        if (
+          error instanceof SyncWorkerError &&
+          SyncBootstrapRequiredReason.safeParse(error.reason).success
+        )
+          metrics.recoveryReason = syncRecoveryReason(error.reason)
         logSyncTransfer(metrics)
       }
       if (error instanceof SyncWorkerError) {
         const refusal = SyncBootstrapRequiredReason.safeParse(error.reason)
-        return refusal.success ? syncRefusal('bootstrapRequired', refusal.data) : syncRefusal('admissionFull', error.reason)
+        if (!refusal.success) return syncRefusal('admissionFull', error.reason)
+        // POD-7552: the rows that show an access move in the gap are pruned.
+        // When the viewer's access moved after the cursor, the reload is a rescope.
+        if (
+          refusal.data === 'compacted-or-unknown' &&
+          (await deps.serving.accessMovedAfter(principal, query.data.from))
+        )
+          return syncRefusal('bootstrapRequired', 'rescope')
+        return syncRefusal('bootstrapRequired', refusal.data)
       }
       throw error
     }
@@ -252,10 +344,32 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
     if (!instances.ok) return c.json({ error: instances.error }, 400)
     const coding = negotiateContentCoding(c.req.raw.headers.get('accept-encoding'))
     if (coding === 'not-acceptable') return c.body(null, 406)
+    // POD-7609: rows a device held from before the viewer's access moved may
+    // no longer be what it may see; such an answer sends every member.
+    const heldSince = Math.min(
+      ...instances.value.flatMap((instance) =>
+        instance.rowsHeld === undefined ? [] : [instance.rowsHeld.seq],
+      ),
+    )
+    if (Number.isFinite(heldSince) && (await deps.serving.accessMovedAfter(principal, heldSince)))
+      instances.value = instances.value.map(({ rowsHeld: _held, ...instance }) => instance)
     const transferId = randomUUID()
     const metrics: SyncTransferMetrics = {
-      transferId, principal: String(principalRoutingId(principal)), coding, startedAt: performance.now(),
-      captureMs: 0, bytesIn: 0, bytesOut: 0, rows: 0, records: 0, outcome: 'running',
+      transferId,
+      principal: String(principalRoutingId(principal)),
+      coding,
+      startedAt: performance.now(),
+      mode: 'partial-reload',
+      ...syncRecoveryContext(c.req.raw),
+      captureMs: 0,
+      bytesIn: 0,
+      bytesOut: 0,
+      rows: 0,
+      records: 0,
+      outcome: 'running',
+      instances: instances.value.length,
+      keys: instances.value.reduce((sum, instance) => sum + (instance.keys?.length ?? 0), 0),
+      collections: collectionSummary(instances.value),
     }
     let completionOwnsLog = false
     try {
@@ -272,7 +386,7 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
           encoding: coding,
           // The workspace the request is bound to, never one the body names
           // (POD-7118): the worker's reads are all that workspace's.
-          workspaceId: workspaceBoundToRequest(c),
+          workspaceId: deps.workspaceOf(c.req.raw),
           instances: instances.value,
           ...(clientType.value && { clientType: clientType.value }),
         },
@@ -292,7 +406,10 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
       await transfer.meta
       const headers = syncResponseHeaders(coding)
       headers.set('Podium-Transfer-Id', transferId)
-      return new Response(observeSyncTransfer(transfer.body, metrics, () => {}), { headers })
+      return new Response(
+        observeSyncTransfer(transfer.body, metrics, () => {}),
+        { headers },
+      )
     } catch (error) {
       if (!completionOwnsLog) {
         metrics.outcome = error instanceof SyncWorkerError ? error.reason : 'admission-failed'

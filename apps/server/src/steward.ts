@@ -10,13 +10,14 @@ import type {
 import { asIssueId, asSessionId, spawnedByParentSessionId } from '@podium/model'
 import type { PodiumSettings } from '@podium/runtime'
 import type { LedgerWriter } from '@podium/sync'
-import { type SystemCommandPrincipal, systemPrincipal } from './command-principal'
+import type { SystemCommandPrincipal } from './command-principal'
 import { preferIssueCoordinator, sessionsForIssue } from './issue-util'
 import { derivedMessageId } from './message-ids'
 import type { IssueService } from './modules/issues/service'
 import type { MessageDeliveryService } from './modules/messages/service'
 import type { SessionFacts } from './modules/sessions/facts'
 import type { MessageLifecycle, SessionStore, Subscription } from './store'
+import { withReadBatch } from './store/executor/read-batch'
 import { NotificationArbiter } from './store/notification-facts'
 
 const log = createLogger('server:steward')
@@ -370,7 +371,9 @@ export function subscriptionEventKinds(e: StewardEvent): string[] {
  *  mutations run in-process as author 'steward' today, and a capability-gated
  *  caller can replace the same surface later without touching the registry. */
 export interface StewardDeps {
-  principal?: SystemCommandPrincipal
+  /** The steward's own principal, bound to the workspace it watches (POD-7483):
+   *  there is no workspace-less default. */
+  principal: SystemCommandPrincipal
   store: Pick<
     SessionStore['events'],
     | 'listEventsSince'
@@ -503,7 +506,7 @@ export class StewardService {
 
   constructor(private readonly deps: StewardDeps) {
     this.arbiter = new NotificationArbiter(deps.facts, () => this.now())
-    this.principal = deps.principal ?? systemPrincipal('steward')
+    this.principal = deps.principal
   }
 
   private now(): string {
@@ -1127,9 +1130,9 @@ export class StewardService {
       const already = (await this.deps.issues.reports.comments(dependent.id)).some(
         (c) => c.author === 'steward' && c.body.includes(marker),
       )
-      const closed = await this.deps.issues.reports.getBySeq(
-        e.repoPath ?? dependent.repoPath,
-        closedSeq,
+      const closed = await withReadBatch(
+        async () =>
+          await this.deps.issues.reports.getBySeq(e.repoPath ?? dependent.repoPath, closedSeq),
       )
       if (!already) {
         const note = completionNote(
@@ -1319,7 +1322,10 @@ export class StewardService {
         (c) => c.author === 'steward' && c.body.includes(marker),
       )
       if (already) continue
-      const child = await this.deps.issues.reports.getBySeq(e.repoPath ?? parent.repoPath, childSeq)
+      const child = await withReadBatch(
+        async () =>
+          await this.deps.issues.reports.getBySeq(e.repoPath ?? parent.repoPath, childSeq),
+      )
       // Empty excerpt (no note / question) → bare marker, no trailing space.
       // The marker keeps its colon so replay dedup still matches.
       const excerpt = sub.excerpt(
@@ -1343,12 +1349,19 @@ export class StewardService {
     // Same target filter as unblock: no resurrect, no shells.
     if (lastChildSeq == null) return
     // Full wire is intentional: the nudge reports derived child completion counts.
-    const fresh = await this.deps.issues.reports.get(parentId)
+    const [fresh, lastChild] = await withReadBatch(
+      // Keep report dependencies in their original order. Each report batches
+      // its own independent joins, without coalescing across I/O-timed waves.
+      async () =>
+        [
+          await this.deps.issues.reports.get(parentId),
+          await this.deps.issues.reports.getBySeq(parent.repoPath, lastChildSeq),
+        ] as const,
+    )
     const total = fresh?.childCount ?? 0
     const remaining = Math.max(0, total - (fresh?.childDoneCount ?? 0))
     // Resolved once for the already-communicated check below — the child whose
     // transition drove this coalesced nudge.
-    const lastChild = await this.deps.issues.reports.getBySeq(parent.repoPath, lastChildSeq)
     const candidates = sessionsForIssue(
       parent.worktreePath,
       this.deps.runningSessionFacts(),

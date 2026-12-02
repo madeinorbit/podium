@@ -838,12 +838,20 @@ export function createClaudeSdkRuntime(
           : failure.retryable
             ? ('retryable' as const)
             : ('fatal' as const)
-      const change: AgentStateEvent = {
-        kind: 'turn_failed',
-        errorClass: failure.errorClass,
-        retryable: failure.retryable,
-        ...(detail ? { detail } : {}),
-      }
+      // AN OPERATOR STOP IS NOT A FAILED TURN, even when the SDK ends it by
+      // throwing. Folded as `turn_failed` it left the session `errored`, which
+      // the delivery queue never types into: every later message, a continue
+      // included, failed as "agent not accepting input". The turn event below
+      // still says how the turn ended; the state says the agent is at rest,
+      // the same fold grok-acp and opencode make for an interrupted failure.
+      const change: AgentStateEvent = interrupted
+        ? { kind: 'turn_completed', verdict: { kind: 'interrupted' } }
+        : {
+            kind: 'turn_failed',
+            errorClass: failure.errorClass,
+            retryable: failure.retryable,
+            ...(detail ? { detail } : {}),
+          }
       // Causal fold before the turn-close event: the durable gate rejects any
       // non-process event once the epoch is closed, so the error class has to
       // land on state (and the transcript) first.
@@ -1404,6 +1412,25 @@ export function createClaudeSdkRuntime(
         assertCurrent()
         await interruptTurn(core)
       },
+      /**
+       * `/compact` as a user line (POD-7657), the CLI's own compaction command.
+       * Measured on claude 2.1.3xx in stream-json: the line is echoed with its
+       * uuid (the ack this family's delivery waits for), then a compact
+       * boundary and a turn-less result. It rides the ordinary delivery, so the
+       * turn opens and closes like any other. Never under an open turn.
+       */
+      async compact(): Promise<Refusal | { ok: true }> {
+        assertCurrent()
+        if (!core.alive) return refuse('not_running')
+        if (busy(core) || core.queue.length > 0) return refuse('busy')
+        if (core.interactions.size > 0) return refuse('needs_user')
+        const receipt = await deliver(
+          core,
+          { text: '/compact' },
+          { origin: 'human', delivery: 'when-ready' },
+        )
+        return receipt.outcome === 'refused' ? receipt.refusal : { ok: true }
+      },
       async answer(interactionId, answer, options): Promise<InteractionAnswerOutcome> {
         assertCurrent()
         if (core.answered.has(interactionId)) return { ok: false, reason: 'already-answered' }
@@ -1578,6 +1605,10 @@ export function createClaudeSdkRuntime(
       undefined,
       () => core.alive,
       slots.deliveryJournal?.(core.sessionId),
+      undefined,
+      // A failed turn leaves the program at rest: the next row opens a new
+      // turn over the protocol (POD-7624).
+      true,
     )
     const send = queued.send.bind(queued)
     queued.send = (input, options) =>

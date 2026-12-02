@@ -12,6 +12,8 @@
 import {
   type AgentKind,
   type AgentRuntimeState,
+  asMachineId,
+  asSessionId,
   asUserId,
   type CredentialId,
   firstAdminMemberId,
@@ -21,18 +23,20 @@ import {
 import {
   CAP_CONVERSATION_PREPARE,
   CAP_HARNESS_HOMES,
+  CAP_HARNESS_HOMES_OPENCODE,
   CAP_SESSION_ACCESS,
   homeIdFor,
 } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
-import { resolvePrincipal } from './command-principal'
 import { ACCESS_REFUSAL_MESSAGES } from './modules/credentials/access'
 import { sealCredentialSecret } from './modules/credentials/vault'
+import { placeConversation } from './modules/sessions/switch-credential'
 import { SessionRegistry } from './relay'
 import { appRouter } from './router'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
-import { OPERATOR } from './test-support/capabilities'
+import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 
@@ -189,7 +193,9 @@ async function fixture(
         repos: {} as never,
         superagent: {} as never,
         capability: OPERATOR,
-        principal: resolvePrincipal(OPERATOR, { parentSessionOf: () => undefined }),
+        principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
+          parentSessionOf: () => undefined,
+        }),
       }),
     key: async (type, label) => {
       const record = await store.credentials.insert({ ownerUserId: admin, label, type })
@@ -628,5 +634,42 @@ describe('acceptance 9: the switch event', () => {
     expect(JSON.stringify(events[0])).toContain(`from ${a} to ${b}`)
     expect(JSON.stringify(events)).not.toContain(FAKE_KEY)
     void asUserId
+  })
+})
+
+describe('moving an OpenCode conversation (POD-7511)', () => {
+  const session = {
+    sessionId: asSessionId('s-opencode'),
+    agentKind: 'opencode' as const,
+    machineId: asMachineId('m-opencode'),
+    cwd: '/work',
+    resume: { kind: 'opencode-session' as const, value: 'ses_1' },
+  }
+  const port = (caps: string[]) => {
+    const asked: unknown[] = []
+    return {
+      asked,
+      daemonSupports: (_machine: unknown, cap: string) => caps.includes(cap),
+      conversationPrepare: async (input: unknown) => {
+        asked.push(input)
+        return { ok: true, placed: 'in-place' as const }
+      },
+    }
+  }
+
+  it('never asks a daemon that keeps no OpenCode homes', async () => {
+    const older = port([CAP_HARNESS_HOMES, CAP_CONVERSATION_PREPARE])
+    expect(
+      await placeConversation(older, session, { credentialId: null, homeId: 'default' }),
+    ).toEqual({ kind: 'skipped' })
+    expect(older.asked).toEqual([])
+  })
+
+  it('asks a daemon that offers OpenCode homes', async () => {
+    const current = port([CAP_HARNESS_HOMES, CAP_HARNESS_HOMES_OPENCODE, CAP_CONVERSATION_PREPARE])
+    expect(
+      await placeConversation(current, session, { credentialId: null, homeId: 'default' }),
+    ).toEqual({ kind: 'placed', placed: 'in-place', droppedReasoning: false })
+    expect(current.asked).toHaveLength(1)
   })
 })

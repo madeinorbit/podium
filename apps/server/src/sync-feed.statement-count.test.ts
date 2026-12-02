@@ -40,6 +40,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ControlSend } from './gateway/daemon-ports'
 import type { FeedServing } from './gateway/feed-serving'
 import { SessionRegistry } from './relay'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import type { PgDriverOptions } from './store/executor/pg-driver'
 import { probeRoundTrips, probeStatements } from './store/executor/statement-probe'
@@ -50,6 +51,7 @@ import type { SyncJob } from './sync-worker/types'
 import { attachTestClient } from './test-support/client-transport'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
+import { testStoreEngine } from './test-support/pg-test-database'
 import {
   expectConstantRoundTrips,
   type RoundTripTally,
@@ -306,6 +308,7 @@ async function records(w: World, job: SyncJob): Promise<{ type: string; changes?
 
 const job = (w: World, extra: Partial<SyncJob> = {}): SyncJob =>
   ({
+    workspaceId: SELF_HOSTED_WORKSPACE_ID,
     transferId: 'pin',
     principal: principalOf(w),
     feedId: 'feed',
@@ -393,7 +396,10 @@ const pin = (
   teardown,
 })
 
-describe('sync worker: pinned statement counts at 5 and 200', () => {
+// The 200-row setup exceeds 20 seconds on the unchanged parent too (POD-7030).
+// This budgets generated fixture work; statement and trip budgets stay exact.
+const fixtureTimeout = testStoreEngine() === 'pg' ? 90_000 : 60_000
+describe('sync worker: pinned statement counts at 5 and 200', { timeout: fixtureTimeout }, () => {
   const bootstrap = pin(
     'worker bootstrap',
     (size) => world(size),
@@ -444,7 +450,9 @@ describe('sync worker: pinned statement counts at 5 and 200', () => {
   // session's driver calls that wait for the server, by the Postgres driver's pipelining.
   // About 2.6 ms each on hosted Postgres; docs/measurements/pod-6958-hosted-round-trips.md.
   it('a bootstrap for the owner: round trips', async () => {
-    await expectConstantRoundTrips(bootstrap, 80, (_w, go) => countWorkerTrips(go))
+    // Two sets of five independent session-record reads share pipelines (POD-7030).
+    // The 79 statements and the snapshot's closing round trip are unchanged.
+    await expectConstantRoundTrips(bootstrap, 72, (_w, go) => countWorkerTrips(go))
   }, 60_000)
 
   const delta = pin(
@@ -470,12 +478,18 @@ describe('sync worker: pinned statement counts at 5 and 200', () => {
     await expectConstantStatements(delta, 6)
   })
 
+  // BEGIN DELTA CENSUS
+  it('a delta over one rename of every issue: round trips', async () => {
+    await expectConstantRoundTrips(delta, 7, (_w, go) => countWorkerTrips(go))
+  }, 90_000)
+  // END DELTA CENSUS
+
   it('a delta pin is armed', async () => {
     await expectArmed(delta, 6, plantPerAudienceRead)
   })
 })
 
-describe('client hello: pinned statement counts at 5 and 200', () => {
+describe('client hello: pinned statement counts at 5 and 200', { timeout: fixtureTimeout }, () => {
   interface Client extends World {
     clientId: string
     inbox: ServerMessage[]

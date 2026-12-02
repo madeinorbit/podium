@@ -1,8 +1,9 @@
 /** Demo/test scaffolding only. Live mobile reads never adapt a legacy row. */
-import type { IssueViewModel, Replica } from '@podium/client-core/replica'
+import type { IssueViewModel, IssueWithBodies, Replica } from '@podium/client-core/replica'
+import { LOADING } from '@podium/client-graph/loading'
 import {
-  asRepoId,
   asIssuePanelItemId,
+  asRepoId,
   type IssueDepProjection,
   type IssueGitStateProjection,
   IssueProjection,
@@ -13,10 +14,12 @@ import {
   type UserId,
 } from '@podium/model'
 
+type IssueFixture = IssueViewModel & Partial<Pick<IssueWithBodies, 'description'>>
+
 /** Seed all normalized homes alongside the support-window legacy fixtures. */
 export function seedIssueFixtures(
   replica: Replica,
-  issues: readonly IssueViewModel[],
+  issues: readonly IssueFixture[],
   userId: UserId,
 ): void {
   let panelId = 0
@@ -31,6 +34,16 @@ export function seedIssueFixtures(
   const repos = new Map<string, RepoProjection>()
   const deps: IssueDepProjection[] = []
   for (const issue of issues) {
+    const panel = issue.panel
+    const activityNotes = issue.activityNotes
+    const notesUpdatedAt = issue.notesUpdatedAt
+    if (
+      panel === LOADING ||
+      activityNotes === LOADING ||
+      notesUpdatedAt === LOADING ||
+      issue.description === LOADING
+    )
+      throw new Error('Issue fixtures must supply loaded bodies')
     const source = issue as unknown as Record<string, unknown>
     const row: Record<string, unknown> = {}
     for (const key of Object.keys(IssueProjection.shape)) {
@@ -41,18 +54,30 @@ export function seedIssueFixtures(
     row.repoId = repoId
     // A fixture paints its bodies on the row; a painted text wins over the
     // issueBrief / issueDescription records (POD-6921).
-    row.description = { value: (issue as { description?: string }).description ?? '' }
+    row.description = { value: issue.description ?? '' }
     row.intentOrigin = issue.intentOrigin
     row.isDraftVessel = issue.isDraftVessel
     delete row.panel
     delete row.activityNotes
     delete row.notesUpdatedAt
     projections.push(row as unknown as IssueProjection)
-    const identity = (position: number) => ({ id: asIssuePanelItemId(`00000000-0000-4000-8000-${String(++panelId).padStart(12, '0')}`), issueId: issue.id, position })
-    for (const [position, value] of (issue.panel?.todos ?? []).entries()) todos.push({ ...value, ...identity(position) })
-    for (const [position, value] of (issue.panel?.artifacts ?? []).entries()) artifacts.push({ ...value, ...identity(position) })
-    for (const [position, value] of (issue.panel?.deferred ?? []).entries()) deferred.push({ ...value, ...identity(position) })
-    if (issue.activityNotes) states.push({ id: issue.id, text: issue.activityNotes, updatedAt: issue.notesUpdatedAt ?? issue.updatedAt })
+    const identity = (position: number) => ({
+      id: asIssuePanelItemId(`00000000-0000-4000-8000-${String(++panelId).padStart(12, '0')}`),
+      issueId: issue.id,
+      position,
+    })
+    for (const [position, value] of (panel?.todos ?? []).entries())
+      todos.push({ ...value, ...identity(position) })
+    for (const [position, value] of (panel?.artifacts ?? []).entries())
+      artifacts.push({ ...value, ...identity(position) })
+    for (const [position, value] of (panel?.deferred ?? []).entries())
+      deferred.push({ ...value, ...identity(position) })
+    if (activityNotes)
+      states.push({
+        id: issue.id,
+        text: activityNotes,
+        updatedAt: notesUpdatedAt ?? issue.updatedAt,
+      })
     markers.push({
       userId,
       entityId: issue.id,

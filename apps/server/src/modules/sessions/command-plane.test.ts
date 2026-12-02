@@ -32,6 +32,7 @@ import {
 } from '../../command-principal'
 import type { MachineOwnershipIndex, MachineOwnershipRow } from '../../machine-access'
 import { ownershipSnapshotFromMachines } from '../../machine-access'
+import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { seedLegacyKeyCredential } from '../../test-support/legacy-key-credential'
 import { DurableIssueAccessIndex } from '../issues/access-index'
@@ -63,13 +64,20 @@ const GHOST = '00000000-0000-4000-8000-000000000000'
 
 const human = (id: UserId, role: 'admin' | 'worker' = 'worker'): CommandPrincipal => ({
   kind: 'user',
+  workspaceId: SELF_HOSTED_WORKSPACE_ID,
   user: id,
   // Worker by default, mirroring machine-access.test.ts: POD-3960 gives admins
   // universal `see`, so an admin principal can never be told "unknown machine"
   // and the D20 invisible-identical-to-nonexistent pin below would be
   // unstatable. Scope stays `all` — the operator channel the router resolves —
   // and the human halves are stamped as `userCommandPrincipal` stamps them.
-  capability: { role, scope: { kind: 'all' }, actorUser: id, onBehalfOf: id },
+  capability: {
+    workspaceId: SELF_HOSTED_WORKSPACE_ID,
+    role,
+    scope: { kind: 'all' },
+    actorUser: id,
+    onBehalfOf: id,
+  },
 })
 
 const agentFor = (
@@ -78,11 +86,17 @@ const agentFor = (
   chain: SessionId[] = [],
 ): AgentCommandPrincipal => ({
   kind: 'agent',
+  workspaceId: SELF_HOSTED_WORKSPACE_ID,
   agentSessionId: asSessionId(sessionId),
   onBehalfOf,
   // Worker, as above: the delegation tests pin the `absent` answer after the
   // human's grant is revoked, which an admin-human agent could never produce.
-  capability: { role: 'worker', scope: { kind: 'all' }, actorSessionId: asSessionId(sessionId) },
+  capability: {
+    workspaceId: SELF_HOSTED_WORKSPACE_ID,
+    role: 'worker',
+    scope: { kind: 'all' },
+    actorSessionId: asSessionId(sessionId),
+  },
   chain,
 })
 
@@ -167,7 +181,7 @@ async function ctxFor(
       modules.messageGate.dispatch(
         'capability' in principal
           ? principal.capability
-          : { role: 'admin', scope: { kind: 'all' } },
+          : { workspaceId: SELF_HOSTED_WORKSPACE_ID, role: 'admin', scope: { kind: 'all' } },
         undefined,
         'send',
         input,
@@ -1418,7 +1432,13 @@ describe('attribution and ownership come from the principal', () => {
     })
     // POD-1516: the job NAME survives the crossing. It used to be dropped here,
     // which made every system-spawned session attributable to "some job".
-    expect(bindingPrincipalFor({ kind: 'system', job: 'steward' })).toEqual({
+    expect(
+      bindingPrincipalFor({
+        kind: 'system',
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
+        job: 'steward',
+      }),
+    ).toEqual({
       kind: 'system',
       job: 'steward',
     })

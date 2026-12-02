@@ -1,6 +1,7 @@
 import type { ServerReadiness } from '@podium/model'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type ReadinessDisplayState, ReadinessScreen } from '../components/ReadinessScreen'
+import { startupTiming } from '../lib/startup-timing'
 import { demoEnabled } from './demoData'
 import { heldOfflineStatus } from './held-offline'
 import { LaunchReadyView } from './launch-ready'
@@ -55,6 +56,7 @@ export function ReadinessGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (demo) return
     if (serverProfile?.activation === 'offline-cache') {
+      startupTiming.mark('server.readiness.offline-cache')
       // Readiness is server-owned and cannot be inferred offline. A profile
       // admitted by ServerProfileGate is allowed only to read its already-bound
       // local replica, so do not turn missing diagnostics into a false block.
@@ -64,21 +66,25 @@ export function ReadinessGate({ children }: { children: ReactNode }) {
     let alive = true
     setState('checking')
     setAcceptedDegraded(false)
-    fetchServerReadiness(config.httpOrigin).then(
-      (readiness) => {
-        if (alive) setState(readiness)
-      },
-      async (cause: unknown) => {
-        // No answer at all (no network, a timeout): open what this device
-        // holds. The profile is read at failure time, not a dependency: a new
-        // profile write must not re-ask the server.
-        const held =
-          cause instanceof ReadinessAnswerError
-            ? undefined
-            : await heldOfflineStatus(profileRef.current)
-        if (alive) setState(held ? 'offline' : 'unreachable')
-      },
-    )
+    startupTiming
+      .measure('server.readiness', () => fetchServerReadiness(config.httpOrigin))
+      .then(
+        (readiness) => {
+          startupTiming.mark(`server.readiness.${readiness.state}`)
+          if (alive) setState(readiness)
+        },
+        async (cause: unknown) => {
+          // No answer at all (no network, a timeout): open what this device
+          // holds. The profile is read at failure time, not a dependency: a new
+          // profile write must not re-ask the server.
+          const held =
+            cause instanceof ReadinessAnswerError
+              ? undefined
+              : await heldOfflineStatus(profileRef.current)
+          startupTiming.mark(held ? 'server.readiness.cached' : 'server.readiness.unreachable')
+          if (alive) setState(held ? 'offline' : 'unreachable')
+        },
+      )
     return () => {
       alive = false
     }
@@ -182,7 +188,7 @@ export function ReadinessGate({ children }: { children: ReactNode }) {
   else if (state.state === 'ready') return <>{children}</>
   else displayState = state.state
   return (
-    <LaunchReadyView>
+    <LaunchReadyView screen="server-unavailable">
       <ReadinessScreen
         state={displayState}
         onRetry={retry}

@@ -27,6 +27,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { fakeProvider } from '../../test-support/fake-provider'
+import type { AccessRefusal } from './access'
 import { CREDENTIAL_COMMANDS_TRPC, type CredentialsState } from './commands'
 import {
   attentionNoticeKey,
@@ -38,6 +39,7 @@ import {
   expiringNoticeKey,
   httpStatusOf,
   type SessionStanding,
+  TURN_STOP_CEILING_MS,
 } from './health'
 import { Placements } from './placements'
 import { withSecret } from './vault'
@@ -77,9 +79,33 @@ function fakeSessions(on: Record<string, SessionId[]> = {}) {
   const standing = new Map<SessionId, SessionStanding>()
   const restarted: SessionId[] = []
   const stopped: SessionId[] = []
-  const flagged: { sessionId: SessionId; label: string }[] = []
+  const flagged: { sessionId: SessionId; label: string; refusal: AccessRefusal }[] = []
+  /** The `stops` each credential flag said, in order (POD-7594, review F7). */
+  const flagModes: { sessionId: SessionId; stops: 'now' | 'at-turn-end' }[] = []
+  const ownerFlags: {
+    sessionId: SessionId
+    change: 'removed' | 'disabled'
+    stops: 'now' | 'at-turn-end'
+  }[] = []
+  const unflagged: SessionId[] = []
+  const unflaggedOwners: UserId[] = []
+  const released: SessionId[] = []
+  /** What judging each session again answers; absent: still allowed. */
+  const access = new Map<SessionId, AccessRefusal>()
+  const judged: SessionId[] = []
+  /** The running sessions on a credential, for a member who left (POD-7594). */
+  const running: {
+    sessionId: SessionId
+    ownerUserId: UserId
+    credentialId: CredentialId | null
+  }[] = []
+  const credentialOf = (id: SessionId): CredentialId =>
+    (running.find((r) => r.sessionId === id)?.credentialId ??
+      (Object.entries(on).find(([, ids]) => ids.includes(id))?.[0] as CredentialId | undefined) ??
+      asCredentialId('cred_unknown')) as CredentialId
   const port: CredentialSessionPort = {
     liveSessionIds: async (id) => on[id] ?? [],
+    runningSessions: () => running,
     standing: async (id) => standing.get(id) ?? 'not-running',
     restartWithResume: async (id) => {
       if (standing.get(id) === 'in-turn') return { ok: false, reason: 'agent is working' }
@@ -90,11 +116,67 @@ function fakeSessions(on: Record<string, SessionId[]> = {}) {
       stopped.push(id)
       standing.set(id, 'not-running')
     },
-    flagRemoved: async (sessionId, credential) => {
-      flagged.push({ sessionId, label: credential.label })
+    flagWithdrawn: async (sessionId, credential, refusal, stops) => {
+      flagged.push({ sessionId, label: credential.label, refusal })
+      flagModes.push({ sessionId, stops })
+    },
+    flagOwnerLeft: async (sessionId, change, stops) => {
+      ownerFlags.push({ sessionId, change, stops })
+    },
+    unflagWithdrawn: async (sessionId) => {
+      unflagged.push(sessionId)
+    },
+    unflagOwnerLeft: async (memberId) => {
+      unflaggedOwners.push(memberId)
+    },
+    inputReleased: (sessionId) => {
+      released.push(sessionId)
+    },
+    accessOf: async (id) => {
+      judged.push(id)
+      const refusal = access.get(id)
+      return refusal ? { ok: false, refusal, credentialId: credentialOf(id) } : { ok: true }
     },
   }
-  return { port, standing, restarted, stopped, flagged, on }
+  return {
+    port,
+    standing,
+    restarted,
+    stopped,
+    flagged,
+    flagModes,
+    ownerFlags,
+    unflagged,
+    unflaggedOwners,
+    released,
+    on,
+    access,
+    judged,
+    running,
+  }
+}
+
+/** Timers the test fires by hand (the stop ceiling, POD-7594). */
+function manualTimers() {
+  const armed: { ms: number; run: () => void; cancelled: boolean }[] = []
+  return {
+    armed,
+    schedule: (ms: number, run: () => void) => {
+      const timer = { ms, run, cancelled: false }
+      armed.push(timer)
+      return {
+        cancel: () => {
+          timer.cancelled = true
+        },
+      }
+    },
+    /** Fire every live timer, then let what it started settle. */
+    fire: async () => {
+      for (const timer of armed.splice(0)) if (!timer.cancelled) timer.run()
+      for (let i = 0; i < 10; i++) await Promise.resolve()
+    },
+    live: () => armed.filter((t) => !t.cancelled),
+  }
 }
 
 const dirs: string[] = []
@@ -132,12 +214,14 @@ async function setup(opts: { now?: number } = {}) {
   const provider = fakeProvider({ reject: [BAD], limit: [BUSY], reason: PROVIDER_REASON })
   const notices = recordingNotices()
   const sessions = fakeSessions()
+  const timers = manualTimers()
   const health = new CredentialHealth({
     store,
     notices: notices.port,
     sessions: sessions.port,
     fetch: provider.fetch,
     now: () => now,
+    schedule: timers.schedule,
   })
   const state = (callerUserId: UserId = OWNER): CredentialsState => ({
     store,
@@ -159,6 +243,7 @@ async function setup(opts: { now?: number } = {}) {
     provider,
     notices,
     sessions,
+    timers,
     state,
     handlers,
     add,
@@ -439,9 +524,9 @@ describe('restartAtTurnBoundary: one session, before its token runs out (epic Ta
     const f = await setup()
     const { credentialId } = await f.add(GOOD)
     const busy = asSessionId('ses_plan_removed')
-    f.sessions.on[credentialId] = [busy]
     f.sessions.standing.set(busy, 'in-turn')
-    await f.health.removeEverywhere(credentialId, OWNER)
+    // A machine withdrawn: the stop waits for the turn boundary (POD-7591).
+    await f.health.accessWithdrawn(busy, credentialId, 'machine-not-allowed')
     await f.health.restartAtTurnBoundary(busy)
     expect(f.health.waitingFor(busy)).toBe('stop')
   })
@@ -457,7 +542,9 @@ describe('restartAtTurnBoundary: one session, before its token runs out (epic Ta
 })
 
 describe('acceptance 6: removal with running sessions (review focus 2)', () => {
-  it('both sessions are flagged and stop at their next turn boundary; nothing crashes', async () => {
+  // POD-7591 (coordinator decision): removal cuts the running turn; before, the
+  // stop waited for the turn boundary.
+  it('both sessions are flagged and stop at once, a running turn cut; nothing crashes', async () => {
     const f = await setup()
     const { credentialId } = await f.add(GOOD)
     const idle = asSessionId('ses_remove_idle')
@@ -467,14 +554,12 @@ describe('acceptance 6: removal with running sessions (review focus 2)', () => {
     f.sessions.standing.set(busy, 'in-turn')
     await f.handlers.remove.handler(f.state(), { credentialId })
     expect(f.sessions.flagged).toEqual([
-      { sessionId: idle, label: 'Work key' },
-      { sessionId: busy, label: 'Work key' },
+      { sessionId: idle, label: 'Work key', refusal: 'revoked' },
+      { sessionId: busy, label: 'Work key', refusal: 'revoked' },
     ])
-    expect(f.sessions.stopped).toEqual([idle])
-    expect(f.health.waitingFor(busy)).toBe('stop')
-    f.sessions.standing.set(busy, 'between-turns')
-    await f.health.onTurnBoundary(busy, credentialId)
     expect(f.sessions.stopped).toEqual([idle, busy])
+    expect(f.health.waitingFor(busy)).toBeUndefined()
+    expect(f.health.holdsInput(busy, credentialId)).toBe(false)
     expect((await f.store.credentials.get(credentialId))?.status).toBe('revoked')
     expect(await f.store.credentials.latestSecret(credentialId)).toBeNull()
   })
@@ -592,6 +677,607 @@ describe('acceptance 7: a placement on an offline machine', () => {
   })
 })
 
+// POD-7591: a running session whose right to its credential is withdrawn stops
+// at its next turn boundary, as on removal, and takes no input meanwhile.
+describe('a withdrawn credential stops the sessions that run on it', () => {
+  it('unshare re-judges each running session; a refused one is flagged and stopped at once', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    await f.handlers.share.handler(f.state(), {
+      credentialId,
+      grantee: { userId: OTHER },
+      verb: 'use',
+      acknowledgeDisclosure: true,
+    })
+    const idle = asSessionId('ses_withdraw_idle')
+    const busy = asSessionId('ses_withdraw_busy')
+    const owners = asSessionId('ses_withdraw_owner')
+    const parked = asSessionId('ses_withdraw_parked')
+    f.sessions.on[credentialId] = [idle, busy, owners, parked]
+    f.sessions.standing.set(idle, 'between-turns')
+    f.sessions.standing.set(busy, 'in-turn')
+    f.sessions.standing.set(owners, 'between-turns')
+    f.sessions.access.set(idle, 'not-yours')
+    f.sessions.access.set(busy, 'not-yours')
+    f.sessions.access.set(parked, 'not-yours')
+    await f.handlers.unshare.handler(f.state(), {
+      credentialId,
+      grantee: { userId: OTHER },
+      verb: 'use',
+    })
+    // A parked session holds no secret: it is not judged, its revival is.
+    expect(f.sessions.judged).toEqual([idle, busy, owners])
+    expect(f.sessions.flagged).toEqual([
+      { sessionId: idle, label: 'Work key', refusal: 'not-yours' },
+      { sessionId: busy, label: 'Work key', refusal: 'not-yours' },
+    ])
+    // The grant was taken back: the running turn is cut too.
+    expect(f.sessions.stopped).toEqual([idle, busy])
+    expect(f.health.holdsInput(idle, credentialId)).toBe(false)
+    expect(f.health.holdsInput(busy, credentialId)).toBe(false)
+    expect(f.health.holdsInput(owners, credentialId)).toBe(false)
+  })
+
+  it('disallowing a machine stops a session there at its turn boundary, its input held meanwhile', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    const machineId = asMachineId('machine:withdraw-desk')
+    const idle = asSessionId('ses_withdraw_there_idle')
+    const busy = asSessionId('ses_withdraw_there_busy')
+    f.sessions.on[credentialId] = [idle, busy]
+    f.sessions.standing.set(idle, 'between-turns')
+    f.sessions.standing.set(busy, 'in-turn')
+    f.sessions.access.set(idle, 'machine-not-allowed')
+    f.sessions.access.set(busy, 'machine-not-allowed')
+    await f.handlers.disallowMachine.handler(f.state(), { credentialId, machineId })
+    expect(f.sessions.flagged).toEqual([
+      { sessionId: idle, label: 'Work key', refusal: 'machine-not-allowed' },
+      { sessionId: busy, label: 'Work key', refusal: 'machine-not-allowed' },
+    ])
+    expect(f.sessions.stopped).toEqual([idle])
+    // The running turn finishes; no input reaches the session until it stops.
+    expect(f.health.holdsInput(busy, credentialId)).toBe(true)
+    expect(f.health.waitingFor(busy)).toBe('stop')
+    f.sessions.standing.set(busy, 'between-turns')
+    await f.health.onTurnBoundary(busy, credentialId)
+    expect(f.sessions.stopped).toEqual([idle, busy])
+    expect(f.health.holdsInput(busy, credentialId)).toBe(false)
+  })
+
+  it('a refused refresh stops only on a withdrawal; a delivery condition leaves the process', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    const withdrawn = asSessionId('ses_refresh_withdrawn')
+    const offline = asSessionId('ses_refresh_offline')
+    const attention = asSessionId('ses_refresh_attention')
+    const placed = asSessionId('ses_refresh_placed')
+    // Review F4: read from the machine's reported logins, so a delivery condition.
+    const notSignedIn = asSessionId('ses_refresh_not_signed_in')
+    for (const id of [withdrawn, placed, offline, attention, notSignedIn]) {
+      f.sessions.standing.set(id, 'in-turn')
+    }
+    await f.health.accessWithdrawn(withdrawn, credentialId, 'revoked')
+    await f.health.accessWithdrawn(placed, credentialId, 'machine-not-allowed')
+    await f.health.accessWithdrawn(offline, credentialId, 'machine-offline')
+    await f.health.accessWithdrawn(attention, credentialId, 'needs-attention')
+    await f.health.accessWithdrawn(notSignedIn, credentialId, 'not-on-this-machine')
+    expect(f.sessions.flagged).toEqual([
+      { sessionId: withdrawn, label: 'Work key', refusal: 'revoked' },
+      { sessionId: placed, label: 'Work key', refusal: 'machine-not-allowed' },
+    ])
+    expect(f.health.holdsInput(notSignedIn, credentialId)).toBe(false)
+    // Removed: stopped at once. A placement refusal waits for the turn's end.
+    expect(f.sessions.stopped).toEqual([withdrawn])
+    expect(f.health.waitingFor(placed)).toBe('stop')
+    expect(f.health.holdsInput(placed, credentialId)).toBe(true)
+    expect(f.health.waitingFor(offline)).toBeUndefined()
+    expect(f.health.holdsInput(attention, credentialId)).toBe(false)
+  })
+
+  it('a stop that fails keeps the input held and is tried again at the next turn boundary', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    const stuck = asSessionId('ses_withdraw_stuck')
+    f.sessions.standing.set(stuck, 'between-turns')
+    const stop = f.sessions.port.stop
+    f.sessions.port.stop = async () => {
+      throw new Error('daemon did not answer')
+    }
+    await f.health.accessWithdrawn(stuck, credentialId, 'not-yours')
+    expect(f.sessions.stopped).toEqual([])
+    expect(f.health.holdsInput(stuck, credentialId)).toBe(true)
+    expect(f.health.waitingFor(stuck)).toBe('stop')
+    f.sessions.port.stop = stop
+    await f.health.onTurnBoundary(stuck, credentialId)
+    expect(f.sessions.stopped).toEqual([stuck])
+    expect(f.health.holdsInput(stuck, credentialId)).toBe(false)
+  })
+
+  // Review F1: the stop parked the row and queued the kill, but the daemon did
+  // not confirm it. No turn boundary will come; nothing may wait for one.
+  it('a stop whose kill is not confirmed but parked the row leaves no hold and no stop behind', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    const { credentialId: other } = await f.add(RENEWED, 'anthropic.api-key', 'Other key')
+    const parked = asSessionId('ses_withdraw_unconfirmed')
+    f.sessions.standing.set(parked, 'between-turns')
+    f.sessions.port.stop = async () => {
+      f.sessions.standing.set(parked, 'not-running')
+      throw new Error('process retirement was not confirmed')
+    }
+    await f.health.accessWithdrawn(parked, credentialId, 'not-yours')
+    expect(f.health.holdsInput(parked, credentialId)).toBe(false)
+    expect(f.health.waitingFor(parked)).toBeUndefined()
+    // Switched to another key and woken: its first turn boundary stops nothing.
+    f.sessions.standing.set(parked, 'between-turns')
+    const before = f.sessions.flagged.length
+    await f.health.onTurnBoundary(parked, other)
+    expect(f.sessions.flagged).toHaveLength(before)
+    expect(f.health.holdsInput(parked, other)).toBe(false)
+  })
+
+  it('a stop waiting for one credential is dropped when the session moved to another', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    const { credentialId: other } = await f.add(RENEWED, 'anthropic.api-key', 'Other key')
+    const moved = asSessionId('ses_withdraw_moved')
+    f.sessions.standing.set(moved, 'in-turn')
+    await f.health.accessWithdrawn(moved, credentialId, 'machine-not-allowed')
+    expect(f.health.holdsInput(moved, credentialId)).toBe(true)
+    // The hold is the withdrawn credential's, never the session's next one.
+    expect(f.health.holdsInput(moved, other)).toBe(false)
+    f.sessions.standing.set(moved, 'between-turns')
+    await f.health.onTurnBoundary(moved, other)
+    expect(f.sessions.stopped).toEqual([])
+    expect(f.health.waitingFor(moved)).toBeUndefined()
+    expect(f.health.holdsInput(moved, credentialId)).toBe(false)
+  })
+
+  // Review F3: the hold exists before anything awaits, and from the probe on.
+  it('holds input from the probe refusal, and releases it when the refusal is dropped', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    const probed = asSessionId('ses_withdraw_probed')
+    f.health.holdFor(probed, credentialId, 'machine-not-allowed')
+    expect(f.health.holdsInput(probed, credentialId)).toBe(true)
+    f.health.releaseHold(probed, credentialId)
+    expect(f.health.holdsInput(probed, credentialId)).toBe(false)
+    // A delivery condition is never held.
+    f.health.holdFor(probed, credentialId, 'machine-offline')
+    expect(f.health.holdsInput(probed, credentialId)).toBe(false)
+    // A release does not lift a hold whose stop now waits.
+    f.sessions.standing.set(probed, 'in-turn')
+    let heldDuringFlag = false
+    f.sessions.port.flagWithdrawn = async () => {
+      heldDuringFlag = f.health.holdsInput(probed, credentialId)
+    }
+    await f.health.accessWithdrawn(probed, credentialId, 'machine-not-allowed')
+    expect(heldDuringFlag).toBe(true)
+    f.health.releaseHold(probed, credentialId)
+    expect(f.health.holdsInput(probed, credentialId)).toBe(true)
+  })
+
+  // Review F8: one flag per session and credential, none for a parked session.
+  it('flags once while a stop waits, and never flags a parked session', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    const busy = asSessionId('ses_withdraw_flag_busy')
+    const parked = asSessionId('ses_withdraw_flag_parked')
+    f.sessions.standing.set(busy, 'in-turn')
+    f.sessions.standing.set(parked, 'not-running')
+    await f.health.accessWithdrawn(busy, credentialId, 'machine-not-allowed')
+    await f.health.accessWithdrawn(busy, credentialId, 'machine-not-allowed')
+    await f.health.accessWithdrawn(parked, credentialId, 'revoked')
+    expect(f.sessions.flagged).toEqual([
+      { sessionId: busy, label: 'Work key', refusal: 'machine-not-allowed' },
+    ])
+    expect(f.health.holdsInput(parked, credentialId)).toBe(false)
+  })
+})
+
+// POD-7594, review F9 and the final review's nits: a stop that waits for a turn
+// boundary has a worst case, and a judgement holds input from its first await.
+describe('a stop waiting for a turn boundary has a ceiling', () => {
+  it('a turn that never ends is cut after the ceiling', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    const hung = asSessionId('ses_ceiling_hung')
+    f.sessions.standing.set(hung, 'in-turn')
+    await f.health.accessWithdrawn(hung, credentialId, 'machine-not-allowed')
+    expect(f.sessions.stopped).toEqual([])
+    expect(f.timers.live().map((t) => t.ms)).toEqual([TURN_STOP_CEILING_MS])
+    // Still in its turn when the ceiling comes: the turn is cut.
+    await f.timers.fire()
+    expect(f.sessions.stopped).toEqual([hung])
+    expect(f.health.waitingFor(hung)).toBeUndefined()
+    expect(f.health.holdsInput(hung, credentialId)).toBe(false)
+  })
+
+  it('a stop that ran at the turn boundary cancels its ceiling', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    const busy = asSessionId('ses_ceiling_boundary')
+    f.sessions.standing.set(busy, 'in-turn')
+    await f.health.accessWithdrawn(busy, credentialId, 'machine-not-allowed')
+    f.sessions.standing.set(busy, 'between-turns')
+    await f.health.onTurnBoundary(busy, credentialId)
+    expect(f.sessions.stopped).toEqual([busy])
+    expect(f.timers.live()).toEqual([])
+    await f.timers.fire()
+    expect(f.sessions.stopped).toEqual([busy])
+  })
+
+  it('a stop at once that fails in a turn that never ends is tried again after the ceiling', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    const stuck = asSessionId('ses_ceiling_retry')
+    f.sessions.standing.set(stuck, 'in-turn')
+    const stop = f.sessions.port.stop
+    f.sessions.port.stop = async () => {
+      throw new Error('daemon did not answer')
+    }
+    await f.health.accessWithdrawn(stuck, credentialId, 'not-yours')
+    expect(f.health.holdsInput(stuck, credentialId)).toBe(true)
+    expect(f.timers.live()).toHaveLength(1)
+    f.sessions.port.stop = stop
+    await f.timers.fire()
+    expect(f.sessions.stopped).toEqual([stuck])
+    expect(f.health.holdsInput(stuck, credentialId)).toBe(false)
+  })
+
+  it('a ceiling left from a stop that was dropped stops nothing', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    const { credentialId: other } = await f.add(RENEWED, 'anthropic.api-key', 'Other key')
+    const moved = asSessionId('ses_ceiling_moved')
+    f.sessions.standing.set(moved, 'in-turn')
+    await f.health.accessWithdrawn(moved, credentialId, 'machine-not-allowed')
+    // Switched to another credential: its stop and its ceiling go.
+    await f.health.onTurnBoundary(moved, other)
+    expect(f.timers.live()).toEqual([])
+    await f.timers.fire()
+    expect(f.sessions.stopped).toEqual([])
+  })
+})
+
+describe('the judgement of a running session (POD-7591 final review nits)', () => {
+  it('a credential read that fails still flags and stops the session (N-a)', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    const idle = asSessionId('ses_label_read_fails')
+    f.sessions.standing.set(idle, 'between-turns')
+    const get = f.store.credentials.get.bind(f.store.credentials)
+    f.store.credentials.get = async () => {
+      throw new Error('store unavailable')
+    }
+    try {
+      await f.health.accessWithdrawn(idle, credentialId, 'not-yours')
+    } finally {
+      f.store.credentials.get = get
+    }
+    expect(f.sessions.flagged).toEqual([
+      { sessionId: idle, label: 'its credential', refusal: 'not-yours' },
+    ])
+    expect(f.sessions.stopped).toEqual([idle])
+    expect(f.health.holdsInput(idle, credentialId)).toBe(false)
+  })
+
+  it('afterWithdraw holds the session from before its first await, and releases a passed one (N-b)', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    const passes = asSessionId('ses_judged_passes')
+    const refused = asSessionId('ses_judged_refused')
+    const probed = asSessionId('ses_judged_probed')
+    f.sessions.on[credentialId] = [passes, refused, probed]
+    for (const id of [passes, refused, probed]) f.sessions.standing.set(id, 'in-turn')
+    f.sessions.access.set(refused, 'machine-not-allowed')
+    // A hold someone else set (a reattach probe's refusal) is not lifted here.
+    f.health.holdFor(probed, credentialId, 'machine-not-allowed')
+    const heldWhileJudged = new Map<SessionId, boolean>()
+    const standing = f.sessions.port.standing
+    f.sessions.port.standing = async (id) => {
+      if (!heldWhileJudged.has(id)) heldWhileJudged.set(id, f.health.holdsInput(id, credentialId))
+      return await standing(id)
+    }
+    await f.health.afterWithdraw({ id: credentialId, label: 'Work key' })
+    expect(heldWhileJudged).toEqual(
+      new Map([
+        [passes, true],
+        [refused, true],
+        [probed, true],
+      ]),
+    )
+    expect(f.health.holdsInput(passes, credentialId)).toBe(false)
+    expect(f.health.holdsInput(refused, credentialId)).toBe(true)
+    expect(f.health.waitingFor(refused)).toBe('stop')
+    expect(f.health.holdsInput(probed, credentialId)).toBe(true)
+  })
+
+  it('a judgement that throws releases its own hold (fail-open, as before)', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    const broken = asSessionId('ses_judged_throws')
+    f.sessions.on[credentialId] = [broken]
+    f.sessions.standing.set(broken, 'between-turns')
+    f.sessions.port.accessOf = async () => {
+      throw new Error('resolver failed')
+    }
+    await f.health.afterWithdraw({ id: credentialId, label: 'Work key' })
+    expect(f.health.holdsInput(broken, credentialId)).toBe(false)
+    expect(f.sessions.stopped).toEqual([])
+  })
+})
+
+// POD-7594: a member who leaves stops every running session they own, and the
+// sessions on keys whose grant could hang on them are judged again.
+describe('a member removed or disabled', () => {
+  it('a removal stops every session the member owns at once, whatever it runs on', async () => {
+    const f = await setup()
+    const { credentialId: shared } = await f.add(GOOD)
+    const onShared = asSessionId('ses_left_on_shared')
+    const busyOnShared = asSessionId('ses_left_busy_on_shared')
+    const machineLogin = asSessionId('ses_left_machine_login')
+    const legacy = asSessionId('ses_left_legacy')
+    const parked = asSessionId('ses_left_parked')
+    const ownersOwn = asSessionId('ses_left_owner_on_own')
+    f.sessions.running.push(
+      { sessionId: onShared, ownerUserId: OTHER, credentialId: shared },
+      { sessionId: busyOnShared, ownerUserId: OTHER, credentialId: shared },
+      // A machine's own login or a shell: no credential at all (review F1).
+      { sessionId: machineLogin, ownerUserId: OTHER, credentialId: null },
+      // An old account id only the resolver could read (review F3).
+      { sessionId: legacy, ownerUserId: OTHER, credentialId: null },
+      { sessionId: parked, ownerUserId: OTHER, credentialId: shared },
+      // The owner's session on the owner's key does not hang on Otto.
+      { sessionId: ownersOwn, ownerUserId: OWNER, credentialId: shared },
+    )
+    for (const id of [onShared, machineLogin, legacy, ownersOwn]) {
+      f.sessions.standing.set(id, 'between-turns')
+    }
+    f.sessions.standing.set(busyOnShared, 'in-turn')
+    await f.health.afterMemberLeft(OTHER, 'removed')
+    // Stopped without a judgement: someone who left runs nothing.
+    expect(f.sessions.judged).toEqual([])
+    expect([...f.sessions.stopped].sort()).toEqual(
+      [onShared, busyOnShared, machineLogin, legacy].sort(),
+    )
+    // A parked session holds nothing: no flag that would tell it a turn was cut.
+    expect(f.sessions.ownerFlags.map((flag) => flag.sessionId).sort()).toEqual(
+      [onShared, busyOnShared, machineLogin, legacy].sort(),
+    )
+    expect(
+      f.sessions.ownerFlags.every((flag) => flag.change === 'removed' && flag.stops === 'now'),
+    ).toBe(true)
+    for (const id of [onShared, busyOnShared, machineLogin, legacy, parked, ownersOwn]) {
+      expect(f.health.holdsInput(id, null)).toBe(false)
+    }
+  })
+
+  it("judges another member's session on a key its owner did not make, and releases it when it passes", async () => {
+    const f = await setup()
+    const { credentialId: olives } = await f.add(GOOD)
+    const passes = asSessionId('ses_left_admin_on_shared')
+    const refused = asSessionId('ses_left_on_members_key')
+    f.sessions.running.push(
+      { sessionId: passes, ownerUserId: ADMIN_ACTOR, credentialId: olives },
+      { sessionId: refused, ownerUserId: OTHER, credentialId: olives },
+    )
+    f.sessions.standing.set(passes, 'in-turn')
+    f.sessions.standing.set(refused, 'between-turns')
+    f.sessions.access.set(refused, 'not-yours')
+    await f.health.afterMemberLeft(OWNER, 'removed')
+    expect([...f.sessions.judged].sort()).toEqual([passes, refused].sort())
+    expect(f.sessions.stopped).toEqual([refused])
+    expect(f.health.holdsInput(passes, olives)).toBe(false)
+    // What the judgement kept queued goes out now, not at the next sweep.
+    expect(f.sessions.released).toContain(passes)
+  })
+
+  // Review F5: one slow stop must not leave the member's other sessions taking input.
+  it('holds every affected session before the first await, and stops them side by side', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    const ids = Array.from({ length: 12 }, (_, i) => asSessionId(`ses_left_many_${i}`))
+    for (const id of ids) {
+      f.sessions.running.push({ sessionId: id, ownerUserId: OTHER, credentialId })
+      f.sessions.standing.set(id, 'between-turns')
+    }
+    const onKey = asSessionId('ses_left_many_judged')
+    f.sessions.running.push({ sessionId: onKey, ownerUserId: ADMIN_ACTOR, credentialId })
+    f.sessions.standing.set(onKey, 'between-turns')
+    const heldAtFirstAwait: boolean[] = []
+    const getMany = f.store.credentials.getMany.bind(f.store.credentials)
+    f.store.credentials.getMany = async (list) => {
+      for (const id of ids) heldAtFirstAwait.push(f.health.holdsInput(id, credentialId))
+      return await getMany(list)
+    }
+    const heldWhileJudged: boolean[] = []
+    const standing = f.sessions.port.standing
+    f.sessions.port.standing = async (id) => {
+      if (id === onKey) heldWhileJudged.push(f.health.holdsInput(id, credentialId))
+      return await standing(id)
+    }
+    let open = 0
+    let widest = 0
+    f.sessions.port.stop = async (id) => {
+      open++
+      widest = Math.max(widest, open)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      f.sessions.stopped.push(id)
+      f.sessions.standing.set(id, 'not-running')
+      open--
+    }
+    await f.health.afterMemberLeft(OTHER, 'removed')
+    expect(heldAtFirstAwait).toEqual(ids.map(() => true))
+    expect(heldWhileJudged).toEqual([true])
+    expect(widest).toBeGreaterThan(1)
+    expect([...f.sessions.stopped].sort()).toEqual([...ids].sort())
+  })
+
+  it('a disable lets the running turn finish, its input held, then stops it (let-finish)', async () => {
+    const f = await setup()
+    const idle = asSessionId('ses_disabled_idle')
+    const busy = asSessionId('ses_disabled_busy')
+    f.sessions.running.push(
+      { sessionId: idle, ownerUserId: OTHER, credentialId: null },
+      { sessionId: busy, ownerUserId: OTHER, credentialId: null },
+    )
+    f.sessions.standing.set(idle, 'between-turns')
+    f.sessions.standing.set(busy, 'in-turn')
+    await f.health.afterMemberLeft(OTHER, 'disabled')
+    // Between turns: nothing to finish. In a turn: it finishes, taking no input.
+    expect(f.sessions.stopped).toEqual([idle])
+    expect(f.health.waitingFor(busy)).toBe('stop')
+    expect(f.health.holdsInput(busy, null)).toBe(true)
+    expect(f.sessions.ownerFlags).toContainEqual({
+      sessionId: busy,
+      change: 'disabled',
+      stops: 'at-turn-end',
+    })
+    expect(f.timers.live().map((t) => t.ms)).toEqual([TURN_STOP_CEILING_MS])
+    f.sessions.standing.set(busy, 'between-turns')
+    await f.health.onTurnBoundary(busy, null)
+    expect(f.sessions.stopped).toEqual([idle, busy])
+    expect(f.health.holdsInput(busy, null)).toBe(false)
+  })
+
+  // Review F4: the stop a disable left waiting will not happen.
+  it('a re-enable lifts the waiting stop, its hold, its ceiling and its flag', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    const busy = asSessionId('ses_reenabled_busy')
+    const refreshed = asSessionId('ses_reenabled_refreshed')
+    f.sessions.running.push(
+      { sessionId: busy, ownerUserId: OTHER, credentialId: null },
+      { sessionId: refreshed, ownerUserId: OTHER, credentialId },
+    )
+    f.sessions.standing.set(busy, 'in-turn')
+    f.sessions.standing.set(refreshed, 'in-turn')
+    await f.health.afterMemberLeft(OTHER, 'disabled')
+    // A reconnect refused the other one too, under its credential.
+    await f.health.accessWithdrawn(refreshed, credentialId, 'machine-not-allowed')
+    await f.health.afterMemberReturned(OTHER)
+    for (const id of [busy, refreshed]) {
+      expect(f.health.waitingFor(id)).toBeUndefined()
+      expect(f.health.holdsInput(id, null)).toBe(false)
+      expect(f.health.holdsInput(id, credentialId)).toBe(false)
+    }
+    // The credential flag by its session; the "was disabled" flags by the person.
+    expect(f.sessions.unflagged).toEqual([refreshed])
+    expect(f.sessions.unflaggedOwners).toEqual([OTHER])
+    expect(f.sessions.released).toEqual(expect.arrayContaining([busy, refreshed]))
+    expect(f.timers.live()).toEqual([])
+    f.sessions.standing.set(busy, 'between-turns')
+    await f.health.onTurnBoundary(busy, null)
+    expect(f.sessions.stopped).toEqual([])
+  })
+
+  // Final review N3: a disable's stop took the place of a credential stop
+  // that still stands; the re-enable must not erase it.
+  it('a re-enable judges the lifted session again, and a withdrawal still stops it', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    const busy = asSessionId('ses_reenabled_still_withdrawn')
+    f.sessions.running.push({ sessionId: busy, ownerUserId: OTHER, credentialId })
+    f.sessions.standing.set(busy, 'in-turn')
+    await f.health.accessWithdrawn(busy, credentialId, 'machine-not-allowed')
+    await f.health.afterMemberLeft(OTHER, 'disabled')
+    // Still not allowed on that machine when the owner comes back.
+    f.sessions.access.set(busy, 'machine-not-allowed')
+    await f.health.afterMemberReturned(OTHER)
+    expect(f.sessions.judged).toEqual([busy])
+    expect(f.health.waitingFor(busy)).toBe('stop')
+    expect(f.health.holdsInput(busy, credentialId)).toBe(true)
+    f.sessions.standing.set(busy, 'between-turns')
+    await f.health.onTurnBoundary(busy, credentialId)
+    expect(f.sessions.stopped).toEqual([busy])
+  })
+
+  it('one credential that fails to be removed does not keep the others', async () => {
+    const f = await setup()
+    const { credentialId: first } = await f.add(GOOD)
+    const { credentialId: second } = await f.add(RENEWED, 'openai.api-key', 'OpenAI')
+    const remove = f.store.credentials.remove.bind(f.store.credentials)
+    f.store.credentials.remove = async (id) => {
+      if (id === first) throw new Error('store unavailable')
+      await remove(id)
+    }
+    await f.health.removeMemberCredentials(OWNER)
+    expect((await f.store.credentials.get(second))?.status).toBe('revoked')
+  })
+
+  // Review F6: a launch that registered while the leaving was handled.
+  it('a session registered while the stops ran is found and stopped too', async () => {
+    const f = await setup()
+    const first = asSessionId('ses_left_first')
+    const late = asSessionId('ses_left_late')
+    f.sessions.running.push({ sessionId: first, ownerUserId: OTHER, credentialId: null })
+    f.sessions.standing.set(first, 'between-turns')
+    f.sessions.standing.set(late, 'between-turns')
+    const stop = f.sessions.port.stop
+    f.sessions.port.stop = async (id) => {
+      if (id === first)
+        f.sessions.running.push({ sessionId: late, ownerUserId: OTHER, credentialId: null })
+      await stop(id)
+    }
+    await f.health.afterMemberLeft(OTHER, 'removed')
+    expect(f.sessions.stopped).toEqual([first, late])
+  })
+
+  it('a session on a removed credential is judged and stopped too', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    await f.store.credentials.remove(credentialId)
+    const left = asSessionId('ses_left_on_removed')
+    f.sessions.running.push({ sessionId: left, ownerUserId: OWNER, credentialId })
+    f.sessions.standing.set(left, 'between-turns')
+    f.sessions.access.set(left, 'revoked')
+    await f.health.afterMemberLeft(OTHER, 'removed')
+    expect(f.sessions.stopped).toEqual([left])
+  })
+
+  it('a listing that fails changes nothing and does not throw', async () => {
+    const f = await setup()
+    f.sessions.port.runningSessions = () => {
+      throw new Error('no session runtime')
+    }
+    await expect(f.health.afterMemberLeft(OTHER, 'removed')).resolves.toBeUndefined()
+    await expect(f.health.afterMemberReturned(OTHER)).resolves.toBeUndefined()
+    expect(f.sessions.stopped).toEqual([])
+  })
+})
+
+// Review F7: a stop that waited for the turn's end and must now run at once is
+// flagged again, so the flag never says the turn will finish when it was cut.
+describe('the flag follows the stop', () => {
+  it('flags again when a waiting stop must run now', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    const busy = asSessionId('ses_flag_escalates')
+    f.sessions.standing.set(busy, 'in-turn')
+    await f.health.accessWithdrawn(busy, credentialId, 'machine-not-allowed')
+    await f.health.accessWithdrawn(busy, credentialId, 'not-yours')
+    expect(f.sessions.flagModes).toEqual([
+      { sessionId: busy, stops: 'at-turn-end' },
+      { sessionId: busy, stops: 'now' },
+    ])
+    expect(f.sessions.stopped).toEqual([busy])
+  })
+
+  it('a waiting stop never weakens one that was to run now, and is not flagged twice', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    const busy = asSessionId('ses_flag_stays_now')
+    f.sessions.standing.set(busy, 'in-turn')
+    f.sessions.port.stop = async () => {
+      throw new Error('daemon did not answer')
+    }
+    await f.health.accessWithdrawn(busy, credentialId, 'not-yours')
+    await f.health.accessWithdrawn(busy, credentialId, 'machine-not-allowed')
+    expect(f.sessions.flagModes).toEqual([{ sessionId: busy, stops: 'now' }])
+  })
+})
+
 describe('acceptance 8: removing a member', () => {
   it("removes all their credentials everywhere and flags another member's session on one", async () => {
     const f = await setup()
@@ -605,11 +1291,27 @@ describe('acceptance 8: removing a member', () => {
       expect((await f.store.credentials.get(id))?.status).toBe('revoked')
       expect(await f.store.credentials.latestSecret(id)).toBeNull()
     }
-    expect(f.sessions.flagged).toEqual([{ sessionId: othersSession, label: 'Work key' }])
-    expect(f.health.waitingFor(othersSession)).toBe('stop')
+    expect(f.sessions.flagged).toEqual([
+      { sessionId: othersSession, label: 'Work key', refusal: 'revoked' },
+    ])
+    expect(f.sessions.stopped).toEqual([othersSession])
     const removes = await f.events('remove')
     expect(removes).toHaveLength(2)
     expect(removes.every((row) => row.actorId === ADMIN_ACTOR)).toBe(true)
+  })
+
+  // Security review F2: run from the membership change, with no person behind it.
+  it('with no actor named, records the removals as the system acting for the membership', async () => {
+    const f = await setup()
+    await f.add(GOOD)
+    await f.health.removeMemberCredentials(OWNER)
+    const removes = await f.events('remove')
+    expect(removes).toHaveLength(1)
+    expect(removes[0]).toMatchObject({
+      actorKind: 'system',
+      actorId: 'membership',
+      onBehalfOf: null,
+    })
   })
 })
 

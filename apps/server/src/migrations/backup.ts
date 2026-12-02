@@ -27,6 +27,12 @@ import { basename, dirname, join } from 'node:path'
 import { createLogger } from '@podium/logger'
 import { fsyncPath } from '@podium/runtime/fsync'
 import type { SqlDatabase } from '@podium/runtime/sqlite'
+import {
+  backupSeedBytes,
+  refreshFromSeed,
+  SeedIdentityError,
+  usableBackupSeed,
+} from './backup-seed'
 
 const log = createLogger('server:migrations')
 
@@ -80,6 +86,11 @@ export interface BackupSpace {
   /** `needed` with the safety margin applied. */
   required: number
   available: number
+  /**
+   * Bytes already on disk that the backup takes over instead of adding: a published
+   * seed (`backup-seed.ts`) becomes the backup's main file in place.
+   */
+  reusable: number
 }
 
 /**
@@ -101,7 +112,13 @@ export function measureBackupSpace(
   for (const suffix of ['-wal', '-shm']) {
     if (existsSync(`${dbPath}${suffix}`)) needed += statSync(`${dbPath}${suffix}`).size
   }
-  return { dir, needed, required: Math.ceil(needed * PREFLIGHT_MARGIN), available: freeBytes(dir) }
+  return {
+    dir,
+    needed,
+    required: Math.ceil(needed * PREFLIGHT_MARGIN),
+    available: freeBytes(dir),
+    reusable: backupSeedBytes(dbPath),
+  }
 }
 
 /** The old server's answer before a restart: room for the boot backup, or why not. */
@@ -109,7 +126,7 @@ export type BackupPreflight = { ok: true } | { ok: false; detail: string }
 
 /** The refusal sentence when `space` cannot hold the backup, otherwise undefined. */
 export function backupSpaceShortfall(space: BackupSpace): string | undefined {
-  if (space.available >= space.required) return undefined
+  if (space.available + space.reusable >= space.required) return undefined
   return (
     `Not enough disk space for the pre-migration backup in ${space.dir}: ` +
     `need ~${space.required} bytes (database + sidecars + 10% margin), only ${space.available} bytes free. ` +
@@ -125,6 +142,11 @@ export function backupSpaceShortfall(space: BackupSpace): string | undefined {
  * `PRAGMA wal_checkpoint(TRUNCATE)` folded the WAL into the main file. The main
  * backup filename is published last, after every temporary copy has been
  * fsynced, so a mid-copy ENOSPC can never leave a truncated restorable file.
+ *
+ * A seed the old server wrote before the update (`backup-seed.ts`, POD-7576)
+ * becomes the main file's temporary copy and is brought level with the database
+ * by rewriting the pages that differ; the result is the same bytes a full copy
+ * would have written, published the same way.
  *
  * `freeBytes` and `prune` are injectable for focused failure tests.
  */
@@ -163,7 +185,10 @@ export function backupDatabase(
   try {
     for (const suffix of suffixes) {
       const temp = `${partialPath}${suffix}`
-      copyFileSync(`${dbPath}${suffix}`, temp)
+      const seed = suffix === '' ? usableBackupSeed(dbPath) : undefined
+      if (seed === undefined || !refreshedFromSeed(seed, dbPath, temp, backupPath)) {
+        copyFileSync(`${dbPath}${suffix}`, temp)
+      }
       fsyncPath(temp)
     }
 
@@ -199,6 +224,31 @@ export function backupDatabase(
     log.warn('database snapshot retention could not be applied', { path: dbPath, err })
   }
   return backupPath
+}
+
+/**
+ * Take the seed over as the backup's main copy and bring it level with the database.
+ * False, with the seed's name removed and nothing written, when the opened seed turns
+ * out not to be a file of its own; the caller then copies in full.
+ */
+function refreshedFromSeed(
+  seed: string,
+  dbPath: string,
+  temp: string,
+  backupPath: string,
+): boolean {
+  renameSync(seed, temp)
+  try {
+    const refreshed = refreshFromSeed(dbPath, temp)
+    log.info('pre-migration backup refreshed from its seed', { path: backupPath, ...refreshed })
+    return true
+  } catch (err) {
+    if (!(err instanceof SeedIdentityError)) throw err
+    log.warn('pre-migration backup seed refused; copying the database in full', { err })
+    // Removes only this name: a link to the database leaves the database in place.
+    rmSync(temp, { force: true })
+    return false
+  }
 }
 
 /**

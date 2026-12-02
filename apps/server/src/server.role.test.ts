@@ -187,6 +187,8 @@ describe('startServer with the hub role disabled (node shape)', () => {
       // 508b1c6c7 (POD-3965) added explicit machine supersession, hub-gated.
       'machines.supersede',
       'machines.transferOwnership',
+      // fa99f0ec12 (managed installs) added the uninstall command, hub-gated.
+      'machines.uninstall',
       'machines.unshare',
     ])
     // Non-vacuity: the filter must actually be filtering. If every contract were
@@ -230,7 +232,9 @@ describe('startServer with the hub role disabled (node shape)', () => {
         hostname: 'same-host',
       },
     })
-    const attachment = await handle.localDaemonLink.attach({
+    const link = handle.localDaemonLink
+    if (!link) throw new Error('a server with every role has a local daemon link')
+    const attachment = await link.attach({
       hello: dialer.hello(),
       deliver: vi.fn(),
     })

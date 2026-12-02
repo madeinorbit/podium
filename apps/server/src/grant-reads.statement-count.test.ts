@@ -41,6 +41,7 @@ import { SuperagentService } from './modules/superagent'
 import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import { OPERATOR } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
@@ -126,7 +127,7 @@ async function fixture(size: number): Promise<Fixture> {
     repos,
     superagent,
     capability: OPERATOR,
-    principal: userCommandPrincipal(owner, 'admin'),
+    principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, owner, 'admin'),
   })
   await settle(reg)
   return { store, reg, issueId: issue.id, sessionId, call }
@@ -249,6 +250,8 @@ const RENAME = 21
 // its reference columns, so a priority edit rebuilds none of them: 66 -> 57.
 // The authority now marks the transaction's pre-existing capture before applying
 // the command (captureMark, POD-7100): one scalar read, not another grant read.
+// POD-7552: an issue's visibility edge is no access move (POD-6288), so a write to a
+// shared issue records none: still 58.
 const ISSUE_UPDATE = 58
 // POD-6920: derived change capture: 24 -> 17.
 const OBSERVATION = 17

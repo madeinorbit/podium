@@ -2,6 +2,7 @@ import { observableFixtureKeys } from '@podium/client-core/test-support/ui'
 import type { RoutedUiState } from '@podium/client-core/ui-state'
 import { autorun } from 'mobx'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fullDevice } from './full-device-fixture'
 import type { FullDeck } from './mission-full-deck'
 import { MissionScreen } from './mission-screen'
 import { attachMissionTestPreferences } from './mission-screen.test.fixture'
@@ -148,10 +149,8 @@ async function open(fixture = mission(), lazy?: PoolLazyOptions) {
       return () => listeners.delete(listener)
     },
   }
-  const pool = new MobxPool(
-    { selectedIssueId: null, coarseNow: Date.parse(stamp) },
-    undefined,
-    lazy,
+  const pool = fullDevice(
+    new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) }, undefined, lazy),
   )
   pools.push(pool)
   // The product's device preferences are observable (UiStore); so is this port.
@@ -398,6 +397,33 @@ describe('counting', () => {
     full.setShowDone(true)
     full.setFilter('up-next')
     expect(tracked(() => full.counts)).toEqual(before)
+  })
+
+  it('keeps phase counters and execution gauge stable through both done-toggle directions', async () => {
+    const { full } = await open()
+    const before = tracked(() => ({
+      counts: full.counts,
+      buckets: full.buckets,
+      build: full.task('build').counter,
+      release: full.task('release').counter,
+    }))
+    const shown = rows(full)
+    full.toggleShowDone()
+    expect(rows(full)).not.toContain('shipped')
+    expect(rows(full)).not.toContain('release')
+    expect(tracked(() => full.doneLine)).toEqual({ phases: 1, tasks: 2 })
+    expect(
+      tracked(() => ({
+        counts: full.counts,
+        buckets: full.buckets,
+        build: full.task('build').counter,
+        release: full.task('release').counter,
+      })),
+    ).toEqual(before)
+    full.toggleShowDone()
+    expect(rows(full)).toEqual(shown)
+    expect(tracked(() => full.doneLine)).toBeNull()
+    expect(tracked(() => full.buckets)).toEqual(before !== LOADING ? before.buckets : null)
   })
 })
 

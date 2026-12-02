@@ -19,7 +19,7 @@ import {
   type HarnessExecutableSnapshot,
   type HarnessLogin,
   harnessAccount,
-  harnessHomeVariable,
+  harnessHasPodiumHome,
   manifestFor,
   withHomeScope,
 } from '@podium/harness'
@@ -64,8 +64,8 @@ export function snapshotHomeFacts(
 
 /**
  * THE MACHINE'S OWN LOGIN IN THE PODIUM HOME (POD-7494, POD-7496; managed
- * installs §4.2). For a harness that keeps its state in a folder a variable
- * moves, with Podium's install on this machine:
+ * installs §4.2). For a harness with a Podium home (its folders moved by one
+ * variable or several), with Podium's install on this machine:
  *
  * - Podium's install alone: the person has no install of their own to run,
  *   and Podium's install never runs in the person's folder (M9). The
@@ -77,7 +77,7 @@ export function snapshotHomeFacts(
  *   instead of turning signed out. Once they sign in to their own copy, it is
  *   theirs again. Without the login facts the person's side keeps it.
  *
- * A harness without a folder variable shares one folder either way (§4.7).
+ * A harness without a Podium home shares one folder either way (§4.7).
  * Returns the harness when its own login is the Podium home's.
  */
 export function ownLoginInPodiumHome(
@@ -85,7 +85,7 @@ export function ownLoginInPodiumHome(
   machine: MachineHomeFacts,
 ): HomeHarness | undefined {
   const harness = HomeHarness.safeParse(kind)
-  if (!harness.success || !harnessHomeVariable(harness.data)) return undefined
+  if (!harness.success || !harnessHasPodiumHome(harness.data)) return undefined
   if (!machine.managedInstall(harness.data)) return undefined
   if (!machine.externalInstall?.(harness.data)) return harness.data
   const signedInToPodiumCopyOnly =

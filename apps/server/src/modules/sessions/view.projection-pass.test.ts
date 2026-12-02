@@ -17,6 +17,7 @@ afterAll(() => {
 import { queryAttributionSnapshot, resetQueryAttribution } from '@podium/runtime/sqlite'
 import { systemPrincipal } from '../../command-principal'
 import { harnessCapabilitiesFor } from '../../harness-manifest'
+import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { openTestStore } from '../../test-support/open-test-store'
 import { residentRecords } from '../../test-support/session-records'
@@ -30,10 +31,11 @@ import { SessionView } from './view'
 
 const reader = asUserId('projection-reader')
 const principal: SessionStatePrincipal = {
+  workspaceId: SELF_HOSTED_WORKSPACE_ID,
   userId: reader,
   humanDirect: true,
   onBehalfOf: reader,
-  capability: { role: 'worker', scope: { kind: 'none' } },
+  capability: { workspaceId: SELF_HOSTED_WORKSPACE_ID, role: 'worker', scope: { kind: 'none' } },
 }
 const machineId = asMachineId('projection-machine')
 
@@ -175,8 +177,8 @@ async function fixture(count: number) {
     store,
     state,
   })
-  // Reader-scoped calls still use their admitted principal; feed projection needs none.
-  vi.spyOn(view, 'defaultPrincipal').mockResolvedValue(principal)
+  // Reader-scoped calls use their admitted principal; feed projection asks for no person.
+  vi.spyOn(store.users, 'earliestAdmin')
   return { store, rows, sessions, authz, state, machines, view }
 }
 
@@ -239,7 +241,7 @@ describe('one projection pass', () => {
       expect(overlays).not.toHaveBeenCalled()
       expect(machines).not.toHaveBeenCalled()
       expect(f.machines.factsSnapshot).not.toHaveBeenCalled()
-      expect(f.view.defaultPrincipal).not.toHaveBeenCalled()
+      expect(f.store.users.earliestAdmin).not.toHaveBeenCalled()
       expect(rows.every((row) => row.queuedMessageCount === 1)).toBe(true)
       expect(rows[3]).toMatchObject({ refSeq: 1, refLetter: 'b' })
       expect(rows[3]?.refRepoId).toBeTruthy()
@@ -276,13 +278,14 @@ describe('one projection pass', () => {
       expect(
         await Promise.all(f.rows.map((s) => f.state.canReadSession(principal, s.sessionId))),
       ).toEqual([true, true, true, true, false])
-      expect(() => sessionStatePrincipalFor(systemPrincipal('characterization'))).toThrow(
-        'system principal has no per-user session state',
-      )
+      expect(() =>
+        sessionStatePrincipalFor(systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'characterization')),
+      ).toThrow('system principal has no per-user session state')
       const member = {
         ...principal,
         userId: asUserId('unrelated'),
         capability: {
+          workspaceId: SELF_HOSTED_WORKSPACE_ID,
           role: 'worker',
           scope: { kind: 'subtree', rootId: asIssueId('projection-issue') },
         },
@@ -293,7 +296,11 @@ describe('one projection pass', () => {
       const operator = {
         ...principal,
         userId: asUserId('unrelated'),
-        capability: { role: 'admin', scope: { kind: 'all' } },
+        capability: {
+          workspaceId: SELF_HOSTED_WORKSPACE_ID,
+          role: 'admin',
+          scope: { kind: 'all' },
+        },
       } as SessionStatePrincipal
       // The admin scope reaches nobody else's session (POD-6283).
       expect(
@@ -444,7 +451,7 @@ describe('one projection pass', () => {
         process.stdout.write(`broadcast ${size}: ${counts.at(-1)} physical read statements\n`)
         expect(result.changes).toHaveLength(size)
         expect(result.remaining).toBe(0)
-        expect(f.view.defaultPrincipal).not.toHaveBeenCalled()
+        expect(f.store.users.earliestAdmin).not.toHaveBeenCalled()
         expect(f.machines.factsSnapshot).not.toHaveBeenCalled()
       } finally {
         await f.store.close()

@@ -155,6 +155,8 @@ describe('machine context inventory', () => {
     expect(Object.keys(catalog['generic-pty']?.context ?? {})).toEqual(
       terminalRuntimeDriverInventory().map((row) => row.harness),
     )
+    // Compaction on request is its own declaration (POD-7657): codex's
+    // app-server compacts even where context observation is declined.
     expect(catalog['codex-app-server']?.context).toEqual({
       codex: {
         availability: {
@@ -164,6 +166,7 @@ describe('machine context inventory', () => {
             message: 'Synthetic driver has no context implementation',
           },
         },
+        compact: true,
       },
     })
     // The old flat row shape is gone, not kept beside the record.

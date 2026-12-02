@@ -4,9 +4,18 @@
  * Its owner; a person holding a `manage` grant; and a person holding a `use`
  * grant, to them or to all members. A grant counts only while its granter still
  * may give it: the owner, or someone who holds `manage` through a chain that
- * starts at the owner, and who is still a member. Every answer is read from the
- * grant table at the call: take a grant away, or remove the person who gave it,
- * and the next call says no. Being an admin gives nothing.
+ * starts at the owner, and who still has a member row. Every answer is read
+ * from the grant table at the call: take a grant away and the next call says
+ * no. Being an admin gives nothing.
+ *
+ * Only a member who may act uses anything (POD-7594): a person removed or
+ * disabled is refused every credential, their own included, so a refresh or a
+ * re-judge of a running session they own says no. What they shared stays
+ * shared while they are disabled, which is temporary: the owner and the
+ * granters count while their member row exists. A removal deletes the
+ * credentials they own everywhere and ends their shares; what they gave as a
+ * manager on someone else's key is handed to that key's owner, who can revoke
+ * it (spec §12).
  */
 
 import { ALL_MEMBERS_GRANTEE, type CredentialId, type UserId } from '@podium/model'
@@ -40,14 +49,25 @@ export async function accessFrom(
   credential: { id: CredentialId; ownerUserId: UserId },
   edges: readonly GrantRow[],
 ): Promise<CredentialAccessLevel | null> {
-  if (userId === credential.ownerUserId) return 'owner'
-  const people = [
-    credential.ownerUserId,
-    ...new Set(edges.map((edge) => edge.owner as UserId)),
+  const givers = [
+    ...new Set([credential.ownerUserId, ...edges.map((edge) => edge.owner as UserId)]),
   ] as UserId[]
-  const accounts = await Promise.all(people.map((id) => deps.users.get(id)))
-  const live = new Set(people.filter((_, i) => accounts[i] !== undefined))
-  // Nobody else may use the credential of an owner who is no longer a member.
+  // One batched account read: `users.get` answers undefined for a removed or a
+  // disabled account; `hasMemberRow` is true for both.
+  const [acting, ...rows] = await Promise.all([
+    deps.users.get(userId),
+    ...givers.map((id) => deps.users.hasMemberRow(id)),
+  ])
+  // Someone who may not act uses nothing, their own included.
+  if (acting === undefined) return null
+  if (userId === credential.ownerUserId) return 'owner'
+  // A grant outlives the person who gave it (spec §12, operator decision
+  // POD-7594): a disabled member's row counts here, and a removal hands what
+  // they gave on someone else's key to that key's owner (users.ts), so no edge
+  // needs them. Only their own keys and sessions go; the key's owner can revoke
+  // what they gave, like any other share.
+  const live = new Set(givers.filter((_, i) => rows[i] === true))
+  // Nobody else may use the credential of an owner with no member row.
   if (!live.has(credential.ownerUserId)) return null
 
   // Who may give grants: the owner, then whoever a live manager gave `manage`.

@@ -8,6 +8,7 @@ import { UNSET } from '../records'
 import {
   issueActionEffect,
   sessionAnswerEffect,
+  sessionCompactEffect,
   sessionConfigureEffect,
   sessionHandoffEffect,
 } from '../spawn-agent'
@@ -138,6 +139,12 @@ export function createSessionsCommands<TApi extends PodiumClientApi>(
       await rt.write('effectCreate', sessionConfigureEffect({ effectId: id, sessionId, ...patch }))
       return id
     },
+    // Compact the context now (POD-7657): a `session.compact` effect record.
+    compact: async (sessionId) => {
+      const id = `eff_${randomUUID()}`
+      await rt.write('effectCreate', sessionCompactEffect({ effectId: id, sessionId }))
+      return id
+    },
     // A move to another machine (POD-6422): a `session.handoff` effect record.
     // The session's pane paints the move from the record until the server's own
     // overlay takes over (`SessionModel.handingOffTo`).
@@ -244,6 +251,7 @@ export function createSessionsCommands<TApi extends PodiumClientApi>(
     stop: reportCommandFailure(commands.stop, shared.reportFailure),
     interrupt: reportCommandFailure(commands.interrupt, shared.reportFailure),
     configure: reportCommandFailure(commands.configure, shared.reportFailure),
+    compact: reportCommandFailure(commands.compact, shared.reportFailure),
     handoff: reportCommandFailure(commands.handoff, shared.reportFailure),
     resume: reportCommandFailure(commands.resume, shared.reportFailure),
     answer: reportCommandFailure(commands.answer, shared.reportFailure),

@@ -726,6 +726,12 @@ export interface HarnessInstallScript {
   binary: string
   /** Vendor installer URL — after this harness's own env override. */
   url(env: NodeJS.ProcessEnv): string
+  /** Vendor-owned manual steps. Never present a shell-script URL as a download page. */
+  manualInstall?: {
+    command: string
+    windowsCommand?: string
+    downloadUrl: string
+  }
   /**
    * Run the fetched installer script. Must leave `binary` behind under
    * `binDir`; throw with the vendor's own output on failure.
@@ -746,6 +752,7 @@ export interface HarnessRelease {
 /** What proved a download. */
 export type ReleaseIntegrityProof =
   | { kind: 'sha256'; digest: string; publishedAt?: string }
+  | { kind: 'sha512'; digest: string; publishedAt?: string }
   | { kind: 'none'; reason: string }
 
 /** What an adapter's `install` put into its folder. */
@@ -1888,7 +1895,46 @@ export interface HarnessHandoffTranscript {
  * ({@link HarnessHandoffTranscript}): a harness can move a conversation
  * between its homes without being packaged for another machine.
  */
+/**
+ * A PODIUM HOME AS SEVERAL FOLDER VARIABLES (managed installs §4.7). Each
+ * variable is pointed at its own folder inside the home, so the harness keeps
+ * nothing in the person's folders. Variables like XDG's are read by every
+ * program, not only the harness, so the harness hands the person's own
+ * folders back to the commands its agent runs: the person's value of each
+ * variable rides in `<personEnvPrefix><variable>`, and the adapter's own hook
+ * (OpenCode's `shell.env` plugin) restores it for those commands.
+ */
+export interface HarnessHomeFolders {
+  /** Each variable, and the folder inside the home it points at. */
+  readonly variables: Readonly<
+    Record<
+      string,
+      {
+        /** The folder inside the home. */
+        readonly dir: string
+        /** Where the variable points when unset, relative to the account HOME. */
+        readonly personDefault: string
+      }
+    >
+  >
+  /** The prefix of the variables that carry the person's own values. */
+  readonly personEnvPrefix: string
+  /**
+   * Variables a launch may point at a folder of its own session instead of the
+   * home's: OpenCode seeds a session's effort in a state folder of its own. The
+   * home's value applies whenever the launch sets none.
+   */
+  readonly sessionMayMove?: readonly string[]
+}
+
 export interface HarnessConversationFile {
+  /**
+   * The harness keeps its conversations outside every one of its homes
+   * (OpenCode's per-session store under Podium's own data folder), so a
+   * resume in any home finds them where they are and placing one moves
+   * nothing. `locateInHome` is then never asked.
+   */
+  readonly outsideHomes?: true
   /**
    * WHERE THE CONVERSATION IS IN ONE CONFIGURATION DIRECTORY (credential
    * management §9 "Switching", §10 "Homes"; epic Task 11). `stateDir` is the
@@ -2002,6 +2048,14 @@ export interface AgentManifest {
   environment: {
     /** Selector for an isolated managed login when it is not a propagatable file. */
     managedHomeVariable?: string
+    /**
+     * A Podium home made of several folder variables (managed installs §4.7),
+     * for a harness whose state no single variable moves: OpenCode keeps its
+     * config, data, state and cache under the four XDG base directories.
+     * Declaring this gives the harness a Podium home just as a single home
+     * variable does ({@link harnessHasPodiumHome}).
+     */
+    homeFolders?: HarnessHomeFolders
     /** Extra selectors for a named account, kept out of the machine's own account. */
     namedAccountEnv?: (home: string) => Readonly<Record<string, string>>
     /** Native account selectors for CLIs that take directory flags rather than

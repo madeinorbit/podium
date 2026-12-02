@@ -35,7 +35,7 @@
  * `remove(seq 1)` then `upsert(seq 2)` for one entity left the entity absent.
  */
 
-import { COLLECTIONS, RECORDS } from '@podium/model'
+import { COLLECTIONS, FetchBudget, RECORDS, rowsHeldSources } from '@podium/model'
 import { instanceKey, rowAfter } from './cache-state'
 import {
   AnswerMembers,
@@ -99,6 +99,7 @@ import {
   type SyncSpan,
   type SyncUnitOfWork,
 } from './ports'
+import { SideMap, SideSet } from './side-state'
 import { transitionRow } from './transition-table'
 import {
   type BootstrapChunk,
@@ -182,6 +183,11 @@ export interface ReplicaOptions {
   /** The clock collection rules compare "newer than N days" against. */
   readonly now?: () => number
   /**
+   * POD-7560 — the timer a marker walk that did not finish waits on before it
+   * is tried again; returns the cancel. A test drives it by hand.
+   */
+  readonly schedule?: (run: () => void, ms: number) => () => void
+  /**
    * What the visible view asks for when a full load starts (the loader's,
    * POD-7087): the first download's second step, design "One loader, one
    * route". Read once per attempt.
@@ -192,7 +198,11 @@ export interface ReplicaOptions {
    * load: the loader's queue (POD-7087), so they share its window and its
    * offline rule. Absent, the Replica batches them itself per microtask.
    */
-  readonly request?: (specs: readonly InstanceSpec[]) => void
+  readonly request?: (
+    specs: readonly InstanceSpec[],
+    /** POD-7560 — a page a view asked for goes as visible; the rest as background. */
+    priority?: 'visible' | 'background',
+  ) => void
   /**
    * POD-7161 — when memory may let go of the warm set (design "Layer 2:
    * memory"): the platform's idle moments, background and memory warnings.
@@ -215,8 +225,31 @@ export interface ReplicaOptions {
 /** POD-7162 — the main-thread clock a prune slice bounds its work by. */
 const workNow = (): number => globalThis.performance?.now() ?? Date.now()
 
-/** Most instances one fetch names; the route's own bound. */
-const FETCH_MAX_INSTANCES = 200
+/**
+ * The instances from `at` that fill one fetch within the route's bounds, by
+ * what goes on the wire (POD-7602: a keyed collection's instances count once).
+ */
+function fetchBatch(requests: readonly InstanceRequest[], at: number): InstanceRequest[] {
+  const budget = new FetchBudget()
+  const out: InstanceRequest[] = []
+  for (let next = at; next < requests.length && budget.take(requests[next]!); next += 1)
+    out.push(requests[next]!)
+  return out
+}
+
+/**
+ * POD-7560 — a marker walk that did not finish waits this long before it is
+ * tried again, doubling up to `MARKER_RETRY_MAX_MS`; a walk that finishes
+ * resets it.
+ */
+export const MARKER_RETRY_MS = 1_000
+export const MARKER_RETRY_MAX_MS = 60_000
+
+const realSchedule = (run: () => void, ms: number): (() => void) => {
+  const timer = setTimeout(run, ms)
+  ;(timer as { unref?: () => void }).unref?.()
+  return () => clearTimeout(timer)
+}
 
 /**
  * POD-7122 — the most rows (records, stubs and markers) a load installs in
@@ -355,6 +388,16 @@ class ReloadSourceChanged extends Error {
   }
 }
 
+/**
+ * POD-7560 — a marker walk (POD-7538) that only a full load could answer: a
+ * pending offer or the kinds the device retains disagree with what it holds.
+ */
+class MarkersNeedFullLoad extends Error {
+  constructor() {
+    super('the stale policy markers need a full load')
+  }
+}
+
 function newCacheGeneration(): string {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`
 }
@@ -414,7 +457,7 @@ export class Replica implements DeviceCollectionReads {
    */
   private buffer: DeltaFrame[] = []
   /** How each entity left the view. The model-level remove-vs-evict distinction (D14.5). */
-  private readonly exits = new Map<string, ExitKind>()
+  private readonly exits = new SideMap<string, ExitKind>('replica.exits')
   /** Set while a bootstrap walk is in flight; bumped to abandon a superseded walk. */
   private walkGeneration = 0
   private walkAbort = new AbortController()
@@ -425,6 +468,19 @@ export class Replica implements DeviceCollectionReads {
   private kindReloadTask: Promise<void> | undefined
   private pendingKindAdvertisement: KindAdvertisement | undefined
   private startedLoad: number | undefined
+  /** POD-7538 — the walk that only replaces stale policy markers after a heal: a partial load. */
+  private markerWalk: number | undefined
+  /**
+   * POD-7552 — the cursor of what the device held before the full load under
+   * way, which the load is asked `since`: the server says whether the viewer's
+   * access moved after it. Taken when a gap begins a load, kept while one is
+   * under way, so a restarted attempt still asks from before the gap.
+   */
+  private loadSince: Cursor | null = null
+  /** POD-7560 — the wait before a marker walk that did not finish runs again, and its timer. */
+  private markerRetryMs = MARKER_RETRY_MS
+  private markerRetryCancel: (() => void) | undefined
+  private readonly schedule: (run: () => void, ms: number) => () => void
   private pendingTransition = false
   /**
    * Every transition-table row this replica has taken, in order. Not telemetry:
@@ -443,9 +499,11 @@ export class Replica implements DeviceCollectionReads {
 
   private readonly now: () => number
   /** Instances an open view holds, with how many holds each has (design "Two holders"). */
-  private readonly holds = new Map<string, { readonly spec: InstanceSpec; count: number }>()
+  private readonly holds = new SideMap<string, { readonly spec: InstanceSpec; count: number }>(
+    'replica.holds',
+  )
   /** Instances a fetch is answering now: they count as held, so the feed keeps their records. */
-  private readonly inFlight = new Map<string, InstanceSpec>()
+  private readonly inFlight = new SideMap<string, InstanceSpec>('replica.inFlight')
   private inFlightVersion = 0
   /**
    * The feed number of every change seen while a fetch is in flight, by record.
@@ -477,30 +535,38 @@ export class Replica implements DeviceCollectionReads {
    */
   private tail: { readonly generation: number; readonly named: Set<string> } | null = null
   /** The fetch answering each instance now: a second asker waits for its answer (POD-7169). */
-  private readonly inFlightAnswers = new Map<string, Promise<unknown>>()
+  private readonly inFlightAnswers = new SideMap<string, Promise<unknown>>(
+    'replica.inFlightAnswers',
+  )
   /** POD-7159 — the disk load answering each instance now: a second asker waits for it. */
-  private readonly diskLoads = new Map<string, Promise<void>>()
+  private readonly diskLoads = new SideMap<string, Promise<void>>('replica.diskLoads')
   /** POD-7159 — the records each comes-with instance was asked for, until its answer completes them. */
-  private readonly askedComesWith = new Map<string, Set<string>>()
+  private readonly askedComesWith = new SideMap<string, Set<string>>('replica.askedComesWith')
   /**
    * POD-7159 — a holder's own comes-with instances answered complete while
    * others of the same via are still to come (the loader sends a holder's
    * asks in more than one request): kept until the via is complete.
    */
-  private readonly comesWithAnswered = new Map<string, Set<string>>()
+  private readonly comesWithAnswered = new SideMap<string, Set<string>>('replica.comesWithAnswered')
   /**
    * POD-7160 — records a load after a gap kept whole for the stale instances
    * that hold them, because their stub came back the same: confirmed to
    * exist, so the load's sweep keeps them.
    */
-  private readonly keptWhole = new Set<string>()
+  private readonly keptWhole = new SideSet<string>('replica.keptWhole')
   /** POD-7160 — stale instances read while they could not reload yet (no connection, a load under way). */
-  private readonly staleWanted = new Map<string, InstanceRequest>()
+  private readonly staleWanted = new SideMap<string, InstanceRequest>('replica.staleWanted')
+  /**
+   * POD-7560 — a later page asked while its instance's stale reload could not
+   * run (parked until live, or answered by a reload already in flight), by
+   * instance key: asked again through the loader once that reload commits.
+   */
+  private readonly deferredPages = new SideMap<string, InstanceRequest>('replica.deferredPages')
   /** What held records come with, gathered for one batched fetch. */
-  private readonly needs = new Map<string, InstanceRequest>()
+  private readonly needs = new SideMap<string, InstanceRequest>('replica.needs')
   private needsScheduled = false
   /** POD-7161 — when each warm instance (in memory, no view reading it) was released. */
-  private readonly releasedAt = new Map<string, number>()
+  private readonly releasedAt = new SideMap<string, number>('replica.releasedAt')
   private readonly memorySignals: MemorySignals | undefined
   private readonly warmInstances: number | undefined
   /** An idle moment memory asked for and has not had yet. */
@@ -524,11 +590,14 @@ export class Replica implements DeviceCollectionReads {
       }
     | undefined
   private readonly viewRequests: (() => readonly InstanceRequest[]) | undefined
-  private readonly requestHook: ((specs: readonly InstanceSpec[]) => void) | undefined
+  private readonly requestHook:
+    | ((specs: readonly InstanceSpec[], priority?: 'visible' | 'background') => void)
+    | undefined
 
   private counters = {
     heals: 0,
     bootstraps: 0,
+    markerWalks: 0,
     framesApplied: 0,
     watermarksApplied: 0,
     shrinks: 0,
@@ -546,6 +615,7 @@ export class Replica implements DeviceCollectionReads {
     }
     this.validator = options.validator
     this.now = options.now ?? (() => Date.now())
+    this.schedule = options.schedule ?? realSchedule
     const onEvent = options.onEvent ?? (() => {})
     this.emit = onEvent
     this.batchEvents = options.batchEvents ?? ((emitAll) => emitAll())
@@ -589,6 +659,7 @@ export class Replica implements DeviceCollectionReads {
       pendingGaps: this.counters.pendingGap ? 1 : 0,
       heals: this.counters.heals,
       bootstraps: this.counters.bootstraps,
+      markerWalks: this.counters.markerWalks,
       framesApplied: this.counters.framesApplied,
       watermarksApplied: this.counters.watermarksApplied,
       shrinks: this.counters.shrinks,
@@ -690,8 +761,8 @@ export class Replica implements DeviceCollectionReads {
     this.transportGap = true
   }
 
-  requestRebootstrap(): void {
-    this.rebootstrap('resync-required')
+  requestRebootstrap(reason?: string): void {
+    this.rebootstrap('resync-required', false, reason)
   }
 
   /** Called from both the connection advertisement and the HTTP delta header. */
@@ -791,7 +862,7 @@ export class Replica implements DeviceCollectionReads {
       this.rebootstrap('cold-start')
       return this.outcome('D7-2-COLD', from)
     }
-    this.startHeal()
+    this.startHeal('resume')
     return this.outcome('D7-1-RESUME', from)
   }
 
@@ -839,7 +910,7 @@ export class Replica implements DeviceCollectionReads {
       return this.outcome('D14-RESCOPE', from)
     }
     if (frame.kind === 'resync-required') {
-      this.rebootstrap('resync-required')
+      this.rebootstrap('resync-required', false, frame.reason)
       return this.outcome('D7-2-RESYNC', from)
     }
 
@@ -1189,29 +1260,33 @@ export class Replica implements DeviceCollectionReads {
 
   // ─── Rung 1: heal ─────────────────────────────────────────────────────────
 
-  private startHeal(): void {
+  private async refreshConflictedCache(generation: number): Promise<boolean> {
+    if (!(await this.store.refreshAfterCacheConflict?.())) return false
+    if (generation !== this.walkGeneration) return true
+    this.cursorValue = this.readCursorSafely()
+    // Reconcile views with the durable cache before replaying socket frames.
+    if (this.cursorValue !== null)
+      this.emit({
+        type: 'bootstrap-installed',
+        cause: 'resume',
+        snapshotSeq: this.cursorValue.seq,
+        entityCount: this.store.readEntities().length,
+        bufferedFramesApplied: 0,
+      })
+    return true
+  }
+
+  private startHeal(reason?: string): void {
     this.walkAbort.abort()
     this.walkAbort = new AbortController()
     const signal = this.walkAbort.signal
     const generation = ++this.walkGeneration
     this.counters.heals += 1
     this.setPosture('healing')
-    this.emit({ type: 'heal', rung: 1, cause: 'gap' })
+    this.emit({ type: 'heal', rung: 1, cause: 'gap', ...(reason === undefined ? {} : { reason }) })
     this.run(async () => {
       if (generation !== this.walkGeneration) return
-      if (await this.store.refreshAfterCacheConflict?.()) {
-        if (generation !== this.walkGeneration) return
-        this.cursorValue = this.readCursorSafely()
-        // Reconcile views with the durable cache before replaying socket frames.
-        if (this.cursorValue !== null)
-          this.emit({
-            type: 'bootstrap-installed',
-            cause: 'resume',
-            snapshotSeq: this.cursorValue.seq,
-            entityCount: this.store.readEntities().length,
-            bufferedFramesApplied: 0,
-          })
-      }
+      await this.refreshConflictedCache(generation)
       if (generation !== this.walkGeneration) return
       const cursor = this.cursorValue
       if (cursor === null) {
@@ -1239,7 +1314,7 @@ export class Replica implements DeviceCollectionReads {
           if (generation !== this.walkGeneration) return
           targetSeq = target.seq
           if (legacyHead > target.seq && target.seq >= cursor.seq && sameFeed(cursor, target)) {
-            this.rebootstrap('epoch-mismatch', true)
+            this.rebootstrap('epoch-mismatch', true, 'future-cursor')
             return
           }
           this.observeKindTokens(kindTokens, policy)
@@ -1252,10 +1327,14 @@ export class Replica implements DeviceCollectionReads {
       if ('kind' in range) {
         if (range.reason === 'feed-identity-mismatch') {
           this.note('D7-4-EPOCH')
-          this.rebootstrap('epoch-mismatch')
+          this.rebootstrap('epoch-mismatch', false, range.reason)
+        } else if (range.reason === 'rescope') {
+          // POD-7552: the viewer's access moved in the gap the log cannot bridge.
+          this.note('D14-RESCOPE')
+          this.rebootstrap('rescope', false, range.reason)
         } else {
           this.note('D7-2-COMPACTED')
-          this.rebootstrap('compacted')
+          this.rebootstrap('compacted', false, range.reason)
         }
         return
       }
@@ -1327,10 +1406,14 @@ export class Replica implements DeviceCollectionReads {
       // A first download or reload the app closed early resumes at the first
       // collection without a marker (POD-7048); otherwise fetch what a held
       // record comes with that an interrupted answer did not bring.
-      if (this.store.readLoadingSince() !== null) this.rebootstrap('resume')
+      // POD-7552 (POD-7538 P1): a rescope whose load never began runs now,
+      // ahead of an older load it replaces whole.
+      if (this.store.readRescopePending()) this.rebootstrap('rescope')
+      else if (this.store.readLoadingSince() !== null) this.rebootstrap('resume')
       else {
         this.checkKindAdvertisement()
         this.requestMissingComesWith()
+        this.replaceStalePolicyMarkers()
       }
     })
   }
@@ -1415,15 +1498,28 @@ export class Replica implements DeviceCollectionReads {
    * stale-visible; POD-7086). Only the markers go at once: what the feed kept
    * complete is no longer known to be.
    */
-  private rebootstrap(cause: RebootstrapCause, replaceHeld = false): void {
+  private rebootstrap(cause: RebootstrapCause, replaceHeld = false, reason?: string): void {
     // Bump first, then read: a superseded walk notices the mismatch and abandons
     // its staging rather than installing a slice the ladder has moved past.
     this.walkAbort.abort()
-    this.fetchAbort.abort()
-    this.fetchAbort = new AbortController()
+    // POD-7560: a marker walk sweeps nothing and leaves the basis fetches
+    // install on as it is: the screens' loads in flight go on.
+    if (cause !== 'markers') {
+      this.fetchAbort.abort()
+      this.fetchAbort = new AbortController()
+    }
     this.walkAbort = new AbortController()
     this.walkGeneration += 1
     const generation = this.walkGeneration
+    this.markerWalk = cause === 'markers' ? generation : undefined
+    // POD-7560: rights changed, or the cache went: no page waits on a reload any more.
+    if (
+      cause === 'rescope' ||
+      cause === 'epoch-mismatch' ||
+      cause === 'local-corruption' ||
+      cause === 'schema-version'
+    )
+      this.deferredPages.clear()
     // ONE recovery path owns invalidation for every rung. Ordinary walks keep
     // the old slice visible, but it must no longer certify absent personal rows.
     if (cause === 'local-corruption' || cause === 'schema-version') {
@@ -1437,10 +1533,18 @@ export class Replica implements DeviceCollectionReads {
       this.buffer = []
       this.exits.clear()
     }
-    this.counters.bootstraps += 1
+    // POD-7560: a marker walk downloads nothing; it is counted apart.
+    if (cause === 'markers') this.counters.markerWalks += 1
+    else this.counters.bootstraps += 1
     this.counters.pendingGap = false
     this.setPosture('bootstrapping')
-    this.emit({ type: 'heal', rung: rungFor(cause), cause })
+    this.emit({
+      type: 'heal',
+      rung: rungFor(cause),
+      cause,
+      ...(cause === 'markers' ? { partial: true as const } : {}),
+      ...(reason === undefined ? {} : { reason }),
+    })
     this.run(async () => {
       if (generation !== this.walkGeneration) return
       // After prior frame commits settle, before the new walk: the markers
@@ -1449,9 +1553,21 @@ export class Replica implements DeviceCollectionReads {
       // Clearing eagerly while an older span is still staged would let its
       // publication restore the old markers behind this recovery.
       try {
-        if (cause !== 'resume' && this.store.readInstances().size > 0) {
-          this.store.applyAtomic({ operations: [], instances: this.gapMarkers() })
-          this.emit({ type: 'markers' })
+        if (cause !== 'resume' && cause !== 'markers' && this.store.readLoadingSince() === null)
+          this.loadSince = this.cursorValue
+        const markers =
+          cause !== 'resume' && cause !== 'markers' && this.store.readInstances().size > 0
+        // POD-7552: a rescope is durable until its load begins. A heal that
+        // brings the rows current in between does not sweep what the viewer
+        // lost; only this load does.
+        const pending = cause === 'rescope' && this.store.readRescopePending() === false
+        if (markers || pending) {
+          this.store.applyAtomic({
+            operations: [],
+            ...(markers ? { instances: this.gapMarkers(cause) } : {}),
+            ...(pending ? { rescopePending: true } : {}),
+          })
+          if (markers) this.emit({ type: 'markers' })
         }
       } catch (error) {
         // An unreadable corruption walk must consume its bounded attempt budget,
@@ -1464,30 +1580,50 @@ export class Replica implements DeviceCollectionReads {
   }
 
   /**
-   * POD-7160 — what a gap the feed cannot bridge does to the markers (design
-   * POD-7157 "Offline and gaps"): an instance in memory is reloaded at once,
-   * so its marker goes; one only on disk keeps its rows and its marker,
-   * marked stale, and a read reloads it. One that cannot be read from disk
-   * (no members known) goes too, unless it is being pruned (POD-7186): its
-   * marker is what holds the members it still has, so it stays, stale, and
-   * the next idle slice finishes it. Dropped here, its members would be held
-   * by nothing: loaded into memory at every start, and never pruned.
+   * POD-7160, POD-7538 — what a gap the feed cannot bridge does to the
+   * markers (design POD-7157 "Offline and gaps"). An instance whose members
+   * the device knows keeps its rows and its marker, marked stale, when a
+   * screen shows it (a view holds it) or the policy names it: the screen
+   * keeps showing it, refreshing, and never falls back to loading. Held by a
+   * view, it is reloaded once the load after the gap is in (`staleWanted`):
+   * the replacement installs whole, in one step, before the old rows leave
+   * (`sweepStale`). A policy instance is replaced by that load itself. Only
+   * on disk, a read reloads it.
+   *
+   * Warm in memory (no view holds it, the policy does not name it), its
+   * marker goes, as before: nobody sees it, and its rows must not outlive the
+   * load's sweep for the readers of a whole kind. A rescope drops every
+   * marker in memory: the viewer's rights changed, so nothing in memory may
+   * go on vouching for what it showed. So do the markers of any instance
+   * whose members the device does not know. One that
+   * is being pruned (POD-7186) keeps its marker, stale: it is what holds the
+   * members it still has. Dropped here, its members would be held by
+   * nothing: loaded into memory at every start, and never pruned.
    */
-  private gapMarkers(): InstanceOperation[] {
+  private gapMarkers(cause: RebootstrapCause): InstanceOperation[] {
     const disk = this.store.readDiskIndex()
     const instances = this.store.readInstances()
     const ops: InstanceOperation[] = []
+    // POD-7552: another feed identity (a restored or re-minted server) cannot say
+    // what the viewer may see now either: like a rescope, nothing in memory vouches.
+    const keepInMemory = cause !== 'rescope' && cause !== 'epoch-mismatch'
+    const policy = new Set(policyInstances(this.store.readPolicy()).map(instanceKey))
     let dropped = 0
     for (const [key, marker] of instances) {
       const state = disk.instance(key)
       const beingPruned =
         marker.part === 'main' && state?.indexed === false && disk.membersOf(key).size > 0
-      const onDiskOnly =
-        !disk.inMemory(key) && (marker.part === 'stub' || state?.indexed === true || beingPruned)
-      if (!onDiskOnly) {
+      const known = marker.part === 'stub' || state?.indexed === true || beingPruned
+      const inMemory = disk.inMemory(key)
+      const held = this.holds.get(key)
+      const shown = held !== undefined || policy.has(key)
+      if (state === undefined || !known || (inMemory && (!keepInMemory || !shown))) {
         ops.push({ kind: 'drop', key })
         dropped += 1
-      } else if (state?.stale !== true) ops.push({ kind: 'stale', key })
+        continue
+      }
+      if (state.stale !== true) ops.push({ kind: 'stale', key })
+      if (inMemory && held !== undefined) this.staleWanted.set(key, held.spec)
     }
     return dropped === instances.size ? [{ kind: 'dropAll' }] : ops
   }
@@ -1502,7 +1638,9 @@ export class Replica implements DeviceCollectionReads {
     for (let attempt = 1; attempt <= this.maxBootstrapAttempts; attempt += 1) {
       if (generation !== this.walkGeneration) return // superseded
       try {
-        const resume = !restartSnapshot && (cause === 'resume' || this.startedLoad === generation)
+        const resume =
+          !restartSnapshot &&
+          (cause === 'resume' || cause === 'markers' || this.startedLoad === generation)
         restartSnapshot = false
         const installed = await this.attemptWalk(cause, generation, resume, replaceHeld)
         if (installed || generation !== this.walkGeneration) return
@@ -1510,6 +1648,12 @@ export class Replica implements DeviceCollectionReads {
         this.note('D6-RESTART')
       } catch (error) {
         if (generation !== this.walkGeneration) return
+        // A concurrent tab may have completed this load first. Adopt its durable
+        // generation and resume from its cursor instead of retrying stale writes.
+        if (await this.refreshConflictedCache(generation)) {
+          if (generation === this.walkGeneration) this.startHeal()
+          return
+        }
         if (error instanceof ReplicaStoreCorruptError) {
           // Rung 5 discovered from INSIDE a walk. Escalating is correct exactly
           // once: a walk that is not already the corruption walk hands over to
@@ -1528,6 +1672,15 @@ export class Replica implements DeviceCollectionReads {
           this.note('D6-RESTART')
           continue
         }
+        // POD-7560: a marker walk never restarts as a full download (F1).
+        if (this.markerWalk === generation && error instanceof MarkersNeedFullLoad) {
+          await this.endMarkerWalk(generation)
+          return
+        }
+        if (this.markerWalk === generation && error instanceof ReloadSourceChanged) {
+          await this.endMarkerWalk(generation, error.answer)
+          return
+        }
         if (error instanceof ReloadSourceChanged) restartSnapshot = true
         lastError = error instanceof Error ? error.message : String(error)
         this.note('D6-RESTART')
@@ -1543,6 +1696,10 @@ export class Replica implements DeviceCollectionReads {
       attempts: this.maxBootstrapAttempts,
       error: lastError,
     })
+    if (this.markerWalk === generation) {
+      await this.endMarkerWalk(generation)
+      return
+    }
     // D6-EXHAUSTED: keep serving whatever is installed, marked stale. Never blank.
     this.note('D6-EXHAUSTED')
     this.setPosture(this.cursorValue === null ? 'cold' : 'stale')
@@ -1568,7 +1725,8 @@ export class Replica implements DeviceCollectionReads {
     replaceHeld: boolean,
   ): Promise<boolean> {
     const signal = this.walkAbort.signal
-    const missing = resume ? this.resumeRequests() : undefined
+    const missing = resume ? this.resumeRequests(generation) : undefined
+    if (missing === undefined && this.markerWalk === generation) throw new MarkersNeedFullLoad()
     if (missing !== undefined && missing.length === 0) {
       await this.finishLoad(cause, undefined, generation, false, 0)
       return true
@@ -1579,7 +1737,11 @@ export class Replica implements DeviceCollectionReads {
     const priorOffer = this.pendingKindAdvertisement
     const source =
       missing === undefined
-        ? this.authority.bootstrap(signal, this.viewRequests?.())
+        ? this.authority.bootstrap(
+            signal,
+            this.viewRequests?.(),
+            (cause === 'rescope' ? null : (this.loadSince ?? this.cursorValue)) ?? undefined,
+          )
         : // A method of the authority: called on it, so a class source keeps its `this`.
           (this.authority as Required<Pick<AuthorityReadPort, 'collections'>>).collections(
             missing,
@@ -1640,8 +1802,18 @@ export class Replica implements DeviceCollectionReads {
             !sameKindTokens(chunk.kindTokens, head.kindTokens))
         )
           throw new ReloadSourceChanged(chunk)
+        const firstChunk = head === undefined
         head = chunk
         this.validateChunk(chunk)
+        // POD-7552: the viewer's access moved in the gap, or a rescope is still
+        // pending: whichever full load runs is the rescope.
+        if (
+          full &&
+          firstChunk &&
+          cause !== 'rescope' &&
+          (chunk.accessMoved === true || this.store.readRescopePending())
+        )
+          this.accessMovedInGap()
         if (!full) {
           const cursor = this.cursorValue
           if (
@@ -1689,12 +1861,116 @@ export class Replica implements DeviceCollectionReads {
     return true
   }
 
+  /**
+   * POD-7552 — the load after a gap learned, with its first chunk, that the
+   * viewer's access moved inside the gap (or the server cannot tell). It goes
+   * on as a rescope: the screens a gap kept on screen, stale, stop vouching
+   * for what they showed now, not once their reloads answer, and the load's
+   * sweep removes what the viewer lost.
+   */
+  private accessMovedInGap(): void {
+    this.deferredPages.clear()
+    if (this.store.readInstances().size === 0) return
+    this.store.applyAtomic({ operations: [], instances: this.gapMarkers('rescope') })
+    this.emit({ type: 'markers' })
+  }
+
+  /**
+   * POD-7538 — a gap whose load never began (every attempt failed before its
+   * first chunk) left the policy's markers stale. A heal then bridged the
+   * feed, so the rows are current: a partial load of just those instances
+   * replaces their markers, never a full download. It waits for a kind repair
+   * under way, which calls again when it ends.
+   */
+  private replaceStalePolicyMarkers(): void {
+    if (
+      this.state !== 'live' ||
+      // POD-7560: one that did not finish waits for its retry, not the next heal.
+      this.markerRetryCancel !== undefined ||
+      this.kindReloading ||
+      this.authority.collections === undefined ||
+      this.store.readLoadingSince() !== null ||
+      this.store.readPolicy() === null ||
+      this.cursorValue === null ||
+      // POD-7552: a pending rescope's load replaces every marker.
+      this.store.readRescopePending() ||
+      this.missingPolicyInstances().length === 0 ||
+      // POD-7560: only a full load could answer; the next advertisement repairs it.
+      this.onlyFullLoad()
+    )
+      return
+    this.rebootstrap('markers')
+  }
+
+  /**
+   * POD-7560 — a marker walk that did not finish: its attempts ran out, its
+   * source moved (a deploy changed a kind's shape or the policy), or only a
+   * full load could answer it. It never becomes a full download, whose first
+   * chunk would drop every fresh marker and send those screens back to
+   * loading (F1). The heal brought the rows current, so the device goes back
+   * live and the markers stay stale: screens read them complete, refreshing.
+   * The walk runs again after a wait that doubles from 1 s to 60 s, not with
+   * the next frame: exhausted, it used to leave the feed stale, and every
+   * frame then ran a heal and another walk (F3). A source that moved is the
+   * kind repair's (`checkKindAdvertisement`); another feed is rung 4.
+   */
+  private async endMarkerWalk(generation: number, moved?: BootstrapChunk): Promise<void> {
+    this.markerWalk = undefined
+    if (moved !== undefined) {
+      const cursor = this.cursorValue
+      if (cursor === null || !sameFeed(cursor, moved)) {
+        this.rebootstrap('epoch-mismatch')
+        return
+      }
+      this.pendingKindAdvertisement = {
+        tokens: moved.kindTokens,
+        ...(moved.policy === undefined ? {} : { policy: moved.policy }),
+      }
+    }
+    this.retryMarkersLater()
+    this.note('D6-MARKERS-DEFERRED')
+    this.setPosture('live')
+    if (this.transportGap) {
+      // The socket dropped during the walk (its buffer is gone), as the end
+      // of a load: one heal from the cursor catches up.
+      this.transportGap = false
+      this.counters.pendingGap = true
+      this.startHeal()
+      return
+    }
+    await this.drainBuffer()
+    if (generation !== this.walkGeneration || this.state !== 'live') return
+    this.checkKindAdvertisement()
+    this.requestMissingComesWith()
+  }
+
+  private retryMarkersLater(): void {
+    this.markerRetryCancel?.()
+    const wait = this.markerRetryMs
+    this.markerRetryMs = Math.min(wait * 2, MARKER_RETRY_MAX_MS)
+    this.markerRetryCancel = this.schedule(() => {
+      this.markerRetryCancel = undefined
+      this.replaceStalePolicyMarkers()
+    }, wait)
+  }
+
   /** The policy's instances a load under way still lacks; `undefined` when only a full load can help. */
-  private resumeRequests(): InstanceRequest[] | undefined {
+  private resumeRequests(generation: number): InstanceRequest[] | undefined {
     if (this.authority.collections === undefined || this.cursorValue === null) return undefined
-    if (this.store.readLoadingSince() === null) return undefined
+    // POD-7538: a partial load after a heal asks for exactly the missing markers.
+    if (this.store.readLoadingSince() === null && this.markerWalk !== generation) return undefined
+    if (this.store.readPolicy() === null || this.onlyFullLoad()) return undefined
+    return this.missingPolicyInstances()
+  }
+
+  /**
+   * Whether only a full load can bring the policy's collections: a pending
+   * offer moves the kinds or the policy, or the kinds the device retains
+   * are not what it holds.
+   */
+  private onlyFullLoad(): boolean {
     const policy = this.store.readPolicy()
-    if (policy === null) return undefined
+    if (policy === null) return true
     const offer = this.pendingKindAdvertisement
     const tokens = this.store.readKindTokens()
     const retained = this.store.readRetainedKinds()
@@ -1703,21 +1979,22 @@ export class Replica implements DeviceCollectionReads {
       ((tokens !== undefined && !sameKindTokens(tokens, offer.tokens)) ||
         (offer.policy !== undefined && !samePolicy(policy, offer.policy)))
     )
-      return undefined
-    if (
+      return true
+    return (
       tokens !== undefined &&
       this.store.retainsEntity !== undefined &&
       this.retainedKinds(tokens).some((kind) => !retained?.includes(kind))
     )
-      return undefined
-    return this.missingPolicyInstances()
   }
 
+  /** A stale policy marker is missing too: a gap left it, and only a load replaces it (POD-7538). */
   private missingPolicyInstances(): InstanceSpec[] {
     const instances = this.store.readInstances()
-    return policyInstances(this.store.readPolicy()).filter(
-      (spec) => !instances.has(instanceKey(spec)),
-    )
+    const disk = this.store.readDiskIndex()
+    return policyInstances(this.store.readPolicy()).filter((spec) => {
+      const key = instanceKey(spec)
+      return !instances.has(key) || disk.instance(key)?.stale === true
+    })
   }
 
   /**
@@ -1796,12 +2073,37 @@ export class Replica implements DeviceCollectionReads {
   }
 
   /**
-   * POD-7160 — a row a load after a gap keeps although it did not confirm it:
-   * whole on disk only, held only by stale instances. Their reload replaces it.
+   * POD-7160, POD-7538 — a row a load after a gap keeps although it did not
+   * confirm it: whole and held only by stale instances. Only on disk, any
+   * stale holder keeps it. In memory, only a stale holder that is itself in
+   * memory does (a screen shows it, and its reload replaces the row): after
+   * a rescope no instance in memory is stale, so a row the load refused
+   * leaves memory, even when an instance only on disk still lists it.
    */
   private keptForStale(key: string): boolean {
     const { entity, entityId } = splitRowKey(key)
-    return this.store.read(entity, entityId) === undefined && this.staleOnly(key)
+    if (this.store.read(entity, entityId) === undefined) return this.staleOnly(key)
+    return this.staleInMemoryHolder(key) && this.staleOnly(key)
+  }
+
+  /** Whether a stale instance in memory holds the record, directly or through what it comes with. */
+  private staleInMemoryHolder(key: string, depth = 0): boolean {
+    const disk = this.store.readDiskIndex()
+    const entry = disk.record(key)
+    if (entry === undefined) return false
+    const markers = this.store.readInstances()
+    for (const holder of entry.holders) {
+      if (isComesWithHolder(holder)) {
+        const record = holder.slice(COMES_WITH_HOLDER.length)
+        if (depth < 4 && this.staleInMemoryHolder(record, depth + 1)) return true
+      } else if (
+        markers.has(holder) &&
+        disk.instance(holder)?.stale === true &&
+        disk.inMemory(holder)
+      )
+        return true
+    }
+    return false
   }
 
   /**
@@ -1819,6 +2121,8 @@ export class Replica implements DeviceCollectionReads {
       readonly signal?: AbortSignal
       /** What the answer named so far: the members of the instances it marks (POD-7159). */
       readonly members?: AnswerMembers
+      /** POD-7609 — instances asked naming held rows, by key: the instance that holds them. */
+      readonly heldRows?: ReadonlyMap<string, string>
     },
   ): EntityRecord[] {
     if (options.signal?.aborted) return []
@@ -1957,7 +2261,8 @@ export class Replica implements DeviceCollectionReads {
     }
     const instances: InstanceOperation[] = []
     // A full load replaces every marker but those a gap left stale (POD-7160):
-    // their rows stay on disk, and a read reloads them.
+    // their rows stay, and a reload replaces them. The load marks the policy's
+    // own again; one the new policy no longer names has nothing to replace it.
     if (start) {
       this.keptWhole.clear()
       const states = this.store.readDiskIndex()
@@ -1965,13 +2270,23 @@ export class Replica implements DeviceCollectionReads {
         (key) => !replacesFeed && states.instance(key)?.stale === true,
       )
       if (stale.length === 0) instances.push({ kind: 'dropAll' })
-      else
+      else {
+        const before = this.store.readPolicy()
+        const after = chunk.policy ?? before
+        const named = new Set(policyInstances(after).map(instanceKey))
+        const leaving = new Set(
+          policyInstances(before)
+            .map(instanceKey)
+            .filter((key) => !named.has(key)),
+        )
         for (const [key, instance] of this.store.readInstances())
           if (
             states.instance(key)?.stale !== true ||
+            leaving.has(key) ||
             retired.has(COLLECTIONS.get(instance.collection)?.of ?? '')
           )
             instances.push({ kind: 'drop', key })
+      }
     }
     const markRows: HeldRows = {
       readRow: (entity, entityId) => {
@@ -2002,14 +2317,34 @@ export class Replica implements DeviceCollectionReads {
         members?.comesWith.set(key, marker)
         continue
       }
+      // POD-7609: an instance asked naming held rows has those among its
+      // members too, when the answer says it left them out; and only while
+      // the device still holds them complete in memory, in the shape the
+      // answer is in.
+      const heldBy = marker.rowsHeld === true ? options.heldRows?.get(key) : undefined
+      const heldKind = COLLECTIONS.get(marker.collection)?.of
+      const heldStill =
+        heldBy !== undefined &&
+        this.inMemoryMarker(heldBy) !== undefined &&
+        heldKind !== undefined &&
+        chunk.kindTokens[heldKind] === this.store.readKindTokens()?.[heldKind]
       const held =
         marker.part === 'main' && members !== undefined
-          ? members.membersOf(marker, args, markRows, this.now())
+          ? members.membersOf(
+              marker,
+              args,
+              markRows,
+              this.now(),
+              heldStill ? disk.membersOf(heldBy) : undefined,
+            )
           : undefined
-      // A later page carries no total: the first page's stays (POD-7158).
+      // A later page carries no total: the first page's stays (POD-7158). In
+      // a stale reload the first page's mark is still deferred (POD-7538).
+      const deferredMark = options.staleMarkers?.get(key)
       const total =
         marker.total ??
         options.reload?.totals.get(key) ??
+        (deferredMark?.kind === 'mark' ? deferredMark.instance.total : undefined) ??
         (start || marker.range === undefined
           ? undefined
           : this.store.readInstances().get(key)?.total)
@@ -2046,6 +2381,8 @@ export class Replica implements DeviceCollectionReads {
             cacheGeneration: newCacheGeneration(),
             loadingSince: at,
             policy: chunk.policy ?? null,
+            // POD-7552: the load has begun; from here `loadingSince` carries it.
+            ...(this.store.readRescopePending() ? { rescopePending: false } : {}),
           }
         : {}),
     }
@@ -2109,7 +2446,7 @@ export class Replica implements DeviceCollectionReads {
     // commit staged, and fetched answers install meanwhile. The last commit is
     // read after them and waits only for itself. An adapter whose writes are
     // durable when they return has no `durable`.
-    const named = new Set<string>()
+    const named = new SideSet<string>('replica.tail.named')
     const durable = this.unitOfWork?.durable
     if (durable !== undefined) {
       this.tail = { generation, named }
@@ -2218,7 +2555,9 @@ export class Replica implements DeviceCollectionReads {
               entityId: row.entityId,
             })),
             cursor: base,
-            ...(complete
+            // A partial load after a heal (POD-7538) replaced markers only: it
+            // certifies no kind repair.
+            ...(complete && replaces
               ? {
                   kindReloadVersion: KIND_RELOAD_VERSION,
                   retainedKinds: this.retainedKinds(this.store.readKindTokens() ?? {}),
@@ -2243,7 +2582,13 @@ export class Replica implements DeviceCollectionReads {
           this.buffer = this.buffer.slice(foreignAt >= 0 ? foreignAt : buffered.length)
         this.note('D6-INSTALL')
         this.cursorValue = running
-        if (complete) this.keptWhole.clear()
+        if (complete) {
+          this.keptWhole.clear()
+          // POD-7560: every policy marker is in: a later walk that fails waits 1 s again.
+          this.markerRetryMs = MARKER_RETRY_MS
+          this.markerRetryCancel?.()
+          this.markerRetryCancel = undefined
+        }
         if (full) this.exits.clear()
         for (const row of swept)
           this.emit({ type: 'released', entity: row.entity, entityId: row.entityId })
@@ -2735,18 +3080,37 @@ export class Replica implements DeviceCollectionReads {
   async load(requests: readonly InstanceRequest[]): Promise<void> {
     const device: InstanceRequest[] = []
     const server: InstanceRequest[] = []
-    const stale: InstanceRequest[] = []
+    const stale = new Map<string, InstanceRequest>()
+    const pages: InstanceRequest[] = []
     for (const request of requests) {
       const source = this.sourceOf(request)
       if (source === 'disk' || source === 'local') device.push(request)
-      else if (this.instanceStale(request) && this.isComplete(request) !== undefined)
-        stale.push(request)
-      else server.push(request)
+      else if (this.instanceStale(request) && this.isComplete(request) !== undefined) {
+        // POD-7538: a later page of a stale instance (a board scrolled while it
+        // refreshes) reloads the whole instance to the range the device holds,
+        // then asks for that page once it is current: asked alone, its
+        // answer would replace every page before it.
+        const { after, ...whole } = request
+        stale.set(instanceKey(request), whole)
+        if (after !== undefined) pages.push(request)
+      } else server.push(request)
     }
+    const reloading =
+      stale.size === 0
+        ? undefined
+        : this.reloadStale([...stale.values()]).then(() => {
+            // POD-7560: still stale, the reload waits (parked, or another
+            // answer in flight); the page waits for it, not dropped.
+            const next: InstanceRequest[] = []
+            for (const page of pages)
+              if (this.instanceStale(page)) this.deferredPages.set(instanceKey(page), page)
+              else next.push(page)
+            return next.length === 0 ? undefined : this.loadFromServer(next)
+          })
     await Promise.all([
       device.length === 0 ? undefined : this.loadFromDisk(device),
       server.length === 0 ? undefined : this.loadFromServer(server),
-      stale.length === 0 ? undefined : this.reloadStale(stale),
+      reloading,
     ])
   }
 
@@ -3425,6 +3789,74 @@ export class Replica implements DeviceCollectionReads {
     if (signal.aborted) throw new Error('the fetch was cut off by a reload')
   }
 
+  /**
+   * POD-7560 — after an answer for these instances: the later pages that
+   * waited for their stale reload are asked for now, through the loader,
+   * below what the device holds once the reload is in. An instance the
+   * answer refused, or held to its end, has no later page to ask for.
+   */
+  private askDeferredPages(keys: readonly string[]): void {
+    if (this.deferredPages.size === 0) return
+    const markers = this.store.readInstances()
+    const asks: InstanceRequest[] = []
+    for (const key of keys) {
+      const page = this.deferredPages.get(key)
+      if (page === undefined || this.instanceStale(page)) continue
+      this.deferredPages.delete(key)
+      // A view still shows it (its release dropped the page otherwise).
+      if (!this.holds.has(key)) continue
+      const range = markers.get(key)?.range
+      if (range === undefined || range.end || range.through === undefined) continue
+      asks.push({ ...page, after: range.through })
+    }
+    if (asks.length === 0) return
+    if (this.requestHook !== undefined) this.requestHook(asks, 'visible')
+    else void this.loadFromServer(asks).catch(() => undefined)
+  }
+
+  /**
+   * POD-7609 — the request, naming the records the device already holds by
+   * the same rule (a deck's tree, for its archive) when that instance is
+   * complete in memory and not behind the feed: the answer then sends only
+   * the records changed after the device's feed number, and the marker counts
+   * the held ones among its members. `named` learns which instance it named.
+   */
+  private namingHeldRows(request: InstanceRequest, named: Map<string, string>): InstanceRequest {
+    if (request.after !== undefined || request.via !== undefined || request.part !== 'main')
+      return request
+    const cursor = this.cursorValue
+    if (cursor === null || this.store.readLoadingSince() !== null) return request
+    for (const collection of rowsHeldSources(request.collection)) {
+      const spec: InstanceSpec = {
+        collection,
+        part: 'main',
+        ...(request.args === undefined ? {} : { args: request.args }),
+      }
+      const marker = this.isComplete(spec)
+      if (marker === undefined || this.instanceStale(spec) || !sameFeed(cursor, marker.completeAt))
+        continue
+      named.set(instanceKey(request), instanceKey(spec))
+      // The feed keeps a complete instance's records current: as of the
+      // cursor, or of the answer when that came later.
+      const seq = Math.max(cursor.seq, marker.completeAt.seq)
+      return { ...request, rowsHeld: { collection, seq } }
+    }
+    return request
+  }
+
+  /** POD-7538 — the ranges the device holds of paged instances, by key: where a reload of them reaches. */
+  private heldRanges(requests: readonly InstanceRequest[]): ReadonlyMap<string, InstanceRange> {
+    const markers = this.store.readInstances()
+    const ranges = new Map<string, InstanceRange>()
+    for (const request of requests) {
+      if (request.after !== undefined) continue
+      const key = instanceKey(request)
+      const range = markers.get(key)?.range
+      if (range !== undefined) ranges.set(key, range)
+    }
+    return ranges
+  }
+
   private async fetchInstances(
     requests: readonly InstanceRequest[],
     reload?: KindReload,
@@ -3442,8 +3874,12 @@ export class Replica implements DeviceCollectionReads {
     const fresh = requests.filter((request) => !this.inFlight.has(instanceKey(request)))
     if (fresh.length === 0) return []
     for (const request of fresh) this.inFlight.set(instanceKey(request), request)
+    // POD-7538: a stale reload of a paged instance (a board) follows its pages
+    // to where the device held it, or its sweep would release every page but
+    // the first and the open screen would jump back to the top.
+    const ranges = reload?.ranges ?? (stale === undefined ? undefined : this.heldRanges(fresh))
     this.inFlightVersion += 1
-    this.seen ??= new Map()
+    this.seen ??= new SideMap('replica.seen')
     this.fetchCount += 1
     const signal = this.fetchAbort.signal
     const startingTokens = this.store.readKindTokens()
@@ -3451,6 +3887,10 @@ export class Replica implements DeviceCollectionReads {
     /** Every record the answer named, written or already current on the device. */
     const named = new Map<string, { readonly entity: string; readonly entityId: string }>()
     const members = new AnswerMembers()
+    // POD-7609: an ordinary fetch names the records the device already holds
+    // by the same rule; these are the instances that did, with the holder.
+    const ordinary = reload === undefined && stale === undefined && !insideLoad
+    const heldRows = new Map<string, string>()
     const task = (async () => {
       try {
         // The earliest answer of a reload: a row of its kinds current only as
@@ -3494,6 +3934,7 @@ export class Replica implements DeviceCollectionReads {
                 signal,
                 members,
                 ...(reload === undefined ? {} : { reload }),
+                ...(heldRows.size === 0 ? {} : { heldRows }),
               }),
             )
           }
@@ -3509,8 +3950,11 @@ export class Replica implements DeviceCollectionReads {
           } else await this.serial(write)
         }
         for (let at = 0; at < fresh.length; ) {
-          const batch = fresh.slice(at, at + FETCH_MAX_INSTANCES)
-          const chunks = collections(batch, signal)[Symbol.asyncIterator]()
+          const batch = fetchBatch(fresh, at)
+          const asked = ordinary
+            ? batch.map((request) => this.namingHeldRows(request, heldRows))
+            : batch
+          const chunks = collections(asked, signal)[Symbol.asyncIterator]()
           let ended = false
           let header: BootstrapChunk | undefined
           try {
@@ -3566,10 +4010,10 @@ export class Replica implements DeviceCollectionReads {
               if (!insideLoad)
                 for (const change of chunk.changes)
                   named.set(entityKey(change.entity, change.entityId), change)
-              if (reload !== undefined)
+              if (ranges !== undefined)
                 for (const marker of chunk.complete ?? []) {
                   const key = instanceKey(marker)
-                  const range = reload.ranges.get(key)
+                  const range = ranges.get(key)
                   const collection = COLLECTIONS.get(marker.collection)
                   if (
                     range === undefined ||
@@ -3581,7 +4025,7 @@ export class Replica implements DeviceCollectionReads {
                   const after = marker.range.through
                   const next = `${key}|${JSON.stringify(after)}`
                   if (after === undefined || followedPages.has(next))
-                    throw new Error('kind reload page did not advance')
+                    throw new Error('reload page did not advance')
                   followedPages.add(next)
                   const { collection: id, part, args, via } = marker
                   fresh.push({
@@ -3666,6 +4110,7 @@ export class Replica implements DeviceCollectionReads {
           this.seen = null
           this.wakeMemoryAfterFetches()
         }
+        this.askDeferredPages(fresh.map(instanceKey))
       }
       if (signal.aborted) return
       // What the records this answer brought come with (design "One loader"):
@@ -3873,6 +4318,8 @@ export class Replica implements DeviceCollectionReads {
         this.kindReloading = false
         this.kindReloadTask = undefined
         this.checkKindAdvertisement()
+        // POD-7538: a kind repair replaces only its own kinds' markers.
+        this.replaceStalePolicyMarkers()
       })
     this.kindReloadTask = task
     this.fetching = Promise.all([this.fetching, task]).then(() => undefined)
@@ -3997,6 +4444,7 @@ export class Replica implements DeviceCollectionReads {
     this.batchEvents(() => {
       for (const event of events) this.emit(event)
       if (instances.length > 0 || comesWith.length > 0) this.emit({ type: 'markers' })
+      this.emit({ type: 'kind-reload-installed' })
     })
   }
 
@@ -4020,6 +4468,8 @@ export class Replica implements DeviceCollectionReads {
       entry.count -= 1
       if (entry.count > 0) return
       this.holds.delete(key)
+      // POD-7560: a page that waited for this view's reload is not asked once it closes.
+      this.deferredPages.delete(key)
       this.releasedAt.set(key, this.now())
       void this.serial(() => {
         if (this.store.readInstances().has(key))
@@ -4209,12 +4659,15 @@ export class Replica implements DeviceCollectionReads {
     const previous = this.state
     this.state = next
     // POD-7160: stale instances read while the device could not reload them.
+    // POD-7538: through the loader when there is one, whose queue retries a
+    // reload that broke off while the device stays live.
     if (next === 'live' && this.staleWanted.size > 0)
       queueMicrotask(() => {
         if (this.state !== 'live' || this.staleWanted.size === 0) return
         const wanted = [...this.staleWanted.values()]
         this.staleWanted.clear()
-        void this.reloadStale(wanted).catch(() => undefined)
+        if (this.requestHook !== undefined) this.requestHook(wanted)
+        else void this.reloadStale(wanted).catch(() => undefined)
       })
     // A row's `to` is the posture its effect settles on, so seal here rather than
     // making callers remember. A row that changes no posture keeps to === from,

@@ -39,7 +39,8 @@
  *   (`device:shared-instance-password`, design gap 7).
  * - `daemonFrames(machineId)` lists every control frame the server sent that
  *   machine's fake daemon. The fake daemons answer file, transcript, usage and
- *   quota reads (naming the path, session or machine in the reply), so a test
+ *   quota reads and repo ops on a folder a caller named (naming the path,
+ *   session or machine in the reply), so a test
  *   can show an owner's read reached the machine and a refused one never did.
  *
  * Use one instance per test file (`beforeAll`/`afterAll`): booting a server
@@ -71,6 +72,7 @@ import { userCommandPrincipal } from '../command-principal'
 import { IssueToolProvider } from '../issue-mcp'
 import { noJanitorWorkerForTests } from '../janitor-host'
 import type { AppRouter } from '../router'
+import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { startServer } from '../server'
 import { syncFeedPrincipal } from '../sync/route-support'
 import { worldSnapshot } from './bootstrap-snapshot'
@@ -257,6 +259,16 @@ function fakeDaemonAnswer(
       requestId: msg.requestId,
       hostname: machineId,
       agents: quota.get(machineId) ?? [],
+    }
+  }
+  // A repo op on a folder a caller named (it carries `repoRoot`) answers with the
+  // machine, op and folder; ops on server records stay unanswered as before.
+  if (msg.type === 'repoOpRequest' && msg.repoRoot !== undefined) {
+    return {
+      type: 'repoOpResult',
+      requestId: msg.requestId,
+      ok: true,
+      output: `${machineId} ${msg.op} ${msg.cwd}`,
     }
   }
   if (msg.type === 'transcriptRead') {
@@ -550,7 +562,9 @@ export async function startTwoMemberInstance(
           const account = userId ? await store.users.get(userId) : undefined
           if (!userId || !account || account.disabledAt)
             throw new Error('authenticated member required')
-          const principal = syncFeedPrincipal(userCommandPrincipal(userId, account.role))
+          const principal = syncFeedPrincipal(
+            userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, userId, account.role),
+          )
           if (!principal) throw new Error('authenticated feed principal required')
           return await worldSnapshot(registry, principal)
         },

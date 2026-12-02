@@ -1,6 +1,7 @@
 import {
   isMachinePathWithinRoot,
   machinePathAncestors,
+  machinePathHasDotSegment,
   machinePathKey,
   machinePathSeparator,
 } from '@podium/model/browser'
@@ -242,6 +243,14 @@ export interface HasManySpec extends RelationCommon {
    * reading one member row to filter.
    */
   readonly subsets?: Readonly<Record<string, SubsetSpec>>
+  /**
+   * Why this relation reads only what the policy holds (POD-7582): no
+   * collection can hold what it reads, and its readers show the members the
+   * device's policy collections bring, by design. The build check
+   * (`relation-reads.ts`) classifies it `policy`; its members are what is in
+   * memory, never LOADING for want of a hold.
+   */
+  readonly readsPolicy?: string
 }
 
 /**
@@ -257,10 +266,11 @@ export interface SubsetSpec {
 
 /**
  * Names a subset may not take: the members a navigation handle already
- * answers (`ready`, `loading`) and the id reads a typed link exposes (`ids`,
+ * answers (`ready`, `loading`, `members`) and the id reads a typed link exposes (`ids`,
  * `size`).
  */
-export const RESERVED_SUBSET_NAMES: ReadonlySet<string> = new Set(['ready', 'loading', 'ids', 'size'])
+// side-state: declaration: a fixed table, never written after module initialization
+export const RESERVED_SUBSET_NAMES: ReadonlySet<string> = new Set(['ready', 'loading', 'members', 'ids', 'size'])
 
 export interface PrefixSpec extends RelationCommon {
   readonly kind: 'prefix'
@@ -487,6 +497,7 @@ const scan = (schema: 'GitRepositoryWire' | 'GitWorktreeWire', property?: string
 // ---------------------------------------------------------------------------
 
 /** A group holding a row in one of these is kept in full. */
+// side-state: declaration: a fixed table, never written after module initialization
 const ACTIVE_SESSION_STATUSES: ReadonlySet<string> = new Set(['live', 'starting'])
 
 /** Rank within a collapsing group; anything else (exited) ranks 0. */
@@ -987,6 +998,8 @@ const DECLARED = defineSchema({
         lazy: true,
         slice: 'R3',
         why: 'The prefix relation’s inverse collection; may hold sessions of closed issues.',
+        readsPolicy:
+          "A session sits under the checkout that is the longest prefix of its cwd, which no collection rule can select. The lanes show only the sessions the policy holds (live, asking, recent, and the issueless ones of `session.noIssue`): the sidebar's visibility rule hides an older one (worklist/visible.ts).",
         subsets: {
           issueless: {
             fields: ['issueId'],
@@ -1000,6 +1013,8 @@ const DECLARED = defineSchema({
         inverse: 'worktree',
         lazy: true,
         why: 'Issues checked out here. Composing it with `sessions` is how an issue reaches its prefix-owned sessions.',
+        readsPolicy:
+          "An issue's worktreePath is execution-private, so a collection keyed by a path would tell anyone which issues sit there (the leak POD-7582 closed for startedBy), and the session pane would ask one instance per ancestor of a cwd. It reads what the policy holds: open issues (sidebar) and those changed in the last N days (recent). A closed issue whose checkout is not collected yet and that changed longer ago reads as absent.",
       }),
       repo: belongsTo({
         to: 'repo',
@@ -1046,7 +1061,10 @@ const DECLARED = defineSchema({
       path: { type: 'string', source: scan('GitRepositoryWire'), note: 'A checkout path. Never the source of the repo name (POD-6246).' },
     },
     relations: {
-      issues: hasMany({ to: 'issue', inverse: 'repo', lazy: true, why: 'Every issue in the repo; holds closed ones.' }),
+      issues: hasMany({
+        to: 'issue', inverse: 'repo', lazy: true, why: 'Every issue in the repo; holds closed ones.',
+        readsPolicy: "No reader. A repo's whole history is never held on a device; a reader would need a paged collection of its own.",
+      }),
       worktrees: hasMany({ to: 'worktree', inverse: 'repo', lazy: false, why: 'The repo’s lanes.' }),
     },
   },
@@ -1406,9 +1424,12 @@ export function normalizeRootPath(path: string): string {
 }
 
 export function longestPrefixPath(probePath: string, roots: Iterable<string>): string | null {
+  // Containment refuses dot segments (`/repo/../etc` is not inside `/repo`).
+  if (machinePathHasDotSegment(probePath)) return null
   const probe = normalizeRootPath(probePath)
   let best: string | null = null
   for (const raw of roots) {
+    if (machinePathHasDotSegment(raw)) continue
     const root = normalizeRootPath(raw)
     if (machinePathSeparator(root) === '\\') {
       if (!isMachinePathWithinRoot(root, probe)) continue
@@ -1426,6 +1447,7 @@ export function longestPrefixPath(probePath: string, roots: Iterable<string>): s
  * contains (POD-4579; the same walk as the MobX engine's `ancestorPaths`).
  */
 export function* prefixAncestors(normalized: string): Generator<string> {
+  if (machinePathHasDotSegment(normalized)) return
   if (machinePathSeparator(normalized) === '\\') {
     yield* machinePathAncestors(normalized)
     return

@@ -42,12 +42,31 @@ export function isClaudeInitializationRead(operation: unknown): boolean {
   return object(operation)?.podium === CLAUDE_INITIALIZATION_READ.podium
 }
 
+/** True when a usage record carries an iteration ledger that is more than
+ * the one main request it reports. */
+export function claudeAggregateIterations(raw: unknown): boolean {
+  const usage = object(raw)
+  const iterations = usage?.iterations
+  if (!usage || !Array.isArray(iterations) || iterations.length === 0) return false
+  if (iterations.length !== 1) return true
+  const only = object(iterations[0])
+  if (!only || (only.type !== undefined && only.type !== 'message')) return true
+  return (
+    only.input_tokens !== usage.input_tokens ||
+    only.cache_read_input_tokens !== usage.cache_read_input_tokens ||
+    only.cache_creation_input_tokens !== usage.cache_creation_input_tokens
+  )
+}
+
 export function claudeRequestAccounting(raw: unknown): ContextLastRequest | undefined {
   const usage = object(raw)
   if (!usage) return undefined
   // Nonempty iteration ledgers need native main/compactor/advisor selection;
   // captured Store evidence verifies the simple request, not that aggregate.
-  if (Array.isArray(usage.iterations) && usage.iterations.length) return undefined
+  // A ledger of ONE `message` iteration that restates the record's own input
+  // counts is the simple request itself (claude 2.1.3xx writes one on every
+  // assistant record; POD-7657).
+  if (claudeAggregateIterations(usage)) return undefined
   const input = count(usage.input_tokens)
   const read = count(usage.cache_read_input_tokens)
   const write = count(usage.cache_creation_input_tokens)

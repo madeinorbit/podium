@@ -12,17 +12,20 @@ import {
   CAP_DESKTOP_V1,
   CAP_HARNESS_HOMES,
   CAP_HARNESS_HOMES_GROK,
+  CAP_HARNESS_HOMES_OPENCODE,
   CAP_HARNESS_HOMES_PI,
   CAP_HARNESS_INSTALL_CANCEL,
   CAP_HARNESS_INSTALLS,
   CAP_MACHINE_PROCESSES_V1,
   CAP_MACHINE_UNINSTALL,
   CAP_OAUTH_LOOPBACK,
+  CAP_REPO_ROOT_CHECK,
   CAP_SESSION_ACCESS,
   CAP_TERMINAL_INPUT_BINARY_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CAP_TERMINAL_PICTURE_V1,
   CAP_TOPICS_V1,
+  CAP_TRANSCRIPT_CONTEXT,
   CAP_TRANSCRIPT_PATHS,
   createHandshakeDialer,
   DAEMON_PTY_OUTPUT_MAX_SOURCE_FRAMES,
@@ -44,6 +47,7 @@ import {
   CAP_CONTEXT_READ_V1,
   CAP_DELIVERY_ACCEPTED,
   CAP_DELIVERY_NOT_IN_CONVERSATION,
+  CAP_RUNTIME_COMPACT,
   type DaemonMessage,
   isDurableRuntimeEvent,
 } from '@podium/protocol/daemon'
@@ -1156,6 +1160,8 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         CAP_HARNESS_HOMES_GROK,
         // And Pi homes (PI_CODING_AGENT_DIR).
         CAP_HARNESS_HOMES_PI,
+        // And OpenCode homes (its XDG folder variables, POD-7511).
+        CAP_HARNESS_HOMES_OPENCODE,
         CAP_HARNESS_INSTALLS,
         // POD-7471: this daemon reports install progress and cancels a running install.
         CAP_HARNESS_INSTALL_CANCEL,
@@ -1179,6 +1185,13 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         // "Uninstall Podium" (`machineUninstallRequest`).
         CAP_MACHINE_UNINSTALL,
         CAP_TRANSCRIPT_PATHS,
+        // POD-7503: root-addressed file and repo-op requests are checked against
+        // their repository on disk; the server sends them only when accepted.
+        CAP_REPO_ROOT_CHECK,
+        // POD-7657: a stopped session's last context measurement, read from its
+        // transcript on disk; and compacting a session's context on request.
+        CAP_TRANSCRIPT_CONTEXT,
+        CAP_RUNTIME_COMPACT,
       ],
       ...(reportUpdateIdentity ? { build: deps.build } : {}),
       claims: {
@@ -1628,7 +1641,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     acknowledgeRuntimeEvent(deliveryId) {
       deps.runtimeEventOutbox.acknowledge(deliveryId)
       runtimeEventSentAtTick.delete(deliveryId)
-      if (deps.runtimeEventOutbox.pending().length === 0) {
+      if (deps.runtimeEventOutbox.pendingCount === 0) {
         stopRuntimeEventRetry()
         runtimeEventRetryMs = RUNTIME_EVENT_RETRY_MIN_MS
       }

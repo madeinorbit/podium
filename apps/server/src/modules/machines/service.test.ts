@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { bundledDescriptorFor } from '@podium/harness/browser'
 import type { AgentKind, Inventory, UserId } from '@podium/model'
 import {
+  asAgentIdentityId,
   asMachineId,
   asSessionId,
   asUserId,
@@ -18,6 +19,7 @@ import { describe, expect, test, vi } from 'vitest'
 import type { CommandPrincipal } from '../../command-principal'
 import { openEnrollmentLedger } from '../../enrollment-ledger'
 import type { MachineOwnershipIndex } from '../../machine-access'
+import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -26,7 +28,12 @@ import { EventBus } from '../bus'
 import { machinesForPrincipal } from '../sessions/command-ctx'
 import type { Send } from '../sessions/session'
 import { sha256 } from './enrollment'
-import { type MachinesDeps, MachinesService, type PairingGrant } from './service'
+import {
+  disclosedBindingFacts,
+  type MachinesDeps,
+  MachinesService,
+  type PairingGrant,
+} from './service'
 
 /** Only the socket bookkeeping is exercised here — none of these paths touch the store. */
 function makeService(): MachinesService {
@@ -633,15 +640,27 @@ describe('MachinesService.requireAgent refuses rather than falling through (POD-
 
   test.each([
     {
-      reason: 'This harness requires a desktop application. Install it on the machine first.',
-      explanation: 'This harness requires a desktop application. Install it on the machine first.',
+      management: { installable: false, reason: 'adapter unsupported() implementation details' },
+      explanation:
+        'Podium can’t install Codex on this machine. Install it yourself. Podium notices it within a minute.',
     },
     {
-      reason: undefined,
-      explanation: 'Installation through Podium is not supported on this machine.',
+      management: { installable: false },
+      explanation:
+        'Podium can’t install Codex on this machine. Install it yourself. Podium notices it within a minute.',
     },
-  ])('explains why Podium cannot install a missing harness: $reason', async ({
-    reason,
+    {
+      management: {
+        installable: false,
+        reasonCode: 'managed-install-unsupported',
+        reason: 'releases and updater not yet measured',
+        manualInstall: 'https://chatgpt.com/codex',
+      },
+      explanation:
+        'Podium can’t install Codex for you yet. Install it yourself. Podium notices it within a minute. https://chatgpt.com/codex',
+    },
+  ])('explains why Podium cannot install a missing harness: $explanation', async ({
+    management,
     explanation,
   }) => {
     expect(
@@ -651,15 +670,13 @@ describe('MachinesService.requireAgent refuses rather than falling through (POD-
           name: 'build-box',
           online: true,
           inventory: {
-            agents: [
-              { kind: 'codex', installed: false, management: { installable: false, reason } },
-            ],
+            agents: [{ kind: 'codex', installed: false, management }],
           },
         },
       ]),
     ).toMatchObject({
       code: 'PRECONDITION_FAILED',
-      message: `Codex isn't installed on machine 'build-box'. Podium can't install it here. ${explanation}`,
+      message: `Codex isn't installed on machine 'build-box'. ${explanation}`,
     })
   })
 
@@ -1305,8 +1322,13 @@ describe('ownership transfer projects onto the fleet (POD-1480)', () => {
       await svc.recordInventory(MACHINE, inventory)
       const principal: CommandPrincipal = {
         kind: 'user',
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
         user: firstAdminMemberId(),
-        capability: { role: 'admin', scope: { kind: 'all' } },
+        capability: {
+          workspaceId: SELF_HOSTED_WORKSPACE_ID,
+          role: 'admin',
+          scope: { kind: 'all' },
+        },
       }
       const ownership: MachineOwnershipIndex = {
         rowFor: (id) =>
@@ -1362,10 +1384,16 @@ describe('ownership transfer projects onto the fleet (POD-1480)', () => {
       ).toEqual(inventory)
       const agent: CommandPrincipal = {
         kind: 'agent',
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
         agentSessionId: asSessionId('leaf'),
         chain: [asSessionId('parent')],
         onBehalfOf: firstAdminMemberId(),
-        capability: { role: 'admin', scope: { kind: 'all' }, actorSessionId: asSessionId('leaf') },
+        capability: {
+          workspaceId: SELF_HOSTED_WORKSPACE_ID,
+          role: 'admin',
+          scope: { kind: 'all' },
+          actorSessionId: asSessionId('leaf'),
+        },
       }
       const narrowed = {
         ...granted,
@@ -2211,5 +2239,58 @@ describe('administrator client registration recovery', () => {
       f.svc.dispose()
       await f.store.close()
     }
+  })
+})
+
+describe('disclosedBindingFacts: handoff history retirement (POD-7534)', () => {
+  const here = asMachineId('machine-a')
+  const elsewhere = asMachineId('machine-b')
+  const owner = asUserId('mem_owner')
+  const delegation = {
+    actor: asAgentIdentityId('moved'),
+    onBehalfOf: owner,
+    grantedScope: { kind: 'none' as const },
+    parentBindingId: null,
+    revision: 1,
+  }
+  const moved = { owner, machineId: elsewhere, closed: false, delegation }
+  const UNKNOWN = { owner: null, machineId: null, closed: false }
+
+  test('authorizes only an open, delegated session placed elsewhere with no handoff in flight', () => {
+    const facts = disclosedBindingFacts(
+      {
+        moved,
+        inFlight: { ...moved, handoffInFlight: true },
+        closed: { ...moved, closed: true },
+        undelegated: { owner, machineId: elsewhere, closed: false },
+        local: { ...moved, machineId: here },
+        localInFlight: { ...moved, machineId: here, handoffInFlight: true },
+        unknown: UNKNOWN,
+      },
+      here,
+      owner,
+    )
+    expect(facts).toEqual({
+      moved: { ...moved, retireHandoffHistory: true },
+      inFlight: moved,
+      closed: { ...moved, closed: true },
+      undelegated: { owner, machineId: elsewhere, closed: false },
+      local: { ...moved, machineId: here },
+      localInFlight: { ...moved, machineId: here },
+      unknown: UNKNOWN,
+    })
+    // The raw in-flight bit is server input and never leaves.
+    expect(JSON.stringify(facts)).not.toContain('handoffInFlight')
+  })
+
+  test('an undisclosed session answers like an unknown id, with no authorization', () => {
+    expect(
+      disclosedBindingFacts(
+        { theirs: moved, inFlight: { ...moved, handoffInFlight: true } },
+        here,
+        asUserId('mem_someone_else'),
+      ),
+    ).toEqual({ theirs: UNKNOWN, inFlight: UNKNOWN })
+    expect(disclosedBindingFacts({ orphaned: moved }, here, null)).toEqual({ orphaned: UNKNOWN })
   })
 })

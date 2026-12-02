@@ -10,7 +10,9 @@ import {
   type machineViewsFromWire,
   continuationPresenceLine as sharedContinuationPresenceLine,
 } from '@podium/client-core/values'
+import { LOADING } from '@podium/client-graph/loading'
 import type { MissionScreen } from '@podium/client-graph/mission-screen'
+import { defaultSeat } from '@podium/client-graph/mission-seat'
 import { settled } from '@podium/client-graph/mission-view'
 import type { SessionModel } from '@podium/client-graph/models'
 import type { MobxPool } from '@podium/client-graph/pool'
@@ -43,12 +45,16 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { BodyPending, NotAvailable } from '@/features/issues/BodyPending'
 import { useDockIssue } from '@/features/issues/dock-issue'
 import type { IssueContextMenu } from '@/features/issues/IssueContextMenu'
 import { IssueStatusPicker } from '@/features/issues/IssueStatusPicker'
 import { STAGE_LABELS } from '@/features/issues/issue-card'
+import { queuedTitleEdit } from '@/features/issues/issue-text-save'
 import { useIssueStatusApply } from '@/features/issues/use-issue-status-apply'
+import { SetupAgentsMenuItem } from '@/features/setup-agents/setup-agents-menu-item'
 import { FLIGHT_DECK_ANCHOR } from '@/features/worklist/first-send-tip'
+import type { OpenedOn } from '@/features/worklist/use-inline-rename'
 import {
   type AgentRowStatus,
   agentFleetStatus,
@@ -59,7 +65,6 @@ import { forceReload } from '@/lib/force-reload'
 import { type IssueAgentKind, issueAgentOptions, issueDefaultAgentKind } from '@/lib/issue-agents'
 import { renderReadoutMarkdown } from '@/lib/markdown'
 import type { ContextMenuAnchor } from '@/lib/session-context-menu'
-import { SetupAgentsMenuItem } from '@/lib/setup-agents-menu-item'
 import { cn } from '@/lib/utils'
 import { useClickIntent } from './click-intent'
 import { FlightDeckFullControls } from './FlightDeckFullControls'
@@ -730,6 +735,22 @@ export function ReviewSignpost({
  */
 export const DECK_LOAD_LIMIT_MS = 60_000
 
+/**
+ * The server refused the deck's tree (POD-7595, POD-7580): it will not load
+ * by itself, so the deck says so at once instead of waiting out the settling
+ * limit. Reconnecting or an access change asks again; so does "Try again".
+ */
+export function UnavailableDeck({ onRetry }: { onRetry: () => void }): JSX.Element {
+  return (
+    <div className="m-6 flex flex-col items-start gap-3 text-sm" data-testid="flight-unavailable">
+      <NotAvailable what="flight deck" className="text-sm" />
+      <Button variant="outline" onClick={onRetry}>
+        Try again
+      </Button>
+    </div>
+  )
+}
+
 export function SettlingDeck(): JSX.Element {
   const [expired, setExpired] = useState(false)
   const [failure, setFailure] = useState<string>()
@@ -919,7 +940,9 @@ const FullDeckBrief = observer(function FullDeckBrief({
   screen: MissionScreen
   onOpenDetails: () => void
 }): JSX.Element {
-  const description = screen.root.description.trim()
+  // The description loads on read (POD-7545); the deck is ready only once it is here.
+  const answer = screen.root.description
+  const description = answer === LOADING ? '' : answer.trim()
   const acceptance = screen.root.acceptance?.trim() ?? ''
   const descriptionHtml = useMemo(() => renderReadoutMarkdown(description), [description])
   const acceptanceHtml = useMemo(() => renderReadoutMarkdown(acceptance), [acceptance])
@@ -934,7 +957,13 @@ const FullDeckBrief = observer(function FullDeckBrief({
     >
       <div className={open ? 'flight-full-description-panel' : undefined}>
         <div id={contentId} className={open ? 'flight-full-description-content' : undefined}>
-          {description ? (
+          {answer === LOADING ? (
+            <BodyPending
+              value={LOADING}
+              what="description"
+              unavailable={screen.root.descriptionUnavailable}
+            />
+          ) : description ? (
             <div
               className={cn(
                 'flight-full-description-markdown',
@@ -1047,10 +1076,12 @@ const DeckArchive = observer(function DeckArchive({
   activeSessionId: string | null
   onSelect: (session: SessionView, permanent: boolean) => void
 }): JSX.Element | null {
+  // Counted only once open: a closed archive holds no row's history (POD-7580).
   const archivedCount = screen.archivedCount
   const archivedOpen = screen.archivedOpen
+  // The server refused the archive's instance (POD-7595): no list, no count.
+  const archiveUnavailable = screen.archiveUnavailable
   const ArchivedSessions = source.ArchivedSessions
-  if (archivedCount <= 0) return null
   return (
     <DeckSection label="Archived" className="mt-6" testId="flight-archived">
       <button
@@ -1064,11 +1095,20 @@ const DeckArchive = observer(function DeckArchive({
         <Archive size={11} aria-hidden className="flex-none" />
         <span className="truncate">
           {archivedOpen
-            ? 'Hide archived'
-            : `${archivedCount} archived session${archivedCount === 1 ? '' : 's'}`}
+            ? archivedCount === 0 && !archiveUnavailable
+              ? 'No archived sessions'
+              : 'Hide archived'
+            : 'Archived sessions'}
         </span>
       </button>
-      {archivedOpen && (
+      {archivedOpen && archiveUnavailable && (
+        <NotAvailable what="archived sessions" className="mt-1" />
+      )}
+      {/* The open archive's one instance is on its way (POD-7580). */}
+      {archivedOpen && !archiveUnavailable && archivedCount === LOADING && (
+        <BodyPending value={LOADING} what="archived sessions" className="mt-1" />
+      )}
+      {archivedOpen && !archiveUnavailable && (
         <ArchivedSessions rootId={screen.rootId} mode={screen.mode}>
           {(archivedSessions) => (
             <DeckFlatRows
@@ -1304,14 +1344,9 @@ export const FlightDeckContent = observer(function FlightDeckContent({
     )
     void markIssueRead(row.issue.id)
     if (row.issue.worktreePath) setSelectedWorktree(row.issue.worktreePath)
-    const active = row.sessions.filter((session) => (session as SessionModel).open)
-    // Contract order: coordinator → lone member → most recently active member →
-    // no-session state. The pane you happen to be looking at is NOT a
-    // preference — it made clicking one task open a different task's session.
-    const target =
-      active.find((session) => session.sessionId === row.issue.coordinatorSessionId) ??
-      (active.length === 1 ? active[0] : undefined) ??
-      [...active].sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))[0]
+    // Coordinator → lone member → most recently active → no session (shared
+    // with the phone's mission screen).
+    const target = defaultSeat(row.sessions, row.issue.coordinatorSessionId)
     // A sessionless task updates the inspector but leaves the current chat
     // intact. Task creation is never a navigation side effect.
     if (target) {
@@ -1357,7 +1392,12 @@ export const FlightDeckContent = observer(function FlightDeckContent({
    * name belongs to its agent and can change while this uncontrolled input is
    * open; the seed must stay equal to what the operator actually saw and edited.
    */
-  const [renameTarget, setRenameTarget] = useState<{ id: string; seed: string } | null>(null)
+  // `opened`: the stored title and revision the rename opened on (POD-7556).
+  const [renameTarget, setRenameTarget] = useState<{
+    id: string
+    seed: string
+    opened?: OpenedOn
+  } | null>(null)
   /**
    * The shared commit policy (POD-407), applied here so no strip carries a
    * second copy: trim, then no-op on empty or unchanged. The no-op is the part
@@ -1366,11 +1406,12 @@ export const FlightDeckContent = observer(function FlightDeckContent({
    * on a title that did not change.
    */
   const renameIssue = useCallback(
-    (issueId: string, next: string, openedTitle: string): void => {
+    (issueId: string, next: string, openedTitle: string, opened?: OpenedOn): void => {
       const trimmed = next.trim()
-      const current = source.issue(issueId)?.title
-      if (!trimmed || trimmed === current || trimmed === openedTitle.trim()) return
-      void updateIssue(issueId, { title: trimmed })
+      const issue = source.issue(issueId)
+      if (!trimmed || trimmed === issue?.title || trimmed === openedTitle.trim()) return
+      // The rename names the revision it was cut from (POD-7556).
+      void updateIssue(issueId, { title: trimmed }, queuedTitleEdit(opened, issue))
     },
     [source, updateIssue],
   )
@@ -1448,6 +1489,7 @@ export const FlightDeckContent = observer(function FlightDeckContent({
         task.id,
         title,
         renameTarget?.id === task.id ? renameTarget.seed : task.row.title,
+        renameTarget?.id === task.id ? renameTarget.opened : undefined,
       ),
     onRenameDone: () => setRenameTarget(null),
   }
@@ -1610,6 +1652,7 @@ export const FlightDeckContent = observer(function FlightDeckContent({
               setRenameTarget({
                 id,
                 seed: screen.deck.model(id).title ?? issue.title,
+                opened: { text: issue.title, revision: issue.revision },
               })
             }
           }}

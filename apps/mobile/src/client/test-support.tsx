@@ -19,11 +19,17 @@ import { omitGone } from '@podium/client-graph/lookup'
 
 import { knownReading } from '@podium/client-core/live'
 import { asClientPrincipal } from '@podium/client-core/principal'
-import { type NoticeSink, StoreProvider, useClientRuntime } from '@podium/client-core/react'
+import {
+  type NoticeSink,
+  StoreProvider,
+  type UserFocus,
+  useClientRuntime,
+} from '@podium/client-core/react'
 import type { IssueViewModel, Replica } from '@podium/client-core/replica'
 import { createMemoryRouterWindow } from '@podium/client-core/router'
-import type { ClientRuntime } from '@podium/client-core/runtime-root'
+import type { ClientRuntime, VisibilitySource } from '@podium/client-core/runtime-root'
 import { machineAndRepoRecords } from '@podium/client-core/test-support/machine-records'
+import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import type { MobxPool } from '@podium/client-graph/pool'
 import {
   asUserId,
@@ -36,11 +42,11 @@ import {
   type MachineProjection,
   type MachineWire,
   type MessageRecordWire,
+  type NoticeWire,
   type PinWire,
   type RepoProjection,
   type SessionMeta,
   type SessionUserStateWire,
-  type NoticeWire,
   type SuperagentThreadWire,
 } from '@podium/model'
 import { render, waitFor } from '@testing-library/react'
@@ -55,10 +61,19 @@ import { createMobileTestReplica } from './test-replica'
 import type { MobileTrpc } from './trpc'
 
 export interface MobileStoreFixture {
+  visibility?: VisibilitySource
+  screenFocus?: () => UserFocus | null
   /** A pre-seeded production kernel facade for addressed feed consumers. */
   replica?: Replica
   /** Exercise an app's real pool attachment on the provider-owned runtime. */
   attachRuntime?: (runtime: ClientRuntime<MobileTrpc>) => () => void
+  /**
+   * The fixture supplies every record a screen reads, so the pool answers its
+   * collections complete (`fullDevice`). The issue page's rosters and
+   * sub-issues read through holding reads (POD-7579), which a pool without a
+   * collection loader answers LOADING otherwise.
+   */
+  fullDevice?: boolean
   sessions?: SessionMeta[]
   sessionUserStates?: SessionUserStateWire[]
   machineProjections?: MachineProjection[]
@@ -201,10 +216,15 @@ export async function renderWithMobileStore(children: ReactNode, fixture: Mobile
   const api = stubApi(fixture)
   let hub: { emit(event: string, ...payload: unknown[]): void } | null = null
   let pool: MobxPool | null = null
+  const declared = new WeakSet<MobxPool>()
   let ready = false
   let runtimeHandle: ClientRuntime<MobileTrpc> | undefined
   function PoolReady() {
     pool = useMobilePool()
+    if (fixture.fullDevice && pool && !declared.has(pool)) {
+      declared.add(pool)
+      fullDevice(pool)
+    }
     // The host publishes the pool before its lazy screen sources finish attaching.
     // A fixture is ready only when the actual readers and launch facts are present.
     ready = useMobilePoolProjection(readReady, false)
@@ -221,7 +241,7 @@ export async function renderWithMobileStore(children: ReactNode, fixture: Mobile
     }
     return (
       <>
-        {!fixture.attachRuntime && <PoolReady />}
+        {(!fixture.attachRuntime || fixture.fullDevice) && <PoolReady />}
         {inner}
       </>
     )
@@ -245,6 +265,8 @@ export async function renderWithMobileStore(children: ReactNode, fixture: Mobile
         principal={principal}
         createReplicaFn={createReplicaFn}
         routerWindow={routerWindow}
+        visibility={fixture.visibility}
+        screenFocus={fixture.screenFocus}
         attachRuntime={
           fixture.attachRuntime ??
           ((runtime) =>

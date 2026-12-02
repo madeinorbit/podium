@@ -1,4 +1,5 @@
 import { resolvePrincipal, userCommandPrincipal } from '../../command-principal'
+import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 /**
  * THE SETTINGS GATE AND TRAIL, AGAINST THE REAL DERIVED ROUTER (POD-421).
  *
@@ -42,7 +43,7 @@ import { SessionRegistry } from '../../relay'
 import { RepoRegistry } from '../../repo-registry'
 import { appRouter } from '../../router'
 import { memberFacts } from '../../store/fixtures/test-support'
-import { OPERATOR } from '../../test-support/capabilities'
+import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { openTestStore } from '../../test-support/open-test-store'
 import { SuperagentService } from '../superagent'
 import { REDACTED_MESSAGE } from './audit'
@@ -86,10 +87,12 @@ async function harness(role: UserRole | undefined) {
       repos,
       superagent,
       capability,
-      principal: resolvePrincipal(capability, { parentSessionOf: () => undefined }),
+      principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, capability, {
+        parentSessionOf: () => undefined,
+      }),
     }),
     callAsMember: (user: UserId) => {
-      const principal = userCommandPrincipal(user, 'member')
+      const principal = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, user, 'member')
       return appRouter.createCaller({
         registry,
         repos,

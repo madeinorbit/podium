@@ -16,6 +16,7 @@ import { cursorCredentials } from './credentials.js'
 import { cursorDescriptor } from './descriptor.js'
 import { createCursorConversationProvider } from './discovery.js'
 import { cursorInstall, cursorManagedInstall } from './install.js'
+import { cursorLoginRoots, detectCursorLogin } from './login.js'
 import { cursorSelectedModel } from './model-variants.js'
 import { cursorPosture } from './posture.js'
 import { resolveCursorSelection } from './selection.js'
@@ -58,13 +59,14 @@ export const cursorManifest: AgentManifest = {
     interruptQuitsWhenIdle: false,
   },
   resumeKind: 'cursor-chat',
-  // No selector: Podium's Cursor paths (cursor/paths.ts) have only ever read
-  // `<home>/.cursor`, so the env never redirects it.
-  roots: (home) => {
+  roots: (home, env) => {
     const state = cursorRoot(home)
-    return { state, transcripts: join(state, 'projects') }
+    return { state, transcripts: join(state, 'projects'), ...cursorLoginRoots(home, env) }
   },
-  environment: { removeInherited: [] },
+  environment: {
+    removeInherited: [],
+    operatorSelectors: ['CURSOR_CONFIG_DIR', 'XDG_CONFIG_HOME', 'APPDATA'],
+  },
 
   inventory: {
     executable: {
@@ -76,14 +78,16 @@ export const cursorManifest: AgentManifest = {
       },
     },
     loginCommand: unsupported('Cursor does not expose a supported native login command yet'),
-    loginCommandProbe: unsupported('Cursor has no supported native login-status command'),
-    loginIdentity: unsupported('Cursor does not expose a stable local account identity yet'),
+    loginCommandProbe: unsupported(
+      'Cursor status/whoami fetches account details over the network; inventory reads the local auth.json token pair',
+    ),
+    loginIdentity: supported((home, env = {}) => detectCursorLogin(home, env).identity),
     portableCredential: unsupported('Cursor credential portability is not supported yet'),
     // Wins over the file-stored account in ~/.config/cursor/auth.json.
     foreignCredentialEnv: ['CURSOR_API_KEY'],
     // A Cursor key or login is none of the registry's credential types.
     accepts: [],
-    detectLogin: () => ({ state: 'unknown' }),
+    detectLogin: detectCursorLogin,
   },
 
   credentials: cursorCredentials,

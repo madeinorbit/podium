@@ -36,9 +36,10 @@
  */
 
 import { createLogger } from '@podium/logger'
-import type { MachineId } from '@podium/model'
+import type { AccessRefusal, CredentialId, MachineId } from '@podium/model'
 import type { MachinePrincipal } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
+import { runTimeBudgetedJob } from '@podium/runtime/time-budget'
 import { driverFamilyForId, isServerFamilyResumeKind } from '../../harness-manifest'
 import type { Session, SessionDurableState, SessionVolatileField } from './session'
 
@@ -53,12 +54,59 @@ export type ParkedOnMachine = Pick<
   Partial<Pick<Session, 'awaitingRebind'>>
 
 /**
+ * A refresh the resolver refused (POD-7591): why, and the credential it judged
+ * (null: a legacy account that resolved to no Podium credential). The process
+ * the reattach binds may still hold the secret from before, so the refusal is
+ * handed on at that bind ({@link MachineReconcilerPorts.accessRefused}).
+ */
+export interface RefreshRefused {
+  readonly refused: AccessRefusal
+  readonly credentialId: CredentialId | null
+}
+
+/** What judging a survivor's credential again answers: a frame to send, a refusal, or nothing. */
+export type AccessRefreshResult = ControlMessage | RefreshRefused | undefined
+
+export function isRefreshRefused(result: AccessRefreshResult): result is RefreshRefused {
+  return result !== undefined && 'refused' in result
+}
+
+/**
  * Still running, and no daemon has bound it since its daemon left or the server
  * restarted. The flag alone is not enough: a row that exited or parked since
  * keeps it until a bind, and must not be reattached for it.
  */
 function awaitsRebind(s: ParkedOnMachine): boolean {
   return s.awaitingRebind === true && (s.status === 'live' || s.status === 'starting')
+}
+
+/**
+ * Whether this session's reattach may be a SPAWNING adopt rather than a passive
+ * PTY bind (POD-2249, POD-2456): the bound driver's family, else the durable
+ * `resume.kind`. Only a terminal driver proves a PTY; server, embedded and unknown
+ * driver ids all answer yes. See {@link SessionMachineReconciler.reviveParkedButAlive}.
+ */
+function mayBeServerDriven(session: Session): boolean {
+  // The live handle, else the binding the row recorded (POD-6160 D2g: a parked
+  // session leaves memory, and a restart drops the handle, but not the row).
+  const boundDriverId = session.driverId ?? session.boundDriverId
+  return boundDriverId
+    ? driverFamilyForId(boundDriverId) !== 'terminal'
+    : session.resume?.kind !== undefined && isServerFamilyResumeKind(session.resume.kind)
+}
+
+/**
+ * Whether this session's reattach is PROVEN a passive PTY bind (POD-7574 review
+ * F2): the bound driver is a terminal driver, or the row is a shell or a sign-in
+ * pane, which run no harness engine. Only then may an exited row's reattach go
+ * out without its credential. Anything else, an embedded engine bound before the
+ * driver column or a daemon that named no driver included, may adopt into a
+ * process start that waits for the credential, and keeps its refresh first.
+ */
+function provesPassiveReattach(session: Session): boolean {
+  const boundDriverId = session.driverId ?? session.boundDriverId
+  if (boundDriverId) return driverFamilyForId(boundDriverId) === 'terminal'
+  return session.agentKind === 'shell' || session.loginHarness !== undefined
 }
 
 export interface MachineReconcilerPorts {
@@ -82,14 +130,50 @@ export interface MachineReconcilerPorts {
   /** Build the reattach control message for one survivor. */
   reattachMessage(session: Session, machineId: MachineId): Promise<ControlMessage>
   /**
+   * {@link reattachMessage} for a set of survivors at once: their fences in one
+   * transaction, the machine's ownership read once (POD-7574). A session it
+   * returns no message for is not probed. Absent (unit fixtures): each message
+   * is built on its own.
+   */
+  reattachMessages?(
+    sessions: readonly Session[],
+    machineId: MachineId,
+  ): Promise<ReadonlyMap<Session['sessionId'], ControlMessage>>
+  /**
    * The survivor's credential again (credential management §8): a restarted
    * daemon holds none, so a session on a vault credential gets
    * `sessionAccessRefresh` just before its reattach, on the same ordered
-   * socket. Undefined: the session runs on no credential, or it was refused
-   * (the refusal is on the trail; the daemon's next turn waits, then fails).
-   * Absent (unit fixtures): nothing is refreshed.
+   * socket. Undefined: the session runs on no credential. A refusal is on the
+   * trail and is returned as such: the daemon gets nothing (its next process
+   * start waits, then fails), and the bound process is handed to
+   * {@link accessRefused}. Absent (unit fixtures): nothing is refreshed.
    */
-  accessRefresh?(session: Session, machineId: MachineId): Promise<ControlMessage | undefined>
+  accessRefresh?(session: Session, machineId: MachineId): Promise<AccessRefreshResult>
+  /**
+   * A bound process's credential was refused when judged again (POD-7591). The
+   * composition root hands it to credential health, which flags and stops a
+   * session whose right was withdrawn, at once or at its next turn boundary.
+   * Called after the bind committed, so the session reads live; never for a
+   * launch's bind.
+   */
+  accessRefused?(session: Session, refused: RefreshRefused): Promise<void>
+  /**
+   * A probe's refresh was refused and its reattach goes out: hold the session's
+   * input now, before its bind makes it live (review F3). Synchronous, so the
+   * hold exists before the reattach is sent.
+   */
+  holdOnRefusal?(session: Session, refused: RefreshRefused): void
+  /**
+   * Hold the session's input while its owed refresh is judged at the bind
+   * (review F3): the row is already live, and the resolve awaits.
+   */
+  holdWhileJudged?(session: Session): void
+  /**
+   * Release a hold set above for `credentialId` (null: nothing to release),
+   * unless a stop for that credential now waits: a refusal dropped without being
+   * acted on, or a judgement that ended without a withdrawal.
+   */
+  releaseRefusalHold?(sessionId: Session['sessionId'], credentialId: CredentialId | null): void
   /**
    * This machine's sessions that do not run, parked ones read from the
    * database (POD-6160 D2g): what the attach probe and the census look at.
@@ -109,7 +193,8 @@ export interface MachineReconcilerPorts {
     reason: string,
     fn: (session: Session | undefined) => Promise<T>,
   ): Promise<T>
-  toMachine(machineId: MachineId, message: ControlMessage): void
+  /** Awaited for a frame that carries a secret: its link is judged at the send. */
+  toMachine(machineId: MachineId, message: ControlMessage): void | Promise<void>
   /** Rank survivors: lower tier reattaches sooner. */
   viewTiers(sessionIds: Session['sessionId'][]): Map<Session['sessionId'], number>
   /** Headless sessions have no PTY; re-establish their daemon-side tails. */
@@ -125,7 +210,46 @@ export interface MachineReconcilerPorts {
   broadcastSessions(): void
 }
 
+/**
+ * How many reattach probes are restored and held at once (POD-7541). Large enough
+ * that a window's satellite reads stay a handful of statements, small enough that
+ * one window's restore is a short slice of the event loop.
+ */
+export const REATTACH_PROBE_WINDOW = 128
+
+/**
+ * How many probes' reattach messages are built together (POD-7574): one fence
+ * transaction and one ownership read for each. Small enough that building them
+ * stays a short slice of the event loop.
+ */
+export const REATTACH_MESSAGE_CHUNK = 16
+
 export class SessionMachineReconciler {
+  /**
+   * Exited sessions whose reattach went out WITHOUT their credential (POD-7574),
+   * and the machine it went to. Their refresh is owed: sent when that machine's
+   * daemon answers with a bind of the still-exited row ({@link onBound}), and
+   * forgotten only once sent, on a bind that a launch with its own credential
+   * answered, or on the machine's detach or next attach. A `reattachFailed` leaves
+   * it: the frame names no attempt, so it may answer another reattach of the same
+   * session (review F1). Transient probe state, like `awaitingRebind`: a server
+   * restart loses it, and the next attach probes again.
+   */
+  private readonly refreshOnBind = new Map<Session['sessionId'], MachineId>()
+  /**
+   * Sessions whose refresh was refused at the probe or the census revive while
+   * their reattach still went out (POD-7591): the refusal is acted on at the bind
+   * that proves the process, without a second resolve. `status` is the row's
+   * status when it was refused; a bind that finds another one answers a launch,
+   * which judged its own credential, and drops it. Forgotten like the debt above.
+   */
+  private readonly refusedOnBind = new Map<
+    Session['sessionId'],
+    { machineId: MachineId; refused: RefreshRefused; status: Session['status'] }
+  >()
+  /** Owed refreshes being resolved and sent now (review N1): a second bind sends nothing. */
+  private readonly owedInFlight = new Set<Session['sessionId']>()
+
   constructor(private readonly ports: MachineReconcilerPorts) {}
 
   /**
@@ -139,6 +263,7 @@ export class SessionMachineReconciler {
    */
   async onAttached(principal: MachinePrincipal): Promise<void> {
     const machineId = principal.machine
+    this.forgetOwedRefreshes(machineId)
 
     // Re-arm queued-send delivery for this machine's sessions: their earlier drain
     // attempts parked while the daemon was away (single-flight + liveness wait make
@@ -212,20 +337,25 @@ export class SessionMachineReconciler {
         (viewTiers.get(a.sessionId) ?? 3) - (viewTiers.get(b.sessionId) ?? 3) ||
         (b.lastActiveAt ?? '').localeCompare(a.lastActiveAt ?? ''),
     )
-    // THE PARKED PROBES ARE RESTORED TOGETHER (POD-7036): their rows and
-    // satellites in one read per table, held for the loop below, which then
-    // finds each resident. One at a time, each was its own row read and five
-    // single-id satellite reads.
+    // THE PARKED PROBES ARE RESTORED TOGETHER (POD-7036), A WINDOW AT A TIME
+    // (POD-7541): each window's rows and satellites in one read per table, held
+    // while its probes go out, then let go. One at a time, each was its own row
+    // read and five single-id satellite reads; all at once, a machine with
+    // thousands of exited sessions read every checkpoint in one event-loop tick
+    // and held every session resident through the whole probe pass.
     const resident = new Set([...this.ports.sessions()].map((s) => s.sessionId))
-    const parkedProbes = probes.filter((s) => !resident.has(s.sessionId)).map((s) => s.sessionId)
-    const heldProbes =
-      parkedProbes.length > 1 && this.ports.acquireMany && this.ports.release
-        ? await this.ports.acquireMany(parkedProbes, 'reattachProbe')
-        : new Map<Session['sessionId'], Session>()
-    try {
-      await this.probeEach(probes, machineId)
-    } finally {
-      for (const sessionId of heldProbes.keys()) this.ports.release?.(sessionId)
+    for (let at = 0; at < probes.length; at += REATTACH_PROBE_WINDOW) {
+      const window = probes.slice(at, at + REATTACH_PROBE_WINDOW)
+      const parked = window.filter((s) => !resident.has(s.sessionId)).map((s) => s.sessionId)
+      const held =
+        parked.length > 1 && this.ports.acquireMany && this.ports.release
+          ? await this.ports.acquireMany(parked, 'reattachProbe')
+          : new Map<Session['sessionId'], Session>()
+      try {
+        await this.probeEach(window, machineId, held)
+      } finally {
+        for (const sessionId of held.keys()) this.ports.release?.(sessionId)
+      }
     }
 
     // Headless sessions have no PTY to reattach. Bound ones (the harness
@@ -309,19 +439,193 @@ export class SessionMachineReconciler {
     }
   }
 
-  /** Send each probe its reattach frame, in the order given. */
-  private async probeEach(probes: readonly ParkedOnMachine[], machineId: MachineId): Promise<void> {
-    for (const candidate of probes) {
-      await this.withSession(candidate.sessionId, 'reattachProbe', async (s) => {
-        if (!s) return
-        const message = await this.ports.reattachMessage(s, machineId)
-        const refresh = await this.ports.accessRefresh?.(s, machineId)
-        if (s.machineId !== machineId || s.archived || (!awaitsRebind(s) && s.status !== 'exited'))
-          return
-        if (refresh) this.ports.toMachine(machineId, refresh)
-        this.ports.toMachine(machineId, message)
+  /**
+   * The daemon bound a session, before the bind handler's own drain and
+   * auto-continue. An exited session's probe went out without its credential
+   * (POD-7574); now that the daemon has confirmed the process, resolve it again (a
+   * grant that ended meanwhile is refused and recorded), commit its delivery audit
+   * and send it.
+   *
+   * Owed only to a bind of a row that still read `exited` (`statusBeforeBind`):
+   * that bind can only answer a probe. A bind of a row that a spawn, a resume or a
+   * census revive took out of `exited` answers a launch that sent its own
+   * credential, so the debt is dropped and nothing is sent twice (review F6).
+   *
+   * Never throws (review F1): a failed resolve or send is logged and the debt
+   * kept for the next bind, so the bind still drains and auto-continues. The
+   * daemon holds no credential until one arrives; a process start waits for it.
+   */
+  async onBound(
+    session: Session,
+    machineId: MachineId,
+    statusBeforeBind: Session['status'],
+  ): Promise<void> {
+    const sessionId = session.sessionId
+    const refused = this.refusedOnBind.get(sessionId)
+    if (refused && refused.machineId === machineId) {
+      this.refusedOnBind.delete(sessionId)
+      if (
+        statusBeforeBind !== refused.status ||
+        session.machineId !== machineId ||
+        session.archived
+      ) {
+        this.ports.releaseRefusalHold?.(sessionId, refused.refused.credentialId)
+        return
+      }
+      await this.handOnRefusal(session, refused.refused)
+      return
+    }
+    if (this.refreshOnBind.get(sessionId) !== machineId) return
+    if (statusBeforeBind !== 'exited') {
+      this.refreshOnBind.delete(sessionId)
+      return
+    }
+    if (session.machineId !== machineId || session.archived) return
+    // Review N1: frames are not serialized, so two binds of a still-exited row
+    // can arrive together. The first resolves and sends; the second sends nothing.
+    if (this.owedInFlight.has(sessionId)) return
+    this.owedInFlight.add(sessionId)
+    this.ports.holdWhileJudged?.(session)
+    try {
+      const refresh = await this.ports.accessRefresh?.(session, machineId)
+      if (isRefreshRefused(refresh)) {
+        // Review N2: one refusal, one refuse row, and the debt ends. A withdrawal
+        // stops the process; a delivery condition is retried by the machine's
+        // next attach probe, or by a renewal's restart.
+        this.refreshOnBind.delete(sessionId)
+        await this.handOnRefusal(session, refresh)
+        return
+      }
+      if (!refresh) {
+        this.refreshOnBind.delete(sessionId)
+        return
+      }
+      if (session.machineId !== machineId || session.archived) return
+      await this.ports.toMachine(machineId, refresh)
+      this.refreshOnBind.delete(sessionId)
+    } catch (err) {
+      log.warn('the credential owed at bind was not sent; kept for the next bind', {
+        sessionId,
+        machineId,
+        err,
+      })
+    } finally {
+      this.owedInFlight.delete(sessionId)
+      this.ports.releaseRefusalHold?.(sessionId, session.credentialId ?? null)
+    }
+  }
+
+  /** Hand a bound process's refusal on to credential health; never throws, so the bind goes on. */
+  private async handOnRefusal(session: Session, refused: RefreshRefused): Promise<void> {
+    try {
+      await this.ports.accessRefused?.(session, refused)
+    } catch (err) {
+      log.warn('a refused credential was not acted on for its bound session', {
+        sessionId: session.sessionId,
+        refusal: refused.refused,
+        err,
       })
     }
+  }
+
+  /** Drop the refreshes owed on a machine whose daemon left or attached again. */
+  private forgetOwedRefreshes(machineId: MachineId): void {
+    for (const [sessionId, owedOn] of this.refreshOnBind) {
+      if (owedOn === machineId) this.refreshOnBind.delete(sessionId)
+    }
+    for (const [sessionId, refused] of this.refusedOnBind) {
+      if (refused.machineId !== machineId) continue
+      this.refusedOnBind.delete(sessionId)
+      this.ports.releaseRefusalHold?.(sessionId, refused.refused.credentialId)
+    }
+  }
+
+  /** Send ordered probes in time slices, keeping each audited refresh and reattach together. */
+  private async probeEach(
+    probes: readonly ParkedOnMachine[],
+    machineId: MachineId,
+    held: ReadonlyMap<Session['sessionId'], Session>,
+  ): Promise<void> {
+    const probedOn = (s: Session) =>
+      s.machineId === machineId && !s.archived && (awaitsRebind(s) || s.status === 'exited')
+    let index = 0
+    // THE NEXT CHUNK'S MESSAGES ARE BUILT TOGETHER (POD-7574), as their own slice:
+    // one fence transaction and one ownership read where each probe paid a fence
+    // commit and a read of every machine and its grants. Each probe still goes out
+    // in its own slice, judged again at the send; a fenced session that no longer
+    // qualifies by then is skipped, as a probe skipped after its own fence was.
+    let built = new Map<Session['sessionId'], ControlMessage>()
+    /** The sessions the current chunk was built for: one without a message is skipped. */
+    let chunkMembers = new Set<Session['sessionId']>()
+    let builtUpTo = 0
+    await runTimeBudgetedJob(async () => {
+      if (this.ports.reattachMessages && index >= builtUpTo && index < probes.length) {
+        builtUpTo = index + REATTACH_MESSAGE_CHUNK
+        const resident = new Map([...this.ports.sessions()].map((s) => [s.sessionId, s]))
+        const chunk = probes
+          .slice(index, builtUpTo)
+          .map((p) => resident.get(p.sessionId) ?? held.get(p.sessionId))
+          .filter((s): s is Session => s !== undefined && probedOn(s))
+        try {
+          built = new Map(
+            chunk.length > 0 ? await this.ports.reattachMessages(chunk, machineId) : [],
+          )
+          chunkMembers = new Set(chunk.map((s) => s.sessionId))
+        } catch (err) {
+          // One bad row must not stop the machine's probes (review F5): this
+          // chunk falls back to building each message on its own.
+          log.warn('building a chunk of reattach messages failed; building them one by one', {
+            machineId,
+            err,
+          })
+          built = new Map()
+          chunkMembers = new Set()
+        }
+        return 'continue'
+      }
+      const candidate = probes[index++]
+      if (!candidate) return 'done'
+      // Yield only BETWEEN probes: resolve access (including revocations) and
+      // commit its delivery audit before releasing the credential to the daemon.
+      await this.withSession(candidate.sessionId, 'reattachProbe', async (s) => {
+        if (!s) return
+        // Built with its chunk but given no message: its fence failed, already logged.
+        if (chunkMembers.has(s.sessionId) && !built.has(s.sessionId)) return
+        const message = built.get(s.sessionId) ?? (await this.ports.reattachMessage(s, machineId))
+        built.delete(s.sessionId)
+        const probed = () => probedOn(s)
+        // AN EXITED ROW'S PROBE CARRIES NO CREDENTIAL (POD-7574). Almost every one
+        // is dead and answers `reattachFailed`; a refresh for it read a secret and
+        // committed a delivery audit for a process that does not exist, about 21 ms
+        // a row. A passive PTY reattach starts nothing, so the credential can wait
+        // for the bind that proves the process ({@link onBound}). A row not proven
+        // a PTY keeps its refresh first: its reattach may be an adopt whose start
+        // waits for the credential, and would wait for a bind that never comes.
+        if (s.status === 'exited' && !awaitsRebind(s) && provesPassiveReattach(s)) {
+          if (!probed()) return
+          if (this.ports.accessRefresh) this.refreshOnBind.set(s.sessionId, machineId)
+          this.ports.toMachine(machineId, message)
+          return
+        }
+        const refresh = await this.ports.accessRefresh?.(s, machineId)
+        if (!probed()) return
+        if (isRefreshRefused(refresh)) {
+          // The reattach still goes out, so the daemon binds what survives; the
+          // refusal is acted on at that bind (POD-7591). A dead process answers
+          // reattachFailed and holds nothing.
+          this.refusedOnBind.set(s.sessionId, { machineId, refused: refresh, status: s.status })
+          this.ports.holdOnRefusal?.(s, refresh)
+        } else if (refresh) {
+          // The access's link is judged at the send, which reads the settings;
+          // the reattach follows only a refresh that went out, for a session
+          // that is still this machine's.
+          await this.ports.toMachine(machineId, refresh)
+          if (!probed()) return
+        }
+        this.ports.toMachine(machineId, message)
+      })
+      return index === probes.length ? 'done' : 'continue'
+    })
   }
 
   /** This machine's resident sessions and its parked ones, filtered. */
@@ -429,18 +733,12 @@ export class SessionMachineReconciler {
      * kind, and that is the only case where the short-circuit is a proof
      * rather than a guess.
      */
-    // The live handle, else the binding the row recorded (POD-6160 D2g: a parked
-    // session leaves memory, and a restart drops the handle, but not the row).
-    const boundDriverId = session.driverId ?? session.boundDriverId
-    const mayBeServerDriven = boundDriverId
-      ? driverFamilyForId(boundDriverId) !== 'terminal'
-      : session.resume?.kind !== undefined && isServerFamilyResumeKind(session.resume.kind)
-    if (!opts.measuredPtyHost && mayBeServerDriven) {
+    if (!opts.measuredPtyHost && mayBeServerDriven(session)) {
       log.warn(
         'a parked possibly-server-driver session still reports a live process — holding the park (needs recovery)',
         {
           sessionId: session.sessionId,
-          driverId: boundDriverId,
+          driverId: session.driverId ?? session.boundDriverId,
           resumeKind: session.resume?.kind,
           status: session.status,
           reason,
@@ -470,8 +768,22 @@ export class SessionMachineReconciler {
     session.awaitingRebind = true
     const message = await this.ports.reattachMessage(session, machineId)
     const refresh = await this.ports.accessRefresh?.(session, machineId)
-    if (session.machineId !== machineId || session.archived || !awaitsRebind(session)) return
-    if (refresh) this.ports.toMachine(machineId, refresh)
+    const rebinding = () =>
+      session.machineId === machineId && !session.archived && awaitsRebind(session)
+    if (!rebinding()) return
+    if (isRefreshRefused(refresh)) {
+      // As in the probe above: acted on at the bind of the revived process.
+      this.refusedOnBind.set(session.sessionId, {
+        machineId,
+        refused: refresh,
+        status: session.status,
+      })
+      this.ports.holdOnRefusal?.(session, refresh)
+    } else if (refresh) {
+      // Judged at the send, as in the probe above.
+      await this.ports.toMachine(machineId, refresh)
+      if (!rebinding()) return
+    }
     this.ports.toMachine(machineId, message)
     this.ports.broadcastSessions()
   }
@@ -484,6 +796,7 @@ export class SessionMachineReconciler {
    */
   onDetached(principal: MachinePrincipal): void {
     const machineId = principal.machine
+    this.forgetOwedRefreshes(machineId)
     // The daemon that held THIS machine's sessions' PTY bridges is gone (daemon
     // restart/crash; durable masters survive in their own scopes). Mark only THIS
     // machine's live/starting sessions `awaitingRebind` so the next daemon to attach

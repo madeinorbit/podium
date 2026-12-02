@@ -187,6 +187,12 @@ export const AgentInventory = z.object({
   management: z
     .object({
       installable: z.boolean(),
+      /** Stable copy key. Unknown keys use generic person-facing copy. */
+      reasonCode: z.string().optional(),
+      /** Vendor install URL or command, declared by the adapter. */
+      manualInstall: z.string().optional(),
+      manualInstallKind: z.enum(['command', 'url']).optional(),
+      /** Old daemon diagnostic; clients must not display it. */
       reason: z.string().optional(),
       homeVariable: z.string().optional(),
       updateNotice: z.string().optional(),
@@ -217,6 +223,9 @@ export type ToolInventory = z.infer<typeof ToolInventory>
 export const DriverContextWire = z.object({
   capability: ContextCapability.optional(),
   availability: ContextAvailability,
+  /** This driver compacts this harness's context on request (POD-7657).
+   *  Absent on older daemons and for drivers that cannot: no action offered. */
+  compact: z.boolean().optional(),
 })
 export type DriverContextWire = z.infer<typeof DriverContextWire>
 

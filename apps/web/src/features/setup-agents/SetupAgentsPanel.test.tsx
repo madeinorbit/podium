@@ -19,7 +19,10 @@ vi.mock('@/app/SetupLoginTerminalDialog', () => ({
     sessionId ? <div data-testid="login-terminal">{sessionId}</div> : null,
 }))
 
+import { copyToClipboard } from '@/lib/clipboard'
 import { SetupAgentsPanel } from './SetupAgentsPanel'
+
+vi.mock('@/lib/clipboard', () => ({ copyToClipboard: vi.fn() }))
 
 class Machine {
   readonly id = asMachineId('test-machine')
@@ -95,17 +98,26 @@ function setup(
     variant?: 'dialog' | 'embedded'
     handBackKind?: 'select' | 'start'
     saved?: { id: string; label: string }[]
+    platform?: Pick<Inventory, 'os' | 'arch'>
   } = {},
 ) {
   const machine = new Machine()
   machine.setAgents(agents)
+  const platform = options.platform
+  if (platform)
+    runInAction(() => {
+      machine.inventory = { ...platform, agents, tools: [] }
+    })
   const mutate = vi.fn(
     async (_input: { harness: BuiltinHarnessKind; action: string }) => ({ ok: true }) as never,
   )
   const login = vi.fn(async () => ({ sessionId: asSessionId('login-session') }))
   const view = new AgentSetupView({
     machine: machine as unknown as MachineModel,
-    client: { harnessInstalls: { action: { mutate } }, credentials: { login: { mutate: login } } },
+    client: {
+      harnessInstalls: { action: { mutate } },
+      credentials: { login: { mutate: login } },
+    },
     preferences: {
       credentialDefaults: () => ({}),
       saveCredentialDefaults: () => {},
@@ -156,7 +168,10 @@ describe('Set up agents list', () => {
       'Download stopped: connection reset.',
     )
     expect(within(row('pi')).getAllByRole('button')).toHaveLength(2)
-    expect(within(row('cursor')).getByText('Not here.')).toBeTruthy()
+    expect(
+      within(row('cursor')).getByText('Podium can’t install Cursor on this machine.'),
+    ).toBeTruthy()
+    expect(screen.queryByText('Not here.')).toBeNull()
   })
 
   it('shows an installing row’s step and percent when the machine reports progress, else an indeterminate bar', () => {
@@ -176,10 +191,124 @@ describe('Set up agents list', () => {
       managed('codex', 'out'),
       managed('claude-code', 'in'),
     ])
-    expect(within(row('pi')).getByText('Ready')).toBeTruthy()
+    expect(within(row('pi')).getByText('Installed')).toBeTruthy()
+    expect(within(row('pi')).queryByText('Ready')).toBeNull()
+    expect(
+      within(row('pi')).getByText(
+        'Podium can’t see whether you’re signed in to Pi; the first session asks if needed.',
+      ),
+    ).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Installed' }).contains(row('pi'))).toBe(true)
+    expect(view.summary).toContain('1 ready · 1 installed')
     act(() => view.itemFor('codex')?.signIn.chooseLater())
     expect(within(row('codex')).getByText('Sign in later')).toBeTruthy()
     expect(within(row('claude-code')).getByText('Signed in')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Pi' }))
+    expect(view.detail?.item.status).toBe('installed')
+    expect(screen.getByText('Installed')).toBeTruthy()
+    expect(
+      screen.getByText(
+        'Podium can’t see whether you’re signed in to Pi; the first session asks if needed.',
+      ),
+    ).toBeTruthy()
+  })
+
+  it('shows coded refusal copy and a vendor next step in the row and detail, never adapter unsupported text', () => {
+    const diagnostic =
+      'Antigravity releases and updater not yet measured for a Podium-managed install'
+    const { row } = setup([
+      {
+        ...notInstalled('antigravity'),
+        management: {
+          installable: false,
+          reasonCode: 'managed-install-unsupported',
+          reason: diagnostic,
+          manualInstall: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+        },
+      },
+    ])
+    expect(
+      within(row('antigravity')).getByText('Podium can’t install Antigravity for you yet.'),
+    ).toBeTruthy()
+    expect(
+      within(row('antigravity')).getByText(
+        'Install it yourself. Podium notices it within a minute.',
+      ),
+    ).toBeTruthy()
+    expect(document.body.textContent).not.toContain(diagnostic)
+    fireEvent.click(screen.getByRole('button', { name: 'Open Antigravity' }))
+    expect(document.body.textContent).not.toContain(diagnostic)
+    expect(screen.getByText('Podium can’t install Antigravity for you yet.')).toBeTruthy()
+  })
+
+  it('explains why Podium cannot keep Cursor alongside the person’s usable copy', () => {
+    setup([
+      {
+        ...notInstalled('cursor'),
+        installed: true,
+        version: '2026.11.19',
+        management: {
+          installable: false,
+          reasonCode: 'own-install-present',
+          reason: 'no folder variable; developer details',
+        },
+      },
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Open Cursor' }))
+    expect(screen.getByText('Podium can’t keep its own Cursor next to yours yet.')).toBeTruthy()
+    expect(screen.getByText('Update your own Cursor install.')).toBeTruthy()
+    expect(document.body.textContent).not.toContain('folder variable')
+  })
+
+  it('names the platform, copies the adapter command, and explains automatic detection', () => {
+    const command = 'curl -fsSL https://x.ai/cli/install.sh | bash'
+    const { row, view } = setup(
+      [
+        {
+          ...notInstalled('grok'),
+          management: {
+            installable: false,
+            reasonCode: 'platform-unsupported',
+            manualInstall: command,
+            manualInstallKind: 'command',
+          },
+        },
+      ],
+      { platform: { os: 'linux', arch: 'arm64' } },
+    )
+    expect(
+      within(row('grok')).getByText('Podium can’t install Grok on Linux arm64 yet.'),
+    ).toBeTruthy()
+    expect(
+      within(row('grok')).getByText('Install it yourself. Podium notices it within a minute.')
+        .className,
+    ).not.toContain('font-mono')
+    expect(within(row('grok')).getByText(command).tagName).toBe('CODE')
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Grok install command' }))
+    expect(copyToClipboard).toHaveBeenCalledWith(command, 'Install command copied')
+    expect(view.detail).toBeUndefined()
+  })
+
+  it('offers the vendor download page when the machine has no native command', () => {
+    setup(
+      [
+        {
+          ...notInstalled('cursor'),
+          management: {
+            installable: false,
+            reasonCode: 'platform-unsupported',
+            manualInstall: 'https://cursor.com/downloads',
+            manualInstallKind: 'url',
+          },
+        },
+      ],
+      { platform: { os: 'win32', arch: 'x64' } },
+    )
+    expect(screen.getByText('Podium can’t install Cursor on Windows x64 yet.')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Open Cursor downloads' }).getAttribute('href')).toBe(
+      'https://cursor.com/downloads',
+    )
+    expect(screen.queryByRole('button', { name: 'Copy Cursor install command' })).toBeNull()
   })
 
   it('never moves the bar backwards when a second file starts downloading', () => {

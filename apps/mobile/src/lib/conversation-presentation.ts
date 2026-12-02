@@ -1,6 +1,7 @@
 import type { TranscriptActivityRun, TranscriptGraph } from '@podium/client-core/conversation'
 import { type ChatRow, isAskUserQuestion } from '@podium/client-core/values'
 import { companion, lazy } from '@podium/mobx-helpers'
+import type { TranscriptItem } from '@podium/model'
 import { action, actionBound, compareShallow, observable, observableRef } from 'mobx'
 import {
   appendedTranscriptArrivals,
@@ -60,6 +61,13 @@ export class MobileConversationPresentation {
   row(key: string): RetainedMobileTranscriptRow | undefined {
     const owner = this.owners.get(key)
     return owner === undefined ? undefined : this.rowsFor(owner.id)[owner.ordinal]
+  }
+
+  /** Address source metadata without demanding an offscreen presentation row. */
+  sourceItem(key: string): TranscriptItem | undefined {
+    const owner = this.owners.get(key)
+    const row = owner === undefined ? undefined : this.graph.structuralRow(owner.id)
+    return row?.kind === 'tools' ? row.blocks[0]?.item : row?.block.item
   }
 
   /** A complete reader for semantic oracles; the viewport consumes keys. */
@@ -289,22 +297,46 @@ class MobilePresentationRow {
 /** A Find reader belongs to one viewport, never to the warm conversation. */
 export class MobileTranscriptSearch {
   @observable accessor query = ''
-  @observable accessor cursor = 0
+  @observableRef private accessor selection: { id: string } | { cursor: number } = { cursor: 0 }
   constructor(readonly presentation: MobileConversationPresentation) {}
   @lazy get matches(): MobileTranscriptMatches {
     return this.presentation.matches(this.query)
+  }
+  @lazy get cursor(): number {
+    if ('cursor' in this.selection) return this.selection.cursor
+    const block = this.presentation.graph.blockPosition(this.selection.id)
+    const at = block === undefined ? -1 : this.matches.matches.indexOf(block)
+    return at < 0 ? 0 : at
+  }
+  @lazy get activeId(): string | undefined {
+    const matches = this.matches.matches
+    if (!matches.length) return undefined
+    const at = ((this.cursor % matches.length) + matches.length) % matches.length
+    const block = matches[at]
+    return block === undefined ? undefined : this.presentation.graph.blockIds[block]
   }
   @lazy get search() {
     return positionMobileTranscriptSearch(this.matches, this.cursor)
   }
   @actionBound setQuery(query: string): void {
     this.query = query
-    this.cursor = 0
+    this.selection = { cursor: 0 }
   }
   @actionBound setCursor(value: number | ((cursor: number) => number)): void {
-    this.cursor = typeof value === 'function' ? value(this.cursor) : value
+    const cursor = typeof value === 'function' ? value(this.cursor) : value
+    const matches = this.matches.matches
+    const at = matches.length ? ((cursor % matches.length) + matches.length) % matches.length : -1
+    const block = matches[at]
+    const id = block === undefined ? undefined : this.presentation.graph.blockIds[block]
+    this.selection = id === undefined ? { cursor } : { id }
+  }
+  /** Commit the first result with the viewport. Older pages keep this block selected
+   * while its ordinal changes; they must not move Find back through the feed. */
+  @actionBound anchor(): void {
+    if ('cursor' in this.selection && this.activeId !== undefined)
+      this.selection = { id: this.activeId }
   }
   @actionBound moveCursor(delta: number): void {
-    this.cursor += delta
+    this.setCursor((cursor) => cursor + delta)
   }
 }

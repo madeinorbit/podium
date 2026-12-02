@@ -48,7 +48,11 @@ import type { BoundaryContextOperation } from '../../boundary-context.js'
 import { markNeverSent } from '../../errors.js'
 import { BOUNDARY_HOOK_EVENTS, boundaryHookAnswer } from '../boundary-hook.js'
 import { HeadlessTurnFailure } from '../turn-error.js'
-import { formatClaudeSdkResultFailure, redactClaudeSdkFailureDetail } from './classify.js'
+import {
+  classifyClaudeSdkFailure,
+  formatClaudeSdkResultFailure,
+  redactClaudeSdkFailureDetail,
+} from './classify.js'
 
 export { HeadlessTurnFailure }
 
@@ -573,6 +577,11 @@ export function createClaudeStreamClient(
         observedModel?: string
         observedEffort?: string
         timedOut: boolean
+        /** An operator stop went to the CLI for this turn and was not refused.
+         *  The CLI closes a turn stopped mid tool call with an
+         *  `error_during_execution` result; with this set, that result is the
+         *  stop's own end rather than a failure. */
+        interruptRequested: boolean
         settled: boolean
         resolve(value: ClaudeStreamTurnOutcome): void
         reject(error: Error): void
@@ -771,6 +780,15 @@ export function createClaudeStreamClient(
         if (response?.subtype === 'error')
           pending.reject(new Error(response.error || 'control request failed'))
         else pending.resolve(response?.response ?? {})
+        return
+      }
+      // The CLI declined the stop: a verdict, not silence, so it must not wait
+      // out the ack deadline and arrive as "unconfirmed".
+      if (response?.subtype === 'error') {
+        pendingAcksReceive(id, {
+          outcome: 'rejected',
+          detail: redactClaudeSdkFailureDetail(response.error ?? '') || 'interrupt refused',
+        })
         return
       }
       // An interrupt ack for a request the turn layer already gave up on —
@@ -1013,14 +1031,27 @@ export function createClaudeStreamClient(
             }
           }
         } else {
-          failOpenTurn(
-            turn?.timedOut
-              ? 'turn timed out'
-              : formatClaudeSdkResultFailure({
-                  subtype: result.subtype,
-                  errors: result.errors,
-                }),
-          )
+          const failure = turn?.timedOut
+            ? 'turn timed out'
+            : formatClaudeSdkResultFailure({
+                subtype: result.subtype,
+                errors: result.errors,
+              })
+          // THE STOP'S OWN END. Interrupted mid tool call, the CLI closes the
+          // turn with `error_during_execution` (its `[ede_diagnostic]` line
+          // reads `stop_reason=tool_use`). That is what the operator asked for,
+          // so the turn ends with what it had, like a stop between tool calls.
+          // A recognised real failure riding on the same result still fails.
+          if (
+            turn?.interruptRequested &&
+            !turn.timedOut &&
+            result.subtype === 'error_during_execution' &&
+            classifyClaudeSdkFailure(failure).errorClass === 'provider-error'
+          ) {
+            turn.output = turn.partial
+            turn.callbacks.emit({ kind: 'status', status: 'running' })
+            succeedOpenTurn()
+          } else failOpenTurn(failure)
         }
         return
       }
@@ -1194,6 +1225,7 @@ export function createClaudeStreamClient(
         partialMessageId: '',
         textRecordUuid: '',
         timedOut: false,
+        interruptRequested: false,
         settled: false,
         resolve,
         reject,
@@ -1243,13 +1275,20 @@ export function createClaudeStreamClient(
           }
         }, CLAUDE_STREAM_INTERRUPT_ACK_MS)
         deadline.unref?.()
+        turn.interruptRequested = true
         sendInterrupt(requestId)
-        return answered.finally(() => clearTimeout(deadline))
+        return answered
+          .then((ack) => {
+            if (ack.outcome === 'rejected') turn.interruptRequested = false
+            return ack
+          })
+          .finally(() => clearTimeout(deadline))
       }
       return {
         done,
         accepted,
         interrupt: () => {
+          turn.interruptRequested = true
           sendInterrupt()
         },
         requestInterrupt: () => requestInterruptFor(randomUUID()),

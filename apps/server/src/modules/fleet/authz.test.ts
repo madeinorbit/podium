@@ -1,5 +1,5 @@
 import { fixtureWriteScope } from '@podium/sync/testing'
-import { resolvePrincipal } from '../../command-principal'
+import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
 /**
  * THE FLEET AUTHORIZATION GATE (POD-1079) — what POD-384 declared and nothing
@@ -47,7 +47,7 @@ import type { MachineOwnershipIndex, MachineOwnershipRow } from '../../machine-a
 import { SessionRegistry } from '../../relay'
 import { RepoRegistry } from '../../repo-registry'
 import { appRouter } from '../../router'
-import { OPERATOR } from '../../test-support/capabilities'
+import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { renameMachine } from '../../test-support/machine-records'
 import { openTestStore } from '../../test-support/open-test-store'
 import { SuperagentService } from '../superagent'
@@ -59,8 +59,9 @@ const COLLEAGUE: UserId = asUserId('colleague')
 
 const user = (id: UserId): CommandPrincipal => ({
   kind: 'user',
+  workspaceId: SELF_HOSTED_WORKSPACE_ID,
   user: id,
-  capability: { role: 'worker', scope: { kind: 'all' } },
+  capability: { workspaceId: SELF_HOSTED_WORKSPACE_ID, role: 'worker', scope: { kind: 'all' } },
 })
 
 /** One machine, `laptop`, owned by OWNER — plus whatever grants a test sets. */
@@ -171,10 +172,16 @@ describe('the role floor is read from the contract', () => {
     // An agent never mints a new machine, even for an admin.
     const agent: CommandPrincipal = {
       kind: 'agent',
+      workspaceId: SELF_HOSTED_WORKSPACE_ID,
       agentSessionId: asSessionId('leaf'),
       chain: [],
       onBehalfOf: OWNER,
-      capability: { role: 'admin', scope: { kind: 'all' }, actorSessionId: asSessionId('leaf') },
+      capability: {
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
+        role: 'admin',
+        scope: { kind: 'all' },
+        actorSessionId: asSessionId('leaf'),
+      },
     }
     const asAgent = { ...deps(user(OWNER), { role: 'admin' }), principal: agent }
     expect(await fleetAuthzFailure('machines.pairingCode', {}, asAgent)).toMatchObject({
@@ -222,7 +229,7 @@ describe('the role floor is read from the contract', () => {
       await fleetAuthzFailure(
         'machines.pairingCode',
         {},
-        { ...deps(systemPrincipal('boot-reconcile')), role: undefined },
+        { ...deps(systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'boot-reconcile')), role: undefined },
       ),
     ).toMatchObject({ code: 'FORBIDDEN' })
   })
@@ -301,10 +308,16 @@ describe('the machine verb is read from the contract, per command', () => {
     ).toBe('FORBIDDEN')
     const agent: CommandPrincipal = {
       kind: 'agent',
+      workspaceId: SELF_HOSTED_WORKSPACE_ID,
       agentSessionId: asSessionId('leaf'),
       chain: [asSessionId('parent')],
       onBehalfOf: COLLEAGUE,
-      capability: { role: 'admin', scope: { kind: 'all' }, actorSessionId: asSessionId('leaf') },
+      capability: {
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
+        role: 'admin',
+        scope: { kind: 'all' },
+        actorSessionId: asSessionId('leaf'),
+      },
     }
     const narrowed = {
       ...admin,
@@ -431,8 +444,9 @@ describe('the machine verb is read from the contract, per command', () => {
     // would leave the caller admin-graded exactly where it matters.
     const memberPrincipal: CommandPrincipal = {
       kind: 'user',
+      workspaceId: SELF_HOSTED_WORKSPACE_ID,
       user: COLLEAGUE,
-      capability: { role: 'worker', scope: { kind: 'all' } },
+      capability: { workspaceId: SELF_HOSTED_WORKSPACE_ID, role: 'worker', scope: { kind: 'all' } },
     }
     const unownedMember = deps(memberPrincipal, { owner: null, role: 'member' })
     expect(
@@ -471,8 +485,9 @@ describe('the machine verb is read from the contract, per command', () => {
     // leave the caller admin-graded exactly where it decides.
     const memberPrincipal: CommandPrincipal = {
       kind: 'user',
+      workspaceId: SELF_HOSTED_WORKSPACE_ID,
       user: COLLEAGUE,
-      capability: { role: 'worker', scope: { kind: 'all' } },
+      capability: { workspaceId: SELF_HOSTED_WORKSPACE_ID, role: 'worker', scope: { kind: 'all' } },
     }
     const member = deps(memberPrincipal, { owner: null, role: 'member' })
     const refusal = await fleetAuthzFailure('machines.adopt', input, member)
@@ -661,7 +676,9 @@ describe('the derived fleet router actually calls the gate', () => {
         repos,
         superagent,
         capability: OPERATOR,
-        principal: resolvePrincipal(OPERATOR, { parentSessionOf: () => undefined }),
+        principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
+          parentSessionOf: () => undefined,
+        }),
       }),
     }
   }

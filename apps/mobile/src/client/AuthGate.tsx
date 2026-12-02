@@ -3,7 +3,9 @@ import { type ReactNode, useEffect, useState } from 'react'
 import { Platform } from 'react-native'
 import { BootTroubleScreen } from '../components/BootTroubleScreen'
 import { MembershipDeniedView } from '../components/MembershipDeniedView'
+import { startupTiming } from '../lib/startup-timing'
 import { LoginScreen } from '../screens/LoginScreen'
+import { SignInServersScreen } from '../screens/SignInServersScreen'
 import { type AuthStatus, logout, probeAuth } from './auth'
 import { AuthStatusContext } from './auth-context'
 import { demoEnabled } from './demoData'
@@ -29,14 +31,22 @@ function browserInvitationTarget(): string | null {
  * never start in a 401 loop. Auth-disabled servers pass straight through.
  */
 export function AuthGate({ children }: { children: ReactNode }) {
-  const { activation, config, bearer, profile, updateCredential, removeProfile } =
-    useServerProfile()
+  const {
+    activation,
+    config,
+    bearer,
+    profile,
+    isEphemeralOverride,
+    updateCredential,
+    removeProfile,
+  } = useServerProfile()
   const demo = demoEnabled()
   const invitationTarget = browserInvitationTarget()
   const [state, setState] = useState<GateState>(() => (demo ? 'open' : 'checking'))
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null)
   const [failure, setFailure] = useState<Extract<AuthBootstrap, { kind: 'failure' }>>()
   const [attempt, setAttempt] = useState(0)
+  const [choosingServer, setChoosingServer] = useState(false)
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: selected profile fields own the probe; attempt explicitly retries it.
   useEffect(() => {
@@ -47,14 +57,17 @@ export function AuthGate({ children }: { children: ReactNode }) {
     if (demo) return
     const offline = activation === 'offline-cache' ? offlineProfileStatus(profile) : undefined
     if (offline) {
+      startupTiming.mark('auth.offline-cache')
       setAuthStatus(offline)
       setState('open')
       return
     }
     let alive = true
-    probeAuth(config.httpOrigin, bearer, profile.workspaceId)
+    startupTiming
+      .measure('auth.probe', () => probeAuth(config.httpOrigin, bearer, profile.workspaceId))
       .then((decision) => {
         if (!alive) return
+        startupTiming.mark(`auth.${decision.kind}`)
         setAuthStatus(decision.status ?? null)
         if (decision.kind === 'ready') {
           if (decision.auth.kind === 'failure') {
@@ -92,7 +105,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (invitationTarget || state === 'checking') return null
   if (state === 'failed' && failure) {
     return (
-      <LaunchReadyView>
+      <LaunchReadyView screen="boot-trouble">
         <BootTroubleScreen
           kind="failed"
           detail={failure.message}
@@ -107,7 +120,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }
   if (state === 'login' && (!authStatus?.capabilities || !authStatus.prompt)) {
     return (
-      <LaunchReadyView>
+      <LaunchReadyView screen="boot-trouble">
         <BootTroubleScreen
           kind="failed"
           detail="Sign-in options are unavailable."
@@ -117,15 +130,27 @@ export function AuthGate({ children }: { children: ReactNode }) {
     )
   }
   if (state === 'login' && authStatus?.capabilities && authStatus.prompt) {
+    if (choosingServer) {
+      return (
+        <LaunchReadyView>
+          <SignInServersScreen onCancel={() => setChoosingServer(false)} />
+        </LaunchReadyView>
+      )
+    }
     // Older pairings were unsigned 32-byte tokens. Shared sign-ins are signed.
     return (
-      <LaunchReadyView>
+      <LaunchReadyView screen="sign-in">
         <LoginScreen
           httpOrigin={config.httpOrigin}
           repairNeeded={bearer !== null && /^[A-Za-z0-9_-]{43}$/.test(bearer)}
           notice={signedOutNotice(profile.id)}
           capabilities={authStatus.capabilities}
           prompt={authStatus.prompt}
+          onChangeServer={
+            Platform.OS !== 'web' && !isEphemeralOverride
+              ? () => setChoosingServer(true)
+              : undefined
+          }
           onAuthed={async (token) => {
             clearSignedOutNotice()
             await updateCredential(token)
@@ -139,7 +164,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }
   if (state === 'membership-denied') {
     return (
-      <LaunchReadyView>
+      <LaunchReadyView screen="membership-denied">
         <MembershipDeniedView
           reason="This account is not a member of this workspace."
           server={config.httpOrigin}

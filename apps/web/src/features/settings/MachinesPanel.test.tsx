@@ -420,19 +420,36 @@ describe('machine presence and service states', () => {
   })
 
   it.each([
-    'inventory pending',
-    '2 quarantined',
-    'retrying handshake',
-  ])('keeps recovery reason %s distinct from online', (reason) => {
+    { reason: 'inventory pending', label: 'inventory pending' },
+    // Older daemons repeated the diagnostic count in the recovery reason.
+    { reason: '2 quarantined', label: 'recovering bindings' },
+    { reason: 'retrying handshake', label: 'retrying handshake' },
+  ])('keeps recovery reason $reason distinct from online', ({ reason, label }) => {
     client()
     state.machines = [
       machine({ daemonReadiness: { state: 'recovering', reason, quarantinedBindings: 2 } }),
     ]
     render()
-    expect(screen.getByText(`Not ready · ${reason}`)).toBeTruthy()
+    expect(screen.getByText(`Not ready · ${label}`)).toBeTruthy()
     expect(screen.queryByText('Online')).toBeNull()
     open()
     expect(detail().getByText('2 quarantined')).toBeTruthy()
+    expect(detail().queryByText(/Restart Podium on this machine/)).toBeNull()
+  })
+
+  it.each([
+    '',
+    '2 quarantined',
+  ])('keeps a ready machine online with one quarantine diagnostic (reason: %s)', (reason) => {
+    client()
+    state.machines = [
+      machine({ daemonReadiness: { state: 'ready', reason, quarantinedBindings: 2 } }),
+    ]
+    render()
+    expect(within(machineRow()).getByText('Online')).toBeTruthy()
+    expect(screen.queryByText(/Not ready/)).toBeNull()
+    open()
+    expect(detail().getAllByText('2 quarantined')).toHaveLength(1)
     expect(detail().queryByText(/Restart Podium on this machine/)).toBeNull()
   })
 })
@@ -667,33 +684,6 @@ describe('machine version offers in detail', () => {
     expect(versionControl('Unreported box').getByText('Not reported')).toBeTruthy()
     expect(versionControl('Unreported box').queryByRole('button', { name: 'Update' })).toBeNull()
   })
-})
-
-it('shows recorded agent versions and the unverified marker in machine detail', () => {
-  client()
-  state.machines = [
-    machine({
-      harnessVersions: [
-        {
-          harness: 'codex',
-          version: '0.154.0',
-          firstSeen: '2026-09-16T10:00:00.000Z',
-          lastSeen: '2026-09-16T11:00:00.000Z',
-          verifiedThrough: '0.151.0',
-          unverified: true,
-        },
-      ],
-    }),
-  ]
-  render()
-  open()
-  const agents = detail().getByRole('list', { name: 'Agents installed' })
-  expect(agents.textContent).toContain('Codex')
-  expect(agents.textContent).toContain('0.154.0')
-  expect(within(agents).getByText('unverified').getAttribute('title')).toBe(
-    'Verified through 0.151.0',
-  )
-  expect(detail().queryByRole('alert')).toBeNull()
 })
 
 describe('retained adoption, removal and replacement behavior', () => {

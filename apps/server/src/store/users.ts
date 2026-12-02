@@ -1,4 +1,5 @@
 // workspace-scoped (POD-6959)
+import { TRPCError } from '@trpc/server'
 import { captureWrite } from '../sync/capture-pg'
 import { CommittedRows } from './committed-rows'
 import { GrantsRepository } from './grants'
@@ -177,6 +178,30 @@ const bumpAuthzGeneration = prepared((db, t) =>
     .prepare(),
 )
 
+/**
+ * POD-7552 — a member's authority changed (a role change, a disable, a
+ * removal): their access moved. Recorded at the feed's next number, so a
+ * device whose cursor is the current head counts as from before the change.
+ * No visibility edge carries this move, so the Authority's delivery pass
+ * cannot record it; this runs in the change's own transaction instead.
+ */
+const recordMemberAccessMove = prepared((db, t) =>
+  db
+    .insert(t.syncAccessMoves)
+    .values({
+      workspaceId: WORKSPACE,
+      humanId: sql.placeholder('id'),
+      seq: sql`coalesce((select ${t.syncFeed.headSeq} from ${t.syncFeed} where ${t.syncFeed.workspaceId} = ${WORKSPACE}), 0) + 1`,
+    })
+    .onConflictDoUpdate({
+      target: [t.syncAccessMoves.workspaceId, t.syncAccessMoves.humanId],
+      set: {
+        seq: sql`case when ${t.syncAccessMoves.seq} > excluded.seq then ${t.syncAccessMoves.seq} else excluded.seq end`,
+      },
+    })
+    .prepare(),
+)
+
 /** Another enabled admin than `id`: a demotion must not leave the instance without one. */
 const stampMemberVersion = prepared((db, t) =>
   db
@@ -341,6 +366,11 @@ export interface MemberAccessChange {
 
 export type MemberAccessListener = (change: MemberAccessChange) => void
 
+/** What the account read holds per member row: the account when it may act. */
+interface MemberRowRead {
+  account?: UserAccountRow
+}
+
 export class UsersRepository {
   readonly committed: CommittedRows<typeof users.$inferSelect>
 
@@ -414,6 +444,7 @@ export class UsersRepository {
     })
     this.accountsWritten()
     if (!row) return undefined
+    await recordMemberAccessMove(this.db).run({ id: userId })
     const role = row.disabledAt === null ? (parseRole(row.role) ?? null) : null
     const change: MemberAccessChange = {
       memberId: userId,
@@ -454,18 +485,23 @@ export class UsersRepository {
    * gets its own object per call; "no account" is memoised too, because it is
    * the verdict every caller acts on.
    */
-  private readonly accounts = operationLoader<string, UserAccountRow>(
+  private readonly accounts = operationLoader<string, MemberRowRead>(
     async (ids) => {
       const size = inListSize(ids.length)
       const rows = await accountsByIds(this.db, size).all(inListValues(ids, size))
-      const found = new Map<string, UserAccountRow>()
+      const found = new Map<string, MemberRowRead>()
       for (const row of rows) {
+        // A row with no readable role is no member at all.
+        if (parseRole(row.role) === undefined) continue
         const account = userFromRow(row)
-        if (account) found.set(row.id, account)
+        found.set(row.id, account ? { account } : {})
       }
       return found
     },
-    { copy: (row) => ({ ...row }), perOperation: true },
+    {
+      copy: (read) => (read.account ? { account: { ...read.account } } : {}),
+      perOperation: true,
+    },
   )
 
   /**
@@ -475,7 +511,19 @@ export class UsersRepository {
    * to get wrong is how one of them ends up permissive.
    */
   async get(userId: UserId): Promise<UserAccountRow | undefined> {
-    return await this.accounts.load(userId)
+    return (await this.accounts.load(userId))?.account
+  }
+
+  /**
+   * Whether this person still has a member row, able to act or not: active,
+   * disabled, or removed (a removed member is a disabled row; only the
+   * membership tells the two apart). NOT an answer to "may they act": that is
+   * {@link get}. It answers whether grants they gave still stand (credential
+   * management §12, POD-7594): a disable is temporary, and a removal deletes
+   * the credentials they own. The same read as {@link get}, batched with it.
+   */
+  async hasMemberRow(userId: UserId): Promise<boolean> {
+    return (await this.accounts.load(userId)) !== undefined
   }
 
   /**
@@ -520,18 +568,19 @@ export class UsersRepository {
     const account = await this.earliestAdminOfOperation.load(EARLIEST_ADMIN)
     // The caller usually asks for this member by id next (its role, its
     // principal): hand the row to the account loader unless a write came between.
-    if (account) this.accounts.prime(account.id, { ...account }, readAt)
+    if (account) this.accounts.prime(account.id, { account: { ...account } }, readAt)
     return account
   }
 
   /**
    * ONCE PER OPERATION [POD-6218]. Every session projection without an explicit
-   * reader acts as this member (`SessionView.defaultPrincipal`), so a runtime
-   * event asked about four times, two statements each (the id, then the account
-   * by id): about 9.4k statements/min on the server-data bench (POD-6140 result
-   * §4). The loader reads the row in one statement and keeps it for the rest of
-   * the operation (a daemon frame, a tRPC call, a delivery pass); every write of
-   * `users` below invalidates it ({@link accountsWritten}).
+   * reader once asked for this member, and the settings of an unnamed person
+   * still do, so a runtime event asked about four times, two statements each
+   * (the id, then the account by id): about 9.4k statements/min on the
+   * server-data bench (POD-6140 result §4). The loader reads the row in one
+   * statement and keeps it for the rest of the operation (a daemon frame, a
+   * tRPC call, a delivery pass); every write of `users` below invalidates it
+   * ({@link accountsWritten}).
    */
   private readonly earliestAdminOfOperation = operationLoader<
     typeof EARLIEST_ADMIN,
@@ -574,7 +623,7 @@ export class UsersRepository {
     const rows = await userIdsByCreation(this.db).all()
     const accounts = await this.accounts.loadMany(rows.map((row) => row.id))
     return rows.flatMap((row) => {
-      const account = accounts.get(row.id)
+      const account = accounts.get(row.id)?.account
       return account ? [account] : []
     })
   }
@@ -628,7 +677,8 @@ export class UsersRepository {
 
   /** A member edits their own name and avatar (Account → Profile); never credentials. */
   async writeProfile(userId: UserId, name: string, avatar: string | null): Promise<void> {
-    if (!(await this.get(userId))) throw new Error('Member unavailable')
+    if (!(await this.get(userId)))
+      throw new TRPCError({ code: 'NOT_FOUND', message: 'Member unavailable' })
     await setUserProfile(this.db).run({ id: userId, displayName: name, avatar })
     this.accountsWritten()
   }
@@ -803,9 +853,21 @@ export class UsersRepository {
         // One member event per successful removal, even when no custody changed.
         // Detail contains only the public id, never credentials or profile data.
         await this.audit('members.remove', actor, { memberId }, at)
-        // Keep other members' shares, including shares granted by this member.
-        // Only the removed member's incoming grants are invalidated.
+        // Keep other members' shares, including the shares this member granted
+        // as a manager on someone else's key (operator decision, POD-7594):
+        // those edges are handed to the key's owner first, who can revoke them
+        // like any other, and then every grant to the member goes, so nothing
+        // they held comes back if the same member id is invited again (final
+        // review 2). The shares of the keys they own end here too, in the
+        // removal's own transaction: nobody may use a removed member's key even
+        // if the cleanup after the commit (secrets, placements,
+        // credentialHealth.removeMemberCredentials) never runs (final review N1).
+        await this.grantsRepository.reparentCredentialGrantsGivenBy(memberId, async (ids) => {
+          const rows = await Promise.all(ids.map((id) => this.hasMemberRow(asUserId(id))))
+          return new Set(ids.filter((_, i) => rows[i]))
+        })
         await this.grantsRepository.removeAllForGrantee(memberId)
+        await this.grantsRepository.removeCredentialGrantsOfOwner(memberId)
       }
     })
   }

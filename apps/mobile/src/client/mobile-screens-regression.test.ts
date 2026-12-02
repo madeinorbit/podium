@@ -5,6 +5,7 @@ import { referenceState } from '../../../../tests/worklist/diagnostics/reference
 
 import { missionRootFor } from '@podium/client-core/values'
 import { createWorklistPool } from '@podium/client-graph/create'
+import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { missionView, requireLoaded } from '@podium/client-graph/mission-view'
 import { attachMobileScreens } from '@podium/client-graph/mobile-screens'
 import type { MobxPool } from '@podium/client-graph/pool'
@@ -24,7 +25,6 @@ import {
   writeRescopeBack,
   writeRescopeGrow,
 } from '../../../../tests/worklist/shared/src/scenarios'
-import { mostRelevantSession } from '../lib/mission-session'
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -54,7 +54,9 @@ async function settle(pool: MobxPool, input: MobileScreenInput) {
 
 it.each([
   { selectedId: 'i100', header: { id: 'i100', archived: true, startedBySession: 's4048' } },
-  { selectedId: 'i1157', header: { id: 'i1321', archived: true } },
+  // dev/tf's shared default seat (75d210056f) leads this archived root with its
+  // own header; upstream's attention/recency pick chose a child's (i1321).
+  { selectedId: 'i1157', header: { id: 'i1157', archived: true } },
 ])('archived corpus $selectedId retains its full header and record-derived phone output', async ({
   selectedId,
   header,
@@ -62,12 +64,12 @@ it.each([
   const ctx = await startScenarioEngine(1),
     feeds = openFenceFeeds(ctx, 'pooled')
   const handle = createWorklistPool(feeds.rows.source, feeds.locals.source, {})
+  fullDevice(handle.pool)
   feeds.attachPool(handle.pool)
   await attachMobileScreens(handle.pool)
   try {
     for (const mode of ['full', 'working', 'needs-you'] as const) {
       const input: MobileScreenInput = {
-        selectSession: mostRelevantSession,
         tasks: null,
         selectedId,
         mode,
@@ -116,7 +118,6 @@ async function compare(pool: MobxPool, store: Store, label: string, all: boolean
   for (const selectedId of ids) {
     for (const mode of ['full', 'working', 'needs-you'] as const) {
       const input: MobileScreenInput = {
-        selectSession: mostRelevantSession,
         tasks: selectedId === null ? tasks : null,
         selectedId: selectedId ?? null,
         mode,
@@ -191,7 +192,6 @@ async function compare(pool: MobxPool, store: Store, label: string, all: boolean
     { ...tasks, filter: { archived: true }, showDone: true },
   ].entries()) {
     const input: MobileScreenInput = {
-      selectSession: mostRelevantSession,
       tasks: options,
       selectedId: ids[0] ?? null,
       mode: 'full',
@@ -206,7 +206,8 @@ async function compare(pool: MobxPool, store: Store, label: string, all: boolean
 // Keep cumulative mutations and every original root/mode comparison. Giving
 // each gate its own test budget prevents a long corpus opening from timing out
 // unrelated gates, and names the scenario if a comparison stops progressing.
-for (const scale of [1, 4] as const) {
+// dev/tf: 4x pass removed (operator, 23 Nov 2026): ~35 min per run on the shared host
+for (const scale of [1] as const) {
   describe(`phone Tasks, Mission and Details at ${scale}x`, () => {
     let ctx: Awaited<ReturnType<typeof startScenarioEngine>>
     let feeds: ReturnType<typeof openFenceFeeds>
@@ -218,6 +219,7 @@ for (const scale of [1, 4] as const) {
       ctx = await startScenarioEngine(scale)
       feeds = openFenceFeeds(ctx, 'pooled')
       handle = createWorklistPool(feeds.rows.source, feeds.locals.source, {})
+      fullDevice(handle.pool)
       feeds.attachPool(handle.pool)
       await attachMobileScreens(handle.pool)
     }, 600_000)

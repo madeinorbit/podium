@@ -4,17 +4,33 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PodiumClientApi } from '@podium/client-core/api'
+import { DraftStore } from '@podium/client-core/conversation'
+import {
+  type ComposerAttachment,
+  EMPTY_FIRST_TASK_DRAFT,
+  readFirstTaskDraft,
+  serializeFirstTaskDraft,
+} from '@podium/client-core/first-task-draft'
 import type { NoticeSink } from '@podium/client-core/notices'
 import {
+  createAsyncStorageReplicaStorage,
   principalKeyPrefix,
   REPLICA_KEY_PREFIX,
   type Replica,
   type StorageApi,
 } from '@podium/client-core/replica'
-import type { LegacyIdentityEvidence } from '@podium/client-core/replica-assembly'
+import {
+  classifyAuthStatus,
+  type LegacyIdentityEvidence,
+  type TranscriptDatabases,
+} from '@podium/client-core/replica-assembly'
 import type { CreateEngineOutbox, EngineOutbox } from '@podium/client-core/runtime-root'
+import { openSqliteTranscriptBackend } from '@podium/client-core/transcript-store'
+import { openLegacyDeviceKeys } from '@podium/client-core/ui'
+import { FIRST_TASK_ACTIVATION_DRAFT_KEY } from '@podium/client-core/ui-state'
 import { asMutationId, asSessionId, IssueProjection } from '@podium/model'
 import type { SqlDatabaseLike } from '@podium/sync/adapters/mobile-sqlite'
+import { Platform } from 'react-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 // AsyncStorage's native CommonJS entry requires React Native directly, outside
@@ -219,6 +235,7 @@ const STUB_API = {} as unknown as PodiumClientApi
 async function open(args: {
   file: string
   storage: StorageApi & { keys?: () => string[] }
+  api?: PodiumClientApi
   evidence?: LegacyIdentityEvidence
   /** WHO IS SIGNED IN. Omitted, the pre-identity default stands (the legacy
    *  arm the cases above exercise); named, the store is opened under that
@@ -232,6 +249,8 @@ async function open(args: {
     complete(): Promise<void>
   }[]
   flushStorage?: () => Promise<void>
+  /** Chat history databases; omitted, the assembly opens none. */
+  transcripts?: TranscriptDatabases
 }) {
   const degradations: string[] = []
   let snapshot: ReturnType<typeof bootstrapFrame> | undefined
@@ -271,7 +290,7 @@ async function open(args: {
     },
   }
   const opened = await openMobileReplica({
-    api: STUB_API,
+    api: args.api ?? STUB_API,
     openStore: async () => {
       const { SqliteSyncStore } = await import('@podium/sync/adapters/mobile-sqlite')
       return SqliteSyncStore.open({
@@ -291,6 +310,7 @@ async function open(args: {
       ? { pendingPrincipalCleanups: args.pendingPrincipalCleanups }
       : {}),
     ...(args.flushStorage !== undefined ? { flushStorage: args.flushStorage } : {}),
+    ...(args.transcripts !== undefined ? { transcripts: args.transcripts } : {}),
     evidence: args.evidence ?? SINGLE_ACCOUNT,
     httpSync: args.httpSync ?? fixtureHttp,
     onDegraded: (message) => degradations.push(message),
@@ -333,6 +353,68 @@ function seedIssue(
 // ---------------------------------------------------------------------------
 
 describe('the mobile replica composition root', () => {
+  it.each([
+    'ios',
+    'android',
+    'web',
+  ] as const)('recovers interrupted draft uploads only for native cold boot on %s', async (platform) => {
+    const originalOS = Platform.OS
+    Platform.OS = platform
+    const principal = JSON.stringify(['installation-a', 'alice'])
+    const uploading: ComposerAttachment = {
+      id: 'interrupted-chip',
+      name: 'unfinished.pdf',
+      previewUri: '',
+      state: 'uploading',
+    }
+    const ready: ComposerAttachment = {
+      id: 'completed-chip',
+      name: 'shot.png',
+      previewUri: '',
+      state: 'ready',
+      ref: { id: 'held-image', filename: 'shot.png', mediaType: 'image/png', kind: 'image' },
+    }
+    const uiKey = `${principalKeyPrefix(REPLICA_KEY_PREFIX, principal)}.uistate.v1`
+    const storage = deviceStorage({
+      [uiKey]: JSON.stringify({
+        [FIRST_TASK_ACTIVATION_DRAFT_KEY]: serializeFirstTaskDraft({
+          ...EMPTY_FIRST_TASK_DRAFT,
+          title: 'Keep the prompt and ready file',
+          attachments: [uploading, ready],
+        }),
+      }),
+    })
+    let opened: Awaited<ReturnType<typeof open>> | undefined
+    try {
+      opened = await open({ file: freshDatabaseFile(), storage, principal })
+      const expected = {
+        title: 'Keep the prompt and ready file',
+        attachments: [
+          platform === 'web'
+            ? uploading
+            : {
+                ...uploading,
+                state: 'failed',
+                error: 'Upload interrupted. Remove and attach the file again.',
+              },
+          ready,
+        ],
+      }
+      // The runtime opens this replica's device keys at boot (upstream's draft store).
+      const device = openLegacyDeviceKeys(opened.replica.deviceStorage())
+      expect(readFirstTaskDraft(device.get(FIRST_TASK_ACTIVATION_DRAFT_KEY))).toMatchObject(
+        expected,
+      )
+      const checkpoint = JSON.parse(storage.getItem(uiKey) ?? '{}')
+      expect(readFirstTaskDraft(checkpoint[FIRST_TASK_ACTIVATION_DRAFT_KEY])).toMatchObject(
+        expected,
+      )
+    } finally {
+      await opened?.dispose()
+      Platform.OS = originalOS
+    }
+  })
+
   it('erases a tombstoned profile replica before completing its durable cleanup intent', async () => {
     const file = freshDatabaseFile()
     const device = deviceStorage({})
@@ -1039,4 +1121,239 @@ it('reopens the same boundary/member queue after re-pairing and keeps member att
   resumed.dispose()
   await paired.erase()
   expect(durableOutbox(file)).toEqual([])
+})
+
+/**
+ * ONE PHONE, TWO WORKSPACES (POD-7312; POD-6954 design 4.2). A person signs in
+ * to workspace A, leaves a record, a draft, an unsent write and a chat history,
+ * then signs in to workspace B on the same phone. Nothing of A may be visible
+ * in B, and B's queue may send nothing of A's. The SAME member id is used in
+ * both on purpose: only the boundary the server reports for each workspace
+ * keeps them apart (apps/server/src/identity/replica-boundary.ts). The stores
+ * are the phone's own: one SQLite replica file (records, cursor, outbox), the
+ * AsyncStorage bridge (drafts, screen state) and one SQLite chat history file
+ * per principal. The switch back to A is the counterfactual.
+ */
+describe('phone: signing in to workspace A, then B, on one device', () => {
+  const MEMBER = 'member-1'
+  const DRAFT_KEY = 'podium.drafts.v1'
+  const principalOf = (syncBoundaryId: string): string => {
+    const decision = classifyAuthStatus({ memberId: MEMBER, syncBoundaryId })
+    if (!('principal' in decision)) throw new Error('status names no principal')
+    return decision.principal
+  }
+  /** One SQLite chat history file per principal, as the native module keeps them. */
+  function chatHistoryFiles(directory: string): TranscriptDatabases & { opened: string[] } {
+    const fileOf = (principal: string) =>
+      join(directory, `podium-transcripts-${encodeURIComponent(principal)}.db`)
+    const opened: string[] = []
+    return {
+      opened,
+      open: async (principal) => {
+        opened.push(principal)
+        return openSqliteTranscriptBackend({
+          open: () => openSqlite(fileOf(principal)),
+          deleteDatabase: () => rmSync(fileOf(principal), { force: true }),
+        })
+      },
+      erase: async (principal) => rmSync(fileOf(principal), { force: true }),
+    }
+  }
+  function recordingApi() {
+    const sent: unknown[] = []
+    const api = {
+      sync: {
+        submit: {
+          mutate: async (input: unknown) => {
+            sent.push(input)
+            return {
+              outcome: 'applied',
+              result: { ok: true },
+              receipt: { feedId: 'feed', epoch: 'e1', seq: 1 },
+              replayed: false,
+            }
+          },
+        },
+      },
+    } as unknown as PodiumClientApi
+    return { api, sent }
+  }
+  const notices = { error: () => {}, info: () => {} } as unknown as NoticeSink
+
+  it.each([
+    'writes',
+    'drafts',
+    'writes and drafts',
+  ] as const)('keeps %s in five workspaces and sends them on return', async (work) => {
+    const file = freshDatabaseFile()
+    const native = new Map<string, string>()
+    const workspaces = Array.from({ length: 5 }, (_, index) => ({
+      boundary: `ws-${index}`,
+      sessionId: asSessionId(`session-${index}`),
+      mutationId: asMutationId(`write-${index}`),
+      server: recordingApi(),
+    }))
+    const signIn = async (workspace: (typeof workspaces)[number]) => {
+      // A fresh bridge each time proves the previous workspace reached AsyncStorage.
+      const bridge = await createAsyncStorageReplicaStorage({
+        getAllKeys: async () => [...native.keys()],
+        getItem: async (key) => native.get(key) ?? null,
+        setItem: async (key, value) => void native.set(key, value),
+        removeItem: async (key) => void native.delete(key),
+      })
+      return await open({
+        file,
+        api: workspace.server.api,
+        storage: { ...bridge.storage, keys: bridge.keys },
+        flushStorage: bridge.flushDurable,
+        principal: principalOf(workspace.boundary),
+        clientPrincipal: MEMBER,
+      })
+    }
+    for (const workspace of workspaces) {
+      const session = await signIn(workspace)
+      seedIssue(session.store, session.principal, {
+        id: workspace.boundary,
+        title: workspace.boundary,
+      })
+      if (work.includes('drafts')) {
+        const drafts = new DraftStore({
+          storage: openLegacyDeviceKeys(session.replica.deviceStorage()),
+          hub: { on: () => () => {}, sendDraftEdit: () => false },
+        })
+        drafts.set(workspace.sessionId, `Unsent draft in ${workspace.boundary}`)
+        drafts.dispose()
+      }
+      if (work.includes('writes')) {
+        const queue = engineOutbox(session)
+        await queue.enqueue(
+          'dismissOffer',
+          { sessionId: workspace.sessionId, offerCreatedAt: '2026-11-23T00:00:00.000Z' },
+          { mutationId: workspace.mutationId },
+        )
+        queue.dispose()
+      }
+      await session.dispose()
+      expect(workspace.server.sent).toEqual([])
+    }
+    for (const workspace of workspaces) {
+      const session = await signIn(workspace)
+      try {
+        expect(session.replica.rows('issueProjections').map((row) => row.id)).toEqual([
+          workspace.boundary,
+        ])
+        if (work.includes('drafts')) {
+          const sentDrafts: unknown[] = []
+          const drafts = new DraftStore({
+            storage: openLegacyDeviceKeys(session.replica.deviceStorage()),
+            hub: {
+              on: () => () => {},
+              sendDraftEdit: (...args) => {
+                sentDrafts.push(args)
+                return true
+              },
+            },
+          })
+          expect(drafts.get(workspace.sessionId)).toBe(`Unsent draft in ${workspace.boundary}`)
+          drafts.flushDirty()
+          expect(sentDrafts).toEqual([
+            [workspace.sessionId, 0, `Unsent draft in ${workspace.boundary}`],
+          ])
+          drafts.dispose()
+        }
+        if (work.includes('writes')) {
+          const queue = session.createOutboxFn({
+            api: workspace.server.api,
+            replica: session.replica,
+            notices,
+            isOnline: () => true,
+          })
+          expect(queue.pending().map((entry) => entry.mutationId)).toEqual([workspace.mutationId])
+          await queue.drain()
+          await vi.waitFor(async () =>
+            expect(await session.store.viewFor(session.principal).outbox.read()).toEqual([]),
+          )
+          expect(workspace.server.sent).toEqual([
+            expect.objectContaining({
+              mutationId: workspace.mutationId,
+              command: 'sessions.dismissOffer',
+              input: expect.objectContaining({ sessionId: workspace.sessionId }),
+            }),
+          ])
+          queue.dispose()
+        }
+      } finally {
+        await session.dispose()
+      }
+    }
+  })
+
+  it('shows and sends nothing of A in B, and finds all of A again on the way back', async () => {
+    const file = freshDatabaseFile()
+    const device = deviceStorage({})
+    const transcripts = chatHistoryFiles(join(file, '..'))
+    const signIn = async (boundary: string) => {
+      const principal = principalOf(boundary)
+      return await open({ file, storage: device, principal, clientPrincipal: MEMBER, transcripts })
+    }
+    const signOut = async (session: Awaited<ReturnType<typeof signIn>>) => {
+      await session.settled()
+      await session.dispose()
+    }
+
+    // WORKSPACE A: a record, a draft, an unsent write, a chat history.
+    const a = await signIn('ws-a')
+    seedIssue(a.store, a.principal, { id: 'issue-a', title: 'A private work' })
+    openLegacyDeviceKeys(a.replica.deviceStorage()).set(DRAFT_KEY, '{"s1":"A draft"}')
+    const queueA = engineOutbox(a)
+    await queueA.enqueue('dismissOffer', {
+      sessionId: asSessionId('s1'),
+      offerCreatedAt: '2026-11-23T00:00:00.000Z',
+    })
+    queueA.dispose()
+    a.replica.transcripts!.write(asSessionId('s1'), () => [
+      { id: 'a1', role: 'user', text: 'A chat' },
+    ])
+    expect(a.replica.rows('issueProjections').map((row) => row.id)).toEqual(['issue-a'])
+    await signOut(a)
+
+    // WORKSPACE B, same member id, same phone.
+    const b = await signIn('ws-b')
+    expect(b.principal).not.toBe(a.principal)
+    expect(b.replica.rows('issueProjections')).toEqual([])
+    expect(b.replica.getCursor()).toBeNull()
+    expect((await b.replica.hydrate()).issueProjections).toEqual([])
+    expect(durableEntityCount(file, b.principal)).toBe(0)
+    expect(openLegacyDeviceKeys(b.replica.deviceStorage()).get(DRAFT_KEY)).toBeNull()
+    expect(await b.replica.transcripts!.load(asSessionId('s1'), 50)).toBeUndefined()
+    // B's queue, online, holds nothing of A's and sends nothing.
+    const sentInB = recordingApi()
+    const queueB = b.createOutboxFn({
+      api: sentInB.api,
+      replica: b.replica,
+      notices,
+      isOnline: () => true,
+    })
+    queueB.attach()
+    expect(queueB.pending()).toEqual([])
+    expect(queueB.deadLetters()).toEqual([])
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(sentInB.sent).toEqual([])
+    queueB.dispose()
+    expect(transcripts.opened).toEqual([a.principal, b.principal])
+    await signOut(b)
+
+    // THE COUNTERFACTUAL: back in A, everything is where A left it.
+    const again = await signIn('ws-a')
+    expect(again.replica.rows('issueProjections').map((row) => row.id)).toEqual(['issue-a'])
+    expect(again.replica.getCursor()).toBe(1)
+    expect(openLegacyDeviceKeys(again.replica.deviceStorage()).get(DRAFT_KEY)).toBe(
+      '{"s1":"A draft"}',
+    )
+    expect((await again.replica.transcripts!.load(asSessionId('s1'), 50))?.items).toHaveLength(1)
+    const queueAgain = engineOutbox(again)
+    expect(queueAgain.pending()).toHaveLength(1)
+    queueAgain.dispose()
+    await signOut(again)
+  })
 })

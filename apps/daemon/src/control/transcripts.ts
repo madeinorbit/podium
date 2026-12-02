@@ -5,23 +5,31 @@ import {
   declaredValue,
   discoveryRoots,
   type HarnessAccountScope,
+  type HarnessTranscript,
   harnessKindForResumeKind,
   manifestFor,
   resolveWithinRoots,
   withHomeScope,
 } from '@podium/harness'
 import {
+  contextFromTranscript,
   fileChainSource,
   type SliceResult,
   type TranscriptAnnotationStore,
   type TranscriptSource,
   transcriptAnnotationStore,
+  transcriptChainPathsFromGrammar,
   transcriptSourceFromGrammar,
   withTranscriptAnnotations,
 } from '@podium/harness/store'
 import { createLogger } from '@podium/logger'
 import type { AgentKind, SessionId } from '@podium/model'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import {
+  admitContextReadResult,
+  type ContextReadResult,
+  type ControlMessage,
+  contextReadFailure,
+} from '@podium/protocol/daemon'
 import { stateDir } from '@podium/runtime/config'
 import { managementAccountFor, resolveManagementAccount } from '../harness-management.js'
 import { sessionHomeFor } from '../session-harness-context'
@@ -98,28 +106,94 @@ export async function sourceForRead(
     pathHint?: string
   },
 ): Promise<TranscriptSource> {
+  const resolved = await grammarForRead(ctx, msg)
+  if (!resolved) return fileChainSource([], () => [])
+  const annotations = transcriptAnnotations()
+  const source = await transcriptSourceFromGrammar(resolved.grammar, resolved.input)
+  return withTranscriptAnnotations(source, () => annotations.read(msg.sessionId))
+}
+
+type TranscriptReadAddress = Parameters<typeof sourceForRead>[1]
+
+/** The harness grammar and source input for a read; undefined when there is
+ * nothing to read (no transcript support, or no account home to name). */
+async function grammarForRead(
+  ctx: TranscriptAccountContext,
+  msg: TranscriptReadAddress,
+): Promise<
+  | {
+      agentKind: AgentKind
+      grammar: HarnessTranscript
+      input: Parameters<typeof transcriptSourceFromGrammar>[1]
+    }
+  | undefined
+> {
   const agentKind = normalizeAgentKind(msg.agentKind, msg.resume?.kind)
   const transcript = manifestFor(agentKind)?.transcript
   const grammar = transcript ? declaredValue(transcript) : undefined
-  if (!grammar) return fileChainSource([], () => [])
-  const annotations = transcriptAnnotations()
+  if (!grammar) return undefined
   // ACCOUNT ROOTS (POD-6534): the read names the account's home and the env
   // its child gets, so the adapter's roots rule picks the transcript folder
   // the session wrote to — never the daemon's own selectors. The settled
   // snapshot, not an inventory wave in flight: this read is on the switch path.
   const account = await resolveManagementAccount(ctx, { wait: false })
   // No home to name at all: nothing to read, never the daemon's own HOME.
-  if (!account) return fileChainSource([], () => [])
+  if (!account) return undefined
   const scope = inReadHome(ctx, msg.sessionId, agentKind, managementAccountFor(account, agentKind))
-  const source = await transcriptSourceFromGrammar(grammar, {
-    podiumSessionId: msg.sessionId,
-    cwd: msg.cwd,
-    ...(msg.resume?.value ? { resumeValue: msg.resume.value } : {}),
-    ...(msg.pathHint ? { pathHint: msg.pathHint } : {}),
-    account: scope,
-    transcriptRoot: join(stateDir(), 'transcripts'),
+  return {
+    agentKind,
+    grammar,
+    input: {
+      podiumSessionId: msg.sessionId,
+      cwd: msg.cwd,
+      ...(msg.resume?.value ? { resumeValue: msg.resume.value } : {}),
+      ...(msg.pathHint ? { pathHint: msg.pathHint } : {}),
+      account: scope,
+      transcriptRoot: join(stateDir(), 'transcripts'),
+    },
+  }
+}
+
+const TRANSCRIPT_CONTEXT_READ = { intent: 'summary', timeoutMs: 5_000 } as const
+
+/**
+ * The last context measurement in a stopped session's transcript (POD-7657),
+ * answered on the context-read reply frame. Must-answer, like every read here:
+ * a failure is a refusal, never a hang. Nothing is started.
+ */
+export async function readTranscriptContext(
+  ctx: TranscriptArchiveContext,
+  msg: Extract<ControlMessage, { type: 'transcriptContextRequest' }>,
+): Promise<void> {
+  let result: ContextReadResult = contextReadFailure(
+    TRANSCRIPT_CONTEXT_READ,
+    'unavailable',
+    'no-measurement',
+    'The transcript holds no context measurement',
+  )
+  try {
+    const resolved = await grammarForRead(ctx, msg)
+    if (resolved && msg.resume?.value) {
+      const observation = await contextFromTranscript({
+        harness: resolved.agentKind,
+        nativeSessionId: msg.resume.value,
+        paths: await transcriptChainPathsFromGrammar(resolved.grammar, resolved.input),
+      })
+      if (observation)
+        result = admitContextReadResult(TRANSCRIPT_CONTEXT_READ, {
+          intent: 'summary',
+          result: { status: 'observation', observation },
+        })
+    }
+  } catch (err) {
+    log.warn('transcript context read failed', { err, sessionId: msg.sessionId })
+  }
+  ctx.send({
+    type: 'runtimeContextReadResult',
+    requestId: msg.requestId,
+    sessionId: msg.sessionId,
+    result,
   })
-  return withTranscriptAnnotations(source, () => annotations.read(msg.sessionId))
 }
 
 /**
@@ -265,8 +339,11 @@ export async function checkTranscriptPaths(
 
 export const transcriptHandlers: Pick<
   ControlHandlers,
-  'transcriptRead' | 'transcriptMirrorRead' | 'transcriptPathsRequest'
+  'transcriptRead' | 'transcriptMirrorRead' | 'transcriptPathsRequest' | 'transcriptContextRequest'
 > = {
+  transcriptContextRequest: (ctx, msg) => {
+    void readTranscriptContext(ctx, msg)
+  },
   transcriptRead: (ctx, msg) => {
     void readTranscript(ctx, msg)
   },

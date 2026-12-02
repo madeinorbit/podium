@@ -1,6 +1,7 @@
 import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { addSink, type LogRecord } from '@podium/logger'
 import {
   asAgentIdentityId,
   asIssueId,
@@ -22,15 +23,33 @@ const serverDelegation = (
   parentBindingId: null,
   revision: 1,
 })
+
 import {
   BINDING_STORE_SCHEMA_VERSION,
   BindingStore,
   type BindingStoreAuthoritySnapshotError,
   BindingStoreVersionError,
+  HANDOFF_HISTORY_RETENTION_MS,
   SESSION_BINDING_SCHEMA_VERSION,
+  type SessionBindingRecord,
 } from './binding-store'
 
 const roots: string[] = []
+const logDisposers: Array<() => void> = []
+
+function recoveryLogs(): LogRecord[] {
+  const records: LogRecord[] = []
+  logDisposers.push(
+    addSink({
+      name: 'binding-recovery-test',
+      minLevel: 'info',
+      write(record) {
+        if (record.ns === 'daemon:binding-store') records.push(record)
+      },
+    }),
+  )
+  return records
+}
 
 async function tempRoot(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'podium-binding-store-'))
@@ -39,6 +58,7 @@ async function tempRoot(): Promise<string> {
 }
 
 afterEach(async () => {
+  for (const dispose of logDisposers.splice(0)) dispose()
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
@@ -771,6 +791,241 @@ describe('server-resolved legacy owners', () => {
 })
 
 describe('connect inventory isolation', () => {
+  const destination = asMachineId('machine-b')
+  const handoff = asSessionId('handed-off')
+  const placement = {
+    owner: alice,
+    machineId: destination,
+    closed: false,
+    delegation: serverDelegation(handoff, alice),
+  }
+  const exportSource = async (store: BindingStore) => {
+    await store.ensureBinding({
+      sessionId: handoff,
+      agentKind: 'codex',
+      claimantMachineId: machine,
+      delegation: serverDelegation(handoff, alice),
+    })
+    await store.recordPendingCodexReceipt(handoff, 'source-thread', 'native-hook')
+    for (const phase of ['claim', 'commit'] as const) {
+      expect(
+        await store.transition({
+          event: 'adopt',
+          transitionId: `outbound:${phase}`,
+          sessionId: handoff,
+          machineAccess: 'allowed',
+          transferId: 'outbound',
+          role: 'source',
+          phase,
+          fromMachineId: machine,
+          toMachineId: destination,
+          at: '2026-07-31T12:00:00.000Z',
+        }),
+      ).toMatchObject({ status: 'applied' })
+    }
+    return requiredBinding(await store.read(handoff))
+  }
+
+  it('retains committed exports as fenced handoff history through recovery and deletion cleanup', async () => {
+    const root = await tempRoot()
+    const receipts = join(root, 'receipts')
+    await mkdir(receipts)
+    const store = await BindingStore.open({ dir: root })
+    await exportSource(store)
+    const sourceBytes = await readFile(store.pathFor(handoff), 'utf8')
+    const receipt = join(receipts, `${handoff}.json`)
+    await writeFile(receipt, JSON.stringify({ session_id: 'source-thread' }))
+    const logs = recoveryLogs()
+
+    expect(await store.inventory(receipts)).toEqual([handoff])
+    store.confirmInventory(machine, { [handoff]: placement })
+    expect(store.quarantinedCount).toBe(0)
+    expect(store.isQuarantined(handoff)).toBe(true)
+    expect(logs).toMatchObject([{ reason: 'retained handoff history' }])
+    expect(await store.pendingReceiptsForOwner(alice, handoff)).toEqual([])
+    expect(
+      await store.transition({
+        event: 'adopt',
+        transitionId: 'stale-source',
+        sessionId: handoff,
+        machineAccess: 'allowed',
+        transferId: 'unexpected-return',
+        role: 'target',
+        phase: 'claim',
+        fromMachineId: destination,
+        toMachineId: machine,
+        at: '2026-08-01T12:00:00.000Z',
+      }),
+    ).toMatchObject({ status: 'rejected', reason: 'binding-missing' })
+
+    await store.recoverLegacyState({
+      dir: root,
+      legacyStateDir: root,
+      legacyBindings: [{ sessionId: handoff, agentKind: 'codex' }],
+      codexReceiptDir: receipts,
+      legacyDelegationForSession: () => serverDelegation(handoff, alice),
+    })
+    await store.reapQuarantined(async () => false, receipts)
+    expect(store.quarantinedCount).toBe(0)
+    expect(await readFile(store.pathFor(handoff), 'utf8')).toBe(sourceBytes)
+    expect(await readFile(receipt, 'utf8')).toContain('source-thread')
+
+    // Reconnect still advertises history, without repeating the same diagnostic.
+    expect(await store.inventory(receipts)).toEqual([handoff])
+    store.confirmInventory(machine, { [handoff]: placement })
+    expect(logs).toHaveLength(1)
+    store.confirmInventory(machine, { [handoff]: { ...placement, closed: true } })
+    expect(store.quarantinedCount).toBe(1)
+    await store.reapQuarantined(async () => true, receipts)
+    expect(await store.read(handoff)).not.toBeNull()
+    await store.reapQuarantined(async () => false, receipts)
+    expect(await store.read(handoff)).toBeNull()
+    await expect(access(receipt)).rejects.toThrow()
+    expect(store.isQuarantined(handoff)).toBe(false)
+    expect(logs.map((entry) => entry.reason)).toEqual([
+      'retained handoff history',
+      'session closed',
+      'deletion confirmed',
+    ])
+  })
+
+  it('allows a server-confirmed return handoff to adopt the retained source record', async () => {
+    const root = await tempRoot()
+    const receipts = join(root, 'receipts')
+    const store = await BindingStore.open({ dir: root })
+    const source = await exportSource(store)
+    await store.inventory(receipts)
+    store.confirmInventory(machine, { [handoff]: placement })
+    expect(store.isQuarantined(handoff)).toBe(true)
+
+    await store.inventory(receipts)
+    store.confirmInventory(machine, { [handoff]: { ...placement, machineId: machine } })
+    expect(store.isQuarantined(handoff)).toBe(false)
+    expect(store.quarantinedCount).toBe(0)
+    for (const phase of ['claim', 'commit'] as const) {
+      expect(
+        await store.transition({
+          event: 'adopt',
+          transitionId: `return:${phase}`,
+          sessionId: handoff,
+          machineAccess: 'allowed',
+          transferId: 'return',
+          role: 'target',
+          phase,
+          fromMachineId: destination,
+          toMachineId: machine,
+          at: '2026-08-01T12:00:00.000Z',
+          ...(phase === 'claim'
+            ? {
+                adoption: {
+                  serverDelegation: placement.delegation,
+                  agentKind: 'codex',
+                  observationGeneration: source.observationGeneration + 1,
+                  delegation: placement.delegation,
+                  observations: [
+                    { channel: 'resume-ref', nativeKind: 'codex-thread', value: 'return-thread' },
+                  ],
+                },
+              }
+            : {}),
+        }),
+      ).toMatchObject({ status: 'applied' })
+    }
+    expect(await store.read(handoff)).toMatchObject({
+      state: 'bound',
+      claimantMachineId: machine,
+      transfer: { side: 'target', phase: 'committed', transferId: 'return' },
+    })
+    await store.inventory(receipts)
+    // A target copy subsequently placed elsewhere is unresolved, not source history.
+    store.confirmInventory(machine, { [handoff]: placement })
+    expect(store.quarantinedCount).toBe(1)
+    expect(store.isQuarantined(handoff)).toBe(true)
+  })
+
+  it.each([
+    ['omitted confirmation', undefined],
+    ['undisclosed confirmation', { owner: null, machineId: null, closed: false }],
+    ['missing owner', { ...placement, owner: null }],
+    ['legacy owner', { ...placement, owner: SOLE_USER_ID }],
+    ['missing placement', { ...placement, machineId: null }],
+    ['missing delegation', { ...placement, delegation: undefined }],
+    ['closed session', { ...placement, closed: true }],
+  ])('quarantines a committed export with %s', async (_name, fact) => {
+    const root = await tempRoot()
+    const store = await BindingStore.open({ dir: root })
+    await exportSource(store)
+    await store.inventory(join(root, 'receipts'))
+    store.confirmInventory(machine, fact ? { [handoff]: fact } : {})
+    expect(store.quarantinedCount).toBe(1)
+    expect(store.isQuarantined(handoff)).toBe(true)
+  })
+
+  it.each([
+    { state: 'exporting' },
+    { transfer: null },
+    { transfer: { side: 'target' } },
+    { transfer: { phase: 'claimed' } },
+    { transfer: { fromMachineId: 'wrong-source' } },
+    { transfer: { toMachineId: machine } },
+    { transfer: { transferId: '' } },
+    { transfer: { settledAt: null } },
+    { attemptId: 'still-running' },
+    { claimantMachineId: destination },
+  ])('requires complete committed source evidence for handoff history: %j', async (patch) => {
+    const root = await tempRoot()
+    const store = await BindingStore.open({ dir: root })
+    const source = await exportSource(store)
+    await writeFile(
+      store.pathFor(handoff),
+      JSON.stringify({
+        ...source,
+        ...patch,
+        ...('transfer' in patch && patch.transfer !== null
+          ? { transfer: { ...source.transfer, ...patch.transfer } }
+          : {}),
+      }),
+    )
+    await store.inventory(join(root, 'receipts'))
+    store.confirmInventory(machine, { [handoff]: placement })
+    expect(store.quarantinedCount).toBe(1)
+    expect(store.isQuarantined(handoff)).toBe(true)
+  })
+
+  it('logs changed reasons without disclosing session details or distinguishing missing from undisclosed', async () => {
+    const root = await tempRoot()
+    const store = await BindingStore.open({ dir: root })
+    await exportSource(store)
+    const logs = recoveryLogs()
+    const receipts = join(root, 'receipts')
+    await store.inventory(receipts)
+    store.confirmInventory(machine, {})
+    expect(logs).toMatchObject([{ reason: 'confirmation unavailable' }])
+    store.confirmInventory(machine, { [handoff]: { owner: null, machineId: null, closed: false } })
+    expect(logs).toHaveLength(1)
+    store.confirmInventory(machine, { [handoff]: { ...placement, delegation: undefined } })
+    expect(logs.at(-1)?.reason).toBe('missing delegation')
+    store.confirmInventory(machine, { [handoff]: placement })
+    expect(logs.at(-1)?.reason).toBe('retained handoff history')
+
+    const source = requiredBinding(await store.read(handoff))
+    await writeFile(store.pathFor(handoff), JSON.stringify({ ...source, state: 'bound' }))
+    await store.inventory(receipts)
+    store.confirmInventory(machine, { [handoff]: placement })
+    expect(logs.at(-1)?.reason).toBe('placement mismatch')
+    await writeFile(store.pathFor(handoff), '{malformed')
+    await store.inventory(receipts)
+    store.confirmInventory(machine, { [handoff]: { ...placement, machineId: machine } })
+    expect(logs.at(-1)?.reason).toBe('malformed state')
+    expect(store.quarantinedCount).toBe(1)
+    store.confirmInventory(machine, { [handoff]: { ...placement, machineId: machine } })
+    expect(logs).toHaveLength(5)
+    const serialized = JSON.stringify(logs)
+    for (const privateValue of [handoff, alice, destination, 'source-thread', 'outbound']) {
+      expect(serialized).not.toContain(privateValue)
+    }
+  })
+
   it('confirms one binding while retaining unknown, moved, and live closed bindings', async () => {
     const root = await tempRoot()
     const store = await BindingStore.open({ dir: root })
@@ -1012,5 +1267,670 @@ describe('pending receipt fencing (POD-4299)', () => {
     const frames: import('@podium/protocol/daemon').DaemonMessage[] = []
     expect(await store.replayPendingReceiptsForOwner(alice, (frame) => frames.push(frame))).toBe(1)
     expect(frames).toMatchObject([{ resume: { value: 'native-new' } }])
+  })
+})
+
+describe('handoff history retirement (POD-7534)', () => {
+  const destination = asMachineId('machine-b')
+  const moved = asSessionId('moved-away')
+  const settledAt = '2026-07-31T12:00:00.000Z'
+  const afterRetention = new Date(
+    Date.parse(settledAt) + HANDOFF_HISTORY_RETENTION_MS,
+  ).toISOString()
+  const authorized = {
+    owner: alice,
+    machineId: destination,
+    closed: false,
+    delegation: serverDelegation(moved, alice),
+    retireHandoffHistory: true as const,
+  }
+  const noProcess = async () => false
+
+  /** A store whose clock the test moves, holding one committed source export. */
+  async function exportedStore(clock = { now: afterRetention }) {
+    const root = await tempRoot()
+    const receipts = join(root, 'receipts')
+    await mkdir(receipts)
+    const store = await BindingStore.open({ dir: root, now: () => clock.now })
+    await store.ensureBinding({
+      sessionId: moved,
+      agentKind: 'codex',
+      claimantMachineId: machine,
+      delegation: serverDelegation(moved, alice),
+    })
+    for (const phase of ['claim', 'commit'] as const) {
+      expect(
+        await store.transition({
+          event: 'adopt',
+          transitionId: `outbound:${phase}`,
+          sessionId: moved,
+          machineAccess: 'allowed',
+          transferId: 'outbound',
+          role: 'source',
+          phase,
+          fromMachineId: machine,
+          toMachineId: destination,
+          at: settledAt,
+        }),
+      ).toMatchObject({ status: 'applied' })
+    }
+    return { root, receipts, store, clock }
+  }
+
+  async function connect(
+    store: BindingStore,
+    receipts: string,
+    fact: Record<string, unknown> = authorized,
+  ) {
+    await store.inventory(receipts)
+    store.confirmInventory(machine, { [moved]: fact as never })
+  }
+
+  async function patchRecord(store: BindingStore, patch: Partial<SessionBindingRecord>) {
+    const current = requiredBinding(await store.read(moved))
+    await writeFile(store.pathFor(moved), JSON.stringify({ ...current, ...patch }))
+  }
+
+  it('retires an authorized committed export after retention and lifts its fence', async () => {
+    const { store, receipts } = await exportedStore()
+    const logs = recoveryLogs()
+    await connect(store, receipts)
+    expect(store.isQuarantined(moved)).toBe(true)
+    expect(await store.retireHandoffHistory(noProcess, receipts)).toEqual({
+      retired: 1,
+      heldForRetention: 0,
+      heldForEvidence: 0,
+      heldForProcess: 0,
+      heldForChange: 0,
+      notAuthorized: 0,
+    })
+    expect(await store.read(moved)).toBeNull()
+    expect(store.isQuarantined(moved)).toBe(false)
+    expect(store.quarantinedCount).toBe(0)
+    expect(await store.inventory(receipts)).toEqual([])
+    // Machine-wide diagnostics only: no session, owner, destination or transfer.
+    expect(logs.map((entry) => entry.reason)).toContain('handoff history retired')
+    const serialized = JSON.stringify(logs)
+    for (const privateValue of [moved, alice, destination, 'outbound']) {
+      expect(serialized).not.toContain(privateValue)
+    }
+  })
+
+  it('keeps the record within the retention window and retires it on a later connect', async () => {
+    const clock = { now: new Date(Date.parse(afterRetention) - 1).toISOString() }
+    const { store, receipts } = await exportedStore(clock)
+    await connect(store, receipts)
+    expect(await store.retireHandoffHistory(noProcess, receipts)).toMatchObject({
+      retired: 0,
+      heldForRetention: 1,
+    })
+    expect(await store.read(moved)).not.toBeNull()
+    expect(store.isQuarantined(moved)).toBe(true)
+    clock.now = afterRetention
+    await connect(store, receipts)
+    expect(await store.retireHandoffHistory(noProcess, receipts)).toMatchObject({ retired: 1 })
+  })
+
+  it('treats an unreadable or future settle time as retention not elapsed', async () => {
+    const { store, receipts } = await exportedStore({ now: settledAt })
+    await connect(store, receipts)
+    expect(await store.retireHandoffHistory(noProcess, receipts)).toMatchObject({
+      heldForRetention: 1,
+    })
+    const current = requiredBinding(await store.read(moved))
+    await patchRecord(store, {
+      transfer: { ...requiredBinding(current.transfer), settledAt: 'not a time' },
+    })
+    await connect(store, receipts)
+    expect(await store.retireHandoffHistory(noProcess, receipts, 0)).toMatchObject({
+      heldForRetention: 1,
+    })
+    expect(await store.read(moved)).not.toBeNull()
+  })
+
+  it.each([
+    ['no server authorization (old server)', { ...authorized, retireHandoffHistory: undefined }],
+    ['undisclosed facts', { owner: null, machineId: null, closed: false }],
+  ])('keeps the record with %s', async (_name, fact) => {
+    const { store, receipts } = await exportedStore()
+    await connect(store, receipts, fact)
+    const result = await store.retireHandoffHistory(noProcess, receipts)
+    expect(result.retired).toBe(0)
+    expect(await store.read(moved)).not.toBeNull()
+    expect(store.isQuarantined(moved)).toBe(true)
+  })
+
+  it('keeps the record when the connect sent no facts at all', async () => {
+    const { store, receipts } = await exportedStore()
+    await store.inventory(receipts)
+    store.confirmInventory(machine, undefined)
+    expect(await store.retireHandoffHistory(noProcess, receipts)).toMatchObject({ retired: 0 })
+    expect(await store.read(moved)).not.toBeNull()
+  })
+
+  it('keeps the record while a source process is alive', async () => {
+    const { store, receipts } = await exportedStore()
+    await connect(store, receipts)
+    expect(await store.retireHandoffHistory(async () => true, receipts)).toMatchObject({
+      heldForProcess: 1,
+    })
+    expect(await store.read(moved)).not.toBeNull()
+  })
+
+  it.each([
+    [
+      'a pending server acknowledgement',
+      async (store: BindingStore) => {
+        const current = requiredBinding(await store.read(moved))
+        await patchRecord(store, {
+          observations: [
+            ...current.observations,
+            {
+              observationId: 'pending',
+              channel: 'resume-ref',
+              value: 'source-thread',
+              nativeKind: 'codex-thread',
+              confidence: 'exact',
+              source: 'native-hook',
+              observedAt: settledAt,
+              recordedAt: settledAt,
+              supersedes: null,
+              pendingServerAck: { nativeKind: 'codex-thread', value: 'source-thread' },
+            },
+          ],
+        })
+      },
+    ],
+    [
+      'a terminal proof watch',
+      async (store: BindingStore) =>
+        patchRecord(store, {
+          terminalProofWatches: [{ turnId: 'turn', text: 'typed', typingStartedAt: settledAt }],
+        }),
+    ],
+    [
+      'a spooled Codex receipt',
+      async (_store: BindingStore, receipts: string) =>
+        writeFile(join(receipts, `${moved}.json`), JSON.stringify({ session_id: 'thread' })),
+    ],
+  ])('keeps the record with %s outstanding', async (_name, arrange) => {
+    const { store, receipts } = await exportedStore()
+    await arrange(store, receipts)
+    await connect(store, receipts)
+    expect(store.isQuarantined(moved)).toBe(true)
+    expect(await store.retireHandoffHistory(noProcess, receipts)).toMatchObject({
+      heldForEvidence: 1,
+    })
+    expect(await store.read(moved)).not.toBeNull()
+  })
+
+  it('keeps a record rewritten by a later transfer since inventory', async () => {
+    const { store, receipts } = await exportedStore()
+    await connect(store, receipts)
+    const current = requiredBinding(await store.read(moved))
+    await patchRecord(store, {
+      transfer: { ...requiredBinding(current.transfer), transferId: 'later-transfer' },
+    })
+    expect(await store.retireHandoffHistory(noProcess, receipts)).toMatchObject({
+      heldForChange: 1,
+    })
+    expect(await store.read(moved)).toMatchObject({ transfer: { transferId: 'later-transfer' } })
+  })
+
+  it('keeps the bound target record of a return handoff (A to B to A)', async () => {
+    const { store, receipts } = await exportedStore()
+    await connect(store, receipts)
+    // The session came back before this pass ran: the record is a target claim now.
+    await patchRecord(store, {
+      state: 'bound',
+      transfer: {
+        transferId: 'return',
+        side: 'target',
+        phase: 'committed',
+        fromMachineId: destination,
+        toMachineId: machine,
+        claimedAt: afterRetention,
+        settledAt: afterRetention,
+        priorState: 'exported',
+      },
+    })
+    expect(await store.retireHandoffHistory(noProcess, receipts)).toMatchObject({
+      heldForChange: 1,
+    })
+    expect(await store.read(moved)).toMatchObject({ state: 'bound', transfer: { side: 'target' } })
+  })
+
+  it('lets a return handoff adopt a fresh row after retirement', async () => {
+    const { store, receipts } = await exportedStore()
+    await connect(store, receipts)
+    expect(
+      await store.transition({
+        event: 'adopt',
+        transitionId: 'return:claim-early',
+        sessionId: moved,
+        machineAccess: 'allowed',
+        transferId: 'return',
+        role: 'target',
+        phase: 'claim',
+        fromMachineId: destination,
+        toMachineId: machine,
+        at: afterRetention,
+      }),
+    ).toMatchObject({ status: 'rejected', reason: 'binding-missing' })
+    expect(await store.retireHandoffHistory(noProcess, receipts)).toMatchObject({ retired: 1 })
+    for (const phase of ['claim', 'commit'] as const) {
+      expect(
+        await store.transition({
+          event: 'adopt',
+          transitionId: `return:${phase}`,
+          sessionId: moved,
+          machineAccess: 'allowed',
+          transferId: 'return',
+          role: 'target',
+          phase,
+          fromMachineId: destination,
+          toMachineId: machine,
+          at: afterRetention,
+          ...(phase === 'claim'
+            ? {
+                adoption: {
+                  serverDelegation: authorized.delegation,
+                  agentKind: 'codex',
+                  observationGeneration: 1,
+                  delegation: authorized.delegation,
+                  observations: [
+                    { channel: 'resume-ref', nativeKind: 'codex-thread', value: 'return-thread' },
+                  ],
+                },
+              }
+            : {}),
+        }),
+      ).toMatchObject({ status: 'applied' })
+    }
+    expect(await store.read(moved)).toMatchObject({
+      state: 'bound',
+      claimantMachineId: machine,
+      transfer: { side: 'target', phase: 'committed', transferId: 'return' },
+    })
+  })
+
+  it('aborts the pass when a reconnect starts a new inventory', async () => {
+    const { store, receipts } = await exportedStore()
+    await connect(store, receipts)
+    let reconnect: Promise<unknown> | undefined
+    const result = await store.retireHandoffHistory(async () => {
+      // A new connect inventories while the pass is mid-flight.
+      reconnect = store.inventory(receipts)
+      await reconnect
+      return false
+    }, receipts)
+    await reconnect
+    expect(result.retired).toBe(0)
+    expect(await store.read(moved)).not.toBeNull()
+  })
+
+  it('never retires an unresolved quarantined row or a confirmed local binding', async () => {
+    const { store, receipts } = await exportedStore()
+    // Placement back on this machine: confirmed, not history.
+    await connect(store, receipts, { ...authorized, machineId: machine })
+    expect(store.isQuarantined(moved)).toBe(false)
+    expect(await store.retireHandoffHistory(noProcess, receipts)).toMatchObject({ retired: 0 })
+    // A target copy placed elsewhere: unresolved quarantine, not history.
+    await patchRecord(store, {
+      transfer: { ...requiredBinding((await store.read(moved))?.transfer ?? null), side: 'target' },
+    })
+    await connect(store, receipts)
+    expect(store.quarantinedCount).toBe(1)
+    expect(await store.retireHandoffHistory(noProcess, receipts)).toMatchObject({ retired: 0 })
+    expect(await store.read(moved)).not.toBeNull()
+  })
+})
+
+describe('return handoff over handoff history (POD-7534)', () => {
+  const destination = asMachineId('machine-b')
+  const elsewhere = asMachineId('machine-c')
+  const moved = asSessionId('round-trip')
+  const settledAt = '2026-07-31T12:00:00.000Z'
+  // Well inside the retention window: a return must not wait for retirement.
+  const soon = '2026-07-31T13:00:00.000Z'
+  const placement = {
+    owner: alice,
+    machineId: destination,
+    closed: false,
+    delegation: serverDelegation(moved, alice),
+  }
+
+  async function exportedStore(now = soon, fact: Record<string, unknown> = placement) {
+    const root = await tempRoot()
+    const receipts = join(root, 'receipts')
+    await mkdir(receipts)
+    const store = await BindingStore.open({ dir: root, now: () => now })
+    await store.ensureBinding({
+      sessionId: moved,
+      agentKind: 'codex',
+      claimantMachineId: machine,
+      delegation: serverDelegation(moved, alice),
+    })
+    await sourceTransfer(store, 'outbound', machine, destination)
+    await store.inventory(receipts)
+    store.confirmInventory(machine, { [moved]: fact as never })
+    expect(store.isQuarantined(moved)).toBe(true)
+    expect(store.quarantinedCount).toBe(0)
+    store.setSourceProcessProbe(async () => false)
+    return { store, receipts }
+  }
+
+  async function sourceTransfer(
+    store: BindingStore,
+    transferId: string,
+    from: typeof machine,
+    to: typeof machine,
+  ) {
+    for (const phase of ['claim', 'commit'] as const) {
+      expect(
+        await store.transition({
+          event: 'adopt',
+          transitionId: `${transferId}:source-${phase}`,
+          sessionId: moved,
+          machineAccess: 'allowed',
+          transferId,
+          role: 'source',
+          phase,
+          fromMachineId: from,
+          toMachineId: to,
+          at: settledAt,
+        }),
+      ).toMatchObject({ status: 'applied' })
+    }
+  }
+
+  const adoption = {
+    serverDelegation: placement.delegation,
+    agentKind: 'codex' as const,
+    observationGeneration: 2,
+    delegation: placement.delegation,
+    observations: [
+      { channel: 'resume-ref' as const, nativeKind: 'codex-thread', value: 'return-thread' },
+    ],
+  }
+  const returnClaim = (overrides: Record<string, unknown> = {}) =>
+    ({
+      event: 'adopt',
+      transitionId: 'return:target-claim',
+      sessionId: moved,
+      machineAccess: 'allowed',
+      transferId: 'return',
+      role: 'target',
+      phase: 'claim',
+      fromMachineId: destination,
+      toMachineId: machine,
+      at: soon,
+      adoption,
+      ...overrides,
+    }) as Parameters<BindingStore['transition']>[0]
+
+  const targetStep = (phase: 'commit' | 'abort', transferId = 'return') =>
+    ({
+      event: 'adopt',
+      transitionId: `${transferId}:target-${phase}`,
+      sessionId: moved,
+      machineAccess: 'allowed',
+      transferId,
+      role: 'target',
+      phase,
+      fromMachineId: destination,
+      toMachineId: machine,
+      at: soon,
+    }) as Parameters<BindingStore['transition']>[0]
+
+  it('hands a session back A to B to A, and out again, without a reconnect or retention wait', async () => {
+    const { store } = await exportedStore()
+    expect(await store.transition(returnClaim())).toMatchObject({ status: 'applied' })
+    // The claim lifts the fence, so the finalize and launch frames reach the session.
+    expect(store.isQuarantined(moved)).toBe(false)
+    expect(await store.transition(targetStep('commit'))).toMatchObject({ status: 'applied' })
+    expect(await store.read(moved)).toMatchObject({
+      state: 'bound',
+      claimantMachineId: machine,
+      transfer: { side: 'target', phase: 'committed', transferId: 'return' },
+    })
+    // A second departure is an ordinary source export again.
+    await sourceTransfer(store, 'second', machine, destination)
+    expect(await store.read(moved)).toMatchObject({
+      state: 'exported',
+      transfer: { side: 'source', phase: 'committed', transferId: 'second' },
+    })
+  })
+
+  it('restores the history and its fence when the return claim aborts', async () => {
+    const { store } = await exportedStore()
+    const before = requiredBinding(await store.read(moved))
+    expect(await store.transition(returnClaim())).toMatchObject({ status: 'applied' })
+    expect(await store.transition(targetStep('abort'))).toMatchObject({ status: 'applied' })
+    // The exact pre-claim record: delegation, observations, kind and generation
+    // included. Only the transition receipts carry forward.
+    const { transitionHistory, ...restored } = requiredBinding(await store.read(moved))
+    const { transitionHistory: priorHistory, ...prior } = before
+    expect(restored).toEqual(prior)
+    expect(transitionHistory.map((entry) => entry.transitionId)).toEqual([
+      ...priorHistory.map((entry) => entry.transitionId),
+      'return:target-claim',
+      'return:target-abort',
+    ])
+    expect(store.isQuarantined(moved)).toBe(true)
+    expect(store.quarantinedCount).toBe(0)
+    // The restored history admits a later, fresh return.
+    expect(
+      await store.transition(
+        returnClaim({ transitionId: 'again:target-claim', transferId: 'again' }),
+      ),
+    ).toMatchObject({ status: 'applied' })
+  })
+
+  const refused: Array<
+    [
+      string,
+      (ctx: { store: BindingStore; receipts: string }) => Promise<unknown>,
+      Record<string, unknown>,
+    ]
+  > = [
+    [
+      'from a machine other than the disclosed placement (stale)',
+      async () => {},
+      { fromMachineId: elsewhere },
+    ],
+    [
+      'replaying the transfer that took the session away',
+      async () => {},
+      { transferId: 'outbound' },
+    ],
+    [
+      'replaying a recorded transition id',
+      async () => {},
+      { transitionId: 'outbound:source-claim' },
+    ],
+    ['addressed to another machine', async () => {}, { toMachineId: elsewhere }],
+    ['from this machine itself', async () => {}, { fromMachineId: machine }],
+    [
+      'without the server delegation (forged)',
+      async () => {},
+      { adoption: { ...adoption, serverDelegation: undefined } },
+    ],
+    ['without machine access', async () => {}, { machineAccess: 'denied' }],
+    ['as a commit with no claim', async () => {}, { phase: 'commit', adoption: undefined }],
+    [
+      'while a source process is alive',
+      async ({ store }) => store.setSourceProcessProbe(async () => true),
+      {},
+    ],
+    [
+      'with a pending server acknowledgement outstanding',
+      async ({ store }) => {
+        const current = requiredBinding(await store.read(moved))
+        await writeFile(
+          store.pathFor(moved),
+          JSON.stringify({
+            ...current,
+            observations: [
+              ...current.observations,
+              {
+                observationId: 'pending',
+                channel: 'resume-ref',
+                value: 'source-thread',
+                nativeKind: 'codex-thread',
+                confidence: 'exact',
+                source: 'native-hook',
+                observedAt: settledAt,
+                recordedAt: settledAt,
+                supersedes: null,
+                pendingServerAck: { nativeKind: 'codex-thread', value: 'source-thread' },
+              },
+            ],
+          }),
+        )
+      },
+      {},
+    ],
+    [
+      'with a spooled receipt outstanding',
+      async ({ receipts }) =>
+        writeFile(join(receipts, `${moved}.json`), JSON.stringify({ session_id: 'thread' })),
+      {},
+    ],
+    [
+      'with a terminal proof watch outstanding',
+      async ({ store }) => {
+        const current = requiredBinding(await store.read(moved))
+        await writeFile(
+          store.pathFor(moved),
+          JSON.stringify({
+            ...current,
+            terminalProofWatches: [{ turnId: 't', text: 'x', typingStartedAt: soon }],
+          }),
+        )
+      },
+      {},
+    ],
+    [
+      'when the record changed since inventory',
+      async ({ store }) => {
+        const current = requiredBinding(await store.read(moved))
+        await writeFile(
+          store.pathFor(moved),
+          JSON.stringify({
+            ...current,
+            transfer: { ...requiredBinding(current.transfer), transferId: 'rewritten' },
+          }),
+        )
+      },
+      {},
+    ],
+    [
+      'after a reconnect re-inventoried the store',
+      async ({ store, receipts }) => store.inventory(receipts),
+      {},
+    ],
+  ]
+
+  it.each(refused)('refuses a return %s', async (_name, arrange, overrides) => {
+    const ctx = await exportedStore()
+    await arrange(ctx)
+    const before = await readFile(ctx.store.pathFor(moved), 'utf8')
+    // The pre-unpack check the import runs gives the same answer as the claim.
+    expect(await ctx.store.admitsTargetClaim(returnClaim(overrides))).toBe(false)
+    expect(await ctx.store.transition(returnClaim(overrides))).toMatchObject({
+      status: 'rejected',
+      reason: 'binding-missing',
+    })
+    expect(await readFile(ctx.store.pathFor(moved), 'utf8')).toBe(before)
+    expect(ctx.store.isQuarantined(moved)).toBe(true)
+  })
+
+  it('keeps the refusal for a return to an unresolved quarantined row', async () => {
+    const { store, receipts } = await exportedStore()
+    // Undisclosed facts: not history, so no return may replace it.
+    await store.inventory(receipts)
+    store.confirmInventory(machine, { [moved]: { owner: null, machineId: null, closed: false } })
+    expect(store.quarantinedCount).toBe(1)
+    expect(await store.transition(returnClaim())).toMatchObject({
+      status: 'rejected',
+      reason: 'binding-missing',
+    })
+  })
+
+  it('refuses a return when the host never installed a process probe', async () => {
+    const root = await tempRoot()
+    const receipts = join(root, 'receipts')
+    const store = await BindingStore.open({ dir: root, now: () => soon })
+    await store.ensureBinding({
+      sessionId: moved,
+      agentKind: 'codex',
+      claimantMachineId: machine,
+      delegation: serverDelegation(moved, alice),
+    })
+    await sourceTransfer(store, 'outbound', machine, destination)
+    await store.inventory(receipts)
+    store.confirmInventory(machine, { [moved]: placement })
+    expect(await store.transition(returnClaim())).toMatchObject({ status: 'rejected' })
+  })
+
+  it('admits the import pre-check only for a return the claim would accept', async () => {
+    const { store } = await exportedStore()
+    expect(await store.admitsTargetClaim(returnClaim())).toBe(true)
+    expect(store.retainsHandoffHistory(moved)).toBe(true)
+    // A non-fenced id is not this gate's business.
+    expect(
+      await store.admitsTargetClaim(returnClaim({ sessionId: asSessionId('not-fenced') })),
+    ).toBe(true)
+    // The pre-check changes nothing: the real claim still applies afterwards.
+    expect(await store.transition(returnClaim())).toMatchObject({ status: 'applied' })
+  })
+
+  it('serializes a real return claim and a retirement pass on the same record', async () => {
+    const late = new Date(Date.parse(settledAt) + HANDOFF_HISTORY_RETENTION_MS).toISOString()
+    const authorized = { ...placement, retireHandoffHistory: true as const }
+
+    // Claim first: retirement waits behind it and then skips that id.
+    const first = await exportedStore(late, authorized)
+    const claim = first.store.transition(returnClaim({ at: late }))
+    const pass = first.store.retireHandoffHistory(async () => false, first.receipts)
+    expect(await claim).toMatchObject({ status: 'applied' })
+    expect(await pass).toMatchObject({ retired: 0, heldForChange: 1 })
+    expect(await first.store.read(moved)).toMatchObject({
+      state: 'adopting',
+      transfer: { side: 'target', transferId: 'return' },
+    })
+    expect(await first.store.transition(targetStep('commit'))).toMatchObject({
+      status: 'applied',
+    })
+
+    // Retirement first: the claim then finds no history and fails safe.
+    const second = await exportedStore(late, authorized)
+    const retire = second.store.retireHandoffHistory(async () => false, second.receipts)
+    const late2 = second.store.transition(returnClaim({ at: late }))
+    expect(await retire).toMatchObject({ retired: 1 })
+    expect(await late2).toMatchObject({ status: 'rejected', reason: 'binding-missing' })
+    expect(await second.store.read(moved)).toBeNull()
+    // The server's retry adopts a fresh row.
+    expect(
+      await second.store.transition(returnClaim({ transitionId: 'retry:claim', at: late })),
+    ).toMatchObject({ status: 'applied' })
+  })
+
+  it('pins a reconnect in the middle of a return: the claimed row is unresolved', async () => {
+    const { store, receipts } = await exportedStore()
+    expect(await store.transition(returnClaim())).toMatchObject({ status: 'applied' })
+    // The placement is still the source machine's until the server commits.
+    await store.inventory(receipts)
+    store.confirmInventory(machine, { [moved]: placement })
+    expect(store.quarantinedCount).toBe(1)
+    expect(store.isQuarantined(moved)).toBe(true)
+    for (const phase of ['commit', 'abort'] as const) {
+      expect(await store.transition(targetStep(phase))).toMatchObject({
+        status: 'rejected',
+        reason: 'binding-missing',
+      })
+    }
+    expect(await store.read(moved)).toMatchObject({ state: 'adopting' })
   })
 })

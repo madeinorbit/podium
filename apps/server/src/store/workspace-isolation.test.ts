@@ -66,7 +66,11 @@ function asSlice<T>(store: SessionStore): T {
 // ---- the inventory ------------------------------------------------------------------------
 
 /** Fields of a store that are no repository of a workspace's rows. */
-const NOT_REPOSITORIES = new Set(['database'])
+const NOT_REPOSITORIES = new Set([
+  'database',
+  // An in-memory invalidation signal, covered by workspace-caches.test.ts.
+  'tableWrites',
+])
 
 /**
  * Repositories whose rows are the INSTALL's, not a workspace's (design 2.1: `install` tables
@@ -421,7 +425,6 @@ const peopleGroup: Group = {
   exercises: {
     janitorReads: {
       read: async ({ store }) => ({
-        admin: await store.janitorReads.earliestAdminId(),
         remote: await store.janitorReads.remoteMachines({ localMachineId: 'none', limit: 50 }),
       }),
     },
@@ -953,6 +956,7 @@ const othersGroup: Group = {
       1000,
     )
     await store.sync.recordAppliedMutation('mut-1' as MutationId, 'proc', `${tag}-result`, 1000)
+    await store.sync.recordAccessMoves(new Map([['u-1', tag === 'a' ? 1 : 2]]), tag === 'a' ? 3 : 4)
     await store.sync.enqueueMessage({
       id: 'queued-1',
       sessionId: S1,
@@ -1015,6 +1019,8 @@ const othersGroup: Group = {
         queued: await store.sync.listQueuedMessages(S1),
         kinds: await store.sync.readKindGenerations(),
         parked: await store.sync.listParkedUpstreamMutations(),
+        accessMoved: await store.sync.accessMovedAfter('u-1', 1),
+        recordedThrough: await store.sync.readRecordedThrough(),
       }),
       write: async ({ store, tag }) => {
         await store.sync.appendChanges(
@@ -1023,6 +1029,8 @@ const othersGroup: Group = {
         )
         await store.sync.deleteQueuedMessage('queued-1')
         await store.sync.recordAppliedMutation('mut-2' as MutationId, 'proc', `${tag}-2`, 2000)
+        await store.sync.recordAccessMoves(new Map([['u-1', 5]]))
+        await store.sync.raiseRecordingStart(9)
       },
     },
     artifactUploads: {

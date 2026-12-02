@@ -55,3 +55,18 @@ export async function transcriptSourceFromGrammar(
   }))
   return fileChainSource(chain, recordToItems)
 }
+
+/**
+ * The native transcript files of a FILE grammar, oldest first (POD-7657).
+ * Empty for sqlite and stream grammars, or with no resume value: a caller that
+ * needs raw records (a context reading off disk) reads these directly.
+ */
+export async function transcriptChainPathsFromGrammar(
+  grammar: HarnessTranscript,
+  input: TranscriptSourceInput,
+): Promise<string[]> {
+  if (grammar.storage !== 'file') return []
+  const chainPaths = declaredValue(grammar.chainPaths)
+  if (!chainPaths || !input.resumeValue) return []
+  return await chainPaths(input)
+}

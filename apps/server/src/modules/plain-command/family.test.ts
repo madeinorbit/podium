@@ -14,11 +14,12 @@ import type { Capability } from '@podium/model'
 import { asIssueId, asSessionId, asUserId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { type CommandPrincipal, resolvePrincipal, systemPrincipal } from '../../command-principal'
+import { type CommandPrincipal, systemPrincipal } from '../../command-principal'
 import { SessionRegistry } from '../../relay'
 import { RepoRegistry } from '../../repo-registry'
 import { appRouter } from '../../router'
-import { OPERATOR } from '../../test-support/capabilities'
+import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { openTestStore } from '../../test-support/open-test-store'
 import { openTestIdentity } from '../../test-support/test-identity'
 import { SECRET_SURFACE_ABSENT } from '../settings/authz'
@@ -65,6 +66,7 @@ const PLAIN_COMMANDS = [
 
 const MEMBER = asUserId('user:plain-family-member')
 const MEMBER_CAPABILITY: Capability = {
+  workspaceId: SELF_HOSTED_WORKSPACE_ID,
   role: 'worker',
   scope: { kind: 'owned', userId: MEMBER },
   actorUser: MEMBER,
@@ -73,6 +75,7 @@ const MEMBER_CAPABILITY: Capability = {
 
 /** The capability `SessionAuthz.capabilityForSession` mints for a relayed agent. */
 const AGENT_CAPABILITY: Capability = {
+  workspaceId: SELF_HOSTED_WORKSPACE_ID,
   role: 'worker',
   scope: { kind: 'subtree', rootId: asIssueId('iss_plain_family') },
   actorSessionId: asSessionId('ses_plain_family'),
@@ -104,7 +107,10 @@ async function harness(opts: { capability: Capability; principal?: CommandPrinci
     loginRequired: async () => true,
     capability: opts.capability,
     principal:
-      opts.principal ?? resolvePrincipal(opts.capability, { parentSessionOf: () => undefined }),
+      opts.principal ??
+      permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, opts.capability, {
+        parentSessionOf: () => undefined,
+      }),
   })
   return { registry, caller, users, credentials: identity.credentials }
 }
@@ -142,7 +148,10 @@ afterEach(() => {
 describe('every non-sync command goes through the front door', () => {
   it('a system principal with garbage input is refused as unauthorized by all 35', async () => {
     expect(PLAIN_COMMANDS).toHaveLength(35)
-    const { caller } = await harness({ capability: OPERATOR, principal: systemPrincipal('test') })
+    const { caller } = await harness({
+      capability: OPERATOR,
+      principal: systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'test'),
+    })
     const codes: Record<string, string> = {}
     for (const name of PLAIN_COMMANDS) {
       codes[name] = (await refusalOf(procOf(caller, name)({ garbage: true }))).code

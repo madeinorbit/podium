@@ -1,7 +1,13 @@
 import { asMutationId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import type { ChangeLogReadRow } from './authority/change-lifecycle'
-import { type ChangeLogStore, ChangeRangeBootstrapRequired, readChangesRange } from './change-log'
+import {
+  type ChangeLogStore,
+  ChangeRangeBootstrapRequired,
+  minAvailableSeq,
+  readChangesRange,
+  retainsAfter,
+} from './change-log'
 import { ModelAuthority as Authority } from './conformance/model-records'
 import {
   DEVICE_GRADE_PRINCIPAL,
@@ -111,8 +117,33 @@ describe('bounded change-log ranges', () => {
     expect(pages.flatMap((p) => (p.kind === 'batch' ? p.changes.map((c) => c.seq) : []))).toEqual([
       1, 2, 3,
     ])
-    expect(f.store.minChangeSeq).toHaveBeenCalledTimes(1)
+    // The floor is read once before the first page (POD-7593) and after each page
+    // (POD-7589).
+    expect(f.store.minChangeSeq).toHaveBeenCalledTimes(4)
     expect(f.store.changesInRange).toHaveBeenCalledTimes(3)
+  })
+
+  // POD-7589: a prune that commits between two pages deletes rows the second page
+  // would have returned. The read must refuse that page, never yield it short.
+  it('refuses the page a prune cut into, before yielding it', async () => {
+    const f = fixture(4)
+    let reads = 0
+    const read = f.store.changesInRange
+    f.store.changesInRange = vi.fn(async (from, through, limit) => {
+      // Between the first page and the second: the head prune deletes seqs 1 and 2.
+      if (++reads === 2) f.rows.splice(0, 2)
+      return await read(from, through, limit)
+    })
+    const iterator = readChangesRange(f.store, 0, 4, 1)[Symbol.asyncIterator]()
+    expect((await iterator.next()).value).toMatchObject([{ seq: 1 }])
+    // Without the check this page would be seq 3, and seq 2 would be lost.
+    await expect(iterator.next()).rejects.toBeInstanceOf(ChangeRangeBootstrapRequired)
+    const f2 = fixture(4)
+    // A healed range above a prune that stays below it is still served.
+    f2.rows.splice(0, 1)
+    expect((await collect(readChangesRange(f2.store, 1, 4, 1))).flat().map((c) => c.seq)).toEqual([
+      2, 3, 4,
+    ])
   })
 
   it('certifies an empty range, including an empty log', async () => {
@@ -132,14 +163,28 @@ describe('bounded change-log ranges', () => {
     ])
   })
 
-  it('checks retention once and rejects pruned, empty retained, and future ranges', async () => {
+  it('rejects pruned, empty retained, and future ranges at the first page', async () => {
     for (const rows of [[], [row(3)]]) {
       const f = fixture()
       f.rows.splice(0, f.rows.length, ...rows)
+      // The head stays at 3: the rows were pruned, not never written.
+      f.store.maxChangeSeq = vi.fn(async () => 3)
       await expect(collect(readChangesRange(f.store, 0, 3, 1))).rejects.toBeInstanceOf(
         ChangeRangeBootstrapRequired,
       )
+      // One page is read, then its floor refuses it (POD-7589).
       expect(f.store.minChangeSeq).toHaveBeenCalledTimes(1)
+      expect(f.store.changesInRange).toHaveBeenCalledTimes(1)
+    }
+    // POD-7593: the live authority refuses the same cursors before reading a page,
+    // a fully pruned log (no retained row) included.
+    for (const rows of [[], [row(3)]]) {
+      const f = fixture()
+      f.rows.splice(0, f.rows.length, ...rows)
+      f.store.maxChangeSeq = vi.fn(async () => 3)
+      await expect(
+        collect(f.authority.changesRange(DEVICE_GRADE_PRINCIPAL, 0, 3, 1)),
+      ).rejects.toBeInstanceOf(ChangeRangeBootstrapRequired)
       expect(f.store.changesInRange).not.toHaveBeenCalled()
     }
     const f = fixture()
@@ -147,6 +192,21 @@ describe('bounded change-log ranges', () => {
       ChangeRangeBootstrapRequired,
     )
     expect(await f.authority.changesSince(4, DEVICE_GRADE_PRINCIPAL)).toBeNull()
+  })
+
+  // POD-7593: one rule on the TOTAL floor. A log pruned to empty at head 5 has
+  // floor 6: it serves a cursor at the head and refuses every one below it.
+  it('reads a fully pruned log as floor head + 1, the same rule as socket resume', async () => {
+    const f = fixture(0)
+    f.store.maxChangeSeq = vi.fn(async () => 5)
+    expect(await minAvailableSeq(f.store)).toBe(6)
+    expect(await retainsAfter(f.store, 5)).toBe(true)
+    expect(await retainsAfter(f.store, 4)).toBe(false)
+    // A store that holds the floor answers in one read and is not second-guessed.
+    vi.mocked(f.store.minChangeSeq).mockClear()
+    const held = { ...f.store, minAvailableSeq: vi.fn(async () => 3) }
+    expect(await minAvailableSeq(held)).toBe(3)
+    expect(f.store.minChangeSeq).not.toHaveBeenCalled()
   })
 
   it.each([

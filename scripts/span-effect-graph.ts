@@ -402,23 +402,23 @@ export type OpenerExemption = SourceSite & { readonly why: string }
 export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   {
     file: 'apps/server/src/store/executor/executor.ts',
-    line: 220,
-    why: "the ASYNC executor's own transact, declared on StoreExecutor. It is the MACHINERY under a span, not the span's mouth: after the flip every repository opens its unit of work through `createOrJoinTransaction`, whose implementation in sync-drizzle.ts calls this. Naming it as well would attribute each repository span twice, once at the call site and once at a body argument that arrives here as a parameter and is therefore opaque. (Was 70, then 81; POD-3498's SpanScopeDrizzle comment moved it once and POD-3802's async-store fallout — `afterCommit`, the refusal reporting and the scheduler types now above it — moved it again. The lint REPORTED each move rather than following it silently, which is what pinning by line is for. Then 212: POD-6189's `openSpanFrame` above it. Then 245: POD-7009's StoreContext and its constructors above it. Then 220: extracting that context into its shared leaf removes the same declarations above this unchanged transaction interface.)",
+    line: 222,
+    why: "the ASYNC executor's own transact, declared on StoreExecutor. It is the MACHINERY under a span, not the span's mouth: after the flip every repository opens its unit of work through `createOrJoinTransaction`, whose implementation in sync-drizzle.ts calls this. Naming it as well would attribute each repository span twice, once at the call site and once at a body argument that arrives here as a parameter and is therefore opaque. (Was 70, then 81; POD-3498's SpanScopeDrizzle comment moved it once and POD-3802's async-store fallout — `afterCommit`, the refusal reporting and the scheduler types now above it — moved it again. The lint REPORTED each move rather than following it silently, which is what pinning by line is for. Then 212: POD-6189's `openSpanFrame` above it. Then 245: POD-7009's StoreContext and its constructors above it. Then 220: extracting that context into its shared leaf removes the same declarations above this unchanged transaction interface. Then 222: POD-7030 imports scoped read batching above this unchanged declaration.)",
   },
   {
     file: 'apps/server/src/store/executor/executor.ts',
-    line: 1067,
-    why: "the same declaration's implementation. (Was 676, then 680, then 678; POD-3345's idle-gap clock, the flip's own edits and POD-3802's async-store fallout moved it. Reported each time. Then 1026: POD-6189's `openSpanFrame`. Then 1036: POD-6226's root `effect` on RootStoreExecutor. Then 1078: POD-7009's workspace contexts. Then 1092: POD-6979's query-layer check. Then 1067: extracting StoreContext into its shared leaf moves this unchanged transaction machinery.)",
+    line: 1106,
+    why: "the same declaration's implementation. (Was 676, then 680, then 678; POD-3345's idle-gap clock, the flip's own edits and POD-3802's async-store fallout moved it. Reported each time. Then 1026: POD-6189's `openSpanFrame`. Then 1036: POD-6226's root `effect` on RootStoreExecutor. Then 1078: POD-7009's workspace contexts. Then 1092: POD-6979's query-layer check. Then 1067: extracting StoreContext into its shared leaf moves this unchanged transaction machinery. Then 1106: POD-7030 adds scoped read routing above this unchanged implementation.)",
   },
   {
     file: 'packages/sync/src/authority/authority.ts',
-    line: 131,
-    why: 'the property that HOLDS the transact port; the port itself is named by its own entry in packages/sync/src/authority/ports.ts.',
+    line: 155,
+    why: 'the property that HOLDS the transact port; the port itself is named by its own entry in packages/sync/src/authority/ports.ts. (Was 131; POD-7552 imports the access-move port above it. Then 150: POD-7585 adds the replay bound, the flush wait and their docs above it. Then 155: POD-7593 imports the retention predicate above it.)',
   },
   {
     file: 'packages/sync/src/ledger.ts',
-    line: 95,
-    why: 'the Ledger deps property; it is handed straight to the Authority, so every call goes through the port entry above. (Was 117; POD-6920 removed the record-naming types above it.)',
+    line: 96,
+    why: 'the Ledger deps property; it is handed straight to the Authority, so every call goes through the port entry above. (Was 117; POD-6920 removed the record-naming types above it. Then 96: POD-7552 imports the access-move port.)',
   },
   {
     file: 'packages/sync/src/adapters/indexeddb/idb.ts',
@@ -626,6 +626,14 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'Resolves an in-process promise that hands the key to the next waiter; nothing outside the process can see it.',
   },
+  'packages/sync/src/replica/side-state.ts#SideStateHook.read': {
+    kind: 'contained',
+    why: 'The side-state guard (POD-7454): checks whether a side-state read runs inside a MobX derivation, then warns, records or throws in process; production installs none. It reads and writes nothing outside the process.',
+  },
+  'packages/sync/src/replica/side-state.ts#SideStateHook.signalled': {
+    kind: 'contained',
+    why: "The side-state guard's reviewed-read wrapper: runs its callback with the current derivation marked as covered, in process. The callback's own body is walked where it is declared.",
+  },
   'packages/sync/src/adapters/indexeddb/idb.ts#IdbKeyRangeLike.bound': {
     kind: 'contained',
     why: 'Builds an IndexedDB key range value (the marker rows of one principal, POD-7086) for a delete staged in the same native transaction; constructing it reads and writes nothing.',
@@ -641,6 +649,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'apps/server/src/store/interactions.ts#InteractionsRepository.query': {
     kind: 'opaque',
     why: 'The interaction repository supplies its own prepared SQL write callbacks in this file, as MessagesRepository.query does; those callback bodies are checked where they are declared.',
+  },
+  'apps/server/src/store/grants.ts#GrantsRepository.hasMemberRow': {
+    kind: 'contained',
+    why: "Answers which of the given people still have a member row while a removed member's credential grants are handed over (POD-7594): UsersRepository.hasMemberRow, a read through the per-operation account loader on the store's drizzle handle inside the removal's transaction. It writes nothing and publishes nothing.",
   },
   'apps/server/src/store/users.ts#UsersRepository.memberCreated': {
     kind: 'contained',
@@ -1044,6 +1056,36 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'the capture form names one column of the old or new row as an SQL expression string; a pure computation, no statement runs',
   },
+  // POD-7123: the shared asking derivation and its Postgres write form only
+  // construct SQL. These callbacks never execute a statement or publish an effect.
+  'apps/server/src/migrations/session-asks-user.ts#AskingRowRef.AskingRowRef': {
+    kind: 'contained',
+    why: 'the asking derivation names a proposed or stored row column as an SQL expression string; a pure computation, no statement runs',
+  },
+  'apps/server/src/migrations/session-asks-user.ts#AskingRelation.AskingRelation': {
+    kind: 'contained',
+    why: 'the asking derivation renders a table name or its post-write SQL relation; a pure computation, no statement runs',
+  },
+  'apps/server/src/sync/asking-pg.ts#ConflictSet.replace': {
+    kind: 'contained',
+    why: 'rebuilds the Drizzle upsert SET syntax tree with the derived boolean assignment while retaining parameter encoders; no statement runs and rollback leaves no outside effect',
+  },
+  'packages/sync/src/collections/rule-sql.ts#RuleSqlDialect.jsonTextPath': {
+    kind: 'contained',
+    why: 'renders the dialect-specific SQL expression for a JSON text path; a pure computation, no statement runs',
+  },
+  'packages/sync/src/collections/rule-sql.ts#RuleSqlDialect.jsonObject': {
+    kind: 'contained',
+    why: 'renders the dialect-specific SQL expression that admits a JSON object; a pure computation, no statement runs',
+  },
+  'packages/sync/src/collections/rule-sql.ts#RuleSqlDialect.jsonObjectMember': {
+    kind: 'contained',
+    why: 'renders the dialect-specific SQL expression that admits an object member; a pure computation, no statement runs',
+  },
+  'packages/sync/src/collections/rule-sql.ts#RuleSqlDialect.bool': {
+    kind: 'contained',
+    why: 'returns the dialect boolean literal value as a boolean or zero/one; a pure computation with no I/O or publication',
+  },
   // POD-6986: the shipping guards (store/append-only.ts), which captureWrite applies when it
   // renders a write's Postgres form. Each builds SQL; none runs a statement.
   'apps/server/src/store/append-only.ts#WriteGuardForm.where': {
@@ -1175,6 +1217,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'opaque',
     why: 'The injected queue-write wrapper compares its dependent session records in the source commit; its callback body is supplied and analysed at the call site.',
   },
+  'packages/sync/src/adapters/sqlite/sync-repository.ts#SyncRepository.onAppended': {
+    kind: 'contained',
+    why: "The change-log append's wake-up hook (POD-7292): the server's only installation registers a post-commit effect (`StoreDatabase.effect`) that publishes the workspace wake-up, so nothing leaves the process until the outermost commit, and a rolled-back append publishes nothing.",
+  },
   'packages/sync/src/adapters/sqlite/sync-repository.ts#SyncRepository.write': {
     kind: 'opaque',
     why: 'The source queue write passed through writeQueue and sessionRecordWrite; its body is supplied and analysed at the call site.',
@@ -1290,6 +1336,14 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'packages/sync/src/replica/overlay.ts#OptimisticOverlayPort.retire': {
     kind: 'contained',
     why: "the replica's own overlay bookkeeping, retired inside its own span",
+  },
+  'packages/sync/src/authority/ports.ts#AccessMoveLogPort.movesAccess': {
+    kind: 'contained',
+    why: "a predicate over a change's entity kind (POD-7552): whether a visibility edge on it moves anyone's access. The server's implementation is a pure comparison (`edgeMovesAccess`); it reads nothing, writes nothing, and nothing outside the process can tell it was called.",
+  },
+  'packages/sync/src/authority/authority.ts#Authority.wake': {
+    kind: 'contained',
+    why: "a waiter on the recorded-through mark (POD-7585): it clears the waiter's timer and resolves an in-process promise a refusal awaits. It reads nothing, writes nothing, and nothing outside the process can tell it was called.",
   },
   'packages/sync/src/authority/ports.ts#AuthorityClock.AuthorityClock': {
     kind: 'contained',

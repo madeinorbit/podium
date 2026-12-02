@@ -23,7 +23,7 @@
  * signature), so the table contributes no runtime edge back to this module.
  */
 
-import type { IssueId, MutationId, SessionId, SessionMeta } from '@podium/model'
+import type { IssueId, MutationId, SessionId, SessionMeta, WorkspaceId } from '@podium/model'
 import { asSessionId, asUserId, isPersonCapability } from '@podium/model'
 import type { MutationLedgerPort } from '@podium/sync'
 import { TRPCError } from '@trpc/server'
@@ -86,6 +86,9 @@ export type MailHandOn = Pick<
 >
 
 export interface IssueCommandDeps {
+  /** The workspace of the issue store these commands run over: a caller's
+   *  principal must act in it (POD-7483). */
+  workspaceId: WorkspaceId
   /**
    * The writer of a handler run whose caller brings none. The served dispatcher
    * has none: every issue write is a sync command, which brings its own, or an
@@ -162,6 +165,13 @@ export interface IssueCommandDeps {
    *  REQUIRED since POD-3857 — the full-list port it used to fall back to is
    *  gone, so the compiler keeps issue commands off the projection. */
   sessionById(sessionId: SessionId): Promise<SessionMeta | undefined>
+  /**
+   * The principal behind a capability that arrives without one (relay, MCP),
+   * resolved in this store (POD-7558): the capability must be this
+   * workspace's, and its human a member here. The served dispatcher passes the
+   * session service's `principalFor`.
+   */
+  principalFor(capability: Capability): Promise<CommandPrincipal>
   /** The member sessions of ONE issue, wired [POD-1639]. `issues.get` embeds
    *  them in its reply, so these do cross to a reader — but only an issue's
    *  own handful, never the fleet. `forUser` is the reader: a read handed to a

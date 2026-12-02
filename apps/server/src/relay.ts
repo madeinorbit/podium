@@ -19,6 +19,7 @@ import type {
   SessionMeta,
   UpdateChannel,
   UserId,
+  WorkspaceId,
 } from '@podium/model'
 import {
   actorAgent,
@@ -34,7 +35,6 @@ import {
   formatAgentError,
   machinePathsEqual,
   mintDeviceId,
-  spawnedByParentSessionId,
 } from '@podium/model'
 import type {
   LocalPortableStateControl,
@@ -79,6 +79,7 @@ import {
   type WriteScope,
 } from '@podium/sync'
 import { FEED_RESCOPE_THRESHOLD } from '@podium/sync/bootstrap-worker'
+import { TRPCError } from '@trpc/server'
 import { IssueAttachOrchestrator } from './application/issue-attach-orchestrator'
 import { bootStage } from './boot-timing'
 import { serverBuildVersion } from './build-version'
@@ -89,14 +90,13 @@ import {
   attributionOf,
   type CommandPrincipal,
   onBehalfOfUser,
-  resolvePrincipalAsync,
   systemPrincipal,
   userCommandPrincipal,
 } from './command-principal'
 import { LifecyclePort } from './composition/lifecycle-port'
 import { composeReactions, REACTIONS, type ReactionDefinition } from './composition/reactions'
 import { getFeatureStates, isFeatureEnabled, serverFeatureFacts } from './features'
-import { makeFeedVisibility } from './feed-visibility'
+import { edgeMovesAccess, makeFeedVisibility } from './feed-visibility'
 import { ClientMux } from './gateway/client-mux'
 import { ClientRegistry } from './gateway/client-registry'
 import { DaemonLinks } from './gateway/daemon-link-kind'
@@ -129,6 +129,7 @@ import { DeliveredMessageWatch } from './modules/concertmaster/delivered'
 import { makeConcertmasterFeedCapture } from './modules/concertmaster/records'
 import { ConcertmasterService } from './modules/concertmaster/service'
 import { CostService } from './modules/cost/service'
+import { ACCESS_REFUSAL_MESSAGES, resolveSessionAccess } from './modules/credentials/access'
 import type { AttachAccessDeps } from './modules/credentials/attach-access'
 import {
   type ChatgptPlanService,
@@ -146,6 +147,7 @@ import {
   type FetchLike as CredentialFetch,
   CredentialHealth,
   classifyCredentialFailure,
+  TURN_STOP_CEILING_MS,
 } from './modules/credentials/health'
 import { placementRemovers } from './modules/credentials/home-removers'
 import { NativeLoginService } from './modules/credentials/native-login'
@@ -228,12 +230,7 @@ import { DELIVERY_RETRY_BACKSTOP_MS } from './modules/messages/scheduler'
 import { MessageDeliveryService } from './modules/messages/service'
 import { makeSpawnOnWake } from './modules/messages/spawn'
 import type { MessageWriter } from './modules/messages/writer'
-import {
-  bindNoticeService,
-  emitNotice,
-  NoticeService,
-  resolveNotices,
-} from './modules/notices/emit'
+import { NoticeService } from './modules/notices/emit'
 import { CommentMentions } from './modules/notices/mentions'
 import { makeNoticeFeedCapture } from './modules/notices/records'
 import {
@@ -263,12 +260,14 @@ import { sourceTransferFence } from './modules/server-transfer/source-fence'
 import { readPromotedTargetMetadata } from './modules/server-transfer/target-status'
 import { QUEUED_INPUT_SWEEP_MS, SYSTEM_INBOX_PRINCIPAL } from './modules/sessions/inbox'
 import { SessionInstructionRegistry } from './modules/sessions/instructions'
+import { credentialNamedBy, storedCredentialOf } from './modules/sessions/launch-config'
 import { SessionLifecycle } from './modules/sessions/lifecycle'
 import { SessionLifecycleController } from './modules/sessions/lifecycle-controller'
 import type { SessionLiveKind, SessionLiveTopics } from './modules/sessions/live-topics'
 import { SessionReadToolkit } from './modules/sessions/read-toolkit'
 import { readSessionRefs } from './modules/sessions/refs'
 import type { Session } from './modules/sessions/session'
+import { registerSessionCompactEffect } from './modules/sessions/session-compact-effect'
 import { registerSessionConfigureEffect } from './modules/sessions/session-configure-effect'
 import { registerSessionHandoffEffect } from './modules/sessions/session-handoff-effect'
 import {
@@ -326,8 +325,10 @@ import { readUsageSummary } from './modules/usage-summary'
 import { WorkflowService } from './modules/workflows/service'
 import { asSystemWrite, syncedWriteProvenance } from './plain-command-scope'
 import { privateResourceAccess } from './private-resources'
+import { runAtRoot } from './publication-scope'
 import { MachineRepoDiscovery } from './repo-discovery'
 import { inferRepoFromRoots, RepoRegistry } from './repo-registry'
+import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from './server-mode'
 import { soleMemberFor } from './sole-member'
 import { JANITOR_STEWARD_EVENT_LIMIT, StewardService, stewardNoticeSender } from './steward'
 import { SessionStore } from './store'
@@ -361,19 +362,20 @@ export type { MemoryBreakdown }
  * The durable state the composition itself needs, read by
  * {@link SessionRegistry.create} before the graph exists (POD-3256).
  *
- * It holds only what cannot wait for {@link SessionRegistry.hydrate}: the
- * feature gate closes over the settings VALUE, so the value has to be in hand
- * when the closure is made.
+ * It holds only what cannot wait for {@link SessionRegistry.hydrate}. No
+ * settings are held here: the daemon-link policy and feature policy read the
+ * store at each use (POD-7484).
  */
 interface SessionRegistryBoot {
   readonly legacyReceiptCutoff: number
   readonly legacyReceiptOwner: UserId | null
-  readonly settings: Awaited<ReturnType<SessionStore['settings']['getSettings']>>
   readonly updateRecovery: Awaited<ReturnType<SessionStore['updateRecovery']['read']>>
 }
 
 interface SessionRegistryOptions {
   serverPlacement?: ServerPlacement
+  /** What this server's mode allows (server-mode.ts). Absent: a self-hosted install. */
+  capabilities?: ServerCapabilities
   /** Boot-resolved deployment identity; every composition root names it explicitly. */
   instanceId: string
   /**
@@ -456,6 +458,14 @@ interface SessionRegistryOptions {
   recoveryOnly?: boolean
   /** Run durable hydration on a fenced rehearsal copy without background dispatch. */
   rehearseBoot?: boolean
+  /**
+   * Whether this process runs background work (POD-7332): the effect runner and
+   * its sweep, the delivery, input, credential and file sweeps, shipping
+   * retries, the quota sampler and backfill, the git watch and the boot
+   * recovery passes. False in a server process without the `worker` role, whose
+   * job rows wait for a process that has it. Absent: on.
+   */
+  backgroundWork?: boolean
   /** Which parked sessions stay in memory (POD-6160 D2f); absent keeps them all. */
   sessionResidency?: { evictParked?: boolean; sweepIntervalMs?: number }
   /** Whether this server runs the hub role (`roles.ts`). Absent = hub, as a tRPC
@@ -510,6 +520,9 @@ interface NewEffectInUnit {
 }
 
 export interface RegistryModules {
+  /** The workspace these modules serve: their store's. A principal made from
+   *  them names it (POD-7483). */
+  readonly workspaceId: WorkspaceId
   /** The superagent's own session writes (`superagent.tools`, POD-6601). */
   superagentToolsWriter: Pick<LedgerWriter, 'commit'>
   /** The superagent's turn runner, after a send commits (`superagent.turns`, POD-6606). */
@@ -680,6 +693,26 @@ function noticeInfo(
 }
 
 /**
+ * THE SETTINGS OF A READ THAT NAMES NOBODY: instance-tier policy (git workflow,
+ * worktree GC, the issue assistant's switch) and a notice with no recipient.
+ * Read as the first admin's, the member this build reads such settings for,
+ * while there is one. With no active admin (the only one disabled) it is the
+ * instance's own settings, so the read does not fail and stop that work
+ * (POD-7597). Only the instance-tier keys are the same for every member: a
+ * personal setting read here (`roles.coding`, for one) is the first admin's,
+ * or the default with no admin, never the member the work is for. A caller
+ * that needs a person's setting names that person.
+ */
+export async function settingsOfNobodyNamed(
+  store: Pick<SessionStore, 'users' | 'settings'>,
+): Promise<import('@podium/runtime').PodiumSettings> {
+  const admin = await store.users.earliestAdmin()
+  return admin
+    ? await store.settings.getSettingsFor(asUserId(admin.id))
+    : await store.settings.getSettings()
+}
+
+/**
  * The server's composition root (issue #13 Phase 2 → #191). The constructor IS
  * the composition: it builds the module graph in dependency order
  * (bus → machines/rpc → settings/notify/hosts → issue wire plumbing → sessions →
@@ -690,12 +723,21 @@ function noticeInfo(
  */
 export class SessionRegistry {
   private mobileVersions?: MobileClientVersions
+  /** The workspace this registry serves: its store's. Every principal made
+   *  for a call into this registry names it (POD-7483). */
+  get workspaceId(): WorkspaceId {
+    return this.store.workspaceId
+  }
   /** Topics on the stream plane (ADR 7 Amendment 2), over the gateway's one registry. */
   topics!: TopicRouting
   /** Each connected daemon's link and its kind (credential management §8). */
   readonly daemonLinks: DaemonLinks
 
   readonly recoveryOnly: boolean
+  /** This process runs background work (the `worker` role); see the option. */
+  readonly backgroundWork: boolean
+  /** Installation capabilities derived once by the server composition root. */
+  readonly capabilities: ServerCapabilities
   /** See {@link SessionRegistryOptions.memberCredentials}. */
   readonly memberCredentials: MemberCredentials | undefined
   /** Typed in-process event bus — modules subscribe here (issue #13 Phase 2). */
@@ -769,17 +811,17 @@ export class SessionRegistry {
   /** Boot and inventory-triggered personal backend seeding. */
   private readonly superagentDefaults: SuperagentDefaultSeeder
   /** Message delivery slow sweep (#237). */
-  private readonly messageSweep: ReturnType<typeof setInterval>
+  private readonly messageSweep: ReturnType<typeof setInterval> | undefined
   /** Adds a person's delivered message to a Concertmaster's conversation (POD-7211). */
   private readonly concertmasterDelivered: DeliveredMessageWatch
   /** The credential expiry sweep (credential management §7). */
-  private readonly credentialExpirySweep: ReturnType<typeof setInterval>
+  private readonly credentialExpirySweep: ReturnType<typeof setInterval> | undefined
   /** Queued-INPUT sweep (POD-1703) — the PTY queue's own backstop. The sweep
    *  above walks the message LEDGER; this one re-arms the drains that actually
    *  move bytes, which had no timer at all. */
-  private readonly queuedInputSweep: ReturnType<typeof setInterval>
+  private readonly queuedInputSweep: ReturnType<typeof setInterval> | undefined
   /** Unclaimed composer uploads past their day (POD-2148). */
-  private readonly pendingUploadSweep: ReturnType<typeof setInterval>
+  private readonly pendingUploadSweep: ReturnType<typeof setInterval> | undefined
   /** Read-gated auto-archive timers (issue #127) — modules/issues. */
   private readonly issueAutoArchive: IssueAutoArchive
   /** Parent-branch movement watch (POD-384) — modules/issues. */
@@ -846,7 +888,7 @@ export class SessionRegistry {
     stageStarted = performance.now()
     if (!this.recoveryOnly || rehearseBoot) {
       await this.modules.issues.recoverLegacyMembership()
-      if (!this.recoveryOnly && !rehearseBoot)
+      if (!this.recoveryOnly && !rehearseBoot && this.backgroundWork)
         this.modules.issueSessionLifecycle.startClosedIssueSweep()
     }
     bootStage('issues catch-up', stageStarted)
@@ -866,9 +908,17 @@ export class SessionRegistry {
     // A fresh install can hold model rows before its first append; a load at
     // head 0 cannot carry them (seq 0 is the cold-start cursor, ADR 2 D12).
     if (!this.recoveryOnly && !rehearseBoot) await this.store.sync.raiseEmptyHead()
+    // POD-7585: the access moves of changes whose delivery pass never ran (an
+    // exit between commit and pass) are replayed from the recorded-through
+    // mark before the feed answers a refused resume from them. A process that
+    // takes over a workspace's writes calls the same method. On a failure a
+    // refusal answers as moved until the next pass retries it.
+    if (!this.recoveryOnly && !rehearseBoot) {
+      await this.ledger.authority.catchUpAccessMoves().catch(() => undefined)
+    }
     // The effect trigger and its recovery sweep (POD-6357): the boot sweep
     // expires, re-dispatches and recovers what a stop left behind.
-    if (!this.recoveryOnly && !rehearseBoot) {
+    if (!this.recoveryOnly && !rehearseBoot && this.backgroundWork) {
       this.effectsRunner.start()
       // These recoverable passes have periodic/durable retry sources. They
       // must neither race construction nor hold first boot behind history.
@@ -886,7 +936,7 @@ export class SessionRegistry {
    * BUILD THE SERVER — the entry point, because composing the graph is not the
    * whole of booting it (POD-3256).
    *
-   * The settings snapshot must exist before the graph is built. Recovery uses
+   * The boot facts must exist before the graph is built. Recovery uses
    * the constructed services, so {@link hydrate} runs afterward. The store
    * establishes machine identity before either set of readers (POD-318).
    */
@@ -899,7 +949,6 @@ export class SessionRegistry {
     // The registry's Ledger reads the store's change capture (POD-6920).
     await resolvedStore.attachChangeLog()
     const registry = new SessionRegistry(resolvedStore, notificationPushers, options, {
-      settings: await resolvedStore.settings.getSettings(),
       updateRecovery: await resolvedStore.updateRecovery.read(),
       legacyReceiptOwner: await resolvedStore.settings.retiredSoloMemberId(),
       legacyReceiptCutoff: await resolvedStore.settings.legacyMutationReceiptCutoff(
@@ -928,39 +977,26 @@ export class SessionRegistry {
     notificationPushers ??= DEFAULT_NOTIFICATION_PUSHERS
     const { instanceId } = options
     const recoveryOnly = options.recoveryOnly === true
-    const backgroundDisabled = recoveryOnly || options.rehearseBoot === true
+    // A boot that only recovers or rehearses runs no background work and no
+    // activity flush; a process without the `worker` role (POD-7332) runs no
+    // background work but flushes the activity its own sockets report.
+    const bootOnly = recoveryOnly || options.rehearseBoot === true
+    this.backgroundWork = options.backgroundWork !== false
+    const backgroundDisabled = bootOnly || !this.backgroundWork
     this.recoveryOnly = recoveryOnly
+    this.capabilities = options.capabilities ?? SELF_HOSTED_CAPABILITIES
     this.memberCredentials = options.memberCredentials
     this.now = options.now ?? Date.now
     const portableStateFence = options.portableStateFence ?? new PortableStateFence()
-    // Resolve feature state once, then keep it atomic with settings changes. This also
-    // avoids reading persistence during instruction preparation after async recovery.
-    // The read itself is the factory's (POD-3256): the gate below closes over the
-    // value, and closing over a promise is not the same object.
-    let currentSettings = boot.settings
-    // THE PROCESS'S SNAPSHOT IS THE INSTANCE TIER (POD-6291). A member's
-    // change carries that member's resolved view, personal leaves included.
-    // Its instance leaves are the instance's, so it is taken at once (the
-    // feature gate reads only those), then replaced by the instance blob so
-    // no member's personal values stay in a process-wide value. A generation
-    // keeps a late blob read from overwriting a newer change.
-    let settingsGeneration = 0
-    this.bus.on('settings.changed', ({ next, member }) => {
-      const generation = ++settingsGeneration
-      currentSettings = next
-      if (member === undefined) return
-      void this.store.settings
-        .getSettings()
-        .then((instance) => {
-          if (generation === settingsGeneration) currentSettings = instance
-        })
-        .catch(() => undefined)
-    })
-    const featureEnabled = (id: Parameters<typeof isFeatureEnabled>[0]) =>
-      isFeatureEnabled(id, currentSettings)
+    const featureEnabled = async (id: Parameters<typeof isFeatureEnabled>[0]) =>
+      isFeatureEnabled(id, await this.store.settings.getSettings())
     // Delegation is resolved from durable session ownership on every apply. This
     // lookup is available before feature construction and never snapshots rights.
-    const principalForCapability = capabilityPrincipalResolver(this.store.sessions)
+    const principalForCapability = capabilityPrincipalResolver(
+      this.store.workspaceId,
+      this.store.sessions,
+      this.store.users,
+    )
     const workflowCallerForCapability = async (
       capability: import('@podium/model').Capability,
       overrideScope?: boolean,
@@ -1043,14 +1079,22 @@ export class SessionRegistry {
     // The condition topic is composed below the machines service (POD-6644).
     let machineConditionChanged: ((machineId: MachineId) => void) | undefined
     // WHAT KIND OF CONNECTION EACH DAEMON IS ON (credential management §8).
-    // Judged from the facts recorded at accept and the trusted networks the
-    // instance holds NOW, so an admin's change applies without a reconnect.
+    // Judged from the facts recorded at accept and this workspace's trusted
+    // networks read from the store at each judgement (POD-7484), so an admin's
+    // change applies to the next send without a restart or a reconnect.
     this.daemonLinks = new DaemonLinks({
-      trustedNetworks: () => currentSettings.daemonLink.trustedNetworks,
+      trustedNetworks: async () =>
+        (await this.store.settings.getSettings()).daemonLink.trustedNetworks,
       kindChanged: (machineId) => machineConditionChanged?.(machineId),
     })
-    // Registered after the snapshot's own listener above, so it reads the new value.
-    this.bus.on('settings.changed', () => this.daemonLinks.settingsChanged())
+    // Only a move of the trusted networks can move a kind; the event names both sides.
+    this.bus.on('settings.changed', ({ previous, next }) => {
+      const before = previous.daemonLink.trustedNetworks
+      const after = next.daemonLink.trustedNetworks
+      if (before.length !== after.length || before.some((range, i) => range !== after[i])) {
+        this.daemonLinks.settingsChanged()
+      }
+    })
     // Forward-declared for the same reason `updates` is: the update SERVICE has
     // to be able to ask whether a durable operation holds the lifecycle group
     // (single-flight's other half, P6), and the operations module is composed
@@ -1106,22 +1150,23 @@ export class SessionRegistry {
         )
       },
       onInventoryRecorded: async () => await seedSuperagentDefaults?.(),
-      // Managed-install notices (managed installs §8) go through the inbox the
-      // server binds at boot (POD-6881); a notice is the server's own write.
+      // Managed-install notices (managed installs §8) go through this workspace's
+      // inbox service (POD-6881); a notice is the server's own write.
       installNotices: {
         machine: async (machineId) => {
           const record = await this.store.machines.getMachine(machineId)
           if (!record) return undefined
           return { name: record.name, custodian: await this.store.machines.custodian(machineId) }
         },
-        emit: async (notice) => await asSystemWrite(async () => await emitNotice(notice)),
-        resolve: async (key) => await asSystemWrite(async () => await resolveNotices(key)),
+        emit: async (notice) => await asSystemWrite(async () => await notices.emitNotice(notice)),
+        resolve: async (key) => await asSystemWrite(async () => await notices.resolveNotices(key)),
         now: () => this.now(),
       },
     })
     this.machineRecordsDeps = (): MachineRecordsDeps & {
       reach: NonNullable<MachineRecordsDeps['reach']>
     } => ({
+      workspaceId: this.store.workspaceId,
       facts: async (ids) => await machines.recordFacts(ids),
       // The grant edges themselves, in one read through the operation's loader.
       grants: async (ids) => await this.store.grants.loadForResources('machine', ids),
@@ -1317,6 +1362,14 @@ export class SessionRegistry {
       rescopeThreshold: FEED_RESCOPE_THRESHOLD,
       listenerPrincipal: CHANGE_LOG_OBSERVER,
       repo: this.store.sync,
+      // POD-7552: each human's last access move, kept past the log's retention.
+      accessMoves: {
+        recordAccessMoves: async (moves, through) =>
+          await this.store.sync.recordAccessMoves(moves, through),
+        readRecordedThrough: async () => await this.store.sync.readRecordedThrough(),
+        raiseRecordingStart: async (seq) => await this.store.sync.raiseRecordingStart(seq),
+        movesAccess: edgeMovesAccess,
+      },
       now: () => this.now(),
       transact: async (fn) => await this.store.transact(fn),
       // Subscriber delivery waits for the OUTERMOST commit, not for the nested
@@ -1527,10 +1580,8 @@ export class SessionRegistry {
       snapshot: (id: string) => topicLate.sessionLive?.snapshot(kind, asSessionId(id)),
     })
     const machineConditions = new MachineConditionTopic({
-      condition: (machineId) => {
-        const linkKind = this.daemonLinks.daemonLinkKind(machineId)
-        return { ...machines.condition(machineId), ...(linkKind ? { linkKind } : {}) }
-      },
+      condition: (machineId) => machines.condition(machineId),
+      linkKind: (machineId) => this.daemonLinks.daemonLinkKind(machineId),
       now: () => this.now(),
       publish: (machineId, value) =>
         this.bus.emit('machine.conditionChanged', { machineId, value }),
@@ -1604,6 +1655,7 @@ export class SessionRegistry {
             'role' in principal &&
             checkMachineUse(
               userCommandPrincipal(
+                this.store.workspaceId,
                 asUserId(principal.user),
                 principal.role as import('@podium/model').UserRole,
               ),
@@ -1658,7 +1710,8 @@ export class SessionRegistry {
         // decimal integer at this boundary.
         () => randomUUID(),
       ),
-      retention: { minAvailableSeq: async () => await this.store.sync.minChangeSeq() },
+      retention: { minAvailableSeq: async () => await this.store.sync.minAvailableSeq() },
+      accessMoves: this.store.sync,
       subscriptions,
       // Rooms and topics are re-checked on the same trigger as the feed (D24).
       onVisibilityChanged: async (subscriberIds) => {
@@ -1769,6 +1822,9 @@ export class SessionRegistry {
       machineNames: async (ids) => await machines.machineNames(ids),
       onlineMachineIds: () => machines.onlineMachineIds(),
       portableStateFence,
+      repoPaths: async (machineId) => await this.store.repos.listRepoPaths(machineId),
+      worktreeCheckouts: async (machineId) =>
+        (await this.store.checkouts.ofMachine(machineId)).filter((row) => row.kind === 'worktree'),
       // A parked session is restored from its row for the read (POD-6160 D2f);
       // the view closes over the object, which stays readable if it is evicted.
       getSession: async (sessionId) => {
@@ -2000,7 +2056,11 @@ export class SessionRegistry {
     const mail = principalMailPolicy({
       principalForCapability,
       principalForMessage: async (message) => {
-        if (message.fromKind === 'system') return systemPrincipal(message.fromName ?? 'message')
+        // A system row is re-checked by the delivery job itself: its principal
+        // names that job, never the label the row carries (POD-7483 review F8).
+        if (message.fromKind === 'system') {
+          return systemPrincipal(this.store.workspaceId, 'message-delivery')
+        }
         if (message.fromSession) {
           try {
             return await principalForCapability(await capabilityForLiveSession(message.fromSession))
@@ -2011,7 +2071,7 @@ export class SessionRegistry {
         if (!message.attribution?.onBehalfOf) return undefined
         const userId = asUserId(message.attribution?.onBehalfOf)
         const role = await this.store.users.roleOf(userId)
-        return role ? userCommandPrincipal(userId, role) : undefined
+        return role ? userCommandPrincipal(this.store.workspaceId, userId, role) : undefined
       },
       ceilingFor: (principal) => mailCeiling(principal),
       policyFor: async (principal) => {
@@ -2095,7 +2155,7 @@ export class SessionRegistry {
       sessionsRemoved?: (
         scope: WriteScope,
         sessionIds: readonly SessionId[],
-        opts?: { endedIssueId?: IssueId },
+        opts?: { endedIssueId?: IssueId; notifyOwnersPrompt?: boolean },
       ) => Promise<void>
     } = {}
     const queuedMessageApply = new QueuedMessageApply({
@@ -2136,6 +2196,14 @@ export class SessionRegistry {
     // A ChatGPT plan's session token (epic Task 15). Late-bound: the keeper and
     // credential health are composed further down.
     let issueSessionToken: AttachAccessDeps['issueToken'] | undefined
+    // Credential health, for what a refused refresh does to a running session
+    // and for the input hold while its stop waits (POD-7591). Late-bound too.
+    let credentialStops:
+      | Pick<
+          CredentialHealth,
+          'accessWithdrawn' | 'holdsInput' | 'hold' | 'holdFor' | 'releaseHold'
+        >
+      | undefined
     const issueUploads = new LifecyclePort<
       Pick<IssueService['crud'], 'chatUploadBytes' | 'chatUploadOwner'>
     >('session issue uploads')
@@ -2146,7 +2214,7 @@ export class SessionRegistry {
       >
     >('session issue workflows')
     const sessionsSvc = new SessionLifecycle({
-      startActivityFlush: !backgroundDisabled,
+      startActivityFlush: !bootOnly,
       issueToken: async (credentialId, to) => {
         if (!issueSessionToken) throw new Error('the ChatGPT plan keeper is not wired yet')
         return await issueSessionToken(credentialId, to)
@@ -2158,6 +2226,16 @@ export class SessionRegistry {
       bus: this.bus,
       daemonLinkKind: (machineId) => this.daemonLinks.daemonLinkKind(machineId),
       authorizeQueuedMessage: (messageId) => queuedMessageApply.authorize(messageId),
+      credentialAccessRefused: async (sessionId, credentialId, refusal) => {
+        await credentialStops?.accessWithdrawn(sessionId, credentialId, refusal)
+      },
+      credentialHoldOnRefusal: (sessionId, credentialId, refusal) =>
+        credentialStops?.holdFor(sessionId, credentialId, refusal),
+      credentialHold: (sessionId, credentialId) => credentialStops?.hold(sessionId, credentialId),
+      credentialReleaseHold: (sessionId, credentialId) =>
+        credentialStops?.releaseHold(sessionId, credentialId),
+      credentialInputHeld: (sessionId, credentialId) =>
+        credentialStops?.holdsInput(sessionId, credentialId) ?? false,
       handOffQueuedMessage: async (writer, messageId, sessionId) =>
         (await queuedApplyHooks.handingOn?.(writer, messageId, sessionId)) ?? true,
       recordSpawnPrompt: async (writer, input) => {
@@ -2310,7 +2388,11 @@ export class SessionRegistry {
       // `codex-machine.ts` so login starts and Codex server-AI use cannot
       // drift into two answers about who may use which machine.
       authorizerFor: async (ownerUserId) =>
-        await codexAuthorizerFor({ users: this.store.users, machines }, ownerUserId, 'start login'),
+        await codexAuthorizerFor(
+          { workspaceId: this.store.workspaceId, users: this.store.users, machines },
+          ownerUserId,
+          'start login',
+        ),
       cwdForMachine: async (machineId) =>
         (await this.store.repos.listRepoPaths(machineId))[0] ?? '/',
       custodianOf: async (machineId) => await this.store.machines.custodian(machineId),
@@ -2606,15 +2688,12 @@ export class SessionRegistry {
         // RESOLVED FOR ONE PERSON (POD-1213). These reads include personal
         // preferences, which no longer live on the instance blob — an unresolved
         // read would see the model's defaults instead of the operator's choices.
-        // `firstAdminMemberId()` is spelled out rather than defaulted, the shape
-        // `IssueService.broadcastViewer` uses: this build's transport cannot name
-        // a person (one shared password), so the sole account is the only true
-        // answer, and POD-315/POD-1077 replace the argument rather than finding a
-        // hidden read.
+        // A notice names its recipient; one that names nobody reads
+        // `settingsOfNobodyNamed` (POD-7597).
         getSettings: async (ownerUserId?: import('@podium/model').UserId) =>
-          await this.store.settings.getSettingsFor(
-            ownerUserId ?? (await firstAdminMemberId(this.store)),
-          ),
+          ownerUserId
+            ? await this.store.settings.getSettingsFor(ownerUserId)
+            : await settingsOfNobodyNamed(this.store),
         // POD-419: out of the server-only keyed store, read at the moment of use.
         telegramBotToken: async () =>
           await this.store.secrets.getOrEmpty('notifications.telegramBotToken'),
@@ -2682,7 +2761,6 @@ export class SessionRegistry {
       push: async (user, message) => await notify.notifyExternal(message, user),
       now: () => new Date(this.now()).toISOString(),
     })
-    bindNoticeService(notices)
     // releases its held locks and leaves every wait queue (the queue advances
     // with a grant-notification mail). Best-effort — the lazy expiry sweep is
     // the backstop if this listener ever misses a death.
@@ -2773,6 +2851,7 @@ export class SessionRegistry {
       // memory, everything else from the database.
       runningSessionFacts: () => sessionsSvc.runningSessionFacts(),
       readSessionFacts: async () => await sessionsSvc.readSessionFacts(),
+      readSessionSeatFacts: async (query) => await sessionsSvc.readSessionSeatFacts(query),
       readSessionFactsById: async (sessionId) => await sessionsSvc.readSessionFactsById(sessionId),
       readSessionFactsByIssue: async (worktreePath, issueId) =>
         await sessionsSvc.readSessionFactsByIssue(worktreePath, issueId),
@@ -2810,12 +2889,13 @@ export class SessionRegistry {
         kill: async (sessionId) =>
           await sessionsSvc.killSession(sessionsSvc.serverWriter, { sessionId }),
       },
-      // A spawn names the person it runs for, so `roles.coding` is theirs
-      // (POD-6285). With no user named, the read is for instance-tier policy
-      // (git workflow, worktree GC), the same for every member: SYSTEM, read
-      // through the first admin's row only because a settings read needs one.
+      // Issue launches resolve the starter, assignee or creator before reading
+      // personal preferences. With nobody known, use workspace defaults;
+      // another member's personal overlay must never fill a launch default.
       getSettings: async (forUser) =>
-        await this.store.settings.getSettingsFor(forUser ?? (await firstAdminMemberId(this.store))),
+        forUser
+          ? await this.store.settings.getSettingsFor(forUser)
+          : await this.store.settings.getSettings(),
       complete: async (input) =>
         await complete(
           {
@@ -3002,6 +3082,7 @@ export class SessionRegistry {
     checkoutWrites.install(issues.reports.store)
     issueUploads.install(issues.crud)
     const issueSessionLifecycle = new IssueSessionLifecycle({
+      workspaceId: this.store.workspaceId,
       issues,
       sessions: sessionsSvc,
       ledger: issueArbitration.ledger,
@@ -3033,6 +3114,59 @@ export class SessionRegistry {
     const credentialRestarts = new LifecyclePort<Pick<CredentialSwitcher, 'restartWithResume'>>(
       'credential restart workflow',
     )
+    // THE FLAG ON A SESSION THAT IS BEING STOPPED (POD-7591, POD-7594): a
+    // recovery interaction its watchers read. A headless session has no
+    // terminal to recover in: its cut turn and its next turn's refusal say why.
+    const STOP_NOW_SENTENCE =
+      'The session was stopped, its current turn cut short; its conversation and worktree are kept.'
+    const STOP_AT_END_SENTENCE = `The session stops at the end of its current turn, and in ${Math.round(TURN_STOP_CEILING_MS / 60_000)} minutes at the latest.`
+    const STOP_SENTENCES = [STOP_NOW_SENTENCE, STOP_AT_END_SENTENCE]
+    const stopSentence = (stops: 'now' | 'at-turn-end') =>
+      stops === 'now' ? STOP_NOW_SENTENCE : STOP_AT_END_SENTENCE
+    const WITHDRAWN_FLAG = 'Choose another credential to continue.'
+    const OWNER_DISABLED_FLAG = 'The person this session runs for was disabled.'
+    const flagPromptOf = (row: { kind: string; payload: unknown }): string | undefined => {
+      const prompt = (row.payload as { prompt?: unknown } | null)?.prompt
+      return row.kind === 'recovery' && typeof prompt === 'string' ? prompt : undefined
+    }
+    const closeStopFlags = async (
+      rows: readonly { id: string; kind: string; payload: unknown }[],
+      sentence: string,
+    ): Promise<void> => {
+      const at = new Date(this.now()).toISOString()
+      for (const row of rows) {
+        const prompt = flagPromptOf(row)
+        if (!prompt?.includes(sentence) || !STOP_SENTENCES.some((s) => prompt.includes(s))) continue
+        await asSystemWrite(
+          async () => await this.store.interactions.close(row.id, 'superseded', at),
+        )
+      }
+    }
+    const raiseStopFlag = async (sessionId: SessionId, prompt: string): Promise<void> => {
+      if ((await sessionsSvc.readSessionFactsById(sessionId))?.headless) return
+      const spec = {
+        kind: 'recovery' as const,
+        payload: {
+          v: 1 as const,
+          reason: 'unknown' as const,
+          prompt,
+          offered: ['abandon' as const],
+        },
+      }
+      await asSystemWrite(
+        async () =>
+          await interactionsRef?.ask({
+            interaction: {
+              ...spec,
+              sessionId,
+              source: 'protocol',
+              answerable: 'keystroke-emulated',
+              askedAt: new Date(this.now()).toISOString(),
+              fingerprint: interactionFingerprint(sessionId, spec),
+            },
+          }),
+      )
+    }
     const credentialHealth = new CredentialHealth({
       store: this.store,
       placements: credentialPlacements,
@@ -3045,10 +3179,36 @@ export class SessionRegistry {
       now: () => this.now(),
       ...(options.credentialProviderFetch ? { fetch: options.credentialProviderFetch } : {}),
       sessions: {
-        liveSessionIds: async (credentialId) =>
-          await this.store.sessions.liveSessionIdsOnCredential(credentialId),
+        // By the session's credential, and the headless sessions that name it as
+        // their account (POD-7594, F5): those are resident while their row
+        // exists, so the running facts hold every one, with no read.
+        liveSessionIds: async (credentialId) => {
+          const ids = new Set(await this.store.sessions.liveSessionIdsOnCredential(credentialId))
+          for (const facts of sessionsSvc.runningSessionFacts()) {
+            if (
+              facts.headless &&
+              !facts.credentialId &&
+              credentialNamedBy(facts) === credentialId
+            ) {
+              ids.add(facts.sessionId)
+            }
+          }
+          return [...ids].sort()
+        },
+        // The running sessions are resident: what a member's leaving judges and
+        // stops (POD-7594) is read from memory, with no await, not from the table.
+        runningSessions: () =>
+          sessionsSvc.runningSessionFacts().map((facts) => ({
+            sessionId: facts.sessionId,
+            ownerUserId: facts.ownerUserId,
+            credentialId: credentialNamedBy(facts),
+          })),
+        // From the session's facts, not the projected view: the status and phase
+        // are all this needs. (The view once answered nothing with no active
+        // admin, so with the only admin disabled none was stopped: POD-7594's
+        // sole-admin trace, fixed in the view by POD-7597.)
         standing: async (sessionId) => {
-          const session = await sessionsSvc.sessionById(sessionId)
+          const session = await sessionsSvc.readSessionFactsById(sessionId)
           if (!session || session.status === 'hibernated' || session.status === 'exited') {
             return 'not-running'
           }
@@ -3067,36 +3227,111 @@ export class SessionRegistry {
         // session write inside is the server's (`asSystemWrite`, below).
         restartWithResume: async (sessionId) =>
           await credentialRestarts.read().restartWithResume(sessionId),
+        // The process ends and the row parks; the worktree stays as it is (a
+        // dirty tree must not refuse this stop, nor a clean one be freed). A stop
+        // that did not happen throws, so the session's input stays held and the
+        // stop is tried again at its next turn boundary (POD-7591).
         stop: async (sessionId) => {
-          await asSystemWrite(async () => await issueSessionLifecycle.stopSession({ sessionId }))
-        },
-        flagRemoved: async (sessionId, credential) => {
-          const spec = {
-            kind: 'recovery' as const,
-            payload: {
-              v: 1 as const,
-              reason: 'unknown' as const,
-              prompt: `The credential "${credential.label}" this session runs on was removed, so the session stops at the end of its current turn. Choose another credential to continue.`,
-              offered: ['abandon' as const],
-            },
+          // A headless session runs a process per turn and its row lives as long
+          // as its thread: the turn in flight is cut, and the next one is judged
+          // and refused with the reason (POD-7594, F5).
+          // The interrupt is not awaited: its turn's own end reports the outcome,
+          // and a judgement of many sessions does not wait on each daemon.
+          if ((await sessionsSvc.readSessionFactsById(sessionId))?.headless) {
+            void sessionsSvc.headless.headlessInterrupt(sessionId)
+            return
           }
-          await asSystemWrite(
+          const stopped = await asSystemWrite(
             async () =>
-              await interactionsRef?.ask({
-                interaction: {
-                  ...spec,
-                  sessionId,
-                  source: 'protocol',
-                  answerable: 'keystroke-emulated',
-                  askedAt: new Date(this.now()).toISOString(),
-                  fingerprint: interactionFingerprint(sessionId, spec),
-                },
+              await issueSessionLifecycle.stopSession({
+                sessionId,
+                keepWorktree: true,
+                notifyOwner: true,
               }),
           )
+          if (!stopped.ok) throw new Error(stopped.reason ?? 'the session did not stop')
+        },
+        // Judged as a launch is, from the durable row: no secret is read
+        // (POD-7591). The credential is the one a revival reads, a headless
+        // session's or an old account's included (POD-7594, F5); the driver is
+        // the one a revival would ask for, and none for a headless turn.
+        accessOf: async (sessionId) => {
+          const row = await this.store.sessions.getSession(sessionId)
+          if (!row?.ownerUserId) return { ok: true }
+          const harness = row.agentKind as AgentKind
+          const stored = await storedCredentialOf(this.store, {
+            harness,
+            ...(row.credentialId ? { credentialId: row.credentialId } : {}),
+            ...(row.accountId ? { accountId: row.accountId } : {}),
+            ownerUserId: row.ownerUserId,
+            machineId: row.machineId,
+            sessionId,
+          })
+          // An old account whose key is gone names no credential to stop it by.
+          if (!stored.ok || stored.credentialId === null) return { ok: true }
+          const selected = row.selectedDriverId ?? undefined
+          const driverId = row.headless
+            ? undefined
+            : (row.requestedDriverId ??
+              (selected && driverFamilyForId(selected) === 'server' ? selected : undefined))
+          const access = await resolveSessionAccess(this.store, {
+            harness,
+            ...(driverId ? { driverId } : {}),
+            credentialId: stored.credentialId,
+            actingUserId: row.ownerUserId,
+            machineId: row.machineId,
+            sessionId,
+          })
+          return access.ok
+            ? { ok: true }
+            : { ok: false, refusal: access.refusal, credentialId: stored.credentialId }
+        },
+        flagWithdrawn: async (sessionId, credential, refusal, stops) => {
+          const why =
+            refusal === 'revoked'
+              ? `The credential "${credential.label}" this session runs on was removed.`
+              : `This session may no longer use the credential "${credential.label}": ${ACCESS_REFUSAL_MESSAGES[refusal]}`
+          await raiseStopFlag(sessionId, `${why} ${stopSentence(stops)} ${WITHDRAWN_FLAG}`)
+        },
+        flagOwnerLeft: async (sessionId, change, stops) => {
+          const why =
+            change === 'removed'
+              ? 'The person this session runs for was removed from the workspace.'
+              : OWNER_DISABLED_FLAG
+          await raiseStopFlag(sessionId, `${why} ${stopSentence(stops)}`)
+        },
+        // A re-enable lifted the stop (POD-7594, review F4): the flags that
+        // announced it are withdrawn, each kind by its own sentence.
+        unflagWithdrawn: async (sessionId) => {
+          await closeStopFlags(await this.store.interactions.listOpen(sessionId), WITHDRAWN_FLAG)
+        },
+        unflagOwnerLeft: async (memberId) => {
+          // Every open flag, not only a running session's: a disable whose stop
+          // already ran left its flag on a parked session (final review nit).
+          const open = (await this.store.interactions.listOpen()).filter((row) =>
+            flagPromptOf(row)?.includes(OWNER_DISABLED_FLAG),
+          )
+          const owners = new Map(
+            (await sessionsSvc.readSessionFactsByIds(open.map((row) => row.sessionId))).map(
+              (facts) => [facts.sessionId, facts.ownerUserId],
+            ),
+          )
+          await closeStopFlags(
+            open.filter((row) => owners.get(row.sessionId) === memberId),
+            OWNER_DISABLED_FLAG,
+          )
+        },
+        // A hold that ended without a stop: what it kept queued goes out now,
+        // not at the next sweep.
+        inputReleased: (sessionId) => {
+          void sessionsSvc.inbox.drain(sessionId).catch((err: unknown) => {
+            log.warn('could not deliver held input', { sessionId, err })
+          })
         },
       },
     })
     planHealth.install(credentialHealth)
+    credentialStops = credentialHealth
     this.bus.on('superagent.turnEnded', async (event) => {
       if (event.ok || event.harnessErrorKind !== 'provider-auth' || !event.harness) return
       const session = await sessionsSvc.sessionById(asSessionId(event.podiumSessionId))
@@ -3277,7 +3512,11 @@ export class SessionRegistry {
         if (!writer || writer.disabledAt) return false
         const ownership = await ownershipSnapshotFromMachines(machines)
         if (
-          checkMachineUse(userCommandPrincipal(lifecycle.byUser, writer.role), machineId, ownership)
+          checkMachineUse(
+            userCommandPrincipal(this.store.workspaceId, lifecycle.byUser, writer.role),
+            machineId,
+            ownership,
+          )
         ) {
           return false
         }
@@ -3485,9 +3724,11 @@ export class SessionRegistry {
       },
     })
     const lockCommands = new LockCommandDispatcher({
+      workspaceId: this.store.workspaceId,
       locks,
       issues,
       sessionWorkspace,
+      operatorLocks: this.capabilities.operatorLocks,
     })
     this.bus.on('session.exited', ({ sessionId }) => locks.releaseForSession(sessionId))
     // THE CONCERTMASTER (POD-7211): the mark on a session, and the curated
@@ -3774,7 +4015,9 @@ export class SessionRegistry {
           } else {
             const userId = asUserId(workflowPrincipal.onBehalfOf)
             const role = await this.store.users.roleOf(userId)
-            principal = role ? userCommandPrincipal(userId, role) : undefined
+            principal = role
+              ? userCommandPrincipal(this.store.workspaceId, userId, role)
+              : undefined
           }
           const ownership = await ownershipSnapshotFromMachines(machines)
           return {
@@ -3811,7 +4054,7 @@ export class SessionRegistry {
     sessionInstructions.register({
       source: 'podium:workflow',
       prepare: async ({ sessionId, cwd, issueId, workflowRevisionId, existingOnly }) => {
-        if (!featureEnabled('workflows')) return null
+        if (!(await featureEnabled('workflows'))) return null
         const prepared = existingOnly
           ? await workflows.prepareExistingSession({
               sessionId,
@@ -3862,9 +4105,11 @@ export class SessionRegistry {
     const workflowModules = new LifecyclePort<RegistryModules>('registry workflow entries')
     const messageGate = new MessageGate(
       {
+        workspaceId: this.store.workspaceId,
         messages: messagesSvc,
         issues,
         sessionById: async (sessionId) => await sessionsSvc.sessionById(sessionId),
+        principalFor: async (capability) => await sessionsSvc.principalFor(capability),
         machineOnline: (machineId) => machines.hasDaemon(machineId),
         // A session's mail is its own owner's (POD-6284): the row, not its task.
         sessionOwnerUserId: async (sessionId) =>
@@ -4044,7 +4289,7 @@ export class SessionRegistry {
         new Set(sessionsSvc.runningSessionFacts().map((s) => s.sessionId)),
       principalForOwner: async (ownerUserId) => {
         const role = await this.store.users.roleOf(ownerUserId)
-        return role ? userCommandPrincipal(ownerUserId, role) : undefined
+        return role ? userCommandPrincipal(this.store.workspaceId, ownerUserId, role) : undefined
       },
       mayUseDefaultMachine: async (principal) => {
         const ownership = await ownershipSnapshotFromMachines(machines)
@@ -4096,11 +4341,11 @@ export class SessionRegistry {
       personPrincipal: async (userId) => {
         const user = await this.store.users.get(userId)
         if (!user || user.disabledAt) return undefined
-        return userCommandPrincipal(asUserId(user.id), user.role)
+        return userCommandPrincipal(this.store.workspaceId, asUserId(user.id), user.role)
       },
       activeAdmins: async () =>
         [...(await this.store.users.activeAdminIds())].map((id) =>
-          userCommandPrincipal(asUserId(id), 'admin'),
+          userCommandPrincipal(this.store.workspaceId, asUserId(id), 'admin'),
         ),
       sessionIssueId: async (sessionId) => {
         const s = await sessionsSvc.sessionById(sessionId)
@@ -4172,17 +4417,14 @@ export class SessionRegistry {
           const existing =
             existingSessionId === null ? null : await sessionsSvc.sessionById(existingSessionId)
           if (existingSessionId !== null && !existing) {
-            throw new Error(`unknown target session: ${existingSessionId}`)
+            throw new TRPCError({
+              code: 'NOT_FOUND',
+              message: `unknown target session: ${existingSessionId}`,
+            })
           }
           const fresh = op.target.kind === 'fresh' ? op.target : null
-          const principal = await resolvePrincipalAsync(
+          const principal = await sessionsSvc.principalFor(
             await sessionsSvc.capabilityForSession(sessionId),
-            {
-              parentSessionOf: async (candidate) =>
-                spawnedByParentSessionId(await sessionsSvc.sessionSpawnedBy(candidate)),
-              onBehalfOfFor: async (candidate) =>
-                (await sessionsSvc.sessionOwner(candidate))?.owner,
-            },
           )
           // ONE ANSWER to "which agent, model and effort?" (POD-1107). This site
           // used to hardcode 'codex' and 'auto', so a one-off scheduled with no
@@ -4253,6 +4495,7 @@ export class SessionRegistry {
       return service
     }
     const issueCommands = new IssueCommandDispatcher({
+      workspaceId: this.store.workspaceId,
       // An effect record's run writes as the issue service's own work, after its
       // record committed (POD-6603); no served command runs without its own.
       effectRunWriter: writes.system('issues.server'),
@@ -4283,6 +4526,8 @@ export class SessionRegistry {
       mutations,
       // The by-id read [POD-1646]: one session, not the full pass.
       sessionById: async (sessionId) => await sessionsSvc.sessionById(sessionId),
+      // Relayed and MCP capabilities, resolved in this store (POD-7558).
+      principalFor: async (capability) => await sessionsSvc.principalFor(capability),
       // The narrow issue read [POD-1639] — `issues.get` embeds its members, as
       // its reader may read them (POD-6285).
       listSessionsForIssue: async (worktreePath, issueId, forUser) =>
@@ -4445,7 +4690,10 @@ export class SessionRegistry {
               input.custody.machineId,
             )
             if (!resolved.ok || resolved.content === undefined) {
-              throw new Error(resolved.error ?? 'shipping evidence was refused')
+              throw new TRPCError({
+                code: 'PRECONDITION_FAILED',
+                message: resolved.error ?? 'shipping evidence was refused',
+              })
             }
             materialized.push(
               await shippingEvidence.materialize({
@@ -4493,7 +4741,7 @@ export class SessionRegistry {
       issues: {
         get: async (id) => {
           const issue = await issues.reports.get(id)
-          if (!issue) throw new Error(`unknown issue ${id}`)
+          if (!issue) throw new TRPCError({ code: 'NOT_FOUND', message: `unknown issue ${id}` })
           return issue
         },
         children: async (id, recursive) => await issues.reports.children(id, recursive),
@@ -4504,7 +4752,7 @@ export class SessionRegistry {
         takeBranchCustody: async (issue) => {
           const stopped = await issueSessionLifecycle.stopIssue({
             issueId: issue.id,
-            principal: systemPrincipal('shipping-custody'),
+            principal: systemPrincipal(this.store.workspaceId, 'shipping-custody'),
           })
           const live = await issues.reports.get(issue.id)
           const freed = live?.worktreePath == null
@@ -4545,15 +4793,25 @@ export class SessionRegistry {
             role: import('@podium/model').UserRole,
           ): Promise<void> => {
             if (await mayShipTask(humanId, role, issue.id)) return
-            throw new Error(`only the task's assignee or an admin may ${action} a shipping order`)
+            throw new TRPCError({
+              code: 'FORBIDDEN',
+              message: `only the task's assignee or an admin may ${action} a shipping order`,
+            })
           }
           if (principal.kind === 'system') {
-            throw new Error(`system job ${principal.job} cannot ${action} a shipping order`)
+            throw new TRPCError({
+              code: 'FORBIDDEN',
+              message: `system job ${principal.job} cannot ${action} a shipping order`,
+            })
           }
           const humanId = onBehalfOfUser(principal)
           if (!humanId) throw new Error('shipping command has no human authorization owner')
           const liveRole = await this.store.users.roleOf(humanId)
-          if (!liveRole) throw new Error(`shipping requester ${humanId} is no longer active`)
+          if (!liveRole)
+            throw new TRPCError({
+              code: 'FORBIDDEN',
+              message: `shipping requester ${humanId} is no longer active`,
+            })
           // Shipping writes intersect an agent's live delegated subtree with
           // the human owner's current rights. Receipt reads are not scoped
           // writes: they use only the active human's current owner/grant read.
@@ -4569,7 +4827,10 @@ export class SessionRegistry {
           // overrideScope can acknowledge a write outside the agent subtree; it
           // never widens the human owner's current account rights.
           await checkIssueAccess(
-            { capability: userCommandPrincipal(humanId, liveRole).capability },
+            {
+              capability: userCommandPrincipal(this.store.workspaceId, humanId, liveRole)
+                .capability,
+            },
             issueAccess,
             `shipping.${action}.owner`,
             action === 'read-receipt' ? 'read' : 'write',
@@ -4582,8 +4843,12 @@ export class SessionRegistry {
           const userId = attribution.onBehalfOf
           if (!userId) throw new Error('shipping order has no human authorization owner')
           const role = await this.store.users.roleOf(userId)
-          if (!role) throw new Error(`shipping requester ${userId} is no longer active`)
-          const humanPrincipal = userCommandPrincipal(userId, role)
+          if (!role)
+            throw new TRPCError({
+              code: 'FORBIDDEN',
+              message: `shipping requester ${userId} is no longer active`,
+            })
+          const humanPrincipal = userCommandPrincipal(this.store.workspaceId, userId, role)
           let principal: CommandPrincipal
           if (attribution.actor.kind === 'agent') {
             const sessionId = asSessionId(attribution.actor.id)
@@ -4596,7 +4861,7 @@ export class SessionRegistry {
           } else if (attribution.actor.kind === 'user') {
             if (attribution.actor.id !== userId)
               throw new Error('shipping requester attribution no longer matches its user')
-            principal = userCommandPrincipal(userId, role)
+            principal = userCommandPrincipal(this.store.workspaceId, userId, role)
           } else {
             throw new Error(`shipping requester actor ${attribution.actor.kind} cannot own effects`)
           }
@@ -4617,9 +4882,10 @@ export class SessionRegistry {
             )
           }
           if (!(await mayShipTask(userId, role, issue.id))) {
-            throw new Error(
-              `shipping requester ${userId} is no longer the task's assignee or an admin`,
-            )
+            throw new TRPCError({
+              code: 'FORBIDDEN',
+              message: `shipping requester ${userId} is no longer the task's assignee or an admin`,
+            })
           }
           const machineAccess = checkMachineUse(
             principal,
@@ -4627,11 +4893,13 @@ export class SessionRegistry {
             await ownershipSnapshotFromMachines(machines),
           )
           if (machineAccess) {
-            throw new Error(
-              machineAccess === 'absent'
-                ? `shipping machine ${machineId} is unavailable`
-                : `shipping requester may no longer use machine ${machineId}`,
-            )
+            throw new TRPCError({
+              code: 'FORBIDDEN',
+              message:
+                machineAccess === 'absent'
+                  ? `shipping machine ${machineId} is unavailable`
+                  : `shipping requester may no longer use machine ${machineId}`,
+            })
           }
         },
       },
@@ -4730,7 +4998,11 @@ export class SessionRegistry {
         (await machines.listMachines()).find((machine) => machine.id === machineId)?.deliveryCaps ??
         [],
       resolveBranchTip: async (issue) => {
-        if (!issue.branch) throw new Error(`issue ${issue.id} has no branch`)
+        if (!issue.branch)
+          throw new TRPCError({
+            code: 'PRECONDITION_FAILED',
+            message: `issue ${issue.id} has no branch`,
+          })
         const machineId =
           issue.machineId ?? (await machines.pickMachineForRepo(undefined, issue.repoPath))
         const result = await rpc.repoOp(
@@ -4741,9 +5013,10 @@ export class SessionRegistry {
         )
         const tip = result.ok ? result.output.trim().split(/\s+/)[0] : undefined
         if (!tip) {
-          throw new Error(
-            `could not freeze ${issue.displayRef ?? issue.id} branch tip: ${result.output}`,
-          )
+          throw new TRPCError({
+            code: 'PRECONDITION_FAILED',
+            message: `could not freeze ${issue.displayRef ?? issue.id} branch tip: ${result.output}`,
+          })
         }
         return tip
       },
@@ -4758,7 +5031,10 @@ export class SessionRegistry {
         )
         const tip = result.ok ? result.output.trim().split(/\s+/)[0] : undefined
         if (!tip) {
-          throw new Error(`could not freeze target ${ref}: ${result.output}`)
+          throw new TRPCError({
+            code: 'PRECONDITION_FAILED',
+            message: `could not freeze target ${ref}: ${result.output}`,
+          })
         }
         return tip
       },
@@ -4853,6 +5129,7 @@ export class SessionRegistry {
       return (await writer.commit({ write: insert })).result
     }
     const syncWrite = new SyncWriteEntry({
+      workspaceId: this.store.workspaceId,
       registry: new SyncWriteRegistry(),
       mutations,
       legacyFallback: (id, human) =>
@@ -5191,7 +5468,10 @@ export class SessionRegistry {
         return
       }
       void (async () => {
-        const credentialId = (await sessionsSvc.sessionById(sessionId))?.credentialId ?? null
+        // Facts, not the projected view: the credential is all this needs.
+        const session = await sessionsSvc.readSessionFactsById(sessionId)
+        // A headless session's credential is its account (POD-7594, F5).
+        const credentialId = session ? credentialNamedBy(session) : null
         if (enteredError && next.error && credentialId) {
           const failure = classifyCredentialFailure({ errorClass: next.error.class })
           if (failure !== 'other') {
@@ -5210,6 +5490,7 @@ export class SessionRegistry {
       })
     })
     this.modules = {
+      workspaceId: this.store.workspaceId,
       superagentToolsWriter: this.writes.system('superagent.tools'),
       superagentTurnsWriter: this.writes.system('superagent.turns'),
       superagentBridgeWriter: this.writes.system('superagent.bridge'),
@@ -5225,7 +5506,7 @@ export class SessionRegistry {
           await createEffectInUnit(writes.system('effects.system'), {
             ...effect,
             createdBy: null,
-            actor: attributionOf(systemPrincipal(effect.job)).actor,
+            actor: attributionOf(systemPrincipal(this.store.workspaceId, effect.job)).actor,
           }),
         createInUnit: async (writer, effect) => await createEffectInUnit(writer, effect),
       },
@@ -5343,6 +5624,8 @@ export class SessionRegistry {
     })
     // A running session's model or effort changes through its driver (POD-6416).
     registerSessionConfigureEffect({ modules: () => this.modules })
+    // Compacting a running session's context through its driver (POD-7657).
+    registerSessionCompactEffect({ modules: () => this.modules })
     // An agent's approval request is an effect record with a human gate (POD-6674).
     effectExecutors.register(approvals.executor())
     // Answering an agent's question, every way Podium answers (POD-6415).
@@ -5450,8 +5733,9 @@ export class SessionRegistry {
       // against the TARGET session's issue exactly like an issue write
       // (RELAY_ALLOWED lists the exposed procedures).
       dispatch: makeAgentRelayDispatch({
+        workspaceId: this.store.workspaceId,
         approvals,
-        featureStates: () => getFeatureStates(currentSettings),
+        featureStates: async () => getFeatureStates(await this.store.settings.getSettings()),
         featureEnabled,
         issueCommands,
         issues,
@@ -5467,8 +5751,8 @@ export class SessionRegistry {
         workflowCallerForCapability,
         workflows,
       }),
-      capabilityForSession: (sessionId, machineId) =>
-        sessionsSvc.capabilityForSession(sessionId, machineId),
+      capabilityForSession: (sessionId, machineId, bound) =>
+        sessionsSvc.capabilityForSession(sessionId, machineId, bound),
       toMachine: (machineId, msg) => machines.toMachine(machineId, msg),
       // Self-stop kill only after agentRelayResult is on the wire.
       // POD-3989: graceful lifecycle(stop) first, kill frame as escalation.
@@ -5496,7 +5780,7 @@ export class SessionRegistry {
     // dead -- an unawaited rejection cannot be caught by the try that started it.
     this.steward = new StewardService({
       writer: this.writes.system('steward'),
-      principal: systemPrincipal('steward'),
+      principal: systemPrincipal(this.store.workspaceId, 'steward'),
       store: this.store.events,
       facts: this.store.notificationFacts,
       messages: this.store.messages,
@@ -5566,33 +5850,36 @@ export class SessionRegistry {
       if (reset !== true) await sessionsSvc.inbox.onTranscriptDelta(sessionId, items)
       await messagesSvc.onTranscriptDelta(sessionId, items)
     })
-    this.messageSweep = setInterval(() => {
-      if (!backgroundDisabled)
-        void messagesSvc.sweep().catch((err: unknown) => {
-          log.warn('message delivery sweep failed', { err })
-        })
-    }, DELIVERY_RETRY_BACKSTOP_MS)
-    this.messageSweep.unref?.()
+    this.messageSweep = backgroundDisabled
+      ? undefined
+      : setInterval(() => {
+          void messagesSvc.sweep().catch((err: unknown) => {
+            log.warn('message delivery sweep failed', { err })
+          })
+        }, DELIVERY_RETRY_BACKSTOP_MS)
+    this.messageSweep?.unref?.()
     // The credential expiry sweep (§7): a notice two weeks before, attention at expiry.
     const sweepCredentialExpiry = () => {
-      if (!backgroundDisabled)
-        this.startBackground('credential expiry sweep failed', () =>
-          this.modules.credentialHealth.checkExpiry(),
-        )
+      this.startBackground('credential expiry sweep failed', () =>
+        this.modules.credentialHealth.checkExpiry(),
+      )
     }
-    this.credentialExpirySweep = setInterval(sweepCredentialExpiry, CREDENTIAL_EXPIRY_SWEEP_MS)
-    this.credentialExpirySweep.unref?.()
+    this.credentialExpirySweep = backgroundDisabled
+      ? undefined
+      : setInterval(sweepCredentialExpiry, CREDENTIAL_EXPIRY_SWEEP_MS)
+    this.credentialExpirySweep?.unref?.()
     // The PTY queue's backstop (POD-1703). Faster than the ledger sweep because
     // it is cheap — `drain` is single-flight and returns immediately on a
     // session with an empty queue or one already draining — and because what it
     // heals is a person waiting on a message that has already been accepted.
-    this.queuedInputSweep = setInterval(() => {
-      if (!backgroundDisabled)
-        void sessionsSvc.inbox.sweepQueuedInputs().catch((err: unknown) => {
-          log.warn('queued input sweep failed', { err })
-        })
-    }, QUEUED_INPUT_SWEEP_MS)
-    this.queuedInputSweep.unref?.()
+    this.queuedInputSweep = backgroundDisabled
+      ? undefined
+      : setInterval(() => {
+          void sessionsSvc.inbox.sweepQueuedInputs().catch((err: unknown) => {
+            log.warn('queued input sweep failed', { err })
+          })
+        }, QUEUED_INPUT_SWEEP_MS)
+    this.queuedInputSweep?.unref?.()
     // The workspace's file jobs (POD-6963 design 2.9). Hourly, and once at
     // boot: composer uploads nobody sent within a day (POD-2148) and CLI
     // transfers interrupted a day ago, each a query over its table plus
@@ -5631,8 +5918,10 @@ export class SessionRegistry {
       }
     }
     sweepFiles()
-    this.pendingUploadSweep = setInterval(sweepFiles, PENDING_UPLOAD_SWEEP_MS)
-    this.pendingUploadSweep.unref?.()
+    this.pendingUploadSweep = backgroundDisabled
+      ? undefined
+      : setInterval(sweepFiles, PENDING_UPLOAD_SWEEP_MS)
+    this.pendingUploadSweep?.unref?.()
     // Event-log retention + issue auto-archive timers RETIRED [POD-925]: both
     // jobs now run on the fenced janitor surface (parity-proven in unit tests).
     // Classes remain for tests / manual pruneNow; start() is no longer called.
@@ -5642,7 +5931,10 @@ export class SessionRegistry {
         perf.record('phase', 'eventLogPrune.maxSlice', metrics.maxUninterruptedSliceMs, DEPLOYMENT)
       },
     })
-    this.issueAutoArchive = new IssueAutoArchive(issues.attention)
+    this.issueAutoArchive = new IssueAutoArchive(
+      issues.attention,
+      systemPrincipal(this.store.workspaceId, 'expiry'),
+    )
     // STARTED, unlike the two retired timers around it: the watch refreshes only
     // the ephemeral in-memory git-state cache, so there is no durable write for
     // the janitor's fence to protect — see IssueGitWatch.
@@ -5682,7 +5974,7 @@ export class SessionRegistry {
                   (await this.store.sessions.getSession(sessionId))?.ownerUserId,
                 machines: this.modules.machines,
               },
-              userCommandPrincipal(user, role),
+              userCommandPrincipal(this.store.workspaceId, user, role),
             ),
             userId: user,
           })
@@ -5739,6 +6031,42 @@ export class SessionRegistry {
       this.store.users.onAccessChange((change) => {
         this.clientGateway.applyAccessChange(change)
       }),
+      // A member removed, disabled or enabled again, by any path (the People
+      // page, the control plane, single sign-on), POD-7594: a removal removes
+      // their credentials everywhere; a removal or disable stops every session
+      // they own (at once, or at the end of its turn) and judges the sessions
+      // on keys whose grant could hang on them; a re-enable lifts the stops a
+      // disable left waiting. Never throws.
+      this.store.users.onAccessChange((change) => {
+        if (change.reason === 'role') return
+        const { memberId, reason } = change
+        // At the root: this listener runs as the commit's own application, and
+        // work it leaves running must not inherit that finished transaction's
+        // scope (as the bus dispatches its listeners).
+        void runAtRoot(async () => {
+          if (reason === 'enabled') {
+            await credentialHealth.afterMemberReturned(memberId)
+            return
+          }
+          // Started first, not awaited: it holds every affected session before
+          // its first await (final review N2), so nothing waits on the removal
+          // below to stop taking input.
+          const leaving = credentialHealth.afterMemberLeft(memberId, reason)
+          // Removed: their credentials go everywhere, on every removal path
+          // (security review F2); their shares already went with the removal.
+          if (reason === 'removed') {
+            try {
+              await credentialHealth.removeMemberCredentials(memberId)
+            } catch (err) {
+              log.warn('could not remove the credentials of a removed member', {
+                memberId,
+                err,
+              })
+            }
+          }
+          await leaving
+        })
+      }),
     ]
     this.unsubscribeAccessChanges = () => {
       for (const unsubscribe of accessChangeSubscriptions) unsubscribe()
@@ -5754,7 +6082,7 @@ export class SessionRegistry {
         headless,
         approvals,
         agentRelay: {
-          run: (machineId, msg) => void agentRelayGate.run(machineId, msg),
+          run: (machineId, msg, bound) => void agentRelayGate.run(machineId, msg, bound),
         },
         // FLEET DAEMON LOG CAPTURE (POD-3156). The machine comes from the mux's
         // authenticated principal, never from the frame — which carries no
@@ -5902,6 +6230,8 @@ export class SessionRegistry {
     this.steward.dispose()
     this.configChangedBridge()
     await this.modules.sessions.dispose()
+    // POD-7585: last, once nothing else commits: the next start has no tail to replay.
+    await this.ledger.authority.flushAccessMoves()
   }
 
   /** Fenced janitor entry: one bounded steward poll with

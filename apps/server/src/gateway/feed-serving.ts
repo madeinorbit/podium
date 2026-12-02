@@ -27,7 +27,7 @@ import type {
   ScopedDelivery,
   ServerFrame,
 } from '@podium/sync'
-import { extendBatch, FeedPublisher } from '@podium/sync'
+import { extendBatch, FeedPublisher, humanOf } from '@podium/sync'
 import { perfPrincipal } from '../modules/perf/principal'
 import { perf } from '../modules/perf/registry'
 import { createFrameFlusher, runAtRoot, withReadScope } from '../publication-scope'
@@ -57,6 +57,24 @@ const log = createLogger('server:gateway')
  * anyone thought to ask.
  */
 const MIN_RESUME_WIRE_VERSION = 2
+
+/** POD-7552 — the reason a refused resume is answered as a rescope. */
+export const ACCESS_MOVED_IN_GAP = 'access-moved-in-gap'
+
+/**
+ * POD-7585 — how long a refusal waits for the recorded-through mark to reach
+ * the head before it answers as moved: about one delivery pass, so a refusal
+ * that lands while the pass of the last commit runs is still answered from the
+ * log. Not a wait for every queued pass.
+ */
+export const ACCESS_MOVE_MARK_WAIT_MS = 250
+
+/**
+ * POD-7585 (POD-7552 review N1) — at most one warning per this many ms for the
+ * refusals answered as moved because the recorded-through mark trailed the
+ * head. Each such answer is counted ({@link FeedServing.accessMovesTrailingAnswers}).
+ */
+export const ACCESS_MOVES_TRAILING_LOG_MS = 60_000
 
 /** One admitted client, as this module needs it. */
 export interface FeedPeer extends EdgePeer {
@@ -133,6 +151,11 @@ export interface FeedServingDeps {
   readonly identity: FeedIdentityRegistry
   /** ADR 2 D5's floor, read live per frame. */
   readonly retention: FeedRetentionPort
+  /**
+   * POD-7552 — each human's last access move. Absent, a refused resume is
+   * always `feedResyncRequired` and a reload never reports a move.
+   */
+  readonly accessMoves?: FeedAccessMovesPort
   /** The gateway's ONE routing table, shared with room presence. */
   readonly subscriptions: SubscriptionRegistry
 
@@ -141,7 +164,21 @@ export interface FeedServingDeps {
   onVisibilityChanged?(subscriberIds: readonly SubscriberId[]): void | Promise<void>
 }
 
+/** POD-7552 — the read half of the access-move log (`SyncRepository`). */
+export interface FeedAccessMovesPort {
+  /** Did the human's access move after `seq`, or did recording start after it? */
+  accessMovedAfter(human: string, seq: number): Promise<boolean>
+}
+
 export class FeedServing {
+  /**
+   * POD-7585 — refusals answered as moved because the recorded-through mark
+   * trailed the head they were read at: a delivery pass still queued, or the
+   * start-up replay not done. Telemetry and tests.
+   */
+  accessMovesTrailingAnswers = 0
+  private trailingLoggedAt = Number.NEGATIVE_INFINITY
+  private trailingSinceLog = 0
   private readonly publisher: FeedPublisher
   private readonly edge: WireFeedEdge
   private readonly peers = new Map<string, FeedPeer>()
@@ -344,15 +381,79 @@ export class FeedServing {
   ): Promise<void> {
     // Capture the resume decision and install publication position in one read scope.
     return withReadScope(async () => {
-      if (resumeFrom !== undefined && (await this.canResume(peer, resumeFrom))) {
+      const refusal =
+        resumeFrom === undefined ? undefined : await this.resumeRefusal(peer, resumeFrom)
+      if (resumeFrom !== undefined && refusal === undefined) {
         await this.serveResume(peer, principal, routingPrincipal, resumeFrom)
         return
       }
       await this.deps.identity.resolve()
       if (this.abandoned(peer)) return
       const cursor = { ...this.deps.identity.current(), seq: await this.deps.authority.cursor() }
-      await this.serveResume(peer, principal, routingPrincipal, cursor, resumeFrom !== undefined)
+      // POD-7552: the rows that would show an access move in the gap are pruned,
+      // so the log cannot tell; the access-move log can.
+      const rescope =
+        refusal === 'compacted-or-unknown' &&
+        resumeFrom !== undefined &&
+        (await this.accessMovedAfter(principal, resumeFrom.seq, cursor.seq))
+      await this.serveResume(peer, principal, routingPrincipal, cursor, refusal, rescope)
     })
+  }
+
+  /**
+   * POD-7552 — did this principal's access move after `seq`, or can the server
+   * not tell (the cursor predates the access-move log)? A refused resume or a
+   * reload from such a cursor is a RESCOPE: the device's screens may show what
+   * the viewer can no longer see, so they must not stay on screen through the
+   * load. A principal with no human has no audience to be in (D14.3).
+   *
+   * POD-7585 — the passes that record moves run after their commits, so the
+   * log is complete only through the Authority's recorded-through mark. While
+   * that mark is below the head (`head`, the one the caller placed the device
+   * at, read here when not given), a move may be committed and not yet
+   * recorded, or lost with a process that exited. The refusal waits at most
+   * {@link ACCESS_MOVE_MARK_WAIT_MS} for the mark, then cannot tell, and
+   * answers as moved.
+   */
+  async accessMovedAfter(principal: Principal, seq: number, head?: number): Promise<boolean> {
+    const port = this.deps.accessMoves
+    const human = humanOf(principal)
+    if (port === undefined || human === null) return false
+    try {
+      const authority = this.deps.authority
+      const at = head ?? (await authority.cursor())
+      // Fail closed: an Authority that cannot say how far its moves are
+      // recorded is one whose log cannot be trusted complete.
+      const through =
+        authority.whenAccessMovesRecordedThrough === undefined
+          ? null
+          : await authority.whenAccessMovesRecordedThrough(at, ACCESS_MOVE_MARK_WAIT_MS)
+      if (through === null || through < at) {
+        this.answeredTrailing(seq, through, at)
+        return true
+      }
+      return await port.accessMovedAfter(String(human), seq)
+    } catch (error) {
+      // Fail toward the rescope: a lost answer must not keep revoked screens.
+      log.warn('reading the access-move log failed; answering as moved', { seq, error })
+      return true
+    }
+  }
+
+  /** Count every trailing answer; warn at most once per {@link ACCESS_MOVES_TRAILING_LOG_MS}. */
+  private answeredTrailing(seq: number, through: number | null, head: number): void {
+    this.accessMovesTrailingAnswers += 1
+    this.trailingSinceLog += 1
+    const now = performance.now()
+    if (now - this.trailingLoggedAt < ACCESS_MOVES_TRAILING_LOG_MS) return
+    log.warn('access moves not yet recorded through the head; answering refusals as moved', {
+      seq,
+      recordedThrough: through,
+      head,
+      answers: this.trailingSinceLog,
+    })
+    this.trailingLoggedAt = now
+    this.trailingSinceLog = 0
   }
 
   /**
@@ -363,25 +464,32 @@ export class FeedServing {
    * serve is a gap the replica would discover one frame later, having already
    * been told it was resumed.
    */
-  private async canResume(peer: FeedPeer, cursor: FeedCursorField): Promise<boolean> {
-    if (peer.wireVersion < MIN_RESUME_WIRE_VERSION) return false
+  private async resumeRefusal(
+    peer: FeedPeer,
+    cursor: FeedCursorField,
+  ): Promise<string | undefined> {
+    if (peer.wireVersion < MIN_RESUME_WIRE_VERSION) return 'cursor-rejected'
     // IDENTITY FIRST (ADR 2 D1). A seq from another feed, or one presented against
     // an epoch this server has rolled past, is not a smaller number — it is a
     // position in a sequence that no longer exists.
     await this.deps.identity.resolve()
     const identity = this.deps.identity.current()
-    if (cursor.feedId !== identity.feedId || cursor.epoch !== identity.epoch) return false
+    if (cursor.feedId !== identity.feedId || cursor.epoch !== identity.epoch)
+      return 'feed-identity-mismatch'
     // A cursor from the FUTURE is not resumable either: the replica claims to hold
     // rows this authority has not written, which on a restored/reset database is
     // exactly what happens.
-    if (cursor.seq > (await this.deps.authority.cursor())) return false
+    if (cursor.seq > (await this.deps.authority.cursor())) return 'future-cursor'
     // RETENTION, in `change-log.ts`'s exact spelling: the log can serve a cursor
     // iff every change in `(cursor, max]` is retained, i.e. iff
     // `cursor + 1 >= minAvailableSeq`. ADR 2 D7 rung 2's shorthand
     // (`cursor < minAvailableSeq`) is the same rule off by one and costs a
     // needless world at exactly `cursor === min - 1`; both are safe, and the
-    // exact form is free.
-    return cursor.seq + 1 >= ((await this.deps.retention.minAvailableSeq()) ?? 0)
+    // exact form is free. The floor is total (POD-7593): a fully pruned log reads
+    // `head + 1`, so only a cursor at the head resumes.
+    return cursor.seq + 1 >= (await this.deps.retention.minAvailableSeq())
+      ? undefined
+      : 'compacted-or-unknown'
   }
 
   /**
@@ -407,7 +515,8 @@ export class FeedServing {
     principal: Principal,
     routingPrincipal: Principal,
     cursor: FeedCursorField,
-    resyncRequired = false,
+    resyncReason?: string,
+    rescope = false,
   ): Promise<void> {
     const t0 = performance.now()
     const perfKey = perfPrincipal(this.deps.workspaceId, principal)
@@ -422,15 +531,24 @@ export class FeedServing {
     }
     this.edge.publishTo(
       peer,
-      resyncRequired
-        ? {
-            type: 'feedResyncRequired',
-            feedId: identity.feedId,
-            epoch: identity.epoch,
-            cause: 'authority-shed-load',
-            reason: 'cursor-rejected',
-          }
-        : resume,
+      resyncReason === undefined
+        ? resume
+        : rescope
+          ? {
+              type: 'feedRescope',
+              feedId: identity.feedId,
+              epoch: identity.epoch,
+              seq: cursor.seq,
+              cause: 'rights-changed',
+              reason: ACCESS_MOVED_IN_GAP,
+            }
+          : {
+              type: 'feedResyncRequired',
+              feedId: identity.feedId,
+              epoch: identity.epoch,
+              cause: 'authority-shed-load',
+              reason: resyncReason,
+            },
     )
     this.servedVersion.set(peer.id, peer.wireVersion)
     this.connections.set(peer.id, this.publisher.connect(peer.id, cursor.seq, principal))
@@ -750,11 +868,12 @@ export class FeedServing {
     return this.deps.identity.current()
   }
 
-  /** ADR 2 D5's retention floor, read live. 0 means nothing has been pruned —
-   *  the same value and the same source every published frame carries, so a
-   *  catch-up reply cannot advertise a different floor than a delta. */
+  /** ADR 2 D5's retention floor, read live: the lowest seq the log can still
+   *  deliver, `head + 1` once it is fully pruned (POD-7593). The same value and
+   *  the same source every published frame carries, so a catch-up reply cannot
+   *  advertise a different floor than a delta. */
   async retentionFloor(): Promise<number> {
-    return (await this.deps.retention.minAvailableSeq()) ?? 0
+    return await this.deps.retention.minAvailableSeq()
   }
 
   /** Connections the publisher is framing for. Telemetry and tests. */

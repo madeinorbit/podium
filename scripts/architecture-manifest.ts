@@ -522,6 +522,14 @@ export const MANIFEST: Readonly<Record<string, WorkspaceTags>> = {
     features: ['blob-store'],
     deps: ['packages/model'],
   },
+  // Short-lived signed grants for the live channel (POD-7311, POD-6954 design 4.5):
+  // Core signs, the room and the daemon verify with a public key ring. No database.
+  'packages/live-grants': {
+    layer: 1,
+    platform: 'node-only',
+    features: ['live-grants'],
+    deps: ['packages/model'],
+  },
   // The PTY kernel split out of agent-bridge (POD-396, ADR 8 D4): backends,
   // the durable host (the vendored Rust podium-host; the abduco attach client for
   // sessions older releases started), byte framing, OSC scan,
@@ -642,6 +650,8 @@ export const MANIFEST: Readonly<Record<string, WorkspaceTags>> = {
       'packages/model',
       'packages/mobx-helpers',
       'packages/protocol',
+      // POD-7454: the side-state guard's collections and read hook (`@podium/sync/side-state`).
+      'packages/sync',
       // POD-5615: pool feed diagnostics report through the logger barrel.
       'packages/logger',
     ],
@@ -814,6 +824,8 @@ export const BROWSER_ENTRYPOINTS: ReadonlyMap<string, string> = new Map([
   ['@podium/sync/replica', 'packages/sync/src/replica/index.ts'],
   ['@podium/sync/outbox', 'packages/sync/src/outbox/index.ts'],
   ['@podium/sync/span', 'packages/sync/src/span.ts'],
+  // The side-state guard's collections and hook (POD-7454): no imports at all.
+  ['@podium/sync/side-state', 'packages/sync/src/replica/side-state.ts'],
   ['@podium/sync/adapters/indexeddb', 'packages/sync/src/adapters/indexeddb/index.ts'],
   ['@podium/sync/adapters/mobile-sqlite', 'packages/sync/src/adapters/mobile-sqlite/index.ts'],
 ])

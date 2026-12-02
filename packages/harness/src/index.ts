@@ -65,6 +65,13 @@ export * from './adapters/grok/state-causal.js'
 export * from './adapters/grok/state-locate.js'
 export * from './adapters/grok/state-provider.js'
 export { opencodeAuthPath } from './adapters/opencode/auth.js'
+export {
+  opencodeHomeConfig,
+  opencodeHomeSharing,
+  opencodePodiumHomeFill,
+  parseJsonc,
+  prepareOpencodeHomeLaunch,
+} from './adapters/opencode/home.js'
 export * from './adapters/opencode/state.js'
 export { opencodePromptTextMatches } from './adapters/opencode/transcript.js'
 export { piHomeSharing, piPodiumHomeFill } from './adapters/pi/home.js'

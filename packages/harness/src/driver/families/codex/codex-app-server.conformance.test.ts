@@ -80,7 +80,10 @@ interface WorldOptions {
   hostsClientTerminals?: boolean | 'spectators-only'
 }
 
-function makeWorld(options: WorldOptions = {}): { target: ConformanceTarget } {
+function makeWorld(options: WorldOptions = {}): {
+  target: ConformanceTarget
+  serverFor(sessionId: SessionId): FakeAppServer
+} {
   const hostsClientTerminals = options.hostsClientTerminals ?? true
   let runtime: CodexRuntime | undefined
   let seq = 0
@@ -451,6 +454,7 @@ function makeWorld(options: WorldOptions = {}): { target: ConformanceTarget } {
   }
 
   return {
+    serverFor,
     target: {
       name: 'codex-app-server',
       family: 'server',
@@ -666,4 +670,24 @@ runConformance(target.createDriver, {
    * weakness the family does not permit and by exhibiting one it did not claim.
    */
   exemptions: CODEX_SERVER_PERMITTED_FAILURES,
+})
+
+describe('Codex compaction on request (POD-7657)', () => {
+  it('asks the app-server to compact the thread, and refuses while a turn runs', async () => {
+    const world = makeWorld()
+    const { driver, control } = world.target.createDriver()
+    try {
+      const handle = await driver.create(world.target.spec())
+      expect(handle.compact).toBeDefined()
+      await handle.send({ text: 'hello' }, { origin: 'human', delivery: 'when-ready' })
+      expect(await handle.compact?.()).toEqual({ reason: 'busy' })
+      await control.completeTurn(handle.binding.sessionId)
+      expect(await handle.compact?.()).toEqual({ ok: true })
+      expect(world.serverFor(handle.binding.sessionId).compactions).toEqual([
+        handle.binding.resume?.value,
+      ])
+    } finally {
+      world.target.reset()
+    }
+  })
 })

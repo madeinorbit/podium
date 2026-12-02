@@ -200,12 +200,31 @@ describe('adapter roots', () => {
       },
     },
     {
-      // Cursor has no selector: Podium has only ever read <home>/.cursor.
       kind: 'cursor',
-      defaults: { state: `${HOME}/.cursor`, transcripts: `${HOME}/.cursor/projects` },
+      defaults: {
+        state: `${HOME}/.cursor`,
+        transcripts: `${HOME}/.cursor/projects`,
+        config: `${HOME}/.cursor`,
+        credentials:
+          process.platform === 'darwin'
+            ? `${HOME}/.cursor`
+            : process.platform === 'win32'
+              ? `${HOME}/AppData/Roaming/Cursor`
+              : `${HOME}/.config/cursor`,
+      },
       selected: {
         env: { CURSOR_CONFIG_DIR: '/state/cursor', XDG_CONFIG_HOME: '/xdg/config' },
-        roots: { state: `${HOME}/.cursor`, transcripts: `${HOME}/.cursor/projects` },
+        roots: {
+          state: `${HOME}/.cursor`,
+          transcripts: `${HOME}/.cursor/projects`,
+          config: '/state/cursor',
+          credentials:
+            process.platform === 'darwin'
+              ? `${HOME}/.cursor`
+              : process.platform === 'win32'
+                ? `${HOME}/AppData/Roaming/Cursor`
+                : '/xdg/config/cursor',
+        },
       },
     },
   ]
@@ -273,6 +292,8 @@ describe('operator selectors and a named account (POD-6604)', () => {
     XDG_STATE_HOME: '/Users/operator/xdg-state',
     XDG_CACHE_HOME: '/Users/operator/xdg-cache',
     XDG_RUNTIME_DIR: '/run/user/501',
+    CURSOR_CONFIG_DIR: '/Users/operator/cursor-config',
+    APPDATA: '/Users/operator/roaming',
   }
   const CLAUDE: ResolvedHarnessExecutable = {
     kind: 'claude-code',
@@ -286,7 +307,13 @@ describe('operator selectors and a named account (POD-6604)', () => {
     version: '1.18.32',
     generation: 7,
   }
-  const inventory = snapshot([CLAUDE, OPENCODE], OPERATOR_ENV)
+  const CURSOR: ResolvedHarnessExecutable = {
+    kind: 'cursor',
+    path: '/opt/bin/cursor-agent',
+    version: '2026.07.23-e383d2b',
+    generation: 7,
+  }
+  const inventory = snapshot([CLAUDE, OPENCODE, CURSOR], OPERATOR_ENV)
   const CLAUDE_SELECTORS = ['CLAUDE_CONFIG_DIR', 'CLAUDE_SECURESTORAGE_CONFIG_DIR']
   const XDG_SELECTORS = ['XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME']
 
@@ -322,6 +349,25 @@ describe('operator selectors and a named account (POD-6604)', () => {
     }
     // Not a folder selector: the session bus and runtime dir stay the machine's.
     expect(child.env.XDG_RUNTIME_DIR).toBe('/run/user/501')
+  })
+
+  it('cursor: a named account drops the operator config and auth selectors from reads and children', () => {
+    const context = harnessContext(inventory, 'cursor', HOME)
+    const child = harnessChildEnv(context, {})
+    for (const key of ['CURSOR_CONFIG_DIR', 'XDG_CONFIG_HOME', 'APPDATA']) {
+      expect(context.env).not.toHaveProperty(key)
+      expect(child.env).not.toHaveProperty(key)
+      expect(child.strip).toContain(key)
+    }
+    expect(context.roots.config).toBe(join(HOME, '.cursor'))
+    expect(context.roots.credentials).toContain(HOME)
+    expect(child.env.HOME).toBe(HOME)
+
+    const own = harnessContext(inventory, 'cursor', OPERATOR)
+    expect(own.env.CURSOR_CONFIG_DIR).toBe(OPERATOR_ENV.CURSOR_CONFIG_DIR)
+    expect(own.env.XDG_CONFIG_HOME).toBe(OPERATOR_ENV.XDG_CONFIG_HOME)
+    expect(own.roots.config).toBe(OPERATOR_ENV.CURSOR_CONFIG_DIR)
+    expect(harnessChildEnv(own, {}).env.XDG_CONFIG_HOME).toBe(OPERATOR_ENV.XDG_CONFIG_HOME)
   })
 
   it('the keychain coordinate of a named Claude account is the unscoped one under its home', () => {

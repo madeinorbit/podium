@@ -10,7 +10,7 @@ import {
   withHomeScope,
 } from './harness-context.js'
 import type { ResolvedHarnessExecutable } from './inventory/build-inventory.js'
-import { harnessHomeVariable } from './registry.js'
+import { harnessHasPodiumHome, harnessHomeEnv, harnessHomeVariable } from './registry.js'
 
 const MACHINE_HOME = '/home/operator'
 const HOME_A = '/state/homes/cred_a/codex'
@@ -56,11 +56,70 @@ describe('harnessHomeVariable', () => {
   })
 })
 
+describe('an OpenCode Podium home (POD-7511)', () => {
+  const HOME = '/state/homes/podium/opencode'
+  const XDG = {
+    XDG_CONFIG_HOME: `${HOME}/config`,
+    XDG_DATA_HOME: `${HOME}/data`,
+    XDG_STATE_HOME: `${HOME}/state`,
+    XDG_CACHE_HOME: `${HOME}/cache`,
+  }
+
+  it('is the four XDG folder variables inside the home; Cursor still has none', () => {
+    expect(harnessHasPodiumHome('opencode')).toBe(true)
+    expect(harnessHasPodiumHome('cursor')).toBe(false)
+    expect(harnessHomeEnv('opencode', HOME)).toEqual(XDG)
+  })
+
+  it('carries the person’s own folders for the agent’s commands', () => {
+    const env = harnessHomeEnv('opencode', HOME, {
+      home: MACHINE_HOME,
+      env: { XDG_CONFIG_HOME: '/home/operator/dotfiles' },
+    })
+    expect(env).toMatchObject({
+      ...XDG,
+      PODIUM_PERSON_XDG_CONFIG_HOME: '/home/operator/dotfiles',
+      PODIUM_PERSON_XDG_DATA_HOME: join(MACHINE_HOME, '.local', 'share'),
+      PODIUM_PERSON_XDG_STATE_HOME: join(MACHINE_HOME, '.local', 'state'),
+      PODIUM_PERSON_XDG_CACHE_HOME: join(MACHINE_HOME, '.cache'),
+    })
+  })
+
+  it('moves the context’s roots and child, and lets a launch keep its own state folder', () => {
+    const opencodeSnapshot: HarnessExecutableSnapshot = {
+      ...snapshot({ PATH: '/usr/bin', HOME: MACHINE_HOME }),
+      executables: new Map([
+        [
+          'opencode',
+          { kind: 'opencode', path: '/usr/bin/opencode', version: '1.19.6', generation: 3 },
+        ],
+      ]),
+    }
+    const base = harnessContext(opencodeSnapshot, 'opencode', MACHINE_HOME)
+    const context = withHarnessHome(base, { id: 'podium:opencode', dir: HOME })
+    expect(context.roots.state).toBe(`${HOME}/data/opencode`)
+    expect(context.roots.config).toBe(`${HOME}/config/opencode`)
+    const child = harnessChildEnv(context, {
+      sessionEnv: { XDG_DATA_HOME: '/elsewhere' },
+      wiringEnv: { XDG_STATE_HOME: '/run/session/opencode-state' },
+    }).env
+    expect(child.XDG_DATA_HOME).toBe(XDG.XDG_DATA_HOME)
+    expect(child.XDG_CONFIG_HOME).toBe(XDG.XDG_CONFIG_HOME)
+    expect(child.XDG_STATE_HOME).toBe('/run/session/opencode-state')
+    expect(child.PODIUM_PERSON_XDG_CONFIG_HOME).toBe(join(MACHINE_HOME, '.config'))
+    expect(harnessChildEnv(context, {}).env.XDG_STATE_HOME).toBe(XDG.XDG_STATE_HOME)
+  })
+})
+
 describe('a context in a home', () => {
   it('points Codex at the home in its env, its roots and its child env, and keeps HOME', () => {
     const base = harnessContext(snapshot(MACHINE_ENV), 'codex', MACHINE_HOME)
     const context = withHarnessHome(base, { id: 'cred_a:codex', dir: HOME_A })
-    expect(context.harnessHome).toEqual({ id: 'cred_a:codex', dir: HOME_A, variable: 'CODEX_HOME' })
+    expect(context.harnessHome).toEqual({
+      id: 'cred_a:codex',
+      dir: HOME_A,
+      env: { CODEX_HOME: HOME_A },
+    })
     expect(context.env.CODEX_HOME).toBe(HOME_A)
     expect(context.roots.state).toBe(HOME_A)
     expect(context.home).toBe(MACHINE_HOME)
@@ -108,8 +167,8 @@ describe('a context in a home', () => {
   })
 
   it('refuses a home for a harness that keeps no login in a movable directory', () => {
-    const opencode = harnessAccount('opencode', MACHINE_HOME, MACHINE_ENV)
-    expect(() => withHomeScope('opencode', opencode, '/x')).toThrow(/opencode/)
+    const cursor = harnessAccount('cursor', MACHINE_HOME, MACHINE_ENV)
+    expect(() => withHomeScope('cursor', cursor, '/x')).toThrow(/cursor/)
   })
 
   it('moves an account scope (quota, transcripts) into the home the same way', () => {
