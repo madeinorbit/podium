@@ -61,8 +61,8 @@ export interface BunDriverOptions {
 /**
  * A WRITER CONNECTION OF A FILE THAT MAY HAVE ANOTHER WRITER (POD-7704).
  *
- * The server and a second writer (a second server process, or a worker thread with its own
- * connection: the background worker, POD-7291) each hold a connection to the same WAL file
+ * The server and a second writer (a second server process with its own connection: the
+ * background worker, POD-7291) each hold a connection to the same WAL file
  * and take its one write lock in turn with `BEGIN IMMEDIATE`. The lock decides who writes.
  * Three things change for such a connection:
  *

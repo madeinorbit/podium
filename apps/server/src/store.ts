@@ -339,8 +339,8 @@ export type StoreDatabaseOptions = SnapshotVerifierDeps & {
   wakeUp?: StoreWakeUpOptions
   /**
    * SQLITE FILE ONLY (POD-7704): open this database as a SECOND WRITER of a file a server's
-   * store booted and serves: from a second server process, or a worker thread with its own
-   * connection (the background worker, POD-7291). Nothing of the file's boot runs (see
+   * store booted and serves: from a second server process with its own connection (the
+   * background worker, POD-7291). Nothing of the file's boot runs (see
    * `openSqliteSecondWriterLifecycle`); its writes take turns with the server's for the
    * file's lock, and its wake-ups connect to the server's local socket.
    */
@@ -553,7 +553,7 @@ export class StoreDatabase {
     this.queries = lifecycle.executor.queries
     // THE WAKE-UP TRANSPORT IS CHOSEN HERE, BY ENGINE (POD-7292, design 4.2; POD-7704).
     // Postgres may be many processes, so LISTEN/NOTIFY. A SQLite file may have more than
-    // one writer too (a second process, a worker thread), so a local socket that behaves
+    // one writer too (a second server process), so a local socket that behaves
     // like LISTEN/NOTIFY: the booting store serves it, a second writer connects to it. Only
     // an in-memory store, which no second connection can open, keeps an in-process event.
     // The poll under each reads every subscribed workspace's feed head in one statement.

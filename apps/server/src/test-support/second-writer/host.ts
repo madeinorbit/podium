@@ -8,8 +8,7 @@
  * sequence), and connects to the server's local wake-up socket. It runs no job and has no
  * restart policy; the real host is POD-7291's.
  *
- * Two shapes share it: a second process (`process-entry.ts`) and a worker thread of the
- * server's process (`thread-entry.ts`). Each passes the commands it receives to
+ * It runs as a second process (`process-entry.ts`), which passes the commands it receives to
  * {@link SecondWriterHost.handle} and sends back what it returns.
  */
 

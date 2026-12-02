@@ -1,9 +1,9 @@
 /**
- * A SECOND WRITER ON ONE SQLITE FILE, IN BOTH SHAPES (POD-7704).
+ * A SECOND WRITER ON ONE SQLITE FILE: A SECOND SERVER PROCESS (POD-7704).
  *
  * The server's store is this test's (it boots the file and serves its wake-up socket); the
- * second writer is a second PROCESS or a worker THREAD of this process with its own connection
- * (`test-support/second-writer`). Each case runs for both shapes:
+ * second writer is a second PROCESS with its own connection (`test-support/second-writer`),
+ * as the background worker will be on self-hosted. The cases:
  *
  *  1. both write at once, repeatedly: the workspace's feed stays gap-free, each commit's rows
  *     hold a contiguous run of sequence numbers in the writer's own order, every write is in
@@ -21,7 +21,7 @@
  * The numbers each case measures are printed (`[second-writer]` lines) for the report.
  */
 
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,11 +29,7 @@ import { asMachineId, asSessionId, type WorkspaceId } from '@podium/model'
 import { openDatabase, type SqlDatabase } from '@podium/runtime/sqlite'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { SessionStore, StoreDatabase } from '../store'
-import {
-  type SecondWriter,
-  type SecondWriterShape,
-  startSecondWriter,
-} from '../test-support/second-writer/client'
+import { type SecondWriter, startSecondWriter } from '../test-support/second-writer/client'
 import {
   ledgerOver,
   type SecondWriterWrite,
@@ -78,12 +74,12 @@ async function openServer(path: string, vaultKeyFile: string): Promise<SessionSt
   )
 }
 
-async function fixture(shape: SecondWriterShape): Promise<Fixture> {
+async function fixture(): Promise<Fixture> {
   const dir = join(root, `db-${++databases}`)
   const path = join(dir, 'podium.db')
   const vaultKeyFile = join(dir, 'vault.key')
   const server = await openServer(path, vaultKeyFile)
-  const writer = await startSecondWriter(shape, {
+  const writer = await startSecondWriter({
     databasePath: path,
     workspaceId: WORKSPACE,
     vaultKeyFile,
@@ -206,11 +202,8 @@ const percentile = (values: number[], p: number) => {
   return sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))] ?? 0
 }
 
-describe.each(['process', 'thread'] as const)('second writer as a %s', (shape) => {
+describe('a second server process on the file', () => {
   let current: Fixture | undefined
-  beforeAll(() => {
-    report(`shape ${shape}`)
-  })
   afterEach(async () => {
     const open = current
     current = undefined
@@ -220,7 +213,7 @@ describe.each(['process', 'thread'] as const)('second writer as a %s', (shape) =
   })
 
   test('1: both write at once; the feed is gap-free and every write is logged once', async () => {
-    current = await fixture(shape)
+    current = await fixture()
     const { server, writer, path } = current
     const { ledger, scope } = ledgerOver(server, 'second-writer.server')
     const rounds = 3
@@ -246,14 +239,14 @@ describe.each(['process', 'thread'] as const)('second writer as a %s', (shape) =
       expectWrittenOnce(path, serverPrefix, 1_000, 5)
       expectGapFree(path)
       report(
-        `${shape} round ${round}: writer ${fromWriter.commits} commits in ${fromWriter.totalMs.toFixed(0)} ms, ` +
+        `round ${round}: writer ${fromWriter.commits} commits in ${fromWriter.totalMs.toFixed(0)} ms, ` +
           `server ${fromServer.commits} commits, longest server commit ${fromServer.longestCommitMs.toFixed(1)} ms`,
       )
     }
   }, 180_000)
 
   test('2: a commit of either wakes the other; the poll heals a dropped notice; a restart reconnects', async () => {
-    current = await fixture(shape)
+    current = await fixture()
     const { server, writer, path, vaultKeyFile } = current
     const { ledger, scope } = ledgerOver(server, 'second-writer.server')
     const watched = await writer.watchWakeUps()
@@ -292,7 +285,7 @@ describe.each(['process', 'thread'] as const)('second writer as a %s', (shape) =
       toServer.push(Math.max(0, woken.last() - answered))
     }
     report(
-      `${shape} notice latency server→writer p50 ${percentile(toWriter, 50).toFixed(1)} ms max ${Math.max(...toWriter).toFixed(1)} ms; ` +
+      `notice latency server→writer p50 ${percentile(toWriter, 50).toFixed(1)} ms max ${Math.max(...toWriter).toFixed(1)} ms; ` +
         `writer→server (after the IPC answer) p50 ${percentile(toServer, 50).toFixed(1)} ms max ${Math.max(...toServer).toFixed(1)} ms`,
     )
     expect(Math.max(...toWriter)).toBeLessThan(NOTICE_LATENCY_BOUND_MS)
@@ -315,7 +308,7 @@ describe.each(['process', 'thread'] as const)('second writer as a %s', (shape) =
     const written = performance.now()
     await woken.reach(before + 1, POLL_MS * 4)
     report(
-      `${shape} dropped notice healed by the poll in ${(woken.last() - written).toFixed(0)} ms (poll ${POLL_MS} ms)`,
+      `dropped notice healed by the poll in ${(woken.last() - written).toFixed(0)} ms (poll ${POLL_MS} ms)`,
     )
     expect(woken.last() - written).toBeLessThan(POLL_MS * 2 + 100)
     hub.receive = receive
@@ -339,7 +332,7 @@ describe.each(['process', 'thread'] as const)('second writer as a %s', (shape) =
     const restarted = performance.now()
     await watched.reach(watchedBefore + 1, 10_000)
     report(
-      `${shape} writer reconnected and polled ${(performance.now() - restarted).toFixed(0)} ms after the server restarted`,
+      `writer reconnected and polled ${(performance.now() - restarted).toFixed(0)} ms after the server restarted`,
     )
     // And notices flow again.
     const again = watched.count()
@@ -355,7 +348,7 @@ describe.each(['process', 'thread'] as const)('second writer as a %s', (shape) =
   }, 120_000)
 
   test('4: 100,000 rows by the writer; the server writes and answers within bounds', async () => {
-    current = await fixture(shape)
+    current = await fixture()
     const { server, writer, path } = current
     const { ledger, scope } = ledgerOver(server, 'second-writer.server')
     const batch = 200
@@ -403,11 +396,11 @@ describe.each(['process', 'thread'] as const)('second writer as a %s', (shape) =
     await Promise.all([asking, writingOnServer])
     http.stop(true)
     report(
-      `${shape} bulk: ${rows} rows in ${bulk.commits} commits of ${batch} in ${(bulk.totalMs / 1000).toFixed(1)} s, ` +
+      `bulk: ${rows} rows in ${bulk.commits} commits of ${batch} in ${(bulk.totalMs / 1000).toFixed(1)} s, ` +
         `longest writer commit ${bulk.longestCommitMs.toFixed(1)} ms`,
     )
     report(
-      `${shape} during bulk: ${serverWrites.length} server commits p50 ${percentile(serverWrites, 50).toFixed(1)} ms ` +
+      `during bulk: ${serverWrites.length} server commits p50 ${percentile(serverWrites, 50).toFixed(1)} ms ` +
         `p99 ${percentile(serverWrites, 99).toFixed(1)} ms max ${Math.max(...serverWrites).toFixed(1)} ms; ` +
         `${requests.length} requests p50 ${percentile(requests, 50).toFixed(1)} ms p99 ${percentile(requests, 99).toFixed(1)} ms max ${Math.max(...requests).toFixed(1)} ms`,
     )
@@ -419,7 +412,7 @@ describe.each(['process', 'thread'] as const)('second writer as a %s', (shape) =
   }, 900_000)
 
   test('5: the writer killed inside an open transaction leaves the file consistent', async () => {
-    current = await fixture(shape)
+    current = await fixture()
     const { server, writer, path } = current
     const { ledger, scope } = ledgerOver(server, 'second-writer.server')
     await writer.request({
@@ -442,9 +435,7 @@ describe.each(['process', 'thread'] as const)('second writer as a %s', (shape) =
     const killed = performance.now()
     await writer.kill()
     await blocked
-    report(
-      `${shape} server write went through ${(performance.now() - killed).toFixed(0)} ms after the kill`,
-    )
+    report(`server write went through ${(performance.now() - killed).toFixed(0)} ms after the kill`)
     // The server keeps writing.
     await writeLayoutKeys(server, ledger, scope, {
       userId: 'k',
@@ -473,8 +464,8 @@ describe('6: caches that assumed one writer drop what the other writer changed',
     other = server = undefined
   })
 
-  /** The server's store and, on the same file, a second writer's (same thread: the cache rules
-   *  read `data_version`, which is per connection, whatever the shape). */
+  /** The server's store and, on the same file, a second writer's: opened in this process, as
+   *  the cache rules read `data_version`, which is per connection. */
   async function pair(): Promise<{ server: SessionStore; writer: SessionStore }> {
     const dir = join(root, `db-${++databases}`)
     const path = join(dir, 'podium.db')
@@ -548,15 +539,14 @@ describe('6: caches that assumed one writer drop what the other writer changed',
 })
 
 /**
- * 7: WHAT EACH SHAPE COSTS, on a database the size of a long-lived install's (measurement only:
+ * 7: WHAT A SECOND PROCESS COSTS, on a database the size of a long-lived install's (measurement only:
  * `PODIUM_SECOND_WRITER_MEASURE=1`; `PODIUM_SECOND_WRITER_MEASURE_ROWS` sets the layout rows,
  * 500,000 by default, beside 5,000 sessions). The database is seeded here: an operator's own
  * database is never copied for it. Start-up is from the start call to ready (store open, socket
- * connected, ledger built); memory is the child's RSS for a process, and the growth of this
- * process's RSS for a thread, which shares it.
+ * connected, ledger built); memory is the child's RSS.
  */
 describe.skipIf(process.env.PODIUM_SECOND_WRITER_MEASURE !== '1')(
-  '7: start-up and memory of each shape on a large database',
+  '7: start-up and memory of a second process on a large database',
   () => {
     test('measure', async () => {
       const rows = Number(process.env.PODIUM_SECOND_WRITER_MEASURE_ROWS ?? 500_000)
@@ -599,39 +589,33 @@ describe.skipIf(process.env.PODIUM_SECOND_WRITER_MEASURE !== '1')(
           `measure: seeded ${rows} layout rows and 5000 sessions in ${((performance.now() - seeded) / 1000).toFixed(0)} s; ` +
             `file ${(size / 2 ** 20).toFixed(0)} MiB; server RSS ${(process.memoryUsage().rss / 2 ** 20).toFixed(0)} MiB`,
         )
-        for (const shape of ['process', 'thread'] as const) {
-          for (let run = 0; run < 3; run++) {
-            Bun.gc(true)
-            const before = process.memoryUsage().rss
-            const writer = await startSecondWriter(shape, {
-              databasePath: path,
-              workspaceId: WORKSPACE,
-              vaultKeyFile,
-              wakeUpPollMs: POLL_MS,
+        for (let run = 0; run < 3; run++) {
+          const writer = await startSecondWriter({
+            databasePath: path,
+            workspaceId: WORKSPACE,
+            vaultKeyFile,
+            wakeUpPollMs: POLL_MS,
+          })
+          try {
+            // One write, so the measured writer has used its write path once.
+            await writer.request({
+              type: 'write',
+              userId: 'measure',
+              prefix: secondWriterKeyPrefix(`measure-${run}`),
+              count: 100,
+              batch: 100,
             })
-            try {
-              // One write, so the measured writer has used its write path once.
-              await writer.request({
-                type: 'write',
-                userId: 'measure',
-                prefix: secondWriterKeyPrefix(`measure-${shape}-${run}`),
-                count: 100,
-                batch: 100,
-              })
-              const own = await writer.request<{ rss: number; heapUsed: number }>({
-                type: 'memory',
-              })
-              const grown = process.memoryUsage().rss - before
-              const rss = shape === 'process' ? own.rss : grown
-              report(
-                `measure ${shape} run ${run}: start-up ${writer.wallStartupMs.toFixed(0)} ms wall ` +
-                  `(${writer.ready.startupMs.toFixed(0)} ms inside), ` +
-                  `memory ${(rss / 2 ** 20).toFixed(0)} MiB${shape === 'thread' ? ' (growth of the shared RSS)' : ' RSS'}, ` +
-                  `heap ${(own.heapUsed / 2 ** 20).toFixed(0)} MiB`,
-              )
-            } finally {
-              await writer.close().catch(() => writer.kill())
-            }
+            const own = await writer.request<{ rss: number; heapUsed: number }>({
+              type: 'memory',
+            })
+            report(
+              `measure run ${run}: start-up ${writer.wallStartupMs.toFixed(0)} ms wall ` +
+                `(${writer.ready.startupMs.toFixed(0)} ms inside), ` +
+                `RSS ${(own.rss / 2 ** 20).toFixed(0)} MiB, ` +
+                `heap ${(own.heapUsed / 2 ** 20).toFixed(0)} MiB`,
+            )
+          } finally {
+            await writer.close().catch(() => writer.kill())
           }
         }
       } finally {

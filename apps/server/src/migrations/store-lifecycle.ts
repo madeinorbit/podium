@@ -98,8 +98,7 @@ export interface StoreLifecycleOptions {
   readonly stage: (name: string, startedAt: number) => void
   /**
    * SQLITE ONLY (POD-7704): open as a SECOND WRITER of a file a server's store already
-   * booted: from a second server process or a worker thread, each with its own
-   * connection. Nothing of the boot runs (no migration, import, capture install, planner
+   * booted: from a second server process, with its own connection. Nothing of the boot runs (no migration, import, capture install, planner
    * statistics or snapshot work): the file is checked to be at this build's head with its
    * change capture installed, and refused otherwise. It writes as a background writer
    * (`SqliteWriterOptions`: a gap between its transactions, a longer wait for the lock).
@@ -369,7 +368,7 @@ export async function openSqliteStoreLifecycle(
  * Why a second writer refuses to open: the loop store has not booted this file to this
  * build's schema with its change capture on. A write from such a connection could miss
  * the capture (an undrained write the log never sees) or meet a schema it was not built
- * for, so the thread does not start rather than write.
+ * for, so the second writer does not start rather than write.
  */
 export class SecondWriterRefusedError extends Error {
   constructor(reason: string) {
@@ -432,7 +431,7 @@ export function secondWriterGuard(database: SqlDatabase): {
 
 /**
  * THE SECOND WRITER'S LIFECYCLE (POD-7704): the own connection of a second server process
- * or a worker thread to the file a server's store booted. It runs none of the boot: the
+ * to the file a server's store booted. It runs none of the boot: the
  * server migrated the file, ran the imports and installed the change capture, which are
  * triggers in the file and so capture this connection's writes too. It checks that, and
  * refuses otherwise. It keeps no planner statistics and takes no snapshot, checkpoint,

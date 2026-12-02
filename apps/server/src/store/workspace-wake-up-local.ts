@@ -2,8 +2,8 @@
  * THE LOCAL SOCKET WAKE-UP TRANSPORT [POD-7704]: the self-hosted counterpart of the
  * Postgres one (`workspace-wake-up-pg.ts`), behind the same {@link WakeUpTransport}.
  *
- * A SQLite file can have more than one writer: the server, and a second server process or a
- * worker thread with its own connection (the background worker, POD-7291). Each commits log
+ * A SQLite file can have more than one writer: the server, and a second server process with
+ * its own connection (the background worker, POD-7291). Each commits log
  * rows, so a subscriber in one must be woken by a commit in another, as LISTEN/NOTIFY does
  * between the processes on one Postgres database. Here the channel is a Unix domain socket
  * next to the database file (on Windows a named pipe):

@@ -1,19 +1,16 @@
 /**
- * Start a second writer of a SQLite file from a test, as a second PROCESS or as a worker THREAD
- * of the test's process (POD-7704), and talk to it. See `host.ts` for what it runs.
+ * Start a second writer of a SQLite file from a test, as a second PROCESS (POD-7704), and talk
+ * to it. See `host.ts` for what it runs.
  */
 
 import { type ChildProcess, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { Worker } from 'node:worker_threads'
 import type {
   SecondWriterCommand,
   SecondWriterMemory,
   SecondWriterOptions,
   SecondWriterReply,
 } from './host'
-
-export type SecondWriterShape = 'process' | 'thread'
 
 /** A command without its id: the client numbers them. */
 type Request = SecondWriterCommand extends infer C
@@ -23,8 +20,7 @@ type Request = SecondWriterCommand extends infer C
   : never
 
 export interface SecondWriter {
-  readonly shape: SecondWriterShape
-  /** The process id (a process), or the test's own (a thread). */
+  /** The writer's process id. */
   readonly pid: number
   /** The writer's own start-up time and memory at ready. */
   readonly ready: { readonly startupMs: number; readonly memory: SecondWriterMemory }
@@ -38,7 +34,7 @@ export interface SecondWriter {
     count(): number
     reach(target: number, timeoutMs?: number): Promise<void>
   }>
-  /** End it at once: SIGKILL for a process, `terminate` for a thread. */
+  /** End it at once: SIGKILL. */
   kill(): Promise<void>
   /** Close its store and wait for it to end. */
   close(): Promise<void>
@@ -48,6 +44,7 @@ interface Channel {
   send(command: SecondWriterCommand): void
   onReply(listener: (reply: SecondWriterReply) => void): void
   output(): string
+  readonly pid: number
   kill(): Promise<void>
   exited: Promise<void>
 }
@@ -87,6 +84,7 @@ function processChannel(options: SecondWriterOptions): Channel {
     send: (command) => child.send(command),
     onReply: (listener) => child.on('message', listener),
     output: () => output,
+    pid: child.pid ?? -1,
     async kill() {
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
       await exited
@@ -95,33 +93,13 @@ function processChannel(options: SecondWriterOptions): Channel {
   }
 }
 
-function threadChannel(options: SecondWriterOptions): Channel {
-  const worker = new Worker(new URL('./thread-entry.ts', import.meta.url), { workerData: options })
-  let output = ''
-  worker.on('error', (error) => {
-    output = `${output}${error.stack ?? error.message}\n`.slice(-8000)
-  })
-  const exited = new Promise<void>((resolve) => worker.once('exit', () => resolve()))
-  return {
-    send: (command) => worker.postMessage(command),
-    onReply: (listener) => worker.on('message', listener),
-    output: () => output,
-    async kill() {
-      await worker.terminate()
-      await exited
-    },
-    exited,
-  }
-}
-
 /** Start a second writer and wait for it to be ready (its store open, its socket connected). */
 export async function startSecondWriter(
-  shape: SecondWriterShape,
   options: SecondWriterOptions,
   timeoutMs = 30_000,
 ): Promise<SecondWriter> {
   const started = performance.now()
-  const channel = shape === 'process' ? processChannel(options) : threadChannel(options)
+  const channel = processChannel(options)
   const replies = new Set<(reply: SecondWriterReply) => void>()
   channel.onReply((reply) => {
     for (const listener of [...replies]) listener(reply)
@@ -134,9 +112,7 @@ export async function startSecondWriter(
     new Promise<R>((resolve, reject) => {
       const timer = setTimeout(() => {
         replies.delete(listener)
-        reject(
-          new Error(`second writer (${shape}): no ${what} in ${timeout} ms\n${channel.output()}`),
-        )
+        reject(new Error(`second writer: no ${what} in ${timeout} ms\n${channel.output()}`))
       }, timeout)
       const listener = (reply: SecondWriterReply) => {
         if (!matches(reply)) return
@@ -149,7 +125,7 @@ export async function startSecondWriter(
         if (!replies.has(listener)) return
         clearTimeout(timer)
         replies.delete(listener)
-        reject(new Error(`second writer (${shape}) ended before ${what}\n${channel.output()}`))
+        reject(new Error(`second writer ended before ${what}\n${channel.output()}`))
       })
     })
   let ready: Extract<SecondWriterReply, { type: 'ready' }>
@@ -175,12 +151,11 @@ export async function startSecondWriter(
     )
     channel.send({ ...command, id } as SecondWriterCommand)
     const reply = await done
-    if (reply.error !== undefined) throw new Error(`second writer (${shape}): ${reply.error}`)
+    if (reply.error !== undefined) throw new Error(`second writer: ${reply.error}`)
     return reply.value as T
   }
   return {
-    shape,
-    pid: process.pid,
+    pid: channel.pid,
     ready: { startupMs: ready.startupMs, memory: ready.memory },
     wallStartupMs,
     request,
