@@ -546,3 +546,97 @@ describe('6: caches that assumed one writer drop what the other writer changed',
     }
   })
 })
+
+/**
+ * 7: WHAT EACH SHAPE COSTS, on a database the size of a long-lived install's (measurement only:
+ * `PODIUM_SECOND_WRITER_MEASURE=1`; `PODIUM_SECOND_WRITER_MEASURE_ROWS` sets the layout rows,
+ * 500,000 by default, beside 5,000 sessions). The database is seeded here: an operator's own
+ * database is never copied for it. Start-up is from the start call to ready (store open, socket
+ * connected, ledger built); memory is the child's RSS for a process, and the growth of this
+ * process's RSS for a thread, which shares it.
+ */
+describe.skipIf(process.env.PODIUM_SECOND_WRITER_MEASURE !== '1')(
+  '7: start-up and memory of each shape on a large database',
+  () => {
+    test('measure', async () => {
+      const rows = Number(process.env.PODIUM_SECOND_WRITER_MEASURE_ROWS ?? 500_000)
+      const dir = join(root, `db-${++databases}`)
+      const path = join(dir, 'podium.db')
+      const vaultKeyFile = join(dir, 'vault.key')
+      const server = await openServer(path, vaultKeyFile)
+      try {
+        const { ledger, scope } = ledgerOver(server, 'second-writer.seed')
+        const seeded = performance.now()
+        for (let from = 0; from < 5_000; from += 500) {
+          await ledger.commit(scope, {
+            write: async (writeScope) => {
+              for (let n = from; n < from + 500; n++) {
+                await server.sessions.upsertSession(writeScope, {
+                  ...session('a', 1),
+                  id: asSessionId(`seed-${n}`),
+                  durableLabel: `seed-${n}`,
+                })
+              }
+            },
+          })
+        }
+        await writeLayoutKeys(server, ledger, scope, {
+          userId: 'seed',
+          prefix: secondWriterKeyPrefix('seed'),
+          count: rows,
+          batch: 1_000,
+        })
+        const size = inspect(
+          path,
+          (db) =>
+            db
+              .prepare(
+                'SELECT page_count * page_size AS bytes FROM pragma_page_count(), pragma_page_size()',
+              )
+              .get() as { bytes: number },
+        ).bytes
+        report(
+          `measure: seeded ${rows} layout rows and 5000 sessions in ${((performance.now() - seeded) / 1000).toFixed(0)} s; ` +
+            `file ${(size / 2 ** 20).toFixed(0)} MiB; server RSS ${(process.memoryUsage().rss / 2 ** 20).toFixed(0)} MiB`,
+        )
+        for (const shape of ['process', 'thread'] as const) {
+          for (let run = 0; run < 3; run++) {
+            Bun.gc(true)
+            const before = process.memoryUsage().rss
+            const writer = await startSecondWriter(shape, {
+              databasePath: path,
+              workspaceId: WORKSPACE,
+              vaultKeyFile,
+              wakeUpPollMs: POLL_MS,
+            })
+            try {
+              // One write, so the measured writer has used its write path once.
+              await writer.request({
+                type: 'write',
+                userId: 'measure',
+                prefix: secondWriterKeyPrefix(`measure-${shape}-${run}`),
+                count: 100,
+                batch: 100,
+              })
+              const own = await writer.request<{ rss: number; heapUsed: number }>({
+                type: 'memory',
+              })
+              const grown = process.memoryUsage().rss - before
+              const rss = shape === 'process' ? own.rss : grown
+              report(
+                `measure ${shape} run ${run}: start-up ${writer.wallStartupMs.toFixed(0)} ms wall ` +
+                  `(${writer.ready.startupMs.toFixed(0)} ms inside), ` +
+                  `memory ${(rss / 2 ** 20).toFixed(0)} MiB${shape === 'thread' ? ' (growth of the shared RSS)' : ' RSS'}, ` +
+                  `heap ${(own.heapUsed / 2 ** 20).toFixed(0)} MiB`,
+              )
+            } finally {
+              await writer.close().catch(() => writer.kill())
+            }
+          }
+        }
+      } finally {
+        await server.close()
+      }
+    }, 1_800_000)
+  },
+)
