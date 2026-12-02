@@ -23,6 +23,7 @@ if (process.env.PODIUM_LOG_LEVEL === 'debug') { configureLevelsFromEnv(process.e
 const linkMbit = Number(process.env.DESKTOP_MEASURE_MBIT ?? 0)
 const linkLatency = Number(process.env.DESKTOP_MEASURE_LATENCY_MS ?? 0)
 const warmupSeconds = Number(process.env.DESKTOP_MEASURE_WARMUP_SECONDS ?? 5)
+const phone = process.env.DESKTOP_MEASURE_PHONE === '1'
 
 const duration = Number(process.env.DESKTOP_MEASURE_SECONDS ?? 12)
 const output = process.env.DESKTOP_MEASURE_OUT ?? '/tmp/desktop-streaming-png'
@@ -44,7 +45,7 @@ const c=document.querySelector('canvas'),x=c.getContext('2d',{willReadFrequently
 async function pull(){if(pulling)return;pulling=true;try{while(want){want=false;const f=await(await fetch('/frame')).json();if(!f||seq===f.seq)continue;const b=await createImageBitmap(await(await fetch('data:image/png;base64,'+f.png)).blob());x.drawImage(b,0,0);b.close();seq=f.seq;window.shown++;let stamp=0;for(let i=0;i<24;i++)if(x.getImageData(22+i*12,26,1,1).data[0]>128)stamp|=1<<i;const age=((Date.now()&0xffffff)-stamp+0x1000000)%0x1000000;if(age<3000)window.samples.push(age)}}finally{pulling=false}}
 const ws=new WebSocket(location.origin.replace('http','ws')+'/frames');ws.onmessage=()=>{want=true;pull()};c.onpointerdown=()=>fetch('/input',{method:'POST'});
 </script>`
-const videoViewer = `<!doctype html><style>body{margin:0;background:#111}iframe{display:block;width:1280px;height:800px;border:0;pointer-events:none}</style><iframe src="/desktop/${sessionId}/"></iframe><script>
+const videoViewer = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;background:#111}iframe{display:block;width:100%;height:auto;aspect-ratio:1280/800;border:0;pointer-events:none}</style><iframe src="/desktop/${sessionId}/"></iframe><script>
 const probe=document.createElement('canvas');probe.width=360;probe.height=24;const x=probe.getContext('2d',{willReadFrequently:true});window.samples=[];window.shown=0;window.clickVisible=false;let last;
 function sample(){try{const d=document.querySelector('iframe').contentDocument;const surface=Array.from(d.querySelectorAll('video')).find(v=>v.readyState>=2&&v.videoWidth>=1000)||Array.from(d.querySelectorAll('canvas')).find(c=>c.width>=1000&&c.height>=700);if(surface){x.drawImage(surface,16,16,360,24,0,0,360,24);let stamp=0;for(let i=0;i<24;i++)if(x.getImageData(6+i*12,10,1,1).data[0]>128)stamp|=1<<i;window.clickVisible=x.getImageData(334,10,1,1).data[0]>200;if(stamp!==last){last=stamp;const age=((Date.now()&0xffffff)-stamp+0x1000000)%0x1000000;if(age<60000){window.samples.push(age);window.shown++}}}}catch{}requestAnimationFrame(sample)}sample();
 </script>`
@@ -161,7 +162,7 @@ const server = Bun.serve<{ stream?: DesktopStreamSocket; adapter?: NativeGateway
 })
 
 /** Includes capture, source browser and viewer browser. Linux jiffies, 100 Hz. */
-async function cpuTree(): Promise<number> {
+async function cpuTree(): Promise<{ total: number; encoder: number; display: number }> {
   const rows = new Map<number, { parent: number; ticks: number }>()
   for (const name of await readdir('/proc')) {
     if (!/^\d+$/.test(name)) continue
@@ -177,19 +178,26 @@ async function cpuTree(): Promise<number> {
     }
   }
   let total = 0
+  let encoder = 0
+  let display = 0
   for (const [pid, row] of rows) {
     let ancestor = pid
     const seen = new Set<number>()
     while (ancestor && !seen.has(ancestor)) {
       if (ancestor === process.pid) {
         total += row.ticks
+        try {
+          const command = await readFile(`/proc/${pid}/cmdline`, 'utf8')
+          if (command.includes('selkies') || command.includes('worker.py')) encoder += row.ticks
+          if (command.split('\0')[0]?.endsWith('/Xvfb')) display += row.ticks
+        } catch { /* the owned child exited */ }
         break
       }
       seen.add(ancestor)
       ancestor = rows.get(ancestor)?.parent ?? 0
     }
   }
-  return total / 100
+  return { total: total / 100, encoder: encoder / 100, display: display / 100 }
 }
 const percentile = (values: number[], fraction: number): number | null => {
   values.sort((a, b) => a - b)
@@ -221,7 +229,7 @@ try {
   sourcePage.setDefaultTimeout(20_000)
   await sourcePage.goto(`${server.url}source`)
   viewerBrowser = await chromium.launch({ headless: true, args: ['--no-sandbox'] })
-  const page = await viewerBrowser.newPage({ viewport: { width, height } })
+  const page = await viewerBrowser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width, height }, isMobile: phone, hasTouch: phone, deviceScaleFactor: phone ? 2 : 1 })
   page.setDefaultTimeout(20_000)
   await page.goto(String(server.url))
   stopWatching = manager.watch(sessionId)
@@ -252,6 +260,7 @@ try {
   }
   await page.waitForTimeout(warmupSeconds * 1000)
   const startup = await page.evaluate('({samples:window.samples,shown:window.shown})') as { samples: number[]; shown: number }
+  const cpuBegan = performance.now()
   const cpu = await cpuTree()
   const ownCpu = process.cpuUsage()
   await page.evaluate('window.samples=[];window.shown=0')
@@ -265,8 +274,9 @@ try {
     shown: number
   }
   const motion = { frames, producerBytes, viewerBytes }
-  const cpuSeconds = (await cpuTree()) - cpu
+  const cpuFinal = await cpuTree()
   const own = process.cpuUsage(ownCpu)
+  const cpuWindow = (performance.now() - cpuBegan) / 1000
   const inputs: number[] = []
   await manager.handle(sessionId, { kind: 'takeover', on: true })
   const clicked = mode === 'video' ? 'window.clickVisible' : "document.querySelector('canvas').getContext('2d').getImageData(350,26,1,1).data[0]>200"
@@ -330,6 +340,7 @@ try {
     mode,
     width,
     height,
+    viewport: phone ? '390x844, touch emulation, DPR 2, Chromium' : '1280x800, Chromium',
     seconds,
     warmupSeconds,
     startupFrameAgeMs: { median: percentile(startup.samples, 0.5), p95: percentile(startup.samples, 0.95), max: Math.max(...startup.samples), samples: startup.samples.length },
@@ -353,8 +364,10 @@ try {
     reconnectMs,
     idleMbitS,
     restingTextPsnrDb: textPsnr,
-    producerCpuPercent: ((own.user + own.system) / 1e6 / seconds) * 100,
-    wholeFixtureCpuPercent: (cpuSeconds / seconds) * 100,
+    daemonRelayCpuPercent: ((own.user + own.system) / 1e6 / cpuWindow) * 100,
+    encoderCpuPercent: ((cpuFinal.encoder - cpu.encoder) / cpuWindow) * 100,
+    captureStackCpuPercent: (((own.user + own.system) / 1e6 + cpuFinal.encoder - cpu.encoder + cpuFinal.display - cpu.display) / cpuWindow) * 100,
+    wholeFixtureCpuPercent: ((cpuFinal.total - cpu.total) / cpuWindow) * 100,
     agentScreenshot:
       screenshot.screenshot.width === width && screenshot.screenshot.height === height,
   }
