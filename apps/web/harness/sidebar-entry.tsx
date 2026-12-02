@@ -55,12 +55,15 @@ if (params.get('concertmaster')) {
   // the fixture's finished agents: the row should read as needing them.
   const session = synthetic.records.get('session:synthetic-session-1')
   if (session)
-    session.value = {
-      ...(session.value as object),
-      title: 'Concertmaster',
-      concertmaster: true,
-      concertmasterAskedAt: new Date(Date.now() - 7 * 60_000).toISOString(),
-    }
+    synthetic.records.set('session:synthetic-session-1', {
+      ...session,
+      value: {
+        ...(session.value as object),
+        title: 'Concertmaster',
+        concertmaster: true,
+        concertmasterAskedAt: new Date(Date.now() - 7 * 60_000).toISOString(),
+      },
+    })
   const preferences = resolveInstancePreferences(
     instancePreferencesRecordOf(
       InstancePreferences.parse({
