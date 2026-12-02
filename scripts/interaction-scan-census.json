@@ -29476,6 +29476,24 @@
     },
     {
       "file": "packages/client-graph/src/worklist/issue.ts",
+      "holder": "WorklistIssue/concertmasterSession",
+      "rule": "loop:for-of",
+      "tokens": "4a32e9ca3dd5976402e83223b7ad3e7caf5e4564fc454151eabe0c8ece166e67",
+      "gate": [],
+      "origin": [
+        "dee9a442e080b1f80463b632819e448c7b95a235e0541bcb38a3db6bf3f4a90e"
+      ],
+      "fingerprint": "1f2fa7417bc5b84cbd6610573703900f488ba4a3761693123039208fafe61897",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-7705",
+      "trigger": "A drawn sidebar row reading its Concertmaster voice",
+      "bound": "The row's own resident seats (WorklistIssue/sessions), stopping at the first Concertmaster",
+      "reason": "Which of a row's own agents is its Concertmaster (POD-7705): it reads each seat's stored mark and the feature flag, never a transcript or another row.",
+      "guard": "packages/client-graph/src/worklist/concertmaster-row.test.ts"
+    },
+    {
+      "file": "packages/client-graph/src/worklist/issue.ts",
       "holder": "WorklistIssue/childIds",
       "rule": "reader-summary",
       "tokens": "9de62cae3795e6e66a6a10511335ad9295d76276106db276213addbf5bb524f4",
