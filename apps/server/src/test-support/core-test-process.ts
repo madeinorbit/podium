@@ -114,7 +114,7 @@ process.on('message', (command: CoreTestCommand) => {
       return {
         status: session?.status,
         agentState: session?.agentState ?? null,
-        workingMsTotal: session?.workingMsTotal ?? null,
+        workingMsTotal: session?.agentState?.workingMsTotal ?? null,
         lease: lease ?? null,
       }
     }

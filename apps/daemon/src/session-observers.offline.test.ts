@@ -24,8 +24,8 @@ import {
   supported,
 } from '@podium/harness'
 import { asSessionId, type SessionId } from '@podium/model'
-import type { AgentObservation, ObservationProvider } from '@podium/protocol'
-import type { AgentObservationAck, DaemonMessage } from '@podium/protocol/daemon'
+import type { AgentObservation, AgentObservationAck, ObservationProvider } from '@podium/protocol'
+import type { DaemonMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   openObservationCheckpointStore,

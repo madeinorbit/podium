@@ -165,13 +165,10 @@ function observation(
 function terminalEvents(obs: AgentObservation): RuntimeEvent[] {
   const turn = turnEventForObservation(obs)
   const snapshot = stateEventForObservation(obs)
+  const when = snapshot.at ?? obs.state.since
   return [
-    ...(turn ? [event(turn as Record<string, unknown>, obs.turnEpoch, snapshot.at)] : []),
-    stateChange(
-      { kind: 'state_snapshot', state: snapshot.state, at: snapshot.at },
-      obs.turnEpoch,
-      snapshot.at,
-    ),
+    ...(turn ? [event(turn as Record<string, unknown>, obs.turnEpoch, when)] : []),
+    stateChange({ kind: 'state_snapshot', state: snapshot.state, at: when }, obs.turnEpoch, when),
   ]
 }
 
