@@ -12,6 +12,9 @@
  *    drive (`mayReachSession`: the session's own human; anyone else, an admin
  *    included, is answered as for an unknown session). They may start and stop
  *    it, take over and hand back, and send input while they have taken over.
+ *    They fetch the screen's newest picture with `desktop.frame`
+ *    ({@link DesktopService.frame}): the topic says which picture is newest,
+ *    and the picture comes over HTTP, outside the socket's budget (POD-7702).
  *
  * Both need the `concertmaster` feature on and the session marked. A desktop
  * only runs for a live session: it starts on its machine and ends with it.
@@ -26,6 +29,7 @@ import {
   DESKTOP_PERSON_ACTIONS,
   type DesktopAction,
   type DesktopActionResult,
+  type DesktopFramePicture,
 } from '@podium/protocol'
 
 /** A refusal in a sentence; `kind` is what the caller's transport makes of it. */
@@ -54,6 +58,8 @@ export interface DesktopServiceDeps {
   run(session: DesktopLiveSession, action: DesktopAction): Promise<DesktopActionResult>
   /** Whether the machine's daemon runs desktops. */
   supports(machineId: MachineId): boolean
+  /** The newest picture the session's machine published, while someone watches. */
+  picture(sessionId: SessionId): DesktopFramePicture | undefined
 }
 
 const AGENT = new Set<string>(DESKTOP_AGENT_ACTIONS)
@@ -111,6 +117,23 @@ export class DesktopService {
       throw new DesktopRefusal('not-found', 'unknown session')
     }
     return await this.deps.run(await this.gate(sessionId), action)
+  }
+
+  /**
+   * The newest picture of the session's screen, for its person: the one the
+   * `session.desktop` topic they hold names, or a newer one. Undefined when
+   * there is none yet (the desktop is not live, or nobody watches it). Read
+   * from the server's copy; nothing goes to the machine.
+   */
+  async frame(
+    sessionId: SessionId,
+    mayDrive: (sessionId: SessionId) => Promise<boolean>,
+  ): Promise<DesktopFramePicture | undefined> {
+    if (!(await mayDrive(sessionId))) {
+      throw new DesktopRefusal('not-found', 'unknown session')
+    }
+    await this.gate(sessionId)
+    return this.deps.picture(sessionId)
   }
 
   /**

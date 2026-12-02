@@ -26,8 +26,9 @@ import { createLogger } from '@podium/logger'
 import type {
   DesktopAction,
   DesktopActionResult,
+  DesktopFramePicture,
   DesktopState,
-  DesktopTopicPayload,
+  DesktopTopicPublish,
 } from '@podium/protocol'
 import { topicKey } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
@@ -41,6 +42,14 @@ const log = createLogger('daemon:desktop')
 export const DESKTOP_SAMPLE_MS = 150
 /** A pointer move alone republishes the screen at most this often. */
 const CURSOR_ONLY_MS = 1_000
+/**
+ * How long a takeover outlives its last viewer (POD-7702). A viewer can drop
+ * for a moment (a lost socket, the server shedding the topic under pressure)
+ * and come back on its next heartbeat; ending the person's takeover on that gap
+ * gave the desktop back to the agent while the person was still on it. A viewer
+ * that does not return within this time has really gone.
+ */
+export const TAKEOVER_GRACE_MS = 30_000
 
 /** The actions that move the pointer or press keys: refused while the person has taken over. */
 const AGENT_INPUT: ReadonlySet<DesktopAction['kind']> = new Set([
@@ -63,6 +72,8 @@ export interface DesktopManagerDeps {
   readonly findXvfb?: () => string | undefined
   /** Start a desktop (tests stand in a fake). */
   readonly startDesktop?: typeof VirtualDesktop.start
+  /** The clock revisions follow (tests pin it). */
+  readonly now?: () => number
 }
 
 interface Entry {
@@ -74,8 +85,12 @@ interface Entry {
   cwd?: string
   /** Bumped by every publish of a new frame. */
   frameSeq: number
-  lastFrame?: DesktopTopicPayload['frame']
+  lastFrame?: DesktopFramePicture
   publishState?: () => void
+  /** Bumped by every change of the state or the takeover (DesktopState.revision). */
+  revision?: number
+  /** Ends a takeover nobody watches any more, unless a viewer returns first. */
+  releaseTimer?: ReturnType<typeof setTimeout>
 }
 
 /** The first `Xvfb` on PATH, or in /usr/bin. */
@@ -141,6 +156,8 @@ export class DesktopManager {
   private readonly root: string
   private readonly findXvfb: () => string | undefined
   private readonly startDesktop: typeof VirtualDesktop.start
+  private readonly now: () => number
+  private lastRevision = 0
 
   constructor(private readonly deps: DesktopManagerDeps) {
     this.platform = deps.platform ?? process.platform
@@ -148,6 +165,16 @@ export class DesktopManager {
     this.root = deps.root ?? join(tmpdir(), `podium-desktop-${uid}`)
     this.findXvfb = deps.findXvfb ?? (() => findXvfbOnPath())
     this.startDesktop = deps.startDesktop ?? ((options) => VirtualDesktop.start(options))
+    this.now = deps.now ?? Date.now
+  }
+
+  /**
+   * A new revision for the entry: higher than any this daemon gave, and on the
+   * clock, so a restarted daemon still reports higher than its predecessor did.
+   */
+  private changed(entry: Entry): void {
+    this.lastRevision = Math.max(this.now(), this.lastRevision + 1)
+    entry.revision = this.lastRevision
   }
 
   /** Register the `session.desktop` producer on the daemon's watch registry. */
@@ -159,6 +186,7 @@ export class DesktopManager {
     let entry = this.entries.get(sessionId)
     if (!entry) {
       entry = { state: { state: 'stopped' }, takenOver: false, watchers: 0, frameSeq: 0 }
+      this.changed(entry)
       this.entries.set(sessionId, entry)
     }
     return entry
@@ -173,12 +201,17 @@ export class DesktopManager {
       if (reason) return { state: 'unavailable', reason }
       if (state.state === 'unavailable') return { state: 'stopped' }
     }
-    return { ...state, ...(entry?.takenOver ? { takenOver: true } : {}) }
+    return {
+      ...state,
+      ...(entry?.takenOver ? { takenOver: true } : {}),
+      ...(entry?.revision !== undefined ? { revision: entry.revision } : {}),
+    }
   }
 
   private setState(sessionId: string, state: DesktopState): void {
     const entry = this.entry(sessionId)
     entry.state = state
+    this.changed(entry)
     entry.publishState?.()
   }
 
@@ -220,7 +253,9 @@ export class DesktopManager {
         const entry = this.entry(sessionId)
         if (action.on) await this.running(sessionId)
         if (!action.on) await entry.desktop?.releaseAll()
+        this.cancelRelease(entry)
         entry.takenOver = action.on
+        this.changed(entry)
         entry.publishState?.()
         return done()
       }
@@ -334,6 +369,7 @@ export class DesktopManager {
         if (entry.desktop !== desktop) return
         entry.desktop = undefined
         entry.takenOver = false
+        this.cancelRelease(entry)
         this.setState(sessionId, { state: 'failed', reason: `The desktop stopped: ${why}` })
       }
       this.setState(sessionId, {
@@ -365,9 +401,33 @@ export class DesktopManager {
     entry.starting = undefined
     entry.takenOver = false
     entry.lastFrame = undefined
+    this.cancelRelease(entry)
     if (desktop) await desktop.stop()
     if (entry.watchers === 0) this.entries.delete(sessionId)
     else this.setState(sessionId, { state: 'stopped' })
+  }
+
+  private cancelRelease(entry: Entry): void {
+    if (entry.releaseTimer === undefined) return
+    clearTimeout(entry.releaseTimer)
+    entry.releaseTimer = undefined
+  }
+
+  /** Nobody watches a taken-over desktop: hand it back to the agent after the grace. */
+  private releaseLater(sessionId: string, entry: Entry): void {
+    if (entry.releaseTimer !== undefined) return
+    entry.releaseTimer = setTimeout(() => {
+      entry.releaseTimer = undefined
+      if (entry.watchers > 0 || !entry.takenOver) return
+      entry.takenOver = false
+      this.changed(entry)
+      log.info('takeover ended: nobody watched the desktop', { sessionId })
+      void entry.desktop?.releaseAll()
+      if (!entry.desktop && !entry.starting && this.entries.get(sessionId) === entry) {
+        this.entries.delete(sessionId)
+      }
+    }, TAKEOVER_GRACE_MS)
+    entry.releaseTimer.unref?.()
   }
 
   /** The daemon is closing. */
@@ -382,6 +442,8 @@ export class DesktopManager {
   watch(sessionId: string): () => void {
     const entry = this.entry(sessionId)
     entry.watchers += 1
+    // A viewer came back within the grace: the person keeps control.
+    this.cancelRelease(entry)
     const key = topicKey('session.desktop', sessionId)
     let stopped = false
     let sampling = false
@@ -391,7 +453,7 @@ export class DesktopManager {
 
     const publish = () => {
       if (stopped) return
-      const payload: DesktopTopicPayload = {
+      const payload: DesktopTopicPublish = {
         ...this.status(sessionId),
         ...(entry.lastFrame && entry.desktop?.alive ? { frame: entry.lastFrame } : {}),
       }
@@ -443,11 +505,10 @@ export class DesktopManager {
       if (entry.publishState === publish) entry.publishState = undefined
       entry.watchers = Math.max(0, entry.watchers - 1)
       if (entry.watchers === 0 && entry.takenOver) {
-        // Nobody watches any more: hand the desktop back to the agent.
-        entry.takenOver = false
-        void entry.desktop?.releaseAll()
-      }
-      if (entry.watchers === 0 && !entry.desktop && !entry.starting) {
+        // Nobody watches any more: hand the desktop back to the agent, unless a
+        // viewer returns first (a dropped socket, a re-asked topic).
+        this.releaseLater(sessionId, entry)
+      } else if (entry.watchers === 0 && !entry.desktop && !entry.starting) {
         this.entries.delete(sessionId)
       }
     }

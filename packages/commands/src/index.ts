@@ -153,8 +153,11 @@ export {
   DESKTOP_CONTRACTS,
   type DesktopActInput,
   type DesktopContractName,
+  type DesktopFrameInput,
   desktopActContract,
   desktopActInput,
+  desktopFrameContract,
+  desktopFrameInput,
 } from './desktop/contracts'
 export {
   EFFECT_CONFLICT_RULE,

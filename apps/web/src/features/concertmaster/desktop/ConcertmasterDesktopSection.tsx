@@ -149,6 +149,7 @@ export const ConcertmasterDesktopSection = observer(function ConcertmasterDeskto
         hub,
         async (action) => await trpc.desktop.act.mutate({ sessionId, action }),
         sessionId,
+        async () => await trpc.desktop.frame.mutate({ sessionId }),
       ),
     [hub, trpc, sessionId],
   )
@@ -227,16 +228,22 @@ export const ConcertmasterDesktopSection = observer(function ConcertmasterDeskto
 
   const busy = view.busy
   const live = phase === 'live'
-  const tone =
-    phase === 'live'
+  // The picture may be out of date: say so rather than look live (POD-7702).
+  const stale = live && view.reconnecting
+  const tone = stale
+    ? 'busy'
+    : phase === 'live'
       ? 'live'
       : phase === 'starting' || busy === 'start'
         ? 'busy'
         : phase === 'failed' || phase === 'unavailable'
           ? 'bad'
           : 'idle'
-  const label =
-    phase === 'live'
+  const label = stale
+    ? takenOver
+      ? 'You have control · reconnecting…'
+      : 'Reconnecting…'
+    : phase === 'live'
       ? takenOver
         ? 'You have control'
         : 'Live'
@@ -329,7 +336,15 @@ export const ConcertmasterDesktopSection = observer(function ConcertmasterDeskto
       <canvas ref={canvasRef} className="block size-full" />
       {!painted && (
         <div className="absolute inset-0 grid place-items-center text-[12px] text-white/70">
-          Waiting for the first frame…
+          {stale ? 'Reconnecting…' : 'Waiting for the first frame…'}
+        </div>
+      )}
+      {painted && stale && (
+        <div
+          className="pointer-events-none absolute inset-x-0 top-0 bg-black/60 px-2 py-1 text-[11px] text-white/85"
+          data-testid="concertmaster-desktop-stale"
+        >
+          Reconnecting. This picture may be out of date.
         </div>
       )}
       {!takenOver && view.frame?.cursor && (

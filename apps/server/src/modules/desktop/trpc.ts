@@ -1,5 +1,5 @@
 /**
- * The `desktop` router's procedures (POD-7526): `desktop.act`, generated from
+ * The `desktop` router's procedures (POD-7526): `desktop.act` and `desktop.frame`, generated from
  * its plain family (`plain-family.ts`).
  */
 

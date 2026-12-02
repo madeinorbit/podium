@@ -49,7 +49,7 @@ import {
   CAP_DESKTOP_V1,
   CAP_MACHINE_PROCESSES_V1,
   CAP_TOPICS_V1,
-  type DesktopTopicPayload,
+  type DesktopTopicPublish,
   formatIssueRef,
   type HostMemoryBreakdown,
   parseCheckoutTopicId,
@@ -3845,6 +3845,7 @@ export class SessionRegistry {
       },
       supports: (machineId) => machines.daemonSupports(machineId, CAP_DESKTOP_V1),
       run: async (session, action) => await rpc.desktop(session, action),
+      picture: (sessionId) => desktopTopic.frame(sessionId),
     })
     // A person's message joins that conversation once its delivery is
     // confirmed, after the delivery's commit and never inside it.
@@ -6193,7 +6194,7 @@ export class SessionRegistry {
             'machine.processes': (_machine, payload, id) =>
               processTopic.receive(id, payload as HostMemoryBreakdown),
             'session.desktop': (_machine, payload, id) =>
-              desktopTopic.receive(id, payload as DesktopTopicPayload),
+              desktopTopic.receive(id, payload as DesktopTopicPublish),
             'machine.metrics': (machineId, payload) => {
               const sample = payload as import('@podium/model').HostMetricsWire
               void Promise.resolve(hosts.onHostMetrics(machineId, sample)).catch((err: unknown) => {

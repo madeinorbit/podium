@@ -1,5 +1,10 @@
 import { asMachineId, asSessionId } from '@podium/model'
-import type { DesktopAction, DesktopActionResult, TopicWatchMessage } from '@podium/protocol'
+import type {
+  DesktopAction,
+  DesktopActionResult,
+  DesktopFramePicture,
+  TopicWatchMessage,
+} from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { DESKTOP_NOT_A_CONCERTMASTER, DESKTOP_NOT_ENABLED, DesktopService } from './service'
 import { DESKTOP_MACHINE_OFFLINE, DESKTOP_NOT_RUNNING, DesktopTopic } from './topic'
@@ -8,7 +13,9 @@ const SESSION = asSessionId('s-desk')
 const MACHINE = asMachineId('m-desk')
 const LIVE: DesktopActionResult = { ok: true, desktop: { state: 'live', display: ':90' } }
 
-function service(over: { enabled?: boolean; marked?: boolean; live?: boolean } = {}) {
+function service(
+  over: { enabled?: boolean; marked?: boolean; live?: boolean; picture?: DesktopFramePicture } = {},
+) {
   const run = vi.fn(async (_session: unknown, _action: DesktopAction) => LIVE)
   const svc = new DesktopService({
     enabled: () => over.enabled ?? true,
@@ -17,6 +24,7 @@ function service(over: { enabled?: boolean; marked?: boolean; live?: boolean } =
       (over.live ?? true) ? { sessionId, machineId: MACHINE, cwd: '/work' } : undefined,
     supports: () => true,
     run,
+    picture: () => over.picture,
   })
   return { svc, run }
 }
@@ -71,6 +79,18 @@ describe('DesktopService', () => {
     ).rejects.toThrow(/not running/)
   })
 
+  it("serves the newest picture to the session's own person only, without asking the machine", async () => {
+    const picture: DesktopFramePicture = { seq: 3, width: 2, height: 2, png: 'iVBOR' }
+    const { svc, run } = service({ picture })
+    expect(await svc.frame(SESSION, mayDrive)).toEqual(picture)
+    await expect(svc.frame(SESSION, mayNot)).rejects.toMatchObject({ kind: 'not-found' })
+    await expect(service({ enabled: false, picture }).svc.frame(SESSION, mayDrive)).rejects.toThrow(
+      DESKTOP_NOT_ENABLED,
+    )
+    expect(await service().svc.frame(SESSION, mayDrive)).toBeUndefined()
+    expect(run).not.toHaveBeenCalled()
+  })
+
   it('stops the desktop when the mark is cleared, without asking for the mark', async () => {
     const { svc, run } = service({ marked: false })
     await svc.markCleared(SESSION)
@@ -107,6 +127,34 @@ describe('DesktopTopic', () => {
     expect(t.snapshot(SESSION)).toBeUndefined()
     t.receive(SESSION, { state: 'live' })
     expect(published).toHaveLength(1)
+  })
+
+  it('keeps the picture on the server and gives viewers its number only (POD-7702)', () => {
+    const { t, published } = topic()
+    t.start(SESSION)
+    // A real 1280 x 800 page: ~294 KB of PNG, far past the socket's lossy budget.
+    const png = 'A'.repeat(392_000)
+    const frame = { seq: 7, width: 1280, height: 800, png, cursor: { x: 1, y: 2 } }
+    t.receive(SESSION, { state: 'live', takenOver: true, revision: 5, frame })
+    const viewer = {
+      state: 'live',
+      takenOver: true,
+      revision: 5,
+      frame: { ...frame, png: undefined },
+    }
+    delete (viewer.frame as { png?: string }).png
+    expect(published).toEqual([viewer])
+    expect(JSON.stringify(published[0]).length).toBeLessThan(200)
+    expect(t.snapshot(SESSION)).toEqual(viewer)
+    expect(t.frame(SESSION)).toEqual(frame)
+    // A reattach keeps what viewers already have.
+    t.start(SESSION)
+    expect(t.frame(SESSION)).toEqual(frame)
+    // No longer live: no picture.
+    t.receive(SESSION, { state: 'stopped', revision: 6 })
+    expect(t.frame(SESSION)).toBeUndefined()
+    t.stop(SESSION)
+    expect(t.frame(SESSION)).toBeUndefined()
   })
 
   it('says why no desktop can come: a parked session, an offline machine', () => {

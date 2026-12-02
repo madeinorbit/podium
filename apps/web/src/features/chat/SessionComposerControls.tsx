@@ -13,7 +13,7 @@ export function SessionComposerControls({
   active?: boolean
 }) {
   return (
-    <span className="flex min-w-0 items-center" data-testid="session-composer-controls">
+    <span className="flex min-w-0 flex-wrap items-center" data-testid="session-composer-controls">
       <SessionModelChip session={session} />
       <ContextUsageIndicator session={session} active={active} />
       <SessionModeChip session={session} />
