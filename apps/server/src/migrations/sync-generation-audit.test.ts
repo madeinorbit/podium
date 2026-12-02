@@ -97,6 +97,10 @@ const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
     'its rowid and every column unchanged; no record value or wire payload carries the ' +
     'workspace (POD-6959 design 2.6, "no kind generation bump"). workspace-keys.test.ts holds ' +
     'every row of every table equal before and after.',
+  '20261202022625_session-asks-user-row-only':
+    'recomputes the query-only sessions.asks_user flag from the session row alone (POD-7682); ' +
+    'like 20261117220206_session-asks-user, no record value includes the flag ' +
+    '(session-asks-user.test.ts checks the recomputed flag against the row)',
 }
 
 // Released migrations are immutable. Each exception names a later corrective
