@@ -335,6 +335,19 @@ describe('durable terminal hibernation proof', () => {
       h.via.registry = registry
     }
     await attachHostDaemon(registry, (message) => controls.push(message))
+    // This fake daemon keeps no record of what it runs: it answers the server's list request
+    // with the session's label as running but not held, and the server orders it picked up
+    // again (POD-7684).
+    const request = controls.findLast((m) => m.type === 'machineSessionsHeldRequest')
+    if (request?.type !== 'machineSessionsHeldRequest') throw new Error('no held request')
+    const row = await h.store.sessions.loadSession(h.sessionId)
+    if (!row) throw new Error('no session row')
+    await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
+      type: 'machineSessionsHeld',
+      requestId: request.requestId,
+      sessions: [],
+      otherDurableLabels: [row.durableLabel],
+    })
     const reattach = controls.find(
       (message): message is Extract<ControlMessage, { type: 'reattach' }> =>
         message.type === 'reattach' && message.sessionId === h.sessionId,
