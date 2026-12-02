@@ -48,6 +48,8 @@ const NOTICE_LATENCY_BOUND_MS = 250
 const SERVER_WRITE_WAIT_BOUND_MS = 150
 /** A request is answered within this (criterion 4). */
 const REQUEST_BOUND_MS = 100
+/** The writer's budget of row writes per transaction in the bulk case (criterion 4). */
+const WRITER_BUDGET_MS = 15
 
 const root = mkdtempSync(join(tmpdir(), 'second-writer-'))
 let databases = 0
@@ -74,7 +76,8 @@ async function openServer(path: string, vaultKeyFile: string): Promise<SessionSt
   )
 }
 
-async function fixture(): Promise<Fixture> {
+/** The server and a second writer on a new file; `writerPollMs` is the writer's poll. */
+async function fixture(writerPollMs = POLL_MS): Promise<Fixture> {
   const dir = join(root, `db-${++databases}`)
   const path = join(dir, 'podium.db')
   const vaultKeyFile = join(dir, 'vault.key')
@@ -83,7 +86,7 @@ async function fixture(): Promise<Fixture> {
     databasePath: path,
     workspaceId: WORKSPACE,
     vaultKeyFile,
-    wakeUpPollMs: POLL_MS,
+    wakeUpPollMs: writerPollMs,
   })
   return { path, vaultKeyFile, server, writer }
 }
@@ -139,8 +142,11 @@ function changesOf(path: string, prefix: string): Map<string, number[]> {
   })
 }
 
-/** Every key `prefix0 .. prefix(count-1)` has one change row; each batch's run is contiguous. */
-function expectWrittenOnce(path: string, prefix: string, count: number, batch: number): void {
+/**
+ * Every key `prefix0 .. prefix(count-1)` has one change row, in the writer's order; with
+ * `batch` (fixed batches), each batch's run is contiguous.
+ */
+function expectWrittenOnce(path: string, prefix: string, count: number, batch?: number): void {
   const byKey = changesOf(path, prefix)
   expect(byKey.size).toBe(count)
   const seqs: number[] = []
@@ -149,7 +155,12 @@ function expectWrittenOnce(path: string, prefix: string, count: number, batch: n
     expect(found?.length).toBe(1)
     seqs.push((found as number[])[0] as number)
   }
-  for (let from = 0; from < count; from += batch) {
+  for (let i = 1; i < seqs.length; i++) {
+    if ((seqs[i] as number) <= (seqs[i - 1] as number)) {
+      throw new Error(`${prefix}${i} was logged before ${prefix}${i - 1}`)
+    }
+  }
+  for (let from = 0; batch !== undefined && from < count; from += batch) {
     const run = seqs.slice(from, Math.min(count, from + batch))
     // One commit: a contiguous run, in the writer's order.
     for (let i = 1; i < run.length; i++) expect(run[i]).toBe((run[i - 1] as number) + 1)
@@ -246,7 +257,9 @@ describe('a second server process on the file', () => {
   }, 180_000)
 
   test('2: a commit of either wakes the other; the poll heals a dropped notice; a restart reconnects', async () => {
-    current = await fixture()
+    // The writer polls only on (re)connecting, so after the restart only that poll can tell
+    // its subscriber of the commit it made while the server was down.
+    current = await fixture(0)
     const { server, writer, path, vaultKeyFile } = current
     const { ledger, scope } = ledgerOver(server, 'second-writer.server')
     const watched = await writer.watchWakeUps()
@@ -351,11 +364,20 @@ describe('a second server process on the file', () => {
     current = await fixture()
     const { server, writer, path } = current
     const { ledger, scope } = ledgerOver(server, 'second-writer.server')
+    // Batches of up to 200 rows, each commit's writes cut at WRITER_BUDGET_MS: the lock is
+    // held for one budget plus the commit's own work, whatever a row costs.
     const batch = 200
     const rows = 100_000
     const writing = writer.request<SecondWriterWrite>(
-      { type: 'write', userId: 'bulk', prefix: secondWriterKeyPrefix('bulk'), count: rows, batch },
-      600_000,
+      {
+        type: 'write',
+        userId: 'bulk',
+        prefix: secondWriterKeyPrefix('bulk'),
+        count: rows,
+        batch,
+        budgetMs: WRITER_BUDGET_MS,
+      },
+      900_000,
     )
     let done = false
     void writing.finally(() => {
@@ -396,7 +418,7 @@ describe('a second server process on the file', () => {
     await Promise.all([asking, writingOnServer])
     http.stop(true)
     report(
-      `bulk: ${rows} rows in ${bulk.commits} commits of ${batch} in ${(bulk.totalMs / 1000).toFixed(1)} s, ` +
+      `bulk: ${rows} rows in ${bulk.commits} commits (at most ${batch} rows, ${WRITER_BUDGET_MS} ms of writes) in ${(bulk.totalMs / 1000).toFixed(1)} s, ` +
         `longest writer commit ${bulk.longestCommitMs.toFixed(1)} ms`,
     )
     report(
@@ -407,9 +429,9 @@ describe('a second server process on the file', () => {
     expect(serverWrites.length).toBeGreaterThan(10)
     expect(Math.max(...serverWrites)).toBeLessThan(SERVER_WRITE_WAIT_BOUND_MS)
     expect(Math.max(...requests)).toBeLessThan(REQUEST_BOUND_MS)
-    expectWrittenOnce(path, secondWriterKeyPrefix('bulk'), rows, batch)
+    expectWrittenOnce(path, secondWriterKeyPrefix('bulk'), rows)
     expectGapFree(path)
-  }, 900_000)
+  }, 1_200_000)
 
   test('5: the writer killed inside an open transaction leaves the file consistent', async () => {
     current = await fixture()

@@ -21,8 +21,9 @@ import { databaseRecords } from '../../sync/record-source'
 /** A command from the test. Every one is answered by a `done` with its id. */
 export type SecondWriterCommand =
   /**
-   * Write `count` layout keys `<prefix><n>` for `userId`, `batch` keys per change-log commit.
-   * Answers with the commits' longest wait for the lock and their total time.
+   * Write `count` layout keys `<prefix><n>` for `userId`, at most `batch` keys per change-log
+   * commit, and with `budgetMs` no more keys once a commit's writes took that long. Answers
+   * with the commits' longest time, lock wait included, and their total time.
    */
   | {
       type: 'write'
@@ -31,6 +32,7 @@ export type SecondWriterCommand =
       prefix: string
       count: number
       batch: number
+      budgetMs?: number
     }
   /** Open a write transaction, write one key, and never finish it (the kill test). */
   | { type: 'hang'; id: number; userId: string; key: string }
@@ -169,31 +171,52 @@ export function ledgerOver(
   return { ledger, scope: ledger.takeScopeMint().system(origin) }
 }
 
-/** Write `count` layout keys `<prefix><n>` through `ledger`, `batch` keys per commit. */
+/**
+ * Write `count` layout keys `<prefix><n>` through `ledger`: at most `batch` keys per commit,
+ * and, with `budgetMs`, no further key in a commit once its writes took that long. The budget
+ * is what bounds how long a background writer holds the file's lock, whatever a row costs:
+ * the server's write waits for at most one such transaction (POD-7704).
+ */
 export async function writeLayoutKeys(
   store: SessionStore,
   ledger: Ledger,
   scope: WriteScope,
-  options: { userId: string; prefix: string; count: number; batch: number; from?: number },
+  options: {
+    userId: string
+    prefix: string
+    count: number
+    batch: number
+    from?: number
+    budgetMs?: number
+  },
 ): Promise<SecondWriterWrite> {
   const userId: UserId = asUserId(options.userId)
   const first = options.from ?? 0
   const end = first + options.count
+  const budget = options.budgetMs ?? Number.POSITIVE_INFINITY
   const started = performance.now()
   let longest = 0
   let commits = 0
-  for (let from = first; from < end; from += options.batch) {
+  for (let from = first; from < end; ) {
     const to = Math.min(end, from + options.batch)
     const commitStarted = performance.now()
+    let written = from
     await ledger.commit(scope, {
+      // Starts at `from` again if the write runs again: `written` is set by the last run.
       write: async (writeScope) => {
-        for (let n = from; n < to; n++) {
+        const writing = performance.now()
+        let n = from
+        while (n < to) {
           await store.layout.set(writeScope, userId, `${options.prefix}${n}`, n, isoNow())
+          n++
+          if (performance.now() - writing >= budget) break
         }
+        written = n
       },
     })
     longest = Math.max(longest, performance.now() - commitStarted)
     commits++
+    from = written
   }
   return {
     commits,
