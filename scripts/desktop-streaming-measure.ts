@@ -350,7 +350,7 @@ try {
   })
   if (mode === 'video') await page.addInitScript(videoProbe)
   const authorizePage = async (target: typeof page, url: string) => {
-    await target.context().addCookies([{ name: 'desktop-measure-person', value: 'fixture', url }])
+    await target.context().addCookies([{ name: 'desktop-measure-person', value: 'fixture', url: new URL('/', url).href }])
   }
   const decoderFrame = () => {
     const frame = page
@@ -416,7 +416,7 @@ try {
       throw new Error(`Decoder isolation failed: ${JSON.stringify(decoderIsolation)}`)
     // Send the engine's real input protocol through the authenticated media
     // path. The stream may own encoder feedback, but must never drive X11.
-    const raw = new WebSocket(decoderFrame().url().replace(/^http/, 'ws') + 'api/websockets')
+    const raw = new WebSocket(`${decoderFrame().url().replace(/^http/, 'ws')}api/websockets`)
     await new Promise<void>((resolve, reject) => {
       const deadline = setTimeout(
         () => reject(new Error('Media authority probe did not connect')),
