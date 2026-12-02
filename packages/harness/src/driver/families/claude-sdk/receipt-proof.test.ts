@@ -66,7 +66,14 @@ async function world(initialHistory = '') {
         output: result.output,
       }))
       done.catch(() => {})
-      return { ...turn, done, accepted: turn.accepted.then(() => {}) }
+      return {
+        ...turn,
+        done,
+        accepted: turn.accepted.then(() => {}),
+        steer: async ({ turn: steered, userMessageUuid }) => {
+          await turn.steer(steered.text, { userMessageUuid })
+        },
+      }
     },
     readTranscript: async () => ({ items: [], hasMore: false }),
     readArchive,
