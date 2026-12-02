@@ -417,6 +417,11 @@ export class TranscriptIndexRepository {
     this.available = false
   }
 
+  /** Set availability from what the file holds, building nothing (`ConversationsRepository.adoptFts`). */
+  adoptFts(available: boolean): void {
+    this.available = available
+  }
+
   get isAvailable(): boolean {
     return this.available
   }

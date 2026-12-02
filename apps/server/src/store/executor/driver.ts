@@ -146,6 +146,12 @@ export interface BusyRetryPolicy {
   readonly attempts: number
   readonly initialDelayMs: number
   readonly maxDelayMs: number
+  /**
+   * The longest the retries may wait in all, from the first try: a policy that counts
+   * tries in the thousands (a SQLite writer connection's, POD-7704) states its bound as
+   * a time instead. Absent: only `attempts` and the driver's write budget bound it.
+   */
+  readonly maxWaitMs?: number
 }
 
 /**

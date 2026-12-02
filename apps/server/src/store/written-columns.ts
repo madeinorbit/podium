@@ -149,7 +149,8 @@ export class WrittenColumns<V> {
     this.committed.delete(id)
   }
 
-  private forgetAll(): void {
+  /** Every row may not hold what was recorded (another writer committed, POD-7704). */
+  forgetAll(): void {
     this.generation++
     this.staged.clear()
     this.committed.clear()

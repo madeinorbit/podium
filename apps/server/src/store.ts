@@ -170,8 +170,14 @@ import { WorkflowsRepository } from './store/workflows'
 import {
   inProcessWakeUpTransport,
   WakeUpHub,
+  type WakeUpTransport,
   wakeUpPollMsFromEnvironment,
 } from './store/workspace-wake-up'
+import {
+  type LocalWakeUpTransport,
+  localWakeUpSocketPath,
+  localWakeUpTransport,
+} from './store/workspace-wake-up-local'
 import { pgWakeUpTransport } from './store/workspace-wake-up-pg'
 import { storeEngineFor } from './store-database'
 
@@ -251,6 +257,28 @@ export function storeWakeUpOptions(
   }
 }
 
+/**
+ * SQLITE ONLY (POD-7704): `1` opens the state directory's SQLite file as a SECOND WRITER of a
+ * server that already runs on it (`StoreDatabaseOptions.secondWriter`): the second-process
+ * shape, as several server processes share one Postgres database. Unset, the server boots the
+ * file as its one owner. Refused with a Postgres store, which needs no such switch.
+ */
+export const STORE_SECOND_WRITER_ENV = 'PODIUM_STORE_SECOND_WRITER'
+
+/** Whether this process opens its store as a second writer ({@link STORE_SECOND_WRITER_ENV}). */
+export function storeIsSecondWriter(
+  location: string,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  const raw = env[STORE_SECOND_WRITER_ENV]?.trim()
+  if (!raw || raw === '0') return false
+  if (raw !== '1') throw new Error(`${STORE_SECOND_WRITER_ENV} must be 1 or unset, got '${raw}'`)
+  if (storeEngineFor(location) === 'pg') {
+    throw new Error(`${STORE_SECOND_WRITER_ENV} applies to a SQLite store only`)
+  }
+  return true
+}
+
 /** How a database's workspace wake-ups run (`store/workspace-wake-up.ts`). */
 export interface StoreWakeUpOptions {
   /** POSTGRES ONLY: where the listener connects; the store's location when absent. */
@@ -309,6 +337,14 @@ export type StoreDatabaseOptions = SnapshotVerifierDeps & {
   replanRowsWritten?: number | null
   /** The workspace wake-ups' listener and poll ({@link storeWakeUpOptions}). */
   wakeUp?: StoreWakeUpOptions
+  /**
+   * SQLITE FILE ONLY (POD-7704): open this database as a SECOND WRITER of a file a server's
+   * store booted and serves: from a second server process, or a worker thread with its own
+   * connection (the background worker, POD-7291). Nothing of the file's boot runs (see
+   * `openSqliteSecondWriterLifecycle`); its writes take turns with the server's for the
+   * file's lock, and its wake-ups connect to the server's local socket.
+   */
+  secondWriter?: boolean
 }
 
 /**
@@ -440,19 +476,26 @@ export class StoreDatabase {
         ? {}
         : { replanRowsWritten: options.replanRowsWritten }),
       stage: bootStage,
+      ...(options.secondWriter === true ? { secondWriter: true } : {}),
     })
     const executor = lifecycle.executor
+    let store: StoreDatabase | undefined
     try {
       if (lifecycle.applied.length > 0)
         log.info('applied migrations', { applied: lifecycle.applied })
-      const store = new StoreDatabase(location, hostMachine, lifecycle, options.wakeUp ?? {}, {
+      store = new StoreDatabase(location, hostMachine, lifecycle, options.wakeUp ?? {}, {
         vaultKeyPath:
           options.vaultKeyFile ?? resolveVaultKeyPath(process.env, resolveInstanceId(process.env)),
         queryOnly: options.queryOnly === true,
         legacyPlaintext: options.legacyPlaintext ?? {},
+        secondWriter: options.secondWriter === true,
       })
+      // The local wake-up socket is served (or connected to) before anything writes, so a
+      // further writer never commits while nobody could hear it.
+      await store.localWakeUps?.start()
       const backfillStarted = performance.now()
-      await store.boot(options.bootWorkspace, options.queryOnly === true)
+      if (options.secondWriter === true) await store.bootSecondWriter(options.bootWorkspace)
+      else await store.boot(options.bootWorkspace, options.queryOnly === true)
       bootStage('backfill', backfillStarted)
       // DERIVED CHANGE CAPTURE (POD-6920): from here every write of a row a
       // synced record reads is captured, and a transaction that does not drain
@@ -475,6 +518,7 @@ export class StoreDatabase {
       await lifecycle.serveTraffic()
       return store
     } catch (error) {
+      await store?.wakeUps.close().catch(() => undefined)
       await executor.close()
       throw error
     }
@@ -500,21 +544,50 @@ export class StoreDatabase {
       readonly vaultKeyPath: string
       readonly queryOnly: boolean
       readonly legacyPlaintext: LegacyPlaintextOptions
+      readonly secondWriter: boolean
     },
   ) {
     this.hostMachine = hostMachine
     this.executor = lifecycle.executor
     this.db = lifecycle.connection
     this.queries = lifecycle.executor.queries
-    // THE WAKE-UP TRANSPORT IS CHOSEN HERE, BY ENGINE (POD-7292, design 4.2): one process
-    // on SQLite, so an in-process event; Postgres may be many processes, so LISTEN/NOTIFY.
-    // The poll under both reads every subscribed workspace's feed head in one statement.
+    // THE WAKE-UP TRANSPORT IS CHOSEN HERE, BY ENGINE (POD-7292, design 4.2; POD-7704).
+    // Postgres may be many processes, so LISTEN/NOTIFY. A SQLite file may have more than
+    // one writer too (a second process, a worker thread), so a local socket that behaves
+    // like LISTEN/NOTIFY: the booting store serves it, a second writer connects to it. Only
+    // an in-memory store, which no second connection can open, keeps an in-process event.
+    // The poll under each reads every subscribed workspace's feed head in one statement.
     const fleet = fleetDb(this.queries)
+    let transport: WakeUpTransport
+    if (storeEngineFor(location) === 'pg') {
+      transport = pgWakeUpTransport({
+        listenUrl: wakeUp.directUrl ?? location,
+        notifyUrl: location,
+      })
+    } else if (location === ':memory:') {
+      transport = inProcessWakeUpTransport()
+    } else {
+      this.localWakeUps = localWakeUpTransport({
+        path: localWakeUpSocketPath(location),
+        role: vaultBoot.secondWriter ? 'connect' : 'serve',
+      })
+      transport = this.localWakeUps
+    }
+    // A notice from another writer is also the moment to see its commit: memory derived
+    // from rows (a write hint, a declared cache) forgets what it holds before anyone reads.
+    const checkForeignCommit = () => lifecycle.checkForeignCommit()
+    const notified: WakeUpTransport = {
+      kind: transport.kind,
+      listen: (receive, onReady) =>
+        transport.listen((workspaceId, signal) => {
+          checkForeignCommit()
+          receive(workspaceId, signal)
+        }, onReady),
+      send: (ids, signal) => transport.send(ids, signal),
+      close: () => transport.close(),
+    }
     this.wakeUps = new WakeUpHub({
-      transport:
-        storeEngineFor(location) === 'pg'
-          ? pgWakeUpTransport({ listenUrl: wakeUp.directUrl ?? location, notifyUrl: location })
-          : inProcessWakeUpTransport(),
+      transport: notified,
       readHeads: async (ids) => await feedHeadsOf(fleet, ids),
       ...(wakeUp.pollIntervalMs === undefined ? {} : { pollIntervalMs: wakeUp.pollIntervalMs }),
     })
@@ -527,6 +600,31 @@ export class StoreDatabase {
    * sockets for.
    */
   readonly wakeUps: WakeUpHub
+
+  /** A SQLite file's local wake-up socket (POD-7704). Absent on Postgres and in memory. */
+  readonly localWakeUps?: LocalWakeUpTransport
+
+  /**
+   * Run `listener` when ANOTHER connection committed to this database since this store's
+   * connection last looked (POD-7704: a SQLite file's second writer, or the server seen
+   * from that writer). It runs when a lease opens and when a write transaction takes the
+   * lock, before the lease's body, when a wake-up notice arrives, and at
+   * {@link checkForeignCommit}: memory derived from the database (a write hint, a declared
+   * cache) forgets what it holds there. A Postgres store never calls it. Returns the
+   * unsubscribe.
+   */
+  onForeignCommit(listener: () => void): () => void {
+    return this.lifecycle.onForeignCommit(listener)
+  }
+
+  /**
+   * Look now whether another connection committed, and run the {@link onForeignCommit}
+   * listeners if so: one `PRAGMA data_version` on SQLite, nothing on Postgres. For a cache
+   * that serves without opening a lease, before it serves.
+   */
+  checkForeignCommit(): void {
+    this.lifecycle.checkForeignCommit()
+  }
 
   /**
    * WHAT EVERY REPOSITORY IS BOUND TO [POD-3254, spec §3.1]: the executor's
@@ -593,6 +691,29 @@ export class StoreDatabase {
     )
     await store.conversations.ensureFts(this.searchIndexEnabledValue)
     await store.seed()
+  }
+
+  /**
+   * A SECOND WRITER'S BOOT (POD-7704): open the boot workspace as any further workspace
+   * opens (its idempotent refusals and repairs, its vault, its seed: the steps every
+   * Postgres process runs at its own boot), and adopt the booting store's search decision
+   * without building anything. That boot provisioned the workspace and built the index; a
+   * second writer that rebuilt it would rewrite the whole index under the server.
+   */
+  private async bootSecondWriter(bootWorkspace: WorkspaceId): Promise<void> {
+    const store = await this.workspace(bootWorkspace)
+    this.searchIndexEnabledValue = isFeatureEnabled(
+      'command-palette',
+      await store.settings.getSettings(),
+    )
+    const present = (name: string): boolean =>
+      this.db.prepare('SELECT 1 FROM sqlite_master WHERE name = ?').get(name) != null
+    store.conversations.adoptFts(this.searchIndexEnabledValue, {
+      conversations:
+        present('conversations_fts') &&
+        ['conversations_ai', 'conversations_ad', 'conversations_au'].every(present),
+      transcripts: present('transcript_fts') && present('transcript_fts_keys'),
+    })
   }
 
   /**
@@ -1281,6 +1402,7 @@ export class SessionStore {
       this.queries,
       async (repoId, repoPath) => await this.issues.assignRepoIdToIssuesUnder(repoId, repoPath),
       this.tableWrites,
+      () => database.checkForeignCommit(),
     )
     this.checkouts = new CheckoutsRepository(this.queries)
     this.interactions = new InteractionsRepository(this.queries)
@@ -1299,6 +1421,10 @@ export class SessionStore {
     })
     this.superagent = new SuperagentRepository(this.queries)
     this.settings = new SettingsRepository(this.queries)
+    // A SECOND WRITER'S COMMITS (POD-7704): what this workspace's repositories remember of
+    // rows forgets it when another connection committed to the file. See
+    // `forgetForeignWrites`, and `docs/agents/server-data.md` ("Caching") for each rule.
+    database.onForeignCommit(() => this.forgetForeignWrites())
     this.layout = new UserLayoutRepository(this.queries)
     this.dockShells = new UserDockShellRepository(this.queries)
     this.readPositions = new UserReadPositionRepository(this.queries)
@@ -1405,6 +1531,28 @@ export class SessionStore {
     } catch (error) {
       log.error('moving the old keys into the vault failed', { err: error })
     }
+  }
+
+  /**
+   * ANOTHER CONNECTION COMMITTED TO THE FILE (POD-7704): a second writer on SQLite. What this
+   * workspace's repositories hold of rows that writer may have changed goes:
+   *
+   * - the session write hint (`WrittenColumns`) forgets every row: the next upsert of each
+   *   sets every column. Seen before the write's body runs, with the lock held, so no upsert
+   *   is shaped by a hint the other writer made wrong.
+   * - the repos registry drops its held read; it also checks before it serves.
+   * - the settings snapshot is read again, after the lease that saw the commit.
+   *
+   * A Postgres store never calls this (see `StoreLifecycle.onForeignCommit`).
+   */
+  private forgetForeignWrites(): void {
+    this.sessions.forgetWriteHints()
+    void this.repos.invalidateRegistry()
+    setImmediate(() => {
+      this.settings.initializeSnapshot().catch((err: unknown) => {
+        log.warn('reading the settings snapshot again after a second writer failed', { err })
+      })
+    })
   }
 
   /**

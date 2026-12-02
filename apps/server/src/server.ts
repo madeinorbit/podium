@@ -221,7 +221,13 @@ import { closeServerFast } from './shutdown'
 import { createSignInCarryOver, type SignInCarryOver } from './sign-in-carry-over'
 import { registerSignInRoutes } from './sign-in-routes'
 import { registerDesktopWebStatic, registerMobileRouting, registerWebStatic } from './static-web'
-import { StoreDatabase, storeLocation, storeMigratesAtBoot, storeWakeUpOptions } from './store'
+import {
+  StoreDatabase,
+  storeIsSecondWriter,
+  storeLocation,
+  storeMigratesAtBoot,
+  storeWakeUpOptions,
+} from './store'
 import { syncFeedPrincipal } from './sync/route-support'
 import { registerSyncRoutes } from './sync/routes'
 import type { SyncWorkerClient } from './sync-worker/worker-client'
@@ -811,6 +817,7 @@ export async function startServer(
     bootWorkspace: loadedWorkspaceId,
     migrateAtBoot: storeMigratesAtBoot(),
     wakeUp: storeWakeUpOptions(),
+    ...(storeIsSecondWriter(databaseLocation) ? { secondWriter: true } : {}),
   })
   const store = await database.workspace(loadedWorkspaceId)
   // Artifacts stored before the blob store under names that are not key segments move to

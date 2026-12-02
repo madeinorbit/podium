@@ -26,6 +26,18 @@ export class ConversationsRepository {
   }
 
   /**
+   * A SECOND WRITER'S SEARCH (POD-7704): take the booting store's decision, build
+   * nothing. Its {@link ensureFts} made the index and its feeding triggers, which are the
+   * file's and so feed this connection's writes too; what this side needs is to know the
+   * index is there, so its own search reads it and its transcript indexer writes to it.
+   * `present` is what the file holds, read by the caller.
+   */
+  adoptFts(enabled: boolean, present: { conversations: boolean; transcripts: boolean }): void {
+    this.index.adoptFts(enabled && present.conversations)
+    this.transcriptIndex.adoptFts(enabled && present.transcripts)
+  }
+
+  /**
    * Per-boot full-text setup, gated by the `command-palette` flag (PDM-25).
    * Enabled: tables, triggers and a rebuild. Disabled: the conversations
    * triggers are dropped so writes stop paying for an index nobody reads, and

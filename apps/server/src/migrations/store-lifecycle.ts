@@ -34,12 +34,23 @@ import { importEnrollmentLedger } from '../enrollment-ledger-import'
 import { importFingerprintKey } from '../fingerprint-key-import'
 import { importInstallationIdentity } from '../installation-identity-import'
 import { importConfigSettings } from '../settings-config-import'
-import { createBunStoreExecutor } from '../store/executor/bun-driver'
+import {
+  createBunStoreExecutor,
+  foreignCommitCheck,
+  SECOND_WRITER_PAUSE_MS,
+  SecondWriterPausedError,
+  SQLITE_BACKGROUND_WRITER_BUSY_RETRY,
+} from '../store/executor/bun-driver'
 import type { DriverSession, QueryClient } from '../store/executor/driver'
 import type { RootStoreExecutor, StoreExecutorOptions } from '../store/executor/executor'
 import { sweepOldNativeLoginTransfers } from '../store/native-login-transfer-sweep'
 import { openStoreDatabase, storeEngineFor } from '../store-database'
-import { dropChangeCapture, installChangeCapture } from '../sync/capture-triggers'
+import {
+  CAPTURE_TRIGGER_PREFIX,
+  captureTriggerStatements,
+  dropChangeCapture,
+  installChangeCapture,
+} from '../sync/capture-triggers'
 import {
   type BackupPreflight,
   backupSpaceShortfall,
@@ -85,6 +96,15 @@ export interface StoreLifecycleOptions {
   readonly replanRowsWritten?: number | null
   /** A boot stage's timing, reported as `store.ts` reports its own. */
   readonly stage: (name: string, startedAt: number) => void
+  /**
+   * SQLITE ONLY (POD-7704): open as a SECOND WRITER of a file a server's store already
+   * booted: from a second server process or a worker thread, each with its own
+   * connection. Nothing of the boot runs (no migration, import, capture install, planner
+   * statistics or snapshot work): the file is checked to be at this build's head with its
+   * change capture installed, and refused otherwise. It writes as a background writer
+   * (`SqliteWriterOptions`: a gap between its transactions, a longer wait for the lock).
+   */
+  readonly secondWriter?: boolean
 }
 
 /**
@@ -101,6 +121,20 @@ export interface StoreLifecycle {
   readonly connection: SqlDatabase
   /** The migrations this open applied, in order. */
   readonly applied: readonly string[]
+  /**
+   * Run `listener` when another connection committed to the database since this store's
+   * connection last looked (POD-7704: a SQLite file's second writer). Seen when a lease
+   * opens, when a write transaction takes the lock (before its body runs), and whenever
+   * {@link checkForeignCommit} runs. A Postgres store never calls it. Returns the
+   * unsubscribe.
+   */
+  onForeignCommit(listener: () => void): () => void
+  /**
+   * Look now whether another connection committed (SQLite: one `PRAGMA data_version`, no
+   * I/O), and run the {@link onForeignCommit} listeners if so. Synchronous, for a cache that
+   * serves without opening a lease. A no-op on Postgres.
+   */
+  checkForeignCommit(): void
   /** Whether the store keeps planner statistics of its own (a SQLite file does). */
   readonly keepsPlannerStatistics: boolean
   /**
@@ -165,7 +199,31 @@ export async function openStoreLifecycle(
     const { openPgStoreLifecycle } = await import('./pg/store-lifecycle')
     return await openPgStoreLifecycle(location, options)
   }
+  if (options.secondWriter === true) return await openSqliteSecondWriterLifecycle(location, options)
   return await openSqliteStoreLifecycle(location, options)
+}
+
+/** The listeners of {@link StoreLifecycle.onForeignCommit}, each isolated from the others. */
+function foreignCommitListeners(): {
+  readonly notify: () => void
+  readonly subscribe: (listener: () => void) => () => void
+} {
+  const listeners = new Set<() => void>()
+  return {
+    notify() {
+      for (const listener of [...listeners]) {
+        try {
+          listener()
+        } catch (error) {
+          log.warn('a foreign-commit listener threw', { err: error })
+        }
+      }
+    },
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
 }
 
 /**
@@ -182,6 +240,8 @@ export async function openSqliteStoreLifecycle(
   const { sinks, stage } = options
   const memory = path === ':memory:'
   if (!memory) mkdirSync(dirname(path), { recursive: true })
+  const foreign = foreignCommitListeners()
+  let checkForeignCommit = () => {}
   const openStarted = performance.now()
   let database = await openStoreDatabase(path)
   stage('store open', openStarted)
@@ -214,10 +274,18 @@ export async function openSqliteStoreLifecycle(
     })
     if (!memory) {
       // Migration owns its connection, including the OFF/ON bracket. Runtime
-      // begins on a fresh connection with enforcement enabled.
+      // begins on a fresh connection with enforcement enabled. It is a WRITER
+      // connection (POD-7704): it waits for the file's write lock without blocking
+      // the event loop, and sees a second writer's commits.
       await executor.close()
       database = openDatabase(path)
-      executor = createBunStoreExecutor({ database, startOpen: true, ...sinks })
+      checkForeignCommit = foreignCommitCheck(database, foreign.notify)
+      executor = createBunStoreExecutor({
+        database,
+        startOpen: true,
+        ...sinks,
+        writer: { checkForeignCommit },
+      })
       const runtime = database
       await executor.exclusive(async () => configureStoreConnection(runtime))
     }
@@ -232,6 +300,8 @@ export async function openSqliteStoreLifecycle(
     executor: store,
     connection: db,
     applied,
+    onForeignCommit: foreign.subscribe,
+    checkForeignCommit: () => checkForeignCommit(),
     keepsPlannerStatistics: !memory,
     legacyIdentityStorage: true,
     async attachChangeCapture() {
@@ -292,6 +362,161 @@ export async function openSqliteStoreLifecycle(
     // The state directory's database, on its own short connection, as the server
     // always read it.
     updateSigningKey: async (opts) => readOrCreateUpdateSigningKey(stateDir(), opts),
+  }
+}
+
+/**
+ * Why a second writer refuses to open: the loop store has not booted this file to this
+ * build's schema with its change capture on. A write from such a connection could miss
+ * the capture (an undrained write the log never sees) or meet a schema it was not built
+ * for, so the thread does not start rather than write.
+ */
+export class SecondWriterRefusedError extends Error {
+  constructor(reason: string) {
+    super(`the second writer cannot open the store: ${reason}`)
+    this.name = 'SecondWriterRefusedError'
+  }
+}
+
+/** How long a second writer's open waits for a booting server to install its capture. */
+export const SECOND_WRITER_OPEN_WAIT_MS = 60_000
+
+/**
+ * WHAT A SECOND WRITER CHECKS BEFORE IT WRITES (POD-7704). It writes only into a file at this
+ * build's migration head with its change capture installed: a write while the capture triggers
+ * are off (the server's boot drops them, migrates and installs them again) would change rows
+ * the change log never hears about. Checked fully at open, and inside the write lock of every
+ * transaction when `PRAGMA schema_version` moved since the last check (one read of the file
+ * header; a schema change is what can remove a trigger or move the head):
+ *
+ * - the capture is incomplete: {@link SecondWriterPausedError}. The transaction rolls back
+ *   and the scheduler retries it as it retries a held lock, so the writer waits out the boot.
+ * - the file's migration head is not this build's: {@link SecondWriterRefusedError}. A newer
+ *   server migrated the file; this writer must be restarted with that build.
+ */
+export function secondWriterGuard(database: SqlDatabase): {
+  readonly check: () => void
+  readonly checkIfSchemaMoved: () => void
+} {
+  const schemaVersion = database.prepare('PRAGMA schema_version')
+  const triggers = database.prepare(
+    `SELECT count(*) AS n FROM sqlite_master WHERE type = 'trigger' AND substr(name, 1, ${CAPTURE_TRIGGER_PREFIX.length}) = '${CAPTURE_TRIGGER_PREFIX}'`,
+  )
+  const head = DRIZZLE_MIGRATIONS[DRIZZLE_MIGRATIONS.length - 1]?.name
+  const expected = captureTriggerStatements().length
+  const version = () => Number((schemaVersion.get() as { schema_version: number }).schema_version)
+  let checkedAt: number | undefined
+  const check = () => {
+    const at = version()
+    const applied = latestAppliedMigration(database)
+    if (applied !== head) {
+      throw new SecondWriterRefusedError(
+        `the file's newest migration is ${applied ?? 'none'}, this build's is ${head}`,
+      )
+    }
+    const installed = Number((triggers.get() as { n: number }).n)
+    if (installed !== expected) {
+      throw new SecondWriterPausedError(
+        `the change capture is not installed (${installed} of ${expected} triggers)`,
+      )
+    }
+    checkedAt = at
+  }
+  return {
+    check,
+    checkIfSchemaMoved() {
+      if (version() !== checkedAt) check()
+    },
+  }
+}
+
+/**
+ * THE SECOND WRITER'S LIFECYCLE (POD-7704): the own connection of a second server process
+ * or a worker thread to the file a server's store booted. It runs none of the boot: the
+ * server migrated the file, ran the imports and installed the change capture, which are
+ * triggers in the file and so capture this connection's writes too. It checks that, and
+ * refuses otherwise. It keeps no planner statistics and takes no snapshot, checkpoint,
+ * fence or backup: those are the booting store's, which owns the file's lifecycle.
+ */
+export async function openSqliteSecondWriterLifecycle(
+  path: string,
+  options: StoreLifecycleOptions,
+): Promise<StoreLifecycle> {
+  if (path === ':memory:') {
+    throw new SecondWriterRefusedError('an in-memory database has no second connection')
+  }
+  const foreign = foreignCommitListeners()
+  const database = await openStoreDatabase(path)
+  let checkForeignCommit = () => {}
+  let executor: RootStoreExecutor<QueryClient> | undefined
+  try {
+    const journal = database.prepare('PRAGMA journal_mode').get() as { journal_mode: string }
+    if (journal.journal_mode.toLowerCase() !== 'wal') {
+      throw new SecondWriterRefusedError(`the file is in ${journal.journal_mode} mode, not WAL`)
+    }
+    database.exec('PRAGMA foreign_keys = ON')
+    const guard = secondWriterGuard(database)
+    // A server that is booting has its capture off for a while: wait for it, boundedly.
+    const waitUntil = performance.now() + SECOND_WRITER_OPEN_WAIT_MS
+    for (;;) {
+      try {
+        guard.check()
+        break
+      } catch (error) {
+        if (!(error instanceof SecondWriterPausedError) || performance.now() > waitUntil) {
+          throw error instanceof SecondWriterPausedError
+            ? new SecondWriterRefusedError(error.message)
+            : error
+        }
+        await new Promise((resolve) => setTimeout(resolve, 250))
+      }
+    }
+    checkForeignCommit = foreignCommitCheck(database, foreign.notify)
+    executor = createBunStoreExecutor({
+      database,
+      startOpen: true,
+      ...options.sinks,
+      writer: {
+        checkForeignCommit,
+        insideLock: guard.checkIfSchemaMoved,
+        pauseBetweenTransactionsMs: SECOND_WRITER_PAUSE_MS,
+        busyRetry: SQLITE_BACKGROUND_WRITER_BUSY_RETRY,
+      },
+    })
+    await executor.exclusive(async (session) => await serveTrafficTempStore(session))
+  } catch (error) {
+    if (executor === undefined) database.close()
+    else await executor.close()
+    throw error
+  }
+  const store = executor
+  const notHere = (what: string) => async (): Promise<never> => {
+    throw new Error(`${what} is the loop store's, not a second writer's`)
+  }
+  return {
+    executor: store,
+    connection: database,
+    applied: [],
+    onForeignCommit: foreign.subscribe,
+    checkForeignCommit: () => checkForeignCommit(),
+    keepsPlannerStatistics: false,
+    // The imports of the pre-identity tables are the loop's boot.
+    legacyIdentityStorage: false,
+    // Checked at open; the triggers are the file's, installed by the loop's boot.
+    async attachChangeCapture() {},
+    async refreshPlannerStatistics() {},
+    async serveTraffic() {},
+    schemaVersionForTransfer: notHere('the transfer'),
+    checkpointForTransfer: notHere('the transfer'),
+    setTransferFence: notHere('the transfer fence'),
+    retireImportedIdentityStorage: notHere('retiring the imported identity storage'),
+    preflightUpdateBackup: () => ({ ok: false, detail: 'not on a second writer' }),
+    seedUpdateBackup: async () => ({ seeded: false, reason: 'not on a second writer', ms: 0 }),
+    discardUpdateBackupSeed() {},
+    latestDatabaseSnapshot: () => undefined,
+    discoverDatabaseSnapshots: () => false,
+    async closeSnapshots() {},
+    updateSigningKey: notHere('the update signing key'),
   }
 }
 

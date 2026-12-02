@@ -2249,6 +2249,14 @@ export class SessionsRepository {
   private readonly writtenColumns: WrittenColumns<IndexedColumns>
 
   /**
+   * Another connection committed to the database (a second writer on SQLite, POD-7704):
+   * the write hint may hold values that writer changed, so every row is unknown again.
+   */
+  forgetWriteHints(): void {
+    this.writtenColumns.forgetAll()
+  }
+
+  /**
    * Whether a many-row upsert pads its batch to an `inListSize` by repeating its
    * last row. SQLite applies the repeat as a second, identical update; Postgres
    * refuses an `ON CONFLICT DO UPDATE` that reaches one row twice, so there the

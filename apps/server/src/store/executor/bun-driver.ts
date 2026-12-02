@@ -18,8 +18,10 @@
 import type { SqlDatabase, SqlStatement } from '@podium/runtime/sqlite'
 import type {
   BatchRouter,
+  BusyRetryPolicy,
   DriverLimits,
   DriverSession,
+  FailureClass,
   Lane,
   LanePolicy,
   QueryClient,
@@ -48,6 +50,114 @@ export interface BunDriverOptions {
   openReader?: () => SqlDatabase
   /** Called once when the driver closes, after the connections are closed. */
   onClose?: () => void
+  /**
+   * THE STORE'S WRITER CONNECTION, ONE OF POSSIBLY SEVERAL ON THE FILE (POD-7704).
+   * Absent, the driver is what it always was: the only writer, its busy wait the
+   * connection's own synchronous `busy_timeout`. Present, see {@link SqliteWriterOptions}.
+   */
+  writer?: SqliteWriterOptions
+}
+
+/**
+ * A WRITER CONNECTION OF A FILE THAT MAY HAVE ANOTHER WRITER (POD-7704).
+ *
+ * The server and a second writer (a second server process, or a worker thread with its own
+ * connection: the background worker, POD-7291) each hold a connection to the same WAL file
+ * and take its one write lock in turn with `BEGIN IMMEDIATE`. The lock decides who writes.
+ * Three things change for such a connection:
+ *
+ * 1. IT NEVER WAITS SYNCHRONOUSLY FOR THE LOCK. SQLite's busy wait sleeps inside the call,
+ *    which on the server is a stalled event loop. So `busy_timeout` is 0, and a
+ *    `BEGIN IMMEDIATE` (or the implicit transaction of a batch or of one write) that finds
+ *    the lock held fails at once, before any of the unit ran. The driver classifies that
+ *    `busy` and the scheduler retries it with `busyRetry`, awaiting between tries, for at
+ *    most its `maxWaitMs`. The EXCLUSIVE lane is the one exception: its statements
+ *    (`ANALYZE`, a checkpoint, the transfer fence) write in autocommit and are rare and
+ *    operator-driven, so for its lease the connection waits synchronously as before,
+ *    {@link EXCLUSIVE_BUSY_TIMEOUT_MS}.
+ * 2. A BACKGROUND WRITER LEAVES A GAP. SQLite's lock is not a queue: a writer that commits
+ *    and begins again at once takes the lock back before a waiting one has polled it free,
+ *    so the server's write could wait for a whole run of the other's transactions. The
+ *    second writer therefore waits `pauseBetweenTransactionsMs` after each of its write
+ *    transactions ends before it begins the next, longer than the server's longest retry
+ *    delay, so a waiting server always finds the lock free in that gap. Its wait for the
+ *    lock is then one transaction of the other writer and one retry delay.
+ * 3. IT SEES THE OTHER WRITER'S COMMITS. `checkForeignCommit` reads `PRAGMA data_version`,
+ *    which moves when another connection committed to the file, and only then. The driver
+ *    calls it when a lease opens and again once a write transaction holds the lock (no other
+ *    commit can land after that until it ends), before the lease's body runs: memory derived
+ *    from the database (a write hint, a declared cache) forgets what it holds there.
+ */
+export interface SqliteWriterOptions {
+  /** Read `data_version`, and tell the store's listeners when another connection committed. */
+  readonly checkForeignCommit: () => void
+  /**
+   * Run once a write transaction holds the lock, before its body: a second writer checks
+   * there that the file still takes its writes (`secondWriterGuard`). A throw rolls the
+   * transaction back; a {@link SecondWriterPausedError} is retried like a held lock. With
+   * it set, a write outside a transaction runs in one of its own, so the check runs there too.
+   */
+  readonly insideLock?: () => void
+  /** A background writer's gap after each write transaction, in ms. Absent: none. */
+  readonly pauseBetweenTransactionsMs?: number
+  /** The bounded async retry of a busy acquisition. Default {@link SQLITE_WRITER_BUSY_RETRY}. */
+  readonly busyRetry?: BusyRetryPolicy
+}
+
+/** A writer connection's busy timeout outside the exclusive lane: never wait inside a call. */
+export const WRITER_BUSY_TIMEOUT_MS = 0
+/** The exclusive lane's synchronous busy wait, the connection's setting before POD-7704. */
+export const EXCLUSIVE_BUSY_TIMEOUT_MS = 5000
+
+/**
+ * The server's retry of a busy acquisition: 1 ms, then 2 ms, for at most 5 s (the 5 s the
+ * synchronous `busy_timeout` gave). A short top delay on purpose: each try is one
+ * `BEGIN IMMEDIATE` that fails without I/O, and the server's wait for the lock is the other
+ * writer's transaction plus at most one delay.
+ */
+export const SQLITE_WRITER_BUSY_RETRY: BusyRetryPolicy = {
+  attempts: Number.POSITIVE_INFINITY,
+  initialDelayMs: 1,
+  maxDelayMs: 2,
+  maxWaitMs: 5000,
+}
+
+/**
+ * A background writer's retry: the same delays, for at most 30 s. It yields to the server,
+ * so under a busy server it waits longer; past this its job fails and runs again later.
+ */
+export const SQLITE_BACKGROUND_WRITER_BUSY_RETRY: BusyRetryPolicy = {
+  ...SQLITE_WRITER_BUSY_RETRY,
+  maxWaitMs: 30_000,
+}
+
+/**
+ * A background writer's gap between its write transactions: more than twice the server's
+ * longest retry delay, so a server waiting for the lock tries at least once inside it.
+ */
+export const SECOND_WRITER_PAUSE_MS = 5
+
+/**
+ * A second writer may not write now, for a while (`secondWriterGuard`: the server is booting
+ * and its change capture is off). Classified `busy`: the transaction is retried like one that
+ * found the lock held, within the writer's `busyRetry`.
+ */
+export class SecondWriterPausedError extends Error {
+  constructor(reason: string) {
+    super(`the second writer waits: ${reason}`)
+    this.name = 'SecondWriterPausedError'
+  }
+}
+
+/** Whether `error` is SQLite's "the lock is held" (`SQLITE_BUSY` and its extended codes). */
+export function isSqliteBusy(error: unknown): boolean {
+  for (let at: unknown = error, depth = 0; at instanceof Error && depth < 4; depth++) {
+    const coded = at as Error & { code?: unknown; errno?: unknown }
+    if (typeof coded.code === 'string' && coded.code.startsWith('SQLITE_BUSY')) return true
+    if (typeof coded.errno === 'number' && (coded.errno & 0xff) === 5) return true
+    at = at.cause
+  }
+  return false
 }
 
 /**
@@ -71,6 +181,7 @@ const BUN_LIMITS: DriverLimits = {
 
 export function createBunSqliteDriver(options: BunDriverOptions): StoreDriver<QueryClient> {
   const readers: SqlDatabase[] = []
+  const writer = options.writer === undefined ? undefined : writerState(options)
   /**
    * ONE prepared-statement cache per CONNECTION, owned here and cleared only
    * when that connection closes.
@@ -92,13 +203,33 @@ export function createBunSqliteDriver(options: BunDriverOptions): StoreDriver<Qu
   return {
     kind: 'bun-sqlite',
     lanes: BUN_LANES,
-    limits: BUN_LIMITS,
+    limits: options.writer === undefined ? BUN_LIMITS : writerLimits(options.writer),
+    ...(writer === undefined
+      ? {}
+      : {
+          classify: (error: unknown): FailureClass =>
+            isSqliteBusy(error) || error instanceof SecondWriterPausedError ? 'busy' : 'fatal',
+        }),
     async open(lane) {
       if (closed) throw new Error('bun-sqlite driver is closed')
+      if (writer === undefined) {
+        return session(
+          options.database,
+          lane === 'read' ? 'shared-read' : 'owner',
+          cacheFor(options.database),
+        )
+      }
+      writer.checkForeignCommit()
+      const exclusive = lane === 'exclusive'
+      if (exclusive) options.database.exec(`PRAGMA busy_timeout = ${EXCLUSIVE_BUSY_TIMEOUT_MS}`)
       return session(
         options.database,
         lane === 'read' ? 'shared-read' : 'owner',
         cacheFor(options.database),
+        exclusive
+          ? () => options.database.exec(`PRAGMA busy_timeout = ${WRITER_BUSY_TIMEOUT_MS}`)
+          : undefined,
+        writer,
       )
     },
     ...(options.openReader
@@ -130,6 +261,62 @@ export function createBunSqliteDriver(options: BunDriverOptions): StoreDriver<Qu
   }
 }
 
+/** A writer connection's limits: the bounded async retry of a busy acquisition. */
+function writerLimits(writer: SqliteWriterOptions): DriverLimits {
+  return {
+    writeBudgetMs: UNBOUNDED_WRITE_BUDGET_MS,
+    busyRetry: writer.busyRetry ?? SQLITE_WRITER_BUSY_RETRY,
+  }
+}
+
+/** What a writer connection's sessions share: its foreign-commit check and its gap. */
+interface WriterState {
+  checkForeignCommit(): void
+  readonly insideLock?: () => void
+  /** A background writer: wait out the gap since its last write transaction ended. */
+  pause(): Promise<void>
+  /** A write transaction (or an implicit one) ended now. */
+  ended(): void
+}
+
+function writerState(options: BunDriverOptions): WriterState {
+  const writer = options.writer as SqliteWriterOptions
+  options.database.exec(`PRAGMA busy_timeout = ${WRITER_BUSY_TIMEOUT_MS}`)
+  const gap = writer.pauseBetweenTransactionsMs ?? 0
+  let endedAt = Number.NEGATIVE_INFINITY
+  return {
+    checkForeignCommit: writer.checkForeignCommit,
+    ...(writer.insideLock === undefined ? {} : { insideLock: writer.insideLock }),
+    async pause() {
+      if (gap <= 0) return
+      const left = endedAt + gap - performance.now()
+      if (left > 0) await new Promise((resolve) => setTimeout(resolve, Math.ceil(left)))
+    },
+    ended() {
+      if (gap > 0) endedAt = performance.now()
+    },
+  }
+}
+
+/**
+ * The foreign-commit check of a SQLite connection (POD-7704): `PRAGMA data_version`, which
+ * moves when ANOTHER connection committed to the file since this one last read it, and only
+ * then. Returns the check: it calls `onForeignCommit` when the value moved. Prepared once on
+ * the connection and never through a session: the statement probe counts what repositories
+ * run, and this is the store's own bookkeeping.
+ */
+export function foreignCommitCheck(database: SqlDatabase, onForeignCommit: () => void): () => void {
+  const dataVersion = database.prepare('PRAGMA data_version')
+  const read = (): number => Number((dataVersion.get() as { data_version: number }).data_version)
+  let seen = read()
+  return () => {
+    const now = read()
+    if (now === seen) return
+    seen = now
+    onForeignCommit()
+  }
+}
+
 type SessionRole = 'owner' | 'shared-read' | 'detached-reader'
 
 function session(
@@ -144,6 +331,7 @@ function session(
    */
   prepared: Map<string, SqlStatement>,
   onClose?: () => void,
+  writer?: WriterState,
 ): DriverSession {
   const statement = (sql: string): SqlStatement => {
     const hit = prepared.get(sql)
@@ -166,6 +354,25 @@ function session(
   let open = false
   const live = () => {
     if (closed) throw new Error('driver session is closed')
+  }
+  /**
+   * Take the write lock: `BEGIN IMMEDIATE`. On a writer connection a held lock fails at
+   * once (busy, retried above the transaction by the scheduler), and a background writer
+   * first waits out its gap ({@link SqliteWriterOptions}). Once the lock is held, no other
+   * connection can commit until it is released, so this is where a foreign commit is seen
+   * for the whole transaction.
+   */
+  const beginImmediate = async () => {
+    await writer?.pause()
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      writer?.checkForeignCommit()
+      writer?.insideLock?.()
+    } catch (error) {
+      db.exec('ROLLBACK')
+      writer?.ended()
+      throw error
+    }
   }
   /**
    * A session that is not the owner may not be written on.
@@ -195,7 +402,30 @@ function session(
   return {
     async execute(request: Statement): Promise<StatementResult> {
       live()
-      return runOne(request)
+      // A write outside a transaction is its own implicit one: it takes the lock too.
+      if (writer === undefined || open || request.intent !== 'write' || role !== 'owner') {
+        return runOne(request)
+      }
+      if (writer.insideLock !== undefined) {
+        // Checked inside the lock: the write runs in a transaction of its own.
+        await beginImmediate()
+        try {
+          const result = runOne(request)
+          db.exec('COMMIT')
+          return result
+        } catch (error) {
+          db.exec('ROLLBACK')
+          throw error
+        } finally {
+          writer.ended()
+        }
+      }
+      await writer.pause()
+      try {
+        return runOne(request)
+      } finally {
+        writer.ended()
+      }
     },
     async executeBatch(requests: readonly Statement[]): Promise<readonly StatementResult[]> {
       live()
@@ -215,17 +445,21 @@ function session(
        */
       const implicit = !open && role === 'owner'
       const boundary = open && role === 'owner' ? `podium_batch_${nextBatchBoundary++}` : undefined
-      if (implicit) db.exec('BEGIN IMMEDIATE')
+      if (implicit) await beginImmediate()
       else if (boundary) db.exec(`SAVEPOINT ${boundary}`)
       try {
         const results: StatementResult[] = []
         for (const request of requests) results.push(runOne(request))
-        if (implicit) db.exec('COMMIT')
-        else if (boundary) db.exec(`RELEASE SAVEPOINT ${boundary}`)
+        if (implicit) {
+          db.exec('COMMIT')
+          writer?.ended()
+        } else if (boundary) db.exec(`RELEASE SAVEPOINT ${boundary}`)
         return results
       } catch (error) {
-        if (implicit) db.exec('ROLLBACK')
-        else if (boundary) {
+        if (implicit) {
+          db.exec('ROLLBACK')
+          writer?.ended()
+        } else if (boundary) {
           db.exec(`ROLLBACK TO SAVEPOINT ${boundary}`)
           db.exec(`RELEASE SAVEPOINT ${boundary}`)
         }
@@ -239,7 +473,7 @@ function session(
       // construction. `exclusive` opens nothing by contract.
       if (lane !== 'write') return
       if (role !== 'owner') throw new Error(`cannot write on a ${role} session`)
-      db.exec('BEGIN IMMEDIATE')
+      await beginImmediate()
       open = true
     },
     async commit() {
@@ -248,7 +482,9 @@ function session(
       open = false
       try {
         db.exec('COMMIT')
+        writer?.ended()
       } catch (error) {
+        writer?.ended()
         // A refused COMMIT (a deferred constraint: an undrained change
         // capture, POD-6920) leaves SQLite's transaction open. Name what was
         // left undrained, then roll it back so the connection is clean and
@@ -267,7 +503,11 @@ function session(
       live()
       if (!open) return
       open = false
-      db.exec('ROLLBACK')
+      try {
+        db.exec('ROLLBACK')
+      } finally {
+        writer?.ended()
+      }
     },
     async enterSavepoint(name) {
       live()
@@ -298,6 +538,8 @@ export interface BunStoreExecutorOptions extends Omit<StoreExecutorOptions<Query
   openReader?: () => SqlDatabase
   /** See {@link BunDriverOptions.onClose}. */
   onClose?: () => void
+  /** See {@link BunDriverOptions.writer}. */
+  writer?: SqliteWriterOptions
 }
 
 /**
@@ -308,7 +550,7 @@ export interface BunStoreExecutorOptions extends Omit<StoreExecutorOptions<Query
 export function createBunStoreExecutor(
   options: BunStoreExecutorOptions,
 ): RootStoreExecutor<QueryClient> {
-  const { database, openReader, onClose, ...executor } = options
+  const { database, openReader, onClose, writer, ...executor } = options
   const probes = statementProbeHubFor(database)
   installQueryAttributionProbe(probes)
   // Include direct executor and SessionStore constructions in corpus runs.
@@ -320,6 +562,7 @@ export function createBunStoreExecutor(
         database,
         ...(openReader ? { openReader } : {}),
         ...(onClose ? { onClose } : {}),
+        ...(writer ? { writer } : {}),
       }),
       probes,
     ),

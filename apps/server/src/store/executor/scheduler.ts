@@ -383,6 +383,9 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
         const classified = driver.classify?.(error) ?? 'fatal'
         if (classified !== 'busy' || tries >= policy.attempts) throw error
         if (now() - startedAt + delay >= limits.writeBudgetMs) throw error
+        if (policy.maxWaitMs !== undefined && now() - startedAt + delay > policy.maxWaitMs) {
+          throw error
+        }
         await sleep(delay)
         delay = Math.min(delay * 2 || policy.initialDelayMs, policy.maxDelayMs)
       }

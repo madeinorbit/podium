@@ -326,6 +326,12 @@ export class ReposRepository {
     /** The store's per-table write announcement, for the writers that never reach
      *  this class. */
     tableWrites: TableWrites,
+    /**
+     * Look whether another connection committed to the database (a second writer on
+     * SQLite, POD-7704), which drops the held read through the store's foreign-commit
+     * listener. Run before the held read is served. Absent: nothing to check.
+     */
+    private readonly checkForeignCommit: () => void = () => {},
   ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
@@ -385,6 +391,8 @@ export class ReposRepository {
     prefixes: Map<string, string>
     baseBranches: Map<string, string>
   }> {
+    // A second writer's commit drops the held read here, before it is served (POD-7704).
+    this.checkForeignCommit()
     if (this.cached) return this.cached
     // INSERTION ORDER IS THE CONTRACT (see registryRows).
     const rows = await registryRows(this.db).all()

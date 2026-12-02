@@ -206,6 +206,10 @@ export async function openPgStoreLifecycle(
     connection,
     applied,
     keepsPlannerStatistics: false,
+    // Another process's commits are not watched here: Postgres processes share no
+    // memory derived from rows that this would have to drop (the write hint is off).
+    onForeignCommit: () => () => {},
+    checkForeignCommit: () => {},
     legacyIdentityStorage: false,
     async attachChangeCapture() {
       capture.attach()

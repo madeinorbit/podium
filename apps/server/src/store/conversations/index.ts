@@ -490,6 +490,11 @@ export class ConversationIndexRepository {
     }
   }
 
+  /** Set availability from what the file holds, building nothing (`ConversationsRepository.adoptFts`). */
+  adoptFts(available: boolean): void {
+    this.ftsAvailable = available
+  }
+
   /**
    * Create the FTS5 index and the three triggers that keep it fed, then rebuild
    * it from `conversations`. Called at boot only when the `command-palette` flag
