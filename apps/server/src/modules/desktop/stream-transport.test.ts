@@ -188,18 +188,37 @@ describe('sandbox desktop media transport', () => {
       { desktopStreams: f.transport },
     )
     const server = { port: 0, upgrade: vi.fn(() => true), stop() {} }
-    const request = (path: string, origin: string) => new Request(`https://podium.test${path}`, {
-      headers: { origin, upgrade: 'websocket', host: 'podium.test' },
-    })
+    const request = (path: string, origin: string) =>
+      new Request(`https://podium.test${path}`, {
+        headers: { origin, upgrade: 'websocket', host: 'podium.test' },
+      })
     try {
       const url = await view(f)
       const path = url.pathname + 'api/websockets'
-      expect((await handle.handleRequest(request(`/desktop-stream/session/${SESSION}/api/websockets`, 'null'), server))?.status).toBe(403)
-      expect((await handle.handleRequest(request(path, 'https://other.test'), server))?.status).toBe(403)
-      expect((await handle.handleRequest(request(path.replace(/view\/[^/]+/, 'view/' + 'a'.repeat(43)), 'null'), server))?.status).toBe(401)
+      expect(
+        (
+          await handle.handleRequest(
+            request(`/desktop-stream/session/${SESSION}/api/websockets`, 'null'),
+            server,
+          )
+        )?.status,
+      ).toBe(403)
+      expect(
+        (await handle.handleRequest(request(path, 'https://other.test'), server))?.status,
+      ).toBe(403)
+      expect(
+        (
+          await handle.handleRequest(
+            request(path.replace(/view\/[^/]+/, 'view/' + 'a'.repeat(43)), 'null'),
+            server,
+          )
+        )?.status,
+      ).toBe(401)
       expect(await handle.handleRequest(request(path, 'null'), server)).toBeUndefined()
       expect(server.upgrade).toHaveBeenCalledOnce()
-    } finally { await handle.close() }
+    } finally {
+      await handle.close()
+    }
   })
 
   it('serves allowed assets only after the session-person gate, with no shared cache', async () => {
