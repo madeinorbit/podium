@@ -200,7 +200,7 @@ describe('sessionAgentState: the server stores the value it is told', () => {
         cursor: { segmentId: 'backlog', components: { seq: ++seq } },
         observerGeneration: 1,
         turnEpoch: ev['turnEpoch'] as number,
-      }) as RuntimeEvent
+      }) as unknown as RuntimeEvent
     for (const epoch of [1, 2, 3]) {
       await h.route({
         type: 'runtimeEvent',
