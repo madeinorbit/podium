@@ -132,6 +132,7 @@ function harness() {
     disposition: 'queued' as 'queued' | 'dead_letter',
     clock: 0,
     timeZone: undefined as string | undefined,
+    memory: '',
   }
   const service = new ConcertmasterService({
     entries: entries as unknown as ConcertmasterRepository,
@@ -148,6 +149,8 @@ function harness() {
     },
     message: async (id) => messages.get(id) ?? null,
     timeZone: async () => state.timeZone,
+    memory: async (id) => (state.memory ? `${state.memory} of ${id}` : ''),
+    memoryOfCreator: async (id) => (state.memory ? `${state.memory} shared by ${id}` : ''),
   })
   const writer = { commit: async () => ({ result: undefined }) } as never
   return { service, entries, sessions, sent, messages, state, writer }
@@ -398,6 +401,25 @@ describe('ConcertmasterService', () => {
     // Nothing was written: the spawn owns the session and its issue.
     expect(h.entries.rows).toHaveLength(0)
     expect(h.sent).toHaveLength(0)
+  })
+
+  it("carries its person's memory section in the marking message and a teammate's first prompt (POD-7747)", async () => {
+    // None: the briefing reads exactly as before.
+    await h.service.assign(h.writer, OTHER, true)
+    expect(h.sent[0]?.body).toBe(concertmasterBriefing(undefined))
+    await h.service.assign(h.writer, OTHER, false)
+
+    h.state.memory = '## Memory: the section'
+    h.sent.length = 0
+    await h.service.assign(h.writer, OTHER, true)
+    const body = h.sent[0]?.body ?? ''
+    // After the rules, before the opening instruction.
+    expect(body).toContain(
+      `${concertmasterRules(undefined)}\n\n## Memory: the section of ${OTHER}\n\nOpen with one short message`,
+    )
+
+    const launch = await h.service.teammate(S, { name: 'Ledger', role: 'Keeps the budget' })
+    expect(launch.prompt).toContain(`\n\n## Memory: the section shared by ${S}\n\nYou are Ledger`)
   })
 
   it('tells every Concertmaster when and how to create a teammate (POD-7720)', () => {

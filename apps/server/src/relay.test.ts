@@ -4916,6 +4916,70 @@ describe('hibernation', () => {
     expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
   })
 
+  // The memory section (POD-7747, person memory design §7.1, D2): a marked
+  // Concertmaster started again reads its person's facts in `podium:memory`,
+  // before `podium:profile` so the profile still layers last. A session that is
+  // not a Concertmaster gets nothing in phase 1, though its person has facts.
+  it('relaunches a Concertmaster with its memory section before the profile, and no other session', async () => {
+    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    await reg.modules.settings.setSettingsFor(firstAdminMemberId(), {
+      ...(await reg.modules.settings.getSettings()),
+      experimental: { concertmaster: true },
+    })
+    const daemon: ControlMessage[] = []
+    await attachHostDaemon(reg, (m) => daemon.push(m))
+    const review = await reg.modules.agentProfiles.show('review')
+    const { sessionId: marked } = await reg.modules.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/w',
+      agentProfileId: review.id,
+    })
+    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(marked))
+    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
+      type: 'sessionResumeRef',
+      sessionId: marked,
+      resume: { kind: 'claude-session', value: 'abc-marked' },
+    })
+    const plain = asSessionId(await liveSession(reg, daemon))
+    const owner = (await reg.sessionStore.sessions.getSession(marked))?.ownerUserId
+    expect(owner).toBeDefined()
+    expect((await reg.sessionStore.sessions.getSession(plain))?.ownerUserId).toBe(owner)
+    await reg.modules.personMemory!.write(
+      { kind: 'person', userId: owner! },
+      { text: 'Works late evenings, Berlin time.', tier: 'profile', said: true },
+    )
+    await reg.modules.sessions.setConcertmaster(reg.modules.sessions.serverWriter, {
+      sessionId: marked,
+      concertmaster: true,
+    })
+    await reg.modules.sessions.hibernateSession({ sessionId: marked })
+    await reg.modules.sessions.hibernateSession({ sessionId: plain })
+    daemon.length = 0
+
+    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: marked })).toEqual(
+      {
+        ok: true,
+      },
+    )
+    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: plain })).toEqual({
+      ok: true,
+    })
+    const instructionsOf = (id: SessionId) => {
+      const spawn = daemon.find((m) => m.type === 'spawn' && m.sessionId === id)
+      return spawn?.type === 'spawn' ? (spawn.instructions ?? []) : []
+    }
+    const sources = instructionsOf(marked).map((i) => i.source)
+    expect(sources).toContain('podium:concertmaster')
+    expect(sources.indexOf('podium:memory')).toBeGreaterThan(-1)
+    expect(sources.indexOf('podium:memory')).toBeLessThan(sources.indexOf('podium:profile'))
+    expect(sources.at(-1)).toBe('podium:profile')
+    expect(instructionsOf(marked).find((i) => i.source === 'podium:memory')?.content).toContain(
+      '(said) Works late evenings, Berlin time.',
+    )
+    expect(instructionsOf(plain).map((i) => i.source)).not.toContain('podium:memory')
+    await reg.dispose()
+  })
+
   // The daemon REFUSES a spawn frame carrying neither `binding` nor
   // `adoptedBinding` (MISSING_SESSION_BINDING_MESSAGE), so a resurrect that
   // omitted it left every parked session unresumable — green on both sides of

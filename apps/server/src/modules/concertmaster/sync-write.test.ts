@@ -122,6 +122,39 @@ describe('the concertmaster commands on the entry point', () => {
     expect((await o.reg.modules.sessions.sessionById(sessionId))?.concertmaster).toBeUndefined()
   })
 
+  it("briefs a marked session with its person's memory section, and prime carries the same block (POD-7747)", async () => {
+    const o = await makeOracle()
+    await enable(o)
+    const sessionId = await agent(o)
+    const owner = (await o.store.sessions.getSession(sessionId))?.ownerUserId
+    expect(owner).toBeDefined()
+    await o.reg.modules.personMemory!.write(
+      { kind: 'person', userId: owner! },
+      { text: 'Prefers squash merges.', said: true },
+    )
+    // Not a Concertmaster yet: phase 1 gives it nothing (D2).
+    expect(await o.reg.modules.memoryPrompt!.forSession(sessionId)).toBe('')
+
+    appliedReply(await mark(o, sessionId))
+    const section = await o.reg.modules.memoryPrompt!.forSession(sessionId)
+    expect(section).toContain('(said) Prefers squash merges.')
+    const ledger = await o.store.messages.listLedger({ sessionId, limit: 20 })
+    const briefing = ledger.find(
+      (m) => m.fromKind === 'system' && /podium concertmaster say/.test(m.body),
+    )
+    expect(briefing?.body).toContain(section)
+
+    // A fresh or compacted context: the prime carries the same block.
+    const primed = await relay(o, sessionId, 'issues', 'prime', {})
+    expect(primed.ok).toBe(true)
+    expect(String(primed.result)).toContain(section)
+    // Another session of the same person, not marked: nothing.
+    const other = await agent(o)
+    expect(String((await relay(o, other, 'issues', 'prime', {})).result)).not.toContain(
+      'Prefers squash merges.',
+    )
+  })
+
   it("writes the agent's messages and asks as records of its own session, and lists them", async () => {
     const o = await makeOracle()
     await enable(o)

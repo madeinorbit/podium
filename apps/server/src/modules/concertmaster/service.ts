@@ -120,6 +120,13 @@ export interface ConcertmasterDeps {
    * so. Absent = never known (a test, a hand-built server).
    */
   timeZone?(sessionId: SessionId): Promise<string | undefined>
+  /**
+   * The memory section of the session's person (POD-7747), as the marking
+   * message carries it; `''` for none. Absent = no memory (a test, a hand-built server).
+   */
+  memory?(sessionId: SessionId): Promise<string>
+  /** The shared memory section of the person a teammate's creator works for (POD-7747). */
+  memoryOfCreator?(creatorSessionId: SessionId): Promise<string>
 }
 
 export interface ConcertmasterAskSummary {
@@ -497,6 +504,7 @@ export class ConcertmasterService {
         teammate,
         await this.deps.timeZone?.(creatorSessionId),
         task,
+        (await this.deps.memoryOfCreator?.(creatorSessionId)) ?? '',
       ),
       description: `${name}: ${role.replace(/\s+/g, ' ')}`,
       brief: concertmasterTeammateBrief(teammate),
@@ -538,7 +546,10 @@ export class ConcertmasterService {
         urgency: 'next-turn',
         lifecycle: 'wait',
         body: on
-          ? concertmasterBriefing(await this.deps.timeZone?.(sessionId))
+          ? concertmasterBriefing(
+              await this.deps.timeZone?.(sessionId),
+              (await this.deps.memory?.(sessionId)) ?? '',
+            )
           : concertmasterRelease(),
       },
     )

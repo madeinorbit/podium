@@ -252,8 +252,10 @@ import {
 import { createOperations, type OperationsModule } from './modules/operations'
 import { LIFECYCLE_EXCLUSION_GROUP } from './modules/operations/lifecycle'
 import { DEPLOYMENT, type PerfRegistry, perf } from './modules/perf/registry'
+import { MemoryPrompt } from './modules/person-memory/prompt'
 import { makePersonMemoryFeedCapture } from './modules/person-memory/records'
 import { PersonMemoryService } from './modules/person-memory/service'
+import { memorySettingsOf } from './modules/person-memory/settings'
 import { QuotaBackfill } from './modules/quota-history/backfill'
 import { AccountQuotaTopic, AccountUsageTopic } from './modules/quota-history/quota-topic'
 import { QuotaSampler } from './modules/quota-history/service'
@@ -645,6 +647,12 @@ export interface RegistryModules {
    * read and the Memory screen's edits. Optional for the reason `concertmaster` gives.
    */
   personMemory?: PersonMemoryService
+  /**
+   * The memory section of the prompt (POD-7747): what the launch instructions,
+   * `prime` and the Concertmaster's marking message carry. Optional for the
+   * reason `concertmaster` gives.
+   */
+  memoryPrompt?: MemoryPrompt
   issues: IssueService
   /** Named agent setups (POD-6107): the library and the launch resolver. */
   agentProfiles: AgentProfileService
@@ -3799,6 +3807,22 @@ export class SessionRegistry {
       operatorLocks: this.capabilities.operatorLocks,
     })
     this.bus.on('session.exited', ({ sessionId }) => locks.releaseForSession(sessionId))
+    // Facts about each person (POD-7745), and the memory section of the prompt
+    // built from them (POD-7747): the launch instructions, `prime` and the
+    // Concertmaster's marking message all read the one text.
+    const personMemory = new PersonMemoryService({
+      facts: this.store.personMemory,
+      sessions: this.store.sessions,
+      now: () => this.now(),
+      // The person's memory switch and budget (POD-7746): personal over instance.
+      settingsOf: async (owner) => await memorySettingsOf(this.store.settings, owner),
+    })
+    const memoryPrompt = new MemoryPrompt({
+      memory: personMemory,
+      isConcertmaster: async (sessionId) => await concertmaster.isConcertmaster(sessionId),
+      // The person's composed settings; what they do not hold reads as on, 800.
+      settings: async (owner) => await memorySettingsOf(this.store.settings, owner),
+    })
     // THE CONCERTMASTER (POD-7211): the mark on a session, and the curated
     // conversation its person reads instead of the transcript. Behind the
     // `concertmaster` feature, read on every call.
@@ -3831,6 +3855,8 @@ export class SessionRegistry {
         const zone = await this.store.settings.preferenceFor(asUserId(owner), 'timeZone')
         return typeof zone === 'string' ? zone : undefined
       },
+      memory: async (sessionId) => await memoryPrompt.forMarkedSession(sessionId),
+      memoryOfCreator: async (creatorSessionId) => await memoryPrompt.forPersonOf(creatorSessionId),
     })
     // A Concertmaster raises its person's attention (POD-7536) through the one
     // attention path: an ask opened, and a turn that ended with a say.
@@ -4205,6 +4231,16 @@ export class SessionRegistry {
       prepare: async ({ sessionId }) => {
         const rules = await concertmaster.rulesFor(sessionId)
         return rules === null ? null : { content: rules }
+      },
+    })
+    // The memory section (POD-7747, design §7.1): what the session knows about its
+    // person, read for the session's own owner. Before `podium:profile`, so the
+    // profile's instructions still layer last. Phase 1: Concertmasters only.
+    sessionInstructions.register({
+      source: 'podium:memory',
+      prepare: async ({ sessionId }) => {
+        const content = await memoryPrompt.forSession(sessionId)
+        return content ? { content } : null
       },
     })
     // LAST, so it layers after the issue rules and seat text (flight deck D4):
@@ -5667,16 +5703,8 @@ export class SessionRegistry {
       notify,
       notices,
       concertmaster,
-      personMemory: new PersonMemoryService({
-        facts: this.store.personMemory,
-        sessions: this.store.sessions,
-        now: () => this.now(),
-        // The person's memory switch and budget (POD-7746): personal over instance.
-        settingsOf: async (owner) => {
-          const { memory } = await this.store.settings.getSettingsFor(owner)
-          return { enabled: memory.enabled, budgetTokens: memory.budgetTokens }
-        },
-      }),
+      personMemory,
+      memoryPrompt,
       desktop,
       issues,
       agentProfiles,

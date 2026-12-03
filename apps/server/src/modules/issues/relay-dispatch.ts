@@ -692,7 +692,10 @@ export function makeAgentRelayDispatch(
         // A Concertmaster's rules (POD-7211), for a fresh or compacted context:
         // its person reads only what it sends, so it must not learn that late.
         const concertmaster = (await modules().concertmaster?.rulesFor(actorSessionId)) ?? ''
-        return [String(issuePrime), workflowPrime, titlePrime, concertmaster]
+        // The memory section (POD-7747, design G1): a harness's prompt is fixed at
+        // start, so a fresh or compacted context reads the person's facts as of now.
+        const memory = (await modules().memoryPrompt?.forSession(actorSessionId)) ?? ''
+        return [String(issuePrime), workflowPrime, titlePrime, concertmaster, memory]
           .filter(Boolean)
           .join('\n\n')
       })

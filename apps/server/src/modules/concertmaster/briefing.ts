@@ -9,6 +9,9 @@
  *  - in its launch instructions, when a marked session is started again;
  *  - in `podium issue prime`, for a fresh or compacted context.
  *
+ * The memory section (POD-7747) rides the same three paths, from its own one
+ * text (`person-memory/prompt.ts`): the marking message carries it here.
+ *
  * One text, written once. It names the commands exactly as the CLI spells them
  * (`apps/cli/src/concertmaster-cli.ts`); a test holds the two together. The one
  * line that differs between sessions is the person's time zone (POD-7719):
@@ -132,9 +135,19 @@ export const concertmasterRules = (timeZone: string | undefined): string =>
     () => `${CONCERTMASTER_TIMES_RULE}\n${concertmasterTimeZoneLine(timeZone)}`,
   )
 
-/** The message a session gets when its person makes it their Concertmaster. */
-export const concertmasterBriefing = (timeZone: string | undefined): string =>
-  `Your person just made this session their Concertmaster. From now on:\n\n${concertmasterRules(timeZone)}\n\nOpen with one short message: where things stand, in a sentence or two, and what you are doing next. Open an ask for anything you are waiting on them for. If nothing is in flight, ask one question about what they want from you, and drop the questions the moment they hand you something real.`
+/**
+ * The message a session gets when its person makes it their Concertmaster, with
+ * the memory section (POD-7747, person memory design §7.1) when it has one: the
+ * same text its launch instructions and its prime carry.
+ */
+export const concertmasterBriefing = (timeZone: string | undefined, memory = ''): string =>
+  [
+    `Your person just made this session their Concertmaster. From now on:\n\n${concertmasterRules(timeZone)}`,
+    memory,
+    'Open with one short message: where things stand, in a sentence or two, and what you are doing next. Open an ask for anything you are waiting on them for. If nothing is in flight, ask one question about what they want from you, and drop the questions the moment they hand you something real.',
+  ]
+    .filter(Boolean)
+    .join('\n\n')
 
 /** What a teammate is, as its first prompt and its issue's brief name it (POD-7720). */
 export interface ConcertmasterTeammate {
@@ -155,15 +168,18 @@ export const concertmasterTeammateBrief = (teammate: ConcertmasterTeammate): str
 
 /**
  * A teammate's first prompt (POD-7720): it is born marked, so it gets the
- * briefing a marked session gets, then who it is, who made it, and its task.
+ * briefing a marked session gets, its person's memory section (POD-7747), then
+ * who it is, who made it, and its task.
  */
 export const concertmasterTeammateBriefing = (
   teammate: ConcertmasterTeammate,
   timeZone: string | undefined,
   task: string | undefined,
+  memory = '',
 ): string =>
   [
     `Your person's Concertmaster in another session created this session as a lasting teammate, so this session is a Concertmaster too: your person talks to you in its own chat. From now on:\n\n${concertmasterRules(timeZone)}`,
+    ...(memory ? [memory] : []),
     concertmasterTeammateBrief(teammate),
     'Mail from that Concertmaster is not your person talking: do not `ack` it. Tell your person what is worth knowing in your own chat.',
     task
