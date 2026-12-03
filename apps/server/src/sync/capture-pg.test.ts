@@ -29,6 +29,7 @@ import {
   primeFirstAdminMember,
   type SessionId,
 } from '@podium/model'
+import type { MetadataEntityKind } from '@podium/protocol'
 import type { CapturedRow } from '@podium/sync'
 import { pgSyncTables } from '@podium/sync/adapters/pg/schema'
 import { and, type Column, eq, getTableColumns, getTableName, is, sql, Table } from 'drizzle-orm'
@@ -68,6 +69,12 @@ import {
 } from '../test-support/pg-test-database'
 import { useRealMigrationChain } from '../test-support/pre-migrated-store'
 import {
+  CAPTURE_COLUMNS,
+  type CaptureColumnsSnapshot,
+  NamedCaptureColumns,
+  NO_CAPTURE_COLUMNS,
+} from './capture-columns'
+import {
   captureNeeded,
   captureTable,
   captureWrite,
@@ -78,8 +85,9 @@ import {
   sourcesByTable,
   uncapturedWrites,
 } from './capture-pg'
-import { installChangeCapture } from './capture-triggers'
+import { captureTriggerStatements, installChangeCapture } from './capture-triggers'
 import { assertCapturedInWorkspace, ForeignCaptureError } from './record-source'
+import { RECORD_SOURCES, type RecordSource, watchedColumns } from './record-sources'
 
 const ENGINE = testStoreEngine()
 
@@ -312,6 +320,68 @@ describe('captureWrite', () => {
 
   it('refuses a builder it cannot capture', () => {
     expect(() => captureWrite({} as never)).toThrow(/insert, update or delete builder/)
+  })
+
+  it('writes changed in the SQLite update trigger of a source with named columns only (POD-7844)', () => {
+    const plain = captureTriggerStatements(undefined, NO_CAPTURE_COLUMNS)
+    for (const text of plain) expect(text).not.toContain('new_key, changed)')
+    const named = new NamedCaptureColumns()
+    named.add('issueProjection', 0, ['title', 'blocked_by'])
+    const withNamed = captureTriggerStatements(undefined, named)
+    const differs = withNamed.filter((text, i) => text !== plain[i])
+    expect(differs).toHaveLength(1)
+    expect(differs[0]).toContain('"sync_capture__issueProjection__0__u" AFTER UPDATE ON "issues"')
+    expect(differs[0]).toContain(
+      `INSERT INTO sync_capture (kind, source, op, old_key, new_key, changed) VALUES ('issueProjection', 0, 'u', `,
+    )
+    expect(differs[0]).toContain(
+      `, CASE WHEN OLD."blocked_by" IS NOT NEW."blocked_by" THEN 'blocked_by,' ELSE '' END || CASE WHEN OLD."title" IS NOT NEW."title" THEN 'title,' ELSE '' END); END`,
+    )
+  })
+
+  it('writes which named columns changed only where a reaction names them (POD-7844)', () => {
+    const db = pgRecordingDrizzle()
+    const t = PG_TABLES as unknown as typeof SQLITE_TABLES
+    const update = () =>
+      db
+        .update(t.issues)
+        .set({ title: 'x' })
+        .where(eq(t.issues.id, 'iss_1' as IssueId))
+    const upsert = () =>
+      db
+        .insert(t.issues)
+        .values({ id: 'iss_1' } as never)
+        .onConflictDoUpdate({ target: [t.issues.workspaceId, t.issues.id], set: { title: 'x' } })
+    const remove = () => db.delete(t.issues).where(eq(t.issues.id, 'iss_1' as IssueId))
+    const plain = [update, upsert, remove].map((build) => captureWrite(build()).toSQL().sql)
+    // No reaction names a column: the forms do not write the column at all.
+    for (const text of plain) expect(text).not.toContain('"changed"')
+    expect(captureWrite(update(), undefined, NO_CAPTURE_COLUMNS).toSQL().sql).toBe(plain[0])
+
+    const named = new NamedCaptureColumns()
+    named.add('issueProjection', 0, ['title', 'blocked_by', 'updated_at'])
+    const [withUpdate, withUpsert, withRemove] = [update, upsert, remove].map(
+      (build) => captureWrite(build(), undefined, named).toSQL().sql,
+    )
+    expect(withUpdate).toContain(
+      ', "__capture_c" as (insert into "sync_capture" ("kind", "source", "op", "old_key", "new_key", "changed") select ',
+    )
+    // Each as the changed flags compare it: json as its text, a timestamp as an instant.
+    expect(withUpdate).toContain(
+      `(CASE WHEN CAST("__capture_w"."__capture_o_blocked_by" AS TEXT) IS DISTINCT FROM CAST("__capture_w"."blocked_by" AS TEXT) THEN 'blocked_by,' ELSE '' END || CASE WHEN "__capture_w"."__capture_o_title" IS DISTINCT FROM "__capture_w"."title" THEN 'title,' ELSE '' END || CASE WHEN "__capture_w"."__capture_o_updated_at" IS DISTINCT FROM "__capture_w"."updated_at" THEN 'updated_at,' ELSE '' END)::text from "__capture_w"`,
+    )
+    // Another source of the same table, and the sessions it reaches, write NULL.
+    expect(withUpdate).toMatch(/'session'::text, \d+::bigint, 'u'::text, .*, NULL::text from /)
+    // An upsert: its insert branch writes NULL, its update branch the named columns.
+    expect(withUpsert).toMatch(
+      /'issueProjection'::text, 0::bigint, 'i'::text, NULL::text, .*, NULL::text from /,
+    )
+    expect(withUpsert).toContain(`THEN 'title,' ELSE '' END`)
+    // A delete's own rows write NULL; a cascade's SET NULL onto a source with named columns is
+    // an update of it, and writes them.
+    expect(withRemove).toMatch(
+      /'issueProjection'::text, 0::bigint, 'd'::text, json_build_array\([^)]*\)::text, NULL::text, NULL::text from "__capture_w"/,
+    )
   })
 })
 
@@ -915,7 +985,20 @@ describe.runIf(ENGINE === 'pg')('the cross-engine corpus (Postgres leg)', () => 
   let executor: RootStoreExecutor<QueryClient>
   let url: string
   let unseeded: string[] = []
+  let named: CaptureColumnsSnapshot | undefined
   beforeAll(async () => {
+    // Every column every source watches is a named column (POD-7844), so each update also
+    // writes which changed: SQLite's triggers, installed at the end of the corpus, and the
+    // Postgres forms and the oracle's triggers compute it, and the rows compared include it.
+    named = CAPTURE_COLUMNS.snapshot()
+    for (const [kind, list] of Object.entries(RECORD_SOURCES) as [
+      MetadataEntityKind,
+      readonly RecordSource[],
+    ][]) {
+      for (const [index, source] of list.entries()) {
+        CAPTURE_COLUMNS.add(kind, index, watchedColumns(source))
+      }
+    }
     // SQLite is this file's reference engine on the Postgres leg, so it opens a real
     // SQLite store, which the leg's opener refuses by default.
     useRealMigrationChain()
@@ -960,6 +1043,7 @@ describe.runIf(ENGINE === 'pg')('the cross-engine corpus (Postgres leg)', () => 
   afterAll(async () => {
     await executor?.close()
     await store?.close()
+    if (named !== undefined) CAPTURE_COLUMNS.restore(named)
   })
 
   it('holds rows of every source table, in both workspaces', async () => {

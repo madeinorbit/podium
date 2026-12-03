@@ -6,6 +6,9 @@
  * brake; a write that changes nothing schedules nothing; the registry's refusals; and the cost:
  * no statement for a commit that touches no watched kind, exactly one otherwise.
  */
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   asMachineId,
   asMutationId,
@@ -15,17 +18,21 @@ import {
   SESSION_INTERRUPT_KIND,
 } from '@podium/model'
 import { machineReportKind } from '@podium/protocol/daemon'
-import type { AppendedRecordRow } from '@podium/sync'
+import type { AppendedRecordRow, CapturedRow } from '@podium/sync'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { composedLedgerOf, composeLedger } from '../../ledger-composition'
-import { jobs, offers, sessions } from '../../migrations/schema'
+import { issues, jobs, offers, repos, sessions } from '../../migrations/schema'
 import type { RegistryModules } from '../../relay'
-import type { SessionStore } from '../../store'
+import type { IssueRow, SessionRow, SessionStore } from '../../store'
+import { CAPTURE_COLUMNS, type CaptureColumnsSnapshot } from '../../sync/capture-columns'
+import { type RecordSources, touchedRecordsWithDetail } from '../../sync/record-sources'
 import { captureLogs } from '../../test-support/capture-logs'
+import { issueRowFixture } from '../../test-support/issue-row'
 import { crashBetweenEffectAndFinish, runJobNow } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
+import { testStoreEngine } from '../../test-support/pg-test-database'
 import { expectReactionsSettle, scheduledReactions } from '../../test-support/reactions'
 import {
   countStatements,
@@ -56,19 +63,25 @@ const options = (reactions: ReactionRegistry) => ({
   reactions,
 })
 
-beforeEach(async () => {
-  store = await openTestStore(':memory:')
-  await store.machines.upsertMachine({
+/** A store with the test machine and its change log, its Ledger composed over `reactions`. */
+async function openStore(reactions: ReactionRegistry, path = ':memory:'): Promise<SessionStore> {
+  const opened = await openTestStore(path)
+  await opened.machines.upsertMachine({
     id: MACHINE,
     name: 'reactions',
     hostname: 'reactions',
     tokenHash: 'token-reactions',
     ownerUserId: firstAdminMemberId(),
   })
-  await store.attachChangeLog()
+  await opened.attachChangeLog()
+  composeLedger(opened, options(reactions))
+  return opened
+}
+
+beforeEach(async () => {
   kinds = createJobKinds(new Map([[LINKED, 'POD-0000']]))
   registry = createReactionRegistry({ jobKinds: kinds })
-  composeLedger(store, options(registry))
+  store = await openStore(registry)
 })
 
 afterEach(async () => {
@@ -360,6 +373,448 @@ describe('the write path', () => {
     const rows = await scheduled()
     expect(rows.map((row) => row.kind)).toEqual(['reaction.test.deleted'])
     expect(rows[0]?.payload).toMatchObject({ recordId: 's-1', op: 'remove' })
+  })
+})
+
+describe('column filters (POD-7844)', () => {
+  let named: CaptureColumnsSnapshot
+  /** Every captured row the commits drained, as the drain handed them on. */
+  let captured: CapturedRow[]
+  /** Per `scheduleMany` call (one per commit that scheduled any): the job kinds it saved. */
+  let saved: string[][]
+
+  /**
+   * Open the store again after `define` declared its reactions, as a server start does: the
+   * reactions are known before the store opens, so the SQLite triggers are installed with
+   * their named columns and every Postgres statement is built with them.
+   */
+  const restart = async (define: (reactions: ReactionRegistry) => void, path?: string) => {
+    await store.close()
+    registry = createReactionRegistry({ jobKinds: kinds })
+    define(registry)
+    store = await openStore(registry, path)
+    watch()
+  }
+
+  const watch = () => {
+    captured = []
+    saved = []
+    const drain = store.sync.drainCapture.bind(store.sync)
+    store.sync.drainCapture = async (after) => {
+      const rows = await drain(after)
+      captured.push(...rows)
+      return rows
+    }
+    const jobsRepo = store.database.jobs
+    const scheduleMany = jobsRepo.scheduleMany.bind(jobsRepo)
+    jobsRepo.scheduleMany = async (rows) => {
+      saved.push(rows.map((row) => row.kind).sort())
+      return await scheduleMany(rows)
+    }
+  }
+
+  /** The `changed` of each update of the session table's own source since the last call. */
+  const sessionUpdates = () => {
+    const out = captured
+      .filter((row) => row.kind === 'session' && row.source === 0 && row.op === 'u')
+      .map((row) => row.changed)
+    captured = []
+    return out
+  }
+
+  /** The job kinds each commit since the last call saved. */
+  const commits = () => {
+    const out = saved
+    saved = []
+    return out
+  }
+
+  const upsert = async (id: string, over: Partial<SessionRow> = {}) =>
+    await store.sessions.upsertSession(fixtureWriteScope(), { ...sessionRow(id), ...over })
+
+  beforeEach(() => {
+    named = CAPTURE_COLUMNS.snapshot()
+  })
+  afterEach(() => {
+    CAPTURE_COLUMNS.restore(named)
+  })
+
+  it('captures which named columns an update changed, and schedules by them', async () => {
+    await restart((reactions) => {
+      reactions.define({
+        id: 'test.titled',
+        description: 'A test.',
+        on: {
+          kind: 'session',
+          sources: [{ table: sessions, columns: [sessions.title, sessions.status] }],
+        },
+        run: done,
+      })
+      reactions.define({
+        id: 'test.retitled',
+        description: 'A test.',
+        on: {
+          kind: 'session',
+          sources: [{ table: sessions, ops: ['u'], columns: [sessions.title] }],
+        },
+        run: done,
+      })
+    })
+    expect(CAPTURE_COLUMNS.named('session', 0)).toEqual(['status', 'title'])
+
+    // An insert counts as every column changed: for the reaction whose ops take it.
+    await upsert('s-1')
+    expect(sessionUpdates()).toEqual([])
+    expect(commits()).toEqual([['reaction.test.titled']])
+    await expectReactionsSettle(store, { kinds })
+
+    // One named column changed: captured by its name, both reactions take it.
+    await upsert('s-1', { title: 'Renamed' })
+    expect(sessionUpdates()).toEqual([['title']])
+    expect(commits()).toEqual([['reaction.test.retitled', 'reaction.test.titled']])
+    await expectReactionsSettle(store, { kinds })
+
+    // The other named column: only the reaction naming it.
+    await upsert('s-1', { title: 'Renamed', status: 'live' })
+    expect(sessionUpdates()).toEqual([['status']])
+    expect(commits()).toEqual([['reaction.test.titled']])
+    await expectReactionsSettle(store, { kinds })
+
+    // Another column the record reads: captured, with no named column changed; nothing runs.
+    await upsert('s-1', { title: 'Renamed', status: 'live', name: 'A name' })
+    expect(sessionUpdates()).toEqual([[]])
+    expect(commits()).toEqual([])
+
+    // Two named columns at once.
+    await upsert('s-1', { title: 'Again', status: 'exited', name: 'A name' })
+    expect(sessionUpdates()).toEqual([['status', 'title']])
+    expect(commits()).toEqual([['reaction.test.retitled', 'reaction.test.titled']])
+    await expectReactionsSettle(store, { kinds })
+
+    // A delete counts as every column changed: for the reaction whose ops take it.
+    await store.sessions.purgeSession(fixtureWriteScope(), asSessionId('s-1'))
+    expect(commits()).toEqual([['reaction.test.titled']])
+  })
+
+  it('compares a JSON column as the changed flags do: as its text', async () => {
+    await restart((reactions) => {
+      reactions.define({
+        id: 'test.auth',
+        description: 'A test.',
+        on: { kind: 'session', sources: [{ table: sessions, columns: [sessions.effectiveAuth] }] },
+        run: done,
+      })
+    })
+    await upsert('s-1', { effectiveAuth: { method: 'api-key' } })
+    await expectReactionsSettle(store, { kinds })
+    commits()
+    sessionUpdates()
+
+    await upsert('s-1', { effectiveAuth: { method: 'token' } })
+    expect(sessionUpdates()).toEqual([['effective_auth']])
+    expect(commits()).toEqual([['reaction.test.auth']])
+    await expectReactionsSettle(store, { kinds })
+
+    // The same document again: no change, so no capture at all.
+    await upsert('s-1', { effectiveAuth: { method: 'token' } })
+    expect(sessionUpdates()).toEqual([])
+    // Another column: captured, the document unchanged.
+    await upsert('s-1', { effectiveAuth: { method: 'token' }, title: 'Renamed' })
+    expect(sessionUpdates()).toEqual([[]])
+    expect(commits()).toEqual([])
+  })
+
+  it('compares a timestamp column as the changed flags do: as an instant', async () => {
+    await restart((reactions) => {
+      reactions.define({
+        id: 'test.resumed',
+        description: 'A test.',
+        on: { kind: 'session', sources: [{ table: sessions, columns: [sessions.lastResumedAt] }] },
+        run: done,
+      })
+    })
+    await upsert('s-1')
+    await expectReactionsSettle(store, { kinds })
+    commits()
+    sessionUpdates()
+
+    await upsert('s-1', { lastResumedAt: '2026-12-02T00:00:00.000Z' })
+    expect(sessionUpdates()).toEqual([['last_resumed_at']])
+    expect(commits()).toEqual([['reaction.test.resumed']])
+    await expectReactionsSettle(store, { kinds })
+
+    await upsert('s-1', { lastResumedAt: '2026-12-03T10:20:30.456Z' })
+    expect(sessionUpdates()).toEqual([['last_resumed_at']])
+    expect(commits()).toEqual([['reaction.test.resumed']])
+    await expectReactionsSettle(store, { kinds })
+
+    await upsert('s-1', { lastResumedAt: '2026-12-03T10:20:30.456Z', title: 'Renamed' })
+    expect(sessionUpdates()).toEqual([[]])
+    expect(commits()).toEqual([])
+  })
+
+  it('gives every record a joined row feeds that row’s detail', async () => {
+    await restart((reactions) => {
+      reactions.define({
+        id: 'test.origin',
+        description: 'A test.',
+        on: { kind: 'session', sources: [{ table: repos, columns: [repos.originUrl] }] },
+        run: done,
+      })
+      reactions.define({
+        id: 'test.repo-name',
+        description: 'A test.',
+        on: { kind: 'session', sources: [{ table: repos, ops: ['u'], columns: [repos.repoName] }] },
+        run: done,
+      })
+    })
+    // Three sessions under one repository's path, and a fourth elsewhere.
+    for (const id of ['s-1', 's-2', 's-3']) await upsert(id)
+    await upsert('s-4', { cwd: '/elsewhere' })
+    await store.repos.addRepo('/reactions', MACHINE)
+    await expectReactionsSettle(store, { kinds })
+    commits()
+
+    await store.repos.updateRepoOrigin(MACHINE, '/reactions', 'https://example.com/a.git')
+    const repoUpdates = captured.filter(
+      (row) => row.kind === 'session' && row.op === 'u' && row.changed !== undefined,
+    )
+    expect(repoUpdates.map((row) => row.changed)).toEqual([['origin_url']])
+    const rows = await scheduled()
+    expect(rows.map((row) => `${row.kind} ${row.key}`).sort()).toEqual([
+      'reaction.test.origin s-1',
+      'reaction.test.origin s-2',
+      'reaction.test.origin s-3',
+    ])
+  })
+
+  it('costs a session write and an issue write no statement, beyond one when it schedules', async () => {
+    await restart((reactions) => {
+      reactions.define({
+        id: 'test.titled',
+        description: 'A test.',
+        on: {
+          kind: 'session',
+          sources: [{ table: sessions, ops: ['u'], columns: [sessions.title] }],
+        },
+        run: done,
+      })
+      reactions.define({
+        id: 'test.issue-titled',
+        description: 'A test.',
+        on: {
+          kind: 'issueProjection',
+          sources: [{ table: issues, ops: ['u'], columns: [issues.title] }],
+        },
+        run: done,
+      })
+    })
+    const filtered = registry
+    const none = createReactionRegistry({ jobKinds: createJobKinds() })
+    let batch = 0
+    /** A pin of one update of `size` records: `over` changes the named column or another. */
+    const pin = (
+      reactions: ReactionRegistry,
+      name: string,
+      write: (ids: readonly string[], round: 'warm' | 'counted') => Promise<void>,
+    ): StatementPin<{ ids: string[] }> => ({
+      name,
+      setup: async (size) => {
+        composeLedger(store, options(reactions))
+        batch += 1
+        const ids = Array.from({ length: size }, (_, i) => `pin-${batch}-${i}`)
+        // Write the rows and warm the update's shapes of this size, outside the count.
+        await write(ids, 'warm')
+        return { ids }
+      },
+      target: () => store,
+      run: async ({ ids }) => await write(ids, 'counted'),
+    })
+    const sessionWrite =
+      (column: 'title' | 'name') => async (ids: readonly string[], round: 'warm' | 'counted') => {
+        const value = round === 'warm' ? 'before' : 'after'
+        if (round === 'warm') {
+          await store.sessions.upsertSessions(
+            fixtureWriteScope(),
+            ids.map((id) => sessionRow(id)),
+          )
+        }
+        await store.sessions.upsertSessions(
+          fixtureWriteScope(),
+          ids.map((id) => ({ ...sessionRow(id), [column]: value })),
+        )
+      }
+    const issueWrite =
+      (column: 'title' | 'description') =>
+      async (ids: readonly string[], round: 'warm' | 'counted') => {
+        const owner = firstAdminMemberId()
+        const row = (id: string, seq: number, value?: string): IssueRow =>
+          ({
+            ...issueRowFixture({
+              id,
+              repoPath: '/reactions',
+              seq,
+              ownerUserId: owner,
+              createdByActor: owner,
+              createdByOnBehalfOf: owner,
+              ...(value === undefined ? {} : { [column]: value }),
+            }),
+            repoId: undefined,
+            machineId: MACHINE,
+            stage: 'backlog',
+            parentId: null,
+            worktreePath: null,
+            branch: null,
+            revision: undefined,
+          }) as IssueRow
+        const commit = async (value?: string) =>
+          await composedLedgerOf(store)
+            ?.writes.system('boot.reconcile')
+            .commit({
+              write: async () => {
+                for (const [i, id] of ids.entries()) {
+                  await store.issues.upsertIssue(
+                    fixtureWriteScope(),
+                    row(id, batch * 1000 + i, value),
+                  )
+                }
+              },
+            })
+        if (round === 'warm') await commit()
+        await commit(round === 'warm' ? 'before' : 'after')
+      }
+    const counts = async (
+      reactions: ReactionRegistry,
+      name: string,
+      write: Parameters<typeof pin>[2],
+    ) => {
+      const measured = await measureAtSizes(pin(reactions, name, write))
+      const tallies = [measured.small, measured.large]
+      /** The statements whose text starts with `head`, at each size. */
+      const share = (head: string) =>
+        tallies.map((tally) =>
+          [...tally.byQuery]
+            .filter(([key]) => key.startsWith(head))
+            .reduce((sum, [, count]) => sum + count, 0),
+        )
+      return {
+        at: tallies.map((tally) => tally.statements),
+        scheduled: share('insert into "jobs"'),
+        drained: share('delete from "sync_capture"'),
+        detail: describeGrowth(measured.small, measured.large),
+      }
+    }
+    for (const [what, matching, other] of [
+      ['session', sessionWrite('title'), sessionWrite('name')],
+      ['issue', issueWrite('title'), issueWrite('description')],
+    ] as const) {
+      const before = await counts(none, `${what}: no reactions`, matching)
+      const beforeOther = await counts(none, `${what}: no reactions, another column`, other)
+      const missed = await counts(filtered, `${what}: another column changed`, other)
+      const taken = await counts(filtered, `${what}: the named column changed`, matching)
+      const report = `${what} no reactions ${before.at}:\n${before.detail}\nfiltered, taken ${taken.at}:\n${taken.detail}\nfiltered, another column ${missed.at}:\n${missed.detail}`
+      // The capture writes `changed` inside the statements it already makes: one drain, and one
+      // scheduling statement when the named column changed, none when another did.
+      for (const measured of [before, beforeOther, missed, taken]) {
+        expect(measured.drained, report).toEqual([1, 1])
+      }
+      expect(missed.scheduled, report).toEqual([0, 0])
+      expect(taken.scheduled, report).toEqual([1, 1])
+      // The whole commit. An issue commit's reads vary with the operation's memos (the grant
+      // reads), so its whole count is compared by the shares above; a session commit's is
+      // stable and compared whole.
+      if (what === 'session') {
+        expect(missed.at, report).toEqual(beforeOther.at)
+        expect(taken.at, report).toEqual(before.at.map((n) => n + 1))
+      }
+    }
+  })
+
+  it.runIf(testStoreEngine() === 'sqlite')(
+    'creates the triggers from the reactions at every start: a reopened store captures by the new set',
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'podium-reactions-'))
+      const path = join(dir, 'store.db')
+      try {
+        await restart((reactions) => {
+          reactions.define({
+            id: 'test.titled',
+            description: 'A test.',
+            on: { kind: 'session', sources: [{ table: sessions, columns: [sessions.title] }] },
+            run: done,
+          })
+        }, path)
+        await upsert('s-1')
+        await upsert('s-1', { title: 'Renamed', name: 'A name' })
+        expect(sessionUpdates()).toEqual([['title']])
+
+        // The next start declares another set: its triggers capture by it.
+        CAPTURE_COLUMNS.restore(named)
+        await restart((reactions) => {
+          reactions.define({
+            id: 'test.named',
+            description: 'A test.',
+            on: { kind: 'session', sources: [{ table: sessions, columns: [sessions.name] }] },
+            run: done,
+          })
+        }, path)
+        await upsert('s-1', { title: 'Again', name: 'Another name' })
+        expect(sessionUpdates()).toEqual([['name']])
+
+        // And with none, the triggers are the ones before any reaction named a column.
+        CAPTURE_COLUMNS.restore(named)
+        await restart(() => {}, path)
+        await upsert('s-1', { title: 'Third', name: 'Third name' })
+        expect(sessionUpdates()).toEqual([undefined])
+      } finally {
+        await store.close()
+        store = await openStore(registry)
+        await rm(dir, { recursive: true, force: true })
+      }
+    },
+  )
+})
+
+describe('the capture detail of a joined source (POD-7844)', () => {
+  it('gives every record a row feeds that row’s changed columns, and merges them per record', async () => {
+    // One source whose rows each feed several records, as a join does.
+    const feeds: Record<string, string[]> = { r1: ['a', 'b', 'c'], r2: ['c', 'd'], r3: ['d'] }
+    let mappings = 0
+    const sources = {
+      session: [
+        {
+          ids: async (changes: readonly { new: readonly unknown[] | null }[]) => {
+            mappings += 1
+            return changes.flatMap((change) => feeds[String(change.new?.[0])] ?? [])
+          },
+        },
+      ],
+    } as unknown as RecordSources
+    const row = (id: number, key: string, changed?: readonly string[]): CapturedRow => ({
+      id,
+      kind: 'session',
+      source: 0,
+      op: 'u',
+      oldKey: [key],
+      newKey: [key],
+      ...(changed === undefined ? {} : { changed }),
+    })
+    const { ids, detail } = await touchedRecordsWithDetail(
+      [row(1, 'r1', ['origin_url']), row(2, 'r2', []), row(3, 'r3')],
+      {} as never,
+      new Set(['session']),
+      undefined,
+      sources,
+    )
+    expect(ids.get('session')).toEqual(['a', 'b', 'c', 'd'])
+    // One mapping per distinct changed set (and one for the rows that did not say).
+    expect(mappings).toBe(3)
+    const of = (id: string) => detail.get('session')?.get(id)
+    for (const id of ['a', 'b', 'c']) {
+      expect(of(id)).toEqual([{ source: 0, op: 'u', changed: ['origin_url'] }])
+    }
+    // A row that did not say which columns changed: any may have.
+    expect(of('d')).toEqual([{ source: 0, op: 'u' }])
   })
 })
 
@@ -704,7 +1159,7 @@ describe('the depth brake', () => {
 })
 
 describe('the registry', () => {
-  it('refuses a duplicate id, a kind that is not synced, a table that is not a source, and columns', () => {
+  it('refuses a duplicate id, a kind that is not synced, a table that is not a source', () => {
     registry.define({ id: 'test.one', description: 'A test.', on: { kind: 'session' }, run: done })
     expect(() =>
       registry.define({
@@ -730,14 +1185,58 @@ describe('the registry', () => {
         run: done,
       }),
     ).toThrow(/table 'jobs' is not a source of 'session'/)
-    expect(() =>
-      registry.define({
-        id: 'test.columns',
-        description: 'A test.',
-        on: { kind: 'session', sources: [{ table: sessions, columns: [sessions.title] }] },
-        run: done,
-      }),
-    ).toThrow('column filters need POD-7844')
+  })
+
+  it('refuses a column the source does not read, naming it, and a column filter that takes no update', () => {
+    const named = CAPTURE_COLUMNS.snapshot()
+    try {
+      // `asks_user` is a column of the sessions table the session record does not read.
+      expect(() =>
+        registry.define({
+          id: 'test.unread',
+          description: 'A test.',
+          on: {
+            kind: 'session',
+            sources: [{ table: sessions, columns: [sessions.title, sessions.asksUser] }],
+          },
+          run: done,
+        }),
+      ).toThrow(
+        "reaction 'test.unread': column 'asks_user' is not a column 'session' reads of 'sessions'",
+      )
+      // A column of another table.
+      expect(() =>
+        registry.define({
+          id: 'test.elsewhere',
+          description: 'A test.',
+          on: { kind: 'session', sources: [{ table: sessions, columns: [offers.message] }] },
+          run: done,
+        }),
+      ).toThrow(/column 'message' is not a column 'session' reads of 'sessions'/)
+      expect(() =>
+        registry.define({
+          id: 'test.inserts',
+          description: 'A test.',
+          on: {
+            kind: 'session',
+            sources: [{ table: sessions, ops: ['i'], columns: [sessions.title] }],
+          },
+          run: done,
+        }),
+      ).toThrow(/needs its ops to take updates/)
+      expect(() =>
+        registry.define({
+          id: 'test.empty',
+          description: 'A test.',
+          on: { kind: 'session', sources: [{ table: sessions, columns: [] }] },
+          run: done,
+        }),
+      ).toThrow(/an empty column list on 'sessions'/)
+      // A refused reaction names no column in the capture.
+      expect(CAPTURE_COLUMNS.named('session', 0)).toEqual(named.get('session\u00000'))
+    } finally {
+      CAPTURE_COLUMNS.restore(named)
+    }
   })
 })
 
