@@ -3406,7 +3406,7 @@ export class SessionRegistry {
       },
     })
     registerSessionRunHandlers(this.store, {
-      prepare: async (command) => await sessionsSvc.sessionRun.prepare(command),
+      handOver: async (command) => await sessionsSvc.sessionRun.handOver(command),
       settle: async (command) => await sessionsSvc.sessionRun.settle(command),
     })
     this.bus.on('machine.connected', ({ machineId }) =>

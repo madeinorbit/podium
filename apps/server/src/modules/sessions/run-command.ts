@@ -48,7 +48,7 @@ export const runCommandId = {
 /** What the serving process does with a store's `session.run` commands. */
 export interface SessionRunHandlers {
   /** Build the body to send: the wish and the setup. A `PrepareRefusal` ends it `failed`. */
-  prepare(command: MachineCommandView): Promise<unknown>
+  handOver(command: MachineCommandView): Promise<unknown>
   /** Settle the session after the command ended, after the commit. Idempotent. */
   settle(command: MachineCommandView): Promise<void>
 }
@@ -69,7 +69,7 @@ defineCommandKind<SessionRunCommandBody>({
   prepare: async (command, store) => {
     const h = handlers.get(store)
     if (!h) throw new Error('this process holds no session.run handlers for the workspace')
-    return await h.prepare(command)
+    return await h.handOver(command)
   },
 })
 

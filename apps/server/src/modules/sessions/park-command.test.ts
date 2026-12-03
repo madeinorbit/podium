@@ -215,16 +215,18 @@ describe('a wake cancels the park', () => {
       { ok: true },
     )
 
-    // The daemon has it: the cancel is asked for and sent. It may travel behind the wake's start;
-    // the daemon starts the session only once its open park has ended, run or cancelled (the
-    // daemon's half, `session-park-command.test.ts`).
-    expect(await getMachineCommand(f.store, id!)).toMatchObject({ cancelRequested: true })
+    // The daemon has it: the cancel is asked for and sent, and the daemon ends it cancelled. The
+    // wake is a `session.run` command in the park's partition (POD-7680): the daemon runs it after
+    // the park ended, and its start follows.
     await vi.waitFor(() =>
       expect(sent).toContainEqual(expect.objectContaining({ type: 'machineCommandCancel', id })),
     )
-    expect(
-      sent.some((m) => (m.type === 'spawn' || m.type === 'reattach') && m.sessionId === sessionId),
-    ).toBe(true)
+    await vi.waitFor(async () =>
+      expect(await getMachineCommand(f.store, id!)).toMatchObject({ state: 'cancelled' }),
+    )
+    await vi.waitFor(() =>
+      expect(sent.some((m) => m.type === 'spawn' && m.sessionId === sessionId)).toBe(true),
+    )
   })
 })
 
@@ -260,11 +262,13 @@ describe('an open park wins over the held list', () => {
     await answer(f, first.requestId, entry)
     expect(await statusOf(f, sessionId)).toBe('hibernated')
 
-    // With the park ended (here: cancelled before its hand-over), the list rules again.
+    // With the park ended (here: cancelled; the daemon ends it at the cancel), the list rules again.
     for (const id of await openParkCommands(f.store, sessionId)) {
       await cancelMachineCommand(f.store, id)
     }
     const second = await connect(f, CURRENT_DAEMON_CAPS)
+    // The daemon ends the cancelled park at its cancel; then its list rules.
+    await vi.waitFor(async () => expect(await openParkCommands(f.store, sessionId)).toEqual([]))
     await answer(f, second.requestId, entry)
     expect(await statusOf(f, sessionId)).toBe('live')
   })

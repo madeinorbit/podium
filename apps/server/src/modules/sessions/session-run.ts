@@ -375,11 +375,11 @@ export class SessionRun {
    * first write; a refusal ends the command with its own text. A row that is not parked is not
    * written and nothing is fenced: the daemon reports the process it holds.
    */
-  async prepare(command: MachineCommandView): Promise<SessionRunCommandBody> {
+  async handOver(command: MachineCommandView): Promise<SessionRunCommandBody> {
     const parsed = SessionRunCommandBody.safeParse(command.body)
     if (!parsed.success) throw new PrepareRefusal('the run command has no valid body')
     const { sessionId, wish } = parsed.data
-    return await this.withSession(sessionId, 'session-run.prepare', async (session) => {
+    return await this.withSession(sessionId, 'session-run.hand-over', async (session) => {
       if (!session) throw new PrepareRefusal('unknown session')
       if (session.machineId !== command.machineId) {
         throw new PrepareRefusal('the session moved to another machine')
