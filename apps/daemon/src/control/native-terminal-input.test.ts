@@ -1,6 +1,7 @@
 import { asSessionId } from '@podium/model'
 import type { DurableAttachment } from '@podium/process/screen'
 import { describe, expect, it, vi } from 'vitest'
+import { createFrameGuard } from '../frame-guards'
 import { attachTestTerminal, testSessions } from '../session/testing.js'
 import { memoryMarkers, SessionAccessStore } from './access'
 import type { DaemonContext } from './context'
@@ -21,6 +22,7 @@ function world(contracted: boolean, bridged: boolean) {
     dispose: () => {},
   } as unknown as DurableAttachment
   const input = vi.fn(() => true)
+  const hibernationInput = vi.fn()
   const recordInputOrigin = vi.fn()
   const sessions = testSessions()
   sessions.ensure(sessionId).nativeRequested = true
@@ -29,11 +31,48 @@ function world(contracted: boolean, bridged: boolean) {
     sessions,
     clientTerminals: { input },
     observers: { recordInputOrigin },
+    hibernation: { input: hibernationInput },
+    bindingStore: { isQuarantined: () => false },
     access: new SessionAccessStore({ markers: memoryMarkers() }),
   } as unknown as DaemonContext
   if (bridged) attachTestTerminal(ctx, sessionId, bridge)
-  return { ctx, bridge: { writeBytes }, input, recordInputOrigin }
+  return { ctx, bridge: { writeBytes }, input, recordInputOrigin, hibernationInput }
 }
+
+describe.each(['base64', 'binary'] as const)('%s input frames', (transport) => {
+  it.each([true, false])('mark keystrokes typed exactly once with bridge=%s', (bridged) => {
+    const w = world(true, bridged)
+    const guard = createFrameGuard(w.ctx)
+    // Typing counts before Enter is pressed, through either PTY transport.
+    const keystroke = Buffer.from('x')
+    if (transport === 'binary') {
+      guard.receiveBinaryInput(
+        { v: 1, type: 'ptyInput', sessionId, inputOrigin: 'human' },
+        keystroke,
+      )
+    } else {
+      guard.receive(
+        Buffer.from(
+          JSON.stringify({
+            type: 'input',
+            sessionId,
+            inputOrigin: 'human',
+            data: keystroke.toString('base64'),
+          }),
+        ),
+      )
+    }
+    if (bridged) {
+      expect(w.bridge.writeBytes).toHaveBeenCalledExactlyOnceWith(keystroke)
+      expect(w.input).not.toHaveBeenCalled()
+    } else {
+      expect(w.input).toHaveBeenCalledExactlyOnceWith(sessionId, keystroke)
+      expect(w.bridge.writeBytes).not.toHaveBeenCalled()
+    }
+    expect(w.hibernationInput).toHaveBeenCalledExactlyOnceWith(sessionId)
+    expect(w.recordInputOrigin).not.toHaveBeenCalled()
+  })
+})
 
 describe('native host byte boundary', () => {
   it.each([
@@ -46,6 +85,7 @@ describe('native host byte boundary', () => {
     expect(w.bridge.writeBytes).toHaveBeenCalledWith(bytes)
     expect(w.input).not.toHaveBeenCalled()
     expect(w.recordInputOrigin).toHaveBeenCalledWith(sessionId, 'human')
+    expect(w.hibernationInput).toHaveBeenCalledExactlyOnceWith(sessionId)
   })
 
   it.each([
@@ -64,6 +104,7 @@ describe('native host byte boundary', () => {
       expect(w.bridge.writeBytes).not.toHaveBeenCalled()
       expect(w.input).not.toHaveBeenCalled()
       expect(w.recordInputOrigin).not.toHaveBeenCalled()
+      expect(w.hibernationInput).not.toHaveBeenCalled()
     }
   })
 
@@ -72,12 +113,23 @@ describe('native host byte boundary', () => {
     w.ctx.sessions.get(sessionId)!.nativeRequested = false
     dispatchNativeInputBytes(w.ctx, { sessionId, inputOrigin: 'human' }, bytes)
     expect(w.input).not.toHaveBeenCalled()
+    expect(w.hibernationInput).not.toHaveBeenCalled()
     w.ctx.sessions.get(sessionId)!.nativeRequested = true
     w.input.mockReturnValue(false)
     dispatchNativeInputBytes(w.ctx, { sessionId, inputOrigin: 'human' }, bytes)
     expect(w.recordInputOrigin).not.toHaveBeenCalled()
+    expect(w.hibernationInput).not.toHaveBeenCalled()
     w.input.mockReturnValue(true)
     dispatchNativeInputBytes(w.ctx, { sessionId, inputOrigin: 'human' }, bytes)
     expect(w.input).toHaveBeenLastCalledWith(sessionId, bytes)
+    expect(w.hibernationInput).toHaveBeenCalledExactlyOnceWith(sessionId)
+  })
+
+  it.each([true, false])('does not mark empty input typed with bridge=%s', (bridged) => {
+    const w = world(true, bridged)
+    dispatchNativeInputBytes(w.ctx, { sessionId, inputOrigin: 'human' }, Buffer.alloc(0))
+    expect(w.bridge.writeBytes).not.toHaveBeenCalled()
+    expect(w.input).not.toHaveBeenCalled()
+    expect(w.hibernationInput).not.toHaveBeenCalled()
   })
 })

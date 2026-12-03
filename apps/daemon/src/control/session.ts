@@ -3368,8 +3368,6 @@ export const sessionHandlers: Pick<
       .catch((err) => log.warn('could not record the native identity conflict', { err }))
   },
   input: (ctx, msg) => {
-    // A person typed: "ever typed" (POD-7681). The input clock is the activity keeper's (POD-7679).
-    ctx.hibernation?.input(msg.sessionId)
     return dispatchInputBytes(
       ctx,
       { sessionId: msg.sessionId, inputOrigin: msg.inputOrigin ?? 'unknown' },

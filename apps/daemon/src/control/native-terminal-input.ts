@@ -50,6 +50,8 @@ export function dispatchNativeInputBytes(
     return
   }
 
+  // Human keystrokes on either transport count as "ever typed" (POD-7681).
+  ctx.hibernation?.input(metadata.sessionId)
   const submitted = bytes.includes(0x0d) || bytes.includes(0x0a)
   if (submitted) ctx.observers.recordInputOrigin(metadata.sessionId, metadata.inputOrigin)
   if (bridge && metadata.inputOrigin === 'human' && submitted) {
