@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "d3cbaab6-80e4-41f0-8462-288b73d10027",
+  "id": "90c1baa3-be39-4dd1-89dc-fd1d6b731d53",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -13607,32 +13607,6 @@
       "table": "sessions"
     },
     {
-      "type": "timestamp(3) with time zone",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "'-infinity'",
-      "generated": null,
-      "identity": null,
-      "name": "published_last_active_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "sessions"
-    },
-    {
-      "type": "bigint",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "0",
-      "generated": null,
-      "identity": null,
-      "name": "last_active_publish_after",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "sessions"
-    },
-    {
       "type": "text COLLATE \"C\"",
       "typeSchema": null,
       "notNull": false,
@@ -24442,41 +24416,6 @@
           "opclass": null
         },
         {
-          "value": "last_active_publish_after",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        },
-        {
-          "value": "id",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        }
-      ],
-      "isUnique": false,
-      "where": "\"published_last_active_at\" < \"last_active_at\" AND \"deleted_at\" IS NULL",
-      "with": "",
-      "method": "btree",
-      "concurrently": false,
-      "name": "idx_sessions_pending_activity",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "sessions"
-    },
-    {
-      "nameExplicit": true,
-      "columns": [
-        {
-          "value": "workspace_id",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        },
-        {
           "value": "deleted_by_issue_id",
           "isExpression": false,
           "asc": true,
@@ -24883,7 +24822,7 @@
           "opclass": null
         },
         {
-          "value": "published_last_active_at",
+          "value": "last_active_at",
           "isExpression": false,
           "asc": true,
           "nullsFirst": false,
@@ -24895,7 +24834,7 @@
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "idx_sessions_published_active",
+      "name": "idx_sessions_last_active",
       "entityType": "indexes",
       "schema": "public",
       "table": "sessions"

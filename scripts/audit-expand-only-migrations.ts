@@ -485,6 +485,17 @@ export const APPROVED_CONTRACT_STEPS = new Map<string, ApprovedContractStep>([
       ],
     },
   ],
+  [
+    'apps/server/src/migrations/drizzle/20261204033226_session-last-active-stored-once/migration.sql',
+    {
+      reason:
+        'POD-7678 (session record write rate, design decided in POD-7368): the session keeps one last-active time; the daemon reports it at most once a gap, so the published copy and its next-publication time are gone with the publish step, and no server code reads or writes either since this release; the same migration makes client apps reload the session-derived records',
+      admits: [
+        { kind: 'drop-column', table: 'sessions', column: 'published_last_active_at' },
+        { kind: 'drop-column', table: 'sessions', column: 'last_active_publish_after' },
+      ],
+    },
+  ],
 ])
 
 /** The daemon chain's contract steps (POD-7685), each one reviewed decision like the server's. */

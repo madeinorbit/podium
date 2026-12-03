@@ -1391,8 +1391,6 @@ CREATE TABLE "sessions" (
 	"durable_label" text COLLATE "C" NOT NULL,
 	"created_at" timestamp(3) with time zone NOT NULL,
 	"last_active_at" timestamp(3) with time zone NOT NULL,
-	"published_last_active_at" timestamp(3) with time zone DEFAULT '-infinity' NOT NULL,
-	"last_active_publish_after" bigint DEFAULT 0 NOT NULL,
 	"name" text COLLATE "C",
 	"archived" boolean DEFAULT false NOT NULL,
 	"work_state" text COLLATE "C",
@@ -2253,7 +2251,6 @@ CREATE INDEX "idx_quota_windows_resets" ON "quota_windows" ("workspace_id","rese
 CREATE INDEX "idx_session_parking_facts_machine" ON "session_parking_facts" ("workspace_id","machine_id","session_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "idx_session_tool_tokens_hash" ON "session_tool_tokens" ("workspace_id","token_hash");--> statement-breakpoint
 CREATE INDEX "idx_session_user_state_session" ON "session_user_state" ("workspace_id","session_id");--> statement-breakpoint
-CREATE INDEX "idx_sessions_pending_activity" ON "sessions" ("workspace_id","last_active_publish_after","id") WHERE "published_last_active_at" < "last_active_at" AND "deleted_at" IS NULL;--> statement-breakpoint
 CREATE INDEX "idx_sessions_deleted_by_issue" ON "sessions" ("workspace_id","deleted_by_issue_id");--> statement-breakpoint
 CREATE INDEX "idx_sessions_lifecycle_pending" ON "sessions" ("workspace_id","machine_id") WHERE "revision" > "observed_revision" AND "deleted_at" IS NULL;--> statement-breakpoint
 CREATE INDEX "idx_sessions_tombstones" ON "sessions" ("workspace_id","deleted_at") WHERE "deleted_at" IS NOT NULL;--> statement-breakpoint
@@ -2268,7 +2265,7 @@ CREATE INDEX "idx_sessions_ref_draft" ON "sessions" ("workspace_id","ref_draft")
 CREATE INDEX "idx_sessions_refless_place" ON "sessions" ("workspace_id","machine_id","cwd") WHERE "ref_issue_id" IS NULL AND "ref_draft" IS NULL AND "deleted_at" IS NULL;--> statement-breakpoint
 CREATE INDEX "idx_sessions_refless_issue" ON "sessions" ("workspace_id","issue_id") WHERE "ref_issue_id" IS NULL AND "ref_draft" IS NULL AND "deleted_at" IS NULL AND "issue_id" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "idx_sessions_status" ON "sessions" ("workspace_id","status");--> statement-breakpoint
-CREATE INDEX "idx_sessions_published_active" ON "sessions" ("workspace_id","published_last_active_at");--> statement-breakpoint
+CREATE INDEX "idx_sessions_last_active" ON "sessions" ("workspace_id","last_active_at");--> statement-breakpoint
 CREATE INDEX "idx_sessions_issue_archived" ON "sessions" ("workspace_id","issue_id","archived");--> statement-breakpoint
 CREATE INDEX "idx_sessions_headless" ON "sessions" ("workspace_id","headless") WHERE "headless" = true;--> statement-breakpoint
 CREATE INDEX "idx_sessions_asking" ON "sessions" ("workspace_id","asks_user") WHERE "asks_user" = true;--> statement-breakpoint
