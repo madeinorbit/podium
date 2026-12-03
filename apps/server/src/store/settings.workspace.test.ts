@@ -54,6 +54,28 @@ describe('workspace settings', () => {
     expect(await a.all(sql`SELECT 1 FROM meta WHERE key = 'settings'`)).toEqual([])
   })
 
+  it('raises the hibernation revision in the write that changes the policy, only there, per workspace (POD-7681 acceptance 1)', async () => {
+    const [a, b] = await twoWorkspaces()
+    const base = normalizeSettings(undefined)
+    await a.settings.setSettings(base)
+    const start = await a.settings.hibernationRevision()
+    // Another setting changes: the revision stays.
+    await a.settings.setSettings({
+      ...base,
+      gitWorkflow: { ...base.gitWorkflow, defaultParentBranch: 'release-a' },
+    })
+    expect(await a.settings.hibernationRevision()).toBe(start)
+    // The policy changes: one more, in that write's transaction; the other workspace keeps its own.
+    const changed = { ...base, hibernation: { ...base.hibernation, idleMinutes: 45 } }
+    await a.settings.setSettings(changed)
+    expect(await a.settings.hibernationRevision()).toBe(start + 1)
+    expect(await b.settings.hibernationRevision()).toBe(1)
+    // The same policy written again: unchanged.
+    await a.settings.setSettings(changed)
+    expect(await a.settings.hibernationRevision()).toBe(start + 1)
+    expect(await a.settings.hibernationRevision()).toBe(start + 1)
+  })
+
   it('holds a model catalog per workspace for the same machine', async () => {
     const [a, b] = await twoWorkspaces()
     const catalog = (label: string) => ({
