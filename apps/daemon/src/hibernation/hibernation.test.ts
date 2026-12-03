@@ -387,10 +387,13 @@ describe("the daemon's hibernation", () => {
     d.close()
 
     const after = daemon(dir)
+    const remaining = ids.filter((id) => !d.ended.includes(id))
+    // The agents report their (idle) state again after the restart.
+    for (const id of remaining) after.states.set(id, IDLE)
     await after.held.recoverAll()
     // A restart forgets the looks and starts the clocks at the bind: quiet again, looked at twice.
     await vi.advanceTimersByTimeAsync(2 * 60_000)
-    await after.lookTwice(ids.filter((id) => !d.ended.includes(id)))
+    await after.lookTwice(remaining)
     await after.hibernation.pass()
     expect(after.ended).toHaveLength(4)
   })

@@ -14,6 +14,7 @@ import {
 import { afterEach, describe, expect, it } from 'vitest'
 import type { SessionStore } from '../../store'
 import { openTestStore } from '../../test-support/open-test-store'
+import { countStatements } from '../../test-support/statement-count'
 import { ParkingFacts, type ParkingFactsSession } from './parking-facts'
 
 const MACHINE = asMachineId('machine-facts')
@@ -92,7 +93,19 @@ async function world() {
     const row = await real.parkingFacts.get(id)
     return row ? { revision: row.revision, ...JSON.parse(row.value) } : undefined
   }
-  return { facts, sessions, held, owners, closed, sent, automations, lastSpawned, add, stored }
+  return {
+    real,
+    facts,
+    sessions,
+    held,
+    owners,
+    closed,
+    sent,
+    automations,
+    lastSpawned,
+    add,
+    stored,
+  }
 }
 
 describe('the parking facts', () => {
@@ -108,7 +121,12 @@ describe('the parking facts', () => {
       childrenRunning: false,
     })
     expect(w.sent).toEqual([AGENT])
-    await w.facts.refresh([AGENT])
+    // Recomputing an unchanged value reads, and writes no row (acceptance 5).
+    const tally = await countStatements(w.real, async () => await w.facts.refresh([AGENT]))
+    const writes = [...tally.byQuery.keys()].filter((sql) =>
+      /^\s*(insert|update|delete)\b/i.test(sql),
+    )
+    expect(writes).toEqual([])
     expect((await w.stored(AGENT))?.revision).toBe(1)
     expect(w.sent).toEqual([AGENT])
   })

@@ -164,7 +164,7 @@ describe('the parking facts of a session', () => {
     await vi.waitFor(() => expect(w.factsOf(id)?.issue).toBe('open'))
     await w.reg.issues.crud.close(w.writer, issue.id)
     await vi.waitFor(() => expect(w.factsOf(id)?.issue).toBe('closed'))
-    await w.reg.issues.crud.update(w.writer, issue.id, { stage: 'todo' } as never)
+    await w.reg.issues.crud.update(w.writer, issue.id, { stage: 'backlog' } as never)
     await vi.waitFor(() => expect(w.factsOf(id)?.issue).toBe('open'))
     // Deleting the issue deletes its sessions: their facts are dropped on the machine.
     await w.reg.modules.issueSessionLifecycle.deleteIssue(w.writer, issue.id)
