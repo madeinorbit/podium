@@ -32,7 +32,7 @@ const shell = readdirSync(cache)
 const executablePath = shell
   ? join(cache, shell, 'chrome-headless-shell-linux64/chrome-headless-shell')
   : undefined
-const base = 'http://127.0.0.1:55652/harness/settings-frame.html?page=machines&populated'
+const base = 'http://localhost:55652/harness/settings-frame.html?page=machines&populated'
 try {
   let ready = false
   for (let attempt = 0; attempt < 300; attempt++) {
