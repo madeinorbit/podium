@@ -59,6 +59,8 @@ const BOOLEAN_COLUMNS = [
   'sessions.concertmaster',
   'sessions.desired_force',
   'sessions.headless',
+  // The server's lock against the prompt-title fallback (POD-7671).
+  'sessions.title_locked',
   'subscriptions.deliver_notify',
   'subscriptions.deliver_nudge',
   'subscriptions.enabled',
