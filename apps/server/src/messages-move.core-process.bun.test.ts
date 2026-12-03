@@ -31,7 +31,7 @@ async function fixture(
   competing = false,
 ) {
   const cluster = await startCoreTestCluster(engine, {
-    roles: { 0: 'api,sync', 1: worker ? 'worker' : competing ? 'api,sync' : 'api' },
+    roles: { 0: 'api,machine', 1: worker ? 'worker' : competing ? 'api,machine' : 'api' },
     wakeUpPollMs: 60_000,
     jobPollMs: 50,
   })
@@ -105,14 +105,18 @@ for (const engine of ['sqlite', 'pg'] as const) {
       const before = (await attempts(cluster, 0)).length
       process.kill(cluster.route(0).pid, 'SIGSTOP')
       await cluster.mailMove(1, { op: 'move', move: { kind: 'session' } })
-      await until('the linkless process handed the reaction back', async () => {
-        const state = await cluster.jobDiagnostics(1)
-        return state.runners.some((runner) => (runner.kinds[REACTION]?.runs ?? 0) > 0)
-          ? true
-          : undefined
-      })
+      await until(
+        'the linkless process handed the reaction back twice',
+        async () => {
+          const state = await cluster.jobDiagnostics(1)
+          return state.runners.some((runner) => (runner.kinds[REACTION]?.runs ?? 0) >= 2)
+            ? true
+            : undefined
+        },
+        3_000,
+      )
       expect(await attempts(cluster, 1)).toEqual([])
-      expect(await cluster.jobRow(1, REACTION, '')).not.toBeNull()
+      expect((await cluster.jobRow(1, REACTION, ''))?.dueAt).toBeGreaterThan(Date.now() + 750)
       process.kill(cluster.route(0).pid, 'SIGCONT')
       await until(
         'the machine-link holder retried the retained mail',
