@@ -104,6 +104,14 @@ const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
   '20261202222348_session-title-locked':
     'adds sessions.title_locked, default 0, without a backfill (POD-7671); the server-only ' +
     'lock against the prompt-title fallback is part of no record value or wire payload',
+  '20261203142830_drop-server-terminal-proof':
+    'drops sessions.activity_count and adds sessions.agent_state_live (default 0, no backfill), ' +
+    'neither of which the session record reads (record-sources.ts left activity_count out ' +
+    'and leaves agent_state_live out), and ' +
+    'drops the terminal candidates and the checkpoint copy (POD-7757). The session record read ' +
+    'the copy only for "bound", which it now reads from the lease row\'s provider session id: ' +
+    'the migration keeps that column, and every saved checkpoint that named a provider session ' +
+    'had written it there, so no record value changes',
 }
 
 // Released migrations are immutable. Each exception names a later corrective

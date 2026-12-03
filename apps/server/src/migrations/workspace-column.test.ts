@@ -70,6 +70,9 @@ const WORKSPACE_TABLES = Object.entries(TABLE_MANIFEST)
   .filter((name) => !CREATED_AFTER_M1.has(name))
   .sort()
 
+/** Workspace tables M1 gave the column that a later migration dropped (POD-7757). */
+const DROPPED_AFTER_M1 = ['session_terminal_candidates']
+
 /** The sync tables whose `tenant_id` M1 renames; every other workspace table gains the column. */
 const RENAMED = ['changes', 'sync_feed', 'sync_kind']
 
@@ -267,6 +270,6 @@ describe('workspace column migration (M1)', () => {
     const added = statements.flatMap((s) => add.exec(s)?.[1] ?? [])
     const renamed = statements.flatMap((s) => rename.exec(s)?.[1] ?? [])
     expect(renamed.sort()).toEqual(RENAMED)
-    expect([...added, ...renamed].sort()).toEqual(WORKSPACE_TABLES)
+    expect([...added, ...renamed].sort()).toEqual([...WORKSPACE_TABLES, ...DROPPED_AFTER_M1].sort())
   })
 })

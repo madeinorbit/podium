@@ -52,6 +52,8 @@ const BOOLEAN_COLUMNS = [
   'machines.podium_managed',
   'messages.expects_response',
   'quota_windows.partial',
+  // The stored agent state came from a live report, not replayed history (POD-7757).
+  'sessions.agent_state_live',
   'sessions.archived',
   // The materialized asking flag is maintained by the offer/checkpoint triggers.
   'sessions.asks_user',
