@@ -270,7 +270,7 @@ describe('oracle: activity flush and cumulative compute', () => {
   // POD-7682 changed the last clause on purpose: it was "and daemon counter resets accumulate".
   // The daemon owns the working time total and carries it across its own restarts; the server
   // stores the total it is told.
-  it(`${MUST_NOT_CHANGE}: frame activity writes once at flush, a clean flush writes nothing, and the working time total is the daemon's`, async () => {
+  it(`${MUST_NOT_CHANGE}: frames write nothing, the daemon's activity report writes once, the same report again writes nothing, and the working time total is the daemon's`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.reg.modules.sessions.createSession({
       agentKind: 'claude-code',
@@ -293,13 +293,26 @@ describe('oracle: activity flush and cumulative compute', () => {
         data: 'eA==',
       })
     }
+    // The server counts no output since POD-7679: frames write nothing, even at the flush.
+    await o.reg.modules.sessions.flushActivity()
     expect(writes).not.toHaveBeenCalled()
+    // The daemon's activity report is what moves the row: one write.
+    const activity = {
+      sessionId,
+      active: true,
+      busy: false,
+      lastInputAt: null,
+      lastHumanInputAt: null,
+      lastOutputAt: '2999-01-01T00:00:01.000Z',
+    }
+    await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionActivity', activity)
     await o.reg.modules.sessions.flushActivity()
     expect(writes).toHaveBeenCalledTimes(1)
     expect(
       (await o.store.sessions.loadSessions()).find((row) => row.id === sessionId)?.lastOutputAt,
-    ).not.toBeNull()
+    ).toBe('2999-01-01T00:00:01.000Z')
     writes.mockClear()
+    await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionActivity', activity)
     await o.reg.modules.sessions.flushActivity()
     expect(writes).not.toHaveBeenCalled()
 
