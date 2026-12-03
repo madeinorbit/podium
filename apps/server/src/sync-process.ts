@@ -1,0 +1,777 @@
+/**
+ * THE SYNC PROCESS (POD-7766; POD-6954 design 3, the Sync service).
+ *
+ * A server process with the role `sync` and nothing else. It holds client apps' saved-data
+ * sockets (`/feed`) and, per workspace with a socket here, one follower of that workspace's change
+ * log, and it pushes each socket the changes its person may see. It reads the database and never
+ * writes a record: its connection is read only (SQLite: a read-only connection; Postgres:
+ * sessions whose transactions are read only), so a write attempted here fails at the engine.
+ *
+ * WHAT IT BUILDS. The store, read only; per workspace, on the first socket and dropped after the
+ * last one closes, the reading half of the ledger composition (`read-composition.ts`), a
+ * `FeedPosition` that only reads the feed identity, a `FeedServing` with its log tail, the
+ * workspace's identity resolved read only (no last-seen stamp), and a `MemberAccessFollower`.
+ * No relay, no session registry, no job runner, no tRPC router, no janitor, no daemon link.
+ *
+ * WHAT IT SERVES. `/feed`, admitted by the same checks as `/client` in the same order with the
+ * same refusal bodies (`gateway/client-upgrade.ts`); `/health`; `/version` (its role, its socket
+ * and composition counts). Every other path is 404. On the socket: `hello` (the wire version and
+ * window, the caps, the feed cursor; the rest is ignored), `ping`; any other frame ends the
+ * socket with a protocol error. Out: `welcome` with `kindTokens` and a client id of the socket's
+ * own, `pong`, and the four feed frames.
+ *
+ * ANY WORKSPACE OF ITS DATABASE (hosted). The workspace is bound as the workspace edge binds any
+ * upgrade (`workspace-edge.ts`), with a lookup by id in the database: a workspace with no feed
+ * row is refused 404. A self-hosted database has one workspace and needs no selector.
+ *
+ * WHAT IT CANNOT JUDGE. It records no access move and holds no recorded-through mark, so a
+ * refused resume is a rescope only on a move the durable rows hold; anything else is
+ * `feedResyncRequired`, and the client app's HTTP reload asks the writing process (design 8).
+ * A sign-in that ended or a member removed elsewhere reaches it as the member signal
+ * (`MemberAccessFollower`); the heartbeat re-checks every socket's sign-in as `/client` does.
+ */
+
+import { randomUUID } from 'node:crypto'
+import { createLogger } from '@podium/logger'
+import type { ServerReadiness, UserId, UserRole, WorkspaceId } from '@podium/model'
+import {
+  CAP_METADATA_DELTA,
+  CAP_SYNC_HTTP_V1,
+  CLIENT_WIRE_VERSION,
+  type ClientMessage,
+  MIN_CLIENT_WIRE_VERSION,
+  negotiateVersion,
+  parseClientMessage,
+  type ServerMessage,
+  SIGN_IN_ENDED_CLOSE,
+  SubscriptionRegistry,
+} from '@podium/protocol'
+import type { ServerProcessRole } from '@podium/runtime/config'
+import { FeedIdentityRegistry } from '@podium/sync'
+import { captureServerBuildVersion } from './build-version'
+import { type ClientPrincipal, userClientPrincipal } from './gateway/client-principal'
+import {
+  type AdmittedClientUpgrade,
+  admitClientUpgrade,
+  type HeldRole,
+} from './gateway/client-upgrade'
+import { FeedPosition } from './gateway/feed-position'
+import { type FeedPeer, FeedServing } from './gateway/feed-serving'
+import { MemberAccessFollower } from './gateway/member-access-follower'
+import {
+  NATIVE_BACKPRESSURE_LIMIT_BYTES,
+  NativeGatewaySocket,
+  type NativeServer,
+  type NativeServerWebSocket,
+  type NativeWebSocketHandler,
+  serveNative,
+} from './gateway/native-socket'
+import { OrderedClientSend } from './gateway/ordered-client-send'
+import {
+  CLIENT_PLANE_LIVENESS,
+  type HeartbeatSocket,
+  type SweepTimers,
+} from './gateway/plane-liveness'
+import { WS_MAX_PAYLOAD_BYTES } from './gateway/ws-send'
+import type { HostMachine } from './host-machine'
+import {
+  createMemberOfRequest,
+  type MemberOfRequest,
+  refusalAnswer,
+} from './identity/member-of-request'
+import { type IdentitySeam, openServerIdentity } from './identity/server-identity'
+import { effectPublication, SERVED_EFFECT_KINDS } from './modules/effects/published-input'
+import { composeReadLedger } from './read-composition'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
+import type { ServerMode } from './server-mode'
+import type { SessionStore } from './store'
+import { StoreDatabase, type StoreWakeUpOptions, storeWakeUpOptions } from './store'
+import { readKindTokens } from './sync/kind-tokens'
+import { createWorkspaceEdge, routedPath, type ServedWorkspace } from './workspace-edge'
+
+const log = createLogger('server:sync-process')
+
+/** The roles a Sync process runs: `sync`, alone. */
+export const SYNC_PROCESS_ROLES: ReadonlySet<ServerProcessRole> = new Set<ServerProcessRole>([
+  'sync',
+])
+
+/** The close a frame other than `hello` or `ping` gets on `/feed`. */
+export const FEED_PROTOCOL_ERROR_CLOSE = { code: 1002, reason: 'not_a_feed_frame' } as const
+
+/** The readiness a socket is refused with while the workspace has no feed identity. */
+const NO_FEED_IDENTITY: ServerReadiness = {
+  state: 'activation_pending',
+  reason: 'restart_required',
+  dataPlane: 'blocked',
+  controlPlane: 'blocked',
+} as ServerReadiness
+
+export interface SyncProcessOptions {
+  /** The store's location: a SQLite file a server booted, or a Postgres URL. */
+  readonly location: string
+  /** `self-hosted` (default): the one workspace; `hosted`: any workspace of the database. */
+  readonly mode?: ServerMode
+  readonly port?: number
+  readonly host?: string
+  /** Hosted: the identity seam the cloud's root passes (`startServer({ identity })`). */
+  readonly identity?: IdentitySeam
+  /** The effect kinds the server serves, for `kindTokens`. Default {@link SERVED_EFFECT_KINDS}. */
+  readonly effectKinds?: readonly string[]
+  /** The machine a self-hosted server runs on, for the same-machine rule. Hosted: null. */
+  readonly hostMachine?: HostMachine
+  readonly allowedOrigins?: ReadonlySet<string>
+  readonly trustedProxyHops?: number
+  readonly publicUrl?: () => string | undefined
+  readonly wakeUp?: StoreWakeUpOptions
+  /** Tests: the heartbeat's timers. */
+  readonly heartbeatTimers?: SweepTimers
+}
+
+/** What `/version` of a Sync process reports. */
+export interface SyncProcessStatus {
+  readonly role: 'sync'
+  readonly roles: readonly ServerProcessRole[]
+  /** Open `/feed` sockets. */
+  readonly sockets: number
+  /** Workspace compositions held now (one per workspace with a socket or an upgrade). */
+  readonly compositions: number
+  /** What this process started, by name: never a relay, registry, job runner or router. */
+  readonly started: readonly string[]
+  /** Each composed workspace's log tail: where it stands (null when not following) and its reads. */
+  readonly tails: Readonly<Record<string, { position: number | null; reads: number }>>
+  readonly version: string
+}
+
+export interface SyncProcessHandle {
+  readonly port: number
+  readonly roles: ReadonlySet<ServerProcessRole>
+  readonly database: StoreDatabase
+  /** A Sync process never serves recovery only. */
+  readonly recoveryOnly: false
+  status(): SyncProcessStatus
+  started(): ReadonlySet<string>
+  close(): Promise<void>
+}
+
+/** One admitted `/feed` socket. */
+class FeedConnection {
+  readonly id = randomUUID()
+  principal: ClientPrincipal
+  authzGeneration?: number
+  wireVersion = 1
+  caps = new Set<string>()
+  /** The heartbeat's view of the socket's sign-in. */
+  refreshedAt: number
+  checking = false
+  again = false
+  valid = true
+
+  constructor(
+    readonly socket: NativeGatewaySocket,
+    readonly sink: OrderedClientSend,
+    readonly workspace: SyncWorkspace,
+    readonly admitted: AdmittedClientUpgrade & { userId: UserId; userRole: UserRole },
+    now: number,
+  ) {
+    this.principal = userClientPrincipal(this.id, admitted.userId, admitted.userRole)
+    this.refreshedAt = now
+  }
+
+  /** The feed's view of this socket: built per call from its negotiated state. */
+  peer(): FeedPeer {
+    return {
+      id: this.id,
+      terminate: () => this.socket.terminate(),
+      wireVersion: this.wireVersion,
+      acceptsDelta: this.caps.has(CAP_METADATA_DELTA),
+      syncHttp: this.caps.has(CAP_SYNC_HTTP_V1),
+      send: (msg) => this.sink.send(msg as ServerMessage),
+      sendSequence: (source) => this.sink.sendSequence(source as never),
+    } as FeedPeer
+  }
+}
+
+/** One workspace's composition in this process: made at its first socket, dropped after its last. */
+class SyncWorkspace {
+  /** Sockets admitted, plus upgrades in flight that hold it. */
+  holds = 0
+  readonly connections = new Set<FeedConnection>()
+  identityReady = false
+
+  constructor(
+    readonly id: WorkspaceId,
+    readonly store: SessionStore,
+    readonly memberOfRequest: MemberOfRequest,
+    readonly revalidate: (held: {
+      deviceSignInId?: string
+      sameMachine?: true
+      memberId: UserId
+      role: UserRole
+    }) => Promise<boolean>,
+    readonly feed: FeedServing,
+    readonly follower: MemberAccessFollower,
+  ) {}
+
+  /** Whether the workspace has its feed identity; read again while it has none. */
+  async ready(): Promise<boolean> {
+    if (this.identityReady) return true
+    this.identityReady = (await this.store.sync.readFeedIdentity()) !== null
+    return this.identityReady
+  }
+}
+
+/** The edge never resolves a `/feed` member itself (binding `member`): the composition does. */
+const RESOLVED_BY_THE_COMPOSITION: MemberOfRequest = Object.assign(
+  async (): Promise<never> => {
+    throw new Error('the Sync process resolves a member on its workspace composition')
+  },
+  {
+    factsOf: (): never => {
+      throw new Error('the Sync process resolves a member on its workspace composition')
+    },
+  },
+)
+
+/**
+ * Start a Sync process: open the database read only and serve `/feed`. Builds nothing that
+ * writes, and nothing of a serving process but the listener.
+ */
+/** Run one step of opening a socket; a failure names the step it failed in. */
+async function step<T>(name: string, run: () => Promise<T> | T): Promise<T> {
+  try {
+    return await run()
+  } catch (err) {
+    throw new Error(`the Sync process failed at ${name}`, { cause: err })
+  }
+}
+
+export async function startSyncProcess(options: SyncProcessOptions): Promise<SyncProcessHandle> {
+  const mode = options.mode ?? 'self-hosted'
+  const effectKinds = options.effectKinds ?? SERVED_EFFECT_KINDS
+  const hostMachine: HostMachine = mode === 'hosted' ? null : (options.hostMachine ?? null)
+  const trustedProxyHops = options.trustedProxyHops ?? 0
+  const started = new Set<string>()
+  const database = await StoreDatabase.open(options.location, hostMachine, {
+    readOnly: true,
+    migrateAtBoot: false,
+    bootWorkspace: SELF_HOSTED_WORKSPACE_ID,
+    wakeUp: options.wakeUp ?? storeWakeUpOptions(),
+  })
+  await database.localWakeUps?.start()
+  started.add('sync.store')
+
+  const workspaces = new Map<WorkspaceId, Promise<SyncWorkspace>>()
+  /** The compositions that finished, for `/version`. */
+  const settledWorkspaces = new Map<WorkspaceId, SyncWorkspace>()
+  const sockets = new Set<NativeGatewaySocket>()
+  const alive = new WeakSet<HeartbeatSocket>()
+  const connectionOf = new Map<NativeGatewaySocket, FeedConnection>()
+  const now = Date.now
+
+  const compose = async (id: WorkspaceId): Promise<SyncWorkspace> => {
+    const store = await step('opening the workspace store', () => database.workspace(id))
+    const identity = await step('opening the identity', () =>
+      openServerIdentity(store, {
+        ...(mode === 'hosted' ? { workspaceId: id } : {}),
+        seam: options.identity,
+        // Resolving a sign-in here stamps no last-seen time: this process writes nothing.
+        readOnly: true,
+      }),
+    )
+    const memberOfRequest = createMemberOfRequest({
+      workspaceId: id,
+      identity: identity.workspace,
+      users: store.users,
+      trustedProxyHops,
+      hostMachine,
+      ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
+    })
+    const read = composeReadLedger(store, {
+      effectExecutors: effectPublication(effectKinds),
+      now,
+    })
+    const position = new FeedPosition({
+      authority: read.authority,
+      // The writing process mints the identity; this one only reads it (design 7).
+      identity: new FeedIdentityRegistry(
+        {
+          readIdentity: async () => await store.sync.readFeedIdentity(),
+          writeIdentity: async () => {
+            throw new Error('the Sync process never mints a feed identity')
+          },
+        },
+        () => randomUUID(),
+      ),
+      retention: { minAvailableSeq: async () => await store.sync.minAvailableSeq() },
+      accessMoves: store.sync,
+    })
+    let workspace: SyncWorkspace | undefined
+    const feed = new FeedServing({
+      workspaceId: id,
+      authority: read.authority,
+      wakeUps: database.wakeUps,
+      position,
+      accessAnswer: 'durable-rows',
+      subscriptions: new SubscriptionRegistry(),
+      diagnostics: () => [],
+      // A delivery that moved someone's access is held until their member row is read again:
+      // a member removed by that commit gets no frame of it, nor of a later one.
+      onVisibilityChanged: async () => {
+        if (workspace) await readAccessNow(workspace)
+      },
+    })
+    const follower = new MemberAccessFollower({
+      workspaceId: id,
+      wakeUps: database.wakeUps,
+      connections: () => workspace?.connections ?? [],
+      readAccess: async (ids) => await store.users.accessOf(ids),
+      apply: (change) => {
+        if (workspace) applyAccessChange(workspace, change)
+      },
+    })
+    workspace = new SyncWorkspace(
+      id,
+      store,
+      memberOfRequest,
+      (held) => identity.workspace.revalidate(held as never),
+      feed,
+      follower,
+    )
+    const composed = workspace
+    follower.recheckSockets = (memberId) => {
+      for (const conn of composed.connections) {
+        if (conn.principal.user === memberId) recheck(conn)
+      }
+    }
+    await step('starting the member follower', () => follower.start())
+    log.info('workspace composed', { workspaceId: id })
+    return workspace
+  }
+
+  /** Read the members of this workspace's sockets now, and apply what changed. */
+  const readAccessNow = async (workspace: SyncWorkspace): Promise<void> => {
+    const members = [...new Set([...workspace.connections].map((c) => c.principal.user))]
+    if (members.length === 0) return
+    const rows = await workspace.store.users.accessOf(members)
+    for (const member of members) {
+      const row = rows.get(member)
+      for (const conn of [...workspace.connections]) {
+        if (conn.principal.user !== member) continue
+        if (row === undefined || row.role === null) endAccess(conn)
+      }
+    }
+  }
+
+  const applyAccessChange = (
+    workspace: SyncWorkspace,
+    change: { memberId: UserId; generation: number; effect: string; role: UserRole | null },
+  ): void => {
+    for (const conn of [...workspace.connections]) {
+      if (conn.principal.user !== change.memberId) continue
+      if (conn.authzGeneration !== undefined && conn.authzGeneration > change.generation) continue
+      if (change.effect === 'revoked' || change.role === null) {
+        endAccess(conn)
+      } else {
+        // Feed visibility does not depend on the role (design 4.1); the heartbeat holds the
+        // socket to the role it has now.
+        conn.principal = userClientPrincipal(conn.id, conn.principal.user, change.role)
+        conn.authzGeneration = change.generation
+      }
+    }
+  }
+
+  const endAccess = (conn: FeedConnection): void => {
+    log.info('a feed socket ended: the member has no access', {
+      workspaceId: conn.workspace.id,
+      memberId: conn.principal.user,
+    })
+    detach(conn)
+    const { code, reason } = SIGN_IN_ENDED_CLOSE.accessEnded
+    conn.socket.end(code, reason)
+  }
+
+  /** The heartbeat's check of one socket's sign-in, as `/client`'s (`ws-server.ts`). */
+  const recheck = (conn: FeedConnection): void => {
+    const maintain = conn.admitted.maintain
+    if (maintain === undefined) return
+    if (conn.checking) {
+      conn.again = true
+      return
+    }
+    if (!conn.valid || now() - conn.refreshedAt > CLIENT_CREDENTIAL_VALIDITY_MAX_AGE_MS) {
+      conn.valid = false
+      conn.socket.terminate()
+      return
+    }
+    conn.checking = true
+    void Promise.resolve()
+      .then(() => maintain({ role: conn.principal.role } satisfies HeldRole))
+      .then(
+        (valid) => {
+          conn.valid = valid === true
+          conn.refreshedAt = now()
+          if (!conn.valid) {
+            log.info('a feed socket ended: its sign-in ended', {
+              workspaceId: conn.workspace.id,
+              memberId: conn.principal.user,
+            })
+            detach(conn)
+            const { code, reason } = SIGN_IN_ENDED_CLOSE.signedOut
+            conn.socket.end(code, reason)
+          }
+        },
+        () => {
+          conn.valid = false
+          conn.socket.terminate()
+        },
+      )
+      .finally(() => {
+        conn.checking = false
+        if (conn.again && conn.workspace.connections.has(conn)) {
+          conn.again = false
+          recheck(conn)
+        }
+      })
+  }
+
+  const acquire = async (id: WorkspaceId): Promise<SyncWorkspace> => {
+    let opening = workspaces.get(id)
+    if (opening === undefined) {
+      opening = compose(id)
+      workspaces.set(id, opening)
+      opening.catch(() => {
+        if (workspaces.get(id) === opening) workspaces.delete(id)
+      })
+    }
+    const workspace = await opening
+    settledWorkspaces.set(id, workspace)
+    workspace.holds += 1
+    return workspace
+  }
+
+  const release = (workspace: SyncWorkspace): void => {
+    workspace.holds -= 1
+    if (workspace.holds > 0) return
+    // The last socket closed: the composition goes, and the next socket makes a new one.
+    workspaces.delete(workspace.id)
+    if (settledWorkspaces.get(workspace.id) === workspace) settledWorkspaces.delete(workspace.id)
+    void workspace.follower.close()
+    log.info('workspace composition dropped', { workspaceId: workspace.id })
+  }
+
+  const detach = (conn: FeedConnection): void => {
+    if (!conn.workspace.connections.delete(conn)) return
+    conn.workspace.feed.detach(conn.id)
+    release(conn.workspace)
+  }
+
+  const served = (id: WorkspaceId): ServedWorkspace => ({
+    id,
+    slug: null,
+    memberOfRequest: RESOLVED_BY_THE_COMPOSITION,
+  })
+  const edge = createWorkspaceEdge({
+    mode,
+    served: mode === 'hosted' ? [] : [served(SELF_HOSTED_WORKSPACE_ID)],
+    ...(mode === 'hosted'
+      ? {
+          lookup: async (id: string) => {
+            const workspaceId = id as WorkspaceId
+            return (await database.readWorkspaceFeedIdentity(workspaceId)) === null
+              ? undefined
+              : served(workspaceId)
+          },
+        }
+      : {}),
+  })
+
+  /** The request as the members' resolution reads it: the peer this listener saw. */
+  const peerAddresses = new WeakMap<Request, string>()
+  const observed = (request: Request): Request => {
+    const headers = new Headers(request.headers)
+    const peer = peerAddresses.get(request)
+    if (peer) headers.set('x-podium-peer-address', peer)
+    else headers.delete('x-podium-peer-address')
+    return new Request(request, { headers })
+  }
+
+  interface FeedSocketData {
+    workspace: SyncWorkspace
+    admitted: AdmittedClientUpgrade & { userId: UserId; userRole: UserRole }
+    connection?: FeedConnection
+  }
+
+  const onFrame = (conn: FeedConnection, raw: string | Buffer): void => {
+    if (typeof raw !== 'string') {
+      protocolError(conn)
+      return
+    }
+    let msg: ClientMessage
+    try {
+      msg = parseClientMessage(raw)
+    } catch {
+      protocolError(conn)
+      return
+    }
+    if (msg.type === 'ping') {
+      conn.sink.send({ type: 'pong', serverTime: now() } as ServerMessage)
+      return
+    }
+    if (msg.type !== 'hello') {
+      protocolError(conn)
+      return
+    }
+    void hello(conn, msg).catch((err: unknown) => {
+      log.warn('a feed hello failed', { err })
+      conn.socket.terminate()
+    })
+  }
+
+  const hello = async (conn: FeedConnection, msg: Extract<ClientMessage, { type: 'hello' }>) => {
+    if (!msg.caps?.includes(CAP_SYNC_HTTP_V1)) {
+      conn.socket.terminate()
+      return
+    }
+    const version = negotiateVersion(
+      { min: msg.wireVersionMin ?? msg.wireVersion ?? 1, max: msg.wireVersion ?? 1 },
+      { wire: CLIENT_WIRE_VERSION, min: MIN_CLIENT_WIRE_VERSION },
+    )
+    if (!version.ok) {
+      conn.socket.terminate()
+      return
+    }
+    conn.wireVersion = version.agreed
+    conn.caps = new Set(msg.caps)
+    const refusal = conn.workspace.feed.renegotiate(
+      conn.peer(),
+      conn.principal,
+      conn.principal,
+      msg.feedCursor,
+    )
+    if (refusal !== null) {
+      conn.socket.terminate()
+      return
+    }
+    const kindTokens = await readKindTokens(conn.workspace.store.sync, effectKinds)
+    if (!conn.workspace.connections.has(conn)) return
+    conn.sink.send({
+      type: 'welcome',
+      wireVersion: conn.wireVersion,
+      clientId: conn.id,
+      caps: [],
+      kindTokens,
+    } as ServerMessage)
+  }
+
+  const protocolError = (conn: FeedConnection): void => {
+    log.info('a feed socket ended: a frame that is not a feed frame', {
+      workspaceId: conn.workspace.id,
+    })
+    detach(conn)
+    conn.socket.end(FEED_PROTOCOL_ERROR_CLOSE.code, FEED_PROTOCOL_ERROR_CLOSE.reason)
+  }
+
+  const websocket: NativeWebSocketHandler<FeedSocketData> = {
+    data: {} as FeedSocketData,
+    perMessageDeflate: { compress: '3KB', decompress: '3KB' },
+    maxPayloadLength: WS_MAX_PAYLOAD_BYTES,
+    backpressureLimit: NATIVE_BACKPRESSURE_LIMIT_BYTES,
+    closeOnBackpressureLimit: false,
+    idleTimeout: 0,
+    sendPings: false,
+    open(native: NativeServerWebSocket<FeedSocketData>) {
+      const socket = new NativeGatewaySocket(native)
+      const sink = new OrderedClientSend(socket, CLIENT_PLANE_LIVENESS)
+      const conn = new FeedConnection(
+        socket,
+        sink,
+        native.data.workspace,
+        native.data.admitted,
+        now(),
+      )
+      sink.describe(conn.id)
+      native.data.connection = conn
+      sockets.add(socket)
+      alive.add(socket)
+      connectionOf.set(socket, conn)
+      // The upgrade's hold on the composition is now this socket's.
+      conn.workspace.connections.add(conn)
+      conn.workspace.follower.admitted(conn)
+      socket.on('message', (raw) => onFrame(conn, raw))
+      socket.on('close', () => {
+        sink.dispose()
+        sockets.delete(socket)
+        connectionOf.delete(socket)
+        detach(conn)
+      })
+    },
+    message(native, message) {
+      native.data.connection?.socket.emit('message', message)
+    },
+    drain(native) {
+      native.data.connection?.socket.emit('drain')
+    },
+    pong(native) {
+      const conn = native.data.connection
+      if (!conn) return
+      alive.add(conn.socket)
+      conn.socket.emit('pong')
+    },
+    close(native) {
+      native.data.connection?.socket.emit('close')
+    },
+  }
+
+  const upgradeFeed = async (
+    request: Request,
+    url: URL,
+    server: NativeServer<FeedSocketData>,
+  ): Promise<Response | undefined> => {
+    let held: SyncWorkspace | undefined
+    try {
+      const answer = await admitClientUpgrade(request, url, {
+        ...(options.allowedOrigins ? { allowedOrigins: options.allowedOrigins } : {}),
+        onOriginRefused: (info) => log.warn('refused a feed socket from another origin', info),
+        bindWorkspace: async (req) => {
+          const bound = await edge.bind(observed(req), true)
+          if (bound.kind === 'refused') return { refused: bound.refusal }
+          if (bound.kind !== 'bound')
+            return { refused: { status: 404, body: { error: 'not_found' } } }
+          return { workspaceId: bound.workspace.id }
+        },
+        // The edge's lookup already refused a workspace with no feed row.
+        serves: () => true,
+        readiness: async (workspaceId) => {
+          held = await step('composing the workspace', () => acquire(workspaceId))
+          const workspace = held
+          return (await step('reading the feed identity', () => workspace.ready()))
+            ? undefined
+            : NO_FEED_IDENTITY
+        },
+        principalForClient: async (req) => {
+          const workspace = held
+          if (workspace === undefined) return undefined
+          const resolution = await step('resolving the member', () =>
+            workspace.memberOfRequest(observed(req)),
+          )
+          if (resolution.kind !== 'member') return { refused: refusalAnswer(resolution) }
+          const { memberId, role, deviceSignIn } = resolution
+          const heldSignIn = deviceSignIn
+            ? { deviceSignInId: deviceSignIn.id, memberId, role }
+            : { sameMachine: true as const, memberId, role }
+          return {
+            userId: memberId,
+            userRole: role,
+            ...(deviceSignIn ? { credentialId: deviceSignIn.id } : {}),
+            maintain: (current: HeldRole) =>
+              workspace.revalidate({ ...heldSignIn, role: current.role }),
+          }
+        },
+      })
+      if ('refused' in answer) return answer.refused
+      const { admitted } = answer
+      const workspace = held
+      if (
+        workspace === undefined ||
+        admitted.userId === undefined ||
+        admitted.userRole === undefined
+      ) {
+        return new Response('Unauthorized', { status: 401, headers: { connection: 'close' } })
+      }
+      const data: FeedSocketData = {
+        workspace,
+        admitted: { ...admitted, userId: admitted.userId, userRole: admitted.userRole },
+      }
+      if (!server.upgrade(request, { data })) {
+        return new Response('WebSocket upgrade failed', { status: 400 })
+      }
+      // Handed to the socket: `open` keeps it, `close` releases it.
+      held = undefined
+      return undefined
+    } finally {
+      if (held !== undefined) release(held)
+    }
+  }
+
+  const status = (): SyncProcessStatus => ({
+    role: 'sync',
+    roles: [...SYNC_PROCESS_ROLES],
+    sockets: sockets.size,
+    compositions: workspaces.size,
+    started: [...started].sort(),
+    tails: Object.fromEntries(
+      [...settledWorkspaces.values()].map((workspace) => {
+        const tail = workspace.feed.logTail()
+        return [workspace.id, { position: tail.position() ?? null, reads: tail.reads }]
+      }),
+    ),
+    version: captureServerBuildVersion(),
+  })
+
+  const server = serveNative<FeedSocketData>({
+    port: options.port ?? 0,
+    hostname: options.host ?? '127.0.0.1',
+    websocket,
+    async fetch(request, srv) {
+      const peer = srv.requestIP?.(request)?.address
+      if (peer) peerAddresses.set(request, peer)
+      const url = new URL(request.url)
+      const path = routedPath(request)
+      if (path === '/health') return Response.json({ ok: true, role: 'sync' })
+      if (path === '/version') return Response.json(status())
+      if (path === '/feed' && request.headers.get('upgrade')?.toLowerCase() === 'websocket') {
+        try {
+          return await upgradeFeed(request, url, srv)
+        } catch (err) {
+          const chain: string[] = []
+          for (let at: unknown = err; at !== undefined && chain.length < 5; ) {
+            chain.push(at instanceof Error ? (at.stack ?? at.message) : String(at))
+            at = at instanceof Error ? at.cause : undefined
+          }
+          log.error('a feed socket could not be opened', { causes: chain.join('\n<- ') })
+          return Response.json({ error: 'internal' }, { status: 500 })
+        }
+      }
+      return Response.json({ error: 'not_found' }, { status: 404 })
+    },
+  })
+  started.add('sync.feed')
+
+  const heartbeat = CLIENT_PLANE_LIVENESS.startHeartbeat(
+    sockets,
+    alive,
+    options.heartbeatTimers,
+    () => {
+      for (const conn of connectionOf.values()) recheck(conn)
+    },
+  )
+  log.info('serving sockets', { roles: 'sync', paths: ['/feed'], port: server.port })
+
+  let closing: Promise<void> | undefined
+  return {
+    port: server.port,
+    roles: SYNC_PROCESS_ROLES,
+    database,
+    recoveryOnly: false,
+    status,
+    started: () => started,
+    close: () => {
+      closing ??= (async () => {
+        heartbeat.stop()
+        for (const socket of sockets) socket.terminate()
+        await server.stop(true)
+        const open = await Promise.allSettled([...workspaces.values()])
+        workspaces.clear()
+        for (const result of open) {
+          if (result.status === 'fulfilled') await result.value.follower.close()
+        }
+        await database.close()
+      })()
+      return closing
+    },
+  }
+}
+
+/** A socket's sign-in check fails closed when its last answer is older than two heartbeats. */
+const CLIENT_CREDENTIAL_VALIDITY_MAX_AGE_MS = CLIENT_PLANE_LIVENESS.heartbeatIntervalMs * 2

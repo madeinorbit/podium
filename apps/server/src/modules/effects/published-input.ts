@@ -117,6 +117,48 @@ export function publishedInputOf<In>(kind: PublishingEffectKind): (input: In) =>
 }
 
 /**
+ * THE KINDS A SERVER SERVES (POD-7766), as data: every executor the relay registers, and
+ * nothing else (each family registers its executors unconditionally). A process that builds
+ * no relay and serves `kindTokens` (the Sync process) reads its effect digest from this list;
+ * `server-effects.test.ts` holds it equal to a composed server's registry, so a new kind that
+ * is not added here fails that test instead of moving every client app's token apart.
+ */
+export const SERVED_EFFECT_KINDS: readonly string[] = [
+  'approval',
+  'file.write',
+  'folder.create',
+  'folder.rename',
+  'folder.scan',
+  'issue.addSession',
+  'issue.artifactAdd',
+  'issue.artifactPublish',
+  'issue.artifactRemove',
+  'issue.assistant',
+  'issue.begin',
+  'issue.cleanup',
+  'issue.integrate',
+  'issue.merge',
+  'issue.pr',
+  'issue.rebase',
+  'issue.ship',
+  'issue.start',
+  'issue.stop',
+  'machine.scan',
+  'machine.uninstall',
+  'machine.update',
+  'repo.clone',
+  'repo.create',
+  'server.move',
+  'server.update',
+  'session.answer',
+  'session.compact',
+  'session.configure',
+  'session.handoff',
+  'session.interrupt',
+  'session.launch',
+]
+
+/**
  * The publication of a process that holds no executors (the sync worker):
  * `served` are the kinds the server registered, and each publishes by its
  * rule above or whole.

@@ -10,6 +10,7 @@ import { asMachineId, asMutationId, asUserId, mintDeviceId } from '@podium/model
 import { afterEach, describe, expect, it } from 'vitest'
 import { systemPrincipal, userCommandPrincipal } from '../../command-principal'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { SERVED_EFFECT_KINDS } from '../effects/published-input'
 import { SERVER_MOVE_EFFECT_KIND } from '../fleet/server-move-effect'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { appliedReply, envelope, submit } from '../sync-write/outbox-test-support'
@@ -63,6 +64,12 @@ describe('the composed server registers both kinds', () => {
     const kinds = o.reg.modules.effects?.executors.kinds() ?? []
     expect(kinds).toContain(UPDATE_EFFECT_KIND)
     expect(kinds).toContain(SERVER_MOVE_EFFECT_KIND)
+  })
+
+  it('serves exactly the kinds the Sync process digests (POD-7766)', async () => {
+    const o = await oracle()
+    const kinds = o.reg.modules.effects?.executors.kinds() ?? []
+    expect([...new Set(kinds)].sort()).toEqual([...SERVED_EFFECT_KINDS].sort())
   })
 })
 
