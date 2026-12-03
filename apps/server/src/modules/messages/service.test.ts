@@ -3512,6 +3512,40 @@ describe('containment brakes survive a restart (durable derivation)', () => {
     expect(over.message.deliveryStatus).toBe('stored')
     expect(over.reason).toBe('spawn budget exhausted')
   })
+
+  // POD-7764: the restart read took the OLDEST 5000 spawn events, so a longer
+  // history hid today's spawns and reopened the brake.
+  it("a restart counts today's spawns behind more than 5000 older ones", async () => {
+    let clock = Date.parse('2026-07-13T00:00:00.000Z')
+    const now = () => new Date(clock).toISOString()
+    const spawned = { spawn: async () => ({ ok: true, sessionId: asSessionId('spawned') }) }
+    const h1 = await harness([], { now, spawnOnWake: spawned })
+    await h1.store.transact(async () => {
+      for (let n = 0; n < 5001; n++)
+        await h1.store.events.appendEvent({
+          ts: '2026-07-12T12:00:00.000Z',
+          kind: 'message.spawned',
+          subject: `old${n}`,
+          payload: { spawnIssue: ISSUE.id },
+        })
+    })
+    for (let i = 0; i < SPAWN_BUDGET_PER_DAY; i++) {
+      clock += 60_000
+      await h1.svc.send(
+        w,
+        { kind: 'operator' },
+        { to: { kind: 'issue', id: ISSUE.id }, body: `m${i}`, lifecycle: 'wake' },
+      )
+    }
+    clock += 60_000
+    const h2 = await harness([], { now, store: h1.store, spawnOnWake: spawned })
+    const over = await h2.svc.send(
+      w,
+      { kind: 'operator' },
+      { to: { kind: 'issue', id: ISSUE.id }, body: 'over', lifecycle: 'wake' },
+    )
+    expect(over.reason).toBe('spawn budget exhausted')
+  })
 })
 
 describe('MessageGate.send authz (target-issue scope)', () => {

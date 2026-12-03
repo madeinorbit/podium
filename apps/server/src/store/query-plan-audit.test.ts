@@ -1392,6 +1392,26 @@ describe('POD-6223 — statistics of tables analysed while tiny', () => {
       expect(`${picture}: ${outer}`).toMatch(/TEMP B-TREE FOR ORDER BY/)
     }
   })
+
+  it("counts a day's spawns from the spawn kinds' index entries, never the log (POD-7764)", () => {
+    // The spawn budget read the log from id 0 along (workspace_id, id), payloads and
+    // all: 42 s and 50 s server stalls on the operator's database.
+    const pictures: [string, () => void][] = [
+      ['defaults', () => modelLowSelectivity(database)],
+      ['large', () => writeStatistics(database, analysedAt(1_000_000))],
+      ['floor', () => writeStatistics(database, analysedAt(PLANNER_STATISTICS_ROW_FLOOR))],
+    ]
+    for (const [picture, apply] of pictures) {
+      apply()
+      const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
+      const plans = auditDefinitions(keyed)
+        .audited.filter((entry) => entry.key === 'apps/server/src/store/events.ts:spawnEventsOfDay')
+        .map((entry) => `${picture}: ${entry.plan.join(' | ')}`)
+      expect(plans).toEqual([
+        `${picture}: SEARCH podium_events USING INDEX idx_podium_events_kind (workspace_id=? AND kind=?)`,
+      ])
+    }
+  })
 })
 
 /**
