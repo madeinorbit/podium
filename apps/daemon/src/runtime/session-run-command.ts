@@ -222,7 +222,9 @@ function outcomeOf(outcome: HeldOutcome, result: Result): CommandRunOutcome {
           ? `the session's process exited with code ${end.code} before it was ready`
           : end.kind === 'start-failed'
             ? end.message
-            : end.reason
+            : end.kind === 'parked'
+              ? `the session was parked before it was ready (${end.because})`
+              : end.reason
       return failedAt('bound', reason, { ...result, held: true })
     }
   }

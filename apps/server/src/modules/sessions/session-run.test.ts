@@ -198,7 +198,7 @@ describe('the start material', () => {
       hostname: 'other',
       tokenHash: 'z',
       assignment: { server: false, agentExecution: true },
-      ownerUserId: (await o.store.sessions.getSession(id))!.ownerUserId,
+      ownerUserId: (await o.store.sessions.getSession(id))!.ownerUserId ?? null,
     })
     const elsewhere: ControlMessage[] = []
     await o.reg.gateway.attachDaemon(asMachineId('m-other'), (m) => elsewhere.push(m))
