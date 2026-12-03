@@ -88,6 +88,8 @@ function needsTelemetryIdentity(
 
 // Every query this repository runs, prepared once per store [POD-6147].
 
+/** The workspace key holding the hibernation policy's revision (POD-7681). */
+const HIBERNATION_REVISION_KEY = 'hibernation_revision'
 const APPLIED_MEMBERSHIP_VERSION_KEY = 'identity.appliedMembershipVersion'
 /** An install key of `meta`: the migrator reads it before any repository exists. */
 const LEGACY_LINKS_IMPORTED_KEY = 'identity.legacyLinksImported'
@@ -393,6 +395,13 @@ export class SettingsRepository {
     const next = normalizeSettings(settings)
     await this.createOrJoinTransaction(async () => {
       const write = async (): Promise<void> => {
+        // THE POLICY'S REVISION (POD-7681): raised in this transaction when, and only when, the
+        // hibernation part changes, so the machines' `hibernation` setting moves with it.
+        const previous = await this.getSettings()
+        if (JSON.stringify(previous.hibernation) !== JSON.stringify(next.hibernation)) {
+          const revision = await this.hibernationRevision()
+          await this.writeMeta(HIBERNATION_REVISION_KEY, String(revision + 1))
+        }
         await this.writeMeta('settings', JSON.stringify(next))
         this.settingsWritten()
       }
@@ -403,6 +412,16 @@ export class SettingsRepository {
         this.committed = next
       }, 'settings-snapshot')
     })
+  }
+
+  /**
+   * The revision of the workspace's hibernation policy (POD-7681): the revision of every
+   * machine's `hibernation` setting. 1 until the policy first changes.
+   */
+  async hibernationRevision(): Promise<number> {
+    const row = await workspaceValue(this.db).get({ key: HIBERNATION_REVISION_KEY })
+    const stored = row ? Number(row.value) : Number.NaN
+    return Number.isInteger(stored) && stored >= 1 ? stored : 1
   }
 
   /**

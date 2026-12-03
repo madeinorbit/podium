@@ -133,6 +133,11 @@ export interface SessionRepositoryPorts {
    * before the write; the wiring publishes it as `session.routingChanged`.
    */
   onRoutingChanged?(sessionId: SessionId, previous: { issueId?: IssueId; cwd: string }): void
+  /**
+   * A committed write changed the session's status or machine (POD-7681): its parking facts are
+   * worked out again (`ParkingFacts.statusChanged`), after the outermost commit.
+   */
+  onStatusChanged?(sessionId: SessionId): void
   /** Sessions read by a durable key, parked ones from the database (POD-6160). */
   records?: Pick<SessionRecordReads, 'referencingIssues'>
   /** Run `fn` with a session resident, restored from its row when parked. */
@@ -865,6 +870,9 @@ export class SessionRepository {
           ...(session.issueId ? { issueId: session.issueId } : {}),
           cwd: session.cwd,
         })
+      }
+      if (persisted.status !== session.status || persisted.machineId !== session.machineId) {
+        this.ports.onStatusChanged?.(session.sessionId)
       }
       const preserved =
         raced !== undefined && raced.version > installedVersion ? raced.preserve : undefined

@@ -75,6 +75,14 @@ export interface EventMap {
     sessionId: SessionId
     previous: { issueId?: IssueId; cwd: string }
   }
+  /**
+   * A committed session write changed its status or its machine (POD-7681). Emitted where the
+   * write returns, which may be inside an enclosing span: a listener that writes defers itself
+   * with `afterCommit`.
+   */
+  'session.statusChanged': { sessionId: SessionId }
+  /** The first device took the session or the last one let it go (POD-7681). */
+  'session.heldChanged': { sessionId: SessionId }
   /** Durable queued input requested a best-effort asynchronous wake. */
   'session.wakeRequested': { sessionId: SessionId; principal: InboxPrincipalReference }
   /** System derived-field maintenance driven by committed/live session facts. */

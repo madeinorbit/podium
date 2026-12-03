@@ -187,6 +187,10 @@ export const TABLE_MANIFEST = {
     'machine',
     "the last tip one machine of the workspace reported for a ref it watches (POD-7677), keyed by the machine's id, the repository and the ref",
   ),
+  session_parking_facts: workspace(
+    'natural',
+    "the parking facts of one running session of the workspace (POD-7681), the value of its hibernation-session setting, keyed by the session's id",
+  ),
   machine_report_heads: workspace(
     'machine',
     "one machine's report epoch and saved-through number (POD-7725), keyed by the machine id of this workspace",

@@ -373,6 +373,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     },
     toMachine: (machineId, message) => bag.toMachine(machineId, message),
     onNativeViewReleased: (sessionId) => bag.inbox?.drain(sessionId),
+    onHeldChanged: (sessionId) => bag.bus.emit('session.heldChanged', { sessionId }),
     onArchived: async (writer, sessionId) => {
       bag.bus.emit('issue.sessionDerived', { kind: 'removedOrArchived', sessionId })
       await bag.parkArchivedSession(writer, sessionId)
@@ -438,6 +439,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     now: () => bag.now(),
     onRoutingChanged: (sessionId, previous) =>
       bag.bus.emit('session.routingChanged', { sessionId, previous }),
+    onStatusChanged: (sessionId) => bag.bus.emit('session.statusChanged', { sessionId }),
     records: bag.records,
     withSession: (sessionId, reason, fn) => bag.residency.withSession(sessionId, reason, fn),
   })

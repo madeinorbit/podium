@@ -35,6 +35,7 @@ import {
   formatAgentError,
   machinePathsEqual,
   mintDeviceId,
+  spawnedByParentSessionId,
 } from '@podium/model'
 import type {
   LocalPortableStateControl,
@@ -60,6 +61,8 @@ import {
   CAP_MACHINE_COMMANDS_V1,
   GIT_WATCHED_REFS_SETTING_KEY,
   gitProbeTargetToWire,
+  HIBERNATION_SESSION_SETTING_KEY,
+  HIBERNATION_SETTING_KEY,
   type MessageFailedCause,
   type QueueDrainAbandonedReason,
   type RuntimeAttachmentRef,
@@ -165,6 +168,7 @@ import { registerServerMoveEffect } from './modules/fleet/server-move-effect'
 import { registerMachineUninstallEffect } from './modules/fleet/uninstall-effect'
 import { registerMachineUpdateEffect } from './modules/fleet/update-effect'
 import { WriteFunnel } from './modules/funnel'
+import { ParkingFacts, type ParkingFactsSession } from './modules/hibernation/parking-facts'
 import { HIBERNATION_HOLDER, HibernationMetricsDemand } from './modules/hosts/metrics-demand'
 import { MachineProcessesTopic } from './modules/hosts/processes-topic'
 import { HOST_COMMANDS_TRPC, type HostState, memoryBreakdownRoots } from './modules/hosts/registry'
@@ -185,6 +189,7 @@ import { IssueAuthorityArbitration } from './modules/issues/authority-arbitratio
 import { IssueAutoArchive } from './modules/issues/auto-archive'
 import { IssueCommandDispatcher } from './modules/issues/dispatcher'
 import { issueGitEffectPort, registerIssueGitEffects } from './modules/issues/git-effects'
+import './modules/hibernation/settings'
 import { GitRefWatch } from './modules/issues/git-ref-watch'
 import { readIssue, readIssues } from './modules/issues/issue-reader'
 import { PENDING_UPLOAD_SWEEP_MS, PendingUploadStore } from './modules/issues/pending-uploads'
@@ -710,6 +715,19 @@ export async function settingsOfNobodyNamed(
     : await store.settings.getSettings()
 }
 
+/** What the parking facts read off a resident session (POD-7681). */
+function parkingFactsView(session: Session): ParkingFactsSession {
+  const parent = spawnedByParentSessionId(session.spawnedBy)
+  return {
+    sessionId: session.sessionId,
+    machineId: session.machineId,
+    status: session.status,
+    agentKind: session.agentKind,
+    ...(session.issueId ? { issueId: session.issueId } : {}),
+    ...(parent ? { parentSessionId: parent } : {}),
+  }
+}
+
 /**
  * The server's composition root (issue #13 Phase 2 → #191). The constructor IS
  * the composition: it builds the module graph in dependency order
@@ -827,6 +845,8 @@ export class SessionRegistry {
   readonly machineCommands: MachineCommandService
   /** The branches the daemons watch, and the refreshes a moved one starts (POD-7677). */
   readonly gitRefWatch: GitRefWatch
+  /** The parking facts of each running session, the daemons' `hibernation-session` (POD-7681). */
+  readonly parkingFacts: ParkingFacts
   /** Machine reports (POD-7725): the handshake and the batches of every machine's reports. */
   readonly machineReports: MachineReportService<MachineReportPorts>
   /** Nudges for the process holding a machine's socket (POD-7688). */
@@ -2404,6 +2424,74 @@ export class SessionRegistry {
       })
       return slot.held
     }
+    // THE PARKING FACTS THE DAEMONS' HIBERNATION READS (POD-7681; ADR 15 D1): each running
+    // session's `hibernation-session` setting, worked out again where a fact can change and sent
+    // only when it changed. The policy itself is the machine setting `hibernation`.
+    const parkingFacts = new ParkingFacts({
+      store: this.store,
+      sessions: () => [...liveSessions.values()].map(parkingFactsView),
+      session: (sessionId) => {
+        const session = liveSessions.get(sessionId)
+        return session ? parkingFactsView(session) : undefined
+      },
+      heldByDevice: (sessionId) => sessionsSvc.state.isHeld(sessionId),
+      shellOwners: async (shells) =>
+        await resolveSampledShellOwners(
+          {
+            worktreesForSessions: (ids) => this.store.dockShells.worktreesForSessions(ids),
+            issuesForCwds: (cwds) => issueAccess.issuesForCwds(cwds),
+          },
+          shells,
+        ),
+      closedIssues: async (ids) => await this.store.issues.closedIssueIdsAmong(ids),
+      settingChanged: async (sessionId) =>
+        await this.modules.machineSettings?.changed(
+          'session',
+          sessionId,
+          HIBERNATION_SESSION_SETTING_KEY,
+        ),
+    })
+    this.parkingFacts = parkingFacts
+    const refreshAfterCommit = (label: string, refresh: () => Promise<void>): void => {
+      afterCommit(async () => {
+        await refresh().catch((err: unknown) => {
+          log.warn('could not refresh parking facts', { label, err })
+        })
+      }, label)
+    }
+    this.bus.on('session.statusChanged', ({ sessionId }) =>
+      refreshAfterCommit('parking-facts-status', () => parkingFacts.statusChanged(sessionId)),
+    )
+    this.bus.on('session.created', ({ sessionId }) =>
+      refreshAfterCommit('parking-facts-created', () => parkingFacts.statusChanged(sessionId)),
+    )
+    this.bus.on('session.routingChanged', ({ sessionId }) =>
+      refreshAfterCommit('parking-facts-routing', () => parkingFacts.refresh([sessionId])),
+    )
+    this.bus.on('session.heldChanged', ({ sessionId }) => {
+      void parkingFacts.refresh([sessionId])
+    })
+    for (const event of ['issue.closed', 'issue.reopened'] as const) {
+      this.bus.on(event, ({ issueId }) =>
+        refreshAfterCommit('parking-facts-issue', () => parkingFacts.refreshIssue(issueId)),
+      )
+    }
+    // A delete or restore counts as a move (bus.ts), and a moved worktree moves shells' owners.
+    this.bus.on('issue.worktreeMoved', ({ issueId }) =>
+      refreshAfterCommit('parking-facts-worktree', () => parkingFacts.refreshIssue(issueId)),
+    )
+    // THE POLICY (POD-7681): every machine of the workspace holds the same `hibernation` value;
+    // its revision rose in the commit that changed it.
+    this.bus.on('settings.changed', ({ previous, next }) => {
+      if (JSON.stringify(previous.hibernation) === JSON.stringify(next.hibernation)) return
+      void (async () => {
+        for (const machineId of await this.store.machines.recordIds()) {
+          await this.modules.machineSettings?.changed('machine', machineId, HIBERNATION_SETTING_KEY)
+        }
+      })().catch((err: unknown) => {
+        log.warn('could not send the changed hibernation policy', { err })
+      })
+    })
     const hosts = new HostsService(
       {
         getSettings: async () => await this.store.settings.getSettings(),
@@ -4177,6 +4265,8 @@ export class SessionRegistry {
     const automationService = new AutomationsService({
       store: this.store.automations,
       machines,
+      onScheduleChanged: () =>
+        refreshAfterCommit('parking-facts-automation', () => parkingFacts.refreshAll()),
       ledger: writes.system('automations.schedule'),
       createSession: async (o) =>
         await sessionsSvc.createSession({ ...o, requestTerminalDriver: true }),

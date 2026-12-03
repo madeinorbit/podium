@@ -4434,6 +4434,34 @@ export const gitRefTips = sqliteTable(
 )
 
 /**
+ * THE PARKING FACTS OF ONE RUNNING SESSION (POD-7681): the value of its `hibernation-session`
+ * setting, the slow facts only the server knows that the daemon's hibernation decider reads (its
+ * issue, whether a device holds it, its next scheduled wake-up, whether a session it started runs),
+ * and the revision the setting carries. Written only when the value changes; the row goes when the
+ * session is parked, ends or is deleted. One row per starting or running session.
+ */
+export const sessionParkingFacts = sqliteTable(
+  'session_parking_facts',
+  {
+    sessionId: text('session_id').$type<SessionId>().notNull(),
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    revision: integer().notNull(),
+    /** The setting's value as JSON: `{ issue, heldByDevice, wakeAt, childrenRunning }`. */
+    value: text().notNull(),
+    updatedAt: integer('updated_at').notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.sessionId], name: 'session_parking_facts_pk' }),
+    index('idx_session_parking_facts_machine').on(
+      table.workspaceId,
+      table.machineId,
+      table.sessionId,
+    ),
+  ],
+)
+
+/**
  * WHAT THE SERVER SAVED OF ONE MACHINE'S REPORTS (POD-7725): the report epoch the server gave
  * out and only raises, the id of the daemon database whose history this is, and "saved through":
  * every report of this epoch numbered at or below it is saved (applied, refused or parked). The
@@ -5192,8 +5220,6 @@ export const jobs = sqliteTable(
     // due at the end of its hold, so the same range finds the rows whose holder died.
     index('idx_jobs_due').on(table.lane, table.dueAt),
     // The parked rows, for the diagnostics: few, so only they are indexed.
-    index('idx_jobs_parked')
-      .on(table.kind, table.parkedAt)
-      .where(sql`parked_at IS NOT NULL`),
+    index('idx_jobs_parked').on(table.kind, table.parkedAt).where(sql`parked_at IS NOT NULL`),
   ],
 )

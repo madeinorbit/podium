@@ -67,6 +67,9 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   git_ref_tips: bounded(
     "One row per ref a machine watches now; a ref leaves with the machine's list (POD-7677).",
   ),
+  session_parking_facts: bounded(
+    'One row per starting or running session; it goes when the session is parked or ends (POD-7681).',
+  ),
   machine_report_heads: bounded('One row per machine that ever stated its report history.'),
   machine_reports_parked: bounded(
     'Reports whose apply failed, until reapplyParkedReports applies them; bounded by the failures of known report kinds.',

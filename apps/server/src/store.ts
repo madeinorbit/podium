@@ -151,6 +151,7 @@ import { NativeLoginsRepository } from './store/native-logins'
 import { NoticesRepository } from './store/notices'
 import { NotificationFactsRepository } from './store/notification-facts'
 import { ObservationCheckpointsRepository } from './store/observation-checkpoints'
+import { ParkingFactsRepository } from './store/parking-facts'
 import { PendingUploadsRepository } from './store/pending-uploads'
 import { QuotaHistoryRepository } from './store/quota-history'
 import { ReadWatermarksRepository } from './store/read-watermarks'
@@ -1325,6 +1326,8 @@ export class SessionStore {
   readonly machineReports: MachineReportsRepository
   /** The refs each machine watches and their last reported tips (POD-7677). */
   readonly gitWatch: GitWatchRepository
+  /** The parking facts of each running session, the daemons' `hibernation-session` settings (POD-7681). */
+  readonly parkingFacts: ParkingFactsRepository
   /** Nudges for the process holding a machine's socket (POD-7688). */
   readonly machineNudges: MachineNudgesRepository
   /** Blocking asks (POD-2020, spec §4) — durable so a stuck session is enumerable. */
@@ -1474,6 +1477,7 @@ export class SessionStore {
     this.machineCommands = new MachineCommandsRepository(this.queries)
     this.machineReports = new MachineReportsRepository(this.queries)
     this.gitWatch = new GitWatchRepository(this.queries)
+    this.parkingFacts = new ParkingFactsRepository(this.queries)
     this.machineNudges = new MachineNudgesRepository(this.queries)
     this.workflows = new WorkflowsRepository(this.queries)
     this.agentProfiles = new AgentProfilesRepository(this.queries)

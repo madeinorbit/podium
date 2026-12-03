@@ -193,6 +193,11 @@ export interface SessionStatePorts {
   readonly toMachine: (machineId: MachineId, message: ControlMessage) => void
   /** Re-arm durable inbox delivery after native terminal control is released. */
   readonly onNativeViewReleased?: (sessionId: SessionId) => Promise<void>
+  /**
+   * The first device took the session or the last one let it go (POD-7681): its parking fact
+   * `heldByDevice` changed. Called from {@link SessionStateService.pushPriorities}, not awaited.
+   */
+  readonly onHeldChanged?: (sessionId: SessionId) => void
 
   /** Lifecycle owns process parking and issue cleanup after archive. */
   readonly onArchived: (writer: SessionWriter, sessionId: SessionId) => Promise<void>
@@ -219,6 +224,8 @@ export class SessionStateService {
   private readonly draftDocWriteTimers = new Map<SessionId, ReturnType<typeof setTimeout>>()
 
   private readonly lastPriority = new Map<SessionId, string>()
+  /** The sessions some device held at the last {@link pushPriorities} (POD-7681). */
+  private readonly heldAtLastPush = new Set<SessionId>()
   /**
    * THE LAST TIME NATIVE VIEW WENT AWAY (POD-4524): the newest pass at which a
    * session stopped being rendered in native mode. Ephemeral, never persisted —
@@ -718,6 +725,20 @@ export class SessionStateService {
       for (const sessionId of client.attached) this.lastHeldAt.set(sessionId, heldAt)
     }
     const priorities = computePriorities(clients, this.ports.sessionIds())
+    // THE PARKING FACT `heldByDevice` (POD-7681): a flip of "some device holds it" is told once.
+    const heldNow = new Set<SessionId>()
+    for (const client of clients) {
+      for (const sessionId of client.viewVisible) heldNow.add(sessionId)
+      for (const sessionId of client.attached) heldNow.add(sessionId)
+    }
+    for (const sessionId of heldNow) {
+      if (!this.heldAtLastPush.has(sessionId)) this.ports.onHeldChanged?.(sessionId)
+    }
+    for (const sessionId of this.heldAtLastPush) {
+      if (!heldNow.has(sessionId)) this.ports.onHeldChanged?.(sessionId)
+    }
+    this.heldAtLastPush.clear()
+    for (const sessionId of heldNow) this.heldAtLastPush.add(sessionId)
     for (const [sessionId, priority] of priorities) {
       const nativeView = clients.some(
         (client) =>

@@ -1041,6 +1041,31 @@ export const gitRefTips = pgTable(
   ],
 )
 
+export const sessionParkingFacts = pgTable(
+  'session_parking_facts',
+  {
+    sessionId: textC('session_id').notNull().$type<SqliteRow<'sessionParkingFacts'>['sessionId']>(),
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'sessionParkingFacts'>['machineId']>(),
+    revision: int8('revision').notNull().$type<SqliteRow<'sessionParkingFacts'>['revision']>(),
+    value: textC('value').notNull().$type<SqliteRow<'sessionParkingFacts'>['value']>(),
+    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'sessionParkingFacts'>['updatedAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'sessionParkingFacts'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'session_parking_facts_pk',
+      columns: [table.workspaceId, table.sessionId],
+    }),
+    index('idx_session_parking_facts_machine').on(
+      table.workspaceId,
+      table.machineId,
+      table.sessionId,
+    ),
+  ],
+)
+
 export const machineReportHeads = pgTable(
   'machine_report_heads',
   {
