@@ -400,6 +400,22 @@ test.each([
   )
 })
 
+test.each([
+  true,
+  false,
+])('a passwordless admin is asked to set a password before others join (%s)', async (hasPassword) => {
+  mockApi({ password: hasPassword })
+  const { ui } = await openInvite()
+  await ui.findByRole('textbox', { name: 'Email' })
+  const notice = ui.queryByRole('button', { name: 'Set a password in Account' })
+  // POD-7838: this device stays signed in; any other needs a password.
+  if (hasPassword) expect(notice).toBeNull()
+  else {
+    await ui.findByRole('button', { name: 'Set a password in Account' })
+    ui.getByText(/This device stays signed in/)
+  }
+})
+
 test('revoke confirms inline, has no password, and deletes only after confirming', async () => {
   const request = mockApi()
   render(<MembersSection />)
