@@ -180,6 +180,100 @@ const mayImportTables = (file: string): boolean =>
   TABLE_MODULES.includes(file as never) ||
   file.startsWith('apps/server/src/migrations/')
 
+/**
+ * A reaction names schema tables and columns as capture descriptors (POD-7848), never as query
+ * inputs. Allow an import only when EVERY use is a literal source filter of the imported
+ * defineReaction. Neither a filename alone nor wrapping a query in prepared grants an exception.
+ */
+function declarativeReactionTables(file: string, source: string): Set<string> {
+  if (!/^apps\/server\/src\/modules\/[^/]+\/reactions\.ts$/.test(file)) return new Set()
+  const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
+  const definers = new Set<string>()
+  for (const statement of parsed.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier))
+      continue
+    const module = resolveSpecifier(file, statement.moduleSpecifier.text)
+    if (
+      module !== 'apps/server/src/modules/reactions/define.ts' &&
+      module !== 'apps/server/src/modules/reactions/index.ts'
+    )
+      continue
+    const clause = statement.importClause
+    const bindings = clause?.namedBindings
+    if (clause?.isTypeOnly || !bindings || !ts.isNamedImports(bindings)) continue
+    for (const specifier of bindings.elements) {
+      if (
+        !specifier.isTypeOnly &&
+        (specifier.propertyName ?? specifier.name).text === 'defineReaction'
+      )
+        definers.add(specifier.name.text)
+    }
+  }
+  const property = (object: ts.ObjectLiteralExpression, name: string) =>
+    object.properties.find(
+      (entry): entry is ts.PropertyAssignment =>
+        ts.isPropertyAssignment(entry) && entry.name.getText(parsed) === name,
+    )?.initializer
+  const allowed = new Set<ts.Node>()
+  const visitDefinition = (node: ts.Node): void => {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      definers.has(node.expression.text)
+    ) {
+      const definition = node.arguments[0]
+      const on =
+        definition && ts.isObjectLiteralExpression(definition)
+          ? property(definition, 'on')
+          : undefined
+      const triggers = on && ts.isArrayLiteralExpression(on) ? on.elements : on ? [on] : []
+      for (const trigger of triggers) {
+        if (!ts.isObjectLiteralExpression(trigger)) continue
+        const sources = property(trigger, 'sources')
+        if (!sources || !ts.isArrayLiteralExpression(sources)) continue
+        for (const filter of sources.elements) {
+          if (!ts.isObjectLiteralExpression(filter)) continue
+          const table = property(filter, 'table')
+          if (!table || !ts.isIdentifier(table)) continue
+          allowed.add(table)
+          const columns = property(filter, 'columns')
+          if (!columns || !ts.isArrayLiteralExpression(columns)) continue
+          for (const column of columns.elements) {
+            if (
+              ts.isPropertyAccessExpression(column) &&
+              ts.isIdentifier(column.expression) &&
+              column.expression.text === table.text
+            )
+              allowed.add(column.expression)
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, visitDefinition)
+  }
+  visitDefinition(parsed)
+  const used = new Set<string>()
+  const refused = new Set<string>()
+  const visitUse = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) || ts.isTypeNode(node)) return
+    if (ts.isIdentifier(node)) {
+      const parent = node.parent
+      const isPropertyName =
+        (ts.isPropertyAccessExpression(parent) ||
+          ts.isPropertyAssignment(parent) ||
+          ts.isMethodDeclaration(parent)) &&
+        parent.name === node
+      if (!isPropertyName) {
+        if (allowed.has(node)) used.add(node.text)
+        else refused.add(node.text)
+      }
+    }
+    ts.forEachChild(node, visitUse)
+  }
+  visitUse(parsed)
+  return new Set([...used].filter((name) => !refused.has(name)))
+}
+
 /** Rule 1 over `files`: every value import of a table outside the allowed files. */
 async function tableImports(
   files: readonly { file: string; source: string }[],
@@ -187,7 +281,29 @@ async function tableImports(
   const modules = await tableModules()
   return files
     .filter(({ file }) => !mayImportTables(file))
-    .flatMap(({ file, source }) => directTableReferences(file, source, modules, resolveSpecifier))
+    .flatMap(({ file, source }) => {
+      const declarative = declarativeReactionTables(file, source)
+      const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
+      return directTableReferences(file, source, modules, resolveSpecifier).filter((reference) => {
+        // Resolve aliases at the import, without allowing namespace imports or re-exports.
+        return !parsed.statements.some((statement) => {
+          if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier))
+            return false
+          if (resolveSpecifier(file, statement.moduleSpecifier.text) !== reference.module)
+            return false
+          const bindings = statement.importClause?.namedBindings
+          return (
+            bindings &&
+            ts.isNamedImports(bindings) &&
+            bindings.elements.some(
+              (entry) =>
+                (entry.propertyName ?? entry.name).text === reference.table &&
+                declarative.has(entry.name.text),
+            )
+          )
+        })
+      })
+    })
 }
 
 /** One call of a guarded function in the source. */
@@ -428,6 +544,40 @@ describe('POD-7014 — the workspace rule in the source', () => {
           plant('apps/server/src/migrations/planted.ts', `import { issues } from './schema'\n`),
         ),
       ).toEqual([])
+    })
+
+    it('allows reaction source descriptors, including column filters and aliases, only in reactions.ts', async () => {
+      const source = `import { sessions as rows } from '../../migrations/schema'
+import { defineReaction as reaction } from '../reactions/define'
+export const changed = reaction({ id: 'test', on: [
+  { kind: 'session', sources: [{ table: rows, ops: ['u'], columns: [rows.cwd, rows.issueId] }] },
+], run: async () => 'done' })`
+      expect(
+        await tableImports(plant('apps/server/src/modules/planted/reactions.ts', source)),
+      ).toEqual([])
+      expect(
+        await tableImports(plant('apps/server/src/modules/planted/service.ts', source)),
+      ).toHaveLength(1)
+    })
+
+    it('refuses query uses of reaction table imports, inside and outside prepared definitions', async () => {
+      const file = 'apps/server/src/modules/planted/reactions.ts'
+      const source = `import { sessions } from '../../migrations/schema'
+import { defineReaction } from '../reactions/define'
+export const changed = defineReaction({ id: 'test', on:
+  { kind: 'session', sources: [{ table: sessions }] }, run: async () => 'done' })`
+      for (const query of [
+        'const q = db.select().from(sessions)',
+        'const q = prepared((db) => db.select().from(sessions))',
+        'const column = sessions.cwd',
+      ]) {
+        expect(await tableImports(plant(file, `${source}\n${query}`))).toHaveLength(1)
+      }
+      expect(
+        await tableImports(
+          plant(file, source.replace('table: sessions', 'table: db.select().from(sessions)')),
+        ),
+      ).toHaveLength(1)
     })
 
     it('fails a planted preparedGlobal outside a global repository', () => {
