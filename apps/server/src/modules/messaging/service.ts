@@ -14,6 +14,7 @@ import { issueDisplayRef } from '@podium/protocol'
 import { pushTelegramText, type TelegramConfig } from '../../notify'
 import type { MessagingIssueTopicRow } from '../../store/messaging-topics'
 import type { EventBus } from '../bus'
+import type { LocalRefreshFeed } from '../local-refresh'
 import type { SessionFacts } from '../sessions/facts'
 import {
   buildIssuesMessage,
@@ -93,6 +94,7 @@ export interface TopicRecapPort {
 
 export interface MessagingDeps {
   bus: EventBus
+  localRefresh: Pick<LocalRefreshFeed, 'on'>
   routing: MessagingRoutingPort
   /** The Telegram bot token out of the server-only secret store (POD-419) —
    *  `''` when none is configured. The chat id stays in the blob (per-user
@@ -225,6 +227,8 @@ export class MessagingService implements TelegramNoticePort {
    * session-state handler without yielding across that event boundary. */
   private readonly configuredChatIdByUser = new Map<UserId, string>()
   private configureTail: Promise<void> = Promise.resolve()
+  private appliedConfiguration: string | undefined
+  private readonly offConfigurationRefresh: () => void
   /** Shared typing intervals, keyed by conversation (chatId + threadRef). */
   private readonly typingLeases = new Map<string, TypingLease>()
   /** Ambient typing owners still held for a session (sessionId → conversation key). */
@@ -243,7 +247,17 @@ export class MessagingService implements TelegramNoticePort {
       'notification.telegramRequested',
       async (request) => await this.sendUserNotice(request),
     )
-    deps.bus.on('settings.changed', async () => await this.configure())
+    this.offConfigurationRefresh = deps.localRefresh.on(
+      ['instancePreferences', 'userPreferences', 'notificationConfig'],
+      async () => {
+        const [token, bindings] = await Promise.all([
+          deps.telegramBotToken(),
+          deps.telegramBindings.list(),
+        ])
+        if (this.configurationKey(token, bindings) !== this.appliedConfiguration)
+          await this.configure()
+      },
+    )
     // Rule 51b: the typing indicator SCHEDULES, it does not answer. Resolving
     // the topic moved into this already-deferred best-effort body, alongside the
     // three sibling handlers that are async on this same bus — not into the
@@ -275,9 +289,13 @@ export class MessagingService implements TelegramNoticePort {
               release: (owner, source) => this.releaseTyping(owner, source),
             },
             defaultRoute: async (source) =>
-              (await this.isBoundIssueTopic(source)) ? 'this topic’s issue agent' : 'the superagent',
+              (await this.isBoundIssueTopic(source))
+                ? 'this topic’s issue agent'
+                : 'the superagent',
             ...(deps.now ? { now: deps.now } : {}),
-            ...(deps.sessionRelayRetryMs !== undefined ? { relayRetryMs: deps.sessionRelayRetryMs } : {}),
+            ...(deps.sessionRelayRetryMs !== undefined
+              ? { relayRetryMs: deps.sessionRelayRetryMs }
+              : {}),
           })
         : undefined
   }
@@ -313,6 +331,16 @@ export class MessagingService implements TelegramNoticePort {
     const configured = this.configureTail.then(async () => await this.applyConfiguration())
     this.configureTail = configured.catch(() => undefined)
     await configured
+  }
+
+  private configurationKey(token: string, bindings: readonly TelegramChatBinding[]): string {
+    const routes = bindings
+      .map(({ chatId, userId }) => [chatId, userId] as const)
+      .sort(
+        ([chatA, userA], [chatB, userB]) =>
+          chatA.localeCompare(chatB) || userA.localeCompare(userB),
+      )
+    return JSON.stringify([token.trim(), routes])
   }
 
   private async applyConfiguration(): Promise<void> {
@@ -351,6 +379,7 @@ export class MessagingService implements TelegramNoticePort {
       this.topicRefByIssue.set(topicKey(topic.chatId, topic.issueId), topic.threadRef)
     }
 
+    this.appliedConfiguration = this.configurationKey(botToken, bindings)
     const chatId = chatIds[0] ?? ''
     const key = botToken && chatIds.length > 0 ? `${botToken}\n${chatIds.join('\n')}` : ''
     if (key === this.adapterKey) return
@@ -377,6 +406,7 @@ export class MessagingService implements TelegramNoticePort {
   }
 
   stop(): void {
+    this.offConfigurationRefresh()
     this.clearAllTyping()
     this.adapter?.stop()
     this.adapter = undefined
@@ -492,7 +522,8 @@ export class MessagingService implements TelegramNoticePort {
 
   private async resolveIssueThread(issue: IssueReport, ownerUserId: UserId): Promise<ThreadId> {
     const sessions =
-      (await this.deps.sessions?.readSessionFactsByIssue(issue.worktreePath ?? null, issue.id)) ?? []
+      (await this.deps.sessions?.readSessionFactsByIssue(issue.worktreePath ?? null, issue.id)) ??
+      []
     const session = pickIssueSession(issue, sessions)
     if (session) {
       return (
@@ -506,7 +537,8 @@ export class MessagingService implements TelegramNoticePort {
 
   private async issueThreadNote(issue: IssueReport): Promise<string> {
     const sessions =
-      (await this.deps.sessions?.readSessionFactsByIssue(issue.worktreePath ?? null, issue.id)) ?? []
+      (await this.deps.sessions?.readSessionFactsByIssue(issue.worktreePath ?? null, issue.id)) ??
+      []
     const session = pickIssueSession(issue, sessions)
     if (session) {
       return `Agent session ${session.name ?? session.title} is wired to this topic.`

@@ -109,6 +109,7 @@ import { SessionStart } from './session-start'
 import { sessionStatePrincipalFor } from './session-state/registry'
 import { SessionStateService } from './session-state/service'
 import { SessionTeardown } from './session-teardown'
+import { AutoContinueSettingsRefresh } from './settings-refresh'
 import { TurnPreviewAccumulator } from './turn-preview'
 import { turnPreviewEnabled } from './turn-preview-flag'
 import { SessionView } from './view'
@@ -367,7 +368,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     onNativeViewReleased: (sessionId) => bag.inbox?.drain(sessionId),
     onHeldChanged: (sessionId) => bag.bus.emit('session.heldChanged', { sessionId }),
     onArchived: async (writer, sessionId) => {
-      bag.bus.emit('issue.sessionDerived', { kind: 'removedOrArchived', sessionId })
       await bag.parkArchivedSession(writer, sessionId)
     },
   })
@@ -943,7 +943,10 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     // (POD-6285), so Alice's switch never retries Bob's agent.
     isEnabled: async (sessionId) => {
       const owner = (await store.sessions.getSession(sessionId))?.ownerUserId
-      return owner ? (await store.settings.getSettingsFor(owner)).autoContinue.enabled : false
+      if (!owner) return false
+      const enabled = (await store.settings.getSettingsFor(owner)).autoContinue.enabled
+      bag.autoContinueSettings.noteApplied(owner, enabled)
+      return enabled
     },
     sendContinue: (sessionId) => {
       void bag.continueSession(bag.deps.writers.lifecycle, { sessionId })
@@ -956,6 +959,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       return { live: s.status === 'live' || s.status === 'starting', state: s.agentState }
     },
   })
+  bag.autoContinueSettings = new AutoContinueSettingsRefresh(store, bag.sessions, bag.autoContinue)
   /**
    * THE DURABLE FIFO, BUILT ONCE AND SHARED (POD-1761 W3, extracted by W4).
    *
@@ -1525,38 +1529,4 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     instructionsForStart: (i) => bag.deps.instructionsForStart(i),
     onWorktreesChanged: (repoPath, machineId) => bag.deps.onWorktreesChanged(repoPath, machineId),
   })
-  // Auto-continue re-arm on the settings flip — the reaction needs the sessions
-  // map, so it lives here as a bus subscriber (this service is constructed AFTER
-  // NotifyService, so the notification replay keeps firing first).
-  bag.bus.on(
-    'settings.changed',
-    ({ previous, next, member }: { previous: any; next: any; member?: string }) => {
-      const wasEnabled = previous.autoContinue.enabled
-      const nowEnabled = next.autoContinue.enabled
-      if (nowEnabled === wasEnabled) return
-      const ids = nowEnabled
-        ? [...bag.sessions.values()]
-            .filter(
-              (s) =>
-                // Auto-continue is a personal switch (POD-6291): turning it on
-                // re-arms the writer's own sessions, nobody else's.
-                (member === undefined || s.ownerUserId === member) &&
-                (s.status === 'live' || s.status === 'starting') &&
-                s.agentState?.phase === 'errored' &&
-                s.agentState.error?.retryable === true,
-            )
-            .map((s) => s.sessionId)
-        : []
-      // NOT awaited: a bus listener returns void and has no caller to answer
-      // (rule 57). Arming is best-effort; each loop re-reads the switch itself.
-      // Turning it off stops only the writer's own loops (POD-6291).
-      const only =
-        member === undefined
-          ? undefined
-          : [...bag.sessions.values()]
-              .filter((s) => s.ownerUserId === member)
-              .map((s) => s.sessionId)
-      void bag.autoContinue.onSettingsChanged(nowEnabled, ids, only)
-    },
-  )
 }

@@ -233,6 +233,7 @@ export class SessionLifecycle {
   readonly state!: SessionStateService
   /** Backend auto-continue loop — re-arms retryable errored agents. */
   private readonly autoContinue!: AutoContinueController
+  private readonly autoContinueSettings!: import('./settings-refresh').AutoContinueSettingsRefresh
   /** Attributed inbound text, answers, FIFO queueing and controller gating. */
   readonly inbox!: SessionInbox
   readonly sendText!: SessionInbox['sendText']
@@ -398,6 +399,7 @@ export class SessionLifecycle {
     this.concurrencyHistory.dispose()
     this.contextReads.dispose()
     this.activityHistory.dispose()
+    this.autoContinueSettings.close()
     this.autoContinue.dispose()
     this.browserOpen.dispose()
     // Run any coalesced session broadcast + pending delta batch. The durable
@@ -424,6 +426,7 @@ export class SessionLifecycle {
 
   async loadFromStore(): Promise<void> {
     await this.repository.loadFromStore()
+    await this.autoContinueSettings.load()
   }
 
   onMachineAttached(principal: MachinePrincipal): Promise<void> {

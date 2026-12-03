@@ -84,7 +84,7 @@ export interface EventMap {
         touched?: string[]
       }
     | {
-        kind: 'activity' | 'attention' | 'turnEnd' | 'removedOrArchived'
+        kind: 'activity' | 'attention' | 'turnEnd'
         sessionId: SessionId
         eventId?: number
       }

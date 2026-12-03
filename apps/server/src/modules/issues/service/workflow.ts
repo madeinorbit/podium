@@ -1,6 +1,7 @@
 import { createLogger } from '@podium/logger'
 import {
   asMachineId,
+  asSessionId,
   buildShellLifetimeInputs,
   type CredentialId,
   DEFER_NEXT_MESSAGE,
@@ -39,6 +40,7 @@ import { resolveLaunchSelection } from '../../../model-validation'
 import type { IssueRow } from '../../../store'
 import { afterCommit } from '../../../store/executor/executor'
 import { CredentialRefError, credentialIdForRef } from '../../credentials/credential-ref'
+import type { LocalRefreshChange } from '../../local-refresh'
 import type { MachineCommandView } from '../../machine-commands'
 import { shellActivityInputs } from '../../sessions/stored-activity'
 import { resolveShellOwningIssue } from '../../shells/service'
@@ -2362,6 +2364,23 @@ export class IssueGitWorkflowModule {
   /** Durable runtime turn end: do not advance its oplog cursor before refresh. */
   async projectSessionTurnEnd(sessionId: SessionId): Promise<void> {
     await this.sessionTurnEndRefresh(sessionId)
+  }
+
+  /** Recheck only sessions whose ephemeral git attribution this process holds. */
+  async refreshSessionActivity(change: LocalRefreshChange): Promise<void> {
+    const held = (id: string) =>
+      this.gitCommitsBySession.has(id) || this.gitTouchedBySession.has(id)
+    const ids =
+      'all' in change
+        ? [...new Set([...this.gitCommitsBySession.keys(), ...this.gitTouchedBySession.keys()])]
+        : change.ids.filter(held)
+    if (ids.length === 0) return
+    const rows = await this.store.d.store.sessions.getSessions(ids)
+    for (const id of ids) {
+      const row = rows.get(id)
+      if (!row || row.archived || row.deletedAt)
+        await this.onSessionRemovedOrArchived(asSessionId(id))
+    }
   }
 
   /** A session was archived or permanently removed. Drop its ephemeral

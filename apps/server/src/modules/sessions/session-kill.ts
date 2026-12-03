@@ -123,9 +123,6 @@ export class SessionKill {
     const machineId =
       session?.machineId ?? row?.machineId ?? (await this.ports.machines.defaultMachine())
     return () => {
-      // Notify while membership/cwd are still resolvable, before removal.
-      this.ports.bus.emit('issue.sessionDerived', { kind: 'removedOrArchived', sessionId })
-
       if (!terminalRetirement)
         this.ports.toMachine(machineId, {
           type: 'kill',

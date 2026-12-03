@@ -54,6 +54,7 @@ import { TRPCError } from '@trpc/server'
 import { eq, sql } from 'drizzle-orm'
 import { FINGERPRINT_SECRET_KEY } from '../fingerprint-key-import'
 import type { SealedSecret, SecretBinding, Vault } from '../modules/credentials/vault'
+import { afterCommit } from './executor/executor'
 import type {
   StoreTables,
   TransactionRunner,
@@ -244,7 +245,10 @@ export class ServerSecretsRepository {
   private readonly unopenedReported = new Set<string>()
 
   /** One workspace's queries: its secrets are that workspace's (POD-7013). */
-  constructor(queries: WorkspaceQueries) {
+  constructor(
+    queries: WorkspaceQueries,
+    private readonly notificationConfigChanged?: () => void,
+  ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
   }
@@ -468,10 +472,14 @@ export class ServerSecretsRepository {
       return
     }
     await upsertSecret(this.db).run({ key, value: await this.storedForm(key, value), updatedAt })
+    if (key === 'notifications.telegramBotToken')
+      afterCommit(() => this.notificationConfigChanged?.(), 'settings:notification-config')
   }
 
   async clear(key: ServerSecretKey): Promise<void> {
     await deleteSecret(this.db).run({ key })
+    if (key === 'notifications.telegramBotToken')
+      afterCommit(() => this.notificationConfigChanged?.(), 'settings:notification-config')
   }
 
   /** When this key's secret was last replaced, or `undefined` when absent. */

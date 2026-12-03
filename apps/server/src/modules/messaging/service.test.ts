@@ -271,6 +271,7 @@ async function makeHarness(
     items: opts.transcriptItems ?? sampleTranscript,
   }))
   const service = new MessagingService({
+    localRefresh: { on: () => () => {} },
     bus,
     routing: opts.routing ?? { chatIdForUser: async () => '42' },
     // POD-419: the token comes from the server-only keyed store, not the blob.
@@ -1194,6 +1195,7 @@ describe('MessagingService', () => {
       },
     }
     const service = new MessagingService({
+      localRefresh: { on: () => () => {} },
       bus,
       routing: { chatIdForUser: async () => '42' },
       telegramBotToken: async () => 'tok',

@@ -165,6 +165,7 @@ async function makeHarness(
   const interruptTurn = vi.fn()
   const restartThread = vi.fn()
   const service = new MessagingService({
+    localRefresh: { on: () => () => {} },
     bus,
     routing: { chatIdForUser: async () => '42' },
     telegramBotToken: async () => 'tok',

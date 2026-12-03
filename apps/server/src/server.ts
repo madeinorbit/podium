@@ -162,6 +162,7 @@ import { connectScanThroughEffect } from './modules/fleet/discovery-effects'
 import type { JobRunner } from './modules/jobs/runner'
 import { LIVE_GRANT_KEYS_FILE_ENV, liveGrantKeySource } from './modules/live-grants/keys'
 import { registerLiveGrantRoutes } from './modules/live-grants/route'
+import { localRefreshOf } from './modules/local-refresh'
 import { registerMaintenanceRoute } from './modules/maintenance/route'
 import { MaintenanceService } from './modules/maintenance/service'
 import { directSessionPort, MessagingService } from './modules/messaging'
@@ -1225,7 +1226,7 @@ export async function startServer(
   registry.adoptSuperagent(superagent)
   // Messaging-app bridge: two-way Telegram chat with the
   // superagent, riding the notification bot config. configure() is a no-op
-  // until a bot token + chat id are set; settings.changed re-arms it live.
+  // until a bot token + chat id are set; the local refresh re-arms it live.
   // The Telegram bridge polls and sends in the background: the worker's
   // (POD-7332). A process without the role builds none, so no settings change
   // arms it; the factory keeps the construction below as it was.
@@ -1234,6 +1235,7 @@ export async function startServer(
   ): MessagingService | undefined => (runs.worker ? new MessagingService(deps) : undefined)
   const messaging = newMessaging({
     bus: registry.modules.bus,
+    localRefresh: localRefreshOf(store),
     // Outbound routing is derived from the authenticated binding table, never
     // from one ambient operator/global chat id. Zero or ambiguous routes fail closed.
     routing: {
@@ -1276,7 +1278,7 @@ export async function startServer(
     sessionAttachments: store.messagingSessionAttachments,
   })
   if (messaging && !recoveryOnly && !rehearsal) {
-    messaging.configure()
+    await messaging.configure()
     started.add('worker.messaging')
   }
   const cloud = createCloudRuntimeProviderFromEnv()

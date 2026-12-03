@@ -1432,7 +1432,9 @@ export class SessionStore {
     // per handle, so the handle is made once here, never per call.
     this.queries = legacyWorkspaceQueries(database.queries, workspaceId)
     this.context = workspaceContext(workspaceId)
-    this.secrets = new ServerSecretsRepository(this.queries)
+    this.secrets = new ServerSecretsRepository(this.queries, () =>
+      database.wakeUps.publishNotificationConfig(workspaceId),
+    )
 
     // Compose the per-aggregate repositories. The three cross-aggregate edges are
     // injected as late-bound lambdas, bound WITHIN the set being built: sessions

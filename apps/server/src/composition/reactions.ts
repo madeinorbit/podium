@@ -111,38 +111,6 @@ export const REACTIONS = [
     scopeInvariant:
       'Publishes only this workspace machine condition through existing subscriber authorization; no durable write.',
   },
-  {
-    id: 'settings.feature-cache',
-    description: 'Refresh the process-local feature snapshot after settings change.',
-    trigger: 'settings.changed',
-    durability: 'in-memory',
-    replay: { mode: 'none', reason: 'Startup reads the current durable settings row.' },
-    idempotency: { key: 'settings revision', duplicatePolicy: 'safe-repeat' },
-    ordering: 'EventBus listener order within one process.',
-    retry: 'No retry; the next settings event or process restart refreshes the snapshot.',
-    failureOwner: 'settings module',
-    observability: { registry: true, events: ['settings.changed'], metrics: [] },
-    principal: system(),
-    scopeInvariant: 'Read-only derived cache; it performs no attributed write.',
-  },
-  {
-    id: 'machines.daemon-link-kind',
-    description:
-      'Republish the condition of each connected machine whose link kind moved after the trusted networks changed.',
-    trigger: 'settings.changed',
-    durability: 'in-memory',
-    replay: {
-      mode: 'none',
-      reason: 'Link kinds are worked out on read from live connections and the current settings.',
-    },
-    idempotency: { key: 'machineId + link kind', duplicatePolicy: 'coalesce' },
-    ordering: 'After the process settings snapshot listener, in EventBus listener order.',
-    retry: 'No retry; a subscriber re-reads the condition snapshot on its next subscribe.',
-    failureOwner: 'gateway daemon links',
-    observability: { registry: true, events: ['settings.changed'], metrics: [] },
-    principal: system(),
-    scopeInvariant: 'Publishes connection state only; it performs no attributed write.',
-  },
   // `issues.session-derived-projection` IS GONE (POD-1574). It declared a durable
   // reaction reconciling issue projections after session-list changes; its
   // trigger `session.listChanged` was emitted behind a generation gate that no
@@ -151,23 +119,6 @@ export const REACTIONS = [
   // it to reconcile — `IssueProjection` is a pure function of the issue's own row
   // by construction, and POD-797 removed `sessions`/`sessionSummary`/`unread`
   // from the legacy `IssueProjection`.
-  {
-    id: 'sessions.auto-continue-settings',
-    description: 'Re-arm retryable sessions when their owner enables auto-continue.',
-    trigger: 'settings.changed',
-    durability: 'in-memory',
-    replay: {
-      mode: 'none',
-      reason: 'Live session state is re-seeded and settings are read at boot.',
-    },
-    idempotency: { key: 'owner + sessionId + settings revision', duplicatePolicy: 'coalesce' },
-    ordering: 'Settings events are processed synchronously in emission order.',
-    retry: 'No independent retry; the auto-continue controller owns later turn retries.',
-    failureOwner: 'sessions auto-continue controller',
-    observability: { registry: true, events: ['settings.changed'], metrics: [] },
-    principal: delegated(),
-    scopeInvariant: 'The session delegation is resolved live and remains bounded by its owner.',
-  },
   {
     id: 'issues.session-derived-maintenance',
     description: 'Maintain issue fields from committed or live session facts.',
@@ -406,31 +357,6 @@ export const REACTIONS = [
     principal: delegated(),
     scopeInvariant:
       'Outbound route is resolved from the thread owner; inbound identity depends on POD-1080 and unknown chats fail closed.',
-  },
-  {
-    id: 'messaging.telegram-configure',
-    description: 'Reconfigure per-user Telegram adapters after settings or binding changes.',
-    trigger: 'settings.changed',
-    durability: 'in-memory',
-    replay: {
-      mode: 'none',
-      reason: 'Startup configures adapters from current settings and binding rows.',
-    },
-    idempotency: {
-      key: 'user + bot-token fingerprint + route revision',
-      duplicatePolicy: 'safe-repeat',
-    },
-    ordering: 'Settings event order; the latest configuration replaces the prior adapter.',
-    retry: 'The next settings/binding change or restart retries configuration.',
-    failureOwner: 'Telegram messaging bridge',
-    observability: {
-      registry: true,
-      events: ['settings.changed'],
-      metrics: ['Telegram configuration failures'],
-    },
-    principal: system(),
-    scopeInvariant:
-      'Configuration may read server secrets but never exposes them or invents a user binding.',
   },
   {
     id: 'messaging.ambient-typing',

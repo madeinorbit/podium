@@ -94,6 +94,7 @@ import type { SettingsAuditRow } from '../../store/settings-audit'
 import type { SyncCommandWriter } from '../../write-contexts'
 import type { EventBus } from '../bus'
 import { custodianFromEdges } from '../issues/execution-visibility'
+import { localRefreshOf } from '../local-refresh'
 import type { Send } from '../sessions/session'
 import * as credentials from './enrollment'
 import {
@@ -747,15 +748,25 @@ export class MachinesService {
 
   private readonly enrollmentHost: EnrollmentHost
 
-  private readonly unsubscribeMachineWrites: () => void
+  private readonly offMachineRefresh: () => void
 
   constructor(private readonly deps: MachinesDeps) {
-    // Machine rows are read from the table (POD-6155); a committed write only
-    // moves this process's credential fence for live connections.
-    this.unsubscribeMachineWrites = deps.store.machines.committed.subscribe((change) => {
-      for (const raw of change.rows) {
-        this.applyMachineWrite(raw.id, change.operation === 'delete' ? null : raw.revokedAt)
-      }
+    this.offMachineRefresh = localRefreshOf(deps.store).on(['machine'], async (change) => {
+      // A lost log position rechecks only machines with state held here.
+      const ids =
+        'all' in change
+          ? [
+              ...new Set([
+                ...this.credentialConnections.keys(),
+                ...this.daemons.keys(),
+                ...this.supervisors.keys(),
+                ...this.updateParticipants.keys(),
+                ...this.revokedMachines,
+              ]),
+            ]
+          : change.ids
+      const rows = await deps.store.machines.getMachines(ids)
+      for (const id of ids) this.applyMachineWrite(id, rows.get(id)?.revokedAt ?? null)
     })
     // Built here, not as a field initializer: `deps` is a parameter property and
     // under ES2022 class-field semantics field initializers run BEFORE it lands.
@@ -766,8 +777,8 @@ export class MachinesService {
     }
   }
 
-  /** All twelve repository writers arrive through the mandatory commit funnel;
-   * rollback never reaches this helper. A revocation fences and retires the
+  /** The local refresh reads committed machine rows, whichever process wrote.
+   * A revocation fences and retires the
    * machine's live connections; a delete or a live row clears the fence.
    */
   private applyMachineWrite(id: string, revokedAt: string | null): void {
@@ -1726,7 +1737,7 @@ export class MachinesService {
 
   dispose(): void {
     this.spaceRequests.close()
-    this.unsubscribeMachineWrites()
+    this.offMachineRefresh()
   }
 
   /**
@@ -2883,9 +2894,8 @@ export class MachinesService {
         })
       },
       async () => {
-        // The transports are retired by the commit itself: the machines table's
-        // commit funnel retires a revoked machine (`applyMachineWrite`), and a
-        // rollback never reaches it. What is left is telling the rest.
+        // The local refresh retires the transports after the commit, including
+        // connections held by another process. A rollback never reaches it.
         if (this.deps.bus) this.deps.bus.emit('machine.metadataChanged', { machineId: id })
       },
       'machines:revoke:announce',

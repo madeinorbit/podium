@@ -851,6 +851,8 @@ export class SessionRegistry {
   private offEligibilityRefresh: (() => void) | undefined
   /** Stops the parking facts' local refresh after saved routing changes. */
   private offParkingFactsRefresh: (() => void) | undefined
+  private readonly offMemoryRefreshes: (() => void)[] = []
+  private readonly refreshTrustedNetworks: () => Promise<void>
   /** The credential expiry sweep (credential management §7). */
   private readonly credentialExpirySweep: ReturnType<typeof setInterval> | undefined
   /** Queued-INPUT sweep (POD-1703) — the PTY queue's own backstop. The sweep
@@ -916,6 +918,8 @@ export class SessionRegistry {
    */
   private async hydrate(rehearseBoot = false): Promise<void> {
     await this.gitRefWatchRefresh.start()
+    await localRefreshOf(this.store).settled()
+    await this.refreshTrustedNetworks()
     let stageStarted = performance.now()
     // Session rows must be restored before issue and message recovery
     // can inspect their targets. Recovery-only serves operations, history, action
@@ -1151,14 +1155,23 @@ export class SessionRegistry {
         (await this.store.settings.getSettings()).daemonLink.trustedNetworks,
       kindChanged: (machineId) => machineConditionChanged?.(machineId),
     })
-    // Only a move of the trusted networks can move a kind; the event names both sides.
-    this.bus.on('settings.changed', ({ previous, next }) => {
-      const before = previous.daemonLink.trustedNetworks
-      const after = next.daemonLink.trustedNetworks
-      if (before.length !== after.length || before.some((range, i) => range !== after[i])) {
-        this.daemonLinks.settingsChanged()
-      }
-    })
+    // Last applied, never a settings source: every refresh reads the current row.
+    let appliedNetworks: readonly string[] | undefined
+    this.refreshTrustedNetworks = async () => {
+      const now = (await this.store.settings.getSettings()).daemonLink.trustedNetworks
+      if (
+        appliedNetworks?.length === now.length &&
+        now.every((range, i) => range === appliedNetworks?.[i])
+      )
+        return
+      const loaded = appliedNetworks !== undefined
+      appliedNetworks = now
+      if (loaded) this.daemonLinks.settingsChanged()
+    }
+    // The held repo list follows saved repo records through the git watch refresh (POD-7849).
+    this.offMemoryRefreshes.push(
+      localRefreshOf(this.store).on(['instancePreferences'], this.refreshTrustedNetworks),
+    )
     // Forward-declared for the same reason `updates` is: the update SERVICE has
     // to be able to ask whether a durable operation holds the lifecycle group
     // (single-flight's other half, P6), and the operations module is composed
@@ -2878,9 +2891,6 @@ export class SessionRegistry {
         case 'turnEnd':
           await issues.gitWorkflow.onSessionTurnEnd(event.sessionId)
           break
-        case 'removedOrArchived':
-          await issues.gitWorkflow.onSessionRemovedOrArchived(event.sessionId)
-          break
         case 'adoptWorktree': {
           const issue = await issueAccess.getMeta(event.issueId)
           const message = event.message
@@ -2907,6 +2917,12 @@ export class SessionRegistry {
         }
       }
     }
+    this.offMemoryRefreshes.push(
+      localRefreshOf(this.store).on(
+        ['session'],
+        async (change) => await issues.gitWorkflow.refreshSessionActivity(change),
+      ),
+    )
     const applyRuntimeDerived = async (event: EventMap['issue.runtimeDerived']): Promise<void> => {
       switch (event.kind) {
         case 'gitActivity':
@@ -6201,6 +6217,7 @@ export class SessionRegistry {
     clearInterval(this.messageSweep)
     this.offEligibilityRefresh?.()
     this.offParkingFactsRefresh?.()
+    for (const off of this.offMemoryRefreshes) off()
     await this.gitRefWatchRefresh.close()
     await localRefreshOf(this.store).settled()
     clearInterval(this.credentialExpirySweep)
