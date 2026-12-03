@@ -1263,6 +1263,7 @@ async function joinStep(
   startBackend: (opts: StartBackendOpts) => Promise<StartBackendResult>,
   waitForEnrollment: () => Promise<void>,
   probe: (serverUrl: string) => Promise<string | undefined> = probeJoinServer,
+  stop: () => Promise<void> = stopBackend,
 ): Promise<void> {
   io.note('Find it on the server, under Machines \u2192 Add machine.', 'Paste the join code')
   // Validated in the prompt, so a typo is corrected in place rather than restarting the step.
@@ -1295,7 +1296,11 @@ async function joinStep(
       spin.stop(`Joined as "${name}".`)
     } catch (e) {
       spin.error((e as Error).message)
-      throw e
+      // Same as `setup --join`: no daemon left retrying a server that never accepted it.
+      await stop().catch(() => {})
+      throw new Error(
+        'Stopped the daemon this join started; run the join again once that is fixed.',
+      )
     }
   } catch (e) {
     io.error((e as Error).message)
@@ -1394,7 +1399,7 @@ export async function runCliSetup(io: SetupIO, port: number, deps: SetupDeps = {
     await hostStep(io, port, 'server', setPassword, startBackend, hostOptions)
   } else if (choice === 'daemon') {
     if (deploymentOwns(io, 'mode')) return
-    await joinStep(io, port, startBackend, waitForEnrollment, deps.probeJoinServer)
+    await joinStep(io, port, startBackend, waitForEnrollment, deps.probeJoinServer, deps.stopServer)
   } else if (choice === 'url' && hostsServer) {
     if (deploymentOwns(io, 'publicUrl')) return
     // This box already runs its server, so each new address is checked as it is set.

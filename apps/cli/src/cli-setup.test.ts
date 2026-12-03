@@ -410,6 +410,26 @@ describe('runCliSetup', () => {
       expect(setPw).not.toHaveBeenCalled()
     })
 
+    // POD-7807: the interactive join, like `setup --join`, must not leave a daemon retrying.
+    it('a join the server never accepts stops the daemon it started and says why', async () => {
+      const token = encodeJoin({ v: 1, serverUrl: 'wss://relay.example', pairCode: 'P1' })
+      const stopServer = vi.fn(async () => {})
+      const { io, output } = scriptedIO(['daemon', token, false])
+      await runCliSetup(io, 18787, {
+        ...HERMETIC,
+        hasCommand: () => true,
+        startBackend: echoBackend,
+        waitForEnrollment: async () => {
+          throw new Error('daemon did not connect to wss://relay.example within 30 seconds')
+        },
+        stopServer,
+      })
+      expect(stopServer).toHaveBeenCalledOnce()
+      const said = output.join('\n')
+      expect(said).toContain('did not connect to wss://relay.example within 30 seconds')
+      expect(said).toContain('Stopped the daemon this join started')
+    })
+
     it('a blank join code cancels without writing config', async () => {
       await run(['daemon'])
       expect(loadConfig().mode).toBeUndefined()
