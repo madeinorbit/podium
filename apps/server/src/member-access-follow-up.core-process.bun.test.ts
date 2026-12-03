@@ -1,0 +1,206 @@
+/** A committed access change is followed up on the process holding the machine link. */
+import { expect, test } from 'bun:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import {
+  CAP_MACHINE_COMMANDS_V1,
+  CAP_MACHINE_REPORTS_V1,
+  CAP_MACHINE_SESSIONS_HELD_V1,
+  type ControlMessage,
+  type DaemonMessage,
+  type MachineCommandMessage,
+} from '@podium/protocol/daemon'
+import type WebSocket from 'ws'
+import { startCoreTestCluster } from './test-support/core-test-cluster'
+import { fixtureInventory } from './test-support/daemon-inventory'
+import { daemonReportHistory } from './test-support/machine-reports'
+
+const KIND = 'members.access-follow-up'
+const CAPS = [CAP_MACHINE_COMMANDS_V1, CAP_MACHINE_SESSIONS_HELD_V1, CAP_MACHINE_REPORTS_V1]
+
+async function until<T>(
+  what: string,
+  read: () => T | undefined | Promise<T | undefined>,
+  timeoutMs = 5_000,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const value = await read()
+    if (value !== undefined) return value
+    if (Date.now() >= deadline) throw new Error(`timed out: ${what}`)
+    await delay(20)
+  }
+}
+
+function daemonOn(socket: WebSocket) {
+  const frames: ControlMessage[] = []
+  const send = (frame: DaemonMessage) => socket.send(JSON.stringify(frame))
+  socket.on('message', (raw, binary) => {
+    if (binary) return
+    const frame = JSON.parse(raw.toString()) as ControlMessage
+    frames.push(frame)
+  })
+  return {
+    frames,
+    send,
+    waitFor<T extends ControlMessage>(
+      matches: (frame: ControlMessage) => frame is T,
+      timeoutMs = 15_000,
+    ) {
+      return until('daemon frame', () => frames.find(matches), timeoutMs)
+    },
+  }
+}
+
+const cases = (['sqlite', 'pg'] as const).flatMap((engine) => [
+  { engine, state: 'disabled' as const, crash: false },
+  { engine, state: 'removed' as const, crash: false },
+  { engine, state: 'disabled' as const, crash: true },
+])
+
+test.each(
+  cases,
+)('$engine: $state on a process without the machine link (writer crash: $crash)', async ({
+  engine,
+  state,
+  crash,
+}) => {
+  const cluster = await startCoreTestCluster(engine, {
+    // The writer accepts the access change but runs no job and holds no machine link.
+    roles: { 0: 'api', 1: 'api,machine,worker' },
+    wakeUpPollMs: 200,
+    jobPollMs: 200,
+  })
+  let socket: WebSocket | undefined
+  try {
+    const member = (await cluster.changeMember(0, {
+      op: 'add',
+      role: 'admin',
+      name: 'follow-up-member',
+    })) as { memberId: string }
+    const credential = (await cluster.changeMember(0, {
+      op: 'credential',
+      memberId: member.memberId,
+    })) as { credentialId: string }
+    const daemon = await cluster.enrollDaemon(1)
+    socket = await cluster.connectDaemon(1, daemon, CAPS)
+    const link = daemonOn(socket)
+    const reports = daemonReportHistory('core-test-daemon-db')
+    await reports.attach(link)
+    link.send({
+      type: 'inventoryReport',
+      machineId: daemon.machineId,
+      inventory: fixtureInventory(),
+    } as DaemonMessage)
+    link.send({
+      type: 'machineCommandsReceived',
+      databaseId: 'core-test-daemon-db',
+      epoch: 0,
+      mark: 0,
+    })
+    const held = await link.waitFor(
+      (frame): frame is Extract<ControlMessage, { type: 'machineSessionsHeldRequest' }> =>
+        frame.type === 'machineSessionsHeldRequest',
+    )
+    link.send({
+      type: 'machineSessionsHeld',
+      requestId: held.requestId,
+      sessions: [],
+      otherDurableLabels: [],
+    })
+
+    const created = await until(
+      'member session created',
+      async () => {
+        try {
+          return (await cluster.session(1, {
+            op: 'create',
+            machineId: daemon.machineId,
+            agentKind: 'claude-code',
+            ownerUserId: member.memberId,
+          })) as { sessionId: string }
+        } catch {
+          return undefined
+        }
+      },
+      15_000,
+    )
+    const sessionId = created.sessionId
+    await link.waitFor(
+      (frame): frame is Extract<ControlMessage, { type: 'spawn' }> =>
+        frame.type === 'spawn' && frame.sessionId === sessionId,
+    )
+    link.send({
+      type: 'bind',
+      sessionId,
+      cmd: 'claude',
+      cwd: '/proj',
+      agentKind: 'claude-code',
+      geometry: { cols: 80, rows: 24 },
+    } as DaemonMessage)
+    await until('member session live', async () => {
+      const row = (await cluster.sessionRow(1, { op: 'read', sessionId })) as { status: string }
+      return row.status === 'live' ? true : undefined
+    })
+    expect((await cluster.jobDiagnostics(0)).runners).toEqual([])
+
+    const started = Date.now()
+    await cluster.changeMember(0, {
+      op: state === 'removed' ? 'remove' : 'disable',
+      memberId: member.memberId,
+    })
+    // Kill the writer immediately after the membership transaction has returned its commit.
+    if (crash) await cluster.kill(0)
+    const park = await link.waitFor(
+      (frame): frame is MachineCommandMessage =>
+        frame.type === 'machineCommand' &&
+        frame.kind === 'session.park' &&
+        (frame.body as { sessionId?: string }).sessionId === sessionId,
+      Math.max(1, 5_000 - (Date.now() - started)),
+    )
+    link.send({
+      type: 'machineCommandsReceived',
+      databaseId: 'core-test-daemon-db',
+      epoch: park.epoch,
+      mark: park.seq,
+    })
+    await reports.send([
+      { kind: 'machineCommandStarted', body: { epoch: park.epoch, id: park.id } },
+      {
+        kind: 'machineCommandResult',
+        body: { epoch: park.epoch, id: park.id, state: 'succeeded', result: { wasRunning: true } },
+      },
+    ])
+    await until(
+      'session stopped through the other process',
+      async () => {
+        const row = (await cluster.sessionRow(1, { op: 'read', sessionId })) as { status: string }
+        return row.status === 'hibernated' || row.status === 'exited' ? true : undefined
+      },
+      Math.max(1, 5_000 - (Date.now() - started)),
+    )
+    expect(Date.now() - started).toBeLessThan(5_000)
+    await until('follow-up finished', async () =>
+      (await cluster.jobRow(1, KIND, member.memberId)) === null ? true : undefined,
+    )
+    const remaining = (await cluster.changeMember(1, {
+      op: 'credentialState',
+      credentialId: credential.credentialId,
+    })) as { record: { status: string }; hasSecret: boolean }
+    expect(remaining.hasSecret).toBe(state !== 'removed')
+    expect(remaining.record.status).toBe(state === 'removed' ? 'revoked' : 'ok')
+    const stops = link.frames.filter(
+      (frame) =>
+        frame.type === 'machineCommand' &&
+        frame.kind === 'session.park' &&
+        (frame.body as { sessionId?: string }).sessionId === sessionId,
+    )
+    expect(stops).toHaveLength(1)
+    const runner = (await cluster.jobDiagnostics(1)).runners.find(
+      (entry) => entry.lane === 'machine-link',
+    )
+    expect(runner?.kinds[KIND]?.runs).toBe(1)
+  } finally {
+    socket?.terminate()
+    await cluster.close()
+  }
+}, 120_000)

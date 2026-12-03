@@ -95,7 +95,11 @@ export type CoreMemberOp =
   | { op: 'add'; role: 'admin' | 'member'; name: string }
   | { op: 'setRole'; memberId: string; role: 'admin' | 'member' }
   | { op: 'disable'; memberId: string }
+  | { op: 'enable'; memberId: string }
   | { op: 'remove'; memberId: string }
+  /** Seed and read a sealed test credential belonging to this member (POD-7850). */
+  | { op: 'credential'; memberId: string }
+  | { op: 'credentialState'; credentialId: string }
   | { op: 'connections'; memberId: string }
   | { op: 'rechecks' }
   /** POD-7766: how many visibility re-checks the member follower ran (signal or poll heal). */
@@ -129,7 +133,7 @@ export type CoreSessionRowOp =
  * effect record (POD-7675).
  */
 export type CoreSessionOp =
-  | { op: 'create'; machineId: string; agentKind: string }
+  | { op: 'create'; machineId: string; agentKind: string; ownerUserId?: string }
   | { op: 'read'; sessionId: string }
   /** This process's machine report counters (POD-7725). */
   | { op: 'reportCounters' }

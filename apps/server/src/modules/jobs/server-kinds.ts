@@ -5,4 +5,5 @@
  */
 export async function loadServerJobKinds(): Promise<void> {
   await import('../machine-commands/sweep-job-kinds')
+  await import('../members/access-follow-up-job')
 }

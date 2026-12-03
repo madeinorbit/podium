@@ -8,10 +8,13 @@ import { SignInCarryOverRepository } from './sign-in-carry-over'
 /** Member rows and authority. Identity changes arrive only through apply-membership. */
 
 import type { MemberRows, MemberWrite } from '@podium/identity'
-import type { UserId, UserRole } from '@podium/model'
+import type { UserId, UserRole, WorkspaceId } from '@podium/model'
 import { asUserId, LoginEmail, USER_ROLES } from '@podium/model'
 import { asc, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm'
 import type { users } from '../migrations/schema'
+import { scheduleJob } from '../modules/jobs/schedule'
+import { MEMBER_ACCESS_FOLLOW_UP } from '../modules/members/access-follow-up'
+import type { StoreDatabase } from '../store'
 import { dialectOf } from './executor/dialect-prepared'
 import { applyAfterCommit, spanOpen } from './executor/executor'
 import { operationLoader } from './executor/operation-loader'
@@ -273,6 +276,7 @@ const writeMemberFacts = prepared((db, t) =>
       .set({
         role: sql.placeholder('role'),
         disabledAt: sql.placeholder('disabledAt'),
+        removedAt: sql.placeholder('removedAt'),
         displayName: sql.placeholder('displayName'),
         avatar: sql.placeholder('avatar'),
         email: sql.placeholder('email'),
@@ -383,6 +387,11 @@ export class UsersRepository {
     private readonly grantsRepository = new GrantsRepository(queries),
     // LEGACY(remove-after: 2027-06): end pre-upgrade sign-ins on a membership change.
     private readonly oldSignIns = new SignInCarryOverRepository(queries),
+    /** Full stores schedule access work; read-only and isolated repository slices omit this. */
+    private readonly jobScope?: {
+      readonly database: StoreDatabase
+      readonly workspaceId: WorkspaceId
+    },
   ) {
     this.committed = new CommittedRows(queries.createOrJoinTransaction, 'users')
     this.scope = queries.db
@@ -468,6 +477,15 @@ export class UsersRepository {
     this.accountsWritten()
     if (!row) return undefined
     await recordMemberAccessMove(this.db).run({ id: userId })
+    // Named exception 1 (POD-7833): access may change without a change-log row.
+    // Save the owed follow-up here, before this access change can commit.
+    if (reason !== 'role' && this.jobScope) {
+      await scheduleJob(this.jobScope.database, MEMBER_ACCESS_FOLLOW_UP, {
+        workspaceId: this.jobScope.workspaceId,
+        key: userId,
+        payload: undefined,
+      })
+    }
     const role = row.disabledAt === null ? (parseRole(row.role) ?? null) : null
     const change: MemberAccessChange = {
       memberId: userId,
@@ -535,6 +553,13 @@ export class UsersRepository {
    */
   async get(userId: UserId): Promise<UserAccountRow | undefined> {
     return (await this.accounts.load(userId))?.account
+  }
+
+  /** Current applied membership state, including retained removals; always a live read. */
+  async accessState(userId: UserId): Promise<'active' | 'disabled' | 'removed'> {
+    const row = await accountById(this.db).get({ id: userId })
+    if (!row || row.removedAt !== null) return 'removed'
+    return row.disabledAt === null ? 'active' : 'disabled'
   }
 
   /**
@@ -824,6 +849,7 @@ export class UsersRepository {
           id: memberId,
           role: change.role,
           disabledAt: disabled ? (existing.disabledAt ?? at) : null,
+          removedAt: removed ? (existing.removedAt ?? at) : null,
           displayName: change.profile?.name ?? existing.displayName,
           avatar: change.profile ? change.profile.image : existing.avatar,
           email,

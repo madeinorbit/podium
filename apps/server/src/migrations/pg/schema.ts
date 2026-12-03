@@ -4358,6 +4358,7 @@ export const users = pgTable(
     role: textC('role').notNull().$type<SqliteRow<'users'>['role']>(),
     createdAt: isoTimestamp('created_at').notNull().$type<SqliteRow<'users'>['createdAt']>(),
     disabledAt: isoTimestamp('disabled_at').$type<SqliteRow<'users'>['disabledAt']>(),
+    removedAt: isoTimestamp('removed_at').$type<SqliteRow<'users'>['removedAt']>(),
     authzGeneration: int8('authz_generation')
       .notNull()
       .default(0)

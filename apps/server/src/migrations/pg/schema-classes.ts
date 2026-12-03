@@ -526,7 +526,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     text: 'user_id stream_id workspace_id',
   },
   users: {
-    timestamp: 'created_at disabled_at authz_changed_at',
+    timestamp: 'created_at disabled_at removed_at authz_changed_at',
     text: 'id display_name email account_id avatar role workspace_id',
   },
   vault_key: {

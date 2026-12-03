@@ -8,4 +8,5 @@
  */
 export const MACHINE_LINK_ALLOWLIST: ReadonlyMap<string, string> = new Map<string, string>([
   ['reaction.messages.recheck-after-move', 'POD-7344'],
+  ['members.access-follow-up', 'POD-7301'],
 ])

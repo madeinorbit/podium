@@ -64,11 +64,37 @@ import type { ChatgptTokenSet } from '../credentials/chatgpt-plan/openai'
 import { CREDENTIAL_COMMANDS_TRPC } from '../credentials/commands'
 import { CREDENTIAL_RESOURCE_KIND, mayUse } from '../credentials/may-use'
 import { sealCredentialSecret } from '../credentials/vault'
+import { createJobKinds } from '../jobs/kinds'
+import { JobRunner } from '../jobs/runner'
 import { getMachineCommand } from '../machine-commands'
+import { memberAccessFollowUp } from '../members/access-follow-up-job'
 import { CredentialRefusal } from './launch-config'
 
 const registries: SessionRegistry[] = []
 const dirs: string[] = []
+
+/** Registry fixtures have no server job loop: drain the access change's real durable job. */
+async function drainMemberAccess(reg: SessionRegistry): Promise<void> {
+  const store = reg.sessionStore
+  const kinds = createJobKinds()
+  kinds.define(memberAccessFollowUp)
+  const runner = new JobRunner({
+    database: store.database,
+    kinds,
+    lane: 'machine-link',
+    modules: reg.modules,
+  })
+  try {
+    for (const row of await store.database.jobs.ofKind(
+      store.workspaceId,
+      memberAccessFollowUp.kind,
+    )) {
+      expect((await runner.runNow(row.kind, row.workspaceId, row.key))?.outcome).toBe('done')
+    }
+  } finally {
+    await runner.close(0)
+  }
+}
 afterEach(async () => {
   for (const r of registries.splice(0)) await r.dispose()
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
@@ -1321,6 +1347,7 @@ describe('after the daemon reconnects (Task 5)', () => {
       await phase(busy, 'working', '2999-01-01T00:00:00.000Z')
       const alices = await alicesSession(id)
       await memberFacts(store).disable(BOB, AT, alice)
+      await drainMemberAccess(reg)
       // Between turns: stopped now. In a turn: it finishes first (let-finish),
       // taking no input meanwhile.
       await vi.waitFor(async () => expect(await stopsOf(store, idle)).toHaveLength(1), {
@@ -1373,6 +1400,7 @@ describe('after the daemon reconnects (Task 5)', () => {
       expect(await statusOf(store, shell)).toBe('live')
       // Not the People page: the membership change itself (security review F2).
       await memberFacts(store).removeMember(BOB, alice)
+      await drainMemberAccess(reg)
       await vi.waitFor(async () => expect(await stopsOf(store, bobs)).toHaveLength(1), {
         timeout: 5000,
       })
@@ -1421,11 +1449,13 @@ describe('after the daemon reconnects (Task 5)', () => {
       const busy = await bobsSession(id)
       await phase(busy, 'working', '2999-01-01T00:00:00.000Z')
       await memberFacts(store).disable(BOB, AT, alice)
+      await drainMemberAccess(reg)
       await vi.waitFor(() => expect(reg.modules.credentialHealth.holdsInput(busy, id)).toBe(true), {
         timeout: 5000,
       })
       await vi.waitFor(async () => expect(await flags(store, busy, 'was disabled')).toHaveLength(1))
       await memberFacts(store).enable(BOB, AT, alice)
+      await drainMemberAccess(reg)
       await vi.waitFor(
         () => expect(reg.modules.credentialHealth.holdsInput(busy, id)).toBe(false),
         {
@@ -1489,6 +1519,7 @@ describe('after the daemon reconnects (Task 5)', () => {
         geometry: { cols: 80, rows: 24 },
       })
       await memberFacts(store).disable(CAROL, AT, BOB)
+      await drainMemberAccess(reg)
       await vi.waitFor(async () => expect(await stopsOf(store, carols)).toHaveLength(1), {
         timeout: 5000,
       })
@@ -1556,6 +1587,7 @@ describe('after the daemon reconnects (Task 5)', () => {
         }
       }
       await memberFacts(store).disable(alice, AT, BOB)
+      await drainMemberAccess(reg)
       await vi
         .waitFor(() => expect(seen).toContain('stopped'), { timeout: 5000 })
         .catch(() => {
@@ -1586,6 +1618,7 @@ describe('after the daemon reconnects (Task 5)', () => {
         if (!removed) {
           removed = true
           await memberFacts(store).removeMember(BOB, alice)
+          await drainMemberAccess(reg)
         }
         return await latestSecret(credentialId)
       }

@@ -1432,6 +1432,8 @@ export const users = sqliteTable(
     role: text().notNull(),
     createdAt: text('created_at').notNull(),
     disabledAt: text('disabled_at'),
+    /** Retained removal state for durable access follow-ups; disabled alone is temporary. */
+    removedAt: text('removed_at'),
     /**
      * THE AUTHORIZATION GENERATION (POD-6293; design §2.1, §4.5). Bumped in the
      * same transaction as every change to what this member may do: disable,

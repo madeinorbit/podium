@@ -2,7 +2,14 @@
 import { setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { addSink, createConsoleSink } from '@podium/logger'
-import { asMachineId, asSessionId, asUserId, type SessionId } from '@podium/model'
+import {
+  asCredentialId,
+  asMachineId,
+  asSessionId,
+  asUserId,
+  newCredentialId,
+  type SessionId,
+} from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { z } from 'zod'
 import { backgroundWorkerCommand } from '../background-worker'
@@ -293,6 +300,7 @@ process.on('message', (command: CoreTestCommand) => {
           agentKind: command.agentKind as never,
           cwd: '/proj',
           machineId: asMachineId(command.machineId),
+          ...(command.ownerUserId ? { ownerUserId: asUserId(command.ownerUserId) } : {}),
         })
         return { sessionId }
       }
@@ -496,6 +504,29 @@ process.on('message', (command: CoreTestCommand) => {
   const run = async (): Promise<unknown> => {
     if (command.op === 'rechecks') return server.registry.memberAccess.rechecks
     if (command.op === 'visibilityRechecks') return server.registry.memberAccess.visibilityRechecks
+    if (command.op === 'credential') {
+      const credential = await store.credentials.insertWithSecret(
+        {
+          id: newCredentialId(),
+          ownerUserId: asUserId(command.memberId),
+          label: 'Test credential',
+          type: 'anthropic-api-key',
+        },
+        {
+          keyId: 'core-test-key',
+          ciphertext: Buffer.from('fake-sealed-secret'),
+          nonce: Buffer.alloc(12),
+        },
+      )
+      return { credentialId: credential.id }
+    }
+    if (command.op === 'credentialState') {
+      const id = asCredentialId(command.credentialId)
+      return {
+        record: await store.credentials.get(id),
+        hasSecret: (await store.credentials.latestSecret(id)) !== null,
+      }
+    }
     if (command.op === 'connections') {
       return [...server.registry.clientGateway.registry.values()]
         .filter((conn) => conn.principal.user === command.memberId)
@@ -534,6 +565,8 @@ process.on('message', (command: CoreTestCommand) => {
       await memberships.setRole({ actor, memberId: command.memberId, role: command.role })
     } else if (command.op === 'disable') {
       await memberships.disable({ actor, memberId: command.memberId })
+    } else if (command.op === 'enable') {
+      await memberships.enable({ actor, memberId: command.memberId })
     } else {
       await memberships.remove({ actor, memberId: command.memberId })
     }

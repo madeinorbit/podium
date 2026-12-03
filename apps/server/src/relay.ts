@@ -338,7 +338,6 @@ import { readUsageSummary } from './modules/usage-summary'
 import { WorkflowService } from './modules/workflows/service'
 import { asSystemWrite } from './plain-command-scope'
 import { privateResourceAccess } from './private-resources'
-import { runAtRoot } from './publication-scope'
 import { MachineRepoDiscovery } from './repo-discovery'
 import { inferRepoFromRoots, RepoRegistry } from './repo-registry'
 import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from './server-mode'
@@ -5927,42 +5926,6 @@ export class SessionRegistry {
     const accessChangeSubscriptions = [
       this.store.users.onAccessChange((change) => {
         this.clientGateway.applyAccessChange(change)
-      }),
-      // A member removed, disabled or enabled again, by any path (the People
-      // page, the control plane, single sign-on), POD-7594: a removal removes
-      // their credentials everywhere; a removal or disable stops every session
-      // they own (at once, or at the end of its turn) and judges the sessions
-      // on keys whose grant could hang on them; a re-enable lifts the stops a
-      // disable left waiting. Never throws.
-      this.store.users.onAccessChange((change) => {
-        if (change.reason === 'role') return
-        const { memberId, reason } = change
-        // At the root: this listener runs as the commit's own application, and
-        // work it leaves running must not inherit that finished transaction's
-        // scope (as the bus dispatches its listeners).
-        void runAtRoot(async () => {
-          if (reason === 'enabled') {
-            await credentialHealth.afterMemberReturned(memberId)
-            return
-          }
-          // Started first, not awaited: it holds every affected session before
-          // its first await (final review N2), so nothing waits on the removal
-          // below to stop taking input.
-          const leaving = credentialHealth.afterMemberLeft(memberId, reason)
-          // Removed: their credentials go everywhere, on every removal path
-          // (security review F2); their shares already went with the removal.
-          if (reason === 'removed') {
-            try {
-              await credentialHealth.removeMemberCredentials(memberId)
-            } catch (err) {
-              log.warn('could not remove the credentials of a removed member', {
-                memberId,
-                err,
-              })
-            }
-          }
-          await leaving
-        })
       }),
     ]
     this.unsubscribeAccessChanges = () => {
