@@ -39,15 +39,24 @@ import { ChevronRight, Pin } from 'lucide-react'
 import { type JSX, useEffect, useState } from 'react'
 import { useWorklistPool, useWorklistPoolProjection } from '@/app/store-worklist-pool'
 import type { Trpc } from '@/app/trpc'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 
 const HOUR_MS = 3_600_000
 
-/** The budgets the person may choose (design §7.1): 300 to 1,500 tokens. */
+/** The budgets the person may choose (design §7.1): 300 to 1,500 tokens, as Select items. */
 const BUDGETS = (() => {
   const { min, max } = MEMORY_SETTINGS.budgetTokens
-  const out: number[] = []
-  for (let tokens = min; tokens <= max; tokens += 100) out.push(tokens)
+  const out: { value: string; label: string }[] = []
+  for (let tokens = min; tokens <= max; tokens += 100)
+    out.push({ value: String(tokens), label: `Budget ${tokens}` })
   return out
 })()
 
@@ -150,21 +159,27 @@ const PreviewSection = observer(function PreviewSection({
         <span className="memory-size" data-over={over || undefined}>
           {answer === undefined ? '…' : `${answer.tokens} / ${answer.budgetTokens} tokens`}
         </span>
-        <label className="memory-budget">
-          <span className="sr-only">Budget</span>
-          <select
-            value={screen.budgetTokens}
+        <span className="memory-budget">
+          <Select
+            items={BUDGETS}
+            value={String(screen.budgetTokens)}
             disabled={screen.pending === 'setting:budget'}
-            onChange={(event) => void screen.setBudget(Number(event.target.value))}
-            aria-label="Memory budget in tokens"
+            onValueChange={(value) => {
+              if (value !== null) void screen.setBudget(Number(value))
+            }}
           >
-            {BUDGETS.map((tokens) => (
-              <option key={tokens} value={tokens}>
-                Budget {tokens}
-              </option>
-            ))}
-          </select>
-        </label>
+            <SelectTrigger size="sm" aria-label="Memory budget in tokens">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end">
+              {BUDGETS.map((budget) => (
+                <SelectItem key={budget.value} value={budget.value}>
+                  {budget.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </span>
       </h3>
       {!screen.enabled ? (
         <p className="memory-hint">
@@ -289,6 +304,10 @@ const AllFacts = observer(function AllFacts({
 }): JSX.Element {
   const counts = screen.shelfCounts
   const listed = screen.listed
+  const scopes = [
+    { value: SHARED_SCOPE, label: 'Shared' },
+    ...screen.bots.map((bot) => ({ value: bot.key, label: `${bot.name}'s own` })),
+  ]
   return (
     <section className="memory-section" aria-labelledby="memory-all-head">
       <div className="memory-all-bar">
@@ -303,19 +322,24 @@ const AllFacts = observer(function AllFacts({
           value={screen.query}
           onChange={(event) => screen.setQuery(event.target.value)}
         />
-        <select
-          className="memory-scope"
-          aria-label="Whose memory"
+        <Select
+          items={scopes}
           value={screen.scope}
-          onChange={(event) => screen.setScope(event.target.value)}
+          onValueChange={(value) => {
+            if (value !== null) screen.setScope(value)
+          }}
         >
-          <option value={SHARED_SCOPE}>Shared</option>
-          {screen.bots.map((bot) => (
-            <option key={bot.key} value={bot.key}>
-              {bot.name}'s own
-            </option>
-          ))}
-        </select>
+          <SelectTrigger size="sm" className="memory-scope" aria-label="Whose memory">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent align="end">
+            {scopes.map((scope) => (
+              <SelectItem key={scope.value} value={scope.value}>
+                {scope.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
       <div className="memory-tabs" role="tablist" aria-label="Facts by kind">
         {MEMORY_SHELVES.map((shelf) => (
@@ -567,16 +591,16 @@ const Footer = observer(function Footer({ screen }: { screen: MemoryScreen }): J
       >
         Export Markdown
       </button>
-      <label className="memory-switch">
-        <span>Memory</span>
-        <input
-          type="checkbox"
+      <div className="memory-switch">
+        <span id="memory-switch-label">Memory</span>
+        <Switch
+          aria-labelledby="memory-switch-label"
           checked={screen.enabled}
           disabled={screen.pending === 'setting:enabled'}
-          onChange={(event) => void screen.setEnabled(event.target.checked)}
+          onCheckedChange={(next) => void screen.setEnabled(next)}
         />
         <span className="memory-switch-state">{screen.enabled ? 'On' : 'Off'}</span>
-      </label>
+      </div>
     </footer>
   )
 })

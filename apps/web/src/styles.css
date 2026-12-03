@@ -16855,8 +16855,6 @@ button.waterfall-fold:hover {
 .memory-size[data-over] {
   color: var(--destructive);
 }
-.memory-budget select,
-.memory-scope,
 .memory-search {
   height: 26px;
   border: 1px solid var(--border-strong);
@@ -17053,6 +17051,9 @@ button.waterfall-fold:hover {
 }
 .memory-search {
   width: 180px;
+}
+.memory-scope {
+  min-width: 140px;
 }
 .memory-tabs {
   display: flex;
