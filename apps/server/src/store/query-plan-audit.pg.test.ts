@@ -145,6 +145,10 @@ const SMALL_TABLES: ReadonlyMap<string, string> = new Map([
   ['sync_kind', 'One generation row per record kind per workspace: a few dozen.'],
   ['sync_feed', 'One row per workspace.'],
   [
+    'runtime_event_projection_cursors',
+    'One cursor per projector (store/retention.ts): read whole by the projector-lag watch (POD-7765).',
+  ],
+  [
     'sync_capture',
     'Change capture rows live only inside the transaction that wrote them: the drain empties the table before every commit.',
   ],
@@ -1014,6 +1018,22 @@ const PLANNER_CHOICES: ReadonlyMap<string, PlannerChoice> = new Map<string, Plan
       off: NESTED_LOOP_ONLY,
       reason:
         'One kind of event after a cursor, a page: the generic plan cannot know the cursor and sorts the range it takes for a third of the log; with no sort allowed it reads the primary key in order from the cursor.',
+    },
+  ],
+  [
+    'apps/server/src/store/janitor-reads.ts:firstRuntimeEventAboveOf',
+    {
+      off: NESTED_LOOP_ONLY,
+      reason:
+        "The oldest runtime event after a projector's cursor (POD-7765), the drain's shape cut to one row: the generic plan cannot know the cursor and sorts; with no sort allowed it reads the primary key in order from the cursor.",
+    },
+  ],
+  [
+    'apps/server/src/store/janitor-reads.ts:runtimeEventsAboveCappedOf',
+    {
+      off: NESTED_LOOP_ONLY,
+      reason:
+        "Runtime events after a projector's cursor, cut at the cap and counted (POD-7765): the drain's shape again; with no sort allowed it reads the primary key in order from the cursor and stops at the cap.",
     },
   ],
 ])
