@@ -24,6 +24,7 @@ import { WORKSPACE_ID_HEADER } from '../workspace-edge'
 import type { CoreEffectOp } from './core-test-effects'
 import type { CoreGitWatchOp } from './core-test-git-watch'
 import type { MailMove } from './mail-move'
+import type { CoreMemoryRefreshOp } from './core-test-memory-refresh'
 import type { TestStoreEngine } from './pg-test-database'
 import type { CoreSessionFollowUpOp } from './session-follow-ups'
 
@@ -122,6 +123,7 @@ export type CoreSessionRowOp =
         sessionId: string
         machineId: string
         status: 'live' | 'starting' | 'exited' | 'hibernated'
+        ownerUserId?: string
         /** A parked agent's conversation (POD-7680). */
         resume?: { kind: string; value: string }
       }
@@ -213,6 +215,7 @@ export type CoreTestCommand =
   | { type: 'syncChild'; id: number }
   /** Watch this Core's event loop (`start`), or stop and answer its longest block (`stop`). */
   | { type: 'loopLag'; id: number; op: 'start' | 'stop' }
+  | ({ type: 'memoryRefresh'; id: number } & CoreMemoryRefreshOp)
 export type CoreTestReply =
   | { type: 'mailMoveDone'; id: number; value?: unknown; error?: string }
   | { type: 'ready'; port: number; workspaceId: string; cookie?: string }
@@ -234,6 +237,7 @@ export type CoreTestReply =
   | { type: 'pruneLogDone'; id: number; deleted: number }
   | { type: 'syncChildDone'; id: number; value?: CoreSyncChild; error?: string }
   | { type: 'loopLagDone'; id: number; maxMs: number }
+  | { type: 'memoryRefreshDone'; id: number; value?: unknown; error?: string }
 
 /** A Core's Sync child (POD-7767): its supervisor's view, and the child's own `/version`. */
 export interface CoreSyncChild {
@@ -315,11 +319,16 @@ function routedHeaders(workspaceId: string): Record<string, string> {
   return { ...proxyHeaders, [WORKSPACE_ID_HEADER]: workspaceId }
 }
 
-async function openDaemonSocket(route: CoreTestRoute, options: DialerDeps, key?: SigningKeyPair) {
+async function openDaemonSocket(
+  route: CoreTestRoute,
+  options: DialerDeps,
+  key?: SigningKeyPair,
+  headers?: Record<string, string>,
+) {
   const dialer = createHandshakeDialer({ ...options, peerRole: 'machine' })
   const hello = dialer.hello()
   const socket = new WebSocket(route.daemonSocketUrl, {
-    headers: routedHeaders(route.workspaceId),
+    headers: { ...routedHeaders(route.workspaceId), ...headers },
   })
   socket.once('open', () => socket.send(JSON.stringify(hello)))
   try {
@@ -748,6 +757,20 @@ function spawnCore(
       if (done.error !== undefined) throw new Error(done.error)
       return done.value
     },
+    async memoryRefresh(op: CoreMemoryRefreshOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'memoryRefreshDone' }> =>
+          reply.type === 'memoryRefreshDone' && reply.id === id,
+        () => describe('running a memory refresh operation'),
+        10_000,
+      )
+      child.send({ type: 'memoryRefresh', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
+    },
     async sessionRow(op: CoreSessionRowOp): Promise<unknown> {
       const id = ++requestId
       const reply = waitForReply(
@@ -1013,7 +1036,12 @@ export async function startCoreTestCluster(
     route,
     client,
     enrollDaemon,
-    async connectDaemon(index: number, daemon: CoreTestDaemon, caps: readonly string[] = []) {
+    async connectDaemon(
+      index: number,
+      daemon: CoreTestDaemon,
+      caps: readonly string[] = [],
+      headers?: Record<string, string>,
+    ) {
       const { socket } = await openDaemonSocket(
         route(index),
         {
@@ -1021,6 +1049,7 @@ export async function startCoreTestCluster(
           caps,
         },
         daemon.key,
+        headers,
       )
       return socket
     },
@@ -1205,6 +1234,10 @@ export async function startCoreTestCluster(
     /** Real mail fixture and move writes, without announcing any routing event (POD-7848). */
     async mailMove(index: number, op: CoreMailMoveOp): Promise<unknown> {
       return await coreAt(index).mailMove(op)
+    },
+    /** Observe settings, fencing and git attribution in one real server process. */
+    async memoryRefresh(index: number, op: CoreMemoryRefreshOp): Promise<unknown> {
+      return await coreAt(index).memoryRefresh(op)
     },
     /** Schedule a test job kind in process `index`'s workspace (POD-7291); its due time. */
     async scheduleTestJob(

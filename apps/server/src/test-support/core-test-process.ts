@@ -41,6 +41,7 @@ import type {
 import { coreTestEffects } from './core-test-effects'
 import { coreTestGitWatch } from './core-test-git-watch'
 import { defineCoreTestJobKinds, TEST_MARK } from './core-test-job-kinds'
+import { coreTestMemoryRefresh } from './core-test-memory-refresh'
 import {
   defineTestSettings,
   TEST_MACHINE_SETTING,
@@ -148,6 +149,7 @@ const server = await startServer({
 })
 const store = server.registry.sessionStore
 const gitWatch = coreTestGitWatch(server.registry)
+let memoryRefresh: ReturnType<typeof coreTestMemoryRefresh> | undefined
 const effectMode = process.env.PODIUM_CORE_TEST_EFFECTS
 const effects =
   effectMode === undefined
@@ -524,7 +526,7 @@ process.on('message', (command: CoreTestCommand) => {
     const { sessionId, machineId, status } = command.row
     await store.sessions.upsertSession(fixtureWriteScope(), {
       id: asSessionId(sessionId),
-      ownerUserId: asUserId(owner.id),
+      ownerUserId: asUserId(command.row.ownerUserId ?? owner.id),
       agentKind: 'claude-code',
       cwd: '/core-test',
       title: 'Core test session',
@@ -754,9 +756,30 @@ process.on('message', (command: CoreTestCommand) => {
       } satisfies CoreTestReply),
   )
 })
+process.on('message', (command: CoreTestCommand) => {
+  if (command.type !== 'memoryRefresh') return
+  memoryRefresh ??= coreTestMemoryRefresh(server.registry)
+  void memoryRefresh
+    .then(async (controls) => await controls.run(command))
+    .then(
+      (value) =>
+        process.send?.({
+          type: 'memoryRefreshDone',
+          id: command.id,
+          value,
+        } satisfies CoreTestReply),
+      (error: unknown) =>
+        process.send?.({
+          type: 'memoryRefreshDone',
+          id: command.id,
+          error: error instanceof Error ? error.message : String(error),
+        } satisfies CoreTestReply),
+    )
+})
 process.once('SIGTERM', () => {
   void (async () => {
     await effects?.close()
+    ;(await memoryRefresh)?.close()
     await server.close()
   })().then(
     () => process.exit(0),
