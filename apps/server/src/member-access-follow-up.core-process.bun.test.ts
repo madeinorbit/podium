@@ -113,7 +113,7 @@ test.each(
           return (await cluster.session(1, {
             op: 'create',
             machineId: daemon.machineId,
-            agentKind: 'claude-code',
+            agentKind: 'shell',
             ownerUserId: member.memberId,
             credentialId: null,
           })) as { sessionId: string }
@@ -134,9 +134,9 @@ test.each(
     link.send({
       type: 'bind',
       sessionId,
-      cmd: 'claude',
+      cmd: 'bash',
       cwd: '/proj',
-      agentKind: 'claude-code',
+      agentKind: 'shell',
       geometry: { cols: 80, rows: 24 },
     } as DaemonMessage)
     await until('member session live', async () => {
