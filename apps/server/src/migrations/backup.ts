@@ -33,6 +33,7 @@ import {
   SeedIdentityError,
   usableBackupSeed,
 } from './backup-seed'
+import { SNAPSHOT_SIDECARS } from './snapshot-catalogue'
 
 const log = createLogger('server:migrations')
 
@@ -135,8 +136,18 @@ export function backupSpaceShortfall(space: BackupSpace): string | undefined {
 }
 
 /**
- * Copies the on-disk database (plus -wal/-shm sidecars when present) to a
- * timestamped sibling, then prunes old usable snapshots.
+ * Copies the on-disk database (plus its -wal when present) to a timestamped
+ * sibling, then prunes old usable snapshots.
+ *
+ * NEVER THE LIVE `-shm` (POD-7839). `-shm` is SQLite's derived shared-memory
+ * index, not snapshot content ({@link SNAPSHOT_SIDECARS}), and opening it here
+ * is what crashed the first 0.4.0 start with SIGBUS. POSIX advisory locks belong
+ * to the process, and closing ANY descriptor of a file releases all of them, so
+ * the copy's close silently dropped the lock SQLite holds on `-shm` while this
+ * process keeps it mapped. The next process to open the database (the parent's
+ * migration receipt read, the daemon's ledger check, a CLI) then saw no holder,
+ * truncated `-shm` as the first opener does, and this process's next touch of
+ * the mapping faulted past the end of the file.
  *
  * Safety: called while this process owns the live connection, after
  * `PRAGMA wal_checkpoint(TRUNCATE)` folded the WAL into the main file. The main
@@ -179,7 +190,7 @@ export function backupDatabase(
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const backupPath = `${dbPath}.backup-v${label}-${stamp}`
   const partialPath = `${backupPath}.partial-${randomUUID()}`
-  const suffixes = ['', '-wal', '-shm'].filter(
+  const suffixes = ['', ...SNAPSHOT_SIDECARS].filter(
     (suffix) => suffix === '' || existsSync(`${dbPath}${suffix}`),
   )
   try {

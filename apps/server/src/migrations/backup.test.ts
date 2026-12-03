@@ -9,6 +9,7 @@ import {
   existsSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   statSync,
@@ -152,6 +153,58 @@ describe('backupDatabase preflight', () => {
   it('returns undefined when the database file does not exist', () => {
     const { db, dir } = tmpDb()
     expect(backupDatabase(db, join(dir, 'missing.sqlite'), 'x', PLENTY)).toBeUndefined()
+    db.close()
+  })
+})
+
+/**
+ * POD-7839. The first 0.4.0 start died with SIGBUS twice: the boot backup copied the
+ * live `-shm` with plain fs, and closing that descriptor released every POSIX lock
+ * this process held on the file, including SQLite's DMS lock. The next process to
+ * open the database then truncated `-shm` as a first opener, under this process's
+ * mapping. The backup must leave the live `-shm` alone, and with it SQLite's lock.
+ */
+describe('backupDatabase keeps the live database locked', () => {
+  /** This process's POSIX locks on `path` as `start-end` ranges, read from the kernel. */
+  function heldLocks(path: string): string[] {
+    const inode = statSync(path).ino
+    return readFileSync('/proc/locks', 'utf8')
+      .split('\n')
+      .map((line) => line.trim().split(/\s+/))
+      .filter((f) => f[1] === 'POSIX' && f[4] === String(process.pid))
+      .filter((f) => f[5]?.endsWith(`:${inode}`))
+      .map((f) => `${f[6]}-${f[7]}`)
+  }
+
+  function walDb(): { db: SqlDatabase; dbPath: string } {
+    const fixture = tmpDb()
+    fixture.db.exec(`PRAGMA journal_mode = WAL;
+      WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<200)
+      INSERT INTO t SELECT 'row-' || i FROM n;`)
+    return fixture
+  }
+
+  it('never opens the live -shm and publishes no -shm beside the backup', () => {
+    const { db, dbPath } = walDb()
+    expect(existsSync(`${dbPath}-shm`)).toBe(true)
+
+    const backupPath = backupDatabase(db, dbPath, 'shm', PLENTY) as string
+
+    const sources = vi.mocked(copyFileSync).mock.calls.map(([from]) => String(from))
+    expect(sources).not.toContain(`${dbPath}-shm`)
+    expect(existsSync(`${backupPath}-shm`)).toBe(false)
+    db.close()
+  })
+
+  it.runIf(process.platform === 'linux')("still holds SQLite's -shm lock after the backup", () => {
+    const { db, dbPath } = walDb()
+    // SQLite's DMS byte: held shared by every process with the wal-index open.
+    const dms = '128-128'
+    expect(heldLocks(`${dbPath}-shm`)).toContain(dms)
+
+    backupDatabase(db, dbPath, 'locks', PLENTY)
+
+    expect(heldLocks(`${dbPath}-shm`)).toContain(dms)
     db.close()
   })
 })
