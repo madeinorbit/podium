@@ -1,8 +1,12 @@
 import { handleCredentialExport, handleCredentialInstall } from '@podium/harness/inventory'
 import { createLogger } from '@podium/logger'
-import type { DesktopHomeResultMessage, DesktopResultMessage } from '@podium/protocol'
+import {
+  type DesktopHomeResultMessage,
+  type DesktopResultMessage,
+  HomeHarness,
+} from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
-import { resolveManagementCredentialHome } from '../harness-management.js'
+import { resolveManagementAccount, resolveManagementCredentialHome } from '../harness-management.js'
 import { conversationHandlers } from '../homes/conversation'
 import { installHandlers } from '../installs/control'
 import { contextReadHandlers } from '../runtime/context-reads'
@@ -59,6 +63,14 @@ function credentialPorts(ctx: DaemonContext) {
       }
     },
     reportInventory: () => reportInventory(ctx, { rebuild: true }),
+    // A login shared from another machine lands where this machine's own
+    // login lives: the Podium home when only Podium's install runs the
+    // harness, which is where its sessions read it (POD-7815).
+    ownLoginDir: async (harness: string) => {
+      const parsed = HomeHarness.safeParse(harness)
+      if (!parsed.success) return undefined
+      return (await resolveManagementAccount(ctx))?.ownLoginHomes?.[parsed.data]
+    },
   }
 }
 

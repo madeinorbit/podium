@@ -1,5 +1,13 @@
 import { createHash } from 'node:crypto'
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -419,6 +427,47 @@ describe('credential handlers', () => {
     })
     expect(installed.installed).toEqual(['codex'])
     expect(reportInventory).toHaveBeenCalledOnce()
+  })
+
+  // POD-7815: on a machine where only Podium's install runs Codex, the
+  // machine's own login is the Podium home's, and a session on no credential
+  // runs with CODEX_HOME there. A shared login written to ~/.codex left that
+  // session signed out.
+  it('copies the login where the machine’s own login lives, the Podium home', async () => {
+    const sourceHome = join(source, 'podium-home')
+    const targetHome = join(target, 'podium-home')
+    mkdirSync(sourceHome, { recursive: true })
+    writeFileSync(join(sourceHome, 'auth.json'), codexAuth(200, 'donor', 'donor-refresh'))
+    // The person's folder on the donor holds another login: not the one shared.
+    mkdirSync(join(source, '.codex'), { recursive: true })
+    writeFileSync(join(source, '.codex', 'auth.json'), codexAuth(300, 'person', 'person-refresh'))
+    const ownLoginDir = (dir: string) => async (harness: string) =>
+      harness === 'codex' ? dir : undefined
+    const sent = await handleCredentialExport(
+      {
+        homeDir: source,
+        snapshotRuntime: async () => undefined,
+        reportInventory: () => {},
+        ownLoginDir: ownLoginDir(sourceHome),
+      },
+      { requestId: 'export', kinds: ['codex'], propagation: true },
+    )
+    expect(sent.bundles).toHaveLength(1)
+
+    const installed = await handleCredentialInstall(
+      {
+        homeDir: target,
+        snapshotRuntime: async () => undefined,
+        reportInventory: () => {},
+        ownLoginDir: ownLoginDir(targetHome),
+      },
+      { requestId: 'install', bundles: sent.bundles, propagation: true },
+    )
+    expect(installed.installed).toEqual(['codex'])
+    const path = join(targetHome, 'auth.json')
+    expect(readFileSync(path, 'utf8')).toContain('donor-refresh')
+    expect(lstatSync(path).mode & 0o777).toBe(0o600)
+    expect(existsSync(join(target, '.codex', 'auth.json'))).toBe(false)
   })
 })
 
