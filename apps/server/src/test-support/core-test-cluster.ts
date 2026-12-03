@@ -126,6 +126,8 @@ export type CoreSessionOp =
   | { op: 'reconcile'; sessionId: string }
   /** The session's newest `session.run` command as the Core's database holds it, or null. */
   | { op: 'newestRun'; sessionId: string }
+  /** Ask this Core for a restart of a live session (POD-7759): the resume answer. */
+  | { op: 'restart'; sessionId: string; fromAccount?: string }
   /** The session's message ledger rows and queued rows, for a test's diagnostics. */
   | { op: 'messages'; sessionId: string }
   /**

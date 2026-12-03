@@ -23,6 +23,14 @@
  * instructions of a new session; its failure before the daemon held the session ends the row as a
  * failed start, as a `start-failed` report does.
  *
+ * A RESTART (POD-7759 part C) is the same command for a `live` session, asked for by the
+ * credential switch and by credential health (a renewal, a plan token's replacement): the wish
+ * says `replace`, and for a switch carries the move. Its hand-over writes the row `starting` with
+ * the former status `live`; the daemon stops the old process and starts the new one on the
+ * credential the row names. Its end: `in-turn` puts the row back `live` and asks again at the
+ * turn's end; a failure after the old process stopped parks the row `hibernated`; one before
+ * puts it back `live`. What follows (a hand-off for a switch) is {@link SessionRunReactions.restartEnded}.
+ *
  * Nothing here holds a timer or keeps a run in memory: the command row is the state.
  */
 import { randomUUID } from 'node:crypto'
@@ -42,8 +50,10 @@ import {
   isMachineCommandEnded,
   jsonByteLength,
   MACHINE_COMMAND_JSON_MAX_BYTES,
+  SESSION_RUN_IN_TURN,
   SessionRunCommandBody,
   SessionRunCommandResult,
+  type SessionRunMove,
   type SessionRunOrigin,
   type SessionRunSetup,
   type SessionRunWish,
@@ -115,11 +125,12 @@ export interface RunRequest {
    */
   readonly whenNotParked?: 'nothing' | 'run'
   /**
-   * The park command this run follows (a restart: park, then run). A run cancels every park of
-   * its session that has not ended, except this one; the daemon runs the two in order in the
-   * session's partition, so the start comes after the old process ended.
+   * A RESTART (POD-7759): the session is `live`; the daemon stops its process and starts it again
+   * on the credential its row names. Joins only an open restart, never another run.
    */
-  readonly afterPark?: string
+  readonly replace?: true
+  /** A restart for a credential switch: the conversation's move (it must be placed). */
+  readonly move?: SessionRunMove
 }
 
 export interface SessionRunPorts {
@@ -173,10 +184,35 @@ export interface SessionRunReactions {
    * the function a `start-failed` report uses, which also settles a queued first prompt.
    */
   startFailed(sessionId: SessionId, reason: string): Promise<void>
+  /**
+   * A RESTART ENDED (POD-7759), after the row was written: the credential switch's follow-up
+   * (`CredentialSwitcher.restartEnded`): ask again at the turn's end, hand off, or log.
+   */
+  restartEnded(ended: RestartEnd): Promise<void>
+}
+
+/** How a restart ended, as its end handler read it (POD-7759). */
+export interface RestartEnd {
+  readonly sessionId: SessionId
+  readonly command: MachineCommandView
+  readonly move: SessionRunMove | undefined
+  readonly result: SessionRunCommandResult
+  /** The daemon found a turn running and touched nothing. */
+  readonly inTurn: boolean
+  /** The old process was stopped (or none ran). */
+  readonly oldStopped: boolean
+  /** Why it failed, for a person; `undefined` when it succeeded. */
+  readonly failure: string | undefined
 }
 
 const parked = (status: Session['status']): boolean =>
   status === 'hibernated' || status === 'exited'
+
+/** Whether a stored run body is a restart's (POD-7759). */
+const isRestart = (body: unknown): boolean => {
+  const parsed = SessionRunCommandBody.safeParse(body)
+  return parsed.success && parsed.data.wish.replace === true
+}
 
 /** Why a run failed, for a person. */
 export function runFailureText(command: Pick<MachineCommandView, 'state' | 'reason'>): string {
@@ -258,7 +294,15 @@ export class SessionRun {
     if (session.archived) return { ok: false, reason: 'session is archived' }
     const explicitWake =
       input.model !== undefined || input.effort !== undefined || input.forceUnknownModel === true
-    if (!parked(session.status)) {
+    const restart = input.replace === true
+    if (restart) {
+      // A RESTART is of a running process; a parked session's next start already uses its row.
+      if (session.status !== 'live')
+        return { ok: false, reason: `the session is ${session.status}` }
+      if (session.agentKind !== 'shell' && !session.resume && !session.neverBound) {
+        return { ok: false, reason: 'no resume ref' }
+      }
+    } else if (!parked(session.status)) {
       if (explicitWake) return { ok: false, reason: EXPLICIT_WAKE_ON_LIVE }
       if (input.whenNotParked !== 'run') {
         // A stale banner may ask again for a session that is already starting or live:
@@ -271,7 +315,7 @@ export class SessionRun {
       // had one (POD-2392).
       return { ok: false, reason: 'no resume ref' }
     }
-    if (parked(session.status)) {
+    if (parked(session.status) || restart) {
       const resolved = await this.credentialFor(session)
       if (!resolved.ok) return { ok: false, reason: resolved.reason }
     }
@@ -291,6 +335,8 @@ export class SessionRun {
       ...(input.model !== undefined ? { model: input.model } : {}),
       ...(input.effort !== undefined ? { effort: input.effort } : {}),
       ...(input.forceUnknownModel ? { forceUnknownModel: true } : {}),
+      ...(restart ? { replace: true as const } : {}),
+      ...(restart && input.move ? { move: input.move } : {}),
     }
     const id =
       input.revision !== undefined
@@ -304,18 +350,18 @@ export class SessionRun {
         sessionPartition(session.sessionId),
         SESSION_RUN_KIND,
       )
-      // A WAKE CANCELS THE PARK (POD-7756), but not the one this run follows: a park still
-      // waiting on the server is never sent after the run is asked for.
-      await cancelOpenParks(
-        store,
-        { sessionId: session.sessionId, machineId: session.machineId },
-        input.afterPark ? { except: input.afterPark } : {},
-      )
+      // A WAKE CANCELS THE PARK (POD-7756): a park still waiting on the server is never sent
+      // after the run is asked for.
+      await cancelOpenParks(store, { sessionId: session.sessionId, machineId: session.machineId })
       // A WAKE CANCELS THE FREE of a closed issue's worktree it runs in (POD-7674), in the same
       // transaction: one still waiting on the server is never sent after the run is asked for,
       // and one the machine holds skips while this run has not ended there.
       await cancelWorktreeFrees(store, session.machineId, session.cwd)
-      if (open && open.id !== id) return { command: viewOfRow(open), created: false }
+      // A restart joins only an open restart: another open run (one only reporting the live
+      // process) runs first in the session's partition, and the restart after it.
+      if (open && open.id !== id && (!restart || isRestart(viewOfRow(open).body))) {
+        return { command: viewOfRow(open), created: false }
+      }
       return await createMachineCommand(store, {
         id,
         machineId: session.machineId,
@@ -418,7 +464,13 @@ export class SessionRun {
         throw new PrepareRefusal('access-ended')
       }
       if (wish.firstStart) return await this.prepareFirstStart(session, wish, wish.firstStart)
-      if (!parked(session.status)) {
+      if (wish.replace) {
+        // A restart is of a running process. A row parked or starting since it was asked for
+        // starts on the credential it names at its next start; nothing is stopped here.
+        if (session.status !== 'live') {
+          throw new PrepareRefusal(`the session is ${session.status}; nothing to restart`)
+        }
+      } else if (!parked(session.status)) {
         return {
           sessionId,
           wish,
@@ -448,10 +500,11 @@ export class SessionRun {
         session.ownerUserId,
       )
       // THE WORK FOLDER: a handoff's adopted binding brings its own; an issue session's
-      // worktree is planned from stored data and made by the daemon.
+      // worktree is planned from stored data and made by the daemon. A restart's process runs in
+      // its folder now: it starts there again.
       let cwd = session.cwd
       let workFolder: SessionRunSetup['workFolder']
-      if (!wish.adoptedBinding) {
+      if (!wish.adoptedBinding && !wish.replace) {
         if (!this.issues) throw new Error('the session run has no issue workflow bound')
         const where = await this.ports.workspace.resumeWorkFolder(session, this.issues)
         if (!where.ok) throw new PrepareRefusal(where.reason)
@@ -459,9 +512,13 @@ export class SessionRun {
         workFolder = where.plan
       }
       // THE CONVERSATION WHERE THIS RESUME LOOKS (credential management §9): a session
-      // switched while it was stopped wakes in its new credential's home.
+      // switched while it was stopped wakes in its new credential's home. A restart moves it only
+      // for a switch (its move: the account it leaves, the provider to record); a renewal's
+      // conversation stays where it is.
       const conversation: SessionRunSetup['conversation'] =
-        session.resume && (HOME_HARNESSES as readonly string[]).includes(session.agentKind)
+        session.resume &&
+        (HOME_HARNESSES as readonly string[]).includes(session.agentKind) &&
+        (!wish.replace || wish.move)
           ? {
               sessionId,
               agentKind: session.agentKind,
@@ -469,6 +526,8 @@ export class SessionRun {
               toHomeId: credential.homeId ?? homeIdOfDelivery(undefined),
               ...(credential.delivery ? { toDelivery: credential.delivery } : {}),
               account: credential.credentialId ?? NO_CREDENTIAL,
+              ...(wish.move ? { fromAccount: wish.move.fromAccount } : {}),
+              ...(wish.move?.modelProvider ? { modelProvider: wish.move.modelProvider } : {}),
             }
           : undefined
       const observationLease = await this.ports.observerIdentity.fence(session)
@@ -487,7 +546,11 @@ export class SessionRun {
                 // redelivered command stays idempotent.
                 binding: {
                   ...(session.delegation ? { delegation: session.delegation } : {}),
-                  transitionId: `relaunch:${sessionId}:${observationLease?.observationGeneration ?? 0}`,
+                  // A restart's start is its command's own transition, so the daemon can tell
+                  // the new process from the old one after its own restart (POD-7759).
+                  transitionId: wish.replace
+                    ? `restart:${command.id}`
+                    : `relaunch:${sessionId}:${observationLease?.observationGeneration ?? 0}`,
                   machineAccess: 'allowed' as const,
                   principal: { kind: 'user' as const, userId: session.ownerUserId },
                   ...(session.issueId ? { issueId: session.issueId } : {}),
@@ -777,6 +840,10 @@ export class SessionRun {
         }
         return
       }
+      if (wish.replace) {
+        await this.settleRestart(session, setup, result)
+        return
+      }
       // A run that failed before the daemon held the session leaves the row as it was.
       const held = result.held === true
       if (
@@ -799,6 +866,23 @@ export class SessionRun {
     const reactions = this.reactions
     if (!reactions) return
     const failure = succeeded ? undefined : runFailureText(command)
+    if (wish.replace) {
+      // The switch's follow-up (a hand-off reads the machine and starts a session): its failure
+      // is logged and does not keep the rest of the settle from running.
+      await reactions
+        .restartEnded({
+          sessionId,
+          command,
+          move: wish.move,
+          result,
+          inTurn: command.state === 'failed' && command.reason === SESSION_RUN_IN_TURN,
+          oldStopped: result.oldStopped === true,
+          failure,
+        })
+        .catch((error: unknown) => {
+          log.warn('the follow-up of a restart failed', { sessionId, err: describeError(error) })
+        })
+    }
     await reactions.acknowledgeIfPending(sessionId, failure)
     if (wish.origin === 'queued-message') {
       if (failure !== undefined) await reactions.wakeUnavailable(sessionId, failure)
@@ -806,6 +890,27 @@ export class SessionRun {
     }
     this.ports.broadcastSessions()
     reactions.reconcile(sessionId)
+  }
+
+  /**
+   * THE ROW AFTER A RESTART THAT DID NOT SUCCEED (POD-7759), while it is still the hand-over's
+   * `starting` and no newer run is open. Nothing touched (`in-turn`, a refusal, a cancel before
+   * the stop): `live` again, the old process runs. The old process stopped and no new one held:
+   * `hibernated`, as the old park left it. A new process held: its own `sessionEnded` report ends
+   * the row.
+   */
+  private async settleRestart(
+    session: Session,
+    setup: SessionRunSetup | undefined,
+    result: SessionRunCommandResult,
+  ): Promise<void> {
+    if (setup?.priorStatus !== 'live' || session.status !== 'starting') return
+    if (result.held === true) return
+    if ((await this.openRun(session.sessionId)) !== undefined) return
+    const status = result.oldStopped === true ? 'hibernated' : 'live'
+    await this.ports.repository.write(this.ports.writer, session, (draft) => {
+      draft.status = status
+    })
   }
 
   /** The event a wake with a forced model leaves (`agent.model_forced`, as before). */

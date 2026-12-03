@@ -142,8 +142,11 @@ export interface CredentialSessionPort {
    */
   runningSessions(): RunningSession[]
   standing(sessionId: SessionId): Promise<SessionStanding>
-  /** Stop the harness and start it again with resume, under the same session. */
-  restartWithResume(sessionId: SessionId): Promise<{ ok: boolean; reason?: string }>
+  /**
+   * Stop the harness and start it again with resume, under the same session: one `session.run`
+   * restart command (POD-7759). `ok` once it is asked for; its end is the run's.
+   */
+  restartWithResume(sessionId: SessionId): Promise<RestartAnswer>
   stop(sessionId: SessionId): Promise<void>
   /**
    * Tell the people watching the session that it may no longer use its
@@ -426,6 +429,14 @@ const memberKey = (id: UserId): StopKey => `member:${id}`
 const isMemberKey = (key: StopKey): boolean => key.startsWith('member:')
 
 type StopMode = 'now' | 'at-turn-end'
+/** What asking for a restart came to (POD-7759). */
+export interface RestartAnswer {
+  readonly ok: boolean
+  readonly reason?: string
+  /** A credential switch whose restart was refused continued in this new session. */
+  readonly handoffSessionId?: SessionId
+}
+
 type PendingAction = { kind: 'restart' } | { kind: 'stop'; key: StopKey; mode: StopMode }
 
 /** How many sessions a member's leaving judges or stops at the same time (review F5). */
@@ -938,11 +949,13 @@ export class CredentialHealth {
    * stop already waiting wins. Used to hand a running Codex engine a new
    * ChatGPT plan token before the one it holds runs out (epic Task 15); the
    * same path `afterRenew` takes for every session on a renewed credential.
+   * Answers what the restart said when it was asked for now; nothing when it waits (for the
+   * turn's end, or behind a stop) or there was nothing to restart.
    */
-  async restartAtTurnBoundary(sessionId: SessionId): Promise<void> {
-    if (this.pending.get(sessionId)?.kind === 'stop') return
+  async restartAtTurnBoundary(sessionId: SessionId): Promise<RestartAnswer | undefined> {
+    if (this.pending.get(sessionId)?.kind === 'stop') return undefined
     this.pending.set(sessionId, { kind: 'restart' })
-    await this.actIfBetweenTurns(sessionId)
+    return await this.actIfBetweenTurns(sessionId)
   }
 
   /** Whether a restart or stop is waiting for this session's turn boundary. */
@@ -1088,21 +1101,24 @@ export class CredentialHealth {
     await this.actIfBetweenTurns(sessionId)
   }
 
-  private async actIfBetweenTurns(sessionId: SessionId): Promise<void> {
+  private async actIfBetweenTurns(sessionId: SessionId): Promise<RestartAnswer | undefined> {
     const standing = await this.sessions.standing(sessionId)
-    if (standing === 'in-turn') return
+    if (standing === 'in-turn') return undefined
     const action = this.pending.get(sessionId)
-    if (!action) return
+    if (!action) return undefined
     if (standing === 'not-running') {
       // Nothing holds the old secret; the next revival resolves afresh.
       this.pending.delete(sessionId)
       if (action.kind === 'stop') this.dropStop(sessionId, action.key)
-      return
+      return undefined
     }
-    await this.run(sessionId, action)
+    return await this.run(sessionId, action)
   }
 
-  private async run(sessionId: SessionId, action: PendingAction): Promise<void> {
+  private async run(
+    sessionId: SessionId,
+    action: PendingAction,
+  ): Promise<RestartAnswer | undefined> {
     this.pending.delete(sessionId)
     if (action.kind === 'stop') {
       try {
@@ -1126,23 +1142,27 @@ export class CredentialHealth {
           this.armCeiling(sessionId, action.key)
         }
       }
-      return
+      return undefined
     }
     try {
+      // ONE run command (POD-7759); a turn the daemon finds running ends it `in-turn`, and the
+      // run's end asks here again.
       const restarted = await this.sessions.restartWithResume(sessionId)
       if (!restarted.ok) {
-        // A turn began between the check and the stop: wait for its end.
+        // A turn began between the check and the ask: wait for its end.
         if ((await this.sessions.standing(sessionId)) === 'in-turn') {
           this.pending.set(sessionId, action)
-          return
+          return undefined
         }
         log.warn('session did not restart after its credential was renewed', {
           sessionId,
           reason: restarted.reason,
         })
       }
+      return restarted
     } catch (err) {
       log.warn('credential follow-up on a session failed', { err, sessionId, kind: action.kind })
+      return undefined
     }
   }
 

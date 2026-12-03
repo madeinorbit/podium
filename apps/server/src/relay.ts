@@ -280,14 +280,9 @@ import {
   SessionLifecycleController,
 } from './modules/sessions/lifecycle-controller'
 import type { SessionLiveKind, SessionLiveTopics } from './modules/sessions/live-topics'
-import { awaitParkEnded, openParkOf } from './modules/sessions/park-command'
 import { SessionReadToolkit } from './modules/sessions/read-toolkit'
 import { readSessionRefs } from './modules/sessions/refs'
-import {
-  registerSessionRunHandlers,
-  SESSION_RUN_KIND,
-  sessionPartition,
-} from './modules/sessions/run-command'
+import { registerSessionRunHandlers } from './modules/sessions/run-command'
 import type { Session } from './modules/sessions/session'
 import { registerSessionCompactEffect } from './modules/sessions/session-compact-effect'
 import { registerSessionConfigureEffect } from './modules/sessions/session-configure-effect'
@@ -2947,9 +2942,9 @@ export class SessionRegistry {
         }),
       },
     })
-    const credentialRestarts = new LifecyclePort<Pick<CredentialSwitcher, 'restartWithResume'>>(
-      'credential restart workflow',
-    )
+    const credentialRestarts = new LifecyclePort<
+      Pick<CredentialSwitcher, 'restartWithResume' | 'restartEnded'>
+    >('credential restart workflow')
     // THE FLAG ON A SESSION THAT IS BEING STOPPED (POD-7591, POD-7594): a
     // recovery interaction its watchers read. A headless session has no
     // terminal to recover in: its cut turn and its next turn's refusal say why.
@@ -3054,13 +3049,14 @@ export class SessionRegistry {
           return phase === 'working' || phase === 'compacting' ? 'in-turn' : 'between-turns'
         },
         // Stop the harness between turns and start it again under the same
-        // session with its conversation resumed; the revival resolves the
+        // session with its conversation resumed; the start material resolves the
         // credential afresh and so delivers the renewed secret. These are the
         // server's own session writes, which a renew or remove (plain commands)
         // set off: `asSystemWrite` is the sanctioned way out of that scope.
-        // ONE restart path, the switch's (§9, epic Task 11): park, then revive;
-        // for a switch the conversation is placed for its new home first. Each
-        // session write inside is the server's (`asSystemWrite`, below).
+        // ONE restart path, the switch's (§9, epic Task 11): one `session.run`
+        // command the daemon runs from stop to start (POD-7759); for a switch it
+        // carries the conversation's move. Each session write inside is the
+        // server's (`asSystemWrite`, below).
         restartWithResume: async (sessionId) =>
           await credentialRestarts.read().restartWithResume(sessionId),
         // The process ends and the row parks; the worktree stays as it is (a
@@ -3243,34 +3239,19 @@ export class SessionRegistry {
                 },
               ),
           ),
-        // TEMPORARY (POD-7756, accepted by POD-6951 as an interim): the restart starts the
-        // session again at once, and a start cancels a park that still waits, so the old process
-        // must be gone first or it keeps the old secret beside the new spawn. Only this port
-        // waits for its park. Remove the wait when POD-7759 (the credential switch as a run
-        // command, in the park's partition) lands.
-        // The park's id goes to the run after it (`afterPark`, POD-7680): the run leaves that park
-        // standing and the daemon runs it first, in the session's partition.
-        hibernate: async (sessionId) =>
+        // THE RESTART (POD-7759): one `session.run` command whose daemon stops the old process
+        // and starts the new one; nothing here parks it or waits for it.
+        restart: async (sessionId, move) =>
           await asSystemWrite(async () => {
-            const parked = await sessionsSvc.hibernateSession({ sessionId })
-            if (!parked.ok) return parked
-            const parkId = await openParkOf(this.store, sessionId)
-            const ended = await awaitParkEnded(this.store, sessionId)
-            return ended.ok && parkId ? { ...ended, parkId } : ended
-          }),
-        resurrect: async (sessionId, afterPark) =>
-          await asSystemWrite(async () => {
-            const revived = await issueSessionLifecycle.resurrectSession({
+            const asked = await issueSessionLifecycle.resurrectSession({
               sessionId,
-              ...(afterPark ? { afterPark } : {}),
+              replace: true,
+              ...(move ? { move } : {}),
             })
-            return revived.ok ? { ok: true } : { ok: false, reason: revived.reason }
+            return asked.ok && asked.requested
+              ? { ok: true }
+              : { ok: false, reason: asked.reason ?? 'the restart was not asked for' }
           }),
-        runOpen: async (sessionId) =>
-          (await this.store.machineCommands.openOfKindInPartition(
-            sessionPartition(sessionId),
-            SESSION_RUN_KIND,
-          )) !== undefined,
         interrupt: async (sessionId) =>
           await asSystemWrite(async () => await sessionsSvc.interruptTurn({ sessionId })),
         stop: async (sessionId) => {
@@ -3412,6 +3393,9 @@ export class SessionRegistry {
         )
       },
       startFailed: async (sessionId, reason) => await sessionsSvc.startFailed(sessionId, reason),
+      // A restart's end (POD-7759): the credential switch's follow-up, from the stored command.
+      restartEnded: async (ended) =>
+        await asSystemWrite(async () => await credentialRestarts.read().restartEnded(ended)),
       // The agent that wrote a `running` wish narrows its writer's `use` (ADR 12 D5).
       delegationAllows: async (sessionId, machineId) => {
         const lifecycle = (await sessionsSvc.desiredStateOf(sessionId))?.lifecycle

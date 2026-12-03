@@ -860,26 +860,7 @@ describe('a newer wish', () => {
   })
 })
 
-describe('a restart: park, then run (POD-7756 afterPark)', () => {
-  it('leaves the park it follows standing, and the run comes after it in the session’s partition', async () => {
-    const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
-    const id = await parkedSession(o)
-    const [parkId, ...others] = await openParkCommands(o.store, id, o.machineId)
-    expect(parkId).toBeDefined()
-    expect(others).toEqual([])
-    const answer = await o.reg.modules.issueSessionLifecycle.resurrectSession({
-      sessionId: id,
-      afterPark: parkId,
-    })
-    expect(answer).toMatchObject({ ok: true, requested: true })
-    const park = await getMachineCommand(o.store, parkId!)
-    const run = await getMachineCommand(o.store, answer.commandId!)
-    // Not cancelled: the daemon ends the old process first, then runs the start.
-    expect(park?.state).toBe('waiting')
-    expect(run?.partition).toBe(park?.partition)
-    expect(run!.seq).toBeGreaterThan(park!.seq)
-  })
-
+describe('a wake cancels a park (POD-7756)', () => {
   it('a wake that follows no park cancels a park still waiting', async () => {
     const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
     const id = await parkedSession(o)
@@ -888,6 +869,106 @@ describe('a restart: park, then run (POD-7756 afterPark)', () => {
     expect(answer).toMatchObject({ ok: true, requested: true })
     expect((await getMachineCommand(o.store, parkId!))?.state).toBe('cancelled')
     expect(await openParkCommands(o.store, id, o.machineId)).toEqual([])
+  })
+})
+
+describe('a restart is one session.run command (POD-7759)', () => {
+  async function liveSession(o: Oracle, cwd = '/p'): Promise<SessionId> {
+    const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd })
+    await o.reg.gateway.routeDaemonFrame(o.machineId, {
+      type: 'bind',
+      sessionId,
+      cmd: 'claude',
+      cwd,
+      agentKind: 'claude-code',
+      geometry: { cols: 80, rows: 24 },
+    })
+    await endFirstStart(o.reg, o.machineId, o.daemon, sessionId)
+    await o.reg.gateway.routeDaemonFrame(o.machineId, {
+      type: 'sessionResumeRef',
+      sessionId,
+      resume: RESUME,
+      confidence: 'exact',
+    })
+    o.daemon.length = 0
+    return sessionId
+  }
+
+  it('is asked for a live session and handed over with the former status live; its start is its own transition', async () => {
+    const o = await makeOracle({ runSessionRuns: false })
+    const id = await liveSession(o)
+    const answer = await o.reg.modules.issueSessionLifecycle.resurrectSession({
+      sessionId: id,
+      replace: true,
+    })
+    expect(answer).toMatchObject({ ok: true, requested: true })
+    const command = await nextRunCommand(o.daemon, id)
+    const body = command.body as SessionRunCommandBody
+    expect(body.wish).toMatchObject({ replace: true })
+    expect(body.setup?.priorStatus).toBe('live')
+    expect(body.setup?.workFolder).toBeUndefined()
+    expect(body.setup?.spawn.binding?.transitionId).toBe(`restart:${command.id}`)
+    expect(await statusOf(o, id)).toBe('starting')
+    expect(oldWakeFrames(o.daemon)).toEqual([])
+    expect(o.daemon.filter((frame) => frame.type === 'kill')).toEqual([])
+  })
+
+  it('in-turn puts the row back live; a failure after the stop parks it hibernated', async () => {
+    const o = await makeOracle({ runSessionRuns: false })
+    const id = await liveSession(o)
+    const report = async (state: 'failed', reason: string, result: object) => {
+      await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: id, replace: true })
+      const command = await nextRunCommand(o.daemon, id, {
+        after: runCommandsSent(o.daemon, id).length,
+      })
+      await reportToServer(o.reg, o.machineId, 'machineCommandResult', {
+        epoch: command.epoch,
+        id: command.id,
+        state,
+        reason,
+        result,
+      } as never)
+      await waitFor(
+        async () => (await getMachineCommand(o.store, command.id))?.state === state,
+        'the restart to end',
+      )
+    }
+    await report('failed', 'in-turn', { step: 'stop', oldStopped: false })
+    await waitFor(async () => (await statusOf(o, id)) === 'live', 'the row to be live again')
+    await report('failed', 'the old process did not confirm its end', {
+      step: 'stop',
+      oldStopped: true,
+    })
+    await waitFor(async () => (await statusOf(o, id)) === 'hibernated', 'the row to park')
+  })
+
+  it('a resume of a parked session is no restart: replace is refused for a row that is not live', async () => {
+    const o = await makeOracle({ runSessionRuns: false })
+    const id = await parkedSession(o)
+    expect(
+      await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: id, replace: true }),
+    ).toMatchObject({ ok: false, reason: 'the session is hibernated' })
+    expect(await o.reg.modules.sessions.sessionRun.openRun(id)).toBeUndefined()
+  })
+
+  it('16: a wish to park while a restart runs: the restart finishes, then the session is parked', async () => {
+    const o = await makeOracle()
+    const id = await liveSession(o)
+    await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: id, replace: true })
+    await runStarted(o.reg, id)
+    expect(o.daemon.filter((frame) => frame.type === 'spawn')).toHaveLength(1)
+    await wish(o, id, 'hibernated', 'restart-park')
+    await bind(o, id)
+    await waitFor(async () => {
+      const state = await o.reg.modules.sessions.desiredStateOf(id)
+      return (
+        state?.status === 'hibernated' &&
+        state.lifecycle.observedRevision === state.lifecycle.revision
+      )
+    }, 'the session to be parked after its restart')
+    const run = await o.reg.modules.sessions.sessionRun.newestRun(id)
+    expect(run?.state).toBe('succeeded')
+    expect(o.daemon.filter((frame) => frame.type === 'spawn')).toHaveLength(1)
   })
 })
 

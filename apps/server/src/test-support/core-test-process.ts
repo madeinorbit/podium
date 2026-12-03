@@ -305,6 +305,13 @@ process.on('message', (command: CoreTestCommand) => {
           )) ?? null
         )
       }
+      if (command.op === 'restart') {
+        return await server.registry.modules.issueSessionLifecycle.resurrectSession({
+          sessionId: asSessionId(command.sessionId),
+          replace: true,
+          ...(command.fromAccount ? { move: { fromAccount: command.fromAccount } } : {}),
+        })
+      }
       if (command.op === 'reconcile') {
         return await server.registry.modules.sessionLifecycleController.reconcile(
           command.sessionId as SessionId,

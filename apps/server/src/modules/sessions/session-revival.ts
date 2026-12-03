@@ -39,7 +39,7 @@ import { randomUUID } from 'node:crypto'
 import type { IssueId, MachineId, ResumeRef, SessionId, UserId } from '@podium/model'
 import { type AgentKind, asSessionId } from '@podium/model'
 import type { SessionBindingAdoptLaunchInstruction } from '@podium/protocol'
-import type { ControlMessage, SessionRunOrigin } from '@podium/protocol/daemon'
+import type { ControlMessage, SessionRunMove, SessionRunOrigin } from '@podium/protocol/daemon'
 import { TRPCError } from '@trpc/server'
 import type { AutoContinueController } from '../../auto-continue'
 import { type ResolvedLaunchSelection, resolveLaunchSelection } from '../../model-validation'
@@ -430,7 +430,9 @@ export class SessionRevival {
       revision?: number
       onBehalfOf?: UserId
       whenNotParked?: 'nothing' | 'run'
-      afterPark?: string
+      /** A restart of a live session (POD-7759), and a switch's move of its conversation. */
+      replace?: true
+      move?: SessionRunMove
     },
     _issues?: SessionIssueWorkflowPort,
   ): Promise<ResurrectionResult> {
@@ -445,7 +447,8 @@ export class SessionRevival {
         ...(input.forceUnknownModel ? { forceUnknownModel: true } : {}),
         ...(input.onBehalfOf ? { onBehalfOf: input.onBehalfOf } : {}),
         ...(input.whenNotParked ? { whenNotParked: input.whenNotParked } : {}),
-        ...(input.afterPark ? { afterPark: input.afterPark } : {}),
+        ...(input.replace ? { replace: true as const } : {}),
+        ...(input.move ? { move: input.move } : {}),
       })
     // A parked session is out of memory: restore it from its row for the request (POD-6160).
     if (!this.ports.withSession) return await request()

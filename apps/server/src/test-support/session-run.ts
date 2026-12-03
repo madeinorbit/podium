@@ -377,6 +377,37 @@ export async function runEnded(
   }
 }
 
+/**
+ * HOW THE FIXTURE DAEMON RUNS A RESTART (POD-7759), per registry. A restart's stop is the
+ * daemon's own (no frame reaches the server for it); the test says whether a turn runs and how
+ * a switch's conversation placement ends. Defaults: no turn, placed.
+ */
+export interface RestartScript {
+  /** This daemon's agent state says a turn runs: the restart ends `in-turn`, touching nothing. */
+  inTurn?(sessionId: string): boolean | Promise<boolean>
+  /** The placement of a switch's conversation; `ok: false` ends the restart. */
+  place?(plan: NonNullable<NonNullable<SessionRunCommandBody['setup']>['conversation']>): {
+    ok: boolean
+    error?: string
+  }
+  /** Stops the fixture made, in order (the old process's end). */
+  readonly stops?: string[]
+  /** Placements the fixture made, in order. */
+  readonly placements?: NonNullable<NonNullable<SessionRunCommandBody['setup']>['conversation']>[]
+}
+
+const restartScripts = new WeakMap<SessionRegistry, RestartScript>()
+
+/** Script the fixture daemon's restarts on `registry`; returns the script it records into. */
+export function scriptRestarts(
+  registry: SessionRegistry,
+  script: Omit<RestartScript, 'stops' | 'placements'> = {},
+): Required<Pick<RestartScript, 'stops' | 'placements'>> & RestartScript {
+  const full = { ...script, stops: [] as string[], placements: [] as never[] }
+  restartScripts.set(registry, full)
+  return full
+}
+
 type SessionEndFrame = { type: 'bind' | 'agentExit' | 'spawnError'; sessionId: string }
 type FrameWatcher = (frame: SessionEndFrame) => Promise<void> | void
 
@@ -468,6 +499,35 @@ export function runningSessionRuns(
       : undefined
     const cwd = workFolder?.path ?? setup.spawn.cwd
     const base: SessionRunCommandResult = workFolder ? { workFolder } : {}
+    // A RESTART (POD-7759): the turn check, then the stop of the old process (the daemon's own:
+    // nothing is sent to the server), then a switch's placement, which must succeed.
+    if (body.wish.replace) {
+      const script = restartScripts.get(registry) ?? {}
+      if (await script.inTurn?.(body.sessionId)) {
+        await report(command, 'failed', { step: 'stop', oldStopped: false }, 'in-turn')
+        return
+      }
+      if (cancelled.has(command.id)) {
+        await report(command, 'cancelled', {}, 'cancelled before the stop step')
+        return
+      }
+      script.stops?.push(body.sessionId)
+      base.oldStopped = true
+      if (setup.conversation) {
+        script.placements?.push(setup.conversation)
+        const placed = script.place?.(setup.conversation) ?? { ok: true }
+        if (!placed.ok && body.wish.move) {
+          const error = placed.error ?? 'not placed'
+          await report(
+            command,
+            'failed',
+            { ...base, step: 'conversation', conversation: { error } },
+            `its conversation could not be placed: ${error}`,
+          )
+          return
+        }
+      }
+    }
     progress.set(command.id, 'start material asked for')
     const requestId = `fixture-material-${++next}`
     const answered = new Promise<SessionStartMaterialMessage>((resolve) =>
@@ -482,7 +542,8 @@ export function runningSessionRuns(
     })
     const material = await answered
     progress.set(command.id, 'start material answered')
-    if (cancelled.has(command.id)) {
+    // A restart's old process is gone: a cancel no longer stops its start.
+    if (cancelled.has(command.id) && !body.wish.replace) {
       await report(command, 'cancelled', {}, 'cancelled before the start step')
       return
     }

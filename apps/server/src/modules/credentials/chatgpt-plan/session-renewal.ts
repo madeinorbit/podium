@@ -37,7 +37,7 @@ export interface PlanSessionRenewalDeps {
   /** Run `fn` at epoch ms `at` (now or soon when `at` has passed); returns a cancel. */
   setTimer(at: number, fn: () => void): () => void
   /** Credential health's restart with resume at the session's next turn boundary. */
-  restartAtTurnBoundary(sessionId: SessionId): Promise<void>
+  restartAtTurnBoundary(sessionId: SessionId): Promise<unknown>
   /** Where a failed restart request is reported. */
   onError?(err: unknown, sessionId: SessionId): void
 }

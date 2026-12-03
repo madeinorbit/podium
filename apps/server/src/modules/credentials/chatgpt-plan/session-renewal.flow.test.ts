@@ -81,7 +81,7 @@ async function world() {
   const providerLog: { session: SessionId; token: string; at: number; expired: boolean }[] = []
   const sessions = new Map<SessionId, SimSession>()
   const timers: { at: number; fn: () => void; live: boolean }[] = []
-  const restarts = new Set<Promise<void>>()
+  const restarts = new Set<Promise<unknown>>()
 
   const keeper = new ChatgptPlanKeeper({ store: s, fetch: openai.fetch, now: () => now })
   let health: CredentialHealth
