@@ -208,6 +208,7 @@ import {
   registerIssueWorkEffects,
 } from './modules/issues/work-effects'
 import { LayoutService } from './modules/layout/service'
+import { localRefreshOf } from './modules/local-refresh'
 import { LockCommandDispatcher } from './modules/lock/registry'
 import { LockService } from './modules/lock/service'
 import { FleetLogLevelDirector } from './modules/logs/fleet-director'
@@ -845,6 +846,8 @@ export class SessionRegistry {
   private readonly superagentDefaults: SuperagentDefaultSeeder
   /** Message delivery slow sweep (#237). */
   private readonly messageSweep: ReturnType<typeof setInterval> | undefined
+  /** Stops the delivery eligibility's local refresh (POD-7843). */
+  private offEligibilityRefresh: (() => void) | undefined
   /** Adds a person's delivered message to a Concertmaster's conversation (POD-7211). */
   private readonly concertmasterDelivered: DeliveredMessageWatch
   /** The credential expiry sweep (credential management §7). */
@@ -1349,20 +1352,15 @@ export class SessionRegistry {
        *
        * The durable event log, not the process log: a grant to this host's own
        * machine ends this process, and the answer to "what authorized that"
-       * must not depend on the log level somebody was running. `announce:
-       * false` keeps it out of the live activity feed — this is a forensic
-       * row, not an event anybody subscribed to.
+       * must not depend on the log level somebody was running.
        */
       recordGrant: async (record) => {
-        await this.store.events.appendEvent(
-          {
-            ts: new Date(record.at).toISOString(),
-            kind: GRANT_EVENT_KIND,
-            subject: record.machineId,
-            payload: record,
-          },
-          { announce: false },
-        )
+        await this.store.events.appendEvent({
+          ts: new Date(record.at).toISOString(),
+          kind: GRANT_EVENT_KIND,
+          subject: record.machineId,
+          payload: record,
+        })
       },
     })
     updates = updatesService
@@ -1660,7 +1658,6 @@ export class SessionRegistry {
 
     const funnel = new WriteFunnel({
       workspaceId: this.store.workspaceId,
-      bus: this.bus,
       // THE SAME Authority the Ledger facade wraps, not a second one (POD-305):
       // two over one store would each keep their own ordered broadcast queue.
       authority: ledger.authority,
@@ -3725,36 +3722,35 @@ export class SessionRegistry {
         }
       }
     }
-    // Event-complete delivery eligibility: every durable session
-    // or issue metadata transition lands here after commit. Session upserts cover
-    // bind/live, resume-ref, attachment/CWD and draft changes; issue upserts cover
-    // worktree/archive/target-resolution changes. The service coalesces by target.
-    this.bus.on('oplog.appended', async ({ changes }) => {
-      // ISSUE CHANGES GO IN ONE BATCH (POD-1597). Per change, the recompute walks
-      // every session and resolves each against every issue; the boot catch-up
-      // arrives here as ONE batch of every issue there is, so per-change cost
-      // squared the world and cost 573s of a 668s boot on the live database.
-      // The issue half of a mixed batch is therefore recomputed AFTER the session
-      // half rather than interleaved with it; both only queue targets into the
-      // scheduler's coalescing map, which is flushed once, after this handler.
-      const changedIssueIds: string[] = []
-      for (const change of changes) {
-        if (change.entity === 'session') {
-          await messagesSvc.onSessionEligibilityChanged(
-            // `EntityChangeSpec.id` is polymorphic by `entity` (an issue id for
-            // 'issue', a session id here), so the brand is recovered inside the
-            // discriminated branch — the same rule as MessageRow's `toId`.
-            asSessionId(change.id),
-            change.op === 'upsert' ? (change.value as SessionMeta) : undefined,
-          )
-        } else if (change.entity === 'issueProjection') {
-          // Own issue facts contain every change mail eligibility reads:
-          // worktree, archive, close and machine placement.
-          changedIssueIds.push(change.id)
+    // DELIVERY ELIGIBILITY FOLLOWS EVERY SAVED SESSION OR ISSUE CHANGE, WHICHEVER PROCESS
+    // SAVED IT (POD-7843, a local refresh): the feed reads which records changed after the
+    // workspace wake-up and this re-reads them. Session changes cover bind/live, resume-ref,
+    // attachment/CWD and draft changes; issue changes cover worktree/archive/close and machine
+    // placement. Both only queue targets into the scheduler's coalescing map.
+    //
+    // ISSUE CHANGES GO IN ONE BATCH (POD-1597): per issue, the recompute walks the issue's
+    // members, so they are handed over together, after the sessions of the same pass.
+    // When the feed lost track (`all`), the delivery sweep runs once: it re-checks every
+    // waiting message, which covers both kinds.
+    this.offEligibilityRefresh = localRefreshOf(this.store).on(
+      ['session', 'issueProjection'],
+      async (change) => {
+        if ('all' in change) {
+          if (change.kind === 'session') await messagesSvc.sweep()
+          return
         }
-      }
-      await messagesSvc.onIssuesEligibilityChanged(changedIssueIds)
-    })
+        if (change.kind === 'issueProjection') {
+          await messagesSvc.onIssuesEligibilityChanged(change.ids)
+          return
+        }
+        // One read for the pass's sessions; a session no longer there is read by the service.
+        const ids = change.ids.map(asSessionId)
+        const found = new Map(
+          (await sessionsSvc.sessionsById(ids)).map((session) => [session.sessionId, session]),
+        )
+        for (const id of ids) await messagesSvc.onSessionEligibilityChanged(id, found.get(id))
+      },
+    )
     // The routing before-state arrives with the change (POD-6160): what a
     // moved session resolved to before, and the worktree a moved issue left.
     this.bus.on('session.routingChanged', async ({ previous }) => {
@@ -6222,6 +6218,8 @@ export class SessionRegistry {
     this.quotaBackfill.dispose()
     this.concertmasterDelivered.dispose()
     clearInterval(this.messageSweep)
+    this.offEligibilityRefresh?.()
+    await localRefreshOf(this.store).settled()
     clearInterval(this.credentialExpirySweep)
     clearInterval(this.queuedInputSweep)
     clearInterval(this.pendingUploadSweep)

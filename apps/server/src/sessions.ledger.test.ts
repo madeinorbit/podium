@@ -15,6 +15,7 @@ import {
 import { CHANGE_LOG_OBSERVER, Ledger } from '@podium/sync'
 import { fixtureWriteScope, testLedgerWriter } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { localRefreshOf } from './modules/local-refresh'
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { authoritySnapshot } from './test-support/authority-snapshot'
@@ -389,16 +390,16 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     )
   })
 
-  it('(g) a reentrant ledger commit during oplog.appended cannot reorder the delta stream (#247)', async () => {
+  it('(g) a reentrant ledger commit during a local refresh cannot reorder the delta stream (#247)', async () => {
     const registry = await makeRegistry()
     const a = await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/w1' })
     const b = await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/w2' })
     await registry.modules.sessions.flushBroadcasts()
     const delta = await deltaClient(registry)
     const before = delta.inbox.length
-    // A bus consumer that commits AGAIN while handling 'oplog.appended' — its
-    // batch carries a LATER seq than the one being announced. Bus-before-pipe
-    // delivered [N+1, N] and the client's cursor jumped past N without healing.
+    // A local refresh listener that commits AGAIN while it is told of a session
+    // change: its batch carries a LATER seq than the one being told. Bus-before-pipe
+    // once delivered [N+1, N] and the client's cursor jumped past N without healing.
     let reentered = false
     let resolveInner!: () => void
     let rejectInner!: (error: unknown) => void
@@ -406,7 +407,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       resolveInner = resolve
       rejectInner = reject
     })
-    registry.bus.on('oplog.appended', () => {
+    const offRefresh = localRefreshOf(registry.sessionStore).on(['session'], () => {
       if (reentered) return
       reentered = true
       void registry.modules.sessions
@@ -432,6 +433,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       // Strict append (= seq) order, gap-free — the client gap rule's invariant.
       for (let i = 1; i < seqs.length; i++) expect(seqs[i]).toBe((seqs[i - 1] as number) + 1)
     })
+    offRefresh()
   })
 
   it('(i) enrollment and rename publish machine rows without recapturing sessions; revoke keeps the label', async () => {

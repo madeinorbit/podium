@@ -17,7 +17,6 @@ import type {
 import type {
   AgentObservation,
   MachineConditionPayload,
-  MetadataChange,
   SessionOpenUrlMessage,
   TopicPayload,
 } from '@podium/protocol'
@@ -212,8 +211,6 @@ export interface EventMap {
     previous: import('@podium/runtime').PodiumConfig
     next: import('@podium/runtime').PodiumConfig
   }
-  /** Durable metadata oplog rows were appended (post-record, pre/post-fanout). */
-  'oplog.appended': { changes: MetadataChange[] }
   /** The conversation index changed and was broadcast. */
   'conversations.changed': { conversations: ConversationSummaryWire[] }
   /** Durable refusal committed; sender notification is an asynchronous nudge. */

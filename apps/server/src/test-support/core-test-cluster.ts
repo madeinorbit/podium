@@ -128,6 +128,11 @@ export type CoreSessionOp =
   | { op: 'newestRun'; sessionId: string }
   /** The session's message ledger rows and queued rows, for a test's diagnostics. */
   | { op: 'messages'; sessionId: string }
+  /**
+   * The session ids this process's message delivery re-checked after a saved session change,
+   * since it started (POD-7843: the local refresh, whichever process saved it).
+   */
+  | { op: 'eligibilityChecked' }
 
 export type CoreTestCommand =
   | { type: 'setWakeUpsDropped'; id: number; dropped: boolean }

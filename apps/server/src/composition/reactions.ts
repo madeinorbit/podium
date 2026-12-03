@@ -34,7 +34,14 @@ export type ReactionReplay =
 export interface ReactionDefinition {
   id: string
   description: string
-  trigger: EventName | 'startup' | 'janitor.tick' | 'daemon.discovery' | 'mirror.bytes'
+  trigger:
+    | EventName
+    | 'startup'
+    | 'janitor.tick'
+    | 'daemon.discovery'
+    | 'mirror.bytes'
+    /** The workspace wake-up (`store/workspace-wake-up.ts`): the log tail follows it. */
+    | 'workspace.wakeUp'
   durability: 'in-memory' | 'durable'
   replay: ReactionReplay
   idempotency: {
@@ -199,7 +206,7 @@ export const REACTIONS = [
     failureOwner: 'issue derived-field maintainer',
     observability: {
       registry: true,
-      events: ['issue.sessionDerived', 'oplog.appended'],
+      events: ['issue.sessionDerived'],
       metrics: [],
     },
     principal: system(),
@@ -280,28 +287,6 @@ export const REACTIONS = [
     principal: system(),
     scopeInvariant:
       'Acts only on the existing session binding and never stamps or impersonates a human.',
-  },
-  {
-    id: 'messages.eligibility',
-    description: 'Re-evaluate durable queued deliveries after session or issue metadata commits.',
-    trigger: 'oplog.appended',
-    durability: 'durable',
-    replay: {
-      mode: 'startup-reconcile',
-      sourceOfTruth: 'messages outbox plus current session/issue rows',
-      reauthorizeAtApply: true,
-    },
-    idempotency: { key: 'message id + delivery attempt state', duplicatePolicy: 'deduplicate' },
-    ordering: 'Ledger sequence, then per-target message FIFO.',
-    retry: 'Delivery sweep retries; permanent refusal dead-letters to the sender.',
-    failureOwner: 'message delivery service',
-    observability: {
-      registry: true,
-      events: ['oplog.appended'],
-      metrics: ['message delivery attempts'],
-    },
-    principal: delegated(),
-    scopeInvariant: 'Apply-time authorization resolves the stored delegation reference live.',
   },
   {
     id: 'messages.turn-boundary-drain',
@@ -396,7 +381,7 @@ export const REACTIONS = [
   {
     id: 'publisher.ordered-fanout',
     description: 'Fan committed entity changes to scoped feed subscribers.',
-    trigger: 'oplog.appended',
+    trigger: 'workspace.wakeUp',
     durability: 'durable',
     replay: {
       mode: 'startup-reconcile',
@@ -407,7 +392,7 @@ export const REACTIONS = [
     ordering: 'Strict global ledger sequence with per-subscriber watermarks.',
     retry: 'Reconnect/bootstrap heals gaps; serving edge owns slow-consumer failure.',
     failureOwner: 'feed serving edge',
-    observability: { registry: true, events: ['oplog.appended'], metrics: ['feed cursor and lag'] },
+    observability: { registry: true, events: [], metrics: ['feed cursor and lag'] },
     principal: system(),
     scopeInvariant: 'Visibility is evaluated for each authenticated subscriber before delivery.',
   },

@@ -119,6 +119,16 @@ wakeUps.receive = (workspaceId, signal) => {
   else receive(workspaceId, signal)
 }
 let stopWatching: (() => void) | undefined
+// Which sessions message delivery re-checked (POD-7843). The relay's local refresh calls the
+// service's method at call time, so wrapping the instance's method records every call.
+const eligibilityChecked: string[] = []
+const messagesService = server.registry.modules.messages
+const onSessionEligibilityChanged =
+  messagesService.onSessionEligibilityChanged.bind(messagesService)
+messagesService.onSessionEligibilityChanged = async (sessionId, changed) => {
+  eligibilityChecked.push(sessionId)
+  await onSessionEligibilityChanged(sessionId, changed)
+}
 // Count the serving edge's subscriptions to the workspace's log wake-up (POD-7288): the log
 // tail is its only subscriber. The test's own watch below subscribes past this count.
 const subscribe = wakeUps.subscribe.bind(wakeUps)
@@ -250,6 +260,7 @@ process.on('message', (command: CoreTestCommand) => {
         return { sessionId }
       }
       if (command.op === 'reportCounters') return server.registry.machineReports.counters()
+      if (command.op === 'eligibilityChecked') return [...eligibilityChecked]
       if (command.op === 'effect') return (await store.effects.get(command.effectId)) ?? null
       if (command.op === 'setHibernation') {
         const owner = await store.users.earliestAdmin()

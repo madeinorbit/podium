@@ -1,8 +1,8 @@
-import { firstAdminMemberId, asMachineId, asIssueId, asSessionId, asUserId } from '@podium/model'
+import { asIssueId, asMachineId, asSessionId, asUserId, firstAdminMemberId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import { captureLogs } from '../test-support/capture-logs'
-import { EventBus } from './bus'
 import { openTestStore } from '../test-support/open-test-store'
+import { EventBus } from './bus'
 
 describe('EventBus', () => {
   it('delivers a typed payload to subscribers', () => {
@@ -80,7 +80,7 @@ describe('EventBus', () => {
 
   it('emitting with no listeners is a no-op', () => {
     const bus = new EventBus()
-    expect(() => bus.emit('oplog.appended', { changes: [] })).not.toThrow()
+    expect(() => bus.emit('machine.connected', { machineId: asMachineId('m1') })).not.toThrow()
   })
 
   it('removeAll() drops every subscription', () => {

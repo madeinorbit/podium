@@ -1,18 +1,21 @@
-/** Mail eligibility follows committed issue projections. Taking a worktree
- * makes a previously unattached session eligible for its issue's held mail,
- * without any session row changing to mask a missing issue trigger. */
+/** Mail eligibility follows committed issue projections through the local refresh
+ * (POD-7843). Taking a worktree makes a previously unattached session eligible for
+ * its issue's held mail, without any session row changing to mask a missing issue
+ * trigger. */
 
 import type { SessionId } from '@podium/model'
-import type { MetadataChange } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { type LocalRefreshChange, localRefreshOf } from './modules/local-refresh'
 import { SessionRegistry } from './relay'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { messageTestWriter, messageTestWriters } from './test-support/message-writer'
 
 const WORKTREE = '/repo/.worktrees/target'
 const registries: SessionRegistry[] = []
+const offs: Array<() => void> = []
 afterEach(async () => {
+  for (const off of offs.splice(0)) off()
   for (const reg of registries.splice(0)) await reg.dispose()
 })
 
@@ -24,7 +27,7 @@ const durableSends = (daemon: ControlMessage[], sessionId: SessionId): DurableSe
   )
 
 /** Observe the registry's committed issue changes and mail delivery. */
-async function heldIssueMail(dropped?: MetadataChange['entity']) {
+async function heldIssueMail() {
   const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
   registries.push(reg)
   const daemon: ControlMessage[] = []
@@ -58,18 +61,14 @@ async function heldIssueMail(dropped?: MetadataChange['entity']) {
   // Held: the issue has no member yet, so nothing went to the session.
   expect(durableSends(daemon, sessionId)).toEqual([])
 
-  // Subscribed BEFORE the cause. Every batch that carried this issue, as it
-  // reached the listeners, is recorded, so the negative test can tell "the
-  // batch arrived and was ignored" from "the batch has not arrived yet".
-  const seen: MetadataChange[][] = []
-  const emit = reg.bus.emit.bind(reg.bus)
-  vi.spyOn(reg.bus, 'emit').mockImplementation(((event: string, payload: unknown) => {
-    if (event !== 'oplog.appended') return emit(event as never, payload as never)
-    const { changes } = payload as { changes: MetadataChange[] }
-    const kept = changes.filter((change) => change.entity !== dropped)
-    if (changes.some((change) => change.id === issue.id)) seen.push(kept)
-    return emit('oplog.appended', { changes: kept })
-  }) as typeof reg.bus.emit)
+  // Subscribed BEFORE the cause. Every issue change the local refresh told this
+  // process of is recorded, so the test can tell "the change arrived" apart from
+  // "the change has not arrived yet".
+  const seen: LocalRefreshChange[] = []
+  const off = localRefreshOf(reg.sessionStore).on(['issueProjection'], (change) => {
+    seen.push(change)
+  })
+  offs.push(off)
   const examined: string[][] = []
   const recompute = reg.modules.messages.onIssuesEligibilityChanged.bind(reg.modules.messages)
   vi.spyOn(reg.modules.messages, 'onIssuesEligibilityChanged').mockImplementation(async (ids) => {
@@ -85,9 +84,12 @@ async function heldIssueMail(dropped?: MetadataChange['entity']) {
 
 describe('mail eligibility triggers on the normalized issue record (POD-4971)', () => {
   it('delivers held issue mail when only the normalized record is published', async () => {
-    const { reg, daemon, sessionId, sent, seen } = await heldIssueMail()
+    const { reg, daemon, sessionId, sent, seen, issue } = await heldIssueMail()
     await vi.waitFor(() =>
-      expect(seen.flat().map((change) => change.entity)).toContain('issueProjection'),
+      expect(seen).toContainEqual({
+        kind: 'issueProjection',
+        ids: expect.arrayContaining([issue.id]),
+      }),
     )
     await vi.waitFor(async () => {
       await reg.modules.messages.flushDeliveryTriggers()

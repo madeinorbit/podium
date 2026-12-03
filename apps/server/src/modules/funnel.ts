@@ -1,21 +1,13 @@
 import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
-import type { MetadataChange } from '@podium/protocol'
-import {
-  type AuthorityPort,
-  CHANGE_LOG_OBSERVER,
-  type FeedScopingGrade,
-  type ScopedChange,
-} from '@podium/sync'
+import type { AuthorityPort, FeedScopingGrade } from '@podium/sync'
 import { holdOperation } from '../store/executor/operation-scope'
-import type { EventBus } from './bus'
 
 const log = createLogger('server:funnel')
 
 export interface WriteFunnelDeps {
   /** The workspace whose writes this funnel commits. */
   workspaceId: WorkspaceId
-  bus: EventBus
   /**
    * THE SERVING EDGE (POD-1203) — the one tail entity truth leaves through.
    *
@@ -46,20 +38,7 @@ export interface FeedServingPort {
 }
 
 export class WriteFunnel {
-  constructor(private readonly deps: WriteFunnelDeps) {
-    // Ledger-appended changes fire the bus event every in-process change-log
-    // consumer subscribes to (#255/#256/#257).
-    //
-    // THE BUS IS THE SERVER'S OWN OBSERVER, NOT A CLIENT (POD-6285): it
-    // subscribes as the named system observer. It hears the writes of THIS
-    // process only, which is what its reactions are for: a reaction runs in the
-    // process whose write caused it, never once per process (POD-7288).
-    deps.authority.subscribe(CHANGE_LOG_OBSERVER, (delivery) => {
-      if (delivery.kind !== 'batch') return
-      const wire = delivery.changes.flatMap(toBusChange)
-      if (wire.length > 0) deps.bus.emit('oplog.appended', { changes: wire })
-    })
-  }
+  constructor(private readonly deps: WriteFunnelDeps) {}
 
   /**
    * Authorize → write ordering for the write-only call sites (issue mail,
@@ -116,24 +95,4 @@ export class WriteFunnel {
     holdOperation(completion)
     return completion
   }
-}
-
-/**
- * The kernel's sequenced change → the shape the in-process bus carries.
- *
- * NOT a wire mapping — `oplog.appended` is an internal event (message-delivery
- * eligibility reads it), and the wire's spelling of a change row now lives at the
- * edge. An `evict` produces NO bus row: it is a per-principal VISIBILITY move,
- * not a durable entity transition, and every consumer of this event asks "did
- * this entity change?". Feeding one through as a remove is the ADR 2 Am1 D14.5
- * error in a second place.
- */
-function toBusChange(change: ScopedChange): MetadataChange[] {
-  if (change.op === 'evict') return []
-  const base = { seq: change.seq, id: change.entityId, op: change.op }
-  return [
-    (change.op === 'upsert'
-      ? { ...base, entity: change.entity, value: change.value }
-      : { ...base, entity: change.entity }) as MetadataChange,
-  ]
 }
