@@ -298,3 +298,75 @@ describe('a durable end report', () => {
     expect(sent.filter((m) => m.type === 'machineReportsSaved')).toHaveLength(2)
   })
 })
+
+/**
+ * THE DAEMON'S OWN PARKS (POD-7681; design D10). The daemon decided and ended the process; the
+ * server applies the report: `parked` hibernates the row, `retired` removes it as a kill does.
+ * Neither sends the machine anything, and both drop the session's parking facts.
+ */
+describe('a parked or retired end report', () => {
+  /** What would end a process on the machine: a stop, a kill, or a lifecycle request. */
+  const ENDING: readonly string[] = ['stop', 'kill', 'runtimeLifecycleRequest']
+  const toMachine = (sent: ControlMessage[], from: number) =>
+    sent.slice(from).filter((m) => ENDING.includes(m.type))
+
+  it('parked: the row is hibernated once, nothing is sent, and the parking facts go', async () => {
+    const f = await server()
+    const { sent } = await connect(f)
+    const id = await bound(f, '/r/parked')
+    // The session's start wrote its parking facts (D2).
+    await expect.poll(async () => await f.store.parkingFacts.get(id)).toBeDefined()
+    const before = sent.length
+    const body = { sessionId: id, end: { kind: 'parked', because: 'count' } } as const
+    await reportToServer(f.reg, f.machine, 'sessionEnded', body)
+    await reportToServer(f.reg, f.machine, 'sessionEnded', body)
+    await f.reg.modules.sessions.flushActivity()
+    expect((await f.store.sessions.getSession(id))?.status).toBe('hibernated')
+    expect(await exits(f, id)).toBe(0)
+    expect(toMachine(sent, before)).toEqual([])
+    await expect.poll(async () => await f.store.parkingFacts.get(id)).toBeUndefined()
+  })
+
+  it('retired: the row is removed as a kill removes it, and no kill is sent', async () => {
+    const f = await server()
+    const { sent } = await connect(f)
+    const { sessionId: id } = await f.reg.modules.sessions.createSession({
+      agentKind: 'shell',
+      cwd: '/r/retired',
+    })
+    await f.reg.gateway.routeDaemonFrame(f.machine, {
+      type: 'bind',
+      sessionId: id,
+      cwd: '/r/retired',
+      cmd: 'bash',
+      agentKind: 'shell',
+      geometry: { cols: 100, rows: 30 },
+    } as never)
+    const before = sent.length
+    await reportToServer(f.reg, f.machine, 'sessionEnded', {
+      sessionId: id,
+      end: { kind: 'retired', because: 'shell-owner-gone' },
+    })
+    await f.reg.modules.sessions.flushActivity()
+    const listed = await f.reg.modules.sessions.listSessions(undefined, 'rpc')
+    expect(listed.some((s) => s.sessionId === id)).toBe(false)
+    expect(toMachine(sent, before)).toEqual([])
+    await expect.poll(async () => await f.store.parkingFacts.get(id)).toBeUndefined()
+  })
+
+  it('parked for a session that already ended changes nothing', async () => {
+    const f = await server()
+    await connect(f)
+    const id = await bound(f, '/r/ended')
+    await reportToServer(f.reg, f.machine, 'sessionEnded', {
+      sessionId: id,
+      end: { kind: 'exited', code: 0 },
+    })
+    await reportToServer(f.reg, f.machine, 'sessionEnded', {
+      sessionId: id,
+      end: { kind: 'parked', because: 'memory' },
+    })
+    await f.reg.modules.sessions.flushActivity()
+    expect((await f.store.sessions.getSession(id))?.status).toBe('exited')
+  })
+})

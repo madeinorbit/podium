@@ -84,6 +84,8 @@ function daemon(
     alive?: (id: SessionId) => boolean
     recover?: (d: Daemon, msg: ReattachControl) => Promise<void>
     reports?: (reports: ReportStore) => ReportStore
+    /** A park the previous daemon began, finished at start (POD-7681). */
+    finishParked?: (d: Daemon, sessionId: SessionId) => Promise<void>
   } = {},
 ): Daemon {
   const db = openDaemonDatabase({ dir, guard: heldGuard() })
@@ -138,6 +140,9 @@ function daemon(
       await recover(d, msg)
     },
     send,
+    ...(opts.finishParked
+      ? { finishParked: (id: SessionId) => opts.finishParked?.(d, id) ?? Promise.resolve() }
+      : {}),
   })
   return d
 }
@@ -523,5 +528,104 @@ describe('the labels alive here that belong to no held session', () => {
     ])
     expect(next.otherDurableLabels).toEqual([])
     expect(next.otherDurableLabels).not.toContain(label(gone))
+  })
+})
+
+/**
+ * A PARK THE DAEMON DECIDED (POD-7681; design D9). The row is marked `parking` with its end, the
+ * process is ended, and the row's removal and the `parked` or `retired` report land in one
+ * transaction. The exit frame of a process the daemon ended itself is not an `exited` end.
+ */
+describe('a park the daemon decided', () => {
+  it('marks the row parking, swallows the exit, and stores one parked report', () => {
+    const dir = tempDir()
+    threeRunning(dir)
+    const d = daemon(dir, { linked: true })
+    expect(d.held.beginParking(AGENT, { kind: 'parked', because: 'count' })).toBe(true)
+    expect(d.store.read(AGENT)).toMatchObject({
+      state: 'parking',
+      reason: 'parking: count',
+      parking: { kind: 'parked', because: 'count' },
+    })
+    emit(d, { type: 'agentExit', sessionId: AGENT, code: 0 })
+    expect(d.sent.filter((m) => m.type === 'agentExit')).toEqual([])
+    expect(d.store.read(AGENT)).toBeUndefined()
+    expect(endReports(d)).toEqual([
+      expect.objectContaining({ sessionId: AGENT, end: { kind: 'parked', because: 'count' } }),
+    ])
+  })
+
+  it('a park finished before the exit frame came does not report the exit as exited', () => {
+    const dir = tempDir()
+    threeRunning(dir)
+    const d = daemon(dir, { linked: true })
+    d.held.beginParking(SHELL, { kind: 'retired', because: 'shell-owner-gone' })
+    expect(d.held.finishParking(SHELL)).toBe(true)
+    emit(d, { type: 'agentExit', sessionId: SHELL, code: 143 })
+    expect(d.sent.filter((m) => m.type === 'agentExit')).toEqual([])
+    expect(endReports(d)).toEqual([
+      expect.objectContaining({
+        sessionId: SHELL,
+        end: { kind: 'retired', because: 'shell-owner-gone' },
+      }),
+    ])
+  })
+
+  it('a daemon killed between the mark and the end finishes the park at start, never recovers it', async () => {
+    const dir = tempDir()
+    threeRunning(dir)
+    daemon(dir).held.beginParking(AGENT, { kind: 'parked', because: 'memory' })
+    const finished: string[] = []
+    const d = daemon(dir, {
+      finishParked: async (daemon, sessionId) => {
+        finished.push(sessionId)
+        daemon.held.finishParking(sessionId)
+      },
+    })
+    await d.held.recoverAll()
+    expect(finished).toEqual([AGENT])
+    expect(d.recovered.map((msg) => msg.sessionId).sort()).toEqual([ENGINE, SHELL].sort())
+    expect(d.store.read(AGENT)).toBeUndefined()
+    expect(endReports(d)).toEqual([
+      expect.objectContaining({ sessionId: AGENT, end: { kind: 'parked', because: 'memory' } }),
+    ])
+  })
+
+  it('marks only a running row parking', () => {
+    const dir = tempDir()
+    const d = daemon(dir)
+    d.held.holdSpawn(spawn(AGENT))
+    expect(d.held.beginParking(AGENT, { kind: 'parked', because: 'count' })).toBe(false)
+    expect(d.store.read(AGENT)?.state).toBe('starting')
+    expect(d.held.finishParking(AGENT)).toBe(false)
+    expect(endReports(d)).toEqual([])
+  })
+
+  it('a new start of a session clears what a park left in memory', () => {
+    const dir = tempDir()
+    threeRunning(dir)
+    const d = daemon(dir, { linked: true })
+    d.held.beginParking(AGENT, { kind: 'parked', because: 'count' })
+    d.held.finishParking(AGENT)
+    // Woken again: the next exit is a real one.
+    d.held.holdSpawn(spawn(AGENT))
+    emit(d, bindFrame(AGENT))
+    emit(d, { type: 'agentExit', sessionId: AGENT, code: 1 })
+    expect(endReports(d).map((report) => report.end)).toEqual([
+      { kind: 'parked', because: 'count' },
+      { kind: 'exited', code: 1 },
+    ])
+  })
+})
+
+describe('what the hibernation keeps with a held row (POD-7681)', () => {
+  it('stores the login purpose at start and whether a person typed, across a restart', () => {
+    const dir = tempDir()
+    const d = daemon(dir)
+    d.held.holdSpawn(spawn(SHELL, { agentKind: 'shell', loginHarness: 'claude-code' }))
+    expect(d.store.read(SHELL)).toMatchObject({ purpose: 'login', everTyped: false })
+    d.held.markTyped(SHELL)
+    const after = daemon(dir)
+    expect(after.store.read(SHELL)).toMatchObject({ purpose: 'login', everTyped: true })
   })
 })
