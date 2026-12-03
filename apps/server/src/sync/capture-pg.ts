@@ -27,7 +27,9 @@
  * declarations the SQLite triggers come from: per (kind, source, operation) one branch
  * with the source's key columns, old and new, as a JSON array, the source's row filter,
  * and its changed flags: `old.c IS DISTINCT FROM new.c` for each column it watches and
- * each derived value it declares. A row filter or derived value in SQLite SQL has a
+ * each derived value it declares. An update branch of a source some reaction names columns
+ * on (POD-7844, `capture-columns.ts`) also writes `changed` from the same comparisons; a
+ * statement no such branch is part of renders as it always did. A row filter or derived value in SQLite SQL has a
  * Postgres form next to it (`RecordSource.pg`).
  *
  * THE SAME CAPTURED ROWS AS SQLITE (design 2.3 rule 11). A key is encoded with SQLite's
@@ -100,6 +102,7 @@ import { askingNeeded } from '../migrations/session-asks-user'
 import { type WriteGuardForm, writeGuard } from '../store/append-only'
 import { bindingFor } from '../store/executor/binding'
 import { askingSatelliteCtes, askingSessionView } from './asking-pg'
+import { CAPTURE_COLUMNS, type CaptureColumns } from './capture-columns'
 import {
   RECORD_SOURCES,
   type RecordSource,
@@ -359,6 +362,31 @@ export function pgKey(table: CaptureTable, source: RecordSource, ref: RowRef): s
   return `json_build_array(${values.join(', ')})::text`
 }
 
+/** Whether an update from `old` to `now` changed `column`: a `json` column as its text. */
+function pgColumnChanged(table: CaptureTable, column: string, old: RowRef, now: RowRef): string {
+  return table.classes.get(column) === 'json'
+    ? `CAST(${old(column)} AS TEXT) IS DISTINCT FROM CAST(${now(column)} AS TEXT)`
+    : `${old(column)} IS DISTINCT FROM ${now(column)}`
+}
+
+/**
+ * The `changed` value of an update (POD-7844): each of the `named` columns whose value
+ * changed, as its name and a comma, compared as the changed flags compare it. The same text
+ * SQLite's trigger writes.
+ */
+export function pgChangedValue(
+  table: CaptureTable,
+  named: readonly string[],
+  old: RowRef,
+  now: RowRef,
+): string {
+  const parts = named.map(
+    (column) =>
+      `CASE WHEN ${pgColumnChanged(table, column, old, now)} THEN ${literal(`${column},`)} ELSE '' END`,
+  )
+  return `(${parts.join(' || ')})::text`
+}
+
 /** Whether an update from `old` to `now` changed anything the source reads. */
 export function pgChanged(
   table: CaptureTable,
@@ -367,11 +395,7 @@ export function pgChanged(
   now: RowRef,
 ): string {
   const flags = [
-    ...watchedColumns(source).map((column) =>
-      table.classes.get(column) === 'json'
-        ? `CAST(${old(column)} AS TEXT) IS DISTINCT FROM CAST(${now(column)} AS TEXT)`
-        : `${old(column)} IS DISTINCT FROM ${now(column)}`,
-    ),
+    ...watchedColumns(source).map((column) => pgColumnChanged(table, column, old, now)),
     ...pgDerivedOf(source).map(
       (value) => `(${overRow(value, old)}) IS DISTINCT FROM (${overRow(value, now)})`,
     ),
@@ -455,12 +479,23 @@ interface Branch {
   readonly also?: string
 }
 
+/**
+ * One SELECT of a capture form's insert: the row's five values and its FROM … WHERE, and, for
+ * an update of a source with named columns (POD-7844), its `changed` value.
+ */
+interface CaptureSelect {
+  readonly values: string
+  readonly changed?: string
+  readonly from: string
+}
+
 /** The SELECTs that produce one branch's capture rows, one per source watching its op. */
 function branchSelects(
   table: CaptureTable,
   sources: readonly CaptureSource[],
   branch: Branch,
-): string[] {
+  columns: CaptureColumns,
+): CaptureSelect[] {
   const none: RowRef = () => {
     throw new Error('capture: a branch read a row it does not have')
   }
@@ -471,13 +506,33 @@ function branchSelects(
     .map(({ kind, index, source }) => {
       const when = pgCaptureWhen(branch.op, table, source, old, now)
       const condition = branch.also === undefined ? when : `${branch.also} AND ${when}`
-      return (
-        `select ${literal(kind)}::text, ${index}::bigint, '${branch.op}'::text, ` +
-        `${branch.old ? pgKey(table, source, old) : 'NULL::text'}, ` +
-        `${branch.now ? pgKey(table, source, now) : 'NULL::text'} ` +
-        `from ${branch.from} where ${condition}`
-      )
+      const named = branch.op === 'u' ? columns.named(kind, index) : undefined
+      return {
+        values:
+          `select ${literal(kind)}::text, ${index}::bigint, '${branch.op}'::text, ` +
+          `${branch.old ? pgKey(table, source, old) : 'NULL::text'}, ` +
+          `${branch.now ? pgKey(table, source, now) : 'NULL::text'}`,
+        ...(named === undefined || named.length === 0
+          ? {}
+          : { changed: pgChangedValue(table, named, old, now) }),
+        from: `from ${branch.from} where ${condition}`,
+      }
     })
+}
+
+/**
+ * The capture CTE's insert of `selects`. The `changed` column is written only when a select
+ * has a value for it, so a statement no named column reaches is the SQL it always was.
+ */
+function captureInsert(selects: readonly CaptureSelect[]): string {
+  const changed = selects.some((select) => select.changed !== undefined)
+  const rows = selects.map((select) =>
+    changed
+      ? `${select.values}, ${select.changed ?? 'NULL::text'} ${select.from}`
+      : `${select.values} ${select.from}`,
+  )
+  const columns = `"kind", "source", "op", "old_key", "new_key"${changed ? ', "changed"' : ''}`
+  return `insert into "sync_capture" (${columns}) ${rows.join(' union all ')}`
 }
 
 const refIn =
@@ -489,9 +544,10 @@ const refIn =
 function cascadeParts(
   parent: CaptureTable,
   sources: RecordSources,
-): { ctes: string[]; selects: string[] } {
+  named: CaptureColumns,
+): { ctes: string[]; selects: CaptureSelect[] } {
   const ctes: string[] = []
-  const selects: string[] = []
+  const selects: CaptureSelect[] = []
   const byTable = sourcesByTable(sources)
   cascadesReachingSources(sources)
     .filter((edge) => edge.parent === parent.name)
@@ -515,13 +571,15 @@ function cascadeParts(
       const old = refIn(alias)
       const childSources = byTable.get(child.name) ?? []
       if (edge.action === 'cascade') {
-        selects.push(...branchSelects(child, childSources, { op: 'd', from: alias, old }))
+        selects.push(...branchSelects(child, childSources, { op: 'd', from: alias, old }, named))
       } else {
         // The same row with its referencing columns NULL, typed as the columns are.
         const nulled = new Set(edge.nulls)
         const now: RowRef = (column) =>
           nulled.has(column) ? `(CASE WHEN false THEN ${old(column)} END)` : old(column)
-        selects.push(...branchSelects(child, childSources, { op: 'u', from: alias, old, now }))
+        selects.push(
+          ...branchSelects(child, childSources, { op: 'u', from: alias, old, now }, named),
+        )
       }
     })
   return { ctes, selects }
@@ -628,21 +686,17 @@ function assemble(
   builder: PgWriteBuilder,
   head: SQL,
   ctes: readonly string[],
-  selects: readonly string[],
+  selects: readonly CaptureSelect[],
   asking: SQL = sql``,
 ): SQL {
   const tail = [
     ...ctes,
-    ...(selects.length === 0
-      ? []
-      : [
-          `${CAPTURE_CTE} as (insert into "sync_capture" ("kind", "source", "op", "old_key", "new_key") ${selects.join(' union all ')})`,
-        ]),
+    ...(selects.length === 0 ? [] : [`${CAPTURE_CTE} as (${captureInsert(selects)})`]),
   ]
   return sql`${head}${sql.raw(tail.map((cte) => `, ${cte}`).join(''))}${asking} select ${callerSelection(builder)} from ${sql.raw(WRITE_CTE)}`
 }
 
-function updateForm(builder: PgWriteBuilder, sources: RecordSources): SQL {
+function updateForm(builder: PgWriteBuilder, sources: RecordSources, columns: CaptureColumns): SQL {
   const table = captureTable(getTableName(builder.config.table))
   const own = sourcesByTable(sources).get(table.name) ?? []
   const name = quote(table.name)
@@ -660,12 +714,17 @@ function updateForm(builder: PgWriteBuilder, sources: RecordSources): SQL {
   const where = config.where === undefined ? sql.raw('') : sql` where ${config.where}`
   const set = dialect.buildUpdateSet(config.table, config.set ?? {})
   const head = sql`with ${sql.raw(OLD_CTE)} as (select ${sql.raw(oldColumns)} from ${sql.raw(name)}${where} for update), ${sql.raw(WRITE_CTE)} as (update ${sql.raw(name)} set ${set} from ${sql.raw(OLD_CTE)} where ${sql.raw(join)} returning ${sql.raw(returning)})`
-  const selects = branchSelects(table, own, {
-    op: 'u',
-    from: WRITE_CTE,
-    old: refIn(WRITE_CTE, OLD_COLUMN),
-    now: refIn(WRITE_CTE),
-  })
+  const selects = branchSelects(
+    table,
+    own,
+    {
+      op: 'u',
+      from: WRITE_CTE,
+      old: refIn(WRITE_CTE, OLD_COLUMN),
+      now: refIn(WRITE_CTE),
+    },
+    columns,
+  )
   return assemble(
     builder,
     head,
@@ -696,7 +755,7 @@ function upsertAssignsKey(builder: PgWriteBuilder, table: CaptureTable): string[
   return table.primaryKey.filter((column) => assigned.includes(column))
 }
 
-function insertForm(builder: PgWriteBuilder, sources: RecordSources): SQL {
+function insertForm(builder: PgWriteBuilder, sources: RecordSources, columns: CaptureColumns): SQL {
   const table = captureTable(getTableName(builder.config.table))
   const own = sourcesByTable(sources).get(table.name) ?? []
   const name = quote(table.name)
@@ -717,7 +776,7 @@ function insertForm(builder: PgWriteBuilder, sources: RecordSources): SQL {
       builder,
       head,
       [],
-      branchSelects(table, own, { op: 'i', from: WRITE_CTE, now }),
+      branchSelects(table, own, { op: 'i', from: WRITE_CTE, now }, columns),
       askingSatelliteCtes(table.name, 'i'),
     )
   // A sibling of a data-modifying CTE reads the table as it was before the statement:
@@ -732,20 +791,19 @@ function insertForm(builder: PgWriteBuilder, sources: RecordSources): SQL {
     head,
     [],
     [
-      ...branchSelects(table, own, { op: 'i', from: joined, now, also: missing }),
-      ...branchSelects(table, own, {
-        op: 'u',
-        from: joined,
-        old: refIn(OLD_ROW),
-        now,
-        also: present,
-      }),
+      ...branchSelects(table, own, { op: 'i', from: joined, now, also: missing }, columns),
+      ...branchSelects(
+        table,
+        own,
+        { op: 'u', from: joined, old: refIn(OLD_ROW), now, also: present },
+        columns,
+      ),
     ],
     askingSatelliteCtes(table.name, 'i'),
   )
 }
 
-function deleteForm(builder: PgWriteBuilder, sources: RecordSources): SQL {
+function deleteForm(builder: PgWriteBuilder, sources: RecordSources, columns: CaptureColumns): SQL {
   const table = captureTable(getTableName(builder.config.table))
   const own = sourcesByTable(sources).get(table.name) ?? []
   const name = quote(table.name)
@@ -753,13 +811,13 @@ function deleteForm(builder: PgWriteBuilder, sources: RecordSources): SQL {
   const write = dialect.buildDeleteQuery({ ...config, returning: undefined, withList: undefined })
   const returning = table.columns.map((column) => `${name}.${quote(column)}`).join(', ')
   const head = sql`with ${sql.raw(WRITE_CTE)} as (${write} returning ${sql.raw(returning)})`
-  const cascades = cascadeParts(table, sources)
+  const cascades = cascadeParts(table, sources, columns)
   return assemble(
     builder,
     head,
     cascades.ctes,
     [
-      ...branchSelects(table, own, { op: 'd', from: WRITE_CTE, old: refIn(WRITE_CTE) }),
+      ...branchSelects(table, own, { op: 'd', from: WRITE_CTE, old: refIn(WRITE_CTE) }, columns),
       ...cascades.selects,
     ],
     askingSatelliteCtes(table.name, 'd'),
@@ -771,6 +829,7 @@ function captureForm(
   builder: PgWriteBuilder,
   op: WriteOp,
   sources: RecordSources,
+  columns: CaptureColumns,
 ): SQL | undefined {
   const name = getTableName(builder.config.table)
   const needed =
@@ -782,11 +841,11 @@ function captureForm(
   refuseShape(builder, name)
   switch (op) {
     case 'u':
-      return updateForm(builder, sources)
+      return updateForm(builder, sources, columns)
     case 'i':
-      return insertForm(builder, sources)
+      return insertForm(builder, sources, columns)
     case 'd':
-      return deleteForm(builder, sources)
+      return deleteForm(builder, sources, columns)
   }
 }
 
@@ -798,9 +857,15 @@ function captureForm(
  * result shapes stay what they were: `run` counts the rows written, `all`/`get` return
  * the builder's own RETURNING.
  *
- * `sources` is for tests that capture a subset; production uses the declarations.
+ * `sources` is for tests that capture a subset; production uses the declarations. `columns`
+ * are the columns reactions name (POD-7844, `capture-columns.ts`), read when the statement is
+ * built: production uses the server's.
  */
-export function captureWrite<B>(builder: B, sources: RecordSources = RECORD_SOURCES): B {
+export function captureWrite<B>(
+  builder: B,
+  sources: RecordSources = RECORD_SOURCES,
+  columns: CaptureColumns = CAPTURE_COLUMNS,
+): B {
   const kind = writeKindOf(builder)
   if (kind === undefined) {
     throw new Error('captureWrite takes a drizzle insert, update or delete builder')
@@ -812,7 +877,7 @@ export function captureWrite<B>(builder: B, sources: RecordSources = RECORD_SOUR
     configurable: true,
     value: () => {
       const guarded = askingSessionView(guardedView(write, kind.op), kind.op)
-      return captureForm(guarded, kind.op, sources) ?? plain.call(guarded)
+      return captureForm(guarded, kind.op, sources, columns) ?? plain.call(guarded)
     },
   })
   return builder

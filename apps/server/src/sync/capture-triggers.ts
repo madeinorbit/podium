@@ -12,7 +12,9 @@
  * the migration chain: the store drops them before it migrates (so a data
  * migration or boot repair captures nothing; it bumps `sync_kind` instead)
  * and creates them from the declarations once the boot is done, so a changed
- * declaration takes effect at the next start. These triggers are SQLite's
+ * declaration takes effect at the next start. So do the columns reactions
+ * name (POD-7844, `capture-columns.ts`): an update trigger of a source with
+ * named columns also writes which of them changed. These triggers are SQLite's
  * only: Postgres has no capture triggers. There each write on a source table
  * captures inside its own statement, through the capture form `captureWrite`
  * generates from the same declarations (`sync/capture-pg.ts`, POD-6958 design
@@ -21,6 +23,7 @@
 
 import type { MetadataEntityKind } from '@podium/protocol'
 import type { DriverSession } from '../store/executor/driver'
+import { CAPTURE_COLUMNS, type CaptureColumns } from './capture-columns'
 import {
   RECORD_SOURCES,
   type RecordSource,
@@ -39,16 +42,35 @@ function keyArray(source: RecordSource, row: 'OLD' | 'NEW'): string {
   return `json_array(${source.keys.map((column) => `${row}.${quote(column.name)}`).join(', ')})`
 }
 
-/** The CREATE TRIGGER statements of one source of one kind. */
+/**
+ * The `changed` value of an update (POD-7844): each named column whose value changed, as its
+ * name and a comma, compared as the trigger's WHEN compares it.
+ */
+function changedValue(named: readonly string[]): string {
+  return named
+    .map(
+      (column) =>
+        `CASE WHEN OLD.${quote(column)} IS NOT NEW.${quote(column)} THEN ${literal(`${column},`)} ELSE '' END`,
+    )
+    .join(' || ')
+}
+
+/**
+ * The CREATE TRIGGER statements of one source of one kind. With `named` columns (POD-7844)
+ * the update trigger also writes `changed`; without, the SQL is what it always was.
+ */
 export function sourceTriggers(
   kind: MetadataEntityKind,
   index: number,
   source: RecordSource,
+  named?: readonly string[],
 ): string[] {
   const table = quote(sourceTableName(source))
   const name = (op: string) => quote(`${CAPTURE_TRIGGER_PREFIX}${kind}__${index}__${op}`)
   const insert = (op: 'i' | 'u' | 'd', oldKey: string, newKey: string) =>
-    `INSERT INTO sync_capture (kind, source, op, old_key, new_key) VALUES (${literal(kind)}, ${index}, '${op}', ${oldKey}, ${newKey});`
+    op === 'u' && named !== undefined && named.length > 0
+      ? `INSERT INTO sync_capture (kind, source, op, old_key, new_key, changed) VALUES (${literal(kind)}, ${index}, '${op}', ${oldKey}, ${newKey}, ${changedValue(named)});`
+      : `INSERT INTO sync_capture (kind, source, op, old_key, new_key) VALUES (${literal(kind)}, ${index}, '${op}', ${oldKey}, ${newKey});`
   const rowsOf = (row: 'OLD' | 'NEW') =>
     source.rows === undefined ? undefined : `(${over(source.rows, row)})`
   const changed = [
@@ -83,10 +105,16 @@ export function sourceTriggers(
   ]
 }
 
-/** Every capture trigger the declarations call for. */
-export function captureTriggerStatements(sources: RecordSources = RECORD_SOURCES): string[] {
+/** Every capture trigger the declarations call for, with the reactions' named columns. */
+export function captureTriggerStatements(
+  sources: RecordSources = RECORD_SOURCES,
+  columns: CaptureColumns = CAPTURE_COLUMNS,
+): string[] {
   return (Object.entries(sources) as [MetadataEntityKind, readonly RecordSource[]][]).flatMap(
-    ([kind, list]) => list.flatMap((source, index) => sourceTriggers(kind, index, source)),
+    ([kind, list]) =>
+      list.flatMap((source, index) =>
+        sourceTriggers(kind, index, source, columns.named(kind, index)),
+      ),
   )
 }
 
@@ -116,11 +144,12 @@ export async function dropChangeCapture(session: DriverSession): Promise<void> {
 export async function installChangeCapture(
   session: DriverSession,
   sources: RecordSources = RECORD_SOURCES,
+  columns: CaptureColumns = CAPTURE_COLUMNS,
 ): Promise<void> {
   await dropChangeCapture(session)
   await session.executeBatch([
     statement('DELETE FROM sync_capture'),
     statement('DELETE FROM sync_capture_guard'),
-    ...captureTriggerStatements(sources).map(statement),
+    ...captureTriggerStatements(sources, columns).map(statement),
   ])
 }

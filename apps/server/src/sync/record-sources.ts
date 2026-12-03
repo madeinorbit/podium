@@ -1068,18 +1068,32 @@ export async function touchedRecords(
   return (await touchedRecordsWithDetail(rows, reads, undefined, kinds, sources)).ids
 }
 
-/** One record's capture detail: which of its kind's sources changed, by which operation. */
+/**
+ * One record's capture detail: which of its kind's sources changed, by which operation, and
+ * for an update the named columns that changed (POD-7844; absent: the capture did not say).
+ */
 export interface RecordCaptureDetail {
   readonly source: number
   readonly op: SourceChange['op']
+  readonly changed?: readonly string[]
+}
+
+/** Two details of one (source, operation) as one: the changed columns of both. */
+function mergedDetail(a: RecordCaptureDetail, b: RecordCaptureDetail): RecordCaptureDetail {
+  if (a.changed === undefined || b.changed === undefined) return { source: a.source, op: a.op }
+  const changed = [...new Set([...a.changed, ...b.changed])].sort()
+  return { source: a.source, op: a.op, changed }
 }
 
 /**
  * {@link touchedRecords}, and for the kinds in `detailFor` the capture detail of each record
  * (POD-7842): the (source, operation) pairs that reached it, each once. A (kind, source) group
  * whose rows share one operation is mapped once, as without detail; one with mixed operations
- * is mapped once per operation, so each id knows which operation reached it. A kind outside
- * `detailFor` is mapped exactly as {@link touchedRecords} maps it.
+ * is mapped once per operation, so each id knows which operation reached it. Updates that say
+ * which named columns changed (POD-7844) are mapped once per distinct set, so each id gets the
+ * columns of the rows that reached it: one set in a burst of one write, at most one per subset
+ * of the named columns. A row that feeds several records (a joined source) gives each of them
+ * its detail. A kind outside `detailFor` is mapped exactly as {@link touchedRecords} maps it.
  */
 export async function touchedRecordsWithDetail(
   rows: readonly CapturedRow[],
@@ -1093,7 +1107,12 @@ export async function touchedRecordsWithDetail(
 }> {
   const groups = new Map<
     string,
-    { kind: MetadataEntityKind; source: number; changes: SourceChange[] }
+    {
+      kind: MetadataEntityKind
+      source: number
+      changes: SourceChange[]
+      changed: (readonly string[] | undefined)[]
+    }
   >()
   for (const row of rows) {
     const kind = row.kind as MetadataEntityKind
@@ -1101,10 +1120,11 @@ export async function touchedRecordsWithDetail(
     const key = `${row.kind}\u0000${row.source}`
     let group = groups.get(key)
     if (group === undefined) {
-      group = { kind, source: row.source, changes: [] }
+      group = { kind, source: row.source, changes: [], changed: [] }
       groups.set(key, group)
     }
     group.changes.push({ op: row.op, old: row.oldKey, new: row.newKey })
+    group.changed.push(row.changed)
   }
   const out = new Map<MetadataEntityKind, string[]>()
   const seen = new Map<MetadataEntityKind, Set<string>>()
@@ -1132,13 +1152,16 @@ export async function touchedRecordsWithDetail(
     }
     for (const id of ids) {
       const entries = byId.get(id)
-      if (entries === undefined) byId.set(id, [entry])
-      else if (!entries.some((e) => e.source === entry.source && e.op === entry.op)) {
-        entries.push(entry)
+      if (entries === undefined) {
+        byId.set(id, [entry])
+        continue
       }
+      const at = entries.findIndex((e) => e.source === entry.source && e.op === entry.op)
+      if (at < 0) entries.push(entry)
+      else entries[at] = mergedDetail(entries[at] as RecordCaptureDetail, entry)
     }
   }
-  for (const { kind, source, changes } of groups.values()) {
+  for (const { kind, source, changes, changed } of groups.values()) {
     const declared = sources[kind]?.[source]
     if (declared === undefined) {
       throw new Error(`sync capture: no source ${source} declared for kind ${kind}`)
@@ -1147,17 +1170,23 @@ export async function touchedRecordsWithDetail(
       add(kind, await declared.ids(changes, reads))
       continue
     }
-    // One mapping per operation present: one in the common case.
-    const byOp = new Map<SourceChange['op'], SourceChange[]>()
-    for (const change of changes) {
-      const list = byOp.get(change.op)
-      if (list === undefined) byOp.set(change.op, [change])
-      else list.push(change)
-    }
-    for (const [op, opChanges] of byOp) {
-      const ids = [...(await declared.ids(opChanges, reads))]
+    // One mapping per operation present, and for updates per changed set: one in the common
+    // case.
+    const parts = new Map<
+      string,
+      { op: SourceChange['op']; changed: readonly string[] | undefined; changes: SourceChange[] }
+    >()
+    changes.forEach((change, i) => {
+      const set = change.op === 'u' ? changed[i] : undefined
+      const key = set === undefined ? change.op : `${change.op}\u0000${set.join(',')}`
+      const part = parts.get(key)
+      if (part === undefined) parts.set(key, { op: change.op, changed: set, changes: [change] })
+      else part.changes.push(change)
+    })
+    for (const { op, changed: set, changes: partChanges } of parts.values()) {
+      const ids = [...(await declared.ids(partChanges, reads))]
       add(kind, ids)
-      note(kind, ids, { source, op })
+      note(kind, ids, set === undefined ? { source, op } : { source, op, changed: set })
     }
   }
   // Kinds in their declaration order, ids in the order captured: one commit's

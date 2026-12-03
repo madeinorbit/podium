@@ -100,6 +100,7 @@ const drainCaptureRows = prepared((db, t) =>
       op: t.syncCapture.op,
       oldKey: t.syncCapture.oldKey,
       newKey: t.syncCapture.newKey,
+      changed: t.syncCapture.changed,
     })
     .prepare(),
 )
@@ -113,6 +114,16 @@ export interface CapturedRow {
   readonly op: 'i' | 'u' | 'd'
   readonly oldKey: readonly unknown[] | null
   readonly newKey: readonly unknown[] | null
+  /**
+   * For an update of a source some reaction names columns on (POD-7844): which of those
+   * columns changed (possibly none). Absent when the capture did not say.
+   */
+  readonly changed?: readonly string[]
+}
+
+/** `sync_capture.changed` (`a,b,`) as its column names; NULL: undefined. */
+export function capturedChanged(value: string | null): readonly string[] | undefined {
+  return value === null ? undefined : value.split(',').filter((name) => name.length > 0)
 }
 
 /** The newest captured row of the current transaction, 0 when none. */
@@ -973,6 +984,7 @@ export class SyncRepository {
         op: row.op as CapturedRow['op'],
         oldKey: row.oldKey === null ? null : (JSON.parse(row.oldKey) as unknown[]),
         newKey: row.newKey === null ? null : (JSON.parse(row.newKey) as unknown[]),
+        ...(row.changed === null ? {} : { changed: capturedChanged(row.changed) }),
       }))
   }
 

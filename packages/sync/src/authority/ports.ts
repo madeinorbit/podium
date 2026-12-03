@@ -115,6 +115,13 @@ export interface ProvenancePort {
 export interface CaptureDetailEntry {
   readonly source: number
   readonly op: 'i' | 'u' | 'd'
+  /**
+   * For an update (POD-7844): which of the columns reactions name on the
+   * source changed, over every captured update of the source that reached the
+   * record. Absent when the capture did not say (no named columns, or a row
+   * written without them): every column then counts as changed.
+   */
+  readonly changed?: readonly string[]
 }
 
 /** Per kind, per record id: the (source, operation) pairs the drain saw, each once. */
