@@ -9,8 +9,8 @@
 # For each platform it proves, without needing to EXECUTE the binary:
 #   - the tarball and its .sig are present and non-empty
 #   - SHA256SUMS covers the exact bytes that are there
-#   - the manifest names the platform, points at that asset, and advertises the same
-#     signature that shipped beside it
+#   - the manifest names the platform, points at the plain asset or its identical
+#     content-addressed copy, and advertises the signature that shipped beside it
 #   - the tarball verifies under Podium's release key — the check `podium update` will
 #     make on the target machine, run with the same primitive
 #   - the bundle survives the shipped-bundle assertions (architecture, the Rust process
@@ -43,6 +43,17 @@ done
 
 fail() { echo "ABORT: $*" >&2; exit 1; }
 
+assert_asset_sum() {
+  local asset="$1" published actual
+  [ -s "$DIR/$asset" ] || fail "the release is missing $asset"
+  published="$(awk -v asset="$asset" '$0 == $1 "  " asset { print $1 }' "$DIR/SHA256SUMS")"
+  [ -n "$published" ] || fail "SHA256SUMS has no line for $asset"
+  actual="$(sha256sum "$DIR/$asset" | cut -d' ' -f1)"
+  [ "$published" = "$actual" ] \
+    || fail "$asset does not match SHA256SUMS (published=$published actual=$actual)"
+  printf '%s\n' "$actual"
+}
+
 # platform:asset-infix. Kept in step with scripts/build-bun.ts BUN_TARGETS; the manifest
 # comparison below fails loudly if the two ever drift.
 PLATFORMS="linux-x86_64:linux-x64 linux-aarch64:linux-arm64 darwin-aarch64:darwin-arm64 darwin-x86_64:darwin-x64"
@@ -74,20 +85,22 @@ for pair in $PLATFORMS; do
   platform="${pair%%:*}"
   asset="podium-headless-${pair##*:}.tar.gz"
   echo "--- $platform ($asset) ---"
-  [ -s "$DIR/$asset" ] || fail "the release is missing $asset"
+  WANT_SUM="$(assert_asset_sum "$asset")" || exit 1
   [ -s "$DIR/$asset.sig" ] || fail "the release is missing $asset.sig"
 
-  SUM_LINE="$(grep -F "  $asset" "$DIR/SHA256SUMS" || true)"
-  [ -n "$SUM_LINE" ] || fail "SHA256SUMS has no line for $asset"
-  WANT_SUM="${SUM_LINE%% *}"
-  GOT_SUM="$(sha256sum "$DIR/$asset" | cut -d' ' -f1)"
-  [ "$WANT_SUM" = "$GOT_SUM" ] \
-    || fail "$asset does not match SHA256SUMS (published=$WANT_SUM actual=$GOT_SUM)"
-
+  versioned_asset="${asset%.tar.gz}-$TARGET_VERSION-$WANT_SUM.tar.gz"
   URL="$(jq -er --arg p "$platform" '.artifacts.headless.platforms[$p].url' "$MANIFEST")"
   case "$URL" in
     *"/$asset") : ;;
-    *) fail "manifest url for $platform is $URL, which does not name $asset" ;;
+    *"/$versioned_asset")
+      versioned_sum="$(assert_asset_sum "$versioned_asset")" || exit 1
+      [ "$versioned_sum" = "$WANT_SUM" ] \
+        || fail "$versioned_asset does not match $asset (versioned=$versioned_sum plain=$WANT_SUM)"
+      [ -s "$DIR/$versioned_asset.sig" ] || fail "the release is missing $versioned_asset.sig"
+      cmp -s "$DIR/$asset.sig" "$DIR/$versioned_asset.sig" \
+        || fail "$versioned_asset.sig differs from the published $asset.sig"
+      ;;
+    *) fail "manifest url for $platform is $URL, which names neither $asset nor $versioned_asset" ;;
   esac
   MANIFEST_SIG="$(jq -er --arg p "$platform" '.artifacts.headless.platforms[$p].signature' "$MANIFEST")"
   FILE_SIG="$(tr -d '\n' < "$DIR/$asset.sig")"

@@ -59,6 +59,8 @@ esac
 
 RELEASE_DIR="$WORK/release"
 mkdir -p "$RELEASE_DIR"
+# The installer alias seeds the smoke installs. The real updater follows the manifest
+# in CASE 1, and CASE 3 verifies that its referenced file agrees with the alias.
 ARTIFACT="$RELEASE_DIR/podium-headless-linux-x64.tar.gz"
 MANIFEST="$RELEASE_DIR/podium-update.json"
 
@@ -86,7 +88,7 @@ echo "=== downloading published $CHANNEL assets for $REPO@$RELEASE ==="
 download_release
 
 TARGET_VERSION="$(jq -er '.version' "$MANIFEST")"
-SIGNATURE="$(jq -er '.platforms["linux-x86_64"].signature' "$MANIFEST")"
+SIGNATURE="$(jq -er '.artifacts.headless.platforms["linux-x86_64"].signature' "$MANIFEST")"
 WEB_DIGEST="$(jq -er '.artifacts.web.digest' "$MANIFEST")"
 [ -n "$TARGET_VERSION" ] || { echo "ABORT: published manifest has no version" >&2; exit 1; }
 [ -n "$SIGNATURE" ] || { echo "ABORT: published manifest has no x64 signature" >&2; exit 1; }
