@@ -38,7 +38,6 @@ import type { BaselineFoldPort, LedgerCommitOp, LedgerCommitResult, WriteScope }
 import { TRPCError } from '@trpc/server'
 import { CLIENT_REFUSAL, type RefusalCode } from '../../client-refusal'
 import type { CommandPrincipal } from '../../command-principal'
-import { afterCommit } from '../../store/executor/executor'
 import {
   daemonAcknowledgementKey,
   type RootIntegrationReceiptStore,
@@ -291,12 +290,8 @@ export interface ShippingServiceDeps {
   isAncestor(issue: IssueReport, ancestorSha: string, descendantSha: string): Promise<boolean>
   now?: () => string
   /**
-   * Append-only audit trail for a shipping order. PROMISE-TYPED BECAUSE IT
-   * WRITES THE STORE [POD-3820]: the composition root wires it to
-   * `store.events.appendEvent` plus an issue read. Typed `=> void` that `async`
-   * wiring was assignable anyway and every one of the twenty-odd call sites
-   * dropped the promise inside a shipping span — the POD-3802 shape. The single
-   * hand-off is {@link ShippingService.audit}, which defers past the commit.
+   * Append-only audit row, awaited with the order's mutation. The implementation
+   * isolates a failed write in a savepoint so the audit remains best effort.
    */
   audit?: (kind: string, issueId: IssueId, payload: Record<string, unknown>) => Promise<void>
   beforeCompletionCommit?: (receipt: DeliveryReceipt) => void
@@ -835,6 +830,14 @@ export class ShippingService {
                 stalePredecessor.destinationSha,
               )
             }
+            if (result.created) {
+              await this.audit('shipping.order_enqueued', issue.id, {
+                orderId: result.order.id,
+                destination: result.order.destination,
+                evidenceManifestRef: input.approved.evidenceManifestRef ?? null,
+                principalKind: input.principal.kind,
+              })
+            }
             return result
           },
         )
@@ -850,14 +853,6 @@ export class ShippingService {
         throw new ShippingAdmissionError('source-stale', error.message)
       }
       throw error
-    }
-    if (admission.created) {
-      this.audit('shipping.order_enqueued', issue.id, {
-        orderId: admission.order.id,
-        destination: admission.order.destination,
-        evidenceManifestRef: input.approved.evidenceManifestRef ?? null,
-        principalKind: input.principal.kind,
-      })
     }
     return {
       order: admission.order,
@@ -1361,7 +1356,7 @@ export class ShippingService {
                 },
               })),
             ],
-            async (scope) =>
+            async (scope) => {
               await this.deps.repository.completeVerifiedTrain(scope, {
                 expectedRecoveryRevision: recoveryRevision,
                 leader: {
@@ -1391,24 +1386,27 @@ export class ShippingService {
                       },
                     }
                   : {}),
-              }),
+              })
+              await this.audit('shipping.order_shipped', order.issueId, {
+                orderId: order.id,
+                receiptId: receipt.id,
+              })
+              for (const covered of coveredSettlements) {
+                await this.audit('shipping.order_shipped', covered.order.issueId, {
+                  orderId: covered.order.id,
+                  receiptId: covered.receipt.id,
+                  coveredBy: order.id,
+                })
+              }
+            },
           )
         } catch (error) {
           if (this.isEffectCustodyRefusal(error)) return
           throw error
         }
         await this.acknowledgeEffect(order, attempt, issue, 'verify')
-        this.audit('shipping.order_shipped', order.issueId, {
-          orderId: order.id,
-          receiptId: receipt.id,
-        })
         this.leases.delete(order.id)
         for (const covered of coveredSettlements) {
-          this.audit('shipping.order_shipped', covered.order.issueId, {
-            orderId: covered.order.id,
-            receiptId: covered.receipt.id,
-            coveredBy: order.id,
-          })
           this.leases.delete(covered.order.id)
         }
       }
@@ -1879,6 +1877,13 @@ export class ShippingService {
               `hold:${expectedGeneration}`,
             )
           }
+          await this.audit('shipping.hold_resolved', order.issueId, {
+            orderId: order.id,
+            action,
+            generation: expectedGeneration,
+            principalKind: input.principal.kind,
+            requestedBy,
+          })
           return await this.requiredOrder(order.id)
         },
       )
@@ -1896,13 +1901,6 @@ export class ShippingService {
         },
       })
     }
-    this.audit('shipping.hold_resolved', order.issueId, {
-      orderId: order.id,
-      action,
-      generation: expectedGeneration,
-      principalKind: input.principal.kind,
-      requestedBy,
-    })
     return { order: result, projection: await this.requiredProjection(result.id) }
   }
 
@@ -1955,7 +1953,7 @@ export class ShippingService {
       }
       return true
     } catch (error) {
-      this.audit('shipping.train_prefix_skipped', tail.issueId, {
+      await this.audit('shipping.train_prefix_skipped', tail.issueId, {
         trainId: train.id,
         error: describeError(error),
       })
@@ -1969,8 +1967,8 @@ export class ShippingService {
     const pinned = this.leases.pin(train.orders.map((order) => order.id))
     const result = (
       await this.deps.ledger.commit({
-        write: async (scope) =>
-          await this.deps.repository.claimTrain(scope, {
+        write: async (scope) => {
+          const claimed = await this.deps.repository.claimTrain(scope, {
             leaderOrderId: train.orders.at(-1)!.id,
             startedAt,
             members: train.orders.map((order) => {
@@ -1978,7 +1976,17 @@ export class ShippingService {
                 orderId: order.id,
               }
             }),
-          }),
+          })
+          await this.audit('shipping.train_claimed', train.orders.at(-1)!.issueId, {
+            trainId: claimed.manifest.id,
+            members: claimed.manifest.members.map((member) => ({
+              orderId: member.orderId,
+              attemptId: member.attemptId,
+              generation: member.generation,
+            })),
+          })
+          return claimed
+        },
       })
     ).result
     const expiresAt = Date.now() + LEASE_MS
@@ -1993,21 +2001,13 @@ export class ShippingService {
     )
     for (const { order, attempt } of result.claimed) {
       if (!refused.has(order.id)) continue
-      this.audit('shipping.lease_install_refused', order.issueId, {
+      await this.audit('shipping.lease_install_refused', order.issueId, {
         orderId: order.id,
         attemptId: attempt.id,
         generation: attempt.leaseGeneration,
         reason: 'the order lease moved while the train claim was committing',
       })
     }
-    this.audit('shipping.train_claimed', train.orders.at(-1)!.issueId, {
-      trainId: result.manifest.id,
-      members: result.manifest.members.map((member) => ({
-        orderId: member.orderId,
-        attemptId: member.attemptId,
-        generation: member.generation,
-      })),
-    })
   }
 
   private async reauthorizePrefix(
@@ -2153,22 +2153,22 @@ export class ShippingService {
         },
       })),
       async (scope) => {
-        for (const { receipt } of settlements) {
+        for (const { order, receipt } of settlements) {
           await this.deps.repository.completeCoveredOrder(
             scope,
             receipt,
             covering.id,
             effectEnvelopeKey,
           )
+          await this.audit('shipping.order_shipped', order.issueId, {
+            orderId: order.id,
+            receiptId: receipt.id,
+            coveredBy: covering.id,
+          })
         }
       },
     )
     for (const { order, receipt } of settlements) {
-      this.audit('shipping.order_shipped', order.issueId, {
-        orderId: order.id,
-        receiptId: receipt.id,
-        coveredBy: covering.id,
-      })
       await this.invalidateStaleDescendants(
         order,
         coveringReceipt.destinationSha,
@@ -2617,15 +2617,22 @@ export class ShippingService {
     const pinned = this.leases.pin([order.id])
     const acquired = (
       await this.deps.ledger.commit({
-        write: async (scope) =>
-          await this.deps.repository.claimAttempt(scope, {
+        write: async (scope) => {
+          const acquired = await this.deps.repository.claimAttempt(scope, {
             orderId: order.id,
             expectedState: order.state as Exclude<ShipOrderState, 'held' | 'shipped' | 'cancelled'>,
             expectedAttemptId: previous?.id ?? null,
             expectedGeneration: previous?.leaseGeneration ?? 0,
             machineId: await this.deps.machineFor(issue),
             startedAt,
-          }),
+          })
+          await this.audit('shipping.attempt_started', order.issueId, {
+            orderId: order.id,
+            attemptId: acquired.attempt.id,
+            generation: acquired.attempt.leaseGeneration,
+          })
+          return acquired
+        },
       })
     ).result
     const refused = this.leases.installIfUnchanged(pinned, [
@@ -2639,18 +2646,13 @@ export class ShippingService {
       },
     ])
     if (refused.length > 0) {
-      this.audit('shipping.lease_install_refused', order.issueId, {
+      await this.audit('shipping.lease_install_refused', order.issueId, {
         orderId: order.id,
         attemptId: acquired.attempt.id,
         generation: acquired.attempt.leaseGeneration,
         reason: 'the order lease moved while the attempt claim was committing',
       })
     }
-    this.audit('shipping.attempt_started', order.issueId, {
-      orderId: order.id,
-      attemptId: acquired.attempt.id,
-      generation: acquired.attempt.leaseGeneration,
-    })
     return acquired
   }
 
@@ -2661,15 +2663,23 @@ export class ShippingService {
     const at = this.now()
     const result = (
       await this.deps.ledger.commit({
-        write: async (scope) =>
-          await this.deps.repository.transitionOrder(scope, order.id, order.state, next, at),
+        write: async (scope) => {
+          const result = await this.deps.repository.transitionOrder(
+            scope,
+            order.id,
+            order.state,
+            next,
+            at,
+          )
+          await this.audit('shipping.order_state_changed', order.issueId, {
+            orderId: order.id,
+            from: order.state,
+            to: next,
+          })
+          return result
+        },
       })
     ).result
-    this.audit('shipping.order_state_changed', order.issueId, {
-      orderId: order.id,
-      from: order.state,
-      to: next,
-    })
     return result
   }
 
@@ -2762,7 +2772,7 @@ export class ShippingService {
       throw error
     }
     if (!(await this.renewResourceLease(resourceLease))) {
-      this.audit('shipping.resource_lease_lost', order.issueId, {
+      await this.audit('shipping.resource_lease_lost', order.issueId, {
         orderId: order.id,
         attemptId: attempt.id,
         generation: attempt.leaseGeneration,
@@ -2775,7 +2785,7 @@ export class ShippingService {
     const result = await this.deps.daemon.shippingJob(request, attempt.machineId)
     await this.assertJobResultFence(order, attempt, operation, result)
     if (!(await this.renewResourceLease(resourceLease))) {
-      this.audit('shipping.resource_lease_lost', order.issueId, {
+      await this.audit('shipping.resource_lease_lost', order.issueId, {
         orderId: order.id,
         attemptId: attempt.id,
         generation: attempt.leaseGeneration,
@@ -2802,7 +2812,7 @@ export class ShippingService {
       const changedAt = result.finishedAt ?? this.now()
       try {
         await this.deps.ledger.commit({
-          write: async (scope) =>
+          write: async (scope) => {
             await this.deps.repository.commitEffectResult(scope, {
               orderId: order.id,
               expectedState: order.state,
@@ -2814,17 +2824,18 @@ export class ShippingService {
                 nextState,
                 stateChangedAt: changedAt,
               },
-            }),
+            })
+            await this.audit('shipping.order_state_changed', order.issueId, {
+              orderId: order.id,
+              from: order.state,
+              to: nextState,
+            })
+          },
         })
       } catch (error) {
         if (this.isEffectCustodyRefusal(error)) return null
         throw error
       }
-      this.audit('shipping.order_state_changed', order.issueId, {
-        orderId: order.id,
-        from: order.state,
-        to: nextState,
-      })
       await this.acknowledgeEffect(order, attempt, issue, operation)
     }
     if (
@@ -3044,7 +3055,7 @@ export class ShippingService {
           },
         },
       })),
-      async (scope) =>
+      async (scope) => {
         await this.deps.repository.isolateTrainFailure(scope, {
           trainId: manifest.id,
           leaderOrderId: order.id,
@@ -3055,18 +3066,19 @@ export class ShippingService {
           failureOrderIds,
           isolatedAt: failed.finishedAt ?? this.now(),
           detail,
-        }),
+        })
+        await this.audit('shipping.train_validation_isolated', order.issueId, {
+          trainId: manifest.id,
+          failures: isolation.failures,
+          interactions: isolation.interactions,
+          validationCount: isolation.validationCount,
+        })
+      },
     )
     for (const member of manifest.members) {
       this.leases.delete(member.orderId)
       this.greenPrefixes.invalidateOrder(member.orderId)
     }
-    this.audit('shipping.train_validation_isolated', order.issueId, {
-      trainId: manifest.id,
-      failures: isolation.failures,
-      interactions: isolation.interactions,
-      validationCount: isolation.validationCount,
-    })
     return true
   }
 
@@ -3154,7 +3166,7 @@ export class ShippingService {
       // A lane job's failure: the lanes' own write (POD-6606).
       decision = await repair.consider(context, this.deps.ledger)
     } catch (error) {
-      this.audit('shipping.repair_consider_failed', order.issueId, {
+      await this.audit('shipping.repair_consider_failed', order.issueId, {
         orderId: order.id,
         attemptId: attempt.id,
         generation: attempt.leaseGeneration,
@@ -3207,7 +3219,7 @@ export class ShippingService {
         changedAt,
       )
       await this.deps.ledger.commit({
-        write: async (scope) =>
+        write: async (scope) => {
           await this.deps.repository.commitEffectResult(scope, {
             orderId: order.id,
             expectedState: order.state,
@@ -3216,14 +3228,15 @@ export class ShippingService {
             ...effect,
             repairCandidate,
             outcome: { kind: 'transition', nextState: 'repairing', stateChangedAt: changedAt },
-          }),
-      })
-      this.audit('shipping.order_state_changed', order.issueId, {
-        orderId: order.id,
-        from: order.state,
-        to: 'repairing',
-        repairRef: decision.repairRef,
-        candidateHeadSha: decision.candidateHeadSha,
+          })
+          await this.audit('shipping.order_state_changed', order.issueId, {
+            orderId: order.id,
+            from: order.state,
+            to: 'repairing',
+            repairRef: decision.repairRef,
+            candidateHeadSha: decision.candidateHeadSha,
+          })
+        },
       })
     } else {
       await this.hold(
@@ -3862,7 +3875,7 @@ export class ShippingService {
     try {
       await this.deps.resourceAdmission.release({ order, attempt, issue, names })
     } catch (error) {
-      this.audit('shipping.resource_release_failed', order.issueId, {
+      await this.audit('shipping.resource_release_failed', order.issueId, {
         orderId: order.id,
         names,
         error: describeError(error),
@@ -3939,7 +3952,7 @@ export class ShippingService {
     } catch (error) {
       // The server commit is authoritative. A missing ack retains the daemon
       // journal for reconciliation; it must never roll back a committed effect.
-      this.audit('shipping.effect_ack_pending', order.issueId, {
+      await this.audit('shipping.effect_ack_pending', order.issueId, {
         orderId: order.id,
         attemptId: attempt.id,
         operation,
@@ -4107,30 +4120,18 @@ export class ShippingService {
     )
   }
 
-  /**
-   * THE ONE HAND-OFF for `deps.audit`, and the reason the twenty-odd call sites
-   * above still read as one statement.
-   *
-   * AFTER THE COMMIT, not inside the span [POD-3820]. The dep is a store write;
-   * firing it unawaited from inside a shipping span made that write JOIN the
-   * span as a savepoint, so the span's next statement addressed a frame with an
-   * open child and was refused — the lock bug (POD-3802) with a different
-   * caller. Deferring is also the honest trail: an order state change whose span
-   * rolls back did not happen, and the audit row should not claim it did. With
-   * no span open `afterCommit` runs it now, exactly as before.
-   *
-   * Best-effort by contract, so a failure is swallowed here rather than
-   * surfacing as an unhandled rejection from the post-commit drain.
-   */
-  private audit(kind: string, issueId: IssueId, payload: Record<string, unknown>): void {
+  /** Save the audit row with its cause; a failed audit is best effort. */
+  private async audit(
+    kind: string,
+    issueId: IssueId,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
     const emit = this.deps.audit
     if (!emit) return
-    afterCommit(async () => {
-      try {
-        await emit(kind, issueId, payload)
-      } catch (err) {
-        log.warn('shipping audit append failed', { err, kind, issueId })
-      }
-    }, 'shipping-audit')
+    try {
+      await emit(kind, issueId, payload)
+    } catch (err) {
+      log.warn('shipping audit append failed', { err, kind, issueId })
+    }
   }
 }

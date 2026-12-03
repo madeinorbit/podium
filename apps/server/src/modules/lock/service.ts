@@ -2,7 +2,6 @@ import type { IssueId, RepoId, SessionId } from '@podium/model'
 import { machinePathKey, machinePathSeparator } from '@podium/model'
 import type { LockAcquireResultWire, LockHolderWire, LockWire } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
-import { afterCommit } from '../../store/executor/executor'
 import type { LockRow, LockSessionKey, LocksRepository, LockWaiterRow } from '../../store/locks'
 import { isSystemLockSession, OPERATOR_LOCK_SESSION } from '../../store/locks'
 import type { WriteFunnel } from '../funnel'
@@ -93,13 +92,9 @@ export interface LockServiceDeps {
    * Best-effort notice to an issue, as a message from `system:<from>`
    * (systemIssueNotice, POD-4846); never throws.
    *
-   * PROMISE-TYPED BECAUSE IT WRITES THE STORE [POD-3820]. The production wiring
-   * is `async` and opens its own transaction. Typed `=> void` it was assignable
-   * anyway — that is TypeScript's void-return special case — so every call site
-   * here dropped the promise with nothing to warn it, which is the wedge
-   * POD-3802 diagnosed. With the return type honest a caller must `await` it or
-   * hand it to `afterCommit`, and a wiring that forgets to return its promise
-   * no longer compiles.
+   * Awaited inside the lock's transaction: the mail row is saved with the
+   * lease, and the message system delivers it after commit. The implementation
+   * isolates a failed notice in a savepoint before catching it.
    */
   sendMail(issueId: IssueId, from: string, body: string): Promise<void>
   /** Durable event log append (steal audit trail). Best-effort, and a store
@@ -320,22 +315,11 @@ export class LockService {
     }
     await this.deps.locks.upsertLock(row)
     if (opts?.notify && holder.issueId) {
-      // AFTER THE COMMIT, not inside the span [POD-3802]. `sendMail` is
-      // fire-and-forget and opens its own store transaction; under the async
-      // executor that transaction JOINS the lock span as a savepoint, so firing
-      // it here and moving on made the grant's next statement address a frame
-      // with an open child (refused), and left the mail's savepoint to die when
-      // the span closed. Every lock op sweeps expired leases first, so one
-      // expired lease with a live waiter wedged every lock RPC.
-      const issueId = holder.issueId
-      afterCommit(
-        () =>
-          this.deps.sendMail(
-            issueId,
-            'lock-manager',
-            `Lock '${name}' granted to you (TTL ${fmtTtl(ttlSeconds)}). Release with \`podium lock release ${name}\` when done.`,
-          ),
-        'lock-grant-mail',
+      // Save the mail row with the grant; delivery waits for the commit.
+      await this.deps.sendMail(
+        holder.issueId,
+        'lock-manager',
+        `Lock '${name}' granted to you (TTL ${fmtTtl(ttlSeconds)}). Release with \`podium lock release ${name}\` when done.`,
       )
     }
     return row
@@ -611,32 +595,24 @@ export class LockService {
           await this.deps.locks.removeWaiterBySession(repoId, input.name, this.sessionKey(caller))
           const row = await this.grantTo(repoId, input.name, caller, ttl, input.note ?? null)
           if (previousHolder) {
-            // Both effects are fire-and-forget store writers: same rule as the
-            // grant mail in `grantTo` — they run after this span commits.
+            // Save the audit and mail rows with the stolen lease. A failed
+            // best-effort audit rolls back only its savepoint.
             const stolenAt = this.nowIso()
-            afterCommit(async () => {
-              try {
-                // AWAITED inside the try [POD-3820]. The append is a store
-                // write and the dep now says so; a synchronous try/catch
-                // around a dropped promise caught nothing.
+            try {
+              await this.deps.transact(async () => {
                 await this.deps.appendEvent({
                   ts: stolenAt,
                   kind: 'lock.stolen',
                   subject: `${repoId}:${input.name}`,
                   payload: { previousHolder, newHolder: caller.label },
                 })
-              } catch {}
-            }, 'lock-stolen-event')
+              })
+            } catch {}
             if (previousHolder.issueId) {
-              const issueId = previousHolder.issueId
-              afterCommit(
-                () =>
-                  this.deps.sendMail(
-                    issueId,
-                    'lock-manager',
-                    `Lock '${input.name}' was stolen from you by ${caller.label}.`,
-                  ),
-                'lock-stolen-mail',
+              await this.deps.sendMail(
+                previousHolder.issueId,
+                'lock-manager',
+                `Lock '${input.name}' was stolen from you by ${caller.label}.`,
               )
             }
           }

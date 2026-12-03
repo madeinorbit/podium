@@ -2828,14 +2828,14 @@ export class SessionRegistry {
       onIssueClosedChanged: ({ issueId, closed }) =>
         this.bus.emit(closed ? 'issue.closed' : 'issue.reopened', { issueId }),
       onIssueClosed: async (input) => await stopClosedIssue?.(input),
-      // AFTER THE COMMIT: a notice for a reassignment the span rolls back would
-      // tell two people something that did not happen (POD-6287).
+      // Save the notices with the reassignment. A failed notice rolls back
+      // only its savepoint, so the caller still gets the reassignment's answer.
       onIssueReassigned: async (facts) => {
-        afterCommit(() => {
-          void noticeReassignment?.(facts).catch((err) => {
-            log.warn('reassignment notices failed', { err, issueId: facts.issueId })
-          })
-        }, 'issue-reassign-notice')
+        try {
+          await this.store.transact(async () => await noticeReassignment?.(facts))
+        } catch (err) {
+          log.warn('reassignment notices failed', { err, issueId: facts.issueId })
+        }
       },
     })
     // THE BRANCHES THE DAEMONS WATCH (POD-7677; ADR 15 D2, D6): no server timer asks a machine
@@ -3607,13 +3607,16 @@ export class SessionRegistry {
       // whose scope refuses synced writes; the notice it triggers is not one.
       sendMail: async (issueId, from, body) => {
         try {
-          await asSystemWrite(
+          await this.store.transact(
             async () =>
-              await systemIssueNotice(
-                messagesSvc,
-                writes.system('messages.server'),
-                from,
-              )(issueId, body),
+              await asSystemWrite(
+                async () =>
+                  await systemIssueNotice(
+                    messagesSvc,
+                    writes.system('messages.server'),
+                    from,
+                  )(issueId, body),
+              ),
           )
         } catch {}
       },
@@ -3653,8 +3656,8 @@ export class SessionRegistry {
       message: async (id) => await messagesSvc.message(id),
     })
     // Both people hear about a reassignment in their own inbox (POD-6287).
-    // Best effort: the reassignment has committed, and a lost notice must not
-    // turn it into an error the caller would retry.
+    // Best effort: each notice joins the reassignment in its own savepoint;
+    // failure must not undo the reassignment or the other person's notice.
     noticeReassignment = async (facts) => {
       const names = new Map<UserId, string>()
       for (const id of [facts.from, facts.to, facts.by]) {
@@ -3662,7 +3665,10 @@ export class SessionRegistry {
       }
       for (const notice of reassignmentNotices(facts, (id) => names.get(id) ?? id)) {
         try {
-          await messagesSvc.send(writes.system('messages.server'), notice.sender, notice.input)
+          await this.store.transact(
+            async () =>
+              await messagesSvc.send(writes.system('messages.server'), notice.sender, notice.input),
+          )
         } catch (err) {
           log.warn('reassignment notice not delivered', {
             err,
@@ -4228,17 +4234,17 @@ export class SessionRegistry {
       },
       machineName: async (machineId) =>
         (await machines.listMachines()).find((m) => m.id === machineId)?.name,
-      // RETURNED, not discarded [POD-3806]. `sendMail` opens its own store
-      // transaction and `ApprovalService.notify` awaits this; the `void` here
-      // dropped the promise, so under the async store executor the mail joined
-      // whatever span the decision was running inside and died orphaned when the
-      // span closed. Same shape as the lock bug (POD-3802).
+      // Save the fallback mail row with the decision. Isolate a failed mail
+      // before ApprovalService's best-effort catch; delivery stays after commit.
       notifyIssue: async (issueId, body) => {
-        await systemIssueNotice(
-          messagesSvc,
-          writes.system('messages.server'),
-          'approval-broker',
-        )(issueId, body)
+        await this.store.transact(
+          async () =>
+            await systemIssueNotice(
+              messagesSvc,
+              writes.system('messages.server'),
+              'approval-broker',
+            )(issueId, body),
+        )
       },
       executeServerOp: async (op, sessionId) => {
         const caller = await workflowCallerForCapability(
@@ -4917,12 +4923,14 @@ export class SessionRegistry {
       now: () => new Date(this.now()).toISOString(),
       audit: async (kind, issueId, payload) => {
         try {
-          await this.store.events.appendEvent({
-            ts: new Date(this.now()).toISOString(),
-            kind,
-            subject: issueId,
-            repoPath: (await readIssue(this.store.issues, issueId))?.repoPath ?? null,
-            payload,
+          await this.store.transact(async () => {
+            await this.store.events.appendEvent({
+              ts: new Date(this.now()).toISOString(),
+              kind,
+              subject: issueId,
+              repoPath: (await readIssue(this.store.issues, issueId))?.repoPath ?? null,
+              payload,
+            })
           })
         } catch {}
       },

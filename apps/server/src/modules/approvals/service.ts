@@ -100,12 +100,9 @@ export interface ApprovalServiceDeps {
     payload: Record<string, unknown>,
   ): void | Promise<void>
   /**
-   * Push the outcome to the requesting agent via issue mail (stop-hook/nudge
-   * delivery) — the agent must not have to poll to learn the decision.
-   *
-   * `Promise<void>`, NOT `void | Promise<void>` [POD-3806]: a mail send opens
-   * its own store transaction, and a discarded promise would join whatever span
-   * the decision was running inside and die orphaned when it closed.
+   * Save the outcome's fallback issue mail in the caller's transaction;
+   * the message system delivers it after commit. A failed write must roll back
+   * its own savepoint before notify catches it.
    */
   notifyIssue(issueId: IssueId, body: string): Promise<void>
   /** Server-owned operations return a result string. null means this operation
@@ -428,8 +425,8 @@ export class ApprovalService {
   /**
    * A person's decision, in the `records.effect.edit` unit of work: written once,
    * against the revision it was made on. Approve leaves the record for the
-   * trigger, which runs it after the commit; deny ends it, and the agent is told
-   * after the commit. A decided, ended or moved record is a conflict.
+   * trigger, which runs it after the commit; deny ends it and saves the agent's
+   * fallback mail with the decision. A decided, ended or moved record is a conflict.
    */
   async decide(
     ctx: SyncWriteContext,
@@ -451,7 +448,7 @@ export class ApprovalService {
       await this.log(row.id, approval, 'issue.approval_approved')
     } else {
       await this.log(row.id, approval, 'issue.approval_denied')
-      ctx.afterCommit(async () => await this.notify(row.id, approval, DENIED), 'approvals.denied')
+      await this.notify(row.id, approval, DENIED)
     }
     return decided
   }

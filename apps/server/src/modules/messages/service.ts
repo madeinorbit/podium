@@ -2352,10 +2352,9 @@ export class MessageDeliveryService {
    * stamped: none is the column's word for "the target was gone", which here
    * it is.
    *
-   * Only reads and guarded moves run inside the caller's transaction, under
-   * the caller's commit scope (POD-6602): the removal's own write. The ledger
-   * event and the notice's delivery wait for its commit, and that delivery is
-   * the server's own (`messages.delivery`).
+   * The guarded move, failure notice and ledger event are saved with the
+   * removal in the caller's transaction. The notice's delivery waits for the
+   * commit and is the server's own (`messages.delivery`).
    */
   async failMessagesToRemovedSessions(
     scope: WriteScope,
@@ -2381,10 +2380,12 @@ export class MessageDeliveryService {
       if (!moved(await this.deps.messages.markDeadLetter(scope, message.id, at, undefined, notice)))
         continue
       const failed: MessageRow = { ...message, deliveryStatus: 'failed', deadLetteredAt: at }
+      await this.emitTransition(failed, 'message.dead_letter', {
+        reason: opts.endedIssueId !== undefined ? 'issue deleted' : 'session removed',
+      })
+      // The notice row is already stored with the failure. This step reaches
+      // the recipient's machine, so it remains after the commit.
       afterCommit(async () => {
-        await this.emitTransition(failed, 'message.dead_letter', {
-          reason: opts.endedIssueId !== undefined ? 'issue deleted' : 'session removed',
-        })
         await this.noticeStored(this.deps.writers.delivery, notice)
       }, 'message-session-removed')
     }
@@ -3732,11 +3733,8 @@ export class MessageDeliveryService {
     if (this.attentionEmitted.has(dedupe)) return
     this.attentionEmitted.add(dedupe)
     await this.emitTransition(message, 'message.needs_attention')
-    // AFTER THE COMMIT [POD-3820]. The sweep that reaches here runs inside a
-    // span, and the notify path is an external effect whose implementations open
-    // their own store transaction: firing it here unawaited is the POD-3802
-    // shape, and awaiting it inside the span would announce an alarm a rollback
-    // then unmakes. With no span open `afterCommit` runs it now, as before.
+    // The audit row is saved with its cause above. The operator notification
+    // is an external effect and must wait for the commit (pushes: POD-7342).
     const notice = { messageId: message.id, reason, body: message.body }
     afterCommit(async () => {
       try {
