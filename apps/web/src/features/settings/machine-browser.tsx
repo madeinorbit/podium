@@ -132,7 +132,7 @@ export const MachineBrowserRow = observer(function MachineBrowserRow({
   return (
     <>
       <Row label="Browser" description={signIns.description}>
-        {signIns.value && <span className="settings-value">{signIns.value}</span>}
+        {signIns.value && <span className="settings-prose">{signIns.value}</span>}
         {signIns.canClear && (
           <Button
             type="button"
