@@ -581,6 +581,14 @@ describe('record sources (POD-6920)', () => {
       ' OR OLD."credential_id" IS NOT NEW."credential_id" OR OLD."effective_auth" IS NOT NEW."effective_auth" OR OLD."credential_mismatch" IS NOT NEW."credential_mismatch"'
     // The column the oracle watched and POD-7417 dropped with chat/CLI draft sync.
     const DRAFT_SYNC_ENGINE_WATCHED = ' OR OLD."draft_sync_engine" IS NOT NEW."draft_sync_engine"'
+    /**
+     * The session record's last-active time (POD-7678): the record reads the stored time itself,
+     * so the trigger watches `last_active_at` where the oracle watched the published copy.
+     */
+    const PUBLISHED_ACTIVITY_WATCHED: readonly [string, string] = [
+      ' OR OLD."published_last_active_at" IS NOT NEW."published_last_active_at"',
+      ' OR OLD."last_active_at" IS NOT NEW."last_active_at"',
+    ]
     /** The Concertmaster mark (POD-7211): a session column its capture trigger watches. */
     const CONCERTMASTER_COLUMN_WATCHED = ' OR OLD."concertmaster" IS NOT NEW."concertmaster"'
     /**
@@ -792,7 +800,9 @@ describe('record sources (POD-6920)', () => {
           ),
       ).toEqual(
         withoutCheckpointTurnState(
-          frozen.triggers.map((text) => text.replace(DRAFT_SYNC_ENGINE_WATCHED, '')),
+          frozen.triggers.map((text) =>
+            text.replace(DRAFT_SYNC_ENGINE_WATCHED, '').replace(...PUBLISHED_ACTIVITY_WATCHED),
+          ),
         ).map(leaseFromCheckpoint),
       )
       // `meta` is an install table: its fleet keys capture no workspace.

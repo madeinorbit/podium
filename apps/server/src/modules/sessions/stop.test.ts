@@ -278,7 +278,6 @@ describe('stopSession', () => {
     const effects = vi.fn()
     reg.bus.on('session.stateChanged', effects)
 
-    await reg.modules.sessions.flushActivity()
     reg.modules.sessions.residency.sweep()
     expect(reg.modules.sessions.sessions.has(sessionId)).toBe(false)
     const materialize = vi.spyOn(reg.modules.sessions.residency, 'acquire')
@@ -340,7 +339,6 @@ describe('stopSession', () => {
       event: item,
     })
     expect((await reg.modules.issueSessionLifecycle.stopSession({ sessionId })).ok).toBe(true)
-    await reg.modules.sessions.flushActivity()
     reg.modules.sessions.residency.sweep()
     expect(reg.modules.sessions.sessions.has(sessionId)).toBe(false)
     const checkpoint = await reg.sessionStore.events.runtimeEventCheckpoint(sessionId)

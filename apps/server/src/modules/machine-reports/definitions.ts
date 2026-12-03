@@ -93,6 +93,17 @@ export const sessionActivityReport = define({
   afterCommit: runAfter,
 })
 
+/**
+ * The time of a session's last runtime event (POD-7678): moves `last_active_at` forward on any
+ * stored session of the machine, running or not. Devices get it through the synced record.
+ */
+export const sessionLastActiveReport = define({
+  kind: K.sessionLastActive,
+  subject: 'session',
+  loads: 'any',
+  apply: (body, ctx) => ctx.ports.sessions.lastActive(ctx.machineId, body),
+})
+
 /** The tip of a ref the machine watches (POD-7677): a moved tip refreshes its issues. */
 export const gitRefTipReport = define({
   kind: K.gitRefTip,
@@ -115,5 +126,6 @@ export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
     sessionTitleReport,
     gitRefTipReport,
     sessionActivityReport,
+    sessionLastActiveReport,
   ])
 }

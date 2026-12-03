@@ -258,14 +258,6 @@ describe('the sessions repository reads only its own workspace', () => {
       onlyOwn(docs, tag)
       expect((await s.draftDocOf(sid(2)))?.origin).toBe(`${tag}-device`)
       expect(await s.draftDocOf(only(o))).toBeUndefined()
-
-      // Activity publications: make every row pending in both workspaces, raw.
-      await storeSql(store).run(
-        sql`UPDATE sessions SET published_last_active_at = '2000-01-01T00:00:00.000Z', last_active_publish_after = 0 WHERE deleted_at IS NULL`,
-      )
-      expect((await s.activityPublicationsDue(Date.now())).sort()).toEqual(
-        [sid(1), sid(2), sid(3), sid(5), only(tag)].sort(),
-      )
     }
   })
 })
@@ -336,7 +328,6 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
     // Upserts of the ids both hold, and a new one.
     await s.upsertSession(scope, session('a', 1, { title: 'a renamed', status: 'exited' }))
     await s.upsertSessions(scope, [session('a', 2, { title: 'a renamed' }), session('a', 6)])
-    await s.publishActivity(scope, [sid(1), sid(2), ONLY_B], Date.now())
     // Updates and deletes aimed at ids only B holds: nothing in A matches them.
     await s.softDeleteSessions(scope, [ONLY_B], AT, 'standalone')
     await s.softDeleteForIssue(scope, [ONLY_B], heldBy('b'), AT)

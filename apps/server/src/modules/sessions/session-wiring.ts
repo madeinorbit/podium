@@ -34,7 +34,6 @@ import type { SessionStore } from '../../store'
 import { applyAfterCommit, spanOpen } from '../../store/executor/executor'
 import { HeadlessService } from '../superagent/headless'
 import { SessionActivityHistory } from './activity-history'
-import { SessionActivityPublication } from './activity-publication'
 import { SessionClientControl } from './client-control'
 import { AgentConcurrencyHistory } from './concurrency-history'
 import { SessionContextReads } from './context-reads'
@@ -154,11 +153,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   bag.activityHistory = new SessionActivityHistory({
     events: store.events,
     bus: bag.bus,
-    now: () => bag.now(),
-  })
-  bag.activityPublication = new SessionActivityPublication({
-    store,
-    writer: bag.deps.writers.live,
     now: () => bag.now(),
   })
   bag.observerIdentity = new SessionObserverIdentity({
@@ -1152,6 +1146,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         },
       )
     },
+    append: (sessionId, write) =>
+      bag.repository.commitWithoutRow(bag.deps.writers.daemon, sessionId, write),
     board: (event) => bag.bus.emitDurable('issue.runtimeDerived', event),
     // Contract-only workspace moves: the single projection that updates the
     // row and adopts the issue worktree without the legacy sessionCwd frame.

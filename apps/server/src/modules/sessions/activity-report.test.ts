@@ -2,6 +2,8 @@
  * The daemon's `sessionActivity` report, as the server stores it (POD-7679): the facts go on the
  * session row, busy moves the last-active time forward, a report of a session that does not run
  * changes nothing, and a person's input after an offer retires it once the session is working.
+ * And its `sessionLastActive` report (POD-7678): the time moves forward only, on a session of any
+ * status, and a time that is not newer writes no row.
  */
 import type { SessionId } from '@podium/model'
 import type { MachineReportBody } from '@podium/protocol/daemon'
@@ -116,7 +118,6 @@ describe('the sessionActivity report on the server', () => {
       sessionId: s.sessionId,
       code: 0,
     })
-    await s.reg.modules.sessions.flushActivity()
     await s.report({
       active: true,
       busy: true,
@@ -172,5 +173,34 @@ describe('the sessionActivity report on the server', () => {
     await vi.waitFor(() =>
       expect(reg.modules.sessions.sessions.get(sessionId)!.offer).toBeUndefined(),
     )
+  })
+})
+
+describe('the sessionLastActive report on the server (POD-7678)', () => {
+  const lastActive = (s: Awaited<ReturnType<typeof shell>>, time: string) =>
+    reportToServer(s.reg, s.machineId, 'sessionLastActive', { sessionId: s.sessionId, at: time })
+
+  it('moves the stored last-active time forward, never back, and writes nothing for an older one', async () => {
+    const s = await shell()
+    await lastActive(s, at(10))
+    expect(s.session().lastActiveAt).toBe(at(10))
+    expect((await s.row()).lastActiveAt).toBe(at(10))
+    const writes = vi.spyOn(s.store.sessions, 'upsertSession')
+    await lastActive(s, at(5))
+    await lastActive(s, at(10))
+    expect(writes).not.toHaveBeenCalled()
+    expect((await s.row()).lastActiveAt).toBe(at(10))
+  })
+
+  it('moves the time of a session that no longer runs', async () => {
+    const s = await shell()
+    await s.reg.gateway.routeDaemonFrame(s.machineId, {
+      type: 'agentExit',
+      sessionId: s.sessionId,
+      code: 0,
+    })
+    s.reg.modules.sessions.residency.sweep()
+    await lastActive(s, at(20))
+    expect((await s.row()).lastActiveAt).toBe(at(20))
   })
 })

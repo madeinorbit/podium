@@ -224,7 +224,7 @@ describe('Session', () => {
     })
   })
 
-  it('a report of the applied size is broadcast to all clients and marks the row dirty', () => {
+  it('a report of the applied size is broadcast to all clients', () => {
     // The client learns the pty's size only from a geometry/controllerChanged/
     // attached message, so the report of a real change MUST broadcast — to the
     // spectator too — or the xterm stays at the old grid under a resized pty.
@@ -238,7 +238,6 @@ describe('Session', () => {
     b.sent.length = 0
     s.terminal.handleResize('a', 200, 50)
     s.terminal.applyDaemonGeometry({ cols: 200, rows: 50 })
-    expect(s.terminal.activityDirty).toBe(true) // the lazy DB copy follows
     for (const c of [a, b]) {
       expect(c.sent).toContainEqual({
         type: 'geometry',
@@ -472,8 +471,6 @@ describe('Session', () => {
     expect(frames[0]).toMatchObject({ seq: 0, epoch: 0 })
     if (frames[0]?.type !== 'outputFrame') throw new Error('raw output missing')
     expect(Array.from(Buffer.from(frames[0].data, 'base64'))).toEqual(Array.from(bytes))
-    // The server counts no output and marks nothing to write (POD-7679).
-    expect(s.terminal.activityDirty).toBe(false)
   })
 
   it('fans identical live bytes to binary and legacy clients without attach history', () => {
@@ -1020,10 +1017,9 @@ describe('Session transcript cache (recent-delta window)', () => {
     s.terminal.attachClient(makeClient('c'))
     s.terminal.handleInput('c', Buffer.from('x').toString('base64'))
     expect(s.activity.lastInputAt).toBeNull()
-    expect(s.terminal.activityDirty).toBe(false)
   })
 
-  it('markResumed bumps lastResumedAt and marks dirty without touching lastActiveAt', () => {
+  it('markResumed bumps lastResumedAt without touching lastActiveAt', () => {
     const s = new Session({
       ownerUserId: firstAdminMemberId(),
       sessionId: asSessionId('s1'),
@@ -1040,7 +1036,6 @@ describe('Session transcript cache (recent-delta window)', () => {
     })
     s.markResumed()
     expect(s.terminal.lastResumedAtMs).toBeGreaterThan(0)
-    expect(s.terminal.activityDirty).toBe(true)
     expect(s.lastActiveAt).toBe('2026-06-01T00:00:00.000Z') // recency untouched
   })
 
@@ -1077,9 +1072,6 @@ describe('Session transcript cache (recent-delta window)', () => {
       busy: true,
     })
     expect(s.toRow()).toMatchObject({ lastInputAt: '2026-06-29T02:00:00.000Z', busy: true })
-    expect(s.terminal.clearActivityDirty).toBeTypeOf('function')
-    s.terminal.clearActivityDirty()
-    expect(s.terminal.activityDirty).toBe(false)
   })
 
   it('seeds a malformed activity ISO as 0 (never NaN — would freeze hibernation)', () => {

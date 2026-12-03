@@ -185,14 +185,6 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
     },
   ],
   [
-    'apps/server/src/modules/sessions/activity-publication.ts',
-    {
-      sites: 1,
-      disposition:
-        'The publication pass commits indexed due activity rows and their change capture; it installs no process-owned state.',
-    },
-  ],
-  [
     'apps/server/src/modules/read-position/service.ts',
     {
       sites: 1,
@@ -346,9 +338,9 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
   [
     'apps/server/src/modules/sessions/repository.ts',
     {
-      sites: 2,
+      sites: 3,
       disposition:
-        'Session persistence tracks live installs against the baseline fold so a rolled-back parent repairs only its fields. The second site clears stale boot offers before applying the loaded session; boot hydration is outside command spans.',
+        "Session persistence tracks live installs against the baseline fold so a rolled-back parent repairs only its fields. The second site clears stale boot offers before applying the loaded session; boot hydration is outside command spans. The third (POD-7678) commits a run of runtime events that changes no session field: it installs nothing, and hands the commit's changes to the projection as the persist path does.",
     },
   ],
   [

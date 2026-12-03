@@ -108,7 +108,6 @@ describe('measured driver facts across session publication paths', () => {
           ...facts,
         })
       await bind()
-      await reg.modules.sessions.flushActivity()
       await reg.modules.sessions.flushBroadcasts()
       expect(driverFacts(await reg.modules.sessions.sessionById(sessionId))).toEqual(facts)
 
@@ -176,7 +175,6 @@ describe('measured driver facts across session publication paths', () => {
 
       // A stopped session can leave memory; a lease restores the same facts.
       await reg.gateway.routeDaemonFrame(machineId, { type: 'agentExit', sessionId, code: 0 })
-      await sessions.flushActivity()
       await sessions.flushBroadcasts()
       sessions.residency.sweep()
       expect(sessions.sessions.has(sessionId)).toBe(false)
@@ -269,7 +267,6 @@ describe('durable session records: the database answers as the session does', ()
     // Boot replays stored runtime events, and a turn a human started records
     // input activity in memory; the activity flush writes it to the row within
     // seconds on a running server. Compare after it, as a reader would.
-    await reg.modules.sessions.flushActivity()
     reg.modules.sessions.residency.sweep()
     const map = reg.modules.sessions.sessions
     const ids = (await store.sessions.loadSessions()).map((row) => row.id)
@@ -363,7 +360,6 @@ describe('durable session records: the database answers as the session does', ()
       sessionId: archived,
       archived: true,
     } as never)
-    await sessions.flushActivity()
 
     // In-process: every stopped session's record equals the session (a running
     // one's volatile fields reach its row by a later sweep; resident wins).
@@ -395,7 +391,6 @@ describe('durable session records: the database answers as the session does', ()
     await store.close()
     const store2 = await openTestStore(file)
     const reg2 = await boot(store2)
-    await reg2.modules.sessions.flushActivity()
     const records2 = await reg2.modules.sessions.records.read(ids)
     for (const id of ids) {
       expect({ id, view: fullView(records2.get(id)!) }).toEqual({
@@ -470,7 +465,6 @@ describe('durable session records: the database answers as the session does', ()
       }
     })
     const reg = await boot(store)
-    await reg.modules.sessions.flushActivity()
     const records = reg.modules.sessions.records
     // THE ORACLE: each selection's rule applied to every row's record.
     const every = await records.read((await store.sessions.loadSessions()).map((row) => row.id))

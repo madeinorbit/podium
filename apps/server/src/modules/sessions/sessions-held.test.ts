@@ -109,7 +109,6 @@ async function answer(
     otherDurableLabels,
   }
   await f.reg.gateway.routeDaemonFrame(f.machine, message as never)
-  await f.reg.modules.sessions.flushActivity()
 }
 
 /** The stored observer lease of each session, as text. */
@@ -239,11 +238,9 @@ describe('the held list on the store', () => {
         })
       }
       const held = await bound(f, '/r/held')
-      await f.reg.modules.sessions.flushActivity()
       await quietBackgroundWork(f.reg)
       f.reg.gateway.detachDaemon(f.machine)
       const { requestId } = await connect(f)
-      await f.reg.modules.sessions.flushActivity()
       // Every connect starts a shipping reconcile (`machine.connected`); let it finish outside
       // the counted window.
       await quietBackgroundWork(f.reg)
@@ -268,7 +265,6 @@ describe('a durable end report', () => {
     const body = { sessionId: id, end: { kind: 'exited', code: 0 } } as const
     expect(await reportToServer(f.reg, f.machine, 'sessionEnded', body)).toBeUndefined()
     expect(await reportToServer(f.reg, f.machine, 'sessionEnded', body)).toBeUndefined()
-    await f.reg.modules.sessions.flushActivity()
     expect((await f.store.sessions.getSession(id))?.status).toBe('exited')
     expect(await exits(f, id)).toBe(1)
     // The answers go over the live link only (POD-7725).
@@ -292,7 +288,6 @@ describe('a durable end report', () => {
       sessionId: id,
       end: { kind: 'exited', code: 0, ...flag },
     })
-    await f.reg.modules.sessions.flushActivity()
     const exited = (await f.store.events.listEventsSince(0, { kinds: ['session.exited'] })).find(
       (event) => event.subject === id,
     )
@@ -321,7 +316,6 @@ describe('a durable end report', () => {
       sessionId: recover,
       end: { kind: 'recovery-failed', reason: 'the durable host is gone' },
     } as never)
-    await f.reg.modules.sessions.flushActivity()
     expect((await f.store.sessions.getSession(start))?.status).toBe('exited')
     const recovered = await f.store.sessions.getSession(recover)
     expect(recovered?.status).toBe('exited')
@@ -351,7 +345,6 @@ describe('a parked or retired end report', () => {
     const body = { sessionId: id, end: { kind: 'parked', because: 'count' } } as const
     await reportToServer(f.reg, f.machine, 'sessionEnded', body)
     await reportToServer(f.reg, f.machine, 'sessionEnded', body)
-    await f.reg.modules.sessions.flushActivity()
     expect((await f.store.sessions.getSession(id))?.status).toBe('hibernated')
     expect(await exits(f, id)).toBe(0)
     expect(toMachine(sent, before)).toEqual([])
@@ -378,7 +371,6 @@ describe('a parked or retired end report', () => {
       sessionId: id,
       end: { kind: 'retired', because: 'shell-owner-gone' },
     })
-    await f.reg.modules.sessions.flushActivity()
     const listed = await f.reg.modules.sessions.listSessions(undefined, 'rpc')
     expect(listed.some((s) => s.sessionId === id)).toBe(false)
     expect(toMachine(sent, before)).toEqual([])
@@ -411,7 +403,6 @@ describe('a parked or retired end report', () => {
       sessionId: id,
       end: { kind: 'parked', because: 'shell-idle' },
     })
-    await f.reg.modules.sessions.flushActivity()
     expect((await f.store.sessions.getSession(id))?.status).toBe('hibernated')
     await expect.poll(() => wakes).toEqual([id])
   })
@@ -428,7 +419,6 @@ describe('a parked or retired end report', () => {
       sessionId: id,
       end: { kind: 'parked', because: 'memory' },
     })
-    await f.reg.modules.sessions.flushActivity()
     expect((await f.store.sessions.getSession(id))?.status).toBe('exited')
   })
 })

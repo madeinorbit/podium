@@ -2944,14 +2944,6 @@ export const sessions = pgTable(
     lastActiveAt: isoTimestamp('last_active_at')
       .notNull()
       .$type<SqliteRow<'sessions'>['lastActiveAt']>(),
-    publishedLastActiveAt: isoTimestamp('published_last_active_at')
-      .notNull()
-      .default(sql`'-infinity'`)
-      .$type<SqliteRow<'sessions'>['publishedLastActiveAt']>(),
-    lastActivePublishAfter: int8('last_active_publish_after')
-      .notNull()
-      .default(0)
-      .$type<SqliteRow<'sessions'>['lastActivePublishAfter']>(),
     name: textC('name').$type<SqliteRow<'sessions'>['name']>(),
     archived: boolean('archived')
       .notNull()
@@ -3040,9 +3032,6 @@ export const sessions = pgTable(
   },
   (table) => [
     primaryKey({ name: 'sessions_pk', columns: [table.workspaceId, table.id] }),
-    index('idx_sessions_pending_activity')
-      .on(table.workspaceId, table.lastActivePublishAfter, table.id)
-      .where(sql`"published_last_active_at" < "last_active_at" AND "deleted_at" IS NULL`),
     index('idx_sessions_deleted_by_issue').on(table.workspaceId, table.deletedByIssueId),
     index('idx_sessions_lifecycle_pending')
       .on(table.workspaceId, table.machineId)
@@ -3069,7 +3058,7 @@ export const sessions = pgTable(
         sql`"ref_issue_id" IS NULL AND "ref_draft" IS NULL AND "deleted_at" IS NULL AND "issue_id" IS NOT NULL`,
       ),
     index('idx_sessions_status').on(table.workspaceId, table.status),
-    index('idx_sessions_published_active').on(table.workspaceId, table.publishedLastActiveAt),
+    index('idx_sessions_last_active').on(table.workspaceId, table.lastActiveAt),
     index('idx_sessions_issue_archived').on(table.workspaceId, table.issueId, table.archived),
     index('idx_sessions_headless')
       .on(table.workspaceId, table.headless)

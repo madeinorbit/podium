@@ -450,12 +450,11 @@ describe('session create: pinned statement counts at 5 and 200', () => {
   onSqliteFeedTiming(
     'over tRPC: round trips (POD-6992)',
     async () => {
-      // The session's activity publication runs on a timer the create starts; at 200 rows
-      // the create outlasts its delay, and its root read lands inside the window.
       // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 145 -> 144.
       // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets (two commits): 144 -> 142.
       // POD-7759: a run's hand-over defers once to take its session's write turn before its lease (one more pass: heads, expiry, waiting rows, commit): 142 -> 148.
-      await expectConstantRoundTrips(trpc, 148, undefined, /idx_sessions_pending_activity/)
+      // POD-7678: no activity publication runs on a timer, so the window ignores nothing.
+      await expectConstantRoundTrips(trpc, 148)
     },
     60_000,
   )

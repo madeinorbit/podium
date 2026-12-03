@@ -300,8 +300,7 @@ describe('oracle: activity flush and cumulative compute', () => {
         data: 'eA==',
       })
     }
-    // The server counts no output since POD-7679: frames write nothing, even at the flush.
-    await o.reg.modules.sessions.flushActivity()
+    // The server counts no output since POD-7679: frames write nothing.
     expect(writes).not.toHaveBeenCalled()
     // The daemon's activity report is what moves the row: one write.
     const activity = {
@@ -313,14 +312,12 @@ describe('oracle: activity flush and cumulative compute', () => {
       lastOutputAt: '2999-01-01T00:00:01.000Z',
     }
     await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionActivity', activity)
-    await o.reg.modules.sessions.flushActivity()
     expect(writes).toHaveBeenCalledTimes(1)
     expect(
       (await o.store.sessions.loadSessions()).find((row) => row.id === sessionId)?.lastOutputAt,
     ).toBe('2999-01-01T00:00:01.000Z')
     writes.mockClear()
     await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionActivity', activity)
-    await o.reg.modules.sessions.flushActivity()
     expect(writes).not.toHaveBeenCalled()
 
     const state = (phase: 'working' | 'idle', workingMsTotal: number, since: string) => ({

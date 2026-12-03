@@ -3549,7 +3549,6 @@ export async function startServer(
                   loopMinuteSink?.close()
                 },
               ],
-              ['sessions.flushActivity', () => registry.modules.sessions.flushActivity()],
               ['registry.dispose', () => registry.dispose()],
               // NO 'store.close' STEP HERE. `drainStore` above already IS
               // store.close(persist) -- it runs this whole list from inside the

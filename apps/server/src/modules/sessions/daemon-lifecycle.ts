@@ -402,8 +402,14 @@ export class SessionDaemonLifecycle {
         (!msg.requestedDriverId || s.requestedDriverId !== undefined)
       if (unchanged) {
         // NOTHING CHANGED (POD-7684): the list restates a bind the row already holds. No write;
-        // the terminal takes the size, as `markLive` would.
-        s.terminal.bind(msg.geometry)
+        // the terminal takes the size, as `markLive` would. A size that moved reaches the row
+        // through the volatile capture, as a size report's does (POD-7678).
+        const g = msg.geometry
+        const sizeMoved =
+          g !== undefined &&
+          (s.terminal.geometry.cols !== g.cols || s.terminal.geometry.rows !== g.rows)
+        if (sizeMoved) this.ports.mutateSessionView(s.sessionId, (live) => live.terminal.bind(g))
+        else s.terminal.bind(msg.geometry)
       } else {
         /**
          * …and the DURABLE record follows the binding, not the plan (POD-2290
@@ -826,6 +832,26 @@ export class SessionDaemonLifecycle {
         await this.clearOffer(sessionId)
       }
     }
+  }
+
+  /**
+   * THE TIME OF A SESSION'S LAST RUNTIME EVENT (POD-7678), as the daemon reported it: moves
+   * `last_active_at` forward through the session's own write, and writes nothing when it is not
+   * newer. Any stored session of the machine, running or not: a late value is still a true time.
+   * Devices get it through the synced record; nothing runs after the commit.
+   */
+  async reportLastActive(
+    machineId: MachineId,
+    report: MachineReportBody<'sessionLastActive'>,
+  ): Promise<undefined> {
+    const session = this.sessions.get(report.sessionId as SessionId)
+    if (!session || session.machineId !== machineId) return undefined
+    const at = Date.parse(report.at)
+    if (!Number.isFinite(at) || at <= Date.parse(session.lastActiveAt)) return undefined
+    await this.write(session, (draft) => {
+      if (at > Date.parse(draft.lastActiveAt)) draft.lastActiveAt = new Date(at).toISOString()
+    })
+    return undefined
   }
 
   /** The `sessionTitle` report (POD-7671): the projection applies it. */

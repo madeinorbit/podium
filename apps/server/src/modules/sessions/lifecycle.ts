@@ -95,7 +95,6 @@ export type { SessionSpawnResult }
 export { DEFAULT_GEOMETRY }
 
 import type { SessionActivityHistory, SessionActivityHistoryResult } from './activity-history'
-import type { SessionActivityPublication } from './activity-publication'
 import type { AgentConcurrencyHistory, AgentConcurrencyHistoryResult } from './concurrency-history'
 import type { SessionLaunchConfig } from './launch-config'
 import type { SessionLiveTopics } from './live-topics'
@@ -195,6 +194,7 @@ export interface SessionMachineReports {
     machineId: MachineId,
     body: MachineReportBody<'sessionActivity'>,
   ): Promise<ReportAfterCommit | undefined>
+  lastActive(machineId: MachineId, body: MachineReportBody<'sessionLastActive'>): Promise<undefined>
 }
 
 export class SessionLifecycle {
@@ -361,10 +361,6 @@ export class SessionLifecycle {
   readonly contextReads!: import('./context-reads').SessionContextReads
   /** Durable per-session phase-transition log for the waterfall's segments. */
   private readonly activityHistory!: SessionActivityHistory
-  private readonly activityPublication!: SessionActivityPublication
-  // Single timer that persists only sessions whose activity counters advanced
-  // since the last tick — the repository queues their IDs at the mutation seam.
-  private readonly activityFlushTimer: ReturnType<typeof setInterval> | undefined
   /**
    * The server's own account for a session write (`sessions.lifecycle`, ADR 12
    * D9, POD-6601): for the server's own callers that act on a session outside
@@ -374,14 +370,6 @@ export class SessionLifecycle {
     return this.deps.writers.lifecycle
   }
   constructor(private readonly deps: SessionLifecycleDeps) {
-    this.activityFlushTimer =
-      deps.startActivityFlush === false
-        ? undefined
-        : setInterval(() => {
-            void this.flushActivity().catch((error) => {
-              log.error('failed to flush session activity', { error })
-            })
-          }, 12_000)
     // ORDER UNCHANGED — body lives in session-wiring.ts as a verbatim move.
     // scripts/server-construction-order.ts walks that interior (POD-1411).
     wireSessionLifecycle(this, deps)
@@ -411,11 +399,7 @@ export class SessionLifecycle {
     this.contextReads.dispose()
     this.activityHistory.dispose()
     this.autoContinue.dispose()
-    clearInterval(this.activityFlushTimer)
     this.browserOpen.dispose()
-    // Graceful server restarts must not lose a resize that landed inside the
-    // coalescing window; persist dirty geometry/activity before closing.
-    await this.flushActivity()
     // Run any coalesced session broadcast + pending delta batch. The durable
     // change log is already complete (commits happen at persist time, #256);
     // this just drains the in-flight fan-out tail deterministically.
@@ -436,11 +420,6 @@ export class SessionLifecycle {
   }
   registerSession(session: Session): void {
     this.repository.registerSession(session)
-  }
-
-  async flushActivity(): Promise<void> {
-    await this.repository.flushActivity()
-    await this.activityPublication.flush()
   }
 
   async loadFromStore(): Promise<void> {
@@ -1206,6 +1185,7 @@ export class SessionLifecycle {
     sessionEnded: (machineId, body) => this.daemonLifecycle.reportSessionEnded(machineId, body),
     title: (machineId, body) => this.daemonLifecycle.reportTitle(machineId, body),
     activity: (machineId, body) => this.daemonLifecycle.reportActivity(machineId, body),
+    lastActive: (machineId, body) => this.daemonLifecycle.reportLastActive(machineId, body),
   }
   /** A parked row that is exited, not deleted, and has no queued input. */
   private async exitedWithNothingQueued(sessionId: SessionId): Promise<boolean> {

@@ -244,10 +244,6 @@ function row(overrides: Partial<SessionRow> = {}): SessionRow {
     launchPosture: null,
     handoffTargetMachineId: null,
     ...overrides,
-    // The published activity time reads back as the row's own unless a test
-    // pins it (POD-6764).
-    publishedLastActiveAt:
-      overrides.publishedLastActiveAt ?? overrides.lastActiveAt ?? '2026-06-09T00:00:00.000Z',
   }
 }
 
@@ -355,14 +351,7 @@ describe('SessionStore sessions', () => {
 
     const b = await openTestStore(file)
     expect(await b.sessions.loadSessions()).toEqual([
-      // The published activity time stays at the first publication until the
-      // publish interval has passed (POD-6764).
-      row({
-        status: 'live',
-        title: 'renamed',
-        lastActiveAt: '2026-06-09T00:05:00.000Z',
-        publishedLastActiveAt: '2026-06-09T00:00:00.000Z',
-      }),
+      row({ status: 'live', title: 'renamed', lastActiveAt: '2026-06-09T00:05:00.000Z' }),
     ])
     await b.sessions.purgeSession(fixtureWriteScope(), asSessionId('id-1'))
     expect(await b.sessions.loadSessions()).toEqual([])

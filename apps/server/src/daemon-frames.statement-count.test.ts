@@ -211,6 +211,12 @@ const IDENTITY_STATEMENTS = 27
 /** The activity report of one session (POD-7679), measured on the polaris VM. */
 const ACTIVITY_STATEMENTS = 6
 
+/**
+ * The last-active report of one session (POD-7678): the mechanism's statements and the session
+ * row's write, as the activity report's.
+ */
+const LAST_ACTIVE_STATEMENTS = 6
+
 const pin = (
   name: string,
   run: (f: Fixture, size: number) => Promise<unknown>,
@@ -228,27 +234,7 @@ const pin = (
 })
 
 describe('daemon frames: pinned statement counts at 5 and 200', () => {
-  it('fences periodic activity writes while retaining explicit persistence', async () => {
-    const f = await fixture(5)
-    const flush = vi.spyOn(f.reg.modules.sessions, 'flushActivity')
-    try {
-      // Output marks no row since POD-7679; a wake time is the activity the server still marks.
-      f.reg.modules.sessions.sessions.get(f.ids[0]!)!.terminal.recordResumeActivity()
-      vi.useFakeTimers()
-      await vi.advanceTimersByTimeAsync(12_000)
-      vi.useRealTimers()
-      expect(flush).not.toHaveBeenCalled()
-      await f.reg.modules.sessions.flushActivity()
-      expect((await f.store.sessions.getSession(f.ids[0]!))?.lastResumedAt).toBeTruthy()
-    } finally {
-      vi.useRealTimers()
-      flush.mockRestore()
-      await f.reg.dispose()
-      await f.store.close()
-    }
-  })
-
-  it('agentFrame (terminal output) touches no table; activity is flushed later', async () => {
+  it('agentFrame (terminal output) touches no table', async () => {
     const counts = await expectConstantStatements(
       pin(
         'agentFrame',
@@ -287,6 +273,42 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
     )
     expect(counts.small.statements).toBeGreaterThan(0)
     expectGrantReads(counts, 0)
+  })
+
+  it('sessionLastActive (a later runtime event) of one session among many', async () => {
+    const counts = await expectConstantStatements(
+      pin(
+        'sessionLastActive',
+        async (f) => await report(f, 'sessionLastActive', { sessionId: f.ids[0], at: at(40) }),
+        async (f) => {
+          expect((await f.store.sessions.getSession(f.ids[0]!))?.lastActiveAt).toBe(at(40))
+        },
+      ),
+      LAST_ACTIVE_STATEMENTS,
+    )
+    expect(counts.small.statements).toBeGreaterThan(0)
+    expectGrantReads(counts, 0)
+  })
+
+  it('sessionLastActive that is not newer writes no row', async () => {
+    await expectConstantStatements(
+      {
+        ...pin(
+          'stale sessionLastActive',
+          async (f) => await report(f, 'sessionLastActive', { sessionId: f.ids[0], at: at(1) }),
+          async (f) => {
+            expect((await f.store.sessions.getSession(f.ids[0]!))?.lastActiveAt).toBe(at(40))
+          },
+        ),
+        setup: async (size) => {
+          const f = await fixture(size)
+          await report(f, 'sessionLastActive', { sessionId: f.ids[0], at: at(40) })
+          return f
+        },
+      },
+      // The mechanism's statements alone: the time is compared with the session in memory.
+      LAST_ACTIVE_STATEMENTS - 1,
+    )
   })
 
   it('sessionObserverIdentity (the observer learned its provider session) of one session among many', async () => {
@@ -424,7 +446,6 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
         setup: async (size) => {
           const f = await fixture(size)
           await route(f, { type: 'agentExit', sessionId: f.ids[0], code: 0 })
-          await f.reg.modules.sessions.flushActivity()
           f.reg.modules.sessions.residency.sweep()
           const id = f.ids[0]
           if (!id) throw new Error('missing stopped session')
@@ -475,7 +496,6 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
             event,
           })
           await route(f, { type: 'agentExit', sessionId: f.ids[0], code: 0 })
-          await f.reg.modules.sessions.flushActivity()
           f.reg.modules.sessions.residency.sweep()
           const id = f.ids[0]
           if (!id) throw new Error('missing stopped session')
@@ -492,28 +512,26 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
     )
   })
 
-  // Every busy session is written in one commit [POD-6175]: one many-row
-  // upsert and the projection pass's read of queued messages (its grants read
-  // left with POD-6288: tasks are shared). No
-  // change is appended: the terminal size lives in the row, not in the session's
-  // wire meta, so every change dedups away.
-  // POD-6790 adds one bounded read of the sessions' confirmed message tails.
-  // The trailing activity publisher adds one indexed pending read per tick (POD-6809).
-  // POD-7679: output marks no row; every session is marked by a new terminal size instead.
-  it('activity flush after a resize on every session', async () => {
+  // A new terminal size reaches the row through the volatile capture (POD-7678: the 12-second
+  // activity write is gone). Its flush is the test's barrier here.
+  it('geometryApplied (a new terminal size) of one session among many', async () => {
     const counts = await expectConstantStatements(
-      {
-        ...pin('flushActivity', async (f) => await f.reg.modules.sessions.flushActivity()),
-        setup: async (size) => {
-          const f = await fixture(size)
-          for (const sessionId of f.ids)
-            f.reg.modules.sessions.sessions
-              .get(sessionId)!
-              .terminal.applyDaemonGeometry({ cols: 90, rows: 30 })
-          return f
+      pin(
+        'geometryApplied',
+        async (f) => {
+          await route(f, {
+            type: 'geometryApplied',
+            sessionId: f.ids[0],
+            geometry: { cols: 90, rows: 30 },
+          })
+          await f.reg.modules.sessions.repository.flushVolatileSessionCaptures()
         },
-      },
-      // POD-6920: derived change capture (no build before the write; one drain after it): 17 -> 3.
+        async (f) => {
+          expect(await f.store.sessions.getSession(f.ids[0]!)).toMatchObject({
+            geometry: { cols: 90, rows: 30 },
+          })
+        },
+      ),
       3,
     )
     expectGrantReads(counts, 0)

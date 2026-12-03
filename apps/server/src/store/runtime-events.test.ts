@@ -1406,6 +1406,7 @@ describe('durable runtime observation gate', () => {
       session: () => undefined,
       persist: async () => {},
       write: async () => {},
+      append: async () => {},
       board: async () => {},
       now: () => 0,
       delivery: async () => {},
@@ -1686,6 +1687,7 @@ describe('durable delivery outcome projection', () => {
       session: () => undefined,
       persist: async () => {},
       write: async () => {},
+      append: async () => {},
       board: async () => {},
       now: () => 0,
       delivery: async (
@@ -1748,6 +1750,7 @@ describe('board projection cursor writes (POD-6216)', () => {
       session: () => undefined,
       persist: async () => {},
       write: async () => {},
+      append: async () => {},
       board: options.board ?? (async () => {}),
       now: () => 0,
       delivery: async () => {},
@@ -1817,6 +1820,7 @@ describe('board projection cursor writes (POD-6216)', () => {
         session: () => undefined,
         persist: async () => {},
         write: async () => {},
+        append: async () => {},
         board: async (effect) => {
           effects.push(effect.eventId)
         },
@@ -1892,7 +1896,7 @@ describe('a delivery report is a fact about one message (POD-4796)', () => {
     const appendEvent = vi.fn(async () => 1)
     const saveRuntimeEventCheckpoint = vi.fn(async () => {})
     const write = vi.fn(async () => {})
-    const recordRuntimeActivity = vi.fn(() => true)
+    const append = vi.fn(async () => {})
     const gate = new RuntimeEventGate({
       events: {
         runtimeEventCheckpoint: async () => checkpoint,
@@ -1902,11 +1906,11 @@ describe('a delivery report is a fact about one message (POD-4796)', () => {
       session: () => ({
         sessionId,
         status: 'hibernated',
-        recordRuntimeActivity,
         recordOomKill: () => {},
       }),
       persist: async () => {},
       write,
+      append,
       board: async () => {},
       now: () => 0,
       delivery: async (_sessionId, event) => {
@@ -1974,7 +1978,7 @@ describe('a delivery report is a fact about one message (POD-4796)', () => {
     expect(appendEvent).not.toHaveBeenCalled()
     expect(saveRuntimeEventCheckpoint).not.toHaveBeenCalled()
     expect(write).not.toHaveBeenCalled()
-    expect(recordRuntimeActivity).not.toHaveBeenCalled()
+    expect(append).not.toHaveBeenCalled()
   })
 
   it('rejects a report for a session this server does not hold, and leaves a failed apply unacknowledged', async () => {
@@ -1986,6 +1990,7 @@ describe('a delivery report is a fact about one message (POD-4796)', () => {
       session: () => undefined,
       persist: async () => {},
       write: async () => {},
+      append: async () => {},
       board: async () => {},
       now: () => 0,
       delivery: async () => {
@@ -2005,11 +2010,11 @@ describe('a delivery report is a fact about one message (POD-4796)', () => {
       session: () => ({
         sessionId,
         status: 'live',
-        recordRuntimeActivity: () => true,
         recordOomKill: () => {},
       }),
       persist: async () => {},
       write: async () => {},
+      append: async () => {},
       board: async () => {},
       now: () => 0,
       delivery: async () => {
@@ -2459,6 +2464,7 @@ it('retains the binding projection cursor when receipt persistence fails', async
     session: () => undefined,
     persist: async () => {},
     write: async () => {},
+    append: async () => {},
     board: async () => {},
     now: () => 0,
     delivery: async () => {},

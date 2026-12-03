@@ -205,8 +205,14 @@ export class SessionRevival {
       } else {
         // Reopening a still-live but long-idle session also resets its hibernation
         // timer — the user is back on it even with no new message. (resurrectSession
-        // already stamps this for the parked case above.)
-        this.ports.sessions.get(existing.sessionId)?.markResumed()
+        // already stamps this for the parked case above.) Stamped inside a session
+        // write, which persists it (POD-7678).
+        const live = this.ports.sessions.get(existing.sessionId)
+        if (live) {
+          await this.ports.repository.write(this.ports.writer, live, (draft) =>
+            live.markResumed(draft),
+          )
+        }
       }
       return { sessionId: existing.sessionId }
     }

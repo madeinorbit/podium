@@ -452,7 +452,6 @@ describe('viewer catch-up through a real server', () => {
   it('N2: after a server restart an idle agent is not blank, even with its bind held in the write chain', async () => {
     const sid = await shellSession()
     await bind(sid, 80, 24)
-    await handle.registry.modules.sessions.repository.flushActivity()
 
     // The server restarts. Its sessions come back from the database with no
     // picture, no pictures flag and no viewers.

@@ -253,9 +253,9 @@ async function seed(): Promise<void> {
   const sessions: S[] = []
   const insSession = db.prepare(
     `INSERT INTO sessions (id, owner_user_id, agent_kind, model, cwd, title, origin_kind, status, durable_label,
-       created_at, last_active_at, published_last_active_at, archived, machine_id, last_input_at, issue_id,
+       created_at, last_active_at, archived, machine_id, last_input_at, issue_id,
        deleted_at, agent_state_json, launch_posture_json)
-     VALUES (?, ?, ?, 'claude-opus-5-5', ?, ?, 'spawn', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, 'claude-opus-5-5', ?, ?, 'spawn', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
   db.transaction(() => {
     for (let i = 0; i < REAL_ROWS.sessions; i++) {
@@ -270,6 +270,9 @@ async function seed(): Promise<void> {
       ] as const)
       const lastInput = r() < 0.8 ? created + r() * 86_400_000 : null
       const lastActive = created + r() * 86_400_000 * 2
+      // The draw that once set the published activity time (gone, POD-7678): kept so the
+      // generated data stays the same.
+      r()
       insSession.run(
         id,
         owner,
@@ -284,7 +287,6 @@ async function seed(): Promise<void> {
         `S-${i}`,
         iso(created),
         iso(lastActive),
-        r() < 0.9 ? iso(lastActive) : '',
         kind === 'archived' ? 1 : 0,
         r() < 0.6 ? MACHINES[0] : MACHINES[1],
         lastInput === null ? null : iso(lastInput),

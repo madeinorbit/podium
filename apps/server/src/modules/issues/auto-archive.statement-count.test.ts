@@ -55,7 +55,6 @@ async function world(n: number) {
       code: 0,
     })
   }
-  await reg.modules.sessions.flushActivity()
   reg.modules.sessions.residency.sweep()
   return { reg, store }
 }

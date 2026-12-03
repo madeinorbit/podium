@@ -964,8 +964,6 @@ export const RECORD_SOURCES: RecordSources = {
           sessions.asksUser,
           sessions.agentStateLive,
           sessions.titleLocked,
-          sessions.lastActiveAt,
-          sessions.lastActivePublishAfter,
           sessions.terminalCols,
           sessions.terminalRows,
           sessions.inputCount,

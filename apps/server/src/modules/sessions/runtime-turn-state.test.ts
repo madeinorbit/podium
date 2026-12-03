@@ -99,7 +99,6 @@ describe('durable runtime turn state (POD-6160 D2h)', () => {
     // The binding reaches the session through the board projection's drain.
     await reg.modules.sessions.runtimeGateway.replayBoardProjection()
     expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
-    await reg.modules.sessions.flushActivity()
 
     // As an evicted session is answered: its durable record, and the facts the
     // notify replay reads for the not-exited sessions.

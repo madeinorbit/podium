@@ -68,7 +68,6 @@ describe('reconnecting is not stored', () => {
       const session = registry.modules.sessions.sessions.get(sessionId)!
 
       registry.gateway.detachDaemon(host)
-      await registry.modules.sessions.flushActivity()
       expect(session.status).toBe('live')
       expect((await store.sessions.getSession(sessionId))?.status).toBe('live')
 

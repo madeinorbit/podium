@@ -99,7 +99,7 @@ export const PG_INDEX_EXPRESSION_OVERRIDES: Readonly<Record<string, PgIndexExpre
     reason:
       'A missing creation time sorts as \'\', the "before every row" sentinel, which a ' +
       "timestamptz refuses. '-infinity' sorts where '' does, and the driver reads it back as '' " +
-      '(design 2.3, rule 4; `sessions.published_last_active_at` keeps the same sentinel), so the ' +
+      '(design 2.3, rule 4), so the ' +
       "collection fetch's history order of conversations (POD-7085) reads off this index on both.",
   },
 }
@@ -143,15 +143,7 @@ export const PG_INDEX_NULLS_FIRST: Readonly<Record<string, PgNullsFirst>> = {
 }
 
 /** Column defaults, keyed `table.column`. */
-export const PG_DEFAULT_OVERRIDES: Readonly<Record<string, PgOverride>> = {
-  'sessions.published_last_active_at': {
-    sql: "'-infinity'",
-    reason:
-      "SQLite's default is '', the \"before every row\" sentinel, which a timestamptz refuses. " +
-      "'-infinity' sorts where '' does, and the driver reads it back as '' (design 2.3, rule 4), " +
-      'so `published_last_active_at < last_active_at` keeps its meaning.',
-  },
-}
+export const PG_DEFAULT_OVERRIDES: Readonly<Record<string, PgOverride>> = {}
 
 /** A constraint's Postgres name, where the SQLite one cannot be kept. */
 export interface PgRename {

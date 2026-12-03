@@ -264,10 +264,6 @@ export class SessionRepository {
       fields: readonly (keyof SessionDurableState)[]
     }[]
   >()
-  /** True while an activity flush is running — see {@link flushActivity}. */
-  private flushingActivity = false
-  private activityMutationVersion = 0
-  private readonly dirtyActivitySessions = new Map<SessionId, number>()
   private volatileSessionCaptureTimer: ReturnType<typeof setTimeout> | null = null
   private static readonly VOLATILE_CAPTURE_RETRY_MS = 1_000
   static readonly VOLATILE_SLICE_MAX_ITEMS = 32
@@ -283,22 +279,17 @@ export class SessionRepository {
       'session-durable-baseline-fold',
     )
     // Initial resident sessions need one enrollment pass, never a timer sweep.
-    for (const session of ports.sessions.values()) this.observeSessionActivity(session)
+    for (const session of ports.sessions.values()) this.observeSessionLive(session)
   }
 
-  private observeSessionActivity(session: Session): void {
-    session.terminal.setActivityDirtyListener(() => {
-      this.dirtyActivitySessions.set(session.sessionId, ++this.activityMutationVersion)
-    })
+  private observeSessionLive(session: Session): void {
     session.terminal.setLiveListener(() => this.ports.sessionLiveChanged?.(session.sessionId))
   }
 
   registerSession(session: Session): void {
-    this.sessions.get(session.sessionId)?.terminal.setActivityDirtyListener(undefined)
     this.sessions.get(session.sessionId)?.terminal.setLiveListener(undefined)
-    this.dirtyActivitySessions.delete(session.sessionId)
     this.sessions.set(session.sessionId, session)
-    this.observeSessionActivity(session)
+    this.observeSessionLive(session)
     session.setDurableRepair(() => this.repairRolledBack(session))
   }
 
@@ -665,17 +656,13 @@ export class SessionRepository {
    * one transact span, so "the row changed" and "the change log says so"
    * commit or roll back together. All ~15 persisting handlers inherit this,
    * including the ones that persist WITHOUT a session broadcast (agentState,
-   * title, derived-title, flushActivity): their persisted truth reaches the
-   * change log at write time instead of leaking until the next full broadcast.
+   * title, derived-title): their persisted truth reaches the change log at
+   * write time instead of leaking until the next full broadcast.
    *
-   * Change volume: the per-frame path never lands here (frames only mark
-   * activityDirty; flushActivity persists on a 12s tick), and the ledger's
-   * byte-dedup drops persists whose WIRE meta didn't change — notably the
-   * frequent counter-only flushes, whose lastOutputAt/lastInputAt live in the
-   * row but not in SessionMeta. The exact lastActiveAt stays on the live Session
-   * and row; the upsert throttles its stored publication value to once a minute.
-   * A trailing activity tick publishes the final value, and the capture fires
-   * only when a column the record reads changed (POD-6920).
+   * Change volume: the per-frame path never lands here, and no runtime event
+   * writes the row (POD-7678): the last-active time is the daemon's
+   * `sessionLastActive` report, at most one per gap, and the capture fires only
+   * when a column the record reads changed (POD-6920).
    */
   async persist(
     writer: SessionWriter,
@@ -749,6 +736,24 @@ export class SessionRepository {
     })
   }
 
+  /**
+   * A COMMIT THAT WRITES NO SESSION ROW (POD-7678), on this session's write turn: for writes that
+   * change no field of the session, such as a run of runtime events (its event rows and its
+   * checkpoint). The turn orders it with the session's other writes, as {@link write} would.
+   */
+  async commitWithoutRow(
+    writer: SessionWriter,
+    sessionId: SessionId,
+    additionalWrite: SessionAdditionalWrite,
+  ): Promise<void> {
+    await this.enqueueSessionWrite(sessionId, async () => {
+      const committed = await writer.commit({
+        write: async (scope) => await additionalWrite(scope),
+      })
+      this.publishSessionProjection(committed.changes)
+    })
+  }
+
   /** {@link write} for a draft the caller already holds. */
   async persistDraft(
     writer: SessionWriter,
@@ -777,8 +782,7 @@ export class SessionRepository {
    * with the changes in the order of `entries`. Every session's write turn must
    * be held. The commit is all or nothing. A failed one-session write restores
    * its session; a failed batch leaves every session as it was, for its caller
-   * to retry one session at a time (see {@link persistBatch}), where each
-   * failure restores its own session.
+   * to retry one session at a time, where each failure restores its own session.
    */
   private async persistDraftsUnlocked(
     writer: SessionWriter,
@@ -877,95 +881,6 @@ export class SessionRepository {
     })
     this.publishSessionProjection(changes)
     return changes
-  }
-
-  /**
-   * {@link persist} for every session in `sessions` in ONE commit [POD-6175]:
-   * the activity flush's write, which restates the live state of each busy
-   * session. It takes every session's write turn at once, so it waits for
-   * each one's earlier writes and every later write to any of them waits for
-   * it. `sessions` must not repeat a session.
-   *
-   * ONE BAD ROW MUST NOT STALL THE OTHERS. When the batched commit fails, each
-   * session is written again on its own, so only the session that cannot be
-   * written stays unwritten; it would otherwise fail every tick for every
-   * session. Returns the sessions that failed, with their errors.
-   */
-  async persistBatch(
-    writer: SessionWriter,
-    sessions: readonly Session[],
-  ): Promise<Map<SessionId, unknown>> {
-    const failed = new Map<SessionId, unknown>()
-    if (sessions.length === 0) return failed
-    try {
-      await this.enqueueSessionsWrite(
-        sessions.map((session) => session.sessionId),
-        () =>
-          this.persistDraftsUnlocked(
-            writer,
-            sessions.map((session) => ({ session, draft: session.captureDurableState() })),
-          ),
-      )
-      return failed
-    } catch (err) {
-      // One session is already the one-session write; retrying would only
-      // repeat it.
-      if (sessions.length === 1) {
-        failed.set(sessions[0]!.sessionId, err)
-        return failed
-      }
-      log.warn('batched session write failed; writing each session on its own', {
-        sessions: sessions.length,
-        err,
-      })
-    }
-    for (const session of sessions) {
-      try {
-        await this.persist(writer, session)
-      } catch (err) {
-        log.error('session write failed', { sessionId: session.sessionId, err })
-        failed.set(session.sessionId, err)
-      }
-    }
-    return failed
-  }
-
-  /**
-   * Drain only the IDs dirty at entry; newer activity stays queued for the next
-   * tick. Every busy session is written in one commit [POD-6175], so the tick
-   * costs the same statements however many sessions printed output. A session
-   * that cannot be written stays dirty for the next tick, the others are
-   * written, and the flush rejects with the first failure.
-   */
-  async flushActivity(): Promise<void> {
-    if (this.flushingActivity) return
-    this.flushingActivity = true
-    try {
-      const due: { session: Session; version: number | undefined }[] = []
-      for (const sessionId of [...this.dirtyActivitySessions.keys()]) {
-        const session = this.sessions.get(sessionId)
-        if (!session || !session.terminal.activityDirty) {
-          this.dirtyActivitySessions.delete(sessionId)
-          continue
-        }
-        due.push({ session, version: this.dirtyActivitySessions.get(sessionId) })
-      }
-      if (due.length === 0 || this.store.transferFenceActive) return
-      const failed = await this.persistBatch(
-        this.ports.writers.live,
-        due.map(({ session }) => session),
-      )
-      for (const { session, version } of due) {
-        if (failed.has(session.sessionId)) continue
-        if (this.dirtyActivitySessions.get(session.sessionId) === version) {
-          session.terminal.clearActivityDirty()
-          this.dirtyActivitySessions.delete(session.sessionId)
-        }
-      }
-      if (failed.size > 0) throw failed.values().next().value
-    } finally {
-      this.flushingActivity = false
-    }
   }
 
   /** Materialize one persisted row without exposing it until the caller installs it.
@@ -1149,10 +1064,8 @@ export class SessionRepository {
   /** Drop a resident session from the process (POD-6160 D2f): memory only. */
   evictResident(session: Session): void {
     if (this.sessions.get(session.sessionId) !== session) return
-    session.terminal.setActivityDirtyListener(undefined)
     session.terminal.detachAll()
     this.sessions.delete(session.sessionId)
-    this.dirtyActivitySessions.delete(session.sessionId)
     this.state.evictSession(session.sessionId)
     this.forget(session.sessionId)
   }
@@ -1290,7 +1203,7 @@ export class SessionRepository {
   /**
    * NOTHING ABOUT THIS SESSION STILL WAITS TO REACH ITS ROW (POD-6160): no write
    * queued or in flight, no baseline staged against an open span, no volatile
-   * capture and no activity flush pending. A durable record read now is what
+   * capture pending. A durable record read now is what
    * the object holds.
    */
   settled(sessionId: SessionId): boolean {
@@ -1299,7 +1212,6 @@ export class SessionRepository {
     return (
       !this.sessionWriteTail.has(sessionId) &&
       !this.pendingVolatileSessions.has(sessionId) &&
-      !this.dirtyActivitySessions.has(sessionId) &&
       this.stagedSessionStates.peek(sessionId) === undefined
     )
   }

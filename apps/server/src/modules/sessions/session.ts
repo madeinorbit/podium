@@ -954,14 +954,6 @@ export class Session {
   }
 
   /** Adopt a live terminal title the agent set (OSC). Replaces the cwd-derived default. */
-  /** Advance the board/sidebar recency projection from one accepted coarse runtime event. */
-  recordRuntimeActivity(at: string, d: SessionDurableFields = this): boolean {
-    const candidate = Date.parse(at)
-    if (!Number.isFinite(candidate) || candidate <= Date.parse(d.lastActiveAt)) return false
-    d.lastActiveAt = new Date(candidate).toISOString()
-    return true
-  }
-
   /**
    * STORE THE AGENT STATE THE DAEMON REPORTED (POD-7682). The daemon owns the state, the working
    * time total in it included; the server stores the value as told and never adds to it.

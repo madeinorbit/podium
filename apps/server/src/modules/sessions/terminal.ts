@@ -289,8 +289,6 @@ export class SessionTerminal {
   lastInputAttribution: Attribution | null = null
 
   private resumedAtMs_ = 0
-  private activityDirty_ = false
-  private activityDirtyListener: (() => void) | undefined
   /** Told when a LIVE reading moved: the controller, the size or the gated count. The
    *  session's live topics publish from it (POD-6764); nothing here reaches the synced record.
    *  Busy and the last input are the daemon's activity report's (POD-7679). */
@@ -372,20 +370,6 @@ export class SessionTerminal {
     return this.resumedAtMs_
   }
 
-  get activityDirty(): boolean {
-    return this.activityDirty_
-  }
-
-  clearActivityDirty(): void {
-    this.activityDirty_ = false
-  }
-
-  /** The repository owns the lazy activity-save queue for this terminal. */
-  setActivityDirtyListener(listener: (() => void) | undefined): void {
-    this.activityDirtyListener = listener
-    if (this.activityDirty_) listener?.()
-  }
-
   /** The session's live topics own this listener (`live-topics.ts`). */
   setLiveListener(listener: (() => void) | undefined): void {
     this.liveListener = listener
@@ -395,16 +379,9 @@ export class SessionTerminal {
     this.liveListener?.()
   }
 
-  private markActivityDirty(): void {
-    this.activityDirty_ = true
-    // Notify on every change, including while already dirty: an older write
-    // must not clear activity that arrived while it was awaiting persistence.
-    this.activityDirtyListener?.()
-  }
-
+  /** A wake: stamped inside the session write that persists it (POD-7678). */
   recordResumeActivity(): void {
     this.resumedAtMs_ = Date.now()
-    this.markActivityDirty()
   }
 
   attachClient(client: ClientConn): void {
@@ -897,8 +874,7 @@ export class SessionTerminal {
   applyDaemonGeometry(geometry: Geometry): boolean {
     if (sameGeometry(geometry, this.geometry)) return false
     this.geometry = { cols: geometry.cols, rows: geometry.rows }
-    // The DB copy is lazy: the activity flush writes it with the row.
-    this.markActivityDirty()
+    // The row takes it through the caller's write or volatile capture (POD-7678).
     this.liveChanged()
     this.broadcast({
       type: 'geometry',

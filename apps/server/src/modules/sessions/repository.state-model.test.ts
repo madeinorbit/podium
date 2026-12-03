@@ -278,6 +278,7 @@ describe('the live terminal half may change while persistence is awaiting', () =
     await f.repo.persist(repositoryWriter(f.repo), f.session)
 
     f.session.title = 'never committed'
+    const resumedBefore = f.session.terminal.lastResumedAtMs
     f.duringNextWrite(() => {
       f.session.terminal.recordResumeActivity()
     })
@@ -288,9 +289,9 @@ describe('the live terminal half may change while persistence is awaiting', () =
 
     expect(f.session.title, 'the durable half rolled back').toBe('committed title')
     expect(
-      f.session.terminal.activityDirty,
+      f.session.terminal.lastResumedAtMs,
       'the live half kept what happened during the write',
-    ).toBe(true)
+    ).toBeGreaterThan(resumedBefore)
   })
 })
 

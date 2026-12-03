@@ -518,7 +518,6 @@ export const SessionLiveOverlay = z.object({
   transcriptAvailable: z.boolean().optional(),
   /** Live authority for terminal size. */
   geometry: Geometry.optional(),
-  activityDirty: z.boolean().optional(),
 })
 export type SessionLiveOverlay = z.infer<typeof SessionLiveOverlay>
 

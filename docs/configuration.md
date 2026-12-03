@@ -441,8 +441,8 @@ that binary), and a source checkout runs `scripts/cli.ts` the same way.
 (default 3000).
 
 Every process still builds the in-memory service graph over its store, with that
-graph's own housekeeping timers (session residency, the superagent's turn reaper,
-the activity flush of the sockets it holds), and every process measures its own
+graph's own housekeeping timers (session residency, the superagent's turn reaper),
+and every process measures its own
 event loop. Those belong to the process, not to a role, until the stateless Core
 (POD-6954 design 4.2) removes the graph.
 

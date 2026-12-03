@@ -206,7 +206,6 @@ describe('archive park is stored with the archive (POD-6349, POD-7756)', () => {
         sessions: [],
         otherDurableLabels: [`podium-${sessionId}`],
       })
-      await reg.modules.sessions.flushActivity()
     }
     expect(await parksOf(reg, sessionId)).toEqual([open])
   })

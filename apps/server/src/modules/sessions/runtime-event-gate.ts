@@ -75,7 +75,6 @@ export type RuntimeEventGateResult =
 export interface RuntimeEventSessionProjection {
   readonly sessionId: SessionId
   readonly status: SessionDurableState['status']
-  recordRuntimeActivity(at: string, draft: SessionDurableState): boolean
   /** A kernel OOM kill the machine's supervisor observed in this session's
    *  scope (POD-2413). Explains an exit; never causes one. */
   recordOomKill(at: string, draft: SessionDurableState): void
@@ -125,6 +124,12 @@ export interface RuntimeEventGatePorts {
     mutate: (draft: SessionDurableState) => void,
     additionalWrite: (draft: SessionDurableState) => void | Promise<void>,
   ): Promise<void>
+  /**
+   * A commit of `write` on the session's write turn that writes no session row (POD-7678): the
+   * event rows and the checkpoint of events that change no session field. The server stamps no
+   * time on a runtime event; the last-active time is the daemon's `sessionLastActive` report.
+   */
+  append(sessionId: SessionId, write: () => Promise<void>): Promise<void>
   /**
    * COARSE TURN BOUNDARIES, for the failure→interaction gate (POD-2414).
    *
@@ -303,8 +308,8 @@ export class RuntimeEventGate {
    * Record a run of {@link isBatchableRuntimeEvent} events of one session, in
    * order, as {@link record} would one at a time, with the admitted ones in ONE
    * commit (POD-7429). Each event is decided against the restart head the
-   * events before it leave; the commit writes their rows, the last head and the
-   * session's recency once. A failed commit rejects every event in it, and none
+   * events before it leave; the commit writes their rows and the last head once,
+   * and no session row (POD-7678). A failed commit rejects every event in it, and none
    * is acknowledged, exactly as a failed single commit is.
    *
    * An event the batch cannot decide alone (another arm, a duplicate that
@@ -383,25 +388,20 @@ export class RuntimeEventGate {
       const ids = await this.withSession(sessionId, async (resident) => {
         if (!resident) return undefined
         const ids: number[] = []
-        await this.ports.write(
-          sessionId,
-          (draft) => {
-            for (const { event } of admitted) resident.recordRuntimeActivity(event.at, draft)
-          },
-          async (draft) => {
-            for (const { event } of admitted) {
-              ids.push(
-                await this.ports.events.appendEvent({
-                  ts: event.at,
-                  kind: RUNTIME_EVENT_LOG_KIND,
-                  subject: sessionId,
-                  payload: event,
-                }),
-              )
-            }
-            await this.ports.events.saveRuntimeEventCheckpoint(last)
-          },
-        )
+        // No session field changes with a run of events: no session row is written (POD-7678).
+        await this.ports.append(sessionId, async () => {
+          for (const { event } of admitted) {
+            ids.push(
+              await this.ports.events.appendEvent({
+                ts: event.at,
+                kind: RUNTIME_EVENT_LOG_KIND,
+                subject: sessionId,
+                payload: event,
+              }),
+            )
+          }
+          await this.ports.events.saveRuntimeEventCheckpoint(last)
+        })
         return ids
       })
       for (const [n, { index }] of admitted.entries()) {
@@ -506,37 +506,39 @@ export class RuntimeEventGate {
         updatedAt: new Date(this.ports.now()).toISOString(),
       }
       let eventId = 0
-      // BOTH SESSION WRITES LAND ON THE DRAFT THIS COMMIT PERSISTS [POD-3330].
-      // They used to be assigned onto the live session in the two statements
-      // above this one, where a durable failure left them standing and a
-      // concurrent writer could pick them up and commit them.
-      await this.ports.write(
-        sessionId,
-        (draft) => {
-          if (event.t !== 'metadata' && event.t !== 'transcript-reset')
-            session.recordRuntimeActivity(event.at, draft)
-          /**
-           * THE ONE RUNTIME EVENT THAT CHANGES THE ROW'S STOP REASON (POD-2413).
-           *
-           * Recorded here rather than in the board projection because it is not a
-           * board effect and must not wait on the oplog drain: an exit frame can
-           * be milliseconds behind the kill, and a session that has already been
-           * stamped `exited` gets its cause corrected by this call. Persisted
-           * with the event in the same session-ledger write.
-           */
-          if (event.t === 'process' && event.ev.ev === 'oomKilled')
-            session.recordOomKill(event.at, draft)
-        },
-        async (draft) => {
-          eventId = await this.ports.events.appendEvent({
-            ts: event.at,
-            kind: RUNTIME_EVENT_LOG_KIND,
-            subject: sessionId,
-            payload: event,
-          })
-          await this.ports.events.saveRuntimeEventCheckpoint(next)
-        },
-      )
+      const appendEvent = async (): Promise<void> => {
+        eventId = await this.ports.events.appendEvent({
+          ts: event.at,
+          kind: RUNTIME_EVENT_LOG_KIND,
+          subject: sessionId,
+          payload: event,
+        })
+        await this.ports.events.saveRuntimeEventCheckpoint(next)
+      }
+      // The server stamps no time on a runtime event (POD-7678): only an OOM kill changes the
+      // session row, and only it writes one.
+      if (event.t === 'process' && event.ev.ev === 'oomKilled') {
+        const at = event.at
+        // THE SESSION WRITE LANDS ON THE DRAFT THIS COMMIT PERSISTS [POD-3330]: assigned onto
+        // the live session, a durable failure would leave it standing and a concurrent writer
+        // could pick it up and commit it.
+        await this.ports.write(
+          sessionId,
+          (draft) => {
+            /**
+             * THE ONE RUNTIME EVENT THAT CHANGES THE ROW'S STOP REASON (POD-2413).
+             *
+             * Recorded here rather than in the board projection because it is not a
+             * board effect and must not wait on the oplog drain: an exit frame can
+             * be milliseconds behind the kill, and a session that has already been
+             * stamped `exited` gets its cause corrected by this call. Persisted
+             * with the event in the same session-ledger write.
+             */
+            session.recordOomKill(at, draft)
+          },
+          appendEvent,
+        )
+      } else await this.ports.append(sessionId, appendEvent)
       this.readySessions.add(sessionId)
       if (
         !current ||

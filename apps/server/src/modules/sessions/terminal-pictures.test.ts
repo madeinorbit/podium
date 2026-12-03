@@ -414,16 +414,6 @@ describe('sessions without pictures, and the first bind', () => {
     expect(v.text()).toBe('<P>')
   })
 
-  it('pictures are not activity', () => {
-    const { t } = watchedTerminal()
-    t.acceptOutput(bytes('x'), 1)
-    t.clearActivityDirty()
-    // The daemon's keeper never hears of a picture (POD-7679); here it marks nothing to write.
-    t.acceptPicture(picture('cut', '<P>'))
-    t.acceptPicture(picture('reset', '<P>'))
-    expect(t.activityDirty).toBe(false)
-  })
-
   it('a session without pictures never owes and never caches', () => {
     const { t } = terminal()
     t.setPictures(false)

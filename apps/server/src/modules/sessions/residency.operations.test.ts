@@ -88,12 +88,10 @@ async function scenario(evict: boolean) {
   for (const id of ids.slice(7))
     expect((await sessions.hibernateSession({ sessionId: id })).ok).toBe(true)
   await plantTranscript(store, ids[0]!)
-  await sessions.flushActivity()
 
   const answers: unknown[] = []
   const step = async (name: string, op: () => Promise<unknown>) => {
     if (evict) {
-      await sessions.flushActivity()
       sessions.residency.sweep()
       for (const id of ids) {
         const resident = sessions.sessions.get(id)
@@ -156,7 +154,6 @@ async function scenario(evict: boolean) {
     reg.gateway.routeDaemonFrame(machine, { type: 'agentExit', sessionId: s8!, code: 3 }),
   )
   await step('kill', () => sessions.killSession(sessions.serverWriter, { sessionId: s1! }))
-  await sessions.flushActivity()
 
   // The durable outcome, with the ids and clocks of this arm named generically.
   const records = await sessions.records.read(ids)

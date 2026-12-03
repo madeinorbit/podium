@@ -84,6 +84,7 @@ function fixtureOf(event: (seq: number) => RuntimeEvent) {
       session: () => undefined,
       persist: unexpected,
       write: unexpected,
+      append: unexpected,
       board: async () => {
         fixture.effects++
       },

@@ -658,18 +658,9 @@ async function sessionRecordsOf(
     rows.filter((row) => !row.deletedAt),
   )
   const pass = await sessionProjectionPass(store, records)
-  const publishedActivity = new Map(rows.map((row) => [row.id, row.publishedLastActiveAt]))
-  return records.map((record) => {
-    const lastActiveAt = publishedActivity.get(record.sessionId)
-    if (lastActiveAt === undefined)
-      throw new Error(`Missing published activity for ${record.sessionId}`)
-    // Checkpoints still advance the exact server-side record. Only the synced
-    // projection uses the publication value, including bootstrap/worker reads.
-    return {
-      id: record.sessionId,
-      value: { ...wireRecord(record, pass), lastActiveAt },
-    }
-  })
+  // The record carries the stored last-active time itself (POD-7678): the daemon reports it at
+  // most once a gap, so there is no second, published copy.
+  return records.map((record) => ({ id: record.sessionId, value: wireRecord(record, pass) }))
 }
 
 const session: Builder = {

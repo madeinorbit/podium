@@ -319,14 +319,14 @@ async function worker(config: Config, workerIndex: number): Promise<void> {
       if (reply.outcome !== 'applied')
         throw new Error(`effect command refused: ${JSON.stringify(reply)}`)
       if (measuring) operations.effects++
-      // Output then the real coalesced activity path persists session upserts.
+      // Output. Since POD-7679 and POD-7678 it writes no session row: the daemon reports the
+      // activity and the last-active time.
       await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
         type: 'agentFrame',
         sessionId: writer.sessionId,
         seq: n,
         data: 'd29yaw==',
       } as never)
-      await registry.modules.sessions.flushActivity()
       if (measuring) operations.sessionUpserts++
     }
 

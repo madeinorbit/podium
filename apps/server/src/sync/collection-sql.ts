@@ -161,7 +161,7 @@ const SESSION_FIELDS: Fields = {
   refIssueId: plain(sessions, sessions.refIssueId),
   agentKind: plain(sessions, sessions.agentKind),
   headless: plain(sessions, sessions.headless, 'boolean'),
-  lastActiveAt: plain(sessions, sessions.publishedLastActiveAt),
+  lastActiveAt: plain(sessions, sessions.lastActiveAt),
   offer: () => ({ sql: sessionOffer(), type: 'timestamp' }),
   agentState: (d) => ({ sql: sessionAgentState(d), type: 'json' }),
 }

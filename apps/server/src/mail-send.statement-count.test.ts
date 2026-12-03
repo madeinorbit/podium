@@ -27,7 +27,7 @@ import { OPERATOR } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { testStoreEngine } from './test-support/pg-test-database'
-import { countRoundTrips, expectConstantRoundTrips } from './test-support/round-trip-count'
+import { expectConstantRoundTrips } from './test-support/round-trip-count'
 import {
   describeGrowth,
   expectArmed,
@@ -53,7 +53,6 @@ interface Fixture {
   superagent: SuperagentService
   call: ReturnType<typeof appRouter.createCaller>
   replies: Map<string, (reply: RelayResult) => void>
-  finishActivityTicks(): Promise<void>
 }
 
 async function settle(reg: SessionRegistry): Promise<void> {
@@ -72,20 +71,6 @@ async function settle(reg: SessionRegistry): Promise<void> {
 async function fixture(size: number, issueMail = true): Promise<Fixture> {
   const store = await openTestStore(':memory:')
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-  // Retain each timer's complete flush so a counted window cannot end halfway
-  // through its scan/write/commit footprint, or inherit one started during setup.
-  const activityTicks = new Set<Promise<void>>()
-  const flushActivity = reg.modules.sessions.flushActivity.bind(reg.modules.sessions)
-  vi.spyOn(reg.modules.sessions, 'flushActivity').mockImplementation(() => {
-    const tick = flushActivity().finally(() => {
-      activityTicks.delete(tick)
-    })
-    activityTicks.add(tick)
-    return tick
-  })
-  const finishActivityTicks = async () => {
-    while (activityTicks.size > 0) await Promise.all(activityTicks)
-  }
   const replies = new Map<string, (reply: RelayResult) => void>()
   await attachHostDaemon(
     reg,
@@ -155,7 +140,6 @@ async function fixture(size: number, issueMail = true): Promise<Fixture> {
     superagent,
     call,
     replies,
-    finishActivityTicks,
   }
 }
 
@@ -426,74 +410,13 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   })
 
   it('through the agent relay, to a running session: round trips (POD-6992)', async () => {
-    if (testStoreEngine() !== 'pg') {
-      // POD-7558: unchanged (member read +1, queued input via principalFor -1).
-      // POD-7597 (bd9965a2a4): no active-admin read on a session read: 121 -> 120.
-      // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 120 -> 118.
-      // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 118 -> 116.
-      await expectConstantRoundTrips(relayToSession, 116)
-      return
-    }
-    // The independent 12-second activity tick can land during the slower PG
-    // fixture. Pin every call family, not an aggregate that conflates ticks with
-    // mail. Count complete ticks, however many elapsed time permits: a clean tick
-    // scans once; a dirty tick also upserts activity and drains capture in its own
-    // transaction. Every other statement and transaction remains accounted for.
-    const counts = await measureAtSizes({
-      ...relayToSession,
-      count: async (f, run) => {
-        await f.finishActivityTicks()
-        const trips = await countRoundTrips(f.store, async () => {
-          const result = await run()
-          // Exercise multiple complete ticks on every run without waiting for
-          // wall-clock timers. Timer-started flushes are retained and awaited too.
-          await f.reg.modules.sessions.flushActivity()
-          await f.reg.modules.sessions.flushActivity()
-          await f.finishActivityTicks()
-          return result
-        })
-        return { result: trips.result, statements: trips.roundTrips, byQuery: trips.byCall }
-      },
-    })
-    const detail = describeGrowth(counts.small, counts.large)
-    for (const tally of [counts.small, counts.large]) {
-      const calls = (pattern: RegExp) =>
-        [...tally.byQuery].reduce((n, [key, count]) => n + (pattern.test(key) ? count : 0), 0)
-      const activityScans = calls(
-        /^statement \(root\): select "id" from "sessions".*"published_last_active_at"/,
-      )
-      const activityWrites =
-        calls(/^statement \(write\): with "__capture_w" as \(insert into "sessions"/) - 1
-      expect(activityScans, detail).toBeGreaterThanOrEqual(2)
-      expect(activityWrites, detail).toBeGreaterThanOrEqual(0)
-      expect(activityWrites, detail).toBeLessThanOrEqual(activityScans)
-      const families: Record<string, number> = {}
-      for (const [key, count] of tally.byQuery) {
-        const family = key.split(' ', 1)[0] ?? key
-        families[family] = (families[family] ?? 0) + count
-      }
-      expect(families, detail).toEqual({
-        // POD-7558: unchanged (member read +1, queued input via principalFor -1).
-        // POD-7597 (bd9965a2a4): no active-admin read on a session read: 87 -> 86.
-        // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 86 -> 84.
-        // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets (two feed-floor reads, below): 84 -> 82.
-        statement: 82 + activityScans + 2 * activityWrites,
-        begin: 10 + activityWrites,
-        commit: 10 + activityWrites,
-        savepoint: 8,
-        'release-savepoint': 8,
-      })
-      expect(calls(/^statement \(write\): delete from "sync_capture"/), detail).toBe(
-        7 + activityWrites,
-      )
-      // Publication costs are fixed at both sizes, independently of the ticks.
-      // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: the two publications no longer read the feed floor for the device slice: 3 -> 1.
-      expect(
-        calls(/^statement \(root\): select "head_seq", "floor_seq" from "sync_feed"/),
-        detail,
-      ).toBe(1)
-      expect(calls(/^statement \(root\): select "target"\."column1"/), detail).toBe(2)
-    }
+    // POD-7558: unchanged (member read +1, queued input via principalFor -1).
+    // POD-7597 (bd9965a2a4): no active-admin read on a session read: 121 -> 120.
+    // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 120 -> 118.
+    // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 118 -> 116.
+    // POD-7678: no 12-second activity tick runs any more, so Postgres has a constant pin too: its
+    // two more statements (82 against 80) and the same 36 transaction steps.
+    await expectConstantRoundTrips(relayToSession, testStoreEngine() === 'pg' ? 118 : 116)
   })
 
   it('through the agent relay, to its own issue', async () => {

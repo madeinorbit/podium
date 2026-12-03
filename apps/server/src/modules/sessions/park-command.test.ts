@@ -246,7 +246,6 @@ describe('an open park wins over the held list', () => {
       sessions: [entry],
       otherDurableLabels: [],
     } as never)
-    await f.reg.modules.sessions.flushActivity()
   }
 
   it('a running entry does not make the row running while its park is open', async () => {
@@ -285,7 +284,6 @@ describe('an open park wins over the held list', () => {
       sessions: [],
       otherDurableLabels: [label],
     } as never)
-    await f.reg.modules.sessions.flushActivity()
 
     expect(await statusOf(f, sessionId)).toBe('hibernated')
     expect(sent.some((m) => m.type === 'reattach' && m.sessionId === sessionId)).toBe(false)
@@ -444,7 +442,6 @@ describe('the cases the acceptance names (POD-7756)', () => {
       ],
       otherDurableLabels: [],
     } as never)
-    await f.reg.modules.sessions.flushActivity()
     await received(f)
 
     await vi.waitFor(() => expect(sent).toContainEqual(isPark(id)))

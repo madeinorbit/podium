@@ -31,7 +31,6 @@ async function fixture() {
   const sessions = reg.modules.sessions
   const { sessionId } = await sessions.createSession({ agentKind: 'shell', cwd: '/x' })
   await sessions.renameSession(sessions.serverWriter, { sessionId, name: 'committed' })
-  await sessions.flushActivity()
   return { store, reg, sessions, sessionId }
 }
 
@@ -62,7 +61,6 @@ describe('a rolled-back span on a live session (POD-6160 D2f)', () => {
       sessionId: f.sessionId,
       workState: 'done',
     } as never)
-    await f.sessions.flushActivity()
     const row = await f.store.sessions.getSession(f.sessionId)
     expect(row?.workState).toBe('done')
     expect(row?.name).toBe('committed')

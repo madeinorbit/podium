@@ -14,8 +14,9 @@ single-flight coordination. Lifecycle supplies ports and callbacks but does not 
 that choreography.
 
 Lifecycle coordinates create, resume, continue, stop/kill, hibernate, resurrect and daemon
-spawn/reattach. `SessionTerminal` owns live PTY state and cumulative activity counters;
-`SessionRepository` owns their coalesced durable activity flush alongside row/ledger commits.
+spawn/reattach. `SessionTerminal` owns live PTY state; the daemon keeps each session's terminal
+activity and its last-active time and reports them (POD-7679, POD-7678), and `SessionRepository`
+writes each report through the session's own write, alongside row/ledger commits.
 The old `sessions/service.ts` entrypoint is deleted; no forwarding shim remains.
 
 Native identity receipt persistence and acknowledgement live behind the explicit

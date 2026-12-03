@@ -663,7 +663,6 @@ describe('oracle: denied frames never restore a parked session', () => {
     await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
     await o.call.sessions.hibernate({ sessionId })
-    await o.reg.modules.sessions.flushActivity()
     o.reg.modules.sessions.residency.sweep()
     expect(o.reg.modules.sessions.sessions.has(sessionId)).toBe(false)
     const member = await connect(o, 'mem_parked_stranger', 'member')

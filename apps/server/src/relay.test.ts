@@ -2164,39 +2164,6 @@ describe('SessionRegistry', () => {
     expect(row?.lastActiveAt).toBe(typedAt)
   })
 
-  it('queues semantic activity while the transfer fence is read-only, then flushes it', async () => {
-    const store = await SessionStore.open(':memory:', { id: TEST_MACHINE })
-    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    await attachHostDaemon(reg, () => {})
-    const { sessionId } = await reg.modules.sessions.createSession({
-      agentKind: 'shell',
-      cwd: '/a',
-    })
-    await runStarted(reg, sessionId)
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
-    const cid = attachTestClient(reg.clientGateway, sink().send)
-    await reg.clientGateway.routeClientFrame(cid, { type: 'attach', sessionId })
-    // biome-ignore lint/suspicious/noExplicitAny: assert the coalesced terminal dirty bit
-    const session = (reg as any).modules.sessions.sessions.get(sessionId)
-    session.terminal.clearActivityDirty()
-    const spy = vi.spyOn(store.sessions, 'upsertSession')
-
-    await store.beginTransferFence()
-    // A wake time is the activity the server itself still marks (POD-7679 moved input to the daemon).
-    session.terminal.recordResumeActivity()
-    await expect(reg.modules.sessions.flushActivity()).resolves.toBeUndefined()
-    expect(spy).not.toHaveBeenCalled()
-    expect(session.terminal.activityDirty).toBe(true)
-
-    await store.endTransferFence()
-    await reg.modules.sessions.flushActivity()
-    expect(spy).toHaveBeenCalledTimes(1)
-    expect(session.terminal.activityDirty).toBe(false)
-    session.terminal.stopOutput()
-    await reg.dispose()
-    await store.close()
-  })
-
   it('mints opaque durable session ids (uuid), not the s0 counter', async () => {
     const reg = await SessionRegistry.create(
       await openTestStore(':memory:', TEST_MACHINE),
@@ -4362,7 +4329,6 @@ describe('hibernation', () => {
       })
     }
     const duringFrames = spy.mock.calls.length
-    await reg.modules.sessions.flushActivity()
     expect(spy.mock.calls.length - duringFrames).toBeLessThanOrEqual(1) // one write at flush
     expect(duringFrames).toBe(0) // zero writes during the 50 frames
   })
@@ -4820,7 +4786,6 @@ describe('hibernation', () => {
           resume,
         })
         expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
-        await reg.modules.sessions.flushActivity()
         expect((await reg.sessionStore.sessions.getSession(sessionId))?.boundDriverId).toBe(
           driverId,
         )
