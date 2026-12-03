@@ -2,19 +2,17 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asSessionId, firstAdminMemberId } from '@podium/model'
-import { CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { Ledger } from '@podium/sync'
 import { fixtureWriteScope, testLedgerWriter } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DRIZZLE_MIGRATIONS } from '../../migrations/drizzle-manifest.generated'
-import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
 import { serverRecordBuilders } from '../../sync/record-builders'
-import { testClientPrincipal } from '../../test-support/client-principal'
 import { openTestStore } from '../../test-support/open-test-store'
 import { logStoreRecords } from '../../test-support/record-writer'
 import { seedRows } from '../../test-support/seed-rows'
+import { reportPersonTyped } from '../../test-support/session-activity'
 import { countStatements, expectConstantStatements } from '../../test-support/statement-count'
 import { SessionActivityPublication } from './activity-publication'
 import { disposeOracles, makeOracle } from './oracle-support'
@@ -295,24 +293,11 @@ describe('session activity publication', () => {
     const session = sessions.sessions.get(sessionId)!
     const initial = session.lastActiveAt
     now = BASE + 10_000
-    session.terminal.attachClient({
-      id: 'shell-reader',
-      principal: testClientPrincipal('shell-reader'),
-      send: () => {},
-      workspaceId: SELF_HOSTED_WORKSPACE_ID,
-      viewports: new Map(),
-      attached: new Set(),
-      caps: new Set(),
-      wireVersion: CLIENT_WIRE_VERSION,
-      transcriptSubs: new Set(),
-      visible: true,
-      viewVisible: new Set(),
-      focused: null,
-      viewModes: {},
-    })
-    session.terminal.handleInput('shell-reader', Buffer.from('ls\r').toString('base64'))
+    // The daemon reports a command line submitted (POD-7679): busy moves the last-active time.
+    await reportPersonTyped(o.reg, sessionId, { at: iso(10_000), submitted: true })
     const exactActivity = session.lastActiveAt
     await sessions.flushActivity()
+    expect(exactActivity).toBe(iso(10_000))
     expect(exactActivity > initial).toBe(true)
     expect(await o.store.sessions.getSession(sessionId)).toMatchObject({
       lastActiveAt: exactActivity,

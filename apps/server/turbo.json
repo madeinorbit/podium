@@ -2554,6 +2554,7 @@
         "src/test-support/seed-message.ts",
         "src/test-support/seed-rows.ts",
         "src/test-support/self-hosted-queries.ts",
+        "src/test-support/session-activity.ts",
         "src/test-support/session-corpus.ts",
         "src/test-support/session-facts.ts",
         "src/test-support/session-records.ts",

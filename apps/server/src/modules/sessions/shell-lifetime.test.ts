@@ -20,6 +20,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { testClientPrincipal } from '../../test-support/client-principal'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
+import { reportPersonTyped } from '../../test-support/session-activity'
 import { SessionClientControl } from './client-control'
 import type { SessionInbox } from './inbox'
 import type { SessionLifecycle } from './lifecycle'
@@ -101,10 +102,13 @@ function stubClient(id: string): ClientConn & { sent: ServerMessage[] } {
   }
 }
 
-/** Type into the shell through its terminal: first attach becomes controller. */
-function typeInto(session: Session, clientId: string, text: string): void {
-  session.terminal.attachClient(stubClient(clientId) as ClientConn)
-  session.terminal.handleInput(clientId, Buffer.from(text).toString('base64'))
+/**
+ * A person typed a command line into the shell: the client attaches (first attach becomes
+ * controller) and the daemon reports the input (POD-7679).
+ */
+async function typeInto(reg: SessionRegistry, sessionId: SessionId, clientId: string) {
+  liveSession(reg, sessionId).terminal.attachClient(stubClient(clientId) as ClientConn)
+  await reportPersonTyped(reg, sessionId, { submitted: true })
 }
 
 async function liveIds(reg: SessionRegistry): Promise<SessionId[]> {
@@ -130,7 +134,7 @@ describe('releaseShellTab (tab-release trigger)', () => {
       agentKind: 'shell',
       cwd: '/proj',
     })
-    typeInto(liveSession(reg, sessionId), 'c-typer', 'echo hi\n')
+    await typeInto(reg, sessionId, 'c-typer')
 
     await lifecycleOf(reg).releaseShellTab(sessionId, 'c-reporter')
 
@@ -211,7 +215,7 @@ describe('stopSession shell upgrade (issue-close / worktree-free trigger)', () =
       cwd: '/r',
       issueId: issue.id,
     })
-    typeInto(liveSession(reg, sessionId), 'c-typer', 'make test\n')
+    await typeInto(reg, sessionId, 'c-typer')
 
     const r = await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
 

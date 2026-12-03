@@ -33,6 +33,7 @@ import type { SessionStore } from '../../store'
 import { testClientPrincipal } from '../../test-support/client-principal'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
+import { reportPersonTyped } from '../../test-support/session-activity'
 import type { SessionLifecycle } from '../sessions/lifecycle'
 import type { Session } from '../sessions/session'
 
@@ -310,10 +311,13 @@ describe('freeWorktreeKeepBranch runs the shell lifetime policy (POD-4525)', () 
     }
   }
 
-  /** Type into the shell through its terminal: first attach becomes controller. */
-  function typeInto(session: Session, clientId: string, text: string): void {
-    session.terminal.attachClient(stubClient(clientId) as ClientConn)
-    session.terminal.handleInput(clientId, Buffer.from(text).toString('base64'))
+  /**
+   * A person typed a command line into the shell: the client attaches (first attach becomes
+   * controller) and the daemon reports the input (POD-7679).
+   */
+  async function typeInto(reg: SessionRegistry, sessionId: SessionId, clientId: string) {
+    liveSession(reg, sessionId).terminal.attachClient(stubClient(clientId) as ClientConn)
+    await reportPersonTyped(reg, sessionId, { submitted: true })
   }
 
   function liveSession(reg: SessionRegistry, sessionId: SessionId): Session {
@@ -332,7 +336,7 @@ describe('freeWorktreeKeepBranch runs the shell lifetime policy (POD-4525)', () 
     const { reg, store } = await makeRegistry(async () => ({ ok: true, output: '## issue/a\n' }))
     const issueId = await makeIssueWithWorktree(reg)
     const shell = await reg.modules.sessions.createSession({ agentKind: 'shell', cwd: WT })
-    if (opts.touched) typeInto(liveSession(reg, shell.sessionId), 'c-typer', 'echo hi\n')
+    if (opts.touched) await typeInto(reg, shell.sessionId, 'c-typer')
     await store.dockShells.set(firstAdminMemberId(), WT, shell.sessionId, new Date().toISOString())
     return { reg, store, shellId: shell.sessionId, issueId }
   }
