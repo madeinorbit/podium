@@ -771,6 +771,14 @@ const HINT_SHAPES: ReadonlyMap<string, HintShape> = new Map<string, HintShape>([
       ] as const,
   ),
   [
+    'apps/server/src/store/events.ts:spawnEventsOfDay [undefined]',
+    {
+      alsoReads: 'idx_podium_events_kind_subject_ts',
+      reason:
+        "One UTC day's spawn events for the spawn budget (POD-7764). SQLite is told idx_podium_events_kind; Postgres reads idx_podium_events_kind_subject_ts, whose key starts with the same workspace and kind and carries ts, so it tests the day's range in the index: the same spawn-kind entries, never the log.",
+    },
+  ],
+  [
     'apps/server/src/store/events.ts:matchingSubscriptions [a|1]',
     {
       alsoReads: 'idx_sessions_issue_archived',
