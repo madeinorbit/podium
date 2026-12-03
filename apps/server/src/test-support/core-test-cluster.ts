@@ -105,6 +105,11 @@ export type CoreSessionOp =
   | { op: 'reportCounters' }
   /** An effect record as the Core's database holds it (POD-7675), or null. */
   | { op: 'effect'; effectId: string }
+  /**
+   * Change the workspace's hibernation policy through the settings service, as a person's save
+   * does (POD-7681); answers the policy revision after the commit.
+   */
+  | { op: 'setHibernation'; patch: Record<string, unknown> }
 
 export type CoreTestCommand =
   | { type: 'setWakeUpsDropped'; id: number; dropped: boolean }

@@ -184,6 +184,17 @@ process.on('message', (command: CoreTestCommand) => {
       }
       if (command.op === 'reportCounters') return server.registry.machineReports.counters()
       if (command.op === 'effect') return (await store.effects.get(command.effectId)) ?? null
+      if (command.op === 'setHibernation') {
+        const owner = await store.users.earliestAdmin()
+        if (!owner) throw new Error('Core fixture has no administrator')
+        const settings = server.registry.modules.settings
+        const current = await settings.getSettings()
+        await settings.setSettingsFor(asUserId(owner.id), {
+          ...current,
+          hibernation: { ...current.hibernation, ...command.patch },
+        } as typeof current)
+        return { revision: await store.settings.hibernationRevision() }
+      }
       const sessionId = command.sessionId as SessionId
       const session = await server.registry.modules.sessions.sessionById(sessionId)
       const lease = await store.observationCheckpoints.get(sessionId)
