@@ -16,8 +16,15 @@ import { endCommandAsMachine, openFreeCommands } from '../../test-support/machin
 import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
 import { openParkCommands } from '../../test-support/park-commands'
+import {
+  completeRun,
+  endFirstStart,
+  nextRunCommand,
+  runCommandsSent,
+  runStarted,
+  started as startedRun,
+} from '../../test-support/session-run'
 import { countStatements } from '../../test-support/statement-count'
-import { completeRun, nextRunCommand, runCommandsSent } from '../../test-support/session-run'
 import { freeWorktreeIfUnused } from '../issues/worktree-free-command'
 import { getMachineCommand } from '../machine-commands'
 import { waitFor } from './oracle-support'
@@ -252,6 +259,7 @@ describe('stopSession', () => {
       agentKind: 'claude-code',
       cwd: '/r',
     })
+    await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r', status === 'hibernated')
     const at = '2026-09-30T01:40:00.000Z'
     const report = (state: Record<string, unknown>) =>
@@ -306,6 +314,7 @@ describe('stopSession', () => {
       agentKind: 'claude-code',
       cwd: '/r',
     })
+    await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r')
     const item: RuntimeEvent = {
       t: 'item',
@@ -513,6 +522,7 @@ describe('stopSession', () => {
       agentKind: 'claude-code',
       cwd: '/r',
     })
+    await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r')
     await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
@@ -580,6 +590,7 @@ describe('stopSession', () => {
       cwd: '/r/.worktrees/issue-1-stop-target',
       issueId: issue.id,
     })
+    await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r/.worktrees/issue-1-stop-target')
     expect((await clientSessionViews(reg))[0]?.status).toBe('live')
     await reg.modules.sessions.markSessionRead(
@@ -633,6 +644,7 @@ describe('stopSession', () => {
       cwd: wt,
       issueId: issue.id,
     })
+    await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, wt)
     // What was stored when the worktree was removed: the row parked, no park command yet.
     const atRemove: { parks: number; status?: string }[] = []
@@ -660,6 +672,7 @@ describe('stopSession', () => {
       agentKind: 'claude-code',
       cwd: '/r',
     })
+    await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r')
     const rpc = (
       reg.modules.sessions as unknown as {
@@ -682,6 +695,7 @@ describe('stopSession', () => {
       agentKind: 'claude-code',
       cwd: '/r',
     })
+    await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r')
     // The stop's own row write fails (POD-7757: it writes nothing else about the session).
     const failure = new Error('parking row write failed')
@@ -724,6 +738,7 @@ describe('stopSession', () => {
       cwd: '/r/.worktrees/issue-2-dirty',
       issueId: issue.id,
     })
+    await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r/.worktrees/issue-2-dirty')
 
     const r = await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
@@ -766,6 +781,7 @@ describe('stopSession', () => {
       cwd: '/r/.worktrees/issue-3-force',
       issueId: issue.id,
     })
+    await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r/.worktrees/issue-3-force')
 
     const r = await reg.modules.issueSessionLifecycle.stopSession({ sessionId, force: true })
@@ -784,6 +800,7 @@ describe('stopSession', () => {
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/w')
 
     const r = await reg.modules.issueSessionLifecycle.stopSession({ sessionId, selfStop: true })
@@ -814,19 +831,27 @@ describe('stopSession', () => {
       branch: 'issue/4-shared',
     })
     const a = (
-      await reg.modules.sessions.createSession({
-        agentKind: 'claude-code',
-        cwd: wt,
-        issueId: issue.id,
-      })
+      await startedRun(
+        reg,
+        reg.modules.sessions.createSession({
+          agentKind: 'claude-code',
+          cwd: wt,
+          issueId: issue.id,
+        }),
+      )
     ).sessionId
+    await runStarted(reg, a)
     const b = (
-      await reg.modules.sessions.createSession({
-        agentKind: 'claude-code',
-        cwd: wt,
-        issueId: issue.id,
-      })
+      await startedRun(
+        reg,
+        reg.modules.sessions.createSession({
+          agentKind: 'claude-code',
+          cwd: wt,
+          issueId: issue.id,
+        }),
+      )
     ).sessionId
+    await runStarted(reg, b)
     await bindLive(reg, a, wt)
     await bindLive(reg, b, wt)
 
@@ -856,19 +881,27 @@ describe('stopSession', () => {
     })
     // B is a different issue but its session runs inside A's worktree.
     const owner = (
-      await reg.modules.sessions.createSession({
-        agentKind: 'claude-code',
-        cwd: wt,
-        issueId: a.id,
-      })
+      await startedRun(
+        reg,
+        reg.modules.sessions.createSession({
+          agentKind: 'claude-code',
+          cwd: wt,
+          issueId: a.id,
+        }),
+      )
     ).sessionId
+    await runStarted(reg, owner)
     const squatter = (
-      await reg.modules.sessions.createSession({
-        agentKind: 'claude-code',
-        cwd: wt,
-        issueId: b.id,
-      })
+      await startedRun(
+        reg,
+        reg.modules.sessions.createSession({
+          agentKind: 'claude-code',
+          cwd: wt,
+          issueId: b.id,
+        }),
+      )
     ).sessionId
+    await runStarted(reg, squatter)
     await bindLive(reg, owner, wt)
     await bindLive(reg, squatter, wt)
 
@@ -982,6 +1015,7 @@ describe('stopSession', () => {
       cwd: wt,
       issueId: issue.id,
     })
+    await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, wt)
     const alice = asUserId('user:alice')
     const r = await reg.modules.issueSessionLifecycle.stopSession({
@@ -1024,6 +1058,7 @@ describe('stopSession', () => {
       cwd: wt,
       issueId: issue.id,
     })
+    await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, wt)
     await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
     expect((await reg.modules.issues.reports.getMeta(issue.id))?.worktreePath).toBeNull()
@@ -1075,7 +1110,10 @@ describe('stopSession', () => {
       cwd: originalPath,
       issueId: issue.id,
     })
+    // The fixture runs no commands here: the first start is answered by hand.
+    await nextRunCommand(daemon, sessionId)
     await bindLive(reg, sessionId, originalPath)
+    await endFirstStart(reg, reg.sessionStore.hostMachine!.id, daemon, sessionId)
     expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
 
     daemon.length = 0
@@ -1137,6 +1175,7 @@ describe('stopSession', () => {
       cwd: '/r',
       issueId: issue.id,
     })
+    await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r')
     expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
 
@@ -1172,6 +1211,7 @@ describe('stopIssue', () => {
       cwd: wt,
       issueId: issue.id,
     })
+    await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, wt)
     repoOps.length = 0
 
@@ -1237,6 +1277,7 @@ describe('stopIssue', () => {
       cwd: wt,
       issueId: issue.id,
     })
+    await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, wt)
     repoOps.length = 0
 
@@ -1512,19 +1553,27 @@ describe('stopIssue', () => {
       branch: 'issue/6-all',
     })
     const a = (
-      await reg.modules.sessions.createSession({
-        agentKind: 'claude-code',
-        cwd: wt,
-        issueId: issue.id,
-      })
+      await startedRun(
+        reg,
+        reg.modules.sessions.createSession({
+          agentKind: 'claude-code',
+          cwd: wt,
+          issueId: issue.id,
+        }),
+      )
     ).sessionId
+    await runStarted(reg, a)
     const b = (
-      await reg.modules.sessions.createSession({
-        agentKind: 'claude-code',
-        cwd: wt,
-        issueId: issue.id,
-      })
+      await startedRun(
+        reg,
+        reg.modules.sessions.createSession({
+          agentKind: 'claude-code',
+          cwd: wt,
+          issueId: issue.id,
+        }),
+      )
     ).sessionId
+    await runStarted(reg, b)
     await bindLive(reg, a, wt)
     await bindLive(reg, b, wt)
 
@@ -1566,19 +1615,27 @@ describe('stopIssue', () => {
       branch: 'issue/7-ref',
     })
     const a = (
-      await reg.modules.sessions.createSession({
-        agentKind: 'claude-code',
-        cwd: wt,
-        issueId: issue.id,
-      })
+      await startedRun(
+        reg,
+        reg.modules.sessions.createSession({
+          agentKind: 'claude-code',
+          cwd: wt,
+          issueId: issue.id,
+        }),
+      )
     ).sessionId
+    await runStarted(reg, a)
     const b = (
-      await reg.modules.sessions.createSession({
-        agentKind: 'claude-code',
-        cwd: wt,
-        issueId: issue.id,
-      })
+      await startedRun(
+        reg,
+        reg.modules.sessions.createSession({
+          agentKind: 'claude-code',
+          cwd: wt,
+          issueId: issue.id,
+        }),
+      )
     ).sessionId
+    await runStarted(reg, b)
     await bindLive(reg, a, wt)
     await bindLive(reg, b, wt)
 

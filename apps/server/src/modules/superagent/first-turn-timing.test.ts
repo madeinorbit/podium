@@ -8,7 +8,8 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { RepoRegistry } from '../../repo-registry'
-import { assignHostMachine } from '../../test-support/host-daemon'
+import { assignHostMachine, attachCommandDaemon } from '../../test-support/host-daemon'
+import { started } from '../../test-support/session-run'
 import { SuperagentService } from './service'
 
 const registries: SessionRegistry[] = []
@@ -81,7 +82,8 @@ async function onlineHarness() {
       )
     }
   }
-  await registry.gateway.attachDaemon(host, peer)
+  // The transport attached wraps `peer`: it is the one a test detaches.
+  const attached = await attachCommandDaemon(registry, host, peer, [])
   registry.gateway.routeDaemonFrame(host, {
     type: 'inventoryReport',
     machineId: host,
@@ -107,7 +109,7 @@ async function onlineHarness() {
   })
   await repos.add(repos.serverWriter, '/r', host)
   const sa = await SuperagentService.create(registry.modules, repos, registry.sessionStore)
-  return { registry, repos, sa, frames, host, peer }
+  return { registry, repos, sa, frames, host, peer: attached }
 }
 
 describe('POD-4872: first turn on an online machine', () => {
@@ -181,11 +183,14 @@ describe('POD-4872: first turn on an online machine', () => {
       },
     )
     for (let i = 0; i < 3; i++) {
-      await h.registry.modules.sessions.createSession({
-        agentKind: 'claude-code',
-        cwd: '/r',
-        issueId: issue.id,
-      })
+      await started(
+        h.registry,
+        h.registry.modules.sessions.createSession({
+          agentKind: 'claude-code',
+          cwd: '/r',
+          issueId: issue.id,
+        }),
+      )
     }
     const inner = h.registry.modules.issues.reports as unknown as {
       list: (...args: unknown[]) => Promise<unknown[]>

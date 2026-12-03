@@ -34,8 +34,10 @@ import type { MachineOwnershipIndex, MachineOwnershipRow } from '../../machine-a
 import { ownershipSnapshotFromMachines } from '../../machine-access'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
+import { attachCommandDaemon } from '../../test-support/host-daemon'
 import { seedLegacyKeyCredential } from '../../test-support/legacy-key-credential'
 import { reportToServer } from '../../test-support/machine-reports'
+import { runStarted } from '../../test-support/session-run'
 import { DurableIssueAccessIndex } from '../issues/access-index'
 import { messageRecordOf } from '../message-feed/feed'
 import { machinesForPrincipal, sessionCommandServices, usableRepos } from './command-ctx'
@@ -265,6 +267,7 @@ describe('held chat uploads (POD-2148)', () => {
       expect.objectContaining({ chatUploadId: ref.id, title: 'shot.png', entry: 'shot.png' }),
     ])
     // Argv carries text alone: the prompt rides a queued row with its file.
+    await runStarted(o.reg, created.sessionId)
     const spawn = o.daemon.filter((m) => m.type === 'spawn').at(-1)
     expect(spawn).toMatchObject({ sessionId: created.sessionId })
     expect(spawn).not.toHaveProperty('initialPrompt')
@@ -1102,7 +1105,7 @@ describe('the machine `use` gate, on every command that starts or feeds work', (
     // confirmed and the kill fails after the tombstone committed. makeOracle's
     // own send arm is replicated, not dropped — the create above it still
     // observes every frame and still gets its repo-op answers.
-    await o.reg.gateway.attachDaemon(host, (msg) => {
+    await attachCommandDaemon(o.reg, host, (msg) => {
       o.daemon.push(msg)
       if (msg.type === 'repoOpRequest') {
         o.reg.gateway.routeDaemonFrame(host, {
@@ -1122,6 +1125,7 @@ describe('the machine `use` gate, on every command that starts or feeds work', (
       }
     })
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     expect((await o.meta(sessionId)).machineId).toBe(host)
 
     // The instance owner — whoever set it up — may kill it.
@@ -1340,6 +1344,7 @@ describe('invisible fails exactly like nonexistent', () => {
     const o = await makeOracle()
     await provisionHost(o)
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     // The multi-user answer POD-1075 will supply, injected here so the branch is
     // exercised rather than merely present.
     const hidden = await ctxFor(o, human(COLLEAGUE), { visibility: () => false })
@@ -1376,6 +1381,7 @@ describe('invisible fails exactly like nonexistent', () => {
     const o = await makeOracle()
     await provisionHost(o)
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     const agent = agentFor('agent-1', firstAdminMemberId())
     const hidden = await ctxFor(o, agent, { visibility: () => false })
     const visible = await ctxFor(o, agent)
@@ -1397,6 +1403,7 @@ describe('chat interrupt ordering', () => {
     const o = await makeOracle()
     await provisionHost(o)
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     const ctx = await ctxFor(o, human(firstAdminMemberId()))
     vi.spyOn(o.reg.modules.sessions, 'interruptTurn').mockResolvedValue({
       ok: false,

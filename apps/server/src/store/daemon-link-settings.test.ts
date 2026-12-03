@@ -114,11 +114,9 @@ async function trustNetworks(tag: Tag, trustedNetworks: readonly string[]): Prom
 }
 
 const spawnWithSecret = (): ControlMessage => ({
-  type: 'spawn',
-  sessionId: asSessionId('00000000-0000-4000-8000-000000007484'),
-  agentKind: 'claude-code',
-  cwd: '/p',
-  geometry: { cols: 80, rows: 24 },
+  type: 'sessionStartMaterial',
+  requestId: 'material-00000000-0000-4000-8000-000000007484',
+  ok: true,
   access: {
     credentialId: 'cred_00000000-0000-4000-8000-000000007484',
     delivery: { kind: 'env', variable: 'ANTHROPIC_API_KEY', secret: PLANTED },

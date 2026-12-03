@@ -29,6 +29,7 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import { OPERATOR } from '../../test-support/capabilities'
 import { reportToServer } from '../../test-support/machine-reports'
+import { runStarted } from '../../test-support/session-run'
 import { disposeOracles, makeOracle, ptyFrames, waitFor } from '../sessions/oracle-support'
 import { mailHarness } from './characterization-support'
 import { mailPolicy } from './handlers/context'
@@ -697,6 +698,7 @@ describe('mail e2e: send -> delivery -> reply, through the derived surfaces', ()
       cwd: '/r/.worktrees/t',
       issueId: issue.id,
     })
+    await runStarted(o.reg, sessionId)
     // The spawn's observation fence, for the driver's delivery event below.
     const spawn = o.daemon.find(
       (m): m is Extract<ControlMessage, { type: 'spawn' }> =>
@@ -847,6 +849,7 @@ describe('late proof of an unconfirmed message (POD-4840)', () => {
       cwd: '/r/.worktrees/t',
       issueId: issue.id,
     })
+    await runStarted(o.reg, sessionId)
     const spawn = o.daemon.find(
       (m): m is Extract<ControlMessage, { type: 'spawn' }> =>
         m.type === 'spawn' && m.sessionId === sessionId,

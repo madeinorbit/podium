@@ -503,6 +503,7 @@ describe('C15: spawn hardcodes DEFAULT_GEOMETRY, create() accepts no geometry, w
       agentKind: 'shell',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
 
     expect(spawns(daemon).at(-1)?.geometry).toEqual({ cols: 80, rows: 24 })
     expect(await terminalState(reg, sessionId)).toMatchObject({ geometry: { cols: 80, rows: 24 } })
@@ -516,6 +517,7 @@ describe('C15: spawn hardcodes DEFAULT_GEOMETRY, create() accepts no geometry, w
     // which is the point.
     input.geometry = { cols: 200, rows: 60 }
     const { sessionId } = await reg.modules.sessions.createSession(input)
+    await runStarted(reg, sessionId)
 
     expect(spawns(daemon).at(-1)?.geometry).toEqual({ cols: 80, rows: 24 })
     expect(await terminalState(reg, sessionId)).toMatchObject({ geometry: { cols: 80, rows: 24 } })
@@ -527,6 +529,7 @@ describe('C15: spawn hardcodes DEFAULT_GEOMETRY, create() accepts no geometry, w
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     // A resurrect only respawns a session it can resume; without the ref it
     // reports ok and sends the daemon nothing.
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
@@ -573,6 +576,7 @@ describe('C10: the terminal state topic carries the server size to the client; t
       agentKind: 'shell',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     const row = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
@@ -594,6 +598,7 @@ describe('C10: the terminal state topic carries the server size to the client; t
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'bind',
       sessionId,
@@ -639,6 +644,7 @@ describe('POD-3279: a bind without geometry keeps the copy and announces nothing
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'bind',
       sessionId,

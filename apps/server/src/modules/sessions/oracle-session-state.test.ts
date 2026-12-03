@@ -114,6 +114,7 @@ describe('oracle: rename (the curated name slot)', () => {
   it(`${MUST_NOT_CHANGE}: rename trims, persists the name, and stamps nameSource 'user'`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
 
     await o.call.sessions.rename({ sessionId, name: '  Deploy pipeline  ' })
 
@@ -129,6 +130,7 @@ describe('oracle: rename (the curated name slot)', () => {
   it(`${MUST_NOT_CHANGE}: clearing the name (empty string) also clears nameSource, so an agent may name it again`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await o.call.sessions.rename({ sessionId, name: 'Human pick' })
 
     await o.call.sessions.rename({ sessionId, name: '' })
@@ -152,6 +154,7 @@ describe('oracle: rename (the curated name slot)', () => {
   it(`${MUST_NOT_CHANGE}: a user-set name is sovereign — setAgentName refuses it and returns a reason instead of throwing`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await o.call.sessions.rename({ sessionId, name: 'Human pick' })
 
     const refused = await o.reg.modules.sessions.setAgentName(o.reg.modules.sessions.serverWriter, {
@@ -168,6 +171,7 @@ describe('oracle: rename (the curated name slot)', () => {
   it(`${MUST_NOT_CHANGE}: an agent may overwrite its OWN earlier agent-set name`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await o.reg.modules.sessions.setAgentName(o.reg.modules.sessions.serverWriter, {
       sessionId,
       name: 'first guess',
@@ -189,6 +193,7 @@ describe('oracle: setArchived', () => {
   it(`${MUST_NOT_CHANGE}: archiving persists the flag AND parks a running session, keeping readAt untouched`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
       type: 'bind',
       sessionId,
@@ -220,6 +225,7 @@ describe('oracle: setArchived', () => {
   it(`${MUST_NOT_CHANGE}: unarchiving does NOT resurrect the process — that stays an explicit resume`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
       type: 'bind',
       sessionId,
@@ -240,6 +246,7 @@ describe('oracle: setArchived', () => {
   it(`${MUST_NOT_CHANGE}: archiving an already-parked session does not re-kill it`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
       type: 'agentExit',
       sessionId,
@@ -262,6 +269,7 @@ describe('oracle: read state', () => {
     let now = Date.parse('2026-10-29T12:00:00.000Z')
     const o = await makeOracle({ now: () => now })
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     const seen = (await o.meta(sessionId)).lastActiveAt
     now += 2 * 24 * 60 * 60 * 1000
     await o.call.sessions.markRead({ sessionId, readAt: seen })
@@ -272,7 +280,9 @@ describe('oracle: read state', () => {
   it(`${MUST_NOT_CHANGE}: stores only observed session activity for delayed receipts and keeps cursors independent`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     const other = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, other.sessionId)
     const seen = '2026-01-01T12:00:00.000Z'
     await o.call.sessions.markRead({ sessionId, readAt: seen })
     expect(await o.store.sessions.getReadAt(firstAdminMemberId(), sessionId)).toBe(seen)
@@ -300,6 +310,7 @@ describe('oracle: read state', () => {
   it(`${MUST_NOT_CHANGE}: readAt is stored PER USER, and the unscoped feed serves one viewer to every device`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     const second: ServerMessage[] = []
     const secondId = attachTestClient(o.reg.clientGateway, (m) => second.push(m))
     await o.reg.clientGateway.routeClientFrame(secondId, {
@@ -345,6 +356,7 @@ describe('oracle: read state', () => {
   it(`${MUST_NOT_CHANGE}: markRead flips derived unread to false; markUnread clears readAt and flips it back`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     expect(await o.meta(sessionId)).toMatchObject({ readAt: null, unread: true })
 
     await o.call.sessions.markRead({ sessionId })
@@ -357,6 +369,7 @@ describe('oracle: read state', () => {
   it(`${MUST_NOT_CHANGE}: readAt is an ISO-8601 string, not epoch ms (the unread compare is lexical)`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
 
     await o.call.sessions.markRead({ sessionId })
 
@@ -369,6 +382,7 @@ describe('oracle: setWorkState', () => {
   it(`${MUST_NOT_CHANGE}: setWorkState persists the value and clearing it with null removes the field from the wire`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
 
     await o.call.sessions.setWorkState({ sessionId, workState: 'testing' })
     expect((await o.meta(sessionId)).workState).toBe('testing')
@@ -408,6 +422,7 @@ describe('oracle: setIssueId', () => {
     })
     // Outside every reported repo: no prefix, so no draft ordinal at birth.
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/scratch' })
+    await runStarted(o.reg, sessionId)
     const born = (await o.store.sessions.loadSessions()).find((r) => r.id === sessionId)
     expect(born?.refIssueId ?? null).toBeNull()
     expect(born?.refLetter ?? null).toBeNull()
@@ -437,6 +452,7 @@ describe('oracle: setIssueId', () => {
       startNow: false,
     })
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     const born = (await o.store.sessions.loadSessions()).find((r) => r.id === sessionId)
     expect(typeof born?.refDraft).toBe('number')
 
@@ -458,6 +474,7 @@ describe('oracle: snoozes', () => {
   it(`${MUST_NOT_CHANGE}: a snooze is stored against the WRITER's user id, and another user's slice does not contain it`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     const until = new Date(Date.now() + 60_000).toISOString()
 
     const returned = await o.call.snoozes.set({ sessionId, until })
@@ -478,6 +495,7 @@ describe('oracle: snoozes', () => {
   it(`${MUST_NOT_CHANGE}: until=null means "until next message" and never lapses by time`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
 
     await o.call.snoozes.set({ sessionId, until: null })
 
@@ -496,6 +514,7 @@ describe('oracle: snoozes', () => {
   it(`${MUST_NOT_CHANGE}: a lapsed timed snooze is lazily deleted on read`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     const until = new Date(Date.now() + 1_000).toISOString()
     await o.call.snoozes.set({ sessionId, until })
 
@@ -511,6 +530,7 @@ describe('oracle: snoozes', () => {
   it(`${MUST_NOT_CHANGE}: clear removes the row and the wire field`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await o.call.snoozes.set({ sessionId, until: null })
 
     expect(await o.call.snoozes.clear({ sessionId })).toEqual({})
@@ -527,6 +547,7 @@ describe('oracle: composer drafts', () => {
   it(`${provisional('readiness-4', 'composer text is shared-surface state on the reserved, unbuilt op-stream path')}: a draft edit fans out to every client, its author included, carrying the rev it became`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     const author: ServerMessage[] = []
     const authorId = attachTestClient(o.reg.clientGateway, (m) => author.push(m))
     const watcher: ServerMessage[] = []
@@ -561,6 +582,7 @@ describe('oracle: composer drafts', () => {
   it(`${provisional('readiness-4', 'whole-body draft persistence is current behavior, not the collaborative-text contract')}: persistence is DEBOUNCED for text but immediate for a cleared draft`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
 
     await o.reg.modules.sessions.setSessionDraft({ sessionId, text: 'still typing' })
     // Nothing hit SQLite yet — the write is coalesced behind the debounce.
@@ -579,6 +601,7 @@ describe('oracle: composer drafts', () => {
   it(`${provisional('readiness-4', 'draft nonempty state is retained while the document conflict class remains reserved')}: the DRAFT marker flip is broadcast once per start/clear, never per keystroke`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     const svc = o.reg.modules.sessions
 
     await svc.setSessionDraft({ sessionId, text: 'a' })
@@ -637,6 +660,7 @@ describe('oracle: denied frames never restore a parked session', () => {
   it(`${MUST_NOT_CHANGE}: a member without reach cannot lease or replay another member’s session`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
     await o.call.sessions.hibernate({ sessionId })
     await o.reg.modules.sessions.flushActivity()
@@ -680,6 +704,7 @@ describe("oracle: a draft is its session owner's (POD-7561)", () => {
   async function world() {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     const owner = await connect(o, firstAdminMemberId(), 'admin')
     const stranger = await connect(o, STRANGER, 'member')
     await o.reg.clientGateway.routeClientFrame(owner.id, {
@@ -798,6 +823,7 @@ describe('oracle: the wake fence (POD-1472)', () => {
     // the field as it lands on the wire, not the lease object in isolation.
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
     await o.call.sessions.hibernate({ sessionId })
     o.daemon.length = 0
@@ -826,6 +852,7 @@ describe('oracle: the wake fence (POD-1472)', () => {
     // PREVIOUS process; the whole point of advancing it per wake.
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
     await o.call.sessions.hibernate({ sessionId })
     o.daemon.length = 0
@@ -853,6 +880,7 @@ describe('oracle: the wake fence (POD-1472)', () => {
     // transcript, and the user's conversation would appear to start over.
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
     await o.call.sessions.hibernate({ sessionId })
     o.daemon.length = 0
@@ -863,6 +891,7 @@ describe('oracle: the wake fence (POD-1472)', () => {
       resume: RESUME,
       conversationId: 'conv-1',
     })
+    await runStarted(o.reg, reopened.sessionId)
 
     expect(reopened.sessionId).toBe(sessionId)
     await runStarted(o.reg, sessionId)

@@ -13,6 +13,7 @@ import { SessionRegistry } from '../../relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
 import { openParkCommands } from '../../test-support/park-commands'
+import { runStarted } from '../../test-support/session-run'
 
 const registries: SessionRegistry[] = []
 
@@ -82,6 +83,7 @@ describe('archive parks the session process [POD-108]', () => {
       agentKind: 'claude-code',
       cwd: '/r',
     })
+    await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r')
     await reg.modules.sessions.markSessionRead(
       reg.modules.sessions.serverWriter,
@@ -122,6 +124,7 @@ describe('archive parks the session process [POD-108]', () => {
       agentKind: 'claude-code',
       cwd: '/r',
     })
+    await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r', { resume: false })
 
     await reg.modules.sessions.setArchived(reg.modules.sessions.serverWriter, {
@@ -139,6 +142,7 @@ describe('archive parks the session process [POD-108]', () => {
       agentKind: 'claude-code',
       cwd: '/r',
     })
+    await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r')
     const r = await reg.modules.sessions.hibernateSession({ sessionId })
     expect(r.ok).toBe(true)
@@ -159,6 +163,7 @@ describe('archive parks the session process [POD-108]', () => {
       agentKind: 'claude-code',
       cwd: '/r',
     })
+    await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r')
     await reg.modules.sessions.setArchived(reg.modules.sessions.serverWriter, {
       sessionId,
@@ -183,6 +188,7 @@ describe('archive parks the session process [POD-108]', () => {
       agentKind: 'claude-code',
       cwd: '/r',
     })
+    await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r')
     await reg.modules.sessions.setArchived(reg.modules.sessions.serverWriter, {
       sessionId,
@@ -204,6 +210,7 @@ describe('archive parks the session process [POD-108]', () => {
       agentKind: 'claude-code',
       cwd: '/r',
     })
+    await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r')
     // Simulate a row archived before archive learned to kill: the flag is set
     // but the status is still live (17 such rows existed on the origin host).
@@ -234,6 +241,7 @@ describe('archive parks the session process [POD-108]', () => {
       agentKind: 'shell',
       cwd: '/r',
     })
+    await runStarted(reg, sessionId)
     const gitCleanup = vi.spyOn(reg.modules.issues.gitWorkflow, 'onSessionRemovedOrArchived')
 
     await reg.modules.sessions.killSession(reg.modules.sessions.serverWriter, { sessionId })
@@ -246,6 +254,7 @@ describe('archive parks the session process [POD-108]', () => {
 it('a tombstone survives an unconfirmed kill without claiming process death', async () => {
   const { reg, daemon } = await makeRegistry(false)
   const { sessionId } = await reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/r' })
+  await runStarted(reg, sessionId)
   await expect(
     reg.sessionStore.transact(() =>
       reg.modules.sessions.killSession(reg.modules.sessions.serverWriter, { sessionId }),

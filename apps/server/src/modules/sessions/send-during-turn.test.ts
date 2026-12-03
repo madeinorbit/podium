@@ -17,6 +17,7 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { MessageRow } from '../../store/types'
 import { reportToServer } from '../../test-support/machine-reports'
+import { runStarted } from '../../test-support/session-run'
 import { disposeOracles, makeOracle, waitFor } from './oracle-support'
 
 /** The ledger row's delivery status (the legacy status words are gone, POD-4787):
@@ -75,6 +76,7 @@ describe('pod-4802: queued-during-turn send settles delivered', () => {
   it('delivers a send held through a running turn with no dead-letter', async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId, 'working')
     o.daemon.length = 0
 
@@ -143,6 +145,7 @@ describe('pod-4802: queued-during-turn send settles delivered', () => {
     // ambiguous failure keeps the ledger queued and the idle edge confirms it.
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId, 'working')
     o.daemon.length = 0
 
@@ -244,6 +247,7 @@ describe('pod-4802: queued-during-turn send settles delivered', () => {
     // was never delivered, and the row must not linger pending forever.
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId, 'working')
     o.daemon.length = 0
 

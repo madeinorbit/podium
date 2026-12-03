@@ -32,6 +32,8 @@ import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilitie
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { seedRows } from './test-support/seed-rows'
+import type { ProcessStartFrame } from './test-support/session-run'
+import { machineRunsStarted, runStarted } from './test-support/session-run'
 import { errorShapeWithCause } from './trpc'
 
 const AT = '2026-11-13T00:00:00.000Z'
@@ -44,7 +46,7 @@ afterEach(async () => {
   for (const r of registries.splice(0)) await r.dispose()
 })
 
-type SpawnFrame = Extract<ControlMessage, { type: 'spawn' }>
+type SpawnFrame = ProcessStartFrame
 
 interface Fixture {
   reg: SessionRegistry
@@ -52,6 +54,8 @@ interface Fixture {
   daemon: ControlMessage[]
   admin: UserId
   spawns(): SpawnFrame[]
+  /** The process starts, once every run on the host reached its start (POD-7758). */
+  started(): Promise<SpawnFrame[]>
   worktreeAdds(): number
   caller(): ReturnType<typeof appRouter.createCaller>
   credential(label: string, secret: string, owner?: UserId): Promise<CredentialId>
@@ -94,12 +98,17 @@ async function fixture(): Promise<Fixture> {
     runtimeDrivers: [{ harness: 'claude-code', id: 'claude-pty', family: 'terminal' }],
   })
   const spawns = () => daemon.filter((m): m is SpawnFrame => m.type === 'spawn')
+  const started = async () => {
+    await machineRunsStarted(reg, machineId)
+    return spawns()
+  }
   return {
     reg,
     store,
     daemon,
     admin,
     spawns,
+    started,
     worktreeAdds: () =>
       daemon.filter((m) => m.type === 'repoOpRequest' && m.op === 'worktreeAdd').length,
     caller: () =>
@@ -169,6 +178,7 @@ async function agentOf(f: Fixture, issueId: IssueId) {
     ownerUserId: f.admin,
     credentialId: null,
   })
+  await runStarted(f.reg, parent.sessionId)
   return await f.reg.modules.sessions.capabilityForSession(parent.sessionId)
 }
 
@@ -190,7 +200,7 @@ describe('acceptance 1: each launch path stores the chosen credential', () => {
       credentialId: work,
     })) as { sessionId: SessionId }
     expect((await f.store.sessions.getSession(created.sessionId))?.credentialId).toBe(work)
-    expect(delivered(f.spawns().at(-1))).toEqual({ ANTHROPIC_API_KEY: FAKE_WORK })
+    expect(delivered((await f.started()).at(-1))).toEqual({ ANTHROPIC_API_KEY: FAKE_WORK })
   })
 
   it('issues.start', async () => {
@@ -199,7 +209,7 @@ describe('acceptance 1: each launch path stores the chosen credential', () => {
     const issueId = await f.issue('Started on a key')
     await f.caller().issues.start({ id: issueId, credential: 'work KEY' })
     expect(await f.sessionsOf(issueId)).toEqual([expect.objectContaining({ credentialId: work })])
-    expect(delivered(f.spawns().at(-1))).toEqual({ ANTHROPIC_API_KEY: FAKE_WORK })
+    expect(delivered((await f.started()).at(-1))).toEqual({ ANTHROPIC_API_KEY: FAKE_WORK })
   })
 
   it('issues.addSession', async () => {
@@ -210,7 +220,7 @@ describe('acceptance 1: each launch path stores the chosen credential', () => {
     await f.caller().issues.addSession({ id: issueId, credential: work })
     const ids = (await f.sessionsOf(issueId)).map((s) => s.credentialId)
     expect(ids.sort()).toEqual([undefined, work].sort())
-    expect(delivered(f.spawns().at(-1))).toEqual({ ANTHROPIC_API_KEY: FAKE_WORK })
+    expect(delivered((await f.started()).at(-1))).toEqual({ ANTHROPIC_API_KEY: FAKE_WORK })
   })
 
   it('mail.spawnAgent', async () => {
@@ -224,7 +234,7 @@ describe('acceptance 1: each launch path stores the chosen credential', () => {
       credential: 'Work key',
     })
     expect((await f.store.sessions.getSession(spawned.sessionId))?.credentialId).toBe(work)
-    expect(delivered(f.spawns().at(-1))).toEqual({ ANTHROPIC_API_KEY: FAKE_WORK })
+    expect(delivered((await f.started()).at(-1))).toEqual({ ANTHROPIC_API_KEY: FAKE_WORK })
   })
 })
 
@@ -389,7 +399,7 @@ describe('acceptance 4: nothing named takes the default; `none` takes the harnes
     const issueId = await f.issue('Default')
     await f.caller().issues.start({ id: issueId })
     expect(await f.sessionsOf(issueId)).toEqual([expect.objectContaining({ credentialId: home })])
-    expect(delivered(f.spawns().at(-1))).toEqual({ ANTHROPIC_API_KEY: FAKE_HOME })
+    expect(delivered((await f.started()).at(-1))).toEqual({ ANTHROPIC_API_KEY: FAKE_HOME })
   })
 
   it('`none` starts on the harness login even with a default set', async () => {
@@ -401,7 +411,7 @@ describe('acceptance 4: nothing named takes the default; `none` takes the harnes
     const [session] = await f.sessionsOf(issueId)
     expect(session).toBeDefined()
     expect(session?.credentialId).toBeUndefined()
-    const frame = f.spawns().at(-1)
+    const frame = (await f.started()).at(-1)
     expect(frame).toBeDefined()
     expect(Object.hasOwn(frame ?? {}, 'access')).toBe(false)
     expect(JSON.stringify(f.daemon)).not.toContain(FAKE_HOME)
@@ -424,6 +434,7 @@ describe('acceptance 5 and 7: the session records what the harness said', () => 
       ownerUserId: f.admin,
       credentialId: record.id,
     })
+    await runStarted(f.reg, created.sessionId)
     await f.reg.gateway.routeDaemonFrame(f.store.hostMachine!.id, {
       type: 'bind',
       sessionId: created.sessionId,

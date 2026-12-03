@@ -36,6 +36,7 @@ import { attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import { seedRaw } from './test-support/seed-rows'
+import { runStarted, started } from './test-support/session-run'
 
 // Outbox write path at the registry seam (docs/spec/outbox-write-path.md §2.1-2.2):
 // queueText wake + durable delivery, restart survival, FIFO + spacing, the
@@ -69,6 +70,7 @@ async function hibernatedSession(reg: SessionRegistry): Promise<string> {
     agentKind: 'claude-code',
     cwd: '/w',
   })
+  await runStarted(reg, sessionId)
   await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
   await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
     type: 'sessionResumeRef',
@@ -261,18 +263,26 @@ describe('queueText (durable outbox sends)', () => {
       })
 
       const source = (
-        await reg.modules.sessions.createSession({
-          agentKind: 'claude-code',
-          cwd: '/source',
-        })
+        await started(
+          reg,
+          reg.modules.sessions.createSession({
+            agentKind: 'claude-code',
+            cwd: '/source',
+          }),
+        )
       ).sessionId
+      await runStarted(reg, source)
       const target = (
-        await reg.modules.sessions.createSession({
-          agentKind: 'claude-code',
-          cwd: '/target',
-          spawnedBy: `session:${source}`,
-        })
+        await started(
+          reg,
+          reg.modules.sessions.createSession({
+            agentKind: 'claude-code',
+            cwd: '/target',
+            spawnedBy: `session:${source}`,
+          }),
+        )
       ).sessionId
+      await runStarted(reg, target)
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(target))
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
         type: 'sessionResumeRef',
@@ -439,6 +449,7 @@ describe('queueText (durable outbox sends)', () => {
         agentKind: 'claude-code',
         cwd: '/w',
       })
+      await runStarted(regA, sessionId)
       await regA.gateway.routeDaemonFrame(regA.sessionStore.hostMachine!.id, bind(sessionId))
       await regA.gateway.routeDaemonFrame(regA.sessionStore.hostMachine!.id, {
         type: 'sessionResumeRef',
@@ -584,6 +595,7 @@ describe('queueText (durable outbox sends)', () => {
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'agentExit',
@@ -691,6 +703,7 @@ describe('queueText (durable outbox sends)', () => {
         agentKind: 'claude-code',
         cwd: '/w',
       })
+      await runStarted(reg, sessionId)
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
 
       await reg.modules.sessions.queueText({
@@ -754,6 +767,7 @@ describe('queueText (durable outbox sends)', () => {
         agentKind: 'claude-code',
         cwd: '/w',
       })
+      await runStarted(reg, sessionId)
       await reg.modules.sessions.queueText({
         writer: reg.modules.sessions.serverWriter,
         sessionId,
@@ -943,11 +957,13 @@ describe('framework idempotency (modules.mutations)', () => {
         agentKind: 'claude-code',
         cwd: '/w',
       })
+      await runStarted(reg, sessionId)
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
       const { sessionId: shell } = await reg.modules.sessions.createSession({
         agentKind: 'shell',
         cwd: '/w',
       })
+      await runStarted(reg, shell)
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
         ...bind(shell),
         cmd: 'bash',

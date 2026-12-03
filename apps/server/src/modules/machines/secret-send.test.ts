@@ -1,8 +1,8 @@
 /**
  * A SECRET IS NEVER QUEUED (credential management §8; epic plan Task 5).
  *
- * `attachAccess` judges the daemon connected when a launch is resolved. The
- * frame goes out a little later, after the row is written. If the socket went
+ * `attachAccess` judges the daemon connected when a start's material is
+ * resolved. The frame goes out a little later. If the socket went
  * away meanwhile, or was replaced by an older daemon or a plain link, the
  * frame must not be parked in the offline queue for whatever connects next:
  * `toMachine` refuses it at the send.
@@ -38,13 +38,12 @@ function makeService(link: { kind: DaemonLinkKind | undefined }): MachinesServic
   } satisfies MachinesDeps)
 }
 
+/** The start material of a run (POD-7758): the frame a session's secret starts a process with. */
 function spawnWith(kind: 'env' | 'home'): ControlMessage {
   return {
-    type: 'spawn',
-    sessionId: asSessionId('00000000-0000-4000-8000-0000000000b7'),
-    agentKind: 'claude-code',
-    cwd: '/p',
-    geometry: { cols: 80, rows: 24 },
+    type: 'sessionStartMaterial',
+    requestId: 'material-00000000-0000-4000-8000-0000000000b7',
+    ok: true,
     access: {
       credentialId: 'cred_00000000-0000-4000-8000-0000000000b7',
       delivery:
@@ -332,10 +331,12 @@ describe('toMachine while a link is being judged', () => {
     expect(daemon.got).toEqual([])
     await judge.release()
     await secret
-    await vi.waitFor(() => expect(daemon.got.map((m) => m.type)).toEqual(['spawn', 'kill']))
+    await vi.waitFor(() =>
+      expect(daemon.got.map((m) => m.type)).toEqual(['sessionStartMaterial', 'kill']),
+    )
     // Once nothing waits, a frame goes out before toMachine returns, as before.
     void svc.toMachine(MACHINE, kill(2))
-    expect(daemon.got.map((m) => m.type)).toEqual(['spawn', 'kill', 'kill'])
+    expect(daemon.got.map((m) => m.type)).toEqual(['sessionStartMaterial', 'kill', 'kill'])
   })
 
   test('a frame sent behind a refused secret still goes, in its place', async () => {

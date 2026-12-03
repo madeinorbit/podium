@@ -25,6 +25,7 @@ import { attachDaemonWithInventory, fixtureInventory } from './test-support/daem
 import { assignHostMachine, attachHostDaemon } from './test-support/host-daemon'
 import { seedLegacyKeyCredential } from './test-support/legacy-key-credential'
 import { reportToServer } from './test-support/machine-reports'
+import { runStarted } from './test-support/session-run'
 import { clientSessionViews } from './test-support/session-views'
 
 const item = (o: Partial<TranscriptItem>): TranscriptItem => ({
@@ -552,6 +553,7 @@ describe('session-steering tool belt (issue #62)', () => {
         agentKind: 'claude-code',
         cwd: '/w',
       })
+      await runStarted(registry, sessionId)
       if (live)
         await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
           type: 'bind',
@@ -571,6 +573,7 @@ describe('session-steering tool belt (issue #62)', () => {
           cwd: '/w',
           spawnedBy: `superagent:${threadId}`,
         })
+        await runStarted(registry, sessionId)
         await registry.sessionStore.superagent.upsertSuperagentThread({
           id: threadId,
           ownerUserId: firstAdminMemberId(),
@@ -1033,6 +1036,7 @@ describe('session-steering tool belt (issue #62)', () => {
       cwd: '/w',
       spawnedBy: 'user',
     })
+    await runStarted(h.registry, sessionId)
     await h.registry.modules.sessions.setSnooze(h.registry.modules.sessions.serverWriter, {
       userId: firstAdminMemberId(),
       sessionId,

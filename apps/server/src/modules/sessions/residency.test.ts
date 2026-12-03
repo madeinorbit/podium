@@ -22,6 +22,7 @@ import type { SessionStore } from '../../store'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedCorpusSessions } from '../../test-support/session-corpus'
+import { runStarted } from '../../test-support/session-run'
 import {
   durableView,
   isRunningStatus,
@@ -53,6 +54,7 @@ function fullView(subject: SessionSubject): unknown {
 
 async function parkedSession(reg: SessionRegistry, store: SessionStore): Promise<SessionId> {
   const { sessionId } = await reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/x' })
+  await runStarted(reg, sessionId)
   await reg.gateway.routeDaemonFrame(store.hostMachine!.id, {
     type: 'agentExit',
     sessionId,

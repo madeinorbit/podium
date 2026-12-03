@@ -26,8 +26,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentCommandPrincipal } from '../../command-principal'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
-import { attachHostDaemon } from '../../test-support/host-daemon'
+import { attachHostDaemon, grantMachineUse } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
+import { runStarted, started } from '../../test-support/session-run'
 import { sealCredentialSecret } from '../credentials/vault'
 import { mailHarness } from '../messages/characterization-support'
 import {
@@ -127,18 +128,23 @@ async function twoUserOracle() {
   await seedUser(o.store, BOB, 'Bob')
   await ownConnectionOnHost(o.store, ALICE)
   await ownConnectionOnHost(o.store, BOB)
+  // Each starts a session on the host for themself: they use it (POD-7758).
+  await grantMachineUse(o.store, o.store.hostMachine!.id, ALICE)
+  await grantMachineUse(o.store, o.store.hostMachine!.id, BOB)
   const alice = await o.reg.modules.sessions.createSession({
     sessionId: ALICE_SESSION,
     agentKind: 'codex',
     cwd: '/work/alice',
     binding: { principal: { kind: 'user', userId: ALICE } },
   })
+  await runStarted(o.reg, alice.sessionId)
   const bob = await o.reg.modules.sessions.createSession({
     sessionId: BOB_SESSION,
     agentKind: 'codex',
     cwd: '/work/bob',
     binding: { principal: { kind: 'user', userId: BOB } },
   })
+  await runStarted(o.reg, bob.sessionId)
   const agents = {
     alice: delegatedAgent(alice.sessionId, ALICE),
     bob: delegatedAgent(bob.sessionId, BOB),
@@ -276,6 +282,7 @@ describe('oracle: activity flush and cumulative compute', () => {
       agentKind: 'claude-code',
       cwd: '/work',
     })
+    await runStarted(o.reg, sessionId)
     await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
       type: 'bind',
       sessionId,
@@ -351,17 +358,25 @@ describe('oracle: priority pushes', () => {
   it(`${MUST_NOT_CHANGE}: focused is tier 0, visible is tier 1, unchanged view state sends no duplicate, and reconnect replays the map`, async () => {
     const o = await makeOracle()
     const first = (
-      await o.reg.modules.sessions.createSession({
-        agentKind: 'claude-code',
-        cwd: '/one',
-      })
+      await started(
+        o.reg,
+        o.reg.modules.sessions.createSession({
+          agentKind: 'claude-code',
+          cwd: '/one',
+        }),
+      )
     ).sessionId
+    await runStarted(o.reg, first)
     const second = (
-      await o.reg.modules.sessions.createSession({
-        agentKind: 'claude-code',
-        cwd: '/two',
-      })
+      await started(
+        o.reg,
+        o.reg.modules.sessions.createSession({
+          agentKind: 'claude-code',
+          cwd: '/two',
+        }),
+      )
     ).sessionId
+    await runStarted(o.reg, second)
     const clientId = attachTestClient(o.reg.clientGateway, () => {})
     o.daemon.length = 0
 
@@ -530,6 +545,7 @@ describe('oracle: browser-open forwarding', () => {
       agentKind: 'codex',
       cwd: '/work',
     })
+    await runStarted(o.reg, sessionId)
     const browser: ServerMessage[] = []
     const clientId = attachTestClient(o.reg.clientGateway, (message) => browser.push(message))
     await o.reg.clientGateway.routeClientFrame(clientId, {
@@ -628,12 +644,15 @@ describe('oracle: spawn placement fails closed', () => {
     await o.reg.modules.machines.waitForInventory(o.machineId)
     expect(
       (
-        await o.reg.modules.sessions.createSession({
-          agentKind: 'claude-code',
-          cwd: '/work',
-          machineId: asMachineId('online'),
-          use: () => 'granted',
-        })
+        await started(
+          o.reg,
+          o.reg.modules.sessions.createSession({
+            agentKind: 'claude-code',
+            cwd: '/work',
+            machineId: asMachineId('online'),
+            use: () => 'granted',
+          }),
+        )
       ).sessionId,
     ).toEqual(expect.any(String))
     expect(await sessions()).toBe(1)

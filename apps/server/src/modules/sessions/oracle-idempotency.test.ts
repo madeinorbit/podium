@@ -22,6 +22,7 @@ import { asMutationId, asSessionId, type SessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import { reportToServer } from '../../test-support/machine-reports'
+import { runStarted } from '../../test-support/session-run'
 import { scopedMutationId } from '../sync-write/legacy-receipt'
 import {
   disposeOracles,
@@ -91,6 +92,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
   it(`${MUST_NOT_CHANGE}: a replayed rename does NOT re-apply — a later value stands`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
 
     await o.call.sessions.rename({ sessionId, name: 'queued offline', mutationId: 'm-rename' })
     await o.call.sessions.rename({ sessionId, name: 'typed later' })
@@ -102,6 +104,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
   it(`${MUST_NOT_CHANGE}: replay is keyed on the mutationId alone — a DIFFERENT id re-applies the same input`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
 
     await o.call.sessions.rename({ sessionId, name: 'from the queue', mutationId: 'm-a' })
     await o.call.sessions.rename({ sessionId, name: 'typed later' })
@@ -113,6 +116,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
   it(`${MUST_NOT_CHANGE}: omitting the mutationId means NO dedup at all`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
 
     await o.call.sessions.rename({ sessionId, name: 'first' })
     await o.call.sessions.rename({ sessionId, name: 'second' })
@@ -132,6 +136,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
   it(`${MUST_NOT_CHANGE}: sessions.setArchived dedupes its replay`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
 
     await o.call.sessions.setArchived({ sessionId, archived: true, mutationId: 'm-arch' })
     await o.call.sessions.setArchived({ sessionId, archived: false })
@@ -146,6 +151,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
   it(`${MUST_NOT_CHANGE}: sessions.setWorkState dedupes its replay`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
 
     await o.call.sessions.setWorkState({ sessionId, workState: 'done', mutationId: 'm-ws' })
     await o.call.sessions.setWorkState({ sessionId, workState: 'planning' })
@@ -160,6 +166,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
   it(`${MUST_NOT_CHANGE}: sessions.markRead dedupes its replay`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
 
     await o.call.sessions.markRead({ sessionId, mutationId: 'm-read' })
     await o.call.sessions.markUnread({ sessionId })
@@ -174,6 +181,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
   it(`${MUST_NOT_CHANGE}: sessions.markUnread dedupes its replay`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
 
     await o.call.sessions.markRead({ sessionId })
     await o.call.sessions.markUnread({ sessionId, mutationId: 'm-unread' })
@@ -200,6 +208,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
       startNow: false,
     })
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
 
     // On `sync.submit` (POD-6416): the envelope's mutationId is the dedup key.
     const setIssueId = async (issueId: string | null, mutationId: string) =>
@@ -223,6 +232,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
   it(`${MUST_NOT_CHANGE}: sessions.dismissOffer dedupes its replay — TWO locks, and this is the one the queue owns`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await o.reg.modules.sessions.setOffer(o.reg.modules.sessions.serverWriter, {
       sessionId,
       message: 'Ready to merge',
@@ -257,6 +267,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
   it(`${MUST_NOT_CHANGE}: snoozes.set dedupes its replay`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     const until = new Date(Date.now() + 60_000).toISOString()
 
     await o.call.snoozes.set({ sessionId, until, mutationId: 'm-snooze' })
@@ -274,6 +285,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
   it(`${MUST_NOT_CHANGE}: snoozes.clear dedupes its replay`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     const until = new Date(Date.now() + 60_000).toISOString()
 
     await o.call.snoozes.set({ sessionId, until })
@@ -293,6 +305,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
   it(`${MUST_NOT_CHANGE}: sessions.resumeAndSend dedupes its replay — a woken session is not messaged twice`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goIdle(o, sessionId)
     o.daemon.length = 0
 
@@ -341,6 +354,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
   it(`${MUST_NOT_CHANGE}: sessions.sendText dedupes its replay — the framework envelope, with no wrapper of its own`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goIdle(o, sessionId)
     o.daemon.length = 0
 
@@ -400,6 +414,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
   it(`${MUST_NOT_CHANGE}: a chat send reaches the daemon under the id its client minted`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goIdle(o, sessionId)
     o.daemon.length = 0
     const id = 'msg_00000000-0000-4000-8000-00000000b001'
@@ -424,6 +439,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
   it(`${MUST_NOT_CHANGE}: a replay whose receipt was lost is answered from the stored message`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goIdle(o, sessionId)
     o.daemon.length = 0
     const id = 'msg_00000000-0000-4000-8000-00000000b002'
@@ -463,7 +479,9 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
   it(`${MUST_NOT_CHANGE}: a replay returns the value RECORDED at first apply, not a fresh read`, async () => {
     const o = await makeOracle()
     const a = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, a.sessionId)
     const b = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, b.sessionId)
 
     const first = await o.call.snoozes.set({
       sessionId: a.sessionId,
@@ -487,6 +505,7 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
   it(`${MUST_NOT_CHANGE}: a replayed send does not double-type into the PTY (a plain shell, the one session the server still types for)`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
       type: 'bind',
       sessionId,
@@ -531,11 +550,13 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
       cwd: '/p',
       mutationId: 'm-create',
     })
+    await runStarted(o.reg, first.sessionId)
     const replay = await o.call.sessions.create({
       agentKind: 'shell',
       cwd: '/p',
       mutationId: 'm-create',
     })
+    await runStarted(o.reg, replay.sessionId)
 
     expect(replay.sessionId).toBe(first.sessionId)
     expect(o.daemon.filter((m) => m.type === 'spawn')).toHaveLength(1)
@@ -558,6 +579,7 @@ describe('oracle: the writes with NO replay protection', () => {
   it(`${MUST_NOT_CHANGE}: the lifecycle commands take no mutationId — kill, hibernate, resurrect and handoff each record NOTHING to replay against`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
 
     // The name says four commands, so all four are exercised. tRPC strips the
     // unknown key, so the call succeeds and nothing is recorded — which is the

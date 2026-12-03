@@ -21,6 +21,7 @@ import { TRPCError } from '@trpc/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { runEnded, runStarted, started } from '../../test-support/session-run'
 import {
   disposeOracles,
   makeOracle as makeBareOracle,
@@ -199,6 +200,7 @@ describe('issue.addSession and issue.begin spawn once per session id', () => {
 
     appliedReply(await submit(o, env))
     expect(await settled(o, first)).toMatchObject({ status: 'succeeded' })
+    await runStarted(o.reg, sessionId)
     expect(spawns(o, sessionId)).toHaveLength(1)
 
     expect(appliedReply(await submit(o, env)).replayed).toBe(true)
@@ -209,6 +211,7 @@ describe('issue.addSession and issue.begin spawn once per session id', () => {
       result: { sessionId, output: 'already started' },
     })
     await o.reg.modules.effects?.runner.idle()
+    await runStarted(o.reg, sessionId)
     expect(spawns(o, sessionId)).toHaveLength(1)
   })
 
@@ -237,6 +240,7 @@ describe('issue.addSession and issue.begin spawn once per session id', () => {
     await o.store.effects.insert(fixtureWriteScope(), record(committed), Date.now())
     await o.reg.modules.effects?.runner.poke('issue.addSession')
     expect(await settled(o, committed)).toMatchObject({ status: 'succeeded' })
+    await runStarted(o.reg, sessionId)
     expect(spawns(o, sessionId)).toHaveLength(1)
   })
 
@@ -284,6 +288,7 @@ describe('issue.addSession and issue.begin spawn once per session id', () => {
       .filter((env) => env.command === 'effects.create')
     expect(created.map((env) => (env.input as { kind: string }).kind)).toEqual(['issue.addSession'])
     const sessionId = (created[0]?.input as { input: { sessionId: string } }).input.sessionId
+    await runStarted(o.reg, sessionId)
     expect(spawns(o, sessionId)).toHaveLength(1)
   })
 })
@@ -298,12 +303,25 @@ describe('issue.stop', () => {
     const issue = await startedIssue(o, 'two members')
     const wt = (await o.reg.issues.reports.get(issue.id))?.worktreePath as string
     const member = (
-      await o.reg.modules.sessions.createSession({
-        cwd: wt,
-        agentKind: 'shell',
-        issueId: asIssueId(issue.id),
-      })
+      await started(
+        o.reg,
+        o.reg.modules.sessions.createSession({
+          cwd: wt,
+          agentKind: 'shell',
+          issueId: asIssueId(issue.id),
+        }),
+      )
     ).sessionId
+    // The shell binds, which ends its first start (POD-7758): the stop meets a running member.
+    await o.reg.gateway.routeDaemonFrame(o.store.hostMachine!.id, {
+      type: 'bind',
+      sessionId: member,
+      cmd: 'bash',
+      cwd: wt,
+      agentKind: 'shell',
+      geometry: { cols: 80, rows: 24 },
+    })
+    await runEnded(o.reg, member)
     const entry = vi.spyOn(o.reg.modules.syncWrite, 'submitDetailed')
     const service = vi.spyOn(o.reg.modules.issueSessionLifecycle, 'stopIssue')
     const free = vi.spyOn(o.reg.issues.gitWorkflow, 'freeWorktreeKeepBranch')

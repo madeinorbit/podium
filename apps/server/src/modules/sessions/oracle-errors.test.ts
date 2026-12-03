@@ -26,6 +26,7 @@ import {
   firstAdminMemberId,
 } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { runStarted } from '../../test-support/session-run'
 import {
   disposeOracles,
   MUST_NOT_CHANGE,
@@ -168,6 +169,7 @@ describe('oracle: not-found shape, per write', () => {
       agentKind: 'shell',
       cwd: '/r/.worktrees/a',
     })
+    await runStarted(o.reg, agent.sessionId)
     // A session that EXISTS but is outside the caller's subtree — the invisible
     // case's closest present-day analogue.
     const stranger = await o.reg.modules.sessions.createSession({
@@ -175,6 +177,7 @@ describe('oracle: not-found shape, per write', () => {
       cwd: '/r/.worktrees/b',
       issueId: b.id,
     })
+    await runStarted(o.reg, stranger.sessionId)
 
     const notFound = await o.relay({
       requestId: 'send-ghost',
@@ -247,6 +250,7 @@ describe('oracle: unreachable machine (the shape §3.1.4 M5 must stay distinguis
   it(`${MUST_NOT_CHANGE}: both send paths store a send to an unreachable machine and type nothing`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     // AWAITED, because the bind's live flip is a queued session write. Since
     // 2a19e9c05 ("serialize overlapping whole-state session drafts") the bind
     // cuts its draft on its own write turn and installs it when the commit

@@ -19,6 +19,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
+import { runStarted } from './test-support/session-run'
 
 const TEST_MACHINE = asMachineId('machine-under-test')
 const G = { cols: 80, rows: 24 }
@@ -137,10 +138,12 @@ describe('session queue counts come from the durable rows', () => {
         agentKind: 'claude-code',
         cwd: '/idle',
       })
+      await runStarted(regA, idle.sessionId)
       const { sessionId } = await regA.modules.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/w',
       })
+      await runStarted(regA, sessionId)
       await regA.gateway.routeDaemonFrame(regA.sessionStore.hostMachine!.id, bind(sessionId))
       await regA.gateway.routeDaemonFrame(regA.sessionStore.hostMachine!.id, {
         type: 'sessionResumeRef',

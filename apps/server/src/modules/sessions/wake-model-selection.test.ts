@@ -3,7 +3,7 @@ import { asAccountId, MESSAGE_ID_PREFIX } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runSessionCli, type SessionControlClient } from '../../../../cli/src/session-cli'
 import { MODEL_CATALOG_VERSION } from '../../model-catalog'
-import { runStarted } from '../../test-support/session-run'
+import { runEnded, runStarted } from '../../test-support/session-run'
 import { envelope, rowsOf, submit } from '../sync-write/outbox-test-support'
 import { disposeOracles, makeOracle, type Oracle } from './oracle-support'
 
@@ -42,6 +42,7 @@ async function setup(start: 'explicit' | 'auto' | 'settings' = 'auto') {
     ...(start === 'explicit' ? { model: 'gpt-5.6', effort: 'low' } : {}),
     ...(start === 'auto' ? { model: 'auto', effort: 'auto' } : {}),
   })
+  await runStarted(o.reg, sessionId)
   await o.reg.gateway.routeDaemonFrame(o.store.hostMachine!.id, {
     type: 'bind',
     sessionId,
@@ -50,6 +51,8 @@ async function setup(start: 'explicit' | 'auto' | 'settings' = 'auto') {
     agentKind: 'codex',
     geometry: { cols: 80, rows: 24 },
   })
+  // The bind ends the first start (POD-7758) before the test parks and wakes the session.
+  await runEnded(o.reg, sessionId)
   await o.reg.gateway.routeDaemonFrame(o.store.hostMachine!.id, {
     type: 'sessionResumeRef',
     sessionId,

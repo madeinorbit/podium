@@ -41,7 +41,7 @@ import { seedAgentSessions } from '../../test-support/agent-session-rows'
 import { OPERATOR } from '../../test-support/capabilities'
 import { TEST_DAEMON_DATABASE_ID } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
-import { runningSessionRuns, runStarted } from '../../test-support/session-run'
+import { runEnded, runningSessionRuns, runStarted, started } from '../../test-support/session-run'
 import { machineUseGateFor } from './handoff/access'
 import { MUST_NOT_CHANGE, messageOf, waitFor, willChange } from './oracle-support'
 
@@ -401,6 +401,17 @@ async function handoffFixture(
     conversationId: 'native-id',
     machineId: asMachineId('m1'),
   })
+  await runStarted(reg, sessionId)
+  // The session runs on m1 (POD-7758: its first start is a run command, which ends once bound).
+  await reg.gateway.routeDaemonFrame('m1', {
+    type: 'bind',
+    sessionId,
+    cmd: 'claude',
+    cwd: '/source/repo/.worktrees/x',
+    agentKind: 'claude-code',
+    geometry: { cols: 80, rows: 24 },
+  })
+  await runEnded(reg, sessionId)
   timeline.length = 0
   source.length = 0
   target.length = 0
@@ -831,6 +842,7 @@ describe('oracle: handoff refusals that must not move anything', () => {
       cwd: '/source/repo/.worktrees/x',
       machineId: asMachineId('m1'),
     })
+    await runStarted(f.reg, shell.sessionId)
 
     expect(
       await messageOf(() =>
@@ -990,7 +1002,7 @@ describe('oracle: mid-transfer crash', () => {
     expect(seenTargetProbe).toBeGreaterThan(0)
     expect(f.source.some((m) => m.type === 'runtimeLifecycleRequest')).toBe(false)
     expect(f.source.some((m) => m.type === 'handoffExportRequest')).toBe(false)
-    expect(await meta(f)).toMatchObject({ machineId: 'm1', status: 'starting' })
+    expect(await meta(f)).toMatchObject({ machineId: 'm1', status: 'live' })
     expect((await meta(f))?.handoffTargetMachineId).toBeUndefined()
   })
 })
@@ -1049,6 +1061,17 @@ describe('oracle: what the transfer is and is not allowed to change', () => {
       TEST_CALLER,
     )
     await runStarted(f.reg, f.sessionId)
+    // It runs on the target as it ran on the source (POD-7758: the source was bound, so its
+    // status compares live with live).
+    await f.reg.gateway.routeDaemonFrame('m2', {
+      type: 'bind',
+      sessionId: f.sessionId,
+      cmd: 'claude',
+      cwd: (await rowOf(f))?.cwd as string,
+      agentKind: 'claude-code',
+      geometry: { cols: 80, rows: 24 },
+    })
+    await runEnded(f.reg, f.sessionId)
 
     const after = await rowOf(f)
     const changed = Object.keys({ ...before, ...after })
@@ -1345,13 +1368,16 @@ describe('oracle: duplicate dispatch', () => {
 describe('oracle: worktree reuse on the target', () => {
   it(`${MUST_NOT_CHANGE}: the import is told which target worktrees are OCCUPIED so it never resets a live peer's workspace`, async () => {
     const f = await handoffFixture()
-    await f.reg.modules.issueSessionLifecycle.resumeSession({
-      agentKind: 'claude-code',
-      cwd: '/target/repo/.worktrees/shared',
-      resume: { kind: 'claude-session', value: 'other-native-id' },
-      conversationId: 'other-native-id',
-      machineId: asMachineId('m2'),
-    })
+    await started(
+      f.reg,
+      f.reg.modules.issueSessionLifecycle.resumeSession({
+        agentKind: 'claude-code',
+        cwd: '/target/repo/.worktrees/shared',
+        resume: { kind: 'claude-session', value: 'other-native-id' },
+        conversationId: 'other-native-id',
+        machineId: asMachineId('m2'),
+      }),
+    )
 
     await f.reg.modules.issueSessionLifecycle.handoffSession(
       { sessionId: f.sessionId, machineId: asMachineId('m2') },
@@ -1376,6 +1402,7 @@ describe('oracle: worktree reuse on the target', () => {
       conversationId: 'other-native-id',
       machineId: asMachineId('m2'),
     })
+    await runStarted(f.reg, peer.sessionId)
     await f.reg.gateway.routeDaemonFrame('m2', {
       type: 'agentExit',
       sessionId: peer.sessionId,

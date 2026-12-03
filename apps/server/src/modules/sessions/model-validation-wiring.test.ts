@@ -14,6 +14,7 @@ import { SessionRegistry } from '../../relay'
 import type { SessionStore } from '../../store'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
+import { runStarted, started } from '../../test-support/session-run'
 
 const registries: SessionRegistry[] = []
 afterEach(async () => {
@@ -50,11 +51,14 @@ it('rejects an unlisted model before spawning — no frame, no session', async (
   const { reg, daemon } = await makeRegistry(store)
   let err: unknown
   try {
-    await reg.modules.sessions.createSession({
-      agentKind: 'codex',
-      cwd: '/tmp/x',
-      model: 'gpt-5.7',
-    })
+    await started(
+      reg,
+      reg.modules.sessions.createSession({
+        agentKind: 'codex',
+        cwd: '/tmp/x',
+        model: 'gpt-5.7',
+      }),
+    )
   } catch (e) {
     err = e
   }
@@ -86,6 +90,7 @@ it('force spawns the unlisted model AND records agent.model_forced', async () =>
     model: 'gpt-6-experimental',
     forceUnknownModel: true,
   })
+  await runStarted(reg, sessionId)
   expect(spawnFrames(daemon)).toHaveLength(1)
   const forced = (await store.events.listEventsSince(0, { kinds: ['agent.model_forced'] })).filter(
     (e) => e.subject === sessionId,
@@ -97,7 +102,10 @@ it('force spawns the unlisted model AND records agent.model_forced', async () =>
 it('a known model spawns with no forced event', async () => {
   const store = await storeWithCatalog()
   const { reg, daemon } = await makeRegistry(store)
-  await reg.modules.sessions.createSession({ agentKind: 'codex', cwd: '/tmp/x', model: 'gpt-5.6' })
+  await started(
+    reg,
+    reg.modules.sessions.createSession({ agentKind: 'codex', cwd: '/tmp/x', model: 'gpt-5.6' }),
+  )
   expect(spawnFrames(daemon)).toHaveLength(1)
   expect(await store.events.listEventsSince(0, { kinds: ['agent.model_forced'] })).toHaveLength(0)
 })

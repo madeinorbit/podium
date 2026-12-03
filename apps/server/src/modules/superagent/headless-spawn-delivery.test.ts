@@ -41,9 +41,10 @@ import { RepoRegistry } from '../../repo-registry'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { OPERATOR } from '../../test-support/capabilities'
-import { assignHostMachine } from '../../test-support/host-daemon'
+import { assignHostMachine, attachCommandDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedRows } from '../../test-support/seed-rows'
+import { runStarted } from '../../test-support/session-run'
 import { legacyRoleDefault } from '../sessions/launch-config'
 import { SessionMachineReconciler } from '../sessions/machine-reconciler'
 import { SessionClientPlane, type SessionClientPlanePorts } from '../sessions/session-client-plane'
@@ -124,7 +125,9 @@ async function onlineHarness() {
       )
     }
   }
-  await registry.gateway.attachDaemon(host, peer)
+  // A daemon that runs the first start's command (POD-7758); the transport attached wraps `peer`
+  // and is the one a test detaches.
+  const attached = await attachCommandDaemon(registry, host, peer, [])
   // Awaited: the report seeds the superagent's default harness (POD-1313), and
   // a real daemon's report lands long before anyone's first turn.
   await registry.gateway.routeDaemonFrame(host, {
@@ -154,7 +157,7 @@ async function onlineHarness() {
   })
   await repos.add(repos.serverWriter, '/r', host)
   const sa = await SuperagentService.create(registry.modules, repos, registry.sessionStore)
-  return { registry, repos, sa, frames, host, peer }
+  return { registry, repos, sa, frames, host, peer: attached }
 }
 
 describe('superagent first turn past the binding gate (POD-4827)', () => {
@@ -556,6 +559,7 @@ describe('superagent first turn past the binding gate (POD-4827)', () => {
       agentKind: 'codex',
       cwd: '/r',
     })
+    await runStarted(h.registry, headedId)
     const ack = await h.sa.sendTurn(h.registry.modules.superagentBridgeWriter, {
       ownerUserId: firstAdminMemberId(),
       threadId: asThreadId('global'),

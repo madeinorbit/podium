@@ -65,7 +65,13 @@ import { reportToServer, TEST_DAEMON_DATABASE_ID } from './test-support/machine-
 import { openTestStore } from './test-support/open-test-store'
 import { openParkCommands } from './test-support/park-commands'
 import { seedRows } from './test-support/seed-rows'
-import { runEnded, runningSessionRuns, runStarted } from './test-support/session-run'
+import {
+  type ProcessStartFrame,
+  runEnded,
+  runningSessionRuns,
+  runStarted,
+  started,
+} from './test-support/session-run'
 
 // POD-518: every mkdtemp in this file is tracked and removed when the file's
 // tests finish, so a suite run leaves nothing behind in tmp.
@@ -200,6 +206,7 @@ describe('SessionRegistry', () => {
       agentKind: 'codex',
       cwd: '/project',
     })
+    await runStarted(seededRegistry, sessionId)
     await seeded.conversations.registry.ensure({
       machineId: TEST_MACHINE,
       nativeId,
@@ -246,6 +253,7 @@ describe('SessionRegistry', () => {
       agentKind: 'claude-code',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
     expect(daemon).toContainEqual(
       expect.objectContaining({
         type: 'spawn',
@@ -296,12 +304,16 @@ describe('SessionRegistry', () => {
         },
       )
       const first = (
-        await reg.modules.sessions.createSession({
-          agentKind: 'codex',
-          cwd: '/proj',
-          issueId: issue.id,
-        })
+        await started(
+          reg,
+          reg.modules.sessions.createSession({
+            agentKind: 'codex',
+            cwd: '/proj',
+            issueId: issue.id,
+          }),
+        )
       ).sessionId
+      await runStarted(reg, first)
       await reg.modules.issues.crud.claim(reg.modules.issues.reports.store.serverWriter, issue.id, {
         actorSessionId: first,
       })
@@ -444,6 +456,7 @@ describe('SessionRegistry', () => {
       agentKind: 'claude-code',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
     expect(daemon).toContainEqual(
       expect.objectContaining({ type: 'spawn', sessionId, agentKind: 'claude-code', cwd: '/proj' }),
     )
@@ -457,6 +470,7 @@ describe('SessionRegistry', () => {
       agentKind: 'shell',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
     expect(daemon).toContainEqual(
       expect.objectContaining({ type: 'spawn', sessionId, agentKind: 'shell', cwd: '/proj' }),
     )
@@ -475,12 +489,17 @@ describe('SessionRegistry', () => {
       cwd: '/proj',
       spawnedBy: 'issue:iss_1',
     })
+    await runStarted(reg, sessionId)
     const anon = (
-      await reg.modules.sessions.createSession({
-        agentKind: 'claude-code',
-        cwd: '/other',
-      })
+      await started(
+        reg,
+        reg.modules.sessions.createSession({
+          agentKind: 'claude-code',
+          cwd: '/other',
+        }),
+      )
     ).sessionId
+    await runStarted(reg, anon)
     const metaOf = async (id: string, r: SessionRegistry = reg) =>
       (await r.modules.sessions.listSessions(undefined, 'rpc')).find((s) => s.sessionId === id)
     expect((await metaOf(sessionId))?.spawnedBy).toBe('issue:iss_1')
@@ -506,6 +525,7 @@ describe('SessionRegistry', () => {
       cwd: '/proj',
       sessionId: asSessionId(clientId),
     })
+    await runStarted(reg, sessionId)
     expect(sessionId).toBe(clientId)
     expect(await reg.modules.sessions.listSessions(undefined, 'rpc')).toMatchObject([
       { sessionId: clientId, cwd: '/proj' },
@@ -520,6 +540,7 @@ describe('SessionRegistry', () => {
       agentKind: 'claude-code',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
     expect(sessionId).toMatch(/^[0-9a-f-]{36}$/)
   })
 
@@ -530,11 +551,15 @@ describe('SessionRegistry', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
     const clientId = 'dup-id-xyz'
-    await reg.modules.sessions.createSession({
-      agentKind: 'claude-code',
-      cwd: '/proj',
-      sessionId: asSessionId(clientId),
-    })
+    await started(
+      reg,
+      reg.modules.sessions.createSession({
+        agentKind: 'claude-code',
+        cwd: '/proj',
+        sessionId: asSessionId(clientId),
+      }),
+    )
+    await runStarted(reg, clientId)
     await expect(
       reg.modules.sessions.createSession({
         agentKind: 'claude-code',
@@ -557,6 +582,7 @@ describe('SessionRegistry', () => {
       agentKind: 'claude-code',
       cwd: '/repo',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'sessionCwd',
       sessionId,
@@ -576,6 +602,7 @@ describe('SessionRegistry', () => {
       agentKind: 'claude-code',
       cwd: '/repo',
     })
+    await runStarted(reg, sessionId)
     const cwdOf = async () =>
       (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
         (s) => s.sessionId === sessionId,
@@ -614,6 +641,7 @@ describe('SessionRegistry', () => {
       cwd: '/repo',
       issueId: issue.id,
     })
+    await runStarted(reg, sessionId)
     const cwdMsg = (over: Record<string, unknown>) =>
       reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
         type: 'sessionCwd',
@@ -732,6 +760,7 @@ describe('SessionRegistry', () => {
       cwd: '/link/repo',
       issueId: issue.id,
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'sessionCwd',
       sessionId,
@@ -757,11 +786,12 @@ describe('SessionRegistry', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    await reg.modules.sessions.createSession({
+    const { sessionId } = await reg.modules.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
       initialPrompt: 'fix the bug',
     })
+    await runStarted(reg, sessionId)
     expect(daemon).toContainEqual(
       expect.objectContaining({
         type: 'spawn',
@@ -815,15 +845,16 @@ describe('SessionRegistry', () => {
       cwd: '/w',
       initialPrompt: 'fix the bug',
     })
+    await runStarted(reg, sessionId)
     const spawn = daemon.find(
       (message) => message.type === 'spawn' && message.sessionId === sessionId,
     )
     expect(spawn).toMatchObject({ type: 'spawn' })
-    const deliveredPrompt = spawn?.type === 'spawn' ? spawn.initialPrompt : undefined
+    const deliveredPrompt = (spawn as ProcessStartFrame | undefined)?.initialPrompt
     expect(deliveredPrompt).toBe('fix the bug')
     expect(deliveredPrompt).not.toContain('# Podium workflow')
     expect(deliveredPrompt).not.toContain('Research before changing code.')
-    const hiddenInstructions = spawn?.type === 'spawn' ? spawn.instructions : undefined
+    const hiddenInstructions = (spawn as ProcessStartFrame | undefined)?.instructions
     expect(hiddenInstructions?.map((instruction) => instruction.source)).toEqual([
       'podium:issues',
       'podium:workflow',
@@ -843,11 +874,15 @@ describe('SessionRegistry', () => {
     const client = sink()
     attachTestClient(reg.clientGateway, client.send)
     const blankSessionId = (
-      await reg.modules.sessions.createSession({
-        agentKind: 'shell',
-        cwd: '/w',
-      })
+      await started(
+        reg,
+        reg.modules.sessions.createSession({
+          agentKind: 'shell',
+          cwd: '/w',
+        }),
+      )
     ).sessionId
+    await runStarted(reg, blankSessionId)
     const blankSpawn = daemon.find(
       (message) => message.type === 'spawn' && message.sessionId === blankSessionId,
     )
@@ -876,17 +911,25 @@ describe('SessionRegistry', () => {
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
     const coordinator = (
-      await reg.modules.sessions.createSession({
-        agentKind: 'claude-code',
-        cwd: '/w',
-      })
+      await started(
+        reg,
+        reg.modules.sessions.createSession({
+          agentKind: 'claude-code',
+          cwd: '/w',
+        }),
+      )
     ).sessionId
+    await runStarted(reg, coordinator)
     const worker = (
-      await reg.modules.sessions.createSession({
-        agentKind: 'codex',
-        cwd: '/w',
-      })
+      await started(
+        reg,
+        reg.modules.sessions.createSession({
+          agentKind: 'codex',
+          cwd: '/w',
+        }),
+      )
     ).sessionId
+    await runStarted(reg, worker)
     const principal = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin')
     const operator = {
       actor: { kind: 'operator' as const, id: null },
@@ -999,6 +1042,7 @@ describe('SessionRegistry', () => {
       cwd: '/w',
       initialPrompt: 'remember this',
     })
+    await runStarted(reg, sessionId)
     const spawn = daemon.find((m) => m.type === 'spawn')
     expect(spawn).toBeDefined()
     expect(spawn).not.toHaveProperty('initialPrompt')
@@ -1021,6 +1065,7 @@ describe('SessionRegistry', () => {
       agentKind: 'auto' as unknown as 'claude-code',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
     expect(daemon).toContainEqual(
       expect.objectContaining({ type: 'spawn', sessionId, agentKind: 'claude-code' }),
     )
@@ -1042,9 +1087,10 @@ describe('SessionRegistry', () => {
       cwd: '/proj',
       agentProfileId: review.id,
     })
+    await runStarted(reg, fromProfile.sessionId)
     const spawn = spawnOf(fromProfile.sessionId)
     expect(spawn).toMatchObject({ type: 'spawn', agentKind: 'codex' })
-    const instructions = spawn?.type === 'spawn' ? (spawn.instructions ?? []) : []
+    const instructions = (spawn as ProcessStartFrame | undefined)?.instructions ?? []
     expect(instructions.at(-1)).toMatchObject({ source: 'podium:profile' })
     expect(instructions.at(-1)?.content).toContain('review task')
     const row = (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
@@ -1058,6 +1104,7 @@ describe('SessionRegistry', () => {
       agentKind: 'claude-code',
       agentProfileId: review.id,
     })
+    await runStarted(reg, overridden.sessionId)
     expect(spawnOf(overridden.sessionId)).toMatchObject({ agentKind: 'claude-code' })
 
     // No profile, no profile source.
@@ -1065,9 +1112,10 @@ describe('SessionRegistry', () => {
       cwd: '/proj',
       agentKind: 'claude-code',
     })
+    await runStarted(reg, plain.sessionId)
     const plainSpawn = spawnOf(plain.sessionId)
     expect(
-      (plainSpawn?.type === 'spawn' ? (plainSpawn.instructions ?? []) : []).map((i) => i.source),
+      ((plainSpawn as ProcessStartFrame | undefined)?.instructions ?? []).map((i) => i.source),
     ).not.toContain('podium:profile')
   })
 
@@ -1082,6 +1130,7 @@ describe('SessionRegistry', () => {
       conversationId: 'c9',
       title: 'old',
     })
+    await runStarted(reg, sessionId)
     expect(daemon).toContainEqual(
       expect.objectContaining({
         type: 'spawn',
@@ -1111,6 +1160,7 @@ describe('SessionRegistry', () => {
       resume: { kind: 'codex-thread', value: 't9' },
       conversationId: 'c9',
     })
+    await runStarted(reg, first.sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(first.sessionId))
     const spawnsBefore = daemon.filter((m) => m.type === 'spawn').length
     const second = await reg.modules.issueSessionLifecycle.resumeSession({
@@ -1119,6 +1169,7 @@ describe('SessionRegistry', () => {
       resume: { kind: 'codex-thread', value: 't9' },
       conversationId: 'c9',
     })
+    await runStarted(reg, second.sessionId)
     expect(second.sessionId).toBe(first.sessionId)
     expect(await reg.modules.sessions.listSessions(undefined, 'rpc')).toHaveLength(1)
     // No second durable master spawned for the same conversation.
@@ -1135,6 +1186,7 @@ describe('SessionRegistry', () => {
       resume: { kind: 'codex-thread', value: 't9' },
       conversationId: 'c9',
     })
+    await runStarted(reg, first.sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(first.sessionId))
     await reg.modules.sessions.hibernateSession({ sessionId: first.sessionId })
     const second = await reg.modules.issueSessionLifecycle.resumeSession({
@@ -1143,6 +1195,7 @@ describe('SessionRegistry', () => {
       resume: { kind: 'codex-thread', value: 't9' },
       conversationId: 'c9',
     })
+    await runStarted(reg, second.sessionId)
     expect(second.sessionId).toBe(first.sessionId)
     await runStarted(reg, second.sessionId)
     expect(await reg.modules.sessions.listSessions(undefined, 'rpc')).toHaveLength(1)
@@ -1159,6 +1212,7 @@ describe('SessionRegistry', () => {
       cwd: '/w',
       spawnedBy: 'issue:iss_1',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'sessionResumeRef',
@@ -1173,6 +1227,7 @@ describe('SessionRegistry', () => {
       conversationId: 'c1',
       spawnedBy: 'user',
     })
+    await runStarted(reg, reused.sessionId)
     expect(reused.sessionId).toBe(sessionId)
     const metaOf = async (id: string) =>
       (await reg.modules.sessions.listSessions(undefined, 'rpc')).find((s) => s.sessionId === id)
@@ -1185,6 +1240,7 @@ describe('SessionRegistry', () => {
       conversationId: 'c2',
       spawnedBy: 'user',
     })
+    await runStarted(reg, fresh.sessionId)
     expect(fresh.sessionId).not.toBe(sessionId)
     expect((await metaOf(fresh.sessionId))?.spawnedBy).toBe('user')
   })
@@ -1192,18 +1248,24 @@ describe('SessionRegistry', () => {
   it('resume still spawns a fresh row when no session exists for that conversation', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
-    await reg.modules.issueSessionLifecycle.resumeSession({
-      agentKind: 'codex',
-      cwd: '/w',
-      resume: { kind: 'codex-thread', value: 't1' },
-      conversationId: 'c1',
-    })
-    await reg.modules.issueSessionLifecycle.resumeSession({
-      agentKind: 'codex',
-      cwd: '/w',
-      resume: { kind: 'codex-thread', value: 't2' },
-      conversationId: 'c2',
-    })
+    await started(
+      reg,
+      reg.modules.issueSessionLifecycle.resumeSession({
+        agentKind: 'codex',
+        cwd: '/w',
+        resume: { kind: 'codex-thread', value: 't1' },
+        conversationId: 'c1',
+      }),
+    )
+    await started(
+      reg,
+      reg.modules.issueSessionLifecycle.resumeSession({
+        agentKind: 'codex',
+        cwd: '/w',
+        resume: { kind: 'codex-thread', value: 't2' },
+        conversationId: 'c2',
+      }),
+    )
     expect(await reg.modules.sessions.listSessions(undefined, 'rpc')).toHaveLength(2)
   })
 
@@ -1538,6 +1600,7 @@ describe('SessionRegistry', () => {
       agentKind: 'claude-code',
       cwd: '/a',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'sessionResumeRef',
       sessionId,
@@ -1712,6 +1775,7 @@ describe('SessionRegistry', () => {
       agentKind: 'codex',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
     const c = sink()
     await attachCurrent(reg, c.send)
     c.sent.length = 0
@@ -1732,7 +1796,9 @@ describe('SessionRegistry', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
     const first = await reg.modules.sessions.createSession({ agentKind: 'codex', cwd: '/proj' })
+    await runStarted(reg, first.sessionId)
     const second = await reg.modules.sessions.createSession({ agentKind: 'codex', cwd: '/proj' })
+    await runStarted(reg, second.sessionId)
     const meta = async (sessionId: string) =>
       (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
         (session) => session.sessionId === sessionId,
@@ -1770,6 +1836,7 @@ describe('SessionRegistry', () => {
       agentKind: 'claude-code',
       cwd: '/a',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'sessionResumeRef',
       sessionId,
@@ -1810,6 +1877,7 @@ describe('SessionRegistry', () => {
       agentKind: 'codex',
       cwd: '/a',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'sessionResumeRef',
       sessionId,
@@ -1890,6 +1958,7 @@ describe('SessionRegistry', () => {
       agentKind: 'claude-code',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
     const c = sink()
     attachTestClient(reg.clientGateway, c.send)
     c.sent.length = 0 // drop startup frames
@@ -1922,6 +1991,7 @@ describe('SessionRegistry', () => {
       agentKind: 'claude-code',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
     const c = sink()
     attachTestClient(reg.clientGateway, c.send)
     c.sent.length = 0
@@ -1958,6 +2028,7 @@ describe('SessionRegistry', () => {
       agentKind: 'claude-code',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
     await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionTitle', {
       sessionId,
       title,
@@ -2022,6 +2093,7 @@ describe('SessionRegistry', () => {
       cwd: '/a',
       title: 't',
     })
+    await runStarted(reg, sessionId)
     expect(await store.sessions.loadSessions()).toMatchObject([
       { id: sessionId, status: 'starting', title: 't' },
     ])
@@ -2056,6 +2128,7 @@ describe('SessionRegistry', () => {
       agentKind: 'claude-code',
       cwd: '/a',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
     const future = '2999-01-01T00:00:00.000Z'
     await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
@@ -2073,6 +2146,7 @@ describe('SessionRegistry', () => {
       agentKind: 'shell',
       cwd: '/a',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
     // The daemon's keeper saw a command line submitted (POD-7679) and reports the shell busy.
     const typedAt = '2999-01-01T00:00:00.000Z'
@@ -2098,6 +2172,7 @@ describe('SessionRegistry', () => {
       agentKind: 'shell',
       cwd: '/a',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
     const cid = attachTestClient(reg.clientGateway, sink().send)
     await reg.clientGateway.routeClientFrame(cid, { type: 'attach', sessionId })
@@ -2135,6 +2210,7 @@ describe('SessionRegistry', () => {
       agentKind: 'claude-code',
       cwd: '/a',
     })
+    await runStarted(reg, sessionId)
     expect(sessionId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-/)
   })
 
@@ -2150,6 +2226,7 @@ describe('SessionRegistry', () => {
       conversationId: 'c9',
       title: 'old',
     })
+    await runStarted(reg1, sessionId)
     await reg1.gateway.routeDaemonFrame(reg1.sessionStore.hostMachine!.id, bind(sessionId))
     const clientId = attachTestClient(reg1.clientGateway, sink().send)
     await reg1.clientGateway.routeClientFrame(clientId, { type: 'attach', sessionId })
@@ -2246,6 +2323,7 @@ describe('SessionRegistry', () => {
       agentKind: 'claude-code',
       cwd: '/a',
     })
+    await runStarted(reg1, sessionId)
     await reg1.gateway.routeDaemonFrame(reg1.sessionStore.hostMachine!.id, bind(sessionId))
     await reg1.dispose()
     await store1.close()
@@ -2282,6 +2360,7 @@ describe('SessionRegistry', () => {
       agentKind: 'opencode',
       cwd: '/a',
     })
+    await runStarted(reg1, sessionId)
     // The daemon announces its decision before it launches anything; it never
     // gets as far as a bind here, which is also the case that used to lose it.
     await reg1.gateway.routeDaemonFrame(reg1.sessionStore.hostMachine!.id, {
@@ -2322,6 +2401,7 @@ describe('SessionRegistry', () => {
     try {
       await attachHostDaemon(reg, () => {})
       const { sessionId } = await reg.modules.sessions.createSession({ agentKind: 'pi', cwd: '/a' })
+      await runStarted(reg, sessionId)
       const meta = async () =>
         (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
           (s) => s.sessionId === sessionId,
@@ -2374,6 +2454,7 @@ describe('SessionRegistry', () => {
         agentKind: 'codex',
         cwd: '/a',
       })
+      await runStarted(reg, sessionId)
       const decision = { type: 'driverSelected' as const, sessionId, driverId: 'codex-app-server' }
       const repeat = {
         ...decision,
@@ -2425,6 +2506,7 @@ describe('SessionRegistry', () => {
         agentKind: 'claude-code',
         cwd: '/a',
       })
+      await runStarted(reg, sessionId)
       const meta = async () =>
         (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
           (s) => s.sessionId === sessionId,
@@ -2468,6 +2550,7 @@ describe('SessionRegistry', () => {
       agentKind: 'opencode',
       cwd: '/a',
     })
+    await runStarted(reg1, sessionId)
     await reg1.gateway.routeDaemonFrame(reg1.sessionStore.hostMachine!.id, {
       type: 'driverSelected',
       sessionId,
@@ -2502,6 +2585,7 @@ describe('SessionRegistry', () => {
       agentKind: 'codex',
       cwd: '/a',
     })
+    await runStarted(reg1, sessionId)
 
     // Defend the durable boundary even against an older daemon that announced
     // its fallback before discovering that the explicit server request must be
@@ -2539,6 +2623,7 @@ describe('SessionRegistry', () => {
       agentKind: 'claude-code',
       cwd: '/a',
     })
+    await runStarted(reg1, sessionId)
     await reg1.gateway.routeDaemonFrame(reg1.sessionStore.hostMachine!.id, bind(sessionId))
     await reg1.dispose()
     await store1.close()
@@ -2769,6 +2854,7 @@ describe('agent state', () => {
       agentKind: 'claude-code',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
     const client = sink()
     attachTestClient(reg.clientGateway, client.send)
     client.sent.length = 0
@@ -2795,6 +2881,7 @@ describe('agent state', () => {
       agentKind: 'claude-code',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
     const client = sink()
     attachTestClient(reg.clientGateway, client.send)
     client.sent.length = 0
@@ -2842,6 +2929,7 @@ describe('agent state', () => {
       agentKind: 'claude-code',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'bind',
       sessionId,
@@ -2914,6 +3002,7 @@ describe('agent state', () => {
         agentKind: 'claude-code',
         cwd: '/proj',
       })
+      await runStarted(reg, sessionId)
       // not errored yet → refused, and nothing is sent
       expect(
         await reg.modules.sessions.continueSession(reg.modules.sessions.serverWriter, {
@@ -3024,6 +3113,7 @@ describe('agent state', () => {
         cwd: '/proj',
         title: 'keyboard',
       })
+      await runStarted(reg, sessionId)
       const hidden = sink()
       const hiddenId = attachTestClient(reg.clientGateway, hidden.send)
       await reg.clientGateway.routeClientFrame(hiddenId, { type: 'presence', visible: false })
@@ -3243,6 +3333,7 @@ describe('agent state', () => {
         cwd: '/proj',
         title: 'keyboard',
       })
+      await runStarted(reg, sessionId)
       const visible = sink()
       const visibleId = attachTestClient(reg.clientGateway, visible.send)
       await reg.clientGateway.routeClientFrame(visibleId, { type: 'presence', visible: true })
@@ -3306,6 +3397,7 @@ describe('structured transcript channel', () => {
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     const client = sink()
     const clientId = attachTestClient(reg.clientGateway, client.send)
     // Empty cache → subscribe sends no replay delta (NOT a snapshot/reset — the
@@ -3350,6 +3442,7 @@ describe('structured transcript channel', () => {
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     // Seed the recent-delta cache via live deltas.
     const a = { id: 'a', role: 'user' as const, text: 'a', cursor: 'c1' }
     const b = { id: 'b', role: 'assistant' as const, text: 'b', cursor: 'c2' }
@@ -3403,6 +3496,7 @@ describe('structured transcript channel', () => {
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     const client = sink()
     const clientId = attachTestClient(reg.clientGateway, client.send)
     await reg.clientGateway.routeClientFrame(clientId, { type: 'transcriptSubscribe', sessionId })
@@ -3427,6 +3521,7 @@ describe('structured transcript channel', () => {
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     const client = sink()
     attachTestClient(reg.clientGateway, client.send)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
@@ -3450,6 +3545,7 @@ describe('structured transcript channel', () => {
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     const client = sink()
     attachTestClient(reg.clientGateway, client.send)
     // The user opened the session by typing `/model`. Claude records that turn as a
@@ -3491,6 +3587,7 @@ describe('structured transcript channel', () => {
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     const client = sink()
     attachTestClient(reg.clientGateway, client.send)
     await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionTitle', {
@@ -3514,6 +3611,7 @@ describe('readTranscript (disk read via daemon — no cache short-circuit)', () 
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
 
     const p = reg.modules.rpc.readTranscript(
@@ -3553,6 +3651,7 @@ describe('readTranscript (disk read via daemon — no cache short-circuit)', () 
       resume: { kind: 'codex-rollout', value: '/r/rollout.jsonl' },
       conversationId: 'conv-1',
     })
+    await runStarted(reg, sessionId)
 
     const p = reg.modules.rpc.readTranscript(
       {
@@ -3697,6 +3796,7 @@ describe('sendText (chat send path)', () => {
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
     return sessionId
   }
@@ -3705,6 +3805,7 @@ describe('sendText (chat send path)', () => {
       agentKind: 'shell',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, shellBind(sessionId))
     return sessionId
   }
@@ -3718,6 +3819,7 @@ describe('sendText (chat send path)', () => {
         agentKind: 'grok',
         cwd: '/w',
       })
+      await runStarted(reg, sessionId)
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
         ...bind(sessionId),
         cmd: 'grok',
@@ -4038,6 +4140,7 @@ describe('sendText (chat send path)', () => {
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'agentExit',
       sessionId,
@@ -4084,6 +4187,7 @@ describe('queueText drain (the server hands rows on at once — no readiness win
         agentKind: 'codex',
         cwd: '/w',
       })
+      await runStarted(reg, sessionId)
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, codexBind(sessionId)) // -> live
       // The TUI is drawing: output arrives right up to the send.
       for (let seq = 0; seq < 10; seq += 1) {
@@ -4147,6 +4251,7 @@ describe('queueText drain (the server hands rows on at once — no readiness win
         agentKind: 'codex',
         cwd: '/w',
       })
+      await runStarted(reg, sessionId)
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, codexBind(sessionId)) // live, never emits output
       await reg.modules.sessions.queueText({
         writer: reg.modules.sessions.serverWriter,
@@ -4169,6 +4274,7 @@ describe('hibernation', () => {
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'sessionResumeRef',
@@ -4390,6 +4496,7 @@ describe('hibernation', () => {
       agentKind: 'codex',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       ...bind(sessionId),
       cmd: 'codex app-server (codex-app-server)',
@@ -4432,6 +4539,7 @@ describe('hibernation', () => {
       agentKind: 'codex',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       ...bind(sessionId),
       cmd: 'codex app-server (codex-app-server)',
@@ -4479,6 +4587,7 @@ describe('hibernation', () => {
       agentKind: 'codex',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     // A plain PTY bind: no driverId — a shell-like bind with no driver behind
     // it — but the same per-harness resume kind the server driver reports.
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
@@ -4537,6 +4646,7 @@ describe('hibernation', () => {
       agentKind: 'codex',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       ...bind(sessionId),
       cmd: 'codex',
@@ -4598,6 +4708,7 @@ describe('hibernation', () => {
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       ...bind(sessionId),
       driverId: 'claude-sdk', // declared, but as claude-code's EMBEDDED driver
@@ -4696,6 +4807,7 @@ describe('hibernation', () => {
     it(`${name} out of memory and after a restart, as while resident [POD-6160]`, async () => {
       const park = async (reg: SessionRegistry): Promise<SessionId> => {
         const { sessionId } = await reg.modules.sessions.createSession({ agentKind, cwd: '/w' })
+        await runStarted(reg, sessionId)
         await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
           ...bind(sessionId),
           cmd: agentKind,
@@ -4821,6 +4933,7 @@ describe('hibernation', () => {
       agentKind: 'shell',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
     expect((await reg.modules.sessions.hibernateSession({ sessionId })).ok).toBe(false)
   })
@@ -4943,6 +5056,7 @@ describe('hibernation', () => {
       agentKind: 'grok',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     const spawn = daemon.find(
       (message): message is Extract<ControlMessage, { type: 'spawn' }> =>
         message.type === 'spawn' && message.sessionId === sessionId,
@@ -5004,6 +5118,7 @@ describe('hibernation', () => {
         agentKind: 'grok',
         cwd: '/w',
       })
+      await runStarted(reg, sessionId)
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
         ...bind(sessionId),
         cmd: 'grok agent stdio (grok-acp)',
@@ -5093,6 +5208,7 @@ describe('hibernation', () => {
       agentKind: 'grok',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     target = sessionId
     const initialSpawn = daemon.find(
       (message): message is Extract<ControlMessage, { type: 'spawn' }> =>
@@ -5313,6 +5429,7 @@ describe('hibernation', () => {
       agentKind: 'grok',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     target = sessionId
     const initialSpawn = daemon.find(
       (message): message is Extract<ControlMessage, { type: 'spawn' }> =>
@@ -5411,6 +5528,7 @@ describe('hibernation', () => {
       agentKind: 'grok',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       ...bind(sessionId),
       cmd: 'grok agent stdio (grok-acp)',
@@ -5478,15 +5596,20 @@ describe('hibernation', () => {
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const actorSessionId = (
-      await reg.modules.sessions.createSession({
-        agentKind: 'claude-code',
-        cwd: '/actor',
-      })
+      await started(
+        reg,
+        reg.modules.sessions.createSession({
+          agentKind: 'claude-code',
+          cwd: '/actor',
+        }),
+      )
     ).sessionId
+    await runStarted(reg, actorSessionId)
     const { sessionId } = await reg.modules.sessions.createSession({
       agentKind: 'grok',
       cwd: '/target',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       ...bind(sessionId),
       cmd: 'grok agent stdio (grok-acp)',
@@ -5547,6 +5670,7 @@ describe('hibernation', () => {
       agentKind: 'shell',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'agentExit',
@@ -5583,6 +5707,7 @@ describe('hibernation', () => {
       agentKind: 'codex',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, codexBind(sessionId))
     let exited = false
     reg.bus.on('session.exited', (event) => {
@@ -5626,6 +5751,7 @@ describe('hibernation', () => {
       agentKind: 'codex',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, codexBind(sessionId))
     // A heuristic binding — a real thread, identified by inference.
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
@@ -6103,6 +6229,7 @@ describe('session drafts — versioned (POD-859)', () => {
       agentKind: 'shell',
       cwd: '/p',
     })
+    await runStarted(reg, sessionId)
     return { reg, store, sessionId: asSessionId(sessionId) }
   }
 
@@ -6200,6 +6327,7 @@ describe('versioned drafts (POD-2045)', () => {
       agentKind: 'shell',
       cwd: '/p',
     })
+    await runStarted(reg, sessionId)
     const b: ServerMessage[] = []
     const idA = attachTestClient(reg.clientGateway, () => {})
     attachTestClient(reg.clientGateway, (m) => b.push(m))
@@ -6231,6 +6359,7 @@ describe('versioned drafts (POD-2045)', () => {
       agentKind: 'shell',
       cwd: '/p',
     })
+    await runStarted(reg, sessionId)
     const a: ServerMessage[] = []
     const idA = attachTestClient(reg.clientGateway, (m) => a.push(m))
 
@@ -6256,6 +6385,7 @@ describe('versioned drafts (POD-2045)', () => {
       agentKind: 'shell',
       cwd: '/p',
     })
+    await runStarted(reg, sessionId)
     const b: ServerMessage[] = []
     const idA = attachTestClient(reg.clientGateway, () => {})
     const idB = attachTestClient(reg.clientGateway, (m) => b.push(m))
@@ -6289,6 +6419,7 @@ describe('versioned drafts (POD-2045)', () => {
       agentKind: 'shell',
       cwd: '/p',
     })
+    await runStarted(reg, sessionId)
     const idA = attachTestClient(reg.clientGateway, () => {})
     await reg.clientGateway.routeClientFrame(idA, {
       type: 'setSessionDraft',
@@ -6320,6 +6451,7 @@ describe('versioned drafts (POD-2045)', () => {
         agentKind: 'shell',
         cwd: '/p',
       })
+      await runStarted(reg, sessionId)
       const idA = attachTestClient(reg.clientGateway, () => {})
 
       await reg.clientGateway.routeClientFrame(idA, {
@@ -6350,6 +6482,7 @@ describe('versioned drafts (POD-2045)', () => {
       agentKind: 'shell',
       cwd: '/p',
     })
+    await runStarted(reg, sessionId)
     // Exactly what the old build persisted: text and updated_at, no rev, no
     // origin, no history.
     await seedRows(
@@ -6394,6 +6527,7 @@ describe('versioned drafts (POD-2045)', () => {
           agentKind: 'shell',
           cwd: '/p',
         })
+        await runStarted(reg, sessionId)
         const seen: ServerMessage[] = []
         const idA = attachTestClient(reg.clientGateway, (m) => seen.push(m))
 
@@ -6437,6 +6571,7 @@ describe('versioned drafts (POD-2045)', () => {
           agentKind: 'shell',
           cwd: '/p',
         })
+        await runStarted(reg, sessionId)
         const idA = attachTestClient(reg.clientGateway, () => {})
 
         await reg.clientGateway.routeClientFrame(idA, {
@@ -6485,6 +6620,7 @@ describe('SessionRegistry read state (#124)', () => {
       agentKind: 'claude-code',
       cwd: '/p',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
 
     const before = (await clientSessionViews(reg))[0]
@@ -6514,6 +6650,7 @@ describe('SessionRegistry read state (#124)', () => {
       agentKind: 'claude-code',
       cwd: '/p',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
     const c = sink()
     await attachCurrent(reg, c.send)
@@ -6546,6 +6683,7 @@ describe('SessionRegistry read state (#124)', () => {
       agentKind: 'claude-code',
       cwd: '/p',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
     await reg.modules.sessions.markSessionRead(
       reg.modules.sessions.serverWriter,
@@ -6599,6 +6737,7 @@ describe('SessionRegistry snooze', () => {
       agentKind: 'claude-code',
       cwd: '/p',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
 
     await reg.modules.sessions.setSnooze(reg.modules.sessions.serverWriter, {
@@ -6627,6 +6766,7 @@ describe('SessionRegistry snooze', () => {
       agentKind: 'claude-code',
       cwd: '/p',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
     await reg.modules.sessions.setSnooze(reg.modules.sessions.serverWriter, {
       userId: firstAdminMemberId(),
@@ -6649,6 +6789,7 @@ describe('SessionRegistry snooze', () => {
       agentKind: 'claude-code',
       cwd: '/p',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
     await reportToServer(
       reg,
@@ -6804,6 +6945,7 @@ describe('SessionRegistry — auto-continue', () => {
       agentKind: 'claude-code',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
     return sessionId
   }
@@ -6876,6 +7018,7 @@ describe('output-relay priority + frame batch', () => {
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     const c = sink()
     const id = attachTestClient(reg.clientGateway, c.send)
     daemon.length = 0 // drop the spawn + daemon-connect priority push
@@ -6903,6 +7046,7 @@ describe('output-relay priority + frame batch', () => {
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     const c = sink()
     const id = attachTestClient(reg.clientGateway, c.send)
 
@@ -6937,6 +7081,7 @@ describe('output-relay priority + frame batch', () => {
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     const c = sink()
     const id = attachTestClient(reg.clientGateway, c.send)
 
@@ -7009,6 +7154,7 @@ describe('output-relay priority + frame batch', () => {
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     const c = sink()
     const id = attachTestClient(reg.clientGateway, c.send)
 
@@ -7034,6 +7180,7 @@ describe('output-relay priority + frame batch', () => {
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     const c = sink()
     const id = attachTestClient(reg.clientGateway, c.send)
     await reg.clientGateway.routeClientFrame(id, {
@@ -7155,6 +7302,7 @@ describe('output-relay priority + frame batch', () => {
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
     const c = sink()
     const id = attachTestClient(reg.clientGateway, c.send)
@@ -7408,6 +7556,7 @@ describe('runtime queue abandonment composition [POD-2202]', () => {
         agentKind: 'claude-code',
         cwd: '/repo',
       })
+      await runStarted(registry, sessionId)
       await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
         ...bind(sessionId),
       })
@@ -7508,6 +7657,7 @@ describe('codex app-server first-prompt delivery [POD-2291]', () => {
         agentKind: 'codex',
         cwd: '/repo',
       })
+      await runStarted(registry, sessionId)
       // The spawn (version probe + handshake + thread mint) is still in
       // flight: the row rides the durable queue, visibly.
       const sent = await sendFirstPrompt(registry, sessionId)
@@ -7567,6 +7717,7 @@ describe('codex app-server first-prompt delivery [POD-2291]', () => {
         agentKind: 'codex',
         cwd: '/repo',
       })
+      await runStarted(registry, sessionId)
       const sent = await sendFirstPrompt(registry, sessionId)
       await registry.gateway.routeDaemonFrame(
         registry.sessionStore.hostMachine!.id,
@@ -7660,6 +7811,7 @@ describe('the stop button on a session with no terminal [POD-2792]', () => {
         agentKind: 'codex',
         cwd: '/repo',
       })
+      await runStarted(registry, sessionId)
       await registry.gateway.routeDaemonFrame(
         registry.sessionStore.hostMachine!.id,
         codexBind(sessionId),
@@ -7715,6 +7867,7 @@ describe('the stop button on a session with no terminal [POD-2792]', () => {
         agentKind: 'codex',
         cwd: '/repo',
       })
+      await runStarted(registry, sessionId)
       await registry.gateway.routeDaemonFrame(
         registry.sessionStore.hostMachine!.id,
         codexBind(sessionId),
@@ -7778,6 +7931,7 @@ describe('binds this build cannot classify fail toward keep-queued [POD-2327]', 
         agentKind: 'codex',
         cwd: '/repo',
       })
+      await runStarted(registry, sessionId)
       const sent = await sendPrompt(registry, sessionId)
       expect(sent.message.deliveryStatus).toBe('dispatched')
 
@@ -7811,6 +7965,7 @@ describe('binds this build cannot classify fail toward keep-queued [POD-2327]', 
         agentKind: 'codex',
         cwd: '/repo',
       })
+      await runStarted(registry, sessionId)
       const sent = await sendPrompt(registry, sessionId)
       await registry.gateway.routeDaemonFrame(
         registry.sessionStore.hostMachine!.id,
@@ -7856,6 +8011,7 @@ describe('binds this build cannot classify fail toward keep-queued [POD-2327]', 
         agentKind: 'codex',
         cwd: '/repo',
       })
+      await runStarted(registry, sessionId)
       const sent = await sendPrompt(registry, sessionId)
       expect(sent.message.deliveryStatus).toBe('dispatched')
 
@@ -7894,6 +8050,7 @@ describe('binds this build cannot classify fail toward keep-queued [POD-2327]', 
         agentKind: 'codex',
         cwd: '/w',
       })
+      await runStarted(reg, sessionId)
       await reg.gateway.routeDaemonFrame(
         reg.sessionStore.hostMachine!.id,
         contractBind(sessionId, 'codex-app-server'),
@@ -7924,6 +8081,7 @@ describe('binds this build cannot classify fail toward keep-queued [POD-2327]', 
         agentKind: 'codex',
         cwd: '/w',
       })
+      await runStarted(reg, sessionId)
       await reg.gateway.routeDaemonFrame(
         reg.sessionStore.hostMachine!.id,
         contractBind(sessionId, FUTURE_DRIVER),
@@ -7979,6 +8137,7 @@ describe('event-driven mail delivery wiring [POD-842]', () => {
         cwd: '/repo',
         issueId: issue.id,
       })
+      await runStarted(registry, sessionId)
       vi.useFakeTimers()
       const sent = await registry.modules.messages.send(
         registry.modules.sessions.serverWriter,
@@ -8047,6 +8206,7 @@ describe('event-driven mail delivery wiring [POD-842]', () => {
         agentKind: 'codex',
         cwd: '/repo',
       })
+      await runStarted(registry, sessionId)
       await registry.gateway.routeDaemonFrame(
         registry.sessionStore.hostMachine!.id,
         bind(sessionId),
@@ -8128,20 +8288,28 @@ describe('event-driven mail delivery wiring [POD-842]', () => {
         },
       )
       const coordinator = (
-        await registry.modules.sessions.createSession({
-          agentKind: 'claude-code',
-          cwd: '/repo/.worktrees/epic',
-          issueId: parent.id,
-        })
+        await started(
+          registry,
+          registry.modules.sessions.createSession({
+            agentKind: 'claude-code',
+            cwd: '/repo/.worktrees/epic',
+            issueId: parent.id,
+          }),
+        )
       ).sessionId
+      await runStarted(registry, coordinator)
       const worker = (
-        await registry.modules.sessions.createSession({
-          agentKind: 'claude-code',
-          cwd: '/repo/.worktrees/child',
-          issueId: child.id,
-          spawnedBy: `session:${coordinator}`,
-        })
+        await started(
+          registry,
+          registry.modules.sessions.createSession({
+            agentKind: 'claude-code',
+            cwd: '/repo/.worktrees/child',
+            issueId: child.id,
+            spawnedBy: `session:${coordinator}`,
+          }),
+        )
       ).sessionId
+      await runStarted(registry, worker)
       await registry.gateway.routeDaemonFrame(
         registry.sessionStore.hostMachine!.id,
         bind(coordinator),
@@ -8212,6 +8380,7 @@ describe('pending interrupt retraction wiring', () => {
         agentKind: 'codex',
         cwd: '/repo',
       })
+      await runStarted(registry, sessionId)
       const cancel = vi
         .spyOn(registry.modules.messages, 'cancelPendingOperatorMessage')
         .mockRejectedValueOnce(new Error('wired pending cancellation write failed'))

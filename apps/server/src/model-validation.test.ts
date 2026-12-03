@@ -21,6 +21,7 @@ import { fixtureInventory } from './test-support/daemon-inventory'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { sessionReadPorts } from './test-support/session-facts'
+import { runStarted, started } from './test-support/session-run'
 
 const catalog: ModelCatalogSnapshot = {
   machineId: asMachineId('test-machine'),
@@ -276,14 +277,17 @@ describe('spawn-time Settings defaults (POD-3911)', () => {
     explicit?: { model?: string; effort?: string },
   ) => {
     const { reg, machineMessaging } = await launchHarness(coding)
-    await reg.modules.sessions.createSession({
-      agentKind: 'claude-code',
-      cwd: '/proj',
-      ...explicit,
-      // This old case represents a caller's already-accepted deliberate model.
-      ...(explicit ? { forceUnknownModel: true } : {}),
-    })
-    return machineMessaging.mock.calls.at(-1)?.[0] as Extract<ControlMessage, { type: 'spawn' }>
+    await started(
+      reg,
+      reg.modules.sessions.createSession({
+        agentKind: 'claude-code',
+        cwd: '/proj',
+        ...explicit,
+        // This old case represents a caller's already-accepted deliberate model.
+        ...(explicit ? { forceUnknownModel: true } : {}),
+      }),
+    )
+    return startsOf(machineMessaging).at(-1) as Extract<ControlMessage, { type: 'spawn' }>
   }
 
   it('never hands a bogus Settings model to the CLI', async () => {
@@ -309,6 +313,13 @@ const registries: SessionRegistry[] = []
 afterEach(async () => {
   for (const reg of registries.splice(0)) await reg.dispose()
 })
+
+/** What a first start sends (POD-7758): its run command, the start material, the process start. */
+const FIRST_START_FRAMES = ['machineCommand', 'sessionStartMaterial', 'spawn']
+type Sent = { mock: { calls: Array<[ControlMessage]> } }
+const framesOf = (sent: Sent) => sent.mock.calls.map(([message]) => message.type)
+const startsOf = (sent: Sent) =>
+  sent.mock.calls.map(([message]) => message).filter((message) => message.type === 'spawn')
 
 async function launchHarness(coding: { model: string; effort: string }) {
   const store = await openTestStore(':memory:')
@@ -601,8 +612,12 @@ describe('launch selection travels in the spawn call — no machine round trip',
       model: 'claude-opus-4-8',
       effort: 'high',
     })
-    await reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/proj' })
-    expect(machineMessaging).toHaveBeenCalledTimes(1)
+    await started(
+      reg,
+      reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/proj' }),
+    )
+    // The first start's own frames (POD-7758) and nothing else: no round trip for the pair.
+    expect(framesOf(machineMessaging)).toEqual(FIRST_START_FRAMES)
     expect(machineMessaging).toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'spawn',
@@ -653,7 +668,8 @@ describe('launch selection travels in the spawn call — no machine round trip',
     )
     machineMessaging.mockClear()
     await issues.gitWorkflow.start(issue.id)
-    expect(machineMessaging).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(startsOf(machineMessaging)).toHaveLength(1))
+    expect(framesOf(machineMessaging)).toEqual(FIRST_START_FRAMES)
     expect(machineMessaging).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'spawn', model: 'claude-opus-4-8', effort: 'high' }),
     )
@@ -665,8 +681,9 @@ describe('launch selection travels in the spawn call — no machine round trip',
     })
     machineMessaging.mockClear()
     await issues.gitWorkflow.addSession(issue.id)
-    expect(machineMessaging).toHaveBeenCalledTimes(1)
-    const frame = machineMessaging.mock.calls[0]?.[0]
+    await vi.waitFor(() => expect(startsOf(machineMessaging)).toHaveLength(1))
+    expect(framesOf(machineMessaging)).toEqual(FIRST_START_FRAMES)
+    const frame = startsOf(machineMessaging)[0]
     expect(frame).toMatchObject({ type: 'spawn', effort: 'high' })
     expect(frame).not.toHaveProperty('model')
   })
@@ -710,6 +727,7 @@ describe('scheduled one-off selection stays equivalent', () => {
       agentKind: 'shell',
       cwd: '/r',
     })
+    await runStarted(reg, sessionId)
     const request = await fileApproval(reg, {
       sessionId,
       machineId: store.hostMachine!.id,

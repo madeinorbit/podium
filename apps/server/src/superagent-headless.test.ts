@@ -40,6 +40,7 @@ import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { seedLegacyKeyCredential } from './test-support/legacy-key-credential'
+import { runStarted } from './test-support/session-run'
 
 const registries: SessionRegistry[] = []
 afterEach(async () => {
@@ -1510,6 +1511,7 @@ describe('global thread priming, clear, and per-turn user focus (#225)', () => {
       ownerUserId: firstAdminMemberId(),
       threadId: asThreadId('global'),
     })
+    await runStarted(h.registry, sessionId)
     await expect(
       h.sa.sendTurn(h.registry.modules.superagentBridgeWriter, {
         ownerUserId: firstAdminMemberId(),
@@ -1554,6 +1556,7 @@ describe('global thread priming, clear, and per-turn user focus (#225)', () => {
       agentKind: 'claude-code',
       cwd: '/r',
     })
+    await runStarted(h.registry, sessionId)
 
     await h.sa.sendTurn(h.registry.modules.superagentBridgeWriter, {
       ownerUserId: firstAdminMemberId(),
@@ -2072,6 +2075,7 @@ describe('conciergeTurn / startBtwTurn (thread creation on the headless path)', 
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(h.registry, sessionId)
     const res = await h.sa.startBtwTurn({ ownerUserId: firstAdminMemberId(), sessionId })
     expect(res).toEqual({ threadId: `btw_${sessionId}`, isNew: true })
     expect(await h.sa.startBtwTurn({ ownerUserId: firstAdminMemberId(), sessionId })).toEqual({
@@ -2102,6 +2106,7 @@ describe('conciergeTurn / startBtwTurn (thread creation on the headless path)', 
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(h.registry, sessionId)
 
     await h.sa.sendTurn(h.registry.modules.superagentBridgeWriter, {
       ownerUserId: firstAdminMemberId(),
@@ -2137,6 +2142,7 @@ describe('conciergeTurn / startBtwTurn (thread creation on the headless path)', 
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(h.registry, sessionId)
 
     await h.sa.sendTurn(h.registry.modules.superagentBridgeWriter, {
       ownerUserId: firstAdminMemberId(),
@@ -2177,6 +2183,7 @@ describe('openInTerminal + one-writer lock', () => {
       ownerUserId: firstAdminMemberId(),
       threadId: asThreadId('global'),
     })
+    await runStarted(h.registry, sessionId)
     // A REAL spawn went to the daemon, carrying the harness resume ref.
     // (Plus the headless establishment spawn from the first turn.)
     expect(h.spawns).toHaveLength(2)

@@ -61,6 +61,7 @@ async function goLive(
 
 async function liveSession(o: Oracle, phase: 'idle' | 'working' = 'idle'): Promise<SessionId> {
   const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+  await runStarted(o.reg, sessionId)
   await goLive(o, sessionId, phase)
   return sessionId
 }
@@ -453,6 +454,7 @@ describe('the old lifecycle routes are adapters onto the path', () => {
   it('a hibernate of a session that is not running keeps its pinned refusal', async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
       type: 'agentExit',
       sessionId,

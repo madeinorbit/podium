@@ -29,6 +29,7 @@ import { attachTestClient } from './test-support/client-transport'
 import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
 import { seedLegacyKeyCredential } from './test-support/legacy-key-credential'
 import { openTestStore } from './test-support/open-test-store'
+import { runEnded, runStarted, started } from './test-support/session-run'
 import { clientSessionViews } from './test-support/session-views'
 
 const TEST_PRINCIPAL = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin')
@@ -217,11 +218,14 @@ describe('rule 46 grant snapshots at relay composition', () => {
 describe('multi-daemon routing', () => {
   it('routes a spawn to the chosen machine only', async () => {
     const { reg, m1, m2 } = await regWithTwoDaemons()
-    await reg.modules.sessions.createSession({
-      agentKind: 'shell',
-      cwd: '/x',
-      machineId: asMachineId('m2'),
-    })
+    await started(
+      reg,
+      reg.modules.sessions.createSession({
+        agentKind: 'shell',
+        cwd: '/x',
+        machineId: asMachineId('m2'),
+      }),
+    )
     expect(m1.filter((m) => m.type === 'spawn')).toHaveLength(0)
     expect(m2.filter((m) => m.type === 'spawn')).toHaveLength(1)
   })
@@ -233,6 +237,7 @@ describe('multi-daemon routing', () => {
       cwd: '/x',
       machineId: asMachineId('m2'),
     })
+    await runStarted(reg, sessionId)
     const meta = (await clientSessionViews(reg)).find((s) => s.sessionId === sessionId)
     expect(meta).toBeDefined()
     expect(meta?.machineId).toBe('m2')
@@ -260,6 +265,7 @@ describe('multi-daemon routing', () => {
         issueId: issue.id,
         machineId: asMachineId('m2'),
       })
+      await runStarted(reg, sessionId)
 
       await reg.gateway.routeDaemonFrame('m2', {
         type: 'sessionCwd',
@@ -289,6 +295,7 @@ describe('multi-daemon routing', () => {
       cwd: '/x',
       machineId: asMachineId('m1'),
     })
+    await runStarted(reg, sessionId)
     m1.length = 0
 
     await reg.gateway.routeDaemonFrame('m1', {
@@ -318,6 +325,7 @@ describe('multi-daemon routing', () => {
       cwd: '/x',
       machineId: asMachineId('m1'),
     })
+    await runStarted(reg, sessionId)
     m1.length = 0
     m2.length = 0
 
@@ -394,19 +402,27 @@ describe('multi-daemon routing', () => {
   it('detaching m1 only marks m1 sessions reconnecting', async () => {
     const { reg } = await regWithTwoDaemons()
     const a = (
-      await reg.modules.sessions.createSession({
-        agentKind: 'shell',
-        cwd: '/a',
-        machineId: asMachineId('m1'),
-      })
+      await started(
+        reg,
+        reg.modules.sessions.createSession({
+          agentKind: 'shell',
+          cwd: '/a',
+          machineId: asMachineId('m1'),
+        }),
+      )
     ).sessionId
+    await runStarted(reg, a)
     const b = (
-      await reg.modules.sessions.createSession({
-        agentKind: 'shell',
-        cwd: '/b',
-        machineId: asMachineId('m2'),
-      })
+      await started(
+        reg,
+        reg.modules.sessions.createSession({
+          agentKind: 'shell',
+          cwd: '/b',
+          machineId: asMachineId('m2'),
+        }),
+      )
     ).sessionId
+    await runStarted(reg, b)
     // mark both live as a bind would
     await reg.gateway.routeDaemonFrame('m1', {
       type: 'bind',
@@ -459,7 +475,10 @@ describe('multi-daemon routing', () => {
   it('routes an unresolved spawn (no machineId, unregistered cwd) to an online machine, not __local__', async () => {
     const { reg, m1, m2 } = await regWithTwoDaemons()
     // No machineId provided, cwd matches no registered repo — must NOT dead-queue under __local__.
-    await reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/no/repo/here' })
+    await started(
+      reg,
+      reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/no/repo/here' }),
+    )
     const spawns = [...m1, ...m2].filter((m) => m.type === 'spawn')
     // The spawn must have reached one of the online daemons, not vanished into __local__.
     expect(spawns).toHaveLength(1)
@@ -761,6 +780,17 @@ async function handoffRegistry(
     ...(issue ? { issueId: issue.id } : {}),
     ownerUserId: opts.secondMember ?? firstAdminMemberId(),
   })
+  await runStarted(reg, sessionId)
+  // The session runs on m1 (POD-7758: its first start is a run command, which ends once bound).
+  await reg.gateway.routeDaemonFrame('m1', {
+    type: 'bind',
+    sessionId,
+    cmd: 'claude',
+    cwd: '/source/repo/.worktrees/x',
+    agentKind: 'claude-code',
+    geometry: { cols: 80, rows: 24 },
+  })
+  await runEnded(reg, sessionId)
   if (issue) expect(await reg.modules.sessions.readSessionIssueId(sessionId)).toBe(issue.id)
   return { reg, source, target, sessionId, issueId: issue?.id, store }
 }
@@ -802,6 +832,8 @@ describe('session handoff orchestration', () => {
         { sessionId, machineId: asMachineId('m2') },
         TEST_CALLER,
       )
+      // The resume on the target writes the row when its run is handed over (POD-7680).
+      await runStarted(reg, sessionId)
       expect(await clientSessionViews(reg)).toMatchObject([
         { sessionId, machineId: 'm2', cwd: '/target/repo/.worktrees/x', status: 'starting' },
       ])
@@ -835,6 +867,7 @@ describe('session handoff orchestration', () => {
       { sessionId, machineId: asMachineId('m2') },
       TEST_CALLER,
     )
+    await runStarted(reg, sessionId)
 
     await reg.gateway.routeDaemonFrame('m1', {
       type: 'sessionCwd',
@@ -865,6 +898,7 @@ describe('session handoff orchestration', () => {
       { sessionId, machineId: asMachineId('m2') },
       TEST_CALLER,
     )
+    await runStarted(reg, sessionId)
     const targetRepo = (await store.repos.listRepos(asMachineId('m2')))[0]
     expect(targetRepo).toMatchObject({
       machineId: 'm2',
@@ -906,6 +940,7 @@ describe('session handoff orchestration', () => {
       agentKind: 'claude-code',
       ...prepared,
     })
+    await runStarted(reg, sessionId)
     expect(target).toContainEqual(
       expect.objectContaining({
         type: 'spawn',
@@ -944,13 +979,16 @@ describe('session handoff orchestration', () => {
 
   it('protects worktrees owned by another target session during import', async () => {
     const { reg, target, sessionId } = await handoffRegistry()
-    await reg.modules.issueSessionLifecycle.resumeSession({
-      agentKind: 'claude-code',
-      cwd: '/target/repo/.claude/worktrees/shared',
-      resume: { kind: 'claude-session', value: 'other-native-id' },
-      conversationId: 'other-native-id',
-      machineId: asMachineId('m2'),
-    })
+    await started(
+      reg,
+      reg.modules.issueSessionLifecycle.resumeSession({
+        agentKind: 'claude-code',
+        cwd: '/target/repo/.claude/worktrees/shared',
+        resume: { kind: 'claude-session', value: 'other-native-id' },
+        conversationId: 'other-native-id',
+        machineId: asMachineId('m2'),
+      }),
+    )
     await reg.modules.issueSessionLifecycle.handoffSession(
       { sessionId, machineId: asMachineId('m2') },
       TEST_CALLER,
@@ -1053,6 +1091,7 @@ describe('session handoff orchestration', () => {
         TEST_CALLER,
       ),
     ).rejects.toThrow('export exploded')
+    await runStarted(reg, sessionId)
     expect(await clientSessionViews(reg)).toMatchObject([
       { sessionId, machineId: 'm1', cwd: '/source/repo/.worktrees/x', status: 'starting' },
     ])
@@ -1110,6 +1149,7 @@ describe('session handoff as an effect record (POD-6422)', () => {
     })
     expect(coordinator).toHaveBeenCalledTimes(1)
     expect(source.filter((m) => m.type === 'handoffExportRequest')).toHaveLength(1)
+    await runStarted(reg, sessionId)
     expect(target.filter((m) => m.type === 'spawn')).toHaveLength(1)
   })
 

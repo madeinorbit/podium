@@ -44,7 +44,7 @@ import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilitie
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
-import { runCommandsSent, runStarted } from './test-support/session-run'
+import { type ProcessStartFrame, runCommandsSent, runStarted } from './test-support/session-run'
 
 const FAKE_KEY = 'sk-FAKE-switch-key-0001'
 const registries: SessionRegistry[] = []
@@ -247,6 +247,7 @@ async function fixture(
         credentialId,
         ...(opts.driver ? { requestedDriverId: opts.driver } : {}),
       })
+      await runStarted(reg, sessionId)
       await reg.gateway.routeDaemonFrame(machineId, {
         type: 'bind',
         sessionId,
@@ -294,7 +295,7 @@ const sequence = (f: Fixture, from: number) =>
     return []
   })
 
-const lastSpawn = (f: Fixture) => f.frames('spawn').at(-1)
+const lastSpawn = (f: Fixture) => (f.frames('spawn') as ProcessStartFrame[]).at(-1)
 const lastPrepare = (f: Fixture) => f.frames('conversationPrepareRequest').at(-1)
 
 const until = async (check: () => boolean | Promise<boolean>, what: string) => {
@@ -580,7 +581,10 @@ describe('acceptance 7: a resume that cannot happen becomes a handoff', () => {
     const next = result.handoffSessionId as SessionId
     expect(next).toBeDefined()
     expect(next).not.toBe(sessionId)
-    const spawn = f.frames('spawn').find((frame) => frame.sessionId === next)
+    await runStarted(f.reg, next)
+    const spawn = (f.frames('spawn') as ProcessStartFrame[]).find(
+      (frame) => frame.sessionId === next,
+    )
     expect(spawn?.resume).toBeUndefined()
     expect(spawn?.access?.credentialId).toBe(b)
     expect(JSON.stringify(spawn)).toContain(`continue the work of session ${sessionId}`)

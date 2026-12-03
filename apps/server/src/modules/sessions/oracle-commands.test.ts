@@ -18,7 +18,7 @@ import { CLIENT_WIRE_VERSION, type ServerMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
-import { confirmingRetirement } from '../../test-support/host-daemon'
+import { attachCommandDaemon, confirmingRetirement } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openParkCommands } from '../../test-support/park-commands'
 import {
@@ -318,6 +318,7 @@ describe('oracle: create', () => {
       cwd: '/p',
       sessionId: clientId,
     })
+    await runStarted(o.reg, sessionId)
 
     expect(sessionId).toBe(clientId)
     expect(o.daemon).toContainEqual(
@@ -352,7 +353,8 @@ describe('oracle: create', () => {
     })
     const other: ControlMessage[] = []
     // Finish attachment (including machine-cache invalidation) before authorizing a command.
-    await o.reg.gateway.attachDaemon(
+    await attachCommandDaemon(
+      o.reg,
       'other',
       confirmingRetirement(o.reg, 'other', (m) => other.push(m)),
     )
@@ -362,6 +364,7 @@ describe('oracle: create', () => {
       cwd: '/p',
       machineId: 'other',
     })
+    await runStarted(o.reg, sessionId)
 
     expect(other).toContainEqual(expect.objectContaining({ type: 'spawn', sessionId }))
     expect(o.daemon.filter((m) => m.type === 'spawn')).toHaveLength(0)
@@ -379,6 +382,7 @@ describe('oracle: resume', () => {
       resume: RESUME,
       conversationId: 'native-1',
     })
+    await runStarted(o.reg, sessionId)
 
     expect(o.daemon).toContainEqual(
       expect.objectContaining({ type: 'spawn', sessionId, resume: RESUME }),
@@ -420,6 +424,7 @@ describe('oracle: hibernate', () => {
   it(`${MUST_NOT_CHANGE}: hibernate parks a live session — status flips and the daemon is asked to retire the process`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
     o.daemon.length = 0
 
@@ -436,6 +441,7 @@ describe('oracle: hibernate', () => {
   it(`${MUST_NOT_CHANGE}: hibernate REFUSES with a reason (never a throw) when the session is not running`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
       type: 'agentExit',
       sessionId,
@@ -451,6 +457,7 @@ describe('oracle: hibernate', () => {
   it(`${MUST_NOT_CHANGE}: hibernate refuses a live session with no resume ref — parking it would lose the conversation`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
       type: 'bind',
       sessionId,
@@ -470,6 +477,7 @@ describe('oracle: hibernate', () => {
   it(`${MUST_NOT_CHANGE}: hibernate refuses a WORKING agent so an in-flight turn is never killed`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId, 'working')
 
     expect(await o.call.sessions.hibernate({ sessionId })).toEqual({
@@ -484,6 +492,7 @@ describe('oracle: resurrect', () => {
   it(`${MUST_NOT_CHANGE}: resurrect respawns a parked session with its resume ref and moves it to 'starting'`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
     await o.call.sessions.hibernate({ sessionId })
     o.daemon.length = 0
@@ -500,6 +509,7 @@ describe('oracle: resurrect', () => {
   it(`${MUST_NOT_CHANGE}: resurrect is idempotent for a still-running session, so a stale banner cannot turn a successful wake into an error`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
     const daemonFrames = o.daemon.length
 
@@ -517,6 +527,7 @@ describe('oracle: resurrect', () => {
       cwd: '/p',
       sessionId: '29420000-0000-4000-8000-000000000001',
     })
+    await runStarted(o.reg, sessionId)
     await o.reg.gateway.routeDaemonFrame(machineId, {
       type: 'bind',
       sessionId,
@@ -640,6 +651,7 @@ describe('oracle: resurrect', () => {
     // frame ever told us its native id — so this row is bound and ref-less, the
     // case where a relaunch would silently discard the conversation.
     const bound = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, bound.sessionId)
     await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
       type: 'bind',
       sessionId: bound.sessionId,
@@ -657,12 +669,14 @@ describe('oracle: resurrect', () => {
     // Created and dead without ever binding a thread: the server minted the
     // 'never' claim itself, so a fresh start discards nothing.
     const neverBound = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, neverBound.sessionId)
     await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
       type: 'agentExit',
       sessionId: neverBound.sessionId,
       code: 1,
     })
     const shell = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, shell.sessionId)
     await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
       type: 'agentExit',
       sessionId: shell.sessionId,
@@ -704,6 +718,7 @@ describe('oracle: kill', () => {
   it(`${MUST_NOT_CHANGE}: kill tombstones the row with deletion_source 'standalone' and removes it from the live list`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
 
     await o.call.sessions.kill({ sessionId })
@@ -722,7 +737,8 @@ describe('oracle: kill', () => {
     // broadcast to everyone, which is a different behaviour.
     const o = await makeOracle({ offlineMachines: [{ id: asMachineId('other'), name: 'other' }] })
     const otherSeen: ControlMessage[] = []
-    o.reg.gateway.attachDaemon(
+    await attachCommandDaemon(
+      o.reg,
       'other',
       confirmingRetirement(o.reg, 'other', (m) => otherSeen.push(m)),
     )
@@ -731,6 +747,7 @@ describe('oracle: kill', () => {
       cwd: '/p',
       machineId: 'other',
     })
+    await runStarted(o.reg, sessionId)
     otherSeen.length = 0
     o.daemon.length = 0
 
@@ -749,6 +766,7 @@ describe('oracle: kill', () => {
 it(`${MUST_NOT_CHANGE}: coalesces resurrection into one session.run command`, async () => {
   const o = await makeOracle()
   const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+  await runStarted(o.reg, sessionId)
   await goLive(o, sessionId)
   await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
     type: 'agentExit',
@@ -794,6 +812,7 @@ describe('oracle: sendText / resumeAndSend', () => {
   it(`${MUST_NOT_CHANGE}: interrupt of an agent hands the stop to its machine — one stop command, no PTY bytes, 'protocol' once stopped`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId, 'working')
     o.daemon.length = 0
 
@@ -818,6 +837,7 @@ describe('oracle: sendText / resumeAndSend', () => {
   it(`${MUST_NOT_CHANGE}: interrupt of a plain shell sends one bare abort key to the PTY and no replacement text`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLiveShell(o, sessionId)
     o.daemon.length = 0
 
@@ -832,6 +852,7 @@ describe('oracle: sendText / resumeAndSend', () => {
   it(`${MUST_NOT_CHANGE}: sendText to a live agent reports a disposition and is handed on as ONE durable send stamped 'controller' (operator via substrate), not 'human' — never typed`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
     o.daemon.length = 0
 
@@ -857,6 +878,7 @@ describe('oracle: sendText / resumeAndSend', () => {
   it(`${MUST_NOT_CHANGE}: sendText to a live shell reaches the PTY stamped 'controller' — one bracketed paste, then the submitting CR`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLiveShell(o, sessionId)
     o.daemon.length = 0
 
@@ -878,8 +900,10 @@ describe('oracle: sendText / resumeAndSend', () => {
   it(`${MUST_NOT_CHANGE}: sendText bypasses controller gating — a chat send is an explicit user act, not a competing keyboard`, async () => {
     const o = await makeOracle()
     const agent = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, agent.sessionId)
     await goLive(o, agent.sessionId)
     const shell = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, shell.sessionId)
     await goLiveShell(o, shell.sessionId)
     // The claim is "bypasses CONTROLLER gating", so there has to BE a controller
     // that is not this caller — otherwise the test passes on a session nobody
@@ -921,6 +945,7 @@ describe('oracle: sendText / resumeAndSend', () => {
   it(`${MUST_NOT_CHANGE}: resumeAndSend wakes a PARKED session (the send is not dropped)`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
     await o.call.sessions.hibernate({ sessionId })
     o.daemon.length = 0
@@ -955,6 +980,7 @@ describe('oracle: sendText / resumeAndSend', () => {
     const o = await makeOracle()
     const machineId = o.reg.sessionStore.hostMachine!.id
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
     await o.reg.gateway.routeDaemonFrame(machineId, { type: 'agentExit', sessionId, code: 137 })
     expect((await o.meta(sessionId)).status).toBe('exited')
@@ -1049,6 +1075,7 @@ describe('oracle: sendText / resumeAndSend', () => {
       agentKind: 'claude-code',
       cwd: '/p',
     })
+    await runStarted(archived.reg, archivedId)
     await goLive(archived, archivedId)
     await archived.reg.gateway.routeDaemonFrame(archived.reg.sessionStore.hostMachine!.id, {
       type: 'agentExit',
@@ -1073,6 +1100,7 @@ describe('oracle: sendText / resumeAndSend', () => {
       agentKind: 'claude-code',
       cwd: '/p',
     })
+    await runStarted(unsupported.reg, unsupportedId)
     await unsupported.reg.gateway.routeDaemonFrame(unsupported.reg.sessionStore.hostMachine!.id, {
       type: 'bind',
       sessionId: unsupportedId,
@@ -1097,6 +1125,7 @@ describe('oracle: sendText / resumeAndSend', () => {
   it.each(LIVE_PHASES)(`${MUST_NOT_CHANGE}: does not resurrect an already-live %s target`, async (phase) => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId, phase)
     o.daemon.length = 0
 
@@ -1189,6 +1218,7 @@ describe('oracle: answerAskUserQuestion', () => {
   it(`${MUST_NOT_CHANGE}: a single-select answer goes to the driver by its interaction id as the contract's question answer — nothing is typed`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
     const interactionId = await openAsk(o, sessionId, [PICK])
     o.daemon.length = 0
@@ -1224,6 +1254,7 @@ describe('oracle: answerAskUserQuestion', () => {
   }) => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
     const interactionId = await openAsk(o, sessionId, questions)
     o.daemon.length = 0
@@ -1240,6 +1271,7 @@ describe('oracle: answerAskUserQuestion', () => {
   it(`${MUST_NOT_CHANGE}: skip reaches the driver as a skip — nothing is typed`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
     const interactionId = await openAsk(o, sessionId, [PICK])
     o.daemon.length = 0
@@ -1258,6 +1290,7 @@ describe('oracle: answerAskUserQuestion', () => {
   it(`${MUST_NOT_CHANGE}: an answer with no interaction id, or one the session does not hold, is refused 'unknown-interaction' — nothing reaches the driver and nothing is typed`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
     await openAsk(o, sessionId, [PICK])
     o.daemon.length = 0
@@ -1282,6 +1315,7 @@ describe('oracle: answerAskUserQuestion', () => {
   it(`${MUST_NOT_CHANGE}: answering a session that is not live is refused with ok:false and types nothing`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
     await o.call.sessions.hibernate({ sessionId })
     o.daemon.length = 0
@@ -1303,6 +1337,7 @@ describe('oracle: answerAskUserQuestion', () => {
   it(`${MUST_NOT_CHANGE}: a driver's refusal of an undeliverable answer comes back as itself, the ask stays open, and nothing is typed`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
     const interactionId = await openAsk(o, sessionId, [PICK, { ...PICK, previewLayout: true }])
     o.daemon.length = 0
@@ -1350,6 +1385,7 @@ describe('oracle: continue (the errored-agent retry)', () => {
   it(`${MUST_NOT_CHANGE}: continue of an agent hands 'continue' in the short frame to its driver stamped 'auto_continue', ONLY when the agent phase is errored, and types nothing`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId, 'idle')
     o.daemon.length = 0
 
@@ -1385,6 +1421,7 @@ describe('oracle: continue (the errored-agent retry)', () => {
   it(`${MUST_NOT_CHANGE}: continue of a plain shell types 'continue' + CR stamped 'auto_continue', and ONLY when the phase is errored`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLiveShell(o, sessionId)
     await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
@@ -1408,6 +1445,7 @@ describe('oracle: continue (the errored-agent retry)', () => {
   it(`${MUST_NOT_CHANGE}: continue refuses a PARKED session even while its last known phase is errored — a dead PTY would swallow it`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId, 'errored')
     await o.call.sessions.hibernate({ sessionId })
     o.daemon.length = 0
@@ -1421,6 +1459,7 @@ describe('oracle: stop (clean end, keep the branch)', () => {
   it(`${MUST_NOT_CHANGE}: stop parks the process, stamps stopReason 'parent', and CLEARS readAt (unlike archive, which keeps it)`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
     await o.call.sessions.markRead({ sessionId })
     o.daemon.length = 0
@@ -1447,6 +1486,7 @@ describe('oracle: stop (clean end, keep the branch)', () => {
   it(`${MUST_NOT_CHANGE}: --force re-labels the park 'forced' (work may have been discarded)`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
 
     expect((await o.call.sessions.stop({ sessionId, force: true })).ok).toBe(true)
@@ -1459,6 +1499,7 @@ describe('oracle: stop (clean end, keep the branch)', () => {
   it(`${MUST_NOT_CHANGE}: stopping an already-parked session is accepted and does not re-kill it`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    await runStarted(o.reg, sessionId)
     await goLive(o, sessionId)
     await o.call.sessions.stop({ sessionId })
     // The first stop stores one park command (POD-7756); a re-kill would be a second.

@@ -23,6 +23,7 @@ import { captureLogs } from '../../test-support/capture-logs'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
 import { openParkCommands } from '../../test-support/park-commands'
+import { runStarted } from '../../test-support/session-run'
 import {
   cancelMachineCommand,
   getMachineCommand,
@@ -79,6 +80,7 @@ async function bound(
 ): Promise<SessionId> {
   const agentKind = opts.shell ? 'shell' : 'claude-code'
   const { sessionId } = await f.reg.modules.sessions.createSession({ agentKind, cwd })
+  await runStarted(f.reg, sessionId)
   await f.reg.gateway.routeDaemonFrame(f.machine, {
     type: 'bind',
     sessionId,

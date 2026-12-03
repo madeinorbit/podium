@@ -6,7 +6,7 @@ import { SessionRegistry } from '../../relay'
 import type { SessionStore } from '../../store'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
-import { runStarted } from '../../test-support/session-run'
+import { runStarted, started } from '../../test-support/session-run'
 import { sealCredentialSecret } from '../credentials/vault'
 
 const registries: SessionRegistry[] = []
@@ -56,7 +56,10 @@ async function createFrame(
   override: { model?: string; effort?: string } = {},
 ): Promise<Extract<ControlMessage, { type: 'spawn' }>> {
   const { registry, daemon } = await makeRegistry(await storeWithClaudeDefaults())
-  await registry.modules.sessions.createSession({ agentKind, cwd: '/proj', ...override })
+  await started(
+    registry,
+    registry.modules.sessions.createSession({ agentKind, cwd: '/proj', ...override }),
+  )
   return latestSpawn(daemon)
 }
 
@@ -72,6 +75,7 @@ async function resurrectFrame(agentKind: 'claude-code' | 'codex') {
     resume,
     conversationId: 'conversation-1',
   })
+  await runStarted(registry, sessionId)
   await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
     type: 'bind',
     sessionId,
@@ -114,6 +118,7 @@ it('an omitted role account for another harness means no credential', async () =
     agentKind: 'opencode',
     cwd: '/proj',
   })
+  await runStarted(registry, sessionId)
   const row = await registry.sessionStore.sessions.getSession(sessionId)
   expect(row?.credentialId ?? null).toBeNull()
   expect(row?.accountId ?? null).toBeNull()
@@ -125,6 +130,7 @@ it('a colliding native harness prefix in the role names no credential', async ()
     agentKind: 'opencode',
     cwd: '/proj',
   })
+  await runStarted(registry, sessionId)
   expect(
     (await registry.sessionStore.sessions.getSession(sessionId))?.credentialId ?? null,
   ).toBeNull()
@@ -145,6 +151,7 @@ it('keeps the credential the launch names, and the requested driver', async () =
     credentialId: named.id,
     requestedDriverId: 'opencode-server',
   })
+  await runStarted(registry, sessionId)
   // The key rides the spawn's `access` field, never its env (credential management §9).
   expect(latestSpawn(daemon)).toMatchObject({
     requestedDriverId: 'opencode-server',
