@@ -58,8 +58,13 @@ beforeAll(async () => {
   stateDir = mkdtempSync(join(tmpdir(), 'podium-sync-workspaces-'))
   process.env.PODIUM_STATE_DIR = stateDir
   database = await bunPgTestDatabase()
+  // The change log attaches when the session writers compose (`recordWritingStores`), after
+  // the setup's member writes, whose capture rows are then dropped at their commit.
   writer = await step('open the writer', async () =>
-    StoreDatabase.open(database.url, null, { bootWorkspace: ALPHA }),
+    StoreDatabase.open(database.url, null, {
+      bootWorkspace: ALPHA,
+      changeCapture: 'whenLogAttaches',
+    }),
   )
   stores = recordWritingStores(writer, {
     effectExecutors: effectPublication([SESSION_INTERRUPT_KIND]),
