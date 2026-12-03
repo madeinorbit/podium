@@ -13,7 +13,7 @@ package and are omitted.
 
 | License | Packages |
 | --- | --- |
-| MIT | 462 |
+| MIT | 463 |
 | Apache-2.0 | 32 |
 | ISC | 26 |
 | BSD-3-Clause | 7 |
@@ -1948,6 +1948,11 @@ package and are omitted.
 - Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)
 
 ### is-stream@2.0.1
+
+- License: MIT
+- Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)
+
+### is-stream@4.0.1
 
 - License: MIT
 - Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)
