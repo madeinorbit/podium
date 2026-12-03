@@ -286,22 +286,30 @@ async function tableImports(
       const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
       return directTableReferences(file, source, modules, resolveSpecifier).filter((reference) => {
         // Resolve aliases at the import, without allowing namespace imports or re-exports.
-        return !parsed.statements.some((statement) => {
-          if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier))
-            return false
-          if (resolveSpecifier(file, statement.moduleSpecifier.text) !== reference.module)
-            return false
-          const bindings = statement.importClause?.namedBindings
-          return (
-            bindings &&
-            ts.isNamedImports(bindings) &&
-            bindings.elements.some(
-              (entry) =>
-                (entry.propertyName ?? entry.name).text === reference.table &&
-                declarative.has(entry.name.text),
-            )
+        if (
+          parsed.statements.some(
+            (statement) =>
+              ts.isExportDeclaration(statement) &&
+              statement.moduleSpecifier &&
+              ts.isStringLiteral(statement.moduleSpecifier) &&
+              resolveSpecifier(file, statement.moduleSpecifier.text) === reference.module,
           )
+        )
+          return true
+        const aliases = parsed.statements.flatMap((statement) => {
+          if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier))
+            return []
+          if (resolveSpecifier(file, statement.moduleSpecifier.text) !== reference.module) return []
+          const bindings = statement.importClause?.namedBindings
+          return bindings && ts.isNamedImports(bindings)
+            ? bindings.elements.flatMap((entry) =>
+                (entry.propertyName ?? entry.name).text === reference.table
+                  ? [entry.name.text]
+                  : [],
+              )
+            : []
         })
+        return aliases.length === 0 || aliases.some((alias) => !declarative.has(alias))
       })
     })
 }
@@ -570,6 +578,8 @@ export const changed = defineReaction({ id: 'test', on:
         'const q = db.select().from(sessions)',
         'const q = prepared((db) => db.select().from(sessions))',
         'const column = sessions.cwd',
+        "import { sessions as other } from '../../migrations/schema'; const q = db.select().from(other)",
+        "export { sessions } from '../../migrations/schema'",
       ]) {
         expect(await tableImports(plant(file, `${source}\n${query}`))).toHaveLength(1)
       }
