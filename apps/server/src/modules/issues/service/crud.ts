@@ -31,6 +31,7 @@ import {
   type SessionId,
   SORT_KEY_COMPACT_LEN,
   SORT_KEY_MAX_LEN,
+  sameWorktreePath,
   sortKeyBetween,
   spreadSortKeys,
   type UserId,
@@ -49,7 +50,6 @@ import { defaultParentBranchFor } from './parent-branch'
 import { IssueRefusal } from './refusal'
 import type { CreateIssueInput, IssueDeps, IssuePanelOp, IssuePatch, IssueWriter } from './types'
 import { UNSNOOZE_BACKDATE_MS } from './types'
-import { sameWorktreePath } from './worktree-safety'
 
 /**
  * Board-organization fields only — pin / drag-reorder. These must not bump

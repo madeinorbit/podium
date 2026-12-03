@@ -1,13 +1,11 @@
 import type { IssueId, MachineId } from '@podium/model'
-import { machinePathKey } from '@podium/model'
+import { machinePathKey, parseGitWorktreeList } from '@podium/model'
 import type { WorktreeGcObservation } from '@podium/protocol'
 import type { CommandPrincipal } from '../../../command-principal'
 import { liveSessionsUsingWorktree } from '../../../issue-util'
 import type { IssueRow } from '../../../store'
 import type { IssueStore } from './core'
 import { isIssueRefusal } from './refusal'
-
-import { parseGitWorktreeList } from './worktree-safety'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 

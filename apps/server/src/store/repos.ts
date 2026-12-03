@@ -5,7 +5,7 @@ import {
   isMachinePathWithinRoot,
   machinePathKey,
   machinePathSeparator,
-  normalizeMachinePath,
+  normalizeRepoPath,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 /**
@@ -47,12 +47,8 @@ import type { TableWrites } from './table-writes'
 
 const log = createLogger('server:store')
 
-export function normalizeRepoPath(path: string): string {
-  const trimmed = path.trim()
-  if (machinePathSeparator(trimmed) === '\\') return normalizeMachinePath(trimmed)
-  if (/^\/+$/u.test(trimmed)) return '/'
-  return trimmed.replace(/\/+$/u, '')
-}
+/** The comparison form of a repository path; shared with the daemon (POD-7674). */
+export { normalizeRepoPath }
 
 /**
  * Session places by cwd key range, per machine: `bounded` entries read

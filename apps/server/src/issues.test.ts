@@ -26,6 +26,7 @@ import {
   type MachineId,
   type SessionMeta,
   type SessionMetaInput,
+  sameWorktreePath,
   type UserId,
 } from '@podium/model'
 import { formatIssueRef } from '@podium/protocol'
@@ -42,7 +43,6 @@ import { type IssueDeps, IssueService } from './modules/issues/service'
 import { IssueAssistantDigestModule } from './modules/issues/service/assistant'
 import { ARTIFACT_READ_CAP_BYTES } from './modules/issues/service/crud'
 import { issueTestPlumbing } from './modules/issues/service/test-plumbing'
-import { sameWorktreePath } from './modules/issues/service/worktree-safety'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
