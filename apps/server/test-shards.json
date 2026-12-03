@@ -1667,6 +1667,7 @@
         "apps/server/src/modules/fleet/fleet-writes-path.test.ts",
         "apps/server/src/modules/fleet/uninstall-effect.test.ts",
         "apps/server/src/modules/funnel.test.ts",
+        "apps/server/src/modules/hibernation/parking-facts.test.ts",
         "apps/server/src/modules/hosts/processes-topic.test.ts",
         "apps/server/src/modules/hosts/service.test.ts",
         "apps/server/src/modules/inference/complete.test.ts",
@@ -2268,6 +2269,7 @@
         "src/modules/front-door.ts",
         "src/modules/funnel.test.ts",
         "src/modules/funnel.ts",
+        "src/modules/hibernation/parking-facts.test.ts",
         "src/modules/hibernation/parking-facts.ts",
         "src/modules/hibernation/settings.ts",
         "src/modules/hosts/plain-family.ts",
@@ -3362,7 +3364,6 @@
         "apps/server/src/relay.durable-sends.test.ts",
         "apps/server/src/relay.fleet-change.test.ts",
         "apps/server/src/relay.host-sample.statement-count.test.ts",
-        "apps/server/src/relay.host-sweep.test.ts",
         "apps/server/src/relay.issue-session-delete.test.ts",
         "apps/server/src/relay.lake-read.test.ts",
         "apps/server/src/relay.machines.test.ts",
@@ -3534,6 +3535,7 @@
       "inputs": [
         "$TURBO_ROOT$/apps/cli/src/**",
         "$TURBO_ROOT$/apps/daemon/src/**",
+        "$TURBO_ROOT$/apps/daemon/src/hibernation/**",
         "$TURBO_ROOT$/packages/blob-store/src/**",
         "$TURBO_ROOT$/packages/client-core/src/**",
         "$TURBO_ROOT$/packages/commands/src/**",
@@ -4366,7 +4368,6 @@
         "src/relay.durable-sends.test.ts",
         "src/relay.fleet-change.test.ts",
         "src/relay.host-sample.statement-count.test.ts",
-        "src/relay.host-sweep.test.ts",
         "src/relay.issue-session-delete.test.ts",
         "src/relay.lake-read.test.ts",
         "src/relay.machines.test.ts",
@@ -4807,7 +4808,9 @@
     {
       "id": "normalized-wire",
       "title": "normalized-wire and load guards",
-      "testFiles": ["apps/server/src/issues.normalized-wire.test.ts"],
+      "testFiles": [
+        "apps/server/src/issues.normalized-wire.test.ts"
+      ],
       "inputs": [
         "$TURBO_ROOT$/packages/blob-store/src/**",
         "$TURBO_ROOT$/packages/commands/src/**",

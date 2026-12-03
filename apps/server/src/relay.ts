@@ -2405,6 +2405,11 @@ export class SessionRegistry {
     this.bus.on('session.routingChanged', ({ sessionId }) =>
       refreshAfterCommit('parking-facts-routing', () => parkingFacts.refresh([sessionId])),
     )
+    // A kill or a retire removes the row without a status change, and its routing event fires while
+    // the session is still resident; the exit fires once it is gone, so its facts are dropped.
+    this.bus.on('session.exited', ({ sessionId }) =>
+      refreshAfterCommit('parking-facts-exited', () => parkingFacts.statusChanged(sessionId)),
+    )
     this.bus.on('session.heldChanged', ({ sessionId }) => {
       void parkingFacts.refresh([sessionId])
     })

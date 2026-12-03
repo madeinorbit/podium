@@ -1,6 +1,8 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "extends": ["//"],
+  "extends": [
+    "//"
+  ],
   "tasks": {
     "test": {
       "dependsOn": [
@@ -280,7 +282,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/contracts.json"]
+      "outputs": [
+        ".test-shard-reports/contracts.json"
+      ]
     },
     "test:store": {
       "dependsOn": [],
@@ -1298,7 +1302,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/store.json"]
+      "outputs": [
+        ".test-shard-reports/store.json"
+      ]
     },
     "test:services": {
       "dependsOn": [],
@@ -1603,6 +1609,7 @@
         "src/modules/front-door.ts",
         "src/modules/funnel.test.ts",
         "src/modules/funnel.ts",
+        "src/modules/hibernation/parking-facts.test.ts",
         "src/modules/hibernation/parking-facts.ts",
         "src/modules/hibernation/settings.ts",
         "src/modules/hosts/plain-family.ts",
@@ -2570,13 +2577,16 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/services.json"]
+      "outputs": [
+        ".test-shard-reports/services.json"
+      ]
     },
     "test:boundary": {
       "dependsOn": [],
       "inputs": [
         "$TURBO_ROOT$/apps/cli/src/**",
         "$TURBO_ROOT$/apps/daemon/src/**",
+        "$TURBO_ROOT$/apps/daemon/src/hibernation/**",
         "$TURBO_ROOT$/packages/blob-store/src/**",
         "$TURBO_ROOT$/packages/client-core/src/**",
         "$TURBO_ROOT$/packages/commands/src/**",
@@ -3409,7 +3419,6 @@
         "src/relay.durable-sends.test.ts",
         "src/relay.fleet-change.test.ts",
         "src/relay.host-sample.statement-count.test.ts",
-        "src/relay.host-sweep.test.ts",
         "src/relay.issue-session-delete.test.ts",
         "src/relay.lake-read.test.ts",
         "src/relay.machines.test.ts",
@@ -3846,7 +3855,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/boundary.json"]
+      "outputs": [
+        ".test-shard-reports/boundary.json"
+      ]
     },
     "test:normalized-wire": {
       "dependsOn": [],
@@ -4571,7 +4582,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/normalized-wire.json"]
+      "outputs": [
+        ".test-shard-reports/normalized-wire.json"
+      ]
     }
   }
 }

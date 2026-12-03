@@ -1577,3 +1577,87 @@ describe('children', () => {
     expect(shellKilled).toEqual([])
   })
 })
+
+describe('the parking facts each rule reads (POD-7681)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const ancient = (sessionId: SessionId, overrides: Partial<TestSession> = {}) =>
+    session(sessionId, {
+      lastActiveAt: new Date(NOW - 5 * 24 * HOUR).toISOString(),
+      lastInputAtMs: NOW - 5 * 24 * HOUR,
+      lastOutputAtMs: NOW - 5 * 24 * HOUR,
+      ...overrides,
+    })
+
+  it('a wake-up ahead spares a session from the backstop only: memory, load and count pressure park it', async () => {
+    for (const pressure of ['backstop', 'memory', 'load', 'count'] as const) {
+      vi.setSystemTime(NOW)
+      const sessions = [ancient(asSessionId('woken-later'), { wakeAtMs: NOW + HOUR })]
+      const { service, parked } = harness({
+        sessions,
+        maxIdleSessions: pressure === 'count' ? 0 : null,
+        loadPerCore: pressure === 'load' ? 1.5 : null,
+        idleShellMinutes: null,
+        backstopMinutes: 2 * 24 * 60,
+      })
+      await service.onHostMetrics(
+        asMachineId('local'),
+        sample(
+          pressure === 'memory' ? 90 : 10,
+          pressure === 'load' ? { one: 20, cpuCount: 8 } : undefined,
+        ),
+      )
+      expect({ pressure, parked }).toEqual({
+        pressure,
+        parked: pressure === 'backstop' ? [] : ['woken-later'],
+      })
+    }
+  })
+
+  it('an agent with a device on it is parked like any other', async () => {
+    const sessions = [session(asSessionId('shown'), { heldByTab: true, watched: true })]
+    const { service, parked } = harness({ sessions, maxIdleSessions: 0 })
+
+    await service.onHostMetrics(asMachineId('local'), sample(10))
+
+    expect(parked).toEqual(['shown'])
+  })
+
+  it('an untouched shell with a device on it is not retired, even with its issue closed', async () => {
+    const sessions = [
+      shell(asSessionId('held-untouched'), {
+        lastInputAtMs: 0,
+        hasInput: false,
+        heldByTab: true,
+        issueClosed: true,
+        lastHeldAtMs: NOW,
+      }),
+      shell(asSessionId('unheld-untouched'), {
+        lastInputAtMs: 0,
+        hasInput: false,
+        heldByTab: false,
+        issueClosed: true,
+        lastHeldAtMs: NOW - 48 * 60_000,
+      }),
+    ]
+    const { service, shellKilled, shellParked } = harness({
+      sessions,
+      maxIdleSessions: null,
+      idleShellMinutes: 24,
+      backstopMinutes: null,
+    })
+
+    await service.onHostMetrics(asMachineId('local'), sample(10))
+    await service.onHostMetrics(asMachineId('local'), sample(10))
+
+    expect(shellKilled).toEqual(['unheld-untouched'])
+    expect(shellParked).toEqual([])
+  })
+})
