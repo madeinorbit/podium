@@ -1,24 +1,26 @@
 import type { DriverFamily } from '@podium/harness/metadata'
 import { createLogger } from '@podium/logger'
-import type {
-  AgentRuntimeState,
-  HostMetricsWire,
-  LoopMinuteWire,
-  MachineId,
-  SessionId,
+import {
+  type AgentRuntimeState,
+  buildShellLifetimeInputs,
+  decideShellLifetime,
+  type HostMetricsWire,
+  type LoopMinuteWire,
+  type MachineId,
+  type SessionId,
+  shellQuietMs,
 } from '@podium/model'
-import { CAP_TOPICS_V1, type LiveServerMessage, type ServerMessage } from '@podium/protocol'
+import {
+  ATTACH_TUI_WARM_TTL_MS,
+  CAP_TOPICS_V1,
+  type LiveServerMessage,
+  type ServerMessage,
+} from '@podium/protocol'
 import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import type { PodiumSettings } from '@podium/runtime'
 import { withReadScope } from '../../store/executor/read-scope'
 import type { EventBus } from '../bus'
 import { type DaemonRequestPort, daemonRequestKind } from '../daemon-request'
-import {
-  ATTACH_TUI_WARM_TTL_MS,
-  buildShellLifetimeInputs,
-  decideShellLifetime,
-  shellQuietMs,
-} from '../sessions/terminal-lifetime'
 
 const log = createLogger('server:hosts')
 

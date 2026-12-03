@@ -33,7 +33,12 @@
 
 import { createLogger } from '@podium/logger'
 import type { IssueId, MachineId, SessionId, SessionMeta, UserId } from '@podium/model'
-import { isIssueClosed } from '@podium/model'
+import {
+  buildShellLifetimeInputs,
+  decideShellLifetime,
+  isIssueClosed,
+  shellQuietMs,
+} from '@podium/model'
 import { AUTO_ARCHIVE_READ_WINDOW_MS } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import type { WriteScope } from '@podium/sync'
@@ -56,7 +61,6 @@ import type { SessionResidency } from './residency'
 import type { Session } from './session'
 import type { SessionWriter } from './session-lifecycle-types'
 import type { SessionStateService } from './session-state/service'
-import { buildShellLifetimeInputs, decideShellLifetime, shellQuietMs } from './terminal-lifetime'
 import type { SessionTerminalProof } from './terminal-proof'
 import type { SessionView } from './view'
 

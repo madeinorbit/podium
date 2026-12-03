@@ -1,13 +1,14 @@
 /**
- * THE SHELL LIFETIME TABLE (POD-4435): one server-side rule decides whether a
- * shell is kept, parked or killed, from who owns it and whether it was used.
+ * THE SHELL LIFETIME TABLE (POD-4435): one rule decides whether a shell is
+ * kept, parked or killed, from who owns it and whether it was used. Shared by
+ * the server and the daemon's hibernation decider (POD-7681).
  *
  * Each row is one DONE WHEN case plus the two last-resort timers. The table is
  * order-sensitive: first match wins, and the reasons are stable strings the
  * triggers log.
  */
 import { describe, expect, it } from 'vitest'
-import { decideShellLifetime, type ShellLifetimeInputs } from './terminal-lifetime'
+import { decideShellLifetime, type ShellLifetimeInputs } from './shell-lifetime'
 
 const HOUR = 60_000
 const DAY = 24 * 60 * HOUR

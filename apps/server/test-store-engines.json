@@ -134,7 +134,7 @@
     "apps/server/src/issues.ledger.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/issues.parent-branch.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/ledger-composition.test.ts": "The ledger composition without a relay (POD-7755): a job runner's composed store ends a Stop record in the sweep's transaction and appends its record, through a real store, which must hold on Postgres.",
-    "apps/server/src/ledger.baseline-fold.test.ts":"Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/ledger.baseline-fold.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/ledger.commit-application.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/machine-components.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/machine-supersession.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

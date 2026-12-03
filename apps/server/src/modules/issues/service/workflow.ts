@@ -1,8 +1,10 @@
 import { createLogger } from '@podium/logger'
 import {
   asMachineId,
+  buildShellLifetimeInputs,
   type CredentialId,
   DEFER_NEXT_MESSAGE,
+  decideShellLifetime,
   type GitProbeTarget,
   type IssueGitState,
   type IssueId,
@@ -17,6 +19,7 @@ import {
   probeGitState,
   type SessionId,
   type SessionMeta,
+  shellQuietMs,
   spawnedByTag,
   type UserId,
 } from '@podium/model'
@@ -34,11 +37,6 @@ import { resolveLaunchSelection } from '../../../model-validation'
 import type { IssueRow } from '../../../store'
 import { afterCommit } from '../../../store/executor/executor'
 import { CredentialRefError, credentialIdForRef } from '../../credentials/credential-ref'
-import {
-  buildShellLifetimeInputs,
-  decideShellLifetime,
-  shellQuietMs,
-} from '../../sessions/terminal-lifetime'
 import { resolveShellOwningIssue } from '../../shells/service'
 import { deepestOwner } from '../folder-owner'
 import { IssueAssistantDigestModule } from './assistant'

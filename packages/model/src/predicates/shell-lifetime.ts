@@ -1,7 +1,13 @@
 /**
- * THE SHELL LIFETIME POLICY (POD-4435): one server-side rule decides whether a
- * shell is kept, parked or killed, from who owns it and whether it was used —
- * instead of a quiet-time timer.
+ * THE SHELL LIFETIME POLICY (POD-4435): one rule decides whether a shell is
+ * kept, parked or killed, from who owns it and whether it was used — instead
+ * of a quiet-time timer.
+ *
+ * ONE COPY, TWO SIDES (POD-7681). The daemon's hibernation decider asks it on
+ * its own passes (the reaper rows, the backstop and the attach-TUI warm park);
+ * the server still asks it for a tab release, a stop and a freed worktree.
+ * Both import it from here. The attach-TUI warm TTL the decider passes as
+ * `warmTtlMs` is `ATTACH_TUI_WARM_TTL_MS` of `@podium/protocol`.
  *
  * A shell's lifetime is an ownership question, not a quietness one. The policy
  * takes the owning issue/worktree state, whether any tab holds the shell,
@@ -66,16 +72,6 @@ export type ShellLifetimeVerdict = 'keep' | 'park' | 'kill'
 
 export type ShellLifetimePurpose = 'shell' | 'login' | 'attach-tui'
 
-/**
- * THE ATTACH-TUI WARM-PARK TTL (POD-4524): re-exported, not mirrored. The
- * window's one source is `ATTACH_TUI_WARM_TTL_MS` in `@podium/protocol`: it
- * is the `warmTtlMs` input of row 4 here and the value the daemon reports as
- * the attach endpoint's informational `warmTtlMs`. Re-exported so the table
- * reads the same literal the daemon advertises — there is no second number
- * to keep in sync.
- */
-export { ATTACH_TUI_WARM_TTL_MS } from '@podium/protocol'
-
 export interface ShellLifetimeInputs {
   /** No per-kind branches: a dock shell, a tab shell, a login pane and an
    *  attach TUI all go through this table; purpose is the one discriminator. */
@@ -122,7 +118,12 @@ export interface ShellLifetimeDecision {
  */
 export function shellQuietMs(
   nowMs: number,
-  stamps: { lastActiveAt: string; lastResumedAtMs: number; lastInputAtMs: number; lastOutputAtMs: number },
+  stamps: {
+    lastActiveAt: string
+    lastResumedAtMs: number
+    lastInputAtMs: number
+    lastOutputAtMs: number
+  },
 ): number {
   const parsed = [
     Date.parse(stamps.lastActiveAt),

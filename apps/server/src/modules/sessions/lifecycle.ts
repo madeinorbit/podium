@@ -31,7 +31,12 @@ export type SessionWirePrincipal = SessionStatePrincipal
 
 const log = createLogger('server:sessions')
 
-import { isIssueClosed } from '@podium/model'
+import {
+  buildShellLifetimeInputs,
+  decideShellLifetime,
+  isIssueClosed,
+  shellQuietMs,
+} from '@podium/model'
 import type {
   DaemonPtyInputBatch,
   DaemonPtyOutputBatch,
@@ -84,7 +89,6 @@ import type { SessionRuntimeGateway } from './runtime-gateway'
 import { DEFAULT_GEOMETRY } from './session-shared'
 import type { SessionSpawnResult } from './session-start'
 import type { SessionOwnerMemo } from './session-state/service'
-import { buildShellLifetimeInputs, decideShellLifetime, shellQuietMs } from './terminal-lifetime'
 import type { TurnPreviewAccumulator } from './turn-preview'
 
 export { APPLIED_MUTATIONS_MAX_AGE_MS } from './session-shared'
