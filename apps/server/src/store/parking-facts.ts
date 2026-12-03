@@ -98,6 +98,7 @@ const deleteFacts = prepared((db, t) =>
   db
     .delete(facts(t))
     .where(inWorkspace(facts(t), eq(facts(t).sessionId, param(facts(t).sessionId, 'sessionId'))))
+    .returning({ sessionId: facts(t).sessionId })
     .prepare(),
 )
 
@@ -143,7 +144,8 @@ export class ParkingFactsRepository {
     await upsertFacts(this.db).run({ ...row, now })
   }
 
-  async delete(sessionId: SessionId): Promise<void> {
-    await deleteFacts(this.db).run({ sessionId })
+  /** Drop one session's row; true when there was one. One statement, no read first. */
+  async delete(sessionId: SessionId): Promise<boolean> {
+    return (await deleteFacts(this.db).all({ sessionId })).length > 0
   }
 }

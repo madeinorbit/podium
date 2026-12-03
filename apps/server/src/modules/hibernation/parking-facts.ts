@@ -182,17 +182,19 @@ export class ParkingFacts {
     const current = await this.factsOf(sessionIds)
     const changed: SessionId[] = []
     await this.deps.store.transact(async () => {
-      const stored = await this.deps.store.parkingFacts.factsOf(sessionIds)
+      // A session that no longer runs only loses its row: one delete, no read first (an exit
+      // fires two triggers, so this runs twice there).
       for (const sessionId of sessionIds) {
+        if (current.has(sessionId)) continue
+        if (await this.deps.store.parkingFacts.delete(sessionId)) changed.push(sessionId)
+      }
+      const running = sessionIds.filter((sessionId) => current.has(sessionId))
+      if (running.length === 0) return
+      const stored = await this.deps.store.parkingFacts.factsOf(running)
+      for (const sessionId of running) {
         const row = stored.get(sessionId)
         const next = current.get(sessionId)
-        if (!next) {
-          if (row) {
-            await this.deps.store.parkingFacts.delete(sessionId)
-            changed.push(sessionId)
-          }
-          continue
-        }
+        if (!next) continue
         const value = JSON.stringify(next.facts)
         if (row && row.value === value && row.machineId === next.machineId) continue
         await this.deps.store.parkingFacts.write(
