@@ -16,10 +16,10 @@ import {
 const pages = SETTINGS_PAGES.map((page) => page.key)
 
 describe('settings page classification', () => {
-  it('declares all thirteen pages in the Personal and Workspace groups', () => {
+  it('declares all fourteen pages in the Personal and Workspace groups', () => {
     expect(SETTINGS_CLASSIFICATION.length).toBeGreaterThanOrEqual(39)
     expect(SETTINGS_SURFACES).toEqual(['personal', 'workspace'])
-    expect(pages).toHaveLength(13)
+    expect(pages).toHaveLength(14)
     expect(Object.keys(TAB_SURFACE)).toEqual(pages)
     for (const page of SETTINGS_PAGES) expect(TAB_SURFACE[page.key]).toBe(page.group)
   })

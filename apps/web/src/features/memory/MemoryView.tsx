@@ -2,8 +2,10 @@
  * THE MEMORY SCREEN (POD-7748, person memory design §10, G6): what agents remember
  * about the person, and what the person does with it.
  *
- *  - What agents see: the memory section exactly as a plain session gets it (the
- *    server renders it), its size against the budget, and the budget.
+ *  - What a Concertmaster gets: the memory section exactly as a session without a
+ *    bot's own memory gets it (the server renders it with the memory prompt
+ *    module), its size against the budget, and the budget. In phase 1 (D2) only
+ *    Concertmaster sessions get the section, so it is labelled that way.
  *  - Recently learned (14 days), each with Undo and Pin.
  *  - Suggestions: room for the daily job's (§9.3), filled by that task.
  *  - All facts, by tab (Profile, Log, Notes, Faded, History) and scope (the shared
@@ -12,8 +14,10 @@
  *  - Export JSON and Markdown, and the memory switch.
  *
  * Everything it shows comes from the screen's view model (`MemoryScreen`), over the
- * shared `memoryFact` models; it is opened as a sheet like Usage, from the top bar,
- * the command palette, or a "Remembered: …" receipt (on that fact).
+ * shared `memoryFact` models. It is a page of Settings > Personal, beside Credentials
+ * (as Grok and ChatGPT keep memory under settings), reached from the rail, the
+ * command palette ("Go to Memory"), the podium link `/settings/memory`, or a
+ * "Remembered: …" receipt (on that fact).
  */
 
 import { useCommands, useRequestClient, useUi } from '@podium/client-core/react'
@@ -33,7 +37,6 @@ import { MEMORY_SETTINGS } from '@podium/model/browser'
 import type { SyncSubmitTransport } from '@podium/protocol'
 import { ChevronRight, Pin } from 'lucide-react'
 import { type JSX, useEffect, useState } from 'react'
-import { AppSheet } from '@/app/AppSheet'
 import { useWorklistPool, useWorklistPoolProjection } from '@/app/store-worklist-pool'
 import type { Trpc } from '@/app/trpc'
 import { cn } from '@/lib/utils'
@@ -51,27 +54,21 @@ const BUDGETS = (() => {
 const ownerOf = (pool: Parameters<typeof myPreferences>[0]): string | undefined =>
   myPreferences(pool)?.id
 
-/** The sheet: the person's own memory, opened on a fact when a receipt names one. */
-export function MemoryView({ onClose }: { onClose: () => void }): JSX.Element {
+/** Settings > Memory: the person's own memory, opened on a fact when a receipt names one. */
+export function MemorySection(): JSX.Element {
   const owner = useWorklistPoolProjection(ownerOf, undefined)
-  return (
-    <AppSheet
-      label="Memory"
-      title="Memory"
-      testId="memory-sheet"
-      className="app-sheet-fit"
-      onClose={onClose}
-    >
-      {owner === undefined ? (
-        <p className="memory-empty">Loading…</p>
-      ) : (
-        <MemoryScreenHost owner={owner} />
-      )}
-    </AppSheet>
+  return owner === undefined ? (
+    <p className="memory-empty">Loading…</p>
+  ) : (
+    <MemoryScreenHost owner={owner} />
   )
 }
 
-function MemoryScreenHost({ owner }: { owner: string }): JSX.Element | null {
+const MemoryScreenHost = observer(function MemoryScreenHost({
+  owner,
+}: {
+  owner: string
+}): JSX.Element | null {
   const trpc = useRequestClient<Trpc>()
   const pool = useWorklistPool()
   const ui = useUi()
@@ -91,9 +88,14 @@ function MemoryScreenHost({ owner }: { owner: string }): JSX.Element | null {
         ),
   )
   useEffect(() => screen?.open(), [screen])
+  // A receipt opened while the page is already open names another fact.
+  const focus = ui.memoryFactId
+  useEffect(() => {
+    if (focus !== null) screen?.select(focus)
+  }, [screen, focus])
   if (screen === null) return null
   return <MemoryScreenBody screen={screen} onShowWhereLearned={(id) => ui.navigateToSession(id)} />
-}
+})
 
 /** The server reads, over tRPC (`memory.*`). */
 function memoryReads(trpc: Trpc): MemoryScreenReads {
@@ -144,7 +146,7 @@ const PreviewSection = observer(function PreviewSection({
   return (
     <section className="memory-section" aria-labelledby="memory-preview-head">
       <h3 className="memory-section-head" id="memory-preview-head">
-        What agents see
+        What a Concertmaster gets
         <span className="memory-size" data-over={over || undefined}>
           {answer === undefined ? '…' : `${answer.tokens} / ${answer.budgetTokens} tokens`}
         </span>

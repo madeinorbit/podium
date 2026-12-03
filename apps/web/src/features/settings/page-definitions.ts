@@ -3,6 +3,7 @@ import { FEATURES } from '@podium/protocol'
 import {
   Bell,
   Bot,
+  Brain,
   FlaskConical,
   Folder,
   Globe,
@@ -177,6 +178,42 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
         'Subscription logins on your machines',
         'Logins made in an agent program on the machines you look after.',
         'subscription login claude codex grok opencode cursor pi sign in use on all my machines copy d11',
+      ),
+    ],
+  },
+  {
+    // What agents remember about you (POD-7748, person memory design §10).
+    key: 'memory',
+    label: 'Memory',
+    group: 'personal',
+    icon: Brain,
+    description:
+      'What your agents remember about you between sessions. See what they are told, and edit, pin, correct, forget or export any fact.',
+    keywords: 'memory remember facts profile forget pin correct export personalization',
+    rows: [
+      section(
+        'memory',
+        'What a Concertmaster gets',
+        'The memory section a Concertmaster gets in its instructions, its size, and the budget it must fit.',
+        'preview prompt instructions budget tokens size',
+      ),
+      section(
+        'memory',
+        'Recently learned',
+        'What agents saved in the last 14 days, with Undo and Pin.',
+        'recent undo new',
+      ),
+      section(
+        'memory',
+        'All facts',
+        'Every fact by tab and scope: edit, pin, correct, forget, or see where it was learned.',
+        'profile log notes faded history shared bot scope search',
+      ),
+      section(
+        'memory',
+        'Export and switch',
+        'Export everything as JSON or Markdown, or turn memory off.',
+        'export json markdown download off disable enable switch',
       ),
     ],
   },

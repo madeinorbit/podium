@@ -1,7 +1,6 @@
 import { createLogger } from '@podium/logger'
 import {
   BarChart3,
-  Brain,
   CalendarClock,
   LayoutPanelLeft,
   Minus,
@@ -148,13 +147,6 @@ export function TopBar({
           view={view}
           onSelect={setView}
           icon={<BarChart3 size={16} aria-hidden="true" />}
-        />
-        <UtilityNavItem
-          label="Memory"
-          target="memory"
-          view={view}
-          onSelect={setView}
-          icon={<Brain size={16} aria-hidden="true" />}
         />
         <UtilityNavItem
           label="Settings"

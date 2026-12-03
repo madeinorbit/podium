@@ -629,19 +629,13 @@ export function createRoutedUiState(init: {
   }
 }
 
-export type MainView =
-  | 'workspace'
-  | 'settings'
-  | 'usage'
-  | 'memory'
-  | 'issues'
-  | 'automations'
-  | 'workflows'
+export type MainView = 'workspace' | 'settings' | 'usage' | 'issues' | 'automations' | 'workflows'
 
 /** Public settings destinations. Old links are canonicalized before entering history. */
 export const SETTINGS_PAGE_IDS = [
   'agents',
   'credentials',
+  'memory',
   'notifications',
   'appearance',
   'account',
@@ -749,7 +743,6 @@ export function parseRoute(pathname: string, search: string): RouteState | null 
         settingsTab: second === undefined ? null : canonicalSettingsPage(second),
       }
     case 'usage':
-    case 'memory':
     case 'automations':
     case 'workflows':
       return second === undefined ? { view: head, ...base } : null
@@ -950,7 +943,6 @@ export function readStoredView(ui: Pick<RoutedUiState, 'get'>): MainView {
   return value === 'workspace' ||
     value === 'settings' ||
     value === 'usage' ||
-    value === 'memory' ||
     value === 'issues' ||
     value === 'automations' ||
     value === 'workflows'

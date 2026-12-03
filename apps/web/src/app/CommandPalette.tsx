@@ -674,7 +674,6 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
       ['workflows', 'Go to Workflows', ['process', 'steps'], Workflow],
       ['automations', 'Go to Automations', ['schedule', 'cron', 'routine'], CalendarClock],
       ['usage', 'Go to Usage', ['quota', 'cost', 'analytics', 'spend'], BarChart3],
-      ['memory', 'Go to Memory', ['remember', 'facts', 'forget', 'profile'], Brain],
       ['settings', 'Go to Settings', ['preferences', 'config'], Settings],
     ]
     for (const [view, label, keywords, icon] of views) {
@@ -689,6 +688,16 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
         run: () => setView(view),
       })
     }
+
+    // What agents remember about me (POD-7748): a Settings page, and a way there by name.
+    add({
+      id: 'action:view-memory',
+      group: 'action',
+      label: 'Go to Memory',
+      keywords: ['remember', 'facts', 'forget', 'profile', 'switch', 'view', 'go to'],
+      icon: Brain,
+      run: () => setSettingsTab('memory'),
+    })
 
     // ── Actions: the right dock ───────────────────────────────────────────
     // Every panel has a cell in the right rail and, until now, exactly one of

@@ -1,5 +1,5 @@
 // The Memory screen (POD-7748, person memory design §10) on a stubbed pool:
-// what agents see, recently learned, every fact by tab and scope, and the
+// what a Concertmaster gets, recently learned, every fact by tab and scope, and the
 // footer. The facts are dated from now, so their fading reads as it would.
 // bun --bun x vite --config harness/vite.memory.config.ts
 // /harness/memory.html?theme=light|dark&width=980|390&select=<factId>&tab=<shelf>
@@ -261,9 +261,11 @@ function Scene(): JSX.Element {
         className="app-sheet-header"
         style={{ padding: '0 20px', borderBottom: '1px solid var(--hairline-soft)' }}
       >
-        <strong style={{ fontSize: 13, color: 'var(--text-strong)' }}>Memory</strong>
+        <strong style={{ fontSize: 13, color: 'var(--text-strong)' }}>Settings · Memory</strong>
       </header>
-      <MemoryScreenBody screen={screen} onShowWhereLearned={() => {}} />
+      <div style={{ padding: width < 500 ? '14px' : '18px 20px' }}>
+        <MemoryScreenBody screen={screen} onShowWhereLearned={() => {}} />
+      </div>
     </main>
   )
 }

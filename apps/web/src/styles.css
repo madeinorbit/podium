@@ -16806,21 +16806,17 @@ button.waterfall-fold:hover {
   }
 }
 
-/* ── The Memory sheet (POD-7748, person memory design §10) ──────────────────
-   One column of sections like Usage: what agents see, recently learned, all
-   facts, and the footer with export and the switch. At phone width the rows
+/* ── Settings > Memory (POD-7748, person memory design §10) ─────────────────
+   One column of sections: what a Concertmaster gets, recently learned, all
+   facts, and the footer with export and the switch. Settings scrolls it. At phone width the rows
    stack their actions under the text and the footer wraps. */
 .memory-scroll {
   display: flex;
-  flex: 1;
   flex-direction: column;
   gap: 22px;
-  min-height: 0;
-  padding: 18px 20px;
-  overflow-y: auto;
 }
 .memory-empty {
-  margin: 18px 20px;
+  margin: 0;
   color: var(--text-dim);
   font-size: 12.5px;
 }
@@ -17108,9 +17104,6 @@ button.waterfall-fold:hover {
   color: var(--muted-foreground);
 }
 @media (max-width: 520px) {
-  .memory-scroll {
-    padding: 14px 14px;
-  }
   .memory-search {
     flex: 1 1 100%;
     width: auto;

@@ -146,16 +146,6 @@ const UsageView = lazyScreen(
     </AppSheet>
   ),
 )
-// What agents remember about me (POD-7748, person memory design §10).
-const MemoryView = lazyScreen(
-  () => import('@/features/memory/MemoryView'),
-  (module) => module.MemoryView,
-  (content, { onClose }) => (
-    <AppSheet label="Memory" title="Memory" className="app-sheet-fit" onClose={onClose}>
-      {content}
-    </AppSheet>
-  ),
-)
 // FlightDeck already unmounts when folded. Deferring its module in exactly that
 // state changes no subscriptions or retained component state.
 const FlightDeck = lazyScreen(
@@ -1174,20 +1164,6 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
             }
           >
             <UsageView onClose={closeOverlay} />
-          </Suspense>
-        )}
-        {view === 'memory' && (
-          <Suspense
-            fallback={
-              <SheetFallback
-                label="Memory"
-                title="Memory"
-                className="app-sheet-fit"
-                onClose={closeOverlay}
-              />
-            }
-          >
-            <MemoryView onClose={closeOverlay} />
           </Suspense>
         )}
         <Suspense fallback={null}>

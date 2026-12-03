@@ -113,7 +113,7 @@ export class UiStore {
   @observable accessor selectedIssueId: IssueId | null = null
   @observable accessor settingsTab: string | null = null
   @observable accessor settingsMachineId: string | null = null
-  /** The fact the Memory sheet opens on (a chat receipt's), `null` for none (POD-7748). */
+  /** The fact Settings > Memory opens on (a chat receipt's), `null` for none (POD-7748). */
   @observable accessor memoryFactId: string | null = null
   @observable accessor openIssueId: IssueId | null = null
   @observable accessor superThreadId: ThreadId | null = asThreadId('global')
@@ -396,10 +396,10 @@ export class UiStore {
     if (this.view !== view) this.navigate({ view })
   }
 
-  /** Open the Memory sheet, on one fact when a receipt names it (POD-7748). */
+  /** Open Settings > Memory, on one fact when a receipt names it (POD-7748). */
   @actionBound openMemory(factId: string | null = null): void {
     this.memoryFactId = factId
-    this.setView('memory')
+    this.setSettingsTab('memory')
   }
 
   @actionBound openMachineSettings(machineId: string | null): void {

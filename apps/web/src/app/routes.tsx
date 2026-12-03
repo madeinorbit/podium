@@ -51,8 +51,7 @@ export function MainViewOutlet({
   switch (view) {
     case 'settings':
     case 'usage':
-    case 'memory':
-      // All three are utility SHEETS rendered by AppShell over a live shell; the
+      // Both are utility SHEETS rendered by AppShell over a live shell; the
       // outlet never sees them unless the base view was somehow one of them.
       return <>{workspace}</>
     case 'issues':
