@@ -27417,6 +27417,43 @@
       "guard": "settings-launch-records.parity.test.ts compares grouping, pins and root/clone/nested placements with the original answer, including live origin changes; command-place-labels.test.tsx checks live branch/name and removal; speed:structural preserves its bounds."
     },
     {
+      "file": "packages/client-graph/src/memory-screen.ts",
+      "holder": "MemoryScreen/facts",
+      "rule": "enumerate:entries",
+      "tokens": "4794f437f7267b03949bc81beec0ea0d52e55fb0f49b13a83163f8415d1aca5c",
+      "gate": [],
+      "origin": [
+        "334eac6ed20cb8e3844d8cdde5b8a286237849550fc07aa68d4c1e890e628ccd"
+      ],
+      "fingerprint": "1dae4f6800a9637ed6332c0b8c926222779d47893c1262e0d08b58884824592a",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-7748",
+      "trigger": "A change to the person's own facts, or a reader of Settings > Memory or a Remembered receipt (MemoryScreen/facts)",
+      "bound": "One person's own memory: the memoryFact kind is per user and a device holds it only while Settings > Memory or a receipt reads it (the memoryFact.ofOwner collection), a few hundred facts at most (design §7.1).",
+      "reason": "The Memory page reads the resident memoryFact rows and keeps the person's own; the table holds nothing else, so the work follows the facts of the one person on screen, not other people or other kinds.",
+      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-graph/src/memory-screen.ts",
+      "holder": "MemoryScreen/facts",
+      "rule": "loop:for-of",
+      "tokens": "5ffecce331ab0e932ca805405011ff7c960c38aba7403ff5bd719bab0dcf4142",
+      "gate": [],
+      "origin": [
+        "334eac6ed20cb8e3844d8cdde5b8a286237849550fc07aa68d4c1e890e628ccd",
+        "3e87c4b51a14ae2577c56bd2efd21b7fd12fd0710170d432e74ef85a000e6c02"
+      ],
+      "fingerprint": "2d5a740c436e3ec58ad057b86629f89913289d2c514879ef2f8de7d39e5077fe",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-7748",
+      "trigger": "A change to the person's own facts, or a reader of Settings > Memory or a Remembered receipt (MemoryScreen/facts)",
+      "bound": "One person's own memory: the memoryFact kind is per user and a device holds it only while Settings > Memory or a receipt reads it (the memoryFact.ofOwner collection), a few hundred facts at most (design §7.1).",
+      "reason": "The Memory page reads the resident memoryFact rows and keeps the person's own; the table holds nothing else, so the work follows the facts of the one person on screen, not other people or other kinds.",
+      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
+    },
+    {
       "file": "packages/client-graph/src/message-ledger.ts",
       "holder": "MessageLedger/refresh",
       "rule": "loop",

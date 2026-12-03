@@ -98,7 +98,7 @@ describe('page visibility comes from the admin viewer', () => {
     )
   it('offers all pages to an admin', () => {
     expect(rail(['people', 'access', 'machines', 'instance', 'audit'])).toEqual({
-      personal: ['agents', 'credentials', 'notifications', 'appearance', 'account'],
+      personal: ['agents', 'credentials', 'memory', 'notifications', 'appearance', 'account'],
       workspace: [
         'machines',
         'projects',
@@ -113,7 +113,7 @@ describe('page visibility comes from the admin viewer', () => {
   })
   it('keeps the four shared workspace pages for members', () => {
     expect(rail([])).toEqual({
-      personal: ['agents', 'credentials', 'notifications', 'appearance', 'account'],
+      personal: ['agents', 'credentials', 'memory', 'notifications', 'appearance', 'account'],
       workspace: ['machines', 'projects', 'members', 'updates'],
     })
     expect(pages.filter((page) => adminSectionOf(page) !== undefined)).toEqual([
