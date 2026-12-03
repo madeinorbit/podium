@@ -564,8 +564,8 @@ export class UsersRepository {
 
   /**
    * Whether this person still has a member row, able to act or not: active,
-   * disabled, or removed (a removed member is a disabled row; only the
-   * membership tells the two apart). NOT an answer to "may they act": that is
+   * disabled, or removed (a removal retains a disabled row and its removedAt).
+   * NOT an answer to "may they act": that is
    * {@link get}. It answers whether grants they gave still stand (credential
    * management §12, POD-7594): a disable is temporary, and a removal deletes
    * the credentials they own. The same read as {@link get}, batched with it.
@@ -751,8 +751,8 @@ export class UsersRepository {
    * A change of what the member may do steps the authorization generation,
    * which publishes the access change that closes sockets and refuses queued
    * work (POD-6293). A change of name, picture, email or account id does not.
-   * A removed member is a disabled member row; only the membership tells the
-   * two apart, so no gate learns a new fact. Removal releases machine custody
+   * A removed member keeps a disabled row, with removedAt for its follow-up;
+   * authorization gates still read disabledAt. Removal releases machine custody
    * and deletes the member's incoming grants, as removing a member always did.
    *
    * `membership_version` makes it safe to apply a membership twice, or an
