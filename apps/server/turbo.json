@@ -1609,6 +1609,7 @@
         "src/modules/front-door.ts",
         "src/modules/funnel.test.ts",
         "src/modules/funnel.ts",
+        "src/modules/hibernation/hibernation-settings.test.ts",
         "src/modules/hibernation/parking-facts.test.ts",
         "src/modules/hibernation/parking-facts.ts",
         "src/modules/hibernation/settings.ts",

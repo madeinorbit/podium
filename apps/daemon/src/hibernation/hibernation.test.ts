@@ -111,7 +111,17 @@ function daemon(dir: string) {
     alive: async () => false,
     labelFor: (id) => `podium-${id}`,
     access: { needsAccess: () => false, beginRecovery: () => {}, endRecovery: () => {} },
-    recover: async () => {},
+    // A recovered session whose process survived binds again.
+    recover: async (msg) => {
+      held.intercept({
+        type: 'bind',
+        sessionId: msg.sessionId,
+        cmd: 'claude',
+        cwd: '/w',
+        agentKind: msg.agentKind,
+        geometry: { cols: 100, rows: 30 },
+      } as DaemonMessage)
+    },
     send: () => {},
     finishParked: async (id) => await hibernation.finishParked(id),
   })
@@ -214,11 +224,11 @@ function daemon(dir: string) {
       if (agentKind !== 'shell') states.set(sessionId, IDLE)
     },
     /** The observer looks twice, a second apart, at each of these sessions. */
-    lookTwice(ids: SessionId[]) {
+    async lookTwice(ids: SessionId[]) {
       for (const id of ids) hibernation.look(id, `sig-${id}`)
-      vi.advanceTimersByTime(1000)
+      await vi.advanceTimersByTimeAsync(1000)
       for (const id of ids) hibernation.look(id, `sig-${id}`)
-      vi.advanceTimersByTime(1000)
+      await vi.advanceTimersByTimeAsync(1000)
     },
     endReports() {
       return reports
@@ -237,8 +247,8 @@ async function readyAgents(d: ReturnType<typeof daemon>, ids: SessionId[]) {
     d.run(id)
     await d.facts(id)
   }
-  vi.advanceTimersByTime(2 * 60_000)
-  d.lookTwice(ids)
+  await vi.advanceTimersByTimeAsync(2 * 60_000)
+  await d.lookTwice(ids)
 }
 
 describe("the daemon's hibernation", () => {
@@ -288,8 +298,8 @@ describe("the daemon's hibernation", () => {
     await d.policy(POLICY)
     const id = asSessionId('no-facts')
     d.run(id)
-    vi.advanceTimersByTime(2 * 60_000)
-    d.lookTwice([id])
+    await vi.advanceTimersByTimeAsync(2 * 60_000)
+    await d.lookTwice([id])
     await d.hibernation.pass()
     expect(d.ended).toEqual([])
     expect(d.store.read(id)?.state).toBe('running')
@@ -297,8 +307,8 @@ describe("the daemon's hibernation", () => {
 
   it('reclaims client terminals under memory pressure, parks nothing, and spends the cooldown (acceptance 12)', async () => {
     const d = daemon(tempDir())
-    await d.policy({ ...POLICY, maxIdleSessions: null })
     await readyAgents(d, agents(2))
+    await d.policy({ ...POLICY, maxIdleSessions: null })
     d.sample.usedPct = 90
     d.sample.reclaimable = 2
     await d.hibernation.pass()
@@ -308,7 +318,8 @@ describe("the daemon's hibernation", () => {
     d.sample.reclaimable = 0
     await d.hibernation.pass()
     expect(d.ended).toEqual([])
-    vi.advanceTimersByTime(60_000)
+    // The timer's own passes go on; the one a minute after the reclaim parks one agent.
+    await vi.advanceTimersByTimeAsync(60_000)
     await d.hibernation.pass()
     expect(d.ended).toHaveLength(1)
   })
@@ -377,8 +388,9 @@ describe("the daemon's hibernation", () => {
 
     const after = daemon(dir)
     await after.held.recoverAll()
-    // A restart forgets the looks: the observer looks twice again.
-    after.lookTwice(ids.filter((id) => !d.ended.includes(id)))
+    // A restart forgets the looks and starts the clocks at the bind: quiet again, looked at twice.
+    await vi.advanceTimersByTimeAsync(2 * 60_000)
+    await after.lookTwice(ids.filter((id) => !d.ended.includes(id)))
     await after.hibernation.pass()
     expect(after.ended).toHaveLength(4)
   })
