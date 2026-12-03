@@ -66,9 +66,13 @@ while [ $# -gt 0 ]; do
 done
 
 # A pin selects an immutable v<version> tag; the channel still controls future updates.
+valid_version() {
+  case "$1" in ""|*[!0-9A-Za-z.+-]*) return 1 ;; esac
+  printf '%s\n' "$1" | LC_ALL=C grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$'
+}
 if [ -n "$VERSION" ]; then
   VERSION="${VERSION#v}"
-  if ! printf '%s\n' "$VERSION" | LC_ALL=C grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$'; then
+  if ! valid_version "$VERSION"; then
     echo "podium install: invalid release version '$VERSION' (use e.g. 0.3.1)" >&2
     exit 2
   fi

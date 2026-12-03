@@ -304,7 +304,7 @@ logged '--channel edge' || { echo "FAIL: pinned edge channel not forwarded"; exi
 test "$(cat "$HOME/.local/share/podium/VERSION")" = 0.3.1 || { echo "FAIL: CLI pin did not override environment"; exit 1; }
 
 echo "== invalid pins refuse before fetching or replacing the installation =="
-for version in '' v edge ../0.3.1 '0.3.1?x' '0.3.1 extra'; do
+for version in '' v edge ../0.3.1 '0.3.1?x' '0.3.1 extra' $'0.3.1\nextra' $'0.3.1\n0.3.2'; do
   if pinned_install --version="$version" > "$WORK/pin-bad-output" 2>&1; then
     echo "FAIL: invalid version accepted: $version"; exit 1
   fi
