@@ -88,6 +88,14 @@ export const HOST_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
     reason: 'Hands nullable installation identity to the background worker child store.',
   },
   {
+    path: 'server-process.ts',
+    reason: "Hands the installation machine to a Sync process's same-machine sign-in rule.",
+  },
+  {
+    path: 'sync-process.ts',
+    reason: 'Opens the Sync process store with the installation machine it was handed.',
+  },
+  {
     path: 'server-mode.ts',
     reason: 'Derives from the server mode whether there is an installation machine.',
   },
