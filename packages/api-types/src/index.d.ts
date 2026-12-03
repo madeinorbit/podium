@@ -1,6 +1,6 @@
 // Generated from apps/server/src/router.ts. Run bun run api:types. Do not edit.
 import * as _podium_model from '@podium/model';
-import { MachineId, IssueId, UserId, UserRole, IssueJoinVia, ArtifactId, SessionId, IssueProjection, UsageBucketWire, UpdateChannel, MachinePresenceSource, GitRepositoryWire, GitDiscoveryDiagnosticWire, TranscriptItem, AgentPhase, AgentKind, CredentialId, HarnessAgent } from '@podium/model';
+import { MachineId, IssueId, UserId, SessionId, UserRole, IssueJoinVia, ArtifactId, IssueProjection, UsageBucketWire, UpdateChannel, MachinePresenceSource, GitRepositoryWire, GitDiscoveryDiagnosticWire, TranscriptItem, AgentPhase, AgentKind, CredentialId, HarnessAgent } from '@podium/model';
 import { z } from 'zod';
 import * as Protocol from '@podium/protocol';
 import { ModelChoiceWire, ConvergenceState, MobileWebIdentity } from '@podium/protocol';
@@ -151,6 +151,71 @@ interface PodiumEventRecord {
     repoPath: string | null;
     payload: unknown;
 }
+
+/**
+ * PERSON MEMORY STORE (POD-7745, person memory design §9.1).
+ *
+ * `memory_facts` holds one row per fact about a person, replaced ones included
+ * (history); `memory_fact_evidence` one row per write that made or kept a fact.
+ * Every query here is prepared once and served by an index; the service
+ * (`modules/person-memory/service.ts`) asks by intent.
+ *
+ * `memory_facts` is a synced table (record `memoryFact`): every write runs as one
+ * change-log commit (`ChangeLogCommit`, POD-6920), so the change log and the
+ * table commit or roll back together, as the notice inbox and the Concertmaster
+ * conversation do.
+ *
+ * SEARCH (`memory_facts_search`, design §7.2). SQLite searches through an FTS5
+ * table over the fact text, external content on `memory_facts`, fed by three
+ * triggers and rebuilt at boot ({@link PersonMemoryRepository.ensureSearch}), as
+ * the conversation search does. Postgres matches the same `tsvector` the
+ * conversation search uses (`search-pg.ts`), computed over the one person's facts
+ * that `idx_memory_facts_owner` finds (a few hundred at most), so it has no text
+ * index of its own: the planner seeks the owner index first. A store without FTS5 (or a further
+ * workspace on a SQLite database) falls back to the substring match, which
+ * recall runs after the ranked match anyway.
+ *
+ * RETENTION IN THE QUERY (§9.1). The memory section orders a scope's recent slice
+ * by retention, computed from the stored epoch-millisecond numbers as the age in
+ * half-lives, `(now − reinforced_at_ms) / half_life_ms`, which runs the same on
+ * both engines; retention is `2^−age`, so the smallest age is the highest
+ * retention. Nothing stores retention: it changes every minute.
+ */
+
+/** A fact as the domain reads it. */
+interface MemoryFactRow {
+    readonly id: string;
+    readonly ownerUserId: UserId;
+    readonly scope: string;
+    /** The bot's session id for an `agent` fact; `''` for the shared memory. */
+    readonly botId: string;
+    readonly tier: string;
+    readonly text: string;
+    readonly normalized: string;
+    readonly saidByPerson: boolean;
+    readonly learnedBySessionId: SessionId | null;
+    readonly learnedByName: string | null;
+    readonly createdAt: string;
+    readonly halfLifeMs: number | null;
+    readonly reinforcedAtMs: number;
+    readonly fadesAtMs: number | null;
+    readonly replacedBy: string | null;
+    readonly validUntil: string | null;
+    readonly pinned: boolean;
+}
+/** One write that made or kept a fact. */
+interface NewMemoryEvidence {
+    readonly id: string;
+    readonly factId: string;
+    readonly kind: 'write' | 'reinforce' | 'replace' | 'edit' | 'pin' | 'unpin';
+    readonly at: string;
+    readonly atMs: number;
+    readonly sessionId: SessionId | null;
+    readonly messageId: string | null;
+    readonly saidByPerson: boolean;
+}
+/** One evidence row as the export reads it. */
+type MemoryEvidenceRow = NewMemoryEvidence;
 
 /**
  * The channels an INSTANCE can default its fleet to. Deliberately the same three
@@ -1636,6 +1701,81 @@ type CheckError = 'INVALID_URL' | 'DNS_FAILED' | 'PRIVATE_ADDRESS' | 'REDIRECTED
  | 'PORT_UNSUPPORTED'
 /** Connect itself could not be reached or refused the request. Never a failed check. */
  | 'CONNECT_UNAVAILABLE';
+
+/**
+ * PERSON MEMORY (POD-7745, person memory design §5–§9, §11).
+ *
+ * Facts an agent learned about its person, kept in the workspace's database: the
+ * person's shared memory (scope `user`) and each lasting bot's own (scope `agent`,
+ * a Concertmaster session, POD-7720). This service is what every memory surface
+ * calls: the `podium memory` command (write, forget, recall), the memory section
+ * of the prompt (its read), and the Memory screen (edit, pin, forget).
+ *
+ * WHO MAY DO WHAT (§5.2, §11, D7). A session works for the person who owns it
+ * (`sessions.owner_user_id`); it reads and writes that person's shared memory, and,
+ * when it is a lasting bot, its own. A bot's own memory is reachable from that bot
+ * alone. A session with no owner has no memory. The person reaches all of their
+ * facts from the Memory screen. There is no read path for anyone else: a workspace
+ * admin included. A removed member's memory is deleted with them ({@link removeOwner}).
+ *
+ * WRITES (§8.2). One short transaction: find a duplicate, insert or reinforce, add
+ * the evidence row, capture the change. A duplicate (the same text once case, spaces
+ * and punctuation are folded, in the same scope) adds no fact: it reinforces the one
+ * it matched (§6.3). `replaces` keeps the old fact as history (G3); an inferred fact
+ * may not replace one the person said. Recall and the section read never reinforce.
+ *
+ * Faded facts are not deleted here (the daily job does that, §9.3); they are left
+ * out of the section and of recall unless recall asks for `all`.
+ */
+
+/** The Memory screen's export (§10): every fact, history included, with its evidence. */
+interface MemoryExport {
+    readonly owner: UserId;
+    readonly exportedAt: string;
+    readonly facts: readonly (MemoryFactRow & {
+        readonly evidence: readonly MemoryEvidenceRow[];
+    })[];
+}
+
+/**
+ * THE MEMORY SECTION OF THE PROMPT (POD-7747, person memory design §7.1, G1, D2).
+ *
+ * The person's profile and a recent slice of their log and notes, as a plain list
+ * of facts (Grok Bot's `profile.md`, not a summary a model wrote). One text,
+ * written once, reaches the agent three ways, as the Concertmaster rules do
+ * (`concertmaster/briefing.ts`):
+ *
+ *  - the `podium:memory` source of the session instruction registry, at session
+ *    start (registered before `podium:profile`, `relay.ts`);
+ *  - a block of `podium issue prime`, for a fresh or compacted context
+ *    (`issues/relay-dispatch.ts`); a harness's prompt is fixed at start, so a
+ *    running session sees new facts only after a prime (G1);
+ *  - the message that marks a Concertmaster, and a teammate's first prompt.
+ *
+ * WHO GETS IT. A session gets its own person's memory and nobody else's: the
+ * section is read for the session's owner (`PersonMemoryService.section`), so a
+ * session owned by someone else never sees it, even on the person's issue. A
+ * session with no owner gets nothing. Phase 1 (D2) gives it to Concertmaster
+ * sessions only; {@link MEMORY_IN_EVERY_SESSION} is the one switch the "Memory in
+ * every session" task flips.
+ *
+ * NOTHING AT ALL, not even the header, when the person has no facts or has
+ * switched memory off.
+ *
+ * THE BUDGET (§7.1). The whole text fits the person's budget (800 tokens by
+ * default, about four characters a token). Profile facts are always in it: a
+ * profile write that would pass the budget is refused at write (§6.2). Recent
+ * facts fill the rest, highest retention first, and stop at the first that does
+ * not fit; then a last line says how many were left out and how to recall them.
+ */
+
+/** "What agents see" (§10): the rendered section, its size, and the person's setting. */
+interface MemoryPreview {
+    readonly text: string;
+    readonly tokens: number;
+    readonly enabled: boolean;
+    readonly budgetTokens: number;
+}
 
 interface TelegramSetupStartResult {
     setupId: string;
@@ -8896,6 +9036,33 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 verb: "manage" | "see" | "use";
             };
             output: Array<_podium_model.MachineWire>;
+            meta: unknown;
+        }>;
+    };
+    "memory": {
+        "export": TRPC.TRPCQueryProcedure<{
+            input: (undefined) | ({
+                [k: string]: unknown;
+            } & {});
+            output: MemoryExport;
+            meta: unknown;
+        }>;
+        "preview": TRPC.TRPCQueryProcedure<{
+            input: (undefined) | ({
+                [k: string]: unknown;
+            } & {});
+            output: MemoryPreview;
+            meta: unknown;
+        }>;
+        "search": TRPC.TRPCQueryProcedure<{
+            input: {
+                botId?: string | undefined;
+                query: string;
+                scope?: string | undefined;
+            };
+            output: {
+                factIds: string[];
+            };
             meta: unknown;
         }>;
     };
