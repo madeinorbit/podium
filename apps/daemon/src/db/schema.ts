@@ -256,11 +256,17 @@ export const observationCheckpoints = sqliteTable('observation_checkpoints', {
  * the binding (`binding-store.ts`), the launch terms (`session-posture-store.ts`), the engine
  * journal and the observer checkpoint (`observation_checkpoints`) stay where they are.
  *
- * - `state`: `starting`, `running` or `recovering`; `reason` says what a recovery waits for.
+ * - `state`: `starting`, `running`, `recovering` or `parking`; `reason` says what a recovery waits
+ *   for, or why the session is being parked.
  * - `bind`: the facts of the session's last bind as JSON (command, folder, driver, what the
  *   driver can change, pictures), restated in the list the server asks for after a connect.
  * - `observer_generation`: the highest observer generation the daemon used for the session.
  * - `resume`, `path_hint`, `geometry`: JSON text or NULL.
+ * - `purpose` (POD-7681): `login` for a session started to sign a harness in; NULL otherwise.
+ * - `ever_typed` (POD-7681): 1 once a person typed into the session. Rows from before the column
+ *   read 1, so an upgrade never makes a used shell look untouched.
+ * - `parking` (POD-7681): while the state is `parking`, the `sessionEnded` end the daemon's
+ *   hibernation reports once the process is gone (`parked` or `retired`, with the rule), as JSON.
  *
  * A row is removed in the same transaction that stores the `sessionEnded` report for the server
  * (an exit, a failed start, a failed recovery), and with the session's processes when the server
@@ -289,6 +295,9 @@ export const heldSessions = sqliteTable(
     reason: text('reason'),
     bind: text('bind'),
     observerGeneration: integer('observer_generation'),
+    purpose: text('purpose'),
+    everTyped: integer('ever_typed').notNull().default(1),
+    parking: text('parking'),
     /** Milliseconds since the epoch: the start, the last bind or the last recovery. */
     lastActiveAt: integer('last_active_at').notNull(),
     updatedAt: integer('updated_at').notNull(),

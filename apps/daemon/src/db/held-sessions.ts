@@ -12,6 +12,10 @@
  *   start) or the report (and the server is told once), never both and never neither.
  * - RELEASE: the server stopped the session. The row goes with its processes; the server already
  *   knows, so nothing is reported.
+ * - PARK (POD-7681): the daemon's hibernation chose the session. The row is marked `parking` with
+ *   the end to report (`parked` or `retired`) before the process is ended; {@link
+ *   HeldSessionStore.finishParking} then removes it and stores that end in one transaction. A row
+ *   found `parking` after a restart is finished the same way.
  *
  * Only the held-sessions module (`apps/daemon/src/held-sessions/`) calls this store.
  */
@@ -46,8 +50,17 @@ export interface HeldSessionRecord {
   readonly reason?: string
   readonly bind?: HeldSessionBind
   readonly observerGeneration?: number
+  /** `login` for a session started to sign a harness in (POD-7681). */
+  readonly purpose?: 'login'
+  /** A person typed into the session at least once (POD-7681). */
+  readonly everTyped: boolean
+  /** While `parking`: the end to report once the process is gone (POD-7681). */
+  readonly parking?: ParkingEnd
   readonly lastActiveAt: number
 }
+
+/** The ends the daemon's hibernation reports (POD-7681). */
+export type ParkingEnd = Extract<SessionEnd, { kind: 'parked' | 'retired' }>
 
 /** What a start or a server-ordered reattach tells the record. */
 export interface HeldSessionStart {
@@ -62,6 +75,8 @@ export interface HeldSessionStart {
   readonly createdAtMs?: number
   readonly geometry?: Geometry
   readonly observerGeneration?: number
+  /** `login` for a start that signs a harness in; a reattach names none and keeps the stored one. */
+  readonly purpose?: 'login'
 }
 
 export interface HeldSessionStore {
@@ -91,6 +106,18 @@ export interface HeldSessionStore {
   end(sessionId: string, end: SessionEnd): MachineReportBody<'sessionEnded'> | undefined
   /** The server stopped the session: remove its row, report nothing. */
   release(sessionId: string): void
+  /** A person typed into the session (POD-7681). True when this is the first time. */
+  markTyped(sessionId: string): boolean
+  /**
+   * The daemon's hibernation chose the session (POD-7681): mark it `parking` with the end to
+   * report. Only a `running` row is marked; false otherwise.
+   */
+  markParking(sessionId: string, end: ParkingEnd): boolean
+  /**
+   * The parked process is gone: remove the `parking` row and store its end report in one
+   * transaction. `undefined` when no row is `parking` (nothing is stored then).
+   */
+  finishParking(sessionId: string): MachineReportBody<'sessionEnded'> | undefined
 }
 
 interface Row {
@@ -108,6 +135,9 @@ interface Row {
   reason: string | null
   bind: string | null
   observer_generation: number | null
+  purpose: string | null
+  ever_typed: number
+  parking: string | null
   last_active_at: number
 }
 
@@ -125,6 +155,7 @@ const toRecord = (row: Row): HeldSessionRecord => {
   const resume = parse<ResumeRef>(row.resume)
   const geometry = parse<Geometry>(row.geometry)
   const bind = parse<HeldSessionBind>(row.bind)
+  const parking = row.state === 'parking' ? parse<ParkingEnd>(row.parking) : undefined
   return {
     sessionId: row.session_id,
     durableLabel: row.durable_label,
@@ -140,13 +171,17 @@ const toRecord = (row: Row): HeldSessionRecord => {
     ...(row.reason !== null ? { reason: row.reason } : {}),
     ...(bind ? { bind } : {}),
     ...(row.observer_generation !== null ? { observerGeneration: row.observer_generation } : {}),
+    ...(row.purpose === 'login' ? { purpose: 'login' as const } : {}),
+    everTyped: row.ever_typed !== 0,
+    ...(parking ? { parking } : {}),
     lastActiveAt: row.last_active_at,
   }
 }
 
 const COLUMNS =
   'session_id, durable_label, agent_kind, cwd, requested_driver_id, bound_driver_id, resume, ' +
-  'path_hint, created_at_ms, geometry, state, reason, bind, observer_generation, last_active_at'
+  'path_hint, created_at_ms, geometry, state, reason, bind, observer_generation, purpose, ' +
+  'ever_typed, parking, last_active_at'
 
 export function openHeldSessionStore(
   db: DaemonDatabase,
@@ -166,8 +201,8 @@ export function openHeldSessionStore(
   const upsert = statement(
     'INSERT INTO held_sessions (session_id, durable_label, agent_kind, cwd, ' +
       'requested_driver_id, resume, path_hint, created_at_ms, geometry, state, ' +
-      'observer_generation, last_active_at, updated_at) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+      'observer_generation, purpose, ever_typed, last_active_at, updated_at) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?) ' +
       'ON CONFLICT (session_id) DO UPDATE SET durable_label = excluded.durable_label, ' +
       'agent_kind = excluded.agent_kind, cwd = excluded.cwd, ' +
       'requested_driver_id = COALESCE(excluded.requested_driver_id, requested_driver_id), ' +
@@ -176,7 +211,8 @@ export function openHeldSessionStore(
       'created_at_ms = COALESCE(excluded.created_at_ms, created_at_ms), ' +
       'geometry = COALESCE(excluded.geometry, geometry), ' +
       "state = CASE WHEN state = 'running' THEN state ELSE excluded.state END, " +
-      'reason = NULL, ' +
+      'reason = NULL, parking = NULL, ' +
+      'purpose = COALESCE(excluded.purpose, purpose), ' +
       // A start or a reattach the server ordered runs its observer under the generation the
       // server fenced: that one, exactly, is what the observers and the bind use.
       'observer_generation = COALESCE(excluded.observer_generation, observer_generation), ' +
@@ -204,8 +240,28 @@ export function openHeldSessionStore(
       'AND (resume IS NULL OR resume <> ?)',
   )
   const remove = statement('DELETE FROM held_sessions WHERE session_id = ?')
+  const updateTyped = statement(
+    'UPDATE held_sessions SET ever_typed = 1, updated_at = ? WHERE session_id = ? AND ever_typed = 0',
+  )
+  const updateParking = statement(
+    "UPDATE held_sessions SET state = 'parking', reason = ?, parking = ?, updated_at = ? " +
+      "WHERE session_id = ? AND state = 'running'",
+  )
   const json = (value: unknown): string | null =>
     value === undefined ? null : JSON.stringify(value)
+  /** Remove the row and store its end report; inside the caller's transaction. */
+  const endRow = (row: Row, end: SessionEnd): MachineReportBody<'sessionEnded'> => {
+    remove.run(row.session_id)
+    const body: MachineReportBody<'sessionEnded'> = {
+      sessionId: asSessionId(row.session_id),
+      ...(row.observer_generation !== null && row.observer_generation > 0
+        ? { observerGeneration: row.observer_generation }
+        : {}),
+      end,
+    }
+    ended.report(body)
+    return body
+  }
 
   return {
     read(sessionId) {
@@ -230,6 +286,7 @@ export function openHeldSessionStore(
           json(start.geometry),
           start.state,
           start.observerGeneration ?? null,
+          start.purpose ?? null,
           at,
           at,
         ),
@@ -272,21 +329,29 @@ export function openHeldSessionStore(
     end(sessionId, end) {
       return reports.transaction(() => {
         const row = select.get(sessionId) as Row | undefined
-        if (!row) return undefined
-        remove.run(sessionId)
-        const body: MachineReportBody<'sessionEnded'> = {
-          sessionId: asSessionId(sessionId),
-          ...(row.observer_generation !== null && row.observer_generation > 0
-            ? { observerGeneration: row.observer_generation }
-            : {}),
-          end,
-        }
-        ended.report(body)
-        return body
+        return row ? endRow(row, end) : undefined
       })
     },
     release(sessionId) {
       reports.transaction(() => remove.run(sessionId))
+    },
+    markTyped(sessionId) {
+      return reports.transaction(() => updateTyped.run(now(), sessionId).changes > 0)
+    },
+    markParking(sessionId, end) {
+      const reason = `${end.kind === 'parked' ? 'parking' : 'retiring'}: ${end.because}`
+      return reports.transaction(
+        () => updateParking.run(reason, JSON.stringify(end), now(), sessionId).changes > 0,
+      )
+    },
+    finishParking(sessionId) {
+      return reports.transaction(() => {
+        const row = select.get(sessionId) as Row | undefined
+        if (row?.state !== 'parking') return undefined
+        const end = toRecord(row).parking
+        // An unreadable end still ends the session: it is reported as parked by the backstop.
+        return endRow(row, end ?? { kind: 'parked', because: 'backstop' })
+      })
     },
   }
 }

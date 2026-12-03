@@ -14,6 +14,7 @@ export {
   type HeldSessionStart,
   type HeldSessionStore,
   openHeldSessionStore,
+  type ParkingEnd,
   SESSION_ENDED,
 } from './held-sessions'
 export { checkDaemonDatabaseIntegrity } from './integrity'

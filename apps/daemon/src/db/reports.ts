@@ -136,6 +136,11 @@ export interface ReportStore {
   /** Insert or replace the record of `(sessionId, rowId)`. */
   writeDeliveryRecord(record: DeliveryRecordRow): void
   deleteDeliveryRecord(sessionId: string, rowId: string): void
+  /**
+   * The sessions with a delivery still waiting to be typed or being typed (POD-7681): a record
+   * with no outcome yet, or only `accepted`. The daemon's hibernation parks none of them.
+   */
+  sessionsWithDeliveriesInFlight(): Set<string>
   /** Run `fn` in one transaction whose commit waits for the disk. */
   transaction<T>(fn: () => T): T
   /** Run `fn` in one transaction whose commit does not wait for the disk; see the header. */
@@ -235,6 +240,10 @@ export function openReportStore(
       'stored_at = excluded.stored_at, started_at = excluded.started_at, outcome = excluded.outcome',
   )
   const deleteRecord = statement('DELETE FROM delivery_records WHERE session_id = ? AND row_id = ?')
+  const selectInFlight = statement(
+    'SELECT DISTINCT session_id FROM delivery_records WHERE outcome IS NULL ' +
+      "OR json_extract(outcome, '$.outcome') = 'accepted'",
+  )
   const selectBySeq = statement(`SELECT ${NUMBERED_COLUMNS} FROM reports WHERE seq = ?`)
   const deleteBySeq = statement(`DELETE FROM reports WHERE seq = ? RETURNING ${NUMBERED_COLUMNS}`)
   const reinsert = statement(
@@ -496,6 +505,11 @@ export function openReportStore(
             record.outcome ?? null,
           )
         }),
+      )
+    },
+    sessionsWithDeliveriesInFlight() {
+      return new Set(
+        (selectInFlight.all() as { session_id: string }[]).map((row) => row.session_id),
       )
     },
     deleteDeliveryRecord(sessionId, rowId) {
