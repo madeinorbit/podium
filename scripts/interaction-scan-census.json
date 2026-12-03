@@ -40200,18 +40200,18 @@
       "file": "apps/mobile/src/client/test-replica.ts",
       "holder": "createMobileTestReplica/replica",
       "rule": "reader-summary",
-      "tokens": "62984a059a53bd1c15431e887769a518f20a45706e38765c986825b02dbb3885",
+      "tokens": "3b58e1b1d2a4a8a87236e33e1a8224435ba0e3ed71d952712d9b5fa0f201b76f",
       "gate": [],
       "origin": [
         "6f11c75cfd59086594ade3cce541105aa89e50bdeacf7b6418f676ea43226c12"
       ],
-      "fingerprint": "c9be19ea31a6025d8654e475a5e0f66d1ad571468bb45f7ac529100f60ec66d8",
+      "fingerprint": "389c74275ac25275d636487a82b7ff27d0e9e9ddf96a5883a13183d8cf834013",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-5801",
       "trigger": "Opening a signed-in user's replica assembly, building a replica, or mounting one chat.",
       "bound": "Constant work: the per-user chat history store is created once and handed on by reference; no transcript collection is read or iterated at this site.",
-      "reason": "The scan follows transcript-named ports (TranscriptStore, the replica's transcripts cache) through composition and erase wiring; nothing here enumerates messages. POD-6778: normalized panel records change fixture/bootstrap payloads and remove the panel body request; the collection bound and classification are unchanged. POD-6772: per-kind replacement and IndexedDB range wiring change this composition fingerprint; transcript access and its collection bound are unchanged. POD-7086: the facade gains the device's collection reads (markers and stubs) and the assembly hands it the kernel Replica's, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7087: the facade gains the one loader (`loader()`, and `stubRows` among the collection reads) and the assembly builds it beside the kernel Replica and pipes it the Replica's events, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7122: the Replica gains a `load-installed` event (the first download is in memory) that the facade, the loader and the sync progress read, which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7159: the Replica gains its disk layer (disk reads, unload, the record-level disk load the loader batches, the unloaded event the facade reads), which changes this composition fingerprint; the collection bound and classification are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7211: the replica gains the concertmasterEntries collection (a Concertmaster's curated conversation), which changes this composition fingerprint; the collection bound and classification are unchanged. Fingerprint refreshed when dev/mw and upstream main were merged (POD-7578).",
+      "reason": "The scan follows transcript-named ports (TranscriptStore, the replica's transcripts cache) through composition and erase wiring; nothing here enumerates messages. POD-6778: normalized panel records change fixture/bootstrap payloads and remove the panel body request; the collection bound and classification are unchanged. POD-6772: per-kind replacement and IndexedDB range wiring change this composition fingerprint; transcript access and its collection bound are unchanged. POD-7086: the facade gains the device's collection reads (markers and stubs) and the assembly hands it the kernel Replica's, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7087: the facade gains the one loader (`loader()`, and `stubRows` among the collection reads) and the assembly builds it beside the kernel Replica and pipes it the Replica's events, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7122: the Replica gains a `load-installed` event (the first download is in memory) that the facade, the loader and the sync progress read, which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7159: the Replica gains its disk layer (disk reads, unload, the record-level disk load the loader batches, the unloaded event the facade reads), which changes this composition fingerprint; the collection bound and classification are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7211: the replica gains the concertmasterEntries collection (a Concertmaster's curated conversation), which changes this composition fingerprint; the collection bound and classification are unchanged. Fingerprint refreshed when dev/mw and upstream main were merged (POD-7578). POD-7745: the replica gains the on-demand memoryFacts kind (person memory), which changes this composition fingerprint; the collection bound and classification are unchanged.",
       "guard": "assembly.test.ts \"chat history database (POD-5801)\" opens one database per user and erases it on sign-out; transcript-log.stored.test.ts drives the wired cache end to end."
     },
     {
@@ -40236,63 +40236,63 @@
       "file": "apps/mobile/src/client/test-replica.ts",
       "holder": "createMobileTestReplica/replica",
       "rule": "helper-consumer",
-      "tokens": "f487cb737fe3f0f393794c600dabde043d225a193c3a2317594e08135d097b72",
+      "tokens": "c79da009f28d2bb49829468c01cd6d4093887755cba0328ae6f34faf3cb6d494",
       "gate": [],
       "origin": [
         "6f11c75cfd59086594ade3cce541105aa89e50bdeacf7b6418f676ea43226c12"
       ],
-      "fingerprint": "313aacc28e468dfd108ed80c510c0cd785a024e77a0f29c33052a3816df19084",
+      "fingerprint": "ba8476f54303e6c7d96ed2bd1bf6725750a8a300bcf7390598cc4b40d3fceab4",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-5801",
       "trigger": "Building a mobile test replica, optionally with a transcript cache.",
       "bound": "Constant work: an optional transcript cache is handed on by reference; no transcript collection is read or iterated at this site.",
-      "reason": "Test-only wiring: the rebase onto upstream (POD-2630) lets a test replica take upstream's per-user transcript cache; the scan follows the transcript-named port through the spread. Predecessor: e7ebff15b4907f4b339b5ccbc4843b9395a701bd1f86da915fd4fbbc4f915237. Fingerprint refreshed when dev/mw and upstream main were merged (POD-7578).",
+      "reason": "Test-only wiring: the rebase onto upstream (POD-2630) lets a test replica take upstream's per-user transcript cache; the scan follows the transcript-named port through the spread. Predecessor: e7ebff15b4907f4b339b5ccbc4843b9395a701bd1f86da915fd4fbbc4f915237. Fingerprint refreshed when dev/mw and upstream main were merged (POD-7578). POD-7745: the replica gains the on-demand memoryFacts kind (person memory), which changes this composition fingerprint; the collection bound and classification are unchanged.",
       "guard": "Exact fingerprint and multiplicity only."
     },
     {
       "file": "packages/client-core/src/demo/demo-replica.ts",
       "holder": "createDemoReplica",
       "rule": "reader-summary",
-      "tokens": "55900e6957f1f50a8203de74491b439477c5e4763c4da80b3ee49397a77e1348",
+      "tokens": "f152ba1b499206a272c821f16a27b69dd770b3e5065ce641567050e18a952d36",
       "gate": [],
       "origin": [
         "6a38dd81c5dae2ff245d1a2187718e0367d4b389f2610fbbf87b1b2efaae894a"
       ],
-      "fingerprint": "327eae41b3ee9b484a1c856166c85a966578e5b9faa4fc4c3c4596e4ab7d4fe6",
+      "fingerprint": "45d6bc7a65f50721fa75376d8424878d31d23c49a5ee9bce0b62743f252780bd",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-5801",
       "trigger": "Opening a signed-in user's replica assembly, building a replica, or mounting one chat.",
       "bound": "Constant work: the per-user chat history store is created once and handed on by reference; no transcript collection is read or iterated at this site.",
-      "reason": "The scan follows transcript-named ports (TranscriptStore, the replica's transcripts cache) through composition and erase wiring; nothing here enumerates messages. POD-6778: normalized panel records change fixture/bootstrap payloads and remove the panel body request; the collection bound and classification are unchanged. POD-6772: per-kind replacement and IndexedDB range wiring change this composition fingerprint; transcript access and its collection bound are unchanged. POD-7086: the facade gains the device's collection reads (markers and stubs) and the assembly hands it the kernel Replica's, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7087: the facade gains the one loader (`loader()`, and `stubRows` among the collection reads) and the assembly builds it beside the kernel Replica and pipes it the Replica's events, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7122: the Replica gains a `load-installed` event (the first download is in memory) that the facade, the loader and the sync progress read, which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7159: the Replica gains its disk layer (disk reads, unload, the record-level disk load the loader batches, the unloaded event the facade reads), which changes this composition fingerprint; the collection bound and classification are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7211: the replica gains the concertmasterEntries collection (a Concertmaster's curated conversation), which changes this composition fingerprint; the collection bound and classification are unchanged. Fingerprint refreshed when dev/mw and upstream main were merged (POD-7578).",
+      "reason": "The scan follows transcript-named ports (TranscriptStore, the replica's transcripts cache) through composition and erase wiring; nothing here enumerates messages. POD-6778: normalized panel records change fixture/bootstrap payloads and remove the panel body request; the collection bound and classification are unchanged. POD-6772: per-kind replacement and IndexedDB range wiring change this composition fingerprint; transcript access and its collection bound are unchanged. POD-7086: the facade gains the device's collection reads (markers and stubs) and the assembly hands it the kernel Replica's, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7087: the facade gains the one loader (`loader()`, and `stubRows` among the collection reads) and the assembly builds it beside the kernel Replica and pipes it the Replica's events, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7122: the Replica gains a `load-installed` event (the first download is in memory) that the facade, the loader and the sync progress read, which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7159: the Replica gains its disk layer (disk reads, unload, the record-level disk load the loader batches, the unloaded event the facade reads), which changes this composition fingerprint; the collection bound and classification are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7211: the replica gains the concertmasterEntries collection (a Concertmaster's curated conversation), which changes this composition fingerprint; the collection bound and classification are unchanged. Fingerprint refreshed when dev/mw and upstream main were merged (POD-7578). POD-7745: the replica gains the on-demand memoryFacts kind (person memory), which changes this composition fingerprint; the collection bound and classification are unchanged.",
       "guard": "assembly.test.ts \"chat history database (POD-5801)\" opens one database per user and erases it on sign-out; transcript-log.stored.test.ts drives the wired cache end to end."
     },
     {
       "file": "apps/web/src/lib/kernelReplica.ts",
       "holder": "openKernelAssembly/assembly",
       "rule": "helper-consumer",
-      "tokens": "17fa907eeb928c3b601ab6f347f6b1170b0eb7923b06ff3a0a5e841cc887b4a2",
+      "tokens": "f9a112f176a90d0a7cb11c3eb3189663e825a4225f3c250249cae1b8e2e5eb7f",
       "gate": [
         "exit:then:5e2a14e1fded6dcf5bd2bbeb0a38680fd681e01937e3beb0794cbfbe6fbfbbad"
       ],
       "origin": [
         "6eaa0385ee25575a2b8641ff25b6cd72ef2fa78aca967cd7f17f5c096194a7f4"
       ],
-      "fingerprint": "4a87fe84c352552f4f04486c1e481545ef7baf6d993293f09bdffb5b9b3a9df9",
+      "fingerprint": "b47d68636b94285ff5c8c0bcf38b123a52a4aed6013cb53e2f62e4f79e90e43d",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-5801",
       "trigger": "Opening a signed-in user's replica assembly, building a replica, or mounting one chat.",
       "bound": "Constant work: the per-user chat history store is created once and handed on by reference; no transcript collection is read or iterated at this site.",
-      "reason": "The scan follows transcript-named ports (TranscriptStore, the replica's transcripts cache) through composition and erase wiring; nothing here enumerates messages. POD-6778: normalized panel records change fixture/bootstrap payloads and remove the panel body request; the collection bound and classification are unchanged. POD-6772: per-kind replacement and IndexedDB range wiring change this composition fingerprint; transcript access and its collection bound are unchanged. POD-6947: the feed sink's access-move listener (onAccessMoved) in the assembly's feed port changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7086: the facade gains the device's collection reads (markers and stubs) and the assembly hands it the kernel Replica's, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7087: the facade gains the one loader (`loader()`, and `stubRows` among the collection reads) and the assembly builds it beside the kernel Replica and pipes it the Replica's events, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7122: the Replica gains a `load-installed` event (the first download is in memory) that the facade, the loader and the sync progress read, which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7165: the Replica's `batchEvents` composes the loader's burst around the facade's (each kind of change told once per burst), which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7159: the Replica gains its disk layer (disk reads, unload, the record-level disk load the loader batches, the unloaded event the facade reads), which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7161: the assembly hands the Replica the browser's memory signals (idle moments and the page going hidden), which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7193: storage open/upgrade diagnostics add constant logging to replica composition; the forwarded transcript port and collection bound are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7211: the replica gains the concertmasterEntries collection (a Concertmaster's curated conversation), which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7480: namespace retention now requires an empty outbox and no unsent drafts, and reclaims only cache data. This changes the composition fingerprint; transcript ports and their collection bounds are unchanged. POD-7560: the Replica gains a retry timer for a marker walk that did not finish and counts marker walks apart, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7542: the assembly forwards the optional recovery diagnostic reason through its feed port. Transcript ports, collection work, origins, count and bound are unchanged. POD-7590: platform connectivity and failed-initialization cleanup change the composition tokens; transcript access, origins, count, bound and classification are unchanged. Merging dev/mw into integrate (POD-7592) combined both sides’ composition changes (POD-7560, POD-7542 and POD-7590 here, the POD-7578 reconcile upstream); transcript access and its collection bound are unchanged. POD-7664: startup phase diagnostics and awaited transcript closure change composition tokens; transcript access, multiplicity and bounds remain unchanged.",
+      "reason": "The scan follows transcript-named ports (TranscriptStore, the replica's transcripts cache) through composition and erase wiring; nothing here enumerates messages. POD-6778: normalized panel records change fixture/bootstrap payloads and remove the panel body request; the collection bound and classification are unchanged. POD-6772: per-kind replacement and IndexedDB range wiring change this composition fingerprint; transcript access and its collection bound are unchanged. POD-6947: the feed sink's access-move listener (onAccessMoved) in the assembly's feed port changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7086: the facade gains the device's collection reads (markers and stubs) and the assembly hands it the kernel Replica's, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7087: the facade gains the one loader (`loader()`, and `stubRows` among the collection reads) and the assembly builds it beside the kernel Replica and pipes it the Replica's events, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7122: the Replica gains a `load-installed` event (the first download is in memory) that the facade, the loader and the sync progress read, which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7165: the Replica's `batchEvents` composes the loader's burst around the facade's (each kind of change told once per burst), which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7159: the Replica gains its disk layer (disk reads, unload, the record-level disk load the loader batches, the unloaded event the facade reads), which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7161: the assembly hands the Replica the browser's memory signals (idle moments and the page going hidden), which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7193: storage open/upgrade diagnostics add constant logging to replica composition; the forwarded transcript port and collection bound are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7211: the replica gains the concertmasterEntries collection (a Concertmaster's curated conversation), which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7480: namespace retention now requires an empty outbox and no unsent drafts, and reclaims only cache data. This changes the composition fingerprint; transcript ports and their collection bounds are unchanged. POD-7560: the Replica gains a retry timer for a marker walk that did not finish and counts marker walks apart, which changes this composition fingerprint; transcript access and its collection bound are unchanged. POD-7542: the assembly forwards the optional recovery diagnostic reason through its feed port. Transcript ports, collection work, origins, count and bound are unchanged. POD-7590: platform connectivity and failed-initialization cleanup change the composition tokens; transcript access, origins, count, bound and classification are unchanged. Merging dev/mw into integrate (POD-7592) combined both sides’ composition changes (POD-7560, POD-7542 and POD-7590 here, the POD-7578 reconcile upstream); transcript access and its collection bound are unchanged. POD-7664: startup phase diagnostics and awaited transcript closure change composition tokens; transcript access, multiplicity and bounds remain unchanged. POD-7745: the replica gains the on-demand memoryFacts kind (person memory), which changes this composition fingerprint; the collection bound and classification are unchanged.",
       "guard": "assembly.test.ts \"chat history database (POD-5801)\" opens one database per user and erases it on sign-out; transcript-log.stored.test.ts drives the wired cache end to end."
     },
     {
       "file": "packages/client-core/src/replica-assembly/assembly.ts",
       "holder": "openReplicaAssembly/facade",
       "rule": "helper-consumer",
-      "tokens": "80c2426d2682a2252b66610655c5d7698b7c95a18e717cfff5f99115c48c6d09",
+      "tokens": "a9e87ca3c2c893b33240ec3ffac253c5f23cd6e4f7b37cbdbc29df47cc3eb994",
       "gate": [
         "exit:then:2add58fa692a9dfe7737492b2446bf6c801473caeea929a8d748c72f5d0a6624",
         "exit:then:99d6c8122697f27293f4373c3ae6b7dddc99d6a1bbe120cb0edfcfddec8ba89a",
@@ -40301,13 +40301,13 @@
       "origin": [
         "a4d15dd05cff7e7b6d651c6208c8ed24cc3d278d5385d9e776ea242048950750"
       ],
-      "fingerprint": "4f2946a5556b43231ee74216a20bbadc64c9262c529b6b702b1d46ba0997022f",
+      "fingerprint": "c17baba746669c3a177fc7a936a45500900603eed317af0cf67622da49670150",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-7193",
       "trigger": "Opening a signed-in user's replica assembly, building a replica, or mounting one chat.",
       "bound": "Constant composition: forwards cache, collection and transcript ports by reference without reading or enumerating transcript rows.",
-      "reason": "The scan follows transcript-named ports (TranscriptStore, the replica's transcripts cache) through composition and erase wiring; nothing here enumerates messages. POD-7193: storage open/upgrade diagnostics add constant logging to replica composition; the forwarded transcript port and collection bound are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7211: the replica gains the concertmasterEntries collection (a Concertmaster's curated conversation), which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7590: platform connectivity and failed-initialization cleanup change the composition tokens; transcript access, origins, count, bound and classification are unchanged.",
+      "reason": "The scan follows transcript-named ports (TranscriptStore, the replica's transcripts cache) through composition and erase wiring; nothing here enumerates messages. POD-7193: storage open/upgrade diagnostics add constant logging to replica composition; the forwarded transcript port and collection bound are unchanged. The credential epic merge with the workspace store (POD-6857) moved its tokens; the classification is unchanged. POD-7211: the replica gains the concertmasterEntries collection (a Concertmaster's curated conversation), which changes this composition fingerprint; the collection bound and classification are unchanged. POD-7590: platform connectivity and failed-initialization cleanup change the composition tokens; transcript access, origins, count, bound and classification are unchanged. POD-7745: the replica gains the on-demand memoryFacts kind (person memory), which changes this composition fingerprint; the collection bound and classification are unchanged.",
       "guard": "assembly.test.ts \"chat history database (POD-5801)\" opens one database per user and erases it on sign-out; transcript-log.stored.test.ts drives the wired cache end to end."
     },
     {
@@ -42759,7 +42759,9 @@
       "rule": "reader-summary",
       "tokens": "673ed384283be90e424852b5901061712a89d33e90e8efd7f586ae508d54db82",
       "gate": [],
-      "origin": ["72dd44bc660db7ea38e17fbe346b98a8e1b68b6b8098ade3b846bc01a7814fd7"],
+      "origin": [
+        "72dd44bc660db7ea38e17fbe346b98a8e1b68b6b8098ade3b846bc01a7814fd7"
+      ],
       "fingerprint": "bd93d69ad09f9f2037f7d465aec7294fd6f348b3056c0e984b15299653c66438",
       "count": 1,
       "classification": "bounded local work",
@@ -42774,8 +42776,12 @@
       "holder": "ConcertmasterRailCell/ConcertmasterRailCell",
       "rule": "reader-summary",
       "tokens": "673ed384283be90e424852b5901061712a89d33e90e8efd7f586ae508d54db82",
-      "gate": ["then:79c5928474f87a04d0e911c458d1af8c047157ff0f44a9123ad863bbd140b987"],
-      "origin": ["72dd44bc660db7ea38e17fbe346b98a8e1b68b6b8098ade3b846bc01a7814fd7"],
+      "gate": [
+        "then:79c5928474f87a04d0e911c458d1af8c047157ff0f44a9123ad863bbd140b987"
+      ],
+      "origin": [
+        "72dd44bc660db7ea38e17fbe346b98a8e1b68b6b8098ade3b846bc01a7814fd7"
+      ],
       "fingerprint": "e0a75556e006815f3802b9e063416a5329c3b1fe25223cddff2edfa48d7a3f41",
       "count": 1,
       "classification": "bounded local work",
