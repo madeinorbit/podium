@@ -3267,6 +3267,7 @@
         "src/modules/quota-history/service.ts",
         "src/modules/reactions/define.ts",
         "src/modules/reactions/depth.ts",
+        "src/modules/reactions/index.ts",
         "src/modules/reactions/schedule.ts",
         "src/modules/reactions/server-reactions.ts",
         "src/modules/read-position/service.ts",

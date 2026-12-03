@@ -271,7 +271,7 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-6864: re-measured on integrate/6253-sync-log 964ad37114 at both
   // sizes: to a session 119 -> 118, its issue holding mail 126 -> 125.
   // Feature policy now reads this workspace's settings rather than a boot snapshot.
-  // DeliveredMessageWatch checks the Concertmaster flag after a session delivery
+  // The former delivery watcher checked the Concertmaster flag after a session delivery
   // commits, even when it is off. That required live read adds one statement and
   // one round trip to each session send; issue-only sends do not deliver a session.
   it('over tRPC, to a running session', async () => {

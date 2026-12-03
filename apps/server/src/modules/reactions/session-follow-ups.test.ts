@@ -72,7 +72,7 @@ async function retryKinds(reaction: Reaction) {
   const kinds = createJobKinds()
   kinds.define({
     ...reaction.jobKind,
-    holdMs: 30,
+    holdMs: 200,
     payload: { safeParse: (value) => reaction.jobKind.payload.safeParse(value ?? payload) },
   })
   return kinds
