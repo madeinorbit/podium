@@ -168,6 +168,21 @@ export const PersonTimeZone = z
 export type PersonTimeZone = z.infer<typeof PersonTimeZone>
 
 /**
+ * A PERSON'S MEMORY (POD-7746, person memory design §7.1, §8.3, D4).
+ *
+ * `enabled`: the one switch that turns memory off for the person. Off, no
+ * memory goes into an agent's prompt and `podium memory write` is refused.
+ * `budgetTokens`: the size of the memory section in the prompt, 300 to 1,500
+ * tokens (about four characters a token); the profile's budget is the same.
+ * Both are changed on the Memory screen.
+ */
+export const MemoryPreferences = z.object({
+  enabled: z.boolean().default(true),
+  budgetTokens: z.number().int().min(300).max(1_500).default(800),
+})
+export type MemoryPreferences = z.infer<typeof MemoryPreferences>
+
+/**
  * A Concertmaster's chat, as its person wants it (POD-7528).
  *
  * `activityLabels`: the murmur at the end of the chat may use short labels the
@@ -254,6 +269,8 @@ export const PersonalPreferences = PerUserSingletonKey.extend({
   concertmaster: ConcertmasterPreferences.default({}),
   /** The person's time zone (POD-7719), as their browser last reported it. */
   timeZone: PersonTimeZone.default(''),
+  /** The person's memory: the on/off switch and the section's budget (POD-7746). */
+  memory: MemoryPreferences.default({}),
 })
 export type PersonalPreferences = z.infer<typeof PersonalPreferences>
 

@@ -109,6 +109,9 @@ const POST_MIGRATION_PERSONAL_KEYS = [
   'concertmaster.activityLabels',
   // POD-7719: the person's time zone, as their browser reported it.
   'timeZone',
+  // POD-7746: the person's memory switch and the memory section's budget.
+  'memory.enabled',
+  'memory.budgetTokens',
 ] as const
 
 /** Lifted by the frozen SQL but since removed from the live shape. A stored row

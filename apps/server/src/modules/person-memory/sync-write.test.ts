@@ -268,13 +268,24 @@ describe('podium memory on the entry point', () => {
     expect(await o.store.personMemory.fact(saved.result!.fact.id)).toBeDefined()
   })
 
+  it("the person's memory switch, set as a preference, refuses an agent's write", async () => {
+    const o = await makeOracle()
+    const sessionId = await agent(o)
+    await o.call.preferences.setPreferences({ memory: { enabled: false } })
+    const refused = await write(o, sessionId, { text: 'Lives in CET.' })
+    expect(refused.outcome).toBe('rejected')
+    expect(refused.refusal?.message).toMatch(/turned memory off/)
+    await o.call.preferences.setPreferences({ memory: { enabled: true } })
+    expect((await write(o, sessionId, { text: 'Lives in CET.' })).outcome).toBe('applied')
+  })
+
   it('with the memory switch off, a write is refused with a clear message (§8.3)', async () => {
     const o = await makeOracle()
     const sessionId = await agent(o)
     const memory = new PersonMemoryService({
       facts: o.store.personMemory,
       sessions: o.store.sessions,
-      memoryOn: async () => false,
+      settingsOf: async () => ({ enabled: false, budgetTokens: null }),
     })
     await expect(
       memory.write({ kind: 'session', sessionId }, { text: 'Lives in CET.' }),

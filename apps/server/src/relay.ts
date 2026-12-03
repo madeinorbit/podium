@@ -5671,6 +5671,11 @@ export class SessionRegistry {
         facts: this.store.personMemory,
         sessions: this.store.sessions,
         now: () => this.now(),
+        // The person's memory switch and budget (POD-7746): personal over instance.
+        settingsOf: async (owner) => {
+          const { memory } = await this.store.settings.getSettingsFor(owner)
+          return { enabled: memory.enabled, budgetTokens: memory.budgetTokens }
+        },
       }),
       desktop,
       issues,

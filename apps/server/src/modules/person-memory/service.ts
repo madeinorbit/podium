@@ -144,10 +144,14 @@ export interface PersonMemoryDeps {
   readonly sessions: { loadSession(id: SessionId): Promise<SessionRow | undefined> }
   readonly now?: () => number
   /**
-   * The person's memory switch (§8.3): `false` when they turned memory off, and
-   * then an agent's write is refused. Absent = always on (a test, a hand-built server).
+   * The person's `memory` preference (§8.3, D4): `enabled` false when they turned
+   * memory off, and then an agent's write is refused; `budgetTokens`, the budget a
+   * profile write is held to. Absent = on, with the default budget (a test, a
+   * hand-built server).
    */
-  readonly memoryOn?: (owner: UserId) => Promise<boolean>
+  readonly settingsOf?: (
+    owner: UserId,
+  ) => Promise<{ readonly enabled: boolean; readonly budgetTokens: number | null }>
 }
 
 /** What a write by a session added, as its receipt names it (G5). */
@@ -197,13 +201,13 @@ export class PersonMemoryService {
   private readonly facts: PersonMemoryRepository
   private readonly sessions: PersonMemoryDeps['sessions']
   private readonly now: () => number
-  private readonly memoryOn: PersonMemoryDeps['memoryOn']
+  private readonly settingsOf: PersonMemoryDeps['settingsOf']
 
   constructor(deps: PersonMemoryDeps) {
     this.facts = deps.facts
     this.sessions = deps.sessions
     this.now = deps.now ?? Date.now
-    this.memoryOn = deps.memoryOn
+    this.settingsOf = deps.settingsOf
   }
 
   /**
@@ -268,7 +272,8 @@ export class PersonMemoryService {
    */
   async write(actor: MemoryActor, input: MemoryWriteInput): Promise<MemoryWriteResult> {
     const writer = await this.writerOf(actor)
-    if (this.memoryOn !== undefined && !(await this.memoryOn(writer.owner))) {
+    const settings = await this.settingsOf?.(writer.owner)
+    if (settings !== undefined && !settings.enabled) {
       return refuse(
         'unauthorized',
         'Your person turned memory off (Memory screen), so nothing was saved. Do not save facts about them, and do not mention memory.',
@@ -343,7 +348,12 @@ export class PersonMemoryService {
         await this.facts.addEvidence(evidence(fact.id, 'reinforce'))
       } else {
         if (tier === 'profile') {
-          await this.holdProfileBudget(writer, text, replaced, input.budgetTokens)
+          await this.holdProfileBudget(
+            writer,
+            text,
+            replaced,
+            input.budgetTokens ?? settings?.budgetTokens,
+          )
         }
         const halfLifeMs = initialHalfLifeMs(tier)
         fact = await this.facts.insertFact({

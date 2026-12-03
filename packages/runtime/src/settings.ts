@@ -17,6 +17,7 @@ import {
   IntegrationSecrets,
   IssueAssistantPolicy,
   MachineIdField,
+  MemoryPreferences,
   NotificationRouting,
   NotificationSecrets,
   PersonTimeZone,
@@ -329,6 +330,8 @@ export const PodiumSettings = z.object({
   concertmaster: ConcertmasterPreferences.default({}),
   /** The person's time zone, as their browser last reported it (POD-7719). */
   timeZone: PersonTimeZone.default(''),
+  /** The person's memory switch and section budget (POD-7746). */
+  memory: MemoryPreferences.default({}),
 })
 export type PodiumSettings = z.infer<typeof PodiumSettings>
 

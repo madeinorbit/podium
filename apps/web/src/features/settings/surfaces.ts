@@ -95,6 +95,10 @@ export const NOT_ON_THIS_SCREEN: Readonly<Record<string, string>> = {
     'No control ships for it. It is imported from config.json’s connect.enabled (settings-config-import.ts) or set by the deployment.',
   timeZone:
     'Recorded by the web client from the browser’s own time zone (POD-7719), so a Concertmaster can name times in it; nobody types it.',
+  'memory.enabled':
+    'Changed on the Memory screen (person memory design §10, POD-7748), beside the facts it switches off.',
+  'memory.budgetTokens':
+    'Changed on the Memory screen (person memory design §10, POD-7748), beside the preview it sizes.',
   'steward.enabled':
     'No control ships for it. The steward is toggled by configuration, and adding a switch is a product decision rather than a classification one.',
 }
