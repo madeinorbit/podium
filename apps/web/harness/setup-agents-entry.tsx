@@ -1,7 +1,8 @@
 /**
  * The "Set up agents" panel (POD-6858) over fixture machines, rendered by the
  * product's shared view model and real panel component. `?state=` picks the
- * scene, `?theme=light|dark` the appearance.
+ * scene, `?theme=light|dark` the appearance. `login-signed-in`, `login-checking`
+ * and `login-failed` show Settings after Cursor's sign-in terminal ended (POD-7814).
  */
 import type { MachineModel } from '@podium/client-graph'
 import { AgentSetupView } from '@podium/client-graph/agent-setup-view'
@@ -149,6 +150,10 @@ class FixtureMachine {
 }
 const fixture = new FixtureMachine()
 const machine = fixture as unknown as MachineModel
+const loginScene = scene.startsWith('login-') ? scene.slice('login-'.length) : undefined
+const embedded = scene === 'embedded' || loginScene !== undefined
+/** Sign-in terminals that ended, with their exit codes. */
+const exits = observable.map<string, number | undefined>()
 
 const defaults = observable.object<Partial<Record<BuiltinHarnessKind, string>>>({})
 const view = new AgentSetupView({
@@ -167,12 +172,33 @@ const view = new AgentSetupView({
         ? [{ id: 'cred_work', label: 'OpenAI API key “work”', hint: 'OpenAI API key' }]
         : [],
   },
-  origin: scene === 'embedded' ? { kind: 'settings' } : { kind: 'menu', onStart: () => {} },
-  ...(scene === 'embedded' ? {} : { focus: 'codex' as const }),
+  origin: embedded ? { kind: 'settings' } : { kind: 'menu', onStart: () => {} },
+  ...(embedded ? {} : { focus: 'codex' as const }),
+  sessions: { ended: (id) => (exits.has(id) ? { exitCode: exits.get(id) } : undefined) },
 })
 if (scene === 'detail') view.openDetail('claude-code')
 if (scene === 'detail-pi') view.openDetail('pi')
 if (scene === 'list') view.toggle('opencode')
+
+// Cursor's sign-in terminal opened from Settings, then its login command ended.
+if (loginScene)
+  void view
+    .itemFor('cursor')
+    ?.signIn.signInWithBrowser()
+    .then(() =>
+      runInAction(() => {
+        if (loginScene === 'signed-in')
+          fixture.inventory = {
+            ...fixture.inventory,
+            agents: fixture.inventory.agents.map((agent) =>
+              agent.kind === 'cursor'
+                ? { ...agent, login: { state: 'in', account: 'person@example.com' } }
+                : agent,
+            ),
+          }
+        exits.set('login', loginScene === 'failed' ? 1 : 0)
+      }),
+    )
 
 // The sign-in page follows a finished install of the focused harness.
 if (scene === 'signin')
@@ -218,7 +244,7 @@ document.documentElement.setAttribute('data-theme', 'podium')
 if (theme === 'dark') document.documentElement.classList.add('dark')
 
 createRoot(document.getElementById('root')!).render(
-  scene === 'embedded' ? (
+  embedded ? (
     <main className="min-h-screen bg-background p-4 text-foreground sm:p-10">
       <div className="settings-page-section mx-auto max-w-4xl">
         <p className="text-xs text-muted-foreground">Settings / Machines</p>
