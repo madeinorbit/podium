@@ -223,7 +223,8 @@ const factOfId = prepared((db, t) =>
 
 /**
  * A person's facts whose text normalizes to one key, in every scope, history
- * included: a duplicate write and `forget "<exact text>"` pick among these few.
+ * included: a duplicate write and `forget "<exact text>"` pick among these few
+ * (the service ranks them), so the read takes them in index order, unsorted.
  */
 const factsOfNormalized = prepared((db, t) =>
   db
@@ -236,7 +237,6 @@ const factsOfNormalized = prepared((db, t) =>
         eq(t.memoryFacts.normalized, param(t.memoryFacts.normalized, 'normalized')),
       ),
     )
-    .orderBy(asc(t.memoryFacts.id))
     .limit(50)
     .prepare(),
 )
