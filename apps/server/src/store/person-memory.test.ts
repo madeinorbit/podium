@@ -7,11 +7,11 @@
 
 import { asSessionId, asUserId, DAY_MS, type SessionId, type UserId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { SessionStore } from '../../store'
-import type { SessionRow } from '../../store/types'
-import { openTestStore } from '../../test-support/open-test-store'
-import { expectConstantStatements, type StatementPin } from '../../test-support/statement-count'
-import { MemoryRefusal, PersonMemoryService } from './service'
+import { MemoryRefusal, PersonMemoryService } from '../modules/person-memory/service'
+import type { SessionStore } from '../store'
+import { openTestStore } from '../test-support/open-test-store'
+import { expectConstantStatements, type StatementPin } from '../test-support/statement-count'
+import type { SessionRow } from './types'
 
 const START = Date.parse('2026-12-01T00:00:00.000Z')
 const ALICE = asUserId('user:alice')
