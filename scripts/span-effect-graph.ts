@@ -1715,6 +1715,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: "a kind's body schema (a zod schema in practice) checking a new command's body. Validation decides and returns; it writes nothing and tells no one.",
   },
+  'apps/server/src/modules/jobs/kinds.ts#JobPayloadSchema.safeParse': {
+    kind: 'contained',
+    why: "a job kind's payload schema (a zod schema in practice) checking the payload a schedule stores (POD-7291). Validation decides and returns; it writes nothing and tells no one.",
+  },
   'apps/server/src/modules/machine-commands/kinds.ts#CommandEndedHandler.CommandEndedHandler': {
     kind: 'opaque',
     why: "a feature's reaction to the end of one of its commands, registered with `onCommandEnded` and run inside the transaction that ended the command, with that transaction's store: a throw rolls it back. That contract makes it part of the unit of work; anything it must announce belongs in that store's post-commit mechanisms. The body is the feature's, analysed where the feature writes it down.",
