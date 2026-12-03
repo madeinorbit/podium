@@ -24,6 +24,7 @@ import { is } from 'drizzle-orm'
 import { getTableConfig, PgTable } from 'drizzle-orm/pg-core'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as syncPgSchema from '../../../../packages/sync/src/adapters/pg/schema'
+import { INSTALL_TABLES } from '../store/workspace-manifest'
 import { captureLogs } from '../test-support/capture-logs'
 import { retainedSnapshotPaths } from './backup'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
@@ -393,6 +394,9 @@ describe('POD-7024 — the workspace keys migration', () => {
     let workspaceTables = 0
     for (const [name, table] of tables) {
       if (name.startsWith('identity_')) continue
+      // An install table may name a workspace without being keyed by one: the jobs table's
+      // due scan crosses every workspace (POD-7291), so its indexes lead with the lane.
+      if ((INSTALL_TABLES as ReadonlySet<string>).has(name)) continue
       const config = getTableConfig(table)
       const workspace = config.columns.find((column) => column.name === 'workspace_id')
       if (workspace === undefined) continue
