@@ -191,6 +191,8 @@ const report = async (f: Fixture, kind: MachineReportKindName, body: unknown) =>
 }
 
 const at = (second: number) => `2026-07-18T12:00:${String(second).padStart(2, '0')}.000Z`
+/** A time after every session's creation: a last-active report moves only forward. */
+const LATER = (second: number) => `2999-01-01T00:00:${String(second).padStart(2, '0')}.000Z`
 const idle: AgentRuntimeState = {
   phase: 'idle',
   since: at(10),
@@ -279,9 +281,9 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
     const counts = await expectConstantStatements(
       pin(
         'sessionLastActive',
-        async (f) => await report(f, 'sessionLastActive', { sessionId: f.ids[0], at: at(40) }),
+        async (f) => await report(f, 'sessionLastActive', { sessionId: f.ids[0], at: LATER(40) }),
         async (f) => {
-          expect((await f.store.sessions.getSession(f.ids[0]!))?.lastActiveAt).toBe(at(40))
+          expect((await f.store.sessions.getSession(f.ids[0]!))?.lastActiveAt).toBe(LATER(40))
         },
       ),
       LAST_ACTIVE_STATEMENTS,
@@ -295,14 +297,14 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
       {
         ...pin(
           'stale sessionLastActive',
-          async (f) => await report(f, 'sessionLastActive', { sessionId: f.ids[0], at: at(1) }),
+          async (f) => await report(f, 'sessionLastActive', { sessionId: f.ids[0], at: LATER(1) }),
           async (f) => {
-            expect((await f.store.sessions.getSession(f.ids[0]!))?.lastActiveAt).toBe(at(40))
+            expect((await f.store.sessions.getSession(f.ids[0]!))?.lastActiveAt).toBe(LATER(40))
           },
         ),
         setup: async (size) => {
           const f = await fixture(size)
-          await report(f, 'sessionLastActive', { sessionId: f.ids[0], at: at(40) })
+          await report(f, 'sessionLastActive', { sessionId: f.ids[0], at: LATER(40) })
           return f
         },
       },
@@ -417,7 +419,9 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
       // POD-7682: the frame is a turn event, not a state event: it stores the event, its
       // checkpoint, the session's recency and the board projection, with no state reduction,
       // reactions or session reads around them: 29 -> 9.
-      9,
+      // POD-7678: the server stamps no time on a runtime event, so the session row is not written:
+      // 9 -> 8.
+      8,
     )
     expectGrantReads(counts, 0)
   })
@@ -532,7 +536,8 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
           })
         },
       ),
-      3,
+      // The row's write and its capture drain, in one commit. Measured on vega3.
+      2,
     )
     expectGrantReads(counts, 0)
   })
@@ -778,7 +783,9 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 35 -> 34.
       // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets (two commits): 34 -> 32.
       // POD-7843: the mail re-check after a session change is a local refresh now, outside the counted operation: 32 -> 30.
-      30,
+      // POD-7678: a runtime event writes no session row (the daemon reports the last-active time):
+      // 30 -> 29.
+      29,
     )
     expectGrantReads(counts, 0)
   })

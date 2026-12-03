@@ -162,6 +162,9 @@ describe('the held list on the store', () => {
     const held = await bound(f, '/r/held')
     const lost = await bound(f, '/r/lost')
     const parked = await bound(f, '/r/parked')
+    // Taken while it runs: an exited session is not resident (POD-7678: no unwritten activity
+    // keeps it in memory).
+    const parkedEntry = running(f, parked)
     await f.reg.gateway.routeDaemonFrame(f.machine, {
       type: 'agentExit',
       sessionId: parked,
@@ -170,7 +173,7 @@ describe('the held list on the store', () => {
     f.reg.gateway.detachDaemon(f.machine)
 
     const first = await connect(f)
-    await answer(f, first.requestId, [running(f, held), running(f, parked)])
+    await answer(f, first.requestId, [running(f, held), parkedEntry])
     const sessions = f.reg.modules.sessions
     expect(sessions.sessions.get(held)?.status).toBe('live')
     // b. A wrongly exited row the daemon runs is live again.
@@ -187,7 +190,7 @@ describe('the held list on the store', () => {
     ])
     f.reg.gateway.detachDaemon(f.machine)
     const second = await connect(f)
-    await answer(f, second.requestId, [running(f, held), running(f, parked)])
+    await answer(f, second.requestId, [running(f, held), parkedEntry])
     expect(
       JSON.stringify([...(await f.store.sessions.getSessions([held, lost, parked])).values()]),
     ).toBe(stored)

@@ -789,7 +789,7 @@ describe('durable runtime observation gate', () => {
     await store.close()
   })
 
-  it('owns recency/board from contract bind and enforces restart, segment, epoch, and terminal fences', async () => {
+  it('owns the board from contract bind, moves no recency, and enforces restart, segment, epoch, and terminal fences', async () => {
     const store = await openTestStore(':memory:')
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const sessionId = await bindContract(registry, store)
@@ -837,7 +837,8 @@ describe('durable runtime observation gate', () => {
       },
     )
     await event1Completion
-    expect((await registry.modules.sessions.sessionById(sessionId))?.lastActiveAt).toBe(firstAt)
+    // A runtime event moves no recency (POD-7678): the daemon's sessionLastActive report does.
+    expect((await registry.modules.sessions.sessionById(sessionId))?.lastActiveAt).toBe(legacyAt)
     expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(2)
     expect(await store.events.runtimeEventCheckpoint(sessionId)).toMatchObject({
       observerGeneration: 1,
@@ -892,7 +893,7 @@ describe('durable runtime observation gate', () => {
       },
     )
     await event2Completion
-    expect((await restarted.modules.sessions.sessionById(sessionId))?.lastActiveAt).toBe(secondAt)
+    expect((await restarted.modules.sessions.sessionById(sessionId))?.lastActiveAt).toBe(legacyAt)
     expect(restartedBoard).toEqual([])
 
     const fineSeen: string[] = []
@@ -1266,7 +1267,10 @@ describe('durable runtime observation gate', () => {
     expect(await store.events.runtimeEventProjectionCursor('runtime.board.v1')).toBeGreaterThan(
       baselineCursor,
     )
-    expect((await restarted.modules.sessions.sessionById(sessionId))?.lastActiveAt).toBe(at)
+    // The events moved no recency (POD-7678): the time is the session's own from before them.
+    expect((await restarted.modules.sessions.sessionById(sessionId))?.lastActiveAt).toBe(
+      initial?.lastActiveAt,
+    )
 
     await restarted.dispose()
     await store.close()
