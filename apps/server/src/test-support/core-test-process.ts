@@ -6,7 +6,6 @@ import { asMachineId, asSessionId, asUserId, type SessionId } from '@podium/mode
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { z } from 'zod'
 import { backgroundWorkerCommand } from '../background-worker'
-import type { FeedServing } from '../gateway/feed-serving'
 import { jobKinds } from '../modules/jobs/kinds'
 import { scheduleJob } from '../modules/jobs/schedule'
 import {
@@ -126,7 +125,7 @@ process.on('message', (command: CoreTestCommand) => {
   }
   if (command.type === 'feedTail') {
     // The serving edge behind the port: the log tail is its own (POD-7288).
-    const serving = server.registry.syncDelta.serving as unknown as FeedServing
+    const serving = server.registry.feedServing
     const tail = serving.logTail()
     process.send?.({
       type: 'feedTailState',
@@ -296,6 +295,25 @@ process.on('message', (command: CoreTestCommand) => {
     })()
   }
 })
+// Trim the change log below a seq (POD-7766: a cursor older than the kept log).
+process.on('message', (command: CoreTestCommand) => {
+  if (command.type !== 'pruneLog') return
+  void (async () => {
+    let deleted = 0
+    for (;;) {
+      const batch = await store.sync.pruneChangeBatch({ thresholdSeq: command.thresholdSeq }, 500)
+      deleted += batch
+      if (batch < 500) break
+    }
+    return deleted
+  })().then(
+    (deleted) =>
+      process.send?.({ type: 'pruneLogDone', id: command.id, deleted } satisfies CoreTestReply),
+    () =>
+      process.send?.({ type: 'pruneLogDone', id: command.id, deleted: -1 } satisfies CoreTestReply),
+  )
+})
+
 process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'sessionRow') return
   const run = async (): Promise<unknown> => {
@@ -344,6 +362,7 @@ process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'member') return
   const run = async (): Promise<unknown> => {
     if (command.op === 'rechecks') return server.registry.memberAccess.rechecks
+    if (command.op === 'visibilityRechecks') return server.registry.memberAccess.visibilityRechecks
     if (command.op === 'connections') {
       return [...server.registry.clientGateway.registry.values()]
         .filter((conn) => conn.principal.user === command.memberId)

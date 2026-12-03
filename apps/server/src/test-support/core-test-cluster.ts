@@ -7,7 +7,9 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { asMachineId, type MachineId } from '@podium/model'
 import {
+  CAP_METADATA_DELTA,
   CAP_SYNC_HTTP_V1,
+  CLIENT_WIRE_VERSION,
   createHandshakeDialer,
   type DialerDeps,
   MachineChallenge,
@@ -77,6 +79,8 @@ export type CoreMemberOp =
   | { op: 'remove'; memberId: string }
   | { op: 'connections'; memberId: string }
   | { op: 'rechecks' }
+  /** POD-7766: how many visibility re-checks the member follower ran (signal or poll heal). */
+  | { op: 'visibilityRechecks' }
 
 /** One Core's socket of a member, as `member({ op: 'connections' })` reports it. */
 export interface CoreMemberConnection {
@@ -145,6 +149,12 @@ export type CoreTestCommand =
   | ({ type: 'sessionRow'; id: number } & CoreSessionRowOp)
   | ({ type: 'member'; id: number } & CoreMemberOp)
   | ({ type: 'job'; id: number } & CoreJobOp)
+  /** A Sync process's executed statements (POD-7766), keyed by their SQL; `reset` starts over. */
+  | { type: 'syncStatements'; id: number; reset: boolean }
+  /** A write through a Sync process's own store connection, which must fail (POD-7766). */
+  | { type: 'syncWrite'; id: number }
+  /** Delete the change log at and below `thresholdSeq` on a writing process (POD-7766). */
+  | { type: 'pruneLog'; id: number; thresholdSeq: number }
 export type CoreTestReply =
   | { type: 'ready'; port: number; workspaceId: string; cookie?: string }
   | { type: 'wakeUpsDropped'; id: number; count: number }
@@ -158,6 +168,9 @@ export type CoreTestReply =
   | { type: 'sessionRowDone'; id: number; value?: unknown; error?: string }
   | { type: 'memberDone'; id: number; value?: unknown; error?: string }
   | { type: 'jobDone'; id: number; value?: unknown; error?: string }
+  | { type: 'syncStatementsDone'; id: number; value: string[] }
+  | { type: 'syncWriteDone'; id: number; error?: string }
+  | { type: 'pruneLogDone'; id: number; deleted: number }
 
 /** A Core's log tail of its workspace (POD-7288), as `feedTail` reports it. */
 export interface CoreFeedTailState {
@@ -190,6 +203,8 @@ export interface CoreTestRoute {
   readonly pid: number
   readonly httpUrl: string
   readonly clientSocketUrl: string
+  /** The Sync process's saved-data socket (POD-7766); a 404 on every other process. */
+  readonly feedSocketUrl: string
   readonly daemonSocketUrl: string
   /** The workspace the Core loaded; every request and socket names it, as the hosted router does. */
   readonly workspaceId: string
@@ -318,7 +333,13 @@ function spawnCore(
     [
       '--no-env-file',
       '--conditions=@podium/source',
-      fileURLToPath(new URL('./core-test-process.ts', import.meta.url)),
+      // The Sync process is a program of its own (POD-7766).
+      fileURLToPath(
+        new URL(
+          roles === 'sync' ? './core-test-sync-process.ts' : './core-test-process.ts',
+          import.meta.url,
+        ),
+      ),
     ],
     {
       env: {
@@ -396,6 +417,7 @@ function spawnCore(
       pid: child.pid,
       httpUrl: `http://${address}`,
       clientSocketUrl: `ws://${address}/client?cap=${CAP_SYNC_HTTP_V1}`,
+      feedSocketUrl: `ws://${address}/feed?cap=${CAP_SYNC_HTTP_V1}`,
       daemonSocketUrl: `ws://${address}/daemon`,
       workspaceId,
       clientHeaders: { ...routedHeaders(workspaceId), cookie: signIn.cookie },
@@ -407,6 +429,7 @@ function spawnCore(
   return {
     ready,
     isRunning,
+    output: () => output,
     route: () => (isRunning() ? route : undefined),
     async kill() {
       requestExit('SIGKILL')
@@ -433,6 +456,42 @@ function spawnCore(
       )
       child.send({ type: 'setWakeUpsDropped', id, dropped } satisfies CoreTestCommand)
       return (await reply).count
+    },
+    async syncStatements(reset: boolean): Promise<string[]> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'syncStatementsDone' }> =>
+          reply.type === 'syncStatementsDone' && reply.id === id,
+        () => describe('reading the Sync process statements'),
+        5000,
+      )
+      child.send({ type: 'syncStatements', id, reset } satisfies CoreTestCommand)
+      return (await reply).value
+    },
+    async pruneLog(thresholdSeq: number): Promise<number> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'pruneLogDone' }> =>
+          reply.type === 'pruneLogDone' && reply.id === id,
+        () => describe('pruning the change log'),
+        10_000,
+      )
+      child.send({ type: 'pruneLog', id, thresholdSeq } satisfies CoreTestCommand)
+      return (await reply).deleted
+    },
+    async syncWrite(): Promise<string | undefined> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'syncWriteDone' }> =>
+          reply.type === 'syncWriteDone' && reply.id === id,
+        () => describe('writing through the Sync process store'),
+        5000,
+      )
+      child.send({ type: 'syncWrite', id } satisfies CoreTestCommand)
+      return (await reply).error
     },
     async feedTail(): Promise<CoreFeedTailState> {
       const id = ++requestId
@@ -791,6 +850,42 @@ export async function startCoreTestCluster(
       if (!core?.route()) throw new Error(`Core process ${index} is not running`)
       return await core.setWakeUpsDropped(dropped)
     },
+    /**
+     * The statements Sync process `index` executed since the last reset, by SQL (POD-7766).
+     * `reset` starts a new window.
+     */
+    async syncStatements(index: number, reset = false): Promise<string[]> {
+      return await coreAt(index).syncStatements(reset)
+    },
+    /** The last output of process `index` (its log), for a failure message. */
+    output(index: number): string {
+      return cores.get(index)?.output() ?? ''
+    },
+    /** Delete the change log at and below `thresholdSeq` through writing process `index`. */
+    async pruneLog(index: number, thresholdSeq: number): Promise<number> {
+      return await coreAt(index).pruneLog(thresholdSeq)
+    },
+    /** A write through Sync process `index`'s own store connection; the error it failed with. */
+    async syncWrite(index: number): Promise<string | undefined> {
+      return await coreAt(index).syncWrite()
+    },
+    /** Sync process `index`'s `/version`: its role, sockets and compositions (POD-7766). */
+    async syncStatus(index: number): Promise<{
+      role: string
+      sockets: number
+      compositions: number
+      started: string[]
+      tails: Record<string, { position: number | null; reads: number }>
+    }> {
+      const response = await fetch(`${route(index).httpUrl}/version`)
+      return (await response.json()) as {
+        role: string
+        sockets: number
+        compositions: number
+        started: string[]
+        tails: Record<string, { position: number | null; reads: number }>
+      }
+    },
     /** Process `index`'s log tail of its workspace and its wake-up subscriptions (POD-7288). */
     async feedTail(index: number): Promise<CoreFeedTailState> {
       checkIndex(index)
@@ -849,6 +944,12 @@ export async function startCoreTestCluster(
       const core = cores.get(index)
       if (!core?.route()) throw new Error(`Core process ${index} is not running`)
       return (await core.member({ op: 'rechecks' })) as number
+    },
+    async visibilityRechecks(index: number): Promise<number> {
+      checkIndex(index)
+      const core = cores.get(index)
+      if (!core?.route()) throw new Error(`Core process ${index} is not running`)
+      return (await core.member({ op: 'visibilityRechecks' })) as number
     },
     /** Write or read a session row inside process `index` (POD-7684). */
     async sessionRow(index: number, op: CoreSessionRowOp): Promise<unknown> {
@@ -916,5 +1017,119 @@ export async function startCoreTestCluster(
       return await core.watchWakeUps()
     },
     close,
+  }
+}
+
+/** What a test client of `/feed` or `/client` received (POD-7766, design 14). */
+export interface FeedTestClient {
+  readonly socket: WebSocket
+  /** Every frame received, parsed, in order. */
+  readonly frames: readonly { type: string; [key: string]: unknown }[]
+  /** The highest log number a `feedDelta` or `feedResume` brought; 0 before any. */
+  seq(): number
+  /** Every change received in `feedDelta` frames, with the frame's `seq`. */
+  changes(): { seq: number; entity: string; id?: unknown; [key: string]: unknown }[]
+  /** Resolve once a frame of `type` arrived (or `match` holds for one). */
+  frame(type: string, timeoutMs?: number): Promise<{ type: string; [key: string]: unknown }>
+  /** Resolve once this socket has received log number `seq` (replaces in-process flushing). */
+  reached(seq: number, timeoutMs?: number): Promise<void>
+  /** The close code and reason, once the socket closed. */
+  closedWith(): { code: number; reason: string } | undefined
+  /** Resolve with the close code once the server ends the socket. */
+  closed(timeoutMs?: number): Promise<{ code: number; at: number }>
+  close(): Promise<void>
+}
+
+/**
+ * Open a client app's saved-data socket (`/feed` on a Sync process) or request socket
+ * (`/client`), and say hello as a client app does, with an optional cursor.
+ */
+export async function openFeedClient(
+  url: string,
+  headers: Readonly<Record<string, string>>,
+  options: {
+    cursor?: { feedId: string; epoch: string; seq: number }
+    wireVersion?: number
+    /** More capabilities to say hello with, such as `topics.v1` on `/client`. */
+    caps?: readonly string[]
+  } = {},
+): Promise<FeedTestClient> {
+  const socket = new WebSocket(url, { headers: { ...headers } })
+  const frames: { type: string; [key: string]: unknown }[] = []
+  const waiters = new Set<() => void>()
+  let closedWith: { code: number; at: number; reason: string } | undefined
+  socket.on('message', (raw) => {
+    frames.push(JSON.parse(raw.toString()) as { type: string })
+    for (const wake of [...waiters]) wake()
+  })
+  socket.on('close', (code, reason) => {
+    closedWith = { code, at: Date.now(), reason: reason.toString() }
+    for (const wake of [...waiters]) wake()
+  })
+  socket.on('error', () => {})
+  await once(socket, 'open', { signal: AbortSignal.timeout(10_000) })
+  socket.send(
+    JSON.stringify({
+      type: 'hello',
+      clientId: '',
+      viewport: { cols: 80, rows: 24, dpr: 1 },
+      caps: [CAP_SYNC_HTTP_V1, CAP_METADATA_DELTA, ...(options.caps ?? [])],
+      wireVersion: options.wireVersion ?? CLIENT_WIRE_VERSION,
+      ...(options.cursor ? { feedCursor: options.cursor } : {}),
+    }),
+  )
+  const seq = (): number =>
+    frames.reduce((top, frame) => {
+      if (frame.type === 'feedDelta' || frame.type === 'feedResume') {
+        return Math.max(top, Number(frame.seq))
+      }
+      return top
+    }, 0)
+  const until = (done: () => boolean, what: string, timeoutMs: number): Promise<void> =>
+    new Promise((resolve, reject) => {
+      if (done()) return resolve()
+      const timer = setTimeout(() => {
+        waiters.delete(wake)
+        reject(new Error(`timed out after ${timeoutMs} ms waiting for ${what}`))
+      }, timeoutMs)
+      const wake = () => {
+        if (!done()) return
+        clearTimeout(timer)
+        waiters.delete(wake)
+        resolve()
+      }
+      waiters.add(wake)
+    })
+  return {
+    socket,
+    frames,
+    seq,
+    changes: () =>
+      frames
+        .filter((frame) => frame.type === 'feedDelta')
+        .flatMap((frame) =>
+          (frame.changes as { entity: string }[]).map((change) => ({
+            ...change,
+            seq: Number(frame.seq),
+          })),
+        ),
+    async frame(type, timeoutMs = 10_000) {
+      await until(() => frames.some((frame) => frame.type === type), `a ${type} frame`, timeoutMs)
+      return frames.find((frame) => frame.type === type) as { type: string }
+    },
+    closedWith: () =>
+      closedWith === undefined ? undefined : { code: closedWith.code, reason: closedWith.reason },
+    reached: (target, timeoutMs = 10_000) =>
+      until(() => seq() >= target, `log number ${target} (at ${seq()})`, timeoutMs),
+    async closed(timeoutMs = 10_000) {
+      await until(() => closedWith !== undefined, 'the socket to close', timeoutMs)
+      return closedWith as { code: number; at: number }
+    },
+    async close() {
+      if (socket.readyState === WebSocket.CLOSED) return
+      const closed = once(socket, 'close')
+      socket.close()
+      await closed
+    },
   }
 }

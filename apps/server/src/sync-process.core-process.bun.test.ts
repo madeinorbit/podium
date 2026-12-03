@@ -1,0 +1,647 @@
+/**
+ * The Sync process across real server processes (POD-7766; POD-6954 design 3). One database
+ * (Postgres, or one SQLite file whose other writers are second writers and whose Sync process
+ * opens it read only); process 0 serves `api,machine` and signs the fixture's browser in, and a
+ * process with the role `sync` alone serves `/feed`. A test client opens `/feed` there, and
+ * `/client` on the writing process where the test compares the two.
+ */
+import { expect, test } from 'bun:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { asMutationId, mintDeviceId } from '@podium/model'
+import { CAP_TOPICS_V1, SYNC_ACCESS_MOVED_HEADER, topicKey } from '@podium/protocol'
+import { CAP_MACHINE_REPORTS_V1, type DaemonMessage } from '@podium/protocol/daemon'
+import WebSocket from 'ws'
+import {
+  type FeedTestClient,
+  openFeedClient,
+  startCoreTestCluster,
+} from './test-support/core-test-cluster'
+import { fixtureInventory } from './test-support/daemon-inventory'
+import { WORKSPACE_ID_HEADER } from './workspace-edge'
+
+type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
+
+const ENGINES = [['pg'], ['sqlite']] as const
+
+async function until<T>(
+  what: string,
+  done: () => T | undefined | false | Promise<T | undefined | false>,
+  timeoutMs = 15_000,
+  explain?: () => string,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const value = await done()
+    if (value !== undefined && value !== false) return value
+    if (Date.now() > deadline) {
+      throw new Error(`timed out after ${timeoutMs} ms: ${what}${explain ? `\n${explain()}` : ''}`)
+    }
+    await delay(20)
+  }
+}
+
+/** A statement that writes: what the Sync process must never execute. */
+const WRITES = /^\s*(insert|update|delete|upsert|replace)\b/i
+
+const writesOf = (statements: readonly string[]) => statements.filter((sql) => WRITES.test(sql))
+
+/** The fixture browser's `/feed` socket on Sync process `index`. */
+const openFeed = async (
+  cluster: Cluster,
+  index: number,
+  options: Parameters<typeof openFeedClient>[2] = {},
+  headers = cluster.route(index).clientHeaders,
+): Promise<FeedTestClient> => {
+  try {
+    return await openFeedClient(cluster.route(index).feedSocketUrl, headers, options)
+  } catch (error) {
+    throw new Error(`${String(error)}\n--- process ${index} ---\n${cluster.output(index)}`)
+  }
+}
+
+/** A session row the fixture's administrator owns, written through process `via`. */
+const writeSession = async (cluster: Cluster, via: number, machineId: string): Promise<string> => {
+  const sessionId = `sess-sync-${mintDeviceId('sp_')}`
+  await cluster.sessionRow(via, { op: 'seed', row: { sessionId, machineId, status: 'live' } })
+  return sessionId
+}
+
+/** The frames a client received, in short, for a failure message. */
+const framesOf = (client: FeedTestClient): string =>
+  client.frames
+    .map((frame) => {
+      const { type, seq, reason, key, cause, access } = frame as Record<string, unknown>
+      const changes = Array.isArray(frame.changes) ? frame.changes.length : undefined
+      return JSON.stringify({ type, seq, reason, key, cause, access, changes })
+    })
+    .concat(client.closedWith() ? [`closed ${JSON.stringify(client.closedWith())}`] : [])
+    .join('\n')
+
+const sessionIdsOf = (client: FeedTestClient) =>
+  client
+    .changes()
+    .filter((change) => change.entity === 'session')
+    .map((change) => String(change.entityId))
+
+const percentile = (sorted: readonly number[], p: number): number =>
+  sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))] ?? Number.NaN
+
+test.each(
+  ENGINES,
+)('a sync process serves /feed, /health and /version only, builds nothing that writes, and cannot write (%s)', async (engine) => {
+  const cluster = await startCoreTestCluster(engine, { roles: { 0: 'api,machine', 1: 'sync' } })
+  try {
+    const sync = cluster.route(1)
+    const machine = cluster.route(0)
+    expect((await fetch(`${sync.httpUrl}/health`)).status).toBe(200)
+    for (const path of ['/client', '/daemon', '/machine', '/trpc/auth.status', '/sync/delta']) {
+      expect((await fetch(`${sync.httpUrl}${path}`)).status, path).toBe(404)
+    }
+    // A machine process refuses the Sync process's path.
+    expect((await fetch(`${machine.httpUrl}/feed`)).status).toBe(404)
+    const status = await cluster.syncStatus(1)
+    expect(status.role).toBe('sync')
+    expect(status.started.sort()).toEqual(['sync.feed', 'sync.store'])
+    expect(status.compositions).toBe(0)
+    const refused = await cluster.syncWrite(1)
+    expect(refused).toMatch(/read-?only|readonly/i)
+  } finally {
+    await cluster.close()
+  }
+}, 120_000)
+
+test.each(
+  ENGINES,
+)('a change written by the api process reaches /feed on the sync process, and the sync process writes nothing (%s)', async (engine) => {
+  const cluster = await startCoreTestCluster(engine, { roles: { 0: 'api,machine', 1: 'sync' } })
+  try {
+    const daemon = await cluster.enrollDaemon(0)
+    // The first socket of a workspace composes it; ACCEPTANCE 7 is the cost of a hello on a
+    // composed workspace, the case `/client`'s count (3 to 4, POD-7288) measured.
+    const feed = await openFeed(cluster, 1)
+    await feed.frame('feedResume')
+    await feed.frame('welcome')
+    // ACCEPTANCE 6: composing the workspace and the first connect wrote nothing.
+    expect(writesOf(await cluster.syncStatements(1, true))).toEqual([])
+    const second = await openFeed(cluster, 1)
+    await second.frame('feedResume')
+    await second.frame('welcome')
+    const helloStatements = await cluster.syncStatements(1, true)
+    console.log(
+      `[POD-7766] /feed upgrade + hello statements (${engine}): ${helloStatements.length}\n  ${helloStatements.join('\n  ')}`,
+    )
+    expect(writesOf(helloStatements)).toEqual([])
+    await second.close()
+    expect((await cluster.syncStatus(1)).compositions).toBe(1)
+
+    // ACCEPTANCE 10 and 13: commit-to-frame, beside the writing process's own /client.
+    const client = await openFeedClient(
+      cluster.route(0).clientSocketUrl,
+      cluster.route(0).clientHeaders,
+    )
+    await client.frame('feedResume')
+    const changes = 200
+    const viaFeed: number[] = []
+    const viaClient: number[] = []
+    for (let i = 0; i < changes; i++) {
+      const before = feed.changes().length
+      const beforeClient = client.changes().length
+      const committed = performance.now()
+      await writeSession(cluster, 0, daemon.machineId)
+      const written = performance.now()
+      await until('the change on /feed', () => feed.changes().length > before, 10_000)
+      viaFeed.push(performance.now() - committed)
+      await until('the change on /client', () => client.changes().length > beforeClient, 10_000)
+      viaClient.push(performance.now() - committed)
+      if (i === 0) console.log(`[POD-7766] write round trip ${Math.round(written - committed)} ms`)
+    }
+    const sortedFeed = [...viaFeed].sort((a, b) => a - b)
+    const sortedClient = [...viaClient].sort((a, b) => a - b)
+    console.log(
+      `[POD-7766] commit to frame over ${changes} changes (${engine}), write call included: ` +
+        `/feed on the sync process p50 ${percentile(sortedFeed, 50).toFixed(1)} p95 ${percentile(sortedFeed, 95).toFixed(1)} p99 ${percentile(sortedFeed, 99).toFixed(1)} ms; ` +
+        `/client on the writer p50 ${percentile(sortedClient, 50).toFixed(1)} p95 ${percentile(sortedClient, 95).toFixed(1)} p99 ${percentile(sortedClient, 99).toFixed(1)} ms`,
+    )
+    expect(new Set(sessionIdsOf(feed)).size).toBe(changes)
+    // Design 10's measurement: how many of these ordinary commits were access moves.
+    const deltas = feed.frames.filter((frame) => frame.type === 'feedDelta')
+    console.log(
+      `[POD-7766] access:true deltas (${engine}): ${deltas.filter((frame) => frame.access === true).length} of ${deltas.length}; rescopes ${feed.frames.filter((frame) => frame.type === 'feedRescope').length}`,
+    )
+
+    // ACCEPTANCE 12: a machine report on the machine process reaches /feed.
+    const socket = await cluster.connectDaemon(0, daemon, [CAP_MACHINE_REPORTS_V1])
+    const beforeReport = feed.changes().length
+    socket.send(
+      JSON.stringify({
+        type: 'inventoryReport',
+        machineId: daemon.machineId,
+        inventory: fixtureInventory(),
+      } as DaemonMessage),
+    )
+    await until('the report on /feed', () => feed.changes().length > beforeReport)
+    socket.terminate()
+
+    await client.close()
+    await feed.close()
+    await until(
+      'the composition is dropped',
+      async () => (await cluster.syncStatus(1)).compositions === 0,
+    )
+    // ACCEPTANCE 6: over connects and deliveries, no statement that writes.
+    expect(writesOf(await cluster.syncStatements(1))).toEqual([])
+  } finally {
+    await cluster.close()
+  }
+}, 300_000)
+
+test.each(
+  ENGINES,
+)('a change written by a worker-only process reaches /feed on the sync process (%s)', async (engine) => {
+  const cluster = await startCoreTestCluster(engine, {
+    postgresProcesses: 3,
+    sqliteProcesses: 3,
+    roles: { 0: 'api,machine', 1: 'worker', 2: 'sync' },
+    jobPollMs: 200,
+  })
+  try {
+    const daemon = await cluster.enrollDaemon(0)
+    const feed = await openFeed(cluster, 2)
+    await feed.frame('feedResume')
+    const sessionId = `sess-job-${mintDeviceId('jb_')}`
+    await cluster.scheduleTestJob(0, {
+      key: 'sync-feed',
+      payload: { session: { sessionId, machineId: daemon.machineId } },
+    })
+    await until('the job write on /feed', () => sessionIdsOf(feed).includes(sessionId))
+    await feed.close()
+  } finally {
+    await cluster.close()
+  }
+}, 180_000)
+
+test.each(
+  ENGINES,
+)('a killed sync process comes back and both sockets resume with every change once, in order (%s)', async (engine) => {
+  const cluster = await startCoreTestCluster(engine, { roles: { 0: 'api,machine', 1: 'sync' } })
+  try {
+    const daemon = await cluster.enrollDaemon(0)
+    const clients = [await openFeed(cluster, 1), await openFeed(cluster, 1)]
+    const resumes = await Promise.all(
+      clients.map(async (client) => await client.frame('feedResume')),
+    )
+    const written: string[] = [await writeSession(cluster, 0, daemon.machineId)]
+    for (const client of clients) {
+      await until('the first change', () => sessionIdsOf(client).includes(written[0] as string))
+    }
+    await cluster.kill(1)
+    for (let i = 0; i < 50; i++) written.push(await writeSession(cluster, 0, daemon.machineId))
+    await cluster.start(1)
+    const again = await Promise.all(
+      clients.map(async (client, i) => {
+        const resume = resumes[i] as { feedId: string; epoch: string }
+        return await openFeed(cluster, 1, {
+          cursor: { feedId: resume.feedId, epoch: resume.epoch, seq: client.seq() },
+        })
+      }),
+    )
+    // A resumed socket is framed from the later of its cursor and the log tail's position: the
+    // first socket on the restarted process starts the tail at its cursor and is handed the
+    // outage on the socket; a socket admitted after the tail has passed is framed from the tail,
+    // and heals the range below over `/sync/delta`, as a client app does after `feedResume`.
+    for (const client of again) await client.frame('feedResume')
+    const live = await writeSession(cluster, 0, daemon.machineId)
+    written.push(live)
+    for (const [i, client] of again.entries()) {
+      await until(
+        'the change written after the restart',
+        () => sessionIdsOf(client).includes(live),
+        15_000,
+        () => `${framesOf(client)}\n--- process 1 ---\n${cluster.output(1)}`,
+      )
+      const cursor = (clients[i] as FeedTestClient).seq()
+      const resume = resumes[i] as { feedId: string; epoch: string }
+      const healed = await fetch(
+        `${cluster.route(0).httpUrl}/sync/delta?feedId=${resume.feedId}&epoch=${resume.epoch}&from=${cursor}`,
+        { headers: { ...cluster.route(0).clientHeaders, 'accept-encoding': 'identity' } },
+      )
+      const body = await healed.text()
+      if (healed.status !== 200)
+        throw new Error(`/sync/delta ${healed.status}: ${body.slice(0, 500)}`)
+      const before = sessionIdsOf(clients[i] as FeedTestClient)
+      const after = sessionIdsOf(client)
+      // Every change exactly once: before the kill, or after it on the socket or over HTTP.
+      const missing = written.filter(
+        (id) => !before.includes(id) && !after.includes(id) && !body.includes(id),
+      )
+      expect(missing).toEqual([])
+      // The socket frames each change once, in order, and nothing at or below its cursor.
+      const seqs = client.changes().map((change) => change.seq)
+      // Each session was written once: it reaches the socket at most once.
+      expect(new Set(after).size).toBe(after.length)
+      expect(seqs).toEqual([...seqs].sort((a, b) => a - b))
+      expect(seqs.every((seq) => seq > cursor)).toBe(true)
+      console.log(
+        `[POD-7766] restart (${engine}) socket ${i}: cursor ${cursor}, ${after.length} changes on the socket, the rest over /sync/delta`,
+      )
+      await client.close()
+    }
+    expect(writesOf(await cluster.syncStatements(1))).toEqual([])
+  } finally {
+    await cluster.close()
+  }
+}, 240_000)
+
+test.each(
+  ENGINES,
+)('a removed member, an ended sign-in and sign-out everywhere end the sockets on the other processes within 2 s (%s)', async (engine) => {
+  // 0 writes (api), 1 holds the request socket (machine), 2 is the Sync process.
+  const cluster = await startCoreTestCluster(engine, {
+    postgresProcesses: 3,
+    sqliteProcesses: 3,
+    roles: { 0: 'api,machine', 1: 'machine', 2: 'sync' },
+  })
+  try {
+    const headersOf = (index: number, cookie: string) => ({
+      ...cluster.route(index).clientHeaders,
+      cookie,
+    })
+    // ACCEPTANCE 16: removal.
+    const removed = await cluster.addMember(0, { role: 'member', name: 'removed' })
+    const removedFeed = await openFeed(cluster, 2, {}, headersOf(2, removed.cookie))
+    await removedFeed.frame('feedResume')
+    const removedAt = Date.now()
+    await cluster.changeMember(0, { op: 'remove', memberId: removed.memberId })
+    const removal = await removedFeed.closed(5_000)
+    expect(removal.at - removedAt).toBeLessThan(2_000)
+
+    // ACCEPTANCE 17: one sign-in ends in the api process.
+    const signedOut = await cluster.addMember(0, { role: 'member', name: 'signedout' })
+    const outFeed = await openFeed(cluster, 2, {}, headersOf(2, signedOut.cookie))
+    const outClient = await openFeedClient(
+      cluster.route(1).clientSocketUrl,
+      headersOf(1, signedOut.cookie),
+    )
+    await outFeed.frame('feedResume')
+    await outClient.frame('feedResume')
+    const signOutAt = Date.now()
+    const response = await fetch(`${cluster.route(0).httpUrl}/auth/logout`, {
+      method: 'POST',
+      headers: { ...headersOf(0, signedOut.cookie), origin: cluster.route(0).httpUrl },
+    })
+    expect(response.status).toBeLessThan(400)
+    const [feedEnd, clientEnd] = await Promise.all([outFeed.closed(5_000), outClient.closed(5_000)])
+    expect(feedEnd.at - signOutAt).toBeLessThan(2_000)
+    expect(clientEnd.at - signOutAt).toBeLessThan(2_000)
+
+    // ACCEPTANCE 18: sign-out everywhere, asked in the api process, ends the member's sockets on
+    // both other processes.
+    const everywhere = await cluster.addMember(0, { role: 'member', name: 'everywhere' })
+    const everyFeed = await openFeed(cluster, 2, {}, headersOf(2, everywhere.cookie))
+    const everyClient = await openFeedClient(
+      cluster.route(1).clientSocketUrl,
+      headersOf(1, everywhere.cookie),
+    )
+    await everyFeed.frame('feedResume')
+    await everyClient.frame('feedResume')
+    const everywhereAt = Date.now()
+    const ended = await fetch(`${cluster.route(0).httpUrl}/auth/members/sign-out-everywhere`, {
+      method: 'POST',
+      headers: {
+        ...headersOf(0, everywhere.cookie),
+        origin: cluster.route(0).httpUrl,
+        'content-type': 'application/json',
+      },
+      body: '{}',
+    })
+    expect(ended.status).toBe(200)
+    const [everyFeedEnd, everyClientEnd] = await Promise.all([
+      everyFeed.closed(5_000),
+      everyClient.closed(5_000),
+    ])
+    expect(everyFeedEnd.at - everywhereAt).toBeLessThan(2_000)
+    expect(everyClientEnd.at - everywhereAt).toBeLessThan(2_000)
+
+    // ACCEPTANCE 6: through connects, a removal and the sign-in ends, the Sync process wrote nothing.
+    expect(writesOf(await cluster.syncStatements(2))).toEqual([])
+  } finally {
+    await cluster.close()
+  }
+}, 180_000)
+
+/** What an upgrade request is answered with: the refusal's status and body, or `open`. */
+async function upgradeAnswer(
+  url: string,
+  headers: Readonly<Record<string, string>>,
+): Promise<{ status: number; body: string } | 'open'> {
+  const socket = new WebSocket(url, { headers: { ...headers } })
+  return await new Promise((resolve) => {
+    socket.on('unexpected-response', (_request, response) => {
+      let body = ''
+      response.on('data', (chunk: Buffer) => {
+        body += chunk.toString()
+      })
+      response.on('end', () => resolve({ status: response.statusCode ?? 0, body }))
+    })
+    socket.on('open', () => {
+      socket.close()
+      resolve('open')
+    })
+    socket.on('error', () => {})
+  })
+}
+
+test.each(
+  ENGINES,
+)('/feed refuses an upgrade exactly as /client does, and ends the socket on any frame but hello and ping (%s)', async (engine) => {
+  const cluster = await startCoreTestCluster(engine, { roles: { 0: 'api,machine', 1: 'sync' } })
+  try {
+    const { clientHeaders } = cluster.route(0)
+    const { cookie: _cookie, ...signedOut } = clientHeaders
+    const base = (url: string) => url.replace(/\?.*$/, '')
+    const cases: [string, (url: string) => string, Record<string, string>][] = [
+      ['an unsupported wire version (426)', (url) => `${url}&v=1&vmin=1`, clientHeaders],
+      ['no sync.http.v1 capability (426)', (url) => base(url), clientHeaders],
+      [
+        'a workspace not served (404)',
+        (url) => url,
+        { ...clientHeaders, [WORKSPACE_ID_HEADER]: 'ws-not-here' },
+      ],
+      ['no sign-in (401)', (url) => url, signedOut],
+    ]
+    for (const [what, urlOf, headers] of cases) {
+      const viaClient = await upgradeAnswer(urlOf(cluster.route(0).clientSocketUrl), headers)
+      const viaFeed = await upgradeAnswer(urlOf(cluster.route(1).feedSocketUrl), headers)
+      expect(viaClient, what).not.toBe('open')
+      expect(viaFeed, what).toEqual(viaClient)
+    }
+    // ACCEPTANCE 8: a frame of the request socket on /feed ends it as a protocol error.
+    const feed = await openFeed(cluster, 1)
+    await feed.frame('feedResume')
+    feed.socket.send(JSON.stringify({ type: 'ping' }))
+    await feed.frame('pong')
+    feed.socket.send(JSON.stringify({ type: 'attach', sessionId: 'sess-not-a-feed-frame' }))
+    expect((await feed.closed()).code).toBe(1002)
+  } finally {
+    await cluster.close()
+  }
+}, 120_000)
+
+test.each(
+  ENGINES,
+)('resume on /feed: inside the kept log, older than it, and with an access move in the gap; the sync process writes nothing (%s)', async (engine) => {
+  const cluster = await startCoreTestCluster(engine, { roles: { 0: 'api,machine', 1: 'sync' } })
+  try {
+    const daemon = await cluster.enrollDaemon(0)
+    await cluster.syncStatements(1, true)
+    const first = await openFeed(cluster, 1)
+    const resume = (await first.frame('feedResume')) as { feedId: string; epoch: string }
+    await writeSession(cluster, 0, daemon.machineId)
+    await until('a change', () => first.changes().length > 0)
+    const held = first.seq()
+    await first.close()
+
+    // Inside the kept log: the missing changes, then live.
+    const missed = [
+      await writeSession(cluster, 0, daemon.machineId),
+      await writeSession(cluster, 0, daemon.machineId),
+    ]
+    const inside = await openFeed(cluster, 1, { cursor: { ...resume, seq: held } })
+    await inside.frame('feedResume')
+    await until('the missed changes', () => missed.every((id) => sessionIdsOf(inside).includes(id)))
+    expect(inside.frames.some((frame) => frame.type === 'feedResyncRequired')).toBe(false)
+    const head = inside.seq()
+    await inside.close()
+
+    // Older than the kept log.
+    await writeSession(cluster, 0, daemon.machineId)
+    expect(await cluster.pruneLog(0, head)).toBeGreaterThan(0)
+    const older = await openFeed(cluster, 1, { cursor: { ...resume, seq: held } })
+    await older.frame('feedResyncRequired')
+    expect(older.frames.some((frame) => frame.type === 'feedResume')).toBe(false)
+    await older.close()
+
+    // An access move in the gap, which the log no longer holds: while a member's socket is down,
+    // a machine is shared with them (a grant: an access move), and the log is pruned past it.
+    // Inside the kept log the move would reach the socket as a frame of its own.
+    const member = await cluster.addMember(0, { role: 'member', name: 'moved' })
+    const headers = { ...cluster.route(1).clientHeaders, cookie: member.cookie }
+    const before = await openFeed(cluster, 1, {}, headers)
+    const memberResume = (await before.frame('feedResume')) as { seq: number }
+    const memberSeq = Math.max(before.seq(), Number(memberResume.seq))
+    await before.close()
+    const shared = await cluster.client(0).sync.submit.mutate({
+      mutationId: asMutationId(mintDeviceId('mut_')),
+      command: 'machines.share',
+      version: 1,
+      input: {
+        id: daemon.machineId,
+        grantee: member.memberId,
+        verb: 'use',
+        acknowledgeSharedMachine: true,
+      },
+    } as never)
+    expect(shared).toMatchObject({ outcome: 'applied' })
+    const tip = await openFeed(cluster, 1)
+    await tip.frame('feedResume')
+    await writeSession(cluster, 0, daemon.machineId)
+    await until('the last change', () => tip.changes().length > 0)
+    expect(await cluster.pruneLog(0, tip.seq() - 1)).toBeGreaterThan(0)
+    await tip.close()
+    const after = await openFeed(cluster, 1, { cursor: { ...resume, seq: memberSeq } }, headers)
+    await until(
+      'a rescope or a resync',
+      () =>
+        after.frames.some(
+          (frame) => frame.type === 'feedRescope' || frame.type === 'feedResyncRequired',
+        ),
+      15_000,
+      () => `${framesOf(after)}\n--- process 1 ---\n${cluster.output(1)}`,
+    )
+    const answer = after.frames.find(
+      (frame) => frame.type === 'feedRescope' || frame.type === 'feedResyncRequired',
+    )
+    console.log(`[POD-7766] access move in the gap answered (${engine}): ${JSON.stringify(answer)}`)
+    if (answer?.type === 'feedRescope') expect(answer.reason).toBe('access-moved-in-gap')
+    await after.close()
+    // The reload that follows says the access moved (the machine process serves it).
+    const reload = await fetch(
+      `${cluster.route(0).httpUrl}/sync/bootstrap?sinceFeedId=${resume.feedId}&sinceEpoch=${resume.epoch}&since=${memberSeq}`,
+      { headers: { ...cluster.route(0).clientHeaders, cookie: member.cookie } },
+    )
+    expect(reload.status).toBe(200)
+    expect(reload.headers.get(SYNC_ACCESS_MOVED_HEADER)).toBeTruthy()
+    await reload.text()
+
+    expect(writesOf(await cluster.syncStatements(1))).toEqual([])
+  } finally {
+    await cluster.close()
+  }
+}, 180_000)
+
+test.each(
+  ENGINES,
+)('an api-only process serves /sync/bootstrap, /sync/delta and the write receipt (%s)', async (engine) => {
+  const cluster = await startCoreTestCluster(engine, { roles: { 0: 'api', 1: 'machine' } })
+  try {
+    const { httpUrl, clientHeaders } = cluster.route(0)
+    const bootstrap = await fetch(`${httpUrl}/sync/bootstrap`, { headers: clientHeaders })
+    expect(bootstrap.status).toBe(200)
+    const records = (await bootstrap.text())
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+    const stamped = records.find((record) => typeof record.feedId === 'string') as
+      | { feedId: string; epoch: string }
+      | undefined
+    expect(stamped).toBeDefined()
+    // The write receipt: a write through the api process answers with its position.
+    const reply = await cluster.client(0).sync.submit.mutate({
+      mutationId: asMutationId(mintDeviceId('mut_')),
+      command: 'records.agentProfile.create',
+      version: 1,
+      input: {
+        id: mintDeviceId('agp_'),
+        fields: {
+          name: `api-only-${Date.now()}`,
+          candidates: [{ harness: 'claude-code', model: 'auto', effort: 'high' }],
+        },
+      },
+    })
+    expect(reply).toMatchObject({ outcome: 'applied' })
+    const delta = await fetch(
+      `${httpUrl}/sync/delta?feedId=${stamped?.feedId}&epoch=${stamped?.epoch}&from=0&to=${Number.MAX_SAFE_INTEGER}`,
+      { headers: clientHeaders },
+    )
+    expect([200, 409, 410]).toContain(delta.status)
+    console.log(`[POD-7766] /sync/delta on an api-only process (${engine}): ${delta.status}`)
+    await delta.text()
+  } finally {
+    await cluster.close()
+  }
+}, 120_000)
+
+test.each([
+  ['pg', false],
+  ['sqlite', false],
+  ['pg', true],
+  ['sqlite', true],
+] as const)(
+  'a share withdrawn on the api process revokes the topic on the machine process (%s, signal dropped: %p)',
+  async (engine, dropped) => {
+    // 0 writes (api), 1 holds the request socket (machine), 2 is the Sync process.
+    const pollMs = 1_000
+    const cluster = await startCoreTestCluster(engine, {
+      postgresProcesses: 3,
+      sqliteProcesses: 3,
+      roles: { 0: 'api,machine', 1: 'machine', 2: 'sync' },
+      wakeUpPollMs: pollMs,
+    })
+    try {
+      const daemon = await cluster.enrollDaemon(0)
+      const bob = await cluster.addMember(0, { role: 'member', name: 'bob' })
+      const submit = async (command: string, input: unknown) =>
+        await cluster.client(0).sync.submit.mutate({
+          mutationId: asMutationId(mintDeviceId('mut_')),
+          command,
+          version: 1,
+          input,
+        } as never)
+      const share = { id: daemon.machineId, grantee: bob.memberId, verb: 'use' }
+      const shareAcknowledged = { ...share, acknowledgeSharedMachine: true }
+      expect(await submit('machines.share', shareAcknowledged)).toMatchObject({
+        outcome: 'applied',
+      })
+
+      const bobOn = (index: number) => ({
+        ...cluster.route(index).clientHeaders,
+        cookie: bob.cookie,
+      })
+      const feed = await openFeed(cluster, 2, {}, bobOn(2))
+      await feed.frame('feedResume')
+      const client = await openFeedClient(cluster.route(1).clientSocketUrl, bobOn(1), {
+        caps: [CAP_TOPICS_V1],
+      })
+      await client.frame('welcome')
+      // A topic that needs USE of the machine, which the share grants (`TOPIC_KINDS`).
+      const key = topicKey('machine.processes', daemon.machineId)
+      client.socket.send(JSON.stringify({ type: 'topicSubscribe', key }))
+      await delay(500)
+      const closedFor = (reason: string) =>
+        client.frames.some(
+          (frame) => frame.type === 'topicClosed' && frame.key === key && frame.reason === reason,
+        )
+      expect(closedFor('refused')).toBe(false)
+
+      const visibilityBefore = await cluster.visibilityRechecks(1)
+      if (dropped) await cluster.setWakeUpsDropped(1, true)
+      const withdrawnAt = Date.now()
+      expect(await submit('machines.unshare', share)).toMatchObject({ outcome: 'applied' })
+      await until(
+        'the topic is revoked',
+        () => closedFor('revoked'),
+        10_000,
+        () =>
+          `${framesOf(client)}\n--- process 0 ---\n${cluster.output(0)}\n--- process 1 ---\n${cluster.output(1)}`,
+      )
+      const took = Date.now() - withdrawnAt
+      console.log(
+        `[POD-7766] share withdrawn to topic revoked (${engine}, dropped ${dropped}): ${took} ms`,
+      )
+      expect(took).toBeLessThan(dropped ? 2 * pollMs + 1_000 : 2_000)
+      if (dropped) expect(await cluster.setWakeUpsDropped(1, false)).toBeGreaterThan(0)
+      // The new signal (or, when it was dropped, the poll's heal) re-checked Bob's subscriptions:
+      // the in-process re-check of Bob's own `/client` feed is not the only path (design 10).
+      await until(
+        'a visibility re-check on the machine process',
+        async () => (await cluster.visibilityRechecks(1)) > visibilityBefore,
+        2 * pollMs + 1_000,
+      )
+      await client.close()
+      await feed.close()
+    } finally {
+      await cluster.close()
+    }
+  },
+  180_000,
+)
