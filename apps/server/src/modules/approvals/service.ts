@@ -104,7 +104,7 @@ export interface ApprovalServiceDeps {
    * the message system delivers it after commit. A failed write must roll back
    * its own savepoint before notify catches it.
    */
-  notifyIssue(issueId: IssueId, body: string): Promise<void>
+  notifyIssue(issueId: IssueId, body: string, writer?: Pick<LedgerWriter, 'commit'>): Promise<void>
   /** Server-owned operations return a result string. null means this operation
    * belongs to the daemon executor. */
   executeServerOp?(op: ApprovalOp, sessionId: SessionId): string | null | Promise<string | null>
@@ -245,7 +245,12 @@ export class ApprovalService {
    * cases a blocked CLI cannot see — it timed out, its session ended, or the op
    * killed its own daemon mid-flight — so a decision is never lost.
    */
-  private async notify(id: string, approval: ApprovalEffectInput, outcome: string): Promise<void> {
+  private async notify(
+    id: string,
+    approval: ApprovalEffectInput,
+    outcome: string,
+    writer?: Pick<LedgerWriter, 'commit'>,
+  ): Promise<void> {
     if (!approval.issueId) return
     const polled = this.lastPolledAt.get(id) ?? 0
     if (Date.now() - polled < ApprovalService.WAITER_LIVE_MS) return // the CLI reports it
@@ -253,6 +258,7 @@ export class ApprovalService {
       await this.deps.notifyIssue(
         approval.issueId,
         `approval ${id} ("${describeApprovalOp(approval.op)}"): ${outcome}`,
+        writer,
       )
     } catch {}
   }
@@ -429,7 +435,7 @@ export class ApprovalService {
    * fallback mail with the decision. A decided, ended or moved record is a conflict.
    */
   async decide(
-    ctx: SyncWriteContext,
+    ctx: Pick<SyncWriteContext, 'ledger'>,
     row: EffectRow,
     decision: EffectDecision,
     revision: number,
@@ -448,7 +454,7 @@ export class ApprovalService {
       await this.log(row.id, approval, 'issue.approval_approved')
     } else {
       await this.log(row.id, approval, 'issue.approval_denied')
-      await this.notify(row.id, approval, DENIED)
+      await this.notify(row.id, approval, DENIED, ctx.ledger)
     }
     return decided
   }

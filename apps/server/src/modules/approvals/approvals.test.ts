@@ -19,10 +19,11 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
+import { fixtureCommitWriter, fixtureWriteScope, testLedgerWriter } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { afterCommit } from '../../store/executor/executor'
 import { countStatements, settledCommand } from '../../test-support/statement-count'
+import { outsideWriteProvenance } from '../../write-provenance'
 import { EffectsRunner } from '../effects/runner'
 import { localRefreshOf } from '../local-refresh'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
@@ -220,8 +221,14 @@ describe('the person decides with records.effect.edit', () => {
       (await o.store.messages.listMessagesFor({ kind: 'issue', id: issueId })).filter(
         (row) => row.fromName === 'approval-broker',
       )
+    const shown = await record(o, id)
     const write = o.store.transact(async () => {
-      expect(await decide(o, id, 'deny')).toMatchObject({ outcome: 'applied' })
+      await o.reg.modules.approvals.decide(
+        { ledger: testLedgerWriter(o.reg.changeLedger) },
+        shown,
+        'deny',
+        shown.revision,
+      )
       expect(await mails()).toMatchObject([
         { body: expect.stringContaining('denied by the operator') },
       ])
@@ -245,7 +252,10 @@ describe('the person decides with records.effect.edit', () => {
       const notify = approvalDeps(o).notifyIssue.bind(approvalDeps(o))
       if (defer)
         vi.spyOn(approvalDeps(o), 'notifyIssue').mockImplementation(async (issue, body) => {
-          afterCommit(() => notify(issue, body), 'test-old-denial-mail')
+          afterCommit(
+            () => outsideWriteProvenance(() => notify(issue, body)),
+            'test-old-denial-mail',
+          )
         })
       const tally = await countStatements(o.store, () =>
         settledCommand(async () => {

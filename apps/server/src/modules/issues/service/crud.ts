@@ -2608,7 +2608,7 @@ export class IssueCrudModule {
     // old assignee's assigned row goes, their start or join record stays.
     await this.store.recordAssignment(writer, row.id, to, by ?? null, from)
     if (by) {
-      await this.store.deps.onIssueReassigned?.({
+      await this.store.deps.onIssueReassigned?.(writer, {
         issueId: row.id,
         seq: row.seq,
         title: row.title,

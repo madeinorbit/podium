@@ -2620,7 +2620,9 @@ export class SessionRegistry {
       | ((input: { issueId: IssueId; closedBy: UserId }) => Promise<void>)
       | undefined
     // Late-bound for the same reason: the messages service is composed below.
-    let noticeReassignment: ((facts: ReassignmentFacts) => Promise<void>) | undefined
+    let noticeReassignment:
+      | ((writer: MessageWriter, facts: ReassignmentFacts) => Promise<void>)
+      | undefined
 
     // Sign in with ChatGPT and its keeper (§11). DEFERRED READ: health is built below.
     const planHealth = new LifecyclePort<Pick<CredentialHealth, 'noteFailure' | 'afterRenew'>>(
@@ -2830,9 +2832,9 @@ export class SessionRegistry {
       onIssueClosed: async (input) => await stopClosedIssue?.(input),
       // Save the notices with the reassignment. A failed notice rolls back
       // only its savepoint, so the caller still gets the reassignment's answer.
-      onIssueReassigned: async (facts) => {
+      onIssueReassigned: async (writer, facts) => {
         try {
-          await this.store.transact(async () => await noticeReassignment?.(facts))
+          await this.store.transact(async () => await noticeReassignment?.(writer, facts))
         } catch (err) {
           log.warn('reassignment notices failed', { err, issueId: facts.issueId })
         }
@@ -3658,7 +3660,7 @@ export class SessionRegistry {
     // Both people hear about a reassignment in their own inbox (POD-6287).
     // Best effort: each notice joins the reassignment in its own savepoint;
     // failure must not undo the reassignment or the other person's notice.
-    noticeReassignment = async (facts) => {
+    noticeReassignment = async (writer, facts) => {
       const names = new Map<UserId, string>()
       for (const id of [facts.from, facts.to, facts.by]) {
         names.set(id, (await this.store.users.get(id))?.displayName ?? id)
@@ -3666,8 +3668,7 @@ export class SessionRegistry {
       for (const notice of reassignmentNotices(facts, (id) => names.get(id) ?? id)) {
         try {
           await this.store.transact(
-            async () =>
-              await messagesSvc.send(writes.system('messages.server'), notice.sender, notice.input),
+            async () => await messagesSvc.send(writer, notice.sender, notice.input),
           )
         } catch (err) {
           log.warn('reassignment notice not delivered', {
@@ -4236,14 +4237,10 @@ export class SessionRegistry {
         (await machines.listMachines()).find((m) => m.id === machineId)?.name,
       // Save the fallback mail row with the decision. Isolate a failed mail
       // before ApprovalService's best-effort catch; delivery stays after commit.
-      notifyIssue: async (issueId, body) => {
+      notifyIssue: async (issueId, body, writer = writes.system('messages.server')) => {
         await this.store.transact(
           async () =>
-            await systemIssueNotice(
-              messagesSvc,
-              writes.system('messages.server'),
-              'approval-broker',
-            )(issueId, body),
+            await systemIssueNotice(messagesSvc, writer, 'approval-broker')(issueId, body),
         )
       },
       executeServerOp: async (op, sessionId) => {

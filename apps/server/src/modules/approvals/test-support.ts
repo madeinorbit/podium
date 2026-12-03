@@ -7,6 +7,7 @@
 import type { SessionId } from '@podium/model'
 import type { ApprovalEffectInput, ApprovalOp, SyncSubmitReply } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
+import type { LedgerWriter } from '@podium/sync'
 import { expect, vi } from 'vitest'
 import type { EffectRow } from '../../store/effects'
 import type { Oracle } from '../sessions/oracle-support'
@@ -111,7 +112,11 @@ export const approvalDeps = (o: Oracle) =>
     o.reg.modules.approvals as unknown as {
       deps: {
         executeServerOp: (op: ApprovalOp, sessionId: string) => Promise<string | null>
-        notifyIssue: (issueId: string, body: string) => Promise<void>
+        notifyIssue: (
+          issueId: string,
+          body: string,
+          writer?: Pick<LedgerWriter, 'commit'>,
+        ) => Promise<void>
         hasDaemon: (machineId: string) => boolean
         opPermission: {
           workflowWrite: (principal: unknown, revisionId: string) => Promise<boolean>

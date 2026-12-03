@@ -25,13 +25,14 @@ import {
   startTwoMemberInstance,
   type TwoMemberInstance,
 } from './test-support/two-member-instance'
+import { outsideWriteProvenance } from './write-provenance'
 
 let f: TwoMemberInstance
 const priorDatabaseUrl = process.env.PODIUM_DATABASE_URL
 
 beforeAll(async () => {
   if (testStoreEngine() === 'pg')
-    process.env.PODIUM_DATABASE_URL = (await clonePgTestDatabase('assignee')).url
+    process.env.PODIUM_DATABASE_URL = (await clonePgTestDatabase()).url
   f = await startTwoMemberInstance()
 }, 60_000)
 afterAll(async () => {
@@ -222,8 +223,12 @@ describe('MU-24: any active member reassigns; both people are told; agents canno
     const measure = async (defer: boolean) => {
       const task = await aliceTask(`notice statement probe ${defer}`)
       const spy = defer
-        ? vi.spyOn(deps, 'onIssueReassigned').mockImplementation(async (facts) => {
-            afterCommit(() => hook(facts), 'test-old-reassignment-notices')
+        ? vi.spyOn(deps, 'onIssueReassigned').mockImplementation(async (_writer, facts) => {
+            afterCommit(
+              () =>
+                outsideWriteProvenance(() => hook(reg.issues.reports.store.serverWriter, facts)),
+              'test-old-reassignment-notices',
+            )
           })
         : undefined
       try {

@@ -710,6 +710,7 @@ describe('lock mail and audit rows share the lease transaction', () => {
     const h = await harnessWithStoreMail()
     await h.svc.acquire(agent(1), { repoPath: REPO, name: 'expired', ttlSeconds: 1 })
     await h.svc.acquire(agent(2), { repoPath: REPO, name: 'expired' })
+    if (op === 'cancel') await h.svc.acquire(agent(1), { repoPath: REPO, name: 'other' })
     await h.svc.acquire(agent(3), { repoPath: REPO, name: 'other' })
     h.advance(1_001)
     if (op === 'status') await h.svc.status({ repoPath: REPO })

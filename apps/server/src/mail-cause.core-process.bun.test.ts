@@ -57,6 +57,17 @@ async function attach(
     machineId: recipient.daemon.machineId,
     inventory: fixtureInventory(),
   } as DaemonMessage)
+  await until(
+    async () =>
+      (await cluster.client(index).machines.list.query()).some(
+        (machine) =>
+          machine.id === recipient.daemon.machineId &&
+          machine.inventory?.agents.some(
+            (agent) => agent.kind === 'claude-code' && agent.installed,
+          ),
+      ),
+    'the daemon inventory to finish probing',
+  )
   const { sessionId } = (await cluster.session(index, {
     op: 'create',
     machineId: recipient.daemon.machineId,

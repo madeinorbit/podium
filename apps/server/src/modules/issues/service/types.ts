@@ -429,17 +429,20 @@ export interface IssueDeps {
   }): Promise<void>
   /**
    * A task's assignee changed (POD-6287, design §2.2/§4.3). The composition
-   * root tells both people in their inbox. Called after the write committed;
-   * `by` is the member who reassigned it.
+   * root saves both inbox notices with the reassignment, using the causing
+   * command's writer. `by` is the member who reassigned it.
    */
-  onIssueReassigned?(input: {
-    issueId: IssueId
-    seq: number
-    title: string
-    from: UserId
-    to: UserId
-    by: UserId
-  }): Promise<void>
+  onIssueReassigned?(
+    writer: IssueWriter,
+    input: {
+      issueId: IssueId
+      seq: number
+      title: string
+      from: UserId
+      to: UserId
+      by: UserId
+    },
+  ): Promise<void>
   /**
    * An issue came into existence, for a composition root that publishes it
    * (podium-cloud's analytics subscriber).

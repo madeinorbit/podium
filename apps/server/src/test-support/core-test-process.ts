@@ -300,6 +300,9 @@ process.on('message', (command: CoreTestCommand) => {
           workspace: null,
         }
         if (command.action === 'prepare') {
+          const issue = await store.issues.getIssue(asIssueId(command.issueId))
+          if (!issue?.machineId) throw new Error('lock mail fixture needs an issue machine')
+          await store.repos.addRepo(input.repoPath, issue.machineId)
           await locks.acquire(holder, input)
           return await locks.acquire(
             {

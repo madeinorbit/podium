@@ -2383,10 +2383,11 @@ export class MessageDeliveryService {
       await this.emitTransition(failed, 'message.dead_letter', {
         reason: opts.endedIssueId !== undefined ? 'issue deleted' : 'session removed',
       })
+      if (notice) await this.emitTransition(notice, 'message.queued')
       // The notice row is already stored with the failure. This step reaches
       // the recipient's machine, so it remains after the commit.
       afterCommit(async () => {
-        await this.noticeStored(this.deps.writers.delivery, notice)
+        await this.noticeStored(this.deps.writers.delivery, notice, { queuedEventStored: true })
       }, 'message-session-removed')
     }
   }
@@ -3462,9 +3463,13 @@ export class MessageDeliveryService {
    *  would be. The failure is already committed, so a delivery attempt that
    *  throws only leaves the notice to the delivery path — a restart, too, loses
    *  nothing: the startup walk finds the stored row. */
-  private async noticeStored(writer: MessageWriter, notice: MessageRow | null): Promise<void> {
+  private async noticeStored(
+    writer: MessageWriter,
+    notice: MessageRow | null,
+    opts: { queuedEventStored?: boolean } = {},
+  ): Promise<void> {
     if (!notice) return
-    await this.emitTransition(notice, 'message.queued')
+    if (!opts.queuedEventStored) await this.emitTransition(notice, 'message.queued')
     await this.mirrorToIssueMailbox(notice, { kind: 'system', name: 'steward' })
     try {
       await this.attemptDelivery(writer, notice)
