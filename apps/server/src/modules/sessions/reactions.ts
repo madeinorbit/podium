@@ -15,10 +15,11 @@ export const activityCloseForEndedSession = defineReaction({
   run: async (ctx) => {
     const store = ctx.store
     if (store === undefined) throw new Error('session follow-ups require a workspace')
+    const sessionId = asSessionId(ctx.recordId)
     return await ctx.commit(async () => {
-      const session = await store.sessions.getSession(ctx.recordId)
+      const session = await store.sessions.getSession(sessionId)
       if (session !== undefined && session.status !== 'exited') return
-      await closeSessionActivity(store, asSessionId(ctx.recordId))
+      await closeSessionActivity(store, sessionId)
     }, 'done')
   },
 })

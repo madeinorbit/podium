@@ -749,7 +749,7 @@ describe('column filters (POD-7844)', () => {
         expect(sessionUpdates()).toEqual([['title']])
 
         // The next start declares another set: its triggers capture by it.
-        CAPTURE_COLUMNS.restore(named)
+        CAPTURE_COLUMNS.restore(new Map())
         await restart((reactions) => {
           reactions.define({
             id: 'test.named',
@@ -762,7 +762,7 @@ describe('column filters (POD-7844)', () => {
         expect(sessionUpdates()).toEqual([['name']])
 
         // And with none, the triggers are the ones before any reaction named a column.
-        CAPTURE_COLUMNS.restore(named)
+        CAPTURE_COLUMNS.restore(new Map())
         await restart(() => {}, path)
         await upsert('s-1', { title: 'Third', name: 'Third name' })
         expect(sessionUpdates()).toEqual([undefined])

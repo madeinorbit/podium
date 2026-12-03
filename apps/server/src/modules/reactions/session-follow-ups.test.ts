@@ -171,7 +171,7 @@ describe('session end follow-ups without a relay', () => {
       ...followUpSessionRow(parked, MACHINE, firstAdminMemberId()),
       status: 'hibernated',
     })
-    const repoId = await store.repos.resolveRepoIdForPath('/session-follow-ups')
+    const repoId = await store.repos.resolveRepoIdForPath('/session-follow-ups', MACHINE)
     const issue = issueRowFixture({
       id: 'issue-waiter',
       repoId,

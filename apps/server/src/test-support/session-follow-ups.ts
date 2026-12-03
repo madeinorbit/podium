@@ -44,7 +44,9 @@ export async function seedSessionFollowUps(
   store: SessionStore,
   sessionId: SessionId,
 ): Promise<void> {
-  const repoId = await store.repos.resolveRepoIdForPath(FOLLOW_UP_REPO)
+  const session = await store.sessions.getSession(sessionId)
+  if (session === undefined) throw new Error('test session missing')
+  const repoId = await store.repos.resolveRepoIdForPath(FOLLOW_UP_REPO, session.machineId)
   await store.locks.upsertLock({
     repoId,
     name: sessionId,
@@ -59,7 +61,7 @@ export async function seedSessionFollowUps(
     id: `ask-${sessionId}`,
     sessionId,
     kind: 'question',
-    payload: { questions: [] },
+    payload: { v: 1, questions: [] },
     source: 'hook',
     answerable: 'keystroke-emulated',
     fingerprint: `question-${sessionId}`,
