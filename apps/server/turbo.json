@@ -3412,6 +3412,7 @@
         "src/server.activation-lockout.test.ts",
         "src/server.bind.test.ts",
         "src/server.context-users.test.ts",
+        "src/server.first-invite-sign-in.test.ts",
         "src/server.host-sign-in.test.ts",
         "src/server.identity-seam.test.ts",
         "src/server.invite-login.test.ts",

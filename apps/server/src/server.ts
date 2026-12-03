@@ -221,6 +221,7 @@ import { adoptLegacyHostMachine, completePreauthorizedSetup } from './setup-enro
 import { registerSetupRoute } from './setup-route'
 import { closeServerFast } from './shutdown'
 import { createSignInCarryOver, type SignInCarryOver } from './sign-in-carry-over'
+import { browserSignInDevice } from './sign-in-device'
 import { registerSignInRoutes } from './sign-in-routes'
 import { registerDesktopWebStatic, registerMobileRouting, registerWebStatic } from './static-web'
 import { StoreDatabase, storeLocation, storeMigratesAtBoot, storeWakeUpOptions } from './store'
@@ -2077,6 +2078,24 @@ export async function startServer(
     identity: identity.workspace,
     onDeviceSignInEnded: (id) => revokeConnectedDeviceSignIn(id),
     resolveUserId: memberIdOfRequest,
+    // Only a caller the same-machine rule admitted, which has no sign-in.
+    // Such a request is already this workspace's sole member with all of
+    // its rights; the sign-in only outlives the rule (POD-7838).
+    signInOfOwn: async (request, desktop) => {
+      const resolution = await memberOfRequest(request)
+      if (resolution.kind !== 'member' || resolution.deviceSignIn !== null) return undefined
+      const issued = await identity.workspace.core.deviceSignIns.create(
+        resolution.accountId,
+        browserSignInDevice(
+          request.headers.get('user-agent') ?? undefined,
+          request.headers.get('origin') ?? undefined,
+          desktop,
+        ),
+        'cookie',
+        memberOfRequest.factsOf(request),
+      )
+      return issued.headers
+    },
     appUrl: () =>
       resolveAppUrl(loadConfig(), process.env) || resolvePublicUrl(loadConfig(), process.env),
     allowedOrigins,

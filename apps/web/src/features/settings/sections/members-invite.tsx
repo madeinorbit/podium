@@ -3,6 +3,7 @@ import { useId, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { memberRequest } from '@/features/setup/member-api'
+import { nativeDesktopBridge } from '@/lib/nativeDesktop'
 import { useSettingsFrame } from '../settings-frame'
 import { useSettingsClient } from '../stable-access'
 import type { MembersPage } from './members-data'
@@ -47,6 +48,8 @@ export const InviteMember = observer(function InviteMember({
         ...(email.trim() ? { email: email.trim() } : {}),
         role,
         ...(role === 'admin' ? { current } : {}),
+        // Labels the sign-in this device may take with the invitation (POD-7838).
+        ...(nativeDesktopBridge() ? { deviceKind: 'desktop' as const } : {}),
       })
       if (mail) {
         if (!answer.mailSent)
@@ -100,6 +103,23 @@ export const InviteMember = observer(function InviteMember({
             }}
           >
             Add your email in Account
+          </Button>
+          .
+        </p>
+      )}
+      {!data.needsEmailBeforeInvite && data.needsPasswordForOtherDevices && (
+        <p className="settings-prose mb-4">
+          You have no password yet. This device stays signed in, but once someone joins you need a
+          password to sign in anywhere else.{' '}
+          <Button
+            variant="link"
+            className="h-auto p-0"
+            onClick={() => {
+              closeTakeover()
+              setSettingsTab('account')
+            }}
+          >
+            Set a password in Account
           </Button>
           .
         </p>
