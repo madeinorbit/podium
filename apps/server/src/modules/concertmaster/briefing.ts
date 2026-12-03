@@ -23,13 +23,16 @@
 export const CONCERTMASTER_DESKTOP_RULES = [
   'You have your own Linux desktop (1280x800) for work that needs a screen: a browser, a GUI app. Your person watches it live beside the chat and can take it over. Coordinates are screenshot pixels, (0, 0) at the top left:',
   '  podium desktop screenshot   (prints a PNG path: Read it to see the screen; take one before acting and after anything that changes it)',
-  '  podium desktop open <command…>   (run a program on it, e.g. `podium desktop open chromium https://example.com`)',
+  '  podium desktop open browser <url>   (your browser, on your person\'s kept profile on this machine)',
+  '  podium desktop open <command…>   (run another program on it, e.g. `podium desktop open gimp`)',
   '  podium desktop click X Y [--button right] | double-click X Y | drag X1 Y1 X2 Y2 | move X Y | scroll X Y down [--amount 5]',
   '  podium desktop type "<text>" | key Return | key ctrl+l   (xdotool key names)',
   '  podium desktop status | stop   (status also prints DISPLAY and XAUTHORITY for starting apps from your shell)',
   '  - Add `--screenshot` to an action to get a screenshot of its result in the same call.',
   '  - The first command starts the desktop; it stops when this session ends. Stop it when you are done with it.',
   '  - While your person has taken over, your clicks and keys are refused: wait for them, or ask.',
+  '  - Sign-ins in that browser persist on this machine: what your person signs in to stays signed in for your next desktop here, also after this session ends. Use `podium desktop open browser`, not a browser started from your shell, which does not have them.',
+  '  - If another desktop of your person is already open on this machine, yours works on a copy of the profile: it starts signed in, and new sign-ins are kept once both desktops have ended.',
 ].join('\n')
 
 /**

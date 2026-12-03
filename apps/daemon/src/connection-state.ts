@@ -9,6 +9,7 @@ import {
   CAP_CONVERSATION_PREPARE,
   CAP_CREDENTIAL_IDENTITY_GUARD,
   CAP_DAEMON_GEOMETRY_APPLIED,
+  CAP_DESKTOP_HOME_V1,
   CAP_DESKTOP_STREAM_V1,
   CAP_DESKTOP_V1,
   CAP_HARNESS_HOMES,
@@ -1170,6 +1171,8 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         // POD-7526: this daemon runs Concertmaster desktops and answers `desktopRequest`.
         CAP_DESKTOP_V1,
         CAP_DESKTOP_STREAM_V1,
+        // POD-7732: desktop apps get the person's own home; it answers `desktopHomeRequest`.
+        CAP_DESKTOP_HOME_V1,
         // Credential management §9: this daemon places a conversation for
         // another credential's home before a resume (`conversationPrepareRequest`).
         CAP_CONVERSATION_PREPARE,

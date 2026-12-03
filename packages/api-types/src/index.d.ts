@@ -7804,6 +7804,20 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             output: (Protocol.DesktopFramePicture) | (null);
             meta: unknown;
         }>;
+        "browser": TRPC.TRPCMutationProcedure<{
+            input: {
+                machineId: string;
+            };
+            output: Protocol.DesktopBrowserSummary;
+            meta: unknown;
+        }>;
+        "clearBrowser": TRPC.TRPCMutationProcedure<{
+            input: {
+                machineId: string;
+            };
+            output: Protocol.DesktopBrowserSummary;
+            meta: unknown;
+        }>;
     };
     "discovery": {
         "lastMachineScan": TRPC.TRPCQueryProcedure<{

@@ -157,7 +157,7 @@ import { NativeLoginService } from './modules/credentials/native-login'
 import { Placements } from './modules/credentials/placements'
 import { HomeSignInService } from './modules/credentials/sign-in'
 import { DaemonRequestBroker } from './modules/daemon-request'
-import { DesktopService } from './modules/desktop/service'
+import { DesktopService, desktopPersonKey } from './modules/desktop/service'
 import { DesktopTopic } from './modules/desktop/topic'
 import { awaitEffectSettled } from './modules/effects/await'
 import { makeEffectFeedCapture } from './modules/effects/feed'
@@ -3849,11 +3849,17 @@ export class SessionRegistry {
       live: (sessionId) => {
         const session = liveSessions.get(sessionId)
         return session
-          ? { sessionId: session.sessionId, machineId: session.machineId, cwd: session.cwd }
+          ? {
+              sessionId: session.sessionId,
+              machineId: session.machineId,
+              cwd: session.cwd,
+              person: desktopPersonKey(session.ownerUserId),
+            }
           : undefined
       },
       supports: (machineId) => machines.daemonSupports(machineId, CAP_DESKTOP_V1),
       run: async (session, action) => await rpc.desktop(session, action),
+      home: async (machineId, person, op) => await rpc.desktopHome(machineId, person, op),
       picture: (sessionId) => desktopTopic.frame(sessionId),
       supportsStream: (machineId) => machines.daemonSupports(machineId, CAP_DESKTOP_STREAM_V1),
     })

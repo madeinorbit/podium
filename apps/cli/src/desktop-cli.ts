@@ -118,7 +118,8 @@ export function helpText(): string {
     '  type "<text>"                  Type text (`-` reads stdin).',
     '  key <chord> [--repeat N]       Press keys: Return, Tab, Escape, ctrl+l, alt+F4, ctrl+shift+t.',
     '  scroll X Y up|down|left|right [--amount N]',
-    '  open <command…>                Run a program on the desktop (e.g. open firefox https://…).',
+    '  open browser <url>             Open the browser, on your person\'s kept profile on this machine.',
+    '  open <command…>                Run another program on the desktop (e.g. open gimp).',
     '  cursor                         Where the pointer is.',
     '',
     '  --screenshot                   After an action, also save a screenshot (prints its path).',
@@ -260,7 +261,7 @@ export async function actionFor(
     case 'open': {
       const commandLine = positionals.join(' ').trim()
       if (!commandLine)
-        throw new DesktopCliError('open needs a command: podium desktop open firefox')
+        throw new DesktopCliError('open needs a command: podium desktop open browser https://…')
       return { kind: 'open', command: commandLine }
     }
   }

@@ -1212,6 +1212,8 @@ export async function createDaemonHostRuntime(args: {
   // reaper takes them with the session.
   const desktops = new DesktopManager({
     send,
+    // Each person's desktop home lives here (POD-7732): `<stateDir>/desktop/<person>/`.
+    stateDir: stateDir(),
     streamEndpoint: () => {
       const endpoint = new URL('/desktop-stream/attach', args.serverUrl?.() ?? opts.serverUrl)
       endpoint.protocol =

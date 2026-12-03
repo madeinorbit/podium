@@ -55,6 +55,15 @@ export class SettingsMachine {
   }
 
   /**
+   * The Browser row (POD-7732): the viewer's own sign-ins on a machine they may
+   * use, own machines and cloud machines alike. An admin who only manages the
+   * machine has no desktop there, so no row.
+   */
+  @lazy get showsBrowserSignIns(): boolean {
+    return this.machine.use === 'granted' && !this.machine.revokedAt
+  }
+
+  /**
    * Connected over a link the server judged `plain` (credential management §8):
    * not encrypted and leaving its computer, so credentials are not sent to it.
    */

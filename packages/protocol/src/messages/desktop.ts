@@ -37,6 +37,20 @@ import { z } from 'zod'
 /** This daemon runs desktops and answers `desktopRequest`. */
 export const CAP_DESKTOP_V1 = 'desktop.v1'
 export const CAP_DESKTOP_STREAM_V1 = 'desktop.stream.v1'
+/**
+ * This daemon gives each person's desktop apps their own home (POD-7732): it
+ * reads `person` on `desktopRequest`, and answers `desktopHomeRequest` (the
+ * person's signed-in summary, Clear sign-ins).
+ */
+export const CAP_DESKTOP_HOME_V1 = 'desktop.home.v1'
+
+/**
+ * The key of a person's desktop home on a machine: the folder
+ * `<stateDir>/desktop/<key>/` and the provider component's `person`. The server
+ * makes it from the member id (the id itself when it fits, else a digest of it),
+ * so a key can never name a folder outside the desktop homes.
+ */
+export const DesktopPerson = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)
 
 /** Fixed worker resources; no arbitrary URL, file path or administration API. */
 export const DesktopStreamPath = z
@@ -259,6 +273,13 @@ export const DesktopRequestMessage = z.object({
   sessionId: SessionIdField,
   /** Where `open` runs and the desktop's apps start (the session's folder). */
   cwd: z.string().max(4_096).optional(),
+  /**
+   * The person the session works for (POD-7732): the desktop's apps get that
+   * person's own home on the machine and their kept browser profile. Absent
+   * from a server older than CAP_DESKTOP_HOME_V1; the daemon then gives the
+   * desktop a home of its own session, never its own user's HOME.
+   */
+  person: DesktopPerson.optional(),
   action: DesktopAction,
 })
 export type DesktopRequestMessage = z.infer<typeof DesktopRequestMessage>
@@ -269,6 +290,48 @@ export const DesktopResultMessage = DesktopActionResult.extend({
   requestId: z.string(),
 })
 export type DesktopResultMessage = z.infer<typeof DesktopResultMessage>
+
+/**
+ * Where a person's browser sign-ins on a machine stand (POD-7732), as the
+ * Browser row of the machine's settings shows them:
+ * - `ready`: `signedInSites` counts the sites they are signed in to;
+ * - `not-installed`: the machine runs no desktop home component, so it can
+ *   neither count nor clear them (its desktops still keep their own home);
+ * - `unsupported`: Podium on the machine is too old to say;
+ * - `offline`: the machine is not connected.
+ */
+export const DesktopBrowserState = z.enum(['ready', 'not-installed', 'unsupported', 'offline'])
+export type DesktopBrowserState = z.infer<typeof DesktopBrowserState>
+
+export const DesktopBrowserSummary = z.object({
+  state: DesktopBrowserState,
+  /** Distinct sites with a sign-in cookie, over the person's profiles and copies. */
+  signedInSites: z.number().int().nonnegative().optional(),
+  /** A failure, as a sentence. */
+  error: z.string().max(2_000).optional(),
+})
+export type DesktopBrowserSummary = z.infer<typeof DesktopBrowserSummary>
+
+/**
+ * Server → daemon: the person's signed-in summary, or Clear sign-ins (POD-7732).
+ * Sent only to a daemon that accepted CAP_DESKTOP_HOME_V1. `person` is the
+ * caller's own key, never one a caller supplied.
+ */
+export const DesktopHomeRequestMessage = z.object({
+  type: z.literal('desktopHomeRequest'),
+  requestId: z.string(),
+  person: DesktopPerson,
+  op: z.enum(['summary', 'clear']),
+})
+export type DesktopHomeRequestMessage = z.infer<typeof DesktopHomeRequestMessage>
+
+/** Daemon → server: the answer to one `desktopHomeRequest`, the summary after the op. */
+export const DesktopHomeResultMessage = DesktopBrowserSummary.extend({
+  type: z.literal('desktopHomeResult'),
+  requestId: z.string(),
+  ok: z.boolean(),
+})
+export type DesktopHomeResultMessage = z.infer<typeof DesktopHomeResultMessage>
 
 /** The longest base64 PNG the daemon publishes. */
 const DESKTOP_PNG_MAX = 24 * 1024 * 1024

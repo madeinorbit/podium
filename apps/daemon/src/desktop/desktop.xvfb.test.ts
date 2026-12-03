@@ -4,10 +4,11 @@
  */
 
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { VirtualDesktop } from './desktop'
+import { DesktopHomes } from './home'
 import { findXvfbOnPath } from './manager'
 
 const xvfb = process.platform === 'linux' ? findXvfbOnPath() : undefined
@@ -64,6 +65,25 @@ describe.skipIf(xvfb === undefined)('VirtualDesktop on Xvfb', () => {
   it("runs an app even when the session's folder is gone", () => {
     const started = desktop.open('true', '/no/such/folder')
     expect(started.pid).toBeGreaterThan(0)
+  })
+
+  it("runs its apps in the person's desktop home without the component (POD-7732)", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'podium-desktop-state-'))
+    const homes = new DesktopHomes({ stateDir, find: () => undefined })
+    desktop.launchEnv = await homes.launchEnv('member-1', `:${desktop.display}`, desktop.folder)
+    const out = join(stateDir, 'env.txt')
+    const started = desktop.open(`printf '%s\\n%s\\n' "$HOME" "$XDG_CONFIG_HOME" > '${out}'`)
+    expect(started.pid).toBeGreaterThan(0)
+    const deadline = Date.now() + 5_000
+    while (!existsSync(out) || readFileSync(out, 'utf8').split('\n').length < 3) {
+      if (Date.now() > deadline) throw new Error('the app did not write its environment')
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    const [home, config] = readFileSync(out, 'utf8').split('\n')
+    expect(home).toBe(join(stateDir, 'desktop', 'member-1'))
+    expect(home).not.toBe(homedir())
+    expect(config).toBe(join(stateDir, 'desktop', 'member-1', '.config'))
+    desktop.launchEnv = undefined
   })
 
   it('saves a screenshot as a PNG', async () => {

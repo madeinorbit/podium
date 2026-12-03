@@ -13,6 +13,12 @@
  * session's desktop is in, and produces the `session.desktop` topic while
  * someone watches.
  *
+ * HOMES (POD-7732): every app on a desktop runs in its person's own desktop
+ * home, `<stateDir>/desktop/<person>/`, with their kept browser profile
+ * ({@link DesktopHomes}); never in the daemon's own HOME. A desktop is
+ * released to the homes BEFORE its display stops, so its browser quits
+ * normally and writes its cookies.
+ *
  * LIFECYCLE: nothing starts at boot. A desktop starts on `start`, or on the
  * agent's first action; it stops on `stop`, when its session stops
  * ({@link DesktopManager.stopSession}), when the server says the session is no
@@ -26,6 +32,7 @@ import { createLogger } from '@podium/logger'
 import type {
   DesktopAction,
   DesktopActionResult,
+  DesktopBrowserSummary,
   DesktopFramePicture,
   DesktopState,
   DesktopTopicPublish,
@@ -34,6 +41,7 @@ import { topicKey } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import type { TopicWatchRegistry } from '../topics/watch-registry'
 import { type Capture, VirtualDesktop } from './desktop'
+import { DesktopHomes, sessionPersonKey } from './home'
 import { encodePng } from './png'
 import { DesktopStreamWorker, findDesktopStreamWorker } from './stream-worker'
 
@@ -77,6 +85,10 @@ export interface DesktopManagerDeps {
   readonly now?: () => number
   /** The daemon's own current server, never a URL supplied by a viewer. */
   readonly streamEndpoint?: () => string
+  /** The people's desktop homes (POD-7732); tests stand in their own. */
+  readonly homes?: DesktopHomes
+  /** The daemon's state folder, for the default homes. */
+  readonly stateDir?: string
 }
 
 interface Entry {
@@ -86,6 +98,8 @@ interface Entry {
   takenOver: boolean
   watchers: number
   cwd?: string
+  /** The person the session works for, as the server named them (POD-7732). */
+  person?: string
   /** Bumped by every publish of a new frame. */
   frameSeq: number
   lastFrame?: DesktopFramePicture
@@ -164,6 +178,8 @@ export class DesktopManager {
   private readonly startDesktop: typeof VirtualDesktop.start
   private readonly now: () => number
   private lastRevision = 0
+  /** Undefined only for a manager made without a state folder (tests). */
+  readonly homes: DesktopHomes | undefined
 
   constructor(private readonly deps: DesktopManagerDeps) {
     this.platform = deps.platform ?? process.platform
@@ -172,6 +188,8 @@ export class DesktopManager {
     this.findXvfb = deps.findXvfb ?? (() => findXvfbOnPath())
     this.startDesktop = deps.startDesktop ?? ((options) => VirtualDesktop.start(options))
     this.now = deps.now ?? Date.now
+    this.homes =
+      deps.homes ?? (deps.stateDir ? new DesktopHomes({ stateDir: deps.stateDir }) : undefined)
   }
 
   /**
@@ -229,8 +247,10 @@ export class DesktopManager {
     sessionId: string,
     action: DesktopAction,
     cwd?: string,
+    person?: string,
   ): Promise<DesktopActionResult> {
     try {
+      if (person) this.entry(sessionId).person = person
       return await this.run(sessionId, action, cwd)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -333,7 +353,10 @@ export class DesktopManager {
         await desktop.scroll(action.x, action.y, action.direction, action.amount)
         return done()
       case 'open': {
-        const started = desktop.open(action.command, this.entry(sessionId).cwd ?? homedir())
+        const started = desktop.open(
+          action.command,
+          this.entry(sessionId).cwd ?? desktop.launchEnv?.home ?? homedir(),
+        )
         return done({ pid: started.pid, log: started.log })
       }
     }
@@ -422,10 +445,29 @@ export class DesktopManager {
         await desktop.stop()
         throw new Error('The desktop was stopped while it was starting.')
       }
+      // The person's home for its apps, before anything can open on it.
+      if (this.homes) {
+        try {
+          desktop.launchEnv = await this.homes.launchEnv(
+            entry.person ?? sessionPersonKey(sessionId),
+            `:${desktop.display}`,
+            desktop.folder,
+          )
+        } catch (error) {
+          await desktop.stop()
+          throw error
+        }
+        if (entry.starting !== starting) {
+          await this.homes.release(`:${desktop.display}`)
+          await desktop.stop()
+          throw new Error('The desktop was stopped while it was starting.')
+        }
+      }
       entry.desktop = desktop
       entry.lastFrame = undefined
       desktop.onExit = (why) => {
         if (entry.desktop !== desktop) return
+        void this.homes?.release(`:${desktop.display}`)
         entry.desktop = undefined
         entry.takenOver = false
         void entry.stream?.stop()
@@ -467,7 +509,11 @@ export class DesktopManager {
     await entry.stream?.stop()
     entry.stream = undefined
     this.cancelRelease(entry)
-    if (desktop) await desktop.stop()
+    if (desktop) {
+      // Before the display goes: the browser quits normally and keeps its sign-ins.
+      await this.homes?.release(`:${desktop.display}`)
+      await desktop.stop()
+    }
     if (entry.watchers === 0) this.entries.delete(sessionId)
     else this.setState(sessionId, { state: 'stopped' })
   }
@@ -498,6 +544,17 @@ export class DesktopManager {
   /** The daemon is closing. */
   async stopAll(): Promise<void> {
     await Promise.all([...this.entries.keys()].map((id) => this.stopSession(id)))
+    await this.homes?.stop()
+  }
+
+  /**
+   * The person's browser sign-ins on this machine (POD-7732): the summary, or
+   * Clear sign-ins and the summary after it. The server has decided the caller
+   * is that person.
+   */
+  async browser(person: string, op: 'summary' | 'clear'): Promise<DesktopBrowserSummary> {
+    if (!this.homes) return { state: 'not-installed' }
+    return op === 'clear' ? await this.homes.clear(person) : await this.homes.summary(person)
   }
 
   /**

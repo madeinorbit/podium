@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import type { VirtualDesktop } from './desktop'
+import type { DesktopHomes } from './home'
 import { DesktopManager, TAKEOVER_GRACE_MS } from './manager'
 
 const SESSION = 'session-1'
@@ -19,6 +20,8 @@ function fakeDesktop() {
     width: 1280,
     height: 800,
     startedAt: 1,
+    folder: '/tmp/x',
+    launchEnv: undefined as unknown,
     onExit: (_reason: string) => {},
     screenshot: async () => {
       calls.push('screenshot')
@@ -230,5 +233,60 @@ describe('DesktopManager', () => {
     desktop.alive = true
     await m.handle(SESSION, { kind: 'start' })
     expect(start).toHaveBeenCalledTimes(2)
+  })
+
+  it("gives the desktop its person's home, and releases it before the display stops (POD-7732)", async () => {
+    const { desktop, calls } = fakeDesktop()
+    const homeCalls: string[] = []
+    const homes = {
+      launchEnv: async (person: string, display: string, runtime: string) => {
+        homeCalls.push(`launch-env ${person} ${display} ${runtime}`)
+        return { mode: 'main', home: '/state/desktop/m1', set: {}, unset: [], pathPrepend: [] }
+      },
+      release: async (display: string) => {
+        homeCalls.push(`release ${display}`)
+        calls.push('release')
+      },
+      stop: async () => void homeCalls.push('stop'),
+    } as unknown as DesktopHomes
+    const m = new DesktopManager({
+      send: () => {},
+      env: (sessionId) => ({ PODIUM_SESSION_ID: sessionId }),
+      platform: 'linux',
+      root: join(mkdtempSync(join(tmpdir(), 'podium-desktop-mgr-')), 'root'),
+      findXvfb: () => '/usr/bin/Xvfb',
+      startDesktop: async () => desktop as unknown as VirtualDesktop,
+      homes,
+    })
+    await m.handle(SESSION, { kind: 'start' }, undefined, 'm1')
+    expect(homeCalls).toEqual(['launch-env m1 :91 /tmp/x'])
+    expect(desktop.launchEnv).toMatchObject({ home: '/state/desktop/m1' })
+    await m.handle(SESSION, { kind: 'stop' })
+    expect(calls.slice(-2)).toEqual(['release', 'stop'])
+    await m.stopAll()
+    expect(homeCalls.at(-1)).toBe('stop')
+  })
+
+  it('a desktop of a server that named no person still gets a home of its session', async () => {
+    const people: string[] = []
+    const { desktop } = fakeDesktop()
+    const m = new DesktopManager({
+      send: () => {},
+      env: () => ({}),
+      platform: 'linux',
+      root: join(mkdtempSync(join(tmpdir(), 'podium-desktop-mgr-')), 'root'),
+      findXvfb: () => '/usr/bin/Xvfb',
+      startDesktop: async () => desktop as unknown as VirtualDesktop,
+      homes: {
+        launchEnv: async (person: string) => {
+          people.push(person)
+          return { mode: 'fallback', home: '/h', set: {}, unset: [], pathPrepend: [] }
+        },
+        release: async () => {},
+        stop: async () => {},
+      } as unknown as DesktopHomes,
+    })
+    await m.handle(SESSION, { kind: 'start' })
+    expect(people).toEqual([`session-${SESSION}`])
   })
 })

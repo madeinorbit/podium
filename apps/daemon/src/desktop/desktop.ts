@@ -24,6 +24,7 @@ import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createLogger } from '@podium/logger'
 import type { DesktopInputEvent } from '@podium/protocol'
+import { applyLaunchEnv, type LaunchEnv, resolveBrowserCommand } from './home'
 import { keysymForChar, keysymForName, MODIFIER_KEYSYMS, parseChord } from './keysyms'
 import { BGRX, encodePng, type PixelSource } from './png'
 import {
@@ -131,6 +132,11 @@ export class VirtualDesktop {
   private stopping = false
   private screenshots = 0
   onExit: (reason: string) => void = () => {}
+  /**
+   * The person's desktop home for this desktop's apps (POD-7732), set by the
+   * manager once the display runs. Never the daemon's own HOME.
+   */
+  launchEnv: LaunchEnv | undefined
 
   private constructor(
     private readonly options: DesktopOptions,
@@ -254,9 +260,19 @@ export class VirtualDesktop {
     }
   }
 
-  /** The environment an app on this desktop runs with. */
+  /** The X environment an app on this desktop runs with. */
   get appEnv(): Record<string, string> {
     return { DISPLAY: `:${this.display}`, XAUTHORITY: this.xauthority }
+  }
+
+  /** The desktop's own folder (0700, removed on stop). */
+  get folder(): string {
+    return this.options.dir
+  }
+
+  /** An app's whole environment: the daemon's, the session's stamps, the display, the person's home. */
+  appEnvironment(): Record<string, string> {
+    return applyLaunchEnv({ ...process.env, ...this.options.env, ...this.appEnv }, this.launchEnv)
   }
 
   get alive(): boolean {
@@ -666,15 +682,18 @@ export class VirtualDesktop {
   /**
    * Run a shell command on the desktop, detached, in `cwd` (the session's
    * folder; the desktop's own when that is gone). Its output goes to a log in
-   * the desktop's folder.
+   * the desktop's folder. It runs in the person's desktop home, and `browser
+   * …` is the browser on their kept profile.
    */
   open(command: string, cwd: string = this.options.cwd): { pid: number; log: string } {
     if (command.trim() === '') throw new Error('a command is required, e.g. `open firefox`')
+    const env = this.appEnvironment()
+    const resolved = resolveBrowserCommand(command, env)
     const logPath = join(this.options.dir, 'apps.log')
     const fd = openSync(logPath, 'a', 0o600)
-    const child = spawn('/bin/sh', ['-c', command], {
+    const child = spawn('/bin/sh', ['-c', resolved], {
       cwd: isDirectory(cwd) ? cwd : this.options.dir,
-      env: { ...process.env, ...this.options.env, ...this.appEnv },
+      env,
       stdio: ['ignore', fd, fd],
       detached: true,
     })

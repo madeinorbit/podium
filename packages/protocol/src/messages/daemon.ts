@@ -6,7 +6,7 @@ import { SessionOpenUrlMessage, SessionOpenUrlResultMessage } from './browser-op
 import { CodexCompleteResultMessage } from './codex'
 import { ConversationPrepareResultMessage } from './conversation'
 import { CredentialExportResultMessage, CredentialInstallResultMessage } from './credentials'
-import { DesktopResultMessage } from './desktop'
+import { DesktopHomeResultMessage, DesktopResultMessage } from './desktop'
 import {
   BrowseDirsResultMessage,
   ConversationsChangedMessage,
@@ -330,6 +330,8 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   HarnessCancelInstallResultMessage,
   /** Reply to `desktopRequest` (POD-7526), appended at the END for index stability. */
   DesktopResultMessage,
+  /** Reply to `desktopHomeRequest` (POD-7732), appended at the END for index stability. */
+  DesktopHomeResultMessage,
 ])
 export type DaemonMessage = z.infer<typeof DaemonMessage>
 
