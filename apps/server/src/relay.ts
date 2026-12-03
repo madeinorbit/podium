@@ -278,6 +278,7 @@ import { credentialNamedBy, storedCredentialOf } from './modules/sessions/launch
 import { SessionLifecycle } from './modules/sessions/lifecycle'
 import { SessionLifecycleController } from './modules/sessions/lifecycle-controller'
 import type { SessionLiveKind, SessionLiveTopics } from './modules/sessions/live-topics'
+import { runtimeEventSetAsideNotice } from './modules/sessions/projection-failure'
 import { SessionReadToolkit } from './modules/sessions/read-toolkit'
 import { readSessionRefs } from './modules/sessions/refs'
 import type { Session } from './modules/sessions/session'
@@ -5615,6 +5616,22 @@ export class SessionRegistry {
      */
     sessionsSvc.interactionResolved = async (msg) => {
       await interactions.onInteractionResolved(msg)
+    }
+    /**
+     * A RUNTIME EVENT THE BOARD PROJECTION SET ASIDE (POD-7763), told to the
+     * person the session's machine runs for (its owner when the machine has
+     * nobody), as the server's own write. The notice's key makes a repeat a
+     * no-op.
+     */
+    sessionsSvc.runtimeProjectionParked = async (parked) => {
+      const session = await this.store.sessions.loadSession(parked.sessionId)
+      if (!session) return
+      const recipient =
+        (await this.store.machines.custodian(session.machineId)) ?? session.ownerUserId
+      if (!recipient) return
+      await asSystemWrite(
+        async () => await notices.emitNotice(runtimeEventSetAsideNotice(parked, recipient)),
+      )
     }
     // Retain the interaction reaction in the frame's operation, including its async reads and writes.
     this.bus.on('session.stateChanged', async (e) => {

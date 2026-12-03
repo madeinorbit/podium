@@ -20,7 +20,16 @@ import {
 import { observer } from '@podium/client-graph/react'
 import { createLogger } from '@podium/logger'
 import { asIssueId } from '@podium/model/browser'
-import { AtSign, Bell, DatabaseBackup, KeyRound, PackageX, Share2, Timer } from 'lucide-react'
+import {
+  AtSign,
+  Bell,
+  DatabaseBackup,
+  KeyRound,
+  PackageX,
+  Share2,
+  Timer,
+  TriangleAlert,
+} from 'lucide-react'
 import type { JSX } from 'react'
 import { useState } from 'react'
 import { useShellActions } from '@/app/shell-data'
@@ -151,6 +160,7 @@ const KIND_ICON: Record<string, typeof AtSign> = {
   'harness-install-failing': PackageX,
   'harness-ledger-rebuilt': DatabaseBackup,
   'projector-lagging': Timer,
+  'runtime-event-set-aside': TriangleAlert,
 }
 
 const NoticeRow = observer(function NoticeRow({

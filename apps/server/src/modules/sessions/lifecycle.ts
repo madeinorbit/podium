@@ -98,6 +98,7 @@ import type { SessionLaunchConfig } from './launch-config'
 import type { SessionLiveTopics } from './live-topics'
 import type { SessionMachineReconciler } from './machine-reconciler'
 import type { SessionNaming } from './naming'
+import type { ParkedRuntimeEvent } from './projection-failure'
 import type { SessionBroadcastCoordinator } from './publication/broadcast'
 import type { SeatFactsQuery, SessionRecords } from './records'
 import type {
@@ -295,6 +296,13 @@ export class SessionLifecycle {
    * is where they reach the aggregate.
    */
   interactionResolved?: (msg: { sessionId: SessionId; ev: InteractionEvent }) => Promise<void>
+  /**
+   * A RUNTIME EVENT THE BOARD PROJECTION SET ASIDE (POD-7763), late-bound like
+   * its siblings: the composition root tells the operator through the notice
+   * inbox. Awaited before the projection's cursor moves past the record, and
+   * called again for the same record after a crash, so it must be safe to repeat.
+   */
+  runtimeProjectionParked?: (record: ParkedRuntimeEvent) => Promise<void>
   private readonly daemonLifecycle!: SessionDaemonLifecycle
   readonly workspace!: SessionWorkspace
   readonly view!: SessionView

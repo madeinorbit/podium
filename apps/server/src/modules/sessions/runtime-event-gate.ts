@@ -1,5 +1,5 @@
 import { type AgentStateEvent, compareProviderCursor } from '@podium/harness/metadata'
-import { createLogger } from '@podium/logger'
+import { createLogger, describeError } from '@podium/logger'
 import type { AgentRuntimeState, SessionId } from '@podium/model'
 import type { InteractionEvent } from '@podium/protocol'
 import { isRuntimeFineEvent, type RuntimeEvent, type TurnEvent } from '@podium/protocol/daemon'
@@ -10,12 +10,13 @@ import {
   type RuntimeEventLogRecord,
 } from '../../store/events'
 import { holdOperation, withOwnOperation } from '../../store/executor/operation-scope'
+import { isDeterministicProjectionFailure, type ParkedRuntimeEvent } from './projection-failure'
 import type { SessionDurableState } from './session'
 
 const log = createLogger('server:runtime-event-gate')
 const BOARD_PROJECTOR = 'runtime.board.v1'
 /** Records per list call, and the most the projection runs ahead of its durable cursor. */
-const PROJECTION_BATCH = 128
+export const PROJECTION_BATCH = 128
 
 /** Where the board projection stands: the durable cursor, and how far its effects resolved. */
 interface ProjectionProgress {
@@ -213,6 +214,16 @@ export interface RuntimeEventGatePorts {
     callbackTarget?: { host: 'localhost' | '127.0.0.1' | '::1'; port: number; path: string }
     expiresAt?: number
   }): Promise<void>
+  /**
+   * A RECORD THE BOARD PROJECTION SET ASIDE (POD-7763): its projection was
+   * refused in a way no retry changes (`./projection-failure`), so the cursor
+   * moves past it instead of stalling every later record and the retention
+   * fence behind it. The record is logged in full; this port keeps the durable,
+   * operator-visible account of it, and is awaited before the cursor moves: a
+   * failure here pauses the drain, and the record is set aside again on replay,
+   * so the consumer must be safe to repeat.
+   */
+  projectionParked?(record: ParkedRuntimeEvent): Promise<void>
   board(
     event:
       | { kind: 'attention' | 'turnEnd'; sessionId: SessionId; eventId: number }
@@ -764,7 +775,12 @@ export class RuntimeEventGate {
 
   private async scheduleBoardProjection(): Promise<void> {
     const projection = this.replayBoardProjection().catch((err) => {
-      log.warn('runtime board projection paused before cursor advance', { err })
+      // A transient failure: the record after `projectedThrough` is replayed
+      // with the next drain. Deterministic ones are set aside in the drain.
+      log.warn('runtime board projection paused before cursor advance', {
+        err,
+        projectedThrough: this.projection?.projected,
+      })
     })
     holdOperation(projection)
   }
@@ -783,7 +799,15 @@ export class RuntimeEventGate {
         const ports = countingPorts(this.ports, () => {
           affected = true
         })
-        await withOwnOperation(async () => await this.projectBoard(record, ports))
+        try {
+          await withOwnOperation(async () => await this.projectBoard(record, ports))
+        } catch (err) {
+          // A transient failure pauses here and the record is replayed. One no
+          // replay can change is set aside, and the cursor moves past it now.
+          if (!isDeterministicProjectionFailure(err)) throw err
+          await withOwnOperation(async () => await this.parkBoardRecord(record, err))
+          affected = true
+        }
         progress.projected = record.id
         if (affected) progress.effectUnsaved = true
         // A long backlog, or a stream of records without effects, still moves
@@ -795,6 +819,27 @@ export class RuntimeEventGate {
       // empty list call that used to end every drain proves nothing more.
       if (batch.length < PROJECTION_BATCH) return
     }
+  }
+
+  private async parkBoardRecord(record: RuntimeEventLogRecord, err: unknown): Promise<void> {
+    const event = record.event
+    // The arm's own event name, where it has one: `interaction` + `asked`.
+    const sub = (event as { ev?: { ev?: unknown } }).ev?.ev
+    const parked: ParkedRuntimeEvent = {
+      projector: BOARD_PROJECTOR,
+      eventId: record.id,
+      sessionId: record.sessionId,
+      eventKind: typeof sub === 'string' ? `${event.t}.${sub}` : event.t,
+      at: event.at,
+      error: describeError(err),
+    }
+    // THE WHOLE RECORD, in the log: retention prunes the event row itself once
+    // the cursor has passed it.
+    log.error('runtime board projection set aside a record it cannot project', {
+      ...parked,
+      event,
+    })
+    await this.ports.projectionParked?.(parked)
   }
 
   private async saveBoardProjection(progress: ProjectionProgress): Promise<void> {

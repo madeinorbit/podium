@@ -1258,6 +1258,11 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     interaction: async (input) => {
       await bag.interactionResolved?.(input)
     },
+    // A record the board projection set aside (POD-7763): late-bound like the
+    // interaction sink, to the composition root's notice inbox.
+    projectionParked: async (record) => {
+      await bag.runtimeProjectionParked?.(record)
+    },
     state: ({ sessionId, change, at, draft }) => {
       const session = bag.sessions.get(sessionId)
       if (!session) return undefined
