@@ -276,6 +276,8 @@ export const MACHINE_ID_SITES: readonly string[] = [
   'machines.id',
   'native_login_transfers.machine_id',
   'repos.machine_id',
+  // Each session's parking facts, kept for its machine (POD-7681).
+  'session_parking_facts.machine_id',
   'sessions.machine_id',
   'ship_attempts.machine_id',
   'ship_orders.machine_id',

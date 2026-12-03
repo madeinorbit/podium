@@ -3,6 +3,9 @@
  * live sessions on the machine or of issues in the database [POD-6149,
  * server-data rule 8].
  *
+ * Since POD-7681 the sample only reads the machine it came from: the daemon
+ * decides hibernation, so nothing here reads sessions, folders or mail.
+ *
  * The constants grew when the world index went (POD-6155), by reads that used
  * to be answered from its memory copies and now ask the database once per
  * sample, never once per session: the shells' folder owners (one indexed
@@ -171,8 +174,11 @@ const pin = (
 // against the integration branch's base): sessions are private to their owner
 // (design §2.3, POD-6283), so the two retirements' access checks no longer read
 // the sessions' grants (#92da1c94): 41 -> 39.
-// POD-7681: the server no longer parks or retires on a sample; the daemon decides and reports.
-// A sample only keeps and shows the numbers, so the backstop pin went with the sweep.
+// RE-PINNED FOR POD-7681, measured on the agents VM: the server no longer parks or retires on a
+// sample; the daemon decides and reports. A sample only keeps and shows the numbers, so the
+// backstop pin went with the sweep, and the steady sample's shell folder-owner query and
+// pending-mail check went with the eligibility pass that asked them. What stays is the
+// machine row the sample is kept for: 6 -> 1.
 describe('host sample: pinned statement counts at 5 and 200 live shells', () => {
   it('a sample with nothing to retire', async () => {
     await expectConstantStatements(
@@ -181,7 +187,7 @@ describe('host sample: pinned statement counts at 5 and 200 live shells', () => 
           [...f.ids].sort(),
         )
       }),
-      6,
+      1,
     )
   })
 
@@ -216,7 +222,7 @@ describe('host sample: pinned statement counts at 5 and 200 live shells', () => 
           return f
         },
       },
-      6,
+      1,
     )
   })
 })
