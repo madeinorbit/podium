@@ -17,8 +17,11 @@ for (const [name, query, width] of [
   ['desktop-history-dark', 'theme=dark&width=980&tab=history', 1040],
 ] as const) {
   const page = await browser.newPage({ viewport: { width, height: 1400 }, deviceScaleFactor: 2 })
-  await page.goto(`${base}/harness/memory.html?${query}`)
-  await page.waitForSelector('[data-testid="memory-preview"]')
+  await page.goto(`${base}/harness/memory.html?${query}`, {
+    waitUntil: 'domcontentloaded',
+    timeout: 180_000,
+  })
+  await page.waitForSelector('[data-testid="memory-preview"]', { timeout: 180_000 })
   await page.waitForTimeout(400)
   await page.locator('main').screenshot({ path: `${out}/${name}.png` })
   await page.close()
