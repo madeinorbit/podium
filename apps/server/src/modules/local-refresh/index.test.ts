@@ -10,11 +10,18 @@ function harness(options: { head?: number; pageSize?: number } = {}) {
   let head = options.head ?? 0
   let floor = 1
   const wakeListeners = new Set<() => void>()
+  const effectListeners = new Set<(ids: readonly string[] | undefined) => void>()
   const reads: Array<{ from: number; limit: number }> = []
   let failNext = false
   const feed = new LocalRefreshFeed({
     workspaceId: WORKSPACE,
     wakeUps: {
+      subscribeEffects: (_workspaceId, listener) => {
+        effectListeners.add(listener)
+        return () => {
+          effectListeners.delete(listener)
+        }
+      },
       subscribe: (_workspaceId, listener) => {
         wakeListeners.add(listener)
         return () => wakeListeners.delete(listener)
@@ -46,6 +53,10 @@ function harness(options: { head?: number; pageSize?: number } = {}) {
     failNextRead() {
       failNext = true
     },
+    async effect(ids: readonly string[] | undefined) {
+      for (const listener of [...effectListeners]) listener(ids)
+      await feed.settled()
+    },
     async wake() {
       for (const listener of [...wakeListeners]) listener()
       await feed.settled()
@@ -65,6 +76,23 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     h.commit(['session', 's1'])
     await h.wake()
     expect(seen).toEqual([{ kind: 'session', ids: ['s1'] }])
+  })
+
+  it('refreshes off-feed effect ids through the same listeners, and rescans on reconnect', async () => {
+    const h = harness()
+    const effects = vi.fn()
+    const sessions = vi.fn()
+    const off = h.feed.on(['effect'], effects)
+    h.feed.on(['session'], sessions)
+    await h.feed.settled()
+    await h.effect(['eff_off_feed'])
+    expect(effects).toHaveBeenCalledWith({ kind: 'effect', ids: ['eff_off_feed'] })
+    expect(sessions).not.toHaveBeenCalled()
+    await h.effect(undefined)
+    expect(effects).toHaveBeenLastCalledWith({ kind: 'effect', all: true })
+    off()
+    await h.effect(['eff_unsubscribed'])
+    expect(effects).toHaveBeenCalledTimes(2)
   })
 
   it('groups ids by kind, once each, and tells only the kinds a listener asked for', async () => {

@@ -25,9 +25,11 @@ import {
 import type { WriteScope } from '@podium/sync'
 import { asc, desc, eq, gt, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm'
 import type { effects } from '../migrations/schema'
+import { effectOnFeed } from '../modules/effects/feed'
 import { captureWrite } from '../sync/capture-pg'
 import { type ChangeLogCommit, inChangeLogTransaction } from './change-log-commit'
 import { dialectOf } from './executor/dialect-prepared'
+import { afterCommit } from './executor/executor'
 import type {
   StoreTables,
   TransactionRunner,
@@ -195,11 +197,12 @@ const effectById = prepared((db, t) =>
     .prepare(),
 )
 
-/** By ids, tombstones included, for a local refresh of the current rows. */
+/** Current rows for local refresh. Name the primary key on SQLite: a full
+ *  1,000-id page must still seek ids when the planner models a small table. */
 const effectsByIds = preparedFamily((db, t, size: number) =>
   db
-    .select()
-    .from(t.effects)
+    .select(bareColumns(t.effects))
+    .from(throughIndex(db, t.effects, 'sqlite_autoindex_effects_1'))
     .where(inWorkspace(t.effects, inListOf(t.effects.id, size, 'ids')))
     .prepare(),
 )
@@ -755,7 +758,10 @@ export class EffectsRepository {
   private readonly transact: TransactionRunner
   private feedCapture: EffectFeedCapture | undefined
 
-  constructor(queries: WorkspaceQueries) {
+  constructor(
+    queries: WorkspaceQueries,
+    private readonly wakeOffFeed?: (ids: readonly string[]) => void,
+  ) {
     this.scope = queries.db
     this.transact = queries.createOrJoinTransaction
   }
@@ -780,9 +786,15 @@ export class EffectsRepository {
    * capture installed here appends the rows' feed changes in that same unit.
    */
   private async write(query: () => Promise<EffectSelect[]>): Promise<EffectRow[]> {
-    return await inChangeLogTransaction(this.feedCapture, this.transact, async () =>
-      (await query()).map(rowToEffect),
-    )
+    return await inChangeLogTransaction(this.feedCapture, this.transact, async () => {
+      const rows = (await query()).map(rowToEffect)
+      // These records deliberately have no client log row. Publish only their
+      // names, through the shared transport, after the true outermost commit.
+      const offFeedIds = rows.filter((row) => !effectOnFeed(row)).map((row) => row.id)
+      if (offFeedIds.length > 0 && this.wakeOffFeed !== undefined)
+        afterCommit(() => this.wakeOffFeed?.(offFeedIds), 'effects:off-feed-wake-up')
+      return rows
+    })
   }
 
   private async one(query: () => Promise<EffectSelect[]>): Promise<EffectRow | undefined> {

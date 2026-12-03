@@ -17,6 +17,10 @@
  * served the same way (its commit publishes the same wake-up): there is no second path for
  * "my own commits".
  *
+ * OFF-FEED EFFECTS have no log row. Their post-commit workspace wake-up names their ids;
+ * this feed queues those names into the same effect listeners and re-reads current rows.
+ * A reconnect asks those listeners for `all`; a lost signal is healed by the effect sweep.
+ *
  * THE POSITION is the log number up to which the listeners were told, in memory only. The feed
  * starts at the log head; a listener loads its own state when it registers, and is told only
  * of what changed after. When the rows after the position are no longer in the retained log
@@ -70,7 +74,8 @@ export interface LocalRefreshRef {
 
 export interface LocalRefreshDeps {
   readonly workspaceId: WorkspaceId
-  readonly wakeUps: Pick<WorkspaceWakeUps, 'subscribe'>
+  readonly wakeUps: Pick<WorkspaceWakeUps, 'subscribe'> &
+    Partial<Pick<WorkspaceWakeUps, 'subscribeEffects'>>
   /** The workspace's log head: the highest log number assigned. */
   readonly readHead: () => Promise<number>
   /** The names of the rows in `(from, through]`, ascending, at most `limit`. One statement. */
@@ -96,6 +101,8 @@ interface Following {
   again: boolean
   retry: ReturnType<typeof setTimeout> | undefined
   unsubscribe: () => void
+  effectIds: Set<string>
+  allEffects: boolean
 }
 
 export class LocalRefreshFeed {
@@ -156,12 +163,24 @@ export class LocalRefreshFeed {
       again: false,
       retry: undefined,
       unsubscribe: () => undefined,
+      effectIds: new Set(),
+      allEffects: false,
     }
     this.following = following
     // Subscribed BEFORE the head is read: a commit after that read signals this feed.
-    following.unsubscribe = this.deps.wakeUps.subscribe(this.deps.workspaceId, () => {
+    const offLog = this.deps.wakeUps.subscribe(this.deps.workspaceId, () => {
       if (this.following === following) void this.kick(following)
     })
+    const offEffects = this.deps.wakeUps.subscribeEffects?.(this.deps.workspaceId, (ids) => {
+      if (this.following !== following) return
+      if (ids === undefined) following.allEffects = true
+      else for (const id of ids) following.effectIds.add(id)
+      void this.kick(following)
+    })
+    following.unsubscribe = () => {
+      offLog()
+      offEffects?.()
+    }
     void this.kick(following)
   }
 
@@ -197,6 +216,16 @@ export class LocalRefreshFeed {
 
   private async pass(following: Following): Promise<void> {
     try {
+      if (following.allEffects || following.effectIds.size > 0) {
+        const change: LocalRefreshChange = following.allEffects
+          ? { kind: 'effect', all: true }
+          : { kind: 'effect', ids: [...following.effectIds] }
+        following.allEffects = false
+        following.effectIds.clear()
+        for (const registration of [...this.registrations]) {
+          if (registration.kinds.includes('effect')) await this.call(registration, change)
+        }
+      }
       if (following.position === undefined) {
         following.position = await this.deps.readHead()
         return
@@ -275,7 +304,10 @@ export class LocalRefreshFeed {
 /** What {@link localRefreshOf} needs of a workspace store. */
 export interface LocalRefreshStore {
   readonly workspaceId: WorkspaceId
-  readonly database: { readonly wakeUps: Pick<WorkspaceWakeUps, 'subscribe'> }
+  readonly database: {
+    readonly wakeUps: Pick<WorkspaceWakeUps, 'subscribe'> &
+      Partial<Pick<WorkspaceWakeUps, 'subscribeEffects'>>
+  }
   readonly sync: {
     maxChangeSeq(): Promise<number>
     changeRefsInRange(

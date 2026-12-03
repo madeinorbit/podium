@@ -19,6 +19,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asUserId, asWorkspaceId, type UserId, type WorkspaceId } from '@podium/model'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
@@ -158,6 +159,49 @@ describe(`workspace wake-up (${ADAPTER.kind})`, () => {
     expect(publishedInside).toBe(0)
     await vi.waitFor(() => expect(publish).toHaveBeenCalledWith(store.workspaceId))
     await woken.reach(2)
+  })
+
+  it('signals off-feed effect ids after commit across processes, never on rollback or to another workspace', async () => {
+    const store = await storeWith(0)
+    const other = furtherWriter(store)
+    const received: string[] = []
+    const foreign: string[] = []
+    other.subscribeEffects(store.workspaceId, (ids) => received.push(...(ids ?? [])))
+    other.subscribeEffects(asWorkspaceId('ws_other_effects'), (ids) => foreign.push(...(ids ?? [])))
+    const ready = counter()
+    other.subscribe(store.workspaceId, ready.listener)
+    await ready.reach(1)
+    const publish = vi.spyOn(store.database.wakeUps, 'publishEffects')
+    const insert = async (id: string, createdBy: UserId | null = null) =>
+      await store.effects.insert(
+        fixtureWriteScope(),
+        {
+          id,
+          kind: 'machine.scan',
+          target: { kind: 'machine', id: 'mac_scan' },
+          input: {},
+          deadlineAt: undefined,
+          createdBy,
+        },
+        Date.now(),
+      )
+    await store.transact(async () => {
+      await insert('eff_committed')
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(publish).not.toHaveBeenCalled()
+    })
+    expect(publish).toHaveBeenCalledWith(store.workspaceId, ['eff_committed'])
+    await vi.waitFor(() => expect(received).toEqual(['eff_committed']))
+    await expect(
+      store.transact(async () => {
+        await insert('eff_rolled_back')
+        throw new Error('roll back')
+      }),
+    ).rejects.toThrow('roll back')
+    await insert('eff_person_scan', asUserId('usr_scan'))
+    await store.database.wakeUps.settled()
+    expect(publish).toHaveBeenCalledTimes(1)
+    expect(foreign).toEqual([])
   })
 
   it('does not publish an append whose transaction rolled back', async () => {

@@ -1517,7 +1517,9 @@ export class SessionStore {
     this.maintenance = new MaintenanceRepository(this.queries)
     this.janitorReads = new JanitorReadsRepository(this.queries)
     this.automations = new AutomationsRepository(this.queries)
-    this.effects = new EffectsRepository(this.queries)
+    this.effects = new EffectsRepository(this.queries, (ids) =>
+      database.wakeUps.publishEffects(workspaceId, ids),
+    )
     this.shipping = new ShippingRepository(this.queries)
     this.updateRecovery = new UpdateRecoveryStore(this.queries, this.grants.machineRecordWrites)
     this.operations = new OperationStore(this.queries)

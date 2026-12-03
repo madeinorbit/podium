@@ -63,6 +63,11 @@ import type { UserId, WorkspaceId } from '@podium/model'
 const log = createLogger('server:wake-up')
 
 /**
+ * Off-feed effect records use `publishEffects` after commit, carrying workspace and ids on
+ * the same transport. Local refresh re-reads them; the effect sweep heals a lost signal.
+ * Their values remain outside the client change log, and they add no head read or poll.
+ */
+/**
  * The poll's default period. Seconds, not milliseconds, on purpose: the poll only bounds
  * how late a LOST signal is healed, and signals are rarely lost (a dropped listener
  * connection, a notifier error). Its cost is one indexed read per process per period,
@@ -90,16 +95,26 @@ export type MemberAccessWakeUpListener = (memberId: UserId | undefined) => void
  */
 export type JobWakeUpListener = (workspace: string | undefined) => void
 
+/** Off-feed effect ids changed; undefined after a reconnect means re-read all. */
+export type EffectWakeUpListener = (ids: readonly string[] | undefined) => void
+
 /**
  * What a signal says about its workspace: `log`, new log rows; `machine-nudge`, a machine's
  * nudge counter may have moved (POD-7688); `member-access`, a member's access may have changed
- * (POD-7288). Each reaches only its own listeners.
+ * (POD-7288); `effect`, an off-feed effect changed. Each reaches only its own listeners.
  */
-export type WakeUpSignal = 'log' | 'machine-nudge' | 'member-access' | 'job' | 'visibility'
+export type WakeUpSignal =
+  | 'log'
+  | 'machine-nudge'
+  | 'member-access'
+  | 'job'
+  | 'visibility'
+  | 'effect'
 
 /**
  * What a signal carries. `log` and `machine-nudge` carry the workspace id itself;
- * `member-access` carries {@link memberAccessKey}. Transports pass it through as text.
+ * `member-access` carries {@link memberAccessKey}; `effect` carries its workspace and id.
+ * Transports pass the key through as text.
  */
 export type WakeUpKey = string
 
@@ -119,18 +134,21 @@ function jobKey(workspace: string): WakeUpKey {
 /** The `job` signal's key of an install-level job. */
 export const INSTALL_JOB_KEY = '-install-'
 
-function parseMemberAccessKey(
-  key: WakeUpKey,
-): { workspaceId: WorkspaceId; memberId: UserId } | undefined {
+function parseNamedKey(key: WakeUpKey): { workspaceId: WorkspaceId; id: string } | undefined {
   try {
     const parsed: unknown = JSON.parse(key)
     if (!Array.isArray(parsed) || parsed.length !== 2) return undefined
-    const [workspaceId, memberId] = parsed as unknown[]
-    if (typeof workspaceId !== 'string' || typeof memberId !== 'string') return undefined
-    return { workspaceId: workspaceId as WorkspaceId, memberId: memberId as UserId }
+    const [workspaceId, id] = parsed as unknown[]
+    if (typeof workspaceId !== 'string' || typeof id !== 'string') return undefined
+    return { workspaceId: workspaceId as WorkspaceId, id }
   } catch {
     return undefined
   }
+}
+
+/** An off-feed effect's workspace and id; no record values travel on the signal. */
+function effectKey(workspaceId: WorkspaceId, id: string): WakeUpKey {
+  return JSON.stringify([workspaceId, id])
 }
 
 /** "Tell me when workspace W has new log rows" (design 4.2). */
@@ -171,6 +189,10 @@ export interface WorkspaceWakeUps {
   subscribeJobs(listener: JobWakeUpListener): () => void
   /** Tell every process a job of `workspace` was scheduled. Only after its commit. */
   publishJob(workspace: string): void
+  /** Off-feed effects use the same transport without adding client change-log rows. */
+  subscribeEffects(workspaceId: WorkspaceId, listener: EffectWakeUpListener): () => void
+  /** Only after the effect write's outermost commit. */
+  publishEffects(workspaceId: WorkspaceId, ids: readonly string[]): void
   /** Stop the poll and the transport. Idempotent. */
   close(): Promise<void>
 }
@@ -245,12 +267,14 @@ export class WakeUpHub implements WorkspaceWakeUps {
 
   /** The job listeners, for every workspace at once. */
   private readonly jobListeners = new Set<JobWakeUpListener>()
+  private readonly effectListeners = new Map<WorkspaceId, Set<EffectWakeUpListener>>()
 
   private pending = new Set<WorkspaceId>()
   private pendingNudges = new Set<WorkspaceId>()
   private pendingMemberAccess = new Set<WakeUpKey>()
   private pendingVisibility = new Set<WakeUpKey>()
   private pendingJobs = new Set<WakeUpKey>()
+  private pendingEffects = new Set<WakeUpKey>()
   private flushScheduled = false
   private sending: Promise<void> | undefined
 
@@ -395,17 +419,50 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.scheduleFlush()
   }
 
+  subscribeEffects(workspaceId: WorkspaceId, listener: EffectWakeUpListener): () => void {
+    if (this.closed) throw new Error('workspace wake-ups are closed')
+    let listeners = this.effectListeners.get(workspaceId)
+    if (listeners === undefined) {
+      listeners = new Set()
+      this.effectListeners.set(workspaceId, listeners)
+    }
+    listeners.add(listener)
+    this.startListening()
+    return () => {
+      const current = this.effectListeners.get(workspaceId)
+      if (current === undefined || !current.delete(listener)) return
+      if (current.size === 0) this.effectListeners.delete(workspaceId)
+    }
+  }
+
+  publishEffects(workspaceId: WorkspaceId, ids: readonly string[]): void {
+    if (this.closed || ids.length === 0) return
+    const keys = [...new Set(ids)].map((id) => effectKey(workspaceId, id))
+    if (this.options.batching === 'each') {
+      this.track(this.options.transport.send(keys, 'effect'))
+      return
+    }
+    for (const key of keys) this.pendingEffects.add(key)
+    this.scheduleFlush()
+  }
+
   /**
    * A signal arrived: wake its subscribers of that signal in this process. `key` is the
    * workspace id, or for `member-access` its {@link memberAccessKey}. The one entry point of
    * every transport's signals, and so the seam a test drops them at.
    */
   receive(key: WakeUpKey, signal: WakeUpSignal = 'log'): void {
+    if (signal === 'effect') {
+      const named = parseNamedKey(key)
+      if (named !== undefined) this.wakeEffects(named.workspaceId, [named.id])
+      return
+    }
     if (signal === 'member-access' || signal === 'visibility') {
-      const named = parseMemberAccessKey(key)
+      const named = parseNamedKey(key)
       if (named === undefined) return
-      if (signal === 'visibility') this.wakeVisibility(named.workspaceId, named.memberId)
-      else this.wakeMemberAccess(named.workspaceId, named.memberId)
+      const memberId = named.id as UserId
+      if (signal === 'visibility') this.wakeVisibility(named.workspaceId, memberId)
+      else this.wakeMemberAccess(named.workspaceId, memberId)
       return
     }
     if (signal === 'job') {
@@ -456,7 +513,8 @@ export class WakeUpHub implements WorkspaceWakeUps {
       this.pendingNudges.size > 0 ||
       this.pendingMemberAccess.size > 0 ||
       this.pendingVisibility.size > 0 ||
-      this.pendingJobs.size > 0
+      this.pendingJobs.size > 0 ||
+      this.pendingEffects.size > 0
     ) {
       if (this.sending !== undefined) await this.sending
       else await new Promise<void>((resolve) => setImmediate(resolve))
@@ -472,6 +530,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.memberAccessListeners.clear()
     this.visibilityListeners.clear()
     this.jobListeners.clear()
+    this.effectListeners.clear()
     await this.settled().catch(() => undefined)
     await this.options.transport.close()
   }
@@ -518,6 +577,16 @@ export class WakeUpHub implements WorkspaceWakeUps {
         listener(memberId)
       } catch (err) {
         log.warn('visibility wake-up listener threw', { workspaceId, err })
+      }
+    }
+  }
+
+  private wakeEffects(workspaceId: WorkspaceId, ids: readonly string[] | undefined): void {
+    for (const listener of [...(this.effectListeners.get(workspaceId) ?? [])]) {
+      try {
+        listener(ids)
+      } catch (err) {
+        log.warn('effect wake-up listener threw', { workspaceId, err })
       }
     }
   }
@@ -581,6 +650,9 @@ export class WakeUpHub implements WorkspaceWakeUps {
         }
         // And a job signal: its runners read the queue.
         this.wakeJobs(undefined)
+        // Off-feed effects have no log head: the runner's sweep covers a reconnect.
+        for (const workspaceId of this.effectListeners.keys())
+          this.wakeEffects(workspaceId, undefined)
       },
     )
   }
@@ -611,7 +683,8 @@ export class WakeUpHub implements WorkspaceWakeUps {
       this.pendingNudges.size === 0 &&
       this.pendingMemberAccess.size === 0 &&
       this.pendingVisibility.size === 0 &&
-      this.pendingJobs.size === 0
+      this.pendingJobs.size === 0 &&
+      this.pendingEffects.size === 0
     )
       return
     const batches: Array<[WakeUpSignal, WakeUpKey[]]> = [
@@ -620,12 +693,14 @@ export class WakeUpHub implements WorkspaceWakeUps {
       ['member-access', [...this.pendingMemberAccess]],
       ['visibility', [...this.pendingVisibility]],
       ['job', [...this.pendingJobs]],
+      ['effect', [...this.pendingEffects]],
     ]
     this.pending = new Set()
     this.pendingNudges = new Set()
     this.pendingMemberAccess = new Set()
     this.pendingVisibility = new Set()
     this.pendingJobs = new Set()
+    this.pendingEffects = new Set()
     const sending = Promise.all(
       batches
         .filter(([, ids]) => ids.length > 0)
@@ -633,7 +708,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
           this.options.transport.send(ids, signal).then(
             () => undefined,
             (err: unknown) => {
-              // A poll heals a lost signal; a failed send is not a failed write.
+              // The log poll, or the effect sweep for off-feed rows, heals a lost signal.
               if (!this.closed) {
                 log.warn('workspace wake-up send failed', { signal, count: ids.length, err })
               }
@@ -649,7 +724,8 @@ export class WakeUpHub implements WorkspaceWakeUps {
         this.pendingNudges.size > 0 ||
         this.pendingMemberAccess.size > 0 ||
         this.pendingVisibility.size > 0 ||
-        this.pendingJobs.size > 0
+        this.pendingJobs.size > 0 ||
+        this.pendingEffects.size > 0
       )
         this.scheduleFlush()
     })

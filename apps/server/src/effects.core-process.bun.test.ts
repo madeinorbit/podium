@@ -82,6 +82,30 @@ for (const engine of ['sqlite', 'pg'] as const) {
     }
   }, 180_000)
 
+  test(`${engine}: an off-feed system machine.scan starts and settles on the other process`, async () => {
+    const c = await startCoreTestCluster(engine, {
+      roles: { 0: 'api,sync', 1: 'api,sync' },
+      effectExecutors: [1],
+      wakeUpPollMs: 60_000,
+    })
+    try {
+      const at = Date.now()
+      await c.effect(0, { op: 'create', effectId: 'eff_system_scan', offFeed: true })
+      const row = await c.effect(0, { op: 'await', effectId: 'eff_system_scan', timeoutMs: 10_000 })
+      expect(row).toMatchObject({
+        status: 'succeeded',
+        createdBy: null,
+        kind: 'machine.scan',
+        result: { pid: c.route(1).pid },
+      })
+      expect(Date.now() - at).toBeLessThan(2_000)
+      expect(await c.effect(0, { op: 'logged' })).not.toContain('eff_system_scan')
+      expect((await diagnostics(c, 1)).runs).toEqual(['eff_system_scan'])
+    } finally {
+      await c.close()
+    }
+  }, 180_000)
+
   test(`${engine}: an effect saved by a worker-only job starts on the serving process`, async () => {
     const c = await startCoreTestCluster(engine, {
       roles: { 0: 'api,sync', 1: 'worker' },

@@ -117,13 +117,52 @@ describe('statement counts of effect records', () => {
     // POD-7068: the window now holds the operation's own delivery passes whole and
     // none of the setup's. Measured at 3d7eb8ad6c, 22 held part of the deliveries
     // by timing (a grants, two effects-by-id and two issues reads) and the
-    // change_latest statements; since then change capture (sync_capture) replaced
-    // change_latest, and the count is 25 at 5 and 200 records.
-    await expectConstantStatements(createAndRun, 25)
+    // change_latest statements; change capture (sync_capture) replaced them (25).
+    // Local refresh adds nine fixed reads: the shared log follower and the
+    // current effect batches, including the settlement's trailing delivery.
+    // Measured at b201ad113c: 34 at both 5 and 200 records.
+    await expectConstantStatements(createAndRun, 34)
+  })
+
+  it.each([
+    [1, 10],
+    [10, 100],
+  ] as const)('keeps the complete run at 34 statements with %i and %i other effects', async (small, large) => {
+    const counts = await expectConstantStatements({ ...createAndRun, sizes: [small, large] }, 34)
+    for (const [size, tally] of [
+      [small, counts.small],
+      [large, counts.large],
+    ] as const) {
+      const groups = { names: 0, batches: 0, tail: 0, bounds: 0, captureBoundary: 0 }
+      for (const [query, n] of tally.byQuery) {
+        if (query.startsWith('select "seq", "entity", "entity_id" from "changes"'))
+          groups.names += n
+        if (
+          query.includes('from "effects"') &&
+          query.includes('"input_json"') &&
+          query.includes('"id" in (') &&
+          !query.includes('"deleted_at" is null')
+        )
+          groups.batches += n
+        if (
+          query.startsWith('select ') &&
+          query.includes('from "changes"') &&
+          query.includes('"payload"')
+        )
+          groups.tail += n
+        if (query.startsWith('select "head_seq", "floor_seq" from "sync_feed"')) groups.bounds += n
+        if (query.startsWith('select coalesce(max("id"), 0) from "sync_capture"'))
+          groups.captureBoundary += n
+      }
+      console.log(
+        'effect run statement groups',
+        JSON.stringify({ size, total: tally.statements, ...groups }),
+      )
+    }
   })
 
   it('is armed: a read per stored record on the run path fails it', async () => {
-    await expectArmed(createAndRun, 25, (f, size) => {
+    await expectArmed(createAndRun, 34, (f, size) => {
       const repo = f.o.store.effects
       const original = repo.get.bind(repo)
       repo.get = async (id) => {

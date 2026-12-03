@@ -11,22 +11,28 @@ import type { SessionStore } from '../store'
 
 export const TEST_EFFECT_KIND = 'test.core-effect'
 export type CoreEffectOp =
-  | { op: 'create'; effectId: string; waitForCancel?: boolean }
-  | { op: 'get' | 'cancel' | 'settle'; effectId: string }
+  | { op: 'create'; effectId: string; waitForCancel?: boolean; offFeed?: boolean }
+  | { op: 'get'; effectId: string }
+  | { op: 'cancel'; effectId: string }
+  | { op: 'settle'; effectId: string }
   | { op: 'await'; effectId: string; timeoutMs: number }
   | { op: 'diagnostics' }
+  | { op: 'logged' }
 
 export async function createCoreTestEffect(
   store: SessionStore,
   effectId: string,
   waitForCancel = false,
+  offFeed = false,
 ): Promise<void> {
   await store.effects.insert(
     fixtureWriteScope(),
     {
       id: effectId,
-      kind: TEST_EFFECT_KIND,
-      target: { kind: 'issue', id: 'iss_core_test' },
+      kind: offFeed ? 'machine.scan' : TEST_EFFECT_KIND,
+      target: offFeed
+        ? { kind: 'machine', id: 'mac_core_test' }
+        : { kind: 'issue', id: 'iss_core_test' },
       input: { waitForCancel },
       deadlineAt: undefined,
       createdBy: null,
@@ -51,25 +57,26 @@ export async function coreTestEffects(registry: SessionRegistry, execute: boolea
   const aborted: string[] = []
   let waiting = 0
   const executors = new EffectExecutorRegistry()
-  executors.register({
-    kind: TEST_EFFECT_KIND,
-    input: z.object({ waitForCancel: z.boolean() }),
-    target: async () => NO_TARGET,
-    deadlineMs: 60_000,
-    run: async (ctx) => {
-      runs.push(ctx.record.id)
-      if (ctx.input.waitForCancel) {
-        await new Promise<void>((resolve) => {
-          ctx.signal.addEventListener('abort', () => resolve(), { once: true })
-          if (ctx.signal.aborted) resolve()
-        })
-        if (ctx.stopped.aborted) return { status: 'running' }
-        aborted.push(ctx.record.id)
-        return { status: 'cancelled' }
-      }
-      return { status: 'succeeded', result: { pid: process.pid } }
-    },
-  })
+  for (const kind of [TEST_EFFECT_KIND, 'machine.scan'])
+    executors.register({
+      kind,
+      input: z.object({ waitForCancel: z.boolean() }),
+      target: async () => NO_TARGET,
+      deadlineMs: 60_000,
+      run: async (ctx) => {
+        runs.push(ctx.record.id)
+        if (ctx.input.waitForCancel) {
+          await new Promise<void>((resolve) => {
+            ctx.signal.addEventListener('abort', () => resolve(), { once: true })
+            if (ctx.signal.aborted) resolve()
+          })
+          if (ctx.stopped.aborted) return { status: 'running' }
+          aborted.push(ctx.record.id)
+          return { status: 'cancelled' }
+        }
+        return { status: 'succeeded', result: { pid: process.pid } }
+      },
+    })
   const localRefresh = localRefreshOf(store)
   const runner = new EffectsRunner({
     repo: store.effects,
@@ -88,8 +95,12 @@ export async function coreTestEffects(registry: SessionRegistry, execute: boolea
     },
     async run(op: CoreEffectOp): Promise<unknown> {
       if (op.op === 'diagnostics') return { runs, aborted, waiting, refreshed }
+      if (op.op === 'logged')
+        return (await store.sync.changeRefsInRange(0, Number.MAX_SAFE_INTEGER, 1000))
+          .filter((row) => row.entity === 'effect')
+          .map((row) => row.entityId)
       if (op.op === 'create') {
-        await createCoreTestEffect(store, op.effectId, op.waitForCancel)
+        await createCoreTestEffect(store, op.effectId, op.waitForCancel, op.offFeed)
         return null
       }
       if (op.op === 'get') return (await store.effects.get(op.effectId)) ?? null
