@@ -947,9 +947,9 @@ export const RECORD_SOURCES: RecordSources = {
     ),
   ],
   session: [
-    // Not the activity and terminal counters and times, the unpublished
-    // activity time or the terminal size: the record carries the published
-    // activity time, and these are live topics, not record fields (POD-6764).
+    // Not the activity and terminal counters and times or the terminal size: these are live
+    // topics, not record fields (POD-6764). The record carries `last_active_at`, which only the
+    // daemon's reports move: sessionLastActive at most once a minute per session (POD-7678).
     // Nor `asks_user`, which the record does not carry: its triggers derive it
     // from the agent state and the offer (POD-7104). Nor
     // `title_locked`, the server's own lock against the prompt-title fallback
