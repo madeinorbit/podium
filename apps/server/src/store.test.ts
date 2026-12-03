@@ -234,6 +234,8 @@ function row(overrides: Partial<SessionRow> = {}): SessionRow {
     // Stored session facts the record projects (POD-6764): always read back,
     // defaulted when nothing was reported.
     agentState: null,
+    // Whether the stored agent state was reported live (POD-7757): always read back.
+    agentStateLive: false,
     agentColor: null,
     observedModel: null,
     observedEffort: null,
