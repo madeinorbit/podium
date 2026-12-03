@@ -142,7 +142,7 @@ export async function saveSystemIssueNotice(
         await store.issues.addIssueMessage({
           id,
           issueId,
-          fromAuthor: `system:${job}`,
+          fromAuthor: job,
           body,
           createdAt,
           status: 'unread',

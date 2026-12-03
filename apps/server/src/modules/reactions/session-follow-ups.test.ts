@@ -212,7 +212,10 @@ describe('session end follow-ups without a relay', () => {
     })
     const notice = notices[0]
     if (!notice) throw new Error('grant notice missing')
-    expect((await store.issues.getIssueMessage(notice.id))?.body).toBe(notice.body)
+    expect(await store.issues.getIssueMessage(notice.id)).toMatchObject({
+      body: notice.body,
+      fromAuthor: 'lock-manager',
+    })
     expect(
       await store.events.listEventsSince(0, { kinds: ['message.queued'], subject: notice.id }),
     ).toHaveLength(1)
@@ -269,6 +272,59 @@ describe('session end follow-ups without a relay', () => {
     release()
     await asking
     expect(await store.interactions.listOpen(SESSION)).toEqual([])
+  })
+
+  it('does not reopen an unanswered policy delivery after the worker ended its session', async () => {
+    let release!: () => void
+    let entered!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const delivering = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const service = new InteractionService({
+      store: store.interactions,
+      now: () => new Date().toISOString(),
+      sessionWrite: async (id, write) =>
+        await store.transact(async () => {
+          const row = await store.sessions.getSession(id)
+          return await write(row === undefined || row.status === 'exited')
+        }),
+      deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
+      readTranscript: async () => ({ items: [] }),
+      policyPrincipal: () => ({
+        kind: 'system',
+        attribution: { actor: { kind: 'system', job: 'follow-ups' }, onBehalfOf: null },
+        principalRef: 'follow-ups',
+        delegation: null,
+      }),
+      deliverStructured: async () => {
+        entered()
+        await gate
+        return { ok: false, reason: 'delivery-failed' }
+      },
+    })
+    const asking = service.ask({
+      interaction: {
+        id: 'policy-recovery',
+        sessionId: SESSION,
+        kind: 'recovery',
+        payload: { v: 1, reason: 'cache-miss', prompt: 'Resume?', offered: ['full-resume'] },
+        source: 'protocol',
+        answerable: 'structured',
+      },
+    })
+    await delivering
+    await endSession()
+    await expectReactionsSettle(store)
+    release()
+    await asking
+    expect(await store.interactions.listOpen(SESSION)).toEqual([])
+    expect(await store.interactions.get('policy-recovery')).toMatchObject({
+      status: 'answered',
+      deliveredVia: 'unverified',
+    })
   })
 
   it('retries lock release after a crash before the job finish', async () => {
