@@ -1989,6 +1989,9 @@ export const messages = pgTable(
       isoTimestamp('notice_dismissed_at').$type<SqliteRow<'messages'>['noticeDismissedAt']>(),
     retractRequestedAt:
       isoTimestamp('retract_requested_at').$type<SqliteRow<'messages'>['retractRequestedAt']>(),
+    context: textC('context').$type<SqliteRow<'messages'>['context']>(),
+    contextAt: isoTimestamp('context_at').$type<SqliteRow<'messages'>['contextAt']>(),
+    focusJson: jsonText('focus_json').$type<SqliteRow<'messages'>['focusJson']>(),
     workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'messages'>['workspaceId']>(),
   },
   (table) => [

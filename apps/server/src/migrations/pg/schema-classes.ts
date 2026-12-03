@@ -270,9 +270,9 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   },
   messages: {
     timestamp:
-      'expires_at created_at delivered_at reminded_at read_at injected_at delivery_deferred_at dead_lettered_at notice_dismissed_at retract_requested_at',
-    json: 'attachments_json clamped_from harness_ref_json',
-    text: 'id thread_id in_reply_to from_kind from_session from_issue actor_kind actor_id on_behalf_of delegation_ref to_kind to_id kind urgency lifecycle body delivery_status delivery_held delivered_to acked_by from_name delivery_deferred_reason fact_key fact_target transcript_item_id transcript_item_cursor workspace_id',
+      'expires_at created_at delivered_at reminded_at read_at injected_at delivery_deferred_at dead_lettered_at notice_dismissed_at retract_requested_at context_at',
+    json: 'attachments_json clamped_from harness_ref_json focus_json',
+    text: 'id thread_id in_reply_to from_kind from_session from_issue actor_kind actor_id on_behalf_of delegation_ref to_kind to_id kind urgency lifecycle body delivery_status delivery_held delivered_to acked_by from_name delivery_deferred_reason fact_key fact_target transcript_item_id transcript_item_cursor workspace_id context',
   },
   machine_setting_state: {
     timestamp: 'observed_at',

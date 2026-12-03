@@ -3399,6 +3399,17 @@ export const messages = sqliteTable(
     // the delivery status then says `cancelled`, and otherwise says how far the
     // message got — which, beside this stamp, is "too late to retract".
     retractRequestedAt: text('retract_requested_at'),
+    // MESSAGE CONTEXT [POD-7777]: what the server's message context providers
+    // put in front of this message when it was first handed to a session. The
+    // person did not write it: it is typed to the agent inside the context
+    // markers and folded by every conversation view, and it is in no synced
+    // record and no search index. `context_at` says the providers ran (set even
+    // when none gave text), so they never run twice; null context = none.
+    context: text('context'),
+    contextAt: text('context_at'),
+    // What the sending client app had on screen at the send (`SenderFocus`,
+    // JSON). Kept only until the context is composed: the same write clears it.
+    focusJson: text('focus_json'),
     ...workspaceColumn(),
   },
   (table) => [

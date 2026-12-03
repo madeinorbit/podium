@@ -526,6 +526,7 @@ export {
   redactUnknownForLog,
 } from './redaction'
 export * from './sessions/command-plane'
+export * from './sessions/sender-focus'
 export {
   EXPORTABLE_HARNESSES,
   type SessionHandoffInput,

@@ -66,6 +66,7 @@ import { RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import { z } from 'zod'
 import type { CommandDef } from '../framework'
 import { defineCommands } from '../framework'
+import { senderFocus } from './sender-focus'
 import { sessionSwitchCredentialInput, switchCredential } from './switch-credential'
 
 /**
@@ -97,6 +98,10 @@ const sendInput = z
     model: z.string().min(1).optional(),
     effort: z.string().min(1).optional(),
     forceUnknownModel: z.boolean().optional(),
+    /** What the sender has on screen, and a session attached to this one
+     * message (POD-7777). Kept on the message until its context is composed,
+     * and handed to the message context providers then. Any session. */
+    focus: senderFocus.optional(),
   })
   .superRefine((input, ctx) => {
     if (input.text.length > 0 || input.attachments?.length) return
