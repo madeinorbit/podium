@@ -1956,6 +1956,15 @@ export class IssueCrudModule {
           source: opts?.restoredFrom !== undefined ? 'restore' : 'edit',
           restoredFrom: opts?.restoredFrom ?? null,
         })
+        if (reassigned && previousOwner && committed.ownerUserId) {
+          await this.announceReassignment(
+            writer,
+            committed,
+            previousOwner,
+            committed.ownerUserId,
+            opts?.caller,
+          )
+        }
       },
     })
     for (const field of revised) {
@@ -1967,9 +1976,6 @@ export class IssueCrudModule {
         by: attribution.onBehalfOf,
         ...(opts?.restoredFrom !== undefined ? { restoredFrom: opts.restoredFrom } : {}),
       })
-    }
-    if (reassigned && previousOwner && row.ownerUserId) {
-      await this.announceReassignment(writer, row, previousOwner, row.ownerUserId, opts?.caller)
     }
     // A REORDER DELIBERATELY DOES NOT COMPACT (POD-1102), and the asymmetry is
     // the point: CREATE is the only thing that makes keys longer, so create is
@@ -2580,7 +2586,7 @@ export class IssueCrudModule {
   }
 
   /**
-   * The reassignment's two durable traces, after its write committed: an
+   * The reassignment's durable traces, saved in its row's transaction: an
    * attributed `issue.reassigned` event and a notice in the old and the new
    * assignee's inbox. Sessions, credentials, approvals and spending are not
    * touched: existing work keeps running for whoever started it (§2.3).

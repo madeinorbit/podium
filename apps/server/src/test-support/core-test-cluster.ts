@@ -134,6 +134,14 @@ export type CoreSessionRowOp =
  * effect record (POD-7675).
  */
 export type CoreSessionOp =
+  /** Lock-mail atomicity and recovery through the production services (POD-7852). */
+  | {
+      op: 'lockMail'
+      action: 'prepare' | 'grant' | 'rows' | 'sweep'
+      issueId: string
+      name: string
+      holdAfterCommit?: boolean
+    }
   | {
       op: 'create'
       machineId: string

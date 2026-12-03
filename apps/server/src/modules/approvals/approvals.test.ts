@@ -21,6 +21,8 @@
 import { randomUUID } from 'node:crypto'
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterCommit } from '../../store/executor/executor'
+import { countStatements, settledCommand } from '../../test-support/statement-count'
 import { EffectsRunner } from '../effects/runner'
 import { localRefreshOf } from '../local-refresh'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
@@ -205,6 +207,60 @@ describe('the person decides with records.effect.edit', () => {
     expect(await activity(o, id)).toEqual(['issue.approval_requested', 'issue.approval_denied'])
     const read = await o.reg.modules.approvals.get({ id })
     expect(read).toMatchObject({ status: 'denied', resultText: 'denied by the operator' })
+  })
+
+  it.each([
+    false,
+    true,
+  ])('denial and fallback mail commit together (rollback=%s)', async (rollback) => {
+    const o = await makeOracle()
+    const { id } = await askFor(o, { kind: 'update' })
+    const issueId = inputOf(await record(o, id)).issueId!
+    const mails = async () =>
+      (await o.store.messages.listMessagesFor({ kind: 'issue', id: issueId })).filter(
+        (row) => row.fromName === 'approval-broker',
+      )
+    const write = o.store.transact(async () => {
+      expect(await decide(o, id, 'deny')).toMatchObject({ outcome: 'applied' })
+      expect(await mails()).toMatchObject([
+        { body: expect.stringContaining('denied by the operator') },
+      ])
+      await o.store.events.appendEvent({
+        ts: new Date().toISOString(),
+        kind: 'test.after-denial',
+        subject: id,
+      })
+      if (rollback) throw new Error('roll back denial')
+    })
+    if (rollback) await expect(write).rejects.toThrow('roll back denial')
+    else await write
+    expect(await mails()).toHaveLength(rollback ? 0 : 1)
+    expect(await record(o, id)).toMatchObject({ decision: rollback ? 'awaiting' : 'deny' })
+  })
+
+  it('saving denial mail uses no more statements than sending it after commit', async () => {
+    const measure = async (defer: boolean) => {
+      const o = await makeOracle()
+      const { id } = await askFor(o, { kind: 'update' })
+      const notify = approvalDeps(o).notifyIssue.bind(approvalDeps(o))
+      if (defer)
+        vi.spyOn(approvalDeps(o), 'notifyIssue').mockImplementation(async (issue, body) => {
+          afterCommit(() => notify(issue, body), 'test-old-denial-mail')
+        })
+      const tally = await countStatements(o.store, () =>
+        settledCommand(async () => {
+          expect(await decide(o, id, 'deny')).toMatchObject({ outcome: 'applied' })
+        }),
+      )
+      const issueId = inputOf(await record(o, id)).issueId!
+      expect(
+        (await o.store.messages.listMessagesFor({ kind: 'issue', id: issueId })).filter(
+          (row) => row.fromName === 'approval-broker',
+        ),
+      ).toHaveLength(1)
+      return tally.statements
+    }
+    expect(await measure(false)).toBeLessThanOrEqual(await measure(true))
   })
 
   it('no mail when the requesting CLI is still blocked on the decision (it reports itself)', async () => {

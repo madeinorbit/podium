@@ -1,6 +1,10 @@
 import { asIssueId, asRepoId, asSessionId } from '@podium/model'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it, vi } from 'vitest'
+import { afterCommit } from '../../store/executor/executor'
 import { openTestStore } from '../../test-support/open-test-store'
+import { countStatements } from '../../test-support/statement-count'
+import { message } from '../../test-support/workspace-seeds/messages'
 import { DEFAULT_LOCK_TTL_SECONDS, LockService, normalizeWorkspace } from './service'
 
 /**
@@ -28,7 +32,9 @@ async function harness(opts?: {
   // undefined no longer satisfies `Promise<void>`, which is the compiler
   // refusing the stub that hid POD-3802 in the first place.
   const sendMail = vi.fn(async (_issueId: string, _from: string, _body: string) => {})
-  const appendEvent = vi.fn(async (_e: { ts: string; kind: string; subject: string; payload?: unknown }) => {})
+  const appendEvent = vi.fn(
+    async (_e: { ts: string; kind: string; subject: string; payload?: unknown }) => {},
+  )
   const svc = new LockService({
     locks: store.locks,
     transact: async (fn) => await store.transact(fn),
@@ -77,11 +83,11 @@ describe('LockService', () => {
       sessionId: asSessionId('system:shipping:order-1:attempt-2:2'),
       label: 'Shipping order-1 attempt 2',
     }
-    expect(await svc.acquire(stale, { repoPath: REPO, name: 'merge:main', ttlSeconds: 1 })).toMatchObject(
-      {
-        granted: true,
-      },
-    )
+    expect(
+      await svc.acquire(stale, { repoPath: REPO, name: 'merge:main', ttlSeconds: 1 }),
+    ).toMatchObject({
+      granted: true,
+    })
     advance(1_001)
     expect(await svc.acquire(successor, { repoPath: REPO, name: 'merge:main' })).toMatchObject({
       granted: true,
@@ -104,10 +110,12 @@ describe('LockService', () => {
     })
     const first = caller('worker-a')
     const restarted = caller('worker-b')
-    expect(await svc.acquire(first, { repoPath: REPO, name: 'merge:main', ttlSeconds: 1 })).toMatchObject(
-      { granted: true },
+    expect(
+      await svc.acquire(first, { repoPath: REPO, name: 'merge:main', ttlSeconds: 1 }),
+    ).toMatchObject({ granted: true })
+    await expect(svc.renew(restarted, { repoPath: REPO, name: 'merge:main' })).rejects.toThrow(
+      /not by you/,
     )
-    await expect(svc.renew(restarted, { repoPath: REPO, name: 'merge:main' })).rejects.toThrow(/not by you/)
     await expect(svc.release(restarted, { repoPath: REPO, name: 'merge:main' })).rejects.toThrow(
       /not by you/,
     )
@@ -116,7 +124,9 @@ describe('LockService', () => {
     expect(await svc.acquire(restarted, { repoPath: REPO, name: 'merge:main' })).toMatchObject({
       granted: true,
     })
-    await expect(svc.renew(first, { repoPath: REPO, name: 'merge:main' })).rejects.toThrow(/not by you/)
+    await expect(svc.renew(first, { repoPath: REPO, name: 'merge:main' })).rejects.toThrow(
+      /not by you/,
+    )
     await expect(svc.release(first, { repoPath: REPO, name: 'merge:main' })).rejects.toThrow(
       /not by you/,
     )
@@ -278,7 +288,9 @@ describe('LockService', () => {
       position: 1,
     })
     // Sibling still refuses while another issue is queued
-    await expect(svc.acquire(sibling, { repoPath: REPO, name: 'l' })).rejects.toThrow(/already holds/)
+    await expect(svc.acquire(sibling, { repoPath: REPO, name: 'l' })).rejects.toThrow(
+      /already holds/,
+    )
     // allowSibling queues behind
     const allowed = await svc.acquire(sibling, { repoPath: REPO, name: 'l', allowSibling: true })
     expect(allowed).toMatchObject({ granted: false, position: 2 })
@@ -300,7 +312,9 @@ describe('LockService', () => {
     await expect(svc.acquire(third, { repoPath: REPO, name: 'l' })).rejects.toThrow(
       /sibling sess_1b \(issue:#1\) is already queued/,
     )
-    expect(await svc.acquire(third, { repoPath: REPO, name: 'l', allowSibling: true })).toMatchObject({
+    expect(
+      await svc.acquire(third, { repoPath: REPO, name: 'l', allowSibling: true }),
+    ).toMatchObject({
       granted: false,
       position: 2,
     })
@@ -558,7 +572,9 @@ describe('LockService', () => {
     await svc.acquire(agent(1), { repoPath: REPO, name: 'l' })
     await svc.acquire(agent(2), { repoPath: REPO, name: 'l' })
     await svc.acquire(agent(3), { repoPath: REPO, name: 'l' })
-    await expect(svc.cancel(agent(1), { repoPath: REPO, name: 'l' })).rejects.toThrow(/use `release`/)
+    await expect(svc.cancel(agent(1), { repoPath: REPO, name: 'l' })).rejects.toThrow(
+      /use `release`/,
+    )
     expect(await svc.cancel(agent(2), { repoPath: REPO, name: 'l' })).toEqual({ cancelled: true })
     await expect(svc.cancel(agent(2), { repoPath: REPO, name: 'l' })).rejects.toThrow(/not queued/)
     // FIFO integrity: sess_3 is now first in line
@@ -574,78 +590,156 @@ describe('LockService', () => {
   })
 })
 
-describe('LockService under the async store (POD-3802)', () => {
-  /**
-   * Production `sendMail` is `IssueService.sendMail` behind a fire-and-forget
-   * adapter: it opens its own store transaction, which the executor JOINS as a
-   * savepoint under whatever span the caller has open. The unit harness above
-   * stubs it with `vi.fn()`, which is why this shape was never seen in a test.
-   */
-  async function harnessWithStoreMail() {
+describe('lock mail and audit rows share the lease transaction', () => {
+  async function harnessWithStoreMail(defer = false) {
     const h = await harness()
-    h.sendMail.mockImplementation(async (issueId: string) => {
+    let next = 0
+    const pending: Promise<void>[] = []
+    const send = async (issueId: string, from: string, body: string) => {
       await h.store.transact(async () => {
-        await h.store.issues.getIssue(asIssueId(issueId))
+        await h.store.messages.addMessage(
+          fixtureWriteScope(),
+          message('a', {
+            id: `lock-mail-${++next}`,
+            fromKind: 'system',
+            fromName: from,
+            toKind: 'issue',
+            toId: issueId,
+            body,
+          }),
+        )
       })
+    }
+    const append = async (event: Parameters<typeof h.store.events.appendEvent>[0]) => {
+      await h.store.events.appendEvent(event)
+    }
+    h.sendMail.mockImplementation(async (issueId, from, body) => {
+      if (defer)
+        afterCommit(() => {
+          const task = send(issueId, from, body)
+          pending.push(task)
+          return task
+        }, 'test-old-lock-mail')
+      else await send(issueId, from, body)
     })
-    // `appendEvent` is the same shape (POD-3820): a durable append wired at the
-    // composition root to `store.events.appendEvent`, and it was typed `=> void`
-    // beside `sendMail`. Both deps now return `Promise<void>`, so a stub that
-    // returns nothing does not even compile.
-    h.appendEvent.mockImplementation(async () => {
-      await h.store.transact(async () => {
-        await h.store.issues.getIssue(asIssueId('iss_event'))
-      })
+    h.appendEvent.mockImplementation(async (event) => {
+      if (defer)
+        afterCommit(() => {
+          const task = append(event)
+          pending.push(task)
+          return task
+        }, 'test-old-lock-audit')
+      else await append(event)
     })
-    return h
+    h.alive.add('sess_1').add('sess_2').add('sess_3')
+    return {
+      ...h,
+      flushed: async () => {
+        await Promise.all(pending)
+      },
+    }
   }
+  const mailTo = async (h: Awaited<ReturnType<typeof harness>>, n: number) =>
+    await h.store.messages.listMessagesFor({ kind: 'issue', id: agent(n).issueId })
 
-  it('sweeping an expired lease with a live waiter must not break the operation that swept it', async () => {
-    const { svc, alive, advance } = await harnessWithStoreMail()
-    alive.add('sess_1').add('sess_2')
-    await svc.acquire(agent(1), { repoPath: REPO, name: 'test:heavy', ttlSeconds: 60 })
-    await svc.acquire(agent(2), { repoPath: REPO, name: 'test:heavy' })
-    advance(61_000)
-
-    // Any lock operation sweeps first. `status` is the read everyone uses.
-    const status = await svc.status({ repoPath: REPO })
-    expect(status.map((l) => l.holder.sessionId)).toEqual([asSessionId('sess_2')])
-
-    // And an acquire of an UNRELATED lock in the same repo is a grant, not a
-    // refused insert (this is the dev-bundle publish of 2026-09-09).
-    const other = await svc.acquire(
-      { sessionId: asSessionId('system:dev-bundle'), issueId: null, label: 'system:dev-bundle', workspace: null },
-      { repoPath: REPO, name: 'podium:dev-bundle' },
+  it.each([false, true])('grant mail is written with the lease (rollback=%s)', async (rollback) => {
+    const h = await harnessWithStoreMail()
+    await h.svc.acquire(agent(1), { repoPath: REPO, name: 'lease' })
+    await h.svc.acquire(agent(2), { repoPath: REPO, name: 'lease' })
+    const write = h.store.transact(async () => {
+      await h.svc.release(agent(1), { repoPath: REPO, name: 'lease' })
+      expect(await mailTo(h, 2)).toMatchObject([
+        { body: expect.stringContaining('granted to you') },
+      ])
+      // A further write proves every nested transaction has closed.
+      await h.store.locks.renewLock(
+        asRepoId('repo:/repo'),
+        'lease',
+        agent(2).sessionId,
+        '2026-07-13T12:05:00.000Z',
+      )
+      if (rollback) throw new Error('roll back grant')
+    })
+    if (rollback) await expect(write).rejects.toThrow('roll back grant')
+    else await write
+    expect((await h.store.locks.getLock(asRepoId('repo:/repo'), 'lease'))?.holderSessionId).toBe(
+      agent(rollback ? 1 : 2).sessionId,
     )
-    expect(other.granted).toBe(true)
+    expect(await mailTo(h, 2)).toHaveLength(rollback ? 0 : 1)
   })
 
-  it('a steal defers BOTH writers past the commit: the audit event and the notice', async () => {
-    const { svc, store, sendMail, appendEvent } = await harnessWithStoreMail()
-    await svc.acquire(agent(1), { repoPath: REPO, name: 'l' })
-
-    let firedInsideTheSpan = -1
-    await store.transact(async () => {
-      const r = await svc.steal(agent(2), { repoPath: REPO, name: 'l' })
-      expect(r.previousHolder?.label).toBe('issue:#1')
-      firedInsideTheSpan = appendEvent.mock.calls.length + sendMail.mock.calls.length
-      // The statement the lock bug died on: the same span, after both writers.
-      await store.issues.getIssue(asIssueId('iss_after'))
+  it.each([
+    false,
+    true,
+  ])('steal mail and audit are written with the lease (rollback=%s)', async (rollback) => {
+    const h = await harnessWithStoreMail()
+    await h.svc.acquire(agent(1), { repoPath: REPO, name: 'lease' })
+    const events = () => h.store.events.listEventsSince(0, { kinds: ['lock.stolen'] })
+    const write = h.store.transact(async () => {
+      await h.svc.steal(agent(2), { repoPath: REPO, name: 'lease' })
+      expect(await mailTo(h, 1)).toMatchObject([
+        { body: "Lock 'lease' was stolen from you by issue:#2." },
+      ])
+      expect(await events()).toHaveLength(1)
+      await h.store.locks.renewLock(
+        asRepoId('repo:/repo'),
+        'lease',
+        agent(2).sessionId,
+        '2026-07-13T12:05:00.000Z',
+      )
+      if (rollback) throw new Error('roll back steal')
     })
+    if (rollback) await expect(write).rejects.toThrow('roll back steal')
+    else await write
+    expect((await h.store.locks.getLock(asRepoId('repo:/repo'), 'lease'))?.holderSessionId).toBe(
+      agent(rollback ? 1 : 2).sessionId,
+    )
+    expect(await mailTo(h, 1)).toHaveLength(rollback ? 0 : 1)
+    expect(await events()).toHaveLength(rollback ? 0 : 1)
+  })
 
-    // NOT ONE of them ran inside the span, and neither was lost.
-    expect(firedInsideTheSpan).toBe(0)
-    expect(appendEvent).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'lock.stolen', subject: 'repo:/repo:l' }),
+  it.each([
+    'acquire',
+    'release',
+    'renew',
+    'status',
+    'steal',
+    'cancel',
+    'releaseForSession',
+  ] as const)('%s completes after an expired lease grants a waiter', async (op) => {
+    const h = await harnessWithStoreMail()
+    await h.svc.acquire(agent(1), { repoPath: REPO, name: 'expired', ttlSeconds: 1 })
+    await h.svc.acquire(agent(2), { repoPath: REPO, name: 'expired' })
+    await h.svc.acquire(agent(3), { repoPath: REPO, name: 'other' })
+    h.advance(1_001)
+    if (op === 'status') await h.svc.status({ repoPath: REPO })
+    else if (op === 'releaseForSession') await h.svc.releaseForSession(agent(1).sessionId)
+    else await h.svc[op](agent(3), { repoPath: REPO, name: 'other' })
+    expect(await mailTo(h, 2)).toHaveLength(1)
+    expect((await h.store.locks.getLock(asRepoId('repo:/repo'), 'expired'))?.holderSessionId).toBe(
+      agent(2).sessionId,
     )
-    expect(sendMail).toHaveBeenCalledWith(
-      'iss_1',
-      'lock-manager',
-      expect.stringContaining('stolen'),
-    )
+  })
+
+  it.each([
+    'grant',
+    'steal',
+  ] as const)('%s uses no more statements than deferred row writes', async (op) => {
+    const measure = async (defer: boolean) => {
+      const h = await harnessWithStoreMail(defer)
+      await h.svc.acquire(agent(1), { repoPath: REPO, name: 'lease' })
+      if (op === 'grant') await h.svc.acquire(agent(2), { repoPath: REPO, name: 'lease' })
+      const tally = await countStatements(h.store, async () => {
+        if (op === 'grant') await h.svc.release(agent(1), { repoPath: REPO, name: 'lease' })
+        else await h.svc.steal(agent(2), { repoPath: REPO, name: 'lease' })
+        await h.flushed()
+      })
+      expect(await mailTo(h, op === 'grant' ? 2 : 1)).toHaveLength(1)
+      return tally.statements
+    }
+    expect(await measure(false)).toBeLessThanOrEqual(await measure(true))
   })
 })
-
 
 it.each([
   ['/repo/', '/repo'],

@@ -18,6 +18,7 @@ import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
+import { afterCommit } from '../../store/executor/executor'
 import { openTestStore } from '../../test-support/open-test-store'
 import { logStoreRecords } from '../../test-support/record-writer'
 import { seedRows } from '../../test-support/seed-rows'
@@ -27,6 +28,7 @@ import {
   expectArmed,
   expectConstantStatements,
   type StatementPin,
+  settledCommand,
 } from '../../test-support/statement-count'
 import { storeSql } from '../../test-support/store-sql'
 import { IssueService } from '../issues/service'
@@ -3688,79 +3690,85 @@ describe('ShippingService resource lease boundary re-check (POD-3488)', () => {
   })
 })
 
-/**
- * `audit` USED TO BE TYPED `=> void` (POD-3820), and the twenty-odd call sites
- * in this service all fired it and moved on.
- *
- * The composition root wires it to `store.events.appendEvent` plus an issue
- * read — an `async` function, which a `void` return type accepts without a
- * murmur (TypeScript's void-return special case). Under the async store
- * executor that discarded transaction JOINS the shipping span as a savepoint:
- * the span's next statement addresses a frame with an open child and is refused,
- * and the savepoint dies when the span closes. That is the lock bug (POD-3802)
- * with a different caller.
- *
- * The dep now returns `Promise<void>` and `ShippingService.audit` hands it to
- * `afterCommit`. The audit below is production-shaped — it opens a REAL store
- * transaction — which is the one thing a `vi.fn()` stub cannot show.
- */
-describe('ShippingService under the async store (POD-3820)', () => {
-  it('an audit that opens its own transaction neither breaks the enqueue nor is lost', async () => {
-    const audited: string[] = []
+describe('shipping audit rows share the order transaction', () => {
+  it('saving the audit uses no more statements than appending it after commit', async () => {
+    const measure = async (defer: boolean) => {
+      const { store, issues, service } = await harness(undefined, {
+        audit: async (kind, issueId, payload) => {
+          const write = async () => {
+            await store.events.appendEvent({
+              ts: '2026-08-13T10:00:00.000Z',
+              kind,
+              subject: issueId,
+              payload,
+            })
+          }
+          if (defer) afterCommit(write, 'test-old-audit')
+          else await write()
+        },
+      })
+      const writer = issues.reports.store.serverWriter
+      const issue = await issues.crud.create(writer, {
+        repoPath: '/repo',
+        title: 'audit probe',
+        startNow: false,
+      })
+      await issues.crud.update(writer, issue.id, { stage: 'review' })
+      const tally = await countStatements(store, () =>
+        settledCommand(() =>
+          service.enqueue(laneWriter(service), { issueId: issue.id, ...approval }),
+        ),
+      )
+      expect(
+        await store.events.listEventsSince(0, {
+          kinds: ['shipping.order_enqueued'],
+          subject: issue.id,
+        }),
+      ).toHaveLength(1)
+      service.dispose()
+      return tally.statements
+    }
+    expect(await measure(false)).toBeLessThanOrEqual(await measure(true))
+  })
+  it.each([false, true])('enqueue and audit commit together (rollback=%s)', async (rollback) => {
     const { store, issues, service } = await harness(undefined, {
-      audit: async (kind, issueId) => {
-        audited.push(kind)
+      audit: async (kind, issueId, payload) => {
         await store.transact(async () => {
-          await store.issues.getIssue(issueId)
+          await store.events.appendEvent({
+            ts: '2026-08-13T10:00:00.000Z',
+            kind,
+            subject: issueId,
+            payload,
+          })
         })
       },
     })
-    const issue = await issues.crud.create(issues.reports.store.serverWriter, {
+    const writer = issues.reports.store.serverWriter
+    const issue = await issues.crud.create(writer, {
       repoPath: '/repo',
       title: 'approved',
       startNow: false,
     })
-    await issues.crud.update(issues.reports.store.serverWriter, issue.id, { stage: 'review' })
-
-    await store.transact(async () => {
+    await issues.crud.update(writer, issue.id, { stage: 'review' })
+    const audits = () =>
+      store.events.listEventsSince(0, { kinds: ['shipping.order_enqueued'], subject: issue.id })
+    const write = store.transact(async () => {
       const receipt = await service.enqueue(laneWriter(service), { issueId: issue.id, ...approval })
       expect(receipt.created).toBe(true)
-      // The statement the lock bug died on: the same span, one line after the
-      // audit fired. A dropped promise makes this a refusal, and the enqueue's
-      // own writes go down with the frame.
-      expect((await store.issues.getIssue(issue.id))?.stage).toBe('shipping')
+      expect(await audits()).toHaveLength(1)
+      // A further write proves the awaited audit closed its savepoint.
+      await store.events.appendEvent({
+        ts: '2026-08-13T10:00:00.000Z',
+        kind: 'test.after-audit',
+        subject: issue.id,
+      })
+      if (rollback) throw new Error('roll back enqueue')
     })
-
-    expect(audited).toContain('shipping.order_enqueued')
-    service.dispose()
-  })
-
-  it('a rolled-back enqueue writes no audit row: the trail cannot claim work that did not happen', async () => {
-    const audited: string[] = []
-    const { store, issues, service } = await harness(undefined, {
-      audit: async (kind, issueId) => {
-        audited.push(kind)
-        await store.transact(async () => {
-          await store.issues.getIssue(issueId)
-        })
-      },
-    })
-    const issue = await issues.crud.create(issues.reports.store.serverWriter, {
-      repoPath: '/repo',
-      title: 'approved',
-      startNow: false,
-    })
-    await issues.crud.update(issues.reports.store.serverWriter, issue.id, { stage: 'review' })
-
-    await expect(
-      store.transact(async () => {
-        await service.enqueue(laneWriter(service), { issueId: issue.id, ...approval })
-        throw new Error('caller rolled back after the enqueue')
-      }),
-    ).rejects.toThrow('caller rolled back after the enqueue')
-
-    expect(audited).toEqual([])
-    expect((await store.issues.getIssue(issue.id))?.stage).toBe('review')
+    if (rollback) await expect(write).rejects.toThrow('roll back enqueue')
+    else await write
+    expect(await audits()).toHaveLength(rollback ? 0 : 1)
+    expect(await store.shipping.listOrders()).toHaveLength(rollback ? 0 : 1)
+    expect((await store.issues.getIssue(issue.id))?.stage).toBe(rollback ? 'review' : 'shipping')
     service.dispose()
   })
 })

@@ -2,7 +2,7 @@
 import { setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { addSink, createConsoleSink } from '@podium/logger'
-import { asCredentialId, asMachineId, asSessionId, asUserId, type SessionId } from '@podium/model'
+import { asCredentialId, asIssueId, asMachineId, asSessionId, asUserId, type SessionId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { z } from 'zod'
 import { backgroundWorkerCommand } from '../background-worker'
@@ -22,6 +22,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { startServer } from '../server'
 import type { MessageRow } from '../store'
 import { newCredentialId } from '../store/credentials'
+import { afterCommit } from '../store/executor/executor'
 import { syncChildCommand } from '../sync-child'
 import type {
   CoreMailMoveAttempt,
@@ -256,6 +257,57 @@ process.on('message', (command: CoreTestCommand) => {
   }
   if (command.type === 'machineCommand') {
     const run = async (): Promise<unknown> => {
+      if (command.op === 'lockMail') {
+        const locks = server.registry.modules.locks
+        const input = { repoPath: '/core-test', name: command.name }
+        const holder = {
+          sessionId: asSessionId('system:core-lock-holder'),
+          issueId: null,
+          label: 'Core holder',
+          workspace: null,
+        }
+        if (command.action === 'prepare') {
+          await locks.acquire(holder, input)
+          return await locks.acquire(
+            {
+              sessionId: asSessionId('system:core-lock-waiter'),
+              issueId: asIssueId(command.issueId),
+              label: 'Core waiter',
+              workspace: null,
+            },
+            input,
+          )
+        }
+        if (command.action === 'grant') {
+          if (command.holdAfterCommit) {
+            // Hold the first external effect after the real COMMIT. The parent
+            // kills this process here, before any mail delivery can run.
+            return await new Promise<never>((_resolve, reject) => {
+              void store
+                .transact(async () => {
+                  afterCommit(async () => {
+                    process.send?.({
+                      type: 'sessionDone',
+                      id: command.id,
+                      value: 'committed',
+                    } satisfies CoreTestReply)
+                    // Stop synchronously: external effects are dispatched independently.
+                    process.kill(process.pid, 'SIGSTOP')
+                  }, 'test-lock-committed')
+                  await locks.release(holder, input)
+                })
+                .catch(reject)
+            })
+          }
+          return await locks.release(holder, input)
+        }
+        if (command.action === 'sweep') await server.registry.modules.messages.sweep()
+        const repoId = await store.repos.resolveRepoIdForPath(input.repoPath)
+        return {
+          lock: await store.locks.getLock(repoId, command.name),
+          mails: await store.messages.listMessagesFor({ kind: 'issue', id: command.issueId }),
+        }
+      }
       if (command.op === 'create') {
         const { command: input } = command
         return (

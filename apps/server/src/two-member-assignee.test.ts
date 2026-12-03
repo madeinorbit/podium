@@ -14,7 +14,9 @@ import { fixtureWriteScope } from '@podium/sync/testing'
  */
 
 import { asIssueId, type SessionId, type UserId } from '@podium/model'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterCommit } from './store/executor/executor'
+import { countStatements, settledCommand } from './test-support/statement-count'
 import {
   MEMBERS,
   type MemberName,
@@ -132,6 +134,114 @@ describe('MU-24: any active member reassigns; both people are told; agents canno
         (b) => b.includes(`#${task.seq}`) && b.includes('assigned yourself'),
       ),
     ).toBe(true)
+  })
+
+  it.each([
+    false,
+    true,
+  ])('reassignment and both inbox notices commit together (rollback=%s)', async (rollback) => {
+    const task = await aliceTask(`atomic reassignment ${rollback}`)
+    const reg = f.handle.registry
+    const store = reg.sessionStore
+    const notices = async () =>
+      (await store.messages.listMessagesFor({ kind: 'operator' })).filter(
+        (row) => row.fromName === 'issue-reassign' && row.body.includes(`#${task.seq} `),
+      )
+    const write = store.transact(async () => {
+      await reg.issues.crud.update(
+        reg.issues.reports.store.serverWriter,
+        task.id,
+        {},
+        { owner: bob, caller: alice },
+      )
+      expect(await notices()).toHaveLength(2)
+      await store.events.appendEvent({
+        ts: new Date().toISOString(),
+        kind: 'test.after-reassign',
+        subject: task.id,
+      })
+      if (rollback) throw new Error('roll back reassignment')
+    })
+    if (rollback) await expect(write).rejects.toThrow('roll back reassignment')
+    else await write
+    expect(await notices()).toHaveLength(rollback ? 0 : 2)
+    expect((await store.issues.getIssue(task.id))?.ownerUserId).toBe(rollback ? alice : bob)
+    expect(await reassignedEvents(task.id)).toHaveLength(rollback ? 0 : 1)
+  })
+
+  it('a failed notice rolls back its partial write and the reassignment still answers', async () => {
+    const task = await aliceTask('best effort reassignment')
+    const store = f.handle.registry.sessionStore
+    const send = store.messages.addMessage.bind(store.messages)
+    const spy = vi.spyOn(store.messages, 'addMessage').mockImplementation(async (scope, row) => {
+      const answer = await send(scope, row)
+      if (row.fromName === 'issue-reassign') {
+        // A real failed statement aborts Postgres until the notice's savepoint rolls back.
+        await store.events.appendEvent({
+          ts: new Date().toISOString(),
+          kind: 'test.partial-notice',
+          subject: task.id,
+        })
+        await send(scope, { ...row, body: null as never })
+        throw new Error('notice write unexpectedly succeeded')
+      }
+      return answer
+    })
+    try {
+      expect(
+        await (await trpc('alice')).issues.update.mutate({
+          id: task.id,
+          patch: { assignee: bob },
+        } as never),
+      ).toMatchObject({ assignee: bob })
+    } finally {
+      spy.mockRestore()
+    }
+    expect((await store.issues.getIssue(task.id))?.ownerUserId).toBe(bob)
+    expect(
+      await store.events.listEventsSince(0, { kinds: ['test.partial-notice'], subject: task.id }),
+    ).toEqual([])
+    expect(
+      (await store.messages.listMessagesFor({ kind: 'operator' })).filter(
+        (row) => row.fromName === 'issue-reassign' && row.body.includes(`#${task.seq} `),
+      ),
+    ).toEqual([])
+  })
+
+  it('saving reassignment notices uses no more statements than sending them after commit', async () => {
+    const reg = f.handle.registry
+    const store = reg.sessionStore
+    const deps = reg.issues.reports.store.deps
+    const hook = deps.onIssueReassigned!
+    const measure = async (defer: boolean) => {
+      const task = await aliceTask(`notice statement probe ${defer}`)
+      const spy = defer
+        ? vi.spyOn(deps, 'onIssueReassigned').mockImplementation(async (facts) => {
+            afterCommit(() => hook(facts), 'test-old-reassignment-notices')
+          })
+        : undefined
+      try {
+        const tally = await countStatements(store, () =>
+          settledCommand(async () => {
+            await reg.issues.crud.update(
+              reg.issues.reports.store.serverWriter,
+              task.id,
+              {},
+              { owner: bob, caller: alice },
+            )
+          }),
+        )
+        expect(
+          (await store.messages.listMessagesFor({ kind: 'operator' })).filter(
+            (row) => row.fromName === 'issue-reassign' && row.body.includes(`#${task.seq} `),
+          ),
+        ).toHaveLength(2)
+        return tally.statements
+      } finally {
+        spy?.mockRestore()
+      }
+    }
+    expect(await measure(false)).toBeLessThanOrEqual(await measure(true))
   })
 
   it('Alice reassigns her task to Bob by id; a disabled member or a non-member is refused', async () => {
