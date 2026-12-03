@@ -197,7 +197,7 @@ export const desktopClearBrowserContract = {
     confirmation: 'confirm',
     rationale:
       "Deletes the caller's OWN kept browser profile on a machine they may use, after the " +
-      'confirm in the view. The same gate as `desktop.browser`: the key is always the caller\'s, ' +
+      "confirm in the view. The same gate as `desktop.browser`: the key is always the caller's, " +
       'and anyone without `use` on the machine, an admin included, is answered as for an unknown ' +
       'machine.',
   },

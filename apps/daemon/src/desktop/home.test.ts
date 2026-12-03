@@ -117,7 +117,11 @@ describe('with the component', () => {
         throw new Error('display is bound to another person')
       },
     })
-    const homes = new DesktopHomes({ stateDir, find: () => '/usr/bin/x', start: async () => component })
+    const homes = new DesktopHomes({
+      stateDir,
+      find: () => '/usr/bin/x',
+      start: async () => component,
+    })
     const env = await homes.launchEnv('member-1', ':91', '/run')
     expect(env.mode).toBe('fallback')
     expect(env.set.HOME).toBe(join(stateDir, 'desktop', 'member-1'))

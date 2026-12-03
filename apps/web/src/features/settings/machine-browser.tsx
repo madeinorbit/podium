@@ -94,6 +94,8 @@ export class MachineBrowserSignIns {
         return 'Update Podium on this machine to see its sign-ins.'
       case 'offline':
         return 'The machine is offline.'
+      default:
+        return 'Sign-ins your Concertmaster desktops keep on this machine.'
     }
   }
 

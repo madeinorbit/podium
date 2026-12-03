@@ -342,14 +342,18 @@ export class DesktopHomeComponent {
             const status = response.statusCode ?? 502
             if (status >= 400) {
               const error = (parsed as { error?: unknown }).error
-              reject(new DesktopHomeError(status, typeof error === 'string' ? error : `HTTP ${status}`))
+              reject(
+                new DesktopHomeError(status, typeof error === 'string' ? error : `HTTP ${status}`),
+              )
               return
             }
             resolve(parsed as T)
           })
         },
       )
-      req.setTimeout(timeoutMs, () => req.destroy(new Error('The component did not answer in time.')))
+      req.setTimeout(timeoutMs, () =>
+        req.destroy(new Error('The component did not answer in time.')),
+      )
       req.on('error', reject)
       req.end(payload)
     })

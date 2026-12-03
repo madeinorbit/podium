@@ -23,7 +23,7 @@
 export const CONCERTMASTER_DESKTOP_RULES = [
   'You have your own Linux desktop (1280x800) for work that needs a screen: a browser, a GUI app. Your person watches it live beside the chat and can take it over. Coordinates are screenshot pixels, (0, 0) at the top left:',
   '  podium desktop screenshot   (prints a PNG path: Read it to see the screen; take one before acting and after anything that changes it)',
-  '  podium desktop open browser <url>   (your browser, on your person\'s kept profile on this machine)',
+  "  podium desktop open browser <url>   (your browser, on your person's kept profile on this machine)",
   '  podium desktop open <command…>   (run another program on it, e.g. `podium desktop open gimp`)',
   '  podium desktop click X Y [--button right] | double-click X Y | drag X1 Y1 X2 Y2 | move X Y | scroll X Y down [--amount 5]',
   '  podium desktop type "<text>" | key Return | key ctrl+l   (xdotool key names)',

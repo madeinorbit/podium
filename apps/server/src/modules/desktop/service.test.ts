@@ -238,7 +238,7 @@ describe('the Browser row: a person’s own sign-ins on a machine (POD-7732)', (
     return { call, home }
   }
 
-  it("answers the person with their own count, and clears only their own home", async () => {
+  it('answers the person with their own count, and clears only their own home', async () => {
     const { call, home } = family()
     expect(await call(user(OWNER), 'browser')).toEqual({ state: 'ready', signedInSites: 4 })
     expect(await call(user(OWNER), 'clearBrowser')).toEqual({ state: 'ready', signedInSites: 0 })

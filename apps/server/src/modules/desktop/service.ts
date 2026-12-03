@@ -84,7 +84,11 @@ export interface DesktopServiceDeps {
   /** The newest picture the session's machine published, while someone watches. */
   picture(sessionId: SessionId): DesktopFramePicture | undefined
   /** The routed sign-ins request (DaemonRpcService.desktopHome). */
-  home?(machineId: MachineId, person: string, op: 'summary' | 'clear'): Promise<DesktopBrowserSummary>
+  home?(
+    machineId: MachineId,
+    person: string,
+    op: 'summary' | 'clear',
+  ): Promise<DesktopBrowserSummary>
 }
 
 const AGENT = new Set<string>(DESKTOP_AGENT_ACTIONS)

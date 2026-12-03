@@ -118,7 +118,7 @@ export function helpText(): string {
     '  type "<text>"                  Type text (`-` reads stdin).',
     '  key <chord> [--repeat N]       Press keys: Return, Tab, Escape, ctrl+l, alt+F4, ctrl+shift+t.',
     '  scroll X Y up|down|left|right [--amount N]',
-    '  open browser <url>             Open the browser, on your person\'s kept profile on this machine.',
+    "  open browser <url>             Open the browser, on your person's kept profile on this machine.",
     '  open <command…>                Run another program on the desktop (e.g. open gimp).',
     '  cursor                         Where the pointer is.',
     '',
