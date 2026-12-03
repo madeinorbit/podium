@@ -482,7 +482,7 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'apps/daemon/src/db/reports.ts',
-    line: 140,
+    line: 145,
     why: "DaemonReports.transaction: forwards to DaemonDatabase.transaction above, so a stored result and its report commit together on the daemon's database. Not a server span, for the reasons that row gives.",
   },
 ]
@@ -1307,6 +1307,14 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'apps/server/src/modules/sessions/repository.ts#SessionRepositoryPorts.onRoutingChanged': {
     kind: 'contained',
     why: "publishes `session.routingChanged` on the event bus (POD-6160), which runs its listeners OUTSIDE the emitter's span, after the outermost commit (bus.ts emit, POD-3806); inside the span it only hands the payload over.",
+  },
+  'apps/server/src/modules/sessions/repository.ts#SessionRepositoryPorts.onStatusChanged': {
+    kind: 'contained',
+    why: "publishes `session.statusChanged` on the event bus (POD-7681), which runs its listeners OUTSIDE the emitter's span, after the outermost commit (bus.ts emit, POD-3806); its one listener refreshes the parking facts with afterCommit.",
+  },
+  'apps/server/src/modules/issues/service/types.ts#IssueDeps.onIssueClosedChanged': {
+    kind: 'contained',
+    why: "publishes `issue.closed` or `issue.reopened` on the event bus (POD-7681), which runs its listeners OUTSIDE the emitter's span, after the outermost commit (bus.ts emit, POD-3806); its one listener refreshes the parking facts with afterCommit.",
   },
   'apps/server/src/modules/lock/service.ts#LockServiceDeps.sessionRunning': {
     kind: 'contained',
