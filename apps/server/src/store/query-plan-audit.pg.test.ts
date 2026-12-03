@@ -456,7 +456,7 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
     'The inboxNotice record builder streams all open notices during client bootstrap. The open index excludes resolved history; never run at server startup or per write.',
   ],
   // The first page of a history collection (POD-7085), as the SQLite audit lists them.
-  ...(['automationRun', 'conversation', 'workflowRun'] as const).map(
+  ...(['automationRun', 'conversation', 'memoryFact', 'workflowRun'] as const).map(
     (kind) =>
       [
         `apps/server/src/store/collections.ts:collectionRows [|${kind}.page#sorted#]`,
@@ -925,6 +925,7 @@ const PLANNER_CHOICES: ReadonlyMap<string, PlannerChoice> = new Map<string, Plan
       'automationRun.recent',
       'conversation.recent',
       'issueProjection.recent',
+      'memoryFact.recent',
       'session.recent',
     ] as const
   ).map(
