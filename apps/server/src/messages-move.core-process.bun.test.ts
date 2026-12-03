@@ -26,7 +26,7 @@ const attempts = async (cluster: Cluster, index: number) =>
 
 async function fixture(engine: 'sqlite' | 'pg', worker: boolean, inferred: boolean) {
   const cluster = await startCoreTestCluster(engine, {
-    roles: { 0: 'api,sync', 1: worker ? 'worker' : 'api' },
+    roles: { 0: 'api,sync', 1: worker ? 'worker' : 'api,sync' },
     wakeUpPollMs: 60_000,
     jobPollMs: 50,
   })
@@ -52,8 +52,10 @@ for (const engine of ['sqlite', 'pg'] as const) {
     for (const worker of [false, true]) {
       test(`${engine}: ${kind} move in ${worker ? 'a worker job' : 'a process without a machine link'} rechecks the old mail within 2 s`, async () => {
         const { cluster, socket } = await fixture(engine, worker, kind !== 'session')
+        const forceLinklessClaim = !worker && kind === 'session'
         try {
           const before = (await attempts(cluster, 0)).length
+          if (forceLinklessClaim) process.kill(cluster.route(0).pid, 'SIGSTOP')
           const movedAt = Date.now()
           if (worker) {
             await cluster.scheduleTestJob(1, {
@@ -63,6 +65,17 @@ for (const engine of ['sqlite', 'pg'] as const) {
             })
           } else {
             await cluster.mailMove(1, { op: 'move', move: { kind } })
+            if (forceLinklessClaim) {
+              await until('the linkless writer handed the reaction back', async () => {
+                const state = await cluster.jobDiagnostics(1)
+                return state.runners.some((runner) => (runner.kinds[REACTION]?.runs ?? 0) > 0)
+                  ? true
+                  : undefined
+              })
+              expect(await attempts(cluster, 1)).toEqual([])
+              expect(await cluster.jobRow(1, REACTION, '')).not.toBeNull()
+              process.kill(cluster.route(0).pid, 'SIGCONT')
+            }
           }
           const retried = await until('mail retried by the machine-link process', async () => {
             const rows = await attempts(cluster, 0)
@@ -81,10 +94,13 @@ for (const engine of ['sqlite', 'pg'] as const) {
           const here = await cluster.jobDiagnostics(0)
           expect(here.runners.some((runner) => (runner.kinds[REACTION]?.runs ?? 0) > 0)).toBe(true)
           const writer = await cluster.jobDiagnostics(1)
-          expect(writer.runners.every((runner) => (runner.kinds[REACTION]?.runs ?? 0) === 0)).toBe(
-            true,
-          )
+          if (worker)
+            expect(
+              writer.runners.every((runner) => (runner.kinds[REACTION]?.runs ?? 0) === 0),
+            ).toBe(true)
+          expect(await attempts(cluster, 1)).toEqual([])
         } finally {
+          if (forceLinklessClaim) process.kill(cluster.route(0).pid, 'SIGCONT')
           socket.terminate()
           await cluster.close()
         }
@@ -98,7 +114,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       // Stop the loop before committing, so the saved reaction cannot run before the crash.
       process.kill(cluster.route(0).pid, 'SIGSTOP')
       await cluster.mailMove(1, { op: 'move', move: { kind: 'session' } })
-      expect(await cluster.jobRow(1, REACTION, '')).toMatchObject({ holder: null, attempt: 0 })
+      expect(await cluster.jobRow(1, REACTION, '')).not.toBeNull()
       await cluster.kill(0)
       socket.terminate()
       await cluster.start(0)

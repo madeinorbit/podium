@@ -1,6 +1,7 @@
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import { composeLedger } from '../../ledger-composition'
+import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
 import {
   applyMailMove,
@@ -24,6 +25,24 @@ afterEach(async () => {
   for (const store of stores.splice(0)) await store.close()
 })
 
+/** Scheduling checks run the real reaction with an available link and an empty mail sweep. */
+async function settle(store: SessionStore) {
+  const kinds = createJobKinds(MACHINE_LINK_ALLOWLIST)
+  const kind = messagesRecheckAfterMove.jobKind
+  kinds.define({
+    ...kind,
+    run: async (ctx) =>
+      await kind.run({
+        ...ctx,
+        modules: {
+          machines: { onlineMachineIds: () => [store.hostMachine!.id] },
+          messages: { sweep: async () => {} },
+        } as RegistryModules,
+      }),
+  })
+  return await expectReactionsSettle(store, { kinds })
+}
+
 async function world(watching = true) {
   const store = await openTestStore(':memory:')
   stores.push(store)
@@ -46,30 +65,96 @@ describe('waiting mail after a move', () => {
     expect(MACHINE_LINK_ALLOWLIST.get(messagesRecheckAfterMove.jobKind.kind)).toBe('POD-7344')
   })
 
+  it('keeps the sweep pending without a local link, and finishes when no machine is enrolled', async () => {
+    const store = await world()
+    let sweeps = 0
+    const kind = messagesRecheckAfterMove.jobKind
+    const modules = {
+      machines: { onlineMachineIds: () => [] },
+      messages: {
+        sweep: async () => {
+          sweeps++
+        },
+      },
+    } as unknown as RegistryModules
+    const run = async (attempt: number) =>
+      await kind.run({
+        kind: kind.kind,
+        key: '',
+        workspaceId: store.workspaceId,
+        store,
+        database: store.database,
+        modules,
+        payload: {
+          recordKind: 'session',
+          recordId: MAIL_MOVE_SESSION,
+          seq: 1,
+          op: 'upsert',
+          depth: 0,
+        },
+        attempt,
+        maxItems: 1,
+        signal: new AbortController().signal,
+        commit: async () => {
+          throw new Error('the sweep does not write through ctx.commit')
+        },
+      })
+    expect(await run(1)).toEqual({ again: { delayMs: 250 } })
+    expect(await run(2)).toEqual({ again: { delayMs: 500 } })
+    expect(await run(100)).toEqual({ again: { delayMs: 30_000 } })
+    expect(sweeps).toBe(0)
+    const empty = await openTestStore(':memory:', null)
+    stores.push(empty)
+    expect(await empty.machines.listMachines()).toEqual([])
+    expect(
+      await kind.run({
+        kind: kind.kind,
+        key: '',
+        workspaceId: empty.workspaceId,
+        store: empty,
+        database: empty.database,
+        modules,
+        payload: {
+          recordKind: 'session',
+          recordId: MAIL_MOVE_SESSION,
+          seq: 1,
+          op: 'upsert',
+          depth: 0,
+        },
+        attempt: 1,
+        maxItems: 1,
+        signal: new AbortController().signal,
+        commit: async () => {
+          throw new Error('no write needed')
+        },
+      }),
+    ).toBe('done')
+  })
+
   it.each(['session', 'cwd', 'worktree'] as const)('schedules from a raw %s move', async (kind) => {
     const store = await world()
     if (kind === 'cwd') {
       const row = (await store.sessions.getSession(MAIL_MOVE_SESSION))!
       await store.sessions.upsertSession(fixtureWriteScope(), { ...row, issueId: null })
-      await expectReactionsSettle(store)
+      await settle(store)
     }
     await applyMailMove(store, { kind })
     expect(await scheduledReactions(store)).toMatchObject([
       { kind: 'reaction.messages.recheck-after-move', key: '', lane: 'machine-link' },
     ])
-    expect(await expectReactionsSettle(store)).toHaveLength(1)
+    expect(await settle(store)).toHaveLength(1)
   })
 
   it('schedules on session deletion and issue deletion and restoration', async () => {
     const store = await world()
     await store.sessions.purgeSession(fixtureWriteScope(), MAIL_MOVE_SESSION)
     expect(await scheduledReactions(store)).toHaveLength(1)
-    await expectReactionsSettle(store)
+    await settle(store)
     const row = (await store.issues.getIssueLive(MAIL_MOVE_A))!
     for (const deletedAt of [new Date().toISOString(), null]) {
       await store.issues.upsertIssue(fixtureWriteScope(), { ...row, deletedAt })
       expect(await scheduledReactions(store)).toHaveLength(1)
-      await expectReactionsSettle(store)
+      await settle(store)
     }
   })
 
@@ -114,7 +199,7 @@ describe('waiting mail after a move', () => {
       })
     }
     expect(await scheduledReactions(store)).toHaveLength(1)
-    expect(await expectReactionsSettle(store)).toHaveLength(1)
+    expect(await settle(store)).toHaveLength(1)
   })
 
   it.each([

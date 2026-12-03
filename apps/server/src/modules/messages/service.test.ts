@@ -32,6 +32,7 @@ import { metasAsFacts } from '../../test-support/session-facts'
 import type { IssueService } from '../issues/service'
 import { createJobKinds } from '../jobs/kinds'
 import { MACHINE_LINK_ALLOWLIST } from '../jobs/machine-link-allowlist'
+import { ReactionPayload } from '../reactions/define'
 import type { QueuedRetract } from '../sessions/inbox'
 import { SPAWN_BUDGET_PER_DAY, WAKE_COOLDOWN_MS } from './brakes'
 import { MessageGate } from './gate'
@@ -4791,13 +4792,13 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
       )
       const reaction = messagesRecheckAfterMove.jobKind
       const kinds = createJobKinds(MACHINE_LINK_ALLOWLIST)
-      const snapshots: (MessageRow | undefined)[] = []
+      const snapshots: (MessageRow | null)[] = []
       const sweep = vi.spyOn(h.svc, 'sweep')
       kinds.define({
         ...reaction,
         // runJobTwice recreates a completed row without a payload. Both runs
         // receive the same committed move; only the real service transport is fake.
-        payload: reaction.payload.default({
+        payload: ReactionPayload.default({
           recordKind: 'session',
           recordId: 'moving',
           seq: 1,
@@ -4807,7 +4808,10 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
         run: async (ctx) => {
           const result = await reaction.run({
             ...ctx,
-            modules: { messages: h.svc } as RegistryModules,
+            modules: {
+              messages: h.svc,
+              machines: { onlineMachineIds: () => [h.store.hostMachine!.id] },
+            } as RegistryModules,
           })
           snapshots.push(await h.store.messages.getMessage('reaction-mail'))
           return result

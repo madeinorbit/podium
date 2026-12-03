@@ -2463,10 +2463,13 @@ export class SessionRegistry {
     }
     // Saved routing facts also cover writes that bypass a resident session's methods.
     this.bus.on('oplog.appended', async ({ changes }) => {
+      const sessions: SessionId[] = []
       for (const change of changes) {
-        if (change.entity === 'session') await parkingFacts.refresh([asSessionId(change.id)])
-        else if (change.entity === 'issueProjection') await parkingFacts.refreshIssue(change.id)
+        if (change.entity === 'session') sessions.push(asSessionId(change.id))
+        else if (change.entity === 'issueProjection')
+          await parkingFacts.refreshIssue(asIssueId(change.id))
       }
+      await parkingFacts.refresh(sessions)
     })
     // THE POLICY (POD-7681): every machine of the workspace holds the same `hibernation` value;
     // its revision rose in the commit that changed it.
