@@ -23,8 +23,23 @@ import type { AppRouter } from '../router'
 import { WORKSPACE_ID_HEADER } from '../workspace-edge'
 import type { CoreEffectOp } from './core-test-effects'
 import type { CoreGitWatchOp } from './core-test-git-watch'
+import type { MailMove } from './mail-move'
 import type { TestStoreEngine } from './pg-test-database'
 import type { CoreSessionFollowUpOp } from './session-follow-ups'
+
+/** Test-only setup and observation of real waiting-mail attempts (POD-7848). */
+export type CoreMailMoveOp =
+  | { op: 'seed'; machineId: string; inferred?: boolean }
+  | { op: 'move'; move: MailMove }
+  | { op: 'attempts' }
+  | { op: 'sweep' }
+  | { op: 'state' }
+
+export interface CoreMailMoveAttempt {
+  readonly messageId: string
+  readonly pid: number
+  readonly at: number
+}
 
 /** A machine-command operation a test runs inside a Core (POD-7688); see `core-test-process.ts`. */
 export type CoreMachineCommandOp =
@@ -145,6 +160,7 @@ export type CoreSessionOp =
   | { op: 'toolTokenSession'; token: string }
 
 export type CoreTestCommand =
+  | ({ type: 'mailMove'; id: number } & CoreMailMoveOp)
   | { type: 'setWakeUpsDropped'; id: number; dropped: boolean }
   /** The serving edge's log tail of the Core's workspace, and its wake-up subscriptions (POD-7288). */
   | { type: 'feedTail'; id: number }
@@ -177,6 +193,7 @@ export type CoreTestCommand =
   /** Watch this Core's event loop (`start`), or stop and answer its longest block (`stop`). */
   | { type: 'loopLag'; id: number; op: 'start' | 'stop' }
 export type CoreTestReply =
+  | { type: 'mailMoveDone'; id: number; value?: unknown; error?: string }
   | { type: 'ready'; port: number; workspaceId: string; cookie?: string }
   | { type: 'wakeUpsDropped'; id: number; count: number }
   | { type: 'feedTailState'; id: number; state: CoreFeedTailState }
@@ -682,6 +699,20 @@ function spawnCore(
       if (done.error !== undefined) throw new Error(done.error)
       return done.value
     },
+    async mailMove(op: CoreMailMoveOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'mailMoveDone' }> =>
+          reply.type === 'mailMoveDone' && reply.id === id,
+        () => describe('running a waiting-mail move operation'),
+        10_000,
+      )
+      child.send({ type: 'mailMove', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
+    },
     async job(op: CoreJobOp): Promise<unknown> {
       const id = ++requestId
       const reply = waitForReply(
@@ -1129,6 +1160,10 @@ export async function startCoreTestCluster(
     },
     async gitWatch(index: number, op: CoreGitWatchOp): Promise<unknown> {
       return await coreAt(index).gitWatch(op)
+    },
+    /** Real mail fixture and move writes, without announcing any routing event (POD-7848). */
+    async mailMove(index: number, op: CoreMailMoveOp): Promise<unknown> {
+      return await coreAt(index).mailMove(op)
     },
     /** Schedule a test job kind in process `index`'s workspace (POD-7291); its due time. */
     async scheduleTestJob(

@@ -19,19 +19,24 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Capability } from '../../issue-authz'
 import { isMemberCwd, sessionsForIssue } from '../../issue-util'
 import { failureNoticeId, spawnPromptMessageId } from '../../message-ids'
+import type { RegistryModules } from '../../relay'
 import type { IssueRow, MessageRow, SessionStore } from '../../store'
 import { NotificationArbiter } from '../../store/notification-facts'
 import { permissiveFixturePrincipalAsync } from '../../test-support/capabilities'
 import { captureLogs } from '../../test-support/capture-logs'
+import { expectWithinLoopBudget, runJobTwice } from '../../test-support/jobs'
 import { messageTestWriter, messageTestWriters } from '../../test-support/message-writer'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedMessage } from '../../test-support/seed-message'
 import { metasAsFacts } from '../../test-support/session-facts'
 import type { IssueService } from '../issues/service'
+import { createJobKinds } from '../jobs/kinds'
+import { MACHINE_LINK_ALLOWLIST } from '../jobs/machine-link-allowlist'
 import type { QueuedRetract } from '../sessions/inbox'
 import { SPAWN_BUDGET_PER_DAY, WAKE_COOLDOWN_MS } from './brakes'
 import { MessageGate } from './gate'
 import { MailAccess } from './handlers/context'
+import { messagesRecheckAfterMove } from './reactions'
 import { INLINE_BODY_MAX, sanitizeBody, TURN_CLOSE_RULE } from './render'
 import { HOP_LIMIT, MessageDeliveryService, senderFromCapability } from './service'
 
@@ -4773,6 +4778,61 @@ function queuedDeliveryRow(
 }
 
 describe('event-driven delivery review boundaries [POD-842]', () => {
+  it('the move reaction run twice leaves the same mail rows and stays within the loop budget', async () => {
+    const h = await harness([session({ sessionId: asSessionId('remaining'), issueId: ISSUE.id })])
+    try {
+      await seedMessage(
+        h.store.messages,
+        queuedDeliveryRow(
+          'reaction-mail',
+          { kind: 'issue', id: ISSUE.id },
+          '2026-07-13T00:00:00.000Z',
+        ),
+      )
+      const reaction = messagesRecheckAfterMove.jobKind
+      const kinds = createJobKinds(MACHINE_LINK_ALLOWLIST)
+      const snapshots: (MessageRow | undefined)[] = []
+      const sweep = vi.spyOn(h.svc, 'sweep')
+      kinds.define({
+        ...reaction,
+        // runJobTwice recreates a completed row without a payload. Both runs
+        // receive the same committed move; only the real service transport is fake.
+        payload: reaction.payload.default({
+          recordKind: 'session',
+          recordId: 'moving',
+          seq: 1,
+          op: 'upsert',
+          depth: 0,
+        }),
+        run: async (ctx) => {
+          const result = await reaction.run({
+            ...ctx,
+            modules: { messages: h.svc } as RegistryModules,
+          })
+          snapshots.push(await h.store.messages.getMessage('reaction-mail'))
+          return result
+        },
+      })
+      const results = await runJobTwice(h.store.database, kinds, {
+        kind: reaction.kind,
+        workspace: h.store.workspaceId,
+      })
+      expect(sweep).toHaveBeenCalledTimes(2)
+      expect(results.map((result) => result?.outcome)).toEqual(['done', 'done'])
+      expect(snapshots[0]?.deliveryStatus).toBe('dispatched')
+      expect(snapshots[1]).toEqual(snapshots[0])
+      expect(h.queued).toHaveLength(1)
+      for (const result of results) expectWithinLoopBudget(result)
+      console.info(
+        'mail move sweep maxLoopBlockMs',
+        results.map((result) => result?.maxLoopBlockMs),
+      )
+    } finally {
+      h.svc.dispose()
+      await h.store.close()
+    }
+  })
+
   it('continues the bounded backstop past 100 permanently ineligible rows', async () => {
     vi.useFakeTimers()
     try {

@@ -21,6 +21,7 @@ import { defineJobKind, type JobRunContext } from '../modules/jobs/kinds'
 import { MACHINE_LINK_ALLOWLIST } from '../modules/jobs/machine-link-allowlist'
 import { defineReaction } from '../modules/reactions/define'
 import { createCoreTestEffect } from './core-test-effects'
+import { applyMailMove, MAIL_MOVE_JOB, MailMove } from './mail-move'
 
 export const TEST_JOB = 'test.job'
 export const TEST_FLAGGED_JOB = 'test.flagged'
@@ -129,6 +130,24 @@ let defined = false
 export function defineCoreTestJobKinds(): void {
   if (defined) return
   defined = true
+  defineJobKind({
+    kind: MAIL_MOVE_JOB,
+    payload: MailMove,
+    maxItems: 1,
+    run: async (ctx) =>
+      await ctx.commit(async () => {
+        if (!ctx.store) throw new Error('mail move job needs a workspace')
+        await applyMailMove(ctx.store, ctx.payload)
+        await ctx.database.jobs.schedule({
+          workspace: '',
+          kind: TEST_MARK,
+          key: `${ctx.key}|${process.pid}|${ctx.attempt}`,
+          lane: 'worker',
+          delayMs: 365 * 24 * 3_600_000,
+          payloadJson: null,
+        })
+      }, 'done'),
+  })
   defineJobKind({
     kind: TEST_JOB,
     payload: TestJobPayload,

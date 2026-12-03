@@ -15,10 +15,13 @@ import {
   getMachineCommand,
 } from '../modules/machine-commands'
 import { machineSettingsRegistry } from '../modules/machine-settings'
+import { MessageDeliveryService } from '../modules/messages/service'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { startServer } from '../server'
+import type { MessageRow } from '../store'
 import { syncChildCommand } from '../sync-child'
 import type {
+  CoreMailMoveAttempt,
   CoreMemberConnection,
   CoreSyncChild,
   CoreTestCommand,
@@ -33,6 +36,13 @@ import {
   writeTestSetting,
 } from './machine-setting-test-keys'
 import { coreSessionFollowUp } from './session-follow-ups'
+import {
+  applyMailMove,
+  MAIL_MOVE_A,
+  MAIL_MOVE_MESSAGE,
+  MAIL_MOVE_SESSION,
+  seedMailMove,
+} from './mail-move'
 import { cookieOf } from './test-identity'
 
 if (!process.send) throw new Error('Core test process requires an IPC parent')
@@ -45,6 +55,21 @@ if (process.env.PODIUM_CORE_TEST_MACHINE_SETTINGS === '1')
 
 // The tests' background job kinds (POD-7291), as a feature defines its own before the boot.
 defineCoreTestJobKinds()
+
+// Test-only observation of the real per-message attempt, including startup and reaction runs.
+// The original method still resolves current members and applies the production mail policy.
+const mailMoveAttempts: CoreMailMoveAttempt[] = []
+const deliveryPrototype = MessageDeliveryService.prototype as unknown as {
+  attemptDelivery(writer: unknown, message: MessageRow, options?: unknown): Promise<unknown>
+}
+const attemptDelivery = deliveryPrototype.attemptDelivery
+deliveryPrototype.attemptDelivery = async function (writer, message, options) {
+  const result = await attemptDelivery.call(this, writer, message, options)
+  if (message.id === MAIL_MOVE_MESSAGE) {
+    mailMoveAttempts.push({ messageId: message.id, pid: process.pid, at: Date.now() })
+  }
+  return result
+}
 
 // Where this Core runs lane `worker` of the background jobs (POD-7291). Unset: a worker-only
 // Core runs them itself and any other runs none, so a test that asks for no worker gets none.
@@ -522,6 +547,49 @@ process.on('message', (command: CoreTestCommand) => {
       } satisfies CoreTestReply),
   )
 })
+process.on('message', (command: CoreTestCommand) => {
+  if (command.type !== 'mailMove') return
+  const run = async (): Promise<unknown> => {
+    if (command.op === 'seed') {
+      await store.transact(
+        async () => await seedMailMove(store, asMachineId(command.machineId), command.inferred),
+      )
+      return null
+    }
+    if (command.op === 'move') {
+      await applyMailMove(store, command.move)
+      return null
+    }
+    if (command.op === 'sweep') {
+      await server.registry.modules.messages.sweep()
+      return null
+    }
+    if (command.op === 'attempts') return mailMoveAttempts
+    const issue = await store.issues.getIssueLive(MAIL_MOVE_A)
+    return {
+      session: await store.sessions.getSession(MAIL_MOVE_SESSION),
+      issue,
+      members: (
+        await server.registry.modules.sessions.readSessionFactsByIssue(
+          issue?.worktreePath ?? null,
+          MAIL_MOVE_A,
+        )
+      ).map((row) => row.sessionId),
+      message: await store.messages.getMessage(MAIL_MOVE_MESSAGE),
+    }
+  }
+  void run().then(
+    (value) =>
+      process.send?.({ type: 'mailMoveDone', id: command.id, value } satisfies CoreTestReply),
+    (error: unknown) =>
+      process.send?.({
+        type: 'mailMoveDone',
+        id: command.id,
+        error: error instanceof Error ? error.message : String(error),
+      } satisfies CoreTestReply),
+  )
+})
+
 process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'job') return
   const run = async (): Promise<unknown> => {

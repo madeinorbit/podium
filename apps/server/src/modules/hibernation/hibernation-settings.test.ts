@@ -169,6 +169,22 @@ describe('the parking facts of a session', () => {
     )
   })
 
+  it('follow a session attachment through the saved-record listener', async () => {
+    const w = await world()
+    const issue = await w.reg.issues.crud.create(w.writer, {
+      repoPath: '/r',
+      title: 'Routing facts',
+      startNow: false,
+    })
+    const id = await w.bound()
+    await vi.waitFor(() => expect(w.factsOf(id)?.issue).toBe('none'))
+    const sessions = w.reg.modules.sessions
+    await sessions.setSessionIssueId(sessions.serverWriter, id, issue.id)
+    await vi.waitFor(() => expect(w.factsOf(id)?.issue).toBe('open'))
+    await sessions.setSessionIssueId(sessions.serverWriter, id, null)
+    await vi.waitFor(() => expect(w.factsOf(id)?.issue).toBe('none'))
+  })
+
   it('follow its issue: closed by another member, reopened, deleted (acceptance 4, 6)', async () => {
     const w = await world()
     const issue = await w.reg.issues.crud.create(w.writer, {
