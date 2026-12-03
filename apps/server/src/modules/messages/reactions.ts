@@ -25,9 +25,7 @@ export const messagesRecheckAfterMove = defineReaction({
       const enrolled = await ctx.store?.machines.listMachines()
       if (!enrolled?.some((machine) => machine.revokedAt === null && machine.supersededBy === null))
         return 'done'
-      return {
-        again: { delayMs: Math.min(30_000, 250 * 2 ** Math.max(0, Math.min(7, ctx.attempt - 1))) },
-      }
+      return { again: { delayMs: 5_000 } }
     }
     await ctx.modules?.messages.sweep()
     return 'done'

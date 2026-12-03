@@ -24,9 +24,14 @@ async function until<T>(
 const attempts = async (cluster: Cluster, index: number) =>
   (await cluster.mailMove(index, { op: 'attempts' })) as CoreMailMoveAttempt[]
 
-async function fixture(engine: 'sqlite' | 'pg', worker: boolean, inferred: boolean) {
+async function fixture(
+  engine: 'sqlite' | 'pg',
+  worker: boolean,
+  inferred: boolean,
+  competing = false,
+) {
   const cluster = await startCoreTestCluster(engine, {
-    roles: { 0: 'api,sync', 1: worker ? 'worker' : 'api,sync' },
+    roles: { 0: 'api,sync', 1: worker ? 'worker' : competing ? 'api,sync' : 'api' },
     wakeUpPollMs: 60_000,
     jobPollMs: 50,
   })
@@ -52,10 +57,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
     for (const worker of [false, true]) {
       test(`${engine}: ${kind} move in ${worker ? 'a worker job' : 'a process without a machine link'} rechecks the old mail within 2 s`, async () => {
         const { cluster, socket } = await fixture(engine, worker, kind !== 'session')
-        const forceLinklessClaim = !worker && kind === 'session'
         try {
           const before = (await attempts(cluster, 0)).length
-          if (forceLinklessClaim) process.kill(cluster.route(0).pid, 'SIGSTOP')
           const movedAt = Date.now()
           if (worker) {
             await cluster.scheduleTestJob(1, {
@@ -65,17 +68,6 @@ for (const engine of ['sqlite', 'pg'] as const) {
             })
           } else {
             await cluster.mailMove(1, { op: 'move', move: { kind } })
-            if (forceLinklessClaim) {
-              await until('the linkless writer handed the reaction back', async () => {
-                const state = await cluster.jobDiagnostics(1)
-                return state.runners.some((runner) => (runner.kinds[REACTION]?.runs ?? 0) > 0)
-                  ? true
-                  : undefined
-              })
-              expect(await attempts(cluster, 1)).toEqual([])
-              expect(await cluster.jobRow(1, REACTION, '')).not.toBeNull()
-              process.kill(cluster.route(0).pid, 'SIGCONT')
-            }
           }
           const retried = await until('mail retried by the machine-link process', async () => {
             const rows = await attempts(cluster, 0)
@@ -100,13 +92,41 @@ for (const engine of ['sqlite', 'pg'] as const) {
             ).toBe(true)
           expect(await attempts(cluster, 1)).toEqual([])
         } finally {
-          if (forceLinklessClaim) process.kill(cluster.route(0).pid, 'SIGCONT')
           socket.terminate()
           await cluster.close()
         }
       }, 120_000)
     }
   }
+
+  test(`${engine}: a competing machine-link process without workspace links keeps the sweep pending`, async () => {
+    const { cluster, socket } = await fixture(engine, false, false, true)
+    try {
+      const before = (await attempts(cluster, 0)).length
+      process.kill(cluster.route(0).pid, 'SIGSTOP')
+      await cluster.mailMove(1, { op: 'move', move: { kind: 'session' } })
+      await until('the linkless process handed the reaction back', async () => {
+        const state = await cluster.jobDiagnostics(1)
+        return state.runners.some((runner) => (runner.kinds[REACTION]?.runs ?? 0) > 0)
+          ? true
+          : undefined
+      })
+      expect(await attempts(cluster, 1)).toEqual([])
+      expect(await cluster.jobRow(1, REACTION, '')).not.toBeNull()
+      process.kill(cluster.route(0).pid, 'SIGCONT')
+      await until(
+        'the machine-link holder retried the retained mail',
+        async () => {
+          return (await attempts(cluster, 0)).length > before ? true : undefined
+        },
+        7_000,
+      )
+    } finally {
+      process.kill(cluster.route(0).pid, 'SIGCONT')
+      socket.terminate()
+      await cluster.close()
+    }
+  }, 120_000)
 
   test(`${engine}: the pending recheck survives the machine-link process dying after the commit`, async () => {
     const { cluster, daemon, socket } = await fixture(engine, false, false)
@@ -124,7 +144,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
           'the persisted reaction ran after restart',
           async () => {
             const state = await cluster.jobDiagnostics(0)
-            return state.runners.some((runner) => (runner.kinds[REACTION]?.runs ?? 0) > 0)
+            return state.runners.some((runner) => (runner.kinds[REACTION]?.runs ?? 0) > 0) &&
+              (await cluster.jobRow(1, REACTION, '')) === null
               ? true
               : undefined
           },

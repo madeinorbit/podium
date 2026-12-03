@@ -99,9 +99,9 @@ describe('waiting mail after a move', () => {
           throw new Error('the sweep does not write through ctx.commit')
         },
       })
-    expect(await run(1)).toEqual({ again: { delayMs: 250 } })
-    expect(await run(2)).toEqual({ again: { delayMs: 500 } })
-    expect(await run(100)).toEqual({ again: { delayMs: 30_000 } })
+    expect(await run(1)).toEqual({ again: { delayMs: 5_000 } })
+    expect(await run(2)).toEqual({ again: { delayMs: 5_000 } })
+    expect(await run(100)).toEqual({ again: { delayMs: 5_000 } })
     expect(sweeps).toBe(0)
     const empty = await openTestStore(':memory:', null)
     stores.push(empty)
