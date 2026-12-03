@@ -52,6 +52,7 @@ import {
   preparedFamily,
   WORKSPACE,
 } from './executor/sync-drizzle'
+import { bareColumns, throughIndex } from './index-hints'
 import { RUNTIME_EVENT_LOG_KIND } from './runtime-event-kind'
 import type { Subscription } from './types'
 
@@ -663,34 +664,21 @@ export const SPAWN_BUDGET_EVENT_KINDS = ['message.spawned', 'agent.spawned'] as 
  * few hundred at most, whatever else the log holds. SQLite is told the index:
  * `idx_podium_events_ts` would read every event of the day, payloads and all.
  */
-const spawnEventsOfDayWhere = (t: StoreTables) =>
-  inWorkspace(
-    t.podiumEvents,
-    inArray(t.podiumEvents.kind, [...SPAWN_BUDGET_EVENT_KINDS]),
-    sql`${t.podiumEvents.ts} >= ${sql.placeholder('from')}`,
-    sql`${t.podiumEvents.ts} < ${sql.placeholder('to')}`,
-  )
-const spawnEventsOfDayColumns = (t: StoreTables) => ({
-  kind: t.podiumEvents.kind,
-  ts: t.podiumEvents.ts,
-  payload: t.podiumEvents.payload,
-})
-const spawnEventsOfDay = dialectPrepared<
-  { readonly from: string; readonly to: string },
-  { kind: string; ts: string; payload: string }
->()({
-  sqlite: (db, t) =>
-    db
-      .select(spawnEventsOfDayColumns(t))
-      .from(sql`${t.podiumEvents} INDEXED BY idx_podium_events_kind`)
-      .where(spawnEventsOfDayWhere(t))
-      .prepare(),
-  pg: (db, t) =>
-    db
-      .select(spawnEventsOfDayColumns(t))
-      .from(t.podiumEvents)
-      .where(spawnEventsOfDayWhere(t))
-      .prepare(),
+const spawnEventsOfDay = prepared((db, t) => {
+  // Bare column names: on SQLite the FROM is an INDEXED BY clause.
+  const { kind, ts, payload } = bareColumns(t.podiumEvents)
+  return db
+    .select({ kind, ts, payload })
+    .from(throughIndex(db, t.podiumEvents, 'idx_podium_events_kind'))
+    .where(
+      inWorkspace(
+        t.podiumEvents,
+        inArray(t.podiumEvents.kind, [...SPAWN_BUDGET_EVENT_KINDS]),
+        gte(t.podiumEvents.ts, param(t.podiumEvents.ts, 'from')),
+        lt(t.podiumEvents.ts, param(t.podiumEvents.ts, 'to')),
+      ),
+    )
+    .prepare()
 })
 
 const eventIdAtOrBelow = prepared((db, t) =>
