@@ -65,7 +65,12 @@ try {
       await page.goto(`${base}&theme=${theme}`)
       await page.getByRole('heading', { name: /^Machines\b/ }).waitFor({ timeout: 60_000 })
       await page.getByRole('button', { name: /^Studio\b/ }).first().click()
-      await page.getByText('Signed in to 4 sites').waitFor()
+      try {
+        await page.getByText('Signed in to 4 sites').waitFor({ timeout: 15_000 })
+      } catch (error) {
+        await page.screenshot({ path: join(out, `failure-${theme}.png`), fullPage: true })
+        throw new Error(`${String(error)}\n${errors.join('\n')}`)
+      }
       await page.evaluate(() => document.fonts.ready)
       await page.screenshot({ path: join(out, `browser-row-${theme}.png`) })
       await page.getByRole('button', { name: 'Clear sign-ins' }).click()
