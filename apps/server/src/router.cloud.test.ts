@@ -30,6 +30,7 @@ import { permissiveFixturePrincipal } from './test-support/capabilities'
 import { captureLogs } from './test-support/capture-logs'
 import { attachDaemonWithInventory } from './test-support/daemon-inventory'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { openParkCommands } from './test-support/park-commands'
 import { openWorkspaceStores } from './test-support/workspace-stores'
 
 const geometry = { cols: 80, rows: 24 }
@@ -283,16 +284,15 @@ describe('cloud router', () => {
     const runtime = await call.cloud.moveSession({ sessionId, hibernateLocal: true })
 
     expect(runtime.id).toBe('cloud-runtime-1')
-    // The park retires the local process through the driver lifecycle and waits
-    // for the daemon's confirmation (722704624, POD-4302); it used to be a raw
-    // `kill` frame. The fixture daemon confirms like a real one, so the legacy
-    // `kill` escalation for an unconfirmed retirement is not sent.
+    // The park is one stored `session.park` machine command (POD-7756): no stop
+    // request and no kill frame go out with it.
+    expect(await openParkCommands(registry.sessionStore, sessionId)).toHaveLength(1)
     expect(
-      daemon.filter((m) => m.type === 'runtimeLifecycleRequest' && m.sessionId === sessionId),
-    ).toEqual([
-      { type: 'runtimeLifecycleRequest', requestId: expect.any(String), sessionId, verb: 'stop' },
-    ])
-    expect(daemon.filter((m) => m.type === 'kill')).toEqual([])
+      daemon.filter(
+        (m) =>
+          (m.type === 'runtimeLifecycleRequest' || m.type === 'kill') && m.sessionId === sessionId,
+      ),
+    ).toEqual([])
     expect(
       (await registry.modules.sessions.listSessions(undefined, 'rpc')).find(
         (s) => s.sessionId === sessionId,

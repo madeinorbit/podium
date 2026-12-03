@@ -1,20 +1,16 @@
 /**
- * ARCHIVE STOPS THE AGENT AFTER THE COMMIT, NEVER INSIDE IT (POD-6349).
+ * AN ARCHIVE'S PARK IS STORED WITH THE ARCHIVE (POD-6349, POD-7756).
  *
  * `sessions.setArchived` parks a running session: the row flips to hibernated
- * (or exited) and the daemon is asked to retire the process. The row is a
- * database write; the stop is a round trip to the agent's machine. Once the
- * command runs inside one unit of work (POD-6241 Task 10), a stop issued from
- * inside it would kill an agent for an archive the unit of work can still roll
- * back, and would hold the write connection for a network round trip.
+ * (or exited) and one `session.park` machine command is stored for its machine,
+ * in the same transaction. Nothing is sent from inside the unit of work and
+ * nothing waits for the machine. These tests open the unit of work themselves,
+ * the way the sync entry point does:
  *
- * So the stop is an after-commit effect. These tests open the unit of work
- * themselves, the way the sync entry point will:
- *
- *  - a rollback sends no stop and leaves the agent running;
- *  - a commit sends exactly one stop, after the commit;
- *  - a crash between the commit and the stop leaves an archived, parked row over
- *    a live process, and the machine's durable census retires it.
+ *  - a rollback stores no park and leaves the agent running;
+ *  - a commit stores exactly one park, and no stop request or kill frame;
+ *  - an archived, parked row over a live process with no open park (a row
+ *    parked before this change) gets one from the machine's held list.
  */
 
 import { firstAdminMemberId, type SessionId } from '@podium/model'
@@ -23,7 +19,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
+import { openParkCommands } from '../../test-support/park-commands'
 import { clientSessionViews } from '../../test-support/session-views'
+import { cancelMachineCommand } from '../machine-commands'
 
 const registries: SessionRegistry[] = []
 
@@ -53,13 +51,6 @@ async function makeRegistry(): Promise<{ reg: SessionRegistry; daemon: ControlMe
   const daemon: ControlMessage[] = []
   await attachHostDaemon(reg, (m) => {
     daemon.push(m)
-    if (m.type === 'runtimeLifecycleRequest')
-      void reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'runtimeLifecycleResult',
-        requestId: m.requestId,
-        sessionId: m.sessionId,
-        result: { ok: true, retirement: 'confirmed' },
-      })
   })
   return { reg, daemon }
 }
@@ -86,15 +77,21 @@ async function liveResumable(reg: SessionRegistry): Promise<SessionId> {
   return sessionId
 }
 
+/** Anything on the link that would end the process: none, since the park is a stored command. */
 const stopsFor = (daemon: ControlMessage[], sessionId: SessionId) =>
-  daemon.filter((m) => m.type === 'runtimeLifecycleRequest' && m.sessionId === sessionId)
+  daemon.filter(
+    (m) => (m.type === 'runtimeLifecycleRequest' || m.type === 'kill') && m.sessionId === sessionId,
+  )
+
+const parksOf = (reg: SessionRegistry, sessionId: SessionId) =>
+  openParkCommands(reg.sessionStore, sessionId)
 
 async function meta(reg: SessionRegistry, sessionId: SessionId) {
   return (await clientSessionViews(reg)).find((s) => s.sessionId === sessionId)
 }
 
-describe('archive park runs its stop after the commit (POD-6349)', () => {
-  it('a rolled-back archive sends no stop and leaves the agent running', async () => {
+describe('archive park is stored with the archive (POD-6349, POD-7756)', () => {
+  it('a rolled-back archive stores no park and leaves the agent running', async () => {
     const { reg, daemon } = await makeRegistry()
     const sessionId = await liveResumable(reg)
 
@@ -111,31 +108,31 @@ describe('archive park runs its stop after the commit (POD-6349)', () => {
     await new Promise((resolve) => setTimeout(resolve, 50))
 
     expect(stopsFor(daemon, sessionId)).toHaveLength(0)
-    expect(daemon.some((m) => m.type === 'kill' && m.sessionId === sessionId)).toBe(false)
+    expect(await parksOf(reg, sessionId)).toHaveLength(0)
     expect(await meta(reg, sessionId)).toMatchObject({ archived: false, status: 'live' })
   })
 
-  it('a committed archive sends exactly one stop, and only once the commit is done', async () => {
+  it('a committed archive stores exactly one park in its own transaction', async () => {
     const { reg, daemon } = await makeRegistry()
     const sessionId = await liveResumable(reg)
 
-    let stopsInsideTheUnitOfWork = -1
+    let parksInsideTheUnitOfWork = -1
     await reg.sessionStore.transact(async () => {
       await reg.modules.sessions.setArchived(reg.modules.sessions.serverWriter, {
         sessionId,
         archived: true,
       })
-      stopsInsideTheUnitOfWork = stopsFor(daemon, sessionId).length
+      parksInsideTheUnitOfWork = (await parksOf(reg, sessionId)).length
     })
 
-    expect(stopsInsideTheUnitOfWork).toBe(0)
-    await vi.waitFor(() => expect(stopsFor(daemon, sessionId)).toHaveLength(1))
+    expect(parksInsideTheUnitOfWork).toBe(1)
     await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(stopsFor(daemon, sessionId)).toHaveLength(1)
+    expect(await parksOf(reg, sessionId)).toHaveLength(1)
+    expect(stopsFor(daemon, sessionId)).toHaveLength(0)
     expect(await meta(reg, sessionId)).toMatchObject({ archived: true, status: 'hibernated' })
   })
 
-  it('an issue archive inside a unit of work stops its member sessions after the commit', async () => {
+  it('an issue archive inside a unit of work orders the park of its member sessions', async () => {
     const { reg, daemon } = await makeRegistry()
     await reg.sessionStore.repos.addRepo('/r', reg.sessionStore.hostMachine!.id)
     const issue = await reg.modules.issues.crud.create(
@@ -153,30 +150,32 @@ describe('archive park runs its stop after the commit (POD-6349)', () => {
       issue.id,
     )
 
-    let stopsInsideTheUnitOfWork = -1
     await reg.sessionStore.transact(async () => {
       await reg.modules.issues.attention.archive(
         reg.modules.issues.reports.store.serverWriter,
         issue.id,
       )
-      stopsInsideTheUnitOfWork = stopsFor(daemon, sessionId).length
     })
 
-    expect(stopsInsideTheUnitOfWork).toBe(0)
-    await vi.waitFor(() => expect(stopsFor(daemon, sessionId)).toHaveLength(1))
+    expect(await parksOf(reg, sessionId)).toHaveLength(1)
+    expect(stopsFor(daemon, sessionId)).toHaveLength(0)
     expect(await meta(reg, sessionId)).toMatchObject({ archived: true, status: 'hibernated' })
   })
 
-  it('the held list retires an archived parked row whose process still runs', async () => {
+  it('the held list orders a park for an archived parked row whose process still runs', async () => {
     const { reg, daemon } = await makeRegistry()
     const sessionId = await liveResumable(reg)
-    // The state a crash between the park commit and its stop leaves behind:
-    // the row reads parked and archived, the machine still runs the agent.
+    // A row parked before parks were commands: archived, parked, no open park,
+    // and the machine still runs the agent.
     expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
     await reg.modules.sessions.setArchived(reg.modules.sessions.serverWriter, {
       sessionId,
       archived: true,
     })
+    for (const id of await parksOf(reg, sessionId)) {
+      await cancelMachineCommand(reg.sessionStore, id)
+    }
+    expect(await parksOf(reg, sessionId)).toHaveLength(0)
     const requestId = heldRequest(daemon)
     daemon.length = 0
 
@@ -188,7 +187,7 @@ describe('archive park runs its stop after the commit (POD-6349)', () => {
       otherDurableLabels: [`podium-${sessionId}`],
     })
 
-    await vi.waitFor(() => expect(stopsFor(daemon, sessionId)).toHaveLength(1))
+    await vi.waitFor(async () => expect(await parksOf(reg, sessionId)).toHaveLength(1))
     // Archive means stopped: the row is not revived and nothing reattaches it.
     expect(daemon.some((m) => m.type === 'reattach' && m.sessionId === sessionId)).toBe(false)
     expect(await meta(reg, sessionId)).toMatchObject({ archived: true, status: 'hibernated' })
@@ -202,6 +201,9 @@ describe('archive park runs its stop after the commit (POD-6349)', () => {
       sessionId,
       archived: true,
     })
+    for (const id of await parksOf(reg, sessionId)) {
+      await cancelMachineCommand(reg.sessionStore, id)
+    }
     const requestId = heldRequest(daemon)
     daemon.length = 0
 
@@ -214,5 +216,6 @@ describe('archive park runs its stop after the commit (POD-6349)', () => {
     await new Promise((resolve) => setTimeout(resolve, 50))
 
     expect(stopsFor(daemon, sessionId)).toHaveLength(0)
+    expect(await parksOf(reg, sessionId)).toHaveLength(0)
   })
 })

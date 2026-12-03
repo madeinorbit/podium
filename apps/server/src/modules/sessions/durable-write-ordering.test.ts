@@ -6,7 +6,7 @@ import {
   type MachineId,
 } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { SessionClientControl, type SessionClientControlPorts } from './client-control'
 import type { HandoffPlacement } from './handoff/placement'
@@ -20,6 +20,19 @@ import { SessionClientPlane, type SessionClientPlanePorts } from './session-clie
 import { SessionRevival, type SessionRevivalPorts } from './session-revival'
 import { type SessionStatePorts, SessionStateService } from './session-state/service'
 import { SessionTeardown, type SessionTeardownPorts } from './session-teardown'
+
+/**
+ * The park command (POD-7756) as an event in the fixture's list: where it is stored relative to
+ * the commit is what these tests pin. The cancel a wake makes is left out of the list.
+ */
+const parks = vi.hoisted(() => ({ events: [] as string[] }))
+vi.mock('./park-command', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./park-command')>()),
+  orderPark: async () => {
+    parks.events.push('park')
+  },
+  cancelOpenParks: async () => {},
+}))
 
 function deferred() {
   let resolve!: () => void
@@ -54,6 +67,7 @@ function fixture(headless = false) {
   session.status = 'live'
   session.resume = { kind: 'claude-session', value: 'conversation' }
   const events: string[] = []
+  parks.events = events
   const entered = deferred()
   const commit = deferred()
   // Serves both shapes: the repository's `write(writer, session, mutate)` and
@@ -61,14 +75,17 @@ function fixture(headless = false) {
   // repository's write with its writer bound.
   const repository = {
     async write(...args: unknown[]) {
-      const [subject, mutate] = (args[0] instanceof Session ? args : args.slice(1)) as [
+      const [subject, mutate, additional] = (args[0] instanceof Session ? args : args.slice(1)) as [
         Session,
         (draft: ReturnType<Session['captureDurableState']>) => unknown,
+        ((scope: unknown) => unknown) | undefined,
       ]
       const draft = subject.captureDurableState()
       mutate(draft)
       entered.resolve()
       await commit.promise
+      // The write's own additional statements run inside it, before the commit.
+      await additional?.(undefined)
       subject.restoreDurableState(draft)
       events.push('commit')
     },
@@ -82,19 +99,13 @@ describe('durable session write ordering', () => {
     const committed: RequiresPromise<ReturnType<HandoffPorts['write']>> = Promise.resolve()
     expect(committed).toBeInstanceOf(Promise)
   })
-  it('hibernate commits parked state before kill and successful return', async () => {
+  it('hibernate stores its park command in the parking write, before a successful return', async () => {
     const f = fixture()
     const teardown = new SessionTeardown({
       sessions: new Map([[f.session.sessionId, f.session]]),
       repository: f.repository,
       now: () => 0,
       autoContinue: { onSessionGone() {} },
-      rpc: {
-        runtimeLifecycle: async () => {
-          f.events.push(`kill:${f.session.status}`)
-          return { result: { ok: true, retirement: 'confirmed' } }
-        },
-      },
       broadcastSessions() {},
     } as unknown as SessionTeardownPorts)
     const pending = teardown.hibernateSession({ sessionId: f.session.sessionId }).then((result) => {
@@ -104,7 +115,7 @@ describe('durable session write ordering', () => {
     await f.entered.promise
     f.commit.resolve()
     expect(await pending).toEqual({ ok: true })
-    expect(f.events).toEqual(['commit', 'kill:hibernated', 'return:hibernated'])
+    expect(f.events).toEqual(['park', 'commit', 'return:hibernated'])
   })
 
   it('handoff rechecks grants after parking and restores an un-killed source on revocation', async () => {
@@ -372,8 +383,7 @@ describe('async session port boundaries', () => {
   it.each([
     'archive',
     'shell',
-    'stale',
-  ] as const)('%s parking commits before killing the process', async (kind) => {
+  ] as const)('%s parking stores its park command in the parking write', async (kind) => {
     const f = fixture()
     if (kind === 'shell') Object.assign(f.session, { agentKind: 'shell' })
     const teardown = new SessionTeardown({
@@ -382,24 +392,17 @@ describe('async session port boundaries', () => {
       now: () => 0,
       autoContinue: { onSessionGone() {} },
       rearmUnread: async () => {},
-      rpc: {
-        runtimeLifecycle: async () => {
-          f.events.push(`kill:${f.session.status}`)
-          return { result: { ok: true, retirement: 'confirmed' } }
-        },
-      },
       broadcastSessions() {},
     } as unknown as SessionTeardownPorts)
     const pending =
       kind === 'archive'
         ? teardown.parkArchivedSession(undefined as never, f.session.sessionId)
-        : kind === 'shell'
-          ? teardown.parkShellSession(f.session.sessionId)
-          : teardown.parkStaleSession({ sessionId: f.session.sessionId })
+        : teardown.parkShellSession(f.session.sessionId)
     await f.entered.promise
     f.commit.resolve()
     await pending
-    expect(f.events).toEqual(['commit', 'kill:hibernated'])
+    expect(f.events).toEqual(['park', 'commit'])
+    expect(f.session.status).toBe('hibernated')
   })
 
   it('a draft revision is published only after its DRAFT-tag commit', async () => {

@@ -27,7 +27,7 @@ import {
   CAP_SESSION_ACCESS,
   homeIdFor,
 } from '@podium/protocol'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import { CAP_MACHINE_COMMANDS_V1, type ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ACCESS_REFUSAL_MESSAGES } from './modules/credentials/access'
 import { sealCredentialSecret } from './modules/credentials/vault'
@@ -128,6 +128,18 @@ async function fixture(
         const answer = script.prepare?.(message) ?? { ok: true, placed: 'copied' }
         route({ type: 'conversationPrepareResult', requestId: message.requestId, ...answer })
       }
+      // The park ends at once, as a daemon's does for a session it runs (POD-7756).
+      if (message.type === 'machineCommand' && message.kind === 'session.park') {
+        const command = message
+        queueMicrotask(() => {
+          void reportToServer(reg, machineId, 'machineCommandResult', {
+            epoch: command.epoch,
+            id: command.id,
+            state: 'succeeded',
+            result: { wasRunning: true },
+          })
+        })
+      }
       if (message.type === 'spawn') {
         const frame = message
         queueMicrotask(() => {
@@ -146,8 +158,18 @@ async function fixture(
         })
       }
     },
-    { repos: ['/r'], caps: [CAP_SESSION_ACCESS, CAP_HARNESS_HOMES, CAP_CONVERSATION_PREPARE] },
+    {
+      repos: ['/r'],
+      caps: [
+        CAP_SESSION_ACCESS,
+        CAP_HARNESS_HOMES,
+        CAP_CONVERSATION_PREPARE,
+        CAP_MACHINE_COMMANDS_V1,
+      ],
+    },
   )
+  // The daemon has run no command yet: everything stored is handed over.
+  route({ type: 'machineCommandsReceived', databaseId: 'switch-fixture', epoch: 0, mark: 0 })
   const homeLogins = (harness: 'claude-code' | 'codex') =>
     Object.entries(logins.homes ?? {})
       .filter(([homeId]) => homeId.endsWith(`:${harness}`))
@@ -256,9 +278,10 @@ async function fixture(
 
 /** Frames after index `from`, by type, in order. */
 /** What the daemon was asked, in order: `park` is the harness stopped (the
- *  driver's measured stop, or the kill frame), `prepare` a placement. */
+ *  `session.park` machine command, POD-7756), `prepare` a placement. */
 const sequence = (f: Fixture, from: number) =>
   f.daemon.slice(from).flatMap((m) => {
+    if (m.type === 'machineCommand' && m.kind === 'session.park') return ['park']
     if (m.type === 'kill') return ['park']
     if (m.type === 'runtimeLifecycleRequest' && m.verb === 'stop') return ['park']
     if (m.type === 'conversationPrepareRequest') return ['prepare']
@@ -456,7 +479,12 @@ describe('acceptance 2: a session in a turn', () => {
       async () =>
         f.daemon
           .slice(before)
-          .some((m) => m.type === 'input' || m.type === 'runtimeLifecycleRequest') ||
+          .some(
+            (m) =>
+              m.type === 'input' ||
+              m.type === 'runtimeLifecycleRequest' ||
+              (m.type === 'machineCommand' && m.kind === 'session.interrupt'),
+          ) ||
         (
           await f.reg.sessionStore.machineCommands.waitingAbove(
             f.reg.sessionStore.hostMachine!.id,

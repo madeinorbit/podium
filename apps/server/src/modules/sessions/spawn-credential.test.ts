@@ -16,6 +16,7 @@ import { harnessAccepts } from '@podium/harness/metadata'
 import {
   type AgentKind,
   asAccountId,
+  asMachineId,
   asThreadId,
   asUserId,
   CREDENTIAL_TYPES,
@@ -41,6 +42,7 @@ import { answerHeldAsSurvivors, attachHostDaemon } from '../../test-support/host
 import { seedLegacyKeyCredential } from '../../test-support/legacy-key-credential'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
+import { openParkCommands } from '../../test-support/park-commands'
 import { seedMessage } from '../../test-support/seed-message'
 import { seedRows } from '../../test-support/seed-rows'
 import { ACCESS_REFUSAL_MESSAGES, resolveSessionAccess } from '../credentials/access'
@@ -568,6 +570,8 @@ describe('old account ids', () => {
       const sessionId = await hibernated(one.reg, row.harness)
       await one.reg.dispose()
       registries.splice(registries.indexOf(one.reg), 1)
+      // The first server is gone with its connection: the old release below writes the file.
+      await first.close()
 
       // The row as a release before credentials wrote it.
       const db = openDatabase(file)
@@ -1026,11 +1030,11 @@ describe('after the daemon reconnects (Task 5)', () => {
   // carry on with the secret it already holds.
   describe('a running session whose credential is withdrawn', () => {
     const BOB = asUserId('user:spawn-credential-withdrawn-bob')
-    const stopRequests = (frames: ControlMessage[], sessionId: SessionId) =>
-      frames.filter(
-        (m) =>
-          m.type === 'runtimeLifecycleRequest' && m.sessionId === sessionId && m.verb === 'stop',
-      )
+    /** The session's stop: one stored park command on its machine (POD-7756). */
+    const stopsOf = async (store: SessionStore, sessionId: SessionId) => {
+      const row = await store.sessions.getSession(sessionId)
+      return row ? await openParkCommands(store, sessionId, asMachineId(row.machineId)) : []
+    }
     const refuses = async (store: SessionStore, sessionId: SessionId) =>
       (await store.settingsAudit.list(200)).filter(
         (row) =>
@@ -1055,10 +1059,11 @@ describe('after the daemon reconnects (Task 5)', () => {
       // refusal is acted on at once (POD-7684): the stop follows the reattach on the same socket.
       expect(indexOf(after, 'reattach', keyed)).toBeGreaterThanOrEqual(0)
       expect(indexOf(after, 'sessionAccessRefresh', keyed)).toBe(-1)
-      expect(stopRequests(after, keyed)).toHaveLength(1)
-      expect(after.indexOf(stopRequests(after, keyed)[0]!)).toBeGreaterThan(
-        indexOf(after, 'reattach', keyed),
-      )
+      // The stop is a stored park command (POD-7756): no stop request follows on the socket.
+      await vi.waitFor(async () => expect(await stopsOf(store, keyed)).toHaveLength(1))
+      expect(
+        after.filter((m) => m.type === 'runtimeLifecycleRequest' && m.sessionId === keyed),
+      ).toEqual([])
       // Flagged with the reason, the worktree untouched.
       await vi.waitFor(async () => expect(await statusOf(store, keyed)).not.toBe('live'))
       expect(await flags(store, keyed, 'anthropic.api-key')).toHaveLength(1)
@@ -1113,7 +1118,7 @@ describe('after the daemon reconnects (Task 5)', () => {
     }
 
     it('unshare stops a member session on the grant at once, a running turn cut', async () => {
-      const { store, alice, daemon, as, bobsSession, alicesSession, phase } = await twoMembers()
+      const { store, alice, as, bobsSession, alicesSession, phase } = await twoMembers()
       const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
       await withPlainCommand('credentials.share', async () => {
         await CREDENTIAL_COMMANDS_TRPC.share.handler(as(alice), {
@@ -1136,20 +1141,19 @@ describe('after the daemon reconnects (Task 5)', () => {
         })
       })
       for (const sessionId of [idle, busy]) {
-        expect(stopRequests(daemon, sessionId)).toHaveLength(1)
+        expect(await stopsOf(store, sessionId)).toHaveLength(1)
         expect(await statusOf(store, sessionId)).not.toBe('live')
         expect(await flags(store, sessionId, 'anthropic.api-key')).toHaveLength(1)
         expect(await refuses(store, sessionId)).toHaveLength(1)
       }
-      expect(stopRequests(daemon, alices)).toHaveLength(0)
+      expect(await stopsOf(store, alices)).toHaveLength(0)
       expect(await statusOf(store, alices)).toBe('live')
     })
 
     // POD-7594: a member who leaves stops every running session they own, by
     // whatever path their membership ends.
     it("disabling a member lets their running turn finish, then stops their sessions; the owner's runs on", async () => {
-      const { store, alice, reg, daemon, as, bobsSession, alicesSession, phase } =
-        await twoMembers()
+      const { store, alice, reg, as, bobsSession, alicesSession, phase } = await twoMembers()
       const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
       await withPlainCommand('credentials.share', async () => {
         await CREDENTIAL_COMMANDS_TRPC.share.handler(as(alice), {
@@ -1166,16 +1170,18 @@ describe('after the daemon reconnects (Task 5)', () => {
       await memberFacts(store).disable(BOB, AT, alice)
       // Between turns: stopped now. In a turn: it finishes first (let-finish),
       // taking no input meanwhile.
-      await vi.waitFor(() => expect(stopRequests(daemon, idle)).toHaveLength(1), { timeout: 5000 })
+      await vi.waitFor(async () => expect(await stopsOf(store, idle)).toHaveLength(1), {
+        timeout: 5000,
+      })
       await vi.waitFor(() => expect(reg.modules.credentialHealth.holdsInput(busy, id)).toBe(true))
-      expect(stopRequests(daemon, busy)).toHaveLength(0)
+      expect(await stopsOf(store, busy)).toHaveLength(0)
       await phase(busy, 'idle', '2999-01-01T00:00:01.000Z')
-      await vi.waitFor(() => expect(stopRequests(daemon, busy)).toHaveLength(1))
+      await vi.waitFor(async () => expect(await stopsOf(store, busy)).toHaveLength(1))
       for (const sessionId of [idle, busy]) {
         expect(await statusOf(store, sessionId)).not.toBe('live')
         expect(await flags(store, sessionId, 'was disabled')).toHaveLength(1)
       }
-      expect(stopRequests(daemon, alices)).toHaveLength(0)
+      expect(await stopsOf(store, alices)).toHaveLength(0)
       expect(await statusOf(store, alices)).toBe('live')
     })
 
@@ -1213,7 +1219,9 @@ describe('after the daemon reconnects (Task 5)', () => {
       expect(await statusOf(store, shell)).toBe('live')
       // Not the People page: the membership change itself (security review F2).
       await memberFacts(store).removeMember(BOB, alice)
-      await vi.waitFor(() => expect(stopRequests(daemon, bobs)).toHaveLength(1), { timeout: 5000 })
+      await vi.waitFor(async () => expect(await stopsOf(store, bobs)).toHaveLength(1), {
+        timeout: 5000,
+      })
       await vi.waitFor(async () => expect(await statusOf(store, shell)).not.toBe('live'), {
         timeout: 5000,
       })
@@ -1246,7 +1254,7 @@ describe('after the daemon reconnects (Task 5)', () => {
 
     // Security review F4: the stop a disable left waiting will not happen.
     it('enabling a member again lifts the stop their disable left waiting', async () => {
-      const { store, alice, reg, daemon, as, bobsSession, phase } = await twoMembers()
+      const { store, alice, reg, as, bobsSession, phase } = await twoMembers()
       const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
       await withPlainCommand('credentials.share', async () => {
         await CREDENTIAL_COMMANDS_TRPC.share.handler(as(alice), {
@@ -1273,14 +1281,14 @@ describe('after the daemon reconnects (Task 5)', () => {
       await vi.waitFor(async () => expect(await flags(store, busy, 'was disabled')).toHaveLength(0))
       await phase(busy, 'idle', '2999-01-01T00:00:01.000Z')
       await new Promise((resolve) => setTimeout(resolve, 50))
-      expect(stopRequests(daemon, busy)).toHaveLength(0)
+      expect(await stopsOf(store, busy)).toHaveLength(0)
       expect(await statusOf(store, busy)).toBe('live')
     })
 
     // The final review's note on a manager's disable: a disable is temporary.
     // What the person shared stays usable; only their own sessions stop.
     it("disabling the member who shared a key stops only that member's sessions", async () => {
-      const { store, reg, daemon, host, as, bobsSession } = await twoMembers()
+      const { store, reg, host, as, bobsSession } = await twoMembers()
       const CAROL = asUserId('user:spawn-credential-withdrawn-carol')
       await memberFacts(store).create(
         {
@@ -1324,10 +1332,10 @@ describe('after the daemon reconnects (Task 5)', () => {
         geometry: { cols: 80, rows: 24 },
       })
       await memberFacts(store).disable(CAROL, AT, BOB)
-      await vi.waitFor(() => expect(stopRequests(daemon, carols)).toHaveLength(1), {
+      await vi.waitFor(async () => expect(await stopsOf(store, carols)).toHaveLength(1), {
         timeout: 5000,
       })
-      expect(stopRequests(daemon, bobs)).toHaveLength(0)
+      expect(await stopsOf(store, bobs)).toHaveLength(0)
       expect(await statusOf(store, bobs)).toBe('live')
       expect(await refuses(store, bobs)).toHaveLength(0)
     })
@@ -1338,7 +1346,7 @@ describe('after the daemon reconnects (Task 5)', () => {
     // active, so the session read as not running. Its standing now comes from
     // the session's facts. Each step is recorded, so a failure says where.
     it("disabling the only admin stops that admin's own session", async () => {
-      const { store, alice, reg, daemon, alicesSession } = await twoMembers()
+      const { store, alice, reg, alicesSession } = await twoMembers()
       const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
       const alices = await alicesSession(id)
       const health = reg.modules.credentialHealth
@@ -1397,7 +1405,7 @@ describe('after the daemon reconnects (Task 5)', () => {
           throw new Error(`the admin's session did not stop: ${JSON.stringify(seen)}`)
         })
       expect(seen[0]).toBe('left alice disabled')
-      expect(stopRequests(daemon, alices)).toHaveLength(1)
+      expect(await stopsOf(store, alices)).toHaveLength(1)
     })
 
     // Security review F6: a launch whose access was resolved before the removal
@@ -1438,7 +1446,7 @@ describe('after the daemon reconnects (Task 5)', () => {
 
     // POD-7594, review F5: a headless session keeps its credential in its account.
     it('unshare cuts the turn of a headless session that runs on the key as its account', async () => {
-      const { store, alice, reg, daemon, as } = await twoMembers()
+      const { store, alice, reg, as } = await twoMembers()
       const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
       await withPlainCommand('credentials.share', async () => {
         await CREDENTIAL_COMMANDS_TRPC.share.handler(as(alice), {
@@ -1464,7 +1472,7 @@ describe('after the daemon reconnects (Task 5)', () => {
       // The turn in flight is cut; the row lives on with its thread, and its next
       // turn is judged and refused.
       expect(interrupt).toHaveBeenCalledWith(sessionId)
-      expect(stopRequests(daemon, sessionId)).toHaveLength(0)
+      expect(await stopsOf(store, sessionId)).toHaveLength(0)
       expect(await refuses(store, sessionId)).toHaveLength(1)
       expect(reg.modules.credentialHealth.holdsInput(sessionId, id)).toBe(false)
     })
@@ -1564,7 +1572,7 @@ describe('after the daemon reconnects (Task 5)', () => {
         })
       })
       expect(await flags(store, busy, 'anthropic.api-key')).toHaveLength(1)
-      expect(stopRequests(daemon, busy)).toHaveLength(0)
+      expect(await stopsOf(store, busy)).toHaveLength(0)
       expect(reg.modules.credentialHealth.holdsInput(busy, id)).toBe(true)
       // Input sent now reaches nothing, and stays queued (review F6).
       expect(
@@ -1584,7 +1592,7 @@ describe('after the daemon reconnects (Task 5)', () => {
       await vi.waitFor(async () => expect(await queued()).toBe(1))
       expect(handedOn()).toHaveLength(0)
       await phase(busy, 'idle', '2999-01-01T00:00:01.000Z')
-      await vi.waitFor(() => expect(stopRequests(daemon, busy)).toHaveLength(1))
+      await vi.waitFor(async () => expect(await stopsOf(store, busy)).toHaveLength(1))
       expect(reg.modules.credentialHealth.holdsInput(busy, id)).toBe(false)
       // Stopped, not delivered and not deleted: it goes out when the session runs again.
       expect(handedOn()).toHaveLength(0)

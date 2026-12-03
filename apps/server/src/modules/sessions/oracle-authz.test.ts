@@ -48,6 +48,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { firstAdminMemberId } from '../../command-principal'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { OPERATOR } from '../../test-support/capabilities'
+import { openParkCommands } from '../../test-support/park-commands'
 import { type AnyIssueCommandDef, issueRegistry } from '../issues/registry'
 import { type AnyLockCommandDef, lockRegistry } from '../lock/registry'
 import { WORKFLOW_COMMANDS, type WorkflowCommand } from '../workflows/registry'
@@ -488,33 +489,27 @@ describe('oracle: continue and stop ARE reachable by an agent, under different g
     // stop succeeded, and told that the process kill is deferred.
     expect(reply.result).toMatchObject({ ok: true, deferredKill: true })
 
-    // ORDER, on the ONE stream both messages travel: the reply is on the wire
-    // before the kill. Two separate arrays could not express this, and asserting
-    // only the final status would pass against a kill-then-reply implementation.
-    //
-    // THE KILL IS A CONFIRMED RETIREMENT NOW (722704624, POD-4302): the deferred
-    // kill asks the daemon through the contract lifecycle
-    // (`runtimeLifecycleRequest`, verb 'stop') instead of sending a bare `kill`
-    // frame, which remains only as the escalation when retirement is not
-    // confirmed. The oracle's daemon confirms, so no legacy kill follows. The
-    // ordering claim is unchanged; it is now made about the frame that carries
-    // the kill.
+    // The kill is one stored `session.park` machine command (POD-7756), ordered only after
+    // the reply: stop.test.ts pins that a self-stop stores none until the after-reply hook
+    // runs. Here: the reply went out, the park is then stored, and no stop request or kill
+    // frame travels the link.
     const replyIndex = o.daemon.findIndex(
       (m) => m.type === 'agentRelayResult' && m.requestId === 'stop-self',
     )
-    const killIndex = () =>
-      o.daemon.findIndex(
-        (m) => m.type === 'runtimeLifecycleRequest' && m.sessionId === agentSessionId,
-      )
-    await waitFor(() => killIndex() >= 0, 'the deferred retirement to reach the daemon')
     expect(replyIndex).toBeGreaterThanOrEqual(0)
-    expect(replyIndex).toBeLessThan(killIndex())
+    let parks: string[] = []
+    await waitFor(async () => {
+      parks = await openParkCommands(o.store, agentSessionId)
+      return parks.length > 0
+    }, 'the deferred park to be stored')
+    expect(parks).toHaveLength(1)
     expect(
-      o.daemon.filter(
-        (m) => m.type === 'runtimeLifecycleRequest' && m.sessionId === agentSessionId,
+      o.daemon.some(
+        (m) =>
+          (m.type === 'runtimeLifecycleRequest' || m.type === 'kill') &&
+          m.sessionId === agentSessionId,
       ),
-    ).toEqual([expect.objectContaining({ verb: 'stop' })])
-    expect(o.daemon.some((m) => m.type === 'kill' && m.sessionId === agentSessionId)).toBe(false)
+    ).toBe(false)
 
     // A shell parks as 'hibernated' (a fresh spawn IS its recovery, so stop keeps
     // it resumable) — the row survives the self-stop.

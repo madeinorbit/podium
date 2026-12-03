@@ -1,20 +1,21 @@
-import type { IssueId } from '@podium/model'
+import { asSessionId, type IssueId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../relay'
 import { attachHostDaemon } from '../test-support/host-daemon'
+import { openParkCommands } from '../test-support/park-commands'
+import { cancelMachineCommand } from './machine-commands'
 
 /**
  * THE KILL FLOOD (POD-3845).
  *
  * The closed-issue sweep asked `stopIssue` for `reapParked: true` on every pass,
- * and `reapParked` is the ONLY way `stopSession` reaches `gracefulStopThenKill`
- * for a row that is already parked (session-teardown.ts). So every 15 minutes
- * the sweep re-killed every parked session on every closed issue — measured on
- * this box as 19,039 kill frames in three hours, bunched into ~11 sweep runs of
- * several hundred frames a minute, 99.9% of them delivered to a CONNECTED
- * daemon that had nothing left to kill. Each burst wedged the daemon for tens
- * of seconds.
+ * and `reapParked` is the ONLY way `stopSession` ends the process of a row that
+ * is already parked (session-teardown.ts). So every 15 minutes the sweep
+ * re-killed every parked session on every closed issue — measured on this box
+ * as 19,039 kill frames in three hours, bunched into ~11 sweep runs of several
+ * hundred frames a minute, 99.9% of them delivered to a CONNECTED daemon that
+ * had nothing left to kill. Each burst wedged the daemon for tens of seconds.
  *
  * Two behaviours are pinned here, and they are a pair: the sweep must not
  * re-reap, and the CLOSE must still reap — that is the case `reapParked` was
@@ -25,16 +26,12 @@ import { attachHostDaemon } from '../test-support/host-daemon'
  * `issues.get` (plus `issueAccess.getMeta` and `view.listForIssue` inside
  * `stopIssue`) for a closed issue with nothing left to do.
  *
- * WHAT A REAP SENDS NOW (722704624, POD-4302). Park, stop and kill go through
- * the contract lifecycle — `runtimeLifecycle(stop)` — and succeed only on a
- * CONFIRMED retirement receipt; the legacy `kill` frame survives only as the
- * orphan-reaping escalation when retirement is not confirmed (and the stop then
- * reports `ok: false`). This file used to stub a legacy daemon that refused the
- * lifecycle verb and count the escalated kill frames; under that stub a stop
- * can no longer park anything. The fixture now answers like a current daemon —
- * measured retirement on the real `runtimeLifecycleRequest` frame — and the
- * flood is counted in those frames, which is what a reap sends. No `kill` frame may
- * appear at all: one would mean a retirement went unconfirmed.
+ * WHAT A REAP IS NOW (POD-7756). A park, a stop and a reap store one
+ * `session.park` machine command for the session's machine; nothing goes on the
+ * link at the moment of the stop. This fixture's daemon does not take machine
+ * commands, so every park it was given stays open, and a reap is counted as an
+ * open park command. A reap of a row whose park is still open adds none: the
+ * open one already ends the process. No stop request or kill frame may appear.
  */
 
 const registries: SessionRegistry[] = []
@@ -47,9 +44,9 @@ afterEach(async () => {
 interface Fixture {
   reg: SessionRegistry
   daemon: ControlMessage[]
-  /** Reaps sent so far, by session: the lifecycle(stop) requests. */
-  reaped: () => string[]
-  /** Legacy kill frames — only an unconfirmed retirement escalates to one. */
+  /** The session's park commands that have not ended. */
+  parks: (sessionId: string) => Promise<string[]>
+  /** Stop requests and kill frames on the link: a park sends none. */
   killed: () => string[]
   clearDaemon: () => void
   /** Run one periodic pass, as the 15-minute interval does.
@@ -84,18 +81,14 @@ async function makeFixture(): Promise<Fixture> {
     }
   ).rpc
   rpc.repoOp = async () => ({ ok: true, output: '' })
-  // lifecycle(stop) goes to the fixture daemon as a real `runtimeLifecycleRequest`
-  // frame, which `attachHostDaemon` answers the way a current daemon does:
-  // retirement confirmed (722704624). That frame is what this file counts.
   return {
     reg,
     daemon,
-    reaped: () =>
-      daemon
-        .filter((m) => m.type === 'runtimeLifecycleRequest' && m.verb === 'stop')
-        .map((m) => (m as { sessionId: string }).sessionId),
+    parks: (sessionId) => openParkCommands(reg.sessionStore, asSessionId(sessionId)),
     killed: () =>
-      daemon.filter((m) => m.type === 'kill').map((m) => (m as { sessionId: string }).sessionId),
+      daemon
+        .filter((m) => m.type === 'kill' || m.type === 'runtimeLifecycleRequest')
+        .map((m) => (m as { sessionId: string }).sessionId),
     clearDaemon: () => {
       daemon.length = 0
     },
@@ -107,7 +100,9 @@ async function makeFixture(): Promise<Fixture> {
       ).sweepClosedIssues('periodic'),
     settleCloses: async () => {
       const stops = (
-        reg.modules.issueSessionLifecycle as unknown as { closedIssueStops: Map<string, Promise<void>> }
+        reg.modules.issueSessionLifecycle as unknown as {
+          closedIssueStops: Map<string, Promise<void>>
+        }
       ).closedIssueStops
       // The cleanup registers itself one turn after the commit.
       await new Promise((resolve) => setTimeout(resolve, 0))
@@ -135,12 +130,19 @@ async function parkedSession(reg: SessionRegistry, issueId: IssueId): Promise<st
 describe('closed-issue sweep does not re-reap parked sessions (POD-3845)', () => {
   it('a periodic pass sends no reap for an already-parked session', async () => {
     const f = await makeFixture()
-    const issue = await f.reg.modules.issues.crud.create(f.reg.modules.issues.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Swept issue',
-      startNow: false,
-    })
-    await f.reg.modules.issues.crud.close(f.reg.modules.issues.reports.store.serverWriter, issue.id, 'done')
+    const issue = await f.reg.modules.issues.crud.create(
+      f.reg.modules.issues.reports.store.serverWriter,
+      {
+        repoPath: '/r',
+        title: 'Swept issue',
+        startNow: false,
+      },
+    )
+    await f.reg.modules.issues.crud.close(
+      f.reg.modules.issues.reports.store.serverWriter,
+      issue.id,
+      'done',
+    )
     await f.settleCloses()
     const parked = await parkedSession(f.reg, issue.id)
     // A second, still-running member keeps the issue a sweep CANDIDATE, so the
@@ -153,52 +155,78 @@ describe('closed-issue sweep does not re-reap parked sessions (POD-3845)', () =>
       })
     ).sessionId
     f.clearDaemon()
+    const parkedBefore = await f.parks(parked)
+    expect(parkedBefore).toHaveLength(1)
+    expect(await f.parks(running)).toHaveLength(0)
 
     await f.periodicSweep()
 
-    // The sweep reached this issue and retired the live member...
-    expect(f.reaped()).toEqual([running])
-    // ...left the already-dead one alone, and confirmed every retirement it
-    // asked for (no orphan-reaping escalation).
-    expect(f.reaped()).not.toContain(parked)
+    // The sweep reached this issue and parked the live member...
+    expect(await f.parks(running)).toHaveLength(1)
+    // ...and left the already-parked one alone.
+    expect(await f.parks(parked)).toEqual(parkedBefore)
     expect(f.killed()).toEqual([])
   })
 
   it('closing an issue still reaps a session parked before the close', async () => {
     const f = await makeFixture()
-    const issue = await f.reg.modules.issues.crud.create(f.reg.modules.issues.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Closed issue',
-      startNow: false,
-    })
+    const issue = await f.reg.modules.issues.crud.create(
+      f.reg.modules.issues.reports.store.serverWriter,
+      {
+        repoPath: '/r',
+        title: 'Closed issue',
+        startNow: false,
+      },
+    )
     const parked = await parkedSession(f.reg, issue.id)
+    // Its park has ended (here: cancelled before the hand-over), and the process may still run.
+    for (const id of await f.parks(parked)) await cancelMachineCommand(f.reg.sessionStore, id)
+    expect(await f.parks(parked)).toHaveLength(0)
     f.clearDaemon()
 
-    await f.reg.modules.issues.crud.close(f.reg.modules.issues.reports.store.serverWriter, issue.id, 'done')
+    await f.reg.modules.issues.crud.close(
+      f.reg.modules.issues.reports.store.serverWriter,
+      issue.id,
+      'done',
+    )
     // The close cleanup is deliberately fire-and-forget (afterCommit).
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await f.settleCloses()
 
-    expect(f.reaped()).toContain(parked)
+    expect(await f.parks(parked)).toHaveLength(1)
     expect(f.killed()).toEqual([])
   })
 
   it('the candidate filter skips a closed issue with no worktree and only parked sessions', async () => {
     const f = await makeFixture()
-    const settled = await f.reg.modules.issues.crud.create(f.reg.modules.issues.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Nothing left to do',
-      startNow: false,
-    })
-    await f.reg.modules.issues.crud.close(f.reg.modules.issues.reports.store.serverWriter, settled.id, 'done')
+    const settled = await f.reg.modules.issues.crud.create(
+      f.reg.modules.issues.reports.store.serverWriter,
+      {
+        repoPath: '/r',
+        title: 'Nothing left to do',
+        startNow: false,
+      },
+    )
+    await f.reg.modules.issues.crud.close(
+      f.reg.modules.issues.reports.store.serverWriter,
+      settled.id,
+      'done',
+    )
     await f.settleCloses()
     await parkedSession(f.reg, settled.id)
 
-    const busy = await f.reg.modules.issues.crud.create(f.reg.modules.issues.reports.store.serverWriter, {
-      repoPath: '/r',
-      title: 'Still has a member',
-      startNow: false,
-    })
-    await f.reg.modules.issues.crud.close(f.reg.modules.issues.reports.store.serverWriter, busy.id, 'done')
+    const busy = await f.reg.modules.issues.crud.create(
+      f.reg.modules.issues.reports.store.serverWriter,
+      {
+        repoPath: '/r',
+        title: 'Still has a member',
+        startNow: false,
+      },
+    )
+    await f.reg.modules.issues.crud.close(
+      f.reg.modules.issues.reports.store.serverWriter,
+      busy.id,
+      'done',
+    )
     await f.settleCloses()
     await f.reg.modules.sessions.createSession({
       agentKind: 'claude-code',

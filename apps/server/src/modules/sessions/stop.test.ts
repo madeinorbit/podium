@@ -14,7 +14,9 @@ import { RUNTIME_EVENT_LOG_KIND } from '../../store/events'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
+import { openParkCommands } from '../../test-support/park-commands'
 import { countStatements } from '../../test-support/statement-count'
+import { cancelMachineCommand } from '../machine-commands'
 
 const registries: SessionRegistry[] = []
 
@@ -149,6 +151,10 @@ async function makeRegistry(
     },
   }
 }
+
+/** The session's park commands that have not ended (POD-7756): how a stop ends the process. */
+const parksOf = (reg: SessionRegistry, sessionId: string) =>
+  openParkCommands(reg.sessionStore, asSessionId(sessionId))
 
 async function bindLive(
   reg: SessionRegistry,
@@ -583,10 +589,11 @@ describe('stopSession', () => {
     expect(meta?.resume).toEqual({ kind: 'claude-session', value: 'native-1' })
     // Row kept (not deleted).
     expect(meta).toBeTruthy()
-    // Process kill sent.
+    // One park command stored for the machine; nothing sent to end the process.
+    expect(await parksOf(reg, sessionId)).toHaveLength(1)
     expect(
       daemon.some((m) => m.type === 'runtimeLifecycleRequest' && m.sessionId === sessionId),
-    ).toBe(true)
+    ).toBe(false)
     expect(daemon.some((m) => m.type === 'sessionBindingRetire' && m.sessionId === sessionId)).toBe(
       false,
     )
@@ -597,7 +604,7 @@ describe('stopSession', () => {
     expect(after?.branch).toBe('issue/1-stop-target')
   })
 
-  it('POD-3989: tries lifecycle(stop) first and skips the kill frame when graceful settles', async () => {
+  it('POD-7756: a stop is one stored park command, not a stop request and a kill', async () => {
     const { reg, daemon } = await makeRegistry()
     const { sessionId } = await reg.modules.sessions.createSession({
       agentKind: 'claude-code',
@@ -609,46 +616,14 @@ describe('stopSession', () => {
         rpc: { runtimeLifecycle: (input: never, machineId: never) => Promise<never> }
       }
     ).rpc
-    const lifecycleCalls: { sessionId: string; verb: string }[] = []
-    vi.spyOn(rpc, 'runtimeLifecycle').mockImplementation(
-      async (input: { sessionId: string; verb: 'stop' | 'hibernate' | 'kill' }) => {
-        lifecycleCalls.push({ sessionId: input.sessionId, verb: input.verb })
-        return {
-          sessionId: input.sessionId,
-          result: { ok: true as const, retirement: 'confirmed' as const },
-        } as never
-      },
-    )
+    const lifecycle = vi.spyOn(rpc, 'runtimeLifecycle')
 
     const r = await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
-    expect(r.ok).toBe(true)
-    // Graceful first: one lifecycle(stop), no kill escalation when it settles.
-    expect(lifecycleCalls).toEqual([{ sessionId, verb: 'stop' }])
-    expect(
-      daemon.some((m) => m.type === 'runtimeLifecycleRequest' && m.sessionId === sessionId),
-    ).toBe(false)
-  })
-
-  it.each([
-    { reason: 'not_running' },
-    { ok: true },
-  ])('does not equate refusal or legacy acknowledgement with retirement: %j', async (result) => {
-    const { reg, daemon } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
-      agentKind: 'claude-code',
-      cwd: '/r',
-    })
-    await bindLive(reg, sessionId, '/r')
-    const rpc = (
-      reg.modules.sessions as unknown as {
-        rpc: { runtimeLifecycle: (...args: never[]) => Promise<unknown> }
-      }
-    ).rpc
-    vi.spyOn(rpc, 'runtimeLifecycle').mockResolvedValue({ sessionId, result })
-    const r = await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
-    expect(r.ok).toBe(false)
-    expect(r.reason).toContain('retirement was not confirmed')
-    expect(daemon.some((m) => m.type === 'kill' && m.sessionId === sessionId)).toBe(true)
+    // Ordered, not confirmed: the answer does not wait for the machine.
+    expect(r).toMatchObject({ ok: true })
+    expect(lifecycle).not.toHaveBeenCalled()
+    expect(daemon.some((m) => m.type === 'kill' && m.sessionId === sessionId)).toBe(false)
+    expect(await parksOf(reg, sessionId)).toHaveLength(1)
   })
 
   it('refuses the stop when the durable parking write fails before killing the process', async () => {
@@ -665,6 +640,8 @@ describe('stopSession', () => {
     })
 
     await expect(reg.modules.issueSessionLifecycle.stopSession({ sessionId })).rejects.toBe(failure)
+    // The park command was part of the failed write: none was stored.
+    expect(await parksOf(reg, sessionId)).toHaveLength(0)
     expect(
       daemon.some((m) => m.type === 'runtimeLifecycleRequest' && m.sessionId === sessionId),
     ).toBe(false)
@@ -751,8 +728,8 @@ describe('stopSession', () => {
     expect((await reg.modules.issues.reports.getMeta(issue.id))?.worktreePath).toBeNull()
   })
 
-  it('self-stop holds the kill until finalizeDeferredStopKill (after-reply)', async () => {
-    const { reg, daemon } = await makeRegistry()
+  it('self-stop holds the park until finalizeDeferredStopKill (after-reply)', async () => {
+    const { reg } = await makeRegistry()
     const { sessionId } = await reg.modules.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/w',
@@ -765,12 +742,10 @@ describe('stopSession', () => {
     expect((await clientSessionViews(reg)).find((s) => s.sessionId === sessionId)?.stopReason).toBe(
       'self',
     )
-    // No timer — kill is not sent until the relay replies.
-    expect(daemon.some((m) => m.type === 'runtimeLifecycleRequest')).toBe(false)
+    // No timer — the park is not stored until the relay replies.
+    expect(await parksOf(reg, sessionId)).toHaveLength(0)
     await reg.modules.sessions.finalizeDeferredStopKill(sessionId)
-    expect(
-      daemon.some((m) => m.type === 'runtimeLifecycleRequest' && m.sessionId === sessionId),
-    ).toBe(true)
+    expect(await parksOf(reg, sessionId)).toHaveLength(1)
   })
 
   it('does not free the worktree while a sibling session is still live', async () => {
@@ -1111,7 +1086,7 @@ describe('stopSession', () => {
 
 describe('stopIssue', () => {
   it('closing an issue dispatches the same no-force stop and frees its clean worktree', async () => {
-    const { reg, daemon, repoOps } = await makeRegistry()
+    const { reg, repoOps } = await makeRegistry()
     const issue = await reg.modules.issues.crud.create(
       reg.modules.issues.reports.store.serverWriter,
       {
@@ -1143,14 +1118,12 @@ describe('stopIssue', () => {
       expect((await reg.modules.issues.reports.getMeta(issue.id))?.worktreePath).toBeNull()
     })
     expect((await reg.modules.issues.reports.getMeta(issue.id))?.branch).toBe('issue/close-target')
-    expect(
-      daemon.some((m) => m.type === 'runtimeLifecycleRequest' && m.sessionId === sessionId),
-    ).toBe(true)
+    expect(await parksOf(reg, sessionId)).toHaveLength(1)
     expect(repoOps.some((call) => call.op === 'worktreeRemove')).toBe(true)
   })
 
-  it('closing an issue re-sends reap for a session parked by an earlier stop', async () => {
-    const { reg, daemon } = await makeRegistry()
+  it('closing an issue orders a park for a session parked earlier whose park has ended', async () => {
+    const { reg } = await makeRegistry()
     const issue = await reg.modules.issues.crud.create(
       reg.modules.issues.reports.store.serverWriter,
       {
@@ -1172,17 +1145,17 @@ describe('stopIssue', () => {
     await bindLive(reg, sessionId, wt)
 
     await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
-    expect(
-      daemon.filter((m) => m.type === 'runtimeLifecycleRequest' && m.sessionId === sessionId),
-    ).toHaveLength(1)
+    const [first] = await parksOf(reg, sessionId)
+    expect(first).toBeDefined()
+    // That park ended (here: cancelled before the hand-over); the process may still run.
+    await cancelMachineCommand(reg.sessionStore, first!)
+    expect(await parksOf(reg, sessionId)).toHaveLength(0)
 
     await reg.modules.issues.crud.update(reg.modules.issues.reports.store.serverWriter, issue.id, {
       stage: 'done',
     })
-    await vi.waitFor(() => {
-      expect(
-        daemon.filter((m) => m.type === 'runtimeLifecycleRequest' && m.sessionId === sessionId),
-      ).toHaveLength(2)
+    await vi.waitFor(async () => {
+      expect(await parksOf(reg, sessionId)).toHaveLength(1)
     })
   })
 

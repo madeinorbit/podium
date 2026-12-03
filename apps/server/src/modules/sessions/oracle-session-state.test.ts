@@ -21,7 +21,9 @@ import {
 import { CLIENT_WIRE_VERSION, type ServerMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { SessionStore } from '../../store'
 import { reportToServer } from '../../test-support/machine-reports'
+import { openParkCommands } from '../../test-support/park-commands'
 import {
   disposeOracles,
   MUST_NOT_CHANGE,
@@ -63,14 +65,17 @@ async function goLive(
 }
 
 /**
- * Every frame that ends a session's process: the contract lifecycle request a
- * park sends since 722704624 (POD-4302), and the legacy `kill` frame that
- * remains only as the orphan-reaping escalation.
+ * Every frame that would end a session's process. Since POD-7756 a park sends
+ * none: it is one stored `session.park` machine command ({@link parksOf}).
  */
 const retirements = (daemon: ControlMessage[], sessionId: SessionId) =>
   daemon.filter(
     (m) => (m.type === 'runtimeLifecycleRequest' || m.type === 'kill') && m.sessionId === sessionId,
   )
+
+/** The session's park commands that have not ended (POD-7756). */
+const parksOf = (o: { store: SessionStore }, sessionId: SessionId) =>
+  openParkCommands(o.store, sessionId)
 
 /** Every spawn frame the server sent for one session, in order. */
 const spawnFrames = (daemon: ControlMessage[], sessionId: SessionId) =>
@@ -206,13 +211,9 @@ describe('oracle: setArchived', () => {
     expect(typeof meta.stoppedAt).toBe('string')
     // Archiving IS the acknowledgment — it must not resurface as unread.
     expect(meta.readAt).toBe(readAtBefore)
-    // The park is a CONFIRMED retirement since 722704624 (POD-4302): the daemon
-    // is asked through the contract lifecycle and answers `retirement:
-    // 'confirmed'`; the legacy `kill` frame is only the escalation when it does
-    // not. This used to pin that bare kill frame.
-    expect(retirements(o.daemon, sessionId)).toEqual([
-      expect.objectContaining({ type: 'runtimeLifecycleRequest', sessionId, verb: 'stop' }),
-    ])
+    // The park is one stored machine command (POD-7756); nothing goes on the link with it.
+    expect(await parksOf(o, sessionId)).toHaveLength(1)
+    expect(retirements(o.daemon, sessionId)).toEqual([])
   })
 
   it(`${MUST_NOT_CHANGE}: unarchiving does NOT resurrect the process — that stays an explicit resume`, async () => {
@@ -244,14 +245,14 @@ describe('oracle: setArchived', () => {
       code: 0,
     })
     expect((await o.meta(sessionId)).status).toBe('exited')
-    // Both retirement frames are counted: since 722704624 a park sends a
-    // `runtimeLifecycleRequest`, so a kill-only count could not see a re-park.
+    // A re-park would be a park command (POD-7756) or a frame: both are counted.
     const retirementsBefore = retirements(o.daemon, sessionId).length
 
     await o.call.sessions.setArchived({ sessionId, archived: true })
 
     expect(await o.meta(sessionId)).toMatchObject({ archived: true, status: 'exited' })
     expect(retirements(o.daemon, sessionId)).toHaveLength(retirementsBefore)
+    expect(await parksOf(o, sessionId)).toEqual([])
   })
 })
 

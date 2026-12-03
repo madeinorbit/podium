@@ -17,8 +17,10 @@ import { asMachineId, asSessionId, asUserId, firstAdminMemberId } from '@podium/
 import { CLIENT_WIRE_VERSION, type ServerMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { SessionStore } from '../../store'
 import { confirmingRetirement } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
+import { openParkCommands } from '../../test-support/park-commands'
 import {
   disposeOracles,
   MUST_NOT_CHANGE,
@@ -41,14 +43,17 @@ const inputs = (daemon: ControlMessage[]) =>
   daemon.filter((m): m is Extract<ControlMessage, { type: 'input' }> => m.type === 'input')
 
 /**
- * Every frame that ends a session's process: the contract lifecycle request a
- * park or stop sends since 722704624 (POD-4302), and the legacy `kill` frame
- * that remains only as the orphan-reaping escalation.
+ * Every frame that would end a session's process. Since POD-7756 a park or a
+ * stop sends none: it is one stored `session.park` machine command ({@link parksOf}).
  */
 const retirements = (daemon: ControlMessage[], sessionId: SessionId) =>
   daemon.filter(
     (m) => (m.type === 'runtimeLifecycleRequest' || m.type === 'kill') && m.sessionId === sessionId,
   )
+
+/** The session's park commands that have not ended (POD-7756). */
+const parksOf = (o: { store: SessionStore }, sessionId: SessionId) =>
+  openParkCommands(o.store, sessionId)
 
 /**
  * THE AGENT'S CONTRACT FRAMES, AS THE DAEMON SEES THEM (358ad0ffb / 81460a99b,
@@ -398,17 +403,13 @@ describe('oracle: resume', () => {
 
 describe('oracle: hibernate', () => {
   /**
-   * THE KILL IS NOW A CONFIRMED RETIREMENT (722704624, POD-4302).
+   * THE PARK IS ONE MACHINE COMMAND (POD-7756).
    *
-   * This used to pin a fire-and-forget `kill` frame. Since 722704624 a park
-   * asks the daemon to retire the process through the contract lifecycle
-   * (`runtimeLifecycleRequest`, verb 'stop') and reports `ok` only on the
-   * daemon's `retirement: 'confirmed'` answer; the legacy `kill` frame survives
-   * only as the orphan-reaping escalation when that confirmation does not come.
-   * The oracle's daemon confirms like a real one (`confirmingRetirement`), so a
-   * clean park sends the lifecycle request and NO legacy kill. What stays
-   * pinned is the intent: the status flips, it is durable, and the daemon is
-   * told to end the process.
+   * This pinned a `kill` frame, then a confirmed lifecycle retirement
+   * (722704624). A park is now one stored `session.park` machine command the
+   * daemon runs and reports on; `ok` means the row and the command are stored.
+   * What stays pinned is the intent: the status flips, it is durable, and the
+   * daemon is told to end the process.
    */
   it(`${MUST_NOT_CHANGE}: hibernate parks a live session — status flips and the daemon is asked to retire the process`, async () => {
     const o = await makeOracle()
@@ -419,9 +420,8 @@ describe('oracle: hibernate', () => {
     expect(await o.call.sessions.hibernate({ sessionId })).toEqual({ ok: true })
 
     expect((await o.meta(sessionId)).status).toBe('hibernated')
-    expect(retirements(o.daemon, sessionId)).toEqual([
-      expect.objectContaining({ type: 'runtimeLifecycleRequest', sessionId, verb: 'stop' }),
-    ])
+    expect(await parksOf(o, sessionId)).toHaveLength(1)
+    expect(retirements(o.daemon, sessionId)).toEqual([])
     expect((await o.store.sessions.loadSessions()).find((r) => r.id === sessionId)?.status).toBe(
       'hibernated',
     )
@@ -1430,11 +1430,9 @@ describe('oracle: stop (clean end, keep the branch)', () => {
     // Per-user (POD-1076): the terminal transition clears EVERY reader's marker,
     // which is what nulling the one column used to mean.
     expect((await o.store.sessions.listReadAt(firstAdminMemberId()))[sessionId]).toBeUndefined()
-    // A confirmed retirement, not a fire-and-forget kill frame (722704624): see
-    // the hibernate oracle above.
-    expect(retirements(o.daemon, sessionId)).toEqual([
-      expect.objectContaining({ type: 'runtimeLifecycleRequest', sessionId, verb: 'stop' }),
-    ])
+    // One park command, no frame (POD-7756): see the hibernate oracle above.
+    expect(await parksOf(o, sessionId)).toHaveLength(1)
+    expect(retirements(o.daemon, sessionId)).toEqual([])
   })
 
   it(`${MUST_NOT_CHANGE}: --force re-labels the park 'forced' (work may have been discarded)`, async () => {
@@ -1454,15 +1452,14 @@ describe('oracle: stop (clean end, keep the branch)', () => {
     const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
     await goLive(o, sessionId)
     await o.call.sessions.stop({ sessionId })
-    // Counted over BOTH retirement frames: since 722704624 the first stop sends
-    // a `runtimeLifecycleRequest`, not a `kill`, so a kill-only count would stay
-    // at zero whether or not the second stop re-kills.
-    const retirementsAfterFirst = retirements(o.daemon, sessionId).length
-    expect(retirementsAfterFirst).toBe(1)
+    // The first stop stores one park command (POD-7756); a re-kill would be a second.
+    const parksAfterFirst = await parksOf(o, sessionId)
+    expect(parksAfterFirst).toHaveLength(1)
 
     expect((await o.call.sessions.stop({ sessionId })).ok).toBe(true)
 
-    expect(retirements(o.daemon, sessionId)).toHaveLength(retirementsAfterFirst)
+    expect(await parksOf(o, sessionId)).toEqual(parksAfterFirst)
+    expect(retirements(o.daemon, sessionId)).toEqual([])
     // The row survives — stop keeps the branch, the transcript and the session.
     expect(
       (await o.reg.modules.sessions.listSessions(undefined, 'rpc')).map((s) => s.sessionId),

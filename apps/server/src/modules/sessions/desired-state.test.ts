@@ -18,6 +18,7 @@ import { checkMachineUse, ownershipSnapshotFromMachines } from '../../machine-ac
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { confirmingRetirement } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
+import { openParkCommands } from '../../test-support/park-commands'
 import { appliedReply, envelope, rowsOf, submit } from '../sync-write/outbox-test-support'
 import { disposeOracles, makeOracle, type Oracle, waitFor } from './oracle-support'
 
@@ -88,10 +89,15 @@ async function lifecycle(o: Oracle, id: SessionId) {
   return { status: state.status, ...state.lifecycle }
 }
 
-const retirements = (o: Oracle, id: SessionId) =>
-  o.daemon.filter(
-    (m) => m.type === 'runtimeLifecycleRequest' && (m as { sessionId?: string }).sessionId === id,
-  )
+/** What ends the session's process: its open park commands (POD-7756) and any ending frame. */
+const retirements = async (o: Oracle, id: SessionId): Promise<unknown[]> => [
+  ...(await openParkCommands(o.store, id)),
+  ...o.daemon.filter(
+    (m) =>
+      (m.type === 'runtimeLifecycleRequest' || m.type === 'kill') &&
+      (m as { sessionId?: string }).sessionId === id,
+  ),
+]
 
 const spawns = (o: Oracle, id: SessionId) =>
   o.daemon.filter((m) => m.type === 'spawn' && (m as { sessionId?: string }).sessionId === id)
@@ -138,7 +144,7 @@ describe('records.session.edit', () => {
       observedRevision: 2,
       failure: null,
     })
-    expect(retirements(o, id)).toHaveLength(1)
+    expect(await retirements(o, id)).toHaveLength(1)
     // The edit's change row carries its mutationId; the wire shows the intent.
     expect((await rowsOf(o, 'stop-1')).length).toBeGreaterThan(0)
     expect(await o.reg.modules.sessions.sessionById(id)).toMatchObject({
@@ -154,7 +160,7 @@ describe('records.session.edit', () => {
     appliedReply(await editAndSettle(o, id, { desired: 'stopped' }, 1, 'stop-1'))
     appliedReply(await editAndSettle(o, id, { desired: 'running' }, 2, 'start-2'))
     await goLive(o, id)
-    const before = retirements(o, id).length
+    const before = (await retirements(o, id)).length
 
     // Queued on a laptop against revision 1, arriving after the phone's start.
     const late = await editAndSettle(o, id, { desired: 'stopped' }, 1, 'stop-late')
@@ -166,21 +172,21 @@ describe('records.session.edit', () => {
       revision: 3,
       observedRevision: 3,
     })
-    expect(retirements(o, id)).toHaveLength(before)
+    expect(await retirements(o, id)).toHaveLength(before)
   })
 
   it('a replayed edit returns its recorded result and does nothing new', async () => {
     const o = await makeOracle()
     const id = await liveSession(o)
     appliedReply(await editAndSettle(o, id, { desired: 'stopped' }, 1, 'stop-1'))
-    const acted = retirements(o, id).length
+    const acted = (await retirements(o, id)).length
 
     const again = appliedReply(await editAndSettle(o, id, { desired: 'stopped' }, 1, 'stop-1'))
 
     expect(again.replayed).toBe(true)
     expect(again.result).toEqual({ revision: 2 })
     expect(await lifecycle(o, id)).toMatchObject({ revision: 2, observedRevision: 2 })
-    expect(retirements(o, id)).toHaveLength(acted)
+    expect(await retirements(o, id)).toHaveLength(acted)
   })
 
   it('an edit for an offline machine stays pending and is made true when its daemon reconnects', async () => {
@@ -201,7 +207,7 @@ describe('records.session.edit', () => {
     )
     expect(await lifecycle(o, id)).toMatchObject({ desired: 'stopped', failure: null })
     expect(await o.store.sessions.lifecyclePending(o.reg.sessionStore.hostMachine!.id)).toEqual([])
-    expect(retirements(o, id).length).toBeGreaterThan(0)
+    expect((await retirements(o, id)).length).toBeGreaterThan(0)
   })
 
   it('a session that exits on its own is never restarted by any trigger', async () => {
@@ -400,7 +406,7 @@ describe('a start is re-authorized when it is acted on', () => {
     )
 
     expect(await lifecycle(o, id)).toMatchObject({ desired: 'stopped', failure: null })
-    expect(retirements(o, id).length).toBeGreaterThan(0)
+    expect((await retirements(o, id)).length).toBeGreaterThan(0)
   })
 })
 

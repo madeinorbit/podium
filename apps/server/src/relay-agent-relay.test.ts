@@ -7,6 +7,7 @@ import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { attachHostDaemon, confirmingRetirement } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
+import { openParkCommands } from './test-support/park-commands'
 
 /**
  * The nudge's own opening sentence, taken from the source of truth rather than
@@ -788,7 +789,13 @@ describe('sessions.stop relay authz', () => {
         (m) =>
           (m.type === 'runtimeLifecycleRequest' || m.type === 'kill') && m.sessionId === sessionId,
       )
-    return { frames, reply, replyAt: () => replyAt, retiredAt }
+    return {
+      frames,
+      reply,
+      replyAt: () => replyAt,
+      retiredAt,
+      machine: asMachineId(sessionMachine),
+    }
   }
 
   it('a self-stop is its own desired state: parked before the reply, ended only after it (POD-6422)', async () => {
@@ -814,12 +821,16 @@ describe('sessions.stop relay authz', () => {
       (await registry.modules.sessions.desiredStateOf(asSessionId(sA)))?.lifecycle,
     ).toMatchObject({ desired: 'stopped', byAgent: sA })
     expect(service).toHaveBeenCalledWith(expect.objectContaining({ sessionId: sA, selfStop: true }))
-    // Nothing reached the process before the answer; the after-reply hook ends it.
-    expect(seen.retiredAt() === -1 || seen.retiredAt() > seen.replyAt()).toBe(true)
-    for (let i = 0; i < 200 && seen.retiredAt() === -1; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 10))
+    // Nothing reached the process before the answer; the after-reply hook stores its one
+    // park command (POD-7756), and no stop request or kill frame travels the link.
+    expect(seen.replyAt()).toBeGreaterThanOrEqual(0)
+    let parks: string[] = []
+    for (let i = 0; i < 200 && parks.length === 0; i++) {
+      parks = await openParkCommands(registry.sessionStore, asSessionId(sA), seen.machine)
+      if (parks.length === 0) await new Promise((resolve) => setTimeout(resolve, 10))
     }
-    expect(seen.retiredAt()).toBeGreaterThan(seen.replyAt())
+    expect(parks).toHaveLength(1)
+    expect(seen.retiredAt()).toBe(-1)
   })
 
   it('a self-stop over unsaved work is refused with the same words, and nothing is parked (POD-6422)', async () => {

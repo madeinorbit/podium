@@ -45,6 +45,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { userCommandPrincipal } from './command-principal'
 import { feedPrincipalOf } from './gateway/client-principal'
 import { CredentialHealth } from './modules/credentials/health'
+import { cancelMachineCommand } from './modules/machine-commands'
 import { REPO_ROOT_UNCHECKED } from './modules/machines/refused-send'
 import { MessageDeliveryService } from './modules/messages/service'
 import { sessionCommandCtx } from './modules/sessions/command-ctx'
@@ -62,6 +63,7 @@ import { attachDaemonWithInventory, fixtureInventory } from './test-support/daem
 import { assignHostMachine, attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
+import { openParkCommands } from './test-support/park-commands'
 import { seedRows } from './test-support/seed-rows'
 
 // POD-518: every mkdtemp in this file is tracked and removed when the file's
@@ -170,6 +172,13 @@ const bind = (sessionId: SessionId) =>
 const CONTINUE_IN_SHORT_FRAME = expect.stringMatching(
   /^\[podium message (msg_\S+) · from system:auto-continue · to your session\]\ncontinue\n\[end podium message \1\]$/,
 )
+
+/** End the session's open park commands (POD-7756): cancelled, as if the machine had run them. */
+async function endParks(reg: SessionRegistry, sessionId: SessionId): Promise<void> {
+  for (const id of await openParkCommands(reg.sessionStore, sessionId)) {
+    await cancelMachineCommand(reg.sessionStore, id)
+  }
+}
 
 /** The id of the held-sessions request a connect sent (POD-7684). */
 function heldRequestOf(sent: readonly ControlMessage[]): string {
@@ -4304,29 +4313,27 @@ describe('hibernation', () => {
   })
 
   /**
-   * THE PARK ASKS THE DRIVER TO RETIRE THE PROCESS (722704624, POD-4302).
+   * THE PARK IS ONE MACHINE COMMAND (POD-7756).
    *
-   * This used to pin a raw `kill` frame as the park. Since 722704624 a park goes
-   * through the contract lifecycle — one `runtimeLifecycleRequest` with verb
-   * `stop` — and `ok: true` means the daemon CONFIRMED the retirement (this
-   * fixture's daemon answers like a real one, see `test-support/host-daemon.ts`).
-   * The legacy `kill` frame survives only as the orphan-reaping escalation for an
-   * UNCONFIRMED retirement, so a confirmed park must not send one.
+   * A park used to be a stop request to the driver and, unconfirmed, a `kill`
+   * frame. It is now one stored `session.park` machine command: the daemon ends
+   * the process and reports one result, and `ok: true` means the row and the
+   * command are stored. Nothing goes on the link with the park.
    */
-  it('hibernate retires the process through the driver lifecycle, keeps the row, survives the agentExit echo', async () => {
+  it('hibernate stores one park command, keeps the row, survives the agentExit echo', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const sessionId = await liveSession(reg, daemon)
 
     expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    expect(await openParkCommands(reg.sessionStore, sessionId)).toHaveLength(1)
     expect(
-      daemon.filter((m) => m.type === 'runtimeLifecycleRequest' && m.sessionId === sessionId),
-    ).toEqual([
-      { type: 'runtimeLifecycleRequest', requestId: expect.any(String), sessionId, verb: 'stop' },
-    ])
-    // Confirmed retirement: no orphan-reaping escalation.
-    expect(daemon.filter((m) => m.type === 'kill')).toEqual([])
+      daemon.filter(
+        (m) =>
+          (m.type === 'runtimeLifecycleRequest' || m.type === 'kill') && m.sessionId === sessionId,
+      ),
+    ).toEqual([])
     expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]).toMatchObject({
       sessionId,
       status: 'hibernated',
@@ -4491,6 +4498,8 @@ describe('hibernation', () => {
     // session has left memory) and no bound driver (the bind named none), so
     // the census-vs-receipt split cannot depend on a driver id (POD-6160).
     expect(reg.modules.sessions.sessions.has(sessionId)).toBe(false)
+    // Its park command has ended and the host lives on: an open one would win (POD-7756).
+    await endParks(reg, sessionId)
 
     const requestId = heldRequestOf(daemon)
     daemon.length = 0
@@ -4776,6 +4785,9 @@ describe('hibernation', () => {
     expect(await reg.modules.sessions.hibernateSession({ sessionId: reallyParked })).toEqual({
       ok: true,
     })
+    // Both parks ended; the census decides from what the machine runs (POD-7756).
+    await endParks(reg, ghost)
+    await endParks(reg, reallyParked)
 
     const requestId = heldRequestOf(daemon)
     daemon.length = 0

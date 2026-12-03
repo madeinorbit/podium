@@ -1,8 +1,9 @@
 import { clientSessionViews } from '../../test-support/session-views'
 /**
  * Archive stops the session process (POD-108): setArchived parks a running
- * session (kill sent, status hibernated/exited, resume ref kept) instead of
- * being pure metadata, and attachDaemon reaps legacy archived-but-live rows.
+ * session (one `session.park` command stored with the row, POD-7756; status
+ * hibernated/exited, resume ref kept) instead of being pure metadata, and
+ * attachDaemon parks legacy archived-but-live rows.
  */
 
 import { firstAdminMemberId, type SessionId } from '@podium/model'
@@ -11,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
+import { openParkCommands } from '../../test-support/park-commands'
 
 const registries: SessionRegistry[] = []
 
@@ -74,7 +76,7 @@ async function meta(reg: SessionRegistry, sessionId: SessionId) {
 }
 
 describe('archive parks the session process [POD-108]', () => {
-  it('archiving a live resumable session hibernates it and sends kill', async () => {
+  it('archiving a live resumable session hibernates it and orders its park', async () => {
     const { reg, daemon } = await makeRegistry()
     const { sessionId } = await reg.modules.sessions.createSession({
       agentKind: 'claude-code',
@@ -104,13 +106,18 @@ describe('archive parks the session process [POD-108]', () => {
     expect(m?.resume).toEqual({ kind: 'claude-session', value: 'native-1' })
     // Archiving is the acknowledgment — the park must not resurface it unread.
     expect(m?.unread).toBe(false)
+    // One park command, and no stop request or kill frame on the link.
+    expect(await openParkCommands(reg.sessionStore, sessionId)).toHaveLength(1)
     expect(
-      daemon.some((c) => c.type === 'runtimeLifecycleRequest' && c.sessionId === sessionId),
-    ).toBe(true)
+      daemon.some(
+        (c) =>
+          (c.type === 'runtimeLifecycleRequest' || c.type === 'kill') && c.sessionId === sessionId,
+      ),
+    ).toBe(false)
   })
 
   it('archiving a live session without a resume ref marks it exited', async () => {
-    const { reg, daemon } = await makeRegistry()
+    const { reg } = await makeRegistry()
     const { sessionId } = await reg.modules.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/r',
@@ -123,13 +130,11 @@ describe('archive parks the session process [POD-108]', () => {
     })
 
     expect((await meta(reg, sessionId))?.status).toBe('exited')
-    expect(
-      daemon.some((c) => c.type === 'runtimeLifecycleRequest' && c.sessionId === sessionId),
-    ).toBe(true)
+    expect(await openParkCommands(reg.sessionStore, sessionId)).toHaveLength(1)
   })
 
-  it('archiving an already-parked session sends no kill', async () => {
-    const { reg, daemon } = await makeRegistry()
+  it('archiving an already-parked session orders no second park', async () => {
+    const { reg } = await makeRegistry()
     const { sessionId } = await reg.modules.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/r',
@@ -137,7 +142,7 @@ describe('archive parks the session process [POD-108]', () => {
     await bindLive(reg, sessionId, '/r')
     const r = await reg.modules.sessions.hibernateSession({ sessionId })
     expect(r.ok).toBe(true)
-    const killsAfterHibernate = daemon.filter((c) => c.type === 'runtimeLifecycleRequest').length
+    expect(await openParkCommands(reg.sessionStore, sessionId)).toHaveLength(1)
 
     await reg.modules.sessions.setArchived(reg.modules.sessions.serverWriter, {
       sessionId,
@@ -145,9 +150,7 @@ describe('archive parks the session process [POD-108]', () => {
     })
 
     expect((await meta(reg, sessionId))?.status).toBe('hibernated')
-    expect(daemon.filter((c) => c.type === 'runtimeLifecycleRequest').length).toBe(
-      killsAfterHibernate,
-    )
+    expect(await openParkCommands(reg.sessionStore, sessionId)).toHaveLength(1)
   })
 
   it('unarchiving does not resurrect the process', async () => {
@@ -216,73 +219,13 @@ describe('archive parks the session process [POD-108]', () => {
     await attachHostDaemon(reg, (m) => {
       daemon.push(m)
       reattached.push(m)
-      if (m.type === 'runtimeLifecycleRequest')
-        void reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-          type: 'runtimeLifecycleResult',
-          requestId: m.requestId,
-          sessionId: m.sessionId,
-          result: { ok: true, retirement: 'confirmed' },
-        })
     })
 
     const m = await meta(reg, sessionId)
     expect(m?.status).toBe('hibernated')
     expect(m?.resume).toEqual({ kind: 'claude-session', value: 'native-1' })
-    expect(
-      reattached.some((c) => c.type === 'runtimeLifecycleRequest' && c.sessionId === sessionId),
-    ).toBe(true)
+    expect(await openParkCommands(reg.sessionStore, sessionId)).toHaveLength(1)
     expect(reattached.some((c) => c.type === 'reattach' && c.sessionId === sessionId)).toBe(false)
-  })
-
-  it('parks a stale session on the age backstop and reports its refusals [POD-1884]', async () => {
-    const { reg, daemon } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
-      agentKind: 'claude-code',
-      cwd: '/r',
-    })
-    await bindLive(reg, sessionId, '/r')
-    // No phase gate: the backstop exists for exactly the sessions the daemon's
-    // decider never parks.
-
-    expect(await reg.modules.sessions.parkStaleSession({ sessionId })).toEqual({ ok: true })
-    const m = await meta(reg, sessionId)
-    expect(m?.status).toBe('hibernated')
-    expect(m?.stopReason).toBe('parent')
-    expect(m?.resume).toEqual({ kind: 'claude-session', value: 'native-1' })
-    expect(
-      daemon.some((c) => c.type === 'runtimeLifecycleRequest' && c.sessionId === sessionId),
-    ).toBe(true)
-
-    // Parking twice is a no-op the caller can see, not a second kill.
-    const kills = daemon.filter(
-      (c) => c.type === 'runtimeLifecycleRequest' && c.sessionId === sessionId,
-    ).length
-    expect(await reg.modules.sessions.parkStaleSession({ sessionId })).toEqual({
-      ok: false,
-      reason: 'not running',
-    })
-    expect(
-      daemon.filter((c) => c.type === 'runtimeLifecycleRequest' && c.sessionId === sessionId),
-    ).toHaveLength(kills)
-    expect(
-      await reg.modules.sessions.parkStaleSession({ sessionId: 'ses_missing' as SessionId }),
-    ).toEqual({ ok: false, reason: 'unknown session' })
-  })
-
-  it('parks a stale session without a resume ref as exited [POD-1884]', async () => {
-    const { reg, daemon } = await makeRegistry()
-    const { sessionId } = await reg.modules.sessions.createSession({
-      agentKind: 'claude-code',
-      cwd: '/r',
-    })
-    await bindLive(reg, sessionId, '/r', { resume: false })
-
-    expect(await reg.modules.sessions.parkStaleSession({ sessionId })).toEqual({ ok: true })
-
-    expect((await meta(reg, sessionId))?.status).toBe('exited')
-    expect(
-      daemon.some((c) => c.type === 'runtimeLifecycleRequest' && c.sessionId === sessionId),
-    ).toBe(true)
   })
 
   it('permanent removal clears issue-owned session attribution', async () => {
