@@ -192,7 +192,10 @@ mode proves each check can fire before a clean result is trusted.
 
 The recovery point for a migration is the snapshot the **new** server takes when it starts
 with migrations pending, before it applies any of them. Nothing else is writing at that
-moment, so it checkpoints the WAL and copies the database file. Every way of reaching a new
+moment, so it checkpoints the WAL and copies the database file. The copy (and the seed copy
+described below) is made by a short-lived child process: the server never opens the live
+database files itself, because closing such a file would release the locks SQLite holds
+on them, and another process could then delete the WAL under the running server. Every way of reaching a new
 binary takes it: a managed update, a desktop update, a manual install or a source run. A
 routine restart with no pending migrations does not.
 

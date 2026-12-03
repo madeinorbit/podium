@@ -4,8 +4,8 @@
  * pruning. Every filesystem fixture is removed after its test.
  */
 
+import { spawnSync } from 'node:child_process'
 import {
-  copyFileSync,
   existsSync,
   mkdtempSync,
   readdirSync,
@@ -27,12 +27,13 @@ import {
   MIGRATION_BACKUPS_TO_KEEP,
   measureBackupSpace,
 } from './backup'
+import { backupSeedPath, writeBackupSeed } from './backup-seed'
+import { runLiveFileSteps } from './live-file-child'
 
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>()
   return {
     ...actual,
-    copyFileSync: vi.fn(actual.copyFileSync),
     renameSync: vi.fn(actual.renameSync),
   }
 })
@@ -40,6 +41,11 @@ vi.mock('node:fs', async (importOriginal) => {
 vi.mock('@podium/runtime/fsync', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@podium/runtime/fsync')>()
   return { ...actual, fsyncPath: vi.fn(actual.fsyncPath) }
+})
+
+vi.mock('./live-file-child', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./live-file-child')>()
+  return { ...actual, runLiveFileSteps: vi.fn(actual.runLiveFileSteps) }
 })
 
 vi.mock('@podium/runtime/sqlite', async (importOriginal) => {
@@ -71,7 +77,7 @@ function backupMains(dir: string): string[] {
 }
 
 beforeEach(() => {
-  vi.mocked(copyFileSync).mockClear()
+  vi.mocked(runLiveFileSteps).mockClear()
   vi.mocked(fsyncPath).mockClear()
   vi.mocked(renameSync).mockClear()
   vi.mocked(openDatabase).mockClear()
@@ -138,7 +144,8 @@ describe('backupDatabase preflight', () => {
     expect(existsSync(backupPath as string)).toBe(true)
     expect(statSync(backupPath as string).size).toBe(statSync(dbPath).size)
     expect(backupMains(dir)).toEqual([basename(backupPath as string)])
-    expect(String(vi.mocked(copyFileSync).mock.calls[0]?.[1])).toContain('.partial-')
+    const [steps] = vi.mocked(runLiveFileSteps).mock.calls[0] ?? []
+    expect(steps).toEqual([{ op: 'copy', from: dbPath, to: expect.stringContaining('.partial-') }])
     expect(vi.mocked(renameSync).mock.calls.at(-1)?.[1]).toBe(backupPath)
     expect(vi.mocked(fsyncPath).mock.calls[0]?.[0]).toContain('.partial-')
     const fileFsyncOrder = vi.mocked(fsyncPath).mock.invocationCallOrder[0]
@@ -190,8 +197,10 @@ describe('backupDatabase keeps the live database locked', () => {
 
     const backupPath = backupDatabase(db, dbPath, 'shm', PLENTY) as string
 
-    const sources = vi.mocked(copyFileSync).mock.calls.map(([from]) => String(from))
-    expect(sources).not.toContain(`${dbPath}-shm`)
+    const sources = vi
+      .mocked(runLiveFileSteps)
+      .mock.calls.flatMap(([steps]) => steps.map((step) => step.from))
+    expect(sources).toEqual([dbPath, `${dbPath}-wal`])
     expect(existsSync(`${backupPath}-shm`)).toBe(false)
     db.close()
   })
@@ -207,13 +216,109 @@ describe('backupDatabase keeps the live database locked', () => {
     expect(heldLocks(`${dbPath}-shm`)).toContain(dms)
     db.close()
   })
+
+  /**
+   * POD-7865. The same rule for the main file: SQLite takes its SHARED lock on the
+   * database once in WAL mode and never takes it again, so a descriptor this process
+   * opened on the live file and closed would leave the server without it for life.
+   */
+  it.runIf(process.platform === 'linux')(
+    "still holds SQLite's main-file lock after the backup",
+    () => {
+      const { db, dbPath } = walDb()
+      const before = heldLocks(dbPath)
+      expect(before).not.toEqual([])
+
+      backupDatabase(db, dbPath, 'main-locks', PLENTY)
+
+      expect(heldLocks(dbPath)).toEqual(before)
+      db.close()
+    },
+  )
+
+  /**
+   * The seed path reads the live file too: the old server copies it into the seed while
+   * it serves, and the boot brings that seed level with it. Neither may cost the lock.
+   */
+  it.runIf(process.platform === 'linux')(
+    "keeps SQLite's main-file lock through the seed and the backup taken from it",
+    async () => {
+      const { db, dbPath } = walDb()
+      const before = heldLocks(dbPath)
+      expect(before).not.toEqual([])
+
+      const seeded = await writeBackupSeed(dbPath, { requiredBytes: 0, freeBytes: PLENTY })
+      expect(seeded).toMatchObject({ seeded: true })
+      expect(heldLocks(dbPath)).toEqual(before)
+
+      db.exec("INSERT INTO t VALUES ('after-the-seed')")
+      const backupPath = backupDatabase(db, dbPath, 'seeded', PLENTY) as string
+      expect(heldLocks(dbPath)).toEqual(before)
+      expect(existsSync(backupSeedPath(dbPath))).toBe(false)
+      const copy = openDatabase(backupPath, { immutable: true })
+      expect(copy.prepare("SELECT id FROM t WHERE id = 'after-the-seed'").all()).toEqual([
+        { id: 'after-the-seed' },
+      ])
+      copy.close()
+      db.close()
+    },
+  )
+
+  /**
+   * What the lock is for. Another process's read-write connection that closes while
+   * it can take EXCLUSIVE on the main file believes it is the last one: it checkpoints
+   * and unlinks `-wal` and `-shm` under this process, whose later commits then go to
+   * an unlinked WAL that no other process reads and that a crash discards. The closer
+   * here is Python's sqlite3 module, as an operator's tool would be.
+   */
+  const python = spawnSync('python3', ['-c', 'import sqlite3'], { encoding: 'utf8' })
+  it.runIf(python.status === 0)(
+    'a write after the backup stays visible after another process closes a read-write connection',
+    () => {
+      const { db, dbPath } = walDb()
+      backupDatabase(db, dbPath, 'closer', PLENTY)
+
+      const closer = spawnSync(
+        'python3',
+        [
+          '-c',
+          'import sqlite3, sys\n' +
+            'c = sqlite3.connect(sys.argv[1])\n' +
+            'c.execute("INSERT INTO t VALUES (\'from-the-other-process\')")\n' +
+            'c.commit()\nc.close()',
+          dbPath,
+        ],
+        { encoding: 'utf8' },
+      )
+      expect(closer.status, closer.stderr).toBe(0)
+      expect(existsSync(`${dbPath}-wal`)).toBe(true)
+
+      db.prepare('INSERT INTO t VALUES (?)').run('after-the-backup')
+
+      const reader = spawnSync(
+        process.execPath,
+        [
+          '-e',
+          `const { Database } = require('bun:sqlite')
+          const reader = new Database(process.argv[1], { readonly: true })
+          console.log(JSON.stringify(reader.query("SELECT id FROM t WHERE id = 'after-the-backup'").all()))
+          reader.close()`,
+          dbPath,
+        ],
+        { encoding: 'utf8' },
+      )
+      expect(reader.status, reader.stderr).toBe(0)
+      expect(JSON.parse(reader.stdout.trim())).toEqual([{ id: 'after-the-backup' }])
+      db.close()
+    },
+  )
 })
 
 describe('backupDatabase partial-copy cleanup', () => {
   it('never publishes the truncated file when a copy fails mid-way', () => {
     const { db, dbPath, dir } = tmpDb()
-    vi.mocked(copyFileSync).mockImplementationOnce((_src, dest) => {
-      writeFileSync(dest as string, 'truncated')
+    vi.mocked(runLiveFileSteps).mockImplementationOnce((steps) => {
+      writeFileSync(steps[0]?.to as string, 'truncated')
       throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
     })
 
