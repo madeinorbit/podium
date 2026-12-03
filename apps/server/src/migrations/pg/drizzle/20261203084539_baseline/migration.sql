@@ -2107,6 +2107,7 @@ CREATE INDEX "idx_memory_fact_evidence_session" ON "memory_fact_evidence" ("work
 CREATE INDEX "idx_memory_facts_owner" ON "memory_facts" ("workspace_id","owner_user_id","scope","bot_id","tier","fades_at_ms");--> statement-breakpoint
 CREATE INDEX "idx_memory_facts_owner_id" ON "memory_facts" ("workspace_id","owner_user_id","id");--> statement-breakpoint
 CREATE INDEX "idx_memory_facts_normalized" ON "memory_facts" ("workspace_id","owner_user_id","normalized");--> statement-breakpoint
+CREATE INDEX "idx_memory_facts_created" ON "memory_facts" ("workspace_id","created_at","id");--> statement-breakpoint
 CREATE INDEX "idx_message_reads_session" ON "message_reads" ("workspace_id","session_id");--> statement-breakpoint
 CREATE INDEX "idx_messages_delivered_to_time" ON "messages" ("workspace_id","delivered_to","created_at","id");--> statement-breakpoint
 CREATE INDEX "idx_messages_open_chat" ON "messages" ("workspace_id","created_at") WHERE "from_kind" = 'operator' AND "to_kind" = 'session' AND "notice_dismissed_at" IS NULL AND "delivery_status" NOT IN ('confirmed', 'cancelled');--> statement-breakpoint

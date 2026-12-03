@@ -37,7 +37,8 @@ CREATE INDEX `idx_memory_fact_evidence_fact` ON `memory_fact_evidence` (`workspa
 CREATE INDEX `idx_memory_fact_evidence_session` ON `memory_fact_evidence` (`workspace_id`,`session_id`,`at_ms`);--> statement-breakpoint
 CREATE INDEX `idx_memory_facts_owner` ON `memory_facts` (`workspace_id`,`owner_user_id`,`scope`,`bot_id`,`tier`,`fades_at_ms`);--> statement-breakpoint
 CREATE INDEX `idx_memory_facts_owner_id` ON `memory_facts` (`workspace_id`,`owner_user_id`,`id`);--> statement-breakpoint
-CREATE INDEX `idx_memory_facts_normalized` ON `memory_facts` (`workspace_id`,`owner_user_id`,`normalized`);;--> statement-breakpoint
+CREATE INDEX `idx_memory_facts_normalized` ON `memory_facts` (`workspace_id`,`owner_user_id`,`normalized`);--> statement-breakpoint
+CREATE INDEX `idx_memory_facts_created` ON `memory_facts` (`workspace_id`,`created_at`,`id`);--> statement-breakpoint
 -- Initialize the new record kind `memoryFact` in every workspace that has a feed
 -- (POD-6920's generation rule, keyed per workspace).
 INSERT INTO `sync_kind` (`workspace_id`, `kind`, `generation`)

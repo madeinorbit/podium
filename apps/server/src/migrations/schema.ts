@@ -4939,6 +4939,8 @@ export const memoryFacts = sqliteTable(
     index('idx_memory_facts_owner_id').on(table.workspaceId, table.ownerUserId, table.id),
     // A duplicate write (§8.2) and `forget "<exact text>"` find their fact here.
     index('idx_memory_facts_normalized').on(table.workspaceId, table.ownerUserId, table.normalized),
+    // The `memoryFact.recent` and `memoryFact.page` collections: newest first, by id.
+    index('idx_memory_facts_created').on(table.workspaceId, table.createdAt, table.id),
   ],
 )
 

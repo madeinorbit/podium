@@ -285,7 +285,7 @@ export const CORPUS_RECORDS: Readonly<Record<string, readonly Row[]>> = {
       text: 'Lives in CET.',
       tier: 'profile',
       saidByPerson: true,
-      createdAt: ago(3),
+      createdAt: ago(30),
       reinforcedAtMs: 0,
       pinned: false,
     },
@@ -449,6 +449,8 @@ export const CORPUS_CASES: readonly CorpusCase[] = [
     args: { sessionId: 's1' },
     expect: [concertmasterEntryRowId('s1', 'e1'), concertmasterEntryRowId('s1', 'e2')],
   },
+  { rule: 'memoryFact.recent', args: recent, expect: [memoryFactRowId('u2', 'm2')] },
+  { rule: 'memoryFact.one', args: { id: 'm1' }, expect: [memoryFactRowId('u1', 'm1')] },
   {
     rule: 'memoryFact.ofOwner',
     args: { ownerUserId: 'u1' },

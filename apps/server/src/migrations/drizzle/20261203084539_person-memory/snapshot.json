@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "76f683bd-d024-456f-8949-8c58b1d6758f",
+  "id": "f54edc00-0595-48a4-a3df-96f14d8092e5",
   "prevIds": [
     "9001b06e-aa6e-4872-b507-b5df72056e6a"
   ],
@@ -18423,6 +18423,28 @@
       "where": null,
       "origin": "manual",
       "name": "idx_memory_facts_normalized",
+      "entityType": "indexes",
+      "table": "memory_facts"
+    },
+    {
+      "columns": [
+        {
+          "value": "workspace_id",
+          "isExpression": false
+        },
+        {
+          "value": "created_at",
+          "isExpression": false
+        },
+        {
+          "value": "id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "idx_memory_facts_created",
       "entityType": "indexes",
       "table": "memory_facts"
     },

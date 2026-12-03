@@ -982,6 +982,8 @@ const memoryFact = defineRecord({
       where: { ownerUserId: { eq: param('ownerUserId') } },
       why: "One person's facts, history included, held while their Memory screen or a receipt shows them.",
     },
+    // Named by no policy step: a view's read holds facts, never the device's policy.
+    ...historyCollections('createdAt', 'factId', 'facts about the person'),
   },
   why: 'One fact an agent learned about its person (POD-7745, person memory design §5): visible to that person only.',
 })
