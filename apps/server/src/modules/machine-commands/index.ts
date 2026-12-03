@@ -13,6 +13,7 @@ export {
   MACHINE_COMMAND_RETENTION_MS,
   type MachineCommandRefusal,
   MachineCommandRefusedError,
+  viewOf as viewOfRow,
 } from './commands'
 export {
   type CommandBodySchema,
@@ -23,6 +24,7 @@ export {
   type MachineCommandView,
   machineCommandKinds,
   onCommandEnded,
+  PrepareRefusal,
   type ServerCommandKind,
 } from './kinds'
 export {

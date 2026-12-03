@@ -52,27 +52,9 @@ import { IssueWorktreeGcModule } from './worktree-gc'
 import { parseGitWorktreeList, sameWorktreePath } from './worktree-safety'
 
 const log = createLogger('server:issues')
-const RESUME_BRANCH_RECOVERY_MS = 30_000
 
 function missingGitReference(output: string, ref: string): boolean {
   return output.split(/\r?\n/u).includes(`fatal: invalid reference: ${ref}`)
-}
-
-async function waitForResumeBranch(transfer: Promise<string>): Promise<string> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    return await Promise.race([
-      transfer,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error('timed out recovering the original branch')),
-          RESUME_BRANCH_RECOVERY_MS,
-        )
-      }),
-    ])
-  } finally {
-    clearTimeout(timer)
-  }
 }
 
 /** What `start` takes beyond the issue and an explicit harness. */
@@ -189,6 +171,8 @@ export class IssueGitWorkflowModule {
     this.listReclaimableWorktrees = this.listReclaimableWorktrees.bind(this)
     this.releaseReclaimableWorktrees = this.releaseReclaimableWorktrees.bind(this)
     this.ensureWorktree = this.ensureWorktree.bind(this)
+    this.resumeWorktreePlan = this.resumeWorktreePlan.bind(this)
+    this.settleResumeWorktree = this.settleResumeWorktree.bind(this)
     this.cleanup = this.cleanup.bind(this)
     this.integrate = this.integrate.bind(this)
     this.addSession = this.addSession.bind(this)
@@ -1429,6 +1413,129 @@ export class IssueGitWorkflowModule {
   }
 
   /**
+   * THE WORK FOLDER A RESUME NEEDS, FROM STORED DATA ONLY (POD-7680 part A).
+   *
+   * A `session.run` command carries this plan; the session's daemon makes the worktree itself
+   * (`apps/daemon/src/runtime/session-run-command.ts`) and the server writes the outcome when
+   * the result arrives ({@link settleResumeWorktree}). The paths are the ones the server's
+   * own repair used: the recorded worktree when the issue is homed on the requested machine and
+   * its repository resolves to the same checkout there, else the canonical path for the branch;
+   * the fallback is the local branch `resume/<branch>` from the parent branch, then `HEAD`.
+   * Nothing is fetched from another machine: a branch missing here takes the fallback at once.
+   */
+  async resumeWorktreePlan(
+    id: string,
+    requestedMachineId?: MachineId,
+  ): Promise<
+    | {
+        readonly ok: true
+        readonly plan: {
+          issueId: IssueId
+          repoPath: string
+          path: string
+          branch: string
+          fallback: { branch: string; path: string; startPoints: string[] }
+        }
+      }
+    | { readonly ok: false; readonly reason: string }
+  > {
+    const at = await this.store.rowOrThrow(id)
+    if (isIssueStage(at.stage) && isSystemOwnedIssueStage(at.stage)) {
+      return {
+        ok: false,
+        reason: 'shipping stage is system-owned and cannot create an issue worktree',
+      }
+    }
+    const branch = at.branch
+    if (!branch) return { ok: false, reason: 'no branch recorded — cannot recreate worktree' }
+    const pinnedMachineId = requestedMachineId ?? at.machineId ?? undefined
+    const repoPath = await this.repoPathOnMachine(at.repoPath, pinnedMachineId)
+    // Repo sameness is IDENTITY, not string equality (POD-1571 / POD-1898), as in
+    // `ensureWorktree`.
+    const homeMatches =
+      requestedMachineId === undefined ||
+      (at.machineId === requestedMachineId &&
+        (await this.repoPathOnMachine(at.repoPath, at.machineId)) === repoPath)
+    const recorded = homeMatches ? at.worktreePath : null
+    const fallbackBranch = branch.startsWith('resume/') ? branch : `resume/${branch}`
+    return {
+      ok: true,
+      plan: {
+        issueId: at.id as IssueId,
+        repoPath,
+        path: recorded ?? this.worktreePathFor(repoPath, branch),
+        branch,
+        fallback: {
+          branch: fallbackBranch,
+          path: this.worktreePathFor(repoPath, fallbackBranch),
+          startPoints: at.parentBranch ? [`refs/heads/${at.parentBranch}`, 'HEAD'] : ['HEAD'],
+        },
+      },
+    }
+  }
+
+  /**
+   * THE OUTCOME OF A RESUME'S WORK FOLDER, written when the `session.run` result arrives
+   * (POD-7680): the issue is homed where the worktree is, and a fallback branch is recorded
+   * with the `system:resume` comment the server's own repair wrote. Idempotent: a second call
+   * with the same outcome writes nothing. A fallback is not recorded over an issue whose branch
+   * moved on meanwhile.
+   */
+  async settleResumeWorktree(
+    id: string,
+    outcome: {
+      machineId: MachineId
+      repoPath: string
+      path: string
+      branch: string
+      /** The branch the plan asked for, when the fallback was taken. */
+      requestedBranch?: string
+    },
+  ): Promise<void> {
+    const row = await this.store.draftOrThrow(id)
+    const fallback =
+      outcome.requestedBranch !== undefined && outcome.requestedBranch !== outcome.branch
+    if (fallback && row.branch !== outcome.requestedBranch && row.branch !== outcome.branch) {
+      log.warn('the issue changed while a resume prepared its fallback branch; not recorded', {
+        issueId: row.id,
+        branch: row.branch,
+        fallback: outcome.branch,
+      })
+      return
+    }
+    const branchChanged = fallback && row.branch !== outcome.branch
+    if (
+      !branchChanged &&
+      row.repoPath === outcome.repoPath &&
+      row.machineId === outcome.machineId &&
+      row.worktreePath === outcome.path
+    ) {
+      return
+    }
+    row.repoPath = outcome.repoPath
+    row.machineId = asMachineId(outcome.machineId)
+    row.worktreePath = outcome.path
+    if (branchChanged) row.branch = outcome.branch
+    await this.store.persistRow(this.store.serverWriter, row)
+    this.store.d.onWorktreesChanged?.(row.repoPath, row.machineId ?? undefined)
+    if (!branchChanged) return
+    try {
+      await this.commentsMail().addComment(
+        this.store.serverWriter,
+        row.id,
+        'system:resume',
+        `Branch '${outcome.requestedBranch}' was unavailable. The session will resume on '${outcome.branch}'.`,
+        systemPrincipal(this.store.deps.store.workspaceId, 'resume'),
+      )
+    } catch (error) {
+      log.warn('could not record the resume branch change in an issue comment', {
+        issueId: row.id,
+        error,
+      })
+    }
+  }
+
+  /**
    * Ensure the issue's worktree exists on disk for the preserved branch
    * Used on resume after stop/archive freed the working copy,
    * and by `start` / `addSession` when a NEW agent needs the same rebuild.
@@ -1437,7 +1544,6 @@ export class IssueGitWorkflowModule {
   async ensureWorktree(
     id: string,
     requestedMachineId?: MachineId,
-    options: { forResume?: boolean } = {},
   ): Promise<{ ok: boolean; output: string; worktreePath: string | null; issue: IssueProjection }> {
     /**
      * NO DRAFT SPANS THE WORKTREE BUILD [POD-3375].
@@ -1457,7 +1563,7 @@ export class IssueGitWorkflowModule {
      * RAN against rather than re-reading it, so the sentence describes what was done.
      */
     const at = await this.store.rowOrThrow(id)
-    if (!options.forResume && isIssueStage(at.stage) && isSystemOwnedIssueStage(at.stage)) {
+    if (isIssueStage(at.stage) && isSystemOwnedIssueStage(at.stage)) {
       throw new IssueRefusal('shipping stage is system-owned and cannot create an issue worktree')
     }
     // Preserve an explicit request/pin as-is. An unpinned operation is resolved at
@@ -1543,8 +1649,8 @@ export class IssueGitWorkflowModule {
     // guard — and run the recreate itself against the resolved path, since `git -C
     // <source path>` on the target names a directory that is not there.
     const worktreeMachineId = await this.store.resolveWorktreeMachine(pinnedMachineId, repoPath)
-    let branch = originalBranch
-    let path = recordedWorktreePath ?? this.worktreePathFor(repoPath, branch)
+    const branch = originalBranch
+    const path = recordedWorktreePath ?? this.worktreePathFor(repoPath, branch)
     // Keep the old implicit behavior: only explicit requests/pins use this pre-flight.
     // A repo-affine/default selection used to flow straight through repoOp.
     if (pinnedMachineId) await this.store.d.requireMachineForRepo?.(pinnedMachineId, repoPath)
@@ -1554,8 +1660,6 @@ export class IssueGitWorkflowModule {
       { path, branch },
       worktreeMachineId,
     )
-    let fallbackNotice: string | undefined
-    let originalRecoveryFailure: string | undefined
     if (!res.ok && missingGitReference(res.output, branch)) {
       // A session can still be on its previous machine after the issue moved.
       // Give the exact branch the first chance, with time left for the local
@@ -1571,7 +1675,7 @@ export class IssueGitWorkflowModule {
             targetMachineId: worktreeMachineId,
             branch,
           })
-          recovered = await (options.forResume ? waitForResumeBranch(transfer) : transfer)
+          recovered = await transfer
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error)
           res = {
@@ -1583,21 +1687,6 @@ export class IssueGitWorkflowModule {
       if (recovered) {
         res = await this.createResumeWorktree(repoPath, worktreeMachineId, path, branch, recovered)
       }
-      if (
-        !res.ok &&
-        options.forResume &&
-        (!recovered || missingGitReference(res.output, recovered))
-      ) {
-        originalRecoveryFailure = res.output
-        branch = originalBranch.startsWith('resume/') ? originalBranch : `resume/${originalBranch}`
-        path = this.worktreePathFor(repoPath, branch)
-        const base = current.parentBranch ? `refs/heads/${current.parentBranch}` : 'HEAD'
-        res = await this.createResumeWorktree(repoPath, worktreeMachineId, path, branch, base)
-        if (!res.ok && base !== 'HEAD' && missingGitReference(res.output, base)) {
-          res = await this.createResumeWorktree(repoPath, worktreeMachineId, path, branch, 'HEAD')
-        }
-        fallbackNotice = `Branch '${originalBranch}' was unavailable. The session will resume on '${branch}'.`
-      }
     }
     // `already exists` is not a failure when what exists IS this issue's worktree on
     // this issue's branch (POD-1898): adopt it rather than refusing a resume over a
@@ -1607,60 +1696,22 @@ export class IssueGitWorkflowModule {
     if (!res.ok && !adopted) {
       return {
         ok: false,
-        output: originalRecoveryFailure
-          ? `worktree recreate failed: ${originalRecoveryFailure}\nCould not use ${branch}: ${res.output}`
-          : `worktree recreate failed: ${res.output}`,
+        output: `worktree recreate failed: ${res.output}`,
         worktreePath: null,
         issue: await this.store.projection(await this.store.rowOrThrow(id)),
       }
     }
     const row = await this.store.draftOrThrow(id)
-    if (
-      fallbackNotice &&
-      (row.branch !== originalBranch ||
-        row.repoPath !== current.repoPath ||
-        row.machineId !== current.machineId ||
-        row.worktreePath !== current.worktreePath ||
-        (isIssueStage(row.stage) && isSystemOwnedIssueStage(row.stage)))
-    ) {
-      const sameFallback =
-        row.branch === branch && row.worktreePath === path && row.machineId === worktreeMachineId
-      return {
-        ok: sameFallback,
-        output: sameFallback ? fallbackNotice : 'issue workspace changed while preparing resume',
-        worktreePath: sameFallback ? path : null,
-        issue: await this.store.projection(row),
-      }
-    }
     row.repoPath = repoPath
     row.machineId = asMachineId(worktreeMachineId)
     row.worktreePath = path
-    if (fallbackNotice) row.branch = branch
-    let issue = await this.store.persistRow(this.store.serverWriter, row)
+    const issue = await this.store.persistRow(this.store.serverWriter, row)
     this.store.d.onWorktreesChanged?.(row.repoPath, row.machineId ?? undefined)
-    if (fallbackNotice) {
-      try {
-        issue = await this.commentsMail().addComment(
-          this.store.serverWriter,
-          row.id,
-          'system:resume',
-          fallbackNotice,
-          systemPrincipal(this.store.deps.store.workspaceId, 'resume'),
-        )
-      } catch (error) {
-        log.warn('could not record the resume branch change in an issue comment', {
-          issueId: row.id,
-          error,
-        })
-      }
-    }
     return {
       ok: true,
-      output:
-        fallbackNotice ??
-        (adopted
-          ? `worktree already present at ${path} on branch '${branch}'`
-          : `recreated worktree ${path} from branch '${branch}'`),
+      output: adopted
+        ? `worktree already present at ${path} on branch '${branch}'`
+        : `recreated worktree ${path} from branch '${branch}'`,
       worktreePath: path,
       issue,
     }
@@ -1989,8 +2040,8 @@ export class IssueGitWorkflowModule {
    * "issue not started" and left the only re-entry through an old session.
    *
    * Return type widens only on the rebuild branch (sync when the worktree is
-   * already present), matching `ensureSessionWorktree` and keeping the common
-   * add-session path on the wire without an extra turn.
+   * already present), keeping the common add-session path on the wire without
+   * an extra turn.
    */
   async addSession(
     id: string,

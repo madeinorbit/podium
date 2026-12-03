@@ -23,8 +23,6 @@ import {
   OPTIMISTIC_SEND_CEILING_MS,
   pendingAskFromState,
   principalShortName,
-  type SessionTransition,
-  sessionTransitionLabel,
 } from '@podium/client-core/values'
 import { here } from '@podium/client-graph/lookup'
 import { currentMessageRecord, ingestMessageRecords } from '@podium/client-graph/message-models'
@@ -65,6 +63,7 @@ import { ComposerModelLabel } from './ComposerModelLabel'
 import { ComposerReplyHeader } from './ComposerReplyHeader'
 import { PhoneInstallCurrentHarness } from './InstallCurrentHarness'
 import { BootstrapCrossfade, TranscriptSkeleton } from './LaunchPlaceholders'
+import { lifecycleBarStyles, MobileLifecycleTransition } from './MobileLifecycleTransition'
 import { PendingInteractionBand } from './PendingInteractionBand'
 import { PressableScale } from './PressableScale'
 import { PullToRefreshBoundary } from './PullToRefreshBoundary'
@@ -489,7 +488,11 @@ const SessionConversationBody = observer(function SessionConversationBody({
   }, [requestedRef, referencedIssue, onOpenTerminalRef])
   const machine = useSessionContextMachine(session.machineId)
   const sessionId = session.sessionId
-  const { transition } = useSessionTransition(session)
+  // A resume for a machine that is not connected waits for it (POD-7680); unknown reads online.
+  const { transition } = useSessionTransition(
+    session,
+    machine ? !isMachineOfflineForLiveTerminal(machine) : undefined,
+  )
   const resumeTimedOut = transition?.kind === 'resume-timeout'
   const resumeFailed =
     resumeTimedOut || (transition?.kind === 'refused' && transition.desired === 'running')
@@ -959,11 +962,11 @@ const SessionConversationBody = observer(function SessionConversationBody({
           onLayout={(event) => setOfflineBannerHeight(event.nativeEvent.layout.height)}
         >
           <View
-            style={styles.offlineBanner}
+            style={lifecycleBarStyles.offlineBanner}
             testID="machine-offline-banner"
             accessibilityRole="alert"
           >
-            <Text style={styles.offlineText}>
+            <Text style={lifecycleBarStyles.offlineText}>
               {`machine '${offlineMachineName}' is offline — showing last known transcript.`}
             </Text>
           </View>
@@ -1053,54 +1056,6 @@ const styles = StyleSheet.create({
     zIndex: 1,
     backgroundColor: color.bg,
   },
-  /**
-   * THE OFFLINE-MACHINE BANNER (this issue) — the phone's copy of the
-   * desktop's `transcript-offline-banner` (POD-4830): the same
-   * "machine '<name>' is offline — showing last known transcript" copy from
-   * the same live-terminal predicate and the same live presence, cleared on
-   * reattach. Danger tone, bar chrome like the lifecycle banner above it.
-   */
-  /** The session on its way somewhere (POD-6399): the bar chrome, neutral. */
-  transitionBanner: {
-    flexShrink: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.sm,
-    backgroundColor: color.bar,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: color.hairlineBar,
-    paddingHorizontal: space.md,
-    paddingVertical: space.xs + 1,
-  },
-  transitionText: {
-    ...sans(500),
-    flex: 1,
-    color: color.textDim,
-    fontSize: font.tiny,
-    lineHeight: leading(font.tiny, 'prose'),
-  },
-  transitionAction: {
-    ...sans(600),
-    color: color.dangerText,
-    fontSize: font.tiny,
-  },
-  offlineBanner: {
-    flexShrink: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: color.dangerSoft,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: color.danger,
-    paddingHorizontal: space.md,
-    paddingVertical: space.xs + 1,
-  },
-  offlineText: {
-    ...sans(500),
-    flex: 1,
-    color: color.dangerText,
-    fontSize: font.tiny,
-    lineHeight: leading(font.tiny, 'prose'),
-  },
   /** Lifted by the measured keyboard overlap without resizing the feed. */
   composerLayer: {
     position: 'absolute',
@@ -1146,12 +1101,6 @@ const styles = StyleSheet.create({
 })
 
 /**
- * WHAT THE SESSION IS ON ITS WAY TO, OR WHY THE SERVER REFUSED IT
- * (ADR 12 D5 E1, POD-6399): the phone's copy of the desktop's
- * `LifecycleTransitionBar`, from the same `sessionTransition`. A refused stop
- * offers to end anyway; a refused resume or hibernate, to try again.
- */
-/**
  * A STOP THAT DID NOT TAKE (POD-6397): the session's latest `session.interrupt`
  * record failed, expired or lost track while the turn it named still runs.
  * Offers Kill (end now, discarding unsaved work) and Dismiss, as the web does.
@@ -1170,12 +1119,12 @@ const MobileInterruptStuck = observer(function MobileInterruptStuck({
   const stop = session.interrupt
   return (
     <View
-      style={styles.offlineBanner}
+      style={lifecycleBarStyles.offlineBanner}
       testID="interrupt-stuck"
       accessibilityRole="alert"
       accessibilityLiveRegion="polite"
     >
-      <Text style={styles.offlineText}>
+      <Text style={lifecycleBarStyles.offlineText}>
         Not stopped: {stop?.error?.message ?? 'the agent is still working.'}
       </Text>
       <Pressable
@@ -1184,7 +1133,7 @@ const MobileInterruptStuck = observer(function MobileInterruptStuck({
         testID="interrupt-kill"
         hitSlop={8}
       >
-        <Text style={styles.transitionAction}>Kill</Text>
+        <Text style={lifecycleBarStyles.transitionAction}>Kill</Text>
       </Pressable>
       {stop ? (
         <Pressable
@@ -1193,59 +1142,9 @@ const MobileInterruptStuck = observer(function MobileInterruptStuck({
           testID="interrupt-dismiss"
           hitSlop={8}
         >
-          <Text style={styles.transitionAction}>Dismiss</Text>
+          <Text style={lifecycleBarStyles.transitionAction}>Dismiss</Text>
         </Pressable>
       ) : null}
     </View>
   )
 })
-
-function MobileLifecycleTransition({
-  sessionId,
-  transition,
-  onEndAnyway,
-  onResume,
-  onHibernate,
-}: {
-  sessionId: SessionView['sessionId']
-  transition: SessionTransition
-  onEndAnyway(sessionId: SessionView['sessionId']): void
-  onResume(sessionId: SessionView['sessionId']): void
-  onHibernate(sessionId: SessionView['sessionId']): void
-}) {
-  const failed = transition.kind === 'refused' || transition.kind === 'resume-timeout'
-  const retry =
-    transition.kind === 'resume-timeout'
-      ? transition.retryable
-        ? { label: 'Try again', run: () => onResume(sessionId) }
-        : undefined
-      : transition.kind !== 'refused'
-        ? undefined
-        : transition.desired === 'stopped'
-          ? { label: 'End anyway', run: () => onEndAnyway(sessionId) }
-          : transition.desired === 'running'
-            ? { label: 'Try again', run: () => onResume(sessionId) }
-            : { label: 'Try again', run: () => onHibernate(sessionId) }
-  return (
-    <View
-      style={failed ? styles.offlineBanner : styles.transitionBanner}
-      testID={failed ? 'lifecycle-refused' : 'lifecycle-transition'}
-      accessibilityRole={failed ? 'alert' : 'text'}
-      accessibilityLiveRegion="polite"
-    >
-      <Text style={failed ? styles.offlineText : styles.transitionText}>
-        {sessionTransitionLabel(transition)}
-      </Text>
-      {retry ? (
-        <Pressable
-          onPress={retry.run}
-          accessibilityRole="button"
-          testID="lifecycle-retry"
-          hitSlop={8}
-        >
-          <Text style={styles.transitionAction}>{retry.label}</Text>
-        </Pressable>
-      ) : null}
-    </View>
-  )
-}

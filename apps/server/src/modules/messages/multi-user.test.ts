@@ -521,11 +521,15 @@ describe('a wake refuses to start a process without `use` on the target machine 
     expect(h.wakeSpawns).toEqual([])
   })
 
-  it('UNAUTHORIZED and UNREACHABLE collapse — the deliberate opposite of spawnAgent', async () => {
-    const denied = await mailHarness({ machines: machines({ use: false, reachable: true }) })
+  it('UNAUTHORIZED says nothing about reachability; an offline machine the sender may use queues the wake (POD-7680)', async () => {
+    const deniedOnline = await mailHarness({ machines: machines({ use: false, reachable: true }) })
+    const deniedOffline = await mailHarness({
+      machines: machines({ use: false, reachable: false }),
+    })
     const offline = await mailHarness({ machines: machines({ use: true, reachable: false }) })
-    const a = await parkedOnAlice(denied)
-    const b = await parkedOnAlice(offline)
+    const a = await parkedOnAlice(deniedOnline)
+    const b = await parkedOnAlice(deniedOffline)
+    const c = await parkedOnAlice(offline)
 
     const wake = async (h: Awaited<ReturnType<typeof mailHarness>>, issueId: string) => {
       const r = (await h.gate.dispatch(
@@ -543,15 +547,19 @@ describe('a wake refuses to start a process without `use` on the target machine 
       return rest
     }
 
-    const unauthorized = await wake(denied, a.id)
-    const unreachable = await wake(offline, b.id)
-    // Same shape, same reason — no machine name, no "grant you use", no "not reachable".
-    expect(unauthorized).toEqual(unreachable)
-    expect(unauthorized).toMatchObject({
+    // Without `use`, the answer is the same whether the machine is online or not: the refusal
+    // tells the sender nothing about the machine (no name, no "grant you use", no "not
+    // reachable").
+    const online = await wake(deniedOnline, a.id)
+    expect(await wake(deniedOffline, b.id)).toEqual(online)
+    expect(online).toMatchObject({
       ok: false,
       disposition: 'dead_letter',
       reason: 'dead-lettered: target is not available',
     })
+    // With `use`, an offline machine is no refusal: the wake is saved as a session.run command
+    // that waits for the machine, and the message waits with it.
+    expect(await wake(offline, c.id)).toMatchObject({ ok: true, disposition: 'queued' })
     // Contrast: spawnAgent keeps M5 (tested above). If someone collapsed the
     // two suites, this pair and the spawn pair would both pass or both fail.
   })

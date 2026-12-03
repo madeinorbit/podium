@@ -11,7 +11,6 @@ import {
   type LifecycleControllerPorts,
   type LifecycleOutcome,
   type LifecycleSnapshot,
-  NO_LONGER_ALLOWED,
   SessionLifecycleController,
   satisfied,
 } from './lifecycle-controller'
@@ -24,11 +23,14 @@ interface Row {
   lifecycle: SessionLifecycleRow
 }
 
-function fixture(
-  rows: Record<string, Row>,
-  opts: { connected?: boolean; mayStart?: boolean } = {},
-) {
+function fixture(rows: Record<string, Row>, opts: { connected?: boolean } = {}) {
   const calls: string[] = []
+  /** The session's open `session.run` command, by session (POD-7680). */
+  const open: Record<string, string | undefined> = {}
+  /** The session's newest ended run, by session. */
+  const ended: Record<string, { id: string; revision: number | undefined } | undefined> = {}
+  const settled: string[] = []
+  const cancelled: string[] = []
   /** The `selfStop` each stop was asked with, in order (POD-6422). */
   const selfStops: boolean[] = []
   const acks: { id: string; revision: number; failure?: string }[] = []
@@ -49,13 +51,23 @@ function fixture(
         .filter(([, r]) => r.lifecycle.revision > r.lifecycle.observedRevision)
         .map(([id]) => id as SessionId),
     connected: () => opts.connected ?? true,
-    mayStart: async () => opts.mayStart ?? true,
     stop: async (id, _force, _principal, selfStop) => {
       selfStops.push(selfStop === true)
       return await act('stop', id)
     },
     hibernate: async (id) => await act('hibernate', id),
-    resurrect: async (id) => await act('resurrect', id),
+    run: async ({ sessionId }) => await act('run', sessionId),
+    openRun: async (id) => {
+      const command = open[id]
+      return command ? { id: command } : undefined
+    },
+    endedRun: async (id) => ended[id],
+    settleRun: async (command) => {
+      settled.push(command)
+    },
+    cancelRun: async (command) => {
+      cancelled.push(command)
+    },
     acknowledge: async (id, revision, failure) => {
       acks.push({ id, revision, ...(failure ? { failure } : {}) })
       const row = rows[id]
@@ -73,6 +85,10 @@ function fixture(
     calls,
     selfStops,
     acks,
+    open,
+    ended,
+    settled,
+    cancelled,
     answerWith: (fn: (verb: string) => Promise<LifecycleOutcome>) => {
       answer = fn
     },
@@ -98,9 +114,10 @@ const row = (
 })
 
 describe('satisfied', () => {
-  it('running is any running status; hibernated any parked one; stopped is never status alone', () => {
+  it('running is a live process only; hibernated any parked one; stopped is never status alone', () => {
     expect(satisfied('running', 'live')).toBe(true)
-    expect(satisfied('running', 'starting')).toBe(true)
+    // `starting` is on its way: a run command says how it ends (POD-7680).
+    expect(satisfied('running', 'starting')).toBe(false)
     expect(satisfied('running', 'hibernated')).toBe(false)
     expect(satisfied('hibernated', 'exited')).toBe(true)
     expect(satisfied('hibernated', 'live')).toBe(false)
@@ -198,23 +215,103 @@ describe('SessionLifecycleController', () => {
     release()
     await Promise.all([first, second])
 
-    expect(f.calls).toEqual(['stop:s1:2', 'resurrect:s1:3'])
+    expect(f.calls).toEqual(['stop:s1:2', 'run:s1:3'])
     // The stop's acknowledgement of revision 2 was a no-op: 3 had landed.
     expect(f.acks.map((a) => a.revision)).toEqual([2, 3])
     expect(target.lifecycle.observedRevision).toBe(3)
     expect(f.controller.outcomeFor(S, 3)).toEqual({ ok: true })
   })
 
-  it('re-checks the writer before a start, never before a stop', async () => {
-    const f = fixture({ [S]: row('hibernated', 'running', 2, 1) }, { mayStart: false })
-    expect(await f.controller.reconcile(S)).toMatchObject({ kind: 'acknowledged', revision: 2 })
-    expect(f.calls).toEqual([])
-    expect(f.acks).toEqual([{ id: S, revision: 2, failure: NO_LONGER_ALLOWED }])
+  describe('running is one session.run command (POD-7680)', () => {
+    const requested = async (): Promise<LifecycleOutcome> => ({ ok: true, requested: true })
 
-    const g = fixture({ [S]: row('live', 'stopped', 2, 1) }, { mayStart: false })
-    await g.controller.reconcile(S)
-    expect(g.calls).toEqual(['stop:s1:2'])
-    expect(g.acks).toEqual([{ id: S, revision: 2 }])
+    it('asks for a run and waits for its end, without acknowledging', async () => {
+      const f = fixture({ [S]: row('hibernated', 'running', 2, 1) })
+      f.answerWith(requested)
+      expect(await f.controller.reconcile(S)).toEqual({
+        kind: 'waiting',
+        revision: 2,
+        why: 'running',
+      })
+      expect(f.calls).toEqual(['run:s1:2'])
+      expect(f.acks).toEqual([])
+    })
+
+    it('asks for the run while the machine is offline: the command waits for it', async () => {
+      const f = fixture({ [S]: row('hibernated', 'running', 2, 1) }, { connected: false })
+      f.answerWith(requested)
+      expect(await f.controller.reconcile(S)).toMatchObject({ kind: 'waiting', why: 'running' })
+      expect(f.calls).toEqual(['run:s1:2'])
+    })
+
+    it('a starting row is not running yet: it asks, and the service answers with the open run', async () => {
+      const f = fixture({ [S]: row('starting', 'running', 2, 1) })
+      f.answerWith(requested)
+      expect(await f.controller.reconcile(S)).toMatchObject({ kind: 'waiting', why: 'running' })
+      expect(f.calls).toEqual(['run:s1:2'])
+    })
+
+    it('an open run means wait: nothing is asked again', async () => {
+      const f = fixture({ [S]: row('starting', 'running', 2, 1) })
+      f.open[S] = 'run-a'
+      expect(await f.controller.reconcile(S)).toEqual({
+        kind: 'waiting',
+        revision: 2,
+        why: 'running',
+      })
+      expect(f.calls).toEqual([])
+      expect(f.acks).toEqual([])
+    })
+
+    it('a run for this revision that ended unsettled is settled, not asked again', async () => {
+      const f = fixture({ [S]: row('hibernated', 'running', 2, 1) })
+      f.ended[S] = { id: 'run-a', revision: 2 }
+      expect(await f.controller.reconcile(S)).toMatchObject({ kind: 'acknowledged', revision: 2 })
+      expect(f.settled).toEqual(['run-a'])
+      expect(f.calls).toEqual([])
+    })
+
+    it('an ended run of an older revision does not answer a newer one', async () => {
+      const f = fixture({ [S]: row('hibernated', 'running', 3, 2) })
+      f.ended[S] = { id: 'run-a', revision: 2 }
+      f.answerWith(requested)
+      await f.controller.reconcile(S)
+      expect(f.settled).toEqual([])
+      expect(f.calls).toEqual(['run:s1:3'])
+    })
+
+    it('a refused run is acknowledged with its reason', async () => {
+      const f = fixture({ [S]: row('hibernated', 'running', 2, 1) })
+      f.answerWith(async () => ({ ok: false, reason: 'no resume ref' }))
+      await f.controller.reconcile(S)
+      expect(f.acks).toEqual([{ id: S, revision: 2, failure: 'no resume ref' }])
+    })
+
+    it('a newer stop or hibernate cancels the open run and acts once it has ended', async () => {
+      for (const desired of ['stopped', 'hibernated'] as const) {
+        const f = fixture({ [S]: row('starting', desired, 3, 2) })
+        f.open[S] = 'run-a'
+        expect(await f.controller.reconcile(S)).toEqual({
+          kind: 'waiting',
+          revision: 3,
+          why: 'cancelling',
+        })
+        expect(f.cancelled).toEqual(['run-a'])
+        expect(f.calls).toEqual([])
+        // The run ended (its end asks for the next pass): the newer wish is acted on.
+        f.open[S] = undefined
+        await f.controller.reconcile(S)
+        expect(f.calls).toEqual([`${desired === 'stopped' ? 'stop' : 'hibernate'}:s1:3`])
+      }
+    })
+
+    it('a live session whose run has not reported yet is stopped or parked at once', async () => {
+      const f = fixture({ [S]: row('live', 'hibernated', 3, 2) })
+      f.open[S] = 'run-a'
+      await f.controller.reconcile(S)
+      expect(f.cancelled).toEqual([])
+      expect(f.calls).toEqual(['hibernate:s1:3'])
+    })
   })
 
   it('a reconnect reconciles every pending session on the machine, once', async () => {
@@ -224,7 +321,7 @@ describe('SessionLifecycleController', () => {
       c: row('live', 'running', 1, 1),
     })
     await f.controller.reconcileMachine(M)
-    expect([...f.calls].sort()).toEqual(['resurrect:b:4', 'stop:a:2'])
+    expect([...f.calls].sort()).toEqual(['run:b:4', 'stop:a:2'])
     await f.controller.reconcileMachine(M)
     expect(f.calls).toHaveLength(2)
   })

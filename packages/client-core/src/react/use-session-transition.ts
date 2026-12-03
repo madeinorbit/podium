@@ -17,16 +17,24 @@ type SessionTransitionInput = Pick<
   | 'lifecycleFailure'
 >
 
-/** Bound the UI's wait for a reply. The durable request may still run on reconnect. */
-export function useSessionTransition(session: SessionTransitionInput | undefined): {
+/**
+ * Bound the UI's wait for a reply. The durable request may still run on reconnect. A resume that
+ * waits for its machine (`machineOnline === false`) has no time limit: it says it waits.
+ */
+export function useSessionTransition(
+  session: SessionTransitionInput | undefined,
+  machineOnline?: boolean,
+): {
   transition: SessionTransition | undefined
   waking: boolean
 } {
-  const transition = sessionTransition(session)
+  const transition = sessionTransition(session, machineOnline)
   const waking = sessionWaking(session)
   const waiting =
     transition?.kind === 'starting' ||
-    (transition === undefined &&
+    // The wait for an offline machine is not timed (POD-7680).
+    (machineOnline !== false &&
+      transition === undefined &&
       (waking || (session?.status === 'starting' && session.desired === 'running')))
   const attempt = waiting ? `${session?.sessionId}:${session?.revision ?? 1}` : null
   const [expired, setExpired] = useState<string | null>(null)

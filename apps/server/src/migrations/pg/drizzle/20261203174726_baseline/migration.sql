@@ -2194,6 +2194,7 @@ CREATE UNIQUE INDEX "idx_machine_commands_seq" ON "machine_commands" ("workspace
 CREATE INDEX "idx_machine_commands_machine_state" ON "machine_commands" ("workspace_id","machine_id","state","seq");--> statement-breakpoint
 CREATE INDEX "idx_machine_commands_state_start_by" ON "machine_commands" ("workspace_id","state","start_by");--> statement-breakpoint
 CREATE INDEX "idx_machine_commands_state_ended" ON "machine_commands" ("workspace_id","state","ended_at");--> statement-breakpoint
+CREATE INDEX "idx_machine_commands_partition_kind" ON "machine_commands" ("workspace_id","partition_key","kind","created_at");--> statement-breakpoint
 CREATE INDEX "idx_machine_reports_parked_kind_order" ON "machine_reports_parked" ("workspace_id","kind","machine_id","epoch","seq");--> statement-breakpoint
 CREATE INDEX "idx_maintenance_commands_applied_at" ON "maintenance_commands" ("workspace_id","applied_at","job_kind","run_key");--> statement-breakpoint
 CREATE INDEX "idx_message_reads_session" ON "message_reads" ("workspace_id","session_id");--> statement-breakpoint

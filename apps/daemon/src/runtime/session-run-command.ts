@@ -1,0 +1,337 @@
+/**
+ * MAKING A PARKED SESSION RUN AGAIN IS ONE MACHINE COMMAND (POD-7680 part A; ADR 15 D2, D4, D5).
+ *
+ * The server hands over a `session.run` command: the wish it was created with and the setup it
+ * added at the hand-over (every `spawn` field but the secret and the instructions, the
+ * credential's name, the work-folder and conversation plans). This daemon runs every step and
+ * reports one result:
+ *
+ *   a. the work folder: the issue's worktree on its branch, or a `resume/<branch>` from the
+ *      plan's start points when the branch is gone;
+ *   b. the conversation, placed where a resume in the credential's home finds it (a failure is
+ *      reported and the start goes on, as before: the harness then says what it cannot find);
+ *   c. the start material, fetched by one server call: the secret and the instructions, which
+ *      never enter a command;
+ *   d. the process start, guarded against a second process: a session this daemon holds is not
+ *      started again, and the result says `already`;
+ *   e. the wait for the session's bind or its end.
+ *
+ * A cancel before the process start ends the command `cancelled`; after it, the start's outcome
+ * is reported (the newer wish acts on the session the start leaves).
+ *
+ * AFTER A DAEMON RESTART (`{ check }`): a session this daemon holds is being recovered by the
+ * daemon's own recovery, and the check waits for that recovery's outcome; one it does not hold
+ * runs the command from the top. Never `unknown`.
+ */
+import { createLogger } from '@podium/logger'
+import { asSessionId, type SessionId } from '@podium/model'
+import type { RepoOp } from '@podium/protocol'
+import {
+  type ControlMessage,
+  SessionRunCommandBody,
+  type SessionRunCommandResult,
+  type SessionRunSetup,
+  type SessionRunStep,
+  type SessionStartMaterialMessage,
+} from '@podium/protocol/daemon'
+import type { HeldOutcome } from '../held-sessions'
+import type { ConversationPrepared, ConversationPrepareRequest } from '../homes/conversation'
+import type {
+  CommandCheckOutcome,
+  CommandKindDefinition,
+  CommandRunContext,
+  CommandRunOutcome,
+} from '../machine-commands/kinds'
+
+const log = createLogger('daemon:session-run')
+
+type SpawnControl = Extract<ControlMessage, { type: 'spawn' }>
+
+export interface SessionRunCommandDeps {
+  /** The session's held row, when this daemon holds it. */
+  holding(sessionId: SessionId): { readonly state: string; readonly cwd: string } | undefined
+  /** Hear each held session's bind or end. Returns the unsubscribe. */
+  onOutcome(listener: (sessionId: SessionId, outcome: HeldOutcome) => void): () => void
+  /** One Git operation on this machine. */
+  repoOp(
+    op: RepoOp,
+    cwd: string,
+    args?: Record<string, string>,
+  ): Promise<{ ok: boolean; output: string }>
+  /** Place a conversation for a resume in another home. */
+  placeConversation(
+    request: ConversationPrepareRequest & { sessionId: SessionId },
+  ): Promise<ConversationPrepared>
+  /** The server call for the start material; answered after a reconnect if the link drops. */
+  startMaterial(
+    request: { commandId: string; sessionId: SessionId; cwd: string },
+    signal: AbortSignal,
+  ): Promise<SessionStartMaterialMessage>
+  /** Start the session's process: what a `spawn` frame did (hold, then launch). */
+  start(msg: SpawnControl): void
+}
+
+type Result = SessionRunCommandResult
+
+const failedAt = (
+  step: SessionRunStep,
+  reason: string,
+  result: Result = {},
+): CommandRunOutcome => ({
+  state: 'failed',
+  reason: reason.slice(0, 2000) || `the ${step} step failed`,
+  result: { ...result, step },
+})
+
+const cancelled = (step: SessionRunStep): CommandRunOutcome => ({
+  state: 'cancelled',
+  reason: `cancelled before the ${step} step`,
+})
+
+/** `git status --porcelain=v1 -b` opens with `## <branch>` (…`...<upstream>` when set). */
+const statusBranch = (output: string): string | undefined =>
+  output.split('\n')[0]?.match(/^## ([^.\s]\S*?)(?:\.\.\..*)?$/)?.[1]
+
+const missingReference = (output: string, ref: string): boolean =>
+  output.split(/\r?\n/u).includes(`fatal: invalid reference: ${ref}`)
+
+const missingFolder = (output: string): boolean =>
+  /cannot change to .*: no such file or directory/i.test(output) || /ENOENT/.test(output)
+
+type WorkFolder = NonNullable<SessionRunSetup['workFolder']>
+type WorkFolderOutcome =
+  | { ok: true; folder: NonNullable<Result['workFolder']> }
+  | { ok: false; reason: string }
+
+/** Step a: the issue's worktree, made on this machine without asking the server. */
+export async function makeWorkFolder(
+  deps: Pick<SessionRunCommandDeps, 'repoOp'>,
+  plan: WorkFolder,
+): Promise<WorkFolderOutcome> {
+  // A checkout already there is used as it is (as the old wake's `ensureWorktree` did).
+  const st = await deps.repoOp('status', plan.path)
+  if (st.ok) {
+    return {
+      ok: true,
+      folder: { path: plan.path, branch: statusBranch(st.output) ?? plan.branch, created: false },
+    }
+  }
+  if (!missingFolder(st.output))
+    return { ok: false, reason: `cannot inspect worktree: ${st.output}` }
+  const adopt = async (
+    res: { ok: boolean; output: string },
+    path: string,
+    branch: string,
+  ): Promise<boolean> => {
+    // `already exists` is not a failure when what exists is this worktree on this branch.
+    if (res.ok || !/already exists/i.test(res.output)) return false
+    const there = await deps.repoOp('status', path)
+    return there.ok && statusBranch(there.output) === branch
+  }
+  const attached = await deps.repoOp('worktreeAddExisting', plan.repoPath, {
+    path: plan.path,
+    branch: plan.branch,
+  })
+  if (attached.ok || (await adopt(attached, plan.path, plan.branch))) {
+    return { ok: true, folder: { path: plan.path, branch: plan.branch, created: attached.ok } }
+  }
+  if (!missingReference(attached.output, plan.branch)) {
+    return { ok: false, reason: `worktree recreate failed: ${attached.output}` }
+  }
+  // THE BRANCH IS GONE: a new branch from the first start point that exists. A branch of that
+  // name left by an earlier attempt is attached instead.
+  const { fallback } = plan
+  let last = attached
+  for (const startPoint of fallback.startPoints) {
+    let res = await deps.repoOp('worktreeAdd', plan.repoPath, {
+      path: fallback.path,
+      branch: fallback.branch,
+      startPoint,
+    })
+    if (!res.ok && res.output.includes(`a branch named '${fallback.branch}' already exists`)) {
+      res = await deps.repoOp('worktreeAddExisting', plan.repoPath, {
+        path: fallback.path,
+        branch: fallback.branch,
+      })
+    }
+    if (res.ok || (await adopt(res, fallback.path, fallback.branch))) {
+      return {
+        ok: true,
+        folder: {
+          path: fallback.path,
+          branch: fallback.branch,
+          created: res.ok,
+          requestedBranch: plan.branch,
+          fallbackReason: `Branch '${plan.branch}' was unavailable`,
+        },
+      }
+    }
+    last = res
+    if (!missingReference(res.output, startPoint)) break
+  }
+  return {
+    ok: false,
+    reason: `worktree recreate failed: ${attached.output}\nCould not use ${fallback.branch}: ${last.output}`,
+  }
+}
+
+/** Wait for a held session's bind or end; `undefined` when `signal` ends the wait first. */
+function nextOutcome(
+  deps: Pick<SessionRunCommandDeps, 'onOutcome' | 'holding'>,
+  sessionId: SessionId,
+  /** The session is held now: read its row once subscribed, in case it settled meanwhile. */
+  heldNow: boolean,
+  signal?: AbortSignal,
+): Promise<HeldOutcome | undefined> {
+  return new Promise((resolve) => {
+    let done = false
+    const finish = (outcome: HeldOutcome | undefined): void => {
+      if (done) return
+      done = true
+      unsubscribe()
+      signal?.removeEventListener('abort', onAbort)
+      resolve(outcome)
+    }
+    const onAbort = (): void => finish(undefined)
+    const unsubscribe = deps.onOutcome((id, outcome) => {
+      if (id === sessionId) finish(outcome)
+    })
+    signal?.addEventListener('abort', onAbort)
+    if (!heldNow) return
+    // Already settled between the caller's read and the subscription.
+    const row = deps.holding(sessionId)
+    if (!row) finish({ kind: 'released' })
+    else if (row.state === 'running') finish({ kind: 'bound', cwd: row.cwd })
+  })
+}
+
+/** What an outcome of a held session means for the run. */
+function outcomeOf(outcome: HeldOutcome, result: Result): CommandRunOutcome {
+  switch (outcome.kind) {
+    case 'bound':
+      return { state: 'succeeded', result: { ...result, cwd: outcome.cwd } }
+    case 'released':
+      return failedAt('bound', 'the session was stopped while it started', {
+        ...result,
+        held: true,
+      })
+    case 'ended': {
+      const end = outcome.end
+      const reason =
+        end.kind === 'exited'
+          ? `the session's process exited with code ${end.code} before it was ready`
+          : end.kind === 'start-failed'
+            ? end.message
+            : end.reason
+      return failedAt('bound', reason, { ...result, held: true })
+    }
+  }
+}
+
+/** The session already runs here, or is being started or recovered: report that one. */
+async function alreadyHeld(
+  deps: SessionRunCommandDeps,
+  sessionId: SessionId,
+  held: { readonly state: string; readonly cwd: string },
+): Promise<CommandRunOutcome> {
+  const result: Result = { already: true }
+  if (held.state === 'running') return { state: 'succeeded', result: { ...result, cwd: held.cwd } }
+  const outcome = await nextOutcome(deps, sessionId, true)
+  return outcomeOf(outcome ?? { kind: 'released' }, result)
+}
+
+export async function runSessionRun(
+  deps: SessionRunCommandDeps,
+  body: SessionRunCommandBody,
+  context: CommandRunContext,
+): Promise<CommandRunOutcome> {
+  const sessionId = asSessionId(body.sessionId)
+  const setup = body.setup
+  if (!setup) return failedAt('start', 'the run command carries no setup')
+  const held = deps.holding(sessionId)
+  if (held) return await alreadyHeld(deps, sessionId, held)
+  if (setup.attachOnly) {
+    return failedAt('start', 'this machine does not run the session')
+  }
+  const result: Result = {}
+  // a. THE WORK FOLDER
+  let cwd = setup.spawn.cwd
+  if (setup.workFolder) {
+    if (context.signal.aborted) return cancelled('work-folder')
+    const made = await makeWorkFolder(deps, setup.workFolder)
+    if (!made.ok) return failedAt('work-folder', made.reason, result)
+    result.workFolder = made.folder
+    cwd = made.folder.path
+  }
+  // b. THE CONVERSATION
+  if (setup.conversation) {
+    if (context.signal.aborted) return cancelled('conversation')
+    const placed = await deps.placeConversation({ ...setup.conversation, sessionId, cwd }).catch(
+      (error: unknown): ConversationPrepared => ({
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    )
+    if (placed.ok) {
+      result.conversation = { placed: placed.placed, droppedReasoning: placed.droppedReasoning }
+    } else {
+      log.warn('the conversation was not placed before a resume', {
+        sessionId,
+        error: placed.error,
+      })
+      result.conversation = { error: placed.error.slice(0, 500) }
+    }
+  }
+  // c. THE START MATERIAL
+  if (context.signal.aborted) return cancelled('start-material')
+  let material: SessionStartMaterialMessage
+  try {
+    material = await deps.startMaterial(
+      { commandId: context.commandId, sessionId, cwd },
+      context.signal,
+    )
+  } catch (error) {
+    if (context.signal.aborted) return cancelled('start-material')
+    return failedAt(
+      'start-material',
+      error instanceof Error ? error.message : String(error),
+      result,
+    )
+  }
+  if (!material.ok) {
+    return failedAt('start-material', material.reason ?? 'the server refused the start', result)
+  }
+  if (context.signal.aborted) return cancelled('start')
+  // d. THE PROCESS START, once: a session held meanwhile is the one reported.
+  const again = deps.holding(sessionId)
+  if (again) return await alreadyHeld(deps, sessionId, again)
+  const outcome = nextOutcome(deps, sessionId, false)
+  deps.start({
+    type: 'spawn',
+    ...setup.spawn,
+    cwd,
+    ...(material.access ? { access: material.access } : {}),
+    ...(material.instructions?.length ? { instructions: material.instructions } : {}),
+  } as SpawnControl)
+  // e. BOUND OR FAILED
+  return outcomeOf((await outcome) ?? { kind: 'released' }, result)
+}
+
+/** The kind, over this daemon's sessions. */
+export function sessionRunCommand(
+  deps: SessionRunCommandDeps,
+): CommandKindDefinition<SessionRunCommandBody> {
+  return {
+    schema: SessionRunCommandBody,
+    run: async (body, context) => await runSessionRun(deps, body, context),
+    onRestart: {
+      check: async (body, context): Promise<CommandCheckOutcome> => {
+        const sessionId = asSessionId(body.sessionId)
+        const held = deps.holding(sessionId)
+        // The daemon's own recovery picks a held session up: its outcome is the run's.
+        if (held) return await alreadyHeld(deps, sessionId, held)
+        return await runSessionRun(deps, body, context)
+      },
+    },
+  }
+}

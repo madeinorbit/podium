@@ -143,6 +143,9 @@ export interface CredentialSwitchSessionPort {
   record(sessionId: SessionId, credentialId: CredentialId | null): Promise<void>
   hibernate(sessionId: SessionId): Promise<{ ok: boolean; reason?: string }>
   resurrect(sessionId: SessionId): Promise<{ ok: boolean; reason?: string }>
+  /** Whether a `session.run` command of the session is open (POD-7680): a revival is asked
+   *  for, and its run decides what the session became. */
+  runOpen(sessionId: SessionId): Promise<boolean>
   interrupt(sessionId: SessionId): Promise<{ ok: boolean; reason?: string }>
   stop(sessionId: SessionId): Promise<void>
   /** The latest user and agent messages, oldest first. */
@@ -376,13 +379,17 @@ export class CredentialSwitcher {
     }))
   }
 
-  /** Wait for a revived session to leave `starting`. */
+  /**
+   * Wait for a revived session's run to end and the session to leave `starting`. A run that
+   * ended without a live session (a failed start, or a harness that exited at once) is `exited`.
+   */
   private async settled(sessionId: SessionId): Promise<'live' | 'exited' | 'starting'> {
     const deadline = Date.now() + (this.deps.reviveWaitMs ?? 20_000)
     for (;;) {
+      const open = await this.deps.sessions.runOpen(sessionId)
       const status = (await this.deps.sessions.read(sessionId))?.status
-      if (status === 'exited') return 'exited'
-      if (status !== 'starting') return 'live'
+      if (status === 'live') return 'live'
+      if (!open && status !== 'starting') return 'exited'
       if (Date.now() >= deadline) return 'starting'
       await new Promise((resolve) => setTimeout(resolve, this.deps.pollMs ?? 250))
     }

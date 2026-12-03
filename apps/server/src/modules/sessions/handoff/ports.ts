@@ -31,14 +31,19 @@
 import type {
   AgentInventory,
   HandoffManifestV1,
+  IssueId,
   IssueRehomeTarget,
   MachineId,
+  RepoId,
   ResumeRef,
   SessionId,
-  RepoId,
-  IssueId,
 } from '@podium/model'
-import type { HandoffBindingExportInstruction, HandoffBindingImportInstruction, HandoffBindingTransfer, SessionBindingAdoptLaunchInstruction } from '@podium/protocol'
+import type {
+  HandoffBindingExportInstruction,
+  HandoffBindingImportInstruction,
+  HandoffBindingTransfer,
+  SessionBindingAdoptLaunchInstruction,
+} from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import type { CommandPrincipal } from '../../../command-principal'
 import type { Capability } from '../../../issue-authz'
@@ -243,7 +248,7 @@ export interface HandoffPorts {
   resurrectSession(input: {
     sessionId: SessionId
     adoptedBinding?: SessionBindingAdoptLaunchInstruction
-  }): Promise<{ ok: boolean; reason?: string }>
+  }): Promise<{ ok: boolean; reason?: string; requested?: true }>
   /** Durable attribution record (ADR 3 D17 / ADR 9 D5 A3) — see the coordinator. */
   recordEvent(event: { ts: string; kind: string; subject: string; payload: unknown }): Promise<void>
   /** Injected so a transfer that takes real time is testable without one. */

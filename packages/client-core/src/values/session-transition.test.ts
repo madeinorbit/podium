@@ -39,4 +39,19 @@ describe('sessionTransition (POD-6399)', () => {
     // The next edit (painted at revision 3) supersedes it.
     expect(sessionTransition({ ...refused, revision: 3 })).toEqual({ kind: 'stopping' })
   })
+
+  it('says a resume waits for its machine while the machine is not connected (POD-7680)', () => {
+    const resuming = { desired: 'running' as const, revision: 2, observedRevision: 1 }
+    expect(sessionTransition(resuming, false)).toEqual({ kind: 'waiting-for-machine' })
+    expect(sessionTransitionLabel({ kind: 'waiting-for-machine' })).toBe('Waiting for the machine…')
+    // Connected, or not known: on its way as before.
+    expect(sessionTransition(resuming, true)).toEqual({ kind: 'starting' })
+    expect(sessionTransition(resuming)).toEqual({ kind: 'starting' })
+    // Only a resume waits for the machine: a stop shows as on its way.
+    expect(sessionTransition({ ...resuming, desired: 'stopped' }, false)).toEqual({
+      kind: 'stopping',
+    })
+    // Acknowledged, or live: nothing.
+    expect(sessionTransition({ ...resuming, observedRevision: 2 }, false)).toBeUndefined()
+  })
 })

@@ -233,17 +233,19 @@ export const REACTIONS = [
   },
   {
     id: 'sessions.delegated-wake-on-queue',
-    description: 'Best-effort wake a parked session after delegated input is durably queued.',
+    description:
+      'Wake a parked session after delegated input is durably queued: the wake is saved as a session.run machine command.',
     trigger: 'session.wakeRequested',
     durability: 'in-memory',
     replay: {
       mode: 'none',
       reason:
-        'Queued input remains durable; restart does not replay execution, and a later resume or send retries.',
+        'Only the hop from the queued row to the saved wake is in memory: once created, the session.run command survives a restart and waits for an offline machine (POD-7680). A wake lost in that hop is retried by a later resume or send.',
     },
     idempotency: { key: 'session id + queued principal reference', duplicatePolicy: 'coalesce' },
     ordering: 'After durable enqueue; before the inbox attempts ordered FIFO delivery.',
-    retry: 'Best-effort drop; the durable inbox row remains pending for an explicit later resume.',
+    retry:
+      'A wake that ends without a start marks the queued rows as needing attention; they stay pending for an explicit later resume.',
     failureOwner: 'session inbox delivery',
     observability: {
       registry: true,
@@ -257,17 +259,18 @@ export const REACTIONS = [
   {
     id: 'sessions.system-wake-on-queue',
     description:
-      'Best-effort wake a parked session after system-attributed input is durably queued.',
+      'Wake a parked session after system-attributed input is durably queued: the wake is saved as a session.run machine command.',
     trigger: 'session.wakeRequested',
     durability: 'in-memory',
     replay: {
       mode: 'none',
       reason:
-        'Queued input remains durable; restart does not replay execution, and a later system action retries.',
+        'Only the hop from the queued row to the saved wake is in memory: once created, the session.run command survives a restart and waits for an offline machine (POD-7680). A wake lost in that hop is retried by a later system action.',
     },
     idempotency: { key: 'session id + system job reference', duplicatePolicy: 'coalesce' },
     ordering: 'After durable enqueue; before the inbox attempts ordered FIFO delivery.',
-    retry: 'Best-effort drop; the durable inbox row remains pending for an explicit later resume.',
+    retry:
+      'A wake that ends without a start marks the queued rows as needing attention; they stay pending for an explicit later resume.',
     failureOwner: 'session inbox delivery',
     observability: {
       registry: true,

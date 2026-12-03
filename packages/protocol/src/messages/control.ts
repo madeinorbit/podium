@@ -107,6 +107,7 @@ import {
   ServerTransferValidateRequestMessage,
 } from './server-transfer'
 import { SessionAccessRefreshMessage } from './session-access'
+import { SessionStartMaterialMessage } from './session-run'
 import {
   ShippingEvidenceRequestMessage,
   ShippingJobRequestMessage,
@@ -299,6 +300,10 @@ export const ControlMessage = z.discriminatedUnion('type', [
   /** The whole git state of one checkout, asked in one machine query (POD-7677). Appended at the
    *  END for index stability. */
   GitStateProbeRequestMessage,
+  /** The answer to the daemon's `sessionStartMaterialRequest` server call (POD-7680): the
+   *  secret and the instructions of a `session.run` command's process start. Appended at the
+   *  END for index stability; carries a secret (listed below). */
+  SessionStartMaterialMessage,
 ])
 export type ControlMessage = z.infer<typeof ControlMessage>
 
@@ -314,6 +319,7 @@ export const ACCESS_CARRYING_CONTROL_TYPES: ReadonlySet<ControlMessage['type']> 
   'runtimeSendRequest',
   'runtimeDurableSendRequest',
   'sessionAccessRefresh',
+  'sessionStartMaterial',
 ] as const satisfies readonly ControlMessage['type'][])
 
 /** Can a control frame of this type carry a session's access? */

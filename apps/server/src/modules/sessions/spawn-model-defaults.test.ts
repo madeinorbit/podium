@@ -6,6 +6,7 @@ import { SessionRegistry } from '../../relay'
 import type { SessionStore } from '../../store'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
+import { runStarted } from '../../test-support/session-run'
 import { sealCredentialSecret } from '../credentials/vault'
 
 const registries: SessionRegistry[] = []
@@ -80,9 +81,12 @@ async function resurrectFrame(agentKind: 'claude-code' | 'codex') {
     geometry: { cols: 80, rows: 24 },
   })
   expect(await registry.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
-  expect(await registry.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toEqual({
+  expect(
+    await registry.modules.issueSessionLifecycle.resurrectSession({ sessionId }),
+  ).toMatchObject({
     ok: true,
   })
+  await runStarted(registry, sessionId)
   return latestSpawn(daemon)
 }
 

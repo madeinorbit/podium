@@ -95,10 +95,12 @@ describe('the lifecycle transition bar (POD-6399)', () => {
 
   function ResumeState({
     session,
+    machineOnline,
   }: {
     session: Pick<SessionView, 'sessionId' | 'status'> & Partial<SessionView>
+    machineOnline?: boolean
   }) {
-    const { transition, waking } = useSessionTransition(session)
+    const { transition, waking } = useSessionTransition(session, machineOnline)
     return (
       <>
         {transition && <LifecycleTransitionBar session={session} transition={transition} />}
@@ -151,6 +153,30 @@ describe('the lifecycle transition bar (POD-6399)', () => {
       act(() => root.render(<ResumeState session={{ ...session, revision: 3 }} />))
       expect(container.querySelector('[role="alert"]')).toBeNull()
       expect(container.querySelector('.pane-state-bar-waking')).not.toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('waits for an offline machine without a deadline, and starts the spinner once it connects (POD-7680)', () => {
+    vi.useFakeTimers()
+    try {
+      const session = {
+        sessionId: id,
+        status: 'hibernated' as const,
+        desired: 'running' as const,
+        revision: 2,
+        observedRevision: 1,
+      }
+      act(() => root.render(<ResumeState session={session} machineOnline={false} />))
+      const bar = () => container.querySelector('[data-testid="lifecycle-transition"]')
+      expect(bar()?.textContent).toContain('Waiting for the machine…')
+      act(() => vi.advanceTimersByTime(RESUME_WAIT_MS * 10))
+      expect(container.querySelector('[role="alert"]')).toBeNull()
+      expect(bar()?.textContent).toContain('Waiting for the machine…')
+
+      act(() => root.render(<ResumeState session={session} machineOnline={true} />))
+      expect(bar()?.textContent).toContain('Starting…')
     } finally {
       vi.useRealTimers()
     }

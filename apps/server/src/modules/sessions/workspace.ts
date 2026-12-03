@@ -624,24 +624,32 @@ export class SessionWorkspace {
     return { removed: result.removed ?? [] }
   }
 
-  async ensureSessionWorktree(
-    session: Session,
+  /**
+   * WHERE A RESUMED SESSION RUNS, FROM STORED DATA ONLY (POD-7680 part A): the folder it starts
+   * in and, for an issue session with a branch, the work-folder plan its `session.run` command
+   * carries. The daemon makes the worktree; nothing here asks a machine. The decision of which
+   * machine's paths apply is the one the server's own repair made.
+   */
+  async resumeWorkFolder(
+    session: Pick<Session, 'issueId' | 'cwd' | 'machineId'>,
     issues: SessionIssueWorkflowPort,
-  ): Promise<{ ok: boolean; reason?: string; cwd?: string }> {
+  ): Promise<
+    | {
+        readonly ok: true
+        readonly cwd: string
+        readonly plan?: Extract<
+          Awaited<ReturnType<SessionIssueWorkflowPort['resumeWorktreePlan']>>,
+          { ok: true }
+        >['plan']
+      }
+    | { readonly ok: false; readonly reason: string }
+  > {
     const issueId = session.issueId ?? (await this.ports.issueAccess.issueForCwd(session.cwd))
     if (!issueId) return { ok: true, cwd: session.cwd }
     const issue = await this.ports.issueAccess.getMeta(issueId)
     if (!issue) return { ok: true, cwd: session.cwd }
-    // A recorded path is only valid on the machine that hosts its repository.
-    // Rows created before issue rehoming shipped can retain a source-machine cwd
-    // after their session moves. Trusting it makes Bun misleadingly report ENOENT
-    // against the executable (`posix_spawn '.../podium-host'`) when the missing object
-    // is actually cwd.
-    //
-    // Check managed worktrees even when their path is recorded locally. The
-    // path and branch may have been removed while the session was parked.
-    // For a cross-machine path, the workflow checks and rebuilds on the
-    // session's machine and rehomes the issue after Git succeeds.
+    // A recorded path is only valid on the machine that hosts its repository; a session that
+    // moved uses the paths of its own machine.
     const assignedMachineId = session.machineId
     const issueMachineId = issue.machineId ?? undefined
     const machineMoved = Boolean(
@@ -656,13 +664,8 @@ export class SessionWorkspace {
     if (!issue.branch) {
       return { ok: true, cwd: (!requestedMachineId && issue.worktreePath) || session.cwd }
     }
-    const recreated = await issues.ensureWorktree(issueId, requestedMachineId, { forResume: true })
-    if (!recreated.ok || !recreated.worktreePath) {
-      return {
-        ok: false,
-        reason: recreated.output || 'failed to recreate worktree from branch',
-      }
-    }
-    return { ok: true, cwd: recreated.worktreePath }
+    const planned = await issues.resumeWorktreePlan(issueId, requestedMachineId)
+    if (!planned.ok) return planned
+    return { ok: true, cwd: planned.plan.path, plan: planned.plan }
   }
 }

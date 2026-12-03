@@ -82,6 +82,13 @@ export interface HeldSessionsDeps {
   readonly now?: () => number
 }
 
+/** How a held session's start or recovery came out, as the frame sink saw it (POD-7680). */
+export type HeldOutcome =
+  | { readonly kind: 'bound'; readonly cwd: string }
+  | { readonly kind: 'ended'; readonly end: SessionEnd }
+  /** The server stopped the session (a kill or a retire): nothing of this start runs on. */
+  | { readonly kind: 'released' }
+
 export class HeldSessions {
   /** Sessions this daemon parked whose process exit may still come: it is not an `exited`. */
   private readonly selfParked = new Set<string>()
@@ -90,6 +97,9 @@ export class HeldSessions {
    * after the restart is recorded again.
    */
   private readonly lastTypedAtMs = new Map<string, number>()
+  private readonly outcomeListeners = new Set<
+    (sessionId: SessionId, outcome: HeldOutcome) => void
+  >()
 
   constructor(private readonly deps: HeldSessionsDeps) {}
 
@@ -119,6 +129,35 @@ export class HeldSessions {
     if (typedAt === undefined) return true
     const endedAt = Date.parse(checkpoint.turnState.since)
     return Number.isFinite(endedAt) && typedAt <= endedAt
+  }
+
+  /** The session's held row, if this daemon holds it. */
+  holding(sessionId: SessionId): HeldSessionRecord | undefined {
+    try {
+      return this.deps.store.read(sessionId)
+    } catch (err) {
+      log.warn('could not read a held session', { err, sessionId })
+      return undefined
+    }
+  }
+
+  /**
+   * Hear how each held session's start or recovery comes out: its bind, or its end. Returns the
+   * unsubscribe. A `session.run` command waits on it (POD-7680).
+   */
+  onOutcome(listener: (sessionId: SessionId, outcome: HeldOutcome) => void): () => void {
+    this.outcomeListeners.add(listener)
+    return () => this.outcomeListeners.delete(listener)
+  }
+
+  private announce(sessionId: SessionId, outcome: HeldOutcome): void {
+    for (const listener of this.outcomeListeners) {
+      try {
+        listener(sessionId, outcome)
+      } catch (err) {
+        log.warn('a held session outcome listener threw', { err, sessionId })
+      }
+    }
   }
 
   /** A start was accepted: hold the session as `starting`, before anything is launched. */
@@ -163,8 +202,10 @@ export class HeldSessions {
   /** The server stopped the session: the daemon no longer holds it; nothing is reported. */
   release(sessionId: SessionId): void {
     this.deps.access.endRecovery(sessionId)
+    const held = this.holding(sessionId) !== undefined
     this.guard('release', sessionId, () => this.deps.store.release(sessionId))
     this.deps.gone?.(sessionId)
+    if (held) this.announce(sessionId, { kind: 'released' })
   }
 
   /** Whether the daemon holds a row for the session; a row that cannot be read is none. */
@@ -279,8 +320,10 @@ export class HeldSessions {
       this.deps.store.bound(sessionId, facts, message.observerGeneration)
     } catch (err) {
       log.warn('could not store a bind', { err, sessionId })
+      if (row) this.announce(sessionId, { kind: 'bound', cwd: message.cwd })
       return message
     }
+    this.announce(sessionId, { kind: 'bound', cwd: message.cwd })
     const generation = Math.max(row.observerGeneration ?? 0, message.observerGeneration ?? 0)
     return generation > 0 ? { ...message, observerGeneration: generation } : message
   }
@@ -308,10 +351,12 @@ export class HeldSessions {
     } catch (err) {
       // The row stays, and the next start judges the session again. The frame goes as before.
       log.warn('could not store the end of a held session', { err, sessionId })
+      this.announce(sessionId, { kind: 'ended', end })
       return message
     }
     if (!report) return message
     log.info('held session ended', { sessionId, end: end.kind })
+    this.announce(sessionId, { kind: 'ended', end })
     return undefined
   }
 

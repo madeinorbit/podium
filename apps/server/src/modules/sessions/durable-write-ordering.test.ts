@@ -1,10 +1,4 @@
-import {
-  asAgentIdentityId,
-  asMachineId,
-  asSessionId,
-  firstAdminMemberId,
-  type MachineId,
-} from '@podium/model'
+import { asAgentIdentityId, asMachineId, asSessionId, firstAdminMemberId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
@@ -14,10 +8,8 @@ import type { HandoffPorts } from './handoff/ports'
 import type { HandoffPreflightResult } from './handoff/preflight'
 import { HandoffTransfer, type HandoffTransferPorts } from './handoff/transfer'
 import { type MachineReconcilerPorts, SessionMachineReconciler } from './machine-reconciler'
-import type { SessionRepository } from './repository'
 import { Session } from './session'
 import { SessionClientPlane, type SessionClientPlanePorts } from './session-client-plane'
-import { SessionRevival, type SessionRevivalPorts } from './session-revival'
 import { type SessionStatePorts, SessionStateService } from './session-state/service'
 import { SessionTeardown, type SessionTeardownPorts } from './session-teardown'
 
@@ -236,56 +228,8 @@ describe('durable session write ordering', () => {
     expect(await pending).toBe('source process retirement was not confirmed')
     expect(f.events).toEqual(['commit', 'lifecycle', 'escalation-kill', 'commit'])
   })
-
-  function revival(f: ReturnType<typeof fixture>) {
-    return new SessionRevival({
-      repository: f.repository,
-      instructionsForStart: async () => ({ instructions: [], commit: async () => {} }),
-      observerIdentity: {
-        fence: async () => {
-          f.events.push(`fence:${f.session.status}`)
-        },
-      },
-      toMachine: (_machine: MachineId, message: ControlMessage) => {
-        if (message.type === 'spawn') f.events.push(`spawn:${message.cwd}`)
-      },
-      launchConfig: {
-        modelDefaults: async () => ({}),
-        storedCredential: async () => ({ ok: true, credentialId: null }),
-        access: async () => ({ ok: true, credentialId: null }),
-      },
-      state: { draftSyncEnabled: () => false },
-      // The owner is read again right before the row becomes starting (POD-7594).
-      store: { users: { get: async (id: string) => ({ id }) } },
-      broadcastSessions() {},
-    } as unknown as SessionRevivalPorts)
-  }
-
-  it('revival commits starting state and cwd before fence and spawn', async () => {
-    const f = fixture()
-    f.session.status = 'hibernated'
-    const pending = revival(f).finishResurrect(f.session, { ok: true, cwd: '/target' })
-    await f.entered.promise
-    f.commit.resolve()
-    expect(await pending).toEqual({ ok: true })
-    expect(f.events).toEqual(['commit', 'fence:starting', 'spawn:/target'])
-  })
-
-  it('revival refuses a session archived while its commit was pending', async () => {
-    const f = fixture()
-    f.session.status = 'hibernated'
-    // Retirement is visible when the write completes, before the continuation.
-    const write = f.repository.write
-    f.repository.write = async (...args) => {
-      await write(...args)
-      f.session.archived = true
-    }
-    const pending = revival(f).finishResurrect(f.session, { ok: true, cwd: '/target' })
-    await f.entered.promise
-    f.commit.resolve()
-    expect(await pending).toEqual({ ok: false, reason: 'session is archived' })
-    expect(f.events).toEqual(['commit'])
-  })
+  // The wake's commit-then-fence-then-spawn order is gone with its spawn frame (POD-7680): the
+  // row write and the fence are one transaction, the hand-over's (session-run.prepare.test.ts).
 })
 
 describe('async session port boundaries', () => {

@@ -22,6 +22,12 @@ import { confirmingRetirement } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openParkCommands } from '../../test-support/park-commands'
 import {
+  nextRunCommand,
+  runCommandsSent,
+  runEnded,
+  runStarted,
+} from '../../test-support/session-run'
+import {
   disposeOracles,
   MUST_NOT_CHANGE,
   makeOracle,
@@ -482,7 +488,8 @@ describe('oracle: resurrect', () => {
     await o.call.sessions.hibernate({ sessionId })
     o.daemon.length = 0
 
-    expect(await o.call.sessions.resurrect({ sessionId })).toEqual({ ok: true })
+    expect(await o.call.sessions.resurrect({ sessionId })).toMatchObject({ ok: true })
+    await runStarted(o.reg, sessionId)
 
     expect((await o.meta(sessionId)).status).toBe('starting')
     expect(o.daemon).toContainEqual(
@@ -496,7 +503,8 @@ describe('oracle: resurrect', () => {
     await goLive(o, sessionId)
     const daemonFrames = o.daemon.length
 
-    expect(await o.call.sessions.resurrect({ sessionId })).toEqual({ ok: true })
+    expect(await o.call.sessions.resurrect({ sessionId })).toMatchObject({ ok: true })
+    await runStarted(o.reg, sessionId)
     expect(o.daemon).toHaveLength(daemonFrames)
   })
 
@@ -536,7 +544,8 @@ describe('oracle: resurrect', () => {
     ).toBe('hibernated')
 
     o.daemon.length = 0
-    await expect(o.call.sessions.resurrect({ sessionId })).resolves.toEqual({ ok: true })
+    await expect(o.call.sessions.resurrect({ sessionId })).resolves.toMatchObject({ ok: true })
+    await runStarted(o.reg, sessionId)
     const firstSpawn = o.daemon.find(
       (frame): frame is Extract<ControlMessage, { type: 'spawn' }> =>
         frame.type === 'spawn' && frame.sessionId === sessionId,
@@ -562,11 +571,13 @@ describe('oracle: resurrect', () => {
     expect(
       (await o.store.sessions.loadSessions()).find((row) => row.id === sessionId)?.status,
     ).toBe('exited')
+    await runEnded(o.reg, sessionId)
 
     // A retry preserves the same Podium row and provider pointer, while its
     // observation fence advances so a previous attempt cannot become current.
     o.daemon.length = 0
-    await expect(o.call.sessions.resurrect({ sessionId })).resolves.toEqual({ ok: true })
+    await expect(o.call.sessions.resurrect({ sessionId })).resolves.toMatchObject({ ok: true })
+    await runStarted(o.reg, sessionId)
     const secondSpawn = o.daemon.find(
       (frame): frame is Extract<ControlMessage, { type: 'spawn' }> =>
         frame.type === 'spawn' && frame.sessionId === sessionId,
@@ -666,13 +677,18 @@ describe('oracle: resurrect', () => {
       ok: false,
       reason: 'no resume ref',
     })
+    await runStarted(o.reg, bound.sessionId)
     expect(o.daemon.filter((m) => m.type === 'spawn')).toEqual([])
     expect(await o.meta(bound.sessionId)).toMatchObject({ status: 'exited' })
 
-    expect(await o.call.sessions.resurrect({ sessionId: neverBound.sessionId })).toEqual({
+    expect(await o.call.sessions.resurrect({ sessionId: neverBound.sessionId })).toMatchObject({
       ok: true,
     })
-    expect(await o.call.sessions.resurrect({ sessionId: shell.sessionId })).toEqual({ ok: true })
+    await runStarted(o.reg, neverBound.sessionId)
+    expect(await o.call.sessions.resurrect({ sessionId: shell.sessionId })).toMatchObject({
+      ok: true,
+    })
+    await runStarted(o.reg, shell.sessionId)
     // The relaunch goes out WITHOUT a ref — this is a start over, not a resume
     // over a conversation the row never had.
     const relaunch = o.daemon.find(
@@ -730,7 +746,7 @@ describe('oracle: kill', () => {
     )
   })
 })
-it(`${MUST_NOT_CHANGE}: coalesces resurrection while asynchronous worktree preparation is pending`, async () => {
+it(`${MUST_NOT_CHANGE}: coalesces resurrection into one session.run command`, async () => {
   const o = await makeOracle()
   const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
   await goLive(o, sessionId)
@@ -741,27 +757,16 @@ it(`${MUST_NOT_CHANGE}: coalesces resurrection while asynchronous worktree prepa
   })
   o.daemon.length = 0
 
-  let release!: (result: { ok: true; cwd: string }) => void
-  const preparation = new Promise<{ ok: true; cwd: string }>((resolve) => {
-    release = resolve
-  })
-  let enter!: () => void
-  const entered = new Promise<void>((resolve) => {
-    enter = resolve
-  })
-  vi.spyOn(o.reg.modules.sessions.workspace, 'ensureSessionWorktree').mockImplementation(() => {
-    enter()
-    return preparation
-  })
-
+  // Two wakes at once ask for one `session.run` command (POD-7680): the second is answered
+  // with the open one, and the daemon starts one process.
   const first = o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
   const second = o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
-  expect(o.daemon.filter((message) => message.type === 'spawn')).toEqual([])
-
-  await entered
-  release({ ok: true, cwd: '/p' })
-  expect(await first).toEqual({ ok: true })
-  expect(await second).toEqual({ ok: true })
+  const [a, b] = await Promise.all([first, second])
+  expect(a).toMatchObject({ ok: true, requested: true })
+  expect(b).toMatchObject({ ok: true, requested: true, commandId: a.commandId })
+  await nextRunCommand(o.daemon, sessionId)
+  await waitFor(() => o.daemon.some((message) => message.type === 'spawn'), 'the start')
+  expect(runCommandsSent(o.daemon, sessionId)).toHaveLength(1)
   expect(o.daemon.filter((message) => message.type === 'spawn')).toHaveLength(1)
 })
 
@@ -921,6 +926,7 @@ describe('oracle: sendText / resumeAndSend', () => {
     o.daemon.length = 0
 
     const result = await o.call.sessions.resumeAndSend({ sessionId, text: 'wake up' })
+    await runStarted(o.reg, sessionId)
 
     expect(result.ok).toBe(true)
     await waitFor(
@@ -981,6 +987,9 @@ describe('oracle: sendText / resumeAndSend', () => {
     })
     expect(o.daemon.filter((message) => message.type === 'spawn')).toHaveLength(1)
     expect(await o.store.sync.listQueuedMessages(sessionId)).toHaveLength(2)
+    // The wake's run ends once the session binds, and its end hands the queue on (POD-7680).
+    expect(durableSends(o.daemon, sessionId)).toEqual([])
+    await goLive(o, sessionId)
 
     // FIFO custody: 'two' goes only once the daemon has taken 'one'.
     const [one] = await durableSendsOnceHandedOn(o, sessionId, 1)

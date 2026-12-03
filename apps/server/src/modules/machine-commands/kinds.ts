@@ -3,8 +3,8 @@
  *
  * A feature declares its kind once, at module load, with `defineCommandKind`, and reacts to the
  * end of its commands with `onCommandEnded`. The daemon side registers the same kind name with
- * the code that does the work (`apps/daemon/src/machine-commands/`). No production kind exists
- * yet: the features that move onto machine commands bring theirs.
+ * the code that does the work (`apps/daemon/src/machine-commands/`). The features that move onto
+ * machine commands bring theirs (`session.interrupt`, `session.run`).
  */
 import type { MachineId, UserId } from '@podium/model'
 import type { MachineCommandKind, MachineCommandState } from '@podium/protocol/daemon'
@@ -43,9 +43,21 @@ export interface ServerCommandKind<Body = unknown> {
   readonly recheck?: boolean
   /**
    * Optional work at hand-over, such as building the body from current data. Returns the body
-   * to send. A throw ends the command `failed` with `prepare-failed`.
+   * to send. A {@link PrepareRefusal} ends the command `failed` with its own reason; any other
+   * throw ends it `failed` with `prepare-failed`.
    */
   readonly prepare?: (command: MachineCommandView, store: SessionStore) => Promise<unknown>
+}
+
+/**
+ * A `prepare` that refuses the command with a reason of its own (POD-7680: "session is
+ * archived"). The command ends `failed` with `reason` and is not sent.
+ */
+export class PrepareRefusal extends Error {
+  constructor(readonly reason: string) {
+    super(reason)
+    this.name = 'PrepareRefusal'
+  }
 }
 
 /** Called in the transaction that ended the command. A throw rolls that transaction back. */

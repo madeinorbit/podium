@@ -10,8 +10,8 @@ import { memberFacts } from '../../store/fixtures/test-support'
  */
 
 import { asMutationId, asUserId, firstAdminMemberId, type SessionId } from '@podium/model'
-import type { SyncSubmitReply } from '@podium/protocol'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import { CAP_SESSION_ACCESS, type SyncSubmitReply } from '@podium/protocol'
+import { CAP_MACHINE_COMMANDS_V1, type ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
 import { checkMachineUse, ownershipSnapshotFromMachines } from '../../machine-access'
@@ -19,8 +19,15 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { confirmingRetirement } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openParkCommands } from '../../test-support/park-commands'
+import { runningSessionRuns, runStarted } from '../../test-support/session-run'
 import { appliedReply, envelope, rowsOf, submit } from '../sync-write/outbox-test-support'
-import { disposeOracles, makeOracle, type Oracle, waitFor } from './oracle-support'
+import {
+  disposeOracles,
+  makeOracle,
+  type Oracle,
+  stateMachineCommandMark,
+  waitFor,
+} from './oracle-support'
 
 afterEach(() => disposeOracles())
 
@@ -114,18 +121,24 @@ async function reattach(o: Oracle): Promise<void> {
   const machineId = o.reg.sessionStore.hostMachine!.id
   await o.reg.gateway.attachDaemon(
     machineId,
-    confirmingRetirement(o.reg, machineId, (msg: ControlMessage) => {
-      o.daemon.push(msg)
-      if (msg.type === 'repoOpRequest') {
-        void o.reg.gateway.routeDaemonFrame(machineId, {
-          type: 'repoOpResult',
-          requestId: msg.requestId,
-          ok: true,
-          output: '',
-        })
-      }
-    }),
+    confirmingRetirement(
+      o.reg,
+      machineId,
+      runningSessionRuns(o.reg, machineId, (msg: ControlMessage) => {
+        o.daemon.push(msg)
+        if (msg.type === 'repoOpRequest') {
+          void o.reg.gateway.routeDaemonFrame(machineId, {
+            type: 'repoOpResult',
+            requestId: msg.requestId,
+            ok: true,
+            output: '',
+          })
+        }
+      }),
+    ),
+    [CAP_SESSION_ACCESS, CAP_MACHINE_COMMANDS_V1],
   )
+  stateMachineCommandMark(o.reg, machineId, 0)
 }
 
 describe('records.session.edit', () => {
@@ -159,7 +172,9 @@ describe('records.session.edit', () => {
     const id = await liveSession(o)
     appliedReply(await editAndSettle(o, id, { desired: 'stopped' }, 1, 'stop-1'))
     appliedReply(await editAndSettle(o, id, { desired: 'running' }, 2, 'start-2'))
+    await runStarted(o.reg, id)
     await goLive(o, id)
+    await waitFor(async () => (await lifecycle(o, id)).observedRevision === 3, 'the run to end')
     const before = (await retirements(o, id)).length
 
     // Queued on a laptop against revision 1, arriving after the phone's start.
@@ -259,43 +274,6 @@ describe('records.session.edit', () => {
       observedRevision: 3,
       failure: null,
     })
-  })
-
-  it('times out a workspace repair and does not spawn if Git answers later', async () => {
-    const o = await makeOracle()
-    const id = await liveSession(o)
-    appliedReply(await editAndSettle(o, id, { desired: 'hibernated' }, 1, 'park'))
-    const before = spawns(o, id).length
-    let notifyEntered!: () => void
-    const entered = new Promise<void>((resolve) => {
-      notifyEntered = resolve
-    })
-    let finishRepair!: (value: { ok: true; cwd: string }) => void
-    const repair = new Promise<{ ok: true; cwd: string }>((resolve) => {
-      finishRepair = resolve
-    })
-    const ensure = vi.spyOn(o.reg.modules.sessions.workspace, 'ensureSessionWorktree')
-    ensure.mockImplementation(() => {
-      notifyEntered()
-      return repair
-    })
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    try {
-      const wake = o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: id })
-      await entered
-      await vi.advanceTimersByTimeAsync(90_000)
-      expect(await wake).toEqual({
-        ok: false,
-        reason: 'timed out preparing the workspace for resume',
-      })
-      finishRepair({ ok: true, cwd: '/p' })
-      await repair
-      expect(spawns(o, id)).toHaveLength(before)
-      expect((await lifecycle(o, id)).status).toBe('hibernated')
-    } finally {
-      vi.useRealTimers()
-      ensure.mockRestore()
-    }
   })
 
   it('force qualifies only the stop it is sent with', async () => {
@@ -458,12 +436,11 @@ describe('the old lifecycle routes are adapters onto the path', () => {
     })
 
     expect((await o.call.sessions.resurrect({ sessionId: id })).ok).toBe(true)
-    expect(await lifecycle(o, id)).toMatchObject({
-      desired: 'running',
-      revision: 3,
-      observedRevision: 3,
-    })
+    await runStarted(o.reg, id)
+    // The run's end acknowledges the wish (POD-7680): the session binds first.
+    expect(await lifecycle(o, id)).toMatchObject({ desired: 'running', revision: 3 })
     await goLive(o, id)
+    await waitFor(async () => (await lifecycle(o, id)).observedRevision === 3, 'the run to end')
 
     expect((await o.call.sessions.stop({ sessionId: id })).ok).toBe(true)
     expect(await lifecycle(o, id)).toMatchObject({

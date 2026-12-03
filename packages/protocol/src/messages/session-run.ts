@@ -1,0 +1,207 @@
+/**
+ * MAKING A PARKED SESSION RUN AGAIN IS ONE MACHINE COMMAND (POD-7680 part A; ADR 15 D2, D4, D5).
+ *
+ * The server creates a `session.run` command that says what the session should be; the daemon
+ * runs every step itself and reports one result:
+ *
+ *   a. the work folder: the issue's worktree, made again from its branch, or the local fallback
+ *      branch `resume/<branch>` when the branch is missing on this machine;
+ *   b. the conversation: put where a resume in the credential's home finds it;
+ *   c. the start material: one server call for the credential's secret and the agent
+ *      instructions (`sessionStartMaterialRequest`), which are never in the command;
+ *   d. the process start, unless this daemon already holds the session with a running process;
+ *   e. bound: the run ends when the process is bound or its start failed.
+ *
+ * THE BODY has two parts. The WISH is fixed when the command is created: the session, the
+ * desired-state revision it serves, an adopted binding from a handoff, a model chosen for this
+ * wake. The SETUP is added once, when the server hands the command to the daemon, from the data
+ * of that moment: everything today's `spawn` frame carries except the secret and the
+ * instructions, the NAME of the credential, the work-folder plan and the conversation plan. A
+ * command that waited days for an offline machine so starts with today's data.
+ *
+ * The partition is the session (`session:<id>`), as `session.interrupt` spells it.
+ */
+import { IssueIdField, SessionIdField } from '@podium/model'
+import { z } from 'zod'
+import { ConversationPlacement, ConversationPrepareRequestMessage } from './conversation'
+import { AccessField } from './session-access'
+import { AgentInstruction, SessionBindingAdoptLaunchInstruction, SpawnMessage } from './terminal'
+
+/** Why a run was asked for: the session's end handler acts on it. */
+export const SESSION_RUN_ORIGINS = [
+  /** The lifecycle controller, for a desired state `running` (`wish.revision`). */
+  'desired-state',
+  /** A message queued for the parked session. */
+  'queued-message',
+  /** A direct request: a resume by conversation reference, a send that chose a model, a
+   *  handoff, the credential switch. */
+  'request',
+] as const
+export type SessionRunOrigin = (typeof SESSION_RUN_ORIGINS)[number]
+
+const Text = z.string().min(1).max(4096)
+const PathText = z.string().min(1).max(4096)
+
+/** The part of the body fixed when the command is created. */
+export const SessionRunWish = z.object({
+  origin: z.enum(SESSION_RUN_ORIGINS),
+  /** The desired-state revision this run serves, when the controller created it. */
+  revision: z.number().int().positive().optional(),
+  /** The binding a handoff already adopted on this machine; no work folder is prepared. */
+  adoptedBinding: SessionBindingAdoptLaunchInstruction.optional(),
+  /** The model, effort and force flag a send chose for this wake. */
+  model: z.string().min(1).max(256).optional(),
+  effort: z.string().min(1).max(64).optional(),
+  forceUnknownModel: z.boolean().optional(),
+})
+export type SessionRunWish = z.infer<typeof SessionRunWish>
+
+/**
+ * The process start, as today's `spawn` frame carries it, without the secret (`access`), the
+ * instructions, the first prompt and a login pane's fields: a resume has none of those, and the
+ * secret and the instructions come by the server call at process start.
+ */
+export const SessionRunSpawn = SpawnMessage.omit({
+  type: true,
+  access: true,
+  instructions: true,
+  initialPrompt: true,
+  env: true,
+  loginHarness: true,
+})
+export type SessionRunSpawn = z.infer<typeof SessionRunSpawn>
+
+/** The credential the session runs on, by NAME: never a secret. */
+export const SessionRunCredential = z.object({
+  /** `null`: the harness's own login. */
+  credentialId: z.string().min(1).max(256).nullable(),
+  delivery: z.enum(['env', 'home']).optional(),
+  homeId: z.string().min(1).max(256).optional(),
+})
+export type SessionRunCredential = z.infer<typeof SessionRunCredential>
+
+/**
+ * THE WORK FOLDER, as the server's stored data names it on this machine. The daemon: the path is
+ * a worktree on `branch`: use it. Else add a worktree for the existing branch. Git says the path
+ * exists and a status there shows the branch: adopt it. Else create the fallback branch from
+ * the first start point that exists (attach it when Git says that branch exists already). Else
+ * the command fails with Git's message.
+ */
+export const SessionRunWorkFolderPlan = z.object({
+  issueId: IssueIdField,
+  /** The repository's path on this machine. */
+  repoPath: PathText,
+  path: PathText,
+  branch: Text,
+  fallback: z.object({
+    branch: Text,
+    path: PathText,
+    /** In order: the parent branch (`refs/heads/<parent>`), then `HEAD`. */
+    startPoints: z.array(Text).min(1).max(4),
+  }),
+})
+export type SessionRunWorkFolderPlan = z.infer<typeof SessionRunWorkFolderPlan>
+
+/** Where the conversation goes before the resume; `cwd` is the work folder's. */
+export const SessionRunConversationPlan = ConversationPrepareRequestMessage.omit({
+  type: true,
+  requestId: true,
+  cwd: true,
+})
+export type SessionRunConversationPlan = z.infer<typeof SessionRunConversationPlan>
+
+/** The part of the body the server adds once, when it hands the command over. */
+export const SessionRunSetup = z.object({
+  spawn: SessionRunSpawn,
+  credential: SessionRunCredential,
+  workFolder: SessionRunWorkFolderPlan.optional(),
+  conversation: SessionRunConversationPlan.optional(),
+  /** The status the row had before the hand-over made it `starting`. */
+  priorStatus: z.enum(['hibernated', 'exited', 'live', 'starting']),
+  /**
+   * The row was not parked at the hand-over (another start was on its way, or the process ran):
+   * the row was not written and nothing is fenced. The daemon starts nothing; it reports the
+   * process it holds, or fails.
+   */
+  attachOnly: z.literal(true).optional(),
+  /** The model this wake forced past the catalog, for the server's `agent.model_forced`. */
+  forcedModel: z.string().min(1).max(256).optional(),
+})
+export type SessionRunSetup = z.infer<typeof SessionRunSetup>
+
+/** The body of a `session.run` command. `setup` is absent until the hand-over. */
+export const SessionRunCommandBody = z.object({
+  sessionId: SessionIdField,
+  wish: SessionRunWish,
+  setup: SessionRunSetup.optional(),
+})
+export type SessionRunCommandBody = z.infer<typeof SessionRunCommandBody>
+
+/** The steps of a run, named in a failed result. */
+export const SESSION_RUN_STEPS = [
+  'work-folder',
+  'conversation',
+  'start-material',
+  'start',
+  'bound',
+] as const
+export type SessionRunStep = (typeof SESSION_RUN_STEPS)[number]
+
+/** The result of a `session.run` command. No secret and no instruction text. */
+export const SessionRunCommandResult = z.object({
+  /** The folder the process runs in. */
+  cwd: z.string().max(4096).optional(),
+  /** The daemon already held the session with a running process: nothing was started. */
+  already: z.literal(true).optional(),
+  workFolder: z
+    .object({
+      path: z.string().max(4096),
+      branch: z.string().max(4096),
+      /** A worktree was added (false: an existing one was used or adopted). */
+      created: z.boolean(),
+      /** For the fallback: the branch that was asked for, and Git's reason. */
+      requestedBranch: z.string().max(4096).optional(),
+      fallbackReason: z.string().max(4096).optional(),
+    })
+    .optional(),
+  conversation: z
+    .object({
+      placed: ConversationPlacement.optional(),
+      droppedReasoning: z.boolean().optional(),
+      error: z.string().max(4096).optional(),
+    })
+    .optional(),
+  /** A failed run: the step that failed. */
+  step: z.enum(SESSION_RUN_STEPS).optional(),
+  /** A failed run: whether this daemon holds the session (from step d on it does). */
+  held: z.boolean().optional(),
+})
+export type SessionRunCommandResult = z.infer<typeof SessionRunCommandResult>
+
+/**
+ * daemon → server, a SERVER CALL (not saved): the start material of a `session.run` command,
+ * asked at process start. Sent again after a reconnect until it is answered.
+ */
+export const SessionStartMaterialRequestMessage = z.object({
+  type: z.literal('sessionStartMaterialRequest'),
+  requestId: z.string().min(1).max(128),
+  commandId: z.string().min(1).max(512),
+  sessionId: SessionIdField,
+  /** The folder the process starts in (step a's). */
+  cwd: z.string().min(1).max(4096),
+})
+export type SessionStartMaterialRequestMessage = z.infer<typeof SessionStartMaterialRequestMessage>
+
+/**
+ * server → daemon: the answer. `ok: false` with the server's reason ends the command `failed`.
+ * Carries the session's secret: listed in `ACCESS_CARRYING_CONTROL_TYPES`, never logged.
+ */
+export const SessionStartMaterialMessage = z.object({
+  type: z.literal('sessionStartMaterial'),
+  requestId: z.string().min(1).max(128),
+  ok: z.boolean(),
+  reason: z.string().max(2000).optional(),
+  access: AccessField.optional(),
+  instructions: z.array(AgentInstruction).optional(),
+})
+export type SessionStartMaterialMessage = z.infer<typeof SessionStartMaterialMessage>

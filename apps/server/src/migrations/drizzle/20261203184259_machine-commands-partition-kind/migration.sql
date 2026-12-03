@@ -1,0 +1,1 @@
+CREATE INDEX `idx_machine_commands_partition_kind` ON `machine_commands` (`workspace_id`,`partition_key`,`kind`,`created_at`);

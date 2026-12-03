@@ -27,7 +27,11 @@ import {
   CAP_SESSION_ACCESS,
   homeIdFor,
 } from '@podium/protocol'
-import { CAP_MACHINE_COMMANDS_V1, type ControlMessage } from '@podium/protocol/daemon'
+import {
+  CAP_MACHINE_COMMANDS_V1,
+  type ControlMessage,
+  type SessionRunCommandBody,
+} from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ACCESS_REFUSAL_MESSAGES } from './modules/credentials/access'
 import { sealCredentialSecret } from './modules/credentials/vault'
@@ -40,6 +44,7 @@ import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilitie
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
+import { runCommandsSent, runStarted } from './test-support/session-run'
 
 const FAKE_KEY = 'sk-FAKE-switch-key-0001'
 const registries: SessionRegistry[] = []
@@ -324,9 +329,14 @@ describe('acceptance 1 and 5: an idle session revives with resume on the new cre
     })
 
     expect(result).toEqual({ continuedAs: 'resume' })
-    // Parked, placed (the switch's own placement, then the revival's), resumed.
-    expect(sequence(f, before)).toEqual(['park', 'prepare', 'prepare', 'spawn'])
-    expect(f.frames('conversationPrepareRequest').at(-2)).toMatchObject({
+    // Parked, placed (the switch's own placement), resumed by one `session.run` command whose
+    // daemon places the conversation where the resume looks (POD-7680).
+    expect(sequence(f, before)).toEqual(['park', 'prepare', 'spawn'])
+    expect(
+      (runCommandsSent(f.daemon, sessionId).at(-1)?.body as SessionRunCommandBody).setup
+        ?.conversation,
+    ).toMatchObject({ toHomeId: homeB, account: subB })
+    expect(f.frames('conversationPrepareRequest').at(-1)).toMatchObject({
       sessionId,
       agentKind: 'claude-code',
       resume: { kind: 'claude-session', value: 'claude-conv-1' },
@@ -525,6 +535,7 @@ describe('acceptance 3: a stopped session changes only its record', () => {
       onSessionResurrected: () => {},
     } as never)
     expect(woke.ok).toBe(true)
+    await runStarted(f.reg, sessionId)
     expect(lastSpawn(f)?.access).toMatchObject({ credentialId: b, delivery: { kind: 'env' } })
   })
 })

@@ -18,6 +18,8 @@ import type { SessionMeta } from '@podium/model'
 
 export type SessionTransition =
   | { readonly kind: 'starting' | 'stopping' | 'hibernating' }
+  /** A resume is saved and waits for its machine to connect (POD-7680): no time limit. */
+  | { readonly kind: 'waiting-for-machine' }
   | { readonly kind: 'resume-timeout'; readonly retryable: boolean }
   | {
       readonly kind: 'refused'
@@ -37,15 +39,25 @@ const ON_ITS_WAY = {
   hibernated: 'hibernating',
 } as const
 
-/** Undefined when nothing is in flight and nothing was refused. */
+/**
+ * Undefined when nothing is in flight and nothing was refused. `machineOnline` is whether the
+ * session's machine is connected; unknown (undefined) reads as connected. A resume for a machine
+ * that is not is saved and waits for it (POD-7680), so it says so instead of "Starting…".
+ */
 export function sessionTransition(
   session: TransitionFields | undefined,
+  machineOnline?: boolean,
 ): SessionTransition | undefined {
   if (session?.desired === undefined) return undefined
   if (session.desired === 'running' && session.status === 'live') return undefined
   const revision = session.revision ?? 1
   const observed = session.observedRevision ?? 1
-  if (revision > observed) return { kind: ON_ITS_WAY[session.desired] }
+  if (revision > observed) {
+    if (session.desired === 'running' && machineOnline === false) {
+      return { kind: 'waiting-for-machine' }
+    }
+    return { kind: ON_ITS_WAY[session.desired] }
+  }
   const failure = session.lifecycleFailure
   if (failure !== undefined && failure.revision === revision) {
     return { kind: 'refused', desired: session.desired, reason: failure.reason }
@@ -62,6 +74,8 @@ export function sessionTransitionLabel(t: SessionTransition): string {
       return 'Stopping…'
     case 'hibernating':
       return 'Hibernating…'
+    case 'waiting-for-machine':
+      return 'Waiting for the machine…'
     case 'resume-timeout':
       return 'Resume timed out waiting for the agent. The request may still complete.'
     case 'refused':

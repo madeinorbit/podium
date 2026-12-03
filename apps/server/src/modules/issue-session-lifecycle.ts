@@ -92,10 +92,12 @@ export class IssueSessionLifecycle {
    * controller), so a session's re-home writes the issue as `sessions.lifecycle`
    * (ADR 12 D9, POD-6601).
    */
-  private sessionWorkflow(): SessionIssueWorkflowPort {
+  sessionWorkflow(): SessionIssueWorkflowPort {
     const workflow = this.deps.issues.gitWorkflow
     return {
       ensureWorktree: async (...args) => await workflow.ensureWorktree(...args),
+      resumeWorktreePlan: async (...args) => await workflow.resumeWorktreePlan(...args),
+      settleResumeWorktree: async (...args) => await workflow.settleResumeWorktree(...args),
       freeWorktreeKeepBranch: async (...args) => await workflow.freeWorktreeKeepBranch(...args),
       rehome: async (issueId, where) =>
         await workflow.rehome(this.deps.sessions.serverWriter, issueId, where),

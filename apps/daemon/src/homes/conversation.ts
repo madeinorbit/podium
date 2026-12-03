@@ -57,7 +57,7 @@ import {
   podiumHomeId,
 } from '@podium/protocol'
 import type { MachineHomeFacts } from '../control/access'
-import type { ControlHandlers } from '../control/context'
+import type { ControlHandlers, DaemonContext } from '../control/context'
 import { managementHomeFacts, resolveManagementAccount } from '../harness-management'
 import { ownLoginInPodiumHome } from './own-login'
 import { type HarnessHome, isPodiumHome } from './registry'
@@ -276,6 +276,38 @@ async function carryRecords(
   return { text: kept.join('\n'), altered, dropped }
 }
 
+/**
+ * Place a conversation on this machine for a resume in `request.toHomeId`: the control frame's
+ * answer, and step b of a `session.run` command (POD-7680), which asks no server for it.
+ */
+export async function placeConversationHere(
+  ctx: DaemonContext,
+  request: ConversationPrepareRequest & { sessionId: string },
+): Promise<ConversationPrepared> {
+  const account = await resolveManagementAccount(ctx)
+  if (!account) return { ok: false, error: 'this machine has no account home' }
+  const result = await prepareConversation(
+    {
+      account: { home: account.home, env: account.machineEnv },
+      ...(ctx.homes ? { homes: ctx.homes } : {}),
+      // The installs and own logins the launch reads (§4.2), so the
+      // conversation lands in the home the session starts in.
+      machine: managementHomeFacts(ctx, account),
+    },
+    request,
+  )
+  if (result.ok && result.placed !== 'in-place') {
+    log.info('placed a conversation for another credential', {
+      sessionId: request.sessionId,
+      placed: result.placed,
+      toHomeId: request.toHomeId,
+      ...(request.toDelivery ? { toDelivery: request.toDelivery } : {}),
+      droppedReasoning: result.droppedReasoning,
+    })
+  }
+  return result
+}
+
 export const conversationHandlers: Pick<ControlHandlers, 'conversationPrepareRequest'> = {
   conversationPrepareRequest: (ctx, msg) => {
     void (async () => {
@@ -290,30 +322,7 @@ export const conversationHandlers: Pick<ControlHandlers, 'conversationPrepareReq
         })
       }
       try {
-        const account = await resolveManagementAccount(ctx)
-        if (!account) {
-          reply({ ok: false, error: 'this machine has no account home' })
-          return
-        }
-        const result = await prepareConversation(
-          {
-            account: { home: account.home, env: account.machineEnv },
-            ...(ctx.homes ? { homes: ctx.homes } : {}),
-            // The installs and own logins the launch reads (§4.2), so the
-            // conversation lands in the home the session starts in.
-            machine: managementHomeFacts(ctx, account),
-          },
-          msg,
-        )
-        if (result.ok && result.placed !== 'in-place') {
-          log.info('placed a conversation for another credential', {
-            sessionId: msg.sessionId,
-            placed: result.placed,
-            toHomeId: msg.toHomeId,
-            ...(msg.toDelivery ? { toDelivery: msg.toDelivery } : {}),
-            droppedReasoning: result.droppedReasoning,
-          })
-        }
+        const result = await placeConversationHere(ctx, msg)
         reply(result)
       } catch (error) {
         reply({ ok: false, error: error instanceof Error ? error.message : String(error) })

@@ -220,6 +220,11 @@ export interface MachineSettingsDaemonPort {
 /** Machine commands (POD-7688): the daemon's mark, by machine. */
 export interface MachineCommandsDaemonPort {
   onCommandsReceived(machineId: MachineId, msg: DaemonFrame<'machineCommandsReceived'>): void
+  /** A server call of a `session.run` command (POD-7680): its start material, by machine. */
+  onStartMaterialRequest(
+    machineId: MachineId,
+    msg: DaemonFrame<'sessionStartMaterialRequest'>,
+  ): void | Promise<void>
 }
 
 /**

@@ -817,6 +817,10 @@ describe('draft launch compensation', () => {
       },
       {
         ensureWorktree: async (...args) => await o.reg.issues.gitWorkflow.ensureWorktree(...args),
+        resumeWorktreePlan: async (...args) =>
+          await o.reg.issues.gitWorkflow.resumeWorktreePlan(...args),
+        settleResumeWorktree: async (...args) =>
+          await o.reg.issues.gitWorkflow.settleResumeWorktree(...args),
         freeWorktreeKeepBranch: async (...args) =>
           await o.reg.issues.gitWorkflow.freeWorktreeKeepBranch(...args),
         rehome: async (issueId, where) =>

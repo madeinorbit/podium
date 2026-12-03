@@ -1218,6 +1218,26 @@ function requireTerminalHandle(
   )
 }
 
+/**
+ * START A SESSION'S PROCESS: what a `spawn` frame does, and step d of a `session.run` command
+ * (POD-7680). The daemon holds the session before anything is launched; a failed start is a
+ * `spawnError`, which ends the held session.
+ */
+export function startSessionProcess(ctx: DaemonContext, msg: SpawnControl): void {
+  // A new process for the session: the agent state owner carries the working time over, or
+  // starts from the server's total when it holds no state for the session (POD-7682).
+  ctx.agentState?.onSpawn(msg.sessionId, msg.workingMsTotal)
+  // The daemon holds the session from here, before anything is launched (POD-7684).
+  ctx.heldSessions?.holdSpawn(msg)
+  void handleSpawn(ctx, msg).catch((err) => {
+    ctx.send({
+      type: 'spawnError',
+      sessionId: msg.sessionId,
+      message: err instanceof Error ? err.message : String(err),
+    })
+  })
+}
+
 async function handleSpawn(ctx: DaemonContext, msg: SpawnControl): Promise<void> {
   if ((!msg.binding && !msg.adoptedBinding) || (msg.binding && msg.adoptedBinding)) {
     ctx.send({
@@ -3294,21 +3314,7 @@ export const sessionHandlers: Pick<
   | 'sessionOpenUrlCallback'
   | 'sessionOpenUrlDismiss'
 > = {
-  spawn: (ctx, msg) =>
-    afterOpenParks(ctx, msg.sessionId, () => {
-      // A new process for the session: the agent state owner carries the working time over, or
-      // starts from the server's total when it holds no state for the session (POD-7682).
-      ctx.agentState?.onSpawn(msg.sessionId, msg.workingMsTotal)
-      // The daemon holds the session from here, before anything is launched (POD-7684).
-      ctx.heldSessions?.holdSpawn(msg)
-      void handleSpawn(ctx, msg).catch((err) => {
-        ctx.send({
-          type: 'spawnError',
-          sessionId: msg.sessionId,
-          message: err instanceof Error ? err.message : String(err),
-        })
-      })
-    }),
+  spawn: (ctx, msg) => afterOpenParks(ctx, msg.sessionId, () => startSessionProcess(ctx, msg)),
   stealWriter: (ctx, msg) => {
     void stealTerminalWriter(ctx, msg).catch((error) => {
       ctx.send({

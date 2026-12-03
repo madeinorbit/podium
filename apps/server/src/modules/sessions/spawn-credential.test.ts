@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { harnessTerminalDriverId } from '@podium/harness'
-import { harnessAccepts } from '@podium/harness/metadata'
+import { harnessAccepts, ISSUE_SYSTEM_POINTER } from '@podium/harness/metadata'
 import {
   type AgentKind,
   asAccountId,
@@ -45,11 +45,18 @@ import { openTestStore } from '../../test-support/open-test-store'
 import { openParkCommands } from '../../test-support/park-commands'
 import { seedMessage } from '../../test-support/seed-message'
 import { seedRows } from '../../test-support/seed-rows'
+import {
+  completeRun,
+  nextRunCommand,
+  runCommandsSent,
+  runStarted,
+} from '../../test-support/session-run'
 import { ACCESS_REFUSAL_MESSAGES, resolveSessionAccess } from '../credentials/access'
 import type { ChatgptTokenSet } from '../credentials/chatgpt-plan/openai'
 import { CREDENTIAL_COMMANDS_TRPC } from '../credentials/commands'
 import { CREDENTIAL_RESOURCE_KIND, mayUse } from '../credentials/may-use'
 import { sealCredentialSecret } from '../credentials/vault'
+import { getMachineCommand } from '../machine-commands'
 import { CredentialRefusal } from './launch-config'
 
 const registries: SessionRegistry[] = []
@@ -145,7 +152,7 @@ async function reportLogins(
 
 async function makeRegistry(
   store: SessionStore,
-  host: { caps?: readonly string[]; link?: DaemonLink } = {},
+  host: { caps?: readonly string[]; link?: DaemonLink; runSessionRuns?: false } = {},
 ): Promise<{ reg: SessionRegistry; daemon: ControlMessage[] }> {
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)
@@ -193,6 +200,7 @@ async function hibernated(
 async function wake(reg: SessionRegistry, daemon: ControlMessage[], sessionId: SessionId) {
   const before = spawns(daemon).length
   const result = await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
+  await runStarted(reg, sessionId)
   return { result, frames: spawns(daemon).slice(before) }
 }
 
@@ -470,9 +478,19 @@ describe('a wake', () => {
     const sessionId = await hibernated(reg, 'codex')
     await setDefault(store, 'codex', b)
     const { result, frames } = await wake(reg, daemon, sessionId)
-    expect(result).toEqual({ ok: true })
+    expect(result).toMatchObject({ ok: true })
     expect(frames).toHaveLength(1)
     expect(delivered(frames[0])).toEqual({ OPENAI_API_KEY: FAKE_A })
+    // Acceptance 3 of POD-7680: the secret and the instructions reach the process start only by
+    // the daemon's server call; the stored run command holds neither, before or after its end.
+    const instructions = (frames[0] as { instructions?: { content: string }[] }).instructions ?? []
+    expect(instructions.some((entry) => entry.content.includes(ISSUE_SYSTEM_POINTER))).toBe(true)
+    const run = await reg.modules.sessions.sessionRun.newestRun(sessionId)
+    const row = await store.machineCommands.get(run!.id)
+    const stored = `${row?.bodyJson ?? ''}${row?.resultJson ?? ''}`
+    expect(stored).not.toContain(FAKE_A)
+    expect(stored).not.toContain(FAKE_B)
+    expect(stored).not.toContain(ISSUE_SYSTEM_POINTER)
   })
 
   it('a credential removed while the session slept stops the wake, with the reason', async () => {
@@ -485,6 +503,51 @@ describe('a wake', () => {
     const { result, frames } = await wake(reg, daemon, sessionId)
     expect(result).toEqual({ ok: false, reason: ACCESS_REFUSAL_MESSAGES.revoked })
     expect(frames).toEqual([])
+  })
+
+  // POD-7680: the hand-over decides from the data of its moment, and so does the start material.
+  it('a credential removed before the hand-over ends the run there, and nothing reaches the machine', async () => {
+    const store = await openTestStore(':memory:')
+    const a = await credential(store, { type: 'openai.api-key', secret: FAKE_A })
+    await setDefault(store, 'codex', a)
+    const { reg, daemon } = await makeRegistry(store, { runSessionRuns: false })
+    const sessionId = await hibernated(reg, 'codex')
+    const machineId = store.hostMachine!.id
+    reg.gateway.detachDaemon(machineId)
+    const answer = await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
+    expect(answer).toMatchObject({ ok: true, requested: true, offline: true })
+    await store.credentials.remove(a)
+    daemon.length = 0
+    await attachHostDaemon(reg, (m) => daemon.push(m), { runSessionRuns: false })
+
+    await vi.waitFor(async () =>
+      expect(await getMachineCommand(store, answer.commandId!)).toMatchObject({
+        state: 'failed',
+        reason: ACCESS_REFUSAL_MESSAGES.revoked,
+      }),
+    )
+    expect(runCommandsSent(daemon, sessionId)).toEqual([])
+    expect(JSON.stringify(daemon)).not.toContain(FAKE_A)
+    expect((await reg.modules.sessions.desiredStateOf(sessionId))?.status).toBe('hibernated')
+  })
+
+  it('a credential removed after the hand-over refuses the start material, and its key is never sent', async () => {
+    const store = await openTestStore(':memory:')
+    const a = await credential(store, { type: 'openai.api-key', secret: FAKE_A })
+    await setDefault(store, 'codex', a)
+    const { reg, daemon } = await makeRegistry(store, { runSessionRuns: false })
+    const sessionId = await hibernated(reg, 'codex')
+    daemon.length = 0
+    await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
+    const command = await nextRunCommand(daemon, sessionId)
+    await store.credentials.remove(a)
+
+    const run = await completeRun(reg, store.hostMachine!.id, daemon, command)
+    expect(run.material).toMatchObject({ ok: false, reason: ACCESS_REFUSAL_MESSAGES.revoked })
+    await vi.waitFor(async () =>
+      expect((await reg.modules.sessions.desiredStateOf(sessionId))?.status).toBe('hibernated'),
+    )
+    expect(JSON.stringify(daemon)).not.toContain(FAKE_A)
   })
 })
 
@@ -587,7 +650,7 @@ describe('old account ids', () => {
       await reportLogins(reopened, [{ kind: 'codex', fingerprint: 'fp-codex' }])
       expect((await reopened.sessions.getSession(sessionId))?.status).toBe('hibernated')
       const { result, frames } = await wake(reg, daemon, sessionId)
-      expect(result).toEqual({ ok: true })
+      expect(result).toMatchObject({ ok: true })
       expect(frames).toHaveLength(1)
       expect(delivered(frames[0])).toEqual(row.env)
     })
@@ -710,7 +773,7 @@ describe('an old account id and a key another member shared', () => {
       const { reg, daemon, sessionId } = await upgraded(true)
       if (!sessionId) throw new Error('no session')
       const { result, frames } = await wake(reg, daemon, sessionId)
-      expect(result).toEqual({ ok: true })
+      expect(result).toMatchObject({ ok: true })
       expect(frames).toHaveLength(1)
       expect(delivered(frames[0])).toEqual({ ANTHROPIC_API_KEY: FAKE_A })
     })
@@ -732,7 +795,7 @@ describe('an old account id and a key another member shared', () => {
       if (!sessionId) throw new Error('no session')
       expect(await store.sessions.liveSessionIdsOnCredential(aliceKey)).toEqual([])
       const { result } = await wake(reg, daemon, sessionId)
-      expect(result).toEqual({ ok: true })
+      expect(result).toMatchObject({ ok: true })
       expect((await store.sessions.getSession(sessionId))?.credentialId).toBe(aliceKey)
       expect(await store.sessions.liveSessionIdsOnCredential(aliceKey)).toEqual([sessionId])
     })
@@ -742,7 +805,7 @@ describe('an old account id and a key another member shared', () => {
       if (!sessionId) throw new Error('no session')
       await connectBobs(store)
       const { result, frames } = await wake(reg, daemon, sessionId)
-      expect(result).toEqual({ ok: true })
+      expect(result).toMatchObject({ ok: true })
       expect(frames).toHaveLength(1)
       expect(delivered(frames[0])).toEqual({ ANTHROPIC_API_KEY: FAKE_B })
     })
@@ -778,6 +841,49 @@ describe('delivery to the daemon (Task 5)', () => {
     await expect(launch).rejects.toThrow(ACCESS_REFUSAL_MESSAGES['connection-not-encrypted'])
     expect(spawns(daemon)).toEqual([])
     expect(open).not.toHaveBeenCalled()
+  })
+
+  it('a wake over a plain connection: refused with connection-not-encrypted, no secret sent (POD-7680)', async () => {
+    const store = await openTestStore(':memory:')
+    const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
+    await setDefault(store, 'claude-code', id)
+    const { reg } = await makeRegistry(store)
+    const sessionId = await hibernated(reg, 'claude-code')
+    // The machine comes back over plain ws.
+    const machineId = reg.sessionStore.hostMachine!.id
+    reg.gateway.detachDaemon(machineId)
+    const daemon: ControlMessage[] = []
+    await attachHostDaemon(reg, (m) => daemon.push(m), { link: PLAIN_LINK, runSessionRuns: false })
+    const result = await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
+    const refusal = ACCESS_REFUSAL_MESSAGES['connection-not-encrypted']
+    if (result.ok) {
+      // Asked for: the run ends at its hand-over, or its start material is refused.
+      await vi.waitFor(async () => {
+        const run = await reg.modules.sessions.sessionRun.newestRun(sessionId)
+        const material = daemon.find((m) => m.type === 'sessionStartMaterial')
+        if (run?.state === 'failed') expect(run.reason).toBe(refusal)
+        else {
+          const command = daemon.find((m) => m.type === 'machineCommand')
+          if (command && !material) {
+            await reg.gateway.routeDaemonFrame(machineId, {
+              type: 'sessionStartMaterialRequest',
+              requestId: 'plain-1',
+              commandId: (command as { id: string }).id,
+              sessionId,
+              cwd: '/proj',
+            })
+          }
+          expect(daemon.find((m) => m.type === 'sessionStartMaterial')).toMatchObject({
+            ok: false,
+            reason: refusal,
+          })
+        }
+      })
+    } else {
+      expect(result.reason).toBe(refusal)
+    }
+    expect(JSON.stringify(daemon)).not.toContain(FAKE_A)
+    expect(spawns(daemon)).toEqual([])
   })
 
   /**

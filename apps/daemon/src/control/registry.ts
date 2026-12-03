@@ -173,6 +173,8 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   // A live session's credential again after a reconnect (credential
   // management §8): memory only. A start that waited for it goes on now.
   sessionAccessRefresh: (ctx, msg) => ctx.access.remember(msg.sessionId, msg.access),
+  // A run's start material (POD-7680): the secret and the instructions, to the run that asked.
+  sessionStartMaterial: (ctx, msg) => ctx.sessionStartMaterial?.answer(msg),
   // Sign in with ChatGPT (credential management §11): listen on this
   // computer's loopback address and relay the callback's fields, never a token.
   oauthLoopbackRequest: (ctx, msg) => {

@@ -351,7 +351,9 @@ export class HandoffTransfer {
           toMachineId: targetMachineId,
         },
       })
-      if (!resumed.ok || (session.status as string) !== 'starting')
+      // The launch is a `session.run` command (POD-7680): the answer says it was asked for;
+      // the row turns `starting` when the command is handed to the machine.
+      if (!resumed.ok || resumed.requested !== true)
         throw new TRPCError({
           code: 'INTERNAL_SERVER_ERROR',
           message: 'target session failed to resume',

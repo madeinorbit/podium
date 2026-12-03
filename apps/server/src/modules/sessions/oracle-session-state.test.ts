@@ -24,6 +24,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openParkCommands } from '../../test-support/park-commands'
+import { runStarted } from '../../test-support/session-run'
 import {
   disposeOracles,
   MUST_NOT_CHANGE,
@@ -801,7 +802,8 @@ describe('oracle: the wake fence (POD-1472)', () => {
     await o.call.sessions.hibernate({ sessionId })
     o.daemon.length = 0
 
-    expect(await o.call.sessions.resurrect({ sessionId })).toEqual({ ok: true })
+    expect(await o.call.sessions.resurrect({ sessionId })).toMatchObject({ ok: true })
+    await runStarted(o.reg, sessionId)
 
     const durable = await o.store.observationCheckpoints.get(sessionId)
     expect(durable).toMatchObject({ provider: 'claude-code', providerSessionId: RESUME.value })
@@ -828,10 +830,12 @@ describe('oracle: the wake fence (POD-1472)', () => {
     await o.call.sessions.hibernate({ sessionId })
     o.daemon.length = 0
     await o.call.sessions.resurrect({ sessionId })
+    await runStarted(o.reg, sessionId)
 
     await goLive(o, sessionId)
     await o.call.sessions.hibernate({ sessionId })
     await o.call.sessions.resurrect({ sessionId })
+    await runStarted(o.reg, sessionId)
 
     const generations = spawnFrames(o.daemon, sessionId).map((m) => m.observationGeneration)
     expect(generations).toHaveLength(2)
@@ -861,6 +865,7 @@ describe('oracle: the wake fence (POD-1472)', () => {
     })
 
     expect(reopened.sessionId).toBe(sessionId)
+    await runStarted(o.reg, sessionId)
     expect(
       (await o.reg.modules.sessions.listSessions(undefined, 'rpc')).map((s) => s.sessionId),
     ).toEqual([sessionId])

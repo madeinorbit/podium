@@ -25,6 +25,7 @@ export * from './messages/machine-settings'
 export * from './messages/runtime'
 export * from './messages/session-activity'
 export * from './messages/session-agent-state'
+export * from './messages/session-run'
 export * from './messages/session-title'
 export * from './messages/shipping'
 

@@ -28,6 +28,7 @@
 import { firstAdminMemberId, type MachineId, type SessionId } from '@podium/model'
 import { CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS } from '@podium/protocol'
 import {
+  CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
   type ControlMessage,
@@ -36,6 +37,8 @@ import { type DaemonLink, IN_PROCESS_DAEMON_LINK } from '../gateway/daemon-link-
 import type { ControlSend, DaemonControlPeer } from '../gateway/daemon-ports'
 import type { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
+import { TEST_DAEMON_DATABASE_ID } from './machine-reports'
+import { runningSessionRuns } from './session-run'
 
 /** Give the store's host machine the row setup enrollment would: owned, server + agent execution. */
 export async function assignHostMachine(store: SessionStore): Promise<void> {
@@ -64,28 +67,51 @@ export async function attachHostDaemon(
     caps?: readonly string[]
     /** How the server judged its connection. Default: never leaves the computer. */
     link?: DaemonLink
+    /**
+     * The daemon runs every `session.run` command it is handed (POD-7680), its process start
+     * reaching `transport` as `spawn`. `false`: the test plays each run itself.
+     */
+    runSessionRuns?: false
   } = {},
 ): Promise<void> {
   const store = registry.sessionStore
   const machineId = store.hostMachine!.id
   await assignHostMachine(store)
   for (const path of opts.repos ?? []) await store.repos.addRepo(path, machineId)
+  const caps = opts.caps ?? [
+    CAP_SESSION_ACCESS,
+    CAP_REPO_ROOT_CHECK,
+    CAP_MACHINE_SESSIONS_HELD_V1,
+    CAP_MACHINE_REPORTS_V1,
+    CAP_MACHINE_COMMANDS_V1,
+  ]
+  const runs = caps.includes(CAP_MACHINE_COMMANDS_V1) && opts.runSessionRuns !== false
+  const running = runs ? withSessionRuns(registry, machineId, transport) : transport
   const peer =
-    opts.confirmRetirement === false
-      ? transport
-      : confirmingRetirement(registry, machineId, transport)
+    opts.confirmRetirement === false ? running : confirmingRetirement(registry, machineId, running)
   // The socket accept path records the link before the attach; so does this.
   registry.daemonLinks.connected(machineId, opts.link ?? IN_PROCESS_DAEMON_LINK, peer)
-  await registry.gateway.attachDaemon(
-    machineId,
-    peer,
-    opts.caps ?? [
-      CAP_SESSION_ACCESS,
-      CAP_REPO_ROOT_CHECK,
-      CAP_MACHINE_SESSIONS_HELD_V1,
-      CAP_MACHINE_REPORTS_V1,
-    ],
-  )
+  await registry.gateway.attachDaemon(machineId, peer, caps)
+  // A daemon that runs machine commands states its mark, so the server hands them over.
+  if (caps.includes(CAP_MACHINE_COMMANDS_V1)) {
+    await registry.gateway.routeDaemonFrame(machineId, {
+      type: 'machineCommandsReceived',
+      databaseId: TEST_DAEMON_DATABASE_ID,
+      epoch: 0,
+      mark: 0,
+    })
+  }
+}
+
+/** `transport` behind the fixture daemon's own `session.run` runner. */
+function withSessionRuns(
+  registry: SessionRegistry,
+  machineId: MachineId | string,
+  transport: DaemonControlPeer,
+): DaemonControlPeer {
+  if (typeof transport === 'function') return runningSessionRuns(registry, machineId, transport)
+  const send = runningSessionRuns(registry, machineId, transport.send.bind(transport))
+  return { send, sendInput: (input) => transport.sendInput(input) }
 }
 
 /**

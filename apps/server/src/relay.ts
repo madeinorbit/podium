@@ -63,9 +63,11 @@ import {
   gitProbeTargetToWire,
   HIBERNATION_SESSION_SETTING_KEY,
   HIBERNATION_SETTING_KEY,
+  isMachineCommandEnded,
   type MessageFailedCause,
   type QueueDrainAbandonedReason,
   type RuntimeAttachmentRef,
+  SessionRunCommandBody,
 } from '@podium/protocol/daemon'
 import { resolveSpawnDefaults } from '@podium/runtime'
 import { durableSessionLabel } from '@podium/runtime/instance'
@@ -210,7 +212,11 @@ import { FleetLogLevelDirector } from './modules/logs/fleet-director'
 import { FleetLogStore } from './modules/logs/fleet-store'
 import { ClientLogLevelDirector } from './modules/logs/level-director'
 import { LogIngestService } from './modules/logs/service'
-import { MachineCommandService } from './modules/machine-commands'
+import {
+  cancelMachineCommand,
+  getMachineCommand,
+  MachineCommandService,
+} from './modules/machine-commands'
 import { MachineNudges, nudgeMachine } from './modules/machine-nudges'
 import {
   type MachineReportPorts,
@@ -265,11 +271,19 @@ import { QUEUED_INPUT_SWEEP_MS, SYSTEM_INBOX_PRINCIPAL } from './modules/session
 import { SessionInstructionRegistry } from './modules/sessions/instructions'
 import { credentialNamedBy, storedCredentialOf } from './modules/sessions/launch-config'
 import { SessionLifecycle } from './modules/sessions/lifecycle'
-import { SessionLifecycleController } from './modules/sessions/lifecycle-controller'
+import {
+  NO_LONGER_ALLOWED,
+  SessionLifecycleController,
+} from './modules/sessions/lifecycle-controller'
 import type { SessionLiveKind, SessionLiveTopics } from './modules/sessions/live-topics'
 import { awaitParkEnded } from './modules/sessions/park-command'
 import { SessionReadToolkit } from './modules/sessions/read-toolkit'
 import { readSessionRefs } from './modules/sessions/refs'
+import {
+  registerSessionRunHandlers,
+  SESSION_RUN_KIND,
+  sessionPartition,
+} from './modules/sessions/run-command'
 import type { Session } from './modules/sessions/session'
 import { registerSessionCompactEffect } from './modules/sessions/session-compact-effect'
 import { registerSessionConfigureEffect } from './modules/sessions/session-configure-effect'
@@ -3230,6 +3244,11 @@ export class SessionRegistry {
             const revived = await issueSessionLifecycle.resurrectSession({ sessionId })
             return revived.ok ? { ok: true } : { ok: false, reason: revived.reason }
           }),
+        runOpen: async (sessionId) =>
+          (await this.store.machineCommands.openOfKindInPartition(
+            sessionPartition(sessionId),
+            SESSION_RUN_KIND,
+          )) !== undefined,
         interrupt: async (sessionId) =>
           await asSystemWrite(async () => await sessionsSvc.interruptTurn({ sessionId })),
         stop: async (sessionId) => {
@@ -3311,7 +3330,33 @@ export class SessionRegistry {
           ...(selfStop ? { selfStop: true } : {}),
         }),
       hibernate: async (sessionId) => await sessionsSvc.hibernateSession({ sessionId }),
-      resurrect: async (sessionId) => await issueSessionLifecycle.resurrectSession({ sessionId }),
+      // RUNNING IS ONE `session.run` COMMAND (POD-7680): created whether the machine is online
+      // or not; the writer's `use` is checked when it is handed over (the kind's `recheck`,
+      // and the agent's delegation in `prepare`).
+      run: async ({ sessionId, lifecycle }) => {
+        if (lifecycle.byUser === null) return { ok: false, reason: NO_LONGER_ALLOWED }
+        return await issueSessionLifecycle.resurrectSession({
+          sessionId,
+          origin: 'desired-state',
+          revision: lifecycle.revision,
+          onBehalfOf: lifecycle.byUser,
+          whenNotParked: 'run',
+        })
+      },
+      openRun: async (sessionId) => await sessionsSvc.sessionRun.openRun(sessionId),
+      endedRun: async (sessionId) => {
+        const newest = await sessionsSvc.sessionRun.newestRun(sessionId)
+        if (!newest || !isMachineCommandEnded(newest.state)) return undefined
+        const body = SessionRunCommandBody.safeParse(newest.body)
+        return { id: newest.id, revision: body.success ? body.data.wish.revision : undefined }
+      },
+      settleRun: async (id) => {
+        const command = await getMachineCommand(this.store, id)
+        if (command) await sessionsSvc.sessionRun.settle(command)
+      },
+      cancelRun: async (id) => {
+        await cancelMachineCommand(this.store, id)
+      },
       acknowledge: async (sessionId, revision, failure) =>
         await sessionsSvc.acknowledgeDesiredState(
           writes.system('sessions.lifecycle'),
@@ -3319,28 +3364,43 @@ export class SessionRegistry {
           revision,
           failure,
         ),
-      // A start is re-authorized when it is acted on, as a queued mail's apply
-      // is: the writer's human, with today's role and grants, must still hold
-      // `use`, narrowed by the writing agent's delegation when an agent wrote it.
-      mayStart: async ({ machineId, lifecycle }) => {
-        if (lifecycle.byUser === null) return false
-        const writer = await this.store.users.get(lifecycle.byUser)
-        if (!writer || writer.disabledAt) return false
+    })
+    // The server's half of a run (POD-7680): the hand-over's setup and the end's settle, for
+    // this process's store; the issue workflow and the reactions it needs.
+    sessionsSvc.sessionRun.bindIssues(issueSessionLifecycle.sessionWorkflow())
+    sessionsSvc.sessionRun.bindReactions({
+      reconcile: (sessionId) => {
+        sessionLifecycleController.reconcile(sessionId).catch((err) => {
+          log.warn('session lifecycle reconcile after a run failed', { sessionId, err })
+        })
+      },
+      wakeUnavailable: async (sessionId, reason) =>
+        await messagesSvc.onWakeUnavailable(sessionId, reason),
+      woke: async (sessionId) => await sessionsSvc.inbox.drain(sessionId),
+      acknowledgeIfPending: async (sessionId, failure) => {
+        const snapshot = await sessionsSvc.desiredStateOf(sessionId)
+        const lifecycle = snapshot?.lifecycle
+        if (!snapshot || !lifecycle || lifecycle.desired !== 'running') return
+        if (lifecycle.revision <= lifecycle.observedRevision) return
+        await sessionsSvc.acknowledgeDesiredState(
+          writes.system('sessions.lifecycle'),
+          sessionId,
+          lifecycle.revision,
+          snapshot.status === 'live' ? undefined : failure,
+        )
+      },
+      // The agent that wrote a `running` wish narrows its writer's `use` (ADR 12 D5).
+      delegationAllows: async (sessionId, machineId) => {
+        const lifecycle = (await sessionsSvc.desiredStateOf(sessionId))?.lifecycle
+        if (!lifecycle?.byAgent) return true
         const ownership = await ownershipSnapshotFromMachines(machines)
-        if (
-          checkMachineUse(
-            userCommandPrincipal(this.store.workspaceId, lifecycle.byUser, writer.role),
-            machineId,
-            ownership,
-          )
-        ) {
-          return false
-        }
-        const delegated = lifecycle.byAgent
-          ? ownership.delegatedMachines?.(lifecycle.byAgent)
-          : undefined
+        const delegated = ownership.delegatedMachines?.(lifecycle.byAgent)
         return delegated === undefined || delegated.has(machineId)
       },
+    })
+    registerSessionRunHandlers(this.store, {
+      prepare: async (command) => await sessionsSvc.sessionRun.prepare(command),
+      settle: async (command) => await sessionsSvc.sessionRun.settle(command),
     })
     this.bus.on('machine.connected', ({ machineId }) =>
       sessionLifecycleController.reconcileMachine(machineId).catch((err) => {
@@ -3373,8 +3433,10 @@ export class SessionRegistry {
         await messagesSvc.onWakeUnavailable(sessionId, `refused: ${reason}`)
         return
       }
+      // THE WAKE IS SAVED (POD-7680): one `session.run` command, which waits for an offline
+      // machine; its end tells the queued rows when it did not start, and the bind drains them.
       void issueSessionLifecycle
-        .resurrectSession({ sessionId })
+        .resurrectSession({ sessionId, origin: 'queued-message' })
         .then(async (result) => {
           if (!result.ok) {
             log.warn('wake-on-queue failed', {
@@ -3384,11 +3446,9 @@ export class SessionRegistry {
             await messagesSvc.onWakeUnavailable(sessionId, result.reason ?? 'wake failed')
             return
           }
-          // THE WAKE IS AN ELIGIBILITY EDGE (POD-1703). A bind normally re-arms
-          // the drain, but a resume that comes back without one — an already-live
-          // session, a race with the daemon's own bind — left the row waiting for
-          // the next reconnect. Re-arming here costs a no-op when the bind path
-          // already ran.
+          if (result.requested) return
+          // THE WAKE IS AN ELIGIBILITY EDGE (POD-1703). A session that is already running
+          // comes back without a bind; re-arm the drain, a no-op when the bind path ran.
           await sessionsSvc.inbox.drain(sessionId)
         })
         .catch(async (err) => {
@@ -6014,6 +6074,13 @@ export class SessionRegistry {
         machineCommands: {
           onCommandsReceived: (machineId, msg) =>
             void this.machineCommands.onCommandsReceived(machineId, msg),
+          // A run's start material (POD-7680): the secret and the instructions, never stored.
+          // Returned, so a routed frame settles once it is answered.
+          onStartMaterialRequest: async (machineId, msg) => {
+            await sessionsSvc.sessionRun.startMaterial(machineId, msg).catch((err) => {
+              log.warn('a start material request failed', { machineId, err })
+            })
+          },
         },
         machineReports: {
           // Returned, so a routed frame settles once it is handled (production does not wait).

@@ -90,6 +90,7 @@ import {
 } from './runtime'
 import { ServerEndpointResultMessage, ServerTransferResultMessage } from './server-transfer'
 import { SessionAuthMessage } from './session-auth'
+import { SessionStartMaterialRequestMessage } from './session-run'
 import {
   ShippingEvidenceResultMessage,
   ShippingJobResultMessage,
@@ -335,6 +336,9 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   MachineReportsMessage,
   /** The answer to `gitStateProbeRequest` (POD-7677), appended at the END for index stability. */
   GitStateProbeResultMessage,
+  /** A server call of a `session.run` command (POD-7680): the start material, asked at process
+   *  start. Appended at the END for index stability. */
+  SessionStartMaterialRequestMessage,
 ])
 export type DaemonMessage = z.infer<typeof DaemonMessage>
 

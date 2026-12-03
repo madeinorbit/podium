@@ -1,6 +1,6 @@
 // Screenshot the session credential controls harness (epic Task 18). Start it first with
 // `bun --bun x vite --config vite.session-credentials-harness.config.ts` from apps/web.
-// Usage: bun harness/session-credentials-shots.ts <outDir>
+// Usage: bun harness/session-credentials-shots.ts <outDir> [name pattern]
 import { readdirSync } from 'node:fs'
 import { chromium, type Page } from '@playwright/test'
 
@@ -22,7 +22,8 @@ const openChip = async (page: Page) => {
     .click()
   await page.getByRole('menuitem').first().waitFor()
 }
-const shots: { name: string; query: string; act?: (page: Page) => Promise<void> }[] = [
+const only = process.argv[3] ? new RegExp(process.argv[3]) : undefined
+const all: { name: string; query: string; act?: (page: Page) => Promise<void> }[] = [
   { name: '01-composer-default', query: 'scene=composer' },
   { name: '02-composer-picker-open', query: 'scene=composer', act: openChip },
   { name: '03-header-chip', query: 'scene=header' },
@@ -60,7 +61,10 @@ const shots: { name: string; query: string; act?: (page: Page) => Promise<void> 
   { name: '14-header-switch-menu-light', query: 'scene=header&theme=light', act: openChip },
   { name: '15-login-bar', query: 'scene=login-bar' },
   { name: '16-login-bar-light', query: 'scene=login-bar&theme=light' },
+  { name: '17-resume-waiting-for-machine', query: 'scene=waiting-machine' },
+  { name: '18-resume-timeout-machine-online', query: 'scene=resume-timeout' },
 ]
+const shots = only ? all.filter((shot) => only.test(shot.name)) : all
 
 for (const shot of shots) {
   const page = await browser.newPage({ viewport: { width: 860, height: 520 } })

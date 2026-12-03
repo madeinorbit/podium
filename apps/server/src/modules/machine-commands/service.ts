@@ -46,7 +46,7 @@ import { afterCommit } from '../../store/executor/executor'
 import type { MachineCommandHeads, MachineCommandRow } from '../../store/machine-commands'
 import type { MachineNudges } from '../machine-nudges'
 import { announceEnded, MACHINE_COMMANDS_NUDGE, viewOf } from './commands'
-import { type MachineCommandKinds, machineCommandKinds } from './kinds'
+import { type MachineCommandKinds, machineCommandKinds, PrepareRefusal } from './kinds'
 
 const log = createLogger('server:machine-commands')
 
@@ -415,6 +415,7 @@ export class MachineCommandService {
           return await endHere('body-too-large')
         bodyJson = JSON.stringify(body ?? null)
       } catch (error) {
+        if (error instanceof PrepareRefusal) return await endHere(error.reason.slice(0, 2000))
         log.warn('a machine command could not be prepared', {
           id: row.id,
           err: describeError(error),

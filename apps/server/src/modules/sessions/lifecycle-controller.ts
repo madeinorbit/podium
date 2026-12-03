@@ -31,13 +31,14 @@
  * Other thrown actions and a machine with no daemon stay pending for the
  * next trigger. Nothing is retried on a timer.
  *
- * STARTING IS RE-AUTHORIZED AT ACT TIME. The entry point checked the edit's
- * target, machine `use` included, when it applied; an attach can come much
- * later. So before an action that STARTS work (`running`), the controller asks
- * whether the revision's writer may still use the machine, and refuses with
- * {@link NO_LONGER_ALLOWED} if not. Stop and hibernate are always acted on:
- * they only reduce work, and refusing them would keep a process running on a
- * machine its user may no longer use.
+ * RUNNING IS ONE MACHINE COMMAND (POD-7680 part A). For `running` the controller asks for a
+ * `session.run` command (the service's `resurrectSession`) and waits for nothing: the command's
+ * end settles the revision (`session-run.ts`), and only a `live` row meets the wish. The machine
+ * being offline changes nothing: the command waits for it. An open run means "on its way"; a run
+ * for this revision that ended while its settle was lost is settled here from the stored
+ * command. Whether the writer may still use the machine is checked when the command is handed
+ * to the machine (the kind's `recheck`). A newer wish that stops or hibernates first cancels
+ * the session's open run and acts once it has ended.
  *
  * SELF-STOP DEFERS ITS KILL (POD-6422). A stop whose revision the session's own
  * agent wrote (`byAgent` is the session) is that agent stopping itself, and the
@@ -90,13 +91,21 @@ export interface LifecycleControllerPorts {
     selfStop?: boolean,
   ): Promise<LifecycleOutcome>
   hibernate(sessionId: SessionId): Promise<LifecycleOutcome>
-  resurrect(sessionId: SessionId): Promise<LifecycleOutcome>
   /**
-   * Whether the writer of the session's current revision (`lifecycle.byUser`,
-   * narrowed by `byAgent`) may still use its machine, asked at ACT time. Only
-   * an action that starts work asks: stop and hibernate only reduce it.
+   * Ask for a `session.run` command for `revision` (POD-7680). Answers when the command exists;
+   * `requested` when it does, a refusal otherwise.
    */
-  mayStart(row: LifecycleSnapshot): Promise<boolean>
+  run(row: LifecycleSnapshot): Promise<LifecycleOutcome>
+  /** The session's open `session.run` command, if any. */
+  openRun(sessionId: SessionId): Promise<{ readonly id: string } | undefined>
+  /** The session's newest run when it has ended: its id and the revision it served. */
+  endedRun(
+    sessionId: SessionId,
+  ): Promise<{ readonly id: string; readonly revision: number | undefined } | undefined>
+  /** Settle an ended run again from the stored command (idempotent). */
+  settleRun(id: string): Promise<void>
+  /** Ask for the cancel of an open run. */
+  cancelRun(id: string): Promise<void>
   /** Record that `revision` is done (or refused, with `failure`). A no-op when the
    *  record has moved past `revision` meanwhile. */
   acknowledge(sessionId: SessionId, revision: number, failure?: string): Promise<void>
@@ -125,9 +134,13 @@ export type ReconcileResult =
       readonly revision: number
       readonly outcome?: LifecycleOutcome
     }
-  | { readonly kind: 'waiting'; readonly revision: number; readonly why: 'offline' | 'transient' }
+  | {
+      readonly kind: 'waiting'
+      readonly revision: number
+      readonly why: 'offline' | 'transient' | 'running' | 'cancelling'
+    }
 
-/** The refusal a start gets when its writer's `use` is gone. */
+/** The refusal a start gets when its writer's `use` is gone (a run ended `access-ended`). */
 export const NO_LONGER_ALLOWED = 'no longer allowed to use this machine'
 
 const isRunning = (status: SessionStatusPersisted): boolean =>
@@ -137,12 +150,13 @@ const isRunning = (status: SessionStatusPersisted): boolean =>
  * Whether the observed state already is what `desired` asks, so there is
  * nothing to do. `stopped` is never satisfied by status alone: a stop also
  * frees the worktree, which a parked status cannot show, so the stop action
- * runs (and is idempotent on a parked session).
+ * runs (and is idempotent on a parked session). `running` is met by a live
+ * process only: `starting` is on its way, and a run command says how it ends.
  */
 export function satisfied(desired: SessionDesired, status: SessionStatusPersisted): boolean {
   switch (desired) {
     case 'running':
-      return isRunning(status)
+      return status === 'live'
     case 'hibernated':
       return !isRunning(status)
     case 'stopped':
@@ -216,6 +230,15 @@ export class SessionLifecycleController {
       return { kind: 'idle' }
     }
     const desired = lifecycle.desired
+    if (desired === 'running') return await this.passRunning(row, revision)
+    // A NEWER WISH WHILE A RUN IS OPEN (POD-7680 decision 9): ask for its cancel and act once it
+    // has ended; the run's end asks for the next pass. A live session's run has nothing left to
+    // do but report: the wish is acted on now.
+    const open = status === 'live' ? undefined : await this.ports.openRun(sessionId)
+    if (open) {
+      await this.ports.cancelRun(open.id)
+      return { kind: 'waiting', revision, why: 'cancelling' }
+    }
     if (satisfied(desired, status)) {
       await this.ports.acknowledge(sessionId, revision)
       return { kind: 'acknowledged', revision }
@@ -224,12 +247,6 @@ export class SessionLifecycleController {
       // Nothing is lost: the edit is durable and pending, and the machine's
       // reconnect reconciles it.
       return { kind: 'waiting', revision, why: 'offline' }
-    }
-    if (desired === 'running' && !(await this.ports.mayStart(row))) {
-      const outcome: LifecycleOutcome = { ok: false, reason: NO_LONGER_ALLOWED }
-      this.outcomes.set(sessionId, { revision, outcome })
-      await this.ports.acknowledge(sessionId, revision, NO_LONGER_ALLOWED)
-      return { kind: 'acknowledged', revision, outcome }
     }
     let outcome: LifecycleOutcome
     try {
@@ -241,7 +258,46 @@ export class SessionLifecycleController {
         revision,
         error,
       })
-      if (desired !== 'running') return { kind: 'waiting', revision, why: 'transient' }
+      return { kind: 'waiting', revision, why: 'transient' }
+    }
+    this.outcomes.set(sessionId, { revision, outcome })
+    await this.ports.acknowledge(
+      sessionId,
+      revision,
+      outcome.ok ? undefined : (outcome.reason ?? `could not make the session ${desired}`),
+    )
+    return { kind: 'acknowledged', revision, outcome }
+  }
+
+  /**
+   * `running` (POD-7680): live meets it; an open run is on its way; a run for this revision
+   * that ended is settled from the stored command; otherwise a run is asked for, whether the
+   * machine is online or not.
+   */
+  private async passRunning(row: LifecycleSnapshot, revision: number): Promise<ReconcileResult> {
+    const { sessionId } = row
+    if (satisfied('running', row.status)) {
+      await this.ports.acknowledge(sessionId, revision)
+      return { kind: 'acknowledged', revision }
+    }
+    if (await this.ports.openRun(sessionId)) {
+      return {
+        kind: 'waiting',
+        revision,
+        why: this.ports.connected(row.machineId) ? 'running' : 'offline',
+      }
+    }
+    const ended = await this.ports.endedRun(sessionId)
+    if (ended && ended.revision === revision) {
+      // Its end was not settled (the process that heard it died before the write).
+      await this.ports.settleRun(ended.id)
+      return { kind: 'acknowledged', revision }
+    }
+    let outcome: LifecycleOutcome
+    try {
+      outcome = await this.ports.run(row)
+    } catch (error) {
+      log.warn('session lifecycle run request failed', { sessionId, revision, error })
       outcome = {
         ok: false,
         reason:
@@ -249,10 +305,14 @@ export class SessionLifecycleController {
       }
     }
     this.outcomes.set(sessionId, { revision, outcome })
+    if (outcome.ok && outcome.requested === true) {
+      // Asked for: its `session.run` command waits for the machine, or runs there now.
+      return { kind: 'waiting', revision, why: outcome.offline === true ? 'offline' : 'running' }
+    }
     await this.ports.acknowledge(
       sessionId,
       revision,
-      outcome.ok ? undefined : (outcome.reason ?? `could not make the session ${desired}`),
+      outcome.ok ? undefined : (outcome.reason ?? 'could not make the session running'),
     )
     return { kind: 'acknowledged', revision, outcome }
   }
@@ -265,7 +325,7 @@ export class SessionLifecycleController {
     const { sessionId, lifecycle } = row
     switch (desired) {
       case 'running':
-        return await this.ports.resurrect(sessionId)
+        return await this.ports.run(row)
       case 'hibernated':
         return await this.ports.hibernate(sessionId)
       case 'stopped':

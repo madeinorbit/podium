@@ -201,6 +201,8 @@ export const DAEMON_FRAME_PORTS = {
   machineSettingsHeld: ['machineSettings'],
   // ---- machine commands (POD-7688): the daemon's mark and its command reports ----
   machineCommandsReceived: ['machineCommands'],
+  // The start material of a `session.run` command (POD-7680): a server call, by machine.
+  sessionStartMaterialRequest: ['machineCommands'],
   // ---- machine reports (POD-7725): every report a machine makes, and its handshake ----
   machineReportsState: ['machineReports'],
   machineReports: ['machineReports'],
@@ -292,6 +294,8 @@ export const MACHINE_SCOPE_CARRIER = {
   // A command is read and written only under the AUTHENTICATED machine: a mark or a report
   // never names its machine, so one machine cannot move another's commands.
   machineCommandsReceived: 'principal',
+  // Answered only for a command of the AUTHENTICATED machine (POD-7680).
+  sessionStartMaterialRequest: 'principal',
   // A machine report is filed under the AUTHENTICATED machine (POD-7725): a batch never names
   // its machine, and a session report is checked against it.
   machineReportsState: 'principal',

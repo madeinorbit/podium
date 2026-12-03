@@ -5,5 +5,5 @@ export * from './settings-frame-core'
 const noop = async () => {}
 export const useCommands = () => ({
   machines: { rename: noop, setUpdateChannel: noop },
-  sessions: { resume: noop, killSession: noop },
+  sessions: { resume: noop, killSession: noop, stop: noop, hibernate: noop },
 })

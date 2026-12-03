@@ -89,7 +89,13 @@ export interface CoreMemberConnection {
 export type CoreSessionRowOp =
   | {
       op: 'seed'
-      row: { sessionId: string; machineId: string; status: 'live' | 'starting' | 'exited' }
+      row: {
+        sessionId: string
+        machineId: string
+        status: 'live' | 'starting' | 'exited' | 'hibernated'
+        /** A parked agent's conversation (POD-7680). */
+        resume?: { kind: string; value: string }
+      }
     }
   | { op: 'read'; sessionId: string }
 
@@ -112,6 +118,12 @@ export type CoreSessionOp =
   | { op: 'setHibernation'; patch: Record<string, unknown> }
   /** Hibernate the session through this Core (POD-7756): its answer, and its park commands. */
   | { op: 'hibernate'; sessionId: string }
+  /** One pass of the session's lifecycle controller in this process (POD-7680). */
+  | { op: 'reconcile'; sessionId: string }
+  /** The session's newest `session.run` command as the Core's database holds it, or null. */
+  | { op: 'newestRun'; sessionId: string }
+  /** The session's message ledger rows and queued rows, for a test's diagnostics. */
+  | { op: 'messages'; sessionId: string }
 
 export type CoreTestCommand =
   | { type: 'setWakeUpsDropped'; id: number; dropped: boolean }

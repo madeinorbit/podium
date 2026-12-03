@@ -61,10 +61,11 @@ import { captureLogs } from './test-support/capture-logs'
 import { attachTestClient } from './test-support/client-transport'
 import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
 import { assignHostMachine, attachHostDaemon } from './test-support/host-daemon'
-import { reportToServer } from './test-support/machine-reports'
+import { reportToServer, TEST_DAEMON_DATABASE_ID } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import { openParkCommands } from './test-support/park-commands'
 import { seedRows } from './test-support/seed-rows'
+import { runEnded, runningSessionRuns, runStarted } from './test-support/session-run'
 
 // POD-518: every mkdtemp in this file is tracked and removed when the file's
 // tests finish, so a suite run leaves nothing behind in tmp.
@@ -1143,6 +1144,7 @@ describe('SessionRegistry', () => {
       conversationId: 'c9',
     })
     expect(second.sessionId).toBe(first.sessionId)
+    await runStarted(reg, second.sessionId)
     expect(await reg.modules.sessions.listSessions(undefined, 'rpc')).toHaveLength(1)
     // Reusing a parked row resurrects it (respawn under the same id).
     expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
@@ -4863,9 +4865,10 @@ describe('hibernation', () => {
     await reg.modules.sessions.hibernateSession({ sessionId })
     daemon.length = 0
 
-    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toEqual({
+    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
       ok: true,
     })
+    await runStarted(reg, sessionId)
     expect(daemon).toContainEqual(
       expect.objectContaining({
         type: 'spawn',
@@ -4892,9 +4895,10 @@ describe('hibernation', () => {
     await reg.modules.sessions.hibernateSession({ sessionId })
     daemon.length = 0
 
-    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toEqual({
+    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
       ok: true,
     })
+    await runStarted(reg, sessionId)
     const spawn = daemon.find((m) => m.type === 'spawn')
     expect(spawn && 'binding' in spawn ? spawn.binding : undefined).toMatchObject({
       relaunch: true,
@@ -4917,9 +4921,10 @@ describe('hibernation', () => {
     expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('exited')
     daemon.length = 0
 
-    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toEqual({
+    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
       ok: true,
     })
+    await runStarted(reg, sessionId)
     expect(daemon).toContainEqual(
       expect.objectContaining({
         type: 'spawn',
@@ -5201,13 +5206,15 @@ describe('hibernation', () => {
     })
     expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('exited')
     expect(await reg.sessionStore.sync.listQueuedMessages(sessionId)).toHaveLength(1)
+    await runEnded(reg, sessionId)
 
     daemon.length = 0
     await expect(
       reg.modules.issueSessionLifecycle.resurrectSession({ sessionId }),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       ok: true,
     })
+    await runStarted(reg, sessionId)
     const retrySpawn = daemon.find(
       (message): message is Extract<ControlMessage, { type: 'spawn' }> =>
         message.type === 'spawn' && message.sessionId === sessionId,
@@ -5446,13 +5453,15 @@ describe('hibernation', () => {
       message: 'legacy replacement failed before bind',
     })
     expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('exited')
+    await runEnded(reg, sessionId)
 
     daemon.length = 0
     await expect(
       reg.modules.issueSessionLifecycle.resurrectSession({ sessionId }),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       ok: true,
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'agentExit',
       sessionId,
@@ -5547,9 +5556,10 @@ describe('hibernation', () => {
     expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('exited')
     daemon.length = 0
 
-    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toEqual({
+    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
       ok: true,
     })
+    await runStarted(reg, sessionId)
     const spawn = daemon.find((m) => m.type === 'spawn')
     expect(spawn).toMatchObject({ sessionId, agentKind: 'shell', cwd: '/w' })
     expect(spawn && 'resume' in spawn ? spawn.resume : undefined).toBeUndefined()
@@ -5598,9 +5608,10 @@ describe('hibernation', () => {
       neverBound: true,
     })
 
-    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toEqual({
+    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
       ok: true,
     })
+    await runStarted(reg, sessionId)
     const spawn = daemon.find((m) => m.type === 'spawn')
     expect(spawn).toMatchObject({ sessionId, agentKind: 'codex', cwd: '/w' })
     expect(spawn && 'resume' in spawn ? spawn.resume : undefined).toBeUndefined()
@@ -5649,6 +5660,7 @@ describe('hibernation', () => {
       ok: false,
       reason: 'no resume ref',
     })
+    await runStarted(reg, sessionId)
     expect(daemon.find((m) => m.type === 'spawn')).toBeUndefined()
   })
 
@@ -5664,7 +5676,17 @@ describe('hibernation', () => {
     const frames: ControlMessage[] = []
     const machineId = (await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.machineId
     if (!machineId) throw new Error('the rebooted registry loaded no placed session')
-    await reg.gateway.attachDaemon(machineId, (m) => frames.push(m))
+    await reg.gateway.attachDaemon(
+      machineId,
+      runningSessionRuns(reg, machineId, (m) => frames.push(m)),
+      [CAP_SESSION_ACCESS, CAP_MACHINE_COMMANDS_V1],
+    )
+    await reg.gateway.routeDaemonFrame(machineId, {
+      type: 'machineCommandsReceived',
+      databaseId: TEST_DAEMON_DATABASE_ID,
+      epoch: 0,
+      mark: 0,
+    })
     frames.length = 0 // reattach probes are not what these tests are reading
     return { reg, frames }
   }
@@ -5718,9 +5740,12 @@ describe('hibernation', () => {
     expect((await rebooted.modules.sessions.listSessions(undefined, 'rpc'))[0]?.neverBound).toBe(
       true,
     )
-    expect(await rebooted.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toEqual({
+    expect(
+      await rebooted.modules.issueSessionLifecycle.resurrectSession({ sessionId }),
+    ).toMatchObject({
       ok: true,
     })
+    await runStarted(rebooted, sessionId)
     expect(frames.find((m) => m.type === 'spawn')).toMatchObject({ agentKind: 'codex' })
   })
 
@@ -5730,9 +5755,10 @@ describe('hibernation', () => {
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const sessionId = await liveSession(reg, daemon)
     const daemonFrames = daemon.length
-    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toEqual({
+    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
       ok: true,
     })
+    await runStarted(reg, sessionId)
     expect(daemon).toHaveLength(daemonFrames)
   })
 

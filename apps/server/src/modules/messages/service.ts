@@ -3487,9 +3487,9 @@ export class MessageDeliveryService {
    * same `if (machineId)` shape spawnAgent's M5 check already uses. A principal
    * that cannot be re-resolved is a denial (the port returns non-allowed).
    *
-   * Unauthorized and unreachable collapse HERE to one reason
-   * ({@link WAKE_PLACEMENT_DENIED_REASON}). That is the mail contracts' D20.2
-   * half; spawnAgent's distinguishable refusals live only on its handler path.
+   * Only unauthorized refuses, with one reason ({@link WAKE_PLACEMENT_DENIED_REASON}): the
+   * mail contracts' D20.2 half; spawnAgent's distinguishable refusals live only on its handler
+   * path. An unreachable machine no longer refuses: the wake waits for it (POD-7680).
    *
    * ABSENT vs DELIBERATELY-ABSENT: the decision site cannot tell them apart —
    * both are `if (!port) return null`. Multi-user construction therefore asserts
@@ -3505,7 +3505,9 @@ export class MessageDeliveryService {
     const port = this.deps.placementAtWake
     if (!port) return null
     const decision = await port(message, machineId)
-    if (decision === 'allowed') return null
+    // AN OFFLINE MACHINE IS NO REFUSAL (POD-7680): the wake is saved as a `session.run`
+    // command, which waits for the machine to connect, and the row waits with it.
+    if (decision === 'allowed' || decision === 'unreachable') return null
     return await this.deadLetter(writer, message, WAKE_PLACEMENT_DENIED_REASON, {
       notifySender,
       failure: notAllowed(WAKE_PLACEMENT_DENIED_REASON),

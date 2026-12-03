@@ -4,7 +4,9 @@
  * `mismatch`, `attention`, `refused`, `refused-pane`, `refused-elsewhere`,
  * `before` (the bar a refused start used to get), `login-bar` (three sessions on
  * a machine whose Claude Code login is out: only the one on its own login gets
- * the "isn't logged in" bar, POD-7062). `?theme=light` for light.
+ * the "isn't logged in" bar, POD-7062), `waiting-machine` and `resume-timeout` (a resume's
+ * bar while its machine is offline, and after 90 s with it online: POD-7680). `?theme=light`
+ * for light.
  */
 import { sessionValues } from '@podium/client-core/session-values'
 import { sessionCredentialChoices } from '@podium/client-graph/session-credential-facts'
@@ -26,7 +28,7 @@ import {
 } from '@/features/credentials/session/SessionCredentialChip'
 import { SessionCredentialNoticeView } from '@/features/credentials/session/SessionCredentialNotice'
 import { switchOutcome } from '@/features/credentials/session/switch-outcome'
-import { ExitedBanner } from '@/features/terminal/SessionLifecyclePanes'
+import { ExitedBanner, LifecycleTransitionBar } from '@/features/terminal/SessionLifecyclePanes'
 import { SessionLoginBar } from '@/features/terminal/SessionLoginBar'
 import '@/index.css'
 import '@/styles.css'
@@ -319,6 +321,29 @@ function Scene() {
             spawnFailure="This credential needs attention before it can be used. Renew it or pick another."
             isShell={false}
             resumable={false}
+          />
+          <Transcript />
+        </>
+      )
+    // A resume saved while its machine is offline (POD-7680): no time-out note; and the note
+    // a resume with the machine online still gets after 90 s.
+    case 'waiting-machine':
+    case 'resume-timeout':
+      return (
+        <>
+          <LifecycleTransitionBar
+            session={{
+              sessionId: asSessionId('00000000-0000-4000-8000-000000000001'),
+              desired: 'running',
+              revision: 3,
+              observedRevision: 2,
+              lifecycleFailure: undefined,
+            }}
+            transition={
+              scene === 'waiting-machine'
+                ? { kind: 'waiting-for-machine' }
+                : { kind: 'resume-timeout', retryable: true }
+            }
           />
           <Transcript />
         </>

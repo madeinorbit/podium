@@ -294,6 +294,8 @@ const DISPATCH: Dispatcher = {
   // ---- machine commands (POD-7688): filed under the AUTHENTICATED machine ----
   machineCommandsReceived: (ports, principal, msg) =>
     ports.machineCommands.onCommandsReceived(principal.machine, msg),
+  sessionStartMaterialRequest: (ports, principal, msg) =>
+    ports.machineCommands.onStartMaterialRequest(principal.machine, msg),
 
   // ---- machine reports (POD-7725): filed under the AUTHENTICATED machine ----
   machineReportsState: (ports, principal, msg) =>

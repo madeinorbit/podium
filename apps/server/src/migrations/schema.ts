@@ -4321,6 +4321,14 @@ export const machineCommands = sqliteTable(
     // The sweep: waiting commands by `start_by`, ended commands by age.
     index('idx_machine_commands_state_start_by').on(table.workspaceId, table.state, table.startBy),
     index('idx_machine_commands_state_ended').on(table.workspaceId, table.state, table.endedAt),
+    // One partition's commands of one kind, newest first: a session's open `session.run`
+    // command and its newest one (POD-7680).
+    index('idx_machine_commands_partition_kind').on(
+      table.workspaceId,
+      table.partitionKey,
+      table.kind,
+      table.createdAt,
+    ),
   ],
 )
 

@@ -27,6 +27,7 @@ import { SessionRegistry } from '../../relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { messageTestWriter, messageTestWriters } from '../../test-support/message-writer'
 import { openTestStore } from '../../test-support/open-test-store'
+import { runStarted } from '../../test-support/session-run'
 
 const registries: SessionRegistry[] = []
 
@@ -197,6 +198,7 @@ describe('POD-5284: stopping an unresumable session settles its dispatched mail'
     // The daemon settles a recovery without retyping (possible-write rule,
     // harness delivery-queue.ts), so this is where `dispatched` ends.
     const resurrected = await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
+    await runStarted(reg, sessionId)
     expect(resurrected.ok).toBe(true)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'bind',

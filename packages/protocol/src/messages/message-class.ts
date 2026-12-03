@@ -330,6 +330,9 @@ export const CONTROL_PLANE_CLASS = {
   // useless once nobody waits for it, and asking again is free: control · command, like
   // repoOpRequest.
   gitStateProbeRequest: 'control.command',
+  // THE START MATERIAL OF A RUN (POD-7680). The answer to a server call the daemon made, settled
+  // by request id; never saved, asked again after a reconnect: control · command.
+  sessionStartMaterial: 'control.command',
 } as const satisfies Record<ControlMessage['type'], PlaneClass>
 
 /**
@@ -499,6 +502,9 @@ export const DAEMON_PLANE_CLASS = {
   machineReports: 'control.entity',
   // The answer to gitStateProbeRequest (POD-7677), settled by request id like repoOpResult.
   gitStateProbeResult: 'control.command',
+  // A SERVER CALL of a `session.run` command (POD-7680): the daemon asks for the start material
+  // and waits; neither side saves it: control · command, like agentRelayRequest.
+  sessionStartMaterialRequest: 'control.command',
 } as const satisfies Record<DaemonMessage['type'], PlaneClass>
 
 // ---- Derived legacy vocabulary (ADR 7 D1 bridge; one migration window) ------

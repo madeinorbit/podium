@@ -961,6 +961,12 @@ export const machineCommands = pgTable(
     ),
     index('idx_machine_commands_state_start_by').on(table.workspaceId, table.state, table.startBy),
     index('idx_machine_commands_state_ended').on(table.workspaceId, table.state, table.endedAt),
+    index('idx_machine_commands_partition_kind').on(
+      table.workspaceId,
+      table.partitionKey,
+      table.kind,
+      table.createdAt,
+    ),
   ],
 )
 

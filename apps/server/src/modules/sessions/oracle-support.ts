@@ -59,6 +59,7 @@ import { OPERATOR } from '../../test-support/capabilities'
 import { confirmingRetirement } from '../../test-support/host-daemon'
 import { TEST_MACHINE_ID } from '../../test-support/machine-id'
 import { openTestStore } from '../../test-support/open-test-store'
+import { runningSessionRuns } from '../../test-support/session-run'
 import type { PortableStateFence } from '../server-transfer/portable-fence'
 import { SuperagentService } from '../superagent'
 
@@ -217,6 +218,12 @@ export async function makeOracle(
      * handed to it until the test states one (`stateMachineCommandMark`).
      */
     machineCommandMark?: false
+    /**
+     * The daemon runs every `session.run` command it is handed (POD-7680): its process start
+     * reaches the recorded frames as `spawn`. `false`: the test plays each run itself
+     * (`test-support/session-run.ts`).
+     */
+    runSessionRuns?: false
     /** {@link SessionRegistryOptions.sessionInterruptGraceMs}. */
     sessionInterruptGraceMs?: number
   } = {},
@@ -276,7 +283,7 @@ export async function makeOracle(
   // before the attach, and the daemon takes a session's credential
   // (`CAP_SESSION_ACCESS`). Without both, a launch on a member's own
   // credential is refused as if the machine were offline.
-  const peer = confirmingRetirement(reg, machineId, (msg) => {
+  const record = (msg: ControlMessage): void => {
     daemon.push(msg)
     for (const waiter of relayWaiters) waiter(msg)
     // Answer the one RPC a session write makes of its daemon: `stop` inspects the
@@ -291,7 +298,12 @@ export async function makeOracle(
         output: '',
       })
     }
-  })
+  }
+  const peer = confirmingRetirement(
+    reg,
+    machineId,
+    opts.runSessionRuns === false ? record : runningSessionRuns(reg, machineId, record),
+  )
   reg.daemonLinks.connected(machineId, IN_PROCESS_DAEMON_LINK, peer)
   await reg.gateway.attachDaemon(machineId, peer, [CAP_SESSION_ACCESS, CAP_MACHINE_COMMANDS_V1])
   // It runs machine commands (POD-7688): it states its mark, so the server hands them over.

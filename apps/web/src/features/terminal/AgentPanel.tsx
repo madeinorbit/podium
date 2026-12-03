@@ -33,7 +33,7 @@ import { attentionGroup } from '@podium/client-core/focus'
 import { formatClock, panelLabel, resumeCommand } from '@podium/client-core/values'
 import { assignConcertmaster } from '@podium/client-graph/concertmaster'
 import type { SessionId } from '@podium/model/browser'
-import { isSnoozed } from '@podium/model/browser'
+import { isMachineOfflineForLiveTerminal, isSnoozed } from '@podium/model/browser'
 import type { SyncSubmitTransport } from '@podium/protocol'
 import { SWITCH_TRACE_MARKS } from '@podium/protocol'
 import { keySequence, type SpecialKey } from '@podium/terminal-client/keys'
@@ -153,7 +153,13 @@ export const AgentPanel = observer(function AgentPanel({
     navigateToSession: useUi().navigateToSession,
   }
   const session = usePaneSession(sessionId)
-  const { transition, waking } = useSessionTransition(session)
+  const machines = usePaneMachines()
+  // A resume for a machine that is not connected waits for it (POD-7680); unknown reads online.
+  const sessionMachine = machines.find((machine) => machine.id === session?.machineId)
+  const { transition, waking } = useSessionTransition(
+    session,
+    sessionMachine ? !isMachineOfflineForLiveTerminal(sessionMachine) : undefined,
+  )
   const resumeTimedOut = transition?.kind === 'resume-timeout'
   const resumeFailed =
     resumeTimedOut || (transition?.kind === 'refused' && transition.desired === 'running')
@@ -161,7 +167,6 @@ export const AgentPanel = observer(function AgentPanel({
   const reconnecting = usePaneReconnecting(sessionId)
   // A session its issue's closing stopped ends with that outcome (POD-2151).
   const outcome = usePaneIssueOutcome(sessionId)
-  const machines = usePaneMachines()
   const selectedIssueId = usePaneSelectedIssueId()
   const [loginTerminalBusy, setLoginTerminalBusy] = useState(false)
   const [loginTerminalError, setLoginTerminalError] = useState<string | null>(null)

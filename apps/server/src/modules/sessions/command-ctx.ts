@@ -244,6 +244,11 @@ function refusedEdit(refusal: SyncSubmitRefusal): LifecycleOutcome & { reason: s
  */
 function answerWithoutAction(desired: SessionDesired, pass: ReconcileResult): LifecycleOutcome {
   if (pass.kind === 'waiting') {
+    // A start was asked for (POD-7680): one `session.run` command, whose end the record shows.
+    if (pass.why === 'running') return { ok: true, requested: true }
+    if (pass.why === 'cancelling') {
+      return { ok: true, pending: true, reason: 'its start is being cancelled first' }
+    }
     return pass.why === 'offline'
       ? {
           ok: true,

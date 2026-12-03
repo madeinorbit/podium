@@ -282,6 +282,17 @@ describe('the held list, cases a to g of one pass', () => {
     expect(f.ended).toEqual([])
   })
 
+  it('leaves a starting row alone while its session.run command is open (POD-7680)', async () => {
+    const waking = session('waking', 'starting')
+    const stuck = session('stuck', 'starting')
+    const f = fixture([waking, stuck])
+    f.ports.runOpen = async (id) => id === waking.sessionId
+    await f.reconciler.onSessionsHeld(principal, list([]))
+    // The run's end decides the row it serves; a starting row with no run is lost as before.
+    expect(f.ended).toEqual([[stuck.sessionId, LOST_REASON]])
+    expect(waking.status).toBe('starting')
+  })
+
   // The one reattach this pass sends beyond S6: a survivor the daemon does not hold (an upgrade,
   // or a lost record). A row whose label the daemon does not name (its probe said dead) is lost.
   it('orders a reattach, not an end, for a running row whose label lives but is not held', async () => {

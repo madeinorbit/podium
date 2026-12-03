@@ -93,6 +93,7 @@ import { ReceiptSender } from './receipt-send'
 import { SessionRecords } from './records'
 import { SessionRepository } from './repository'
 import { SessionResidency } from './residency'
+import { SESSION_RUN_KIND, sessionPartition } from './run-command'
 import { RuntimeEventGate } from './runtime-event-gate'
 import type { RuntimeDurableQueuePort } from './runtime-gateway'
 import { SessionRuntimeGateway } from './runtime-gateway'
@@ -178,6 +179,11 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   const machineReconciler = new SessionMachineReconciler({
     sessions: () => bag.sessions.values(),
     queuedMessageCounts: (sessionIds) => store.sync.queuedMessageCounts(sessionIds),
+    runOpen: async (sessionId) =>
+      (await store.machineCommands.openOfKindInPartition(
+        sessionPartition(sessionId),
+        SESSION_RUN_KIND,
+      )) !== undefined,
     drainInbox: (sessionId) => bag.inbox.drain(sessionId),
     triggerLakeSweep: (machineId) => bag.deps.memory.triggerLakeSweep(machineId),
     resetPriorities: () => bag.state.resetPriorities(),
@@ -452,8 +458,9 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     holdsWork: (sessionId) =>
       bag.state.holdsWork(sessionId) ||
       bag.repository.replayingTranscript(sessionId) ||
-      bag.inbox?.holdsWork(sessionId) === true ||
-      bag.sessionRevival?.resurrecting(sessionId) === true,
+      // A run in flight keeps nothing in memory (POD-7680): its command row is the state, and
+      // the hand-over and the settle load the session again.
+      bag.inbox?.holdsWork(sessionId) === true,
     evict: (session) => bag.repository.evictResident(session),
     evictParked: deps.residency?.evictParked !== false,
     ...(deps.residency?.sweepIntervalMs !== undefined

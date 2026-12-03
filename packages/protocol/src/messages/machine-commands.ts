@@ -37,8 +37,14 @@ export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
  * Every kind of machine command, a fixed list; new kinds are appended. `test.probe` is the one
  * kind the tests register on both sides; `session.interrupt` stops an agent's turn (POD-7675);
  * `session.park` ends a session's process for a park the server stored (POD-7756).
+ * `session.run` makes a parked session run again (POD-7680, `session-run.ts`).
  */
-export const MACHINE_COMMAND_KINDS = ['test.probe', 'session.interrupt', 'session.park'] as const
+export const MACHINE_COMMAND_KINDS = [
+  'test.probe',
+  'session.interrupt',
+  'session.park',
+  'session.run',
+] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
 /**

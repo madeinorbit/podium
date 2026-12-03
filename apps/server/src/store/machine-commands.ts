@@ -13,7 +13,7 @@
  */
 
 import type { MachineId, UserId } from '@podium/model'
-import { and, asc, count, eq, gt, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm'
 import type { machineCommandHeads, machineCommands } from '../migrations/schema'
 import type { StoreTables, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
 import { inWorkspace, param, prepared, WORKSPACE } from './executor/sync-drizzle'
@@ -483,6 +483,35 @@ const cancelsOfMachine = prepared((db, t) =>
     .prepare(),
 )
 
+/** One partition's commands of one kind (POD-7680: a session's `session.run` commands). */
+const partitionKindIs = (t: StoreTables) =>
+  and(
+    eq(mc(t).partitionKey, param(mc(t).partitionKey, 'partition')),
+    eq(mc(t).kind, param(mc(t).kind, 'kind')),
+  )
+
+/** The newest command of a kind in a partition, whatever its state. */
+const newestOfKindInPartition = prepared((db, t) =>
+  db
+    .select()
+    .from(mc(t))
+    .where(inWorkspace(mc(t), partitionKindIs(t)))
+    .orderBy(desc(mc(t).createdAt))
+    .limit(1)
+    .prepare(),
+)
+
+/** The newest command of a kind in a partition that has not ended. */
+const openOfKindInPartition = prepared((db, t) =>
+  db
+    .select()
+    .from(mc(t))
+    .where(inWorkspace(mc(t), partitionKindIs(t), open(t)))
+    .orderBy(desc(mc(t).createdAt))
+    .limit(1)
+    .prepare(),
+)
+
 export class MachineCommandsRepository {
   private readonly scope: WorkspaceDb
 
@@ -649,5 +678,23 @@ export class MachineCommandsRepository {
 
   async cancelsOfMachine(machineId: MachineId): Promise<string[]> {
     return (await cancelsOfMachine(this.db).all({ machineId })).map((row) => row.id)
+  }
+
+  /** The newest command of `kind` in `partition` that has not ended (POD-7680). */
+  async openOfKindInPartition(
+    partition: string,
+    kind: string,
+  ): Promise<MachineCommandRow | undefined> {
+    const [row] = await openOfKindInPartition(this.db).all({ partition, kind })
+    return row ? toRow(row) : undefined
+  }
+
+  /** The newest command of `kind` in `partition`, whatever its state (POD-7680). */
+  async newestOfKindInPartition(
+    partition: string,
+    kind: string,
+  ): Promise<MachineCommandRow | undefined> {
+    const [row] = await newestOfKindInPartition(this.db).all({ partition, kind })
+    return row ? toRow(row) : undefined
   }
 }

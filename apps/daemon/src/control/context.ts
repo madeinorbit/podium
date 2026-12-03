@@ -214,6 +214,8 @@ export interface DaemonContext {
   openParks?: import('../runtime/session-park-command').OpenSessionParks
   /** The keeper of each session's terminal activity (POD-7679): input, output, active, busy. */
   activity?: import('../session-activity').SessionActivityKeeper
+  /** A `session.run` command's server call for its secret and instructions (POD-7680). */
+  sessionStartMaterial?: import('../runtime/session-start-material').SessionStartMaterialClient
 
   /** Starts the promoted server and returns only after the expected state is serving. */
   promoteMachineAssignment?: (input: {

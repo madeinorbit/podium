@@ -120,6 +120,8 @@ export type IssueGitWorkflowCapability = Pick<
   | 'listReclaimableWorktrees'
   | 'releaseReclaimableWorktrees'
   | 'ensureWorktree'
+  | 'resumeWorktreePlan'
+  | 'settleResumeWorktree'
   | 'cleanup'
   | 'integrate'
   | 'addSession'

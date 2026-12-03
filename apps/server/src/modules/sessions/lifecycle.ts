@@ -39,7 +39,6 @@ import type {
   LiveServerMessage,
   MachinePrincipal,
   PendingInteraction,
-  SessionBindingAdoptLaunchInstruction,
 } from '@podium/protocol'
 import type {
   ControlMessage,
@@ -1060,17 +1059,16 @@ export class SessionLifecycle {
     })
   /** Wake a hibernated/exited session under the same id. */
   async resurrectSession(
-    input: {
-      sessionId: SessionId
-      adoptedBinding?: SessionBindingAdoptLaunchInstruction
-      model?: string
-      effort?: string
-      forceUnknownModel?: boolean
-    },
+    input: Parameters<SessionRevival['resurrectSession']>[0],
     issues: SessionIssueWorkflowPort,
   ): ReturnType<SessionRevival['resurrectSession']> {
-    // SessionRevival holds the session for the wake (every wake path goes there).
+    // SessionRevival holds the session for the request (every wake path goes there).
     return await this.sessionRevival.resurrectSession(input, issues)
+  }
+
+  /** The one way a parked session runs again: the `session.run` command (POD-7680). */
+  get sessionRun(): SessionRevival['run'] {
+    return this.sessionRevival.run
   }
 
   prepareIssueSessionDelete(

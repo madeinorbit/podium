@@ -206,6 +206,32 @@ process.on('message', (command: CoreTestCommand) => {
           : []
         return { answer, parks }
       }
+      if (command.op === 'messages') {
+        const sessionId = command.sessionId as SessionId
+        return {
+          resident: server.registry.modules.sessions.sessionById
+            ? ((await server.registry.modules.sessions.sessionById(sessionId))?.status ?? null)
+            : null,
+          ledger: (await store.messages.listLedger({ sessionId, limit: 20 })).map((row) => {
+            const { body: _body, ...rest } = row as unknown as Record<string, unknown>
+            return rest
+          }),
+          queued: (await store.sync.listQueuedMessages(sessionId)).length,
+        }
+      }
+      if (command.op === 'newestRun') {
+        return (
+          (await store.machineCommands.newestOfKindInPartition(
+            `session:${command.sessionId}`,
+            'session.run',
+          )) ?? null
+        )
+      }
+      if (command.op === 'reconcile') {
+        return await server.registry.modules.sessionLifecycleController.reconcile(
+          command.sessionId as SessionId,
+        )
+      }
       const sessionId = command.sessionId as SessionId
       const session = await server.registry.modules.sessions.sessionById(sessionId)
       const lease = await store.observationCheckpoints.get(sessionId)
@@ -287,8 +313,8 @@ process.on('message', (command: CoreTestCommand) => {
       name: null,
       originKind: 'spawn',
       conversationId: null,
-      resumeKind: null,
-      resumeValue: null,
+      resumeKind: command.row.resume?.kind ?? null,
+      resumeValue: command.row.resume?.value ?? null,
       status,
       exitCode: null,
       durableLabel: `podium-${sessionId}`,

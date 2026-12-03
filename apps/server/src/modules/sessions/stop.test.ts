@@ -5,7 +5,7 @@ import { clientSessionViews } from '../../test-support/session-views'
  */
 
 import { asIssueId, asMachineId, asSessionId, asUserId, firstAdminMemberId } from '@podium/model'
-import type { ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
+import type { ControlMessage, RuntimeEvent, SessionRunCommandBody } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { systemPrincipal, userCommandPrincipal } from '../../command-principal'
 import { SessionRegistry } from '../../relay'
@@ -17,6 +17,8 @@ import { openTestStore } from '../../test-support/open-test-store'
 import { openParkCommands } from '../../test-support/park-commands'
 import { countStatements } from '../../test-support/statement-count'
 import { cancelMachineCommand } from '../machine-commands'
+import { completeRun, nextRunCommand, runCommandsSent } from '../../test-support/session-run'
+import { waitFor } from './oracle-support'
 
 const registries: SessionRegistry[] = []
 
@@ -54,6 +56,7 @@ const gitWorktreeList = (entries: Array<{ path: string; branch?: string }>): str
 async function makeRegistry(
   statusOutput = '## issue/x\n',
   now?: () => number,
+  opts: { runSessionRuns?: false } = {},
 ): Promise<{
   reg: SessionRegistry
   daemon: ControlMessage[]
@@ -72,7 +75,7 @@ async function makeRegistry(
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default', now })
   registries.push(reg)
   const daemon: ControlMessage[] = []
-  await attachHostDaemon(reg, (m) => daemon.push(m))
+  await attachHostDaemon(reg, (m) => daemon.push(m), opts)
   // Every issue in this file lives at `/r`, and recreating a freed worktree
   // goes through `requireMachineForRepo` — an issue's machine must actually
   // host the repo. The fixture states that once rather than each test carrying
@@ -984,8 +987,15 @@ describe('stopSession', () => {
     expect(audit?.onBehalfOf).toBe(alice)
   })
 
-  it('resurrect recreates a freed worktree from the preserved branch', async () => {
-    const { reg, daemon } = await makeRegistry()
+  // A resume's work folder is made by the daemon (POD-7680): the server puts the plan in the
+  // `session.run` command at the hand-over, sends no Git, and writes what the daemon reports.
+  const runOf = (daemon: ControlMessage[], sessionId: string) =>
+    runCommandsSent(daemon, sessionId).at(-1)?.body as SessionRunCommandBody | undefined
+  const started = (daemon: ControlMessage[]) =>
+    waitFor(() => daemon.some((m) => m.type === 'spawn'), 'the daemon to start the session')
+
+  it('resurrect plans a freed worktree from the preserved branch, and the daemon starts in it', async () => {
+    const { reg, daemon, repoOps } = await makeRegistry()
     const issue = await reg.modules.issues.crud.create(
       reg.modules.issues.reports.store.serverWriter,
       {
@@ -1009,24 +1019,32 @@ describe('stopSession', () => {
     expect((await reg.modules.issues.reports.getMeta(issue.id))?.worktreePath).toBeNull()
 
     daemon.length = 0
+    repoOps.length = 0
     const woke = await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
-    expect(woke.ok).toBe(true)
-    expect((await reg.modules.issues.reports.getMeta(issue.id))?.worktreePath).toBe(wt)
-    expect((await reg.modules.issues.reports.getMeta(issue.id))?.branch).toBe('issue/5-resume')
-    const spawn = daemon.find((m) => m.type === 'spawn')
-    expect(spawn).toMatchObject({
+    expect(woke).toMatchObject({ ok: true, requested: true })
+    await started(daemon)
+    expect(runOf(daemon, sessionId)?.setup?.workFolder).toMatchObject({
+      repoPath: '/r',
+      path: wt,
+      branch: 'issue/5-resume',
+    })
+    expect(repoOps).toEqual([])
+    expect(daemon.find((m) => m.type === 'spawn')).toMatchObject({
       type: 'spawn',
       sessionId,
       cwd: wt,
       resume: { kind: 'claude-session', value: 'native-1' },
     })
+    await bindLive(reg, sessionId, wt)
+    await waitFor(
+      async () => (await reg.modules.issues.reports.getMeta(issue.id))?.worktreePath === wt,
+      'the run to write the folder',
+    )
+    expect((await reg.modules.issues.reports.getMeta(issue.id))?.branch).toBe('issue/5-resume')
   })
 
-  it.each([
-    [true, 'refs/heads/dev'],
-    [false, 'HEAD'],
-  ])('resurrects the same conversation on a fallback branch (parent available: %s)', async (parentAvailable, startPoint) => {
-    const { reg, daemon, repoOps, setRepoOp } = await makeRegistry()
+  it('writes the fallback branch the daemon resumed on, with the resume comment', async () => {
+    const { reg, daemon } = await makeRegistry(undefined, undefined, { runSessionRuns: false })
     const writer = reg.modules.issues.reports.store.serverWriter
     const issue = await reg.modules.issues.crud.create(writer, {
       repoPath: '/r',
@@ -1049,36 +1067,40 @@ describe('stopSession', () => {
     })
     await bindLive(reg, sessionId, originalPath)
     expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
-    setRepoOp(async (op, cwd, args) => {
-      if (op === 'status' && cwd === originalPath) {
-        return { ok: false, output: `fatal: cannot change to '${cwd}': No such file or directory` }
-      }
-      if (op === 'worktreeAddExisting') {
-        return { ok: false, output: `fatal: invalid reference: ${args?.branch}` }
-      }
-      if (op === 'worktreeAdd' && args?.startPoint === 'refs/heads/dev' && !parentAvailable) {
-        return { ok: false, output: 'fatal: invalid reference: refs/heads/dev' }
-      }
-      return { ok: true, output: '' }
-    })
 
     daemon.length = 0
-    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toEqual({
+    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
       ok: true,
+      requested: true,
     })
-    expect(repoOps.filter((op) => op.op === 'worktreeAdd').at(-1)).toMatchObject({
-      cwd: '/r',
-      args: { path: fallbackPath, branch: fallbackBranch, startPoint },
+    const command = await nextRunCommand(daemon, sessionId)
+    expect((command.body as SessionRunCommandBody).setup?.workFolder?.fallback).toEqual({
+      branch: fallbackBranch,
+      path: fallbackPath,
+      startPoints: ['refs/heads/dev', 'HEAD'],
     })
+    const run = await completeRun(reg, reg.sessionStore.hostMachine!.id, daemon, command, {
+      workFolder: {
+        path: fallbackPath,
+        branch: fallbackBranch,
+        created: true,
+        requestedBranch: originalBranch,
+        fallbackReason: `Branch '${originalBranch}' was unavailable`,
+      },
+    })
+    expect(run.start).toMatchObject({
+      sessionId,
+      cwd: fallbackPath,
+      resume: { kind: 'claude-session', value: 'native-1' },
+    })
+    await waitFor(
+      async () => (await reg.modules.issues.reports.get(issue.id))?.branch === fallbackBranch,
+      'the run to write the fallback branch',
+    )
     expect(await reg.modules.issues.reports.get(issue.id)).toMatchObject({
       branch: fallbackBranch,
       worktreePath: fallbackPath,
       parentBranch: 'dev',
-    })
-    expect(daemon.find((message) => message.type === 'spawn')).toMatchObject({
-      sessionId,
-      cwd: fallbackPath,
-      resume: { kind: 'claude-session', value: 'native-1' },
     })
     const note = (await reg.sessionStore.issues.listIssueComments(issue.id)).find(
       (comment) => comment.author === 'system:resume',
@@ -1087,7 +1109,7 @@ describe('stopSession', () => {
   })
 
   it('resurrects an issue session that never owned a dedicated worktree', async () => {
-    const { reg, daemon, repoOps } = await makeRegistry()
+    const { reg, daemon } = await makeRegistry()
     const issue = await reg.modules.issues.crud.create(
       reg.modules.issues.reports.store.serverWriter,
       {
@@ -1110,8 +1132,9 @@ describe('stopSession', () => {
 
     daemon.length = 0
     const woke = await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
-    expect(woke).toEqual({ ok: true })
-    expect(repoOps.some((call) => call.op === 'worktreeAddExisting')).toBe(false)
+    expect(woke).toMatchObject({ ok: true, requested: true })
+    await started(daemon)
+    expect(runOf(daemon, sessionId)?.setup?.workFolder).toBeUndefined()
     expect(daemon.find((message) => message.type === 'spawn')).toMatchObject({
       type: 'spawn',
       sessionId,

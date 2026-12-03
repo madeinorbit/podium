@@ -333,16 +333,19 @@ describe('a kill of the daemon around a start and around an exit', () => {
   it('an exit whose report did not commit leaves the row, and the restart ends it once', async () => {
     const dir = tempDir()
     threeRunning(dir)
-    // The daemon dies inside the exit's transaction, between the row's removal and its report.
+    // The daemon dies inside the exit's transaction, between the row's removal and its report:
+    // the end report is a numbered machine report (POD-7725), written by `insertNumbered`.
+    const killed = () => {
+      throw new Error('killed')
+    }
     const dying = daemon(dir, {
       linked: true,
       reports: (reports) =>
         ({
           ...reports,
           transaction: reports.transaction.bind(reports),
-          enqueueDurable: () => {
-            throw new Error('killed')
-          },
+          enqueueDurable: killed,
+          insertNumbered: killed,
         }) as ReportStore,
     })
     emit(dying, { type: 'agentExit', sessionId: SHELL, code: 0 })

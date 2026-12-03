@@ -31,6 +31,7 @@ import { userClientPrincipal } from '../../gateway/client-principal'
 import type { ClientConn } from '../../gateway/client-registry'
 import { SessionRegistry } from '../../relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
+import { runStarted } from '../../test-support/session-run'
 import { SessionClientControl } from './client-control'
 import { SessionInbox } from './inbox'
 import type { Session } from './session'
@@ -550,9 +551,10 @@ describe('C15: spawn hardcodes DEFAULT_GEOMETRY, create() accepts no geometry, w
 
     await reg.modules.sessions.hibernateSession({ sessionId })
     daemon.length = 0
-    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toEqual({
+    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
       ok: true,
     })
+    await runStarted(reg, sessionId)
 
     // The stored grid, NOT DEFAULT_GEOMETRY — the one spawn path that carries a
     // viewer-derived size, and it carries it from the server's cache.

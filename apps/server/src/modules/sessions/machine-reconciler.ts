@@ -169,6 +169,11 @@ export interface MachineReconcilerPorts {
   applyHeldBind(machineId: MachineId, bind: HeldBind): Promise<void>
   /** End a row nothing on the machine runs, with `reason` as its diagnosis (POD-7684). */
   endUnheld(sessionId: Session['sessionId'], reason: string): Promise<void>
+  /**
+   * Whether a `session.run` command of the session is open (POD-7680): its row may read
+   * `starting` before the daemon holds it, and the command's end decides the row.
+   */
+  runOpen?(sessionId: Session['sessionId']): Promise<boolean>
   /** Raise the lease generations below the daemon's, in one read (POD-7684). */
   raiseGenerations?(
     entries: readonly { sessionId: Session['sessionId']; observationGeneration: number }[],
@@ -450,6 +455,8 @@ export class SessionMachineReconciler {
       if (s.status !== 'live' && s.status !== 'starting') return
       // A start or a reattach sent after the request: the list could not have held it.
       if (sentAfter.has(s.sessionId)) return
+      // A run on its way (POD-7680): the command's end decides the row, not this list.
+      if (await this.ports.runOpen?.(s.sessionId)) return
       if (otherLabels.has(s.durableLabel)) {
         // Its process lives, and the daemon holds no record of it: order it picked up again.
         await this.reattachSurvivor(s, machineId, 'the machine runs it but holds no record of it')

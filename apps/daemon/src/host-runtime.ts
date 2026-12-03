@@ -145,6 +145,7 @@ import {
   reportLaunchTerms,
   sendBind,
   sessionProcessEnv,
+  startSessionProcess,
   stopSessionProcess,
 } from './control/session'
 import { headlessTurnChildEnv } from './control/session-env'
@@ -171,6 +172,7 @@ import { createHibernation, type Hibernation } from './hibernation'
 import { endSessionProcess } from './hibernation/end-process'
 import { probeCodexLaunchHookTrust } from './homes/codex-hook-probe'
 import { CodexHookTrust } from './homes/codex-hook-trust'
+import { placeConversationHere } from './homes/conversation'
 import { snapshotHomeFacts } from './homes/own-login'
 import { PodiumHomes, personFolderOf } from './homes/podium-home'
 import { homeQuotaReader } from './homes/probes'
@@ -198,6 +200,7 @@ import { type PortableStateControl, PortableStateFence } from './portable-state-
 import { createReattachGates } from './reattach-gates'
 import { reconcilePendingUpdate } from './reconcile-pending-update'
 import { createRecoveryReadiness } from './recovery-readiness'
+import { localRepoOp } from './repo-op-exec'
 import { stageRuntimeAttachment } from './runtime/attachment-staging'
 import { driverTiming } from './runtime/driver-timing'
 import {
@@ -215,6 +218,8 @@ import { beginServerDriverReap, type ServerReapIo } from './runtime/server-reap'
 import { SERVER_GRACEFUL_EXIT_MS } from './runtime/server-teardown-budget'
 import { sessionInterruptCommand } from './runtime/session-interrupt-command'
 import { OpenSessionParks, sessionParkCommand } from './runtime/session-park-command'
+import { sessionRunCommand } from './runtime/session-run-command'
+import { SessionStartMaterialClient } from './runtime/session-start-material'
 import {
   codexAppServerVersionProbe,
   grokAcpVersionProbe,
@@ -2157,6 +2162,21 @@ export async function createDaemonHostRuntime(args: {
       })
       ctx.hibernation = hibernation
     }
+    // Making a parked session run again is one machine command this daemon runs (POD-7680).
+    const startMaterial = new SessionStartMaterialClient({ send })
+    ctx.sessionStartMaterial = startMaterial
+    const held = heldSessions
+    args.machineCommandKinds?.register(
+      'session.run',
+      sessionRunCommand({
+        holding: (sessionId) => held.holding(sessionId),
+        onOutcome: (listener) => held.onOutcome(listener),
+        repoOp: (op, cwd, opArgs) => localRepoOp(op, cwd, opArgs),
+        placeConversation: (request) => placeConversationHere(ctx, request),
+        startMaterial: (request, signal) => startMaterial.fetch(request, signal),
+        start: (msg) => startSessionProcess(ctx, msg),
+      }),
+    )
   }
   // A park the server stored is a machine command this daemon runs (POD-7756): stop holding the
   // session and end its process the way its own hibernation does. A start of the same session
@@ -2345,6 +2365,8 @@ export async function createDaemonHostRuntime(args: {
     // for every key still held, so nothing keeps sampling for a viewer that left
     // while the link was down.
     metricsSampling.linkUp(args.topicsAccepted?.() === true)
+    // A run's start that waits for its material asks again on the new link (POD-7680).
+    ctx.sessionStartMaterial?.linkUp()
     startConnectedServices()
     pushHostMetrics()
     const convergedVersion = reconcilePendingUpdate({

@@ -2516,9 +2516,7 @@ describe('IssueService.start', () => {
         : { ok: true, output: '' },
     ) as typeof deps.repoOp
 
-    const result = await svc.gitWorkflow.ensureWorktree(created.id, asMachineId('mach-b'), {
-      forResume: true,
-    })
+    const result = await svc.gitWorkflow.ensureWorktree(created.id, asMachineId('mach-b'))
 
     expect(deps.recoverIssueBranch).toHaveBeenCalledWith({
       sourceRepoPath: '/source/repo',
@@ -2545,63 +2543,76 @@ describe('IssueService.start', () => {
     })
   })
 
-  it('uses an alternate branch when the original branch transfer times out', async () => {
-    const { svc, deps } = await harness()
-    deps.findRepoOnMachine = vi.fn(async () => '/target/repo')
-    let noteTransfer!: () => void
-    const transferring = new Promise<void>((resolve) => {
-      noteTransfer = resolve
-    })
-    let finishTransfer!: (tip: string) => void
-    const transfer = new Promise<string>((resolve) => {
-      finishTransfer = resolve
-    })
-    deps.recoverIssueBranch = vi.fn(() => {
-      noteTransfer()
-      return transfer
-    })
+  /**
+   * POD-7680: a resume's fallback branch is planned from stored data and made by the daemon; the
+   * server writes what the daemon reports, with the comment the old wake wrote.
+   */
+  it.each([
+    ['dev', ['refs/heads/dev', 'HEAD']],
+    // No parent named: the issue takes the default parent, and the fallback starts there.
+    [undefined, ['refs/heads/main', 'HEAD']],
+  ] as const)('plans a resume with a resume/ fallback from the parent %s', async (parentBranch, startPoints) => {
+    const { svc } = await harness()
     const writer = svc.reports.store.serverWriter
     const created = await svc.crud.create(writer, {
-      repoPath: '/source/repo',
-      title: 'Cross-machine fallback',
+      repoPath: '/r',
+      title: 'Planned resume',
+      ...(parentBranch ? { parentBranch } : {}),
+      startNow: false,
+    })
+    const branch = 'issue/1-planned-resume'
+    await svc.crud.update(writer, created.id, { branch })
+
+    expect(await svc.gitWorkflow.resumeWorktreePlan(created.id)).toEqual({
+      ok: true,
+      plan: {
+        issueId: created.id,
+        repoPath: '/r',
+        path: '/r/.worktrees/issue-1-planned-resume',
+        branch,
+        fallback: {
+          branch: `resume/${branch}`,
+          path: '/r/.worktrees/resume-issue-1-planned-resume',
+          startPoints,
+        },
+      },
+    })
+  })
+
+  it('writes a fallback branch the daemon reports, once, with the resume comment', async () => {
+    const { svc } = await harness()
+    const writer = svc.reports.store.serverWriter
+    const created = await svc.crud.create(writer, {
+      repoPath: '/r',
+      title: 'Fallback resume',
       parentBranch: 'dev',
       startNow: false,
       machineId: asMachineId('mach-a'),
     })
-    const branch = 'issue/1-cross-machine-fallback'
+    const branch = 'issue/1-fallback-resume'
     await svc.crud.update(writer, created.id, { branch })
-    deps.repoOp = vi.fn(async (op: string) =>
-      op === 'worktreeAddExisting'
-        ? { ok: false, output: `fatal: invalid reference: ${branch}` }
-        : { ok: true, output: '' },
-    ) as typeof deps.repoOp
-
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    try {
-      const result = svc.gitWorkflow.ensureWorktree(created.id, asMachineId('mach-b'), {
-        forResume: true,
-      })
-      await transferring
-      await vi.advanceTimersByTimeAsync(30_000)
-      const path = '/target/repo/.worktrees/resume-issue-1-cross-machine-fallback'
-      expect(await result).toMatchObject({
-        ok: true,
-        worktreePath: path,
-        issue: { branch: `resume/${branch}`, parentBranch: 'dev' },
-      })
-      finishTransfer('a'.repeat(40))
-      await transfer
-      expect(vi.mocked(deps.repoOp).mock.calls.filter(([op]) => op === 'worktreeAdd')).toEqual([
-        [
-          'worktreeAdd',
-          '/target/repo',
-          { path, branch: `resume/${branch}`, startPoint: 'refs/heads/dev' },
-          'mach-b',
-        ],
-      ])
-    } finally {
-      vi.useRealTimers()
+    const outcome = {
+      machineId: asMachineId('mach-a'),
+      repoPath: '/r',
+      path: '/r/.worktrees/resume-issue-1-fallback-resume',
+      branch: `resume/${branch}`,
+      requestedBranch: branch,
     }
+    await svc.gitWorkflow.settleResumeWorktree(created.id, outcome)
+    // A settle run again (the controller's, after a lost one) changes nothing.
+    await svc.gitWorkflow.settleResumeWorktree(created.id, outcome)
+
+    expect(await svc.reports.get(created.id)).toMatchObject({
+      branch: `resume/${branch}`,
+      worktreePath: outcome.path,
+      parentBranch: 'dev',
+    })
+    const notes = (await svc.reports.comments(created.id)).filter(
+      (comment) => comment.author === 'system:resume',
+    )
+    expect(notes.map((note) => note.body)).toEqual([
+      `Branch '${branch}' was unavailable. The session will resume on 'resume/${branch}'.`,
+    ])
   })
 
   /**

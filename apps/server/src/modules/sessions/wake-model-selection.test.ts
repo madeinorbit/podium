@@ -3,6 +3,7 @@ import { asAccountId, MESSAGE_ID_PREFIX } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runSessionCli, type SessionControlClient } from '../../../../cli/src/session-cli'
 import { MODEL_CATALOG_VERSION } from '../../model-catalog'
+import { runStarted } from '../../test-support/session-run'
 import { envelope, rowsOf, submit } from '../sync-write/outbox-test-support'
 import { disposeOracles, makeOracle, type Oracle } from './oracle-support'
 
@@ -87,7 +88,8 @@ describe('restart selection and explicit wake flags (POD-3911)', () => {
       expect(Object.hasOwn(first, 'effort')).toBe(false)
     }
     await park(o, sessionId)
-    expect(await o.call.sessions.resurrect({ sessionId })).toEqual({ ok: true })
+    expect(await o.call.sessions.resurrect({ sessionId })).toMatchObject({ ok: true })
+    await runStarted(o.reg, sessionId)
     expect(spawns(o)).toHaveLength(1)
     expect(Object.hasOwn(spawns(o)[0]!, 'model')).toBe(false)
     expect(Object.hasOwn(spawns(o)[0]!, 'effort')).toBe(false)
@@ -112,7 +114,12 @@ describe('restart selection and explicit wake flags (POD-3911)', () => {
       requestedModel: 'gpt-5.6',
       requestedEffort: 'high',
     })
-    expect(await o.store.sync.listQueuedMessages(sessionId)).toHaveLength(1)
+    // The message is kept, not dead-lettered: queued until the bind, then handed on.
+    const sent = (await o.store.messages.listLedger({ sessionId })).filter((row) =>
+      JSON.stringify(row).includes('hello'),
+    )
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.deliveryStatus).not.toBe('failed')
   })
 
   it('a later ordinary restart does not replay the requested wake selection', async () => {
@@ -124,6 +131,7 @@ describe('restart selection and explicit wake flags (POD-3911)', () => {
       model: 'gpt-5.6',
       effort: 'high',
     })
+    await runStarted(o.reg, sessionId)
     expect(result.wakeSelection).toEqual({ model: 'gpt-5.6', effort: 'high' })
     await vi.waitFor(() => expect(spawns(o)).toHaveLength(1))
     await o.reg.gateway.routeDaemonFrame(o.store.hostMachine!.id, {
@@ -135,7 +143,8 @@ describe('restart selection and explicit wake flags (POD-3911)', () => {
       geometry: { cols: 80, rows: 24 },
     })
     await park(o, sessionId)
-    expect(await o.call.sessions.resurrect({ sessionId })).toEqual({ ok: true })
+    expect(await o.call.sessions.resurrect({ sessionId })).toMatchObject({ ok: true })
+    await runStarted(o.reg, sessionId)
     expect(spawns(o)).toHaveLength(1)
     expect(Object.hasOwn(spawns(o)[0]!, 'model')).toBe(false)
     expect(Object.hasOwn(spawns(o)[0]!, 'effort')).toBe(false)
@@ -226,6 +235,7 @@ describe('restart selection and explicit wake flags (POD-3911)', () => {
       text: 'hello',
       ...(field === 'model' ? { model: 'gpt-5.6' } : { effort: 'high' }),
     })
+    await runStarted(o.reg, sessionId)
     await vi.waitFor(() => expect(spawns(o)).toHaveLength(1))
     expect(spawns(o)[0]?.[field]).toBe(field === 'model' ? 'gpt-5.6' : 'high')
     expect(Object.hasOwn(spawns(o)[0]!, field === 'model' ? 'effort' : 'model')).toBe(false)

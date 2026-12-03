@@ -22,6 +22,7 @@ import type { SessionStore } from '../../store'
 import { answerHeldAsSurvivors, attachHostDaemon } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
+import { runStarted } from '../../test-support/session-run'
 
 const registries: SessionRegistry[] = []
 
@@ -301,9 +302,10 @@ describe('Claude SDK continuity projection', () => {
     daemon.length = 0
     await expect(
       reloaded.modules.issueSessionLifecycle.resurrectSession({ sessionId }),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       ok: true,
     })
+    await runStarted(reloaded, sessionId)
     expect(spawns(daemon).at(-1)).toMatchObject({
       sessionId,
       resume,
@@ -372,9 +374,10 @@ describe('legacy selected-driver lifecycle compatibility', () => {
     daemon.length = 0
     await expect(
       reg.modules.issueSessionLifecycle.resurrectSession({ sessionId }),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       ok: true,
     })
+    await runStarted(reg, sessionId)
     expect(spawns(daemon).at(-1)).toMatchObject({
       sessionId,
       requestedDriverId: 'opencode-server',
@@ -412,9 +415,10 @@ describe('legacy selected-driver lifecycle compatibility', () => {
     daemon.length = 0
     await expect(
       reg.modules.issueSessionLifecycle.resurrectSession({ sessionId }),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       ok: true,
     })
+    await runStarted(reg, sessionId)
     expect(spawns(daemon).at(-1)).toMatchObject({
       sessionId,
       requestedDriverId: 'opencode-server',

@@ -31,7 +31,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asAgentIdentityId, asMachineId, asUserId, type MachineId } from '@podium/model'
 import type { UserId } from '@podium/protocol'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import { CAP_MACHINE_COMMANDS_V1, type ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
 import { SessionRegistry } from '../../relay'
@@ -39,7 +39,9 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
 import { seedAgentSessions } from '../../test-support/agent-session-rows'
 import { OPERATOR } from '../../test-support/capabilities'
+import { TEST_DAEMON_DATABASE_ID } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
+import { runningSessionRuns, runStarted } from '../../test-support/session-run'
 import { machineUseGateFor } from './handoff/access'
 import { MUST_NOT_CHANGE, messageOf, waitFor, willChange } from './oracle-support'
 
@@ -194,118 +196,128 @@ async function handoffFixture(
   const target: ControlMessage[] = []
   const timeline: TimelineEvent[] = []
   const release: HandoffFixture['release'] = {}
-  await reg.gateway.attachDaemon('m1', (msg) => {
-    source.push(msg)
-    timeline.push({ machine: 'm1', type: msg.type, msg })
-    // POD-1409: the source models a release that takes real time, and records
-    // whether it had finished when the export arrived. A real daemon must tear
-    // down the PTY before the worktree can be exported cleanly; that gap is what
-    // SOURCE_RELEASE_MS budgets for, and nothing else in this file can see it.
-    if (msg.type === 'runtimeLifecycleRequest') {
-      release.killedAt = Date.now()
-      setTimeout(() => {
-        release.releasedAt = Date.now()
-        void reg.gateway.routeDaemonFrame('m1', {
-          type: 'runtimeLifecycleResult',
+  await reg.gateway.attachDaemon(
+    'm1',
+    runningSessionRuns(reg, 'm1', (msg) => {
+      source.push(msg)
+      timeline.push({ machine: 'm1', type: msg.type, msg })
+      // POD-1409: the source models a release that takes real time, and records
+      // whether it had finished when the export arrived. A real daemon must tear
+      // down the PTY before the worktree can be exported cleanly; that gap is what
+      // SOURCE_RELEASE_MS budgets for, and nothing else in this file can see it.
+      if (msg.type === 'runtimeLifecycleRequest') {
+        release.killedAt = Date.now()
+        setTimeout(() => {
+          release.releasedAt = Date.now()
+          void reg.gateway.routeDaemonFrame('m1', {
+            type: 'runtimeLifecycleResult',
+            requestId: msg.requestId,
+            sessionId: msg.sessionId,
+            result: { ok: true, retirement: 'confirmed' },
+          })
+        }, opts.modelSourceReleaseMs ?? 0)
+      }
+      if (msg.type === 'handoffExportRequest' && release.killedAt !== undefined) {
+        release.releasedBeforeExport = release.releasedAt
+        release.killToExportMs = Date.now() - release.killedAt
+      }
+      if (msg.type === 'repoOpRequest') {
+        const ok = msg.args?.ref === 'main'
+        reg.gateway.routeDaemonFrame('m1', {
+          type: 'repoOpResult',
           requestId: msg.requestId,
-          sessionId: msg.sessionId,
-          result: { ok: true, retirement: 'confirmed' },
+          ok,
+          output: ok ? SHA : 'missing',
         })
-      }, opts.modelSourceReleaseMs ?? 0)
-    }
-    if (msg.type === 'handoffExportRequest' && release.killedAt !== undefined) {
-      release.releasedBeforeExport = release.releasedAt
-      release.killToExportMs = Date.now() - release.killedAt
-    }
-    if (msg.type === 'repoOpRequest') {
-      const ok = msg.args?.ref === 'main'
-      reg.gateway.routeDaemonFrame('m1', {
-        type: 'repoOpResult',
-        requestId: msg.requestId,
-        ok,
-        output: ok ? SHA : 'missing',
-      })
-    }
-    if (msg.type === 'handoffExportRequest') {
-      opts.onExport?.()
-      reg.gateway.routeDaemonFrame(
-        'm1',
-        opts.failExport
-          ? {
-              type: 'handoffExportResult',
-              requestId: msg.requestId,
-              ok: false,
-              error: 'source exploded mid-export',
-            }
-          : {
-              type: 'handoffExportResult',
-              requestId: msg.requestId,
-              ok: true,
-              stagePath: '/source/.podium/handoff/package.tgz',
-              sizeBytes: 3,
-              manifest: {
-                format: 2,
-                sessionId: msg.sessionId,
-                agentKind: 'claude-code',
-                resume: { kind: 'claude-session', value: 'native-id' },
-                transcriptFilename: 'native-id.jsonl',
-                repoId: sourceRepoId,
-                branch: 'x',
-                headSha: SHA,
-                snapshotSha: null,
-                snapshotFlattened: true,
-                worktreeName: 'x',
-                worktreeRelativePath: '.worktrees/x',
-                bundleBase: [SHA],
-                sourceMachineId: asMachineId('m1'),
-                exported: {
-                  at: new Date().toISOString(),
-                  // Payload identity is deliberately forged. The binding capsule
-                  // and durable attribution must continue to come from transport.
-                  by: {
-                    actor: { kind: 'user', id: asUserId('mallory') },
-                    onBehalfOf: asUserId('mallory'),
+      }
+      if (msg.type === 'handoffExportRequest') {
+        opts.onExport?.()
+        reg.gateway.routeDaemonFrame(
+          'm1',
+          opts.failExport
+            ? {
+                type: 'handoffExportResult',
+                requestId: msg.requestId,
+                ok: false,
+                error: 'source exploded mid-export',
+              }
+            : {
+                type: 'handoffExportResult',
+                requestId: msg.requestId,
+                ok: true,
+                stagePath: '/source/.podium/handoff/package.tgz',
+                sizeBytes: 3,
+                manifest: {
+                  format: 2,
+                  sessionId: msg.sessionId,
+                  agentKind: 'claude-code',
+                  resume: { kind: 'claude-session', value: 'native-id' },
+                  transcriptFilename: 'native-id.jsonl',
+                  repoId: sourceRepoId,
+                  branch: 'x',
+                  headSha: SHA,
+                  snapshotSha: null,
+                  snapshotFlattened: true,
+                  worktreeName: 'x',
+                  worktreeRelativePath: '.worktrees/x',
+                  bundleBase: [SHA],
+                  sourceMachineId: asMachineId('m1'),
+                  exported: {
+                    at: new Date().toISOString(),
+                    // Payload identity is deliberately forged. The binding capsule
+                    // and durable attribution must continue to come from transport.
+                    by: {
+                      actor: { kind: 'user', id: asUserId('mallory') },
+                      onBehalfOf: asUserId('mallory'),
+                    },
+                  },
+                  owner: asUserId('mallory'),
+                  visibility: 'personal',
+                },
+                binding: {
+                  transferId: msg.binding?.transferId ?? 'missing-transfer',
+                  sessionId: msg.sessionId,
+                  agentKind: 'claude-code',
+                  fromMachineId: asMachineId('m1'),
+                  toMachineId: asMachineId('m2'),
+                  observationGeneration: 2,
+                  delegation: {
+                    actor: asAgentIdentityId(msg.sessionId),
+                    onBehalfOf: asUserId('source-stale-member'),
+                    grantedScope: { kind: 'all' },
+                    parentBindingId: null,
                   },
                 },
-                owner: asUserId('mallory'),
-                visibility: 'personal',
               },
-              binding: {
-                transferId: msg.binding?.transferId ?? 'missing-transfer',
-                sessionId: msg.sessionId,
-                agentKind: 'claude-code',
-                fromMachineId: asMachineId('m1'),
-                toMachineId: asMachineId('m2'),
-                observationGeneration: 2,
-                delegation: {
-                  actor: asAgentIdentityId(msg.sessionId),
-                  onBehalfOf: asUserId('source-stale-member'),
-                  grantedScope: { kind: 'all' },
-                  parentBindingId: null,
-                },
-              },
-            },
-      )
-    }
-    if (msg.type === 'handoffChunkReadRequest')
-      reg.gateway.routeDaemonFrame('m1', {
-        type: 'handoffChunkReadResult',
-        requestId: msg.requestId,
-        ok: true,
-        data: Buffer.from('pkg').toString('base64'),
-        sizeBytes: 3,
-        eof: true,
-      })
-    if (msg.type === 'handoffBindingFinalizeRequest')
-      reg.gateway.routeDaemonFrame('m1', {
-        type: 'handoffBindingFinalizeResult',
-        requestId: msg.requestId,
-        ok: !(opts.failSourceFinalize && msg.phase === 'commit'),
-        observationGeneration: 2,
-        ...(opts.failSourceFinalize && msg.phase === 'commit'
-          ? { error: 'source binding finalize crashed' }
-          : {}),
-      })
+        )
+      }
+      if (msg.type === 'handoffChunkReadRequest')
+        reg.gateway.routeDaemonFrame('m1', {
+          type: 'handoffChunkReadResult',
+          requestId: msg.requestId,
+          ok: true,
+          data: Buffer.from('pkg').toString('base64'),
+          sizeBytes: 3,
+          eof: true,
+        })
+      if (msg.type === 'handoffBindingFinalizeRequest')
+        reg.gateway.routeDaemonFrame('m1', {
+          type: 'handoffBindingFinalizeResult',
+          requestId: msg.requestId,
+          ok: !(opts.failSourceFinalize && msg.phase === 'commit'),
+          observationGeneration: 2,
+          ...(opts.failSourceFinalize && msg.phase === 'commit'
+            ? { error: 'source binding finalize crashed' }
+            : {}),
+        })
+    }),
+    [CAP_MACHINE_COMMANDS_V1],
+  )
+  await reg.gateway.routeDaemonFrame('m1', {
+    type: 'machineCommandsReceived',
+    databaseId: TEST_DAEMON_DATABASE_ID,
+    epoch: 0,
+    mark: 0,
   })
   // A real daemon reports inventory immediately after authentication. Persisted
   // inventory belongs to the previous socket, so the fixture must not leave the
@@ -315,54 +327,64 @@ async function handoffFixture(
     machineId: asMachineId('m1'),
     inventory,
   })
-  await reg.gateway.attachDaemon('m2', (msg) => {
-    target.push(msg)
-    timeline.push({ machine: 'm2', type: msg.type, msg })
-    if (msg.type === 'inventoryRequest' && opts.deferTargetInventory) {
-      reg.gateway.routeDaemonFrame('m2', {
-        type: 'inventoryReport',
-        machineId: asMachineId('m2'),
-        inventory,
-      })
-    }
-    if (msg.type === 'repoOpRequest') {
-      // The bundle-base handshake: the target proves which of the source's SHAs
-      // it already has. `targetHasBase: false` is the d73e9121 shape — a target
-      // that shares no verified commit with the source.
-      opts.onTargetProbe?.()
-      const ok = opts.targetHasBase === false ? false : msg.args?.ref === SHA
-      reg.gateway.routeDaemonFrame('m2', {
-        type: 'repoOpResult',
-        requestId: msg.requestId,
-        ok,
-        output: ok ? SHA : 'missing',
-      })
-    }
-    if (msg.type === 'handoffImportChunk')
-      reg.gateway.routeDaemonFrame('m2', {
-        type: 'handoffImportChunkResult',
-        requestId: msg.requestId,
-        ok: true,
-        sizeBytes: msg.offset + Buffer.from(msg.data, 'base64').length,
-      })
-    if (msg.type === 'handoffImportRequest') {
-      opts.onImport?.()
-      reg.gateway.routeDaemonFrame('m2', {
-        type: 'handoffImportResult',
-        requestId: msg.requestId,
-        ok: true,
-        newCwd: '/target/repo/.worktrees/x',
-        worktreeRoot: '/target/repo/.worktrees/x',
-        observationGeneration: 2,
-      })
-    }
-    if (msg.type === 'handoffBindingFinalizeRequest')
-      reg.gateway.routeDaemonFrame('m2', {
-        type: 'handoffBindingFinalizeResult',
-        requestId: msg.requestId,
-        ok: true,
-        observationGeneration: 2,
-      })
+  await reg.gateway.attachDaemon(
+    'm2',
+    runningSessionRuns(reg, 'm2', (msg) => {
+      target.push(msg)
+      timeline.push({ machine: 'm2', type: msg.type, msg })
+      if (msg.type === 'inventoryRequest' && opts.deferTargetInventory) {
+        reg.gateway.routeDaemonFrame('m2', {
+          type: 'inventoryReport',
+          machineId: asMachineId('m2'),
+          inventory,
+        })
+      }
+      if (msg.type === 'repoOpRequest') {
+        // The bundle-base handshake: the target proves which of the source's SHAs
+        // it already has. `targetHasBase: false` is the d73e9121 shape — a target
+        // that shares no verified commit with the source.
+        opts.onTargetProbe?.()
+        const ok = opts.targetHasBase === false ? false : msg.args?.ref === SHA
+        reg.gateway.routeDaemonFrame('m2', {
+          type: 'repoOpResult',
+          requestId: msg.requestId,
+          ok,
+          output: ok ? SHA : 'missing',
+        })
+      }
+      if (msg.type === 'handoffImportChunk')
+        reg.gateway.routeDaemonFrame('m2', {
+          type: 'handoffImportChunkResult',
+          requestId: msg.requestId,
+          ok: true,
+          sizeBytes: msg.offset + Buffer.from(msg.data, 'base64').length,
+        })
+      if (msg.type === 'handoffImportRequest') {
+        opts.onImport?.()
+        reg.gateway.routeDaemonFrame('m2', {
+          type: 'handoffImportResult',
+          requestId: msg.requestId,
+          ok: true,
+          newCwd: '/target/repo/.worktrees/x',
+          worktreeRoot: '/target/repo/.worktrees/x',
+          observationGeneration: 2,
+        })
+      }
+      if (msg.type === 'handoffBindingFinalizeRequest')
+        reg.gateway.routeDaemonFrame('m2', {
+          type: 'handoffBindingFinalizeResult',
+          requestId: msg.requestId,
+          ok: true,
+          observationGeneration: 2,
+        })
+    }),
+    [CAP_MACHINE_COMMANDS_V1],
+  )
+  await reg.gateway.routeDaemonFrame('m2', {
+    type: 'machineCommandsReceived',
+    databaseId: TEST_DAEMON_DATABASE_ID,
+    epoch: 0,
+    mark: 0,
   })
   if (!opts.deferTargetInventory) {
     await reg.gateway.routeDaemonFrame('m2', {
@@ -550,6 +572,7 @@ describe('oracle: handoff success across two machines', () => {
     )
 
     expect(result).toEqual({ ok: true, newCwd: '/target/repo/.worktrees/x' })
+    await runStarted(f.reg, f.sessionId)
     expect(await meta(f)).toMatchObject({
       machineId: 'm2',
       cwd: '/target/repo/.worktrees/x',
@@ -581,6 +604,7 @@ describe('oracle: handoff success across two machines', () => {
       { sessionId: f.sessionId, machineId: asMachineId('m2') },
       TEST_CALLER,
     )
+    await runStarted(f.reg, f.sessionId)
 
     // ONE stream across both machines. Exact equality, so a reordering, an extra
     // round-trip or a dropped step all fail — including the one this test exists
@@ -600,6 +624,9 @@ describe('oracle: handoff success across two machines', () => {
       'm2:handoffImportRequest',
       'm1:handoffBindingFinalizeRequest',
       'm2:handoffBindingFinalizeRequest',
+      // The resume on the target is one `session.run` command its daemon runs (POD-7680).
+      'm2:machineCommand',
+      'm2:sessionStartMaterial',
       'm2:spawn',
     ])
     // Stated as the cross-machine inequality too, so the intent survives a
@@ -643,6 +670,7 @@ describe('oracle: handoff success across two machines', () => {
       { sessionId: f.sessionId, machineId: asMachineId('m2') },
       TEST_CALLER,
     )
+    await runStarted(f.reg, f.sessionId)
 
     // The kill reached the source and the export followed it — the ordering the
     // test above already owns, restated only so a fixture regression that stopped
@@ -923,6 +951,7 @@ describe('oracle: mid-transfer crash', () => {
     ).toBe("you do not have access to run agents on machine 'target'")
 
     expect(f.target.some((m) => m.type === 'handoffImportRequest')).toBe(true)
+    await runStarted(f.reg, f.sessionId)
     expect(await meta(f)).toMatchObject({ machineId: 'm1', status: 'starting' })
     await waitFor(
       () => f.source.some((m) => m.type === 'spawn' && m.sessionId === f.sessionId),
@@ -982,6 +1011,7 @@ describe('oracle: what the transfer is and is not allowed to change', () => {
         },
       },
     )
+    await runStarted(f.reg, f.sessionId)
 
     const exportFrame = f.source.find((msg) => msg.type === 'handoffExportRequest')
     const importFrame = f.target.find((msg) => msg.type === 'handoffImportRequest')
@@ -1018,6 +1048,7 @@ describe('oracle: what the transfer is and is not allowed to change', () => {
       { sessionId: f.sessionId, machineId: asMachineId('m2') },
       TEST_CALLER,
     )
+    await runStarted(f.reg, f.sessionId)
 
     const after = await rowOf(f)
     const changed = Object.keys({ ...before, ...after })
@@ -1111,6 +1142,7 @@ describe('oracle: what the transfer is and is not allowed to change', () => {
         },
       },
     )
+    await runStarted(f.reg, f.sessionId)
 
     expect(await handoffRecords(f)).toEqual([
       {
@@ -1139,6 +1171,7 @@ describe('oracle: duplicate dispatch', () => {
       { sessionId: f.sessionId, machineId: asMachineId('m2') },
       TEST_CALLER,
     )
+    await runStarted(f.reg, f.sessionId)
     const importsAfterFirst = f.target.filter((m) => m.type === 'handoffImportRequest').length
 
     expect(
@@ -1181,6 +1214,7 @@ describe('oracle: duplicate dispatch', () => {
       { ok: true, newCwd: '/target/repo/.worktrees/x' },
       { ok: true, newCwd: '/target/repo/.worktrees/x' },
     ])
+    await runStarted(f.reg, f.sessionId)
     expect(f.count('m1', 'handoffExportRequest')).toBe(1)
     expect(f.count('m2', 'handoffImportRequest')).toBe(1)
     expect(f.count('m2', 'spawn')).toBe(1)
@@ -1323,6 +1357,7 @@ describe('oracle: worktree reuse on the target', () => {
       { sessionId: f.sessionId, machineId: asMachineId('m2') },
       TEST_CALLER,
     )
+    await runStarted(f.reg, f.sessionId)
 
     expect(f.target).toContainEqual(
       expect.objectContaining({
@@ -1351,6 +1386,7 @@ describe('oracle: worktree reuse on the target', () => {
       { sessionId: f.sessionId, machineId: asMachineId('m2') },
       TEST_CALLER,
     )
+    await runStarted(f.reg, f.sessionId)
 
     const importRequest = f.target.find((m) => m.type === 'handoffImportRequest')
     // An empty guard list is OMITTED from the wire rather than sent as [].
