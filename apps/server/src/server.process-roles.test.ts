@@ -73,13 +73,30 @@ describe('server process roles', () => {
     rmSync(stateDir, { recursive: true, force: true })
   })
 
-  async function boot(roles?: readonly string[]): Promise<NonNullable<typeof handle>> {
+  async function boot(
+    roles?: readonly string[],
+    extra: Pick<Parameters<typeof startServer>[0] & object, 'backgroundWorker'> = {},
+  ): Promise<NonNullable<typeof handle>> {
     handle = await startServer({
       port: 0,
       janitorWorkerForTests: janitor,
       ...(roles ? { roles } : {}),
+      ...extra,
     })
     return handle
+  }
+
+  /**
+   * A stand-in for the background worker child (POD-7291): a process that idles until it is
+   * stopped. The supervisor starts it as it would the real one; what the child runs is
+   * `background-jobs.core-process.bun.test.ts`'s.
+   */
+  const STUB_CHILD = {
+    command: () => ({
+      file: process.execPath,
+      args: ['-e', 'setInterval(() => {}, 1000)'],
+      env: { PATH: process.env.PATH ?? '' },
+    }),
   }
 
   const url = (path: string): string => `http://127.0.0.1:${handle?.port}${path}`
@@ -132,9 +149,11 @@ describe('server process roles', () => {
     return Object.fromEntries(REGISTRY_SWEEPS.map((name) => [name, fields[name] !== undefined]))
   }
 
-  it('runs every role when none is named: the self-hosted default', async () => {
-    const server = await boot()
+  it('runs every role when none is named: the self-hosted default, its background jobs in one child', async () => {
+    // The child is what a server with no role list starts outside a test runner (POD-7291).
+    const server = await boot(undefined, { backgroundWorker: STUB_CHILD })
     await settled(server, 'worker.janitor')
+    await settled(server, 'worker.backgroundWorker')
     expect([...server.roles].sort()).toEqual([...ALL].sort())
     expect(await surfaces()).toEqual({ health: 200, api: 200, sync: 426, worker: 401 })
     for (const part of [
@@ -150,6 +169,10 @@ describe('server process roles', () => {
     ]) {
       expect(server.started(), part).toContain(part)
     }
+    // Lane `worker` of the background jobs runs in the child, not on this process's loop.
+    expect(server.started()).toContain('worker.backgroundWorker')
+    expect(server.started()).not.toContain('worker.jobs')
+    expect(server.jobs().backgroundWorker?.name).toBe('background worker')
     expect(janitorStarts).toBe(1)
     expect(server.localDaemonLink).toBeDefined()
     expect(server.registry.backgroundWork).toBe(true)
@@ -223,6 +246,16 @@ describe('server process roles', () => {
     handle = undefined
     const explicit = await boot(['api', 'worker'])
     expect([...explicit.roles].sort()).toEqual(['api', 'worker'])
+  })
+
+  it('an explicit list of every role runs no background jobs and starts no child (POD-7291)', async () => {
+    // Only a worker-only process runs lane `worker` when roles are named; this one warns.
+    const server = await boot(['api', 'sync', 'worker'])
+    await settled(server, 'worker.janitor')
+    await settled(server, 'worker.jobs')
+    expect(server.started()).not.toContain('worker.jobs')
+    expect(server.started()).not.toContain('worker.backgroundWorker')
+    expect(server.jobs()).toEqual({ runners: [] })
   })
 
   it('refuses to boot a role it does not know or does not have', async () => {

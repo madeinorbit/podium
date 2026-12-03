@@ -320,6 +320,11 @@ runs a pool of processes per role over one Postgres.
 | `worker` | Background work: the janitor thread and its maintenance channel, the registry's sweeps (delivery, queued input, credential expiry, files), the effect runner and its sweep, shipping retries, the quota sampler and backfill, the parent-branch watch, the identity sweep and membership catch-up, the Telegram bridge, update-target resolution and refresh, the transcript lake conversion and the recovery-snapshot catalogue. |
 | `room` | Reserved for the live room (POD-7313). Not in this build: naming it fails the boot. |
 
+**A hosted deployment must run at least one worker-only process** (`--roles worker`). With
+a role list, only a worker-only process runs the background jobs (POD-7291, below); a process
+listed `api,sync,worker` runs the janitor and the other worker loops but no job, and says so in
+a warning at start. With no worker-only process, no background job runs anywhere.
+
 Migrating the database is not a role. On Postgres it is the deploy step
 `podium server migrate --database <url>`, run before any server process starts.
 

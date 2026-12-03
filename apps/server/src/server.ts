@@ -2611,7 +2611,19 @@ export async function startServer(
             : process.env.VITEST !== undefined || process.env.NODE_ENV === 'test'
               ? 'off'
               : 'child')
-      if (placement === 'off') return
+      if (placement === 'off') {
+        // A named role list that is not worker-only runs no lane `worker`: the deployment must
+        // run a worker-only process, or no background job runs anywhere. Say so at start.
+        if (rolesNamed && opts.backgroundWorker === undefined) {
+          log.warn(
+            'this process has the worker role but runs no background jobs: with a role list, ' +
+              'only a worker-only process (roles: worker) runs them. Run at least one, or no ' +
+              'background job runs anywhere (docs/configuration.md, "Background jobs").',
+            { roles: [...roles].sort().join(',') },
+          )
+        }
+        return
+      }
       if (placement === 'inline') {
         const runner = new JobRunner({ database, lane: 'worker', ...jobPoll })
         jobRunners.push(runner)

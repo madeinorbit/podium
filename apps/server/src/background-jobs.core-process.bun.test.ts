@@ -7,18 +7,27 @@
  * marker row `<key>|<pid>|<attempt>` in the transaction that finishes the run.
  */
 import { expect, test } from 'bun:test'
+import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
-import { mintDeviceId } from '@podium/model'
+import { asMutationId, mintDeviceId } from '@podium/model'
 import {
   CAP_SYNC_HTTP_V1,
   CLIENT_WIRE_VERSION,
   type FeedDeltaMessage,
   type ServerMessage,
 } from '@podium/protocol'
+import {
+  CAP_MACHINE_COMMANDS_V1,
+  CAP_MACHINE_REPORTS_V1,
+  CAP_MACHINE_SESSIONS_HELD_V1,
+  type ControlMessage,
+  type DaemonMessage,
+} from '@podium/protocol/daemon'
 import WebSocket from 'ws'
 import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
 import { TEST_FLAGGED_JOB, TEST_JOB, TEST_JOB_HOLD_MS } from './test-support/core-test-job-kinds'
+import { fixtureInventory } from './test-support/daemon-inventory'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 
@@ -466,3 +475,132 @@ test('shutdown ends within its bound with a job running, and the job runs again 
     await cluster.close()
   }
 }, 240_000)
+
+test("an offline machine's Stop fails 'unreachable' when the worker's sweep expires it, not at the last bound", async () => {
+  const cluster = await startCoreTestCluster('pg', {
+    postgresProcesses: 2,
+    // 0 serves, holds the daemon and runs the Stop's record (its effect runner wakes on its own
+    // commits); being no worker-only process, it runs no background job. 1 is worker-only: the
+    // jobs, so the sweep, and with them the command's ended handler.
+    roles: { 0: 'api,sync,worker', 1: 'worker' },
+    jobPollMs: 500,
+  })
+  try {
+    const daemon = await cluster.enrollDaemon(0)
+    const socket = await cluster.connectDaemon(0, daemon, [
+      CAP_MACHINE_COMMANDS_V1,
+      CAP_MACHINE_SESSIONS_HELD_V1,
+      CAP_MACHINE_REPORTS_V1,
+    ])
+    const frames: ControlMessage[] = []
+    socket.on('message', (raw, isBinary) => {
+      if (!isBinary) frames.push(JSON.parse(raw.toString()) as ControlMessage)
+    })
+    const send = (message: DaemonMessage) => socket.send(JSON.stringify(message))
+    send({
+      type: 'inventoryReport',
+      machineId: daemon.machineId,
+      inventory: fixtureInventory(),
+    } as DaemonMessage)
+    send({ type: 'machineCommandsReceived', databaseId: 'core-test-daemon-db', epoch: 0, mark: 0 })
+    const held = await until('the sessions-held request', () =>
+      frames.find(
+        (frame): frame is Extract<ControlMessage, { type: 'machineSessionsHeldRequest' }> =>
+          frame.type === 'machineSessionsHeldRequest',
+      ),
+    )
+    send({
+      type: 'machineSessionsHeld',
+      requestId: held.requestId,
+      sessions: [],
+      otherDurableLabels: [],
+    })
+    // A live agent session on the machine.
+    const { sessionId } = await until('the session is created', async () => {
+      try {
+        return (await cluster.session(0, {
+          op: 'create',
+          machineId: daemon.machineId,
+          agentKind: 'codex',
+        })) as { sessionId: string }
+      } catch {
+        return undefined
+      }
+    })
+    await until('the spawn', () =>
+      frames.some((frame) => frame.type === 'spawn' && frame.sessionId === sessionId),
+    )
+    send({
+      type: 'bind',
+      sessionId,
+      cmd: 'codex',
+      cwd: '/proj',
+      agentKind: 'codex',
+      geometry: { cols: 80, rows: 24 },
+    } as DaemonMessage)
+    await until(
+      'the session is live',
+      async () =>
+        ((await cluster.session(0, { op: 'read', sessionId })) as { status?: string }).status ===
+        'live',
+    )
+
+    // The machine goes offline; then Stop is pressed.
+    socket.terminate()
+    const effectId = mintDeviceId('eff_')
+    const pressedAt = Date.now()
+    const reply = await cluster.client(0).sync.submit.mutate({
+      mutationId: asMutationId(`mut_stop_${randomUUID()}`),
+      command: 'effects.create',
+      version: 1,
+      input: {
+        id: effectId,
+        kind: 'session.interrupt',
+        target: { kind: 'session', id: sessionId },
+        input: { turn: '2026-12-02T10:00:00.000Z' },
+      },
+    })
+    expect(reply.outcome).toBe('applied')
+    const readRecord = async () =>
+      (await cluster.session(0, { op: 'effect', effectId })) as {
+        status: string
+        error: { code: string } | null
+      } | null
+    const record = await until(
+      'the stop record ends',
+      async () => {
+        const row = await readRecord()
+        return row && row.status !== 'pending' && row.status !== 'running' ? row : undefined
+      },
+      30_000,
+    ).catch(async (error: unknown) => {
+      // Say where it stopped: the record, its command, the sweep's job and the worker's runner.
+      const state = {
+        record: await readRecord(),
+        command: await cluster.machineCommand(0, { op: 'get', commandId: `effect:${effectId}` }),
+        expireJob: await cluster.jobRow(0, 'machine-commands.expire', ''),
+        worker: await cluster.jobDiagnostics(1),
+      }
+      throw new Error(`${String(error)}\n${JSON.stringify(state, null, 1)}`)
+    })
+    expect(record).toMatchObject({ status: 'failed', error: { code: 'unreachable' } })
+    // Start-by (5 s), the poll and a run: far inside the last bound (30 s deadline + 5 s).
+    expect(Date.now() - pressedAt).toBeLessThan(15_000)
+    // The worker's sweep expired it; the serving process runs no job of lane `worker`.
+    const worker = (await cluster.jobDiagnostics(1)).runners.find((r) => r.lane === 'worker')
+    expect(worker?.kinds['machine-commands.expire']?.runs ?? 0).toBeGreaterThanOrEqual(1)
+    expect((await cluster.jobDiagnostics(0)).runners.map((r) => r.lane)).not.toContain('worker')
+    expect(
+      await cluster.machineCommand(0, { op: 'get', commandId: `effect:${effectId}` }),
+    ).toMatchObject({ state: 'expired' })
+  } finally {
+    await cluster.close()
+  }
+}, 180_000)
+
+// The self-hosted child builds no relay, so the Stop settler (registerSessionInterruptEffect)
+// is not registered there: its sweep expires the command and the record waits for the last
+// bound. POD-7755 gives the child a ledger composition of its own; switch this on there.
+test.todo(
+  "POD-7755: in the self-hosted background worker child, an offline machine's Stop fails 'unreachable' when the child's sweep expires it",
+)
