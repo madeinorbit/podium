@@ -55,18 +55,18 @@ export function ActivationShell({
           <div className="flex size-10 flex-none items-center justify-center rounded-[11px] bg-[#2b2f37] text-[#d9b477] shadow-[inset_0_0_0_1px_#3a4049] [&_svg]:size-[21px]">
             {icon ?? <Sparkles aria-hidden="true" />}
           </div>
-          <p className="mt-[22px] font-mono text-[10px] leading-none font-semibold tracking-[0.22em] text-[#d9b477] uppercase">
+          <p className="mt-[22px] font-mono text-[10px] leading-none font-semibold tracking-[0.22em] text-attention uppercase">
             {eyebrow}
           </p>
           <h1
             id="activation-title"
-            className="mt-3.5 max-w-[780px] text-[clamp(28px,3.2vw,36px)] leading-[1.12] font-semibold tracking-[-0.024em] text-[#f2f3f5] text-wrap-pretty"
+            className="mt-3.5 max-w-[780px] text-[clamp(28px,3.2vw,36px)] leading-[1.12] font-semibold tracking-[-0.024em] text-text-strong text-wrap-pretty"
           >
             {title}
           </h1>
           <p
             className={cn(
-              'mt-3.5 max-w-[680px] text-[14.5px] leading-[1.6] text-[#9ba1ab] text-wrap-pretty',
+              'mt-3.5 max-w-[680px] text-[14.5px] leading-[1.6] text-muted-foreground text-wrap-pretty',
               descriptionClassName,
             )}
           >
@@ -182,9 +182,9 @@ export function ActivationBack({
       data-pressable
       onClick={onBack}
       disabled={disabled}
-      className="inline-flex items-center gap-2 text-[13px] leading-none text-[#a8adb6] transition-colors hover:text-[#f2f3f5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d9b477] disabled:opacity-50"
+      className="inline-flex items-center gap-2 text-[13px] leading-none text-muted-foreground transition-colors hover:text-text-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
     >
-      <ArrowLeft size={16} className="text-[#6f757f]" aria-hidden="true" />
+      <ArrowLeft size={16} aria-hidden="true" />
       {label}
     </button>
   )
