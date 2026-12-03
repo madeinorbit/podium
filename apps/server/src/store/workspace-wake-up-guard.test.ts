@@ -64,7 +64,9 @@ describe('the workspace wake-up notify', () => {
     // The notify and the listen are the only statements the file sends.
     expect(statementLines(TRANSPORT).filter((line) => /pg_notify|`LISTEN /.test(line))).toEqual([
       expect.stringContaining('SELECT pg_notify($1, ids.id)'),
-      expect.stringContaining('`LISTEN ${WAKE_UP_CHANNEL}`'),
+      // POD-7291: the transport builds one LISTEN per signal channel, including jobs.
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: match the transport's source text.
+      expect.stringContaining('`LISTEN ${channel}`'),
     ])
   })
 })
