@@ -7,7 +7,7 @@
  * (`listKindSubjectSinceWithPrior`) and five that are executed only as a side
  * effect of something else, never named by an assertion:
  * `saveRuntimeEventCheckpoint`, `listRuntimeEventsAfter`,
- * `saveRuntimeEventProjectionCursor`, `announceEvent` and
+ * `saveRuntimeEventProjectionCursor` and
  * `activateJanitorSteward`. A method in either group has no oracle, so a
  * conversion could change its behaviour and the suite would stay green. These
  * pin today's behaviour against today's synchronous implementation, so the
@@ -15,9 +15,9 @@
  *
  * WHAT IS PINNED IS THE PART A CONVERSION CAN LOSE, not the happy path alone:
  * the SQL-level guard on the projection cursor's upsert, the ordering and
- * tie-breakers the two "with prior" reads depend on, the subject narrowing, and
- * the two deliberately distinct announcement paths POD-3331 found (an append
- * that announces itself, and a silent append announced later by its caller).
+ * tie-breakers the two "with prior" reads depend on, and the subject narrowing.
+ * (The two announcement paths POD-3331 found were deleted with the append
+ * listener nothing installed, POD-7843.)
  */
 
 import { asSessionId } from '@podium/model'
@@ -285,137 +285,6 @@ describe('EventsRepository: listRuntimeEventsAfter (executed, never named)', () 
     const after = await store.events.listRuntimeEventsAfter(0, 128)
 
     expect(after.map((r) => r.id)).toEqual([runtimeId])
-    await store.close()
-  })
-})
-
-describe('EventsRepository: announceEvent and the two append paths (POD-3331)', () => {
-  it('announces a silently-appended row when its caller asks, and not before', async () => {
-    const store = await openEventStoreSlice()
-    const seen: number[] = []
-    await store.events.onAppend((id) => {
-      seen.push(id)
-    })
-
-    // Path one: the silent append. `persistManyWith` uses this so a batch's
-    // announcement order is the caller's, not the insert's.
-    const id = await store.events.appendEvent(
-      { ts: 't', kind: 'issue.created', subject: 'iss_1' },
-      { announce: false },
-    )
-    expect(seen).toEqual([])
-
-    await store.events.announceEvent(id)
-    expect(seen).toEqual([id])
-    await store.close()
-  })
-
-  it('announces an ordinary append by itself', async () => {
-    const store = await openEventStoreSlice()
-    const seen: number[] = []
-    await store.events.onAppend((id) => {
-      seen.push(id)
-    })
-
-    // Path two: the default. Both paths reach one listener, and keeping them
-    // distinct is what lets a caller inside a wider transaction defer the
-    // announcement without the append growing a second listener.
-    const id = await store.events.appendEvent({ ts: 't', kind: 'issue.created', subject: 'iss_1' })
-    expect(seen).toEqual([id])
-    await store.close()
-  })
-
-  it('hands the listener the stored row, not the caller argument', async () => {
-    const store = await openEventStoreSlice()
-    const announced: { ts: string; kind: string; subject: string; repoPath: string | null }[] = []
-    await store.events.onAppend((_id, event) => {
-      announced.push({
-        ts: event.ts,
-        kind: event.kind,
-        subject: event.subject,
-        repoPath: event.repoPath,
-      })
-    })
-
-    const id = await store.events.appendEvent(
-      { ts: 'ts-1', kind: 'issue.created', subject: 'iss_1', repoPath: '/r' },
-      { announce: false },
-    )
-    await store.events.announceEvent(id)
-
-    expect(announced).toEqual([
-      { ts: 'ts-1', kind: 'issue.created', subject: 'iss_1', repoPath: '/r' },
-    ])
-    await store.close()
-  })
-
-  it('waits for an async listener before announceEvent resolves', async () => {
-    // The real listener is async (it publishes to the metadata feed). The slot
-    // used to be `=> void`, which accepts a promise without complaint, so this
-    // returned before the publish had run. Asserted on the OUTCOME rather than
-    // on a spy: a spy observes its own promise and would pass either way, and a
-    // SYNC double completes correctly even through an unawaited call.
-    const store = await openEventStoreSlice()
-    let released!: () => void
-    const parked = new Promise<void>((resolve) => {
-      released = resolve
-    })
-    const published: number[] = []
-    await store.events.onAppend(async (id) => {
-      await parked
-      published.push(id)
-    })
-
-    const id = await store.events.appendEvent(
-      { ts: 't', kind: 'issue.created', subject: 'iss_1' },
-      { announce: false },
-    )
-    let resolved = false
-    const announcing = store.events.announceEvent(id).then(() => {
-      resolved = true
-    })
-    // FLUSH PROPERLY. One microtask is not enough to tell the two apart: even
-    // with the await dropped, `announceEvent`'s own promise and the `.then`
-    // above each cost a turn, so a single flush reads as "not resolved" in both
-    // versions and the case passes vacuously.
-    for (let i = 0; i < 50; i += 1) await Promise.resolve()
-    expect(resolved, 'announceEvent must not resolve while the publish is parked').toBe(false)
-    expect(published).toEqual([])
-
-    released()
-    await announcing
-    expect(published, 'the publish ran before announceEvent resolved').toEqual([id])
-    await store.close()
-  })
-
-  it('surfaces an async listener failure instead of swallowing it', async () => {
-    // A dropped promise here loses the rejection entirely: the caller sees a
-    // clean announcement and the feed never got the event.
-    const store = await openEventStoreSlice()
-    await store.events.onAppend(async () => {
-      await Promise.resolve()
-      throw new Error('publish failed')
-    })
-    const id = await store.events.appendEvent(
-      { ts: 't', kind: 'issue.created', subject: 'iss_1' },
-      { announce: false },
-    )
-    await expect(store.events.announceEvent(id)).rejects.toThrow(/publish failed/)
-    await store.close()
-  })
-
-  it('refuses an unknown id — but only once a listener is installed', async () => {
-    const store = await openEventStoreSlice()
-    // The listener check comes FIRST, so with nothing wired the unknown id is
-    // never looked up and nothing throws. That ordering is what keeps the
-    // storage-only unit tests (and the window between construction and wiring)
-    // from having to care about announcement at all.
-    await expect((async () => await store.events.announceEvent(9999))()).resolves.toBeUndefined()
-
-    await store.events.onAppend(() => {})
-    await expect((async () => await store.events.announceEvent(9999))()).rejects.toThrow(
-      /unknown podium event 9999/,
-    )
     await store.close()
   })
 })

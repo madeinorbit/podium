@@ -358,10 +358,13 @@ async function seed(): Promise<Fixture> {
   )
 
   // --- podium_events --------------------------------------------------------
-  await store.events.appendEvent(
-    { ts: AT, kind: 'issue.updated', subject: 'iss_1', repoPath: '/r', payload: { ok: true } },
-    { announce: false },
-  )
+  await store.events.appendEvent({
+    ts: AT,
+    kind: 'issue.updated',
+    subject: 'iss_1',
+    repoPath: '/r',
+    payload: { ok: true },
+  })
 
   // --- settings_audit_events ------------------------------------------------
   await store.settingsAudit.append({

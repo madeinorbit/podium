@@ -397,16 +397,15 @@ export async function seed(store: WorkspaceEventSlice, tag: Tag): Promise<Seeded
   const ev = store.events
   const events: number[] = []
   events.push(
-    await ev.appendEvent(
-      { ts: EARLIER, kind: 'issue.updated', subject: iss(1), repoPath: '/repo' },
-      { announce: false },
-    ),
+    await ev.appendEvent({
+      ts: EARLIER,
+      kind: 'issue.updated',
+      subject: iss(1),
+      repoPath: '/repo',
+    }),
   )
   events.push(
-    await ev.appendEvent(
-      { ts: AT, kind: 'issue.closed', subject: iss(2), repoPath: '/repo' },
-      { announce: false },
-    ),
+    await ev.appendEvent({ ts: AT, kind: 'issue.closed', subject: iss(2), repoPath: '/repo' }),
   )
   for (const [n, payload] of [
     [1, runtimeState(tag, 1)],
@@ -414,15 +413,12 @@ export async function seed(store: WorkspaceEventSlice, tag: Tag): Promise<Seeded
     [3, runtimeFailure(tag, 3)],
   ] as const) {
     events.push(
-      await ev.appendEvent(
-        {
-          ts: `2026-11-17T10:0${n}:00.000Z`,
-          kind: RUNTIME_EVENT_LOG_KIND,
-          subject: sid(1),
-          payload,
-        },
-        { announce: false },
-      ),
+      await ev.appendEvent({
+        ts: `2026-11-17T10:0${n}:00.000Z`,
+        kind: RUNTIME_EVENT_LOG_KIND,
+        subject: sid(1),
+        payload,
+      }),
     )
   }
   await ev.saveRuntimeEventCheckpoint({

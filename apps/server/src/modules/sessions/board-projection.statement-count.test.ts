@@ -40,7 +40,12 @@ const runtime = { at, provenance: 'live', observerGeneration: 1, turnEpoch: 1 } 
 
 /** A live activity state: the board projects nothing for it. */
 function activity(seq: number): RuntimeEvent {
-  return { ...runtime, t: 'state', change: { kind: 'activity' }, cursor: { segmentId: 'runtime-segment', components: { seq } } }
+  return {
+    ...runtime,
+    t: 'state',
+    change: { kind: 'activity' },
+    cursor: { segmentId: 'runtime-segment', components: { seq } },
+  }
 }
 
 /** A completed turn: the board's turn-end effect. */
@@ -58,15 +63,22 @@ function fixtureOf(event: (seq: number) => RuntimeEvent) {
     const store = await openTestStore(':memory:')
     let lastId = 0
     for (let seq = 1; seq <= size; seq++) {
-      lastId = await store.events.appendEvent(
-        { ts: at, kind: RUNTIME_EVENT_LOG_KIND, subject: sessionId, payload: event(seq) },
-        { announce: false },
-      )
+      lastId = await store.events.appendEvent({
+        ts: at,
+        kind: RUNTIME_EVENT_LOG_KIND,
+        subject: sessionId,
+        payload: event(seq),
+      })
     }
     const unexpected = async (): Promise<void> => {
       throw new Error('the drain calls only the board')
     }
-    const fixture: Fixture = { store, lastId, effects: 0, gate: undefined as unknown as RuntimeEventGate }
+    const fixture: Fixture = {
+      store,
+      lastId,
+      effects: 0,
+      gate: undefined as unknown as RuntimeEventGate,
+    }
     fixture.gate = new RuntimeEventGate({
       events: store.events,
       session: () => undefined,
@@ -93,7 +105,9 @@ describe('board projection drain statement count (POD-6216)', () => {
         run: async (f) => await f.gate.replayBoardProjection(),
         check: async (_result, f, size) => {
           expect(f.effects).toBe(size)
-          expect(await f.store.events.runtimeEventProjectionCursor('runtime.board.v1')).toBe(f.lastId)
+          expect(await f.store.events.runtimeEventProjectionCursor('runtime.board.v1')).toBe(
+            f.lastId,
+          )
         },
         teardown: async (f) => await f.store.close(),
       },

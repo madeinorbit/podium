@@ -234,7 +234,7 @@ describe('the issue-event feed', () => {
     expect(await carried()).toEqual(await window())
   })
 
-  it('rolls the event insert back when its log append fails, even with announcements suppressed', async () => {
+  it('rolls the event insert back when its log append fails', async () => {
     const { store, ledger, append, carried } = await harness({ windowSize: 2 })
     await append()
     const before = await carried()
@@ -243,10 +243,7 @@ describe('the issue-event feed', () => {
       .spyOn(store.sync, 'appendChanges')
       .mockRejectedValueOnce(new Error('log unavailable'))
     await expect(
-      store.events.appendEvent(
-        { ts: TS, kind: 'issue.closed', subject: 'POD-13' },
-        { announce: false },
-      ),
+      store.events.appendEvent({ ts: TS, kind: 'issue.closed', subject: 'POD-13' }),
     ).rejects.toThrow('log unavailable')
     failed.mockRestore()
     expect(await ledger.cursor()).toBe(cursor)

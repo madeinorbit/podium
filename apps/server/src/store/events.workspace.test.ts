@@ -291,13 +291,9 @@ describe('the events repository writes only its own workspace', () => {
     expect(await a.events.getStewardState('cursor')).toBe(String(Math.max(...seeded.a.events)))
   })
 
-  it('reads its own grouped appends and announces its own events only', async () => {
-    const { stores, seeded } = await twoSeeded()
+  it('reads its own grouped appends only', async () => {
+    const { stores } = await twoSeeded()
     const [a, b] = stores
-    const announced: number[] = []
-    await a.events.onAppend((id) => {
-      announced.push(id)
-    })
     const before = await rowsOf(a, 'b')
     const id = await a.events.appendEventGrouped({
       ts: AT,
@@ -307,12 +303,6 @@ describe('the events repository writes only its own workspace', () => {
     await a.events.settleGroupedAppends()
     expect(await rowsOf(a, 'b')).toEqual(before)
     expect((await a.events.listEventsSince(id - 1, { limit: 1 }))[0]?.kind).toBe('a.grouped')
-    await a.events.announceEvent(id)
-    expect(announced).toContain(id)
-    // An event id only B holds.
-    await expect(a.events.announceEvent(seeded.b.events[0]!)).rejects.toThrow(
-      /unknown podium event/,
-    )
     expect(await b.events.listEventsSince(id - 1, { limit: 1 })).toEqual([])
   })
 

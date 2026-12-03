@@ -70,10 +70,8 @@ function withOperatorEventStatistics(db: ReturnType<typeof openDatabase>): void 
 }
 
 describe('SessionStore event log', () => {
-  it('appends a diagnostic once per kind and subject, atomically and after commit', async () => {
+  it('appends a diagnostic once per kind and subject, atomically', async () => {
     const store = await openTestStore(':memory:', TEST_MACHINE_ID)
-    const announced = vi.fn()
-    await store.events.onAppend(announced)
     const diagnostic = {
       ts: 't1',
       kind: 'message.delivery_contradiction',
@@ -86,17 +84,14 @@ describe('SessionStore event log', () => {
     ])
     expect(recorded.filter((id) => id !== undefined)).toHaveLength(1)
     expect(await store.events.listEventsSince(0)).toHaveLength(1)
-    expect(announced).toHaveBeenCalledTimes(1)
     const other = { ...diagnostic, subject: 'msg_other' }
     await expect(
       store.transact(async () => {
         await store.events.appendEventOnce(other)
-        expect(announced).toHaveBeenCalledTimes(1)
         throw new Error('rollback')
       }),
     ).rejects.toThrow('rollback')
     expect(await store.events.listEventsSince(0)).toHaveLength(1)
-    expect(announced).toHaveBeenCalledTimes(1)
     expect(await store.events.appendEventOnce(other)).toBeTypeOf('number')
     expect(
       await store.events.appendEventOnce({ ...diagnostic, kind: 'another.diagnostic' }),
@@ -107,7 +102,6 @@ describe('SessionStore event log', () => {
     expect(await store.events.pruneEventBatch(plan)).toBe(3)
     expect(await store.events.appendEventOnce(diagnostic)).toBeUndefined()
     expect(await store.events.listEventsSince(0)).toEqual([])
-    expect(announced).toHaveBeenCalledTimes(3)
   })
 
   it('appendEvent/listEventsSince round-trips payloads and returns ascending ids', async () => {
@@ -365,19 +359,22 @@ describe('SessionStore grouped event appends (POD-6233)', () => {
     payload,
   })
 
-  it('writes the appends of one moment in one commit, in call order, announced after it', async () => {
+  it('writes the appends of one moment in one commit, in call order, resolved after it', async () => {
     const store = await openTestStore(':memory:', TEST_MACHINE_ID)
-    // What the log holds when each row is announced. An autocommit append is
-    // announced right after its own insert, before the next one exists.
-    const visibleAtAnnouncement: number[] = []
-    await store.events.onAppend(async () => {
-      visibleAtAnnouncement.push((await store.events.listEventsSince(0)).length)
-    })
+    // What the log holds when each append resolves. An autocommit append would
+    // resolve right after its own insert, before the next one exists.
+    const visibleAtResolve: number[] = []
+    const seen = async (id: number) => {
+      visibleAtResolve.push((await store.events.listEventsSince(0)).length)
+      return id
+    }
     const ids = await Promise.all([
-      store.events.appendEventGrouped(row('s1')),
+      store.events.appendEventGrouped(row('s1')).then(seen),
       // A sibling listener reaches its append a few microtasks later.
-      Promise.resolve().then(async () => await store.events.appendEventGrouped(row('s2'))),
-      store.events.appendEventGrouped(row('s3')),
+      Promise.resolve().then(
+        async () => await store.events.appendEventGrouped(row('s2')).then(seen),
+      ),
+      store.events.appendEventGrouped(row('s3')).then(seen),
     ])
     // Ids follow the order the appends were made: s1, s3, then s2.
     expect(ids[0]! < ids[2]! && ids[2]! < ids[1]!).toBe(true)
@@ -386,7 +383,7 @@ describe('SessionStore grouped event appends (POD-6233)', () => {
       's3',
       's2',
     ])
-    expect(visibleAtAnnouncement).toEqual([3, 3, 3])
+    expect(visibleAtResolve).toEqual([3, 3, 3])
     await store.close()
   })
 

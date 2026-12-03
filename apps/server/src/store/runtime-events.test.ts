@@ -1373,7 +1373,6 @@ describe('durable runtime observation gate', () => {
     let gate: RuntimeEventGate
     const events = {
       appendEvent: () => 1,
-      announceEvent: () => {},
       listRuntimeEvents: () => [],
       runtimeEventCheckpoint: () => null,
       saveRuntimeEventCheckpoint: () => {},
@@ -1817,10 +1816,12 @@ describe('board projection cursor writes (POD-6216)', () => {
         delivery: async () => {},
       })
     const append = async (event: RuntimeEvent): Promise<number> =>
-      await store.events.appendEvent(
-        { ts: at, kind: RUNTIME_EVENT_LOG_KIND, subject: sessionId, payload: event },
-        { announce: false },
-      )
+      await store.events.appendEvent({
+        ts: at,
+        kind: RUNTIME_EVENT_LOG_KIND,
+        subject: sessionId,
+        payload: event,
+      })
     try {
       // Records without an effect are projected and the cursor is not written.
       for (let seq = 1; seq <= 3; seq++)

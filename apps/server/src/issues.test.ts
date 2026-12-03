@@ -6456,30 +6456,22 @@ describe('IssueService.integrate (issue #70)', () => {
     const { epic } = await epicWith(h, [{}])
     scriptOps(h.deps, (op) => (op === 'status' ? GONE : undefined))
     const visibleAtEvent: unknown[] = []
-    // The receipt read went async, and the announcement is an EXTERNAL EFFECT
-    // (post-commit mechanism 3), which `integrate()`'s promise is documented not
-    // to wait for. So awaiting inside the listener does not get the value into
-    // `visibleAtEvent` before the assertion — measured: one macrotask of latency
-    // in this listener and the push lands after the expect.
-    //
-    // The read is still ISSUED at announcement time, which IS the property under
-    // test; what was missing was a handle on it. `observed` is that handle, so
-    // the test waits for exactly this read and for nothing else — no sleep, no
-    // dependence on when the effect drain happens to run.
-    const observed: Promise<void>[] = []
-    await h.store.events.onAppend((_id, event) => {
-      if (event.kind !== 'issue.integration') return
-      observed.push(
-        h.store.shipping
-          .rootIntegrationReceipt(epic.id, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
-          .then((receipt) => {
-            visibleAtEvent.push(receipt)
-          }),
-      )
+    // The receipt is read when the integration event is appended, so it must
+    // already be saved by then (the append listener this used is gone, POD-7843).
+    const append = h.store.events.appendEvent.bind(h.store.events)
+    vi.spyOn(h.store.events, 'appendEvent').mockImplementation(async (event) => {
+      if (event.kind === 'issue.integration') {
+        visibleAtEvent.push(
+          await h.store.shipping.rootIntegrationReceipt(
+            epic.id,
+            'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          ),
+        )
+      }
+      return await append(event)
     })
 
     const result = await h.svc.gitWorkflow.integrate(epic.id, AS_OPERATOR)
-    await Promise.all(observed)
 
     expect(result.ok).toBe(true)
     expect(visibleAtEvent).toEqual([

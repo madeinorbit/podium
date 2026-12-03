@@ -116,16 +116,10 @@ const CLASSIFICATION: Classification = {
    * Repository members that issue NO statement — they install a listener on the
    * repository object and return. Named one by one, with the reason, rather than
    * inferred: the body scan takes precedence over this label, so a repository
-   * method that grows a query falls back into the shipping report.
-   * Checked against the body at 2026-09-04: `EventsRepository.onAppend` is
-   * `this.appendListener = listener`.
+   * method that grows a query falls back into the shipping report. Empty since
+   * `EventsRepository.onAppend`, which nothing installed, was deleted (POD-7843).
    */
-  registrations: new Map([
-    [
-      'apps/server/src/store/events.ts#onAppend',
-      'assigns the append listener; issues no statement',
-    ],
-  ]),
+  registrations: new Map<string, string>(),
   /**
    * `SessionStore`'s own constructor was the boot step the flip (B1) converted
    * to `SessionStore.open()`, and store.ts is the coordinator's file. Reported

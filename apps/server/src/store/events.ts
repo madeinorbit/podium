@@ -1025,12 +1025,6 @@ export interface EventPrunePlan {
   capThroughId: number
 }
 
-/** What an appended event is announced to, after it is durable (POD-1772). */
-export type EventAppendListener = (
-  id: number,
-  event: { ts: string; kind: string; subject: string; repoPath: string | null; payload: unknown },
-) => void | Promise<void>
-
 /**
  * The change-log commit an event write runs in: it drains what the insert or
  * the retention batch captured, so the records they changed (the
@@ -1040,8 +1034,6 @@ export type EventAppendListener = (
 export type EventLogCommit = ChangeLogCommit
 
 export class EventsRepository {
-  /** Optional post-commit observer, separate from the transactional log commit. */
-  private appendListener: EventAppendListener | undefined
   private logCommit: EventLogCommit | undefined
 
   private readonly scope: WorkspaceDb
@@ -1067,12 +1059,6 @@ export class EventsRepository {
    */
   protected get db(): WorkspaceDb {
     return this.scope
-  }
-
-  /** Install the post-append announcement. One listener: this is the feed's
-   *  seam, not a general event bus (the orchestrator already has one). */
-  async onAppend(listener: EventAppendListener): Promise<void> {
-    this.appendListener = listener
   }
 
   /** Install the change-log commit every captured event write runs. */
@@ -1216,16 +1202,13 @@ export class EventsRepository {
 
   // ---- event log ----
 
-  async appendEvent(
-    e: {
-      ts: string
-      kind: string
-      subject: string
-      repoPath?: string | null
-      payload?: unknown
-    },
-    options: { announce?: boolean } = {},
-  ): Promise<number> {
+  async appendEvent(e: {
+    ts: string
+    kind: string
+    subject: string
+    repoPath?: string | null
+    payload?: unknown
+  }): Promise<number> {
     // A feed-kind event moves the issue-event window, and a runtime event may
     // change its session's transcript flag: both are captured, and the append
     // runs as a change-log commit that appends them (POD-6920).
@@ -1244,32 +1227,6 @@ export class EventsRepository {
         })
         if (inserted === undefined) throw new Error('podium event insert returned no row')
         const id = Number(inserted.id)
-        // AFTER the insert, never before: the feed must not carry a row the log does
-        // not have. The listener is documented as non-throwing, and this call is not
-        // guarded here on purpose — a swallow at both ends hides a wiring fault
-        // behind a pane that simply never updates.
-        //
-        // AND AFTER THE COMMIT, when this append is inside one [POD-3260, spec §3.3
-        // mechanism 3]. Publication is an EXTERNAL EFFECT, and "after the insert" is
-        // not the same statement as "after the commit": a caller that appends inside
-        // a transaction was announcing a row that the enclosing span could still roll
-        // back, so a listener saw an event the log ended up not having — the exact
-        // direction this comment was written to prevent, one level up. The 22 call
-        // sites that reach this from a span body needed no change: the rule belongs
-        // at the one place the announcement happens, not on a list somebody has to
-        // keep complete. `persistManyWith` already did this by hand with
-        // `announce: false` plus `announceEvent`, and that convention still works
-        // unchanged — this makes it the default rather than the exception.
-        if (options.announce !== false) {
-          const announced = {
-            ts: e.ts,
-            kind: e.kind,
-            subject: e.subject,
-            repoPath: e.repoPath ?? null,
-            payload: e.payload ?? {},
-          }
-          afterCommit(() => this.appendListener?.(id, announced), `podium-event:${e.kind}`)
-        }
         return id
       },
     )
@@ -1293,8 +1250,7 @@ export class EventsRepository {
    * reach their append through a chain of microtasks) land in the same group;
    * appends that arrive while a group's transaction runs form the next group.
    * The promise resolves with the row id once its group COMMITTED, so the
-   * caller still learns only of a durable row, and the announcement still
-   * follows that commit (`appendEvent` registers it on the group's span).
+   * caller still learns only of a durable row.
    *
    * Inside an open span there is nothing to group: the row joins that span.
    * A group that fails rejects every append in it: they share one commit.
@@ -1358,29 +1314,6 @@ export class EventsRepository {
       const id = await this.appendEvent(e)
       await this.setStewardState(key, String(id))
       return id
-    })
-  }
-
-  /** Announce an event that was inserted silently inside a wider transaction.
-   * The caller invokes this only after that transaction commits. */
-  async announceEvent(id: number): Promise<void> {
-    if (!this.appendListener) return
-    const row = await eventById(this.db).get({ id })
-    if (!row) throw new Error(`unknown podium event ${id}`)
-    const event = rowToEvent(row)
-    // AWAITED. The installed listener publishes to the metadata feed and is
-    // async; the slot used to be `=> void`, which accepts a promise silently,
-    // so this call returned before the publish and swallowed its rejection.
-    // The append path does not have that hole — it registers through
-    // `afterCommit`, whose scheduler tracks the returned promise and drains it.
-    // This path has no scheduler behind it, so the await is the whole guarantee
-    // the doc comment above already claims [POD-3733].
-    await this.appendListener(id, {
-      ts: event.ts,
-      kind: event.kind,
-      subject: event.subject,
-      repoPath: event.repoPath,
-      payload: event.payload,
     })
   }
 

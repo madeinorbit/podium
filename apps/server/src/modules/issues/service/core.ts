@@ -1076,7 +1076,6 @@ export class IssueStore {
     const drafted = new Map<string, IssueRow>(rows.map((row) => [row.id, row] as const))
     let result!: T
     let wires!: IssueProjection[]
-    let eventIds: number[] = []
     // NO try/catch — see persistWith: the drafts are the only objects that
     // carry this write, so a throw has nothing to undo.
     const committed = (
@@ -1101,23 +1100,17 @@ export class IssueStore {
           )
           // appendEvent owns a nested transaction; savepoints in this span
           // must finish in order before the next event opens one.
-          eventIds = []
           for (const event of committedEvents) {
-            eventIds.push(
-              await this.deps.store.events.appendEvent(
-                {
-                  ts: this.now(),
-                  kind: event.kind,
-                  subject: event.subject,
-                  repoPath:
-                    drafted.get(event.subject)?.repoPath ??
-                    undrafted.get(event.subject)?.repoPath ??
-                    null,
-                  payload: event.payload,
-                },
-                { announce: false },
-              ),
-            )
+            await this.deps.store.events.appendEvent({
+              ts: this.now(),
+              kind: event.kind,
+              subject: event.subject,
+              repoPath:
+                drafted.get(event.subject)?.repoPath ??
+                undrafted.get(event.subject)?.repoPath ??
+                null,
+              payload: event.payload,
+            })
           }
           return { result, wires }
         },
@@ -1126,12 +1119,6 @@ export class IssueStore {
     result = committed.result
     wires = committed.wires
     for (const row of rows) this.repinDraft(row, pins.get(row.id))
-    // THE ANNOUNCEMENT WAITS FOR THE OUTERMOST COMMIT [POD-3366]: the events
-    // were appended with `announce: false` and are announced here, after the
-    // commit, so a span that rolls back announces nothing.
-    afterCommit(async () => {
-      for (const eventId of eventIds) await this.deps.store.events.announceEvent(eventId)
-    }, 'issue-persist-many-events')
     return { issues: wires, result }
   }
 

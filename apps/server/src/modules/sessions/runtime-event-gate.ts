@@ -98,7 +98,6 @@ export interface RuntimeEventGatePorts {
   events: Pick<
     EventsRepository,
     | 'appendEvent'
-    | 'announceEvent'
     | 'listRuntimeEvents'
     | 'listRuntimeEventsAfter'
     | 'runtimeEventCheckpoint'
@@ -392,15 +391,12 @@ export class RuntimeEventGate {
           async (draft) => {
             for (const { event } of admitted) {
               ids.push(
-                await this.ports.events.appendEvent(
-                  {
-                    ts: event.at,
-                    kind: RUNTIME_EVENT_LOG_KIND,
-                    subject: sessionId,
-                    payload: event,
-                  },
-                  { announce: false },
-                ),
+                await this.ports.events.appendEvent({
+                  ts: event.at,
+                  kind: RUNTIME_EVENT_LOG_KIND,
+                  subject: sessionId,
+                  payload: event,
+                }),
               )
             }
             await this.ports.events.saveRuntimeEventCheckpoint(last)
@@ -415,10 +411,7 @@ export class RuntimeEventGate {
             ? { kind: 'rejected', reason: 'unknown-session' }
             : { kind: 'accepted', eventId }
       }
-      if (ids) {
-        this.readySessions.add(sessionId)
-        for (const id of ids) await this.ports.events.announceEvent(id)
-      }
+      if (ids) this.readySessions.add(sessionId)
     }
     if (results.slice(0, cut).some((result) => result.kind !== 'rejected')) {
       await this.scheduleBoardProjection()
@@ -535,15 +528,12 @@ export class RuntimeEventGate {
             session.recordOomKill(event.at, draft)
         },
         async (draft) => {
-          eventId = await this.ports.events.appendEvent(
-            {
-              ts: event.at,
-              kind: RUNTIME_EVENT_LOG_KIND,
-              subject: sessionId,
-              payload: event,
-            },
-            { announce: false },
-          )
+          eventId = await this.ports.events.appendEvent({
+            ts: event.at,
+            kind: RUNTIME_EVENT_LOG_KIND,
+            subject: sessionId,
+            payload: event,
+          })
           await this.ports.events.saveRuntimeEventCheckpoint(next)
         },
       )
@@ -554,7 +544,6 @@ export class RuntimeEventGate {
         event.t === 'binding'
       )
         this.ports.contextAdmissionTransition?.(sessionId, event)
-      await this.ports.events.announceEvent(eventId)
       await this.scheduleBoardProjection()
       return { kind: 'accepted', eventId }
     })

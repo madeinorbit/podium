@@ -38,8 +38,6 @@ describe('the hidden-read inventory', () => {
     // SessionRegistry constructor for async hydration (the method is itself
     // async now). Both buckets are empty on the shipped tree: a constructor
     // store read or an eager listener install returning here is a regression.
-    // CLASSIFICATION.registrations still names onAppend so a constructor
-    // reintroduction is counted as a registration, not a shipping read.
     const { boot, registrations } = census
     expect(boot).toHaveLength(0)
     expect(registrations).toEqual([])

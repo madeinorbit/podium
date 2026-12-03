@@ -30,15 +30,12 @@ let heartbeat: ReturnType<typeof setInterval> | undefined
 try {
   await store.transact(async () => {
     for (let n = 0; n < BACKGROUND; n++) {
-      await store.events.appendEvent(
-        {
-          ts: new Date(base - 86_400_000 + n).toISOString(),
-          kind: 'bench.background',
-          subject: `background-${n % 32}`,
-          payload: { n, text: 'Generated background event.' },
-        },
-        { announce: false },
-      )
+      await store.events.appendEvent({
+        ts: new Date(base - 86_400_000 + n).toISOString(),
+        kind: 'bench.background',
+        subject: `background-${n % 32}`,
+        payload: { n, text: 'Generated background event.' },
+      })
     }
   })
   registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
