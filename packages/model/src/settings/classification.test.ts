@@ -148,6 +148,7 @@ describe('the classification is TOTAL over the split shapes', () => {
       'notifications.notices.credentialShared=personal-preference',
       'notifications.notices.harnessInstalls=personal-preference',
       'notifications.notices.mention=personal-preference',
+      'notifications.notices.serverHealth=personal-preference',
       'notifications.ntfyTopic=personal-preference',
       'notifications.telegramBotToken=server-secret',
       'notifications.telegramChatId=personal-preference',

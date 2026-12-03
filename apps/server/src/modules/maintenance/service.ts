@@ -1,5 +1,5 @@
 import { createLogger } from '@podium/logger'
-import type { MachineId } from '@podium/model'
+import type { MachineId, UserId } from '@podium/model'
 import {
   APPLIED_MUTATION_PRUNE_BATCH_ROWS,
   AUTO_ARCHIVE_READ_WINDOW_MS,
@@ -27,6 +27,10 @@ import {
   MESSAGE_WAIT_TTL_MS,
   maintenanceCommandsPruneRunKey,
   messageExpiryRunKey,
+  PROJECTOR_LAG_MAX_EVENTS,
+  PROJECTOR_LAG_MAX_MS,
+  type ProjectorLagObservation,
+  projectorLagRunKey,
   QUEUED_MESSAGE_MAX_AGE_MS,
   queuedMessagesExpiryRunKey,
   sessionAutoArchiveRunKey,
@@ -45,6 +49,7 @@ import type { AutomationsService } from '../automations/service'
 import type { WriteFunnel } from '../funnel'
 import type { IssueService } from '../issues/service'
 import type { MessageDeliveryService } from '../messages/service'
+import type { EmitNoticeInput } from '../notices/emit'
 import { APPLIED_MUTATIONS_MAX_AGE_MS } from '../sessions/session-shared'
 
 const log = createLogger('server:maintenance')
@@ -81,6 +86,49 @@ export interface MaintenanceServiceOptions {
   /** Automatic shallow connect-scan; server rechecks connectivity. */
   connectScan?: (machineId: MachineId) => void | Promise<void>
   localMachineId?: MachineId
+  /**
+   * The admins' inbox, for a projector the janitor found lagging (POD-7765).
+   * Absent, the command is recorded and nobody is told but the log.
+   */
+  projectorLagNotices?: {
+    admins(): Promise<readonly UserId[]>
+    emit(notice: EmitNoticeInput): Promise<void>
+    resolve(dedupeKey: string): Promise<void>
+  }
+}
+
+/** One open notice per projector, for every admin; caught up resolves it (POD-7765). */
+export const projectorLagNoticeKey = (projector: string): string => `projector-lagging:${projector}`
+
+const HOUR_MS = 60 * 60 * 1000
+
+/** "3 days", "5 hours", "40 minutes": how long a stall has lasted, roughly. */
+function roughDuration(ms: number): string {
+  if (ms >= 2 * 24 * HOUR_MS) return `${Math.floor(ms / (24 * HOUR_MS))} days`
+  if (ms >= 2 * HOUR_MS) return `${Math.floor(ms / HOUR_MS)} hours`
+  return `${Math.max(1, Math.floor(ms / 60_000))} minutes`
+}
+
+/** The notice an admin reads about one lagging projector. */
+export function projectorLagNotice(
+  observed: ProjectorLagObservation,
+  recipientUserId: UserId,
+  nowMs: number,
+): EmitNoticeInput {
+  const behind = Math.max(0, observed.headEventId - observed.lastEventId)
+  const since = Date.parse(observed.cursorUpdatedAt)
+  return {
+    recipientUserId,
+    kind: 'projector-lagging',
+    subject: { kind: 'server', id: observed.projector },
+    title: `The server's ${observed.projector} projection has stopped keeping up`,
+    body:
+      `It last moved ${roughDuration(nowMs - since)} ago (${observed.cursorUpdatedAt}), at event ` +
+      `${observed.lastEventId}, and is ${behind.toLocaleString('en-US')} events behind. ` +
+      'Event retention waits for it, so the event log keeps growing and the server slows. ' +
+      `The server log names the event it is stuck on (event ${observed.pendingEventId ?? 'unknown'}).`,
+    dedupeKey: projectorLagNoticeKey(observed.projector),
+  }
 }
 
 /**
@@ -100,6 +148,7 @@ export class MaintenanceService {
   private readonly stewardTick: MaintenanceServiceOptions['stewardTick']
   private readonly connectScan: MaintenanceServiceOptions['connectScan']
   private readonly localMachineId: string | undefined
+  private readonly projectorLagNotices: MaintenanceServiceOptions['projectorLagNotices']
 
   constructor(
     private readonly store: SessionStore,
@@ -117,6 +166,7 @@ export class MaintenanceService {
     this.stewardTick = options.stewardTick
     this.connectScan = options.connectScan
     this.localMachineId = options.localMachineId
+    this.projectorLagNotices = options.projectorLagNotices
   }
 
   async handshake(request: MaintenanceHandshake): Promise<MaintenanceHandshakeReply> {
@@ -190,7 +240,8 @@ export class MaintenanceService {
       command.jobKind === 'steward-poll' ||
       command.jobKind === 'connect-scan' ||
       command.jobKind === 'worktree-gc' ||
-      command.jobKind === 'session-auto-archive'
+      command.jobKind === 'session-auto-archive' ||
+      command.jobKind === 'projector-lag'
     ) {
       const gate = await this.write(async () => await this.gateCommand(command))
       if (gate) return gate
@@ -206,6 +257,9 @@ export class MaintenanceService {
       }
       if (command.jobKind === 'session-auto-archive') {
         return await this.applySessionAutoArchive(command, nowMs)
+      }
+      if (command.jobKind === 'projector-lag') {
+        return await this.applyProjectorLag(command, nowMs)
       }
       return await this.applyConnectScan(command, nowMs)
     }
@@ -646,6 +700,55 @@ export class MaintenanceService {
     await this.stewardTick()
     // Re-check fence AFTER side effects — expired/superseded generations must
     // not record applied for work they no longer own.
+    return await this.recordIfStillFenced(command, {
+      status: 'applied',
+      jobKind: command.jobKind,
+      runKey: command.runKey,
+    })
+  }
+
+  /**
+   * A projector's verdict from the janitor (POD-7765). `lagging` is re-read
+   * here: the cursor must still be where the janitor saw it, with the same
+   * stall or distance, on the server's clock; a cursor that moved since is
+   * stale. `caught-up` resolves the notice whatever the cursor does now: the
+   * next lagging verdict reopens it.
+   */
+  private async applyProjectorLag(
+    command: Extract<MaintenanceCommand, { jobKind: 'projector-lag' }>,
+    nowMs: number,
+  ): Promise<MaintenanceCommandReply> {
+    const observed = command.observed
+    if (projectorLagRunKey(observed) !== command.runKey) {
+      return this.stale(command, 'invalid-run-key')
+    }
+    const key = projectorLagNoticeKey(observed.projector)
+    if (observed.state === 'caught-up') {
+      if (this.projectorLagNotices) await this.projectorLagNotices.resolve(key)
+      log.info('projector caught up; its notice is resolved', { projector: observed.projector })
+    } else {
+      const cursor = await this.store.events.runtimeEventProjectionCursor(observed.projector)
+      if (observed.pendingEventId === null || cursor !== observed.lastEventId) {
+        return this.stale(command, 'precondition')
+      }
+      const stalledForMs = nowMs - Date.parse(observed.cursorUpdatedAt)
+      const behind = observed.headEventId - observed.lastEventId
+      if (!(stalledForMs >= PROJECTOR_LAG_MAX_MS) && behind < PROJECTOR_LAG_MAX_EVENTS) {
+        return this.stale(command, 'not-due')
+      }
+      const admins = this.projectorLagNotices ? await this.projectorLagNotices.admins() : []
+      for (const admin of admins) {
+        await this.projectorLagNotices?.emit(projectorLagNotice(observed, admin, nowMs))
+      }
+      log.warn('projector is lagging; admins are told in their inbox', {
+        projector: observed.projector,
+        lastEventId: observed.lastEventId,
+        pendingEventId: observed.pendingEventId,
+        behindEvents: behind,
+        stalledForMs,
+        admins: admins.length,
+      })
+    }
     return await this.recordIfStillFenced(command, {
       status: 'applied',
       jobKind: command.jobKind,

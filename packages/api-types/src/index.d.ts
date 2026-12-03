@@ -386,16 +386,19 @@ declare const PodiumSettings: z.ZodObject<{
             credentialAttention: z.ZodDefault<z.ZodBoolean>;
             credentialShared: z.ZodDefault<z.ZodBoolean>;
             harnessInstalls: z.ZodDefault<z.ZodBoolean>;
+            serverHealth: z.ZodDefault<z.ZodBoolean>;
         }, "strip", z.ZodTypeAny, {
             mention: boolean;
             credentialAttention: boolean;
             credentialShared: boolean;
             harnessInstalls: boolean;
+            serverHealth: boolean;
         }, {
             mention?: boolean | undefined;
             credentialAttention?: boolean | undefined;
             credentialShared?: boolean | undefined;
             harnessInstalls?: boolean | undefined;
+            serverHealth?: boolean | undefined;
         }>>;
     }, "strip", z.ZodTypeAny, {
         notices: {
@@ -403,6 +406,7 @@ declare const PodiumSettings: z.ZodObject<{
             credentialAttention: boolean;
             credentialShared: boolean;
             harnessInstalls: boolean;
+            serverHealth: boolean;
         };
         web: boolean;
         ntfyTopic: string;
@@ -414,6 +418,7 @@ declare const PodiumSettings: z.ZodObject<{
             credentialAttention?: boolean | undefined;
             credentialShared?: boolean | undefined;
             harnessInstalls?: boolean | undefined;
+            serverHealth?: boolean | undefined;
         } | undefined;
         web?: boolean | undefined;
         ntfyTopic?: string | undefined;
@@ -611,6 +616,7 @@ declare const PodiumSettings: z.ZodObject<{
             credentialAttention: boolean;
             credentialShared: boolean;
             harnessInstalls: boolean;
+            serverHealth: boolean;
         };
         web: boolean;
         ntfyTopic: string;
@@ -716,6 +722,7 @@ declare const PodiumSettings: z.ZodObject<{
             credentialAttention?: boolean | undefined;
             credentialShared?: boolean | undefined;
             harnessInstalls?: boolean | undefined;
+            serverHealth?: boolean | undefined;
         } | undefined;
         web?: boolean | undefined;
         ntfyTopic?: string | undefined;

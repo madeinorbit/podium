@@ -424,8 +424,9 @@ function useNotificationPermission() {
 /**
  * WHICH NOTICES REACH YOUR PHONE (POD-6881, spec §13). Every notice shows in
  * the tray; these choose which kinds are also pushed through Telegram and
- * ntfy above. A mention, a credential that needs attention and a harness
- * Podium installed that stopped updating are on by default.
+ * ntfy above. A mention, a credential that needs attention, a harness
+ * Podium installed that stopped updating and a server that needs an admin are
+ * on by default.
  */
 const NOTICE_PUSH_ROWS = [
   {
@@ -447,6 +448,11 @@ const NOTICE_PUSH_ROWS = [
     key: 'harnessInstalls',
     label: 'Harnesses Podium installed',
     description: 'Updates of a harness on one of your machines have failed for three days.',
+  },
+  {
+    key: 'serverHealth',
+    label: 'Server health',
+    description: 'Part of the server stopped keeping up and needs an admin to look.',
   },
 ] as const
 

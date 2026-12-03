@@ -25,6 +25,8 @@ export const NOTICE_KINDS = [
   'harness-install-failing',
   /** A machine's install ledger was lost or damaged and rebuilt (managed installs §7). */
   'harness-ledger-rebuilt',
+  /** A runtime projection stopped following the event log (POD-7765); for admins. */
+  'projector-lagging',
 ] as const
 export type NoticeKind = (typeof NOTICE_KINDS)[number]
 
@@ -40,9 +42,13 @@ const EVENT_KINDS: ReadonlySet<NoticeKind> = new Set([
 /** An event happened once and nothing clears it; a condition clears itself. */
 export const isEventNoticeKind = (kind: NoticeKind): boolean => EVENT_KINDS.has(kind)
 
-/** What a notice is about. A comment is its issue with the comment as anchor. */
+/**
+ * What a notice is about. A comment is its issue with the comment as anchor.
+ * `server` is the server itself, for a notice about its own health (POD-7765):
+ * there is nothing to open.
+ */
 export interface NoticeSubject {
-  readonly kind: EntityKind
+  readonly kind: EntityKind | 'server'
   readonly id: string
   readonly anchor?: string
 }

@@ -198,6 +198,7 @@ import {
 } from './modules/updates/target-refresh'
 import { updateOperationContext, websiteDigestReader } from './modules/updates/trpc'
 import { originRefusalReporter } from './origin-refusal'
+import { asSystemWrite } from './plain-command-scope'
 import type { PodiumPlugin } from './plugins'
 import { privateResourceAccess } from './private-resources'
 import {
@@ -1866,6 +1867,15 @@ export async function startServer(
       // A `machine.scan` effect record under a system principal (POD-6396).
       connectScan: async (machineId) => await connectScanThroughEffect(registry.modules, machineId),
       localMachineId: hostMachine?.id,
+      // A projector the janitor found lagging is told to every active admin's
+      // inbox; a notice is the server's own write (POD-7765).
+      projectorLagNotices: {
+        admins: async () => [...(await store.users.activeAdminIds())].map(asUserId),
+        emit: async (notice) =>
+          await asSystemWrite(async () => await registry.modules.notices.emitNotice(notice)),
+        resolve: async (key) =>
+          await asSystemWrite(async () => await registry.modules.notices.resolveNotices(key)),
+      },
     }),
   })
   // The setup UI fetches /setup/config from the desktop webview, whose origin (tauri://localhost)

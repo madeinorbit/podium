@@ -222,6 +222,8 @@ export const NoticePushPreferences = z.object({
   credentialShared: z.boolean().default(false),
   /** Updates of a Podium-installed harness failing for three days, a rebuilt install ledger. */
   harnessInstalls: z.boolean().default(true),
+  /** The server's own health needs an admin: a runtime projection stopped (POD-7765). */
+  serverHealth: z.boolean().default(true),
 })
 export type NoticePushPreferences = z.infer<typeof NoticePushPreferences>
 
