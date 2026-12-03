@@ -81,10 +81,13 @@ export function retentionAt(
 export const retentionOfAge = (halfLives: number | null): number =>
   halfLives === null ? 1 : 2 ** -Math.max(0, halfLives)
 
-/** The half-life after a duplicate write at retention `retention` (design §6.3). */
+/**
+ * The half-life after a duplicate write at retention `retention` (design §6.3), in whole
+ * milliseconds: it is stored in an integer column.
+ */
 export function reinforcedHalfLifeMs(halfLifeMs: number, retention: number): number {
   const grown = halfLifeMs * (1 + MEMORY_SETTINGS.growthFactor * (1 - retention))
-  return Math.min(MEMORY_SETTINGS.halfLifeCapDays * DAY_MS, grown)
+  return Math.min(MEMORY_SETTINGS.halfLifeCapDays * DAY_MS, Math.round(grown))
 }
 
 /** The person's budget, held to the range the screen allows. */
