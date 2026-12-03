@@ -18,6 +18,23 @@ const BOARD_PROJECTOR = 'runtime.board.v1'
 /** Records per list call, and the most the projection runs ahead of its durable cursor. */
 export const PROJECTION_BATCH = 128
 
+/**
+ * A BACKLOG MUST NOT HOLD THE SERVER (POD-7763). The SQLite store answers
+ * synchronously, so a drain of records without I/O effects never leaves the
+ * microtask queue: on an agent VM 20k records held the event loop for 2.8 s in
+ * one piece, and the 680k rows the 2026-11-30 stall left behind would have
+ * frozen every socket for minutes. The drain hands the loop back after every
+ * batch (~20 ms of plain records) and whenever this much work ran without a
+ * break, which bounds a batch of records with synchronous effects too.
+ */
+const DRAIN_SLICE_MS = 25
+
+/** Let timers and I/O run; returns when the next slice starts. */
+async function yieldToEventLoop(): Promise<number> {
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  return performance.now()
+}
+
 /** Where the board projection stands: the durable cursor, and how far its effects resolved. */
 interface ProjectionProgress {
   saved: number
@@ -786,6 +803,7 @@ export class RuntimeEventGate {
   }
 
   private async drainBoardProjection(progress: ProjectionProgress): Promise<void> {
+    let slice = performance.now()
     for (;;) {
       const batch = await this.ports.events.listRuntimeEventsAfter(
         progress.projected,
@@ -813,11 +831,13 @@ export class RuntimeEventGate {
         // A long backlog, or a stream of records without effects, still moves
         // the cursor (and with it the retention fence) once per batch.
         if (++progress.unsaved >= PROJECTION_BATCH) await this.saveBoardProjection(progress)
+        if (performance.now() - slice >= DRAIN_SLICE_MS) slice = await yieldToEventLoop()
       }
       // A short batch reached the end of the log. A delivery committed after
       // the list call asks for another drain (`projectionRequested`), so the
       // empty list call that used to end every drain proves nothing more.
       if (batch.length < PROJECTION_BATCH) return
+      slice = await yieldToEventLoop()
     }
   }
 
