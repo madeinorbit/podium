@@ -202,6 +202,10 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     'One-row existence probe for setup: LIMIT 1 stops at the first stored session of the workspace, including tombstones. Reads at most one row regardless of history.',
   ],
   [
+    'apps/server/src/store/machine-reports.ts:parkedAll',
+    "The diagnostics page of every parked machine report (POD-7725): walks the primary key, already in the read's (machine, epoch, seq) order, and stops at its LIMIT (MACHINE_REPORT_REAPPLY_BATCH by default). Reads at most `limit` rows however many are parked; never a per-report or per-command read.",
+  ],
+  [
     'apps/server/src/store/effects.ts:newestOnTargetIn [active]',
     "Sorts only the active effect records: the seek on idx_effects_status_deadline reads the pending and running ones, a few in the whole table, never a target's finished history (POD-7031).",
   ],

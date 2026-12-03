@@ -955,11 +955,14 @@ export const RECORD_SOURCES: RecordSources = {
     // activity time or the terminal size: the record carries the published
     // activity time, and these are live topics, not record fields (POD-6764).
     // Nor `asks_user`, which the record does not carry: its triggers derive it
-    // from the agent state, the offer and the checkpoints (POD-7104).
+    // from the agent state, the offer and the checkpoints (POD-7104). Nor
+    // `title_locked`, the server's own lock against the prompt-title fallback
+    // (POD-7671), which no published value carries.
     byId(sessions, sessions.id, {
       reads: {
         allBut: [
           sessions.asksUser,
+          sessions.titleLocked,
           sessions.lastActiveAt,
           sessions.lastActivePublishAfter,
           sessions.terminalCols,
