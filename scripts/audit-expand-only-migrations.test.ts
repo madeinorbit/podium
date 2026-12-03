@@ -171,10 +171,13 @@ describe('the expand-only gate probes', () => {
 describe('the daemon chain (POD-7691)', () => {
   const daemon = CHAINS.find((chain) => chain.name === 'daemon') as (typeof CHAINS)[number]
 
-  it('is scanned, with exemption lists of its own that start empty', () => {
+  it('is scanned, with its own approved contract steps and no historical exemptions', () => {
     expect(daemon.root).toBe('apps/daemon/src/db/drizzle')
     expect(daemon.historicalAllowlist.size).toBe(0)
-    expect(daemon.approvedContractSteps.size).toBe(0)
+    // POD-7725: the reports rebuild gives report numbers AUTOINCREMENT without losing rows.
+    expect([...daemon.approvedContractSteps.keys()]).toEqual([
+      'apps/daemon/src/db/drizzle/20261202200600_machine-reports/migration.sql',
+    ])
     expect(chainProbeFailures([daemon])).toEqual([])
     expect(chainFindings(daemon)).toEqual([])
   })
