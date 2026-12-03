@@ -267,6 +267,7 @@ describe('workspace table manifest', () => {
     expect(WORKSPACE_TABLES.has('workspace_meta')).toBe(true)
     expect([...INSTALL_TABLES].sort()).toEqual([
       '__drizzle_migrations',
+      'jobs',
       'maintenance_leases',
       'member_invites',
       'meta',

@@ -11,7 +11,8 @@
  *              codes) belong to no workspace; the membership tables already carry workspace_id.
  *              Their statements live in packages/identity and are unchanged by this design.
  *   install    one per database: what the installation is, its upgrade marks, its own secrets,
- *              the fleet's job lease. Hosted has one installation for all workspaces.
+ *              the fleet's job lease and job queue. Hosted has one installation for all
+ *              workspaces.
  *   transient  rows that live inside one write transaction (change capture) or are engine
  *              bookkeeping. Never read across a commit.
  *   derived    FTS5 search indexes, built from a workspace table and scoped by joining it.
@@ -198,6 +199,13 @@ export const TABLE_MANIFEST = {
     'natural',
     'work handed to one machine of the workspace (POD-7688); the id is chosen from the thing it serves',
   ),
+  jobs: {
+    class: 'install',
+    origin: 'schema',
+    idgen: 'natural',
+    reason:
+      "the fleet's background job queue (POD-7291): one row per (workspace, kind, key). Install class so a claim or a hold renewal never takes a workspace's write lock: it is written in the global context, and a schedule inside a workspace's transaction joins it. workspace_id names whose work a row is ('' for the installation's own) and the handler works through that workspace's own store; no row reaches a device or writes a change-log row",
+  },
   maintenance_commands: workspace(
     'natural',
     'idempotency of janitor jobs, which act on workspace data (prune, archive, connect scan) and run per workspace in a fleet (POD-6962)',
@@ -509,6 +517,7 @@ export const INSTALL_TABLE_EXPORTS = {
   meta: 'meta',
   server_secrets: 'serverSecrets',
   maintenance_leases: 'maintenanceLeases',
+  jobs: 'jobs',
 } as const satisfies Partial<Record<InstallTableName, string>>
 export type InstallTableExport = (typeof INSTALL_TABLE_EXPORTS)[keyof typeof INSTALL_TABLE_EXPORTS]
 
@@ -588,6 +597,13 @@ export const GLOBAL_REPOSITORY_FILES: ReadonlyMap<
     {
       reason:
         "a workspace's maintenance repository; the maintenance lease it reads and renews is the install's fence (maintenance_leases, an install table)",
+    },
+  ],
+  [
+    'apps/server/src/store/jobs.ts',
+    {
+      reason:
+        "the background job queue (POD-7291): jobs is an install table written in the global context, so a claim or a hold renewal takes no workspace's write lock",
     },
   ],
   [

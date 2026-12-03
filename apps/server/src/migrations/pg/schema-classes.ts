@@ -160,6 +160,10 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   machine_reports_parked: {
     text: 'machine_id kind body error workspace_id',
   },
+  jobs: {
+    json: 'payload_json',
+    text: 'workspace_id kind job_key lane holder last_error',
+  },
   machine_commands: {
     json: 'body_json run_if_json result_json',
     text: 'id machine_id kind partition_key on_behalf_of state reason workspace_id',

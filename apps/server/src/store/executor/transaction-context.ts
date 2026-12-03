@@ -11,8 +11,9 @@ import type { WorkspaceId } from '@podium/model'
  * `currentStoreContext()` (POD-6958's Postgres driver takes the workspace's write
  * lock from it), and the per-workspace write slot reads it at admission.
  *
- * A global context may write only `meta`, `server_secrets`, `maintenance_leases`
- * and the provisioning insert of a workspace's `sync_feed` row (C3).
+ * A global context may write only `meta`, `server_secrets`, `maintenance_leases`,
+ * the job queue `jobs` (POD-7291) and the provisioning insert of a workspace's
+ * `sync_feed` row (C3).
  */
 export type StoreContext =
   | { readonly kind: 'workspace'; readonly workspaceId: WorkspaceId }

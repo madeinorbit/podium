@@ -5134,3 +5134,66 @@ export const concertmasterEntries = sqliteTable(
     ),
   ],
 )
+
+/**
+ * BACKGROUND JOBS (POD-7291; POD-6954 design 4.7). One row per (workspace, kind, key): work a
+ * background worker runs once it is due. A worker takes a due row with one guarded update that
+ * sets `holder` and moves `due_at` to the end of its hold; when its process dies the hold runs
+ * out by the database's clock, the row is due again, and another worker takes it. The handler's
+ * last write transaction also finishes the row (deletes it, or moves `due_at`), guarded by
+ * `holder` and `attempt`, so a late finish of a former holder changes nothing.
+ *
+ * An INSTALL table, not a workspace table (`store/workspace-manifest.ts`): it is the fleet's
+ * queue, written in the global context, so a claim or a renewal never takes a workspace's write
+ * lock. `workspace_id` names whose work a row is (`''`: the installation's own); the handler
+ * then works through that workspace's own store. Nothing here is synced to devices and no row
+ * writes a change-log row. Times are epoch milliseconds of the DATABASE clock.
+ */
+export const jobs = sqliteTable(
+  'jobs',
+  {
+    /** The workspace whose work this is; `''` for an install-level job. */
+    workspaceId: text('workspace_id').notNull(),
+    kind: text().notNull(),
+    jobKey: text('job_key').notNull(),
+    /**
+     * Which runners take it: `worker`, a background worker process; `machine-link`, a kind
+     * flagged `needsMachineLink`, taken only on the main loop of a process with daemon links.
+     */
+    lane: text().default('worker').notNull(),
+    /**
+     * When it is due. While held: the end of the hold, so a holder that dies leaves a row that
+     * is due again. Null while parked at its retry limit.
+     */
+    dueAt: integer('due_at'),
+    /** The runner holding it, until `hold_until`. */
+    holder: text(),
+    holdUntil: integer('hold_until'),
+    /**
+     * A schedule made while the row was held, kept apart from the hold: the earliest due time
+     * of a reason the current run may not have seen. A finish moves it back to `due_at`.
+     */
+    pendingDueAt: integer('pending_due_at'),
+    /** Raised by every schedule. */
+    revision: integer().default(0).notNull(),
+    /** Raised by every claim; back to 0 when a run finishes well. */
+    attempt: integer().default(0).notNull(),
+    /** The kind's payload, as JSON text. No secrets. */
+    payloadJson: text('payload_json'),
+    lastError: text('last_error'),
+    /** Set when the row stopped at its retry limit (`park`); the diagnostics list it. */
+    parkedAt: integer('parked_at'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.kind, table.jobKey], name: 'jobs_pk' }),
+    // The due scan: the next due rows of a lane across workspaces, in due order. A held row is
+    // due at the end of its hold, so the same range finds the rows whose holder died.
+    index('idx_jobs_due').on(table.lane, table.dueAt),
+    // The parked rows, for the diagnostics: few, so only they are indexed.
+    index('idx_jobs_parked')
+      .on(table.kind, table.parkedAt)
+      .where(sql`parked_at IS NOT NULL`),
+  ],
+)

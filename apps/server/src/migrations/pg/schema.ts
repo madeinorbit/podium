@@ -893,6 +893,32 @@ export const effects = pgTable(
   ],
 )
 
+export const jobs = pgTable(
+  'jobs',
+  {
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'jobs'>['workspaceId']>(),
+    kind: textC('kind').notNull().$type<SqliteRow<'jobs'>['kind']>(),
+    jobKey: textC('job_key').notNull().$type<SqliteRow<'jobs'>['jobKey']>(),
+    lane: textC('lane').notNull().default(sql`'worker'`).$type<SqliteRow<'jobs'>['lane']>(),
+    dueAt: int8('due_at').$type<SqliteRow<'jobs'>['dueAt']>(),
+    holder: textC('holder').$type<SqliteRow<'jobs'>['holder']>(),
+    holdUntil: int8('hold_until').$type<SqliteRow<'jobs'>['holdUntil']>(),
+    pendingDueAt: int8('pending_due_at').$type<SqliteRow<'jobs'>['pendingDueAt']>(),
+    revision: int8('revision').notNull().default(0).$type<SqliteRow<'jobs'>['revision']>(),
+    attempt: int8('attempt').notNull().default(0).$type<SqliteRow<'jobs'>['attempt']>(),
+    payloadJson: jsonText('payload_json').$type<SqliteRow<'jobs'>['payloadJson']>(),
+    lastError: textC('last_error').$type<SqliteRow<'jobs'>['lastError']>(),
+    parkedAt: int8('parked_at').$type<SqliteRow<'jobs'>['parkedAt']>(),
+    createdAt: int8('created_at').notNull().$type<SqliteRow<'jobs'>['createdAt']>(),
+    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'jobs'>['updatedAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'jobs_pk', columns: [table.workspaceId, table.kind, table.jobKey] }),
+    index('idx_jobs_due').on(table.lane, table.dueAt),
+    index('idx_jobs_parked').on(table.kind, table.parkedAt).where(sql`parked_at IS NOT NULL`),
+  ],
+)
+
 export const machineCommands = pgTable(
   'machine_commands',
   {
