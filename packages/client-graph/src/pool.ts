@@ -84,6 +84,7 @@ import type {
   IssuePanelTodoWire,
   MachineAccessWire,
   MachineProjection,
+  MemoryFactWire,
   NoticeWire,
   PersonalPreferences,
   PinWire,
@@ -312,6 +313,8 @@ export interface PoolRows {
   concertmasterEntry: Readonly<ConcertmasterEntryWire> & { readonly id: string } & Readonly<
       Record<string, unknown>
     >
+  /** POD-7745: one fact of my person memory, its feed id stamped as `id`. */
+  memoryFact: Readonly<MemoryFactWire> & { readonly id: string } & Readonly<Record<string, unknown>>
   superagentThread: Readonly<SuperagentThreadWire> & { readonly id: string } & Readonly<
       Record<string, unknown>
     >

@@ -391,10 +391,20 @@ export class UsersRepository {
 
   private readonly accessListeners = new Set<MemberAccessListener>()
   private memberCreated: ((userId: UserId) => Promise<void>) | undefined
+  private memberRemoved: ((userId: UserId) => Promise<void>) | undefined
 
   /** Create member defaults in the account's source transaction. */
   setMemberCreated(capture: (userId: UserId) => Promise<void>): void {
     this.memberCreated = capture
+  }
+
+  /**
+   * Delete what is the member's alone in the removal's own transaction: their
+   * person memory (POD-7745, person memory design §11), so nothing of it
+   * outlives the removal even if the work after the commit never runs.
+   */
+  setMemberRemoved(remove: (userId: UserId) => Promise<void>): void {
+    this.memberRemoved = remove
   }
 
   /**
@@ -868,6 +878,7 @@ export class UsersRepository {
         })
         await this.grantsRepository.removeAllForGrantee(memberId)
         await this.grantsRepository.removeCredentialGrantsOfOwner(memberId)
+        await this.memberRemoved?.(memberId)
       }
     })
   }

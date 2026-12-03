@@ -31,6 +31,7 @@ import {
   issueUserStateRowId,
   layoutRowId,
   machineAccessRowId,
+  memoryFactRowId,
   normalizeOriginUrl,
   noticeRowId,
   type PinKind,
@@ -224,6 +225,8 @@ const SLICE_KINDS: ReadonlySet<ReplicaKind> = new Set([
   'inboxNotices',
   // POD-7211: the Concertmaster conversations this device shows.
   'concertmasterEntries',
+  // POD-7745: my person-memory facts, while the Memory screen reads them.
+  'memoryFacts',
 ])
 
 const OVERLAID: readonly OverlayTarget[] = [
@@ -268,6 +271,9 @@ const RECORD_COMPANIONS = {
   // POD-7211: one entry of a Concertmaster's conversation, keyed by its feed
   // id (`concertmasterEntryRowId`); its own id is `entryId`.
   concertmasterEntry: 'concertmasterEntries',
+  // POD-7745: one fact of person memory, keyed by its feed id
+  // (`memoryFactRowId`, which names its owner); its own id is `factId`.
+  memoryFact: 'memoryFacts',
 } as const satisfies Record<string, ReplicaKind>
 export type RecordCompanion = keyof typeof RECORD_COMPANIONS
 const RECORD_COMPANION_KINDS = Object.keys(RECORD_COMPANIONS) as RecordCompanion[]
@@ -295,6 +301,11 @@ function recordFeedIdOf(kind: RecordCompanion, row: AnyRow): string | undefined 
   if (kind === 'concertmasterEntry') {
     return typeof row.sessionId === 'string' && typeof row.entryId === 'string'
       ? concertmasterEntryRowId(row.sessionId, row.entryId)
+      : undefined
+  }
+  if (kind === 'memoryFact') {
+    return typeof row.ownerUserId === 'string' && typeof row.factId === 'string'
+      ? memoryFactRowId(row.ownerUserId, row.factId)
       : undefined
   }
   return idOf(row) ?? undefined
@@ -944,7 +955,7 @@ export function createRowSource(
         : { ...value, id: feedId, subscriptionId: raw?.id ?? value.id }
     }
     if (raw === undefined) return undefined
-    return kind === 'workflowBinding' || kind === 'concertmasterEntry'
+    return kind === 'workflowBinding' || kind === 'concertmasterEntry' || kind === 'memoryFact'
       ? { ...raw, id: feedId }
       : raw
   }

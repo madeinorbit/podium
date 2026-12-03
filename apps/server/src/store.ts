@@ -145,6 +145,7 @@ import { NoticesRepository } from './store/notices'
 import { NotificationFactsRepository } from './store/notification-facts'
 import { ObservationCheckpointsRepository } from './store/observation-checkpoints'
 import { PendingUploadsRepository } from './store/pending-uploads'
+import { PersonMemoryRepository } from './store/person-memory'
 import { QuotaHistoryRepository } from './store/quota-history'
 import { ReadWatermarksRepository } from './store/read-watermarks'
 import { normalizeRepoPath, ReposRepository } from './store/repos'
@@ -588,6 +589,9 @@ export class StoreDatabase {
       await store.settings.getSettings(),
     )
     await store.conversations.ensureFts(this.searchIndexEnabledValue)
+    // Person memory's recall is always on (POD-7745): its FTS5 index is small
+    // (a person's facts), so it does not wait on the command-palette switch.
+    await store.personMemory.ensureSearch()
     await store.seed()
   }
 
@@ -1172,6 +1176,8 @@ export class SessionStore {
   readonly notices: NoticesRepository
   /** Concertmaster sessions' curated conversations (POD-7211). */
   readonly concertmaster: ConcertmasterRepository
+  /** Facts about each person: their shared memory and their bots' own (POD-7745). */
+  readonly personMemory: PersonMemoryRepository
   /** One row per run of a plan quota window (POD-1571) — the only place Podium
    *  keeps a quota number after the live read that produced it goes stale. */
   readonly quotaHistory: QuotaHistoryRepository
@@ -1305,11 +1311,15 @@ export class SessionStore {
     this.users.setMemberCreated(
       async (userId) => await this.superagent.seedMemberGlobalThread(userId),
     )
+    this.users.setMemberRemoved(async (userId) => {
+      await this.personMemory.deleteOwner(userId)
+    })
     this.telegramBindings = new TelegramBindingsRepository(this.queries)
     this.events = new EventsRepository(this.queries)
     this.notificationFacts = new NotificationFactsRepository(this.queries)
     this.notices = new NoticesRepository(this.queries)
     this.concertmaster = new ConcertmasterRepository(this.queries)
+    this.personMemory = new PersonMemoryRepository(this.queries)
     this.quotaHistory = new QuotaHistoryRepository(this.queries)
     this.transcriptCosts = new TranscriptCostsRepository(this.queries)
     this.messages = new MessagesRepository(this.queries)

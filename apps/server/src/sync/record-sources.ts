@@ -912,6 +912,9 @@ export const RECORD_SOURCES: RecordSources = {
   // Every entry of a Concertmaster conversation is a record, a settled ask
   // included (POD-7211): the conversation is read back as it was said.
   concertmasterEntry: ROW_RECORDS.concertmasterEntry.sources,
+  // Every fact about a person is a record, history included (POD-7745): a
+  // forget is a remove from its owner's devices.
+  memoryFact: ROW_RECORDS.memoryFact.sources,
   issueEvent: [
     via(
       podiumEvents,

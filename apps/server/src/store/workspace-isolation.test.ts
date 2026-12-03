@@ -810,6 +810,74 @@ const remainingGroup: Group = {
         })
       },
     },
+    personMemory: {
+      read: async ({ store }) => {
+        const pages = []
+        for await (const page of store.personMemory.factPages(1)) pages.push(page)
+        const shared = { scope: 'user', botId: '' }
+        return {
+          byIds: await store.personMemory.factsByIds([remaining.factId(1), remaining.factId(2)]),
+          pages,
+          fact: await store.personMemory.fact(remaining.factId(1)),
+          alike: await store.personMemory.factsWithNormalized(
+            remaining.RECIPIENT,
+            'a fact 1 about the person',
+          ),
+          profile: await store.personMemory.profile(remaining.RECIPIENT, shared, 10),
+          section: await store.personMemory.section(
+            remaining.RECIPIENT,
+            shared,
+            remaining.MEMORY_NOW,
+            10,
+          ),
+          recall: await store.personMemory.recall({
+            owner: remaining.RECIPIENT,
+            scopes: [shared],
+            query: 'person',
+            match: 'substring',
+            all: true,
+            nowMs: remaining.MEMORY_NOW,
+            limit: 10,
+          }),
+          writes: await store.personMemory.writesOfSessionSince(remaining.TARGET, 0),
+        }
+      },
+      write: async ({ store, tag }) => {
+        await store.personMemory.write(async () => {
+          await store.personMemory.reinforceFact(remaining.factId(2), {
+            halfLifeMs: 90 * 86_400_000,
+            reinforcedAtMs: remaining.MEMORY_NOW + 1,
+            fadesAtMs: remaining.MEMORY_NOW + 270 * 86_400_000,
+            saidByPerson: true,
+          })
+          await store.personMemory.rewriteFact(remaining.factId(2), `${tag}: reworded`, 'reworded')
+          await store.personMemory.setTier(remaining.factId(2), {
+            tier: 'profile',
+            pinned: true,
+            halfLifeMs: null,
+            reinforcedAtMs: remaining.MEMORY_NOW + 2,
+            fadesAtMs: null,
+          })
+          await store.personMemory.replaceFact(
+            remaining.factId(1),
+            remaining.factId(2),
+            remaining.REMARKED_AT,
+          )
+          await store.personMemory.addEvidence({
+            id: 'ev-3',
+            factId: remaining.factId(2),
+            kind: 'edit',
+            at: remaining.REMARKED_AT,
+            atMs: remaining.MEMORY_NOW + 3,
+            sessionId: null,
+            messageId: null,
+            saidByPerson: true,
+          })
+          await store.personMemory.deleteFact(remaining.factId(1))
+        })
+        await store.personMemory.deleteOwner(remaining.RECIPIENT)
+      },
+    },
     operations: {
       read: async ({ store }) => ({
         history: await store.operations.history(),

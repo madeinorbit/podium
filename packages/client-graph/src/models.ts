@@ -24,6 +24,7 @@ import type {
   IssuePanelTodoWire,
   IssueProjection,
   LayoutWire,
+  MemoryFactWire,
   NoticeWire,
   PersonalPreferences,
   PinKind,
@@ -2342,6 +2343,22 @@ export class ConcertmasterEntryModel extends EntityModel {
 export interface ConcertmasterEntryModel extends Readonly<ConcertmasterEntryWire> {}
 
 /**
+ * ONE FACT OF MY PERSON MEMORY (POD-7745, person memory design §9.2): held
+ * while the Memory screen or a chat receipt reads it. Its retention and fading
+ * state are derived on the shared clock by the screen that shows them.
+ */
+export class MemoryFactModel extends EntityModel {
+  constructor(id: string, host: ModelHost) {
+    super('memoryFact', id, host)
+  }
+  /** History: a correction replaced it, and agents no longer see it. */
+  @lazy get isHistory(): boolean {
+    return this.replacedBy !== undefined
+  }
+}
+export interface MemoryFactModel extends Readonly<MemoryFactWire> {}
+
+/**
  * THE INSTANCE SETTINGS (POD-6677): one synced record for the whole instance,
  * every member's, resolved with defaults by the row source from its flat leaf
  * fields. Screens read it here, never `settings.get`; an admin's change on any
@@ -2483,6 +2500,7 @@ export type ModelOf = {
   superagentThread: SuperagentThreadModel
   inboxNotice: InboxNoticeModel
   concertmasterEntry: ConcertmasterEntryModel
+  memoryFact: MemoryFactModel
   agentProfile: AgentProfileModel
   workflow: WorkflowModel
   workflowRevision: WorkflowRevisionModel
@@ -2518,6 +2536,7 @@ export const MODEL_CLASSES: Readonly<Partial<Record<EntityName, ModelClass>>> = 
   superagentThread: SuperagentThreadModel,
   inboxNotice: InboxNoticeModel,
   concertmasterEntry: ConcertmasterEntryModel,
+  memoryFact: MemoryFactModel,
   instancePreferences: InstancePreferencesModel,
 }
 

@@ -38,9 +38,16 @@ function schemaOf(file: string): SchemaRow[] {
 
 /** Boot-created FTS5 objects (virtual tables, their shadow tables, and the
  *  conversations_a{i,d,u} sync triggers) — created idempotently per boot by
- *  ConversationsRepository.ensureFts(), never by a migration. */
+ *  ConversationsRepository.ensureFts() and PersonMemoryRepository.ensureSearch(),
+ *  never by a migration. */
 function isFtsBootArtifact(name: string): boolean {
-  return /_fts$/.test(name) || /_fts_/.test(name) || /^conversations_a[iud]$/.test(name)
+  return (
+    /_fts$/.test(name) ||
+    /_fts_/.test(name) ||
+    /^conversations_a[iud]$/.test(name) ||
+    // Person memory's FTS5 table, its shadow tables and its three triggers (POD-7745).
+    /^memory_facts_search/.test(name)
+  )
 }
 
 /** {@link schemaOf} minus the per-boot FTS artifacts — the pure DATA schema. */
@@ -55,7 +62,7 @@ function tmpDbFile(name: string): string {
 describe('fresh drizzle-built database', () => {
   it('has the expected data tables and the baseline recorded as applied', async () => {
     const file = tmpDbFile('fresh.db')
-    ;await (await openTestStore(file)).close()
+    await (await openTestStore(file)).close()
 
     const tableNames = new Set(
       schemaOf(file)
@@ -74,10 +81,10 @@ describe('fresh drizzle-built database', () => {
 
   it('reopening the same file changes no schema object (idempotent)', async () => {
     const file = tmpDbFile('reopen.db')
-    ;await (await openTestStore(file)).close()
+    await (await openTestStore(file)).close()
     const before = schemaOf(file)
 
-    ;await (await openTestStore(file)).close()
+    await (await openTestStore(file)).close()
 
     expect(schemaOf(file)).toEqual(before)
   })

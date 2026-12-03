@@ -1262,6 +1262,11 @@ export const NOT_YET_GENERIC: Readonly<
       'A conversation, never edited as a record: its agent writes it with `concertmaster.say` / `ack` / `ask` / `update` / `resolve` / `retract`, its person settles an ask with `concertmaster.respond`, and the server records the person’s delivered messages (POD-7211).',
     by: 'never (concertmaster.*)',
   },
+  memoryFact: {
+    reason:
+      'Person memory, never edited as a record: agents write, correct and forget facts with `podium memory`, and the person edits, pins and forgets them from the Memory screen through the person-memory service (POD-7745).',
+    by: 'never (memory.*)',
+  },
   issueGitState: {
     reason: 'All status: observed by the server, never client-written.',
     by: 'never (status)',

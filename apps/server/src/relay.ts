@@ -252,6 +252,8 @@ import {
 import { createOperations, type OperationsModule } from './modules/operations'
 import { LIFECYCLE_EXCLUSION_GROUP } from './modules/operations/lifecycle'
 import { DEPLOYMENT, type PerfRegistry, perf } from './modules/perf/registry'
+import { makePersonMemoryFeedCapture } from './modules/person-memory/records'
+import { PersonMemoryService } from './modules/person-memory/service'
 import { QuotaBackfill } from './modules/quota-history/backfill'
 import { AccountQuotaTopic, AccountUsageTopic } from './modules/quota-history/quota-topic'
 import { QuotaSampler } from './modules/quota-history/service'
@@ -638,6 +640,11 @@ export interface RegistryModules {
   concertmaster?: ConcertmasterService
   /** Concertmaster desktops (POD-7526); optional for the reason `concertmaster` gives. */
   desktop?: DesktopService
+  /**
+   * Facts about each person (POD-7745): write, forget, recall, the memory section's
+   * read and the Memory screen's edits. Optional for the reason `concertmaster` gives.
+   */
+  personMemory?: PersonMemoryService
   issues: IssueService
   /** Named agent setups (POD-6107): the library and the launch resolver. */
   agentProfiles: AgentProfileService
@@ -1509,6 +1516,15 @@ export class SessionRegistry {
     this.store.concertmaster.setFeedCapture(
       makeConcertmasterFeedCapture(writes.system('feed.concertmaster')),
     )
+    // ONE HOOK ON THE PERSON MEMORY WRITE FUNNEL (POD-7745): every write to
+    // `memory_facts` publishes the fact (or its removal) to its owner's devices
+    // inside its own transaction. A removed member's memory goes in the removal's.
+    this.store.personMemory.setFeedCapture(
+      makePersonMemoryFeedCapture(writes.system('feed.personMemory')),
+    )
+    this.store.users.setMemberRemoved(async (userId) => {
+      await asSystemWrite(async () => await this.store.personMemory.deleteOwner(userId))
+    })
     // ONE HOOK ON THE SETTINGS BLOB WRITE (POD-6677): every write of
     // `meta['settings']` publishes the instance settings record to every member
     // inside its own transaction, whoever made it.
@@ -5651,6 +5667,11 @@ export class SessionRegistry {
       notify,
       notices,
       concertmaster,
+      personMemory: new PersonMemoryService({
+        facts: this.store.personMemory,
+        sessions: this.store.sessions,
+        now: () => this.now(),
+      }),
       desktop,
       issues,
       agentProfiles,

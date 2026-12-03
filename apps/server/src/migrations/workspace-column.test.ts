@@ -47,6 +47,9 @@ const CREATED_AFTER_M1 = new Set([
   // (a1277c5057) and each person's last access move (POD-7552).
   'concertmaster_entries',
   'sync_access_moves',
+  // Created already keyed by workspace: person memory (POD-7745).
+  'memory_facts',
+  'memory_fact_evidence',
 ])
 
 /** The workspace tables the migration chain creates before M1 (planned and runtime ones excluded). */

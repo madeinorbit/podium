@@ -561,7 +561,8 @@ describe('record sources (POD-6920)', () => {
     // Declared after the oracle was frozen (POD-6881): it was never a hand-written row
     // builder to compare against; `store/notices.test.ts` and the isolation test cover it.
     // `concertmasterEntry` too (POD-7211): its service test and the isolation test cover it.
-    const AFTER_THE_ORACLE: readonly string[] = ['inboxNotice', 'concertmasterEntry']
+    // `memoryFact` too (POD-7745): `modules/person-memory/service.test.ts` and the isolation test.
+    const AFTER_THE_ORACLE: readonly string[] = ['inboxNotice', 'concertmasterEntry', 'memoryFact']
     /**
      * WHAT CREDENTIAL MANAGEMENT CHANGED SINCE THE ORACLE (POD-6857), each named, so
      * everything else stays byte-equal to it. The instance record gained the daemon
@@ -724,6 +725,7 @@ describe('record sources (POD-6920)', () => {
             (text) =>
               !text.includes('"sync_capture__inboxNotice__') &&
               !text.includes('"sync_capture__concertmasterEntry__') &&
+              !text.includes('"sync_capture__memoryFact__') &&
               // The session's open asks (POD-7536), its last source.
               !(
                 text.includes('"sync_capture__session__') &&

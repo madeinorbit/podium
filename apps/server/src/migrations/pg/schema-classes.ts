@@ -231,6 +231,14 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp: 'expires_at updated_at',
     text: 'name generation_id schema_version',
   },
+  memory_fact_evidence: {
+    timestamp: 'at',
+    text: 'id fact_id kind session_id message_id workspace_id',
+  },
+  memory_facts: {
+    timestamp: 'created_at valid_until',
+    text: 'id owner_user_id scope bot_id tier text normalized learned_by_session_id learned_by_name replaced_by workspace_id',
+  },
   message_reads: {
     timestamp: 'read_at',
     text: 'message_id session_id workspace_id',

@@ -77,6 +77,20 @@ export function tsqueryOf(term: string): string | undefined {
 }
 
 /**
+ * THE USER'S WORDS AS A `tsquery` THAT MATCHES ANY OF THEM: each token as {@link tsqueryOf}
+ * reads it, joined by `|` instead of `&`, the counterpart of an FTS5 `OR` query. Person
+ * memory's recall ranks the matches, so the rarer word decides (POD-7745, design 7.2).
+ */
+export function tsqueryAnyOf(term: string): string | undefined {
+  const phrases = term
+    .trim()
+    .split(/\s+/)
+    .map((token) => tsqueryOf(token))
+    .filter((phrase): phrase is string => phrase !== undefined)
+  return phrases.length === 0 ? undefined : phrases.join(' | ')
+}
+
+/**
  * `c` matches the bound `tsquery` text `fts`: the expression of `idx_conversations_search`,
  * written over the alias `c`, so the planner reads it through the index.
  */

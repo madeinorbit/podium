@@ -12,6 +12,7 @@
 
 import { HarnessAgent } from '../entities/agent'
 import { concertmasterEntryRowId } from '../entities/concertmaster'
+import { memoryFactRowId } from '../entities/memory-fact'
 import type { IssueId, SessionId, UserId } from '../ids'
 import { issueUserStateRowId } from '../user-state/issue-state'
 import { sessionUserStateRowId } from '../user-state/session-state'
@@ -276,6 +277,30 @@ export const CORPUS_RECORDS: Readonly<Record<string, readonly Row[]>> = {
     },
     { entryId: 'e3', sessionId: 's2', kind: 'user', body: 'Hello', createdAt: ago(1) },
   ],
+  memoryFact: [
+    {
+      factId: 'm1',
+      ownerUserId: 'u1',
+      scope: 'user',
+      text: 'Lives in CET.',
+      tier: 'profile',
+      saidByPerson: true,
+      createdAt: ago(3),
+      reinforcedAtMs: 0,
+      pinned: false,
+    },
+    {
+      factId: 'm2',
+      ownerUserId: 'u2',
+      scope: 'user',
+      text: 'Prefers squash merges.',
+      tier: 'log',
+      saidByPerson: false,
+      createdAt: ago(1),
+      reinforcedAtMs: 0,
+      pinned: false,
+    },
+  ],
   issueGitState: [
     { id: 'i1', updatedAt: ago(1) },
     { id: 'i3', updatedAt: ago(2) },
@@ -423,6 +448,11 @@ export const CORPUS_CASES: readonly CorpusCase[] = [
     rule: 'concertmasterEntry.ofSession',
     args: { sessionId: 's1' },
     expect: [concertmasterEntryRowId('s1', 'e1'), concertmasterEntryRowId('s1', 'e2')],
+  },
+  {
+    rule: 'memoryFact.ofOwner',
+    args: { ownerUserId: 'u1' },
+    expect: [memoryFactRowId('u1', 'm1')],
   },
   // Body records
   { rule: 'issueBrief.ofIssue', args: { issueId: 'i2' }, expect: ['i2'] },

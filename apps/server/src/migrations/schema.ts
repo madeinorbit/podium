@@ -4882,3 +4882,89 @@ export const concertmasterEntries = sqliteTable(
     ),
   ],
 )
+
+/**
+ * PERSON MEMORY: FACTS ABOUT THE PERSON (POD-7745, person memory design §5, §9.1).
+ *
+ * One row per fact, replaced ones included (history, G3). A fact belongs to one
+ * person in one workspace (`owner_user_id`, G9); `scope` is `agent` (one lasting
+ * bot's own memory, `bot_id` its session) or `user` (the person's shared memory,
+ * `bot_id` empty). `normalized` is the text after folding case, spaces and
+ * punctuation: a duplicate write in the same scope finds its fact by it.
+ *
+ * FADING IN EPOCH MILLISECONDS (§6): `half_life_ms` and `fades_at_ms` are NULL on a
+ * profile fact, which never fades. Retention is computed in the query from these
+ * plain numbers, the same arithmetic on both engines; `fades_at_ms` is indexed, so
+ * "not yet faded" is a range and nothing has to run for a fact to fade.
+ *
+ * Synced as the record `memoryFact`, to its owner's devices only.
+ */
+export const memoryFacts = sqliteTable(
+  'memory_facts',
+  {
+    id: text().notNull(),
+    ownerUserId: text('owner_user_id').$type<UserId>().notNull(),
+    scope: text().notNull(),
+    /** `agent` scope: the bot's session id; `''` for the shared memory. */
+    botId: text('bot_id').notNull(),
+    tier: text().notNull(),
+    text: text().notNull(),
+    normalized: text().notNull(),
+    saidByPerson: integer('said_by_person', { mode: 'boolean' }).notNull(),
+    learnedBySessionId: text('learned_by_session_id').$type<SessionId>(),
+    learnedByName: text('learned_by_name'),
+    createdAt: text('created_at').notNull(),
+    halfLifeMs: integer('half_life_ms'),
+    reinforcedAtMs: integer('reinforced_at_ms').notNull(),
+    fadesAtMs: integer('fades_at_ms'),
+    replacedBy: text('replaced_by'),
+    validUntil: text('valid_until'),
+    pinned: integer({ mode: 'boolean' }).notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.id], name: 'memory_facts_pk' }),
+    // The memory section and the lists (§9.1): one scope's profile by tier, its
+    // recent slice by `tier` and the `fades_at_ms` range.
+    index('idx_memory_facts_owner').on(
+      table.workspaceId,
+      table.ownerUserId,
+      table.scope,
+      table.botId,
+      table.tier,
+      table.fadesAtMs,
+    ),
+    // One person's facts in id order: the `memoryFact.ofOwner` collection's
+    // keys, the feed id's parts, read without a sort.
+    index('idx_memory_facts_owner_id').on(table.workspaceId, table.ownerUserId, table.id),
+    // A duplicate write (§8.2) and `forget "<exact text>"` find their fact here.
+    index('idx_memory_facts_normalized').on(table.workspaceId, table.ownerUserId, table.normalized),
+  ],
+)
+
+/**
+ * EVERY WRITE OF A FACT (POD-7745, design §9.1): its first write, each duplicate
+ * that reinforced it, a correction, an edit or a pin by the person. When, which
+ * session and message, and whether the person said it. Deleted with its fact.
+ * The per-session write limit (§8.5) counts a session's rows of the last day.
+ */
+export const memoryFactEvidence = sqliteTable(
+  'memory_fact_evidence',
+  {
+    id: text().notNull(),
+    factId: text('fact_id').notNull(),
+    /** `write` | `reinforce` | `replace` | `edit` | `pin` | `unpin`. */
+    kind: text().notNull(),
+    at: text().notNull(),
+    atMs: integer('at_ms').notNull(),
+    sessionId: text('session_id').$type<SessionId>(),
+    messageId: text('message_id'),
+    saidByPerson: integer('said_by_person', { mode: 'boolean' }).notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.id], name: 'memory_fact_evidence_pk' }),
+    index('idx_memory_fact_evidence_fact').on(table.workspaceId, table.factId, table.at),
+    index('idx_memory_fact_evidence_session').on(table.workspaceId, table.sessionId, table.atMs),
+  ],
+)

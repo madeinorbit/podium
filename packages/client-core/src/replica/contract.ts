@@ -22,6 +22,7 @@ import type {
   LayoutWire,
   MachineAccessWire,
   MachineProjection,
+  MemoryFactWire,
   MessageRecordWire,
   NoticeWire,
   PinWire,
@@ -167,6 +168,9 @@ export interface ReplicaRows {
   /** The curated conversations of the Concertmaster sessions this device
    *  shows (POD-7211), keyed `concertmasterEntryRowId`. */
   concertmasterEntries: ConcertmasterEntryWire
+  /** My facts in person memory (POD-7745), keyed `memoryFactRowId`; held while
+   *  the Memory screen or a receipt reads them. */
+  memoryFacts: MemoryFactWire
 }
 export type ReplicaKind = keyof ReplicaRows
 
@@ -217,6 +221,7 @@ export interface ReplicaHydrateResult {
   checkouts: CheckoutWire[]
   inboxNotices: NoticeWire[]
   concertmasterEntries: ConcertmasterEntryWire[]
+  memoryFacts: MemoryFactWire[]
   /** Last persisted oplog cursor, or null when never synced (cold client). */
   cursor: number | null
   /** The same cursor as the ADR 2 D1 TRIPLE — `COLD_CURSOR` when never synced.

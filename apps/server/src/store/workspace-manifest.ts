@@ -185,6 +185,14 @@ export const TABLE_MANIFEST = {
     'random',
     "one entry of a Concertmaster session's curated conversation (POD-7211); a session's entries stream to the devices that show it",
   ),
+  memory_fact_evidence: workspace(
+    'random',
+    'one write that made or kept a fact of person memory (POD-7745): when, which session, said or inferred',
+  ),
+  memory_facts: workspace(
+    'random',
+    "one fact about a person, their shared memory or one bot's own (POD-7745); streams to its owner's devices only",
+  ),
   message_reads: workspace('natural', 'per-reader receipts of workspace messages'),
   message_wake_cooldowns: workspace('natural', 'wake cooldowns of workspace sessions'),
   messages: workspace('random', 'workspace mail'),
@@ -395,6 +403,14 @@ export const TABLE_MANIFEST = {
     idgen: 'natural',
     fts5: true,
     reason: 'FTS5 over transcript items; scoped through transcript_fts_keys',
+  },
+  memory_facts_search: {
+    class: 'derived',
+    origin: 'runtime',
+    idgen: 'natural',
+    fts5: true,
+    reason:
+      'FTS5 over person memory facts (external content, rowid), made at boot (POD-7745); scoped by joining memory_facts',
   },
   transcript_fts_keys: {
     class: 'workspace',

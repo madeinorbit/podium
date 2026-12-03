@@ -59,6 +59,7 @@ import {
   concertmasterEntryRowId,
   issueDepId,
   issueUserStateRowId,
+  memoryFactRowId,
   type PageSpec,
   type RuleArgs,
   type Scalar,
@@ -94,6 +95,7 @@ const {
   issuePanelTodos,
   issues,
   issueUserState,
+  memoryFacts,
   offers,
   runtimeEventCheckpoints,
   sessionObservationCheckpoints,
@@ -370,6 +372,17 @@ const TABLES = {
       entryId: plain(concertmasterEntries, concertmasterEntries.id),
     },
     { idOf: (keys) => concertmasterEntryRowId(String(keys[0]), String(keys[1])) },
+  ),
+  // One person's facts (POD-7745). Its keys are the feed id's parts, in the
+  // order of `idx_memory_facts_owner_id`.
+  memoryFact: table(
+    memoryFacts,
+    [memoryFacts.ownerUserId, memoryFacts.id],
+    {
+      ownerUserId: plain(memoryFacts, memoryFacts.ownerUserId),
+      factId: plain(memoryFacts, memoryFacts.id),
+    },
+    { idOf: (keys) => memoryFactRowId(String(keys[0]), String(keys[1])) },
   ),
 } as const satisfies Readonly<Record<string, CollectionTable>>
 
