@@ -103,6 +103,11 @@ export interface SessionObserverInit {
 }
 
 export interface SessionObserversDeps {
+  /**
+   * The observer looked at a session's transcript (POD-7681): `signature` names the lease and the
+   * position it saw. The hibernation decider's readiness counts two looks in a row.
+   */
+  onLook?: (sessionId: SessionId, signature: string) => void
   contextIdentity?(
     sessionId: SessionId,
   ): Pick<CausalEnvelope, 'observerGeneration' | 'turnEpoch'> | undefined
@@ -490,6 +495,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     if (!lease) return
     const signature = liveConfirmationSignature(sessionId, providerCursor)
     if (!signature) return
+    deps.onLook?.(sessionId, signature)
     const prior = liveConfirmationStates.get(sessionId)
     const state =
       prior?.signature === signature

@@ -11,9 +11,17 @@ export interface OutputSchedulerDeps {
   scheduleImmediate?: (fn: () => void) => void
   coalesceMs?: number
   coalesceMaxBytes?: number
+  /** The session wrote output (POD-7681: the hibernation decider's output clock). */
+  onEnqueue?: (sessionId: SessionId) => void
 }
 
-interface Pending { frames: Uint8Array[]; bytes: number; tier: Tier; timer: unknown; immediate: boolean }
+interface Pending {
+  frames: Uint8Array[]
+  bytes: number
+  tier: Tier
+  timer: unknown
+  immediate: boolean
+}
 
 /**
  * Per-session PTY-frame relay scheduler. Collapses many per-frame sends into one
@@ -48,6 +56,7 @@ export class OutputScheduler {
   }
 
   enqueue(sessionId: SessionId, data: Uint8Array): void {
+    this.deps.onEnqueue?.(sessionId)
     const p = this.state(sessionId)
     p.frames.push(data)
     p.bytes += data.byteLength
@@ -116,14 +125,14 @@ export class OutputScheduler {
   private flush(sessionId: SessionId): void {
     const p = this.pending.get(sessionId)
     if (!p) return
-    if (p.timer !== undefined) { this.clearTimer(p.timer); p.timer = undefined }
+    if (p.timer !== undefined) {
+      this.clearTimer(p.timer)
+      p.timer = undefined
+    }
     p.immediate = false
     if (p.frames.length === 0) return
     const sourceFrames = p.frames.length
-    const bytes =
-      sourceFrames === 1
-        ? p.frames[0]!
-        : Buffer.concat(p.frames, p.bytes)
+    const bytes = sourceFrames === 1 ? p.frames[0]! : Buffer.concat(p.frames, p.bytes)
     p.frames = []
     p.bytes = 0
     this.deps.flush({ sessionId, sourceFrames, bytes })

@@ -167,6 +167,8 @@ import { managementQuotaFetcher, resolveManagementAccount } from './harness-mana
 import { DaemonHarnessRuntime } from './harness-runtime'
 import { withHarnessVersionReporting } from './harness-version-reporting'
 import { HeldSessions } from './held-sessions'
+import { createHibernation, type Hibernation } from './hibernation'
+import { endSessionProcess } from './hibernation/end-process'
 import { probeCodexLaunchHookTrust } from './homes/codex-hook-probe'
 import { CodexHookTrust } from './homes/codex-hook-trust'
 import { snapshotHomeFacts } from './homes/own-login'
@@ -427,6 +429,8 @@ export async function createDaemonHostRuntime(args: {
   sessionTitleReport?: SessionTitlesDeps['report']
   /** The sessions this daemon holds (POD-7684). */
   heldSessionStore?: HeldSessionStore
+  /** The sessions with a delivery waiting or being typed (POD-7681), from `delivery_records`. */
+  deliveriesInFlight?: () => ReadonlySet<string>
   /**
    * The daemon database's session records (POD-7709): the engine bindings, the credential
    * markers and the postures. Absent (tests): kept in this process's memory only.
@@ -468,6 +472,8 @@ export async function createDaemonHostRuntime(args: {
   let context: DaemonContext | undefined
   /** The sessions this daemon holds (POD-7684), built once the context exists. */
   let heldSessions: HeldSessions | undefined
+  /** The daemon's hibernation decider (POD-7681), built with the held sessions. */
+  let hibernation: Hibernation | undefined
   /**
    * Every outbound daemon frame, past both observation taps.
    *
@@ -496,6 +502,7 @@ export async function createDaemonHostRuntime(args: {
   const send = (message: DaemonMessage): void => {
     frameSink(message)
     if (message.type === 'agentExit') agentExited()
+    if (message.type === 'bind') hibernation?.observe(message)
   }
   const config = loadConfig()
   const launch = opts.launch ?? agentLaunchCommand
@@ -868,6 +875,7 @@ export async function createDaemonHostRuntime(args: {
   const observers = createSessionObservers({
     sessionBinding,
     send,
+    onLook: (sessionId, signature) => hibernation?.look(sessionId, signature),
     titles,
     homeDir,
     // The session child's account (POD-6536): the credential home and the
@@ -1057,7 +1065,10 @@ export async function createDaemonHostRuntime(args: {
     log.error(diagnostic.title, { code: diagnostic.code, detail: diagnostic.body })
   }
 
-  const outputScheduler = new OutputScheduler({ flush: sendOutput })
+  const outputScheduler = new OutputScheduler({
+    flush: sendOutput,
+    onEnqueue: (sessionId) => hibernation?.output(sessionId),
+  })
 
   const parentHasServer =
     process.env.PODIUM_UNDER_PARENT === '1' && process.env[PARENT_HAS_SERVER_ENV] === '1'
@@ -2098,8 +2109,30 @@ export async function createDaemonHostRuntime(args: {
       access: ctx.access,
       recover: (msg) => recoverHeldSession(ctx, msg),
       send,
+      finishParked: async (sessionId) => await hibernation?.finishParked(sessionId),
     })
     ctx.heldSessions = heldSessions
+    if (args.machineSettings) {
+      const held = heldSessions
+      hibernation = createHibernation({
+        settings: args.machineSettings,
+        machineId: () => machineId,
+        held,
+        ...(args.agentState ? { agentState: args.agentState } : {}),
+        checkpointOf: (sessionId) => args.observationCheckpoints?.read(sessionId)?.checkpoint,
+        deliveriesInFlight: args.deliveriesInFlight ?? (() => new Set<string>()),
+        sample: () => ({
+          hostname: hostname(),
+          memory: sampleHostMemory(),
+          load: sampleHostLoad(),
+          sessionsMemory: scopeMonitor.sessionsMemory(),
+          reclaimableAttachments: clientTerminals?.reclaimable() ?? 0,
+        }),
+        endProcess: (sessionId) => endSessionProcess(ctx, sessionId),
+        ...(clientTerminals ? { clientTerminals } : {}),
+      })
+      ctx.hibernation = hibernation
+    }
   }
   if (opts.harnessUpdates !== false) harnessUpdater?.start()
 
@@ -2141,6 +2174,11 @@ export async function createDaemonHostRuntime(args: {
       // absent field, since both mean "nothing here to reclaim first". A
       // backend=none daemon holds no terminal host, so it always reports 0.
       reclaimableAttachments: clientTerminals?.reclaimable() ?? 0,
+      // The idle sessions over the policy's target nothing could park, from this daemon's
+      // own hibernation pass (POD-7681).
+      ...(hibernation?.idleCapUnmet() !== undefined
+        ? { idleCapUnmet: hibernation.idleCapUnmet() }
+        : {}),
       // Whose pressure it is (POD-2413). Absent on a host with no cgroups, or
       // before any session has been scoped here — the server then reads only
       // the host-wide number, exactly as it did before this existed.
@@ -2337,6 +2375,7 @@ export async function createDaemonHostRuntime(args: {
     discoveryLoop.stop()
     scopeMonitor.dispose()
     metricsSampling.close()
+    hibernation?.close()
     if (uploadsGcTimer) clearInterval(uploadsGcTimer)
     // Stop the probe and sample timers and release the minute file's fd. The
     // records are already on disk (the sink writes synchronously), so this

@@ -208,6 +208,8 @@ export interface DaemonContext {
   machineReports?: MachineReportSender
   /** The sessions this daemon holds, over the daemon database (POD-7684). */
   heldSessions?: HeldSessions
+  /** The daemon's hibernation decider (POD-7681): typing, viewers and parks. */
+  hibernation?: import('../hibernation').Hibernation
 
   /** Starts the promoted server and returns only after the expected state is serving. */
   promoteMachineAssignment?: (input: {

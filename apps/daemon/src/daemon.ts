@@ -260,6 +260,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     observationCheckpoints: openObservationCheckpointStore(reportStore.db, reportStore),
     sessionTitleReport: machineReportsOf(reportStore).kinds.sessionTitle,
     heldSessionStore: openHeldSessionStore(reportStore.db, reportStore),
+    deliveriesInFlight: () => reportStore.sessionsWithDeliveriesInFlight(),
     sessionRecords: openSessionRecordStore(reportStore.db),
     acknowledgeQueueDrainReport: (reportId) => {
       if (connection) connection.acknowledgeQueueDrainReport(reportId)

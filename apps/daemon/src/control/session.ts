@@ -3345,12 +3345,15 @@ export const sessionHandlers: Pick<
       })
       .catch((err) => log.warn('could not record the native identity conflict', { err }))
   },
-  input: (ctx, msg) =>
-    dispatchInputBytes(
+  input: (ctx, msg) => {
+    // A person typed: the hibernation decider's input clock and "ever typed" (POD-7681).
+    ctx.hibernation?.input(msg.sessionId)
+    return dispatchInputBytes(
       ctx,
       { sessionId: msg.sessionId, inputOrigin: msg.inputOrigin ?? 'unknown' },
       Buffer.from(msg.data, 'base64'),
-    ),
+    )
+  },
   resize: (ctx, msg) => {
     // THE ASK (POD-4723, design rev 3). It moves nothing here: no report, no
     // model, no observers, no composer. The host answers with RESIZED, and the
@@ -3452,6 +3455,7 @@ export const sessionHandlers: Pick<
      */
     const nativeView = msg.nativeView === true
     ctx.clientTerminals?.viewers(msg.sessionId, nativeView)
+    ctx.hibernation?.nativeView(msg.sessionId, nativeView)
     if (nativeView) ctx.sessions.ensure(msg.sessionId).nativeRequested = true
     else {
       const existing = ctx.sessions.get(msg.sessionId)

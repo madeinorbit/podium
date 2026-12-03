@@ -16,6 +16,10 @@
  *   recently active first, with or without a link. A link-only reconnect recovers nothing.
  * - After every connect the server asks for the list once; {@link HeldSessions.answer} builds it
  *   off the connect path.
+ * - The daemon's hibernation (POD-7681) parks or retires a running session: {@link
+ *   HeldSessions.beginParking} marks it `parking` with the end, {@link HeldSessions.finishParking}
+ *   stores that end once the process is gone. The process's own exit is then not reported as
+ *   `exited`. A row found `parking` at daemon start is finished, not recovered.
  */
 
 import { createLogger } from '@podium/logger'
@@ -27,7 +31,12 @@ import type {
   MachineSessionsHeldMessage,
   SessionEnd,
 } from '@podium/protocol/daemon'
-import type { HeldSessionRecord, HeldSessionStore, ObservationCheckpointStore } from '../db'
+import type {
+  HeldSessionRecord,
+  HeldSessionStore,
+  ObservationCheckpointStore,
+  ParkingEnd,
+} from '../db'
 import type { ReattachControl, SpawnControl } from '../session-observers'
 
 const log = createLogger('daemon:held-sessions')
@@ -61,14 +70,20 @@ export interface HeldSessionsDeps {
   readonly recover: (msg: ReattachControl) => Promise<void>
   /** The transport, for the list. */
   readonly send: (message: DaemonMessage) => void
+  /** Finish a session found `parking` at daemon start: end its process, report its end. */
+  readonly finishParked?: (sessionId: SessionId) => Promise<void>
   readonly now?: () => number
 }
 
 export class HeldSessions {
+  /** Sessions this daemon parked whose process exit may still come: it is not an `exited`. */
+  private readonly selfParked = new Set<string>()
+
   constructor(private readonly deps: HeldSessionsDeps) {}
 
   /** A start was accepted: hold the session as `starting`, before anything is launched. */
   holdSpawn(msg: SpawnControl): void {
+    this.selfParked.delete(msg.sessionId)
     this.guard('hold a start', msg.sessionId, () =>
       this.deps.store.hold({
         sessionId: msg.sessionId,
@@ -81,12 +96,14 @@ export class HeldSessions {
         geometry: msg.geometry,
         createdAtMs: (this.deps.now ?? Date.now)(),
         ...(msg.observationGeneration ? { observerGeneration: msg.observationGeneration } : {}),
+        ...(msg.loginHarness ? { purpose: 'login' as const } : {}),
       }),
     )
   }
 
   /** The server ordered the session picked up again: hold it as `recovering`. */
   holdReattach(msg: ReattachControl): void {
+    this.selfParked.delete(msg.sessionId)
     this.guard('hold a reattach', msg.sessionId, () =>
       this.deps.store.hold({
         sessionId: msg.sessionId,
@@ -107,6 +124,47 @@ export class HeldSessions {
   release(sessionId: SessionId): void {
     this.deps.access.endRecovery(sessionId)
     this.guard('release', sessionId, () => this.deps.store.release(sessionId))
+  }
+
+  /** Every held session, the most recently active first (the hibernation decider's pool). */
+  rows(): HeldSessionRecord[] {
+    try {
+      return this.deps.store.list()
+    } catch (err) {
+      log.warn('could not read the held sessions', { err })
+      return []
+    }
+  }
+
+  /** A person typed into the session (POD-7681). */
+  markTyped(sessionId: SessionId): void {
+    this.guard('mark a session typed into', sessionId, () => this.deps.store.markTyped(sessionId))
+  }
+
+  /** The daemon's hibernation chose a running session: mark it `parking` with its end. */
+  beginParking(sessionId: SessionId, end: ParkingEnd): boolean {
+    try {
+      return this.deps.store.markParking(sessionId, end)
+    } catch (err) {
+      log.warn('could not mark a held session parking', { err, sessionId })
+      return false
+    }
+  }
+
+  /** The parked process is gone: remove the row and store its end report. */
+  finishParking(sessionId: SessionId): boolean {
+    let report: ReturnType<HeldSessionStore['finishParking']>
+    try {
+      report = this.deps.store.finishParking(sessionId)
+    } catch (err) {
+      // The row stays `parking`, and the next pass or start finishes it.
+      log.warn('could not store the end of a parked session', { err, sessionId })
+      return false
+    }
+    if (!report) return false
+    this.selfParked.add(sessionId)
+    log.info('held session parked', { sessionId, end: report.end.kind })
+    return true
   }
 
   /** Passive facts from outbound frames: the applied size and the conversation's reference. */
@@ -174,6 +232,17 @@ export class HeldSessions {
   ): DaemonMessage | undefined {
     const sessionId = message.sessionId
     this.deps.access.endRecovery(sessionId)
+    // A session this daemon parked (POD-7681): its exit is the park, which reports itself.
+    if (message.type === 'agentExit') {
+      if (this.selfParked.delete(sessionId)) return undefined
+      let parking = false
+      try {
+        parking = this.deps.store.read(sessionId)?.state === 'parking'
+      } catch {
+        parking = false
+      }
+      if (parking) return this.finishParking(sessionId) ? undefined : message
+    }
     let report: ReturnType<HeldSessionStore['end']>
     try {
       report = this.deps.store.end(sessionId, end)
@@ -205,6 +274,11 @@ export class HeldSessions {
     const runs: Promise<void>[] = []
     for (const row of rows) {
       const sessionId = asSessionId(row.sessionId)
+      // A park the previous daemon began (POD-7681) is finished, not picked up again.
+      if (row.state === 'parking') {
+        if (this.deps.finishParked) runs.push(this.deps.finishParked(sessionId))
+        continue
+      }
       this.guard('mark a recovery', sessionId, () =>
         this.deps.store.setState(sessionId, 'recovering', RECOVERING_AFTER_RESTART),
       )
