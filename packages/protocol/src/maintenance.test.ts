@@ -15,6 +15,7 @@ import {
   MaintenanceHandshake,
   MaintenanceHandshakeReply,
   messageExpiryRunKey,
+  projectorLagRunKey,
   QueuedMessagesExpiryObservation,
   queuedMessagesExpiryRunKey,
   sessionAutoArchiveRunKey,
@@ -56,9 +57,9 @@ describe('maintenance protocol', () => {
     worktreeGcAfterDays: 14,
   }
 
-  it('gates the receipt prune and queue expiry kinds behind v7', () => {
-    expect(MAINTENANCE_PROTOCOL_VERSION).toBe(7)
-    expect(MAINTENANCE_SCHEMA_VERSION).toBe('maintenance-v7')
+  it('gates the projector-lag kind behind v8', () => {
+    expect(MAINTENANCE_PROTOCOL_VERSION).toBe(8)
+    expect(MAINTENANCE_SCHEMA_VERSION).toBe('maintenance-v8')
   })
 
   it('keys a receipt prune batch by its cutoff, place and head, and a queue expiry by its newest row', () => {
@@ -496,5 +497,41 @@ describe('worktree-gc carries the policy it was proposed under [POD-564]', () =>
     // ...but NOT on the window: widening `afterDays` must not re-ask about a
     // directory already decided.
     expect(worktreeGcRunKey({ ...valid, afterDays: 30 })).toBe(worktreeGcRunKey(valid))
+  })
+})
+
+describe('projector-lag (POD-7765)', () => {
+  const lagging = {
+    projector: 'runtime.board.v1',
+    state: 'lagging' as const,
+    lastEventId: 5_502_587,
+    cursorUpdatedAt: '2026-11-30T09:52:25.000Z',
+    pendingEventId: 5_502_591,
+    headEventId: 6_231_000,
+  }
+  const command = {
+    protocolVersion: MAINTENANCE_PROTOCOL_VERSION,
+    schemaVersion: MAINTENANCE_SCHEMA_VERSION,
+    jobKind: 'projector-lag' as const,
+    runKey: projectorLagRunKey(lagging),
+    fencingToken: 1,
+    observed: lagging,
+  }
+
+  it('parses a lagging observation and a caught-up one with nothing pending', () => {
+    expect(MaintenanceCommand.parse(command).jobKind).toBe('projector-lag')
+    const caughtUp = { ...lagging, state: 'caught-up' as const, pendingEventId: null }
+    expect(MaintenanceCommand.parse({ ...command, observed: caughtUp }).jobKind).toBe(
+      'projector-lag',
+    )
+  })
+
+  it('keys on the verdict, the cursor and the pending event', () => {
+    const key = projectorLagRunKey(lagging)
+    expect(projectorLagRunKey({ ...lagging, state: 'caught-up' })).not.toBe(key)
+    expect(projectorLagRunKey({ ...lagging, lastEventId: 5_502_600 })).not.toBe(key)
+    expect(projectorLagRunKey({ ...lagging, pendingEventId: 5_502_700 })).not.toBe(key)
+    // The head moves with every append: the same stall must keep its key.
+    expect(projectorLagRunKey({ ...lagging, headEventId: 6_300_000 })).toBe(key)
   })
 })

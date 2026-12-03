@@ -30,12 +30,25 @@ import type {
   IssueArchiveRow,
   JanitorReads,
   MachineRow,
+  ProjectionCursorRow,
   QueuedExpiryRow,
   SessionArchiveRow,
   WorktreeGcRow,
 } from '@podium/janitor'
 import type { WorkspaceId } from '@podium/model'
-import { and, asc, type Column, desc, eq, isNotNull, isNull, lte, type SQL, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  type Column,
+  desc,
+  eq,
+  gt,
+  isNotNull,
+  isNull,
+  lte,
+  type SQL,
+  sql,
+} from 'drizzle-orm'
 import { LIST_WORKSPACES_WITH_FEED } from './cross-workspace-allowlist'
 import { dialectOf } from './executor/dialect-prepared'
 import type {
@@ -46,6 +59,7 @@ import type {
   WorkspaceQueries,
 } from './executor/sync-drizzle'
 import { inWorkspace, param, prepared, preparedAcross } from './executor/sync-drizzle'
+import { RUNTIME_EVENT_LOG_KIND } from './runtime-event-kind'
 
 /**
  * A column by its bare name, decoded as the column decodes: drizzle refuses a table's own
@@ -606,6 +620,40 @@ const maxEventIdOf = prepared((db, t) =>
     .prepare(),
 )
 
+/** Every projector's cursor row (POD-7765): one per projector, read by its key. */
+const projectionCursorsOf = prepared((db, t) =>
+  db
+    .select({
+      projector: t.runtimeEventProjectionCursors.projector,
+      lastEventId: t.runtimeEventProjectionCursors.lastEventId,
+      updatedAt: t.runtimeEventProjectionCursors.updatedAt,
+    })
+    .from(t.runtimeEventProjectionCursors)
+    .where(inWorkspace(t.runtimeEventProjectionCursors))
+    .orderBy(asc(t.runtimeEventProjectionCursors.projector))
+    .prepare(),
+)
+
+/**
+ * The first runtime event above a cursor (POD-7765): the shape of the projector's own
+ * drain (`runtimeEventsAfter` in `events.ts`), one row, so a seek and one index entry.
+ */
+const firstRuntimeEventAboveOf = prepared((db, t) =>
+  db
+    .select({ id: t.podiumEvents.id })
+    .from(t.podiumEvents)
+    .where(
+      inWorkspace(
+        t.podiumEvents,
+        eq(t.podiumEvents.kind, RUNTIME_EVENT_LOG_KIND),
+        gt(t.podiumEvents.id, param(t.podiumEvents.id, 'afterId')),
+      ),
+    )
+    .orderBy(asc(t.podiumEvents.id))
+    .limit(1)
+    .prepare(),
+)
+
 /**
  * Every machine but this one, newest handshake first [POD-925]. No freshness filter: a
  * still-connected machine's `last_seen_at` moves only on a handshake (delay, not lose).
@@ -784,6 +832,14 @@ export class JanitorReadsRepository implements JanitorReads {
 
   async maxEventId(): Promise<number> {
     return (await maxEventIdOf(this.db).get())?.max ?? 0
+  }
+
+  async projectionCursors(): Promise<ProjectionCursorRow[]> {
+    return await projectionCursorsOf(this.db).all()
+  }
+
+  async firstRuntimeEventAbove(afterId: number): Promise<number | null> {
+    return (await firstRuntimeEventAboveOf(this.db).get({ afterId }))?.id ?? null
   }
 
   async remoteMachines(input: {

@@ -45,6 +45,8 @@ async function observed(ws: JanitorSlice) {
     steward: (await reads.stewardCursor()) === undefined ? 0 : 1,
     events: (await reads.maxEventId()) > 0 ? 1 : 0,
     machines: (await reads.remoteMachines({ localMachineId: 'local', limit: 10 })).length,
+    projectors: (await reads.projectionCursors()).length,
+    pendingRuntime: (await reads.firstRuntimeEventAbove(0)) === null ? 0 : 1,
   }
 }
 
@@ -57,6 +59,13 @@ describe('the janitor reads one workspace (POD-7021)', () => {
     await seed.message({ id: 'msg_wait', lifecycle: 'wait', createdAt: iso(1) })
     await seed.message({ id: 'msg_due', lifecycle: 'wake', createdAt: iso(1), expiresAt: iso(2) })
     await seed.event(iso(1))
+    // After the age cutoff below, so the prune count still sees one event.
+    await seed.event(iso(12), 'session.runtime')
+    await seed.projectionCursor({
+      projector: 'runtime.board.v1',
+      lastEventId: 0,
+      updatedAt: iso(1),
+    })
     await seed.command({ runKey: 'r', appliedAt: iso(1) })
     await seed.feed({ headSeq: 1, floorSeq: 1 })
     await seed.change({ seq: 1, eventTime: 1_000 })
@@ -89,6 +98,8 @@ describe('the janitor reads one workspace (POD-7021)', () => {
       steward: 1,
       events: 1,
       machines: 1,
+      projectors: 1,
+      pendingRuntime: 1,
     }
     expect(await observed(a)).toEqual(one)
     expect(await observed(b)).toEqual(

@@ -64,8 +64,14 @@ export interface JanitorSeeds {
     expiresAt?: string | null
     deliveryStatus?: 'stored' | 'dispatched' | 'expired'
   }): Promise<void>
-  /** An event at `ts`; returns its id. */
-  event(ts: string): Promise<number>
+  /** An event at `ts` (of `kind`, a test kind by default); returns its id. */
+  event(ts: string, kind?: string): Promise<number>
+  /** One projector's cursor row (POD-7765). */
+  projectionCursor(row: {
+    projector: string
+    lastEventId: number
+    updatedAt: string
+  }): Promise<void>
   /** Deletes these events, leaving their ids missing from the log. */
   pruneEvents(ids: readonly number[]): Promise<void>
   /** Sets the workspace feed's bounds. */
@@ -141,13 +147,13 @@ function seedsOf(slice: SliceStore, workspaceId: WorkspaceId): JanitorSeeds {
           })
           .prepare(),
       ),
-    event: async (ts) => {
+    event: async (ts, kind = 'test') => {
       let id = 0
       await seed((db, t) => ({
         run: async () => {
           const [row] = await db
             .insert(t.podiumEvents)
-            .values({ workspaceId, ts, kind: 'test', subject: 'janitor' })
+            .values({ workspaceId, ts, kind, subject: 'janitor' })
             .returning({ id: t.podiumEvents.id })
             .prepare()
             .all()
@@ -329,6 +335,13 @@ function seedsOf(slice: SliceStore, workspaceId: WorkspaceId): JanitorSeeds {
             nextRunAt: row.nextRunAt,
             scheduleKind: row.scheduleKind ?? 'cron',
           } as never)
+          .prepare(),
+      ),
+    projectionCursor: (row) =>
+      seed((db, t) =>
+        db
+          .insert(t.runtimeEventProjectionCursors)
+          .values({ workspaceId, ...row })
           .prepare(),
       ),
     steward: (row) =>

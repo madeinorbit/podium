@@ -105,6 +105,8 @@ const POST_MIGRATION_PERSONAL_KEYS = [
   'notifications.notices.credentialShared',
   // POD-7281: push for Podium-installed harnesses that stopped updating.
   'notifications.notices.harnessInstalls',
+  // POD-7765: push for a runtime projection that stopped (admins).
+  'notifications.notices.serverHealth',
   // POD-7528: a Concertmaster's activity labels.
   'concertmaster.activityLabels',
   // POD-7719: the person's time zone, as their browser reported it.

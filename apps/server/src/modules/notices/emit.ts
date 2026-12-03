@@ -61,6 +61,7 @@ const PUSH_SWITCH: Readonly<Record<NoticeKind, keyof NoticePushPreferences>> = {
   'credential-shared': 'credentialShared',
   'harness-install-failing': 'harnessInstalls',
   'harness-ledger-rebuilt': 'harnessInstalls',
+  'projector-lagging': 'serverHealth',
 }
 
 export interface NoticeServiceDeps {
