@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-edge.2] - 2026-12-03
+
 ### Upgrading from 0.3.1
 - **Going back to 0.3.1.** Restore the pre-update database, clear the conversion markers, and reinstall with `--version 0.3.1`; changes made on 0.4.0 are lost. Follow the [rollback steps](docs/data-and-upgrades.md#going-back-to-031).
 
