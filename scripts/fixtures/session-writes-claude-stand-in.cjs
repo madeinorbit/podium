@@ -15,6 +15,13 @@ if (process.argv.includes('--version')) {
   process.stdout.write('2.1.311 (Claude Code)\n')
   process.exit(0)
 }
+// The daemon's inventory probes it as well (`claude auth status`); a probe is not a session.
+const probeArgs = process.argv.slice(2)
+if (probeArgs[0] === 'auth' && probeArgs[1] === 'status') {
+  process.stdout.write(`${JSON.stringify({ loggedIn: true, email: 'stand-in@example.com' })}\n`)
+  process.exit(0)
+}
+if (!process.env.STAND_IN_MODE) process.exit(0)
 
 const mode = process.env.STAND_IN_MODE || 'idle'
 const tools = Number(process.env.STAND_IN_TOOLS || 30)

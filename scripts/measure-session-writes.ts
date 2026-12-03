@@ -154,7 +154,8 @@ for (let i = 0; i < sessionsWanted; i++) {
   const cwd = join(work, `s${i}`)
   mkdirSync(cwd, { recursive: true })
   let lastError: unknown
-  for (let attempt = 0; attempt < 120; attempt++) {
+  // The first spawn waits for the daemon's inventory report (its harness probes).
+  for (let attempt = 0; attempt < 600; attempt++) {
     try {
       const { sessionId } = await server.registry.modules.sessions.createSession({
         agentKind,
@@ -167,6 +168,7 @@ for (let i = 0; i < sessionsWanted; i++) {
       break
     } catch (err) {
       lastError = err
+      if (attempt % 20 === 0) console.error(`session ${i}: not yet (${String(err)})`)
       await wait(500)
     }
   }
