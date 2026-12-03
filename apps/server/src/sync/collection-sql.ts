@@ -381,6 +381,8 @@ const TABLES = {
     {
       ownerUserId: plain(memoryFacts, memoryFacts.ownerUserId),
       factId: plain(memoryFacts, memoryFacts.id),
+      // The recent and page collections, on `idx_memory_facts_created`.
+      createdAt: plain(memoryFacts, memoryFacts.createdAt),
     },
     { idOf: (keys) => memoryFactRowId(String(keys[0]), String(keys[1])) },
   ),
