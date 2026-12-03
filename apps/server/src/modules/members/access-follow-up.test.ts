@@ -22,7 +22,7 @@ import { countStatements, expectConstantStatements } from '../../test-support/st
 import { CredentialHealth, NO_SESSIONS, type SessionStanding } from '../credentials/health'
 import { createJobKinds, type JobKinds } from '../jobs/kinds'
 import { MEMBER_ACCESS_FOLLOW_UP } from './access-follow-up'
-import { memberAccessFollowUp, memberAccessRetryMs } from './access-follow-up-job'
+import { memberAccessFollowUp } from './access-follow-up-job'
 
 const MEMBER = asUserId('member-follow-up')
 const SESSION = asSessionId('session-member-follow-up')
@@ -226,7 +226,7 @@ describe('current state and recovery', () => {
     'disabled',
     'removed',
     'enabled',
-  ] as const)('backs off an unlinked claimant for %s', async (state) => {
+  ] as const)('delays an unlinked claimant by one second for %s', async (state) => {
     const f = await fixture()
     f.unlink()
     await store.machines.upsertMachine({
@@ -241,13 +241,17 @@ describe('current state and recovery', () => {
       await memberFacts(store).disable(MEMBER)
       if (state === 'enabled') await memberFacts(store).enable(MEMBER)
     }
+    const before = Date.now()
     expect((await runJobNow(store.database, f.kinds, target()))?.outcome).toBe('again')
     expect(f.stops()).toBe(0)
     expect(await store.credentials.latestSecret(CREDENTIAL)).not.toBeNull()
-    expect(await job()).toBeDefined()
-    expect(Array.from({ length: 10 }, (_, i) => memberAccessRetryMs(i + 1))).toEqual([
-      250, 500, 1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000,
-    ])
+    expect(await job()).toMatchObject({ attempt: 0 })
+    expect((await job())?.dueAt).toBeGreaterThanOrEqual(before + 900)
+    expect((await job())?.dueAt).toBeLessThanOrEqual(Date.now() + 1_100)
+    // `again` resets the attempt: a second unlinked run still waits a second.
+    const retriedAt = Date.now()
+    expect((await runJobNow(store.database, f.kinds, target()))?.outcome).toBe('again')
+    expect((await job())?.dueAt).toBeGreaterThanOrEqual(retriedAt + 900)
   })
 
   it('disabling then enabling coalesces to one run, without stopping a session', async () => {

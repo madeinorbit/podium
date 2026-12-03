@@ -72,15 +72,11 @@ test.each(
   })
   let socket: WebSocket | undefined
   try {
-    const member = (await cluster.changeMember(0, {
-      op: 'add',
+    const member = await cluster.addMember(0, {
       role: 'admin',
       name: 'follow-up-member',
-    })) as { memberId: string }
-    const credential = (await cluster.changeMember(0, {
-      op: 'credential',
-      memberId: member.memberId,
-    })) as { credentialId: string }
+    })
+    const credential = await cluster.memberCredential(0, member.memberId)
     const daemon = await cluster.enrollDaemon(1)
     socket = await cluster.connectDaemon(1, daemon, CAPS)
     const link = daemonOn(socket)
@@ -184,10 +180,7 @@ test.each(
     await until('follow-up finished', async () =>
       (await cluster.jobRow(1, KIND, member.memberId)) === null ? true : undefined,
     )
-    const remaining = (await cluster.changeMember(1, {
-      op: 'credentialState',
-      credentialId: credential.credentialId,
-    })) as { record: { status: string }; hasSecret: boolean }
+    const remaining = await cluster.memberCredentialState(1, credential.credentialId)
     expect(remaining.hasSecret).toBe(state !== 'removed')
     expect(remaining.record.status).toBe(state === 'removed' ? 'revoked' : 'ok')
     const stops = link.frames.filter(

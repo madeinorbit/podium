@@ -1111,12 +1111,28 @@ export async function startCoreTestCluster(
     /** Change a member's access through process `index`, as the first administrator. */
     async changeMember(
       index: number,
-      op: Extract<CoreMemberOp, { op: 'setRole' | 'disable' | 'remove' }>,
+      op: Extract<CoreMemberOp, { op: 'setRole' | 'disable' | 'enable' | 'remove' }>,
     ): Promise<void> {
       checkIndex(index)
       const core = cores.get(index)
       if (!core?.route()) throw new Error(`Core process ${index} is not running`)
       await core.member(op)
+    },
+    /** A sealed test credential owned by this member, written inside process `index`. */
+    async memberCredential(index: number, memberId: string): Promise<{ credentialId: string }> {
+      return (await coreAt(index).member({ op: 'credential', memberId })) as {
+        credentialId: string
+      }
+    },
+    /** Read this test credential after an access follow-up. */
+    async memberCredentialState(
+      index: number,
+      credentialId: string,
+    ): Promise<{ record: { status: string }; hasSecret: boolean }> {
+      return (await coreAt(index).member({ op: 'credentialState', credentialId })) as {
+        record: { status: string }
+        hasSecret: boolean
+      }
     },
     /** Process `index`'s sockets of a member (POD-7288). */
     async memberConnections(index: number, memberId: string): Promise<CoreMemberConnection[]> {

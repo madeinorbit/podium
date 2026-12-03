@@ -2,9 +2,8 @@ import { asUserId } from '@podium/model'
 import { type JobKind, type JobKinds, jobKinds } from '../jobs/kinds'
 import { MEMBER_ACCESS_FOLLOW_UP } from './access-follow-up'
 
-/** An unlinked claimant yields to a linked process without spinning while machines are offline. */
-export const memberAccessRetryMs = (attempt: number): number =>
-  Math.min(30_000, 250 * 2 ** Math.max(0, Math.min(7, attempt - 1)))
+/** An unlinked claim costs one second until POD-7880 authors the stop without a local link. */
+const MEMBER_ACCESS_LINK_RETRY_MS = 1_000
 
 export function defineMemberAccessFollowUp(registry: JobKinds): JobKind<undefined> {
   return registry.define({
@@ -18,12 +17,13 @@ export function defineMemberAccessFollowUp(registry: JobKinds): JobKind<undefine
       if (!modules || !svc) return { again: { delayMs: 5_000 } }
       // Machine-link runners scan every workspace; a process's modules serve only their own.
       if (modules.workspaceId !== ctx.store.workspaceId) {
-        return { again: { delayMs: memberAccessRetryMs(ctx.attempt) } }
+        return { again: { delayMs: MEMBER_ACCESS_LINK_RETRY_MS } }
       }
       const memberId = asUserId(ctx.key)
       // Re-read the current applied state: a burst of changes is one owed follow-up.
       const state = await ctx.store.users.accessState(memberId)
-      // TEMPORARY (POD-7301): the per-workspace Machine service lease removes this guard.
+      // TEMPORARY (POD-7880; then POD-7301's Machine service lease): remove this guard when
+      // the durable stop can be authored without a local session registry.
       // A machine-role process can hold no links. It must leave the stop for the linked
       // process, rather than finish from its empty running-session set. Stored enrollment
       // is conservative: presence is local until that lease exists, never inferred from age.
@@ -33,7 +33,7 @@ export function defineMemberAccessFollowUp(registry: JobKinds): JobKind<undefine
         const enrolled = (await ctx.store.machines.listMachines()).some(
           (machine) => machine.revokedAt === null && machine.supersededBy === null,
         )
-        if (enrolled) return { again: { delayMs: memberAccessRetryMs(ctx.attempt) } }
+        if (enrolled) return { again: { delayMs: MEMBER_ACCESS_LINK_RETRY_MS } }
       }
       if (state === 'removed') {
         await svc.removeMemberCredentials(memberId)
