@@ -182,6 +182,14 @@ registry, scheduling and the runner.
   flagged `needsMachineLink` (it needs a daemon link held by this process) runs on lane
   `machine-link` in a process with the `sync` role, one at a time, against the loop budget; each
   flag has a line in `modules/jobs/machine-link-allowlist.ts` naming the task that removes it.
+- **Writing records.** A job's store comes with its workspace's ledger composition
+  (`ledger-composition.ts`, POD-7755): the records, feed visibility, the Ledger and its write
+  contexts, the hooks on the store's write funnels and the command-ended settlers, the one wiring
+  the relay is built on too. The runner gets its stores from `recordWritingStores`, so a job, and
+  every handler it runs (a Stop's record ending with its command), writes records in the
+  background worker child or a worker-only process exactly as in a serving process; devices get
+  them from the serving edge's log tail. Without it a write to a synced table is refused
+  (`UndrainedChangeCapture`).
 
 A new kind defines itself with `defineJobKind` in its module and is loaded by
 `modules/jobs/server-kinds.ts`. Its tests use `test-support/jobs.ts`: run it once, run it twice,

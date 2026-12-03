@@ -1,11 +1,15 @@
 /**
  * THE BACKGROUND WORKER PROCESS (POD-7291; POD-6954 design 4.7).
  *
- * A server process that runs background jobs and nothing else: the store, the job runner on lane
- * `worker`, and the lifecycle line to the server that started it. No listener, no socket to a
- * device or a daemon, no janitor, no request handling, and no call to another server process:
- * everything a job changes reaches others through the database (the log tail, machine commands,
- * job wake-ups).
+ * A server process that runs background jobs and nothing else: the store, the ledger composition
+ * of each workspace whose job it runs (`ledger-composition.ts`, POD-7755: records, visibility,
+ * the Ledger and its write contexts, the store's write hooks and the command-ended settlers),
+ * the job runner on lane `worker`, and the lifecycle line to the server that started it. No
+ * listener, no socket to a device or a daemon, no subscriber or feed state, no janitor, no
+ * request handling, and no call to another server process: everything a job changes reaches
+ * others through the database (the log tail, machine commands, job wake-ups). So a job and every
+ * handler it runs write records here exactly as in a serving process: a Stop whose command the
+ * sweep expires ends its record here, in the sweep's transaction.
  *
  * HOW IT STARTS. A self-hosted server with no role list starts ONE of these as its child
  * ({@link backgroundWorkerCommand}, supervised by `ChildSupervisor`). The child is the same
@@ -29,6 +33,8 @@ import { connectLifecycleChannel, withoutLifecycleChannel } from '@podium/runtim
 import { unsupervisedEnv } from '@podium/runtime/supervisor'
 import { captureServerBuildVersion } from './build-version'
 import type { HostMachine } from './host-machine'
+import { recordWritingStores } from './ledger-composition'
+import { effectPublication } from './modules/effects/published-input'
 import { JobRunner, type JobRunnerOptions } from './modules/jobs/runner'
 import { loadServerJobKinds } from './modules/jobs/server-kinds'
 import {
@@ -47,6 +53,11 @@ export const BACKGROUND_WORKER_ENV = 'PODIUM_BACKGROUND_WORKER'
 export const BACKGROUND_WORKER_WORKSPACE_ENV = 'PODIUM_BACKGROUND_WORKER_WORKSPACE'
 /** The parent's host machine id, so the child never mints one. */
 export const BACKGROUND_WORKER_HOST_MACHINE_ENV = 'PODIUM_BACKGROUND_WORKER_HOST_MACHINE'
+/**
+ * The effect kinds the server serves, as JSON: an effect record publishes its input by them
+ * (`modules/effects/published-input.ts`), so the records the child writes are the server's.
+ */
+export const BACKGROUND_WORKER_EFFECT_KINDS_ENV = 'PODIUM_BACKGROUND_WORKER_EFFECT_KINDS'
 /** The child's heartbeat, in ms (tests shorten it to make a stall quick to see). */
 export const BACKGROUND_WORKER_HEARTBEAT_ENV = 'PODIUM_BACKGROUND_WORKER_HEARTBEAT_MS'
 
@@ -60,7 +71,9 @@ export interface BackgroundWorkerOptions {
   readonly hostMachine: HostMachine
   /** SQLite: open as a second writer of the file the server serves. */
   readonly secondWriter: boolean
-  readonly runner?: Omit<JobRunnerOptions, 'database' | 'lane'>
+  /** The effect kinds the server serves (its executor registry's). */
+  readonly effectKinds: readonly string[]
+  readonly runner?: Omit<JobRunnerOptions, 'database' | 'lane' | 'workspaceStore'>
 }
 
 export interface BackgroundWorker {
@@ -70,7 +83,7 @@ export interface BackgroundWorker {
   close(boundMs?: number): Promise<void>
 }
 
-/** Open the store and start the runner on lane `worker`. */
+/** Open the store and start the runner on lane `worker`, writing through ledger compositions. */
 export async function startBackgroundWorker(
   options: BackgroundWorkerOptions,
 ): Promise<BackgroundWorker> {
@@ -83,7 +96,18 @@ export async function startBackgroundWorker(
     ...(options.secondWriter ? { secondWriter: true } : {}),
   })
   await database.localWakeUps?.start()
-  const runner = new JobRunner({ ...options.runner, database, lane: 'worker' })
+  // Each workspace's store is composed on its first job: the child writes records as the
+  // server does, and holds nothing for a workspace it never ran a job of.
+  const stores = recordWritingStores(database, {
+    effectExecutors: effectPublication(options.effectKinds),
+    now: Date.now,
+  })
+  const runner = new JobRunner({
+    ...options.runner,
+    database,
+    lane: 'worker',
+    workspaceStore: stores.store,
+  })
   runner.start()
   log.info('background worker running', { holder: runner.holder })
   let closing: Promise<void> | undefined
@@ -93,6 +117,7 @@ export async function startBackgroundWorker(
     close: (boundMs = BACKGROUND_WORKER_STOP_BOUND_MS) => {
       closing ??= (async () => {
         await runner.close(boundMs)
+        await stores.flush()
         await database.close()
       })()
       return closing
@@ -130,6 +155,20 @@ export function backgroundWorkerCommand(input: {
     ...(storeEngineFor(input.location) === 'pg' ? {} : { [STORE_SECOND_WRITER_ENV]: '1' }),
   }
   return { file: input.execPath ?? process.execPath, args, env }
+}
+
+/**
+ * `command` with the effect kinds the server serves, read when the child starts: the server's
+ * executor registry is complete by then, and a restart carries what it holds then.
+ */
+export function withServedEffectKinds(
+  command: ChildCommand,
+  effectKinds: readonly string[],
+): ChildCommand {
+  return {
+    ...command,
+    env: { ...command.env, [BACKGROUND_WORKER_EFFECT_KINDS_ENV]: JSON.stringify(effectKinds) },
+  }
 }
 
 /**
@@ -183,6 +222,7 @@ export async function runBackgroundWorkerChildIfRequested(
     bootWorkspace: asWorkspaceId(workspace),
     hostMachine: machine ? { id: asMachineId(machine) } : null,
     secondWriter: storeIsSecondWriter(location, env),
+    effectKinds: effectKindsOf(env),
   })
   if (stopping) {
     await worker.close()
@@ -190,4 +230,18 @@ export async function runBackgroundWorkerChildIfRequested(
   }
   lifecycle?.ready()
   return true
+}
+
+/** The served effect kinds the parent named; none when it named none. */
+function effectKindsOf(env: NodeJS.ProcessEnv): readonly string[] {
+  const named = env[BACKGROUND_WORKER_EFFECT_KINDS_ENV]
+  if (named === undefined || named === '') {
+    log.warn('the server named no effect kinds: effect records written here publish no input')
+    return []
+  }
+  const kinds: unknown = JSON.parse(named)
+  if (!Array.isArray(kinds) || !kinds.every((kind) => typeof kind === 'string')) {
+    throw new Error(`${BACKGROUND_WORKER_EFFECT_KINDS_ENV} is not a list of kinds`)
+  }
+  return kinds
 }

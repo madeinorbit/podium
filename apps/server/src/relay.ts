@@ -69,17 +69,13 @@ import { durableSessionLabel } from '@podium/runtime/instance'
 import { stateDir } from '@podium/runtime/local-machine'
 import { prepareSourceDaemonCutover } from '@podium/runtime/transfer-lifecycle'
 import {
-  CHANGE_LOG_OBSERVER,
   FeedIdentityRegistry,
-  GrantEdgeVisibilityPolicy,
   kernelVisibilityResolver,
-  Ledger,
+  type Ledger,
   type LedgerWriter,
   MutationLedger,
-  NoDelegationsGranted,
   type WriteScope,
 } from '@podium/sync'
-import { FEED_RESCOPE_THRESHOLD } from '@podium/sync/bootstrap-worker'
 import { TRPCError } from '@trpc/server'
 import { IssueAttachOrchestrator } from './application/issue-attach-orchestrator'
 import { bootStage } from './boot-timing'
@@ -97,7 +93,6 @@ import {
 import { LifecyclePort } from './composition/lifecycle-port'
 import { composeReactions, REACTIONS, type ReactionDefinition } from './composition/reactions'
 import { getFeatureStates, isFeatureEnabled, serverFeatureFacts } from './features'
-import { edgeMovesAccess, makeFeedVisibility } from './feed-visibility'
 import { ClientMux } from './gateway/client-mux'
 import { ClientRegistry } from './gateway/client-registry'
 import { DaemonLinks } from './gateway/daemon-link-kind'
@@ -111,6 +106,7 @@ import { daemonTopicProducer, type TopicProducers, TopicRouting } from './gatewa
 import { driverFamilyForId } from './harness-manifest'
 import type { MemberCredentials } from './identity/member-credentials'
 import { checkIssueAccess, mayReachPrivate } from './issue-authz'
+import { composeLedger } from './ledger-composition'
 import {
   checkMachineUse,
   checkMachineVerb,
@@ -128,7 +124,6 @@ import { EventBus, type EventMap } from './modules/bus'
 import { CheckoutsService } from './modules/checkouts/service'
 import { CONCERTMASTER_RULES } from './modules/concertmaster/briefing'
 import { DeliveredMessageWatch } from './modules/concertmaster/delivered'
-import { makeConcertmasterFeedCapture } from './modules/concertmaster/records'
 import { ConcertmasterService } from './modules/concertmaster/service'
 import { CostService } from './modules/cost/service'
 import { ACCESS_REFUSAL_MESSAGES, resolveSessionAccess } from './modules/credentials/access'
@@ -157,7 +152,6 @@ import { Placements } from './modules/credentials/placements'
 import { HomeSignInService } from './modules/credentials/sign-in'
 import { DaemonRequestBroker } from './modules/daemon-request'
 import { awaitEffectSettled } from './modules/effects/await'
-import { makeEffectFeedCapture } from './modules/effects/feed'
 import { EffectExecutorRegistry } from './modules/effects/registry'
 import { EffectsRunner } from './modules/effects/runner'
 import { registerEffectCommands } from './modules/effects/sync-write'
@@ -177,7 +171,6 @@ import { HOST_COMMANDS_TRPC, type HostState, memoryBreakdownRoots } from './modu
 import { HostsService, type MemoryBreakdown } from './modules/hosts/service'
 import { complete, type OnMachineTransport } from './modules/inference/complete'
 import { registerSessionAnswerEffect } from './modules/interactions/answer-effect'
-import { InteractionFeedPublisher } from './modules/interactions/feed'
 import { deliverToNativeMenu } from './modules/interactions/native-menu-delivery'
 import { InteractionService } from './modules/interactions/service'
 import { interactionFingerprint } from './modules/interactions/synthesis'
@@ -229,7 +222,6 @@ import { DaemonRpcService } from './modules/machines/rpc'
 import { MachinesService, type PairingCodes } from './modules/machines/service'
 import type { TranscriptLakeStorage } from './modules/memory/lake'
 import { MemoryService } from './modules/memory/service'
-import { MessageFeedPublisher } from './modules/message-feed/feed'
 import { readMessageRecords } from './modules/message-feed/records'
 import { MessageGate } from './modules/messages/gate'
 import { principalMailPolicy } from './modules/messages/handlers/context'
@@ -240,7 +232,6 @@ import { makeSpawnOnWake } from './modules/messages/spawn'
 import type { MessageWriter } from './modules/messages/writer'
 import { NoticeService } from './modules/notices/emit'
 import { CommentMentions } from './modules/notices/mentions'
-import { makeNoticeFeedCapture } from './modules/notices/records'
 import {
   DEFAULT_NOTIFICATION_PUSHERS,
   type NotificationPushers,
@@ -287,7 +278,6 @@ import {
   settledSpawnLaunch,
 } from './modules/sessions/session-launch-effect'
 import { CredentialSwitcher, type SwitchSession } from './modules/sessions/switch-credential'
-import { makeInstancePreferencesFeedCapture } from './modules/settings/instance-record'
 import {
   bridgeConfigChanged,
   SettingsService,
@@ -308,7 +298,6 @@ import {
 import { deliverAnswerToSession } from './modules/superagent/answer-delivery'
 import type { HeadlessService } from './modules/superagent/headless'
 import type { SuperagentService } from './modules/superagent/service'
-import { makeThreadFeedCapture } from './modules/superagent/thread-records'
 import { SyncWriteEntry } from './modules/sync-write/entry'
 import { registerFamilyCommands } from './modules/sync-write/family-commands'
 import { legacyMutationFallback } from './modules/sync-write/legacy-receipt'
@@ -328,7 +317,7 @@ import { UpdatesService } from './modules/updates/service'
 import { registerUpdateEffect, type UpdateEffects } from './modules/updates/update-effect'
 import { readUsageSummary } from './modules/usage-summary'
 import { WorkflowService } from './modules/workflows/service'
-import { asSystemWrite, syncedWriteProvenance } from './plain-command-scope'
+import { asSystemWrite } from './plain-command-scope'
 import { privateResourceAccess } from './private-resources'
 import { runAtRoot } from './publication-scope'
 import { MachineRepoDiscovery } from './repo-discovery'
@@ -337,16 +326,13 @@ import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from './server-mode
 import { soleMemberFor } from './sole-member'
 import { JANITOR_STEWARD_EVENT_LIMIT, StewardService, stewardNoticeSender } from './steward'
 import { SessionStore } from './store'
-import { changeLogCommit } from './store/change-log-commit'
 import type { EffectRow, EffectsRepository } from './store/effects'
 import { afterCommit, applyAfterCommit, spanOpen } from './store/executor/executor'
 import { currentReadScope, readScopeSlot } from './store/executor/read-scope'
 import { readKindTokens } from './sync/kind-tokens'
-import { databaseRecords } from './sync/record-source'
 import type { SyncDeltaPorts } from './sync/route-support'
-import { installSessionSourceWrites } from './sync/session-source-writes'
 import { autoContinueSender, systemIssueNotice } from './system-notices'
-import { WriteContexts } from './write-contexts'
+import type { WriteContexts } from './write-contexts'
 
 // Re-exported so repo-registry/superagent/tests keep importing the daemon-RPC
 // result shapes from './relay'.
@@ -1367,65 +1353,16 @@ export class SessionRegistry {
     // The effect kinds this server serves. Made here because the effect
     // record's builder reads it; the kinds register on it further down.
     const effectExecutors = new EffectExecutorRegistry()
-    // EVERY RECORD, BUILT FROM THE MODEL TABLES (design POD-6253 §1). The
-    // Authority drains the database's change capture through it and builds
-    // the records a write reached (POD-6920), and the start-up load and the
-    // sharing rules read current values from it (POD-6770).
-    const records = databaseRecords({ store: this.store, effectExecutors, now: this.now })
-    const feedVisibility = makeFeedVisibility({
-      store: this.store,
-      audiencesFor: (kind, ids) => this.store.grants.visibilityAudiencesFor(kind, ids),
-      authorizationRevision: () => this.store.grants.visibilityRevision(),
-      currentRecords: records.build,
-    })
-    const visibility = new GrantEdgeVisibilityPolicy(
-      feedVisibility.state,
-      new NoDelegationsGranted(),
-    )
-    const ledger = new Ledger({
-      visibility,
-      anchors: feedVisibility.anchors,
-      rescopeThreshold: FEED_RESCOPE_THRESHOLD,
-      listenerPrincipal: CHANGE_LOG_OBSERVER,
-      repo: this.store.sync,
-      // POD-7552: each human's last access move, kept past the log's retention.
-      accessMoves: {
-        recordAccessMoves: async (moves, through) =>
-          await this.store.sync.recordAccessMoves(moves, through),
-        readRecordedThrough: async () => await this.store.sync.readRecordedThrough(),
-        raiseRecordingStart: async (seq) => await this.store.sync.raiseRecordingStart(seq),
-        movesAccess: edgeMovesAccess,
-      },
-      now: () => this.now(),
-      transact: async (fn) => await this.store.transact(fn),
-      // Subscriber delivery waits for the OUTERMOST commit, not for the nested
-      // savepoint this commit may be [POD-3260, spec §3.3 mechanism 3]. With no
-      // span open — the common case, a top-level ledger.commit — it runs at
-      // once, as a tracked effect rather than a floating promise: its
-      // visibility pass reads sessions, and a delivery still reading when the
-      // store began to close had that read refused, unhandled [POD-6226].
-      postCommit: (step, label) => this.store.effect(step, label),
-      // The BASELINE FOLD is mechanism 1 on the same commit, and it is a
-      // separate port because it is a separate contract: an outer rollback must
-      // take the fold with it, or process memory keeps claiming rows the
-      // database never kept [POD-3328, spec §3.3 mechanism 1].
-      applyCommit: { spanOpen, onCommit: applyAfterCommit },
-      // WHICH COMMAND IS APPENDING (ADR 2 D8, POD-6273): the sync write entry
-      // point opens a provenance scope around each command's unit of work, and
-      // the Authority stamps every row it appends there with the command's
-      // mutationId and causationId. Outside a scope it stamps nothing. Inside a
-      // plain command (ADR 12 D8, POD-6360) it refuses: a plain handler has no
-      // access to the Authority, so it cannot write synced data by accident.
-      provenance: syncedWriteProvenance,
-      // DERIVED CHANGE CAPTURE (POD-6920, design POD-6253 §3): a commit
-      // names nothing; the Authority drains what the write changed.
-      records,
+    // HOW THIS PROCESS WRITES RECORDS (POD-7755): the records, feed visibility,
+    // the Ledger, the write contexts, the hooks on the store's write funnels and
+    // the command-ended settlers, built by the one composition every process that
+    // writes records uses (the background worker's too). The relay adds the
+    // subscribers and the serving edge on top of it.
+    const { feedVisibility, visibility, ledger, writes } = composeLedger(this.store, {
+      effectExecutors,
+      now: this.now,
     })
     this.ledger = ledger
-    // WHO MAY WRITE (ADR 12 D9, POD-6592): the Ledger's scope mint, taken once,
-    // here. The sync write entry point mints each command's scope from it; every
-    // other writer is a declared origin (`write-contexts.ts`).
-    const writes = new WriteContexts(ledger, ledger.takeScopeMint())
     this.writes = writes
     const settings = new SettingsService(this.store.settings, this.store.secrets, this.bus, {
       telegramBindings: this.store.telegramBindings,
@@ -1487,63 +1424,6 @@ export class SessionRegistry {
     )
     this.store.grants.machineRecordWrites.compare = async (write, writer) =>
       await asSystemWrite(async () => await compareMachineRecords(write, writer))
-    installSessionSourceWrites(this.store, writes.system('sessions.live'))
-    this.store.sessions.setSnoozeLapseCommit(changeLogCommit(writes.system('sessions.snoozeLapse')))
-    // ONE HOOK ON THE ONE APPEND (POD-1772): every orchestrator event write in
-    // the server goes through `store.events.appendEvent`, and every retention
-    // batch through `pruneEventBatch`. Each runs this commit in its own
-    // transaction, which drains the change capture, so the issue-event window
-    // and a session's transcript flag reach the feed from the write path
-    // (POD-6920).
-    const eventLog = writes.system('feed.issueEvents')
-    this.store.events.setLogCommit(changeLogCommit(eventLog))
-    // ONE HOOK ON THE ONE WRITE FUNNEL (POD-4764): every write to the messages
-    // table hands its rows to the chat message feed inside its own
-    // transaction, so a person's messages and their delivery status reach every
-    // device from the write path, whichever module moved them.
-    const messageFeed = new MessageFeedPublisher({ ledger: writes.system('feed.messages') })
-    this.store.messages.setFeedCapture(messageFeed.capture)
-    this.store.sessions.setMessageWindowWrite(messageFeed.writeSessions)
-    // ONE HOOK ON THE THREAD WRITE FUNNEL (POD-6675): every write to
-    // `superagent_threads` publishes the thread's record to its owner's devices
-    // inside its own transaction, whoever made it.
-    this.store.superagent.setThreadFeedCapture(
-      makeThreadFeedCapture(writes.system('feed.superagentThreads')),
-    )
-    this.store.users.setMemberCreated(
-      async (userId) =>
-        await asSystemWrite(async () => await this.store.superagent.seedMemberGlobalThread(userId)),
-    )
-    // ONE HOOK ON THE NOTICE WRITE FUNNEL (POD-6881): every write to `notices`
-    // publishes the open notice (or its removal) to its recipient's devices
-    // inside its own transaction.
-    this.store.notices.setFeedCapture(makeNoticeFeedCapture(writes.system('feed.notices')))
-    // ONE HOOK ON THE CONCERTMASTER CONVERSATION'S WRITE FUNNEL (POD-7211):
-    // every write to `concertmaster_entries` publishes the entry to the devices
-    // that show its session's conversation, inside its own transaction.
-    this.store.concertmaster.setFeedCapture(
-      makeConcertmasterFeedCapture(writes.system('feed.concertmaster')),
-    )
-    // ONE HOOK ON THE SETTINGS BLOB WRITE (POD-6677): every write of
-    // `meta['settings']` publishes the instance settings record to every member
-    // inside its own transaction, whoever made it.
-    const captureInstancePreferences = makeInstancePreferencesFeedCapture(
-      writes.system('feed.instancePreferences'),
-    )
-    // Configuration above the database is resolved at boot. A settings write
-    // supplies its own stored channel inside the transaction.
-    const channelAboveSettings = this.store.settings.resolve('updateChannel', undefined, {})
-    const fixedFleetChannel =
-      channelAboveSettings.source === 'default' ? undefined : channelAboveSettings.value
-    this.store.settings.setInstanceFeedCapture(async (write, next) => {
-      // A preference write with no blob of its own (personal rows): its blob
-      // write, if any, comes back through here with `next`.
-      if (next === undefined) return await captureInstancePreferences(write)
-      await this.store.machines.recordContext.writeFleetChannel(
-        fixedFleetChannel ?? next.deployment.updateChannel ?? 'stable',
-        async () => await captureInstancePreferences(write, next),
-      )
-    })
     const issueArbitration = new IssueAuthorityArbitration(writes.system('issues.server'))
     // THE write funnel (modules/funnel): authorize → repo write → change append →
     // broadcast. Bridges this process's ledger appends onto the bus; devices get
@@ -5117,7 +4997,6 @@ export class SessionRegistry {
     // effects table reaches the feed inside its own transaction; the runner is
     // the one after-commit trigger and the recovery sweep. Kinds register their
     // executors on `modules.effects.executors`.
-    this.store.effects.setFeedCapture(makeEffectFeedCapture(writes.system('feed.effects')))
     this.effectsRunner = new EffectsRunner({
       repo: this.store.effects,
       writer: writes.system('effects.runner'),
@@ -5298,10 +5177,6 @@ export class SessionRegistry {
      * module exists, which is what makes "the aggregate observes; existing UI
      * behavior is unchanged" structural rather than careful.
      */
-    const interactionFeed = new InteractionFeedPublisher({
-      ledger: writes.system('feed.interactions'),
-    })
-    this.store.interactions.setFeedCapture(interactionFeed.capture)
     const interactions = new InteractionService({
       store: this.store.interactions,
       // A sign-in ask on a session that runs on a credential names it (§7).
@@ -5655,7 +5530,6 @@ export class SessionRegistry {
       modules: () => this.modules,
       now: this.now,
       store: this.store,
-      writer: writes.system('effects.session-interrupt'),
       ...(options.sessionInterruptGraceMs !== undefined
         ? { graceMs: options.sessionInterruptGraceMs }
         : {}),

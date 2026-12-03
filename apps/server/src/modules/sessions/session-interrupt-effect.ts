@@ -12,8 +12,9 @@
  *    session, the turn and how long the daemon waits ({@link SESSION_INTERRUPT_DEADLINE_MS}).
  *    The daemon owns the turn marker and the agent state: it judges, asks the driver, waits on
  *    its own state and reports one result;
- *  - the record ends when the command ends, in the transaction that ended it, on whichever
- *    server process received the result (`onCommandEnded`): `already` → succeeded with
+ *  - the record ends when the command ends, in the transaction that ended it, in whichever
+ *    process ended it (`session-interrupt-settler.ts`, registered by every ledger composition,
+ *    the background worker's included, POD-7755): `already` → succeeded with
  *    `ended: 'already'`; `stopped` → succeeded with `ended: 'stopped'`; `refused` → failed with
  *    code `refused` and the driver's reason; `deadline` → failed with code `deadline`; a command
  *    the machine did not take in time (expired) → failed with code `unreachable`. A stop that
@@ -29,13 +30,11 @@
  * → wait for its end under the same last bound. It reads nothing about the session.
  */
 
-import { createLogger, describeError } from '@podium/logger'
 import {
   actorAgent,
   actorSystem,
   actorUser,
   asAgentIdentityId,
-  type EffectStatus,
   type EffectTarget,
   SESSION_INTERRUPT_KIND,
   type SessionId,
@@ -43,38 +42,26 @@ import {
 } from '@podium/model'
 import { asDelegationRef } from '@podium/protocol'
 import { isMachineCommandEnded } from '@podium/protocol/daemon'
-import type { LedgerWriter } from '@podium/sync'
 import { z } from 'zod'
 import type { CommandPrincipal } from '../../command-principal'
 import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
 import type { EffectRow } from '../../store/effects'
-import { withWriteProvenance } from '../../write-provenance'
 import type { EffectExecutor, EffectOutcome, EffectRunContext } from '../effects/registry'
-import {
-  cancelMachineCommand,
-  getMachineCommand,
-  type MachineCommandView,
-  onCommandEnded,
-} from '../machine-commands'
+import { cancelMachineCommand, getMachineCommand } from '../machine-commands'
 import { NO_TARGET } from '../sync-write/registry'
 import { sessionCommandCtx } from './command-ctx'
 import type { InboxPrincipalReference } from './inbox'
-import {
-  effectIdOfInterruptCommand,
-  interruptCommandIdFor,
-  interruptResultOf,
-  SESSION_INTERRUPT_DEADLINE_MS,
-} from './interrupt-command'
+import { interruptCommandIdFor, SESSION_INTERRUPT_DEADLINE_MS } from './interrupt-command'
+import { failed, interruptOutcomeOf, RETRACTED, retractionDone } from './session-interrupt-settler'
 
 export {
   interruptThroughEffect,
   NO_TURN_RUNNING,
   SESSION_INTERRUPT_WAIT_MS,
 } from './interrupt-submit'
+export { interruptOutcomeOf } from './session-interrupt-settler'
 export { SESSION_INTERRUPT_DEADLINE_MS, SESSION_INTERRUPT_KIND }
-
-const log = createLogger('server:session-interrupt')
 
 /** How long after the record's deadline the server gives up on a result. */
 export const SESSION_INTERRUPT_GRACE_MS = 5_000
@@ -93,74 +80,12 @@ export interface SessionInterruptEffectDeps {
   now(): number
   /** The workspace's store: its effect records and machine commands. */
   store: SessionStore
-  /** The writer a stop's record is settled with when its command ends on this process. */
-  writer: Pick<LedgerWriter, 'commit'>
   /** The last bound past the record's deadline; tests shorten it. */
   graceMs?: number
 }
 
 /** The ways an interrupt can end, as its record's `result.ended`. */
 export type InterruptEnded = 'already' | 'stopped' | 'requested'
-
-/** What the record's stage says while the command runs: the stop pulled a send back. */
-const RETRACTED = { requested: 'retraction' } as const
-
-const retractedOf = (record: Pick<EffectRow, 'result'>): boolean =>
-  (record.result as { requested?: unknown } | null | undefined)?.requested === 'retraction'
-
-const retractionDone: EffectOutcome = {
-  status: 'succeeded',
-  result: { ended: 'requested', requested: 'retraction' },
-}
-
-const failed = (code: string, message: string): EffectOutcome => ({
-  status: 'failed',
-  error: { code, message },
-})
-
-const UNREACHABLE =
-  'The machine could not be reached in time, so the stop was not delivered; it will not be delivered later.'
-
-/**
- * How a stop's record ends for its command's end. `undefined`: the command has not ended, or it
- * was cancelled by the last bound (whoever cancelled it ends the record).
- */
-export function interruptOutcomeOf(
-  command: Pick<MachineCommandView, 'state' | 'reason' | 'result'>,
-  record: Pick<EffectRow, 'result' | 'cancelRequested'>,
-): EffectOutcome | undefined {
-  const retracted = retractedOf(record)
-  const judged = interruptResultOf(command)
-  switch (command.state) {
-    case 'succeeded':
-      if (judged === 'already') {
-        return retracted ? retractionDone : { status: 'succeeded', result: { ended: 'already' } }
-      }
-      return { status: 'succeeded', result: { ended: 'stopped', requested: 'protocol' } }
-    case 'failed':
-      if (judged === 'deadline') {
-        return failed('deadline', command.reason ?? 'The agent did not stop in time.')
-      }
-      if (retracted) return retractionDone
-      return failed('refused', command.reason ?? 'The machine refused the stop.')
-    case 'skipped':
-      return retracted ? retractionDone : failed('refused', command.reason ?? 'skipped')
-    case 'expired':
-      return retracted ? retractionDone : failed('unreachable', UNREACHABLE)
-    case 'unknown':
-      return {
-        status: 'unknown',
-        error: {
-          code: 'lost',
-          message: `The machine lost the stop (${command.reason ?? 'unknown'}); it may or may not have happened.`,
-        },
-      }
-    case 'cancelled':
-      return record.cancelRequested ? { status: 'cancelled' } : undefined
-    default:
-      return undefined
-  }
-}
 
 /** The outcome a settled record already holds, for a run that finds it ended. */
 function outcomeOfRow(row: EffectRow): EffectOutcome {
@@ -182,62 +107,11 @@ function outcomeOfRow(row: EffectRow): EffectOutcome {
 
 const isOpen = (row: EffectRow): boolean => row.status === 'pending' || row.status === 'running'
 
-/** Every store this process serves stops for, with what ends their records. */
-const settlers = new WeakMap<
-  SessionStore,
-  (command: MachineCommandView, effectId: string) => Promise<void>
->()
-
-// The record ends when its command ends, in the transaction that ended it (POD-7675).
-onCommandEnded('session.interrupt', async (command, store) => {
-  const effectId = effectIdOfInterruptCommand(command.id)
-  if (effectId === undefined) return
-  await settlers.get(store)?.(command, effectId)
-})
-
 export function registerSessionInterruptEffect(deps: SessionInterruptEffectDeps): void {
   const effects = deps.modules().effects
   if (effects === undefined) throw new Error('session interrupt: no effects module')
   const { store } = deps
   const graceMs = deps.graceMs ?? SESSION_INTERRUPT_GRACE_MS
-
-  const settle = async (id: string, outcome: EffectOutcome): Promise<void> => {
-    if (outcome.status === 'running') return
-    const settlement =
-      outcome.status === 'succeeded'
-        ? outcome.result === undefined
-          ? {}
-          : { result: outcome.result }
-        : outcome.status === 'failed' || outcome.status === 'unknown'
-          ? outcome.error === undefined
-            ? {}
-            : { error: outcome.error }
-          : {}
-    await withWriteProvenance({ causationId: id }, async () => {
-      await deps.writer.commit({
-        write: async (scope) =>
-          await store.effects.settle(
-            scope,
-            id,
-            outcome.status as EffectStatus,
-            settlement,
-            deps.now(),
-          ),
-      })
-    })
-  }
-
-  settlers.set(store, async (command, effectId) => {
-    try {
-      const record = await store.effects.get(effectId)
-      if (record === undefined || record.status !== 'running') return
-      const outcome = interruptOutcomeOf(command, record)
-      if (outcome !== undefined) await settle(effectId, outcome)
-    } catch (error) {
-      // The command still ends; the record's last bound ends the record.
-      log.warn('a stop could not end its record', { effectId, err: describeError(error) })
-    }
-  })
 
   /**
    * The record once it has ended (on this process or any other: each commit's wake-up re-reads

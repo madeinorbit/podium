@@ -1833,6 +1833,11 @@ export async function startServer(
   let janitorHostStarting: Promise<void> | undefined
   // BACKGROUND JOBS (POD-7291): the runners of this process and its background worker child.
   const jobRunners: JobRunner[] = []
+  /** The stores this process's job runners write through (POD-7755); flushed at the close. */
+  let jobStores: import('./ledger-composition').RecordWritingStores | undefined
+  /** The effect kinds this server serves: its executor registry's (POD-6770). */
+  const servedEffectKinds = (): readonly string[] =>
+    registry.modules.effects?.executors.kinds() ?? []
   let backgroundWorkerChild: ChildSupervisor | undefined
   let jobsStarting: Promise<void> | undefined
   let jobsClosing = false
@@ -2595,8 +2600,21 @@ export async function startServer(
       const jobPoll = pollMs === undefined ? {} : { pollMs }
       await loadServerJobKinds()
       if (jobsClosing) return
+      // A job's store writes records through its workspace's ledger composition: the relay's
+      // for the loaded workspace, one of its own for any other (POD-7755).
+      const { recordWritingStores } = await import('./ledger-composition')
+      jobStores = recordWritingStores(database, {
+        effectExecutors: { get: (kind) => registry.modules.effects?.executors.get(kind) },
+        now: Date.now,
+      })
+      const workspaceStore = jobStores.store
       if (runs.sync && jobKinds.all().some((kind) => kind.lane === 'machine-link')) {
-        const runner = new JobRunner({ database, lane: 'machine-link', ...jobPoll })
+        const runner = new JobRunner({
+          database,
+          lane: 'machine-link',
+          workspaceStore,
+          ...jobPoll,
+        })
         jobRunners.push(runner)
         runner.start()
         started.add('worker.machineLinkJobs')
@@ -2625,28 +2643,30 @@ export async function startServer(
         return
       }
       if (placement === 'inline') {
-        const runner = new JobRunner({ database, lane: 'worker', ...jobPoll })
+        const runner = new JobRunner({ database, lane: 'worker', workspaceStore, ...jobPoll })
         jobRunners.push(runner)
         runner.start()
         started.add('worker.jobs')
         return
       }
       const { ChildSupervisor } = await import('@podium/runtime/child-supervisor')
-      const { backgroundWorkerCommand, BACKGROUND_WORKER_STOP_BOUND_MS } = await import(
-        './background-worker'
-      )
+      const { backgroundWorkerCommand, BACKGROUND_WORKER_STOP_BOUND_MS, withServedEffectKinds } =
+        await import('./background-worker')
       if (jobsClosing) return
+      const command =
+        placement === 'child'
+          ? () =>
+              backgroundWorkerCommand({
+                location: databaseLocation,
+                workspaceId: loadedWorkspaceId,
+                hostMachine,
+              })
+          : placement.command
       backgroundWorkerChild = new ChildSupervisor({
         name: 'background worker',
-        command:
-          placement === 'child'
-            ? () =>
-                backgroundWorkerCommand({
-                  location: databaseLocation,
-                  workspaceId: loadedWorkspaceId,
-                  hostMachine,
-                })
-            : placement.command,
+        // The child writes effect records as this server does: it is told which kinds this
+        // server serves (POD-7755), as the sync worker is (POD-6770).
+        command: () => withServedEffectKinds(command(), servedEffectKinds()),
         stopGraceMs: BACKGROUND_WORKER_STOP_BOUND_MS + 3_000,
         ...(placement !== 'child' && placement.stallMs !== undefined
           ? { stallMs: placement.stallMs }
@@ -2673,7 +2693,7 @@ export async function startServer(
           dbPath: databaseLocation,
           // The worker builds effect records from the table and holds no
           // executor: it is told which kinds this server serves (POD-6770).
-          effectKinds: () => registry.modules.effects?.executors.kinds() ?? [],
+          effectKinds: servedEffectKinds,
         })
         started.add('api.syncWorker')
       }
@@ -3272,6 +3292,7 @@ export async function startServer(
                 ...jobRunners.map((runner) => runner.close()),
                 backgroundWorkerChild?.close(),
               ])
+              await jobStores?.flush()
               // A timer pass keeps its original executor context: awaiting it
               // inside persistence cannot grant it shutdown admission. Stop and
               // join it BEFORE store.close marks the scheduler as draining.
