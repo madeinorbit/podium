@@ -294,6 +294,8 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
     "The transcript search index (79 MB of content and 24 MB of index on the operator's database); it follows the mirrored transcripts, which are kept.",
   ),
   conversations_fts: bounded('The conversation search index: one entry per conversation row.'),
+  // Person memory's search (POD-7745), made at boot: one entry per fact.
+  memory_facts_search: bounded('The person memory search index: one entry per memory_facts row.'),
 }
 
 /**
@@ -317,6 +319,7 @@ export const CREATED_OUTSIDE_MIGRATIONS: ReadonlySet<string> = new Set([
   'schema_version',
   'transcript_fts',
   'conversations_fts',
+  'memory_facts_search',
 ])
 
 /** The shadow tables an FTS5 table `name` creates. */

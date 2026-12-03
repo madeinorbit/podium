@@ -47,6 +47,10 @@ const BOOLEAN_COLUMNS = [
   'issues.draft',
   'issues.needs_human',
   'machines.podium_managed',
+  // Person memory (POD-7745): who said a fact, a pinned fact, and evidence the person gave.
+  'memory_fact_evidence.said_by_person',
+  'memory_facts.pinned',
+  'memory_facts.said_by_person',
   'messages.expects_response',
   'quota_windows.partial',
   'sessions.archived',
