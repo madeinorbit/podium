@@ -167,8 +167,6 @@
     "apps/server/src/modules/credentials/sign-in.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/credentials/vault.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/daemon-request.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
-    "apps/server/src/modules/effects/effects.statement-count.test.ts": "Effect refresh, its statement budget and completion must hold on both database engines, independent of the cache shard.",
-    "apps/server/src/modules/effects/effects.test.ts": "Effect refresh, its statement budget and completion must hold on both database engines, independent of the cache shard.",
     "apps/server/src/modules/effects/published-input.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/effects/refresh.test.ts": "Effect refresh, its statement budget and completion must hold on both database engines, independent of the cache shard.",
     "apps/server/src/modules/events/retention.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

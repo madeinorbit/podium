@@ -1775,7 +1775,9 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
     }
     const missed: string[] = []
     const shapedButClean: string[] = []
-    for (const [name, index] of hinted) {
+    for (const [name, sqliteIndex] of hinted) {
+      // The effects composite primary key has an engine-specific catalogue name.
+      const index = sqliteIndex === 'sqlite_autoindex_effects_1' ? 'effects_pk' : sqliteIndex
       const plans = audited.filter((entry) => `${entry.key} [${String(entry.shape)}]` === name)
       const shape = HINT_SHAPES.get(name)
       if (plans.some((entry) => indexesInPlan(entry.plan).includes(index))) {
@@ -1793,7 +1795,7 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
       const read = (list: readonly PlanNode[]) =>
         list.map((plan) => indexesInPlan(plan).join(', ') || 'no index').join(' | ')
       missed.push(
-        `${name}: SQLite names ${index}; Postgres reads ${read(plans.map((entry) => entry.plan))}${shape ? `, and on its shape ${read(shaped)}` : ''}`,
+        `${name}: SQLite names ${sqliteIndex}; Postgres reads ${read(plans.map((entry) => entry.plan))}${shape ? `, and on its shape ${read(shaped)}` : ''}`,
       )
     }
     expect(shapedButClean).toEqual([])

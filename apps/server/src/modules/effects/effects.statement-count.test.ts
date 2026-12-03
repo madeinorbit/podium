@@ -11,8 +11,10 @@ import { mintDeviceId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import { probeStatements } from '../../store/executor/statement-probe'
 import { settledEffects } from '../../test-support/effects'
 import {
+  countStatements,
   expectArmed,
   expectConstantStatements,
   type StatementPin,
@@ -128,7 +130,27 @@ describe('statement counts of effect records', () => {
     [1, 10],
     [10, 100],
   ] as const)('keeps the complete run at 34 statements with %i and %i other effects', async (small, large) => {
-    const counts = await expectConstantStatements({ ...createAndRun, sizes: [small, large] }, 34)
+    const counts = await expectConstantStatements(
+      {
+        ...createAndRun,
+        sizes: [small, large],
+        count: async (f, run) => {
+          // The normal keys are truncated; this breakdown needs the complete
+          // WHERE clause to distinguish a batch from a single id.
+          const byQuery = new Map<string, number>()
+          const off = probeStatements(f.o.store.database, ({ sql }) => {
+            const query = sql.replace(/\s+/g, ' ').trim().toLowerCase()
+            byQuery.set(query, (byQuery.get(query) ?? 0) + 1)
+          })
+          try {
+            return { ...(await countStatements(f.o.store, run)), byQuery }
+          } finally {
+            off()
+          }
+        },
+      },
+      34,
+    )
     for (const [size, tally] of [
       [small, counts.small],
       [large, counts.large],
@@ -154,6 +176,7 @@ describe('statement counts of effect records', () => {
         if (query.startsWith('select coalesce(max("id"), 0) from "sync_capture"'))
           groups.captureBoundary += n
       }
+      expect(groups).toEqual({ names: 2, batches: 2, tail: 2, bounds: 2, captureBoundary: 1 })
       console.log(
         'effect run statement groups',
         JSON.stringify({ size, total: tally.statements, ...groups }),
