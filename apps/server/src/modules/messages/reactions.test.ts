@@ -1,9 +1,10 @@
-import { firstAdminMemberId } from '@podium/model'
+import { asThreadId, firstAdminMemberId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { composeLedger } from '../../ledger-composition'
 import type { RegistryModules } from '../../relay'
-import type { SessionStore } from '../../store'
+import type { MessageRow, SessionStore } from '../../store'
+import { expectWithinLoopBudget, runJobTwice } from '../../test-support/jobs'
 import {
   applyMailMove,
   MAIL_MOVE_A,
@@ -13,12 +14,14 @@ import {
 } from '../../test-support/mail-move'
 import { openTestStore } from '../../test-support/open-test-store'
 import { expectReactionsSettle, scheduledReactions } from '../../test-support/reactions'
+import { seedMessage } from '../../test-support/seed-message'
 import { countStatements } from '../../test-support/statement-count'
 import { effectPublication } from '../effects/published-input'
 import { createJobKinds } from '../jobs/kinds'
 import { MACHINE_LINK_ALLOWLIST } from '../jobs/machine-link-allowlist'
-import { createReactionRegistry } from '../reactions/define'
+import { createReactionRegistry, ReactionPayload } from '../reactions/define'
 import { serverReactions } from '../reactions/server-reactions'
+import { mailHarness } from './characterization-support'
 import { messagesRecheckAfterMove } from './reactions'
 
 const stores: SessionStore[] = []
@@ -66,6 +69,82 @@ async function world(watching = true) {
 }
 
 describe('waiting mail after a move', () => {
+  it('the move reaction run twice leaves the same mail rows and stays within the loop budget', async () => {
+    const h = await mailHarness({ omitSpawnOnWake: true })
+    const issue = await h.createIssue({ title: 'Repeat move sweep' })
+    h.put({ sessionId: MAIL_MOVE_SESSION, issueId: issue.id, status: 'live', phase: 'idle' })
+    h.transport.queued = true
+    try {
+      await seedMessage(h.store.messages, {
+        id: 'reaction-mail',
+        threadId: asThreadId('reaction-mail'),
+        inReplyTo: null,
+        fromKind: 'system',
+        fromSession: null,
+        fromIssue: null,
+        toKind: 'issue',
+        toId: issue.id,
+        kind: 'message',
+        urgency: 'next-turn',
+        lifecycle: 'wait',
+        body: 'Waiting mail',
+        expiresAt: null,
+        createdAt: h.now(),
+        deliveryStatus: 'stored',
+        deliveredAt: null,
+        deliveredTo: null,
+        ackedBy: null,
+        hop: 0,
+        clampedFrom: null,
+        remindedAt: null,
+      })
+      const reaction = messagesRecheckAfterMove.jobKind
+      const kinds = createJobKinds(MACHINE_LINK_ALLOWLIST)
+      const snapshots: (MessageRow | null)[] = []
+      const sweep = vi.spyOn(h.svc, 'sweep')
+      kinds.define({
+        ...reaction,
+        // runJobTwice recreates a completed row without a payload. Both runs
+        // receive the same committed move; only the real service transport is fake.
+        payload: ReactionPayload.default({
+          recordKind: 'session',
+          recordId: 'moving',
+          seq: 1,
+          op: 'upsert',
+          depth: 0,
+        }),
+        run: async (ctx) => {
+          const result = await reaction.run({
+            ...ctx,
+            modules: {
+              messages: h.svc,
+              machines: { onlineMachineIds: () => [h.store.hostMachine!.id] },
+            } as RegistryModules,
+          })
+          snapshots.push(await h.store.messages.getMessage('reaction-mail'))
+          return result
+        },
+      })
+      const results = await runJobTwice(h.store.database, kinds, {
+        kind: reaction.kind,
+        workspace: h.store.workspaceId,
+      })
+      expect(sweep).toHaveBeenCalledTimes(2)
+      expect(results.map((result) => result?.outcome)).toEqual(['done', 'done'])
+      expect(snapshots[0]?.deliveryStatus).toBe('dispatched')
+      expect(snapshots[1]).toEqual(snapshots[0])
+      expect(h.pushes).toHaveLength(1)
+      for (const result of results) expectWithinLoopBudget(result)
+      console.info(
+        'mail move sweep maxLoopBlockMs',
+        results.map((result) => result?.maxLoopBlockMs),
+      )
+    } finally {
+      h.svc.dispose()
+      await h.store.close()
+    }
+  })
+
   it('is declared once on the machine-link lane with the removal task', () => {
     expect(serverReactions.all()).toContain(messagesRecheckAfterMove)
     expect(messagesRecheckAfterMove.key).toBe('workspace')

@@ -6,6 +6,7 @@ import { asMachineId, asSessionId, asUserId, type SessionId } from '@podium/mode
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { z } from 'zod'
 import { backgroundWorkerCommand } from '../background-worker'
+import { composedLedgerOf } from '../ledger-composition'
 import { jobKinds } from '../modules/jobs/kinds'
 import { scheduleJob } from '../modules/jobs/schedule'
 import {
@@ -551,9 +552,12 @@ process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'mailMove') return
   const run = async (): Promise<unknown> => {
     if (command.op === 'seed') {
-      await store.transact(
-        async () => await seedMailMove(store, asMachineId(command.machineId), command.inferred),
-      )
+      const composition = composedLedgerOf(store)
+      if (!composition) throw new Error('mail fixture needs the writing composition')
+      await composition.writes.system('boot.reconcile').commit({
+        write: async () =>
+          await seedMailMove(store, asMachineId(command.machineId), command.inferred),
+      })
       return null
     }
     if (command.op === 'move') {

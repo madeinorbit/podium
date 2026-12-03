@@ -238,7 +238,6 @@
     "apps/server/src/modules/messages/reactions.test.ts": "Mail re-check reaction (POD-7848): named-column filters, coalescing, rollback and one scheduling statement must hold on both engines.",
     "apps/server/src/modules/messages/render.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/messages/scheduler.single-flight.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
-    "apps/server/src/modules/messages/service.test.ts": "Mail delivery and the move reaction repeat-run/loop-budget check (POD-7848) use a real message store on both engines.",
     "apps/server/src/modules/messages/spawn.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/messaging/service.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/messaging/session-attachment.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
