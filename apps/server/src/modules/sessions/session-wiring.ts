@@ -87,6 +87,7 @@ import { SessionLiveTopics } from './live-topics'
 import { SessionMachineReconciler } from './machine-reconciler'
 import { SessionNaming } from './naming'
 import { SessionObserverIdentity } from './observer-identity'
+import { sessionsWithOpenPark } from './park-command'
 import { SessionBroadcastCoordinator } from './publication/broadcast'
 import { ReceiptSender } from './receipt-send'
 import { SessionRecords } from './records'
@@ -183,6 +184,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     pushPriorities: () => bag.pushPriorities(),
     parkArchivedSession: (sessionId) => bag.parkArchivedSession(bag.deps.writers.daemon, sessionId),
     retireArchivedSurvivor: (sessionId) => bag.retireArchivedSurvivor(sessionId),
+    openParks: (machineId) => sessionsWithOpenPark(store, machineId),
     reattachMessage: (session, machineId) =>
       sessionClientPlane.reattachMessageFor(session, machineId),
     // The session's credential, resolved again for its owner now (a grant
@@ -1434,7 +1436,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     runningSessionFacts: () => life.runningSessionFacts(),
     setArchived: (input) => bag.setArchived(bag.deps.writers.lifecycle, input),
     rearmUnread: (sessionId) => bag.rearmUnread(bag.deps.writers.lifecycle, sessionId),
-    toMachine: (machineId, message) => bag.toMachine(machineId, message),
     broadcastSessions: () => bag.broadcastSessions(),
     issueAccess: bag.deps.issueAccess,
     installedIssueProjection: (issueId) => bag.deps.installedIssueProjection(issueId),

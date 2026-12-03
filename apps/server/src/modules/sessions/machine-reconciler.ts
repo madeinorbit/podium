@@ -115,6 +115,12 @@ export interface MachineReconcilerPorts {
   parkArchivedSession(sessionId: Session['sessionId']): Promise<void>
   /** Re-kill an archived row that reads parked over a running process (POD-6349). */
   retireArchivedSurvivor(sessionId: Session['sessionId']): Promise<void>
+  /**
+   * The sessions of this machine with a park command that has not ended (POD-7756), one read.
+   * Such a park wins: the machine's report that the session runs does not make its row running
+   * again. Absent (unit fixtures): no session has one.
+   */
+  openParks?(machineId: MachineId): Promise<ReadonlySet<Session['sessionId']>>
   /** Build the reattach control message for a parked row whose process lives (census, kill receipt). */
   reattachMessage(session: Session, machineId: MachineId): Promise<ControlMessage>
   /**
@@ -233,8 +239,8 @@ export class SessionMachineReconciler {
     // Archived survivors are never rebound — archive means stopped (POD-108).
     // Rows archived before archive learned to kill, or archived while this
     // machine's daemon was away, are still 'live'/'starting' here; parking
-    // them sends the kill now that a daemon can receive it. The list pass never
-    // makes an archived row live either.
+    // them stores their park command, handed over on this connect. The list
+    // pass never makes an archived row live either.
     for (const s of this.ports.sessions()) {
       if (s.machineId === machineId && !s.headless && s.archived) {
         await this.ports.parkArchivedSession(s.sessionId)
@@ -312,6 +318,7 @@ export class SessionMachineReconciler {
     const rows = await this.candidates(machineId, (s) => s.machineId === machineId)
     const byId = new Map(rows.map((row) => [row.sessionId, row]))
     const access = (await this.ports.machineAccess?.(machineId)) ?? 'allowed'
+    const parks = await this.openParks(machineId)
     if (access === 'denied') {
       log.warn('this machine may no longer be used: its running sessions are not recovered', {
         machineId,
@@ -341,7 +348,7 @@ export class SessionMachineReconciler {
         })
         continue
       }
-      steps.push(() => this.applyHeldEntry(machineId, entry, access))
+      steps.push(() => this.applyHeldEntry(machineId, entry, access, parks))
     }
     for (const row of rows) {
       if (listed.has(row.sessionId) || row.headless || row.archived) continue
@@ -370,9 +377,19 @@ export class SessionMachineReconciler {
           labels: strays.slice(0, 20),
         })
       }
-      await this.repairCensus(machineId, otherLabels)
+      await this.repairCensus(machineId, otherLabels, parks)
     }
     this.ports.broadcastSessions()
+  }
+
+  /** The sessions of the machine whose park command has not ended; none when unreadable. */
+  private async openParks(machineId: MachineId): Promise<ReadonlySet<Session['sessionId']>> {
+    try {
+      return (await this.ports.openParks?.(machineId)) ?? new Set()
+    } catch (err) {
+      log.warn('could not read the open park commands of a machine', { machineId, err })
+      return new Set()
+    }
   }
 
   /** One entry of the list whose row is this machine's. */
@@ -380,6 +397,7 @@ export class SessionMachineReconciler {
     machineId: MachineId,
     entry: HeldSessionEntry,
     access: 'allowed' | 'denied',
+    parks: ReadonlySet<Session['sessionId']>,
   ): Promise<void> {
     await this.withSession(entry.sessionId, 'sessionsHeld', async (s) => {
       if (!s || s.machineId !== machineId) return
@@ -399,6 +417,9 @@ export class SessionMachineReconciler {
           }
           return
         }
+        // A park the server ordered and the machine has not ended wins (POD-7756): its row stays
+        // parked, and the command ends the process.
+        if (parks.has(s.sessionId)) return
         if (entry.bind) {
           await this.ports.applyHeldBind(machineId, {
             type: 'bind',
@@ -469,7 +490,11 @@ export class SessionMachineReconciler {
    * master is alive is revived, not re-killed. Archived rows are excluded:
    * archive means stopped, and {@link onAttached} parks (and verifiably kills) them.
    */
-  private async repairCensus(machineId: MachineId, live: ReadonlySet<string>): Promise<void> {
+  private async repairCensus(
+    machineId: MachineId,
+    live: ReadonlySet<string>,
+    parks: ReadonlySet<Session['sessionId']>,
+  ): Promise<void> {
     const parkedButAlive = await this.candidates(
       machineId,
       (s) =>
@@ -488,15 +513,16 @@ export class SessionMachineReconciler {
         if (s)
           await this.reviveParkedButAlive(s, machineId, 'the durable host is still running', {
             measuredPtyHost: true,
+            parks,
           })
       })
     }
     // ARCHIVED SURVIVORS ARE RE-KILLED, NOT REVIVED [POD-6349]. An archive park
-    // commits its row before the stop goes out (the stop is an after-commit
-    // effect), so a server that dies in between leaves an archived row reading
-    // parked over a live agent. The attach pass cannot see it (it parks only rows
-    // that still read running) and the revival above deliberately skips archived
-    // rows, so the machine's own report retires it.
+    // now stores its park command with the row (POD-7756); a row parked before
+    // that, or whose park ended without ending the process, reads parked over a
+    // live agent. The attach pass cannot see it (it parks only rows that still
+    // read running) and the revival above deliberately skips archived rows, so
+    // the machine's own report orders a park when none is open.
     const archivedButAlive = await this.candidates(
       machineId,
       (s) =>
@@ -569,9 +595,14 @@ export class SessionMachineReconciler {
        *  an identity no server-family session ever has — so the reattach this
        *  revive triggers is the passive PTY bind. Only the census can say it. */
       measuredPtyHost?: boolean
+      /** The machine's sessions with an open park command: the held list's pass reads them. */
+      parks?: ReadonlySet<Session['sessionId']>
     } = {},
   ): Promise<void> {
     if (session.status !== 'hibernated' && session.status !== 'exited') return
+    // A park the machine has not ended wins over the held list's report of a live process
+    // (POD-7756). A kill receipt is not held back: it is the park's own measured failure.
+    if (opts.parks?.has(session.sessionId)) return
     /**
      * A POSSIBLY-SERVER-FAMILY ROW IS NEVER BLIND-REATTACHED FROM A RECEIPT
      * (POD-2249).

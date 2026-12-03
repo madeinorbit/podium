@@ -191,8 +191,9 @@ export class IssueSessionLifecycle {
         issueId,
         ownedBy,
         // ONLY THE CLOSE ITSELF RE-REAPS [POD-3845]. `reapParked` is the sole
-        // way `stopSession` reaches `gracefulStopThenKill` for a row that is
-        // ALREADY parked (session-teardown.ts), so asking for it on every sweep
+        // way `stopSession` ends the process of a row that is ALREADY parked
+        // (session-teardown.ts; since POD-7756 a park command, stored only when
+        // the session has none open), so asking for it on every sweep
         // pass re-killed every parked session on every closed issue, every 15
         // minutes: 19,039 kill frames in three hours on this box, bunched into
         // ~11 runs of several hundred a minute, 99.9% of them delivered to a
@@ -206,11 +207,9 @@ export class IssueSessionLifecycle {
         // callback has no reply-finalization hook, and leaving that child alive
         // is the regression this consumer exists to remove.
         //
-        // GIVE-UP, accepted: the boot pass stops re-reaping too, so a close
-        // whose kill was queued to an OFFLINE daemon (machines/service.ts) and
-        // lost to a server restart before the daemon reattached is no longer
-        // re-sent. Rare, and POD-4132 covers it by corroborated identity rather
-        // than by blind re-killing.
+        // The boot pass stops re-reaping too. A close for an OFFLINE machine
+        // loses nothing to a server restart: its park is a stored machine
+        // command that waits for the machine (POD-7756).
         reapParked: input.reason === 'close',
         principal: systemPrincipal(
           this.deps.workspaceId,

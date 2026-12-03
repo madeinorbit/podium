@@ -57,6 +57,7 @@ import type { PreparedSessionInstructions } from './instructions'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { SessionLaunchConfig } from './launch-config'
 import type { SessionObserverIdentity } from './observer-identity'
+import { cancelOpenParks } from './park-command'
 import type { SessionRecordReads, SessionSubject } from './records'
 import type { SessionRepository } from './repository'
 import type { Session } from './session'
@@ -667,19 +668,29 @@ export class SessionRevival {
     if (!(await this.ports.store.users.get(session.ownerUserId))) {
       return { ok: false, reason: ACCESS_REFUSAL_MESSAGES['not-yours'] }
     }
-    await this.ports.repository.write(this.ports.writer, session, (draft) => {
-      draft.cwd = cwd
-      draft.status = 'starting'
-      draft.exitCode = undefined
-      // A session from before credentials revives on the credential its old
-      // account reads as now; the row names it from here on, so a removal, an
-      // unshare or a member leaving finds this process by it (POD-7594, F5).
-      if (!draft.credentialId && access.credentialId) draft.credentialId = access.credentialId
-      if (selection) session.setRequestedModel(selection, draft)
-      // Waking a session resets its hibernation idle timer — otherwise a stale
-      // lastActiveAt makes it immediately eligible to be parked again.
-      session.markResumed(draft)
-    })
+    await this.ports.repository.write(
+      this.ports.writer,
+      session,
+      (draft) => {
+        draft.cwd = cwd
+        draft.status = 'starting'
+        draft.exitCode = undefined
+        // A session from before credentials revives on the credential its old
+        // account reads as now; the row names it from here on, so a removal, an
+        // unshare or a member leaving finds this process by it (POD-7594, F5).
+        if (!draft.credentialId && access.credentialId) draft.credentialId = access.credentialId
+        if (selection) session.setRequestedModel(selection, draft)
+        // Waking a session resets its hibernation idle timer — otherwise a stale
+        // lastActiveAt makes it immediately eligible to be parked again.
+        session.markResumed(draft)
+      },
+      // A WAKE CANCELS THE PARK (POD-7756): the session's park commands that
+      // have not ended are cancelled with the wake's own write, so one still
+      // waiting on the server is never sent after it.
+      async () => {
+        await cancelOpenParks(this.ports.store, session)
+      },
+    )
     // The durable commit suspends; retirement must still prevent a launch.
     if (session.archived) return { ok: false, reason: 'session is archived' }
     const observationLease = await this.ports.observerIdentity.fence(session)

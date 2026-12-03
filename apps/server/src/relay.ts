@@ -267,6 +267,7 @@ import { credentialNamedBy, storedCredentialOf } from './modules/sessions/launch
 import { SessionLifecycle } from './modules/sessions/lifecycle'
 import { SessionLifecycleController } from './modules/sessions/lifecycle-controller'
 import type { SessionLiveKind, SessionLiveTopics } from './modules/sessions/live-topics'
+import { awaitParkEnded } from './modules/sessions/park-command'
 import { SessionReadToolkit } from './modules/sessions/read-toolkit'
 import { readSessionRefs } from './modules/sessions/refs'
 import type { Session } from './modules/sessions/session'
@@ -3213,8 +3214,17 @@ export class SessionRegistry {
                 },
               ),
           ),
+        // TEMPORARY (POD-7756, accepted by POD-6951 as an interim): the restart starts the
+        // session again at once, and a start cancels a park that still waits, so the old process
+        // must be gone first or it keeps the old secret beside the new spawn. Only this port
+        // waits for its park. Remove the wait when POD-7759 (the credential switch as a run
+        // command, in the park's partition) lands.
         hibernate: async (sessionId) =>
-          await asSystemWrite(async () => await sessionsSvc.hibernateSession({ sessionId })),
+          await asSystemWrite(async () => {
+            const parked = await sessionsSvc.hibernateSession({ sessionId })
+            if (!parked.ok) return parked
+            return await awaitParkEnded(this.store, sessionId)
+          }),
         resurrect: async (sessionId) =>
           await asSystemWrite(async () => {
             const revived = await issueSessionLifecycle.resurrectSession({ sessionId })

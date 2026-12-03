@@ -979,10 +979,6 @@ export class SessionLifecycle {
   }> {
     return await this.sessionTeardown.stopIssue(input, issues)
   }
-  /** Age-backstop park for a session quiet past its deadline [POD-1884]. */
-  parkStaleSession(input: { sessionId: SessionId }): Promise<{ ok: boolean; reason?: string }> {
-    return this.sessionTeardown.parkStaleSession(input)
-  }
   /** Park a live session: kill process, keep row/transcript/resume ref. */
   async hibernateSession(input: { sessionId: SessionId }): Promise<{
     ok: boolean

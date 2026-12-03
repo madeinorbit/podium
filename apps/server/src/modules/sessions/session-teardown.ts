@@ -16,8 +16,15 @@
  * {@link SessionKill} (`session-kill.ts`) so this file stays under the
  * 600-line review signal. The survival table still names all four operations.
  *
- * Methods that call each other here: `stopSession`, `killStoppedSession`,
- * `finalizeDeferredStopKill`, `stopIssue`, `parkArchivedSession`.
+ * Methods that call each other here: `stopSession`, `finalizeDeferredStopKill`,
+ * `stopIssue`, `parkArchivedSession`.
+ *
+ * EVERY PARK IS ONE MACHINE COMMAND (POD-7756; ADR 15 D4, D5). The row is
+ * written and one `session.park` command is stored for the session's machine
+ * ({@link orderPark}, `park-command.ts`), in the row's transaction where the
+ * caller writes one. The command waits for an offline machine; the daemon ends
+ * the process and reports one result. A park is ordered, not confirmed: callers
+ * answer once both are stored, and nothing here waits for the machine.
  *
  * ---------------------------------------------------------------------------
  * WHAT THIS MODULE DOES NOT DECIDE
@@ -28,12 +35,11 @@
  * that is running, has a resume reference and is not mid-turn, with no proof
  * (POD-7757).
  *
- * Dispose: none. No timer, loop, or async work is owned here. Kill frames and
- * bus emits are fire-and-forget through ports.
+ * Dispose: none. No timer, loop, or async work is owned here. Park commands
+ * are stored rows; bus emits are fire-and-forget through ports.
  */
 
-import { createLogger } from '@podium/logger'
-import type { IssueId, MachineId, SessionId, SessionMeta, UserId } from '@podium/model'
+import type { IssueId, SessionId, SessionMeta, UserId } from '@podium/model'
 import {
   buildShellLifetimeInputs,
   decideShellLifetime,
@@ -41,15 +47,12 @@ import {
   shellQuietMs,
 } from '@podium/model'
 import { AUTO_ARCHIVE_READ_WINDOW_MS } from '@podium/protocol'
-import type { ControlMessage } from '@podium/protocol/daemon'
 import type { WriteScope } from '@podium/sync'
-import { TRPCError } from '@trpc/server'
 import type { AutoContinueController } from '../../auto-continue'
 import { type CommandPrincipal, systemPrincipal } from '../../command-principal'
 import type { ClientRegistry } from '../../gateway/client-registry'
 import { liveSessionsUsingWorktree, sessionsForIssue } from '../../issue-util'
 import type { SessionStore } from '../../store'
-import { afterCommit, spanOpen } from '../../store/executor/executor'
 import type { EventBus } from '../bus'
 import type { DurableIssueAccessIndex } from '../issues/access-index'
 import type { DaemonRpcService } from '../machines/rpc'
@@ -58,14 +61,13 @@ import { resolveShellOwningIssue } from '../shells/service'
 import type { SessionFacts } from './facts'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { SessionObserverIdentity } from './observer-identity'
+import { ensurePark, orderPark, type ParkTarget } from './park-command'
 import type { SessionRepository } from './repository'
 import type { SessionResidency } from './residency'
 import type { Session } from './session'
 import type { SessionWriter } from './session-lifecycle-types'
 import type { SessionStateService } from './session-state/service'
 import type { SessionView } from './view'
-
-const log = createLogger('server:session-teardown')
 
 /** Only the ledger face killSession needs — avoids importing lifecycle for a type. */
 /**
@@ -96,7 +98,6 @@ export interface SessionTeardownPorts {
   runningSessionFacts(): SessionFacts[]
   setArchived(input: { sessionId: SessionId; archived: boolean }): Promise<void>
   rearmUnread(sessionId: SessionId): Promise<void>
-  toMachine(machineId: MachineId, message: ControlMessage): void
   broadcastSessions(): void
   /** Row-tombstone kill for the shell policy's kill verdict (POD-4435). The
    *  teardown owns the trigger (issue close / worktree free); the kill verb
@@ -175,36 +176,27 @@ export class SessionTeardown {
     // until the row says so. Assigning them onto the live session first — which
     // is what this did — published a stopped session to every reader before the
     // commit, and left it stopped if the commit failed.
-    await this.ports.repository.write(writer, session, (draft) => {
-      if (session.agentKind !== 'shell' && !draft.resume) {
-        draft.status = 'exited'
-        draft.exitCode = draft.exitCode ?? 0
-      } else {
-        draft.status = 'hibernated'
-      }
-      draft.stoppedAt = new Date(this.ports.now()).toISOString()
-      draft.stopReason = 'parent'
-    })
+    // THE PARK COMMAND IS PART OF THE SAME WRITE (POD-7756): an archive that
+    // rolls back orders nothing, and one that commits cannot lose its stop to a
+    // server that dies after the commit. Nothing waits for the machine.
+    await this.ports.repository.write(
+      writer,
+      session,
+      (draft) => {
+        if (session.agentKind !== 'shell' && !draft.resume) {
+          draft.status = 'exited'
+          draft.exitCode = draft.exitCode ?? 0
+        } else {
+          draft.status = 'hibernated'
+        }
+        draft.stoppedAt = new Date(this.ports.now()).toISOString()
+        draft.stopReason = 'parent'
+      },
+      async () => {
+        await orderPark(this.ports.store, parkTarget(session))
+      },
+    )
     await this.failUnresumableMessages(writer, sessionId)
-    // THE STOP WAITS FOR THE COMMIT [POD-6349]. It is a round trip to the
-    // agent's machine, and from inside a unit of work it would retire an agent
-    // for an archive that can still roll back, while holding the write
-    // connection for the daemon's answer. The auto-archive sweep already calls
-    // this from its maintenance span, and `sessions.setArchived` will once it
-    // runs on the sync entry point. Inside a span the unconfirmed stop is logged,
-    // because the archive has committed and the caller has its answer; the
-    // durable census retires a survivor the next time the machine reports it.
-    // With no span open the stop runs here and is awaited, as before.
-    if (spanOpen()) {
-      afterCommit(async () => {
-        if (!(await this.gracefulStopThenKill(session)))
-          log.warn('archive park: process retirement was not confirmed', { sessionId })
-      }, 'archive-park-retirement')
-      this.ports.broadcastSessions()
-      return
-    }
-    if (!(await this.gracefulStopThenKill(session)))
-      throw new TRPCError({ code: 'TIMEOUT', message: 'process retirement was not confirmed' })
     this.ports.broadcastSessions()
   }
 
@@ -212,15 +204,15 @@ export class SessionTeardown {
    * Retire the process of an ARCHIVED session whose row already says parked
    * but whose machine reports it still running [POD-6349]. Archive means
    * stopped, so unlike any other parked-but-alive row it is re-killed, never
-   * revived. This is the recovery for a server that committed an archive park
-   * and died before its stop went out.
+   * revived. An archive park now stores its command with the row (POD-7756);
+   * this stays for rows parked before that, and stores a park command when the
+   * session has none open.
    */
   async retireArchivedSurvivor(sessionId: SessionId): Promise<void> {
     const session = this.ports.sessions.get(sessionId)
     if (!session?.archived) return
     if (session.status !== 'hibernated' && session.status !== 'exited') return
-    if (!(await this.gracefulStopThenKill(session)))
-      log.warn('archived survivor: process retirement was not confirmed', { sessionId })
+    await ensurePark(this.ports.store, parkTarget(session))
   }
 
   /**
@@ -240,56 +232,20 @@ export class SessionTeardown {
     if (!running) return { ok: false, reason: 'not running' }
     this.ports.autoContinue.onSessionGone(sessionId)
     await this.ports.rearmUnread(sessionId)
-    await this.ports.repository.write(this.ports.writer, session, (draft) => {
-      draft.status = 'hibernated'
-      draft.stoppedAt = new Date(this.ports.now()).toISOString()
-      draft.stopReason = 'parent'
-    })
-    const retired = await this.gracefulStopThenKill(session)
-    this.ports.broadcastSessions()
-    return retired ? { ok: true } : { ok: false, reason: 'process retirement was not confirmed' }
-  }
-
-  /**
-   * Age-backstop park (POD-1884, requested by its agent). The same teardown as
-   * {@link parkArchivedSession} — kill the process, keep the row inspectable,
-   * `hibernated` when a cold resume is possible and `exited` otherwise — but it
-   * REPORTS its refusals so the caller can log why a session it selected was
-   * not parked.
-   *
-   * Deliberately no phase gate. This is the path for a session that has been
-   * quiet for days, and a session wedged reporting `working` forever is the case
-   * the backstop exists to reap. The
-   * caller owns the quiet-for-N-days decision; this method owns the teardown.
-   *
-   * Archiving is an acknowledgment and leaves `readAt` alone; a backstop park is
-   * NOT one, but it also must not resurface days-old sessions as unread, so
-   * `readAt` is likewise untouched.
-   */
-  async parkStaleSession({
-    sessionId,
-  }: {
-    sessionId: SessionId
-  }): Promise<{ ok: boolean; reason?: string }> {
-    const session = this.ports.sessions.get(sessionId)
-    if (!session) return { ok: false, reason: 'unknown session' }
-    const running = session.status === 'live' || session.status === 'starting'
-    if (!running) return { ok: false, reason: 'not running' }
-    this.ports.autoContinue.onSessionGone(sessionId)
-    await this.ports.repository.write(this.ports.writer, session, (draft) => {
-      if (session.agentKind !== 'shell' && !draft.resume) {
-        draft.status = 'exited'
-        draft.exitCode = draft.exitCode ?? 0
-      } else {
+    await this.ports.repository.write(
+      this.ports.writer,
+      session,
+      (draft) => {
         draft.status = 'hibernated'
-      }
-      draft.stoppedAt = new Date(this.ports.now()).toISOString()
-      draft.stopReason = 'parent'
-    })
-    await this.failUnresumableMessages(this.ports.writer, sessionId)
-    const retired = await this.gracefulStopThenKill(session)
+        draft.stoppedAt = new Date(this.ports.now()).toISOString()
+        draft.stopReason = 'parent'
+      },
+      async () => {
+        await orderPark(this.ports.store, parkTarget(session))
+      },
+    )
     this.ports.broadcastSessions()
-    return retired ? { ok: true } : { ok: false, reason: 'process retirement was not confirmed' }
+    return { ok: true }
   }
 
   /** Authoritatively revalidate a stopped-session decay proposal. */
@@ -345,8 +301,12 @@ export class SessionTeardown {
    * (keeps worktree) and kill/delete (removes the row).
    *
    * Unsaved-work guard: dirty/conflicted working tree refuses without `force`.
-   * Self-stop (`selfStop`) defers the process kill so the CLI/relay reply
+   * Self-stop (`selfStop`) defers the park command so the CLI/relay reply
    * lands before the agent dies.
+   *
+   * THE PROCESS ENDS BY ONE PARK COMMAND (POD-7756). With no worktree to free,
+   * it is stored in the row's transaction. With one, it is stored after the
+   * free step, so the free runs while the agent is still alive.
    */
   async stopSession(
     input: {
@@ -431,30 +391,44 @@ export class SessionTeardown {
     }
 
     const wasRunning = session.status === 'live' || session.status === 'starting'
+    const freesWorktree = Boolean(issueId && worktreePath)
+    // With no worktree to free, the shell lifetime policy's answer (below) is
+    // known before the write, so the park command can join the row's write
+    // unless the policy deletes the shell instead.
+    const killsShellNow =
+      !freesWorktree && this.shellPolicyKills(session, wasRunning, input, issue, false)
+    const parkInWrite = wasRunning && !input.selfStop && !freesWorktree && !killsShellNow
 
     // Park the row first (keep resume ref + transcript). Shells have no resume
     // ref — stop still parks them as exited so they stay inspectable.
     if (wasRunning) {
       this.ports.autoContinue.onSessionGone(input.sessionId)
       await this.ports.rearmUnread(input.sessionId)
-      await this.ports.repository.write(this.ports.writer, session, (draft) => {
-        if (session.agentKind !== 'shell' && !draft.resume) {
-          // No resume ref yet: still stop the process but mark exited rather than
-          // hibernated (same inspectability; resume may not recover conversation).
-          draft.status = 'exited'
-          draft.exitCode = draft.exitCode ?? 0
-        } else {
-          draft.status = 'hibernated'
-        }
-        // A terminal transition is new unread information; acknowledgment begins
-        // only after the operator opens it again.
-        draft.stoppedAt = new Date(this.ports.now()).toISOString()
-        // 'forced' is reserved for --force (work may be discarded); a plain
-        // operator/parent stop is an orderly park, labeled 'parent'.
-        draft.stopReason = input.force
-          ? 'forced'
-          : (input.stopReason ?? (input.selfStop ? 'self' : 'parent'))
-      })
+      await this.ports.repository.write(
+        this.ports.writer,
+        session,
+        (draft) => {
+          if (session.agentKind !== 'shell' && !draft.resume) {
+            // No resume ref yet: still stop the process but mark exited rather than
+            // hibernated (same inspectability; resume may not recover conversation).
+            draft.status = 'exited'
+            draft.exitCode = draft.exitCode ?? 0
+          } else {
+            draft.status = 'hibernated'
+          }
+          // A terminal transition is new unread information; acknowledgment begins
+          // only after the operator opens it again.
+          draft.stoppedAt = new Date(this.ports.now()).toISOString()
+          // 'forced' is reserved for --force (work may be discarded); a plain
+          // operator/parent stop is an orderly park, labeled 'parent'.
+          draft.stopReason = input.force
+            ? 'forced'
+            : (input.stopReason ?? (input.selfStop ? 'self' : 'parent'))
+        },
+        async () => {
+          if (parkInWrite) await orderPark(this.ports.store, parkTarget(session))
+        },
+      )
       this.ports.broadcastSessions()
       await this.failUnresumableMessages(this.ports.writer, input.sessionId, {
         ...(input.notifyOwner ? { notifyOwnersPrompt: true } : {}),
@@ -465,9 +439,9 @@ export class SessionTeardown {
 
     // Free worktree only when no OTHER live session still uses the path —
     // including sessions attached to a different issue but running in this
-    // worktree. Free BEFORE arming any kill so work completes
-    // while the agent is still alive; self-stop kill is armed only after the
-    // relay reply (finalizeDeferredStopKill), not via a timer.
+    // worktree. Free BEFORE the park command is stored so work completes
+    // while the agent is still alive; a self-stop's park is stored only after
+    // the relay reply (finalizeDeferredStopKill), not via a timer.
     let worktreeFreed = false
     if (issueId && worktreePath) {
       const stillUsing = liveSessionsUsingWorktree(
@@ -485,16 +459,7 @@ export class SessionTeardown {
           },
         )
         if (!freed.ok) {
-          if (
-            (wasRunning || input.reapParked === true) &&
-            !input.selfStop &&
-            !(await this.gracefulStopThenKill(session))
-          )
-            return {
-              ok: false,
-              reason: 'process retirement was not confirmed; worktree not freed',
-              worktreeFreed: false,
-            }
+          if (!input.selfStop) await this.parkAfterWrite(session, wasRunning, input.reapParked)
           return {
             ok: true,
             reason: `session stopped but worktree not freed: ${freed.output}`,
@@ -506,8 +471,8 @@ export class SessionTeardown {
       }
     }
 
-    // Peer/operator: graceful stop now, kill only as escalation. Self-stop:
-    // hold both until the relay has delivered agentRelayResult
+    // Peer/operator: the park command now (or in the row's write above).
+    // Self-stop: stored only once the relay has delivered agentRelayResult
     // (finalizeDeferredStopKill).
     //
     // SHELL LIFETIME POLICY: the issue-close / worktree-free trigger (POD-4435).
@@ -523,42 +488,20 @@ export class SessionTeardown {
     // tab, and the backstop stays with the reaper. Self-stop is excluded: its
     // process kill is deferred until after the relay reply, and tombstoning
     // the caller mid-reply would break exactly what the deferral protects.
-    if (wasRunning && session.agentKind === 'shell' && !input.selfStop) {
-      const decision = decideShellLifetime(
-        buildShellLifetimeInputs({
-          purpose: session.loginHarness !== undefined ? 'login' : 'shell',
-          hasInput: session.terminal.lastInputAtMs > 0,
-          heldByTab: this.ports.state.isHeld(session.sessionId),
-          watched: this.ports.state.isWatched(session.sessionId),
-          lastTabReleased: false,
-          issueClosed: issue ? isIssueClosed(issue) || issue.deletedAt != null : false,
-          worktreeFreed,
-          quietMs: shellQuietMs(this.ports.now(), {
-            lastActiveAt: session.lastActiveAt,
-            lastResumedAtMs: session.terminal.lastResumedAtMs,
-            lastInputAtMs: session.terminal.lastInputAtMs,
-            lastOutputAtMs: session.terminal.lastOutputAtMs,
-          }),
-          unheldMs: undefined,
-          backstopMs: undefined,
-          idleGraceMs: undefined,
-        }),
-      )
-      if (decision.verdict === 'kill') {
-        try {
-          await this.ports.killSession({ sessionId: session.sessionId })
-        } catch {
-          return { ok: false, reason: 'process retirement was not confirmed', worktreeFreed }
-        }
-        return { ok: true, worktreeFreed }
+    const killsShell = freesWorktree
+      ? this.shellPolicyKills(session, wasRunning, input, issue, worktreeFreed)
+      : killsShellNow
+    if (killsShell) {
+      try {
+        await this.ports.killSession({ sessionId: session.sessionId })
+      } catch {
+        return { ok: false, reason: 'process retirement was not confirmed', worktreeFreed }
       }
+      return { ok: true, worktreeFreed }
     }
-    if (
-      (wasRunning || input.reapParked === true) &&
-      !input.selfStop &&
-      !(await this.gracefulStopThenKill(session))
-    )
-      return { ok: false, reason: 'process retirement was not confirmed', worktreeFreed }
+    if (!parkInWrite && !input.selfStop) {
+      await this.parkAfterWrite(session, wasRunning, input.reapParked)
+    }
 
     return {
       ok: true,
@@ -567,48 +510,67 @@ export class SessionTeardown {
     }
   }
 
-  /** Immediate process kill for a session already parked by stop. */
-  private killStoppedSession(session: Session): void {
-    this.ports.toMachine(session.machineId, {
-      type: 'kill',
-      sessionId: session.sessionId,
-      durableLabel: session.durableLabel,
-    })
-  }
-
-  /** A driver acknowledgement alone is not evidence of process retirement.
-   * Old/offline daemons still receive the orphan-reaping frame, but the caller
-   * sees an unconfirmed outcome until a measured lifecycle reply exists. */
-  private async gracefulStopThenKill(session: Session): Promise<boolean> {
-    try {
-      const res = await this.ports.rpc.runtimeLifecycle(
-        { sessionId: session.sessionId, verb: 'stop' },
-        session.machineId,
-      )
-      if ('ok' in res.result && res.result.retirement === 'confirmed') return true
-    } catch {
-      // Preserve queued orphan recovery when the correlated request fails.
-    }
-    this.killStoppedSession(session)
-    return false
+  /**
+   * The shell lifetime policy's answer for a live shell a stop parks (POD-4435):
+   * true when it deletes the shell instead. Self-stop is excluded, and so is
+   * anything that is not a running shell.
+   */
+  private shellPolicyKills(
+    session: Session,
+    wasRunning: boolean,
+    input: { selfStop?: boolean },
+    issue: Awaited<ReturnType<DurableIssueAccessIndex['getMeta']>> | undefined,
+    worktreeFreed: boolean,
+  ): boolean {
+    if (!wasRunning || session.agentKind !== 'shell' || input.selfStop) return false
+    const decision = decideShellLifetime(
+      buildShellLifetimeInputs({
+        purpose: session.loginHarness !== undefined ? 'login' : 'shell',
+        hasInput: session.terminal.lastInputAtMs > 0,
+        heldByTab: this.ports.state.isHeld(session.sessionId),
+        watched: this.ports.state.isWatched(session.sessionId),
+        lastTabReleased: false,
+        issueClosed: issue ? isIssueClosed(issue) || issue.deletedAt != null : false,
+        worktreeFreed,
+        quietMs: shellQuietMs(this.ports.now(), {
+          lastActiveAt: session.lastActiveAt,
+          lastResumedAtMs: session.terminal.lastResumedAtMs,
+          lastInputAtMs: session.terminal.lastInputAtMs,
+          lastOutputAtMs: session.terminal.lastOutputAtMs,
+        }),
+        unheldMs: undefined,
+        backstopMs: undefined,
+        idleGraceMs: undefined,
+      }),
+    )
+    return decision.verdict === 'kill'
   }
 
   /**
-   * Arm the process kill for a self-stop AFTER the relay reply has been sent
-   * Called from AgentRelayGate once agentRelayResult is on the
-   * wire — not a fixed timer. Graceful first, same escalation as the
-   * peer/operator path above.
+   * The park command of a stop that was not stored with the row: after a free
+   * step, or for a row parked earlier (`reapParked`), which gets one only when
+   * none is open.
+   */
+  private async parkAfterWrite(
+    session: Session,
+    wasRunning: boolean,
+    reapParked: boolean | undefined,
+  ): Promise<void> {
+    if (wasRunning) await orderPark(this.ports.store, parkTarget(session))
+    else if (reapParked) await ensurePark(this.ports.store, parkTarget(session))
+  }
+
+  /**
+   * Store the park command of a self-stop AFTER the relay reply has been sent.
+   * Called from AgentRelayGate once agentRelayResult is on the wire — not a
+   * fixed timer.
    */
   async finalizeDeferredStopKill(sessionId: SessionId): Promise<void> {
     const session = this.ports.sessions.get(sessionId)
     if (!session) return
-    // Only kill if still parked from stop (hibernated/exited) — never a live row.
+    // Only if still parked from stop (hibernated/exited) — never a live row.
     if (session.status !== 'hibernated' && session.status !== 'exited') return
-    if (!(await this.gracefulStopThenKill(session)))
-      throw new TRPCError({
-        code: 'TIMEOUT',
-        message: 'deferred process retirement was not confirmed',
-      })
+    await orderPark(this.ports.store, parkTarget(session))
   }
 
   /**
@@ -726,7 +688,9 @@ export class SessionTeardown {
    * Park a live session: kill its process (and durable host) but keep the row,
    * its transcript, and the resume ref. One click brings it back. Returns false
    * when the session can't come back later (no resume ref) — we refuse rather
-   * than silently turn "hibernate" into "kill".
+   * than silently turn "hibernate" into "kill". The refusals are decided here
+   * from what the server stored; the row and its park command (POD-7756) are
+   * one write, and the answer is a success once both are stored.
    */
   async hibernateSession({
     sessionId,
@@ -748,14 +712,30 @@ export class SessionTeardown {
       return { ok: false, reason: 'agent is working — let it reach idle first' }
     }
     // THE PARK IS THE DRAFT'S [POD-3330]: a failed commit leaves a session that
-    // was never parked, with nothing to put back.
-    await this.ports.repository.write(this.ports.writer, session, (draft) => {
-      draft.status = 'hibernated'
-    })
+    // was never parked, with nothing to put back. The park command is stored with
+    // the row (POD-7756).
+    await this.ports.repository.write(
+      this.ports.writer,
+      session,
+      (draft) => {
+        draft.status = 'hibernated'
+      },
+      async () => {
+        await orderPark(this.ports.store, parkTarget(session))
+      },
+    )
     this.ports.autoContinue.onSessionGone(sessionId)
-    const retired = await this.gracefulStopThenKill(session)
     this.ports.broadcastSessions()
-    return retired ? { ok: true } : { ok: false, reason: 'process retirement was not confirmed' }
+    return { ok: true }
+  }
+}
+
+/** What a park command names of a session. */
+function parkTarget(session: Session): ParkTarget {
+  return {
+    sessionId: session.sessionId,
+    machineId: session.machineId,
+    durableLabel: session.durableLabel,
   }
 }
 

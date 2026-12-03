@@ -463,6 +463,15 @@ const requestCancel = prepared((db, t) =>
     .prepare(),
 )
 
+/** A machine's commands of one kind that have not ended: each one's id and partition. */
+const openOfKind = prepared((db, t) =>
+  db
+    .select({ id: mc(t).id, partition: mc(t).partitionKey })
+    .from(mc(t))
+    .where(inWorkspace(mc(t), machineIs(t), open(t), eq(mc(t).kind, param(mc(t).kind, 'kind'))))
+    .prepare(),
+)
+
 /** A machine's handed-over commands that have not ended and whose cancel was asked for. */
 const cancelsOfMachine = prepared((db, t) =>
   db
@@ -628,6 +637,14 @@ export class MachineCommandsRepository {
   async requestCancel(id: string, now: number): Promise<MachineCommandRow | undefined> {
     const [row] = await requestCancel(this.db).all({ id, now })
     return row ? toRow(row) : undefined
+  }
+
+  /** The commands of `kind` on the machine that have not ended (POD-7756: a session's parks). */
+  async openOfKind(
+    machineId: MachineId,
+    kind: string,
+  ): Promise<{ id: string; partition: string }[]> {
+    return await openOfKind(this.db).all({ machineId, kind })
   }
 
   async cancelsOfMachine(machineId: MachineId): Promise<string[]> {
