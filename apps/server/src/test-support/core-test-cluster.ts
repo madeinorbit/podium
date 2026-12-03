@@ -22,6 +22,7 @@ import WebSocket from 'ws'
 import type { AppRouter } from '../router'
 import { WORKSPACE_ID_HEADER } from '../workspace-edge'
 import type { CoreEffectOp } from './core-test-effects'
+import type { CoreGitWatchOp } from './core-test-git-watch'
 import type { TestStoreEngine } from './pg-test-database'
 import type { CoreSessionFollowUpOp } from './session-follow-ups'
 
@@ -164,6 +165,7 @@ export type CoreTestCommand =
   | ({ type: 'member'; id: number } & CoreMemberOp)
   | ({ type: 'job'; id: number } & CoreJobOp)
   | ({ type: 'effect'; id: number } & CoreEffectOp)
+  | ({ type: 'gitWatch'; id: number } & CoreGitWatchOp)
   /** A Sync process's executed statements (POD-7766), keyed by their SQL; `reset` starts over. */
   | { type: 'syncStatements'; id: number; reset: boolean }
   /** A write through a Sync process's own store connection, which must fail (POD-7766). */
@@ -188,6 +190,7 @@ export type CoreTestReply =
   | { type: 'memberDone'; id: number; value?: unknown; error?: string }
   | { type: 'jobDone'; id: number; value?: unknown; error?: string }
   | { type: 'effectDone'; id: number; value?: unknown; error?: string }
+  | { type: 'gitWatchDone'; id: number; value?: unknown; error?: string }
   | { type: 'syncStatementsDone'; id: number; value: string[] }
   | { type: 'syncWriteDone'; id: number; error?: string }
   | { type: 'pruneLogDone'; id: number; deleted: number }
@@ -665,6 +668,20 @@ function spawnCore(
       if (done.error !== undefined) throw new Error(done.error)
       return done.value
     },
+    async gitWatch(op: CoreGitWatchOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'gitWatchDone' }> =>
+          reply.type === 'gitWatchDone' && reply.id === id,
+        () => describe('running a git watch operation'),
+        20_000,
+      )
+      child.send({ type: 'gitWatch', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
+    },
     async job(op: CoreJobOp): Promise<unknown> {
       const id = ++requestId
       const reply = waitForReply(
@@ -1109,6 +1126,9 @@ export async function startCoreTestCluster(
     /** Create, cancel, finish or await a test effect in one real Core process. */
     async effect(index: number, op: CoreEffectOp): Promise<unknown> {
       return await coreAt(index).effect(op)
+    },
+    async gitWatch(index: number, op: CoreGitWatchOp): Promise<unknown> {
+      return await coreAt(index).gitWatch(op)
     },
     /** Schedule a test job kind in process `index`'s workspace (POD-7291); its due time. */
     async scheduleTestJob(

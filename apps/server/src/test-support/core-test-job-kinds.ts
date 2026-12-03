@@ -15,6 +15,7 @@
 import { asMachineId, asSessionId, asUserId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { z } from 'zod'
+import { composedLedgerOf } from '../ledger-composition'
 import { sessions } from '../migrations/schema'
 import { defineJobKind, type JobRunContext } from '../modules/jobs/kinds'
 import { MACHINE_LINK_ALLOWLIST } from '../modules/jobs/machine-link-allowlist'
@@ -40,6 +41,8 @@ export const TestJobPayload = z
     effectId: z.string().optional(),
     /** Wait this long (ended early by the abort signal) before the write. */
     sleepMs: z.number().optional(),
+    /** Change an issue's watched parent branch inside the worker's real commit. */
+    issue: z.object({ issueId: z.string(), parentBranch: z.string() }).optional(),
     /** Write this session row (of the job's workspace) with the marker. */
     session: z.object({ sessionId: z.string(), machineId: z.string() }).optional(),
   })
@@ -47,7 +50,7 @@ export const TestJobPayload = z
 export type TestJobPayload = z.infer<typeof TestJobPayload>
 
 async function run(ctx: JobRunContext<TestJobPayload>) {
-  const { computeMs, sleepMs, session, effectId } = ctx.payload
+  const { computeMs, sleepMs, session, effectId, issue } = ctx.payload
   if (computeMs !== undefined) {
     const until = performance.now() + computeMs
     while (performance.now() < until) {
@@ -75,6 +78,18 @@ async function run(ctx: JobRunContext<TestJobPayload>) {
       delayMs: 365 * 24 * 3_600_000,
       payloadJson: null,
     })
+    if (issue !== undefined && ctx.store !== undefined) {
+      const store = ctx.store
+      const composition = composedLedgerOf(store)
+      if (!composition) throw new Error('the worker has no ledger composition')
+      await composition.writes.system('issues.server').commit({
+        write: async (scope) => {
+          const row = await store.issues.getIssueLive(issue.issueId)
+          if (!row) throw new Error(`no issue ${issue.issueId}`)
+          await store.issues.upsertIssue(scope, { ...row, parentBranch: issue.parentBranch })
+        },
+      })
+    }
     if (session !== undefined && ctx.store !== undefined) {
       const owner = await ctx.store.users.earliestAdmin()
       if (!owner) throw new Error('the workspace has no administrator')

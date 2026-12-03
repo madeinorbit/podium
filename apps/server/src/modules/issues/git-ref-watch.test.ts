@@ -13,7 +13,14 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asSessionId, firstAdminMemberId, type IssueGitState, type MachineId } from '@podium/model'
+import {
+  asIssueId,
+  asSessionId,
+  firstAdminMemberId,
+  type IssueGitState,
+  type MachineId,
+} from '@podium/model'
+import { GIT_WATCHED_REFS_SETTING_KEY } from '@podium/protocol/daemon'
 import { normalizeSettings } from '@podium/runtime'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -24,9 +31,11 @@ import { TEST_MACHINE_ID } from '../../test-support/machine-id'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedRows } from '../../test-support/seed-rows'
 import { sessionReadPorts } from '../../test-support/session-facts'
+import { countStatements } from '../../test-support/statement-count'
 import { gitRefTipReport, type MachineReportPorts } from '../machine-reports/definitions'
 import type { MachineReportApplyContext } from '../machine-reports/registry'
-import { GIT_PROBE_FANOUT, GitRefWatch, type GitWatchPlace } from './git-ref-watch'
+import { MachineSettingsRegistry, MachineSettingsService } from '../machine-settings'
+import { GIT_PROBE_FANOUT, GitRefWatch, gitWatchedRefsSetting } from './git-ref-watch'
 import { type IssueDeps, IssueService } from './service'
 import { issueTestPlumbing } from './service/test-plumbing'
 
@@ -60,10 +69,68 @@ afterEach(async () => {
   for (const store of opened.splice(0)) await store.close().catch(() => {})
 })
 
+it.each([5, 200])('measures a connected-machine recheck with %i live issues', async (size) => {
+  const h = await harness()
+  const id = await h.create('first')
+  await h.plant(id)
+  const first = await h.store.issues.getIssue(id)
+  if (!first) throw new Error('missing fixture issue')
+  await seedRows(h.store, async () => {
+    for (let i = 1; i < size; i++)
+      await h.store.issues.upsertIssue(fixtureWriteScope(), {
+        ...first,
+        id: asIssueId(`iss_watch_cost_${i}`),
+        seq: first.seq + i,
+        branch: `issue/cost-${i}`,
+        worktreePath: `${REPO}/cost-${i}`,
+      })
+  })
+  const registry = new MachineSettingsRegistry()
+  registry.define(gitWatchedRefsSetting)
+  const send = vi.fn()
+  const settings = new MachineSettingsService({
+    store: h.store,
+    registry,
+    link: { connected: () => true, supports: () => true, send },
+  })
+  const watch = new GitRefWatch({
+    store: h.store,
+    refresh: async () => {},
+    settingChanged: (machineId) =>
+      settings.changed('machine', machineId, GIT_WATCHED_REFS_SETTING_KEY),
+  })
+  const unchanged = await countStatements(h.store, () =>
+    watch.landingBasesChanged([TEST_MACHINE_ID]),
+  )
+  expect(send).not.toHaveBeenCalled()
+  await seedRows(h.store, () =>
+    h.store.repos.setRepoDefaultParentBranch(TEST_MACHINE_ID, REPO, 'develop'),
+  )
+  const changed = await countStatements(h.store, () => watch.landingBasesChanged([TEST_MACHINE_ID]))
+  expect(send).toHaveBeenCalledOnce()
+  expect(send.mock.calls[0]?.[1]).toMatchObject({
+    type: 'machineSettingSet',
+    value: {
+      refs: [
+        { repoPath: REPO, ref: 'develop' },
+        { repoPath: REPO, ref: 'main' },
+      ],
+    },
+  })
+  const offline = await countStatements(h.store, () => watch.landingBasesChanged([]))
+  expect(offline.statements).toBe(0)
+  console.info(
+    `git watch recheck: issues=${size} unchanged=${unchanged.statements} changed=${changed.statements}`,
+  )
+  // Both sizes share one repository: the existing per-repository reads do not grow with issues.
+  expect(unchanged.statements).toBeGreaterThan(0)
+  expect(changed.statements).toBeGreaterThan(unchanged.statements)
+})
+
 /**
- * The issue service over a store, with the watch wired as `relay.ts` wires it: the issue
- * writes announce watch changes to it after their commit, and it refreshes through the git
- * workflow. `script` answers the git steps; an op it does not name answers `ok` with no output
+ * The issue service over a store. The fixture explicitly rechecks watched refs after writes;
+ * the production local-refresh wiring is covered by the Core process tests. It refreshes
+ * through the git workflow. `script` answers the git steps; an op it does not name answers `ok` with no output
  * (so worktree creation succeeds) unless `strict`.
  */
 async function harness(
@@ -94,8 +161,6 @@ async function harness(
   }
   const repoOp = vi.fn<RepoOpFn>(answer)
   const settingChanged = vi.fn(async (_machineId: MachineId) => {})
-  const announced: Promise<void>[] = []
-  let watch: GitRefWatch | undefined
   const plumbing = issueTestPlumbing(() => {}, { store })
   const deps: IssueDeps = {
     resolveMachine: async () => TEST_MACHINE_ID,
@@ -109,15 +174,12 @@ async function harness(
     spawnSession: vi.fn(async () => ({ sessionId: asSessionId('s1'), machine: 'm' })),
     repoOp: repoOp as unknown as IssueDeps['repoOp'],
     ...(opts.gitStateProbe ? { gitStateProbe: opts.gitStateProbe } : {}),
-    onGitWatchChanged: (places: readonly GitWatchPlace[]) => {
-      if (watch) announced.push(watch.placesChanged(places))
-    },
     ...plumbing,
     setSessionArchived: vi.fn(),
     now: () => '2026-07-20T00:00:00.000Z',
   }
   const svc = await IssueService.create(deps)
-  watch = new GitRefWatch({
+  const watch = new GitRefWatch({
     store,
     refresh: opts.refresh ?? (async (id) => await svc.gitWorkflow.refreshGitState(id)),
     settingChanged,
@@ -125,9 +187,9 @@ async function harness(
   const w = watch
   let seq = 0
 
-  /** Wait for the announced list updates and the refreshes a report started. */
+  /** Recheck the fixture machine, then drain refreshes a report started. */
   const settle = async (): Promise<void> => {
-    while (announced.length > 0) await announced.shift()
+    await w.landingBasesChanged([TEST_MACHINE_ID])
     await w.idle()
   }
 
@@ -176,7 +238,7 @@ async function harness(
     row.branch = `issue/${row.seq}`
     row.parentBranch = parentBranch
     await seedRows(store, () => store.issues.upsertIssue(fixtureWriteScope(), row))
-    await w.placesChanged([{ machineId: null, repoPath: REPO }])
+    await w.landingBasesChanged([TEST_MACHINE_ID])
   }
 
   const gitState = async (id: string): Promise<IssueGitState | undefined> =>
@@ -282,7 +344,7 @@ describe('POD-7677 the server watches no branch itself', () => {
     if (!row) throw new Error('no row')
     row.branch = null
     await seedRows(h.store, () => h.store.issues.upsertIssue(fixtureWriteScope(), row))
-    await h.watch.placesChanged([{ machineId: null, repoPath: REPO }])
+    await h.watch.landingBasesChanged([TEST_MACHINE_ID])
 
     expect(await h.watched()).toEqual([])
     expect(await h.store.gitWatch.list(TEST_MACHINE_ID)).toMatchObject({ refs: '[]' })
@@ -349,7 +411,7 @@ describe('POD-7677 the server watches no branch itself', () => {
       row.branch = `issue/${row.seq}`
       await seedRows(h.store, () => h.store.issues.upsertIssue(fixtureWriteScope(), row))
     }
-    await h.watch.placesChanged([{ machineId: null, repoPath: REPO }])
+    await h.watch.landingBasesChanged([TEST_MACHINE_ID])
     await h.report('main', 'tip-1')
     expect(refreshed).toEqual([])
 
@@ -466,7 +528,7 @@ describe('POD-7677 every write that changes what is watched updates the list (5)
     await seedRows(h.store, async () => {
       await h.store.repos.setRepoDefaultParentBranch(TEST_MACHINE_ID, REPO, 'develop')
     })
-    await h.watch.landingBasesChanged()
+    await h.watch.landingBasesChanged([TEST_MACHINE_ID])
 
     expect(await h.watched()).toEqual([
       { repoPath: REPO, ref: 'develop' },

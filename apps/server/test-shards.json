@@ -918,6 +918,7 @@
         "src/modules/issues/execution-visibility.ts",
         "src/modules/issues/folder-owner.ts",
         "src/modules/issues/git-effects.ts",
+        "src/modules/issues/git-ref-watch-refresh.ts",
         "src/modules/issues/git-ref-watch.ts",
         "src/modules/issues/issue-reader.ts",
         "src/modules/issues/pending-uploads.ts",
@@ -1730,6 +1731,7 @@
         "apps/server/src/modules/issues/effect-routes.test.ts",
         "apps/server/src/modules/issues/folder-owner-parity.test.ts",
         "apps/server/src/modules/issues/git-effects.test.ts",
+        "apps/server/src/modules/issues/git-ref-watch-refresh.test.ts",
         "apps/server/src/modules/issues/git-ref-watch.test.ts",
         "apps/server/src/modules/issues/git-state-service.test.ts",
         "apps/server/src/modules/issues/issue-reader.test.ts",
@@ -2386,6 +2388,8 @@
         "src/modules/issues/folder-owner.ts",
         "src/modules/issues/git-effects.test.ts",
         "src/modules/issues/git-effects.ts",
+        "src/modules/issues/git-ref-watch-refresh.test.ts",
+        "src/modules/issues/git-ref-watch-refresh.ts",
         "src/modules/issues/git-ref-watch.test.ts",
         "src/modules/issues/git-ref-watch.ts",
         "src/modules/issues/git-state-service.test.ts",
@@ -4044,6 +4048,7 @@
         "src/modules/issues/execution-visibility.ts",
         "src/modules/issues/folder-owner.ts",
         "src/modules/issues/git-effects.ts",
+        "src/modules/issues/git-ref-watch-refresh.ts",
         "src/modules/issues/git-ref-watch.ts",
         "src/modules/issues/issue-reader.ts",
         "src/modules/issues/pending-uploads.ts",
@@ -4924,9 +4929,7 @@
     {
       "id": "normalized-wire",
       "title": "normalized-wire and load guards",
-      "testFiles": [
-        "apps/server/src/issues.normalized-wire.test.ts"
-      ],
+      "testFiles": ["apps/server/src/issues.normalized-wire.test.ts"],
       "inputs": [
         "$TURBO_ROOT$/packages/blob-store/src/**",
         "$TURBO_ROOT$/packages/commands/src/**",
@@ -5154,6 +5157,7 @@
         "src/modules/issues/execution-visibility.ts",
         "src/modules/issues/folder-owner.ts",
         "src/modules/issues/git-effects.ts",
+        "src/modules/issues/git-ref-watch-refresh.ts",
         "src/modules/issues/git-ref-watch.ts",
         "src/modules/issues/issue-reader.ts",
         "src/modules/issues/pending-uploads.ts",

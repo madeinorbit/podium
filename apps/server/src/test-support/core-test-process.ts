@@ -25,6 +25,7 @@ import type {
   CoreTestReply,
 } from './core-test-cluster'
 import { coreTestEffects } from './core-test-effects'
+import { coreTestGitWatch } from './core-test-git-watch'
 import { defineCoreTestJobKinds, TEST_MARK } from './core-test-job-kinds'
 import {
   defineTestSettings,
@@ -109,6 +110,7 @@ const server = await startServer({
   ...(syncChild === undefined ? {} : { syncChild }),
 })
 const store = server.registry.sessionStore
+const gitWatch = coreTestGitWatch(server.registry)
 const effectMode = process.env.PODIUM_CORE_TEST_EFFECTS
 const effects =
   effectMode === undefined
@@ -614,3 +616,17 @@ process.send({
   workspaceId: store.workspaceId,
   ...(cookie ? { cookie } : {}),
 } satisfies CoreTestReply)
+
+process.on('message', (command: CoreTestCommand) => {
+  if (command.type !== 'gitWatch') return
+  void gitWatch(command).then(
+    (value) =>
+      process.send?.({ type: 'gitWatchDone', id: command.id, value } satisfies CoreTestReply),
+    (error: unknown) =>
+      process.send?.({
+        type: 'gitWatchDone',
+        id: command.id,
+        error: error instanceof Error ? error.message : String(error),
+      } satisfies CoreTestReply),
+  )
+})

@@ -1,8 +1,6 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "extends": [
-    "//"
-  ],
+  "extends": ["//"],
   "tasks": {
     "test": {
       "dependsOn": [
@@ -284,9 +282,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/contracts.json"
-      ]
+      "outputs": [".test-shard-reports/contracts.json"]
     },
     "test:store": {
       "dependsOn": [],
@@ -609,6 +605,7 @@
         "src/modules/issues/execution-visibility.ts",
         "src/modules/issues/folder-owner.ts",
         "src/modules/issues/git-effects.ts",
+        "src/modules/issues/git-ref-watch-refresh.ts",
         "src/modules/issues/git-ref-watch.ts",
         "src/modules/issues/issue-reader.ts",
         "src/modules/issues/pending-uploads.ts",
@@ -1335,9 +1332,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/store.json"
-      ]
+      "outputs": [".test-shard-reports/store.json"]
     },
     "test:services": {
       "dependsOn": [],
@@ -1715,6 +1710,8 @@
         "src/modules/issues/folder-owner.ts",
         "src/modules/issues/git-effects.test.ts",
         "src/modules/issues/git-effects.ts",
+        "src/modules/issues/git-ref-watch-refresh.test.ts",
+        "src/modules/issues/git-ref-watch-refresh.ts",
         "src/modules/issues/git-ref-watch.test.ts",
         "src/modules/issues/git-ref-watch.ts",
         "src/modules/issues/git-state-service.test.ts",
@@ -2652,9 +2649,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/services.json"
-      ]
+      "outputs": [".test-shard-reports/services.json"]
     },
     "test:boundary": {
       "dependsOn": [],
@@ -3085,6 +3080,7 @@
         "src/modules/issues/execution-visibility.ts",
         "src/modules/issues/folder-owner.ts",
         "src/modules/issues/git-effects.ts",
+        "src/modules/issues/git-ref-watch-refresh.ts",
         "src/modules/issues/git-ref-watch.ts",
         "src/modules/issues/issue-reader.ts",
         "src/modules/issues/pending-uploads.ts",
@@ -3961,9 +3957,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/boundary.json"
-      ]
+      "outputs": [".test-shard-reports/boundary.json"]
     },
     "test:normalized-wire": {
       "dependsOn": [],
@@ -4194,6 +4188,7 @@
         "src/modules/issues/execution-visibility.ts",
         "src/modules/issues/folder-owner.ts",
         "src/modules/issues/git-effects.ts",
+        "src/modules/issues/git-ref-watch-refresh.ts",
         "src/modules/issues/git-ref-watch.ts",
         "src/modules/issues/issue-reader.ts",
         "src/modules/issues/pending-uploads.ts",
@@ -4710,9 +4705,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/normalized-wire.json"
-      ]
+      "outputs": [".test-shard-reports/normalized-wire.json"]
     }
   }
 }
