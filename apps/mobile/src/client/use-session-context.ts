@@ -9,7 +9,7 @@ import { omitGone } from '@podium/client-graph/lookup'
 import type { MessageModel } from '@podium/client-graph/message-models'
 import type { MobileSessionRows } from '@podium/client-graph/mobile-session-schema'
 import type { MachineFacts, SessionId } from '@podium/model'
-import { asSessionId } from '@podium/model'
+import { asSessionId, isMachineOfflineForLiveTerminal } from '@podium/model'
 import { compareShallow, reaction } from 'mobx'
 import { useCallback, useLayoutEffect, useMemo } from 'react'
 import { demoEnabled } from './demoData'
@@ -117,6 +117,22 @@ export function useSessionContextMachine(id: string | undefined): MachineFacts |
 export function useSessionContextMachineHome(id: string | undefined): string | undefined {
   const read = useCallback((reader: Reader) => reader.machineHome(id), [id])
   return useRead(read, undefined)
+}
+/**
+ * THE TERMINAL'S OFFLINE MACHINE (POD-7760): the name of the machine of a
+ * running session when that machine is known and offline, else null. The same
+ * machine fact and name as the chat view's offline banner: the live machine
+ * row's presence, the replicated home's name, 'This machine' without one. An
+ * unknown machine (no live row) says nothing.
+ */
+export function useSessionContextOfflineMachine(id: SessionId | undefined): string | null {
+  const session = useSessionContextSession(id)
+  const running = session?.status === 'live' || session?.status === 'starting'
+  const machineId = running ? session?.machineId : undefined
+  const machine = useSessionContextMachine(machineId)
+  const home = useSessionContextMachineHome(machineId)
+  if (!machine || !isMachineOfflineForLiveTerminal(machine)) return null
+  return home || 'This machine'
 }
 export function useSessionContextSpawnPending(id: SessionId | undefined) {
   const read = useCallback(

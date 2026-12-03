@@ -38,6 +38,8 @@ import { terminalStatusLine } from './terminal-status'
 interface TerminalDomProps extends TerminalDomActions {
   sessionId: string
   active: boolean
+  /** The offline machine's name for a running session, from the native side (POD-7760). */
+  offlineMachine?: string | null
   connected: boolean
   spawnPending: boolean
   /**
@@ -70,6 +72,7 @@ const PAGE_CSS = `
 export default function TerminalDom({
   sessionId,
   active,
+  offlineMachine,
   connected,
   spawnPending,
   cols,
@@ -163,7 +166,7 @@ export default function TerminalDom({
     void onControlStateRef.current({ ...controlView, ready })
   }, [controlView, ready])
 
-  const status = terminalStatusLine({ connected, spawnPending, ready, outputSeen })
+  const status = terminalStatusLine({ offlineMachine, connected, spawnPending, ready, outputSeen })
 
   return (
     <div

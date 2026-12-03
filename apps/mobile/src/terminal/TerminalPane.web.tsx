@@ -5,6 +5,7 @@ import { Text, View } from 'react-native'
 import { useConnected, useHub } from '../client/hooks'
 import {
   useSessionContextGeometry,
+  useSessionContextOfflineMachine,
   useSessionContextSpawnPending as useSpawnPending,
 } from '../client/use-session-context'
 import { useTerminalReferences } from '../client/use-terminal-references'
@@ -144,10 +145,11 @@ export function TerminalPane({
     onControlStateRef.current?.({ ...controlView, ready, takeControl })
   }, [controlView, ready, takeControl])
 
-  // Four waits, four sentences, at most one on screen at a time — the decision
-  // (and each sentence's reason for existing) lives in ./terminal-status so the
-  // native pane's DOM component speaks the identical words.
-  const status = terminalStatusLine({ connected, spawnPending, ready, outputSeen })
+  // An offline machine and four waits, at most one sentence on screen at a time
+  // — the decision (and each sentence's reason for existing) lives in
+  // ./terminal-status so the native pane's DOM component speaks the identical words.
+  const offlineMachine = useSessionContextOfflineMachine(sessionId)
+  const status = terminalStatusLine({ offlineMachine, connected, spawnPending, ready, outputSeen })
 
   return (
     <View style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>

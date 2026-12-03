@@ -29,6 +29,30 @@ describe('terminalStatusLine', () => {
     expect(terminalStatusLine(base)).toBeNull()
   })
 
+  it('names an offline machine first, before any of the four waits (POD-7760)', () => {
+    const offline = 'Build box is offline. No live terminal until it reconnects.'
+    expect(terminalStatusLine({ ...base, offlineMachine: 'Build box' })).toBe(offline)
+    expect(
+      terminalStatusLine({
+        offlineMachine: 'Build box',
+        connected: false,
+        spawnPending: true,
+        ready: false,
+        outputSeen: false,
+      }),
+    ).toBe(offline)
+    expect(terminalStatusLine({ ...base, offlineMachine: 'Build box', outputSeen: false })).toBe(
+      offline,
+    )
+  })
+
+  it('an unknown or online machine shows no offline line', () => {
+    expect(terminalStatusLine({ ...base, offlineMachine: null })).toBeNull()
+    expect(terminalStatusLine({ ...base, offlineMachine: undefined, ready: false })).toBe(
+      'Attaching terminal…',
+    )
+  })
+
   it('lets disconnection outrank everything — one sentence at a time', () => {
     expect(
       terminalStatusLine({ connected: false, spawnPending: true, ready: false, outputSeen: false }),
