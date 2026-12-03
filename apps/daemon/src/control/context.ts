@@ -210,8 +210,6 @@ export interface DaemonContext {
   heldSessions?: HeldSessions
   /** The daemon's hibernation decider (POD-7681): typing, viewers and parks. */
   hibernation?: import('../hibernation').Hibernation
-  /** The server's parks not ended on this daemon (POD-7756): a start of the same session waits. */
-  openParks?: import('../runtime/session-park-command').OpenSessionParks
   /** The keeper of each session's terminal activity (POD-7679): input, output, active, busy. */
   activity?: import('../session-activity').SessionActivityKeeper
   /** A `session.run` command's server call for its secret and instructions (POD-7680). */

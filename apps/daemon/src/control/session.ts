@@ -3280,24 +3280,6 @@ function reattachThrew(ctx: DaemonContext, msg: ReattachControl, error: unknown)
   })
 }
 
-/**
- * A START WAITS FOR AN OPEN PARK (POD-7756): the server's wake cancels the session's parks, but
- * the cancel may arrive after the start, and a park this daemon already runs cannot be taken
- * back. So the start goes once every park of the session received here has ended (run or
- * cancelled), and a park never ends the process started after it. Nothing waits when no park of
- * the session is open. TEMPORARY: goes when the wake is a `session.run` command in the
- * session's partition (POD-7680).
- */
-export function afterOpenParks(ctx: DaemonContext, sessionId: SessionId, start: () => void): void {
-  const parks = ctx.openParks
-  if (!parks?.has(sessionId)) {
-    start()
-    return
-  }
-  log.info("a start waits for the session's open park", { sessionId })
-  void parks.ended(sessionId).then(start)
-}
-
 export const sessionHandlers: Pick<
   ControlHandlers,
   | 'spawn'
@@ -3314,7 +3296,7 @@ export const sessionHandlers: Pick<
   | 'sessionOpenUrlCallback'
   | 'sessionOpenUrlDismiss'
 > = {
-  spawn: (ctx, msg) => afterOpenParks(ctx, msg.sessionId, () => startSessionProcess(ctx, msg)),
+  spawn: (ctx, msg) => startSessionProcess(ctx, msg),
   stealWriter: (ctx, msg) => {
     void stealTerminalWriter(ctx, msg).catch((error) => {
       ctx.send({
@@ -3324,13 +3306,12 @@ export const sessionHandlers: Pick<
       })
     })
   },
-  reattach: (ctx, msg) =>
-    afterOpenParks(ctx, msg.sessionId, () => {
-      ctx.agentState?.onReattach(msg.sessionId, msg.workingMsTotal)
-      // The daemon holds the session from here (POD-7684): the server ordered it picked up again.
-      ctx.heldSessions?.holdReattach(msg)
-      void handleReattach(ctx, msg).catch((error) => reattachThrew(ctx, msg, error))
-    }),
+  reattach: (ctx, msg) => {
+    ctx.agentState?.onReattach(msg.sessionId, msg.workingMsTotal)
+    // The daemon holds the session from here (POD-7684): the server ordered it picked up again.
+    ctx.heldSessions?.holdReattach(msg)
+    void handleReattach(ctx, msg).catch((error) => reattachThrew(ctx, msg, error))
+  },
 
   kill: (ctx, msg) => {
     // The server stopped the session: the daemon no longer holds it (POD-7684).

@@ -7,15 +7,9 @@
  */
 import type { SessionId } from '@podium/model'
 import type { SessionParkCommandBody } from '@podium/protocol/daemon'
-import { describe, expect, it, vi } from 'vitest'
-import type { DaemonContext } from '../control/context'
-import { afterOpenParks } from '../control/session'
+import { describe, expect, it } from 'vitest'
 import type { CommandRunContext } from '../machine-commands/kinds'
-import {
-  OpenSessionParks,
-  type SessionParkCommandDeps,
-  sessionParkCommand,
-} from './session-park-command'
+import { type SessionParkCommandDeps, sessionParkCommand } from './session-park-command'
 
 const SESSION = 'session-park-command' as SessionId
 const BODY: SessionParkCommandBody = { sessionId: SESSION, durableLabel: 'podium-session-park' }
@@ -108,62 +102,7 @@ describe('the session.park kind on the daemon', () => {
     expect(schema.safeParse({ sessionId: SESSION }).success).toBe(false)
   })
 
-  it('a start of the session waits for its running park, which ends first', async () => {
-    const running = new OpenSessionParks()
-    const ctx = { openParks: running } as unknown as DaemonContext
-    const calls: string[] = []
-    let finishEnd!: (ended: boolean) => void
-    const deps: SessionParkCommandDeps = {
-      holds: () => true,
-      release: () => calls.push('release'),
-      alive: async () => true,
-      endProcess: () => {
-        calls.push('end begun')
-        return new Promise<boolean>((resolve) => {
-          finishEnd = (ended) => {
-            calls.push('end done')
-            resolve(ended)
-          }
-        })
-      },
-      running,
-    }
-    const park = sessionParkCommand(deps).run(BODY, context())
-    await vi.waitFor(() => expect(calls).toContain('end begun'))
-
-    // The wake's start arrives while the park ends the old process.
-    afterOpenParks(ctx, SESSION, () => calls.push('start'))
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(calls).not.toContain('start')
-
-    finishEnd(true)
-    expect(await park).toEqual({ state: 'succeeded', result: { wasRunning: true } })
-    await vi.waitFor(() => expect(calls).toContain('start'))
-    expect(calls).toEqual(['release', 'end begun', 'end done', 'start'])
-    expect(running.has(SESSION)).toBe(false)
-  })
-
-  it('a start with no running park of its session goes at once', () => {
-    const ctx = { openParks: new OpenSessionParks(() => false) } as unknown as DaemonContext
-    const calls: string[] = []
-    afterOpenParks(ctx, SESSION, () => calls.push('start'))
-    afterOpenParks({} as DaemonContext, SESSION, () => calls.push('start without parks'))
-    expect(calls).toEqual(['start', 'start without parks'])
-  })
-
-  it('a start waits for a park received but not started, until its cancel ends it', async () => {
-    // The wake's cancel travels behind its start: the park is still open in the command store.
-    let open = true
-    const ctx = {
-      openParks: new OpenSessionParks((sessionId) => open && sessionId === SESSION),
-    } as unknown as DaemonContext
-    const calls: string[] = []
-    afterOpenParks(ctx, SESSION, () => calls.push('start'))
-    afterOpenParks(ctx, 'another-session' as SessionId, () => calls.push('other start'))
-    await new Promise((resolve) => setTimeout(resolve, 120))
-    expect(calls).toEqual(['other start'])
-
-    open = false // the cancel arrived: the park ended `cancelled` before its start
-    await vi.waitFor(() => expect(calls).toEqual(['other start', 'start']))
-  })
+  // A wake after a park is a `session.run` command in the same partition (POD-7680): the runner
+  // starts it only once the park ended (`machine-commands.test.ts`, "runs one partition in number
+  // order one at a time"), so no start waits here.
 })

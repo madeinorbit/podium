@@ -863,12 +863,12 @@ describe('delivery to the daemon (Task 5)', () => {
         const material = daemon.find((m) => m.type === 'sessionStartMaterial')
         if (run?.state === 'failed') expect(run.reason).toBe(refusal)
         else {
-          const command = daemon.find((m) => m.type === 'machineCommand')
+          const [command] = runCommandsSent(daemon, sessionId)
           if (command && !material) {
             await reg.gateway.routeDaemonFrame(machineId, {
               type: 'sessionStartMaterialRequest',
               requestId: 'plain-1',
-              commandId: (command as { id: string }).id,
+              commandId: command.id,
               sessionId,
               cwd: '/proj',
             })
