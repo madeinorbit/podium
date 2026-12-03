@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "d686d946-0a0b-434d-83c7-fbdabd0911aa",
+  "id": "901775b8-2b1a-4c27-832f-7a474bce5d14",
   "prevIds": [
-    "aae2f781-4fd2-4a2b-a73a-0b7cf306a583"
+    "fbce220e-9a09-49cf-bd04-fd66356d324e"
   ],
   "ddl": [
     {
@@ -10135,6 +10135,36 @@
       "default": null,
       "generated": null,
       "name": "last_input_at",
+      "entityType": "columns",
+      "table": "sessions"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "last_human_input_at",
+      "entityType": "columns",
+      "table": "sessions"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "name": "active",
+      "entityType": "columns",
+      "table": "sessions"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "name": "busy",
       "entityType": "columns",
       "table": "sessions"
     },

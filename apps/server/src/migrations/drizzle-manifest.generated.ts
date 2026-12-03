@@ -222,6 +222,7 @@ export const DRIZZLE_MIGRATIONS: DrizzleMigration[] = [
   { name: "20261203111732_session-parking-facts", sql: "CREATE TABLE `session_parking_facts` (\n\t`session_id` text NOT NULL,\n\t`machine_id` text NOT NULL,\n\t`revision` integer NOT NULL,\n\t`value` text NOT NULL,\n\t`updated_at` integer NOT NULL,\n\t`workspace_id` text NOT NULL,\n\tCONSTRAINT `session_parking_facts_pk` PRIMARY KEY(`workspace_id`, `session_id`)\n);\n--> statement-breakpoint\nCREATE INDEX `idx_session_parking_facts_machine` ON `session_parking_facts` (`workspace_id`,`machine_id`,`session_id`);" },
   { name: "20261203142830_drop-server-terminal-proof", sql: "ALTER TABLE `sessions` ADD `agent_state_live` integer DEFAULT 0 NOT NULL;--> statement-breakpoint\nDROP TABLE `session_terminal_candidates`;--> statement-breakpoint\nALTER TABLE `sessions` DROP COLUMN `activity_count`;--> statement-breakpoint\nALTER TABLE `session_observation_checkpoints` DROP COLUMN `checkpoint_json`;" },
   { name: "20261203174726_session-activity-report", sql: "ALTER TABLE `sessions` ADD `last_human_input_at` text;--> statement-breakpoint\nALTER TABLE `sessions` ADD `active` integer DEFAULT 0 NOT NULL;--> statement-breakpoint\nALTER TABLE `sessions` ADD `busy` integer DEFAULT 0 NOT NULL;" },
+  { name: "20261203200532_machine-commands-partition-kind", sql: "CREATE INDEX `idx_machine_commands_partition_kind` ON `machine_commands` (`workspace_id`,`partition_key`,`kind`,`created_at`);" },
 ]
 
 /**

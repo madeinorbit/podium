@@ -1,13 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-<<<<<<<< HEAD:apps/server/src/migrations/pg/drizzle/20261203174726_baseline/snapshot.json
-  "id": "089ccc15-61bf-45b2-803e-6da3809b320a",
-|||||||| parent of 488fa3b3da (Resume and wake are one session.run machine command the daemon runs (POD-7680 part A)):apps/server/src/migrations/pg/drizzle/20261203142830_baseline/snapshot.json
-  "id": "e9435e51-78ea-47dd-8c6d-78d7df0568a3",
-========
-  "id": "88c83056-95ee-44ac-8d3e-b98ac97de46f",
->>>>>>>> 488fa3b3da (Resume and wake are one session.run machine command the daemon runs (POD-7680 part A)):apps/server/src/migrations/pg/drizzle/20261203184259_baseline/snapshot.json
+  "id": "17992e9b-595a-4fd3-816b-e4a273fabf3b",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
