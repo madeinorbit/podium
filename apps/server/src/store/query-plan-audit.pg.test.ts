@@ -186,6 +186,10 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     'apps/server/src/store/sessions.ts:anySession',
     'One-row existence probe for setup (POD-7118 from dev/mw): LIMIT 1 stops at the first stored session of the workspace, including tombstones. Reads at most one row regardless of history.',
   ],
+  [
+    'apps/server/src/store/machine-reports.ts:parkedAll',
+    "The diagnostics page of every parked machine report (POD-7725): walks the primary key, already in the read's (machine, epoch, seq) order, and stops at its LIMIT (MACHINE_REPORT_REAPPLY_BATCH by default). Reads at most `limit` rows however many are parked; never a per-report or per-command read.",
+  ],
   // Postgres only: plans SQLite makes without a scan or sort.
   [
     'apps/server/src/store/messages.ts:messagesAddressedTo [no-id]',

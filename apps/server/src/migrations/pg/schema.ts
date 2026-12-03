@@ -1024,7 +1024,14 @@ export const machineReportsParked = pgTable(
       name: 'machine_reports_parked_pk',
       columns: [table.workspaceId, table.machineId, table.epoch, table.seq],
     }),
-    index('idx_machine_reports_parked_kind').on(table.workspaceId, table.kind),
+    // A kind's parked reports oldest first per machine, read in the index's order: no sort.
+    index('idx_machine_reports_parked_kind_order').on(
+      table.workspaceId,
+      table.kind,
+      table.machineId,
+      table.epoch,
+      table.seq,
+    ),
   ],
 )
 

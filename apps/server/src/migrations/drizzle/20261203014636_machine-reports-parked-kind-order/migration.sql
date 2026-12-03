@@ -1,0 +1,2 @@
+DROP INDEX IF EXISTS `idx_machine_reports_parked_kind`;--> statement-breakpoint
+CREATE INDEX `idx_machine_reports_parked_kind_order` ON `machine_reports_parked` (`workspace_id`,`kind`,`machine_id`,`epoch`,`seq`);

@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "69410697-cde9-41e9-86a4-c482b50c9a56",
+  "id": "17d9e8a1-9d0c-4a12-8f02-23c7abdf7648",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -22221,6 +22221,27 @@
           "asc": true,
           "nullsFirst": false,
           "opclass": null
+        },
+        {
+          "value": "machine_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "epoch",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "seq",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
         }
       ],
       "isUnique": false,
@@ -22228,7 +22249,7 @@
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "idx_machine_reports_parked_kind",
+      "name": "idx_machine_reports_parked_kind_order",
       "entityType": "indexes",
       "schema": "public",
       "table": "machine_reports_parked"
