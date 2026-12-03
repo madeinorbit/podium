@@ -21,6 +21,7 @@ import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import WebSocket from 'ws'
 import type { AppRouter } from '../router'
 import { WORKSPACE_ID_HEADER } from '../workspace-edge'
+import type { CoreEffectOp } from './core-test-effects'
 import type { TestStoreEngine } from './pg-test-database'
 
 /** A machine-command operation a test runs inside a Core (POD-7688); see `core-test-process.ts`. */
@@ -156,6 +157,7 @@ export type CoreTestCommand =
   | ({ type: 'sessionRow'; id: number } & CoreSessionRowOp)
   | ({ type: 'member'; id: number } & CoreMemberOp)
   | ({ type: 'job'; id: number } & CoreJobOp)
+  | ({ type: 'effect'; id: number } & CoreEffectOp)
   /** A Sync process's executed statements (POD-7766), keyed by their SQL; `reset` starts over. */
   | { type: 'syncStatements'; id: number; reset: boolean }
   /** A write through a Sync process's own store connection, which must fail (POD-7766). */
@@ -179,6 +181,7 @@ export type CoreTestReply =
   | { type: 'sessionRowDone'; id: number; value?: unknown; error?: string }
   | { type: 'memberDone'; id: number; value?: unknown; error?: string }
   | { type: 'jobDone'; id: number; value?: unknown; error?: string }
+  | { type: 'effectDone'; id: number; value?: unknown; error?: string }
   | { type: 'syncStatementsDone'; id: number; value: string[] }
   | { type: 'syncWriteDone'; id: number; error?: string }
   | { type: 'pruneLogDone'; id: number; deleted: number }
@@ -354,6 +357,7 @@ function spawnCore(
   machineSettings = false,
   roles: string | undefined = undefined,
   jobs: CoreJobOptions = {},
+  effectMode?: 'execute' | 'observe',
 ) {
   // SQLITE: ONE FILE, SEVERAL WRITERS (POD-7704). Every Core shares the first one's state
   // directory, so its database file and its local wake-up socket; the first boots the file and
@@ -386,6 +390,7 @@ function spawnCore(
         PODIUM_STATE_DIR: stateDir,
         PODIUM_VAULT_KEY_FILE: join(root, 'vault.key'),
         PODIUM_DATABASE_URL: databaseUrl,
+        PODIUM_CORE_TEST_EFFECTS: effectMode,
         PODIUM_CORE_TEST_SIGN_IN: signIn.cookie === undefined ? '1' : '0',
         PODIUM_MODE: 'all-in-one',
         PODIUM_HOST: '127.0.0.1',
@@ -640,6 +645,20 @@ function spawnCore(
       if (done.error !== undefined) throw new Error(done.error)
       return done.value
     },
+    async effect(op: CoreEffectOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'effectDone' }> =>
+          reply.type === 'effectDone' && reply.id === id,
+        () => describe('running an effect operation'),
+        20_000,
+      )
+      child.send({ type: 'effect', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
+    },
     async job(op: CoreJobOp): Promise<unknown> {
       const id = ++requestId
       const reply = waitForReply(
@@ -724,6 +743,7 @@ export async function startCoreTestCluster(
     sqliteProcesses = 2,
     wakeUpPollMs,
     machineSettings = false,
+    effectExecutors,
     roles = {},
     backgroundWorker = {},
     jobPollMs,
@@ -741,6 +761,8 @@ export async function startCoreTestCluster(
     roles?: Readonly<Record<number, string>>
     /** Define the test-only machine settings (POD-7689) in every Core. */
     machineSettings?: boolean
+    /** Enable the controlled test effect runner, on only these Core process indices. */
+    effectExecutors?: readonly number[]
     /** Each Core's wake-up poll period (`PODIUM_WAKE_UP_POLL_MS`); the server default otherwise. */
     wakeUpPollMs?: number
     /**
@@ -815,15 +837,29 @@ export async function startCoreTestCluster(
     if (closing) throw new Error('Core test cluster is closed')
     const core =
       cores.get(index) ??
-      spawnCore(index, root, database?.url, signIn, wakeUpPollMs, machineSettings, roles[index], {
-        ...(backgroundWorker[index] === undefined
-          ? {}
-          : { backgroundWorker: backgroundWorker[index] }),
-        ...(jobPollMs === undefined ? {} : { pollMs: jobPollMs }),
-        ...(workerStallMs === undefined ? {} : { stallMs: workerStallMs }),
-        ...(reactions ? { reactions } : {}),
-        ...(syncChild[index] ? { syncChild: true } : {}),
-      })
+      spawnCore(
+        index,
+        root,
+        database?.url,
+        signIn,
+        wakeUpPollMs,
+        machineSettings,
+        roles[index],
+        {
+          ...(backgroundWorker[index] === undefined
+            ? {}
+            : { backgroundWorker: backgroundWorker[index] }),
+          ...(jobPollMs === undefined ? {} : { pollMs: jobPollMs }),
+          ...(workerStallMs === undefined ? {} : { stallMs: workerStallMs }),
+          ...(reactions ? { reactions } : {}),
+          ...(syncChild[index] ? { syncChild: true } : {}),
+        },
+        effectExecutors === undefined
+          ? undefined
+          : effectExecutors.includes(index)
+            ? 'execute'
+            : 'observe',
+      )
     cores.set(index, core)
     try {
       return await core.ready
@@ -1063,6 +1099,10 @@ export async function startCoreTestCluster(
       const core = cores.get(index)
       if (!core?.route()) throw new Error(`Core process ${index} is not running`)
       return await core.machineCommand(op)
+    },
+    /** Create, cancel, finish or await a test effect in one real Core process. */
+    async effect(index: number, op: CoreEffectOp): Promise<unknown> {
+      return await coreAt(index).effect(op)
     },
     /** Schedule a test job kind in process `index`'s workspace (POD-7291); its due time. */
     async scheduleTestJob(

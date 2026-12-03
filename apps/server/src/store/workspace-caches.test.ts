@@ -298,7 +298,6 @@ describe('the cache table of design 2.8, each row with the same key in both work
       stores[tag].users.committed.subscribe(() => heard[tag].push('users'))
       stores[tag].machines.committed.subscribe(() => heard[tag].push('machines'))
       stores[tag].messages.committed.subscribe(() => heard[tag].push('messages'))
-      stores[tag].effects.onCommitted(() => heard[tag].push('effects'))
       stores[tag].users.onAccessChange(() => heard[tag].push('access'))
     }
     await stores.a.issues.upsertIssue(scope, issue('a'))
@@ -321,19 +320,7 @@ describe('the cache table of design 2.8, each row with the same key in both work
       tokenHash: 'a-token',
       ownerUserId: ALICE,
     })
-    await stores.a.effects.insert(
-      scope,
-      {
-        id: 'eff-1',
-        kind: 'a.kind',
-        target: { kind: 'issue', id: ISSUE },
-        input: {},
-        createdBy: ALICE,
-        deadlineAt: undefined,
-      },
-      Date.now(),
-    )
-    expect(heard.a).toEqual(expect.arrayContaining(['issues', 'grants', 'machines', 'effects']))
+    expect(heard.a).toEqual(expect.arrayContaining(['issues', 'grants', 'machines']))
     expect(heard.b).toEqual([])
   })
 

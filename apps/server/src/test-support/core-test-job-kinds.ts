@@ -19,6 +19,7 @@ import { sessions } from '../migrations/schema'
 import { defineJobKind, type JobRunContext } from '../modules/jobs/kinds'
 import { MACHINE_LINK_ALLOWLIST } from '../modules/jobs/machine-link-allowlist'
 import { defineReaction } from '../modules/reactions/define'
+import { createCoreTestEffect } from './core-test-effects'
 
 export const TEST_JOB = 'test.job'
 export const TEST_FLAGGED_JOB = 'test.flagged'
@@ -35,6 +36,8 @@ export const TestJobPayload = z
   .object({
     /** Keep the loop busy this long before the write. */
     computeMs: z.number().optional(),
+    /** Save an effect record from inside the worker's real job commit. */
+    effectId: z.string().optional(),
     /** Wait this long (ended early by the abort signal) before the write. */
     sleepMs: z.number().optional(),
     /** Write this session row (of the job's workspace) with the marker. */
@@ -44,7 +47,7 @@ export const TestJobPayload = z
 export type TestJobPayload = z.infer<typeof TestJobPayload>
 
 async function run(ctx: JobRunContext<TestJobPayload>) {
-  const { computeMs, sleepMs, session } = ctx.payload
+  const { computeMs, sleepMs, session, effectId } = ctx.payload
   if (computeMs !== undefined) {
     const until = performance.now() + computeMs
     while (performance.now() < until) {
@@ -61,6 +64,8 @@ async function run(ctx: JobRunContext<TestJobPayload>) {
     })
   }
   return await ctx.commit(async () => {
+    if (effectId !== undefined && ctx.store !== undefined)
+      await createCoreTestEffect(ctx.store, effectId)
     await ctx.database.jobs.schedule({
       workspace: '',
       kind: TEST_MARK,

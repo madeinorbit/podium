@@ -4952,10 +4952,11 @@ export class SessionRegistry {
     // POD-6359, each family registering on `syncWrite.registry`.
     // ONE-SHOT EFFECTS AS DATA (ADR 12 D5 E2, POD-6357). Every write to the
     // effects table reaches the feed inside its own transaction; the runner is
-    // the one after-commit trigger and the recovery sweep. Kinds register their
+    // the local refresh trigger and the recovery sweep. Kinds register their
     // executors on `modules.effects.executors`.
     this.effectsRunner = new EffectsRunner({
       repo: this.store.effects,
+      localRefresh: localRefreshOf(this.store),
       writer: writes.system('effects.runner'),
       registry: effectExecutors,
       now: this.now,
@@ -5365,7 +5366,11 @@ export class SessionRegistry {
         runner: this.effectsRunner,
         get: async (id) => await this.store.effects.get(id),
         awaitSettled: async (id, timeoutMs) =>
-          await awaitEffectSettled(this.store.effects, id, timeoutMs),
+          await awaitEffectSettled(
+            { repo: this.store.effects, localRefresh: localRefreshOf(this.store) },
+            id,
+            timeoutMs,
+          ),
         newestOnTarget: async (kind, target, phase) =>
           await this.store.effects.newestOnTarget(kind, target, phase),
         createAsSystem: async (effect) =>
@@ -5484,6 +5489,7 @@ export class SessionRegistry {
     })
     // Stop names the turn it is for, and is a machine command whose end ends it (POD-7675).
     registerSessionInterruptEffect({
+      localRefresh: localRefreshOf(this.store),
       modules: () => this.modules,
       now: this.now,
       store: this.store,

@@ -10,6 +10,7 @@ import { asMachineId, asMutationId, asUserId, mintDeviceId } from '@podium/model
 import { afterEach, describe, expect, it } from 'vitest'
 import { systemPrincipal, userCommandPrincipal } from '../../command-principal'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { settledEffects } from '../../test-support/effects'
 import { SERVED_EFFECT_KINDS } from '../effects/published-input'
 import { SERVER_MOVE_EFFECT_KIND } from '../fleet/server-move-effect'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
@@ -127,7 +128,7 @@ describe('an update record', () => {
     if (effects === undefined) throw new Error('no update effects on the composed server')
     const id = mintDeviceId('eff_')
     appliedReply(await submit(o, updateCreate(o, id)))
-    await o.reg.modules.effects?.runner.idle()
+    await settledEffects(o.store, o.reg.modules.effects?.runner)
     // No ports yet (the server binds them at boot): it stays pending, unclaimed.
     expect((await o.store.effects.get(id))?.status).toBe('pending')
     expect((await o.store.effects.get(id))?.attempts).toBe(0)
@@ -148,7 +149,7 @@ describe('an update record', () => {
     for (let i = 0; i < 100 && (await o.store.effects.get(id))?.status === 'pending'; i++) {
       await new Promise((resolve) => setTimeout(resolve, 5))
     }
-    await o.reg.modules.effects?.runner.idle()
+    await settledEffects(o.store, o.reg.modules.effects?.runner)
     const row = await o.store.effects.get(id)
     expect(row?.status).toBe('failed')
     expect(row?.error?.code).toBe('precondition')

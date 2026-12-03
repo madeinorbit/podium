@@ -1,4 +1,3 @@
-import { memberFacts } from '../../store/fixtures/test-support'
 /**
  * THE ISSUE COMMANDS THAT ACT ON MACHINES, AS EFFECT RECORDS (POD-6414).
  *
@@ -21,6 +20,8 @@ import { TRPCError } from '@trpc/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { memberFacts } from '../../store/fixtures/test-support'
+import { settledEffects } from '../../test-support/effects'
 import { runEnded, runStarted, started } from '../../test-support/session-run'
 import {
   disposeOracles,
@@ -210,7 +211,7 @@ describe('issue.addSession and issue.begin spawn once per session id', () => {
       status: 'succeeded',
       result: { sessionId, output: 'already started' },
     })
-    await o.reg.modules.effects?.runner.idle()
+    await settledEffects(o.store, o.reg.modules.effects?.runner)
     await runStarted(o.reg, sessionId)
     expect(spawns(o, sessionId)).toHaveLength(1)
   })
@@ -233,7 +234,7 @@ describe('issue.addSession and issue.begin spawn once per session id', () => {
         throw new Error('roll back')
       }),
     ).rejects.toThrow('roll back')
-    await o.reg.modules.effects?.runner.idle()
+    await settledEffects(o.store, o.reg.modules.effects?.runner)
     expect(spawns(o, sessionId)).toHaveLength(0)
 
     const committed = mintDeviceId('eff_')

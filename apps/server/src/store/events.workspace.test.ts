@@ -337,6 +337,7 @@ describe('the effects repository reads and writes only its own workspace', () =>
       const other = otherOf(tag)
       const all = [1, 2, 3, 4, 5, 6].map((n) => eff(n))
       expect(ids(await fx.liveByIds(all), tag)).toEqual([1, 2, 3, 4, 5].map((n) => eff(n)))
+      expect(ids(await fx.getMany(all), tag)).toEqual(all)
       const pages: { id: string }[] = []
       for await (const page of fx.livePages(2)) pages.push(...page)
       expect(ids(pages, tag)).toEqual([1, 2, 3, 4, 5].map((n) => eff(n)))

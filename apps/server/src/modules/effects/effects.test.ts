@@ -17,6 +17,8 @@ import { z } from 'zod'
 import type { EffectsModule } from '../../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
+import { settledEffects } from '../../test-support/effects'
+import { localRefreshOf } from '../local-refresh'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { appliedReply, changeRows, envelope, submit } from '../sync-write/outbox-test-support'
 import { NO_TARGET } from '../sync-write/registry'
@@ -77,6 +79,7 @@ async function manualRunner(h: Harness): Promise<EffectsRunner> {
   return new EffectsRunner({
     writer: fixtureCommitWriter(),
     repo: h.o.store.effects,
+    localRefresh: localRefreshOf(h.o.store),
     registry: h.effects.executors,
     now: () => h.clock,
     every: () => () => undefined,
@@ -112,7 +115,7 @@ describe('creating an effect record', () => {
     const env = createEnv(id)
     const reply = appliedReply(await submit(h.o, env))
     expect(reply.result).toEqual({ id, status: 'pending', cancelRequested: false })
-    await h.effects.runner.idle()
+    await settledEffects(h.o.store, h.effects.runner)
 
     expect(h.runs).toEqual([id])
     const row = await h.o.store.effects.get(id)
@@ -144,7 +147,7 @@ describe('creating an effect record', () => {
     const env = createEnv(id)
     appliedReply(await submit(h.o, env))
     expect(appliedReply(await submit(h.o, env)).replayed).toBe(true)
-    await h.effects.runner.idle()
+    await settledEffects(h.o.store, h.effects.runner)
     expect(h.runs).toEqual([id])
   })
 
@@ -166,8 +169,8 @@ describe('creating an effect record', () => {
   it('a write that rolls back dispatches nothing', async () => {
     const h = await harness()
     const seen: string[] = []
-    h.o.store.effects.onCommitted((rows) => {
-      for (const row of rows) seen.push(row.id)
+    localRefreshOf(h.o.store).on(['effect'], (change) => {
+      if (!('all' in change)) seen.push(...change.ids)
     })
     const id = newId()
     await expect(
@@ -187,14 +190,14 @@ describe('creating an effect record', () => {
         throw new Error('roll back')
       }),
     ).rejects.toThrow('roll back')
-    await h.effects.runner.idle()
+    await settledEffects(h.o.store, h.effects.runner)
     expect(seen).toEqual([])
     expect(h.runs).toEqual([])
     expect(await h.o.store.effects.get(id)).toBeUndefined()
     // The control: the same write, committed, is announced and run.
     const committed = newId()
     appliedReply(await submit(h.o, createEnv(committed)))
-    await h.effects.runner.idle()
+    await settledEffects(h.o.store, h.effects.runner)
     expect(seen).toContain(committed)
     expect(h.runs).toEqual([committed])
   })
@@ -207,6 +210,7 @@ describe('the trigger runs a record exactly once', () => {
     const b = new EffectsRunner({
       writer: fixtureCommitWriter(),
       repo: h.o.store.effects,
+      localRefresh: localRefreshOf(h.o.store),
       registry: h.effects.executors,
       now: () => h.clock,
       every: () => () => undefined,
@@ -442,7 +446,7 @@ describe('cancel and dismiss', () => {
     appliedReply(await submit(h.o, createEnv(id)))
     await running
     appliedReply(await submit(h.o, envelope('effects.cancel', { id }, 'c-2')))
-    await h.effects.runner.idle()
+    await settledEffects(h.o.store, h.effects.runner)
     expect(await statusOf(h, id)).toBe('cancelled')
   })
 
@@ -469,12 +473,12 @@ describe('an executor that throws', () => {
     }
     const id = newId()
     appliedReply(await submit(h.o, createEnv(id)))
-    await h.effects.runner.idle()
+    await settledEffects(h.o.store, h.effects.runner)
     const row = await h.o.store.effects.get(id)
     expect(row?.status).toBe('unknown')
     expect(row?.error?.code).toBe('executor-error')
     await h.effects.runner.sweep()
-    await h.effects.runner.idle()
+    await settledEffects(h.o.store, h.effects.runner)
     expect(h.runs).toEqual([id])
   })
 })
@@ -568,7 +572,7 @@ describe('an executor whose work outlives its run (POD-6358)', () => {
     expect(onFeed.effect).toMatchObject({ status: 'running', stage: 'first' })
     expect(onFeed.result).toEqual({ operationId: 'op_1' })
     release()
-    await h.effects.runner.idle()
+    await settledEffects(h.o.store, h.effects.runner)
     const row = await h.o.store.effects.get(id)
     // A stage without a result keeps the result it had.
     expect(row?.result).toEqual({ operationId: 'op_1', done: true })
@@ -606,6 +610,7 @@ describe('an executor whose work outlives its run (POD-6358)', () => {
     const successor = new EffectsRunner({
       writer: fixtureCommitWriter(),
       repo: h.o.store.effects,
+      localRefresh: localRefreshOf(h.o.store),
       registry: h.effects.executors,
       now: () => h.clock,
       every: () => () => undefined,
@@ -643,7 +648,7 @@ describe('an effect write that changes nothing logs nothing (POD-6769)', () => {
     const h = await harness()
     const id = newId()
     appliedReply(await submit(h.o, createEnv(id)))
-    await h.effects.runner.idle()
+    await settledEffects(h.o.store, h.effects.runner)
     await h.effects.runner.stop()
     expect(await statusOf(h, id)).toBe('succeeded')
 

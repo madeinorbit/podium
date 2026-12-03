@@ -6,11 +6,8 @@
  *
  * EVERY WRITE GOES THROUGH ONE FUNNEL ({@link EffectsRepository.write}): the rows a
  * statement returned are handed to the feed capture INSIDE its transaction, so
- * the table and the change log commit or roll back together, and handed to the
- * {@link EffectsRepository.onCommitted} listeners as an after-commit effect
- * (mechanism 3, `afterCommit`): after the OUTERMOST commit, outside its lease,
- * and never for a write that rolled back. That is what the one generic trigger
- * listens to.
+ * the table and the change log commit or roll back together. The local refresh
+ * feed tells every process which effect records changed after the commit.
  *
  * STATUS MOVES ARE GUARDED IN SQL. A move into a status is written as
  * `UPDATE … WHERE status IN (EffectLifecycle.allowedFrom(to))`, so zero rows back
@@ -31,7 +28,6 @@ import type { effects } from '../migrations/schema'
 import { captureWrite } from '../sync/capture-pg'
 import { type ChangeLogCommit, inChangeLogTransaction } from './change-log-commit'
 import { dialectOf } from './executor/dialect-prepared'
-import { afterCommit } from './executor/executor'
 import type {
   StoreTables,
   TransactionRunner,
@@ -196,6 +192,15 @@ const effectById = prepared((db, t) =>
     .select()
     .from(t.effects)
     .where(inWorkspace(t.effects, idIs(t)))
+    .prepare(),
+)
+
+/** By ids, tombstones included, for a local refresh of the current rows. */
+const effectsByIds = preparedFamily((db, t, size: number) =>
+  db
+    .select()
+    .from(t.effects)
+    .where(inWorkspace(t.effects, inListOf(t.effects.id, size, 'ids')))
     .prepare(),
 )
 
@@ -745,26 +750,14 @@ export interface EffectSettlement {
   readonly stage?: string
 }
 
-/** Called with the rows of a committed write. */
-export type EffectsCommittedListener = (rows: readonly EffectRow[]) => void
-
 export class EffectsRepository {
   private readonly scope: WorkspaceDb
   private readonly transact: TransactionRunner
   private feedCapture: EffectFeedCapture | undefined
-  private readonly listeners = new Set<EffectsCommittedListener>()
 
   constructor(queries: WorkspaceQueries) {
     this.scope = queries.db
     this.transact = queries.createOrJoinTransaction
-  }
-
-  /** Every committed write's rows, after the outermost commit: the trigger's one source. */
-  onCommitted(listener: EffectsCommittedListener): () => void {
-    this.listeners.add(listener)
-    return () => {
-      this.listeners.delete(listener)
-    }
   }
 
   /** A getter: transactions are routed ambiently (see `AutomationsRepository.db`). */
@@ -787,14 +780,9 @@ export class EffectsRepository {
    * capture installed here appends the rows' feed changes in that same unit.
    */
   private async write(query: () => Promise<EffectSelect[]>): Promise<EffectRow[]> {
-    return await inChangeLogTransaction(this.feedCapture, this.transact, async () => {
-      const written = (await query()).map(rowToEffect)
-      if (written.length === 0) return written
-      afterCommit(() => {
-        for (const listener of this.listeners) listener(written)
-      }, 'effects:committed')
-      return written
-    })
+    return await inChangeLogTransaction(this.feedCapture, this.transact, async () =>
+      (await query()).map(rowToEffect),
+    )
   }
 
   private async one(query: () => Promise<EffectSelect[]>): Promise<EffectRow | undefined> {
@@ -853,6 +841,15 @@ export class EffectsRepository {
   async get(id: string): Promise<EffectRow | undefined> {
     const row = await effectById(this.db).get({ id })
     return row === undefined ? undefined : rowToEffect(row)
+  }
+
+  /** Current rows by id, tombstones included; one read for a refresh's batch. */
+  async getMany(ids: readonly string[]): Promise<EffectRow[]> {
+    const unique = [...new Set(ids)]
+    if (unique.length === 0) return []
+    const size = inListSize(unique.length)
+    const rows = await effectsByIds(this.db, size).all(inListValues(unique, size, 'ids'))
+    return rows.map(rowToEffect)
   }
 
   /**

@@ -1,10 +1,9 @@
 /**
  * THE ONE GENERIC TRIGGER AND THE RECOVERY SWEEP (ADR 12 D5 E2, POD-6357).
  *
- * FAST PATH. The runner listens to the effects repository's committed rows,
- * which arrive as an after-commit effect: after the outermost commit, outside
- * its lease, and never for a write that rolled back. A committed `pending` row is dispatched to the executor
- * registered for its kind. That is the transactional-outbox guarantee: a
+ * FAST PATH. The runner follows local refreshes of effect records saved by any
+ * process. It re-reads their current rows after the commit, never for a write
+ * that rolled back. A `pending` row is dispatched to its registered executor. That is the transactional-outbox guarantee: a
  * record is dispatched if and only if it committed, at least once.
  *
  * RECOVERY PATH. At startup and on a slow sweep:
@@ -37,6 +36,7 @@ import type { EffectStatus } from '@podium/model'
 import type { LedgerWriter, WriteScope } from '@podium/sync'
 import type { EffectRow, EffectsRepository } from '../../store/effects'
 import { withWriteProvenance } from '../../write-provenance'
+import type { LocalRefreshFeed } from '../local-refresh'
 import { SYSTEM_EFFECT_KINDS_OFF_FEED } from './published-input'
 import type {
   EffectExecutor,
@@ -66,7 +66,7 @@ export const EFFECT_PURGE_ROUNDS = 10
 
 export type EffectsRunnerRepository = Pick<
   EffectsRepository,
-  | 'onCommitted'
+  | 'getMany'
   | 'get'
   | 'claim'
   | 'settle'
@@ -80,6 +80,7 @@ export type EffectsRunnerRepository = Pick<
 
 export interface EffectsRunnerDeps {
   readonly repo: EffectsRunnerRepository
+  readonly localRefresh: Pick<LocalRefreshFeed, 'on'>
   /** The runner's own writer, a `server` origin (`effects.runner`). */
   readonly writer: Pick<LedgerWriter, 'commit'>
   readonly registry: EffectExecutorRegistry
@@ -113,10 +114,13 @@ export class EffectsRunner {
 
   constructor(private readonly deps: EffectsRunnerDeps) {}
 
-  /** Listen to commits, sweep once now, then on the slow cadence. */
+  /** Follow effect changes from every process, sweep once now, then on the slow cadence. */
   start(): void {
     if (this.unsubscribe !== undefined) return
-    this.unsubscribe = this.deps.repo.onCommitted((rows) => this.onCommitted(rows))
+    this.unsubscribe = this.deps.localRefresh.on(['effect'], async (change) => {
+      if ('all' in change) return void this.sweep()
+      this.onChanged(await this.deps.repo.getMany(change.ids))
+    })
     const every = this.deps.every ?? defaultEvery
     this.stopTimer = every(EFFECT_SWEEP_INTERVAL_MS, () => {
       void this.sweep()
@@ -145,8 +149,8 @@ export class EffectsRunner {
     }
   }
 
-  /** The fast path: after the outermost commit, never for a rolled-back write. */
-  private onCommitted(rows: readonly EffectRow[]): void {
+  /** The fast path: current rows after any process's commit, never a rolled-back write. */
+  private onChanged(rows: readonly EffectRow[]): void {
     if (this.stopped) return
     for (const row of rows) {
       if (row.deletedAt !== undefined) continue

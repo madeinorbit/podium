@@ -11,6 +11,7 @@ import type { EffectRow } from '../../store/effects'
 import type { Context } from '../../trpc'
 import { familyState } from '../derived-family'
 import { awaitEffect } from '../effects/await'
+import { localRefreshOf } from '../local-refresh'
 import type { OperationsModule } from '../operations'
 import {
   linkedOperationId,
@@ -663,7 +664,7 @@ export async function startUpdateOperation(
       throw refusalAsTrpcError('updates.start', reply.refusal)
     }
     const row = await awaitEffect(
-      state.store.effects,
+      { repo: state.store.effects, localRefresh: localRefreshOf(state.store) },
       id,
       (r) => linkedOperationId(r) !== undefined,
       UPDATE_START_WAIT_MS,

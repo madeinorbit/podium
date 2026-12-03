@@ -48,6 +48,7 @@ import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
 import type { EffectRow } from '../../store/effects'
 import type { EffectExecutor, EffectOutcome, EffectRunContext } from '../effects/registry'
+import type { LocalRefreshFeed } from '../local-refresh'
 import { cancelMachineCommand, getMachineCommand } from '../machine-commands'
 import { NO_TARGET } from '../sync-write/registry'
 import { sessionCommandCtx } from './command-ctx'
@@ -75,6 +76,7 @@ export const SessionInterruptInput = z.object({
 export type SessionInterruptInput = z.infer<typeof SessionInterruptInput>
 
 export interface SessionInterruptEffectDeps {
+  readonly localRefresh: Pick<LocalRefreshFeed, 'on'>
   modules(): RegistryModules
   /** The server's clock, which the record's deadline is on. */
   now(): number
@@ -129,8 +131,7 @@ export function registerSessionInterruptEffect(deps: SessionInterruptEffectDeps)
       const finish = (row: EffectRow | undefined) => {
         if (done) return
         done = true
-        offCommitted()
-        offWake()
+        offRefresh()
         clearTimeout(timer)
         signal.removeEventListener('abort', onAbort)
         resolve(row)
@@ -156,10 +157,9 @@ export function registerSessionInterruptEffect(deps: SessionInterruptEffectDeps)
           },
         )
       }
-      const offCommitted = store.effects.onCommitted((rows) => {
-        for (const row of rows) if (row.id === id && !isOpen(row)) finish(row)
+      const offRefresh = deps.localRefresh.on(['effect'], (change) => {
+        if ('all' in change || change.ids.includes(id)) check()
       })
-      const offWake = store.database.wakeUps.subscribe(store.workspaceId, check)
       const timer = setTimeout(() => finish(undefined), Math.max(0, until - deps.now()))
       timer.unref?.()
       const onAbort = () => finish(undefined)

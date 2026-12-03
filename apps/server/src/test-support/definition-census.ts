@@ -141,6 +141,7 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   // The counters of this process's connected machines (POD-7688).
   ['apps/server/src/store/machine-nudges.ts:ofMachines', SIZES],
   ['apps/server/src/store/user-read-position.ts:positionRowsPage', ['start', 'after']],
+  ['apps/server/src/store/effects.ts:effectsByIds', [...SIZES, 1024]],
   ['apps/server/src/store/effects.ts:liveEffectsOfIds', SIZES],
   ['apps/server/src/store/shipping.ts:queuedOrdersOfLane', SIZES],
   ['apps/server/src/store/shipping.ts:ordersOfIds', SIZES],

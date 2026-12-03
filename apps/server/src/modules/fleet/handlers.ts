@@ -1,4 +1,5 @@
 import { settingsAuditAttribution } from '../../store/settings-audit'
+import { localRefreshOf } from '../local-refresh'
 import type { SyncWriteContext } from '../sync-write/registry'
 /**
  * THE TEN FLEET HANDLERS (POD-384) — L3, joined to their L1 contracts in
@@ -395,7 +396,10 @@ export const machineMoveServerHandler = async ({
     throw refusalAsTrpcError('machines.moveServer', reply.refusal)
   }
   const row = await awaitEffect(
-    ctx.registry.sessionStore.effects,
+    {
+      repo: ctx.registry.sessionStore.effects,
+      localRefresh: localRefreshOf(ctx.registry.sessionStore),
+    },
     id,
     (r) => linkedOperationId(r) !== undefined,
     SERVER_MOVE_START_WAIT_MS,

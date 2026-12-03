@@ -1,4 +1,3 @@
-import { memberFacts } from '../../store/fixtures/test-support'
 /**
  * FILING A TASK AND STARTING ITS FIRST AGENT AS AN `issue.start` EFFECT (POD-6410).
  *
@@ -20,6 +19,8 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { memberFacts } from '../../store/fixtures/test-support'
+import { settledEffects } from '../../test-support/effects'
 import { attachCommandDaemon, confirmingRetirement } from '../../test-support/host-daemon'
 import { runStarted } from '../../test-support/session-run'
 import { disposeOracles, makeOracle, type Oracle, waitFor } from '../sessions/oracle-support'
@@ -192,7 +193,7 @@ describe('an issue.start effect', () => {
 
     expect(appliedReply(await submit(o, env)).replayed).toBe(true)
     await o.reg.modules.effects?.runner.sweep()
-    await o.reg.modules.effects?.runner.idle()
+    await settledEffects(o.store, o.reg.modules.effects?.runner)
 
     expect(await started(o, sessionId)).toHaveLength(1)
     const listed = await o.call.issues.list({})
@@ -214,7 +215,7 @@ describe('an issue.start effect', () => {
       ),
     )
     await o.reg.modules.effects?.runner.sweep()
-    await o.reg.modules.effects?.runner.idle()
+    await settledEffects(o.store, o.reg.modules.effects?.runner)
     expect(await o.store.effects.get(effectId)).toMatchObject({ status: 'pending', attempts: 0 })
     expect(await issueRow(o, issueId)).toBeNull()
 
@@ -224,7 +225,7 @@ describe('an issue.start effect', () => {
 
     await reattach(o)
     await o.reg.modules.effects?.runner.sweep()
-    await o.reg.modules.effects?.runner.idle()
+    await settledEffects(o.store, o.reg.modules.effects?.runner)
     expect(await started(o, sessionId)).toHaveLength(1)
   })
 
@@ -404,7 +405,7 @@ describe('an issue.start effect', () => {
 
     clock += ISSUE_START_DEADLINE_MS + 1
     await o.reg.modules.effects?.runner.sweep()
-    await o.reg.modules.effects?.runner.idle()
+    await settledEffects(o.store, o.reg.modules.effects?.runner)
 
     expect(await o.store.effects.get(effectId)).toMatchObject({ status: 'expired' })
     expect(await issueRow(o, issueId)).toBeNull()

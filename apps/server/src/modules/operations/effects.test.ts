@@ -17,8 +17,10 @@ import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import type { EffectsModule } from '../../relay'
+import { settledEffects } from '../../test-support/effects'
 import { EffectExecutorRegistry } from '../effects/registry'
 import { EffectsRunner } from '../effects/runner'
+import { localRefreshOf } from '../local-refresh'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { appliedReply, changeRows, envelope, submit } from '../sync-write/outbox-test-support'
 import { NO_TARGET } from '../sync-write/registry'
@@ -150,7 +152,7 @@ describe('an operation started from an effect record', () => {
     expect((await h.engine.get(opId))?.state).toBe('running')
 
     await h.engine.recordProgress(opId, 'fetch', { state: 'done' })
-    await h.effects.runner.idle()
+    await settledEffects(h.o.store, h.effects.runner)
     const row = await record(h, id)
     expect(row?.status).toBe('succeeded')
     expect(row?.result).toEqual({ operationId: opId })
@@ -215,7 +217,7 @@ describe('an operation started from an effect record', () => {
     expect(h.plans).toBe(1)
 
     await h.engine.recordProgress(opId, 'fetch', { state: 'done' })
-    await h.effects.runner.idle()
+    await settledEffects(h.o.store, h.effects.runner)
     expect((await record(h, first))?.status).toBe('succeeded')
     expect((await record(h, second))?.status).toBe('succeeded')
   })
@@ -269,6 +271,7 @@ describe('a server restart', () => {
     const runner = new EffectsRunner({
       writer: fixtureCommitWriter(),
       repo: h.o.store.effects,
+      localRefresh: localRefreshOf(h.o.store),
       registry: executors,
       now: () => Date.now(),
       every: () => () => undefined,

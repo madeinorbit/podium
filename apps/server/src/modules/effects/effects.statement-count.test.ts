@@ -1,7 +1,7 @@
 /**
  * STATEMENT COUNTS OF AN EFFECT'S LIFE (docs/agents/server-data.md rule 8, POD-6357).
  *
- * One create through `sync.submit`, its after-commit dispatch, the run and the
+ * One create through `sync.submit`, its local refresh dispatch, the run and the
  * settlement: the same statements whether the table holds 5 other records or
  * 200. And one sweep over a table of ended records that it has nothing to do
  * with. Driven through the composed server, as production runs them.
@@ -11,6 +11,7 @@ import { mintDeviceId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import { settledEffects } from '../../test-support/effects'
 import {
   expectArmed,
   expectConstantStatements,
@@ -70,9 +71,9 @@ async function fixture(size: number): Promise<Fixture> {
 
 /** Every delivery pass queued so far has run, and so has the work it started. */
 async function settled(f: Fixture): Promise<void> {
-  await f.runner.idle()
   await f.o.reg.changeLedger.authority.settled()
-  await f.runner.idle()
+  await settledEffects(f.o.store, f.runner)
+  await f.o.reg.changeLedger.authority.settled()
 }
 
 const createAndRun: StatementPin<Fixture> = {

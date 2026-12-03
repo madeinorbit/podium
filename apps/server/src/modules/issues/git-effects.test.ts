@@ -19,8 +19,10 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { attachDaemonWithInventory } from '../../test-support/daemon-inventory'
+import { settledEffects } from '../../test-support/effects'
 import { EffectsRunner } from '../effects/runner'
 import type { CompleteInput } from '../inference/complete'
+import { localRefreshOf } from '../local-refresh'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { changeRows } from '../sync-write/outbox-test-support'
 import { ISSUE_GIT_EFFECT_KIND } from './git-effects'
@@ -116,7 +118,7 @@ describe('issue git operations stay on the pinned machine', () => {
   ] as const)('%s routes every git request to the issue machine when repo paths collide', async (kind) => {
     const { o, id, requests } = await pinnedIssue()
     const reply = await o.call.issues.action({ id, kind })
-    await o.reg.modules.effects?.runner.idle()
+    await settledEffects(o.store, o.reg.modules.effects?.runner)
 
     expect(reply.ok).toBe(true)
     expect(o.daemon.filter((msg) => msg.type === 'repoOpRequest')).toEqual([])
@@ -193,7 +195,7 @@ describe('issue git operations stay on the pinned machine', () => {
     requests.length = 0
 
     const reply = await o.call.issues.integrate({ id })
-    await o.reg.modules.effects?.runner.idle()
+    await settledEffects(o.store, o.reg.modules.effects?.runner)
 
     expect(reply.ok).toBe(mode !== 'conflict')
     expect(o.daemon.filter((msg) => msg.type === 'repoOpRequest')).toEqual([])
@@ -412,6 +414,7 @@ describe('a merge left running by a stopped server', () => {
     const runner = new EffectsRunner({
       writer: fixtureCommitWriter(),
       repo: o.store.effects,
+      localRefresh: localRefreshOf(o.store),
       registry: effects.executors,
       now: Date.now,
       every: () => () => undefined,

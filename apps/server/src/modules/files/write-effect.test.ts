@@ -11,6 +11,7 @@ import { CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS } from '@podium/protocol'
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EffectsRunner } from '../effects/runner'
+import { localRefreshOf } from '../local-refresh'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { changeRows, envelope, submit } from '../sync-write/outbox-test-support'
 import { FILE_WRITE_EFFECT_KIND } from './write-effect'
@@ -274,6 +275,7 @@ describe('a save left running by a stopped server', () => {
     const runner = new EffectsRunner({
       writer: fixtureCommitWriter(),
       repo: o.store.effects,
+      localRefresh: localRefreshOf(o.store),
       registry: effects.executors,
       now: Date.now,
       every: () => () => undefined,

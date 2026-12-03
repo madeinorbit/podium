@@ -1,4 +1,3 @@
-import { memberFacts } from '../../store/fixtures/test-support'
 /**
  * STARTING A SESSION AS A `session.launch` EFFECT RECORD (POD-6398).
  *
@@ -23,6 +22,8 @@ import {
 } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { memberFacts } from '../../store/fixtures/test-support'
+import { settledEffects } from '../../test-support/effects'
 import { attachCommandDaemon, confirmingRetirement } from '../../test-support/host-daemon'
 import { firstStartRunId, runCommandsSent, runStarted } from '../../test-support/session-run'
 import { appliedReply, changeRows, envelope, submit } from '../sync-write/outbox-test-support'
@@ -137,7 +138,7 @@ describe('a session.launch effect', () => {
     await settled(o, effectId)
 
     expect(appliedReply(await submit(o, env)).replayed).toBe(true)
-    await o.reg.modules.effects?.runner.idle()
+    await settledEffects(o.store, o.reg.modules.effects?.runner)
 
     expect(await started(o, sessionId)).toHaveLength(1)
   })
@@ -195,7 +196,7 @@ describe('a session.launch effect', () => {
       ),
     )
     await o.reg.modules.effects?.runner.sweep()
-    await o.reg.modules.effects?.runner.idle()
+    await settledEffects(o.store, o.reg.modules.effects?.runner)
     expect(await effectOf(o, effectId)).toMatchObject({ status: 'pending', attempts: 0 })
     expect(spawns(o, sessionId)).toHaveLength(0)
 
@@ -206,7 +207,7 @@ describe('a session.launch effect', () => {
     o.reg.gateway.detachDaemon(o.reg.sessionStore.hostMachine!.id)
     await reattach(o)
     await o.reg.modules.effects?.runner.sweep()
-    await o.reg.modules.effects?.runner.idle()
+    await settledEffects(o.store, o.reg.modules.effects?.runner)
     expect(await started(o, sessionId)).toHaveLength(1)
   })
 
@@ -266,7 +267,7 @@ describe('a session.launch effect', () => {
     // A month later the record still waits for its machine: nothing expired it, nothing ran.
     clock += 30 * 24 * 60 * 60 * 1000
     await o.reg.modules.effects?.runner.sweep()
-    await o.reg.modules.effects?.runner.idle()
+    await settledEffects(o.store, o.reg.modules.effects?.runner)
 
     expect(await effectOf(o, effectId)).toMatchObject({ status: 'pending' })
     expect(spawns(o, sessionId)).toHaveLength(0)

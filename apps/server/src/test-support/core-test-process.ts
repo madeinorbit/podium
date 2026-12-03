@@ -24,6 +24,7 @@ import type {
   CoreTestCommand,
   CoreTestReply,
 } from './core-test-cluster'
+import { coreTestEffects } from './core-test-effects'
 import { defineCoreTestJobKinds, TEST_MARK } from './core-test-job-kinds'
 import {
   defineTestSettings,
@@ -107,6 +108,11 @@ const server = await startServer({
   ...(syncChild === undefined ? {} : { syncChild }),
 })
 const store = server.registry.sessionStore
+const effectMode = process.env.PODIUM_CORE_TEST_EFFECTS
+const effects =
+  effectMode === undefined
+    ? undefined
+    : await coreTestEffects(server.registry, effectMode === 'execute')
 let dropWakeUps = false
 let dropped = 0
 // Gate the cross-process workspace wake-up SIGNALS (POD-7292): the local socket notice on
@@ -534,8 +540,28 @@ process.on('message', (command: CoreTestCommand) => {
       } satisfies CoreTestReply),
   )
 })
+process.on('message', (command: CoreTestCommand) => {
+  if (command.type !== 'effect') return
+  const run = async () => {
+    if (effects === undefined) throw new Error('test effect support was not enabled')
+    return await effects.run(command)
+  }
+  void run().then(
+    (value) =>
+      process.send?.({ type: 'effectDone', id: command.id, value } satisfies CoreTestReply),
+    (error: unknown) =>
+      process.send?.({
+        type: 'effectDone',
+        id: command.id,
+        error: error instanceof Error ? error.message : String(error),
+      } satisfies CoreTestReply),
+  )
+})
 process.once('SIGTERM', () => {
-  void server.close().then(
+  void (async () => {
+    await effects?.close()
+    await server.close()
+  })().then(
     () => process.exit(0),
     (error: unknown) => {
       console.error(error)

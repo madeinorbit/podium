@@ -1,4 +1,3 @@
-import { memberFacts } from '../../store/fixtures/test-support'
 /**
  * THE ISSUE COMMANDS THAT ACT ON MACHINES OR GIT, ON THE ONE WRITE PATH
  * (POD-6603, ADR 12 D2/D9).
@@ -22,6 +21,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { memberFacts } from '../../store/fixtures/test-support'
+import { settledEffects } from '../../test-support/effects'
 import type { RouteMeta } from '../../trpc'
 import {
   disposeOracles,
@@ -99,7 +100,7 @@ async function settled(o: Oracle, id: string) {
     const status = (await o.store.effects.get(id))?.status
     return status !== undefined && status !== 'pending' && status !== 'running'
   }, `effect ${id} to settle`)
-  await o.reg.modules.effects?.runner.idle()
+  await settledEffects(o.store, o.reg.modules.effects?.runner)
   return await o.store.effects.get(id)
 }
 
@@ -171,7 +172,7 @@ describe.each(Object.keys(CASES))('issues.%s on sync.submit', (name) => {
     const replay = appliedReply(await submit(o, env))
     expect(replay.replayed).toBe(true)
     expect(JSON.stringify(replay.result ?? null)).toBe(JSON.stringify(reply.result ?? null))
-    await o.reg.modules.effects?.runner.idle()
+    await settledEffects(o.store, o.reg.modules.effects?.runner)
     expect(run).toHaveBeenCalledTimes(1)
     expect((await o.store.effects.get(effectId))?.attempts).toBe(1)
     expect((await rowsOf(o, env.mutationId)).length).toBe(written)
@@ -190,24 +191,24 @@ describe.each(Object.keys(CASES))('issues.%s on sync.submit', (name) => {
     // Workspace tasks are shared; a grant is neither needed nor a second gate.
     const before = recordEnvelope(name, issue.id, mintDeviceId('eff_'), `m-${name}-0`)
     appliedReply(await asMember(before))
-    await o.reg.modules.effects?.runner.idle()
+    await settledEffects(o.store, o.reg.modules.effects?.runner)
     expect(run).toHaveBeenCalledTimes(1)
 
     await o.store.grants.upsert(grant(issue.id, user))
     const granted = recordEnvelope(name, issue.id, mintDeviceId('eff_'), `m-${name}-1`)
     appliedReply(await asMember(granted))
-    await o.reg.modules.effects?.runner.idle()
+    await settledEffects(o.store, o.reg.modules.effects?.runner)
     expect(run).toHaveBeenCalledTimes(2)
 
     await o.store.grants.remove('issue', issue.id, user, 'write')
     const replay = appliedReply(await asMember(granted))
     expect(replay.replayed).toBe(true)
-    await o.reg.modules.effects?.runner.idle()
+    await settledEffects(o.store, o.reg.modules.effects?.runner)
     expect(run).toHaveBeenCalledTimes(2)
 
     const fresh = recordEnvelope(name, issue.id, mintDeviceId('eff_'), `m-${name}-2`)
     appliedReply(await asMember(fresh))
-    await o.reg.modules.effects?.runner.idle()
+    await settledEffects(o.store, o.reg.modules.effects?.runner)
     expect(run).toHaveBeenCalledTimes(3)
 
     // Shared does not mean arbitrary: an absent task is refused before creation.

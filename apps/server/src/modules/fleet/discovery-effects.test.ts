@@ -13,6 +13,7 @@ import { asMachineId, mintDeviceId } from '@podium/model'
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EffectsRunner } from '../effects/runner'
+import { localRefreshOf } from '../local-refresh'
 import type { ScanReposResult } from '../machines/rpc'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { changeRows } from '../sync-write/outbox-test-support'
@@ -65,6 +66,7 @@ async function stoppedRunner(o: Oracle) {
       const runner = new EffectsRunner({
         writer: fixtureCommitWriter(),
         repo: o.store.effects,
+        localRefresh: localRefreshOf(o.store),
         registry: effects.executors,
         now: Date.now,
         every: () => () => undefined,

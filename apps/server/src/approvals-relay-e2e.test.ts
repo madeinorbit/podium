@@ -7,6 +7,7 @@ import { userCommandPrincipal } from './command-principal'
 import { SessionRegistry } from './relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { fixtureInventory } from './test-support/daemon-inventory'
+import { settledEffects } from './test-support/effects'
 import { attachHostDaemon } from './test-support/host-daemon'
 
 /**
@@ -100,7 +101,7 @@ describe('approval broker relay e2e (#410)', () => {
       'trpc',
     )
     expect(reply).toMatchObject({ outcome: 'applied' })
-    await registry.modules.effects?.runner.idle()
+    await settledEffects(registry.sessionStore, registry.modules.effects?.runner)
     return (await relay('get', { id })).result
   }
 

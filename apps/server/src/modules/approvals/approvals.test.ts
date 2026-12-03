@@ -22,6 +22,7 @@ import { randomUUID } from 'node:crypto'
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EffectsRunner } from '../effects/runner'
+import { localRefreshOf } from '../local-refresh'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { scopedMutationId } from '../sync-write/legacy-receipt'
 import { changeRows, envelope, submit } from '../sync-write/outbox-test-support'
@@ -278,6 +279,7 @@ describe('a server-catalog op', () => {
     const successor = new EffectsRunner({
       writer: fixtureCommitWriter(),
       repo: o.store.effects,
+      localRefresh: localRefreshOf(o.store),
       registry: effects.executors,
       now: () => Date.now(),
       every: () => () => undefined,
@@ -304,6 +306,7 @@ describe('a daemon op runs exactly once', () => {
     const successor = new EffectsRunner({
       writer: fixtureCommitWriter(),
       repo: o.store.effects,
+      localRefresh: localRefreshOf(o.store),
       registry: effects.executors,
       now: () => Date.now(),
       every: () => () => undefined,

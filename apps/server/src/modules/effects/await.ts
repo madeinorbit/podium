@@ -15,16 +15,22 @@
 
 import { type EffectStatus, isEffectFinished } from '@podium/model'
 import type { EffectRow, EffectsRepository } from '../../store/effects'
+import type { LocalRefreshFeed } from '../local-refresh'
+
+export interface EffectAwaitDeps {
+  readonly repo: Pick<EffectsRepository, 'get'>
+  readonly localRefresh: Pick<LocalRefreshFeed, 'on'>
+}
 
 const settled = (status: EffectStatus): boolean => isEffectFinished(status) || status === 'unknown'
 
 /** The record once it has settled, or as it stands when `timeoutMs` runs out. */
 export async function awaitEffectSettled(
-  repo: Pick<EffectsRepository, 'onCommitted' | 'get'>,
+  deps: EffectAwaitDeps,
   id: string,
   timeoutMs: number,
 ): Promise<EffectRow | undefined> {
-  return await awaitEffect(repo, id, (row) => settled(row.status), timeoutMs)
+  return await awaitEffect(deps, id, (row) => settled(row.status), timeoutMs)
 }
 
 /**
@@ -34,18 +40,21 @@ export async function awaitEffectSettled(
  * (POD-6358).
  */
 export async function awaitEffect(
-  repo: Pick<EffectsRepository, 'onCommitted' | 'get'>,
+  deps: EffectAwaitDeps,
   id: string,
   reached: (row: EffectRow) => boolean,
   timeoutMs: number,
 ): Promise<EffectRow | undefined> {
+  const { repo, localRefresh } = deps
   const done = (row: EffectRow) => reached(row) || settled(row.status)
   let resolveReached: (row: EffectRow) => void = () => undefined
   const reachedRow = new Promise<EffectRow>((resolve) => {
     resolveReached = resolve
   })
-  const unsubscribe = repo.onCommitted((rows) => {
-    for (const row of rows) if (row.id === id && done(row)) resolveReached(row)
+  const unsubscribe = localRefresh.on(['effect'], async (change) => {
+    if (!('all' in change) && !change.ids.includes(id)) return
+    const row = await repo.get(id)
+    if (row !== undefined && done(row)) resolveReached(row)
   })
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
