@@ -4,11 +4,12 @@
  *
  * The Authority's commit hands it every row it appended, inside the commit's transaction.
  * For each row it looks the record type up in the registry: no reaction, nothing (one map
- * lookup, no statement). Otherwise it applies each reaction's filter (source and operation,
- * from the capture detail), computes its key, and collects one job row per (reaction, key);
- * when two changes of the commit give one key, the larger log number wins. Then ONE statement
- * saves them all (`jobs.scheduleMany`), with the job table's upsert: the earlier due time wins,
- * and a row being run keeps the new reason pending. One job wake-up after the commit.
+ * lookup, no statement). Otherwise it applies each reaction's filter (source, operation and,
+ * for an update, the named columns that changed: from the capture detail), computes its key,
+ * and collects one job row per (reaction, key); when two changes of the commit give one key,
+ * the larger log number wins. Then ONE statement saves them all (`jobs.scheduleMany`), with
+ * the job table's upsert: the earlier due time wins, and a row being run keeps the new reason
+ * pending. One job wake-up after the commit.
  *
  * THE DEPTH BRAKE (design D11): inside a reaction's handler (`depth.ts`) the rows it saves
  * carry the handler's depth plus one. Past {@link REACTION_DEPTH_LIMIT} a row is still saved
@@ -40,7 +41,16 @@ export function reactionMatches(reaction: Reaction, change: ReactionChange): boo
   if (filter === undefined) return true
   // A source that cannot tell which of its sources changed: run (at least once).
   if (change.detail === undefined) return true
-  return change.detail.some((entry) => filter.get(entry.source)?.has(entry.op) === true)
+  return change.detail.some((entry) => {
+    const match = filter.get(entry.source)
+    if (match === undefined || !match.ops.has(entry.op)) return false
+    // An insert or a delete changes every column; an update whose changed columns the capture
+    // did not say may have changed any (POD-7844).
+    if (entry.op !== 'u' || match.updateColumns === undefined || entry.changed === undefined) {
+      return true
+    }
+    return entry.changed.some((column) => match.updateColumns?.has(column) === true)
+  })
 }
 
 /** `reaction`'s job key for `change`. */

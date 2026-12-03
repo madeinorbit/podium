@@ -19,7 +19,8 @@ function filterOf(reaction: Reaction): string {
         : `${trigger.kind}: ${trigger.sources
             .map(
               (source) =>
-                `${getTableName(source.table)} (${(source.ops ?? ['i', 'u', 'd']).join(',')})`,
+                `${getTableName(source.table)} (${(source.ops ?? ['i', 'u', 'd']).join(',')}` +
+                `${source.columns === undefined ? '' : `; u of ${source.columns.map((column) => column.name).join(', ')}`})`,
             )
             .join(', ')}`,
     )

@@ -11,6 +11,7 @@ export {
   type ReactionSourceFilter,
   type ReactionTrigger,
   reactions,
+  type SourceMatch,
 } from './define'
 export {
   currentReaction,

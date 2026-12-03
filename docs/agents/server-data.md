@@ -225,7 +225,13 @@ defineReaction({
 
 - `on` names a record type (a synced kind), or a list of them. Without `sources` every change of
   a record of the kind matches; with it, only changes of those source tables (`record-sources.ts`)
-  by those operations (`i`, `u`, `d`). Column filters wait for POD-7844 and are refused.
+  by those operations (`i`, `u`, `d`). A source entry may also name `columns`: an update then
+  matches only when one of them changed (an insert or a delete always counts). The registry adds
+  them to the capture's named columns (`sync/capture-columns.ts`), so the change capture writes
+  which of them changed into `sync_capture.changed`, from the comparisons it already makes: no
+  extra statement, and a source no reaction names columns on captures exactly as before. A column
+  the record does not read is refused at definition, since a change of it is never captured. No
+  old values, and no fields inside a JSON column: that column is one column.
 - A reaction is the job kind `reaction.<id>`, with its retry, parking, lanes and diagnostics.
   Its payload is `{ recordKind, recordId, seq, op, depth }`: the newest change that scheduled it.
 - **No caller names a reaction.** The Authority's commit hands every appended row to the
