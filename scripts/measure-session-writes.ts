@@ -137,11 +137,18 @@ const daemon = await startDaemon({
 })
 
 const { connectPgTest } = await import('../apps/server/src/test-support/pg-test-database')
+const { RECORD_SOURCES, sourceTableName } = await import('../apps/server/src/sync/record-sources')
+/** `kind/index` as the capture writes it, named `kind/table`. */
+const sourceName = (key: string): string => {
+  const [kind, index] = key.split('/')
+  const source = (RECORD_SOURCES as Record<string, readonly unknown[]>)[kind ?? '']?.[Number(index)]
+  return source === undefined ? key : `${kind}/${sourceTableName(source as never)}`
+}
 const sql = connectPgTest(database.url)
 await sql.unsafe('CREATE TABLE measure_capture (kind text PRIMARY KEY, n bigint NOT NULL)')
 await sql.unsafe(`CREATE FUNCTION measure_capture_count() RETURNS trigger LANGUAGE plpgsql AS $$
   BEGIN
-    INSERT INTO measure_capture (kind, n) VALUES (NEW.kind, 1)
+    INSERT INTO measure_capture (kind, n) VALUES (NEW.kind || '/' || NEW.source, 1)
       ON CONFLICT (kind) DO UPDATE SET n = measure_capture.n + 1;
     RETURN NEW;
   END $$`)
@@ -184,6 +191,7 @@ interface Snapshot {
   commits: number
   tables: Record<string, { ins: number; upd: number; del: number }>
   captureKinds: Record<string, number>
+  captureSources: Record<string, number>
   reports: Record<string, number>
 }
 async function snapshot(): Promise<Snapshot> {
@@ -206,7 +214,16 @@ async function snapshot(): Promise<Snapshot> {
     captureInserts: byName.sync_capture?.ins ?? 0,
     commits: Number(db?.commits ?? 0),
     tables: byName,
-    captureKinds: Object.fromEntries(kinds.map((k) => [k.kind, Number(k.n)])),
+    captureKinds: kinds.reduce<Record<string, number>>((byKind, k) => {
+      const kind = k.kind.split('/')[0] ?? k.kind
+      byKind[kind] = (byKind[kind] ?? 0) + Number(k.n)
+      return byKind
+    }, {}),
+    captureSources: kinds.reduce<Record<string, number>>((bySource, k) => {
+      const name = sourceName(k.kind)
+      bySource[name] = (bySource[name] ?? 0) + Number(k.n)
+      return bySource
+    }, {}),
     reports: Object.fromEntries(Object.entries(counters).map(([kind, c]) => [kind, c.received])),
   }
 }
@@ -233,6 +250,7 @@ const busiest = Object.entries(after.tables)
   .slice(0, 12)
   .map((t) => ({ ...t, ins: perMinute(t.ins), upd: perMinute(t.upd), del: perMinute(t.del) }))
 const captureKinds = delta(before.captureKinds, after.captureKinds)
+const captureSources = delta(before.captureSources, after.captureSources)
 const reports = delta(before.reports, after.reports)
 const sessionRows = await sql.unsafe<{ id: string; status: string; last_active_at: string | null }>(
   'SELECT id, status, last_active_at FROM sessions',
@@ -252,6 +270,9 @@ const result = {
     commits: perMinute(after.commits - before.commits),
     captureKinds: Object.fromEntries(
       Object.entries(captureKinds).map(([k, v]) => [k, perMinute(v)]),
+    ),
+    captureSources: Object.fromEntries(
+      Object.entries(captureSources).map(([k, v]) => [k, perMinute(v)]),
     ),
     reports: Object.fromEntries(Object.entries(reports).map(([k, v]) => [k, perMinute(v)])),
   },
