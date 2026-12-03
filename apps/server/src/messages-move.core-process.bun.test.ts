@@ -31,7 +31,10 @@ async function fixture(
   competing = false,
 ) {
   const cluster = await startCoreTestCluster(engine, {
-    roles: { 0: 'api,machine', 1: worker ? 'worker' : competing ? 'api,machine' : 'api' },
+    roles: {
+      0: 'api,machine,worker',
+      1: worker ? 'worker' : competing ? 'api,machine,worker' : 'api',
+    },
     wakeUpPollMs: 60_000,
     jobPollMs: 50,
   })

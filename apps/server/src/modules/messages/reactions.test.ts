@@ -56,7 +56,7 @@ async function world(watching = true) {
     name: 'Mail move machine',
     hostname: 'mail-move-test',
     tokenHash: 'mail-move-token',
-    ownerUserId: firstAdminMemberId(store),
+    ownerUserId: await firstAdminMemberId(store),
   })
   await seedMailMove(store, store.hostMachine.id)
   await store.attachChangeLog()
