@@ -276,7 +276,7 @@ import {
   SessionLifecycleController,
 } from './modules/sessions/lifecycle-controller'
 import type { SessionLiveKind, SessionLiveTopics } from './modules/sessions/live-topics'
-import { awaitParkEnded } from './modules/sessions/park-command'
+import { awaitParkEnded, openParkOf } from './modules/sessions/park-command'
 import { SessionReadToolkit } from './modules/sessions/read-toolkit'
 import { readSessionRefs } from './modules/sessions/refs'
 import {
@@ -3233,15 +3233,22 @@ export class SessionRegistry {
         // must be gone first or it keeps the old secret beside the new spawn. Only this port
         // waits for its park. Remove the wait when POD-7759 (the credential switch as a run
         // command, in the park's partition) lands.
+        // The park's id goes to the run after it (`afterPark`, POD-7680): the run leaves that park
+        // standing and the daemon runs it first, in the session's partition.
         hibernate: async (sessionId) =>
           await asSystemWrite(async () => {
             const parked = await sessionsSvc.hibernateSession({ sessionId })
             if (!parked.ok) return parked
-            return await awaitParkEnded(this.store, sessionId)
+            const parkId = await openParkOf(this.store, sessionId)
+            const ended = await awaitParkEnded(this.store, sessionId)
+            return ended.ok && parkId ? { ...ended, parkId } : ended
           }),
-        resurrect: async (sessionId) =>
+        resurrect: async (sessionId, afterPark) =>
           await asSystemWrite(async () => {
-            const revived = await issueSessionLifecycle.resurrectSession({ sessionId })
+            const revived = await issueSessionLifecycle.resurrectSession({
+              sessionId,
+              ...(afterPark ? { afterPark } : {}),
+            })
             return revived.ok ? { ok: true } : { ok: false, reason: revived.reason }
           }),
         runOpen: async (sessionId) =>

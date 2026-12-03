@@ -117,13 +117,30 @@ export async function ensurePark(store: SessionStore, target: ParkTarget): Promi
 /**
  * Cancel the session's park commands that have not ended, before a wake. One still waiting on
  * the server ends `cancelled` and is never sent; for one handed over the cancel is sent, and the
- * daemon stops it unless its end has begun.
+ * daemon stops it unless its end has begun. `except` is the park a restart's run follows
+ * (POD-7680 `afterPark`): it stays, and the run waits for it in the session's partition.
  */
 export async function cancelOpenParks(
   store: SessionStore,
   target: Omit<ParkTarget, 'durableLabel'>,
+  opts: { readonly except?: string } = {},
 ): Promise<void> {
-  for (const id of await openParks(store, target)) await cancelMachineCommand(store, id)
+  for (const id of await openParks(store, target)) {
+    if (id !== opts.except) await cancelMachineCommand(store, id)
+  }
+}
+
+/** The id of the session's newest park command that has not ended, if any. */
+export async function openParkOf(
+  store: SessionStore,
+  sessionId: SessionId,
+): Promise<string | undefined> {
+  return (
+    await store.machineCommands.openOfKindInPartition(
+      sessionPartition(sessionId),
+      SESSION_PARK_KIND,
+    )
+  )?.id
 }
 
 /** The sessions of a machine with a park command that has not ended: one read for the lot. */

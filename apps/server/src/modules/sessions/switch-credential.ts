@@ -141,8 +141,10 @@ export interface CredentialSwitchSessionPort {
   standing(sessionId: SessionId): Promise<SessionStanding>
   /** Store the credential on the session's record. */
   record(sessionId: SessionId, credentialId: CredentialId | null): Promise<void>
-  hibernate(sessionId: SessionId): Promise<{ ok: boolean; reason?: string }>
-  resurrect(sessionId: SessionId): Promise<{ ok: boolean; reason?: string }>
+  /** Park the session; `parkId` names the park command, which the run after it follows. */
+  hibernate(sessionId: SessionId): Promise<{ ok: boolean; reason?: string; parkId?: string }>
+  /** Ask for the session to run again; `afterPark` is the park it follows (POD-7680). */
+  resurrect(sessionId: SessionId, afterPark?: string): Promise<{ ok: boolean; reason?: string }>
   /** Whether a `session.run` command of the session is open (POD-7680): a revival is asked
    *  for, and its run decides what the session became. */
   runOpen(sessionId: SessionId): Promise<boolean>
@@ -312,9 +314,9 @@ export class CredentialSwitcher {
       )
       return { ok: true }
     }
-    if (!move) return await this.deps.sessions.resurrect(sessionId)
+    if (!move) return await this.deps.sessions.resurrect(sessionId, parked.parkId)
     this.moves.delete(sessionId)
-    this.settle(sessionId, await this.finishSwitch(sessionId, move))
+    this.settle(sessionId, await this.finishSwitch(sessionId, move, parked.parkId))
     return { ok: true }
   }
 
@@ -326,6 +328,7 @@ export class CredentialSwitcher {
   private async finishSwitch(
     sessionId: SessionId,
     pending: PendingSwitch,
+    afterPark?: string,
   ): Promise<SessionSwitchCredentialOutput> {
     const session = await this.deps.sessions.read(sessionId)
     if (!session) throw new TRPCError({ code: 'NOT_FOUND', message: 'unknown session' })
@@ -342,7 +345,7 @@ export class CredentialSwitcher {
         `its conversation could not be placed: ${placement.error}`,
       )
     }
-    const revived = await this.deps.sessions.resurrect(sessionId)
+    const revived = await this.deps.sessions.resurrect(sessionId, afterPark)
     if (!revived.ok) {
       return await this.handoff(sessionId, pending, revived.reason ?? 'it did not start again')
     }

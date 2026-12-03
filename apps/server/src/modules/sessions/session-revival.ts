@@ -439,6 +439,7 @@ export class SessionRevival {
       revision?: number
       onBehalfOf?: UserId
       whenNotParked?: 'nothing' | 'run'
+      afterPark?: string
     },
     _issues?: SessionIssueWorkflowPort,
   ): Promise<ResurrectionResult> {
@@ -453,6 +454,7 @@ export class SessionRevival {
         ...(input.forceUnknownModel ? { forceUnknownModel: true } : {}),
         ...(input.onBehalfOf ? { onBehalfOf: input.onBehalfOf } : {}),
         ...(input.whenNotParked ? { whenNotParked: input.whenNotParked } : {}),
+        ...(input.afterPark ? { afterPark: input.afterPark } : {}),
       })
     // A parked session is out of memory: restore it from its row for the request (POD-6160).
     if (!this.ports.withSession) return await request()

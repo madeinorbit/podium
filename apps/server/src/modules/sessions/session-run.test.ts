@@ -16,6 +16,7 @@ import {
 } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import { reportToServer } from '../../test-support/machine-reports'
+import { openParkCommands } from '../../test-support/park-commands'
 import {
   completeRun,
   nextRunCommand,
@@ -552,6 +553,37 @@ describe('a newer wish', () => {
     await nextRunCommand(o.daemon, id)
     await pause(20)
     expect(runCommandsSent(o.daemon, id)).toHaveLength(1)
+  })
+})
+
+describe('a restart: park, then run (POD-7756 afterPark)', () => {
+  it('leaves the park it follows standing, and the run comes after it in the session’s partition', async () => {
+    const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
+    const id = await parkedSession(o)
+    const [parkId, ...others] = await openParkCommands(o.store, id, o.machineId)
+    expect(parkId).toBeDefined()
+    expect(others).toEqual([])
+    const answer = await o.reg.modules.issueSessionLifecycle.resurrectSession({
+      sessionId: id,
+      afterPark: parkId,
+    })
+    expect(answer).toMatchObject({ ok: true, requested: true })
+    const park = await getMachineCommand(o.store, parkId!)
+    const run = await getMachineCommand(o.store, answer.commandId!)
+    // Not cancelled: the daemon ends the old process first, then runs the start.
+    expect(park?.state).toBe('waiting')
+    expect(run?.partition).toBe(park?.partition)
+    expect(run!.seq).toBeGreaterThan(park!.seq)
+  })
+
+  it('a wake that follows no park cancels a park still waiting', async () => {
+    const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
+    const id = await parkedSession(o)
+    const [parkId] = await openParkCommands(o.store, id, o.machineId)
+    const answer = await o.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId: id })
+    expect(answer).toMatchObject({ ok: true, requested: true })
+    expect((await getMachineCommand(o.store, parkId!))?.state).toBe('cancelled')
+    expect(await openParkCommands(o.store, id, o.machineId)).toEqual([])
   })
 })
 

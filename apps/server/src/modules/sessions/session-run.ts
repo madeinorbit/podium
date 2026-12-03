@@ -58,6 +58,7 @@ import type { MachinesService } from '../machines/service'
 import type { PreparedSessionInstructions } from './instructions'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { SessionLaunchConfig } from './launch-config'
+import { cancelOpenParks } from './park-command'
 import type { SessionRepository } from './repository'
 import { runCommandId, SESSION_RUN_KIND, sessionPartition } from './run-command'
 import type { Session } from './session'
@@ -105,6 +106,12 @@ export interface RunRequest {
    * controller, whose wish is only met by a live process).
    */
   readonly whenNotParked?: 'nothing' | 'run'
+  /**
+   * The park command this run follows (a restart: park, then run). A run cancels every park of
+   * its session that has not ended, except this one; the daemon runs the two in order in the
+   * session's partition, so the start comes after the old process ended.
+   */
+  readonly afterPark?: string
 }
 
 export interface SessionRunPorts {
@@ -282,6 +289,13 @@ export class SessionRun {
       const open = await store.machineCommands.openOfKindInPartition(
         sessionPartition(session.sessionId),
         SESSION_RUN_KIND,
+      )
+      // A WAKE CANCELS THE PARK (POD-7756), but not the one this run follows: a park still
+      // waiting on the server is never sent after the run is asked for.
+      await cancelOpenParks(
+        store,
+        { sessionId: session.sessionId, machineId: session.machineId },
+        input.afterPark ? { except: input.afterPark } : {},
       )
       if (open && open.id !== id) return { command: viewOfRow(open), created: false }
       return await createMachineCommand(store, {
