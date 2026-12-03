@@ -149,7 +149,7 @@ describe('ready to park', () => {
       checkpoint: checkpoint({
         fence: {
           turnEpoch: 1,
-          providerCursor: { segmentId: 'segment-1' },
+          providerCursor: { segmentId: 'segment-1', components: {} },
           verdict: 'done',
           transitionId: 't-1',
           closing: true,

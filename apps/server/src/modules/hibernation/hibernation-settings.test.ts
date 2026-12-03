@@ -70,7 +70,7 @@ async function world(extraCaps: readonly string[] = []) {
     return last?.type === 'machineSettingSet' ? (last.value as Record<string, unknown>) : undefined
   }
   const bound = async (
-    input: { agentKind?: string; issueId?: string; spawnedBy?: string } = {},
+    input: { agentKind?: 'claude-code' | 'shell'; issueId?: string; spawnedBy?: string } = {},
   ) => {
     const agentKind = input.agentKind ?? 'claude-code'
     const { sessionId } = await reg.modules.sessions.createSession({
