@@ -32,7 +32,7 @@ import { captureWrite } from '../sync/capture-pg'
 import { type ChangeLogCommit, inChangeLogTransaction } from './change-log-commit'
 import { runAtRoot } from './executor/context'
 import { dialectOf, dialectPrepared } from './executor/dialect-prepared'
-import { afterCommit, spanOpen } from './executor/executor'
+import { spanOpen } from './executor/executor'
 import { withOwnOperation } from './executor/operation-scope'
 import type {
   StoreDrizzle,
@@ -434,14 +434,6 @@ const insertEvent = prepared((db, t) =>
       // The new id by RETURNING, on both engines: Postgres has no last insert rowid.
       .returning({ id: t.podiumEvents.id }),
   ).prepare(),
-)
-
-const eventById = prepared((db, t) =>
-  db
-    .select()
-    .from(t.podiumEvents)
-    .where(inWorkspace(t.podiumEvents, eq(t.podiumEvents.id, param(t.podiumEvents.id, 'id'))))
-    .prepare(),
 )
 
 /**
