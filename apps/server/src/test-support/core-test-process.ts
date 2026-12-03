@@ -2,14 +2,7 @@
 import { setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { addSink, createConsoleSink } from '@podium/logger'
-import {
-  asCredentialId,
-  asMachineId,
-  asSessionId,
-  asUserId,
-  newCredentialId,
-  type SessionId,
-} from '@podium/model'
+import { asCredentialId, asMachineId, asSessionId, asUserId, type SessionId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { z } from 'zod'
 import { backgroundWorkerCommand } from '../background-worker'
@@ -28,6 +21,7 @@ import { currentReaction } from '../modules/reactions/depth'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { startServer } from '../server'
 import type { MessageRow } from '../store'
+import { newCredentialId } from '../store/credentials'
 import { syncChildCommand } from '../sync-child'
 import type {
   CoreMailMoveAttempt,

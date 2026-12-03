@@ -65,8 +65,8 @@ test.each(
   crash,
 }) => {
   const cluster = await startCoreTestCluster(engine, {
-    // The writer accepts the access change but runs no job and holds no machine link.
-    roles: { 0: 'api', 1: 'api,machine,worker' },
+    // Both may claim the job; the writer holds no machine link and must yield the stop.
+    roles: { 0: 'api,machine,worker', 1: 'api,machine,worker' },
     wakeUpPollMs: 200,
     jobPollMs: 200,
   })
@@ -141,7 +141,9 @@ test.each(
       const row = (await cluster.sessionRow(1, { op: 'read', sessionId })) as { status: string }
       return row.status === 'live' ? true : undefined
     })
-    expect((await cluster.jobDiagnostics(0)).runners).toEqual([])
+    expect((await cluster.jobDiagnostics(0)).runners.map((runner) => runner.lane)).toContain(
+      'machine-link',
+    )
 
     const started = Date.now()
     await cluster.changeMember(0, {

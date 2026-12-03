@@ -1,4 +1,4 @@
-import { asCredentialId, asSessionId, asUserId } from '@podium/model'
+import { asCredentialId, asMachineId, asSessionId, asUserId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
@@ -15,7 +15,7 @@ import { countStatements, expectConstantStatements } from '../../test-support/st
 import { CredentialHealth, NO_SESSIONS, type SessionStanding } from '../credentials/health'
 import { createJobKinds, type JobKinds } from '../jobs/kinds'
 import { MEMBER_ACCESS_FOLLOW_UP } from './access-follow-up'
-import { memberAccessFollowUp } from './access-follow-up-job'
+import { memberAccessFollowUp, memberAccessRetryMs } from './access-follow-up-job'
 
 const MEMBER = asUserId('member-follow-up')
 const SESSION = asSessionId('session-member-follow-up')
@@ -57,6 +57,7 @@ async function fixture() {
     0,
   )
   let standing: SessionStanding = 'between-turns'
+  let linked = true
   let stops = 0
   const flags = new Set<string>()
   const health = new CredentialHealth({
@@ -85,7 +86,10 @@ async function fixture() {
     },
     schedule: () => ({ cancel() {} }),
   })
-  const modules = { credentialHealth: health } as RegistryModules
+  const modules = {
+    credentialHealth: health,
+    machines: { onlineMachineIds: () => (linked ? [asMachineId('test-member-machine')] : []) },
+  } as RegistryModules
   // The job helpers build a runner without process modules. Supply this fixture's runtime
   // to the real handler, keeping the real claim, finish, scheduling and crash paths.
   const kinds = createJobKinds()
@@ -101,6 +105,9 @@ async function fixture() {
     flags,
     inTurn: () => {
       standing = 'in-turn'
+    },
+    unlink: () => {
+      linked = false
     },
     snapshot: async () => ({
       credential: await store.credentials.get(CREDENTIAL),
@@ -187,6 +194,36 @@ describe('member access follow-up transaction', () => {
 })
 
 describe('current state and recovery', () => {
+  it('removes credentials and finishes with no enrolled machine, even without a link', async () => {
+    const f = await fixture()
+    f.unlink()
+    for (const machine of await store.machines.listMachines())
+      await store.machines.revokeMachine(machine.id)
+    await memberFacts(store).removeMember(MEMBER, MEMBER)
+    expect((await runJobNow(store.database, f.kinds, target()))?.outcome).toBe('done')
+    expect(await store.credentials.latestSecret(CREDENTIAL)).toBeNull()
+    expect(await job()).toBeUndefined()
+  })
+
+  it('backs off an unlinked claimant and leaves the stop for a linked process', async () => {
+    const f = await fixture()
+    f.unlink()
+    await store.machines.upsertMachine({
+      id: 'test-member-machine',
+      name: 'Test machine',
+      hostname: 'example.test',
+      tokenHash: 'fake-token-hash',
+      ownerUserId: null,
+    })
+    await memberFacts(store).disable(MEMBER)
+    expect((await runJobNow(store.database, f.kinds, target()))?.outcome).toBe('again')
+    expect(f.stops()).toBe(0)
+    expect(await job()).toBeDefined()
+    expect(Array.from({ length: 10 }, (_, i) => memberAccessRetryMs(i + 1))).toEqual([
+      250, 500, 1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000,
+    ])
+  })
+
   it('disabling then enabling coalesces to one run, without stopping a session', async () => {
     const f = await fixture()
     await memberFacts(store).disable(MEMBER)
