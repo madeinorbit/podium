@@ -371,7 +371,6 @@ describe('coarse runtime events across a daemon disconnect', () => {
       // before it looks the session up.
       await registry.gateway.routeDaemonFrame(machineId, { type: 'agentExit', sessionId, code: 0 })
       await settled()
-      await registry.modules.sessions.flushActivity()
       registry.modules.sessions.residency.sweep()
       expect(registry.modules.sessions.sessions.has(sessionId)).toBe(false)
       const materialize = vi.spyOn(registry.modules.sessions.residency, 'acquire')

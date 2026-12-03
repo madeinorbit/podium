@@ -33,6 +33,30 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"sessionId\":\"sessionId\",\"active\":true,\"busy\":true,\"lastInputAt\":\"2026-01-02T03:04:05.000Z\",\"lastHumanInputAt\":\"2026-01-02T03:04:05.000Z\",\"lastOutputAt\":\"2026-01-02T03:04:05.000Z\"}"
+    },
+    {
+      "schema": "SessionLastActiveReport",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "at": "2026-01-02T03:04:05.000Z"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"at\":\"2026-01-02T03:04:05.000Z\"}"
+    },
+    {
+      "schema": "SessionLastActiveReport",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "at": "2026-01-02T03:04:05.000Z"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"at\":\"2026-01-02T03:04:05.000Z\"}"
     }
   ]
 }

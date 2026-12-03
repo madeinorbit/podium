@@ -32,6 +32,7 @@ import { MachineReportSender } from './machine-reports'
 import type { PortableStateControl } from './portable-state-fence'
 import { createQueueDrainOutbox } from './queue-drain-outbox'
 import { createRuntimeEventOutbox, prepareRuntimeEventDelivery } from './runtime-event-outbox'
+import { createSessionLastActive } from './session-last-active'
 import { createDaemonSettings } from './settings'
 
 export type { DurableBackend } from './control/context'
@@ -226,6 +227,11 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   const agentState = createAgentStateOwner({
     store: openAgentStateStore(reportStore.db, reportStore),
   })
+  // THE TIME OF EACH SESSION'S LAST RUNTIME EVENT (POD-7678), set where every runtime event
+  // leaves the daemon; the server stamps no time of its own on an event.
+  const lastActive = createSessionLastActive({
+    report: machineReportsOf(reportStore).kinds.sessionLastActive,
+  })
   const host = await createDaemonHostRuntime({
     options,
     instance,
@@ -234,6 +240,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     deliveryJournal: (sessionId) => runtimeEventOutbox.deliveryJournal(sessionId),
     send: (message) => {
       if (message.type === 'runtimeEvent') {
+        lastActive.sent(message)
         const outgoing = prepareRuntimeEventDelivery(runtimeEventOutbox, message)
         connection?.send(outgoing)
         return
@@ -260,6 +267,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     observationCheckpoints: openObservationCheckpointStore(reportStore.db, reportStore),
     sessionTitleReport: machineReportsOf(reportStore).kinds.sessionTitle,
     sessionActivityReport: machineReportsOf(reportStore).kinds.sessionActivity,
+    sessionLastActive: lastActive,
     heldSessionStore: openHeldSessionStore(reportStore.db, reportStore),
     deliveriesInFlight: () => reportStore.sessionsWithDeliveriesInFlight(),
     sessionRecords: openSessionRecordStore(reportStore.db),

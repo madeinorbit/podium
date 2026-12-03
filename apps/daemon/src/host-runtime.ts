@@ -248,6 +248,7 @@ import {
   sessionHomeSide,
 } from './session-harness-context'
 import { dropInstallsOfLostSessions, ledgerSessionInstalls } from './session-installs'
+import type { SessionLastActive } from './session-last-active'
 import { createSessionObservers } from './session-observers'
 import { launchFoldersFor, podiumGrantsFor } from './session-posture'
 import { storedSessionPosture, useSessionPostureRecords } from './session-posture-store'
@@ -443,6 +444,8 @@ export async function createDaemonHostRuntime(args: {
   sessionTitleReport?: SessionTitlesDeps['report']
   /** The `sessionActivity` report kind (POD-7679). Absent (tests): activity is not reported. */
   sessionActivityReport?: SessionActivityKeeperDeps['report']
+  /** The last-active values (POD-7678), set at `daemon.ts`'s send point; dropped here. */
+  sessionLastActive?: Pick<SessionLastActive, 'drop' | 'retain'>
   /** The sessions this daemon holds (POD-7684). */
   heldSessionStore?: HeldSessionStore
   /** The sessions with a delivery waiting or being typed (POD-7681), from `delivery_records`. */
@@ -497,6 +500,21 @@ export async function createDaemonHostRuntime(args: {
    */
   const activity = createSessionActivityKeeper({ report: args.sessionActivityReport })
   /**
+   * A SESSION THIS DAEMON NO LONGER HOLDS TAKES ITS REPORTED VALUES WITH IT: its activity
+   * (POD-7679) and its last-active time (POD-7678). A report of either that already waits is
+   * still sent. `retain` does the same for every session not held at start.
+   */
+  const sessionValues = {
+    drop(sessionId: SessionId): void {
+      activity.drop(sessionId)
+      args.sessionLastActive?.drop(sessionId)
+    },
+    retain(sessionIds: ReadonlySet<string>): void {
+      activity.retain(sessionIds)
+      args.sessionLastActive?.retain(sessionIds)
+    },
+  }
+  /**
    * Every outbound daemon frame, past both observation taps.
    *
    * THE SINK ITSELF LIVES IN `frame-sink.ts`, with its own test, because the taps
@@ -528,8 +546,8 @@ export async function createDaemonHostRuntime(args: {
     frameSink(message)
     if (message.type === 'agentExit') agentExited()
     if (message.type === 'bind') hibernation?.observe(message)
-    // The session's process is gone: its activity goes with it (POD-7679).
-    activityAfterSend(activity, message)
+    // The session's process is gone: its activity and last-active values go with it.
+    activityAfterSend(sessionValues, message)
   }
   const config = loadConfig()
   const launch = opts.launch ?? agentLaunchCommand
@@ -2129,12 +2147,12 @@ export async function createDaemonHostRuntime(args: {
       recover: (msg) => recoverHeldSession(ctx, msg),
       send,
       finishParked: async (sessionId) => await hibernation?.finishParked(sessionId),
-      // A session released by a stop, or parked or retired: its activity goes (POD-7679).
-      gone: (sessionId) => activity.drop(sessionId),
+      // A session released by a stop, or parked or retired: its values go (POD-7679, POD-7678).
+      gone: (sessionId) => sessionValues.drop(sessionId),
     })
     ctx.heldSessions = heldSessions
-    // The activity values of sessions this daemon no longer holds are not reported again.
-    activity.retain(new Set(heldSessions.rows().map((row) => row.sessionId)))
+    // The values of sessions this daemon no longer holds are not reported again.
+    sessionValues.retain(new Set(heldSessions.rows().map((row) => row.sessionId)))
     if (args.machineSettings) {
       const held = heldSessions
       hibernation = createHibernation({

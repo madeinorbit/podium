@@ -17,8 +17,16 @@
  * set only when the session turns active or quiet, busy or not busy, with no smallest gap (the two
  * windows bound the rate). The keeper seeds itself from them after a restart and removes a
  * session's value when the session is gone.
+ * `sessionLastActive` (POD-7678) keeps its current values in the generic table, one per session:
+ * the time of its last runtime event, whole seconds. A value that is not newer stores nothing; the
+ * smallest gap `SESSION_LAST_ACTIVE_MIN_GAP_MS` bounds what is sent.
  */
-import { gitRefTipKey, MACHINE_REPORT_KINDS, type MachineReportBody } from '@podium/protocol/daemon'
+import {
+  gitRefTipKey,
+  MACHINE_REPORT_KINDS,
+  type MachineReportBody,
+  SESSION_LAST_ACTIVE_MIN_GAP_MS,
+} from '@podium/protocol/daemon'
 import { connectionOf, type DaemonDatabase } from './connection'
 import {
   type MachineReportStore,
@@ -39,6 +47,7 @@ export interface DaemonReportKinds {
   readonly sessionTitle: ReportValue<MachineReportBody<'sessionTitle'>>
   readonly gitRefTip: ReportValue<MachineReportBody<'gitRefTip'>>
   readonly sessionActivity: ReportValue<MachineReportBody<'sessionActivity'>>
+  readonly sessionLastActive: ReportValue<MachineReportBody<'sessionLastActive'>>
 }
 
 /** A database's machine report store with this daemon's kinds declared on it. */
@@ -143,5 +152,11 @@ function declareDaemonReportKinds(
     gitRefTip: store.value(kinds.gitRefTip, { key: gitRefTipKey }),
     // The activity facts of a session (POD-7679): equal bodies store nothing.
     sessionActivity: store.value(kinds.sessionActivity, { key: (body) => body.sessionId }),
+    // The time of the session's last runtime event (POD-7678): only a newer time is a change.
+    sessionLastActive: store.value(kinds.sessionLastActive, {
+      key: (body) => body.sessionId,
+      minGapMs: SESSION_LAST_ACTIVE_MIN_GAP_MS,
+      equals: (stored, next) => Date.parse(next.at) <= Date.parse(stored.at),
+    }),
   }
 }

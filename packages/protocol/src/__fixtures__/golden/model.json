@@ -15362,13 +15362,12 @@
         "geometry": {
           "cols": 1,
           "rows": 1
-        },
-        "activityDirty": true
+        }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"controllerId\":\"controllerId\",\"clientCount\":1,\"epoch\":1,\"busy\":true,\"handoffTarget\":\"handoffTarget\",\"titleLocked\":true,\"agentColor\":\"agentColor\",\"observedModel\":\"observedModel\",\"observedEffort\":\"observedEffort\",\"observedMode\":\"observedMode\",\"launchPosture\":{\"requestedMode\":\"launchPosture.requestedMode\",\"unmet\":[{\"requirement\":\"workspace-trust\",\"reason\":\"launchPosture.unmet[0].reason\"}]},\"transcriptAvailable\":true,\"geometry\":{\"cols\":1,\"rows\":1},\"activityDirty\":true}"
+      "encoded": "{\"controllerId\":\"controllerId\",\"clientCount\":1,\"epoch\":1,\"busy\":true,\"handoffTarget\":\"handoffTarget\",\"titleLocked\":true,\"agentColor\":\"agentColor\",\"observedModel\":\"observedModel\",\"observedEffort\":\"observedEffort\",\"observedMode\":\"observedMode\",\"launchPosture\":{\"requestedMode\":\"launchPosture.requestedMode\",\"unmet\":[{\"requirement\":\"workspace-trust\",\"reason\":\"launchPosture.unmet[0].reason\"}]},\"transcriptAvailable\":true,\"geometry\":{\"cols\":1,\"rows\":1}}"
     },
     {
       "schema": "SessionMeta",

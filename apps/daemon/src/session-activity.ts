@@ -320,7 +320,10 @@ export function activityBeforeSend(keeper: SessionActivityKeeper, message: Daemo
 }
 
 /** After the frame sink: a session whose process is gone takes its activity with it. */
-export function activityAfterSend(keeper: SessionActivityKeeper, message: DaemonMessage): void {
+export function activityAfterSend(
+  keeper: Pick<SessionActivityKeeper, 'drop'>,
+  message: DaemonMessage,
+): void {
   if (
     message.type === 'agentExit' ||
     message.type === 'spawnError' ||

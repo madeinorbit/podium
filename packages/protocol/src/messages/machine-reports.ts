@@ -33,7 +33,12 @@ import {
   MachineCommandStartedReport,
 } from './machine-commands'
 import { SessionEndedReport } from './machine-sessions-held'
-import { SESSION_ACTIVITY_REPORT_MAX_BYTES, SessionActivityReport } from './session-activity'
+import {
+  SESSION_ACTIVITY_REPORT_MAX_BYTES,
+  SESSION_LAST_ACTIVE_REPORT_MAX_BYTES,
+  SessionActivityReport,
+  SessionLastActiveReport,
+} from './session-activity'
 import {
   SessionAgentStateReport,
   SessionObserverIdentityReport,
@@ -221,6 +226,16 @@ export const MACHINE_REPORT_KINDS = {
     form: 'value',
     body: SessionActivityReport,
     maxBytes: SESSION_ACTIVITY_REPORT_MAX_BYTES,
+  }),
+  /**
+   * The time of the session's last runtime event, whole seconds (POD-7678): at most one per
+   * `SESSION_LAST_ACTIVE_MIN_GAP_MS`, the last one always.
+   */
+  sessionLastActive: machineReportKind({
+    kind: 'sessionLastActive',
+    form: 'value',
+    body: SessionLastActiveReport,
+    maxBytes: SESSION_LAST_ACTIVE_REPORT_MAX_BYTES,
   }),
 } as const satisfies Record<string, MachineReportKindSpec>
 

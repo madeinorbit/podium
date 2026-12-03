@@ -15,6 +15,13 @@
  * server stores the last value and counts no input or output of its own.
  *
  * The two windows are shared constants, not settings.
+ *
+ * THE LAST-ACTIVE TIME (POD-7678; ADR 15 D6). The daemon also sets, per session, the time of the
+ * last runtime event it sent (all but `metadata` and `transcript-reset`), cut to whole seconds, as
+ * the value kind `sessionLastActive`. The kind's smallest gap is
+ * {@link SESSION_LAST_ACTIVE_MIN_GAP_MS}: the first activity after a quiet time reaches the server
+ * at once, continuous activity one value per gap, and the last value always goes. The server moves
+ * `sessions.last_active_at` forward from it and stamps no time of its own on a runtime event.
  */
 import { SessionIdField } from '@podium/model'
 import { z } from 'zod'
@@ -41,6 +48,22 @@ export const SessionActivityReport = z.object({
   lastOutputAt: ActivityTime,
 })
 export type SessionActivityReport = z.infer<typeof SessionActivityReport>
+
+/**
+ * The smallest gap between two `sessionLastActive` reports of one session: today's freshness of
+ * the synced last-active time (it was published at most once a minute before POD-7678).
+ */
+export const SESSION_LAST_ACTIVE_MIN_GAP_MS = 60_000
+/** The largest body of `sessionLastActive`, in bytes of its JSON text: a session id and a time. */
+export const SESSION_LAST_ACTIVE_REPORT_MAX_BYTES = 512
+
+/** The body of a `sessionLastActive` report: the time of the session's last runtime event. */
+export const SessionLastActiveReport = z.object({
+  sessionId: SessionIdField,
+  /** ISO 8601, whole seconds. */
+  at: z.string().datetime(),
+})
+export type SessionLastActiveReport = z.infer<typeof SessionLastActiveReport>
 
 /** Input of this origin is input a person is responsible for. */
 export const isHumanInputOrigin = (origin: string | undefined): boolean =>
