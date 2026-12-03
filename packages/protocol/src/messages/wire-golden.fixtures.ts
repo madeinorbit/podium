@@ -599,7 +599,7 @@ export const WIRE_FIXTURES: WireFixture[] = [
     schema: DaemonPtyOutputMetadata,
     value: { v: 1, type: 'ptyOutput', sessionId: 'sess-1', sourceFrames: 2 },
   },
-  ...(['reset', 'cut'] as const).map((reason) => ({
+  ...(['reset', 'cut', 'end'] as const).map((reason) => ({
     name: `daemonPtyOutput.picture.${reason}`,
     schema: DaemonPtyOutputMetadata,
     value: { v: 1, type: 'ptyPicture', sessionId: 'sess-1', reason, cols: 120, rows: 40 },
@@ -1045,6 +1045,28 @@ export const WIRE_FIXTURES: WireFixture[] = [
       head: 'cur-1',
       tail: 'cur-1',
       hasMore: false,
+    },
+  },
+  {
+    name: 'frame.sessionPriority',
+    schema: ControlMessage,
+    value: {
+      type: 'sessionPriority',
+      sessionId: 'sess-1',
+      priority: 1,
+      nativeView: true,
+      attached: true,
+    },
+  },
+  {
+    name: 'frame.sessionPriority.chatOnly',
+    schema: ControlMessage,
+    value: {
+      type: 'sessionPriority',
+      sessionId: 'sess-1',
+      priority: 1,
+      nativeView: false,
+      attached: false,
     },
   },
   {

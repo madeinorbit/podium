@@ -44,7 +44,10 @@ const DaemonPtyPictureMetadata = z
     v: z.literal(1),
     type: z.literal('ptyPicture'),
     sessionId: SessionIdField,
-    reason: z.enum(['reset', 'cut']),
+    /** `reset`: an answer to a request, or a resize. `cut`: bounds the tail.
+     *  `end`: the last screen of a program that ended while nobody watched it
+     *  (POD-7760), sent once, right before the end. */
+    reason: z.enum(['reset', 'cut', 'end']),
     cols: Geometry.shape.cols,
     rows: Geometry.shape.rows,
   })

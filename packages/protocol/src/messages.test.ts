@@ -1262,14 +1262,27 @@ describe('output-scheduling protocol', () => {
       sessionId: asSessionId('s1'),
       priority: 0,
       nativeView: true,
+      attached: true,
     }
     expect(parseControlMessage(encode(m))).toEqual(m)
+  })
+  it('refuses a sessionPriority without `attached` (POD-7760: no path for an older server)', () => {
+    expect(() =>
+      parseControlMessage(
+        encode({ type: 'sessionPriority', sessionId: asSessionId('s'), priority: 1 } as never),
+      ),
+    ).toThrow()
   })
   it('rejects out-of-range / non-int sessionPriority', () => {
     for (const p of [-1, 4, 1.5]) {
       expect(() =>
         parseControlMessage(
-          encode({ type: 'sessionPriority', sessionId: asSessionId('s'), priority: p } as never),
+          encode({
+            type: 'sessionPriority',
+            sessionId: asSessionId('s'),
+            priority: p,
+            attached: true,
+          } as never),
         ),
       ).toThrow()
     }

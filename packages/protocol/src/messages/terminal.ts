@@ -343,13 +343,15 @@ export const AttachedMessage = z.object({
   // full replay, so the client clears first. Optional for back-compat (an older
   // server omits it; the client treats that as a full replay and clears).
   resumed: z.boolean().optional(),
-  // Has this PTY ever produced output since it was spawned? Counted durably
-  // (`output_count`), so it survives a server restart that emptied the replay
-  // window — which is what separates "attached, but the child has printed
-  // NOTHING yet" (a CLI still booting, e.g. one that self-updates on launch)
-  // from "old session whose buffer we simply don't have" [POD-385]. Optional
-  // for back-compat: an older server omits it and the client assumes output
-  // has been seen, i.e. shows no waiting affordance.
+  // Has this PTY ever produced output since it was spawned? Read from the
+  // daemon's activity report (its last output time, POD-7679), which is durable
+  // and keeps coming while nobody watches: the server keeps no output of its
+  // own beyond the picture cache of a watched session (POD-7760). It is what
+  // separates "attached, but the child has printed NOTHING yet" (a CLI still
+  // booting, e.g. one that self-updates on launch) from "a session that printed
+  // before this viewer came" [POD-385]. Optional for back-compat: an older
+  // server omits it and the client assumes output has been seen, i.e. shows no
+  // waiting affordance.
   outputSeen: z.boolean().optional(),
 })
 export const TerminalOutcomeMessage = z.object({
@@ -682,6 +684,14 @@ export const SessionPriorityMessage = z.object({
   sessionId: SessionIdField,
   priority: z.number().int().min(0).max(3),
   nativeView: z.boolean().optional(),
+  /**
+   * WATCHED (POD-7760): at least one device connection is attached to this
+   * session's terminal. The one input that starts and stops the session's
+   * terminal output on the link: the daemon sends none while it is false, and
+   * a session it was never told about is not watched. A device that shows only
+   * the chat view does not watch the terminal (it gives tier 1 and `false`).
+   */
+  attached: z.boolean(),
 })
 /**
  * THE ATTACH-TUI WARM WINDOW (POD-4524) — the ONE literal both sides read.
