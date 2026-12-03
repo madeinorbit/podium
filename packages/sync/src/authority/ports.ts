@@ -109,6 +109,55 @@ export interface ProvenancePort {
 }
 
 /**
+ * ONE CAPTURED CHANGE OF A RECORD'S SOURCE (POD-7842): the index of the source
+ * in the kind's declaration and the operation on its row.
+ */
+export interface CaptureDetailEntry {
+  readonly source: number
+  readonly op: 'i' | 'u' | 'd'
+}
+
+/** Per kind, per record id: the (source, operation) pairs the drain saw, each once. */
+export type CaptureDetail = ReadonlyMap<
+  MetadataEntityKind,
+  ReadonlyMap<string, readonly CaptureDetailEntry[]>
+>
+
+/** A drain that answers the capture detail beside the ids (POD-7842). */
+export interface DrainedCapture {
+  readonly ids: RecordIdsByKind
+  readonly detail: CaptureDetail
+}
+
+/** One appended row, as the reactions port is handed it (POD-7842). */
+export interface AppendedRecordRow {
+  readonly entity: MetadataEntityKind
+  readonly entityId: string
+  readonly op: 'upsert' | 'remove'
+  readonly seq: number
+  /** The capture detail of the record, when its kind asked for it and the drain could tell. */
+  readonly detail?: readonly CaptureDetailEntry[]
+}
+
+/**
+ * REACTIONS IN THE WRITE PATH (POD-7842, POD-7833 design D3). Server code that
+ * must react to a saved change declares it once per record type; the commit
+ * hands every row it appended to this port, inside its transaction, after the
+ * append and before the broadcast, so the follow-up is saved with the change
+ * or rolls back with it. No caller names a reaction.
+ */
+export interface ReactionsPort {
+  /**
+   * The kinds whose rows need the capture detail (a reaction filters them by
+   * source). Asked once per commit, before the drain; an empty set costs the
+   * drain nothing.
+   */
+  detailKinds(): ReadonlySet<MetadataEntityKind>
+  /** Save the follow-ups of these rows in the open transaction. */
+  schedule(rows: readonly AppendedRecordRow[]): Promise<void>
+}
+
+/**
  * RECORDS AS THE DATABASE HOLDS THEM NOW, AND WHICH ONES A WRITE CHANGED
  * (POD-6253 design §3, POD-6920).
  *
@@ -129,8 +178,16 @@ export interface RecordSourcePort {
    * the records those changes can have changed, by kind, each id once, in the
    * order first captured. An id may name a record the write removed or never
    * had: the caller builds it to find out.
+   *
+   * With `detailFor` (POD-7842), a source that can tell also answers, for
+   * each record of those kinds, which of the kind's sources changed and by
+   * which operation ({@link DrainedCapture}). A source that cannot answers the
+   * ids alone, and the record then has no detail.
    */
-  drainCapture(after?: number): Promise<RecordIdsByKind>
+  drainCapture(
+    after?: number,
+    detailFor?: ReadonlySet<MetadataEntityKind>,
+  ): Promise<RecordIdsByKind | DrainedCapture>
   /**
    * Where a commit starts in the capture, taken before its span opens: 0 when
    * no transaction is open (the capture is empty), else the newest captured

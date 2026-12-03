@@ -12,6 +12,7 @@ import type {
   BaselineFoldPort,
   PostCommitFollowUpPort,
   ProvenancePort,
+  ReactionsPort,
   RecordSourcePort,
 } from './authority/ports'
 import {
@@ -124,6 +125,9 @@ export interface LedgerDeps {
    *  passed straight to the Authority: see `AuthorityDeps.records` (POD-6920).
    */
   records: RecordSourcePort
+  /** POD-7842 — the follow-ups saved with a change, passed straight to the
+   *  Authority: see `AuthorityDeps.reactions`. Unset schedules nothing. */
+  reactions?: ReactionsPort
 }
 
 export interface LedgerBootOptions {
@@ -225,6 +229,7 @@ export class Ledger {
       ...(deps.postCommit === undefined ? {} : { postCommit: deps.postCommit }),
       ...(deps.provenance === undefined ? {} : { provenance: deps.provenance }),
       records: deps.records,
+      ...(deps.reactions === undefined ? {} : { reactions: deps.reactions }),
       // THE DEVICE-GRADE HALF, DECLARED RATHER THAN DEFAULTED (POD-1077).
       //
       // POD-1075 landed real `UserAccount`s, per-user `client_sessions` and grant

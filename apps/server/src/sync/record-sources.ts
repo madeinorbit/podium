@@ -1065,6 +1065,32 @@ export async function touchedRecords(
   kinds?: ReadonlySet<MetadataEntityKind>,
   sources: RecordSources = RECORD_SOURCES,
 ): Promise<Map<MetadataEntityKind, string[]>> {
+  return (await touchedRecordsWithDetail(rows, reads, undefined, kinds, sources)).ids
+}
+
+/** One record's capture detail: which of its kind's sources changed, by which operation. */
+export interface RecordCaptureDetail {
+  readonly source: number
+  readonly op: SourceChange['op']
+}
+
+/**
+ * {@link touchedRecords}, and for the kinds in `detailFor` the capture detail of each record
+ * (POD-7842): the (source, operation) pairs that reached it, each once. A (kind, source) group
+ * whose rows share one operation is mapped once, as without detail; one with mixed operations
+ * is mapped once per operation, so each id knows which operation reached it. A kind outside
+ * `detailFor` is mapped exactly as {@link touchedRecords} maps it.
+ */
+export async function touchedRecordsWithDetail(
+  rows: readonly CapturedRow[],
+  reads: RecordReads,
+  detailFor: ReadonlySet<MetadataEntityKind> | undefined,
+  kinds?: ReadonlySet<MetadataEntityKind>,
+  sources: RecordSources = RECORD_SOURCES,
+): Promise<{
+  ids: Map<MetadataEntityKind, string[]>
+  detail: Map<MetadataEntityKind, Map<string, RecordCaptureDetail[]>>
+}> {
   const groups = new Map<
     string,
     { kind: MetadataEntityKind; source: number; changes: SourceChange[] }
@@ -1082,12 +1108,8 @@ export async function touchedRecords(
   }
   const out = new Map<MetadataEntityKind, string[]>()
   const seen = new Map<MetadataEntityKind, Set<string>>()
-  for (const { kind, source, changes } of groups.values()) {
-    const declared = sources[kind]?.[source]
-    if (declared === undefined) {
-      throw new Error(`sync capture: no source ${source} declared for kind ${kind}`)
-    }
-    const ids = await declared.ids(changes, reads)
+  const detail = new Map<MetadataEntityKind, Map<string, RecordCaptureDetail[]>>()
+  const add = (kind: MetadataEntityKind, ids: Iterable<string>) => {
     let list = out.get(kind)
     let have = seen.get(kind)
     if (list === undefined || have === undefined) {
@@ -1102,6 +1124,42 @@ export async function touchedRecords(
       list.push(id)
     }
   }
+  const note = (kind: MetadataEntityKind, ids: Iterable<string>, entry: RecordCaptureDetail) => {
+    let byId = detail.get(kind)
+    if (byId === undefined) {
+      byId = new Map()
+      detail.set(kind, byId)
+    }
+    for (const id of ids) {
+      const entries = byId.get(id)
+      if (entries === undefined) byId.set(id, [entry])
+      else if (!entries.some((e) => e.source === entry.source && e.op === entry.op)) {
+        entries.push(entry)
+      }
+    }
+  }
+  for (const { kind, source, changes } of groups.values()) {
+    const declared = sources[kind]?.[source]
+    if (declared === undefined) {
+      throw new Error(`sync capture: no source ${source} declared for kind ${kind}`)
+    }
+    if (detailFor === undefined || !detailFor.has(kind)) {
+      add(kind, await declared.ids(changes, reads))
+      continue
+    }
+    // One mapping per operation present: one in the common case.
+    const byOp = new Map<SourceChange['op'], SourceChange[]>()
+    for (const change of changes) {
+      const list = byOp.get(change.op)
+      if (list === undefined) byOp.set(change.op, [change])
+      else list.push(change)
+    }
+    for (const [op, opChanges] of byOp) {
+      const ids = [...(await declared.ids(opChanges, reads))]
+      add(kind, ids)
+      note(kind, ids, { source, op })
+    }
+  }
   // Kinds in their declaration order, ids in the order captured: one commit's
   // rows come out in the same order however its triggers fired.
   const ordered = new Map<MetadataEntityKind, string[]>()
@@ -1109,7 +1167,7 @@ export async function touchedRecords(
     const list = out.get(kind)
     if (list !== undefined && list.length > 0) ordered.set(kind, list)
   }
-  return ordered
+  return { ids: ordered, detail }
 }
 
 /**

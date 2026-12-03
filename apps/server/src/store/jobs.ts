@@ -6,7 +6,8 @@
  *
  * ONE ROW PER (workspace, kind, key). Its life:
  *
- * - SCHEDULE (`schedule`), usually inside the transaction that creates the reason: insert, or
+ * - SCHEDULE (`schedule`, or `scheduleMany` for a list in one statement), usually inside the
+ *   transaction that creates the reason: insert, or
  *   update the row that exists. The earlier due time wins and the payload is replaced. A parked
  *   row comes back with fresh attempts. While the row is held, the new due time goes to
  *   `pending_due_at` instead: the run in progress may not have seen this reason.
@@ -193,6 +194,65 @@ const scheduleJob = preparedGlobal((db, t) => {
       },
     })
     .returning({ dueAt: j(t).dueAt, pendingDueAt: j(t).pendingDueAt })
+    .prepare()
+})
+
+/**
+ * SCHEDULE MANY (POD-7842): {@link scheduleJob}'s upsert for a list of rows in ONE statement,
+ * whatever its length. The rows travel as ONE bound JSON array, so the statement has one shape:
+ * read with `json_each` on SQLite and `json_to_recordset` on Postgres. The rows of one call
+ * must be distinct by (workspace, kind, key): Postgres refuses an upsert that reaches one row
+ * twice. SQLite needs the `WHERE true` to read `ON CONFLICT` as the upsert's, not a join's.
+ */
+const scheduleJobs = preparedGlobal((db, t) => {
+  const now = dbNow(db)
+  const pg = dialectOf(db) === 'pg'
+  const field = (name: string) =>
+    pg ? sql`r.${sql.raw(name)}` : sql`json_extract(r.value, ${`$.${name}`})`
+  const rows = pg
+    ? sql`json_to_recordset(CAST(${P('rows')} AS json)) AS r(w text, k text, key text, lane text, due bigint, delay bigint, payload text)`
+    : sql`json_each(${P('rows')}) AS r`
+  const selected = db
+    .select({
+      workspaceId: sql`${field('w')}`.as('workspace_id'),
+      kind: sql`${field('k')}`.as('kind'),
+      jobKey: sql`${field('key')}`.as('job_key'),
+      lane: sql`${field('lane')}`.as('lane'),
+      dueAt: sql`COALESCE(${field('due')}, ${now} + COALESCE(${field('delay')}, 0))`.as('due_at'),
+      revision: sql`1`.as('revision'),
+      attempt: sql`0`.as('attempt'),
+      // The payload travels as its JSON text; the Postgres column is `json`.
+      payloadJson: (pg ? sql`CAST(${field('payload')} AS json)` : sql`${field('payload')}`).as(
+        'payload_json',
+      ),
+      createdAt: sql`${now}`.as('created_at'),
+      updatedAt: sql`${now}`.as('updated_at'),
+    })
+    .from(rows)
+    .where(sql`true`)
+  return db
+    .insert(j(t))
+    .select(selected as never)
+    .onConflictDoUpdate({
+      target: [j(t).workspaceId, j(t).kind, j(t).jobKey],
+      set: {
+        lane: sql`excluded.lane`,
+        dueAt: sql`CASE
+          WHEN ${j(t).holder} IS NOT NULL THEN ${j(t).dueAt}
+          WHEN ${j(t).dueAt} IS NULL THEN excluded.due_at
+          ELSE ${least(db, j(t).dueAt, sql`excluded.due_at`)} END`,
+        pendingDueAt: sql`CASE
+          WHEN ${j(t).holder} IS NULL THEN ${j(t).pendingDueAt}
+          WHEN ${j(t).pendingDueAt} IS NULL THEN excluded.due_at
+          ELSE ${least(db, j(t).pendingDueAt, sql`excluded.due_at`)} END`,
+        attempt: sql`CASE WHEN ${j(t).parkedAt} IS NOT NULL THEN 0 ELSE ${j(t).attempt} END`,
+        lastError: sql`CASE WHEN ${j(t).parkedAt} IS NOT NULL THEN NULL ELSE ${j(t).lastError} END`,
+        parkedAt: sql`NULL`,
+        revision: sql`${j(t).revision} + 1`,
+        payloadJson: sql`excluded.payload_json`,
+        updatedAt: sql`excluded.updated_at`,
+      },
+    })
     .prepare()
 })
 
@@ -452,6 +512,36 @@ export class JobsRepository {
       payload: row.payloadJson,
     })
     return { dueAt: out?.dueAt ?? null }
+  }
+
+  /**
+   * {@link schedule} for many rows in ONE statement (POD-7842), with the same upsert rules; in
+   * the caller's transaction when one is open. The rows must be distinct by (workspace, kind,
+   * key). Nothing to schedule runs nothing.
+   */
+  async scheduleMany(rows: readonly ScheduleJobRow[]): Promise<void> {
+    if (rows.length === 0) return
+    const seen = new Set<string>()
+    for (const row of rows) {
+      const id = `${row.workspace}\u0000${row.kind}\u0000${row.key}`
+      if (seen.has(id)) {
+        throw new Error(`jobs.scheduleMany: job ${row.kind} '${row.key}' is listed twice`)
+      }
+      seen.add(id)
+    }
+    await scheduleJobs(this.db).run({
+      rows: JSON.stringify(
+        rows.map((row) => ({
+          w: row.workspace,
+          k: row.kind,
+          key: row.key,
+          lane: row.lane,
+          due: row.dueAt ?? null,
+          delay: row.delayMs ?? 0,
+          payload: row.payloadJson,
+        })),
+      ),
+    })
   }
 
   /** The next due rows of `lane`, in due order: one statement. */

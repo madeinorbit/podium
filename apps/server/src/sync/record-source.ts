@@ -23,7 +23,12 @@ import { inChangeLogCommit } from '../store/commit-open'
 import { currentStoreContext } from '../store/executor/context'
 import { spanOpen } from '../store/executor/executor'
 import { type RecordReads, serverRecordBuilders } from './record-builders'
-import { capturedWorkspace, type RecordSources, touchedRecords } from './record-sources'
+import {
+  capturedWorkspace,
+  type RecordSources,
+  touchedRecords,
+  touchedRecordsWithDetail,
+} from './record-sources'
 
 /**
  * A captured row of another workspace reached a drain: a write of one
@@ -92,10 +97,14 @@ export function databaseRecords(
   const only = kinds === undefined ? undefined : new Set<MetadataEntityKind>(kinds)
   if (only) for (const kind of only) registry.get(kind)
   return {
-    drainCapture: async (after) => {
+    drainCapture: async (after, detailFor) => {
       const rows = await reads.store.sync.drainCapture(after)
       assertCapturedInWorkspace(rows, drainWorkspace(reads))
-      return await touchedRecords(rows, reads, only)
+      if (detailFor === undefined || detailFor.size === 0) {
+        return await touchedRecords(rows, reads, only)
+      }
+      // POD-7842: which source and operation reached each record of a kind a reaction filters.
+      return await touchedRecordsWithDetail(rows, reads, detailFor, only)
     },
     // Outside a transaction the capture is empty: no statement.
     captureMark: async () => (spanOpen() ? await reads.store.sync.captureMark() : 0),

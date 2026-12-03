@@ -109,11 +109,13 @@ import type {
   AuthorityCommit,
   AuthorityCommitOutcome,
   AuthorityPort,
+  CaptureDetail,
   ChangeSubscriber,
   CommittedListener,
   CommittedPage,
   PostCommitFollowUpPort,
   ProvenancePort,
+  ReactionsPort,
   RecordSourcePort,
   TransactPort,
 } from './ports'
@@ -205,6 +207,12 @@ export interface AuthorityDeps {
    * access checks. Required: a log cannot answer current-state reads.
    */
   records: RecordSourcePort
+  /**
+   * POD-7842 — the follow-ups saved with a change: every appended row is
+   * handed to it inside the commit's transaction, after the append. Absent,
+   * nothing is scheduled (the client adapters and most tests).
+   */
+  reactions?: ReactionsPort
 }
 
 /**
@@ -341,8 +349,12 @@ export class Authority implements AuthorityPort {
       // each is built as it is now, in this span, so nothing else can write
       // between the build and the append.
       const result = await op.write()
-      const rows = await this.stageTouched(await this.deps.records.drainCapture(mark), ambient)
+      const { ids, detail } = await this.drain(mark)
+      const rows = await this.stageTouched(ids, ambient)
       const seqs = rows.length > 0 ? await this.append(rows, eventTime) : []
+      // REACTIONS (POD-7842): the follow-ups of the appended rows, in this
+      // span, so they commit or roll back with the change.
+      if (rows.length > 0) await this.scheduleReactions(rows, seqs, detail)
       const changes = await this.finalize(rows, seqs)
       return { outcome: 'committed', result, changes } as const
     }
@@ -853,6 +865,49 @@ export class Authority implements AuthorityPort {
       spec,
       payload: payloads[i] as string | null,
     }))
+  }
+
+  /**
+   * Drain the capture since `mark`, asking for the capture detail of the kinds
+   * a reaction filters by source (POD-7842). A source that answers ids alone
+   * gives no detail.
+   */
+  private async drain(
+    mark: number,
+  ): Promise<{ ids: RecordIdsByKind; detail: CaptureDetail | undefined }> {
+    const detailFor = this.deps.reactions?.detailKinds()
+    const drained =
+      detailFor !== undefined && detailFor.size > 0
+        ? await this.deps.records.drainCapture(mark, detailFor)
+        : await this.deps.records.drainCapture(mark)
+    return drained instanceof Map
+      ? { ids: drained as RecordIdsByKind, detail: undefined }
+      : {
+          ids: (drained as { ids: RecordIdsByKind }).ids,
+          detail: (drained as { detail: CaptureDetail }).detail,
+        }
+  }
+
+  /** Hand the appended rows to the reactions port, with each record's capture detail. */
+  private async scheduleReactions(
+    rows: readonly StagedRow[],
+    seqs: readonly number[],
+    detail: CaptureDetail | undefined,
+  ): Promise<void> {
+    const port = this.deps.reactions
+    if (port === undefined) return
+    await port.schedule(
+      rows.map((row, i) => {
+        const entries = detail?.get(row.spec.entity)?.get(row.spec.entityId)
+        return {
+          entity: row.spec.entity,
+          entityId: row.spec.entityId,
+          op: row.spec.op,
+          seq: seqs[i] as number,
+          ...(entries === undefined ? {} : { detail: entries }),
+        }
+      }),
+    )
   }
 
   /** The ambient command's provenance, with undefined fields dropped. */
