@@ -22,11 +22,15 @@ export interface CommandRunContext {
   readonly repeated: boolean
 }
 
-/** How `run` ends: done with a result, failed with a reason, or stopped. */
+/**
+ * How `run` ends: done with a result, failed with a reason, stopped, or skipped because the
+ * machine's own facts say not now (as a false `runIf` does).
+ */
 export type CommandRunOutcome =
   | { readonly state: 'succeeded'; readonly result?: unknown }
   | { readonly state: 'failed'; readonly reason: string; readonly result?: unknown }
   | { readonly state: 'cancelled'; readonly reason?: string }
+  | { readonly state: 'skipped'; readonly reason: string }
 
 /** What a `check` after a crash found: an outcome, or that it cannot tell. */
 export type CommandCheckOutcome =

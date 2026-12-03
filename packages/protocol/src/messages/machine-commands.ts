@@ -36,14 +36,16 @@ export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
 /**
  * Every kind of machine command, a fixed list; new kinds are appended. `test.probe` is the one
  * kind the tests register on both sides; `session.interrupt` stops an agent's turn (POD-7675);
- * `session.park` ends a session's process for a park the server stored (POD-7756).
- * `session.run` makes a parked session run again (POD-7680, `session-run.ts`).
+ * `session.park` ends a session's process for a park the server stored (POD-7756);
+ * `session.run` makes a parked session run again (POD-7680, `session-run.ts`);
+ * `worktree.free` removes a closed issue's working copy and keeps its branch (POD-7674).
  */
 export const MACHINE_COMMAND_KINDS = [
   'test.probe',
   'session.interrupt',
   'session.park',
   'session.run',
+  'worktree.free',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
@@ -100,6 +102,57 @@ export const SessionParkCommandResult = z.object({
   wasRunning: z.boolean(),
 })
 export type SessionParkCommandResult = z.infer<typeof SessionParkCommandResult>
+
+/** The most sessions a `worktree.free` body names. */
+export const WORKTREE_FREE_SESSIONS_MAX = 500
+
+/**
+ * THE BODY OF A `worktree.free` COMMAND (POD-7674; ADR 15 D2, D4, D5): remove the working copy at
+ * `worktreePath`, a linked worktree of the repository at `repoPath`, and keep its branch. The
+ * server stores one when a closed issue's worktree has no session left in it; the daemon makes
+ * every check itself and never forces. `branch` is the branch the issue records, if any. The
+ * partition is the worktree path. The command waits for an offline machine: it has no latest
+ * start.
+ */
+export const WorktreeFreeCommandBody = z.object({
+  issueId: z.string().min(1).max(512),
+  repoPath: z.string().min(1).max(4096),
+  worktreePath: z.string().min(1).max(4096),
+  branch: z.string().min(1).max(1024).optional(),
+  /**
+   * The sessions whose folder is in the worktree, by the server's rows, whatever their status.
+   * While one of them has a `session.run` that has not ended on the machine, the free ends
+   * `skipped`: a session being started there keeps its folder.
+   */
+  sessionIds: z.array(z.string().min(1).max(512)).max(WORKTREE_FREE_SESSIONS_MAX),
+})
+export type WorktreeFreeCommandBody = z.infer<typeof WorktreeFreeCommandBody>
+
+/**
+ * How a `worktree.free` command ended, as the daemon judged it on the machine:
+ * - `freed`: the working copy was removed; `branch` is the branch it had, or `head` its detached
+ *   HEAD, already held by another ref (`succeeded`);
+ * - `gone`: the folder was not there (`succeeded`);
+ * - `in-use`: a session this daemon holds runs in it; nothing was touched (`succeeded`);
+ * - `kept-dirty`: it has unsaved changes, listed in `changes` (cut to fit); nothing was touched
+ *   (`succeeded`);
+ * - `refused`: git's primary working tree, not a linked worktree of the repository, unreadable,
+ *   or a detached HEAD whose commits no other ref holds; `reason` says which (`succeeded`).
+ * Every one of these is the command doing its whole job; a `failed` command is one that could
+ * not run its checks at all. A command `skipped` touched nothing: a `session.run` of a session in
+ * the worktree had not ended on the machine.
+ */
+export const WORKTREE_FREE_RESULTS = ['freed', 'gone', 'in-use', 'kept-dirty', 'refused'] as const
+export type WorktreeFreeResultKind = (typeof WORKTREE_FREE_RESULTS)[number]
+
+export const WorktreeFreeCommandResult = z.object({
+  outcome: z.enum(WORKTREE_FREE_RESULTS),
+  branch: z.string().max(1024).optional(),
+  head: z.string().max(128).optional(),
+  changes: z.array(z.string().max(4096)).max(200).optional(),
+  reason: z.string().max(4096).optional(),
+})
+export type WorktreeFreeCommandResult = z.infer<typeof WorktreeFreeCommandResult>
 
 /** The largest body and the largest result, in bytes of their JSON text. */
 export const MACHINE_COMMAND_JSON_MAX_BYTES = 64 * 1024

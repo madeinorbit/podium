@@ -287,6 +287,61 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"wasRunning\":true}"
+    },
+    {
+      "schema": "WorktreeFreeCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "issueId": "issueId",
+        "repoPath": "repoPath",
+        "worktreePath": "worktreePath",
+        "sessionIds": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"repoPath\":\"repoPath\",\"worktreePath\":\"worktreePath\",\"sessionIds\":[]}"
+    },
+    {
+      "schema": "WorktreeFreeCommandBody",
+      "variant": "full",
+      "wire": {
+        "issueId": "issueId",
+        "repoPath": "repoPath",
+        "worktreePath": "worktreePath",
+        "branch": "branch",
+        "sessionIds": ["sessionIds[0]"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"repoPath\":\"repoPath\",\"worktreePath\":\"worktreePath\",\"branch\":\"branch\",\"sessionIds\":[\"sessionIds[0]\"]}"
+    },
+    {
+      "schema": "WorktreeFreeCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "outcome": "freed"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"outcome\":\"freed\"}"
+    },
+    {
+      "schema": "WorktreeFreeCommandResult",
+      "variant": "full",
+      "wire": {
+        "outcome": "freed",
+        "branch": "branch",
+        "head": "head",
+        "changes": ["changes[0]"],
+        "reason": "reason"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"outcome\":\"freed\",\"branch\":\"branch\",\"head\":\"head\",\"changes\":[\"changes[0]\"],\"reason\":\"reason\"}"
     }
   ]
 }

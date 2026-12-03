@@ -282,6 +282,19 @@ describe('the machine-command runner', () => {
     expect(h.runs).toEqual(['a1', 'b1', 'a2'])
   })
 
+  it('says a command of a kind and partition is open while it waits or runs, and not once it ended', async () => {
+    const h = harness()
+    h.runner.onCommand(command(h, 1, 'a1', { n: 1, block: true }, { partition: 'session:s1' }))
+    h.runner.onCommand(command(h, 2, 'a2', { n: 2 }, { partition: 'session:s1' }))
+    await new Promise<void>((resolve) => setTimeout(resolve, 20))
+    expect(h.runner.hasOpen('test.probe', 'session:s1')).toBe(true)
+    expect(h.runner.hasOpen('test.probe', 'session:s2')).toBe(false)
+    expect(h.runner.hasOpen('session.run', 'session:s1')).toBe(false)
+    h.release('a1')
+    await settle(h)
+    expect(h.runner.hasOpen('test.probe', 'session:s1')).toBe(false)
+  })
+
   it('cancels a command before its start and stops one that runs', async () => {
     const h = harness()
     h.runner.onCommand(command(h, 1, 'c1', { n: 1, block: true }))

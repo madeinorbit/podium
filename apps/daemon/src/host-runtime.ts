@@ -227,6 +227,7 @@ import {
   opencode2VersionProbe,
   opencodeVersionProbe,
 } from './runtime/version-probe'
+import { worktreeFreeCommand } from './runtime/worktree-free-command'
 import { createSessionClientScope } from './session/clients.js'
 import { driverSlotsOver } from './session/driver-slots.js'
 import { createSessionEngineScope } from './session/engines.js'
@@ -2181,6 +2182,16 @@ export async function createDaemonHostRuntime(args: {
       release: (sessionId) => heldSessions?.release(sessionId),
       alive: (sessionId) => sessionProcessAlive(sessionId),
       endProcess: (sessionId, durableLabel) => endSessionProcess(ctx, sessionId, durableLabel),
+    }),
+  )
+  // A closed issue's worktree is freed by one machine command this daemon runs to its end
+  // (POD-7674): its own checks, the sessions it holds, and git's removal.
+  args.machineCommandKinds?.register(
+    'worktree.free',
+    worktreeFreeCommand({
+      heldFolders: () => (heldSessions?.rows() ?? []).map((row) => row.cwd),
+      runOpen: (sessionId) =>
+        args.machineCommands?.hasOpen('session.run', `session:${sessionId}`) ?? false,
     }),
   )
   if (opts.harnessUpdates !== false) harnessUpdater?.start()
