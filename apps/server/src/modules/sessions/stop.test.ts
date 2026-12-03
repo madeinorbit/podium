@@ -1427,6 +1427,8 @@ describe('stopIssue', () => {
       issueId: issue.id,
     })
     await bindLive(reg, sessionId, wt)
+    // The daemon ends the first start once the session is bound (POD-7758).
+    await endFirstStart(reg, reg.sessionStore.hostMachine!.id, daemon, sessionId)
     expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
     const [park] = await parksOf(reg, sessionId)
     await endCommandAsMachine(store, park!, { state: 'succeeded', result: { wasRunning: true } })
