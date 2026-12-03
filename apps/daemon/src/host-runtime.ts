@@ -214,7 +214,7 @@ import { createScopeMonitor } from './runtime/scope-monitor'
 import { beginServerDriverReap, type ServerReapIo } from './runtime/server-reap'
 import { SERVER_GRACEFUL_EXIT_MS } from './runtime/server-teardown-budget'
 import { sessionInterruptCommand } from './runtime/session-interrupt-command'
-import { sessionParkCommand } from './runtime/session-park-command'
+import { OpenSessionParks, sessionParkCommand } from './runtime/session-park-command'
 import {
   codexAppServerVersionProbe,
   grokAcpVersionProbe,
@@ -2135,10 +2135,16 @@ export async function createDaemonHostRuntime(args: {
     }
   }
   // A park the server stored is a machine command this daemon runs (POD-7756): stop holding the
-  // session and end its process the way its own hibernation does.
+  // session and end its process the way its own hibernation does. A start of the same session
+  // waits while one is open.
+  const openParks = new OpenSessionParks(
+    (sessionId) => args.machineCommands?.hasOpen('session.park', `session:${sessionId}`) ?? false,
+  )
+  ctx.openParks = openParks
   args.machineCommandKinds?.register(
     'session.park',
     sessionParkCommand({
+      running: openParks,
       holds: (sessionId) => heldSessions?.holds(sessionId) ?? false,
       release: (sessionId) => heldSessions?.release(sessionId),
       alive: (sessionId) => sessionProcessAlive(sessionId),

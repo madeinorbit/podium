@@ -13,6 +13,11 @@
  *   either side retries on a timer.
  * - A cancel (the server woke the session before the command started) stops it before anything
  *   is ended. Once the end has begun it runs to its end.
+ * - A START WAITS FOR AN OPEN PARK: the server's wake cancels the park, but the cancel travels
+ *   behind the wake's start, and a park the daemon already runs cannot be taken back. A `spawn`
+ *   or `reattach` frame for the same session waits until every park of it received here has
+ *   ended, run or cancelled ({@link OpenSessionParks}), so a park never ends the woken process. TEMPORARY: once the wake is a `session.run` command in the session's partition
+ *   (POD-7680), the runner orders the two and this goes.
  *
  * AFTER A DAEMON RESTART the command runs again (`onRestart: repeat`): releasing a row that is
  * gone changes nothing, and ending a process that is gone succeeds.
@@ -37,6 +42,49 @@ export interface SessionParkCommandDeps {
   alive(sessionId: SessionId): Promise<boolean>
   /** End the session's process; true once its end is confirmed (`endSessionProcess`). */
   endProcess(sessionId: SessionId, durableLabel: string): Promise<boolean>
+  /** Where a start of the same session finds this park while it runs. */
+  readonly running?: OpenSessionParks
+}
+
+/** How often a waiting start looks again for a park that is received but not yet running. */
+const OPEN_PARK_POLL_MS = 50
+
+/**
+ * The server's parks of each session that have not ended on this daemon: the one running now,
+ * and any received and not yet started (`openReceived`, read from the command store). A start of
+ * the same session waits for all of them to end ({@link afterOpenParks}).
+ */
+export class OpenSessionParks {
+  private readonly running = new Map<SessionId, Promise<unknown>>()
+
+  constructor(private readonly openReceived: (sessionId: SessionId) => boolean = () => false) {}
+
+  /** Run `work` as the session's running park until it settles. */
+  track<T>(sessionId: SessionId, work: () => Promise<T>): Promise<T> {
+    const run = work()
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    this.running.set(sessionId, settled)
+    void settled.then(() => {
+      if (this.running.get(sessionId) === settled) this.running.delete(sessionId)
+    })
+    return run
+  }
+
+  /** Whether a park of the session has not ended: running now, or received and waiting. */
+  has(sessionId: SessionId): boolean {
+    return this.running.has(sessionId) || this.openReceived(sessionId)
+  }
+
+  /** Settles once no park of the session is open. Every open park ends: it runs or is cancelled. */
+  async ended(sessionId: SessionId): Promise<void> {
+    while (this.has(sessionId)) {
+      await (this.running.get(sessionId) ??
+        new Promise((resolve) => setTimeout(resolve, OPEN_PARK_POLL_MS)))
+    }
+  }
 }
 
 const result = (wasRunning: boolean): SessionParkCommandResult => ({ wasRunning })
@@ -50,6 +98,16 @@ export function sessionParkCommand(
   ): Promise<CommandRunOutcome> => {
     if (context.signal.aborted) return { state: 'cancelled' }
     const sessionId = asSessionId(body.sessionId)
+    return deps.running
+      ? await deps.running.track(sessionId, () => park(sessionId, body, context))
+      : await park(sessionId, body, context)
+  }
+
+  const park = async (
+    sessionId: SessionId,
+    body: SessionParkCommandBody,
+    context: CommandRunContext,
+  ): Promise<CommandRunOutcome> => {
     const held = deps.holds(sessionId)
     const wasRunning = await deps.alive(sessionId).catch(() => false)
     if (context.signal.aborted) return { state: 'cancelled' }

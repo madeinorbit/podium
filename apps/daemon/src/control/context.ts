@@ -210,6 +210,8 @@ export interface DaemonContext {
   heldSessions?: HeldSessions
   /** The daemon's hibernation decider (POD-7681): typing, viewers and parks. */
   hibernation?: import('../hibernation').Hibernation
+  /** The server's parks not ended on this daemon (POD-7756): a start of the same session waits. */
+  openParks?: import('../runtime/session-park-command').OpenSessionParks
 
   /** Starts the promoted server and returns only after the expected state is serving. */
   promoteMachineAssignment?: (input: {

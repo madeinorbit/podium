@@ -122,6 +122,13 @@ export class MachineCommandRunner {
   }
 
   /** Resolves once nothing runs and nothing is queued. For tests. */
+  /** Whether a command of `kind` in `partition` has not ended (received or running). */
+  hasOpen(kind: string, partition: string): boolean {
+    return this.deps.store
+      .open()
+      .some((command) => command.kind === kind && command.partition === partition)
+  }
+
   async idle(): Promise<void> {
     while (this.work.size > 0 || this.pumpQueued) {
       if (this.work.size > 0) await Promise.allSettled([...this.work])
