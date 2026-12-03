@@ -6,6 +6,7 @@ import { afterCommit } from '../../store/executor/executor'
 import type { LockRow, LockSessionKey, LocksRepository, LockWaiterRow } from '../../store/locks'
 import { isSystemLockSession, OPERATOR_LOCK_SESSION } from '../../store/locks'
 import type { WriteFunnel } from '../funnel'
+import { advanceLockQueue, releaseSessionLocks } from './queue'
 
 /**
  * Advisory named lease locks — server-side coordination tokens
@@ -348,35 +349,28 @@ export class LockService {
    * when the lock is free.
    */
   private async advanceQueue(repoId: RepoId, name: string): Promise<LockRow | null> {
-    for (const w of await this.deps.locks.listWaiters(repoId, name)) {
-      // Skip/prune waiters that cannot take the grant — exited, and equally
-      // hibernated (POD-3807): a parked session polls nothing, so granting it
-      // the lease stalls the queue for a whole TTL. Operator and in-process
-      // system identities have no session and are never pruned — they discover
-      // grants via polling.
-      if (!this.isRunning(w.sessionId)) {
-        await this.deps.locks.removeWaiter(w.id)
-        continue
-      }
-      await this.deps.locks.removeWaiter(w.id)
-      return await this.grantTo(
-        repoId,
-        name,
-        {
-          sessionId: w.sessionId === OPERATOR_LOCK_SESSION ? null : w.sessionId,
-          issueId: w.issueId,
-          label: w.label,
-          workspace: await this.workspaceOf(
-            w.sessionId === OPERATOR_LOCK_SESSION ? null : w.sessionId,
-          ),
-        },
-        w.ttlSeconds,
-        w.note,
-        { notify: true },
-      )
-    }
-    await this.deps.locks.deleteLock(repoId, name)
-    return null
+    return await advanceLockQueue(
+      this.deps.locks,
+      repoId,
+      name,
+      (waiter) => this.isRunning(waiter.sessionId),
+      async (waiter) =>
+        await this.grantTo(
+          repoId,
+          name,
+          {
+            sessionId: waiter.sessionId === OPERATOR_LOCK_SESSION ? null : waiter.sessionId,
+            issueId: waiter.issueId,
+            label: waiter.label,
+            workspace: await this.workspaceOf(
+              waiter.sessionId === OPERATOR_LOCK_SESSION ? null : waiter.sessionId,
+            ),
+          },
+          waiter.ttlSeconds,
+          waiter.note,
+          { notify: true },
+        ),
+    )
   }
 
   /** Lazy expiry: retire every expired lease in the repo, advancing each queue
@@ -658,12 +652,11 @@ export class LockService {
     await this.deps.funnel.run({
       write: () =>
         this.deps.transact(async () => {
-          for (const w of await this.deps.locks.listWaitsBySession(sessionId)) {
-            await this.deps.locks.removeWaiter(w.id)
-          }
-          for (const lock of await this.deps.locks.listLocksHeldBySession(sessionId)) {
-            await this.advanceQueue(lock.repoId, lock.name)
-          }
+          await releaseSessionLocks(
+            this.deps.locks,
+            sessionId,
+            async (repoId, name) => await this.advanceQueue(repoId, name),
+          )
         }),
     })
   }

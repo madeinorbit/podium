@@ -516,44 +516,10 @@ export class ConcertmasterService {
    * conversation. Idempotent: the entry's id is derived from the message.
    *
    * Called after the delivery's commit, on its own unit, so a failure here
-   * never fails or delays a delivery. What it misses (the server stopping in
-   * between) is one message absent from the curated chat; the agent has it.
+   * never fails or delays a delivery. The durable reaction retries it if the writing process stops.
    */
   async recordDelivered(sessionId: SessionId, messageId: string): Promise<boolean> {
-    if (!(await this.deps.enabled())) return false
-    if (isConcertmasterResponseMessageId(messageId)) return false
-    const session = await this.deps.session(sessionId)
-    if (session === undefined || !session.concertmaster) return false
-    const message = await this.deps.message(messageId)
-    if (
-      message === null ||
-      message.fromKind !== 'operator' ||
-      message.toKind !== 'session' ||
-      message.toId !== sessionId ||
-      message.deliveryStatus !== 'confirmed'
-    ) {
-      return false
-    }
-    const actor = message.attribution?.actor
-    const sender = message.attribution?.onBehalfOf ?? (actor?.kind === 'user' ? actor.id : null)
-    const added = await this.deps.entries.addUserEntry({
-      id: concertmasterUserEntryId(message.createdAt, message.id),
-      sessionId,
-      body: message.body,
-      senderUserId: (sender ?? null) as UserId | null,
-      ...(message.attachments?.length
-        ? {
-            attachments: message.attachments.map(({ id, filename, mediaType, kind }) => ({
-              ...(id !== undefined ? { id } : {}),
-              filename,
-              mediaType,
-              kind,
-            })),
-          }
-        : {}),
-      createdAt: message.createdAt,
-    })
-    return added !== null
+    return await recordDelivered(this.deps, sessionId, messageId)
   }
 
   /** A session's entries as its record carries them: for a test or a tool that
@@ -561,4 +527,46 @@ export class ConcertmasterService {
   async conversation(sessionId: SessionId, limit = 200): Promise<ConcertmasterEntryWire[]> {
     return (await this.deps.entries.tail(sessionId, limit)).map(concertmasterEntryWireOf)
   }
+}
+
+/** Database-only delivered-message projection, shared by the service and the reaction. */
+export async function recordDelivered(
+  deps: Pick<ConcertmasterDeps, 'enabled' | 'session' | 'message' | 'entries'>,
+  sessionId: SessionId,
+  messageId: string,
+): Promise<boolean> {
+  if (!(await deps.enabled())) return false
+  if (isConcertmasterResponseMessageId(messageId)) return false
+  const session = await deps.session(sessionId)
+  if (session === undefined || !session.concertmaster) return false
+  const message = await deps.message(messageId)
+  if (
+    message === null ||
+    message.fromKind !== 'operator' ||
+    message.toKind !== 'session' ||
+    message.toId !== sessionId ||
+    message.deliveryStatus !== 'confirmed'
+  ) {
+    return false
+  }
+  const actor = message.attribution?.actor
+  const sender = message.attribution?.onBehalfOf ?? (actor?.kind === 'user' ? actor.id : null)
+  const added = await deps.entries.addUserEntry({
+    id: concertmasterUserEntryId(message.createdAt, message.id),
+    sessionId,
+    body: message.body,
+    senderUserId: (sender ?? null) as UserId | null,
+    ...(message.attachments?.length
+      ? {
+          attachments: message.attachments.map(({ id, filename, mediaType, kind }) => ({
+            ...(id !== undefined ? { id } : {}),
+            filename,
+            mediaType,
+            kind,
+          })),
+        }
+      : {}),
+    createdAt: message.createdAt,
+  })
+  return added !== null
 }

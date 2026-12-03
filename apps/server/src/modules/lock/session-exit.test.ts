@@ -2,12 +2,13 @@ import { asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
+import { expectReactionsSettle } from '../../test-support/reactions'
 
 /**
  * The session-exit → lock auto-release seam: `session.exited`
  * must fire on EVERY real death path — daemon agentExit, killSession (which
  * deletes the row before the daemon's agentExit arrives), and spawnError —
- * and relay.ts must wire it to LockService.releaseForSession. Hibernation is
+ * and its committed session change schedules the lock reaction. Hibernation is
  * an intentional park and must keep the leases.
  */
 
@@ -81,6 +82,7 @@ async function acquireAs(reg: SessionRegistry, sessionId: string, name: string):
 }
 
 async function lockNames(reg: SessionRegistry): Promise<string[]> {
+  await expectReactionsSettle(reg.sessionStore)
   return (await reg.modules.locks.status({ repoPath: REPO })).map((l) => l.name)
 }
 
@@ -156,6 +158,7 @@ describe('session.exited → lock auto-release wiring', () => {
       sessionId: asSessionId(victim),
     })
     await vi.waitFor(async () => {
+      await expectReactionsSettle(reg.sessionStore)
       const after = await reg.modules.locks.status({ repoPath: REPO, name: 'merge:main' })
       expect(after[0]?.holder.sessionId).toBe(waiter)
     })

@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto'
 import { AUTO_CONTINUE_SENDER } from '@podium/commands'
-import type { IssueId, SessionId } from '@podium/model'
+import { actorSystem, asThreadId, type IssueId, type SessionId } from '@podium/model'
 import { autoContinueMessageId } from './message-ids'
 import type { MessageDeliveryService } from './modules/messages/service'
 import type { MessageWriter } from './modules/messages/writer'
+import type { MessageRow, SessionStore } from './store'
 
 /**
  * A NOTICE FROM A SERVER JOB TO AN ISSUE IS A MESSAGE (POD-4846).
@@ -74,4 +76,81 @@ export function autoContinueSender(
       ? { ok: false, ...(r.reason ? { reason: r.reason } : {}) }
       : { ok: true }
   }
+}
+
+/**
+ * Save a job's notice in its cause's transaction, without a relay or delivery attempt.
+ * The background worker and the serving process use the same message and mailbox stores;
+ * the delivery sweep finds the stored row, and retries cannot commit it without the cause.
+ */
+export async function saveSystemIssueNotice(
+  store: SessionStore,
+  writer: MessageWriter,
+  job: string,
+  issueId: IssueId,
+  body: string,
+): Promise<string> {
+  const id = `msg_${randomUUID()}`
+  const createdAt = new Date().toISOString()
+  const message: MessageRow = {
+    id,
+    threadId: asThreadId(id),
+    inReplyTo: null,
+    fromKind: 'system',
+    fromSession: null,
+    fromName: job,
+    fromIssue: null,
+    attribution: { actor: actorSystem(job), onBehalfOf: null },
+    toKind: 'issue',
+    toId: issueId,
+    kind: 'notification',
+    urgency: 'next-turn',
+    lifecycle: 'wait',
+    body,
+    expiresAt: null,
+    createdAt,
+    deliveryStatus: 'stored',
+    deliveredAt: null,
+    deliveredTo: null,
+    ackedBy: null,
+    hop: 0,
+    clampedFrom: null,
+    remindedAt: null,
+    expectsResponse: false,
+  }
+  await writer.commit({
+    write: async (scope) => {
+      await store.messages.addMessage(scope, message)
+      await store.events.appendEvent({
+        ts: createdAt,
+        kind: 'message.queued',
+        subject: id,
+        payload: {
+          messageId: id,
+          threadId: id,
+          fromKind: 'system',
+          fromName: job,
+          toKind: 'issue',
+          toId: issueId,
+          kind: 'notification',
+          urgency: 'next-turn',
+          lifecycle: 'wait',
+          deliveryStatus: 'stored',
+        },
+      })
+      if (await store.issues.getIssue(issueId)) {
+        await store.issues.addIssueMessage({
+          id,
+          issueId,
+          fromAuthor: `system:${job}`,
+          body,
+          createdAt,
+          status: 'unread',
+          claimedBy: null,
+          claimedAt: null,
+        })
+      }
+    },
+  })
+  return id
 }

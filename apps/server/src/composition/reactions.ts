@@ -332,27 +332,7 @@ export const REACTIONS = [
     principal: delegated(),
     scopeInvariant: 'Confirmation changes status only; it does not widen message visibility.',
   },
-  {
-    id: 'locks.session-exit-release',
-    description: 'Release session-held advisory locks after the session exits.',
-    trigger: 'session.exited',
-    durability: 'durable',
-    replay: {
-      mode: 'startup-reconcile',
-      sourceOfTruth: 'lock leases and restored live-session set',
-      reauthorizeAtApply: true,
-    },
-    idempotency: {
-      key: 'lock name + holder session id + lease generation',
-      duplicatePolicy: 'safe-repeat',
-    },
-    ordering: 'Per-lock repository transaction order.',
-    retry: 'Lease expiry/janitor sweep is the backstop.',
-    failureOwner: 'lock service',
-    observability: { registry: true, events: ['session.exited'], metrics: ['lock expiry/release'] },
-    principal: system(),
-    scopeInvariant: 'System cleanup changes only the lease it acted on and stamps no human.',
-  },
+
   {
     id: 'conversations.discovery-index',
     description: 'Persist discovered conversations and their derived searchable transcript index.',

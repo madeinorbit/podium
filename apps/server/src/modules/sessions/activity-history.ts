@@ -18,6 +18,7 @@
  */
 
 import type { AgentPhase, SessionId } from '@podium/model'
+import type { SessionStore } from '../../store'
 import type { EventsRepository } from '../../store/events'
 import type { EventBus } from '../bus'
 
@@ -72,25 +73,20 @@ export class SessionActivityHistory {
       now: () => number
     },
   ) {
-    const offState = deps.bus.on('session.stateChanged', async ({ sessionId, prev, next }) => {
+    this.unsubscribe = deps.bus.on('session.stateChanged', async ({ sessionId, prev, next }) => {
       await this.record(sessionId, next.phase, prev?.phase)
     })
-    // A process that dies mid-turn never emits a closing state event; the exit
-    // is the closing edge or the working segment runs to Now forever.
-    const offExit = deps.bus.on('session.exited', async ({ sessionId }) => {
-      await this.record(sessionId, 'ended', undefined)
-    })
-    this.unsubscribe = () => {
-      offState()
-      offExit()
-    }
   }
 
   dispose(): void {
     this.unsubscribe()
   }
 
-  private async record(sessionId: SessionId, phase: AgentPhase, prev: AgentPhase | undefined): Promise<void> {
+  private async record(
+    sessionId: SessionId,
+    phase: AgentPhase,
+    prev: AgentPhase | undefined,
+  ): Promise<void> {
     const known = this.recording.get(sessionId)?.phase ?? this.lastRecorded.get(sessionId) ?? prev
     if (known === phase) return
     const recording = { phase }
@@ -130,4 +126,25 @@ export class SessionActivityHistory {
     }
     return { sampledAt: new Date(nowMs).toISOString(), sessions }
   }
+}
+
+/** Close the last segment once, including after a worker or writer restarts. */
+export async function closeSessionActivity(
+  store: SessionStore,
+  sessionId: SessionId,
+): Promise<void> {
+  const [last] = await store.events.listEventsSince(0, {
+    kinds: [SESSION_PHASE_EVENT],
+    subject: sessionId,
+    order: 'desc',
+    limit: 1,
+  })
+  const previous = last === undefined ? null : samplePhase(last)
+  if (previous?.phase === 'ended') return
+  await store.events.appendEvent({
+    ts: new Date().toISOString(),
+    kind: SESSION_PHASE_EVENT,
+    subject: sessionId,
+    payload: { phase: 'ended', from: previous?.phase ?? null },
+  })
 }

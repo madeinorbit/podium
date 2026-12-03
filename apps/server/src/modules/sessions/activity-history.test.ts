@@ -22,7 +22,9 @@ function rig(clock: { now: number } = { now: NOW }): {
   const bus = new EventBus()
   const rows: PodiumEventRecord[] = []
   const events = {
-    async appendEventGrouped(input: Omit<PodiumEventRecord, 'id' | 'repoPath'> & { repoPath?: string | null }) {
+    async appendEventGrouped(
+      input: Omit<PodiumEventRecord, 'id' | 'repoPath'> & { repoPath?: string | null },
+    ) {
       rows.push({ id: rows.length + 1, repoPath: input.repoPath ?? null, ...input })
       return rows.length
     },
@@ -64,21 +66,6 @@ describe('SessionActivityHistory', () => {
       [SESSION_PHASE_EVENT, 's1', 'working'],
       [SESSION_PHASE_EVENT, 's1', 'needs_user'],
       [SESSION_PHASE_EVENT, 's1', 'working'],
-    ])
-    history.dispose()
-  })
-
-  it('closes a dying session with an ended sample even without a state event', () => {
-    const { bus, rows, history } = rig()
-    const sessionId = asSessionId('s1')
-    bus.emit('session.stateChanged', { sessionId, prev: undefined, next: state('working') })
-    bus.emit('session.exited', { sessionId, code: 1 })
-    // A second exit report changes nothing.
-    bus.emit('session.exited', { sessionId, code: 1 })
-
-    expect(rows.map((row) => (row.payload as { phase: string }).phase)).toEqual([
-      'working',
-      'ended',
     ])
     history.dispose()
   })

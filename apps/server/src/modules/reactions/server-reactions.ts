@@ -7,8 +7,11 @@
  * the serving processes, a worker-only process and the background worker child. A new
  * reaction's module goes here. A module listed here must not import the ledger composition.
  *
- * None yet: the conversions (POD-7845 to POD-7852) add theirs.
  */
+import '../lock/reactions'
+import '../interactions/reactions'
+import '../sessions/reactions'
+import '../concertmaster/reactions'
 import { type ReactionRegistry, reactions } from './define'
 
 /** The server's reaction registry, with every reaction declared. */

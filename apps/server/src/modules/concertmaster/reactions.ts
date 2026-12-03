@@ -1,0 +1,19 @@
+import { messages } from '../../migrations/schema'
+import { defineReaction } from '../reactions/define'
+import { recordDeliveredMessage } from './delivered'
+
+export const concertmasterRecordDelivered = defineReaction({
+  id: 'concertmaster.record-delivered',
+  description: "Add a person's confirmed message to the Concertmaster conversation once.",
+  on: {
+    kind: 'message',
+    sources: [{ table: messages, ops: ['i', 'u'], columns: [messages.deliveryStatus] }],
+  },
+  key: 'record',
+  maxItems: 1,
+  run: async (ctx) => {
+    const store = ctx.store
+    if (store === undefined) throw new Error('recording a delivered message requires a workspace')
+    return await ctx.commit(async () => await recordDeliveredMessage(store, ctx.recordId), 'done')
+  },
+})

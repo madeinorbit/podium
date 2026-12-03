@@ -151,6 +151,8 @@ const REFUSAL_RETIRES_ASK: ReadonlySet<AnswerRefusalReason> = new Set([
 export interface InteractionServiceDeps {
   readonly store: InteractionsRepository
   now(): string
+  /** Serialize an ask/reopen with session end, even when another process ended it. */
+  sessionWrite?<T>(sessionId: SessionId, write: (ended: boolean) => Promise<T>): Promise<T>
   /**
    * Optional post-commit observer. The durable feed is captured by the
    * repository in the source transaction; observers see committed changes only.
@@ -379,6 +381,21 @@ export class InteractionService {
     }
   }
 
+  private async sessionWrite<T>(
+    sessionId: SessionId,
+    write: (ended: boolean) => Promise<T>,
+  ): Promise<T> {
+    return this.deps.sessionWrite === undefined
+      ? await write(false)
+      : await this.deps.sessionWrite(sessionId, write)
+  }
+
+  private async reopen(row: InteractionRow, answeredBy: InteractionAnsweredBy): Promise<boolean> {
+    return await this.sessionWrite(row.sessionId, async (ended) =>
+      ended ? false : await this.deps.store.reopen(row.id, answeredBy),
+    )
+  }
+
   // -- reads ----------------------------------------------------------------
 
   /** The durable row → the wire shape. Exposed because the feed publisher needs
@@ -456,19 +473,24 @@ export class InteractionService {
         // discriminator, and falling back to the ask instant covers a mint.
         hasReliableIdentity(a.source) ? (a.id ?? this.deps.now()) : undefined,
       )
-    const { row, inserted } = await this.deps.store.insert({
-      id: a.id ?? `ixn_${randomUUID()}`,
-      sessionId: a.sessionId,
-      kind: a.kind,
-      payload: a.payload,
-      source: a.source,
-      answerable: a.answerable,
-      fingerprint,
-      askedAt: a.askedAt ?? this.deps.now(),
-      ...(a.expiresAt ? { expiresAt: a.expiresAt } : {}),
+    const { row, inserted } = await this.sessionWrite(a.sessionId, async (ended) => {
+      const saved = await this.deps.store.insert({
+        id: a.id ?? `ixn_${randomUUID()}`,
+        sessionId: a.sessionId,
+        kind: a.kind,
+        payload: a.payload,
+        source: a.source,
+        answerable: a.answerable,
+        fingerprint,
+        askedAt: a.askedAt ?? this.deps.now(),
+        ...(a.expiresAt ? { expiresAt: a.expiresAt } : {}),
+      })
+      if (!ended) return saved
+      await this.deps.store.closeSession(a.sessionId, 'expired', this.deps.now())
+      return { ...saved, row: (await this.deps.store.get(saved.row.id)) ?? saved.row }
     })
     // A collapsed duplicate must not re-announce — see the header.
-    if (inserted) {
+    if (inserted && row.status === 'asked') {
       this.announce(row)
       await this.applyDefaultAnswer(row, spec)
     }
@@ -949,7 +971,7 @@ export class InteractionService {
     // the partial unique index would refuse a second open one — correctly, since
     // the session is visibly blocked either way.
     if (await this.deps.store.openByFingerprint(row.sessionId, row.fingerprint)) return
-    if (!(await this.deps.store.reopen(row.id, 'policy'))) return
+    if (!(await this.reopen(row, 'policy'))) return
     const reopened = await this.deps.store.get(row.id)
     if (reopened) this.announce(reopened)
     log.info('default answer could not be delivered; escalating to a human', {
@@ -1080,7 +1102,7 @@ export class InteractionService {
      */
     if (!delivery.ok && delivery.refusal) {
       if (REFUSAL_KEEPS_ASK_OPEN.has(delivery.refusal)) {
-        if (await this.deps.store.reopen(row.id, input.answeredBy)) {
+        if (await this.reopen(row, input.answeredBy)) {
           const reopened = await this.deps.store.get(row.id)
           if (reopened) this.announce(reopened)
         }

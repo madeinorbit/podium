@@ -1,0 +1,24 @@
+import { asSessionId } from '@podium/model'
+import { sessions } from '../../migrations/schema'
+import { defineReaction } from '../reactions/define'
+import { releaseLocksOfSession } from './session-ended'
+
+export const locksReleaseForEndedSession = defineReaction({
+  id: 'locks.release-for-ended-session',
+  description: 'Release the locks a session held once it has ended.',
+  on: {
+    kind: 'session',
+    sources: [{ table: sessions, ops: ['u', 'd'], columns: [sessions.status] }],
+  },
+  key: 'record',
+  maxItems: 1,
+  run: async (ctx) => {
+    const store = ctx.store
+    if (store === undefined) throw new Error('session follow-ups require a workspace')
+    return await ctx.commit(async () => {
+      const session = await store.sessions.getSession(ctx.recordId)
+      if (session !== undefined && session.status !== 'exited') return
+      await releaseLocksOfSession(store, asSessionId(ctx.recordId))
+    }, 'done')
+  },
+})

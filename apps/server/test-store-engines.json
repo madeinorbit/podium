@@ -365,6 +365,7 @@
     "apps/server/src/telemetry.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/transcript-indexer.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/workspace-edge.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
-    "apps/server/src/write-contexts.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard."
+    "apps/server/src/write-contexts.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "src/modules/reactions/session-follow-ups.test.ts": "Session-end and delivered-message reactions must run without a relay on both database engines."
   }
 }

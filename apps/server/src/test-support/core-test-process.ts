@@ -31,6 +31,7 @@ import {
   TEST_MACHINE_SETTING,
   writeTestSetting,
 } from './machine-setting-test-keys'
+import { coreSessionFollowUp } from './session-follow-ups'
 import { cookieOf } from './test-identity'
 
 if (!process.send) throw new Error('Core test process requires an IPC parent')
@@ -417,6 +418,13 @@ process.on('message', (command: CoreTestCommand) => {
 process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'sessionRow') return
   const run = async (): Promise<unknown> => {
+    if (
+      command.op === 'seedFollowUps' ||
+      command.op === 'readFollowUps' ||
+      command.op === 'seedPersonMessage' ||
+      command.op === 'confirmPersonMessage'
+    )
+      return await coreSessionFollowUp(store, command)
     if (command.op === 'read')
       return (await store.sessions.getSession(asSessionId(command.sessionId))) ?? null
     const owner = await store.users.earliestAdmin()

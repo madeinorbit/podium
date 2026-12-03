@@ -23,6 +23,7 @@ import type { AppRouter } from '../router'
 import { WORKSPACE_ID_HEADER } from '../workspace-edge'
 import type { CoreEffectOp } from './core-test-effects'
 import type { TestStoreEngine } from './pg-test-database'
+import type { CoreSessionFollowUpOp } from './session-follow-ups'
 
 /** A machine-command operation a test runs inside a Core (POD-7688); see `core-test-process.ts`. */
 export type CoreMachineCommandOp =
@@ -92,6 +93,7 @@ export interface CoreMemberConnection {
 }
 
 export type CoreSessionRowOp =
+  | CoreSessionFollowUpOp
   | {
       op: 'seed'
       row: {

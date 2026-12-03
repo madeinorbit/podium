@@ -1,0 +1,370 @@
+import { asMachineId, asSessionId, firstAdminMemberId } from '@podium/model'
+import { fixtureWriteScope } from '@podium/sync/testing'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { composeLedger, recordWritingStores } from '../../ledger-composition'
+import type { SessionStore } from '../../store'
+import { issueRowFixture } from '../../test-support/issue-row'
+import { crashBetweenEffectAndFinish, runJobNow, runJobTwice } from '../../test-support/jobs'
+import { openTestStore } from '../../test-support/open-test-store'
+import { expectReactionsSettle, scheduledReactions } from '../../test-support/reactions'
+import {
+  FOLLOW_UP_AT,
+  followUpSessionRow,
+  seedPersonMessage,
+  seedSessionFollowUps,
+  sessionFollowUpRows,
+} from '../../test-support/session-follow-ups'
+import { countStatements, expectConstantStatements } from '../../test-support/statement-count'
+import { concertmasterRecordDelivered } from '../concertmaster/reactions'
+import { effectPublication } from '../effects/published-input'
+import { interactionsCloseForEndedSession } from '../interactions/reactions'
+import { InteractionService } from '../interactions/service'
+import { createJobKinds, jobKinds } from '../jobs/kinds'
+import { JobRunner } from '../jobs/runner'
+import { locksReleaseForEndedSession } from '../lock/reactions'
+import { activityCloseForEndedSession } from '../sessions/reactions'
+import { createReactionRegistry, type Reaction } from './define'
+import { serverReactions } from './server-reactions'
+
+const SESSION = asSessionId('session-ended')
+const MACHINE = asMachineId('machine-follow-ups')
+const options = { now: Date.now, effectExecutors: effectPublication([]) }
+const endedReactions = [
+  locksReleaseForEndedSession,
+  interactionsCloseForEndedSession,
+  activityCloseForEndedSession,
+]
+let store: SessionStore
+let stores: ReturnType<typeof recordWritingStores>
+
+beforeEach(async () => {
+  store = await openTestStore(':memory:')
+  await store.machines.upsertMachine({
+    id: MACHINE,
+    name: 'follow-ups',
+    hostname: 'follow-ups',
+    tokenHash: 'follow-ups',
+    ownerUserId: firstAdminMemberId(),
+  })
+  stores = recordWritingStores({ workspace: async () => store }, options)
+  await stores.store(store.workspaceId)
+  await store.sessions.upsertSession(
+    fixtureWriteScope(),
+    followUpSessionRow(SESSION, MACHINE, firstAdminMemberId()),
+  )
+  await seedSessionFollowUps(store, SESSION)
+})
+afterEach(async () => {
+  await stores.flush()
+  await store.close()
+})
+
+async function endSession(status = 'exited' as const) {
+  const row = await store.sessions.getSession(SESSION)
+  if (row === undefined) throw new Error('test session missing')
+  await store.sessions.upsertSession(fixtureWriteScope(), { ...row, status })
+}
+
+/** Retain the saved reason when runJobTwice recreates its second job row; shorten crash holds. */
+async function retryKinds(reaction: Reaction) {
+  const row = await store.database.jobs.get(store.workspaceId, reaction.jobKind.kind, SESSION)
+  const payload: unknown = row?.payloadJson ? JSON.parse(row.payloadJson) : undefined
+  const kinds = createJobKinds()
+  kinds.define({
+    ...reaction.jobKind,
+    holdMs: 30,
+    payload: { safeParse: (value) => reaction.jobKind.payload.safeParse(value ?? payload) },
+  })
+  return kinds
+}
+
+async function expectClosed() {
+  const rows = await sessionFollowUpRows(store, SESSION)
+  expect(rows.locks).toEqual([])
+  expect(rows.waits).toEqual([])
+  expect(rows.interaction?.status).toBe('expired')
+  expect(rows.activity.map((row) => row.payload)).toEqual([
+    { phase: 'working', from: null },
+    { phase: 'ended', from: 'working' },
+  ])
+}
+
+describe('session end follow-ups without a relay', () => {
+  it('runs all follow-ups with only recordWritingStores and a JobRunner', async () => {
+    await endSession()
+    expect((await scheduledReactions(store)).map((row) => row.kind).sort()).toEqual(
+      endedReactions.map((reaction) => reaction.jobKind.kind).sort(),
+    )
+    const runner = new JobRunner({
+      database: store.database,
+      kinds: jobKinds,
+      lane: 'worker',
+      holder: 'follow-ups',
+      workspaceStore: stores.store,
+    })
+    try {
+      for (const reaction of endedReactions) {
+        expect(
+          (await runner.runNow(reaction.jobKind.kind, store.workspaceId, SESSION))?.outcome,
+        ).toBe('done')
+      }
+    } finally {
+      await runner.close(0)
+    }
+    await expectClosed()
+    expect(await expectReactionsSettle(store)).toEqual([])
+  })
+
+  it('cleans up a deleted session from its remove record', async () => {
+    await store.sessions.purgeSession(fixtureWriteScope(), SESSION)
+    expect(await store.sessions.getSession(SESSION)).toBeUndefined()
+    await expectReactionsSettle(store)
+    await expectClosed()
+  })
+
+  it('does not schedule end follow-ups for title or agent-state changes', async () => {
+    const row = await store.sessions.getSession(SESSION)
+    if (!row) throw new Error('test session missing')
+    await store.sessions.upsertSession(fixtureWriteScope(), {
+      ...row,
+      title: 'Renamed',
+      agentState: { phase: 'working', since: FOLLOW_UP_AT, nativeSubagentCount: 0 },
+    })
+    expect(await scheduledReactions(store)).toEqual([])
+  })
+
+  it('rechecks the current row before cleaning a session that already resumed', async () => {
+    await endSession()
+    const row = await store.sessions.getSession(SESSION)
+    if (!row) throw new Error('test session missing')
+    await store.sessions.upsertSession(fixtureWriteScope(), { ...row, status: 'live' })
+    await expectReactionsSettle(store)
+    const rows = await sessionFollowUpRows(store, SESSION)
+    expect(rows.locks).toHaveLength(1)
+    expect(rows.interaction?.status).toBe('asked')
+    expect(rows.activity).toHaveLength(1)
+  })
+
+  it.each(endedReactions)('$id is unchanged by runJobTwice', async (reaction) => {
+    await endSession()
+    const kinds = await retryKinds(reaction)
+    const target = { kind: reaction.jobKind.kind, workspace: store.workspaceId, key: SESSION }
+    expect((await runJobNow(store.database, kinds, target))?.outcome).toBe('done')
+    const once = await sessionFollowUpRows(store, SESSION)
+    expect((await runJobTwice(store.database, kinds, target)).map((run) => run?.outcome)).toEqual([
+      'done',
+      'done',
+    ])
+    expect(await sessionFollowUpRows(store, SESSION)).toEqual(once)
+    await expectReactionsSettle(store)
+    await expectClosed()
+  })
+
+  it('advances past parked/dead waiters and saves the grant notice with its finish', async () => {
+    const waiter = asSessionId('session-waiter')
+    const parked = asSessionId('session-parked')
+    await store.sessions.upsertSession(
+      fixtureWriteScope(),
+      followUpSessionRow(waiter, MACHINE, firstAdminMemberId()),
+    )
+    await store.sessions.upsertSession(fixtureWriteScope(), {
+      ...followUpSessionRow(parked, MACHINE, firstAdminMemberId()),
+      status: 'hibernated',
+    })
+    const repoId = await store.repos.resolveRepoIdForPath('/session-follow-ups')
+    const issue = issueRowFixture({
+      id: 'issue-waiter',
+      repoId,
+      repoPath: '/session-follow-ups',
+      ownerUserId: firstAdminMemberId(),
+      machineId: MACHINE,
+      parentId: null,
+    })
+    await store.issues.upsertIssue(fixtureWriteScope(), issue)
+    for (const sessionId of [parked, 'unknown-session', waiter] as const) {
+      await store.locks.enqueueWaiter({
+        repoId,
+        name: SESSION,
+        sessionId,
+        issueId: issue.id,
+        label: sessionId,
+        ttlSeconds: 120,
+        note: null,
+        enqueuedAt: FOLLOW_UP_AT,
+      })
+    }
+    await endSession()
+    const kinds = await retryKinds(locksReleaseForEndedSession)
+    const target = {
+      kind: locksReleaseForEndedSession.jobKind.kind,
+      workspace: store.workspaceId,
+      key: SESSION,
+    }
+    expect((await crashBetweenEffectAndFinish(store.database, kinds, target))?.outcome).toBe('done')
+    expect((await store.locks.getLock(repoId, SESSION))?.holderSessionId).toBe(waiter)
+    expect(await store.locks.listWaiters(repoId, SESSION)).toEqual([])
+    const notices = await store.messages.listMessagesFor({ kind: 'issue', id: issue.id })
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatchObject({
+      fromKind: 'system',
+      fromName: 'lock-manager',
+      deliveryStatus: 'stored',
+    })
+    const notice = notices[0]
+    if (!notice) throw new Error('grant notice missing')
+    expect((await store.issues.getIssueMessage(notice.id))?.body).toBe(notice.body)
+    expect(
+      await store.events.listEventsSince(0, { kinds: ['message.queued'], subject: notice.id }),
+    ).toHaveLength(1)
+    expect((await runJobTwice(store.database, kinds, target)).map((run) => run?.outcome)).toEqual([
+      'done',
+      'done',
+    ])
+    expect(await store.messages.listMessagesFor({ kind: 'issue', id: issue.id })).toEqual(notices)
+  })
+
+  it('does not open a question whose slow transcript read was overtaken by worker cleanup', async () => {
+    let release!: () => void
+    let entered!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const reading = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const service = new InteractionService({
+      store: store.interactions,
+      now: () => new Date().toISOString(),
+      sessionWrite: async (id, write) =>
+        await store.transact(async () => {
+          const row = await store.sessions.getSession(id)
+          return await write(row === undefined || row.status === 'exited')
+        }),
+      deliver: async () => ({ ok: false, message: 'not running' }),
+      policyPrincipal: () => ({
+        kind: 'system',
+        attribution: { actor: { kind: 'system', job: 'follow-ups' }, onBehalfOf: null },
+        principalRef: 'follow-ups',
+        delegation: null,
+      }),
+      readTranscript: async () => {
+        entered()
+        await gate
+        return { items: [] }
+      },
+    })
+    const asking = service.onStateChanged({
+      sessionId: SESSION,
+      prev: undefined,
+      next: {
+        phase: 'needs_user',
+        since: FOLLOW_UP_AT,
+        nativeSubagentCount: 0,
+        need: { kind: 'question' },
+      },
+    })
+    await reading
+    await endSession()
+    await expectReactionsSettle(store)
+    release()
+    await asking
+    expect(await store.interactions.listOpen(SESSION)).toEqual([])
+  })
+
+  it('retries lock release after a crash before the job finish', async () => {
+    await endSession()
+    const kinds = await retryKinds(locksReleaseForEndedSession)
+    const result = await crashBetweenEffectAndFinish(store.database, kinds, {
+      kind: locksReleaseForEndedSession.jobKind.kind,
+      workspace: store.workspaceId,
+      key: SESSION,
+    })
+    expect(result?.outcome).toBe('done')
+    expect(result?.attempt).toBe(2)
+    expect(await store.locks.listLocksHeldBySession(SESSION)).toEqual([])
+    await expectReactionsSettle(store)
+    await expectClosed()
+  })
+
+  it('adds a confirmed person message once, including a repeated reaction', async () => {
+    const id = await seedPersonMessage(store, SESSION)
+    await expectReactionsSettle(store)
+    expect(await store.concertmaster.tail(SESSION, 10)).toEqual([])
+    await store.messages.markDispatched(fixtureWriteScope(), id, SESSION, FOLLOW_UP_AT)
+    await store.messages.markDelivered(fixtureWriteScope(), id, SESSION, FOLLOW_UP_AT)
+    const original = await store.database.jobs.get(
+      store.workspaceId,
+      concertmasterRecordDelivered.jobKind.kind,
+      id,
+    )
+    const payload: unknown = JSON.parse(original?.payloadJson ?? 'null')
+    const kinds = createJobKinds()
+    kinds.define({
+      ...concertmasterRecordDelivered.jobKind,
+      payload: {
+        safeParse: (value) =>
+          concertmasterRecordDelivered.jobKind.payload.safeParse(value ?? payload),
+      },
+    })
+    const target = {
+      kind: concertmasterRecordDelivered.jobKind.kind,
+      workspace: store.workspaceId,
+      key: id,
+    }
+    expect((await runJobNow(store.database, kinds, target))?.outcome).toBe('done')
+    const once = await store.concertmaster.tail(SESSION, 10)
+    expect(once).toHaveLength(1)
+    expect(once[0]).toMatchObject({ kind: 'user', body: 'A confirmed person message' })
+    expect((await runJobTwice(store.database, kinds, target)).map((run) => run?.outcome)).toEqual([
+      'done',
+      'done',
+    ])
+    expect(await store.concertmaster.tail(SESSION, 10)).toEqual(once)
+    await expectReactionsSettle(store)
+  })
+
+  it('keeps confirmed messages out while the feature is off', async () => {
+    const id = await seedPersonMessage(store, SESSION)
+    const settings = await store.settings.getSettings()
+    await store.settings.setSettings({
+      ...settings,
+      experimental: { ...settings.experimental, concertmaster: false },
+    })
+    await store.messages.markDispatched(fixtureWriteScope(), id, SESSION, FOLLOW_UP_AT)
+    await store.messages.markDelivered(fixtureWriteScope(), id, SESSION, FOLLOW_UP_AT)
+    await expectReactionsSettle(store)
+    expect(await store.concertmaster.tail(SESSION, 10)).toEqual([])
+  })
+
+  it('adds exactly one scheduling statement when ending 5 or 200 sessions in one commit', async () => {
+    const quiet = createReactionRegistry({ jobKinds: createJobKinds() })
+    await expectConstantStatements(
+      {
+        name: 'all session end reactions, one scheduling upsert',
+        setup: async (size) => {
+          const rows = Array.from({ length: size }, (_, i) =>
+            followUpSessionRow(`batch-${size}-${i}`, MACHINE, firstAdminMemberId()),
+          )
+          composeLedger(store, { ...options, reactions: quiet })
+          await store.sessions.upsertSessions(fixtureWriteScope(), rows)
+          const ended = rows.map((row) => ({ ...row, status: 'exited' as const }))
+          const baseline = await countStatements(
+            store,
+            async () => await store.sessions.upsertSessions(fixtureWriteScope(), ended),
+          )
+          await store.sessions.upsertSessions(fixtureWriteScope(), rows)
+          composeLedger(store, { ...options, reactions: serverReactions })
+          return { ended, baseline }
+        },
+        target: () => store,
+        count: async ({ baseline }, run) => {
+          const actual = await countStatements(store, run)
+          expect(actual.statements).toBe(baseline.statements + 1)
+          return { ...actual, statements: actual.statements - baseline.statements }
+        },
+        run: async ({ ended }) => await store.sessions.upsertSessions(fixtureWriteScope(), ended),
+      },
+      1,
+    )
+  })
+})

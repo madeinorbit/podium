@@ -16,7 +16,6 @@ import type {
   MessageHeld,
   NotInConversationCause,
   SessionId,
-  SessionMeta,
   UpdateChannel,
   UserId,
   WorkspaceId,
@@ -130,7 +129,6 @@ import { AutomationsService } from './modules/automations/service'
 import { EventBus, type EventMap } from './modules/bus'
 import { CheckoutsService } from './modules/checkouts/service'
 import { CONCERTMASTER_RULES } from './modules/concertmaster/briefing'
-import { DeliveredMessageWatch } from './modules/concertmaster/delivered'
 import { ConcertmasterService } from './modules/concertmaster/service'
 import { CostService } from './modules/cost/service'
 import { ACCESS_REFUSAL_MESSAGES, resolveSessionAccess } from './modules/credentials/access'
@@ -851,8 +849,6 @@ export class SessionRegistry {
   private readonly messageSweep: ReturnType<typeof setInterval> | undefined
   /** Stops the delivery eligibility's local refresh (POD-7843). */
   private offEligibilityRefresh: (() => void) | undefined
-  /** Adds a person's delivered message to a Concertmaster's conversation (POD-7211). */
-  private readonly concertmasterDelivered: DeliveredMessageWatch
   /** The credential expiry sweep (credential management §7). */
   private readonly credentialExpirySweep: ReturnType<typeof setInterval> | undefined
   /** Queued-INPUT sweep (POD-1703) — the PTY queue's own backstop. The sweep
@@ -3636,7 +3632,6 @@ export class SessionRegistry {
       sessionWorkspace,
       operatorLocks: this.capabilities.operatorLocks,
     })
-    this.bus.on('session.exited', ({ sessionId }) => locks.releaseForSession(sessionId))
     // THE CONCERTMASTER (POD-7211): the mark on a session, and the curated
     // conversation its person reads instead of the transcript. Behind the
     // `concertmaster` feature, read on every call.
@@ -3660,14 +3655,6 @@ export class SessionRegistry {
         await sessionsSvc.setConcertmaster(writer, { sessionId, concertmaster: on }),
       send: async (writer, from, input) => await messagesSvc.send(writer, from, input),
       message: async (id) => await messagesSvc.message(id),
-    })
-    // A person's message joins that conversation once its delivery is
-    // confirmed, after the delivery's commit and never inside it.
-    this.concertmasterDelivered = new DeliveredMessageWatch({
-      enabled: () => featureEnabled('concertmaster'),
-      subscribe: (listener) => this.store.messages.committed.subscribe(listener),
-      record: async (sessionId, messageId) =>
-        await asSystemWrite(async () => await concertmaster.recordDelivered(sessionId, messageId)),
     })
     // Both people hear about a reassignment in their own inbox (POD-6287).
     // Best effort: the reassignment has committed, and a lost notice must not
@@ -5166,6 +5153,11 @@ export class SessionRegistry {
         const label = (await this.store.credentials.get(credentialId))?.label
         return label ? `The credential "${label}"` : undefined
       },
+      sessionWrite: async (sessionId, write) =>
+        await this.store.transact(async () => {
+          const session = await this.store.sessions.getSession(sessionId)
+          return await write(session === undefined || session.status === 'exited')
+        }),
       now: () => new Date(this.now()).toISOString(),
       /**
        * THE FAMILY IS ALREADY A SESSION PROJECTION. It is resolved from the
@@ -5346,7 +5338,6 @@ export class SessionRegistry {
     this.bus.on('session.stateChanged', async (e) => {
       await interactions.onStateChanged({ sessionId: e.sessionId, prev: e.prev, next: e.next })
     })
-    this.bus.on('session.exited', async (e) => await interactions.onSessionExited(e.sessionId))
     // CREDENTIAL HEALTH ON THE SESSION STREAM (§7, §8). An error that names the
     // credential (a rejection, a limit) is noted; a turn boundary runs a restart
     // or stop that was waiting for it.
@@ -6244,7 +6235,6 @@ export class SessionRegistry {
     this.accountQuota.dispose()
     this.accountUsage.dispose()
     this.quotaBackfill.dispose()
-    this.concertmasterDelivered.dispose()
     clearInterval(this.messageSweep)
     this.offEligibilityRefresh?.()
     await localRefreshOf(this.store).settled()
