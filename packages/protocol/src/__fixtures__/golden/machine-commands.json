@@ -241,6 +241,52 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"ended\":\"already\"}"
+    },
+    {
+      "schema": "SessionParkCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "durableLabel": "durableLabel"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\"}"
+    },
+    {
+      "schema": "SessionParkCommandBody",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "durableLabel": "durableLabel"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\"}"
+    },
+    {
+      "schema": "SessionParkCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "wasRunning": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"wasRunning\":true}"
+    },
+    {
+      "schema": "SessionParkCommandResult",
+      "variant": "full",
+      "wire": {
+        "wasRunning": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"wasRunning\":true}"
     }
   ]
 }

@@ -5,7 +5,8 @@
  * (`db/held-sessions.ts`) and acts on it without the server:
  *
  * - A start or a server-ordered reattach is held when the frame is received, before anything is
- *   launched (`holdSpawn`, `holdReattach`); a kill or a retire releases it (`release`).
+ *   launched (`holdSpawn`, `holdReattach`); a kill, a retire or the server's park command
+ *   (`session.park`, POD-7756) releases it (`release`).
  * - Every outbound frame passes {@link HeldSessions.observe} and {@link HeldSessions.intercept}
  *   in the frame sink. A `bind` marks the row running with its facts and carries the observer
  *   generation the daemon uses. The end of a held session (`agentExit`, `spawnError`,
@@ -161,6 +162,16 @@ export class HeldSessions {
   release(sessionId: SessionId): void {
     this.deps.access.endRecovery(sessionId)
     this.guard('release', sessionId, () => this.deps.store.release(sessionId))
+  }
+
+  /** Whether the daemon holds a row for the session; a row that cannot be read is none. */
+  holds(sessionId: SessionId): boolean {
+    try {
+      return this.deps.store.read(sessionId) !== undefined
+    } catch (err) {
+      log.warn('could not read a held session', { err, sessionId })
+      return false
+    }
   }
 
   /** Every held session, the most recently active first (the hibernation decider's pool). */

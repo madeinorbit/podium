@@ -35,9 +35,10 @@ export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
 
 /**
  * Every kind of machine command, a fixed list; new kinds are appended. `test.probe` is the one
- * kind the tests register on both sides; `session.interrupt` stops an agent's turn (POD-7675).
+ * kind the tests register on both sides; `session.interrupt` stops an agent's turn (POD-7675);
+ * `session.park` ends a session's process for a park the server stored (POD-7756).
  */
-export const MACHINE_COMMAND_KINDS = ['test.probe', 'session.interrupt'] as const
+export const MACHINE_COMMAND_KINDS = ['test.probe', 'session.interrupt', 'session.park'] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
 /**
@@ -72,6 +73,27 @@ export const SessionInterruptCommandResult = z.object({
   ended: z.enum(SESSION_INTERRUPT_RESULTS),
 })
 export type SessionInterruptCommandResult = z.infer<typeof SessionInterruptCommandResult>
+
+/**
+ * THE BODY OF A `session.park` COMMAND (POD-7756; ADR 15 D4, D5): end the session's process. The
+ * server has already stored the park (the row reads `hibernated` or `exited`); the daemon stops
+ * holding the session and ends its process, the durable host under `durableLabel` included. The
+ * partition is the session. The command waits for an offline machine: it has no latest start.
+ */
+export const SessionParkCommandBody = z.object({
+  sessionId: z.string().min(1).max(512),
+  durableLabel: z.string().min(1).max(512),
+})
+export type SessionParkCommandBody = z.infer<typeof SessionParkCommandBody>
+
+/**
+ * How a `session.park` command ended: `wasRunning` says whether the daemon ran a process of the
+ * session when the command started. A session with no process and no held row is a success too.
+ */
+export const SessionParkCommandResult = z.object({
+  wasRunning: z.boolean(),
+})
+export type SessionParkCommandResult = z.infer<typeof SessionParkCommandResult>
 
 /** The largest body and the largest result, in bytes of their JSON text. */
 export const MACHINE_COMMAND_JSON_MAX_BYTES = 64 * 1024
