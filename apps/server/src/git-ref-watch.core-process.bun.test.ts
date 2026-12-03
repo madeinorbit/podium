@@ -110,8 +110,10 @@ test.each([
 
     await changed(
       () =>
-        cluster.scheduleTestJob(0, TEST_JOB, 'watched-parent', {
-          issue: { issueId, parentBranch: 'worker/parent' },
+        cluster.scheduleTestJob(0, {
+          kind: TEST_JOB,
+          key: 'watched-parent',
+          payload: { issue: { issueId, parentBranch: 'worker/parent' } },
         }),
       ['release', 'worker/parent'],
     )
