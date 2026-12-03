@@ -32,7 +32,6 @@ import {
 } from '@podium/harness'
 import type { AgentKind, MachineId, SessionId } from '@podium/model'
 import { readOrCreateLocalMachineId } from '@podium/runtime/local-machine'
-import postgres from 'postgres'
 
 const argument = (name: string): string | undefined =>
   process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3)
@@ -137,18 +136,18 @@ const daemon = await startDaemon({
   discovery: { homeDir: home },
 })
 
-const sql = postgres(database.url, { max: 1, onnotice: () => {} })
-await sql.unsafe(`
-  CREATE TABLE measure_capture (kind text PRIMARY KEY, n bigint NOT NULL);
-  CREATE FUNCTION measure_capture_count() RETURNS trigger LANGUAGE plpgsql AS $$
+const { connectPgTest } = await import('../apps/server/src/test-support/pg-test-database')
+const sql = connectPgTest(database.url)
+await sql.unsafe('CREATE TABLE measure_capture (kind text PRIMARY KEY, n bigint NOT NULL)')
+await sql.unsafe(`CREATE FUNCTION measure_capture_count() RETURNS trigger LANGUAGE plpgsql AS $$
   BEGIN
     INSERT INTO measure_capture (kind, n) VALUES (NEW.kind, 1)
       ON CONFLICT (kind) DO UPDATE SET n = measure_capture.n + 1;
     RETURN NEW;
-  END $$;
-  CREATE TRIGGER measure_capture_count AFTER INSERT ON sync_capture
-    FOR EACH ROW EXECUTE FUNCTION measure_capture_count();
-`)
+  END $$`)
+await sql.unsafe(
+  'CREATE TRIGGER measure_capture_count AFTER INSERT ON sync_capture FOR EACH ROW EXECUTE FUNCTION measure_capture_count()',
+)
 
 const sessionIds: SessionId[] = []
 for (let i = 0; i < sessionsWanted; i++) {
@@ -187,12 +186,14 @@ interface Snapshot {
 }
 async function snapshot(): Promise<Snapshot> {
   await wait(1_500) // other backends flush their statistics at most once a second
-  await sql`SELECT pg_stat_clear_snapshot()`
-  const tables = await sql<{ relname: string; ins: string; upd: string; del: string }[]>`
-    SELECT relname, n_tup_ins AS ins, n_tup_upd AS upd, n_tup_del AS del FROM pg_stat_user_tables`
-  const [db] = await sql<{ commits: string }[]>`
-    SELECT xact_commit AS commits FROM pg_stat_database WHERE datname = current_database()`
-  const kinds = await sql<{ kind: string; n: string }[]>`SELECT kind, n FROM measure_capture`
+  await sql.unsafe('SELECT pg_stat_clear_snapshot()')
+  const tables = await sql.unsafe<{ relname: string; ins: string; upd: string; del: string }>(
+    'SELECT relname, n_tup_ins AS ins, n_tup_upd AS upd, n_tup_del AS del FROM pg_stat_user_tables',
+  )
+  const [db] = await sql.unsafe<{ commits: string }>(
+    'SELECT xact_commit AS commits FROM pg_stat_database WHERE datname = current_database()',
+  )
+  const kinds = await sql.unsafe<{ kind: string; n: string }>('SELECT kind, n FROM measure_capture')
   const byName = Object.fromEntries(
     tables.map((t) => [t.relname, { ins: Number(t.ins), upd: Number(t.upd), del: Number(t.del) }]),
   )
@@ -231,8 +232,9 @@ const busiest = Object.entries(after.tables)
   .map((t) => ({ ...t, ins: perMinute(t.ins), upd: perMinute(t.upd), del: perMinute(t.del) }))
 const captureKinds = delta(before.captureKinds, after.captureKinds)
 const reports = delta(before.reports, after.reports)
-const sessionRows = await sql<{ id: string; status: string; last_active_at: string | null }[]>`
-  SELECT id, status, last_active_at FROM sessions`
+const sessionRows = await sql.unsafe<{ id: string; status: string; last_active_at: string | null }>(
+  'SELECT id, status, last_active_at FROM sessions',
+)
 let standIn = ''
 try {
   standIn = readFileSync(standInLog, 'utf8').split('\n').slice(0, 6).join('\n')
@@ -257,7 +259,7 @@ const result = {
 }
 console.log(`SESSION-WRITES-RESULT ${JSON.stringify(result)}`)
 
-await sql.end({ timeout: 5 })
+await sql.close({ timeout: 5 })
 await daemon.close({ reapSessions: true }).catch(() => {})
 await server.close().catch(() => {})
 await database.drop().catch(() => {})
