@@ -2170,6 +2170,18 @@ export async function createDaemonHostRuntime(args: {
         placeConversation: (request) => placeConversationHere(ctx, request),
         startMaterial: (request, signal) => startMaterial.fetch(request, signal),
         start: (msg) => startSessionProcess(ctx, msg),
+        // A restart (POD-7759): this daemon's own turn marker, and a park's way to end a process.
+        inTurn: (sessionId) => {
+          const phase = args.agentState?.current(sessionId)?.phase
+          return phase === 'working' || phase === 'compacting'
+        },
+        alive: (sessionId) => sessionProcessAlive(sessionId),
+        release: (sessionId) => held.release(sessionId),
+        endProcess: (sessionId, durableLabel) => endSessionProcess(ctx, sessionId, durableLabel),
+        sawTransition: async (sessionId, transitionId) =>
+          (await bindingStore.read(sessionId))?.transitionHistory.some(
+            (entry) => entry.transitionId === transitionId,
+          ) ?? false,
       }),
     )
   }

@@ -21,17 +21,30 @@
  * to the start material and the process start, which adds the wish's first prompt and a sign-in
  * pane's harness.
  *
+ * A RESTART (POD-7759, `wish.replace`) runs a stop before step a. A session this daemon holds
+ * with a running process whose own agent state says a turn runs ends the command `failed` with
+ * `in-turn`, touching nothing: the server waits for the turn's end and asks again. Otherwise the
+ * old process is stopped as a park stops it (let go of the held session, so its exit is not
+ * reported as the session's end, then end the process); none running is nothing to stop. A
+ * switch's conversation (`wish.move`) must be placed: a failure ends the command. Every result
+ * from the stop on says `oldStopped: true`.
+ *
  * A cancel before the process start ends the command `cancelled`; after it, the start's outcome
- * is reported (the newer wish acts on the session the start leaves).
+ * is reported (the newer wish acts on the session the start leaves). A restart honours a cancel
+ * only before its stop: once the old process is gone the new one is started, and the newer wish
+ * acts on it.
  *
  * AFTER A DAEMON RESTART (`{ check }`): a session this daemon holds is being recovered by the
  * daemon's own recovery, and the check waits for that recovery's outcome; one it does not hold
- * runs the command from the top. Never `unknown`.
+ * runs the command from the top. Never `unknown`. A restart first asks the session's binding
+ * whether it has seen this command's start (its transition): if not, the held process is the
+ * OLD one and the command runs from the top, stop included.
  */
 import { createLogger } from '@podium/logger'
 import { asSessionId, type SessionId } from '@podium/model'
 import type { RepoOp } from '@podium/protocol'
 import {
+  SESSION_RUN_IN_TURN,
   type SessionEnd,
   SessionRunCommandBody,
   type SessionRunCommandResult,
@@ -73,6 +86,16 @@ export interface SessionRunCommandDeps {
   ): Promise<SessionStartMaterialMessage>
   /** Start the session's process: hold it, then launch. */
   start(msg: SpawnControl): void
+  /** A restart's turn check: this daemon's own agent state says a turn runs (POD-7759). */
+  inTurn(sessionId: SessionId): boolean
+  /** Whether a process of the session runs now. */
+  alive(sessionId: SessionId): Promise<boolean>
+  /** Stop holding the session; nothing is reported for it. */
+  release(sessionId: SessionId): void
+  /** End the session's process; true once its end is confirmed (`endSessionProcess`). */
+  endProcess(sessionId: SessionId, durableLabel: string | undefined): Promise<boolean>
+  /** Whether the session's binding has recorded the transition `transitionId`. */
+  sawTransition(sessionId: SessionId, transitionId: string): Promise<boolean>
 }
 
 type Result = SessionRunCommandResult
@@ -247,11 +270,40 @@ async function alreadyHeld(
   deps: SessionRunCommandDeps,
   sessionId: SessionId,
   held: { readonly state: string; readonly cwd: string },
+  extra: Result = {},
 ): Promise<CommandRunOutcome> {
-  const result: Result = { already: true }
+  const result: Result = { ...extra, already: true }
   if (held.state === 'running') return { state: 'succeeded', result: { ...result, cwd: held.cwd } }
   const outcome = await nextOutcome(deps, sessionId, true)
   return outcomeOf(outcome ?? { kind: 'released' }, result)
+}
+
+/**
+ * A RESTART'S STOP (POD-7759): refuse while a turn runs, else stop the old process the way a park
+ * does. `undefined`: the old process is gone (or none ran) and the run goes on.
+ */
+async function stopOld(
+  deps: SessionRunCommandDeps,
+  sessionId: SessionId,
+  durableLabel: string | undefined,
+  context: CommandRunContext,
+): Promise<CommandRunOutcome | undefined> {
+  if (context.signal.aborted) return cancelled('stop')
+  const held = deps.holding(sessionId)
+  if (held?.state === 'running' && deps.inTurn(sessionId)) {
+    return failedAt('stop', SESSION_RUN_IN_TURN, { oldStopped: false })
+  }
+  const alive = await deps.alive(sessionId).catch(() => false)
+  if (!held && !alive) return undefined
+  if (context.signal.aborted) return cancelled('stop')
+  // From here on the old process is let go of: every result says so.
+  deps.release(sessionId)
+  const ended = await deps.endProcess(sessionId, durableLabel).catch((err: unknown) => {
+    log.warn('could not end the old process of a restarted session', { sessionId, err })
+    return false
+  })
+  if (ended) return undefined
+  return failedAt('stop', 'the old process did not confirm its end', { oldStopped: true })
 }
 
 export async function runSessionRun(
@@ -262,16 +314,26 @@ export async function runSessionRun(
   const sessionId = asSessionId(body.sessionId)
   const setup = body.setup
   if (!setup) return failedAt('start', 'the run command carries no setup')
-  const held = deps.holding(sessionId)
-  if (held) return await alreadyHeld(deps, sessionId, held)
+  const restart = body.wish.replace === true && !setup.attachOnly
+  const result: Result = {}
+  if (restart) {
+    const refused = await stopOld(deps, sessionId, setup.spawn.durableLabel, context)
+    if (refused) return refused
+    result.oldStopped = true
+  } else {
+    const held = deps.holding(sessionId)
+    if (held) return await alreadyHeld(deps, sessionId, held)
+  }
   if (setup.attachOnly) {
     return failedAt('start', 'this machine does not run the session')
   }
-  const result: Result = {}
+  // A restart's old process is gone: a cancel from here on no longer stops the start.
+  const aborted = (): boolean => !restart && context.signal.aborted
+  const signal = restart ? new AbortController().signal : context.signal
   // a. THE WORK FOLDER
   let cwd = setup.spawn.cwd
   if (setup.workFolder) {
-    if (context.signal.aborted) return cancelled('work-folder')
+    if (aborted()) return cancelled('work-folder')
     const made = await makeWorkFolder(deps, setup.workFolder)
     if (!made.ok) return failedAt('work-folder', made.reason, result)
     result.workFolder = made.folder
@@ -279,7 +341,7 @@ export async function runSessionRun(
   }
   // b. THE CONVERSATION
   if (setup.conversation) {
-    if (context.signal.aborted) return cancelled('conversation')
+    if (aborted()) return cancelled('conversation')
     const placed = await deps.placeConversation({ ...setup.conversation, sessionId, cwd }).catch(
       (error: unknown): ConversationPrepared => ({
         ok: false,
@@ -288,6 +350,14 @@ export async function runSessionRun(
     )
     if (placed.ok) {
       result.conversation = { placed: placed.placed, droppedReasoning: placed.droppedReasoning }
+    } else if (body.wish.move) {
+      // A SWITCH'S CONVERSATION MUST BE PLACED (POD-7759): the server hands off instead.
+      result.conversation = { error: placed.error.slice(0, 500) }
+      return failedAt(
+        'conversation',
+        `its conversation could not be placed: ${placed.error}`,
+        result,
+      )
     } else {
       log.warn('the conversation was not placed before a resume', {
         sessionId,
@@ -297,15 +367,12 @@ export async function runSessionRun(
     }
   }
   // c. THE START MATERIAL
-  if (context.signal.aborted) return cancelled('start-material')
+  if (aborted()) return cancelled('start-material')
   let material: SessionStartMaterialMessage
   try {
-    material = await deps.startMaterial(
-      { commandId: context.commandId, sessionId, cwd },
-      context.signal,
-    )
+    material = await deps.startMaterial({ commandId: context.commandId, sessionId, cwd }, signal)
   } catch (error) {
-    if (context.signal.aborted) return cancelled('start-material')
+    if (aborted()) return cancelled('start-material')
     return failedAt(
       'start-material',
       error instanceof Error ? error.message : String(error),
@@ -315,10 +382,10 @@ export async function runSessionRun(
   if (!material.ok) {
     return failedAt('start-material', material.reason ?? 'the server refused the start', result)
   }
-  if (context.signal.aborted) return cancelled('start')
+  if (aborted()) return cancelled('start')
   // d. THE PROCESS START, once: a session held meanwhile is the one reported.
   const again = deps.holding(sessionId)
-  if (again) return await alreadyHeld(deps, sessionId, again)
+  if (again) return await alreadyHeld(deps, sessionId, again, result)
   const outcome = nextOutcome(deps, sessionId, false)
   const first = body.wish.firstStart
   deps.start({
@@ -344,6 +411,19 @@ export function sessionRunCommand(
     onRestart: {
       check: async (body, context): Promise<CommandCheckOutcome> => {
         const sessionId = asSessionId(body.sessionId)
+        // A RESTART (POD-7759): the held process is the new one only once the binding has seen
+        // this command's start; before that it is the old one, and the command runs from the
+        // top (a stop of nothing is nothing).
+        const transitionId = body.setup?.spawn.binding?.transitionId
+        if (body.wish.replace && body.setup && !body.setup.attachOnly) {
+          const started =
+            transitionId !== undefined &&
+            (await deps.sawTransition(sessionId, transitionId).catch(() => false))
+          if (!started) return await runSessionRun(deps, body, context)
+          const held = deps.holding(sessionId)
+          if (held) return await alreadyHeld(deps, sessionId, held, { oldStopped: true })
+          return await runSessionRun(deps, body, context)
+        }
         const held = deps.holding(sessionId)
         // The daemon's own recovery picks a held session up: its outcome is the run's.
         if (held) return await alreadyHeld(deps, sessionId, held)

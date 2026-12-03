@@ -26,6 +26,13 @@
  * as a program argument. Its setup has no work-folder plan (the place was decided before the
  * row existed) and no former status (the row was `starting` from its creation).
  *
+ * A RESTART IS THE SAME COMMAND (POD-7759 part C): the wish says `replace` (a process may run for
+ * this session: stop it first), and for a credential switch it carries the move (the account
+ * the conversation leaves, the model provider to record). The daemon refuses a restart while a
+ * turn runs (`in-turn`, nothing touched), stops the old process as for a park, and goes on with
+ * the steps above; a switch's conversation that cannot be placed ends the command. The result
+ * says whether the old process was stopped (`oldStopped`).
+ *
  * The partition is the session (`session:<id>`), as `session.interrupt` spells it.
  */
 import {
@@ -34,6 +41,7 @@ import {
   IssueIdField,
   ResumeRef,
   SessionIdField,
+  UserIdField,
 } from '@podium/model'
 import { z } from 'zod'
 import { ConversationPlacement, ConversationPrepareRequestMessage } from './conversation'
@@ -102,6 +110,24 @@ export const SessionRunFirstStart = z.object({
 })
 export type SessionRunFirstStart = z.infer<typeof SessionRunFirstStart>
 
+/**
+ * A CREDENTIAL SWITCH's move of the conversation (POD-7759), fixed when the restart is created.
+ * Its presence means the conversation MUST be placed in the new credential's home: a placement
+ * that fails ends the command `failed`, where a plain resume goes on.
+ */
+export const SessionRunMove = z.object({
+  /** The account the conversation leaves (`none`: the harness's own login). */
+  fromAccount: z.string().min(1).max(256),
+  /** The model provider the conversation must record, when the switch changes it (Codex). */
+  modelProvider: z.string().min(1).max(256).optional(),
+  /** The person who asked for the switch, named by its events (a hand-off's included). */
+  by: UserIdField.optional(),
+})
+export type SessionRunMove = z.infer<typeof SessionRunMove>
+
+/** The reason a restart ends with when the daemon finds a turn running: nothing was touched. */
+export const SESSION_RUN_IN_TURN = 'in-turn'
+
 /** The part of the body fixed when the command is created. */
 export const SessionRunWish = z.object({
   origin: z.enum(SESSION_RUN_ORIGINS),
@@ -115,6 +141,10 @@ export const SessionRunWish = z.object({
   forceUnknownModel: z.boolean().optional(),
   /** A first start (POD-7758): the new row's start. */
   firstStart: SessionRunFirstStart.optional(),
+  /** A restart (POD-7759): a process may run for this session; stop it first. */
+  replace: z.literal(true).optional(),
+  /** A restart for a credential switch (POD-7759): the conversation's move. */
+  move: SessionRunMove.optional(),
 })
 export type SessionRunWish = z.infer<typeof SessionRunWish>
 
@@ -206,6 +236,8 @@ export const SESSION_RUN_STEPS = [
   'start-material',
   'start',
   'bound',
+  /** A restart's stop of the old process (POD-7759). */
+  'stop',
 ] as const
 export type SessionRunStep = (typeof SESSION_RUN_STEPS)[number]
 
@@ -237,6 +269,11 @@ export const SessionRunCommandResult = z.object({
   step: z.enum(SESSION_RUN_STEPS).optional(),
   /** A failed run: whether this daemon holds the session (from step d on it does). */
   held: z.boolean().optional(),
+  /**
+   * A restart (POD-7759): whether the old process was stopped (or none ran). `false` or absent:
+   * nothing was touched, and the old process still runs.
+   */
+  oldStopped: z.boolean().optional(),
 })
 export type SessionRunCommandResult = z.infer<typeof SessionRunCommandResult>
 

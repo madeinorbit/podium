@@ -8,7 +8,7 @@
  */
 import type { IssueId, SessionId } from '@podium/model'
 import type { SessionRunCommandBody, SessionStartMaterialMessage } from '@podium/protocol/daemon'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { HeldOutcome } from '../held-sessions'
 import type { CommandRunContext } from '../machine-commands/kinds'
 import type { SpawnControl } from '../session-observers'
@@ -84,6 +84,12 @@ interface Fake {
   onStart: 'bind' | 'fail' | 'nothing'
   material: SessionStartMaterialMessage
   git: (op: string, cwd: string, args?: Record<string, string>) => { ok: boolean; output: string }
+  /** A restart's facts (POD-7759): a turn runs, a process runs, the end is confirmed. */
+  turn: boolean
+  alive: boolean
+  endConfirmed: boolean
+  /** The transitions the session's binding recorded (a start records its own). */
+  transitions: Set<string>
 }
 
 function fake(): Fake {
@@ -95,6 +101,10 @@ function fake(): Fake {
     onStart: 'bind',
     material: { type: 'sessionStartMaterial', requestId: 'r', ok: true, access: SECRET as never },
     git: () => ({ ok: true, output: '' }),
+    turn: false,
+    alive: false,
+    endConfirmed: true,
+    transitions: new Set(),
     emit: (outcome) => {
       for (const listener of [...listeners]) listener(SID, outcome)
     },
@@ -113,9 +123,23 @@ function fake(): Fake {
       return f.git(op, cwd, args)
     },
     placeConversation: async (request) => {
-      f.calls.push(`conversation:${request.toHomeId}:${request.cwd}`)
+      f.calls.push(
+        `conversation:${request.toHomeId}:${request.cwd}${request.fromAccount ? `:from=${request.fromAccount}` : ''}${request.modelProvider ? `:provider=${request.modelProvider}` : ''}`,
+      )
       return { ok: true, placed: 'copied', droppedReasoning: false }
     },
+    inTurn: () => f.turn,
+    alive: async () => f.alive,
+    release: (id) => {
+      f.calls.push('release')
+      f.held.delete(id)
+    },
+    endProcess: async () => {
+      f.calls.push('end')
+      if (f.endConfirmed) f.alive = false
+      return f.endConfirmed
+    },
+    sawTransition: async (_id, transitionId) => f.transitions.has(transitionId),
     startMaterial: async (request) => {
       f.calls.push(`material:${request.cwd}`)
       return f.material
@@ -123,6 +147,7 @@ function fake(): Fake {
     start: (msg) => {
       f.calls.push('start')
       f.starts.push(msg)
+      if (msg.binding?.transitionId) f.transitions.add(msg.binding.transitionId)
       f.held.set(SID, { state: 'starting', cwd: msg.cwd })
       queueMicrotask(() => {
         if (f.onStart === 'bind') {
@@ -374,6 +399,227 @@ describe('the session.run kind, on the daemon', () => {
         reason: 'no process',
         result: { step: 'bound', held: true, already: true },
       })
+    })
+  })
+})
+
+/** A restart's body (POD-7759): a live session, its start its command's own transition. */
+const RESTART_ID = `session-run:${SID}:restart-1`
+function restartBody(
+  over: Partial<NonNullable<SessionRunCommandBody['setup']>> = {},
+  move?: NonNullable<SessionRunCommandBody['wish']['move']>,
+): SessionRunCommandBody {
+  const base = body({ priorStatus: 'live', ...over })
+  return {
+    ...base,
+    wish: { origin: 'request', replace: true, ...(move ? { move } : {}) },
+    setup: {
+      ...base.setup!,
+      spawn: {
+        ...base.setup!.spawn,
+        durableLabel: 'podium-sess-run',
+        binding: { ...base.setup!.spawn.binding!, transitionId: `restart:${RESTART_ID}` },
+      },
+    },
+  }
+}
+const SWITCH_CONVERSATION = {
+  sessionId: SID,
+  agentKind: 'codex' as const,
+  resume: { kind: 'codex-thread' as const, value: 'thread-1' },
+  toHomeId: 'home-b',
+  account: 'cred-b',
+  fromAccount: 'cred-a',
+  modelProvider: 'podium_chatgpt_plan',
+}
+const MOVE = { fromAccount: 'cred-a', modelProvider: 'podium_chatgpt_plan' }
+
+/** The old process: held, running, alive. */
+function oldProcess(f: Fake): void {
+  f.held.set(SID, { state: 'running', cwd: '/old' })
+  f.alive = true
+}
+
+describe('a restart (POD-7759), on the daemon', () => {
+  it('1: stops the old process, places the conversation, starts once; the result says oldStopped', async () => {
+    const f = fake()
+    oldProcess(f)
+    const outcome = await runSessionRun(
+      f.deps,
+      restartBody({ conversation: SWITCH_CONVERSATION }, MOVE),
+      context({ commandId: RESTART_ID }),
+    )
+    // 2: the placement got the account the conversation leaves and the provider to record.
+    expect(f.calls).toEqual([
+      'release',
+      'end',
+      'conversation:home-b:/old:from=cred-a:provider=podium_chatgpt_plan',
+      'material:/old',
+      'start',
+    ])
+    expect(outcome).toEqual({
+      state: 'succeeded',
+      result: {
+        cwd: '/old',
+        oldStopped: true,
+        conversation: { placed: 'copied', droppedReasoning: false },
+      },
+    })
+    expect(f.starts).toHaveLength(1)
+    expect(f.starts[0]?.binding?.transitionId).toBe(`restart:${RESTART_ID}`)
+  })
+
+  it('5: a turn running ends it in-turn and touches nothing', async () => {
+    const f = fake()
+    oldProcess(f)
+    f.turn = true
+    expect(await runSessionRun(f.deps, restartBody({}, MOVE), context())).toEqual({
+      state: 'failed',
+      reason: 'in-turn',
+      result: { oldStopped: false, step: 'stop' },
+    })
+    expect(f.calls).toEqual([])
+    expect(f.held.get(SID)).toEqual({ state: 'running', cwd: '/old' })
+  })
+
+  it('7: a switch’s conversation that cannot be placed ends it failed after the stop, starting nothing', async () => {
+    const f = fake()
+    oldProcess(f)
+    f.deps.placeConversation = async () => ({ ok: false, error: 'not-found' })
+    const outcome = await runSessionRun(
+      f.deps,
+      restartBody({ conversation: SWITCH_CONVERSATION }, MOVE),
+      context(),
+    )
+    expect(outcome).toEqual({
+      state: 'failed',
+      reason: 'its conversation could not be placed: not-found',
+      result: { oldStopped: true, conversation: { error: 'not-found' }, step: 'conversation' },
+    })
+    expect(f.calls).toEqual(['release', 'end'])
+    expect(f.starts).toEqual([])
+  })
+
+  it('a renewal with no process running has nothing to stop, and starts once', async () => {
+    const f = fake()
+    expect(await runSessionRun(f.deps, restartBody(), context())).toMatchObject({
+      state: 'succeeded',
+      result: { oldStopped: true },
+    })
+    expect(f.calls).toEqual(['material:/old', 'start'])
+  })
+
+  it('an end that is not confirmed fails the stop, saying the old process was let go of', async () => {
+    const f = fake()
+    oldProcess(f)
+    f.endConfirmed = false
+    expect(await runSessionRun(f.deps, restartBody(), context())).toMatchObject({
+      state: 'failed',
+      result: { oldStopped: true, step: 'stop' },
+    })
+    expect(f.starts).toEqual([])
+  })
+
+  it('a cancel before the stop ends it cancelled; one after the stop does not keep the start', async () => {
+    const before = fake()
+    oldProcess(before)
+    const early = new AbortController()
+    early.abort()
+    expect(
+      await runSessionRun(before.deps, restartBody(), context({ signal: early.signal })),
+    ).toMatchObject({ state: 'cancelled' })
+    expect(before.calls).toEqual([])
+
+    const after = fake()
+    oldProcess(after)
+    const late = new AbortController()
+    const end = after.deps.endProcess
+    after.deps.endProcess = async (id, label) => {
+      late.abort()
+      return await end(id, label)
+    }
+    expect(
+      await runSessionRun(after.deps, restartBody(), context({ signal: late.signal })),
+    ).toMatchObject({ state: 'succeeded', result: { oldStopped: true } })
+    expect(after.starts).toHaveLength(1)
+  })
+
+  it('11: the link drops after the stop and before the start material: it waits, then starts', async () => {
+    vi.useFakeTimers()
+    try {
+      const f = fake()
+      oldProcess(f)
+      let up = false
+      const sent: unknown[] = []
+      const client = new SessionStartMaterialClient({
+        send: (m) => {
+          if (!up) throw new Error('no link')
+          sent.push(m)
+        },
+        newId: () => 'q-restart',
+      })
+      f.deps.startMaterial = async (request, signal) => await client.fetch(request, signal)
+      const running = runSessionRun(f.deps, restartBody(), context())
+      let ended = false
+      void running.then(() => {
+        ended = true
+      })
+      // Down for a day: longer than any constant on the path. Nothing ends the wait.
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000)
+      expect(ended).toBe(false)
+      expect(f.calls).toEqual(['release', 'end'])
+      up = true
+      client.linkUp()
+      expect(sent).toHaveLength(1)
+      client.answer({ type: 'sessionStartMaterial', requestId: 'q-restart', ok: true })
+      expect(await running).toMatchObject({ state: 'succeeded', result: { oldStopped: true } })
+      expect(f.starts).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  describe('after a daemon restart (`check`)', () => {
+    const check = (f: Fake, b: SessionRunCommandBody) => {
+      const rule = sessionRunCommand(f.deps).onRestart
+      if (typeof rule !== 'object') throw new Error('a check rule')
+      return rule.check(b, context({ commandId: RESTART_ID, repeated: true }))
+    }
+
+    it('13: killed before the stop: runs from the top, stopping the old process; one process at the end', async () => {
+      const f = fake()
+      // The daemon recovered the OLD process: held and running, but its binding never saw this
+      // command's start.
+      oldProcess(f)
+      expect(await check(f, restartBody())).toMatchObject({
+        state: 'succeeded',
+        result: { oldStopped: true },
+      })
+      expect(f.calls).toEqual(['release', 'end', 'material:/old', 'start'])
+      expect(f.starts).toHaveLength(1)
+    })
+
+    it('14: killed after the new process started: no second process, succeeded', async () => {
+      const f = fake()
+      f.transitions.add(`restart:${RESTART_ID}`)
+      f.held.set(SID, { state: 'running', cwd: '/old' })
+      f.alive = true
+      expect(await check(f, restartBody())).toEqual({
+        state: 'succeeded',
+        result: { oldStopped: true, already: true, cwd: '/old' },
+      })
+      expect(f.calls).toEqual([])
+      expect(f.starts).toEqual([])
+    })
+
+    it('15: killed between the stop and the start: from the top, nothing to stop, one start', async () => {
+      const f = fake()
+      expect(await check(f, restartBody())).toMatchObject({
+        state: 'succeeded',
+        result: { oldStopped: true },
+      })
+      expect(f.calls).toEqual(['material:/old', 'start'])
+      expect(f.starts).toHaveLength(1)
     })
   })
 })
