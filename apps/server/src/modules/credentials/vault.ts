@@ -112,6 +112,8 @@ export class Vault implements VaultKeyCheck {
   private provider: KeyProvider | null = null
   private problem: string | null = null
   private creating: Promise<void> | null = null
+  private refreshing: Promise<void> | null = null
+  private readonly refreshedKeys = new Set<string>()
 
   private constructor(
     private readonly keyPath: string,
@@ -135,21 +137,54 @@ export class Vault implements VaultKeyCheck {
   }
 
   private async load(): Promise<void> {
-    this.dataKey = null
-    this.dataKeyId = null
-    this.problem = null
-    this.provider = null
+    let provider: KeyProvider | null = null
+    let problem: string | null = null
+    let dataKey: Buffer | null = null
     try {
-      this.provider = await this.providerFactory()
+      provider = await this.providerFactory()
     } catch (error) {
-      this.problem = messageOf(error)
+      problem = messageOf(error)
     }
-    this.stored = await this.store.readVaultKey()
-    if (!this.stored || !this.provider) return
+    const stored = await this.store.readVaultKey()
+    if (stored && provider) {
+      try {
+        dataKey = await provider.unwrap(stored.wrapped)
+        if (dataKey.length !== KEY_BYTES)
+          throw new Error('the stored data key has the wrong length')
+      } catch (error) {
+        dataKey = null
+        problem = this.lockedProblem(error)
+      }
+    }
+    // Publish together after the reads: opening a newly seen key must not clear
+    // the key another synchronous seal/open is still using while we await I/O.
+    this.provider = provider
+    this.stored = stored
+    this.problem = problem
+    this.dataKey = dataKey
+    this.dataKeyId = dataKey ? dataKeyIdOf(dataKey) : null
+  }
+
+  /** Another process may have created or reset the key since this process booted. */
+  async refreshForKey(keyId: string): Promise<void> {
+    if (this.canOpen(keyId)) return
+    if (this.refreshedKeys.has(keyId)) {
+      await this.refreshing
+      return
+    }
+    const previous = this.refreshing
+    const refreshing = (async () => {
+      await previous
+      await this.creating
+      if (this.canOpen(keyId) || this.refreshedKeys.has(keyId)) return
+      this.refreshedKeys.add(keyId)
+      await this.load()
+    })()
+    this.refreshing = refreshing
     try {
-      this.adopt(await this.provider.unwrap(this.stored.wrapped))
-    } catch (error) {
-      this.problem = this.lockedProblem(error)
+      await refreshing
+    } finally {
+      if (this.refreshing === refreshing) this.refreshing = null
     }
   }
 

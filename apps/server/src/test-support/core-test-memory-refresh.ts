@@ -18,6 +18,7 @@ export type CoreMemoryRefreshOp =
   | { op: 'holdRetryable'; sessionId: string }
   | { op: 'telegramRoute'; memberId: string; chatId: string }
   | { op: 'secret'; token: string; rollback?: boolean }
+  | { op: 'seal'; value: string }
   | { op: 'revoke'; machineId: string }
   | { op: 'linkKind'; machineId: string }
   | { op: 'holdGit'; sessionId: string }
@@ -213,6 +214,11 @@ export async function coreTestMemoryRefresh(registry: SessionRegistry) {
           }
         } else await write()
         return { before, after: await store.sync.maxChangeSeq() }
+      }
+      if (op.op === 'seal') {
+        const bound = { credentialId: 'core-test-secret', type: 'server-secret', version: 1 }
+        const sealed = await store.vault.seal(bound, Buffer.from(op.value))
+        return { keyId: sealed.keyId, opened: store.vault.open(bound, sealed).toString('utf8') }
       }
       if (op.op === 'revoke') {
         await store.machines.revokeMachine(asMachineId(op.machineId))

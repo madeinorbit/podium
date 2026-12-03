@@ -44,6 +44,11 @@
  * this hub wakes them with no member (read every member you hold) when the transport
  * (re)connects.
  *
+ * NOTIFICATION CONFIGURATION (POD-7846) also stays off the client log. A bot-token
+ * write publishes only the workspace id after commit, on this same transport.
+ * The local refresh re-reads configuration; the existing poll wakes this listener
+ * even without a moved feed head, so a dropped signal cannot strand an adapter.
+ *
  * A FOURTH SIGNAL, FOR JOBS (POD-7291). A job scheduled due now (or soon) should start within
  * the wake-up latency, not at the runner's next poll. Its key is the workspace id (`''` for an
  * install-level job), but the runners listen for every workspace at once
@@ -101,7 +106,8 @@ export type EffectWakeUpListener = (ids: readonly string[] | undefined) => void
 /**
  * What a signal says about its workspace: `log`, new log rows; `machine-nudge`, a machine's
  * nudge counter may have moved (POD-7688); `member-access`, a member's access may have changed
- * (POD-7288); `effect`, an off-feed effect changed. Each reaches only its own listeners.
+ * (POD-7288); `effect`, an off-feed effect changed; `notification-config`, server-only
+ * notification credentials changed. Each reaches only its own listeners.
  */
 export type WakeUpSignal =
   | 'log'

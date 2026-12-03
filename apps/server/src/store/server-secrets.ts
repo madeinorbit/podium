@@ -385,11 +385,12 @@ export class ServerSecretsRepository {
    * (locked, or reset) reads as absent, which every caller already treats as "not
    * configured"; it is reported once, without the value.
    */
-  private openSealed(key: string, value: string): string | undefined {
+  private async openSealed(key: string, value: string): Promise<string | undefined> {
     const sealed = parseEnvelope(value)
     if (!sealed) return value.startsWith(ENVELOPE_PREFIX) ? undefined : value
     try {
       if (!this.vault) throw new Error('the vault is not open yet')
+      await this.vault.refreshForKey(sealed.keyId)
       return this.vault.open(bindingFor(key), sealed).toString('utf8')
     } catch (error) {
       if (!this.unopenedReported.has(key)) {

@@ -3,12 +3,13 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asUserId, firstAdminMemberId, primeFirstAdminMember } from '@podium/model'
-import { afterEach, describe, expect, it } from 'vitest'
+import { fileKeyProvider } from '@podium/runtime/vault-key'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
 import type { CredentialRecord } from '../../store/credentials'
 import { credentialStorageRows } from '../../test-support/credential-storage-rows'
 import { openTestStore } from '../../test-support/open-test-store'
-import { sealCredentialSecret, VaultLockedError, withSecret } from './vault'
+import { sealCredentialSecret, Vault, VaultLockedError, withSecret } from './vault'
 
 /** Obviously fake. Never a real provider key. */
 const CANARY = 'FAKE-sk-ant-vault-test-canary-0000'
@@ -104,6 +105,33 @@ describe('Vault', () => {
     expect(sa.keyId).toBe(sb.keyId)
     expect(vault.open(a, sa).toString()).toBe('FAKE-a')
     expect(vault.open(b, sb).toString()).toBe('FAKE-b')
+  })
+
+  it('reloads a newly seen envelope key once, without ever creating one on that path', async () => {
+    const { vault, credential, store: s, keyPath } = await setup()
+    const peer = await Vault.open({
+      keyPath,
+      provider: () => fileKeyProvider(keyPath),
+      store: s.credentials,
+    })
+    const read = vi.spyOn(s.credentials, 'readVaultKey')
+    try {
+      await peer.refreshForKey('dk_unknown')
+      await peer.refreshForKey('dk_unknown')
+      expect(read).toHaveBeenCalledTimes(1)
+      expect(existsSync(keyPath)).toBe(false)
+      expect(peer.state()).toBe('empty')
+      const bound = { credentialId: credential.id, type: credential.type, version: 1 }
+      const sealed = await vault.seal(bound, Buffer.from(CANARY))
+      read.mockClear()
+      await Promise.all([peer.refreshForKey(sealed.keyId), peer.refreshForKey(sealed.keyId)])
+      expect(peer.open(bound, sealed).toString('utf8')).toBe(CANARY)
+      expect(read).toHaveBeenCalledTimes(1)
+      await peer.refreshForKey(sealed.keyId)
+      expect(read).toHaveBeenCalledTimes(1)
+    } finally {
+      read.mockRestore()
+    }
   })
 
   describe('when the key file is gone', () => {

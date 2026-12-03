@@ -34,6 +34,7 @@ import {
   type MachineWire,
   machineRejection,
   machineRejectionMessage,
+  parseMachineAccessRowId,
   resolveMachineChannel,
   SHARED_MACHINE_ACCOUNT_WARNING,
   type SyncedServiceReport,
@@ -751,23 +752,28 @@ export class MachinesService {
   private readonly offMachineRefresh: () => void
 
   constructor(private readonly deps: MachinesDeps) {
-    this.offMachineRefresh = localRefreshOf(deps.store).on(['machine'], async (change) => {
-      // A lost log position rechecks only machines with state held here.
-      const ids =
-        'all' in change
-          ? [
-              ...new Set([
-                ...this.credentialConnections.keys(),
-                ...this.daemons.keys(),
-                ...this.supervisors.keys(),
-                ...this.updateParticipants.keys(),
-                ...this.revokedMachines,
-              ]),
-            ]
-          : change.ids
-      const rows = await deps.store.machines.getMachines(ids)
-      for (const id of ids) this.applyMachineWrite(id, rows.get(id)?.revokedAt ?? null)
-    })
+    this.offMachineRefresh = localRefreshOf(deps.store).on(
+      ['machine', 'machineAccess'],
+      async (change) => {
+        // A lost log position rechecks only machines with state held here.
+        const ids =
+          'all' in change
+            ? [
+                ...new Set([
+                  ...this.credentialConnections.keys(),
+                  ...this.daemons.keys(),
+                  ...this.supervisors.keys(),
+                  ...this.updateParticipants.keys(),
+                  ...this.revokedMachines,
+                ]),
+              ]
+            : change.kind === 'machineAccess'
+              ? [...new Set(change.ids.map((id) => parseMachineAccessRowId(id).machineId))]
+              : change.ids
+        const rows = await deps.store.machines.getMachines(ids)
+        for (const id of ids) this.applyMachineWrite(id, rows.get(id)?.revokedAt ?? null)
+      },
+    )
     // Built here, not as a field initializer: `deps` is a parameter property and
     // under ES2022 class-field semantics field initializers run BEFORE it lands.
     this.enrollmentHost = {

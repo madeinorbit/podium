@@ -219,4 +219,23 @@ for (const engine of ['sqlite', 'pg'] as const) {
       await cluster.close()
     }
   }, 120_000)
+
+  test(`${engine}: two Cores racing their first seals adopt the same data key`, async () => {
+    const cluster = await startCoreTestCluster(engine, { roles })
+    try {
+      await cluster.memoryRefresh(0, { op: 'diagnostics' })
+      await cluster.memoryRefresh(1, { op: 'diagnostics' })
+      const sealed = (await Promise.all([
+        cluster.memoryRefresh(0, { op: 'seal', value: 'FAKE-first-seal-a' }),
+        cluster.memoryRefresh(1, { op: 'seal', value: 'FAKE-first-seal-b' }),
+      ])) as { keyId: string; opened: string }[]
+      expect(sealed[0]?.keyId).toBe(sealed[1]?.keyId)
+      expect(sealed.map((entry) => entry.opened)).toEqual([
+        'FAKE-first-seal-a',
+        'FAKE-first-seal-b',
+      ])
+    } finally {
+      await cluster.close()
+    }
+  }, 120_000)
 }

@@ -20,8 +20,10 @@ import type { CommandPrincipal } from '../../command-principal'
 import { openEnrollmentLedger } from '../../enrollment-ledger'
 import { composeLedger } from '../../ledger-composition'
 import type { MachineOwnershipIndex } from '../../machine-access'
+import { asSystemWrite } from '../../plain-command-scope'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { SessionStore } from '../../store'
+import { changeLogCommit } from '../../store/change-log-commit'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { emptyLocalRefreshStore, settleLocalRefresh } from '../../test-support/local-refresh'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -1850,7 +1852,13 @@ describe('retained revocation and explicit replacement', () => {
   async function fixture() {
     const store = await openTestStore(':memory:')
     await store.attachChangeLog()
-    composeLedger(store, { effectExecutors: { get: () => undefined }, now: Date.now })
+    const { writes } = composeLedger(store, {
+      effectExecutors: { get: () => undefined },
+      now: Date.now,
+    })
+    const commit = changeLogCommit(writes.system('machines.records'))
+    store.grants.machineRecordWrites.compare = async (write) =>
+      await asSystemWrite(() => commit(write))
     const codes = new Map<string, PairingGrant>()
     let serial = 0
     const svc = new MachinesService({
@@ -2053,7 +2061,13 @@ describe('administrator client registration recovery', () => {
   async function fixture() {
     const store = await openTestStore(':memory:')
     await store.attachChangeLog()
-    composeLedger(store, { effectExecutors: { get: () => undefined }, now: Date.now })
+    const { writes } = composeLedger(store, {
+      effectExecutors: { get: () => undefined },
+      now: Date.now,
+    })
+    const commit = changeLogCommit(writes.system('machines.records'))
+    store.grants.machineRecordWrites.compare = async (write) =>
+      await asSystemWrite(() => commit(write))
     const { PairingManager } = await import('../../hub/pairing')
     const pairing = new PairingManager({ installationId: 'client-recovery' })
     const svc = new MachinesService({
@@ -2161,6 +2175,7 @@ describe('administrator client registration recovery', () => {
             tokenHash: `token-${i}`,
             ownerUserId: f.actor,
           })
+        await settleLocalRefresh(f.store)
         return f
       },
       target: (f: Awaited<ReturnType<typeof fixture>>) => f.store,
