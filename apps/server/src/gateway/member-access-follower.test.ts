@@ -318,12 +318,14 @@ describe('the visibility re-check across processes (POD-7766, design 10)', () =>
   it('heals a lost signal at the poll: one read for every held member, a re-check where the move rose', async () => {
     const f = visibilityFixture(20)
     f.held.push({ principal: { user: CAROL } })
-    // The first poll only records each member's last move.
-    await vi.waitFor(() => expect(f.moveReads.length).toBeGreaterThan(0))
-    expect(f.revalidated).toEqual([])
+    // The first poll re-checks a member with a recorded move (it cannot tell whether the move
+    // came after their first socket here), and only records a member with none.
+    await vi.waitFor(() => expect(f.revalidated).toEqual([BOB]))
+    await vi.waitFor(() => expect(f.moveReads.length).toBeGreaterThan(1))
+    expect(f.revalidated).toEqual([BOB])
     // A share withdrawn on another process; its signal never arrived here.
     f.lastMoves.set(BOB, 9)
-    await vi.waitFor(() => expect(f.revalidated).toEqual([BOB]))
+    await vi.waitFor(() => expect(f.revalidated).toEqual([BOB, BOB]))
     // ONE statement per poll for all members held here, never one per member.
     for (const read of f.moveReads) expect([...read].sort()).toEqual([BOB, CAROL].sort())
   })

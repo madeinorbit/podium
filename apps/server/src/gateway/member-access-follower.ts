@@ -40,7 +40,10 @@
  * runs {@link MemberAccessFollowerDeps.revalidateVisibility} for them: their presence rooms and
  * topics are asked again, and those no longer theirs close as `revoked`. A lost signal is healed
  * by the same poll: it also reads, in ONE statement for every member held here, each one's last
- * recorded access move, and re-checks the members whose move rose since the last read.
+ * recorded access move, and re-checks the members whose move rose since the last read. A member
+ * read for the first time is re-checked when they have any recorded move: a move between their
+ * first socket here and that read rose since nothing, and its signal may be the lost one. A
+ * re-check that finds the same access changes nothing.
  *
  * Reads run one at a time. Members asked for while a read runs are read after it, so a signal
  * that arrives during a read is never answered by a read that started before it.
@@ -238,7 +241,8 @@ export class MemberAccessFollower {
   /**
    * POD-7766 — re-check the rooms and topics of the members a visibility signal named, and with
    * the poll, of every member whose last access move rose since the last read (ONE statement for
-   * all members held here). A member read for the first time is only recorded.
+   * all members held here). A member read for the first time is re-checked when they have a move:
+   * the read cannot tell a move from before their first socket here from one after it.
    */
   private async visibilityPass(work: { signaled: Set<UserId>; poll: boolean }): Promise<void> {
     const revalidate = this.deps.revalidateVisibility
@@ -257,7 +261,7 @@ export class MemberAccessFollower {
       for (const member of held) {
         const last = moves.get(member) ?? 0
         const before = this.lastMoves.get(member)
-        if (before !== undefined && last > before) due.add(member)
+        if (last > (before ?? 0)) due.add(member)
         this.lastMoves.set(member, last)
       }
     }
