@@ -1,3 +1,4 @@
+import { firstAdminMemberId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import { composeLedger } from '../../ledger-composition'
@@ -47,6 +48,13 @@ async function world(watching = true) {
   const store = await openTestStore(':memory:')
   stores.push(store)
   if (!store.hostMachine) throw new Error('fixture needs a machine')
+  await store.machines.upsertMachine({
+    id: store.hostMachine.id,
+    name: 'Mail move machine',
+    hostname: 'mail-move-test',
+    tokenHash: 'mail-move-token',
+    ownerUserId: firstAdminMemberId(store),
+  })
   await seedMailMove(store, store.hostMachine.id)
   await store.attachChangeLog()
   composeLedger(store, {
