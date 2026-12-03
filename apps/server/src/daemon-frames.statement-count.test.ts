@@ -120,6 +120,7 @@ interface Fixture {
   store: SessionStore
   reg: SessionRegistry
   ids: SessionId[]
+  finishParkingRefreshes(): Promise<void>
 }
 
 /** `size` bound codex sessions; on the app-server contract driver when `contract`. */
@@ -131,6 +132,17 @@ async function fixture(size: number, contract = false): Promise<Fixture> {
     instanceId: 'default',
     rehearseBoot: true,
   })
+  // POD-7681: retain the real parking refreshes, including an exit's two triggers, without adding synthetic work to the pin.
+  const parkingRefreshes = new Set<Promise<void>>()
+  const refresh = reg.parkingFacts.refresh.bind(reg.parkingFacts)
+  vi.spyOn(reg.parkingFacts, 'refresh').mockImplementation((ids) => {
+    const pending = refresh(ids).finally(() => parkingRefreshes.delete(pending))
+    parkingRefreshes.add(pending)
+    return pending
+  })
+  const finishParkingRefreshes = async () => {
+    while (parkingRefreshes.size > 0) await Promise.all(parkingRefreshes)
+  }
   await settledCommand(() => attachHostDaemon(reg, () => {}))
   await quietBackgroundWork(reg)
   // Complete the normal startup cursor load explicitly; later frames still
@@ -160,7 +172,9 @@ async function fixture(size: number, contract = false): Promise<Fixture> {
   // The report handshake (POD-7725) happens once per connect, not per report: outside the count.
   await reportHandshake(reg, reg.sessionStore.hostMachine!.id)
   await settle(reg)
-  return { store, reg, ids }
+  // POD-7681: finish setup's parking-fact refresh before counting a frame's own work.
+  await finishParkingRefreshes()
+  return { store, reg, ids, finishParkingRefreshes }
 }
 
 /**
@@ -180,6 +194,7 @@ const route = async (f: Fixture, frame: unknown) => {
     f.reg.gateway.routeDaemonFrame(f.reg.sessionStore.hostMachine!.id, frame as never),
   )
   await settle(f.reg)
+  await f.finishParkingRefreshes()
 }
 
 /** One machine report, as the daemon sends it in a batch of its own (POD-7725). */
@@ -188,6 +203,7 @@ const report = async (f: Fixture, kind: MachineReportKindName, body: unknown) =>
     reportAnyToServer(f.reg, f.reg.sessionStore.hostMachine!.id, kind, body),
   )
   await settle(f.reg)
+  await f.finishParkingRefreshes()
 }
 
 const at = (second: number) => `2026-07-18T12:00:${String(second).padStart(2, '0')}.000Z`
