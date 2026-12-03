@@ -450,6 +450,12 @@ export interface IssueDeps {
    */
   onIssueCreated?(event: { issueId: IssueId; title: string; ownerUserId: UserId }): void
   /**
+   * An issue was closed or reopened (POD-7681): the in-process twin of the `issue.closed` and
+   * `issue.reopened` rows every close and reopen path appends. Called where the row is written,
+   * which may be inside the write's span: a listener that writes defers itself with `afterCommit`.
+   */
+  onIssueClosedChanged?(event: { issueId: IssueId; closed: boolean }): void
+  /**
    * A committed write changed an issue's worktree (set, moved, cleared, or the
    * issue deleted or restored with one; a deleted issue has none). Called after
    * the outermost commit, never for a write that rolled back (POD-6158, for

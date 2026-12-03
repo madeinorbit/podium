@@ -5,7 +5,7 @@
  * Runs on the lane's engine (SQLite by default, Postgres in `server-store-pg`).
  */
 import { asMutationId, firstAdminMemberId, type SessionId } from '@podium/model'
-import { CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS } from '@podium/protocol'
+import { CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS, CAP_TOPICS_V1, topicKey } from '@podium/protocol'
 import {
   CAP_MACHINE_REPORTS_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
@@ -38,14 +38,17 @@ const CAPS = [
 
 type SettingFrame = Extract<ControlMessage, { type: 'machineSettingSet' | 'machineSettingDrop' }>
 
-async function world() {
+async function world(extraCaps: readonly string[] = []) {
   const store = await openTestStore(':memory:')
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)
   const machine = store.hostMachine!.id
   const frames: ControlMessage[] = []
   const connect = async (held: unknown[] = []) => {
-    await attachHostDaemon(reg, (message) => frames.push(message), { caps: CAPS, repos: ['/r'] })
+    await attachHostDaemon(reg, (message) => frames.push(message), {
+      caps: [...CAPS, ...extraCaps],
+      repos: ['/r'],
+    })
     // A daemon that connects reports what it holds; the server sends what is newer.
     await reg.gateway.routeDaemonFrame(machine, {
       type: 'machineSettingsHeld',
@@ -136,6 +139,19 @@ describe('the hibernation policy setting', () => {
         value: expect.objectContaining({ idleMinutes: 45 }),
       }),
     )
+  })
+})
+
+describe('the samples of a machine', () => {
+  it('nobody watching: the server asks the machine for no metrics, whatever the policy (acceptance 25)', async () => {
+    const w = await world([CAP_TOPICS_V1])
+    await setPolicy(w, { enabled: true, maxIdleSessions: 0 })
+    await w.bound()
+    await vi.waitFor(() =>
+      expect(w.settingFrames(HIBERNATION_SETTING_KEY, w.machine).length).toBeGreaterThan(0),
+    )
+    const key = topicKey('machine.metrics', w.machine)
+    expect(w.frames.filter((m) => m.type === 'topicWatch' && m.key === key)).toEqual([])
   })
 })
 

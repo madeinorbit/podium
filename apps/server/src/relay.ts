@@ -2775,6 +2775,8 @@ export class SessionRegistry {
       // A command's own writer gets the same revision arbitration (POD-6594).
       arbitrate: (writer) => issueArbitration.wrap(writer),
       onIssueCreated: (event) => this.bus.emit('issue.created', event),
+      onIssueClosedChanged: ({ issueId, closed }) =>
+        this.bus.emit(closed ? 'issue.closed' : 'issue.reopened', { issueId }),
       onIssueWorktreeMoved: (event) => this.bus.emit('issue.worktreeMoved', event),
       // GIT WATCHING ON THE DAEMON (POD-7677): a write moved where issues watch their parent
       // branches; called after the commit. The machines' `git-watched-refs` lists follow.

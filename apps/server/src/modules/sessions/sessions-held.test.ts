@@ -25,6 +25,7 @@ import {
   describeGrowth,
   quietBackgroundWork,
 } from '../../test-support/statement-count'
+import type { EventBus } from '../bus'
 import { LOST_REASON } from './machine-reconciler'
 
 const registries: SessionRegistry[] = []
@@ -352,6 +353,37 @@ describe('a parked or retired end report', () => {
     expect(listed.some((s) => s.sessionId === id)).toBe(false)
     expect(toMachine(sent, before)).toEqual([])
     await expect.poll(async () => await f.store.parkingFacts.get(id)).toBeUndefined()
+  })
+
+  it('a message queued before the report does not undo the park, and wakes the session after it (acceptance 17)', async () => {
+    const f = await server()
+    await connect(f)
+    const { sessionId: id } = await f.reg.modules.sessions.createSession({
+      agentKind: 'shell',
+      cwd: '/r/queued',
+    })
+    await f.reg.gateway.routeDaemonFrame(f.machine, {
+      type: 'bind',
+      sessionId: id,
+      cwd: '/r/queued',
+      cmd: 'bash',
+      agentKind: 'shell',
+      geometry: { cols: 100, rows: 30 },
+    } as never)
+    const bus = (f.reg as unknown as { bus: EventBus }).bus
+    const wakes: string[] = []
+    bus.on('session.wakeRequested', ({ sessionId }) => {
+      wakes.push(sessionId)
+    })
+    // Sent after the daemon parked and before the server applied the report: it waits in the queue.
+    await f.store.sync.enqueueMessage({ id: 'q-between', sessionId: id, text: 'hi', queuedAt: 1 })
+    await reportToServer(f.reg, f.machine, 'sessionEnded', {
+      sessionId: id,
+      end: { kind: 'parked', because: 'shell-idle' },
+    })
+    await f.reg.modules.sessions.flushActivity()
+    expect((await f.store.sessions.getSession(id))?.status).toBe('hibernated')
+    await expect.poll(() => wakes).toEqual([id])
   })
 
   it('parked for a session that already ended changes nothing', async () => {
