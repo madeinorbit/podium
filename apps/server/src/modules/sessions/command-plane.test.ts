@@ -34,7 +34,7 @@ import type { MachineOwnershipIndex, MachineOwnershipRow } from '../../machine-a
 import { ownershipSnapshotFromMachines } from '../../machine-access'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
-import { attachCommandDaemon } from '../../test-support/host-daemon'
+import { attachCommandDaemon, grantMachineUse } from '../../test-support/host-daemon'
 import { seedLegacyKeyCredential } from '../../test-support/legacy-key-credential'
 import { reportToServer } from '../../test-support/machine-reports'
 import { runStarted } from '../../test-support/session-run'
@@ -715,6 +715,8 @@ describe('draft launch compensation', () => {
         [host, { owner: firstAdminMemberId(), grants: [{ subject: COLLEAGUE, verb: 'use' }] }],
       ]),
     )
+    // The store holds the grant too: a start is on its owner's behalf (POD-7758).
+    await grantMachineUse(o.store, host, COLLEAGUE)
 
     const colleague = await dispatchSessionCommand(
       await ctxFor(o, human(COLLEAGUE), { ownership }),
@@ -779,6 +781,8 @@ describe('draft launch compensation', () => {
         [host, { owner: firstAdminMemberId(), grants: [{ subject: COLLEAGUE, verb: 'use' }] }],
       ]),
     )
+    // The store holds the grant too: a start is on its owner's behalf (POD-7758).
+    await grantMachineUse(o.store, host, COLLEAGUE)
 
     const resumed = await dispatchSessionCommand(
       await ctxFor(o, human(COLLEAGUE), { ownership }),
@@ -1559,6 +1563,8 @@ describe('attribution and ownership come from the principal', () => {
   it('persists an agent-created session under its delegating human with the agent recorded as actor', async () => {
     const { o, rows } = await oracleWithPairedMachine()
     rows.set('box', { owner: COLLEAGUE, grants: [], name: 'The Box' })
+    // The store says so too: a start is on its owner's behalf (POD-7758).
+    await o.store.machines.setMachineOwner('box', COLLEAGUE)
     const ownership = ownershipTable(rows)
     // As above: the acting agent's session must exist for the binding lookup.
     const parent = (await dispatchSessionCommand(

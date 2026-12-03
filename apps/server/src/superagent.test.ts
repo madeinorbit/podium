@@ -22,7 +22,7 @@ import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
 import { memberFacts } from './store/fixtures/test-support'
 import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
-import { assignHostMachine, attachHostDaemon } from './test-support/host-daemon'
+import { assignHostMachine, attachHostDaemon, grantMachineUse } from './test-support/host-daemon'
 import { seedLegacyKeyCredential } from './test-support/legacy-key-credential'
 import { reportToServer } from './test-support/machine-reports'
 import { runStarted } from './test-support/session-run'
@@ -268,6 +268,8 @@ describe('start_agent tool wiring (issue #60)', () => {
     await registry.issues.crud.update(registry.issues.reports.store.serverWriter, task.id, {
       worktreePath: '/r/.worktrees/a',
     })
+    // The session's owner may use the host: a start is on their behalf (POD-7758).
+    await grantMachineUse(store, store.hostMachine!.id, colleague)
     const threadId = 'concierge_colleague'
     await registry.sessionStore.superagent.upsertSuperagentThread({
       id: threadId,

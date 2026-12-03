@@ -98,6 +98,14 @@ export class MachineCommandService {
     this.now = deps.now ?? Date.now
   }
 
+  /**
+   * Whether `member` may use the machine now: the decision of a `recheck` kind's hand-over, for a
+   * caller that refuses up front what the hand-over would end (a first start, POD-7758).
+   */
+  async mayUseMachine(member: UserId, machineId: MachineId): Promise<boolean> {
+    return await this.deps.mayUseMachine(member, machineId)
+  }
+
   private get store(): SessionStore {
     return this.deps.store
   }

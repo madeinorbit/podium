@@ -2296,6 +2296,9 @@ export class SessionRegistry {
         await sessionIssues.read().discardUnlaunchedDraft(issueId),
       recordIssueParticipation: async (writer, issueId, userId, via) =>
         await sessionIssues.read().recordParticipation(writer, issueId, userId, via),
+      // The hand-over's own decision (POD-7758), read when a start is asked for.
+      ownerMayUseMachine: async (owner, machineId) =>
+        await this.machineCommands.mayUseMachine(owner, machineId),
       // POD-1081: attach owns frame delivery; presence rooms own who-is-watching
       // (a client counts the room's members, POD-6764: no client count on the
       // record). PTY attach auto-joins the room so the two stay one mechanism.

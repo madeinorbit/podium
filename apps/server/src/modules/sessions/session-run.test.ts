@@ -403,6 +403,23 @@ describe('a first start, its acceptance (POD-7758)', () => {
     expect(runCommandsSent(o.daemon, id)).toEqual([])
   })
 
+  it('an owner who may not use the machine is refused at creation in the recheck’s words: no row, no command', async () => {
+    const o = await makeOracle({ runSessionRuns: false })
+    const id = newSessionId()
+    ;(
+      o.reg.machineCommands as unknown as {
+        deps: { mayUseMachine: () => Promise<boolean> }
+      }
+    ).deps.mayUseMachine = async () => false
+    await expect(
+      o.reg.modules.sessions.createSession({ sessionId: id, agentKind: 'claude-code', cwd: '/p' }),
+    ).rejects.toThrow('no longer allowed to use this machine')
+    expect(await rowOf(o, id)).toBeUndefined()
+    expect(await getMachineCommand(o.store, firstStartRunId(id))).toBeUndefined()
+    await pause(20)
+    expect(runCommandsSent(o.daemon, id)).toEqual([])
+  })
+
   it('15: a start cancelled before the hand-over ends the row as a failed start', async () => {
     const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
     const { sessionId: id } = await o.reg.modules.sessions.createSession({

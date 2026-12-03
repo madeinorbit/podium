@@ -90,6 +90,7 @@ import type { MessageWriter } from '../messages/writer'
 import { authorSpawnBinding } from './binding-mint'
 import { createdByForBinding } from './command-plane'
 import { CredentialRefusal, type SessionLaunchConfig } from './launch-config'
+import { NO_LONGER_ALLOWED } from './lifecycle-controller'
 import { normalizeAgentName } from './naming'
 import type { SessionRepository } from './repository'
 import { runCommandId, SESSION_RUN_KIND, sessionPartition } from './run-command'
@@ -183,6 +184,11 @@ export interface SessionStartPorts {
   ): Promise<IssueId | undefined>
   /** Drop a draft with the writer of the start that created it. */
   discardUnlaunchedDraft?(writer: SessionWriter, issueId: IssueId): Promise<void>
+  /**
+   * Whether the owner may use the machine now, decided as the run command's hand-over decides it
+   * (POD-7758). Absent = not checked here (unit fixtures); the hand-over still checks.
+   */
+  ownerMayUseMachine?(owner: UserId, machineId: MachineId): Promise<boolean>
   /** Record that `userId` started work on the issue (POD-6290): their own start,
    *  or their agent's. Absent = no personal records (unit fixtures). */
   recordIssueParticipation?(
@@ -806,6 +812,16 @@ export class SessionStart {
     // is (final review N4). The hand-over and the start material read it again.
     if (!(await this.ports.store.users.get(ownerUserId))) {
       throw new CredentialRefusal('not-yours', ACCESS_REFUSAL_MESSAGES['not-yours'])
+    }
+    // THE OWNER'S USE OF THE MACHINE (POD-7758). The run command is on the owner's behalf, and its
+    // hand-over ends it `access-ended` when the owner may not use the machine. A row written
+    // anyway would be dead on arrival, so the start is refused here in the recheck's words; the
+    // recheck stays for use that ends between now and the hand-over.
+    if (
+      this.ports.ownerMayUseMachine &&
+      !(await this.ports.ownerMayUseMachine(ownerUserId, machineId))
+    ) {
+      throw new TRPCError({ code: 'FORBIDDEN', message: NO_LONGER_ALLOWED })
     }
     this.ports.registerSession(session)
     // Naming point (#474): input.issueId is the resolved birth issue (or absent

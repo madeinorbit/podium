@@ -330,6 +330,8 @@ export interface SessionLifecycleDeps {
   discardUnlaunchedDraft?: SessionStartPorts['discardUnlaunchedDraft']
   /** A session's owner's start record on its task (POD-6290); absent = none. */
   recordIssueParticipation?: SessionStartPorts['recordIssueParticipation']
+  /** The owner's use of the machine at a first start (POD-7758); absent = not checked there. */
+  ownerMayUseMachine?: SessionStartPorts['ownerMayUseMachine']
   /**
    * Hand a session's newest live reading to the topic routing (POD-6764):
    * `session.terminalState` or `session.condition`. Dropped when nobody holds

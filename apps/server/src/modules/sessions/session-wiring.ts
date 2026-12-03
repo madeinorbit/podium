@@ -514,6 +514,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     ...(bag.deps.recordIssueParticipation
       ? { recordIssueParticipation: bag.deps.recordIssueParticipation }
       : {}),
+    ...(bag.deps.ownerMayUseMachine ? { ownerMayUseMachine: bag.deps.ownerMayUseMachine } : {}),
     sessionOwner: (sessionId) => ownership.sessionOwner(sessionId),
     queueInitialPrompt: (i) => bag.inbox.queueInitialPrompt(i),
     ...(bag.deps.recordSpawnPrompt ? { recordSpawnPrompt: bag.deps.recordSpawnPrompt } : {}),

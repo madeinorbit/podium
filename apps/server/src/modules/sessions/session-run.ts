@@ -65,6 +65,7 @@ import type { MachinesService } from '../machines/service'
 import type { PreparedSessionInstructions } from './instructions'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { SessionLaunchConfig } from './launch-config'
+import { NO_LONGER_ALLOWED } from './lifecycle-controller'
 import { cancelOpenParks } from './park-command'
 import type { SessionRepository } from './repository'
 import { runCommandId, SESSION_RUN_KIND, sessionPartition } from './run-command'
@@ -190,7 +191,7 @@ export function runFailureText(command: Pick<MachineCommandView, 'state' | 'reas
     case 'expired':
       return 'the machine could not be reached'
     default:
-      if (reason === 'access-ended') return 'no longer allowed to use this machine'
+      if (reason === 'access-ended') return NO_LONGER_ALLOWED
       return reason ?? 'the session could not be started'
   }
 }
