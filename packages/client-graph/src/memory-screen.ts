@@ -256,8 +256,12 @@ export class MemoryScreen {
     return this.deps.pool.collections.held(memoryFactsOf(this.ownerUserId))
   }
 
-  /** Every fact of the person the device holds, history included. */
+  /**
+   * Every fact of the person the device holds, history included. Reading it
+   * holds the collection, so whatever list the screen draws keeps it loaded.
+   */
   @lazy({ equals: compareShallow }) get facts(): readonly MemoryFactModel[] {
+    void this.held
     const out: MemoryFactModel[] = []
     for (const [id, row] of this.deps.pool.tables.memoryFact?.entries() ?? []) {
       if ((row as MemoryFactWire).ownerUserId !== this.ownerUserId) continue

@@ -7,8 +7,9 @@
  */
 import { memoryFactRowId } from '@podium/model/browser'
 import { autorun } from 'mobx'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { WORLD_NOW } from '../../sync/src/conformance/collection-server'
+import { instanceKey } from '../../sync/src/replica/cache-state'
 import { type MemoryExport, MemoryScreen, memoryExportMarkdown } from './memory-screen'
 import { type Device, openDevice } from './test-support/device.test.fixture'
 import { DEVICE_USER, memoryFactValue } from './test-support/screen-budgets.test.fixture'
@@ -98,6 +99,16 @@ async function opened(): Promise<{ device: Device; screen: MemoryScreen; submitt
   return { device, screen, submitted }
 }
 
+/** The instances open views hold now (the Replica's own count). */
+const holds = (device: Device): ReadonlyMap<string, unknown> =>
+  (device.replica as unknown as { holds: ReadonlyMap<string, unknown> }).holds
+
+const OF_OWNER = instanceKey({
+  collection: 'memoryFact.ofOwner',
+  args: { ownerUserId: DEVICE_USER },
+  part: 'main',
+})
+
 const memoryLoads = (device: Device) =>
   device.recorder.loads.flatMap((load) =>
     load.instances.filter((instance) => instance.collection.startsWith('memoryFact')),
@@ -117,12 +128,14 @@ describe('the Memory screen (POD-7748, design §10)', () => {
     expect(screen.facts.map((fact) => fact.factId).sort()).toEqual(
       ['mbot', 'mfaded', 'mlog', 'mnew', 'mnote', 'mold', 'mprof'].sort(),
     )
-    // Closed: nothing reads it, so memory lets it go under pressure.
+    // Open, a memory warning keeps it.
+    await device.memoryWarning()
+    expect(holds(device).has(OF_OWNER)).toBe(true)
+    // Closed, nothing holds it: it is only warm, and memory may let it go.
     stop()
     screen.close()
-    device.passGrace()
-    await device.memoryWarning()
-    expect([...device.memoryInstances()].some((key) => key.includes('memoryFact'))).toBe(false)
+    await device.settle()
+    expect(holds(device).has(OF_OWNER)).toBe(false)
   })
 
   it('sorts the facts onto tabs and scopes, and lists what agents learned lately', async () => {
@@ -180,21 +193,17 @@ describe('the Memory screen (POD-7748, design §10)', () => {
   })
 
   it('searches as a request answer and shows the matches from the held facts', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    try {
-      const { device, screen } = await opened()
-      const close = screen.open()
-      disposers.push(close)
-      const stop = autorun(() => void screen.listed)
-      disposers.push(stop)
-      await device.settle()
-      screen.setShelf('log')
-      screen.setQuery('squash')
-      await vi.advanceTimersByTimeAsync(300)
-      expect(screen.listed.map((fact) => fact.factId)).toEqual(['mlog'])
-    } finally {
-      vi.useRealTimers()
-    }
+    const { device, screen } = await opened()
+    disposers.push(screen.open())
+    disposers.push(autorun(() => void screen.listed))
+    await device.settle()
+    screen.setShelf('log')
+    screen.setQuery('squash')
+    expect(screen.listed).toEqual([])
+    // The search waits out its debounce on a real timer, then answers.
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    await device.settle()
+    expect(screen.listed.map((fact) => fact.factId)).toEqual(['mlog'])
   })
 })
 
