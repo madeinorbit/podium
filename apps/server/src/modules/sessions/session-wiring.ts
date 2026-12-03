@@ -86,6 +86,7 @@ function storedQueueAttachments(json: string | null): {
 import { SessionLiveTopics } from './live-topics'
 import { SessionMachineReconciler } from './machine-reconciler'
 import { SessionNaming } from './naming'
+import { SessionObserverIdentity } from './observer-identity'
 import { SessionBroadcastCoordinator } from './publication/broadcast'
 import { ReceiptSender } from './receipt-send'
 import { SessionRecords } from './records'
@@ -106,7 +107,6 @@ import { SessionStart } from './session-start'
 import { sessionStatePrincipalFor } from './session-state/registry'
 import { SessionStateService } from './session-state/service'
 import { SessionTeardown } from './session-teardown'
-import { SessionTerminalProof } from './terminal-proof'
 import { TurnPreviewAccumulator } from './turn-preview'
 import { turnPreviewEnabled } from './turn-preview-flag'
 import { SessionView } from './view'
@@ -158,7 +158,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     writer: bag.deps.writers.live,
     now: () => bag.now(),
   })
-  bag.terminalProof = new SessionTerminalProof({
+  bag.observerIdentity = new SessionObserverIdentity({
     now: () => bag.now(),
     checkpoints: store.observationCheckpoints,
     sessions: () => bag.sessions.values(),
@@ -484,7 +484,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     repository: bag.repository,
     state: bag.state,
     launchConfig: bag.launchConfig,
-    terminalProof: bag.terminalProof,
+    observerIdentity: bag.observerIdentity,
     durableLabelFor: (sessionId) => bag.deps.durableLabelFor(sessionId),
     hasSession: async (sessionId) =>
       bag.sessions.has(sessionId) ||
@@ -541,7 +541,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     clients: () => bag.clients.values(),
     // Fenced per frame like the headed paths, so every headless spawn and
     // reattach carries its own observation generation (POD-4806 review).
-    fenceObservation: (session) => bag.terminalProof.fence(session),
+    fenceObservation: (session) => bag.observerIdentity.fence(session),
     // The same allowed/denied answer the headed reattach probe computes.
     reattachMachineAccess: async (machineId) =>
       machineUseDecision(
@@ -1392,7 +1392,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     toMachine: (machineId, message) => bag.toMachine(machineId, message),
     now: () => bag.now(),
     terminalCandidateFacts: (session, lease, checkpoint, draft) =>
-      bag.terminalProof.facts(session, lease, checkpoint, draft),
+      bag.observerIdentity.facts(session, lease, checkpoint, draft),
     broadcastToClients: (message) => bag.broadcastToClients(message),
     clearOffer: (sessionId) => life.clearOffer(bag.deps.writers.daemon, sessionId),
     // Liveness repair belongs to the reconciler (POD-1953) — the module whose
@@ -1444,7 +1444,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     view: bag.view,
     repository: bag.repository,
     state: bag.state,
-    terminalProof: bag.terminalProof,
+    observerIdentity: bag.observerIdentity,
     autoContinue: bag.autoContinue,
     sessions: bag.sessions,
     clients: bag.clients,
@@ -1489,7 +1489,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     repository: bag.repository,
     rpc: bag.rpc,
     state: bag.state,
-    terminalProof: bag.terminalProof,
+    observerIdentity: bag.observerIdentity,
   })
   bag.sessionClientPlane = sessionClientPlane
   bag.sessionAuthz = new SessionAuthz({
@@ -1524,7 +1524,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     view: bag.view,
   })
   // Revival needs sessionStart.spawn, workspace, repository, launchConfig,
-  // terminalProof, state, autoContinue — all exist by this point.
+  // observerIdentity, state, autoContinue — all exist by this point.
   // No dispose: the coordinator holds only a single-flight map.
   bag.sessionRevival = new SessionRevival({
     writer: bag.deps.writers.lifecycle,
@@ -1533,7 +1533,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     withSession: (sessionId, reason, fn) => bag.residency.withSession(sessionId, reason, fn),
     repository: bag.repository,
     state: bag.state,
-    terminalProof: bag.terminalProof,
+    observerIdentity: bag.observerIdentity,
     launchConfig: bag.launchConfig,
     workspace: bag.workspace,
     autoContinue: bag.autoContinue,

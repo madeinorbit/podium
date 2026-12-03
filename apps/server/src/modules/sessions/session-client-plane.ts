@@ -23,8 +23,8 @@ import type { DaemonRpcService } from '../machines/rpc'
 import type { MachinesService } from '../machines/service'
 import { authorReattachBinding } from './binding-mint'
 import type { SessionMachineReconciler } from './machine-reconciler'
+import type { SessionObserverIdentity } from './observer-identity'
 import type { Session } from './session'
-import type { SessionTerminalProof } from './terminal-proof'
 
 const log = createLogger('server:sessions')
 
@@ -40,7 +40,7 @@ export interface SessionClientPlanePorts {
   repository: any
   rpc: Pick<DaemonRpcService, 'transcriptPathHint'>
   state: any
-  terminalProof: Pick<SessionTerminalProof, 'fence' | 'fenceMany'>
+  observerIdentity: Pick<SessionObserverIdentity, 'fence' | 'fenceMany'>
 }
 
 export class SessionClientPlane {
@@ -66,7 +66,7 @@ export class SessionClientPlane {
    * Resolve the repository-backed ownership before constructing it.
    */
   async reattachMessageFor(session: Session, machineId: MachineId): Promise<ControlMessage> {
-    const observationLease = await this.ports.terminalProof.fence(session)
+    const observationLease = await this.ports.observerIdentity.fence(session)
     return await this.reattachMessageOf(
       session,
       machineId,

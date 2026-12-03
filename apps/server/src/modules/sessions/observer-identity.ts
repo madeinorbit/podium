@@ -50,7 +50,7 @@ import type { Session, SessionDurableFields } from './session'
  * repository returns `| null`, which type-checked against a hand-rolled shape
  * and would have compiled a subtly different contract into the seam.
  */
-export type TerminalProofCheckpoints = Pick<
+export type ObserverIdentityCheckpoints = Pick<
   ObservationCheckpointsRepository,
   | 'get'
   | 'getTerminalCandidate'
@@ -76,9 +76,9 @@ interface ProofReads {
   queuedInputCount: number
 }
 
-export interface TerminalProofPorts {
+export interface ObserverIdentityPorts {
   now(): number
-  checkpoints: TerminalProofCheckpoints
+  checkpoints: ObserverIdentityCheckpoints
   /** The live session map, read-only: the child-session scan needs every session. */
   sessions(): Iterable<Session>
   session(sessionId: SessionId): Session | undefined
@@ -99,8 +99,8 @@ export interface TerminalProofPorts {
   autoContinueActive(sessionId: SessionId): boolean
 }
 
-export class SessionTerminalProof {
-  constructor(private readonly ports: TerminalProofPorts) {}
+export class SessionObserverIdentity {
+  constructor(private readonly ports: ObserverIdentityPorts) {}
 
   /**
    * Allocate and durably store the observer lease before its control message is

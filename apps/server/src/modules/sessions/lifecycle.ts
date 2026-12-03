@@ -107,6 +107,7 @@ import type { SessionLaunchConfig } from './launch-config'
 import type { SessionLiveTopics } from './live-topics'
 import type { SessionMachineReconciler } from './machine-reconciler'
 import type { SessionNaming } from './naming'
+import type { SessionObserverIdentity, TerminalProofStatus } from './observer-identity'
 import type { SessionBroadcastCoordinator } from './publication/broadcast'
 import type { SeatFactsQuery, SessionRecords } from './records'
 import type {
@@ -128,7 +129,6 @@ import { SessionStateRegistry } from './session-state/registry'
 import type { SessionStatePrincipal, SessionStateService } from './session-state/service'
 import type { SessionTeardown } from './session-teardown'
 import { wireSessionLifecycle } from './session-wiring'
-import type { SessionTerminalProof, TerminalProofStatus } from './terminal-proof'
 import type { SessionListCaller, SessionView } from './view'
 import type { SessionWorkspace } from './workspace'
 
@@ -206,7 +206,7 @@ export class SessionLifecycle {
   /** THE CLIENT CONNECTION SET — OWNED BY THE GATEWAY (POD-390). */
   readonly clients!: ClientRegistry
   /** Terminal-proof reasoning over the lease book (POD-1396). */
-  private readonly terminalProof!: SessionTerminalProof
+  private readonly observerIdentity!: SessionObserverIdentity
   /** Daemon presence reconciliation for one machine (POD-1396). */
   private readonly machineReconciler!: SessionMachineReconciler
   /** The curated name slot and its provenance rule (POD-1396). */
@@ -983,19 +983,19 @@ export class SessionLifecycle {
     return await this.sessionTeardown.stopIssue(input, issues)
   }
   async hasValidTerminalProof(sessionId: SessionId): Promise<boolean> {
-    return await this.terminalProof.hasValidProof(sessionId)
+    return await this.observerIdentity.hasValidProof(sessionId)
   }
   async terminalProofMissing(sessionId: SessionId): Promise<boolean> {
-    return await this.terminalProof.proofMissing(sessionId)
+    return await this.observerIdentity.proofMissing(sessionId)
   }
   /** {@link terminalProofStatus} and {@link terminalProofMissing} for a set of
    *  sessions, one read per table (POD-7036): the host sample's candidate pass. */
   async terminalProofStatuses(sessionIds: readonly SessionId[]) {
-    return await this.terminalProof.proofStatuses(sessionIds)
+    return await this.observerIdentity.proofStatuses(sessionIds)
   }
   /** WHY this session is not currently reapable — one reason, for diagnostics. */
   async terminalProofStatus(sessionId: SessionId): Promise<TerminalProofStatus> {
-    return await this.terminalProof.proofStatus(sessionId)
+    return await this.observerIdentity.proofStatus(sessionId)
   }
   /** Age-backstop park for a session quiet past its deadline [POD-1884]. */
   parkStaleSession(input: { sessionId: SessionId }): Promise<{ ok: boolean; reason?: string }> {

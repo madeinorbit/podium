@@ -56,6 +56,7 @@ import type { AssertMachineUse, HandoffCaller, HandoffPorts } from './handoff/po
 import type { PreparedSessionInstructions } from './instructions'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { SessionLaunchConfig } from './launch-config'
+import type { SessionObserverIdentity } from './observer-identity'
 import type { SessionRecordReads, SessionSubject } from './records'
 import type { SessionRepository } from './repository'
 import type { Session } from './session'
@@ -63,7 +64,6 @@ import type { SessionWriter } from './session-lifecycle-types'
 import type { SessionStart } from './session-start'
 import type { SessionStateService } from './session-state/service'
 import { homeIdOfDelivery, type Placement, placeConversation } from './switch-credential'
-import type { SessionTerminalProof } from './terminal-proof'
 import type { SessionWorkspace } from './workspace'
 
 const log = createLogger('server:session-revival')
@@ -85,7 +85,7 @@ export interface SessionRevivalPorts {
   /** Its writes are the server's, after a commit (`sessions.lifecycle`, POD-6601). */
   writer: SessionWriter
   state: SessionStateService
-  terminalProof: SessionTerminalProof
+  observerIdentity: SessionObserverIdentity
   launchConfig: SessionLaunchConfig
   workspace: SessionWorkspace
   autoContinue: Pick<AutoContinueController, 'onSessionGone'>
@@ -682,7 +682,7 @@ export class SessionRevival {
     })
     // The durable commit suspends; retirement must still prevent a launch.
     if (session.archived) return { ok: false, reason: 'session is archived' }
-    const observationLease = await this.ports.terminalProof.fence(session)
+    const observationLease = await this.ports.observerIdentity.fence(session)
     // Awaited: a spawn carrying a secret is judged against the link at the send.
     await this.ports.toMachine(session.machineId, {
       type: 'spawn',

@@ -230,7 +230,7 @@ describe('durable session write ordering', () => {
     return new SessionRevival({
       repository: f.repository,
       instructionsForStart: async () => ({ instructions: [], commit: async () => {} }),
-      terminalProof: {
+      observerIdentity: {
         fence: async () => {
           f.events.push(`fence:${f.session.status}`)
         },
@@ -284,7 +284,7 @@ describe('async session port boundaries', () => {
     f.session.requestedEffort = 'low'
     const plane = new SessionClientPlane({
       workspaceId: SELF_HOSTED_WORKSPACE_ID,
-      terminalProof: {
+      observerIdentity: {
         fence: async () => {
           await Promise.resolve()
           return { observationGeneration: 7, bindingVersion: 4, providerSessionId: 'provider' }

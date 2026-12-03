@@ -3,8 +3,8 @@ import { asThreadId, firstAdminMemberId } from '@podium/model'
 import type { AgentObservation } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { SessionObserverIdentity } from './modules/sessions/observer-identity'
 import type { Session } from './modules/sessions/session'
-import type { SessionTerminalProof } from './modules/sessions/terminal-proof'
 import { SessionRegistry } from './relay'
 import type { TerminalCandidateFacts } from './store/types'
 import { daemonObserver } from './test-support/daemon-observer'
@@ -600,9 +600,9 @@ describe('durable terminal hibernation proof', () => {
     // cannot authorize retirement when any one no-work fact is false.
     const owner = (
       h.registry.modules.sessions as unknown as {
-        terminalProof: SessionTerminalProof
+        observerIdentity: SessionObserverIdentity
       }
-    ).terminalProof
+    ).observerIdentity
     vi.spyOn(owner, 'facts').mockResolvedValue(facts)
     await h.store.observationCheckpoints.recordTerminalCandidate(facts, at(30))
     await h.store.observationCheckpoints.confirmTerminalCandidate(facts, 2, at(31))

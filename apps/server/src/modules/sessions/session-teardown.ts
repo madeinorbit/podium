@@ -24,7 +24,7 @@
  * ---------------------------------------------------------------------------
  *
  * Whether a session *may* be parked. Hibernation is a **reader** of
- * {@link SessionTerminalProof} — it never second-guesses the proof. The proof
+ * {@link SessionObserverIdentity} — it never second-guesses the proof. The proof
  * module gathers and judges; this module only consumes the answer.
  *
  * Dispose: none. No timer, loop, or async work is owned here. Kill frames and
@@ -56,12 +56,12 @@ import type { MachinesService } from '../machines/service'
 import { resolveShellOwningIssue } from '../shells/service'
 import type { SessionFacts } from './facts'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
+import type { SessionObserverIdentity } from './observer-identity'
 import type { SessionRepository } from './repository'
 import type { SessionResidency } from './residency'
 import type { Session } from './session'
 import type { SessionWriter } from './session-lifecycle-types'
 import type { SessionStateService } from './session-state/service'
-import type { SessionTerminalProof } from './terminal-proof'
 import type { SessionView } from './view'
 
 const log = createLogger('server:session-teardown')
@@ -81,7 +81,7 @@ export interface SessionTeardownPorts {
   /** Its writes are the server's, after a commit (`sessions.lifecycle`, POD-6601). */
   writer: SessionWriter
   state: SessionStateService
-  terminalProof: SessionTerminalProof
+  observerIdentity: SessionObserverIdentity
   autoContinue: Pick<AutoContinueController, 'onSessionGone'>
   /** Live session map. Shared by reference with lifecycle; this module deletes. */
   sessions: Map<SessionId, Session>
@@ -259,7 +259,7 @@ export class SessionTeardown {
    *
    * Deliberately no proof and no phase gate. This is the path for a session
    * that has been quiet for days precisely BECAUSE its terminal proof never
-   * became usable (see `SessionTerminalProof.proofStatus`), and a session wedged
+   * became usable (see `SessionObserverIdentity.proofStatus`), and a session wedged
    * reporting `working` forever is the case the backstop exists to reap. The
    * caller owns the quiet-for-N-days decision; this method owns the teardown.
    *
@@ -759,9 +759,9 @@ export class SessionTeardown {
     const lease = requireTerminalProof
       ? await this.ports.store.observationCheckpoints.get(sessionId)
       : null
-    const facts = lease ? await this.ports.terminalProof.facts(session, lease) : null
+    const facts = lease ? await this.ports.observerIdentity.facts(session, lease) : null
     if (requireTerminalProof) {
-      if (!facts || !this.ports.terminalProof.consumable(facts)) {
+      if (!facts || !this.ports.observerIdentity.consumable(facts)) {
         return { ok: false, reason: 'terminal state is not safely reapable' }
       }
       const proof = await this.ports.store.observationCheckpoints.getTerminalCandidate(sessionId)
@@ -793,7 +793,7 @@ export class SessionTeardown {
           ? async () => {
               const currentLease = await this.ports.store.observationCheckpoints.get(sessionId)
               const currentFacts = currentLease
-                ? await this.ports.terminalProof.facts(session, currentLease)
+                ? await this.ports.observerIdentity.facts(session, currentLease)
                 : null
               if (
                 !currentFacts ||

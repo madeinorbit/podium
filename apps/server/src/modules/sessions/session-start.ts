@@ -78,12 +78,12 @@ import { authorSpawnBinding } from './binding-mint'
 import { createdByForBinding } from './command-plane'
 import { CredentialRefusal, type SessionLaunchConfig } from './launch-config'
 import { normalizeAgentName } from './naming'
+import type { SessionObserverIdentity } from './observer-identity'
 import type { SessionRepository } from './repository'
 import { Session } from './session'
 import type { SessionWriter } from './session-lifecycle-types'
 import { DEFAULT_GEOMETRY } from './session-shared'
 import type { SessionStateService } from './session-state/service'
-import type { SessionTerminalProof } from './terminal-proof'
 import type { SessionView } from './view'
 
 /**
@@ -126,7 +126,7 @@ export interface SessionStartPorts {
   writer: SessionWriter
   state: SessionStateService
   launchConfig: SessionLaunchConfig
-  terminalProof: SessionTerminalProof
+  observerIdentity: SessionObserverIdentity
   durableLabelFor(sessionId: SessionId): string | Promise<string>
   /** Narrow session-registry access. Deliberately not the raw Map: this module
    *  needs exactly these three operations, and widening the shared map's reach
@@ -821,7 +821,7 @@ export class SessionStart {
     // FENCE BEFORE SEND. The frame below carries the generation this allocates;
     // sending first would tell the daemon to observe under one that does not
     // exist yet.
-    const observationLease = await this.ports.terminalProof.fence(session)
+    const observationLease = await this.ports.observerIdentity.fence(session)
     // Awaited: a spawn carrying a secret is judged against the link at the send.
     await this.ports.toMachine(machineId, {
       type: 'spawn',
