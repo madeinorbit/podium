@@ -52,6 +52,8 @@ import {
 import { RetentionBacklog } from '@podium/runtime/retention-backlog'
 import { runTimeBudgetedJob } from '@podium/runtime/time-budget'
 import {
+  type PendingEventRow,
+  PROJECTOR_LAG_MAX_ROWS,
   type ProjectionCursorRow,
   type ProjectorLagFacts,
   type ProjectorLagGauge,
@@ -59,6 +61,7 @@ import {
 } from './projector-lag'
 
 export {
+  type PendingEventRow,
   type ProjectionCursorRow,
   type ProjectorLagFacts,
   type ProjectorLagGauge,
@@ -150,8 +153,10 @@ export interface JanitorReads {
   maxEventId(): Promise<number>
   /** Every projector's cursor row (one per projector, POD-7765). */
   projectionCursors(): Promise<ProjectionCursorRow[]>
-  /** The lowest runtime event id above `afterId`, null with none: what a projector has not applied. */
-  firstRuntimeEventAbove(afterId: number): Promise<number | null>
+  /** The oldest runtime event above `afterId`, null with none: what a projector has not applied. */
+  firstRuntimeEventAbove(afterId: number): Promise<PendingEventRow | null>
+  /** Runtime events above `afterId`, counted by an index walk that stops at `cap`. */
+  runtimeEventsAboveCapped(afterId: number, cap: number): Promise<number>
   /** Every machine but `localMachineId`, newest handshake first. */
   remoteMachines(input: { localMachineId: string | null; limit: number }): Promise<MachineRow[]>
 }
@@ -329,7 +334,7 @@ export interface JanitorCounters {
   retentionBacklog: Record<string, number>
   /** The retention jobs whose backlog has not shrunk across three runs. */
   retentionStalled: string[]
-  /** Each projector's distance from the event log head at the last check (POD-7765). */
+  /** Each projector's unprojected runtime events at the last check (POD-7765). */
   projectorLag: Record<string, ProjectorLagGauge>
   /** The projectors lagging at the last check. */
   projectorsLagging: string[]
@@ -1461,23 +1466,25 @@ export class StewardPollReader {
 
 /**
  * Every projector's cursor against the event log, in one snapshot (POD-7765):
- * the cursor rows, one seek per cursor for the first event above it, and the
- * head.
+ * the cursor rows, and per cursor the oldest runtime event above it and a count
+ * of them that stops at {@link PROJECTOR_LAG_MAX_ROWS} + 1. Nothing waiting, no
+ * count.
  */
 export class ProjectorLagReader {
   constructor(private readonly source: JanitorReadSource) {}
 
   async read(): Promise<ProjectorLagFacts> {
     return await this.source.scan(async (reads) => {
-      const rows = await reads.projectionCursors()
       const cursors: ProjectorLagFacts['cursors'][number][] = []
-      for (const row of rows) {
-        cursors.push({
-          ...row,
-          pendingEventId: await reads.firstRuntimeEventAbove(row.lastEventId),
-        })
+      for (const row of await reads.projectionCursors()) {
+        const pending = await reads.firstRuntimeEventAbove(row.lastEventId)
+        const unprojectedRows =
+          pending === null
+            ? 0
+            : await reads.runtimeEventsAboveCapped(row.lastEventId, PROJECTOR_LAG_MAX_ROWS + 1)
+        cursors.push({ ...row, pending, unprojectedRows })
       }
-      return { cursors, headEventId: await reads.maxEventId() }
+      return { cursors }
     })
   }
 }

@@ -30,6 +30,7 @@ import type {
   IssueArchiveRow,
   JanitorReads,
   MachineRow,
+  PendingEventRow,
   ProjectionCursorRow,
   QueuedExpiryRow,
   SessionArchiveRow,
@@ -634,13 +635,10 @@ const projectionCursorsOf = prepared((db, t) =>
     .prepare(),
 )
 
-/**
- * The first runtime event above a cursor (POD-7765): the shape of the projector's own
- * drain (`runtimeEventsAfter` in `events.ts`), one row, so a seek and one index entry.
- */
-const firstRuntimeEventAboveOf = prepared((db, t) =>
+/** Runtime events above a cursor, oldest first: the shape of the projector's own drain. */
+const runtimeEventsAbove = (db: StoreDrizzle, t: StoreTables) =>
   db
-    .select({ id: t.podiumEvents.id })
+    .select({ id: t.podiumEvents.id, ts: t.podiumEvents.ts })
     .from(t.podiumEvents)
     .where(
       inWorkspace(
@@ -650,9 +648,22 @@ const firstRuntimeEventAboveOf = prepared((db, t) =>
       ),
     )
     .orderBy(asc(t.podiumEvents.id))
-    .limit(1)
-    .prepare(),
-)
+
+/**
+ * The oldest runtime event above a cursor (POD-7765), as the projector's own drain
+ * reads it (`runtimeEventsAfter` in `events.ts`), one row: a seek and one entry.
+ */
+const firstRuntimeEventAboveOf = prepared((db, t) => runtimeEventsAbove(db, t).limit(1).prepare())
+
+/**
+ * HOW MANY RUNTIME EVENTS WAIT ABOVE A CURSOR, UP TO A CAP (POD-7765). The same
+ * ordered walk, cut at `cap` rows, then counted: never a COUNT over the backlog,
+ * which was about 680,000 rows behind on 2026-12-03.
+ */
+const runtimeEventsAboveCappedOf = prepared((db, t) => {
+  const walked = runtimeEventsAbove(db, t).limit(sql.placeholder('cap')).as('walked')
+  return db.select({ n: count() }).from(walked).prepare()
+})
 
 /**
  * Every machine but this one, newest handshake first [POD-925]. No freshness filter: a
@@ -838,8 +849,12 @@ export class JanitorReadsRepository implements JanitorReads {
     return await projectionCursorsOf(this.db).all()
   }
 
-  async firstRuntimeEventAbove(afterId: number): Promise<number | null> {
-    return (await firstRuntimeEventAboveOf(this.db).get({ afterId }))?.id ?? null
+  async firstRuntimeEventAbove(afterId: number): Promise<PendingEventRow | null> {
+    return (await firstRuntimeEventAboveOf(this.db).get({ afterId })) ?? null
+  }
+
+  async runtimeEventsAboveCapped(afterId: number, cap: number): Promise<number> {
+    return (await runtimeEventsAboveCappedOf(this.db).get({ afterId, cap }))?.n ?? 0
   }
 
   async remoteMachines(input: {

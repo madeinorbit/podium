@@ -10,8 +10,8 @@ import {
   type MaintenanceCommandReply,
   type MaintenanceHandshakeReply,
   PROJECTOR_LAG_CHECK_EVERY_MS,
-  PROJECTOR_LAG_MAX_EVENTS,
   PROJECTOR_LAG_MAX_MS,
+  PROJECTOR_LAG_MAX_ROWS,
   projectorLagRunKey,
 } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
@@ -29,26 +29,36 @@ const MIN = 60_000
 
 const logSpy = () => ({ info: vi.fn(), warn: vi.fn() })
 
-/** One projector's facts: the cursor, when it last moved, what waits above it. */
+/**
+ * One projector's facts: the cursor, when it last moved, the oldest event above
+ * it (`pending`, its id and time) and how many wait.
+ */
 function facts(
-  over: Partial<{ lastEventId: number; updatedAt: number; pending: number | null; head: number }>,
+  over: Partial<{
+    lastEventId: number
+    updatedAt: number
+    pending: { id: number; ts: number } | null
+    rows: number
+  }>,
 ): ProjectorLagFacts {
   const lastEventId = over.lastEventId ?? 100
+  const pending =
+    over.pending === undefined ? { id: lastEventId + 1, ts: over.updatedAt ?? T0 } : over.pending
   return {
     cursors: [
       {
         projector: BOARD,
         lastEventId,
         updatedAt: new Date(over.updatedAt ?? T0).toISOString(),
-        pendingEventId: over.pending === undefined ? lastEventId + 1 : over.pending,
+        pending: pending && { id: pending.id, ts: new Date(pending.ts).toISOString() },
+        unprojectedRows: pending === null ? 0 : (over.rows ?? 1),
       },
     ],
-    headEventId: over.head ?? lastEventId + 10,
   }
 }
 
 describe('ProjectorLagWatch verdicts', () => {
-  it('a cursor stuck on the same event across two checks, past the time limit, is lagging', () => {
+  it('the oldest event waiting past the limit at two checks is lagging', () => {
     let now = T0 + PROJECTOR_LAG_MAX_MS
     const log = logSpy()
     const watch = new ProjectorLagWatch(log, () => now)
@@ -64,54 +74,68 @@ describe('ProjectorLagWatch verdicts', () => {
       state: 'lagging',
       lastEventId: 100,
       pendingEventId: 101,
+      pendingSince: new Date(T0).toISOString(),
+      unprojectedRows: 1,
     })
     expect(watch.lagging()).toEqual([BOARD])
     expect(log.warn).toHaveBeenCalledTimes(1)
     expect(log.warn.mock.calls[0]?.[1]).toMatchObject({ projector: BOARD, reason: 'stuck' })
   })
 
-  it('a cursor that waited but moved is not stuck, however old the move', () => {
-    let now = T0 + 3 * 24 * 60 * MIN
+  it('an idle workspace is never lagging, however long the cursor has stood still', () => {
+    let now = T0 + 10 * 24 * 60 * MIN
     const watch = new ProjectorLagWatch(logSpy(), () => now)
-    watch.check(facts({ lastEventId: 100 }))
-    now += PROJECTOR_LAG_CHECK_EVERY_MS
-    // A new pending event each time and a cursor that moved: a projector at work.
-    watch.check(facts({ lastEventId: 150, updatedAt: now - 1_000 }))
-    expect(watch.lagging()).toEqual([])
-  })
-
-  it('an event appended just before the check, after an idle hour, is not a stall', () => {
-    let now = T0 + 2 * 60 * MIN
-    const watch = new ProjectorLagWatch(logSpy(), () => now)
-    // Idle: nothing pending, the cursor last moved two hours ago.
     watch.check(facts({ pending: null }))
     now += PROJECTOR_LAG_CHECK_EVERY_MS
-    // The check lands between an append and its projection: once, not twice.
-    watch.check(facts({ pending: 101 }))
+    watch.check(facts({ pending: null }))
+    expect(watch.lagging()).toEqual([])
+    expect(watch.snapshot()[BOARD]).toEqual({ unprojectedRows: 0, waitedMs: 0, lagging: false })
+  })
+
+  it("an idle workspace's first new event waits from its own time, not the cursor's last move", () => {
+    let now = T0 + 2 * 60 * MIN
+    const watch = new ProjectorLagWatch(logSpy(), () => now)
+    // The cursor last moved two hours ago; an event appended a minute ago waits.
+    watch.check(facts({ pending: { id: 101, ts: now - MIN } }))
+    now += PROJECTOR_LAG_CHECK_EVERY_MS
+    watch.check(facts({ pending: { id: 101, ts: now - PROJECTOR_LAG_CHECK_EVERY_MS - MIN } }))
+    expect(watch.lagging()).toEqual([])
+    expect(watch.snapshot()[BOARD]?.waitedMs).toBe(PROJECTOR_LAG_CHECK_EVERY_MS + MIN)
+  })
+
+  it("a replayed event with an old time waits from the cursor's last move, not its own time", () => {
+    let now = T0 + 2 * MIN
+    const watch = new ProjectorLagWatch(logSpy(), () => now)
+    // A historical replay appends a week-old timestamp under a new id.
+    const replayed = { id: 101, ts: T0 - 7 * 24 * 60 * MIN }
+    watch.check(facts({ updatedAt: T0, pending: replayed }))
+    now += PROJECTOR_LAG_CHECK_EVERY_MS
+    watch.check(facts({ updatedAt: T0, pending: replayed }))
     expect(watch.lagging()).toEqual([])
   })
 
-  it('far behind the head across two checks is lagging even while the cursor moves', () => {
+  it('one sighting of waiting work is not a stall: the check landed between append and projection', () => {
+    let now = T0 + 2 * 60 * MIN
+    const watch = new ProjectorLagWatch(logSpy(), () => now)
+    watch.check(facts({ pending: null }))
+    now += PROJECTOR_LAG_CHECK_EVERY_MS
+    watch.check(facts({ pending: { id: 101, ts: T0 } }))
+    expect(watch.lagging()).toEqual([])
+  })
+
+  it('the row cap waiting at two checks is lagging even while the cursor moves', () => {
     let now = T0
     const watch = new ProjectorLagWatch(logSpy(), () => now)
-    watch.check(facts({ lastEventId: 1_000, head: 1_000 + PROJECTOR_LAG_MAX_EVENTS + 5 }))
+    watch.check(facts({ lastEventId: 1_000, rows: PROJECTOR_LAG_MAX_ROWS + 1 }))
     now += PROJECTOR_LAG_CHECK_EVERY_MS
     const changed = watch.check(
-      facts({ lastEventId: 2_000, updatedAt: now, head: 2_000 + PROJECTOR_LAG_MAX_EVENTS }),
+      facts({ lastEventId: 2_000, updatedAt: now, rows: PROJECTOR_LAG_MAX_ROWS }),
     )
     expect(changed.at(-1)?.state).toBe('lagging')
     expect(watch.snapshot()[BOARD]).toMatchObject({
-      behindEvents: PROJECTOR_LAG_MAX_EVENTS,
+      unprojectedRows: PROJECTOR_LAG_MAX_ROWS,
       lagging: true,
     })
-  })
-
-  it('nothing pending is caught up, whatever the head', () => {
-    const watch = new ProjectorLagWatch(logSpy(), () => T0 + 10 * 24 * 60 * MIN)
-    watch.check(facts({ pending: null, head: 10_000_000 }))
-    watch.check(facts({ pending: null, head: 10_000_000 }))
-    expect(watch.lagging()).toEqual([])
-    expect(watch.snapshot()[BOARD]).toEqual({ behindEvents: 0, stalledForMs: 0, lagging: false })
   })
 })
 
@@ -132,6 +156,11 @@ describe('ProjectorLagWatch commands and log', () => {
     expect(watch.check(facts({}))).toEqual([])
     clock.now += PROJECTOR_LAG_CHECK_EVERY_MS
     const recovered = watch.check(facts({ lastEventId: 110, updatedAt: clock.now, pending: null }))
+    expect(recovered[0]).toMatchObject({
+      pendingEventId: null,
+      pendingSince: null,
+      unprojectedRows: 0,
+    })
     expect(recovered.map((o) => o.state)).toEqual(['caught-up'])
   })
 
@@ -191,12 +220,17 @@ describe('JanitorService projector-lag job', () => {
   }
 
   it('reads one snapshot and sends caught-up first, then lagging once the stall holds', async () => {
+    const counted: number[] = []
     const reads: Partial<JanitorReads> = {
       projectionCursors: async () => [
         { projector: BOARD, lastEventId: 5_502_587, updatedAt: '2026-11-30T09:52:25.000Z' },
       ],
-      firstRuntimeEventAbove: async (afterId) => (afterId === 5_502_587 ? 5_502_591 : null),
-      maxEventId: async () => 6_231_000,
+      firstRuntimeEventAbove: async (afterId) =>
+        afterId === 5_502_587 ? { id: 5_502_591, ts: '2026-11-30T09:52:26.000Z' } : null,
+      runtimeEventsAboveCapped: async (_afterId, cap) => {
+        counted.push(cap)
+        return cap
+      },
     }
     let scans = 0
     const source: JanitorReadSource = {
@@ -226,6 +260,8 @@ describe('JanitorService projector-lag job', () => {
       'caught-up',
     ])
     expect(scans).toBe(1)
+    // The count is a walk cut one past the limit, never the whole backlog.
+    expect(counted).toEqual([PROJECTOR_LAG_MAX_ROWS + 1])
 
     await service.tick()
     expect(sent).toHaveLength(1)
@@ -243,16 +279,13 @@ describe('JanitorService projector-lag job', () => {
         state: 'lagging',
         lastEventId: 5_502_587,
         pendingEventId: 5_502_591,
-        headEventId: 6_231_000,
+        pendingSince: '2026-11-30T09:52:26.000Z',
+        unprojectedRows: PROJECTOR_LAG_MAX_ROWS + 1,
       },
     })
     if (lagging?.jobKind !== 'projector-lag') throw new Error('expected a projector-lag command')
     expect(lagging.runKey).toBe(projectorLagRunKey(lagging.observed))
     expect(service.snapshotCounters().projectorsLagging).toEqual([BOARD])
-    expect(service.snapshotCounters().projectorLag[BOARD]).toMatchObject({
-      behindEvents: 6_231_000 - 5_502_587,
-      lagging: true,
-    })
   })
 
   it('a failed read is skipped and the tick goes on', async () => {
