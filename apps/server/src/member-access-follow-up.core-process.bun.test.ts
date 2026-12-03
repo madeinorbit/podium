@@ -73,11 +73,12 @@ test.each(
   let socket: WebSocket | undefined
   try {
     const member = await cluster.addMember(0, {
-      role: 'admin',
+      role: 'member',
       name: 'follow-up-member',
     })
     const credential = await cluster.memberCredential(0, member.memberId)
     const daemon = await cluster.enrollDaemon(1)
+    await cluster.giveMachineUse(1, member.memberId, daemon.machineId)
     socket = await cluster.connectDaemon(1, daemon, CAPS)
     const link = daemonOn(socket)
     const reports = daemonReportHistory('core-test-daemon-db')
@@ -104,6 +105,7 @@ test.each(
       otherDurableLabels: [],
     })
 
+    let creationError: unknown
     const created = await until(
       'member session created',
       async () => {
@@ -113,13 +115,17 @@ test.each(
             machineId: daemon.machineId,
             agentKind: 'claude-code',
             ownerUserId: member.memberId,
+            credentialId: null,
           })) as { sessionId: string }
-        } catch {
+        } catch (error) {
+          creationError = error
           return undefined
         }
       },
       15_000,
-    )
+    ).catch((error: unknown) => {
+      throw new Error(`member session creation failed: ${String(creationError)}`, { cause: error })
+    })
     const sessionId = created.sessionId
     await link.waitFor(
       (frame): frame is Extract<ControlMessage, { type: 'spawn' }> =>

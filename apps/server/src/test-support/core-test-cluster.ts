@@ -100,6 +100,7 @@ export type CoreMemberOp =
   /** Seed and read a sealed test credential belonging to this member (POD-7850). */
   | { op: 'credential'; memberId: string }
   | { op: 'credentialState'; credentialId: string }
+  | { op: 'useMachine'; memberId: string; machineId: string }
   | { op: 'connections'; memberId: string }
   | { op: 'rechecks' }
   /** POD-7766: how many visibility re-checks the member follower ran (signal or poll heal). */
@@ -133,7 +134,13 @@ export type CoreSessionRowOp =
  * effect record (POD-7675).
  */
 export type CoreSessionOp =
-  | { op: 'create'; machineId: string; agentKind: string; ownerUserId?: string }
+  | {
+      op: 'create'
+      machineId: string
+      agentKind: string
+      ownerUserId?: string
+      credentialId?: null
+    }
   | { op: 'read'; sessionId: string }
   /** This process's machine report counters (POD-7725). */
   | { op: 'reportCounters' }
@@ -1123,6 +1130,10 @@ export async function startCoreTestCluster(
       return (await coreAt(index).member({ op: 'credential', memberId })) as {
         credentialId: string
       }
+    },
+    /** Give this member execution consent on the enrolled machine, without changing custody. */
+    async giveMachineUse(index: number, memberId: string, machineId: string): Promise<void> {
+      await coreAt(index).member({ op: 'useMachine', memberId, machineId })
     },
     /** Read this test credential after an access follow-up. */
     async memberCredentialState(

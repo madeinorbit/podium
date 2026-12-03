@@ -295,6 +295,7 @@ process.on('message', (command: CoreTestCommand) => {
           cwd: '/proj',
           machineId: asMachineId(command.machineId),
           ...(command.ownerUserId ? { ownerUserId: asUserId(command.ownerUserId) } : {}),
+          ...(command.credentialId === null ? { credentialId: null } : {}),
         })
         return { sessionId }
       }
@@ -537,6 +538,24 @@ process.on('message', (command: CoreTestCommand) => {
     if (!admin) throw new Error('Core fixture has no administrator')
     const actor = { memberId: admin.id }
     const { memberships } = server.identity
+    if (command.op === 'useMachine') {
+      const owner = await store.machines.custodian(command.machineId)
+      if (!owner) throw new Error('Core fixture machine has no custodian')
+      await store.grants.upsert({
+        resourceKind: 'machine',
+        resourceId: command.machineId,
+        grantee: command.memberId,
+        verb: 'use',
+        custody: false,
+        owner,
+        visibility: 'owned-compute',
+        createdAt: new Date().toISOString(),
+        actorKind: 'user',
+        actorId: admin.id,
+        onBehalfOf: admin.id,
+      })
+      return null
+    }
     if (command.op === 'add') {
       // A placeholder address on the reserved example domain; nothing is mailed in a test.
       const email = `${command.name}@example.com`
