@@ -143,6 +143,7 @@
     "apps/server/src/message-ids.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/mobile-pairing-route.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/agent-profiles/service.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/modules/approvals/approvals.test.ts": "Transactional mail and audit rows must commit and roll back with their cause on both store engines (POD-7852).",
     "apps/server/src/modules/automations/scheduler.single-flight.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/automations/scheduler.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/bus.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
@@ -239,6 +240,7 @@
     "apps/server/src/modules/messages/reactions.test.ts": "Mail re-check reaction (POD-7848): named-column filters, coalescing, rollback and one scheduling statement must hold on both engines.",
     "apps/server/src/modules/messages/render.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/messages/scheduler.single-flight.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/modules/messages/service.test.ts": "Transactional mail and audit rows must commit and roll back with their cause on both store engines (POD-7852).",
     "apps/server/src/modules/messages/spawn.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/messaging/service.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/messaging/session-attachment.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
@@ -369,6 +371,7 @@
     "apps/server/src/sync/session-source-writes.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/telemetry.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/transcript-indexer.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/two-member-assignee.test.ts": "Transactional mail and audit rows must commit and roll back with their cause on both store engines (POD-7852).",
     "apps/server/src/workspace-edge.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/write-contexts.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard."
   }

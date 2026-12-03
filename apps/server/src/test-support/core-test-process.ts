@@ -257,6 +257,39 @@ process.on('message', (command: CoreTestCommand) => {
   }
   if (command.type === 'machineCommand') {
     const run = async (): Promise<unknown> => {
+      if (command.op === 'create') {
+        const { command: input } = command
+        return (
+          await createMachineCommand(store, {
+            id: input.id,
+            machineId: asMachineId(input.machineId),
+            kind: 'test.probe',
+            partition: input.partition,
+            body: input.body,
+            ...(input.startBy !== undefined ? { startBy: input.startBy } : {}),
+          })
+        ).command
+      }
+      if (command.op === 'get') return await getMachineCommand(store, command.commandId)
+      return await cancelMachineCommand(store, command.commandId)
+    }
+    void run().then(
+      (value) =>
+        process.send?.({
+          type: 'machineCommandDone',
+          id: command.id,
+          value,
+        } satisfies CoreTestReply),
+      (error: unknown) =>
+        process.send?.({
+          type: 'machineCommandDone',
+          id: command.id,
+          error: error instanceof Error ? error.message : String(error),
+        } satisfies CoreTestReply),
+    )
+  }
+  if (command.type === 'session') {
+    const run = async (): Promise<unknown> => {
       if (command.op === 'lockMail') {
         const locks = server.registry.modules.locks
         const input = { repoPath: '/core-test', name: command.name }
@@ -308,39 +341,6 @@ process.on('message', (command: CoreTestCommand) => {
           mails: await store.messages.listMessagesFor({ kind: 'issue', id: command.issueId }),
         }
       }
-      if (command.op === 'create') {
-        const { command: input } = command
-        return (
-          await createMachineCommand(store, {
-            id: input.id,
-            machineId: asMachineId(input.machineId),
-            kind: 'test.probe',
-            partition: input.partition,
-            body: input.body,
-            ...(input.startBy !== undefined ? { startBy: input.startBy } : {}),
-          })
-        ).command
-      }
-      if (command.op === 'get') return await getMachineCommand(store, command.commandId)
-      return await cancelMachineCommand(store, command.commandId)
-    }
-    void run().then(
-      (value) =>
-        process.send?.({
-          type: 'machineCommandDone',
-          id: command.id,
-          value,
-        } satisfies CoreTestReply),
-      (error: unknown) =>
-        process.send?.({
-          type: 'machineCommandDone',
-          id: command.id,
-          error: error instanceof Error ? error.message : String(error),
-        } satisfies CoreTestReply),
-    )
-  }
-  if (command.type === 'session') {
-    const run = async (): Promise<unknown> => {
       if (command.op === 'create') {
         const { sessionId } = await server.registry.modules.sessions.createSession({
           agentKind: command.agentKind as never,

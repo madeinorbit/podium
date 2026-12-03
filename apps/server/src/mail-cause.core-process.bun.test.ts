@@ -2,7 +2,7 @@
 import { expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { DaemonMessage } from '@podium/protocol/daemon'
+import { CAP_MACHINE_COMMANDS_V1, type DaemonMessage } from '@podium/protocol/daemon'
 import type { MessageRow } from './store/types'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import { fixtureInventory } from './test-support/daemon-inventory'
@@ -28,7 +28,7 @@ async function target(cluster: Cluster, index: number) {
   } as never)
   await cluster.client(index).issues.update.mutate({
     id: issue.id,
-    patch: { worktreePath: '/core-test' },
+    patch: { worktreePath: '/proj' },
   } as never)
   return { daemon, issueId: issue.id, name: `mail-${randomUUID()}` }
 }
@@ -46,12 +46,7 @@ async function attach(
   index: number,
   recipient: Awaited<ReturnType<typeof target>>,
 ) {
-  const sessionId = randomUUID()
-  await cluster.sessionRow(index, {
-    op: 'seed',
-    row: { sessionId, machineId: recipient.daemon.machineId, status: 'live' },
-  })
-  const socket = await cluster.connectDaemon(index, recipient.daemon)
+  const socket = await cluster.connectDaemon(index, recipient.daemon, [CAP_MACHINE_COMMANDS_V1])
   const frames: string[] = []
   socket.on('message', (raw, binary) => {
     if (!binary) frames.push(raw.toString())
@@ -62,11 +57,16 @@ async function attach(
     machineId: recipient.daemon.machineId,
     inventory: fixtureInventory(),
   } as DaemonMessage)
+  const { sessionId } = (await cluster.session(index, {
+    op: 'create',
+    machineId: recipient.daemon.machineId,
+    agentKind: 'claude-code',
+  })) as { sessionId: string }
   send({
     type: 'bind',
     sessionId,
     cmd: 'claude',
-    cwd: '/core-test',
+    cwd: '/proj',
     agentKind: 'claude-code',
     geometry: { cols: 80, rows: 24 },
   } as DaemonMessage)
