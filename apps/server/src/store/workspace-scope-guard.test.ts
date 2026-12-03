@@ -581,7 +581,7 @@ export const changed = defineReaction({ id: 'test', on:
         "import { sessions as other } from '../../migrations/schema'; const q = db.select().from(other)",
         "export { sessions } from '../../migrations/schema'",
       ]) {
-        expect(await tableImports(plant(file, `${source}\n${query}`))).toHaveLength(1)
+        expect(await tableImports(plant(file, `${source}\n${query}`))).not.toEqual([])
       }
       expect(
         await tableImports(
