@@ -222,7 +222,11 @@ describe('current state and recovery', () => {
     expect(await job()).toBeUndefined()
   })
 
-  it('backs off an unlinked claimant and leaves the stop for a linked process', async () => {
+  it.each([
+    'disabled',
+    'removed',
+    'enabled',
+  ] as const)('backs off an unlinked claimant for %s', async (state) => {
     const f = await fixture()
     f.unlink()
     await store.machines.upsertMachine({
@@ -232,9 +236,14 @@ describe('current state and recovery', () => {
       tokenHash: 'fake-token-hash',
       ownerUserId: null,
     })
-    await memberFacts(store).disable(MEMBER)
+    if (state === 'removed') await memberFacts(store).removeMember(MEMBER, MEMBER)
+    else {
+      await memberFacts(store).disable(MEMBER)
+      if (state === 'enabled') await memberFacts(store).enable(MEMBER)
+    }
     expect((await runJobNow(store.database, f.kinds, target()))?.outcome).toBe('again')
     expect(f.stops()).toBe(0)
+    expect(await store.credentials.latestSecret(CREDENTIAL)).not.toBeNull()
     expect(await job()).toBeDefined()
     expect(Array.from({ length: 10 }, (_, i) => memberAccessRetryMs(i + 1))).toEqual([
       250, 500, 1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000,

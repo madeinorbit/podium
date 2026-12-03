@@ -29,7 +29,7 @@ export function defineMemberAccessFollowUp(registry: JobKinds): JobKind<undefine
       // is conservative: presence is local until that lease exists, never inferred from age.
       // The stop's durable machine command must ultimately be authored without a local
       // session registry, then handed over when the machine connects, instead of checking links.
-      if (state !== 'active' && modules.machines.onlineMachineIds().length === 0) {
+      if (modules.machines.onlineMachineIds().length === 0) {
         const enrolled = (await ctx.store.machines.listMachines()).some(
           (machine) => machine.revokedAt === null && machine.supersededBy === null,
         )
