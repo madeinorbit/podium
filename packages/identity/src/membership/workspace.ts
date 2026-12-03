@@ -78,7 +78,10 @@ export function workspaceIdentity(
         if (runtime.config.accounts === 'shared' && !row.accountEmailVerified) {
           return { kind: 'not-a-member', accountId: row.accountId, membership: 'none' }
         }
-        if (!row.lastSeenAt || now.getTime() - row.lastSeenAt.getTime() >= LAST_SEEN_EVERY_MS) {
+        if (
+          runtime.config.readOnly !== true &&
+          (!row.lastSeenAt || now.getTime() - row.lastSeenAt.getTime() >= LAST_SEEN_EVERY_MS)
+        ) {
           await touchLastSeen(db()).run({
             id: row.id,
             now,

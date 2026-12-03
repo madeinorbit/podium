@@ -170,6 +170,9 @@ export async function openServerIdentity(
     },
     rateLimit: { storage: 'memory' },
     newMemberId: opts.newMemberId ?? newMemberId,
+    // A store that cannot be written is only read: a sign-in's last-seen time is not touched
+    // (POD-7766, the Sync process resolves sign-ins on a read-only connection).
+    ...(opts.readOnly ? { readOnly: true } : {}),
   })
   const workspace = core.workspace(workspaceId, {
     rows: store.users.memberRows,

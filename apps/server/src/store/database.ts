@@ -6,7 +6,7 @@
  * itself, in the global context. Today that is one: the provisioning insert.
  */
 
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { preparedGlobal, type StoreTables } from './executor/sync-drizzle'
 
 /**
@@ -40,5 +40,21 @@ export const provisionWorkspaceFeed = preparedGlobal((db, t) =>
       floorSeq: 1,
     })
     .onConflictDoNothing()
+    .prepare(),
+)
+
+/**
+ * A workspace's feed identity, read by id in the global context (POD-7766): a workspace exists
+ * when it has this row, which provisioning writes with the identity. The Sync process asks it
+ * before it composes anything for a workspace a socket names.
+ */
+export const workspaceFeedIdentity = preparedGlobal((db, t) =>
+  db
+    .select({
+      feedId: (t as unknown as StoreTables).syncFeed.feedId,
+      epoch: (t as unknown as StoreTables).syncFeed.epoch,
+    })
+    .from((t as unknown as StoreTables).syncFeed)
+    .where(eq((t as unknown as StoreTables).syncFeed.workspaceId, sql.placeholder('workspaceId')))
     .prepare(),
 )

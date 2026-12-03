@@ -105,6 +105,13 @@ export interface StoreLifecycleOptions {
    * (`SqliteWriterOptions`: a gap between its transactions, a longer wait for the lock).
    */
   readonly secondWriter?: boolean
+  /**
+   * POD-7766 — open the store READ ONLY, for the Sync process: SQLite, a read-only connection
+   * with `query_only` on, to a file a server booted (checked as a second writer's is);
+   * Postgres, sessions whose transactions are read only, with no migration and no write at
+   * open. Nothing of the boot runs, and a write on this store fails at the engine.
+   */
+  readonly readOnly?: boolean
 }
 
 /**
@@ -199,6 +206,7 @@ export async function openStoreLifecycle(
     const { openPgStoreLifecycle } = await import('./pg/store-lifecycle')
     return await openPgStoreLifecycle(location, options)
   }
+  if (options.readOnly === true) return await openSqliteReaderLifecycle(location, options)
   if (options.secondWriter === true) return await openSqliteSecondWriterLifecycle(location, options)
   return await openSqliteStoreLifecycle(location, options)
 }
@@ -528,6 +536,92 @@ export async function openSqliteSecondWriterLifecycle(
       ),
   }
 }
+
+/**
+ * THE READER'S LIFECYCLE (POD-7766): the Sync process's own connection to the file a server's
+ * store booted, opened read only (`SQLITE_OPEN_READONLY`, then `PRAGMA query_only`): a write on
+ * it fails in SQLite, whatever code asks for it. It runs none of the boot and is checked as a
+ * second writer is (`secondWriterGuard`: the file at this build's head, its change capture
+ * installed). It sees the writers' commits (`data_version`) so memory derived from rows is
+ * dropped as on a second writer.
+ */
+export async function openSqliteReaderLifecycle(
+  path: string,
+  options: StoreLifecycleOptions,
+): Promise<StoreLifecycle> {
+  if (path === ':memory:') {
+    throw new SecondWriterRefusedError('an in-memory database has no second connection')
+  }
+  const foreign = foreignCommitListeners()
+  const database = openDatabase(path, { readOnly: true })
+  let executor: RootStoreExecutor<QueryClient> | undefined
+  let checkForeignCommit = () => {}
+  try {
+    database.exec('PRAGMA query_only = ON')
+    database.exec(`PRAGMA busy_timeout = ${READER_BUSY_TIMEOUT_MS}`)
+    const guard = secondWriterGuard(database)
+    const waitUntil = performance.now() + SECOND_WRITER_OPEN_WAIT_MS
+    for (;;) {
+      try {
+        guard.check()
+        break
+      } catch (error) {
+        if (!(error instanceof SecondWriterPausedError) || performance.now() > waitUntil) {
+          throw error instanceof SecondWriterPausedError
+            ? new SecondWriterRefusedError(error.message)
+            : error
+        }
+        await new Promise((resolve) => setTimeout(resolve, 250))
+      }
+    }
+    checkForeignCommit = foreignCommitCheck(database, foreign.notify)
+    // `writer` only for its lease-open hook: seeing another connection's commit. The connection
+    // takes no write lock; a write transaction on it fails at its first statement.
+    executor = createBunStoreExecutor({
+      database,
+      startOpen: true,
+      ...options.sinks,
+      writer: { checkForeignCommit },
+    })
+  } catch (error) {
+    if (executor === undefined) database.close()
+    else await executor.close()
+    throw error
+  }
+  const store = executor
+  const notHere = (what: string) => async (): Promise<never> => {
+    throw new Error(`${what} is the loop store's, not a reader's`)
+  }
+  return {
+    executor: store,
+    connection: database,
+    applied: [],
+    onForeignCommit: foreign.subscribe,
+    checkForeignCommit: () => checkForeignCommit(),
+    keepsPlannerStatistics: false,
+    legacyIdentityStorage: false,
+    async attachChangeCapture() {},
+    async refreshPlannerStatistics() {},
+    async serveTraffic() {},
+    schemaVersionForTransfer: notHere('the transfer'),
+    checkpointForTransfer: notHere('the transfer'),
+    setTransferFence: notHere('the transfer fence'),
+    async retireImportedIdentityStorage() {},
+    preflightUpdateBackup: () => ({ ok: false, detail: 'not on a reader' }),
+    seedUpdateBackup: async () => ({ seeded: false, reason: 'not on a reader', ms: 0 }),
+    discardUpdateBackupSeed() {},
+    latestDatabaseSnapshot: () => undefined,
+    discoverDatabaseSnapshots: () => false,
+    async closeSnapshots() {},
+    updateSigningKey: async () =>
+      await store.exclusive(async () =>
+        readOrCreateUpdateSigningKey(database, { allowCreate: false }),
+      ),
+  }
+}
+
+/** How long a reader's statement waits on a writer's checkpoint lock before it fails. */
+const READER_BUSY_TIMEOUT_MS = 5_000
 
 /**
  * Seed the successor's boot backup unless the release provably carries no migration

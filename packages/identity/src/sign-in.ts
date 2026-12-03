@@ -386,7 +386,7 @@ export function signInOperations(runtime: Runtime, credentials: Credentials): Si
     async signOut(request: Request, facts: ConnectionFacts) {
       const headers = new Headers()
       const configuration = runtime.configurationFor(facts)
-      if (!configuration) return { deviceSignInId: null, headers }
+      if (!configuration) return { deviceSignInId: null, accountId: null, headers }
       const { resolution } = await credentials.inspect(request, facts)
       // The library ends the one sign-in the request carries and clears its cookie.
       const { response } = await runtime.callLibrary(configuration, {
@@ -399,6 +399,7 @@ export function signInOperations(runtime: Runtime, credentials: Credentials): Si
       for (const cookie of response.headers.getSetCookie()) headers.append('set-cookie', cookie)
       return {
         deviceSignInId: resolution.kind === 'device-sign-in' ? resolution.deviceSignIn.id : null,
+        accountId: resolution.kind === 'device-sign-in' ? resolution.accountId : null,
         headers,
       }
     },

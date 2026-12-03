@@ -92,7 +92,10 @@ export function credentialOperations(runtime: Runtime): Credentials {
     const now = runtime.now()
     const [row] = await signInByToken(runtime.db()).run({ token: storedTokenForm(token), now })
     if (!row) return none('unauthenticated')
-    if (!row.lastSeenAt || now.getTime() - row.lastSeenAt.getTime() >= LAST_SEEN_EVERY_MS) {
+    if (
+      runtime.config.readOnly !== true &&
+      (!row.lastSeenAt || now.getTime() - row.lastSeenAt.getTime() >= LAST_SEEN_EVERY_MS)
+    ) {
       await touchLastSeen(runtime.db()).run({
         id: row.id,
         now,

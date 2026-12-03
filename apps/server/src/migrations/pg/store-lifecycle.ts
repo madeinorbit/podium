@@ -167,8 +167,13 @@ export async function openPgStoreLifecycle(
   options: StoreLifecycleOptions,
 ): Promise<StoreLifecycle> {
   const migrationStarted = performance.now()
+  // A reader (POD-7766) migrates nothing: it checks the database is at this build's head.
   const applied = await preparePgStoreSchema(url, {
-    ...(options.migrateAtBoot === undefined ? {} : { migrateAtBoot: options.migrateAtBoot }),
+    ...(options.readOnly === true
+      ? { migrateAtBoot: false }
+      : options.migrateAtBoot === undefined
+        ? {}
+        : { migrateAtBoot: options.migrateAtBoot }),
   })
   options.stage('migrations', migrationStarted)
   const connection = pgConnectionKey()
@@ -184,6 +189,7 @@ export async function openPgStoreLifecycle(
       ...(options.replanRowsWritten === undefined
         ? {}
         : { replanRowsWritten: options.replanRowsWritten }),
+      ...(options.readOnly === true ? { readOnly: true } : {}),
     }),
   )
   const executor = createStoreExecutor<QueryClient>({
@@ -193,7 +199,7 @@ export async function openPgStoreLifecycle(
     ...options.sinks,
   })
   options.stage('store open', openStarted)
-  if (!options.queryOnly) {
+  if (!options.queryOnly && options.readOnly !== true) {
     try {
       await ensureInstallationIdentity(executor)
     } catch (error) {

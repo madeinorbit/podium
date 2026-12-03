@@ -8,7 +8,7 @@ import { oneTimeCodeOperations } from './codes'
 import { credentialOperations } from './credentials'
 import { deviceSignInOperations } from './device-sign-ins'
 import { createMembershipEngine } from './membership/engine'
-import { deleteExpiredInvitations } from './membership/statements'
+import { deleteExpiredInvitations, liveMembershipsOfAccount } from './membership/statements'
 import { workspaceIdentity } from './membership/workspace'
 import { CLIENT_ADDRESS_HEADER, createRuntime, type Runtime } from './runtime'
 import { signInOperations } from './sign-in'
@@ -56,6 +56,10 @@ export async function buildIdentity(
     credentials: { resolve: credentials.resolve, renew: credentials.renew },
     workspace(id, members) {
       return workspaceIdentity(memberships, memberships.bind(id, members), core, credentials)
+    },
+    async membersOfAccount(accountId) {
+      const rows = await liveMembershipsOfAccount(runtime.db()).run({ accountId })
+      return rows.map((row) => ({ workspaceId: row.workspaceId, memberId: row.memberId }))
     },
     async sweep() {
       const now = runtime.now()

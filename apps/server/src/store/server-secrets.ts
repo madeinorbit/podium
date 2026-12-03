@@ -304,11 +304,12 @@ export class ServerSecretsRepository {
   async identitySigningSecret(opts: { create: false }): Promise<string | undefined>
   async identitySigningSecret(opts?: { create?: true }): Promise<string>
   async identitySigningSecret(opts: { create?: boolean } = {}): Promise<string | undefined> {
+    // A store that cannot be written (transfer recovery, the Sync process, POD-7766) only
+    // reads: no write transaction, which a read-only connection refuses to open.
+    if (opts.create === false) return (await identitySecretValue(this.db).get())?.value
     return await this.createOrJoinTransaction(async () => {
       const row = await identitySecretValue(this.db).get()
       if (row) return row.value
-      // A store that cannot be written (transfer recovery) makes none.
-      if (opts.create === false) return undefined
       const value = randomBytes(32).toString('base64url')
       await insertIdentitySecret(this.db).run({ value, updatedAt: new Date().toISOString() })
       return value

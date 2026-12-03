@@ -147,6 +147,12 @@ export interface PgDriverOptions {
    * for a bench's before arm).
    */
   readonly replanRowsWritten?: number | null
+  /**
+   * POD-7766 — every session's transactions are read only (`default_transaction_read_only`):
+   * the Sync process's pool. A write, or a write transaction's workspace lock, fails at the
+   * engine.
+   */
+  readonly readOnly?: boolean
 }
 
 export interface PgStoreDriver extends StoreDriver<QueryClient> {
@@ -679,7 +685,11 @@ export function createPgStoreDriver(options: PgDriverOptions): PgStoreDriver {
     max: poolSize,
     prepare: true,
     connect_timeout: options.connectTimeoutSeconds ?? DEFAULT_CONNECT_TIMEOUT_SECONDS,
-    connection: { ...PG_CONNECTION_PARAMETERS },
+    // POD-7766: a read-only pool (the Sync process) refuses every write in the engine.
+    connection:
+      options.readOnly === true
+        ? { ...PG_CONNECTION_PARAMETERS, default_transaction_read_only: 'on' }
+        : PG_CONNECTION_PARAMETERS,
     types: pgTypeHandlers({
       strictTimestamps: options.strictTimestamps ?? strictTimestampsFromEnvironment(),
     }) as unknown as Record<string, postgres.PostgresType>,

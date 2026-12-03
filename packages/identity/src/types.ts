@@ -50,6 +50,11 @@ export interface IdentityConfig {
     isHash?(value: string): boolean
   }
   rateLimit: { storage: 'memory' | 'database' }
+  /**
+   * POD-7766 — a process that only reads the database (the Sync process): resolving a sign-in
+   * records no last-seen time. Absent or false: it does, at most once per period.
+   */
+  readOnly?: boolean
   /** Mounts the library's own HTTP routes at this path. Absent: they are not reachable. */
   libraryRoutes?: {
     basePath: string
@@ -134,6 +139,12 @@ export interface IdentityCore {
   credentials: CredentialOperations
   /** The workspace-bound half. A server process holds exactly one. */
   workspace(id: string, members: MemberRowsBinding): WorkspaceIdentity
+  /**
+   * The account's member in every workspace it has a live (active or disabled) membership of,
+   * in one statement: the workspaces a sign-in of this account could have open sockets in
+   * (POD-7766, ending a sign-in tells every one of them).
+   */
+  membersOfAccount(accountId: string): Promise<{ workspaceId: string; memberId: string }[]>
   /** Present when `libraryRoutes` is configured: the library's own HTTP handler. */
   libraryHandler?: (request: Request, facts: ConnectionFacts) => Promise<Response>
   /** Deletes expired invitations and one-time codes. Called by the server on a timer, hourly. */
@@ -242,7 +253,7 @@ export interface SignInOperations {
   signOut(
     request: Request,
     facts: ConnectionFacts,
-  ): Promise<{ deviceSignInId: string | null; headers: Headers }>
+  ): Promise<{ deviceSignInId: string | null; accountId: string | null; headers: Headers }>
 }
 
 export type SignInRefusal =

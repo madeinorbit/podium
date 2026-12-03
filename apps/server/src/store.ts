@@ -92,7 +92,7 @@ import { CheckoutsRepository } from './store/checkouts'
 import { ConcertmasterRepository } from './store/concertmaster'
 import { ConversationsRepository } from './store/conversations'
 import { CredentialsRepository, type VaultKeyCheck } from './store/credentials'
-import { provisionWorkspaceFeed } from './store/database'
+import { provisionWorkspaceFeed, workspaceFeedIdentity } from './store/database'
 import { EffectsRepository } from './store/effects'
 import { EventsRepository } from './store/events'
 import type { QueryClient, StoreRefusal, WatchdogOptions } from './store/executor'
@@ -342,6 +342,13 @@ export type StoreDatabaseOptions = SnapshotVerifierDeps & {
   /** The workspace wake-ups' listener and poll ({@link storeWakeUpOptions}). */
   wakeUp?: StoreWakeUpOptions
   /**
+   * POD-7766 — open the database READ ONLY, for the Sync process: the engine refuses every
+   * write on its connection (`StoreLifecycleOptions.readOnly`). Nothing of the boot runs, no
+   * change capture attaches, and a workspace opens with no repair, seed or provisioning; the
+   * vault opens to read. On a SQLite file it connects to the booting server's wake-up socket.
+   */
+  readOnly?: boolean
+  /**
    * SQLITE FILE ONLY (POD-7704): open this database as a SECOND WRITER of a file a server's
    * store booted and serves: from a second server process with its own connection (the
    * background worker, POD-7291). Nothing of the file's boot runs (see
@@ -481,6 +488,7 @@ export class StoreDatabase {
         : { replanRowsWritten: options.replanRowsWritten }),
       stage: bootStage,
       ...(options.secondWriter === true ? { secondWriter: true } : {}),
+      ...(options.readOnly === true ? { readOnly: true } : {}),
     })
     const executor = lifecycle.executor
     let store: StoreDatabase | undefined
@@ -490,21 +498,28 @@ export class StoreDatabase {
       store = new StoreDatabase(location, hostMachine, lifecycle, options.wakeUp ?? {}, {
         vaultKeyPath:
           options.vaultKeyFile ?? resolveVaultKeyPath(process.env, resolveInstanceId(process.env)),
-        queryOnly: options.queryOnly === true,
+        queryOnly: options.queryOnly === true || options.readOnly === true,
         legacyPlaintext: options.legacyPlaintext ?? {},
         secondWriter: options.secondWriter === true,
+        readOnly: options.readOnly === true,
       })
       // The local wake-up socket is served (or connected to) before anything writes, so a
       // further writer never commits while nobody could hear it.
       await store.localWakeUps?.start()
       const backfillStarted = performance.now()
+      // A reader (POD-7766) boots nothing: its workspaces open on demand, read only.
       if (options.secondWriter === true) await store.bootSecondWriter(options.bootWorkspace)
-      else await store.boot(options.bootWorkspace, options.queryOnly === true)
+      else if (options.readOnly !== true)
+        await store.boot(options.bootWorkspace, options.queryOnly === true)
       bootStage('backfill', backfillStarted)
       // DERIVED CHANGE CAPTURE (POD-6920): from here every write of a row a
       // synced record reads is captured, and a transaction that does not drain
       // its capture into the log cannot commit.
-      if (!options.queryOnly && options.changeCapture !== 'whenLogAttaches') {
+      if (
+        !options.queryOnly &&
+        options.readOnly !== true &&
+        options.changeCapture !== 'whenLogAttaches'
+      ) {
         const captureStarted = performance.now()
         await store.attachChangeLog()
         bootStage('change capture', captureStarted)
@@ -549,6 +564,8 @@ export class StoreDatabase {
       readonly queryOnly: boolean
       readonly legacyPlaintext: LegacyPlaintextOptions
       readonly secondWriter: boolean
+      /** POD-7766: a reader's workspaces open with no repair, seed or provisioning. */
+      readonly readOnly?: boolean
     },
   ) {
     this.hostMachine = hostMachine
@@ -573,7 +590,7 @@ export class StoreDatabase {
     } else {
       this.localWakeUps = localWakeUpTransport({
         path: localWakeUpSocketPath(location),
-        role: vaultBoot.secondWriter ? 'connect' : 'serve',
+        role: vaultBoot.secondWriter || vaultBoot.readOnly === true ? 'connect' : 'serve',
       })
       transport = this.localWakeUps
     }
@@ -729,6 +746,18 @@ export class StoreDatabase {
   }
 
   /**
+   * `workspaceId`'s feed identity, or null when the workspace is not provisioned (POD-7766). One
+   * statement in the global context, so asking about a workspace that does not exist opens no
+   * store for it.
+   */
+  async readWorkspaceFeedIdentity(
+    workspaceId: WorkspaceId,
+  ): Promise<{ feedId: string; epoch: string } | null> {
+    const [row] = await workspaceFeedIdentity(this.queries.db).all({ workspaceId })
+    return row === undefined ? null : { feedId: row.feedId, epoch: row.epoch }
+  }
+
+  /**
    * Create `workspaceId`'s provisioning row (`store/database.ts`), in the global
    * context. Idempotent: a provisioned workspace keeps its row.
    */
@@ -765,9 +794,10 @@ export class StoreDatabase {
     const opening = (async () => {
       const store = new SessionStore(this, workspaceId)
       try {
-        await store.refuseAndRepair()
+        // A reader (POD-7766) repairs and seeds nothing: the writers did, and it cannot.
+        if (this.vaultBoot.readOnly !== true) await store.refuseAndRepair()
         await store.openVault(this.vaultBoot.vaultKeyPath, this.vaultBoot.queryOnly)
-        await store.seed()
+        if (this.vaultBoot.readOnly !== true) await store.seed()
       } catch (error) {
         // A workspace nobody provisioned has no feed row, and a Postgres store refuses
         // its first transaction there (contract C4). Say that, not the statement it hit.
