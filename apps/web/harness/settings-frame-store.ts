@@ -259,7 +259,11 @@ export const useDeviceState = () => deviceState
 export const useRequestClient = () => trpc
 export const useUi = () => ({ setSettingsTab, setView: noop })
 export const useClientRuntime = () => ({})
-export const useCommands = () => ({ machines: { rename: noop, setUpdateChannel: noop } })
+// A machine's detail also draws its agent setup (POD-6858), which saves preferences.
+export const useCommands = () => ({
+  machines: { rename: noop, setUpdateChannel: noop },
+  preferences: { setPreferences: client.setPreferences },
+})
 export const useModelCatalog = () => ({})
 export const useModelCatalogState = () => ({ catalog: {}, status: 'unavailable' })
 export const useHarnessDescriptors = () => ({ served: undefined, status: 'unavailable' })
