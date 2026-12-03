@@ -1,3 +1,4 @@
+import { parseMessageRecordRowId } from '@podium/model'
 import { messages } from '../../migrations/schema'
 import { defineReaction } from '../reactions/define'
 import { recordDeliveredMessage } from './delivered'
@@ -14,6 +15,7 @@ export const concertmasterRecordDelivered = defineReaction({
   run: async (ctx) => {
     const store = ctx.store
     if (store === undefined) throw new Error('recording a delivered message requires a workspace')
-    return await ctx.commit(async () => await recordDeliveredMessage(store, ctx.recordId), 'done')
+    const { messageId } = parseMessageRecordRowId(ctx.recordId)
+    return await ctx.commit(async () => await recordDeliveredMessage(store, messageId), 'done')
   },
 })

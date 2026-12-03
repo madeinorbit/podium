@@ -1,5 +1,12 @@
 /** Database fixtures shared by the focused reaction and Core-process tests. */
-import { asMachineId, asSessionId, asThreadId, asUserId, type SessionId } from '@podium/model'
+import {
+  actorUser,
+  asMachineId,
+  asSessionId,
+  asThreadId,
+  asUserId,
+  type SessionId,
+} from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { SESSION_PHASE_EVENT } from '../modules/sessions/activity-history'
 import type { SessionRow, SessionStore } from '../store'
@@ -84,7 +91,8 @@ export async function seedPersonMessage(
   sessionId: SessionId,
 ): Promise<string> {
   const row = await store.sessions.getSession(sessionId)
-  if (row === undefined) throw new Error('test session missing')
+  if (row === undefined || row.ownerUserId === undefined)
+    throw new Error('test session owner missing')
   await store.sessions.upsertSession(fixtureWriteScope(), { ...row, concertmaster: true })
   const settings = await store.settings.getSettings()
   await store.settings.setSettings({
@@ -98,6 +106,7 @@ export async function seedPersonMessage(
     inReplyTo: null,
     fromKind: 'operator',
     fromSession: null,
+    attribution: { actor: actorUser(row.ownerUserId), onBehalfOf: null },
     fromName: null,
     fromIssue: null,
     toKind: 'session',

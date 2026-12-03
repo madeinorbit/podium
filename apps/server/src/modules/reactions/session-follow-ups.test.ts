@@ -1,4 +1,4 @@
-import { asMachineId, asSessionId, firstAdminMemberId } from '@podium/model'
+import { asMachineId, asSessionId, firstAdminMemberId, messageRecordRowId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { composeLedger, recordWritingStores } from '../../ledger-composition'
@@ -348,10 +348,15 @@ describe('session end follow-ups without a relay', () => {
     expect(await store.concertmaster.tail(SESSION, 10)).toEqual([])
     await store.messages.markDispatched(fixtureWriteScope(), id, SESSION, FOLLOW_UP_AT)
     await store.messages.markDelivered(fixtureWriteScope(), id, SESSION, FOLLOW_UP_AT)
+    const recordId = messageRecordRowId({
+      sessionId: SESSION,
+      senderUserId: firstAdminMemberId(),
+      messageId: id,
+    })
     const original = await store.database.jobs.get(
       store.workspaceId,
       concertmasterRecordDelivered.jobKind.kind,
-      id,
+      recordId,
     )
     const payload: unknown = JSON.parse(original?.payloadJson ?? 'null')
     const kinds = createJobKinds()
@@ -365,7 +370,7 @@ describe('session end follow-ups without a relay', () => {
     const target = {
       kind: concertmasterRecordDelivered.jobKind.kind,
       workspace: store.workspaceId,
-      key: id,
+      key: recordId,
     }
     expect((await runJobNow(store.database, kinds, target))?.outcome).toBe('done')
     const once = await store.concertmaster.tail(SESSION, 10)
