@@ -3,6 +3,8 @@ import {
   compareConcertmasterEntries,
   concertmasterEntryId,
   concertmasterEntryRowId,
+  concertmasterMemoryEntryId,
+  concertmasterMemoryOf,
   concertmasterMessageIdOf,
   concertmasterResponseText,
   concertmasterUserEntryId,
@@ -29,6 +31,22 @@ describe('concertmaster entry ids', () => {
     expect(concertmasterMessageIdOf(concertmasterUserEntryId(early, 'msg_1_x'))).toBe('msg_1_x')
     expect(concertmasterMessageIdOf(concertmasterEntryId(early, 'ab12cd34'))).toBeUndefined()
     expect(concertmasterMessageIdOf('no-separator')).toBeUndefined()
+  })
+
+  it('name the facts a memory receipt records, and no other entry does', () => {
+    expect(concertmasterMemoryOf(concertmasterMemoryEntryId(early, 'm61abcd'))).toEqual({
+      factId: 'm61abcd',
+      replacedFactId: null,
+    })
+    expect(concertmasterMemoryOf(concertmasterMemoryEntryId(early, 'm61abcd', 'm31wxyz'))).toEqual({
+      factId: 'm61abcd',
+      replacedFactId: 'm31wxyz',
+    })
+    expect(concertmasterMemoryOf(concertmasterUserEntryId(early, 'msg_1'))).toBeUndefined()
+    expect(concertmasterMemoryOf(concertmasterEntryId(early, 'ab12cd34'))).toBeUndefined()
+    expect(concertmasterMessageIdOf(concertmasterMemoryEntryId(early, 'm61abcd'))).toBeUndefined()
+    // In conversation order with the rest.
+    expect(concertmasterMemoryEntryId(early, 'm1') < concertmasterEntryId(late, 'a')).toBe(true)
   })
 
   it('derive one user entry id per message', () => {
