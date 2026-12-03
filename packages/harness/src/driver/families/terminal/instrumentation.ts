@@ -80,8 +80,14 @@ export interface HookIngest {
    * expected to report this where a person sees it. See {@link DEFAULT_HOOK_PORT}.
    */
   portConflict?: StablePortConflict
-  /** Stable, instance-scoped harness endpoint when configured. */
+  /** Stable, instance-scoped harness endpoint when configured and bound. */
   socketPath?: string
+  /**
+   * Set when the configured socket was still served by another process after
+   * the wait (POD-7877). Ingest runs on the loopback port alone; sessions post
+   * to {@link endpointFor} instead of the socket.
+   */
+  socketConflict?: { path: string; waitedMs: number }
   endpointFor(sessionId: SessionId): string
   /** One invocation's capability on this same listener. Re-adoption may
    * register its ring-carried id; another session cannot use that capability. */
@@ -119,6 +125,45 @@ export const DEFAULT_HOOK_PORT = 45777
  */
 export const HOOK_BODY_MAX_BYTES = 2 * 1024 * 1024
 
+/**
+ * A HOOK SOCKET STILL SERVED BY SOMEONE ELSE IS WAITED FOR, THEN LEFT (POD-7877).
+ *
+ * During an update the outgoing daemon can still be listening when its
+ * successor boots: on the 0.3.1 -> 0.4.0 lab run the new daemon found
+ * `codex-hooks.sock` live, its whole host runtime failed to start, and the
+ * process stayed up without ever reporting ready. The parent's health gate then
+ * ran out, the handover failed after the migrations had run, and the update was
+ * reported failed on a machine that was running the new version.
+ *
+ * So the socket gets a short wait, enough for a predecessor that is on its way
+ * out. After that ingest starts on the loopback port alone, as it already does
+ * when the port is taken: hooks still arrive (sessions are given
+ * `endpointFor`), and the conflict is reported instead of taking the daemon
+ * down. The live socket is never unlinked: that would steal it from a running
+ * process.
+ */
+export const HOOK_SOCKET_WAIT_MS = 10_000
+const HOOK_SOCKET_RETRY_MS = 250
+
+async function listenHookSocket(
+  path: string,
+  onRequest: RequestListener,
+  timing: { waitMs: number; sleep: (ms: number) => Promise<void> },
+): Promise<{ server: UserSocketServer } | { conflict: { path: string; waitedMs: number } }> {
+  let waitedMs = 0
+  for (;;) {
+    try {
+      return { server: await listenUserSocket(path, onRequest, 'hook ingest socket') }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw err
+      if (waitedMs >= timing.waitMs) return { conflict: { path, waitedMs } }
+      const step = Math.min(HOOK_SOCKET_RETRY_MS, timing.waitMs - waitedMs)
+      await timing.sleep(step)
+      waitedMs += step
+    }
+  }
+}
+
 export async function startHookIngest(opts: {
   onPayload: (sessionId: SessionId, payload: unknown) => void
   /** Optional durable write that must finish before HTTP 200 acknowledges the hook. */
@@ -127,6 +172,13 @@ export async function startHookIngest(opts: {
   port?: number
   /** Stable, instance-scoped Unix socket used by harness hooks. */
   socketPath?: string
+  /**
+   * How long a socket another process still serves is waited for before ingest
+   * starts without it. Default {@link HOOK_SOCKET_WAIT_MS}.
+   */
+  socketWaitMs?: number
+  /** Test seam for the wait between socket attempts. */
+  sleep?: (ms: number) => Promise<void>
   /** Driver-owned hidden context, evaluated before optional legacy responders.
    * Removing respondTo must not remove startup/compaction context delivery. */
   boundaryContext?: (
@@ -308,9 +360,15 @@ export async function startHookIngest(opts: {
   // Only this OS user can reach the socket, so only this user can impersonate
   // a hook payload (packages/runtime/src/user-socket.ts).
   let socketServer: UserSocketServer | undefined
+  let socketConflict: HookIngest['socketConflict']
   if (opts.socketPath) {
     try {
-      socketServer = await listenUserSocket(opts.socketPath, onRequest, 'hook ingest socket')
+      const bound = await listenHookSocket(opts.socketPath, onRequest, {
+        waitMs: opts.socketWaitMs ?? HOOK_SOCKET_WAIT_MS,
+        sleep: opts.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
+      })
+      if ('conflict' in bound) socketConflict = bound.conflict
+      else socketServer = bound.server
     } catch (err) {
       await new Promise<void>((resolve) => server.close(() => resolve()))
       throw err
@@ -320,7 +378,8 @@ export async function startHookIngest(opts: {
   return {
     port,
     ...(conflict ? { portConflict: conflict } : {}),
-    ...(opts.socketPath ? { socketPath: opts.socketPath } : {}),
+    ...(socketServer ? { socketPath: socketServer.path } : {}),
+    ...(socketConflict ? { socketConflict } : {}),
     endpointFor: (sessionId) => `http://127.0.0.1:${port}/hooks/${sessionId}`,
     register(sessionId, onPayload, id = randomUUID()) {
       const previous = callbacks.get(id)
