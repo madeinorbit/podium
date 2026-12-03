@@ -206,14 +206,14 @@ const AckEntry = observer(function AckEntry({
 })
 
 /** Take back what one memory receipt recorded; resolves `false` when it was undone already. */
-type UndoMemory = (entry: ConcertmasterEntryModel) => Promise<boolean>
+export type UndoMemory = (entry: ConcertmasterEntryModel) => Promise<boolean>
 
 /**
  * The server's receipt of a fact the agent saved (G5): one quiet line, like an
  * ack, with Undo. Undo forgets the fact, or for a correction brings back the
  * fact it replaced. Once undone, the line says so and the button goes.
  */
-const MemoryEntry = observer(function MemoryEntry({
+export const MemoryEntry = observer(function MemoryEntry({
   entry,
   onUndo,
 }: {

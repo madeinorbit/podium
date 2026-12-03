@@ -19,6 +19,7 @@ import {
   ConcertmasterAskCard,
   type RespondToAsk,
 } from '@/features/chat/concertmaster/ConcertmasterAskCard'
+import { MemoryEntry, type UndoMemory } from '@/features/chat/concertmaster/ConcertmasterFeed'
 import { MurmurLine, useSteadyMurmur } from '@/features/chat/concertmaster/ConcertmasterMurmur'
 import { MurmurBot } from '@/lib/motion/MurmurBot'
 import { DesktopScene } from './concertmaster-desktop-scene'
@@ -86,6 +87,30 @@ const withdrawn = ask({
   settledBy: 'agent',
   settledAt: at(9),
 })
+
+// Memory receipts (POD-7746, design G5): a save, a correction, and one undone.
+const receipt = (over: Record<string, unknown>): ConcertmasterEntryModel =>
+  ({ sessionId: 's1', kind: 'memory', ...over }) as unknown as ConcertmasterEntryModel
+const remembered = receipt({
+  id: 's1\nr1',
+  entryId: `${at(3)}_r_m61abcd`,
+  body: 'Prefers to review layout changes on the phone first.',
+  createdAt: at(3),
+})
+const corrected = receipt({
+  id: 's1\nr2',
+  entryId: `${at(15)}_r_m62bcde-m40aaaa`,
+  body: 'The sidebar release moved to Thursday.',
+  createdAt: at(15),
+})
+const undone = receipt({
+  id: 's1\nr3',
+  entryId: `${at(16)}_r_m63cdef`,
+  body: 'Wants a digest every evening.',
+  createdAt: at(16),
+  status: 'undone',
+})
+const undoMemory: UndoMemory = () => new Promise((resolve) => setTimeout(() => resolve(true), 600))
 
 const respond: RespondToAsk = () => new Promise((resolve) => setTimeout(() => resolve(true), 600))
 
@@ -155,9 +180,12 @@ function Chat() {
         On it. Two agents are on the layout and the tests; I will tell you when there is something
         to look at.
       </Said>
+      <MemoryEntry entry={remembered} onUndo={undoMemory} />
       <Row entry={answered} />
       <Row entry={withdrawn} />
       <Said time="10:14">The rework is merged on the branch and the desktop tests pass.</Said>
+      <MemoryEntry entry={corrected} onUndo={undoMemory} />
+      <MemoryEntry entry={undone} onUndo={undoMemory} />
       <Row entry={decision} />
       <Row entry={question} />
       <Row entry={todo} />
