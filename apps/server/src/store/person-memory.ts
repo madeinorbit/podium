@@ -15,9 +15,10 @@
  * SEARCH (`memory_facts_search`, design §7.2). SQLite searches through an FTS5
  * table over the fact text, external content on `memory_facts`, fed by three
  * triggers and rebuilt at boot ({@link PersonMemoryRepository.ensureSearch}), as
- * the conversation search does. Postgres searches through the GIN index
- * `idx_memory_facts_search` its baseline made, over the same `tsvector` the
- * conversation search uses (`search-pg.ts`). A store without FTS5 (or a further
+ * the conversation search does. Postgres matches the same `tsvector` the
+ * conversation search uses (`search-pg.ts`), computed over the one person's facts
+ * that `idx_memory_facts_owner` finds (a few hundred at most), so it has no text
+ * index of its own: the planner seeks the owner index first. A store without FTS5 (or a further
  * workspace on a SQLite database) falls back to the substring match, which
  * recall runs after the ranked match anyway.
  *
@@ -307,7 +308,7 @@ const recallFilter = (which: RecallWhich): SQL =>
 
 /**
  * RECALL (design §7.2): the ranked full-text match (FTS5's `bm25` on SQLite, where
- * the rarer word ranks higher; `ts_rank` over the GIN index on Postgres, where the
+ * the rarer word ranks higher; `ts_rank` over the person's rows on Postgres, where the
  * rank order may differ, as the conversation search's does) or the substring match,
  * which finds what a tokenizer splits, such as a ticket id. Case is ignored for
  * ASCII on both engines.
@@ -519,10 +520,10 @@ const deleteFactsOfOwner = prepared((db, t) =>
 )
 
 // The FTS5 index and the three triggers that keep it fed (SQLite only, see the module
-// comment): on Postgres each is the check that the GIN index the baseline made is there.
-const SEARCH_INDEX = 'idx_memory_facts_search'
+// comment): on Postgres each is the check that `memory_facts` is there, as recall
+// computes the tsvector over the person's rows itself (`memoryFactSearchVector`).
 const sqliteOnly = (db: StoreDrizzle, statement: SQL): SQL =>
-  onSqliteOnly(db, SEARCH_INDEX, statement)
+  onSqliteOnly(db, 'memory_facts', statement)
 const createSearchTable = prepared((db) =>
   db.run(
     sqliteOnly(
@@ -591,7 +592,7 @@ export class PersonMemoryRepository {
   private readonly scope: WorkspaceDb
   protected readonly createOrJoinTransaction: TransactionRunner
   private feedCapture: PersonMemoryFeedCapture | undefined
-  /** Whether the engine's search is there: FTS5 made at boot, or Postgres's GIN index. */
+  /** Whether the engine's search is there: FTS5 made at boot, or Postgres's tsvector match. */
   private searchAvailable = false
 
   /** One workspace's queries: its facts are that workspace's (POD-6959). */
@@ -625,7 +626,7 @@ export class PersonMemoryRepository {
   /**
    * Make the search at boot: on SQLite the FTS5 table, its three triggers and a
    * rebuild from `memory_facts` (a person's few hundred facts); on Postgres the
-   * check that the baseline's GIN index is there. A build without FTS5 leaves the
+   * check that `memory_facts` is there. A build without FTS5 leaves the
    * search off, and recall finds by substring alone.
    */
   async ensureSearch(): Promise<void> {

@@ -257,6 +257,28 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     'apps/server/src/store/conversations/index.ts:searchConversations [fts|windows]',
     'Sorts the full-text matches, which the FTS index found.',
   ],
+  // Person memory (POD-7745): each reads one person's facts in one or two scopes through
+  // idx_memory_facts_owner, at most a few hundred, and sorts only those.
+  [
+    'apps/server/src/store/person-memory.ts:sectionOfScope',
+    "Sorts one person's facts in one scope by retention, computed from the clock: a few hundred at most (the section reads 200).",
+  ],
+  [
+    'apps/server/src/store/person-memory.ts:recallFacts [fts|current]',
+    "Sorts one person's full-text matches in one or two scopes by rank: a few hundred facts at most.",
+  ],
+  [
+    'apps/server/src/store/person-memory.ts:recallFacts [fts|all]',
+    "Sorts one person's full-text matches in one or two scopes by rank: a few hundred facts at most.",
+  ],
+  [
+    'apps/server/src/store/person-memory.ts:recallFacts [substring|current]',
+    "Sorts one person's substring matches in one or two scopes, newest first: a few hundred facts at most.",
+  ],
+  [
+    'apps/server/src/store/person-memory.ts:recallFacts [substring|all]',
+    "Sorts one person's substring matches in one or two scopes, newest first: a few hundred facts at most.",
+  ],
   [
     'apps/server/src/store/conversations/registry.ts:nativeIdsOf',
     'Sorts the segments of the conversations in the IN list: a few each.',

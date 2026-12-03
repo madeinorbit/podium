@@ -286,9 +286,11 @@ export const conversationSearchVector = (column: (name: string) => string): stri
   )
 
 /**
- * The `tsvector` person memory's recall reads: a fact's text, with `column` naming it as
- * the statement needs. The GIN index {@link PG_ONLY_INDEXES} names is over this expression
- * with the bare column name, and recall writes the same expression to use it.
+ * The `tsvector` person memory's recall matches on Postgres: a fact's text, with `column`
+ * naming it as the statement needs (POD-7745). No GIN index is over it: recall reads one
+ * person's facts in one or two scopes through `idx_memory_facts_owner` (a few hundred at
+ * most), and the planner seeks that index rather than a text index over every person's
+ * facts, so the vector is computed over those rows. SQLite ranks through FTS5.
  */
 export const memoryFactSearchVector = (column: (name: string) => string): string =>
   searchVectorOf(column('text'))
@@ -326,15 +328,6 @@ export const PG_ONLY_INDEXES: Readonly<Record<string, PgOnlyIndex>> = {
       'index over their tsvector, which Postgres keeps current itself (design 2.6). An ' +
       'expression index rather than a generated column, so the twin keeps the SQLite ' +
       'column set and the synced record.',
-  },
-  'memory_facts.idx_memory_facts_search': {
-    using: 'gin',
-    sql: memoryFactSearchVector((name) => `"${name}"`),
-    reason:
-      'Person memory recall (POD-7745, design 7.2). SQLite searches facts through the FTS5 ' +
-      'table memory_facts_search and its three triggers, made at boot. Postgres searches the ' +
-      'same text through this GIN index over its tsvector, which Postgres keeps current ' +
-      'itself, as idx_conversations_search does for conversations.',
   },
   'messages.idx_messages_recipient_no_id': {
     using: 'btree',
