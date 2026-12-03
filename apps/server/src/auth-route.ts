@@ -95,7 +95,8 @@ export interface AuthRouteOptions {
   /** Same public lifecycle projection served by GET /readiness. */
   readiness?: () => ServerReadiness
   /** A device sign-in ended through this server: its open sockets close now. */
-  onDeviceSignInEnded?: (deviceSignInId: string) => void
+  /** One sign-in of `accountId` ended (POD-7766: its sockets on every process close). */
+  onDeviceSignInEnded?: (deviceSignInId: string, accountId: string | null) => void
   /**
    * The sign-in carry-over (POD-6751), on a server that built its own identity
    * core. Absent: a cookie from before shared sign-in is never read.
@@ -380,7 +381,7 @@ export function registerAuthRoute(app: Hono, opts: AuthRouteOptions): void {
     // Ends the one device sign-in this request carries and clears its cookie.
     // The member's other devices, and their agents, are not touched.
     const ended = await core.signIn.signOut(c.req.raw, memberOfRequest.factsOf(c.req.raw))
-    if (ended.deviceSignInId) opts.onDeviceSignInEnded?.(ended.deviceSignInId)
+    if (ended.deviceSignInId) opts.onDeviceSignInEnded?.(ended.deviceSignInId, ended.accountId)
     appendCookies(c, ended.headers)
     // A cookie from before shared sign-in is ended and cleared too, never carried (R18).
     if (await opts.carryOver?.endForCookie(c.req.raw)) {

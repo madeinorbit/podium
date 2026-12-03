@@ -62,7 +62,7 @@ export function registerMemberRoutes(
     resolveUserId: (request: Request) => Promise<UserId | undefined>
     appUrl: () => string | undefined
     allowedOrigins?: ReadonlySet<string>
-    onDeviceSignInEnded?: (id: string) => void
+    onDeviceSignInEnded?: (id: string, accountId: string | null) => void
     /**
      * After sign-out-everywhere committed: tell every process holding the member's sockets,
      * so the ones whose sign-ins ended close now (POD-7288).
@@ -258,14 +258,15 @@ export function registerMemberRoutes(
         (m) => m.memberId === target && (m.status === 'active' || m.status === 'disabled'),
       )
       if (!member?.account) throw new MembershipRefused('unavailable')
-      const ids = await core.deviceSignIns.revokeAllForAccount(member.account.id)
+      const accountId = member.account.id
+      const ids = await core.deviceSignIns.revokeAllForAccount(accountId)
       // Sign-ins from before shared sign-in end with them (POD-6751, R16).
       // LEGACY(remove-after: 2027-06): end pre-upgrade sign-ins with account-wide sign-out.
       await users.endOldSignIns(asUserId(target))
       await users.audit('members.signOut', asUserId(actor.memberId), { memberId: target })
-      return ids
+      return { ids, accountId }
     })
-    for (const id of ended) options.onDeviceSignInEnded?.(id)
+    for (const id of ended.ids) options.onDeviceSignInEnded?.(id, ended.accountId)
     options.onSignedOutEverywhere?.(asUserId(target))
     return c.json({ ok: true })
   })

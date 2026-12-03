@@ -13,7 +13,7 @@ import {
 } from '@podium/protocol'
 import type { AuthorityPort } from '@podium/sync'
 import type { CommandPrincipal } from '../command-principal'
-import type { FeedServing } from '../gateway/feed-serving'
+import type { FeedPosition } from '../gateway/feed-position'
 
 /** One namespace for both halves of the route's story: the INFO transfer line
  *  below, and the DEBUG line `routes.ts` emits when one bootstrap supersedes
@@ -22,7 +22,8 @@ export const transferLog = createLogger('sync-http')
 
 export interface SyncDeltaPorts {
   authority: Pick<AuthorityPort, 'captureHead' | 'changesRange'>
-  serving: Pick<FeedServing, 'identity' | 'retentionFloor' | 'accessMovedAfter'>
+  /** Where the feed stands, with no socket (POD-7766): the api process's own unit. */
+  serving: Pick<FeedPosition, 'identity' | 'retentionFloor' | 'accessMovedAfter'>
 }
 
 /** Shared with tRPC: transport authentication supplies identity, never query fields. */

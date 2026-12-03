@@ -45,6 +45,7 @@ import type {
   WriteReceipt,
 } from '@podium/protocol'
 import {
+  asSubscriberId,
   CAP_CHECKOUT_CHANGED_V1,
   CAP_MACHINE_PROCESSES_V1,
   CAP_TOPICS_V1,
@@ -102,6 +103,7 @@ import { ClientMux } from './gateway/client-mux'
 import { ClientRegistry } from './gateway/client-registry'
 import { DaemonLinks } from './gateway/daemon-link-kind'
 import { DaemonMux } from './gateway/daemon-mux'
+import { FeedPosition } from './gateway/feed-position'
 import { FeedServing } from './gateway/feed-serving'
 import { MemberAccessFollower } from './gateway/member-access-follower'
 import { MobileClientVersions } from './gateway/mobile-client-versions'
@@ -824,6 +826,8 @@ export class SessionRegistry {
   private readonly quotaBackfill: QuotaBackfill
   /** Durable change-log owner, retained so shutdown cancels maintenance slices. */
   readonly syncDelta: SyncDeltaPorts
+  /** The `/client` socket's saved-data half (POD-7766: part D moves it out of this process). */
+  readonly feedServing: FeedServing
   private readonly ledger: Ledger
   /** The write contexts over {@link ledger} (ADR 12 D9): the only source of a
    *  write scope in the process. */
@@ -1617,12 +1621,10 @@ export class SessionRegistry {
       machineConditions.changed(machineId)
       processTopic.unavailable(machineId)
     })
-    const feedServing = new FeedServing({
-      onPublicationIdle: (listener) => this.store.onPublicationIdle(listener),
-      workspaceId: this.store.workspaceId,
+    // WHERE THE FEED STANDS, WITHOUT A SOCKET (POD-7766, design 9): the HTTP catch-up, the
+    // write receipt and the live feed answer identity, floor and access moves from one unit.
+    const feedPosition = new FeedPosition({
       authority: ledger.authority,
-      // Live deliveries follow the log on this signal, whichever process wrote (POD-7288).
-      wakeUps: this.store.database.wakeUps,
       identity: new FeedIdentityRegistry(
         {
           readIdentity: async () => await this.store.sync.readFeedIdentity(),
@@ -1637,6 +1639,14 @@ export class SessionRegistry {
       ),
       retention: { minAvailableSeq: async () => await this.store.sync.minAvailableSeq() },
       accessMoves: this.store.sync,
+    })
+    const feedServing = new FeedServing({
+      onPublicationIdle: (listener) => this.store.onPublicationIdle(listener),
+      workspaceId: this.store.workspaceId,
+      authority: ledger.authority,
+      // Live deliveries follow the log on this signal, whichever process wrote (POD-7288).
+      wakeUps: this.store.database.wakeUps,
+      position: feedPosition,
       subscriptions,
       // Rooms and topics are re-checked on the same trigger as the feed (D24).
       onVisibilityChanged: async (subscriberIds) => {
@@ -1645,7 +1655,8 @@ export class SessionRegistry {
       },
       diagnostics: () => [...conversationDiagnostics.current],
     })
-    this.syncDelta = { authority: ledger.authority, serving: feedServing }
+    this.syncDelta = { authority: ledger.authority, serving: feedPosition }
+    this.feedServing = feedServing
 
     const funnel = new WriteFunnel({
       workspaceId: this.store.workspaceId,
@@ -5878,6 +5889,17 @@ export class SessionRegistry {
       apply: (change) => {
         this.clientGateway.applyAccessChange(change)
       },
+      // A share withdrawn by a write on another process (POD-7766): this member's rooms and
+      // topics here are asked again, on the writer's signal or, when it was lost, the poll.
+      revalidateVisibility: async (memberId) => {
+        const subscriberIds = [...clientRegistry.values()]
+          .filter((conn) => conn.principal.user === memberId)
+          .map((conn) => asSubscriberId(conn.id))
+        if (subscriberIds.length === 0) return
+        await presence.revalidateSubscribers(subscriberIds)
+        await topics.revalidateSubscribers(subscriberIds)
+      },
+      readLastAccessMoves: (ids) => this.store.sync.readLastAccessMoves(ids),
     })
     this.clientGateway = new ClientMux({
       admitted: (conn) => this.memberAccess.admitted(conn),

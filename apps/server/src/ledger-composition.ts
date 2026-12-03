@@ -33,19 +33,17 @@
  * where none exists (the background worker child, another workspace of a worker-only process).
  */
 
-import type { WorkspaceId } from '@podium/model'
+import { asUserId, type WorkspaceId } from '@podium/model'
 import {
   CHANGE_LOG_OBSERVER,
-  GrantEdgeVisibilityPolicy,
+  type GrantEdgeVisibilityPolicy,
   Ledger,
-  NoDelegationsGranted,
   type RecordSourcePort,
 } from '@podium/sync'
 import { FEED_RESCOPE_THRESHOLD } from '@podium/sync/bootstrap-worker'
-import { edgeMovesAccess, type FeedVisibility, makeFeedVisibility } from './feed-visibility'
+import { edgeMovesAccess, type FeedVisibility } from './feed-visibility'
 import { makeConcertmasterFeedCapture } from './modules/concertmaster/records'
 import { makeEffectFeedCapture } from './modules/effects/feed'
-import type { EffectExecutorRegistry } from './modules/effects/registry'
 import { InteractionFeedPublisher } from './modules/interactions/feed'
 import { MessageFeedPublisher } from './modules/message-feed/feed'
 import { makeNoticeFeedCapture } from './modules/notices/records'
@@ -53,23 +51,20 @@ import { registerSessionInterruptSettler } from './modules/sessions/session-inte
 import { makeInstancePreferencesFeedCapture } from './modules/settings/instance-record'
 import { makeThreadFeedCapture } from './modules/superagent/thread-records'
 import { asSystemWrite, syncedWriteProvenance } from './plain-command-scope'
+import { composeReading, type LedgerCompositionOptions } from './read-composition'
 import type { SessionStore, StoreDatabase } from './store'
 import { changeLogCommit } from './store/change-log-commit'
 import { applyAfterCommit, spanOpen } from './store/executor/executor'
-import { databaseRecords } from './sync/record-source'
 import { installSessionSourceWrites } from './sync/session-source-writes'
 import { WriteContexts } from './write-contexts'
 
-export interface LedgerCompositionOptions {
-  /**
-   * The effect kinds this server serves, as an effect record publishes its input: the server's
-   * executor registry (its kinds register on it after the composition is built), or, in a
-   * process that holds no executor, `effectPublication(kinds)` with the kinds the server named.
-   */
-  readonly effectExecutors: Pick<EffectExecutorRegistry, 'get'>
-  /** The server's clock. */
-  readonly now: () => number
-}
+export {
+  composeReading,
+  composeReadLedger,
+  type LedgerCompositionOptions,
+  type ReadComposition,
+  type ReadLedgerComposition,
+} from './read-composition'
 
 export interface LedgerComposition {
   readonly store: SessionStore
@@ -111,17 +106,7 @@ export function composeLedger(
   options: LedgerCompositionOptions,
 ): LedgerComposition {
   const { now } = options
-  // EVERY RECORD, BUILT FROM THE MODEL TABLES (design POD-6253 §1). The Authority drains the
-  // database's change capture through it and builds the records a write reached (POD-6920),
-  // and the start-up load and the sharing rules read current values from it (POD-6770).
-  const records = databaseRecords({ store, effectExecutors: options.effectExecutors, now })
-  const feedVisibility = makeFeedVisibility({
-    store,
-    audiencesFor: (kind, ids) => store.grants.visibilityAudiencesFor(kind, ids),
-    authorizationRevision: () => store.grants.visibilityRevision(),
-    currentRecords: records.build,
-  })
-  const visibility = new GrantEdgeVisibilityPolicy(feedVisibility.state, new NoDelegationsGranted())
+  const { records, feedVisibility, visibility } = composeReading(store, options)
   const ledger = new Ledger({
     visibility,
     anchors: feedVisibility.anchors,
@@ -135,6 +120,13 @@ export function composeLedger(
       readRecordedThrough: async () => await store.sync.readRecordedThrough(),
       raiseRecordingStart: async (seq) => await store.sync.raiseRecordingStart(seq),
       movesAccess: edgeMovesAccess,
+      // THE WRITER TELLS WHOSE ACCESS MOVED (POD-7766, design 10): the process that holds a
+      // person's rooms and topics may be another one, and re-checks them on this signal.
+      onMoved: (humans) => {
+        for (const human of humans) {
+          store.database.wakeUps.publishVisibility(store.workspaceId, asUserId(human))
+        }
+      },
     },
     now,
     transact: async (fn) => await store.transact(fn),

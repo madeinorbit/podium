@@ -17,7 +17,7 @@ export const ADMIN_RECOVERY_TTL_MS = 24 * 60 * 60 * 1000
 export function memberLinks(options: {
   identity: WorkspaceIdentity
   users: UsersRepository
-  onDeviceSignInEnded?: (id: string) => void
+  onDeviceSignInEnded?: (id: string, accountId: string | null) => void
 }) {
   const { identity, users } = options
   const { core, memberships } = identity
@@ -114,7 +114,7 @@ export function memberLinks(options: {
         password: input.password,
       })
       if (!reset) throw invalid()
-      for (const id of reset.endedSignInIds) options.onDeviceSignInEnded?.(id)
+      for (const id of reset.endedSignInIds) options.onDeviceSignInEnded?.(id, reset.accountId)
       const member = (await memberships.list()).find((m) => m.account?.id === reset.accountId)
       if (!member) throw invalid()
       await users.audit('members.recover', asUserId(member.memberId), { memberId: member.memberId })

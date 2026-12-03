@@ -34,6 +34,14 @@
  * not at the next heartbeat. After the row, so a role change is checked against the new role.
  * Admission reads and the poll recheck nothing; the heartbeat covers those.
  *
+ * A VISIBILITY SIGNAL RE-CHECKS ROOMS AND TOPICS (POD-7766, design 10). A commit that moved a
+ * person's access (a share granted or withdrawn) is followed by a `visibility` signal from the
+ * process that committed it, naming the person. A follower that holds a socket of that person
+ * runs {@link MemberAccessFollowerDeps.revalidateVisibility} for them: their presence rooms and
+ * topics are asked again, and those no longer theirs close as `revoked`. A lost signal is healed
+ * by the same poll: it also reads, in ONE statement for every member held here, each one's last
+ * recorded access move, and re-checks the members whose move rose since the last read.
+ *
  * Reads run one at a time. Members asked for while a read runs are read after it, so a signal
  * that arrives during a read is never answered by a read that started before it.
  */
@@ -43,7 +51,11 @@ import type { UserId, UserRole, WorkspaceId } from '@podium/model'
 import { runAtRoot } from '../publication-scope'
 import type { MemberAccessChange } from '../store/users'
 import { type WorkspaceWakeUps, wakeUpPollMsFromEnvironment } from '../store/workspace-wake-up'
-import type { ClientConn } from './client-registry'
+/** What the follower reads of a connection: whose it is, and the generation it holds. */
+export interface FollowedConnection {
+  readonly principal: { readonly user: UserId }
+  authzGeneration?: number
+}
 
 const log = createLogger('server:member-access')
 
@@ -59,15 +71,26 @@ export interface MemberAccessRow {
 
 export interface MemberAccessFollowerDeps {
   readonly workspaceId: WorkspaceId
-  readonly wakeUps: Pick<WorkspaceWakeUps, 'subscribeMemberAccess'>
+  readonly wakeUps: Pick<WorkspaceWakeUps, 'subscribeMemberAccess'> &
+    Partial<Pick<WorkspaceWakeUps, 'subscribeVisibility'>>
   /** This process's connections of this workspace. */
-  readonly connections: () => Iterable<ClientConn>
+  readonly connections: () => Iterable<FollowedConnection>
   /** The rows of these members, in one statement; a member with no row is absent. */
   readonly readAccess: (ids: readonly UserId[]) => Promise<ReadonlyMap<UserId, MemberAccessRow>>
   /** What a committed change does to this process's connections (`ClientMux`). */
   readonly apply: (change: MemberAccessChange) => void
   /** The healing poll's period; `0` turns it off. Default: the wake-up poll's. */
   readonly pollMs?: number
+  /**
+   * POD-7766 — re-check the rooms and topics this member holds here. Absent (a process that holds
+   * none, the Sync process), visibility signals are not followed.
+   */
+  readonly revalidateVisibility?: (memberId: UserId) => void | Promise<void>
+  /**
+   * POD-7766 — each member's last recorded access move, in one statement; a member with none is
+   * absent. The heal poll of {@link revalidateVisibility}.
+   */
+  readonly readLastAccessMoves?: (ids: readonly UserId[]) => Promise<ReadonlyMap<string, number>>
 }
 
 export class MemberAccessFollower {
@@ -75,6 +98,12 @@ export class MemberAccessFollower {
   private wanted: Set<UserId> | 'all' | undefined
   /** Members a signal named since the last pass: their sockets' sign-ins are rechecked. */
   private signaled = new Set<UserId>()
+  /** POD-7766 — members a visibility signal named since the last pass. */
+  private visibilitySignaled = new Set<UserId>()
+  /** POD-7766 — the poll asked for the members' last access moves. */
+  private visibilityPoll = false
+  /** POD-7766 — each held member's last access move, as the last poll read it. */
+  private readonly lastMoves = new Map<UserId, number>()
   /**
    * Run the heartbeat's check of this member's sockets now (`WsHandle.recheckMember`). Set by the
    * socket server, which is made after the registry; unset, a signal rechecks nothing.
@@ -83,12 +112,15 @@ export class MemberAccessFollower {
   private scheduled = false
   private running: Promise<void> | undefined
   private unsubscribe: (() => void) | undefined
+  private unsubscribeVisibility: (() => void) | undefined
   private pollTimer: ReturnType<typeof setInterval> | undefined
   private closed = false
   /** Statements read, for tests. */
   reads = 0
   /** Members whose sockets a signal rechecked, for tests. */
   rechecks = 0
+  /** POD-7766 — members whose rooms and topics were re-checked, for tests. */
+  visibilityRechecks = 0
 
   constructor(private readonly deps: MemberAccessFollowerDeps) {}
 
@@ -101,9 +133,22 @@ export class MemberAccessFollower {
         this.check(memberId)
       },
     )
+    if (this.deps.revalidateVisibility !== undefined && this.deps.wakeUps.subscribeVisibility) {
+      this.unsubscribeVisibility = this.deps.wakeUps.subscribeVisibility(
+        this.deps.workspaceId,
+        (memberId) => {
+          if (memberId === undefined) this.visibilityPoll = true
+          else this.visibilitySignaled.add(memberId)
+          this.schedule()
+        },
+      )
+    }
     const pollMs = this.deps.pollMs ?? wakeUpPollMsFromEnvironment()
     if (pollMs > 0) {
-      this.pollTimer = setInterval(() => this.check(), pollMs)
+      this.pollTimer = setInterval(() => {
+        if (this.deps.readLastAccessMoves !== undefined) this.visibilityPoll = true
+        this.check()
+      }, pollMs)
       this.pollTimer.unref?.()
     }
   }
@@ -118,7 +163,7 @@ export class MemberAccessFollower {
   }
 
   /** A connection was registered: read its member's row, and remember the generation. */
-  admitted(conn: ClientConn): void {
+  admitted(conn: FollowedConnection): void {
     this.check(conn.principal.user)
   }
 
@@ -144,8 +189,11 @@ export class MemberAccessFollower {
     this.stopPolling()
     this.unsubscribe?.()
     this.unsubscribe = undefined
+    this.unsubscribeVisibility?.()
+    this.unsubscribeVisibility = undefined
     this.wanted = undefined
     this.signaled.clear()
+    this.visibilitySignaled.clear()
     await this.running
   }
 
@@ -154,22 +202,69 @@ export class MemberAccessFollower {
     this.scheduled = true
     setImmediate(() => {
       this.scheduled = false
-      if (this.closed || this.wanted === undefined) return
+      if (this.closed) return
+      const visibility = this.takeVisibility()
+      if (this.wanted === undefined && visibility === undefined) return
       const wanted = this.wanted
       const signaled = this.signaled
       this.wanted = undefined
       this.signaled = new Set()
-      const running = runAtRoot(() => this.pass(wanted, signaled))
+      const running = runAtRoot(async () => {
+        if (wanted !== undefined) await this.pass(wanted, signaled)
+        if (visibility !== undefined) await this.visibilityPass(visibility)
+      })
         .catch((err: unknown) => {
           // The rows are read again at the next signal or poll; nothing is lost but time.
           log.warn('member access could not be read', { workspaceId: this.deps.workspaceId, err })
         })
         .finally(() => {
           this.running = undefined
-          if (this.wanted !== undefined) this.schedule()
+          if (this.wanted !== undefined || this.visibilityPoll || this.visibilitySignaled.size > 0)
+            this.schedule()
         })
       this.running = running
     })
+  }
+
+  /** The visibility work asked for since the last pass: the signalled members, and the poll. */
+  private takeVisibility(): { signaled: Set<UserId>; poll: boolean } | undefined {
+    if (!this.visibilityPoll && this.visibilitySignaled.size === 0) return undefined
+    const taken = { signaled: this.visibilitySignaled, poll: this.visibilityPoll }
+    this.visibilitySignaled = new Set()
+    this.visibilityPoll = false
+    return taken
+  }
+
+  /**
+   * POD-7766 — re-check the rooms and topics of the members a visibility signal named, and with
+   * the poll, of every member whose last access move rose since the last read (ONE statement for
+   * all members held here). A member read for the first time is only recorded.
+   */
+  private async visibilityPass(work: { signaled: Set<UserId>; poll: boolean }): Promise<void> {
+    const revalidate = this.deps.revalidateVisibility
+    if (revalidate === undefined) return
+    const held = new Set<UserId>()
+    for (const conn of this.deps.connections()) held.add(conn.principal.user)
+    for (const member of [...this.lastMoves.keys()]) {
+      if (!held.has(member)) this.lastMoves.delete(member)
+    }
+    const due = new Set([...work.signaled].filter((member) => held.has(member)))
+    const read = this.deps.readLastAccessMoves
+    if (work.poll && read !== undefined && held.size > 0) {
+      this.reads++
+      const moves = await read([...held])
+      if (this.closed) return
+      for (const member of held) {
+        const last = moves.get(member) ?? 0
+        const before = this.lastMoves.get(member)
+        if (before !== undefined && last > before) due.add(member)
+        this.lastMoves.set(member, last)
+      }
+    }
+    for (const member of due) {
+      this.visibilityRechecks++
+      await revalidate(member)
+    }
   }
 
   private async pass(wanted: Set<UserId> | 'all', signaled: ReadonlySet<UserId>): Promise<void> {
@@ -203,7 +298,7 @@ export class MemberAccessFollower {
   private changeFor(
     member: UserId,
     row: MemberAccessRow | undefined,
-    conns: readonly ClientConn[],
+    conns: readonly FollowedConnection[],
   ): MemberAccessChange | undefined {
     const observed = row?.generation ?? NO_ROW
     let moved = false

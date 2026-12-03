@@ -257,6 +257,12 @@ export interface AccessMoveLogPort {
    * edge is a move.
    */
   movesAccess?(entity: string): boolean
+  /**
+   * POD-7766 — told, after a live pass recorded them, whose access this batch moved: the
+   * humans' ids. The writer's composition sends each a signal other processes hear, so the
+   * process that holds a person's rooms and topics re-checks them. Never throws back.
+   */
+  onMoved?(humans: readonly string[]): void
 }
 
 /**

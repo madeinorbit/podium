@@ -499,6 +499,43 @@ const lastAccessMove = prepared((db, t) =>
     .prepare(),
 )
 
+/** POD-7766 — one human's last move, where recording started, and the recorded-through mark:
+ *  three primary-key seeks in one statement, for a process that holds no mark in memory. */
+const accessMoveFacts = prepared((db, t) =>
+  db
+    .select({ human: t.syncAccessMoves.humanId, seq: t.syncAccessMoves.seq })
+    .from(t.syncAccessMoves)
+    .where(
+      inWorkspace(
+        t.syncAccessMoves,
+        inArray(t.syncAccessMoves.humanId, [
+          sql.placeholder('human'),
+          ACCESS_MOVES_SINCE,
+          ACCESS_MOVES_THROUGH,
+        ]),
+      ),
+    )
+    .prepare(),
+)
+
+/** POD-7766 — the last move of each named human, one primary-key seek each, in one statement.
+ *  Keyed by its HUMAN COUNT, as {@link upsertAccessMoves}. */
+const lastAccessMovesOf = preparedFamily((db, t, humans: number) =>
+  db
+    .select({ human: t.syncAccessMoves.humanId, seq: t.syncAccessMoves.seq })
+    .from(t.syncAccessMoves)
+    .where(
+      inWorkspace(
+        t.syncAccessMoves,
+        inArray(
+          t.syncAccessMoves.humanId,
+          Array.from({ length: humans }, (_, i) => sql.placeholder(`human${i}`)),
+        ),
+      ),
+    )
+    .prepare(),
+)
+
 const currentFeedIdentity = prepared((db, t) =>
   db
     .select({ feedId: t.syncFeed.feedId, epoch: t.syncFeed.epoch })
@@ -1448,6 +1485,47 @@ export class SyncRepository {
     const row = await lastAccessMove(this.db).get({ human })
     const last = row?.seq === null || row?.seq === undefined ? 0 : Number(row.seq)
     return last > seq
+  }
+
+  /**
+   * POD-7766 — what the durable rows say about one human's access moves, for a process that
+   * records none and so holds no recorded-through mark (the Sync process): the human's last
+   * move, where recording started, and the durable mark. 0 where a row is absent. One
+   * statement.
+   */
+  async readAccessMoveFacts(
+    human: string,
+  ): Promise<{ lastMove: number; since: number; through: number }> {
+    const rows = await accessMoveFacts(this.db).all({ human })
+    const seqOf = (id: string) => {
+      const seq = rows.find((row) => row.human === id)?.seq
+      return seq === null || seq === undefined ? 0 : Number(seq)
+    }
+    return {
+      lastMove: seqOf(human),
+      since: seqOf(ACCESS_MOVES_SINCE),
+      through: seqOf(ACCESS_MOVES_THROUGH),
+    }
+  }
+
+  /**
+   * POD-7766 — each named human's last recorded access move; a human with none is absent.
+   * One statement per {@link ACCESS_MOVE_CHUNK} humans: the heal poll of a process that
+   * holds rooms and topics reads every member with a socket there at once.
+   */
+  async readLastAccessMoves(humans: readonly string[]): Promise<ReadonlyMap<string, number>> {
+    const last = new Map<string, number>()
+    for (let start = 0; start < humans.length; start += ACCESS_MOVE_CHUNK) {
+      const chunk = humans.slice(start, start + ACCESS_MOVE_CHUNK)
+      const values: Record<string, unknown> = {}
+      chunk.forEach((human, i) => {
+        values[`human${i}`] = human
+      })
+      for (const row of await lastAccessMovesOf(this.db, chunk.length).all(values)) {
+        if (row.seq !== null && row.seq !== undefined) last.set(row.human, Number(row.seq))
+      }
+    }
+    return last
   }
 
   async readKindGenerations(): Promise<{ kind: string; generation: number }[]> {

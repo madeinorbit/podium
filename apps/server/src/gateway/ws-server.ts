@@ -9,128 +9,34 @@
 
 import { createLogger } from '@podium/logger'
 import type { ServerReadiness, UserId, UserRole, WorkspaceId } from '@podium/model'
-import {
-  CAP_SYNC_HTTP_V1,
-  CLIENT_WIRE_VERSION,
-  DAEMON_WIRE_VERSION,
-  fencedMemberOf,
-  MIN_CLIENT_WIRE_VERSION,
-  MIN_DAEMON_WIRE_VERSION,
-  memberFenceRefuses,
-  negotiateVersion,
-  SIGN_IN_ENDED_CLOSE,
-  WireVersionOffer,
-} from '@podium/protocol'
+import { SIGN_IN_ENDED_CLOSE } from '@podium/protocol'
 import { measureTask } from '@podium/runtime/task-attribution'
-import { CLIENT_ERROR_DIAGNOSTICS } from '../client-error-diagnostics'
 
-export interface NativeServer<T> {
-  readonly port: number
-  upgrade(request: Request, options: { data: T }): boolean
-  requestIP?(request: Request): { address: string } | null
-  stop(closeActiveConnections?: boolean): void | Promise<void>
-}
-
-interface NativeServerWebSocket<T> {
-  data: T
-  readonly readyState: number
-  getBufferedAmount(): number
-  /** Bun's send status: positive bytes written, -1 buffered, 0 not accepted. */
-  sendText(data: string, compress?: boolean): number
-  sendBinary(data: Uint8Array, compress?: boolean): number
-  ping(): number
-  terminate(): void
-  close(code?: number, reason?: string): void
-}
-
-export interface NativeWebSocketHandler<T> {
-  data: T
-  perMessageDeflate: { compress: '3KB'; decompress: '3KB' }
-  maxPayloadLength: number
-  backpressureLimit: number
-  closeOnBackpressureLimit: boolean
-  idleTimeout: number
-  sendPings: boolean
-  open(socket: NativeServerWebSocket<T>): void
-  message(socket: NativeServerWebSocket<T>, message: string | Buffer): void
-  pong(socket: NativeServerWebSocket<T>): void
-  /** Bun's buffer for this socket shrank; a paused sender may try again. */
-  drain(socket: NativeServerWebSocket<T>): void
-  close(socket: NativeServerWebSocket<T>): void
-}
-
-/**
- * HOW LONG AN HTTP CONNECTION MAY MOVE NO DATA BEFORE BUN CLOSES IT (POD-6240).
- *
- * Bun's default is ten seconds, and it counts a response the client is not
- * reading fast enough as idle. A fleet machine downloading the ~264 MB update
- * artifact over a tailnet link that paused for ten seconds had its connection
- * closed mid-body ("The socket connection was closed unexpectedly"), which
- * failed the whole update. Measured on Bun 1.4.2: a 15 s reader pause is cut at
- * the default; with 120 s a 30 s pause completes. Per-request
- * `server.timeout(request, n)` does NOT extend the response phase, so this is
- * the server-wide value.
- *
- * Kept above the daemon's own no-data deadline (`DEFAULT_DOWNLOAD_STALL_TIMEOUT_MS`,
- * 60 s) so a really dead transfer is named by the machine first.
- */
-export const HTTP_IDLE_TIMEOUT_S = 120
-
-export interface NativeServeOptions<T> {
-  port: number
-  hostname: string
-  /** Seconds; see {@link HTTP_IDLE_TIMEOUT_S}. Bun's maximum is 255. */
-  idleTimeout?: number
-  tls?: { key: string; cert: string }
-  /** Absent in a server process without the `sync` role (POD-7332): it upgrades nothing. */
-  websocket?: NativeWebSocketHandler<T>
-  fetch(
-    request: Request,
-    server: NativeServer<T>,
-  ): Response | undefined | Promise<Response | undefined>
-  /** Bun's development mode; {@link CLIENT_ERROR_DIAGNOSTICS} when absent. */
-  development?: boolean
-}
-
-/** What Bun.serve itself receives: the options plus the error handler below. */
-interface BunServeOptions<T> extends NativeServeOptions<T> {
-  development: boolean
-  error(error: Error): Response
-}
-
-/**
- * Bun.serve, with its error answer fixed (POD-7615).
- *
- * A throw that escapes `fetch` (the websocket upgrade's database reads, a
- * plugin) never reaches Hono's `onError`; Bun answers it. Left to itself Bun
- * picks its HTML error page, with the message, stack and source excerpts,
- * whenever `development` is on, and `development` defaults from NODE_ENV, which
- * an installed service does not set. So the mode follows the same production
- * rule as the tRPC shapes, and every such throw is logged in full here and
- * answered with one plain sentence, in either mode: the log is where a stack
- * belongs, and the upgrade path is reached before any credential is checked.
- */
-export function serveNative<T>(options: NativeServeOptions<T>): NativeServer<T> {
-  const runtime = globalThis as typeof globalThis & {
-    Bun: { serve<U>(options: BunServeOptions<U>): NativeServer<U> }
-  }
-  return runtime.Bun.serve({
-    ...options,
-    development: options.development ?? CLIENT_ERROR_DIAGNOSTICS,
-    error(error) {
-      log.warn('request failed outside the router', { err: error })
-      return new Response('Internal Server Error', {
-        status: 500,
-        headers: { 'content-type': 'text/plain; charset=utf-8' },
-      })
-    },
-  })
-}
+export {
+  HTTP_IDLE_TIMEOUT_S,
+  NATIVE_BACKPRESSURE_LIMIT_BYTES,
+  NativeGatewaySocket,
+  type NativeServeOptions,
+  type NativeServer,
+  type NativeServerWebSocket,
+  type NativeWebSocketHandler,
+  serveNative,
+} from './native-socket'
 
 import type { SessionRegistry } from '../relay'
 import { routedPath } from '../workspace-edge'
-import { userClientPrincipal } from './client-principal'
 import { wireClientSocket } from './client-socket'
+import {
+  admitClientUpgrade,
+  bindingOf,
+  DAEMON_WIRE_SUPPORT,
+  type HeldRole,
+  originRefusal,
+  type WsClientPrincipal,
+  type WsClientRefusal,
+  type WsWorkspaceBinding,
+  wireVersionRefusal,
+} from './client-upgrade'
 import {
   ACCEPT_PLAIN_DAEMON_LINKS,
   type DaemonLinkFacts,
@@ -138,12 +44,18 @@ import {
 } from './daemon-link-kind'
 import { wireDaemonSocket, wireMachineSocket } from './daemon-socket'
 import {
+  NATIVE_BACKPRESSURE_LIMIT_BYTES,
+  NativeGatewaySocket,
+  type NativeServer,
+  type NativeWebSocketHandler,
+} from './native-socket'
+import {
   CLIENT_PLANE_LIVENESS,
   DAEMON_PLANE_LIVENESS,
   type HeartbeatSocket,
   type SweepTimers,
 } from './plane-liveness'
-import { type GatewaySocket, shouldCompressWebSocketFrame, WS_MAX_PAYLOAD_BYTES } from './ws-send'
+import { WS_MAX_PAYLOAD_BYTES } from './ws-send'
 
 const log = createLogger('server:gateway:ws')
 
@@ -163,38 +75,19 @@ export interface WsHandle {
   close(): Promise<void>
 }
 
-export interface WsClientPrincipal {
-  userId: UserId
-  userRole: UserRole
-  /**
-   * The device sign-in this socket was opened with, when there is one. Ending
-   * that sign-in closes the socket at once through `revokeClientCredential`.
-   */
-  credentialId?: string
-  /**
-   * Is the socket still entitled to stay open? Asked on every client heartbeat,
-   * with the role the connection holds NOW: a role change rescopes a live socket
-   * (`ClientMux.applyAccessChange`), and the check holds it to that role, not to
-   * the one it was admitted with. False or a rejection closes the socket, and so
-   * does a check that has not answered within two heartbeats.
-   */
-  maintain?: (current: HeldRole) => Promise<boolean>
-}
+// The socket principal's shapes and the Origin check live with the client app's upgrade
+// (`client-upgrade.ts`, POD-7766), which the Sync process shares; their names stay here too.
+import type { OriginVerdict } from './client-upgrade'
 
-/** What a client connection holds now, for the heartbeat's check. */
-export interface HeldRole {
-  readonly role: UserRole
-}
-
-/** An upgrade that is refused with its own HTTP answer instead of the plain 401. */
-export interface WsClientRefusal {
-  refused: { status: 400 | 401 | 403; body: { error: string } }
-}
-
-/** The upgrade's workspace, or the edge's refusal (workspace-edge.ts). */
-export type WsWorkspaceBinding =
-  | { workspaceId: WorkspaceId }
-  | { refused: { status: 400 | 401 | 403 | 404; body: { error: string; message?: string } } }
+export {
+  type HeldRole,
+  isAllowedWsOrigin,
+  type OriginVerdict,
+  type WsClientPrincipal,
+  type WsClientRefusal,
+  type WsWorkspaceBinding,
+  wsOriginVerdict,
+} from './client-upgrade'
 
 export interface WsAuthOptions {
   /**
@@ -221,73 +114,8 @@ export interface WsAuthOptions {
     | Promise<WsClientPrincipal | WsClientRefusal | undefined>
 }
 
-/** Bun's own buffer limit: the application mark plus the largest single frame. */
-export const NATIVE_BACKPRESSURE_LIMIT_BYTES =
-  CLIENT_PLANE_LIVENESS.sendBufferLimitBytes + WS_MAX_PAYLOAD_BYTES
-
 /** A socket's validity fails closed if its heartbeat refresh is older than two ticks. */
 export const CLIENT_CREDENTIAL_VALIDITY_MAX_AGE_MS = CLIENT_PLANE_LIVENESS.heartbeatIntervalMs * 2
-
-const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
-
-function hostHeaderName(host: string | null | undefined): string | undefined {
-  if (!host) return undefined
-  try {
-    return new URL(`http://${host}`).hostname
-  } catch {
-    return undefined
-  }
-}
-
-/** No deployment has said anything, which is every self-hosted install. */
-const NO_ALLOWED_ORIGINS: ReadonlySet<string> = new Set()
-
-/**
- * Whether a socket origin is allowed, and when it is not, WHY.
- *
- * A local shape rather than an import from ../http-cors on purpose: that module
- * is the Hono CORS middleware, which has no business on the socket path, and the
- * two predicates stay deliberately different (see `isAllowedWsOrigin`).
- */
-export type OriginVerdict = 'allowed' | 'parse' | 'not-allowed'
-
-/**
- * Cross-site WebSocket-hijacking defense shared by both socket planes.
- *
- * `allowed` is this deployment's `allowedOrigins`: the exact origins a browser
- * page may open a socket from when it is neither loopback nor this same host —
- * the split-hosting case, a page on `app.<site>` connecting to `api.<site>`.
- * It ADDS a case. An empty set, which is every install that names nothing,
- * leaves every answer here as it was.
- */
-export function isAllowedWsOrigin(
-  origin: string | null | undefined,
-  host: string | null | undefined,
-  allowed: ReadonlySet<string> = NO_ALLOWED_ORIGINS,
-): boolean {
-  return wsOriginVerdict(origin, host, allowed) === 'allowed'
-}
-
-/** {@link isAllowedWsOrigin}, keeping the reason it refused. */
-export function wsOriginVerdict(
-  origin: string | null | undefined,
-  host: string | null | undefined,
-  allowed: ReadonlySet<string> = NO_ALLOWED_ORIGINS,
-): OriginVerdict {
-  if (!origin) return 'allowed'
-  let parsed: URL
-  try {
-    parsed = new URL(origin)
-  } catch {
-    return 'parse'
-  }
-  if (parsed.protocol === 'tauri:') return 'allowed'
-  if (LOOPBACK_HOSTS.has(parsed.hostname)) return 'allowed'
-  const reqHost = hostHeaderName(host)
-  if (LOOPBACK_HOSTS.has(reqHost ?? '')) return 'allowed'
-  if (reqHost && parsed.hostname === reqHost) return 'allowed'
-  return allowed.has(parsed.origin) ? 'allowed' : 'not-allowed'
-}
 
 export interface WsTransportDeps {
   timers?: SweepTimers
@@ -339,82 +167,6 @@ interface SocketData {
   credentialId?: string
   maintain?: (current: HeldRole) => Promise<boolean>
   socket?: NativeGatewaySocket
-}
-
-type SocketEvent = 'message' | 'close' | 'pong' | 'drain'
-type SocketListener = (...args: never[]) => void
-
-/**
- * The evented adapter over one native Bun socket. Exported for the real
- * transport test, which drives it through a genuine `Bun.serve` (POD-3931).
- */
-export class NativeGatewaySocket implements GatewaySocket {
-  private readonly listeners = new Map<SocketEvent, SocketListener[]>()
-  /** Set by {@link end}: nothing the client sends after it is handled. */
-  private ended = false
-
-  constructor(private readonly native: NativeServerWebSocket<SocketData>) {}
-
-  get readyState(): number {
-    return this.native.readyState
-  }
-
-  get bufferedAmount(): number {
-    return this.native.getBufferedAmount()
-  }
-
-  send(data: string, compress = shouldCompressWebSocketFrame(data)): number {
-    return this.native.sendText(data, compress)
-  }
-
-  /** The native `drain` for THIS socket, routed by the handler below. */
-  onDrain(listener: () => void): () => void {
-    this.on('drain', listener)
-    return () => {
-      const current = this.listeners.get('drain')
-      if (!current) return
-      const index = current.indexOf(listener)
-      if (index !== -1) current.splice(index, 1)
-    }
-  }
-
-  sendBinary(data: Uint8Array, compress = shouldCompressWebSocketFrame(data)): number {
-    return this.native.sendBinary(data, compress)
-  }
-
-  ping(): void {
-    this.native.ping()
-  }
-
-  terminate(): void {
-    this.native.terminate()
-  }
-
-  /**
-   * A closing handshake with a code the client can read, instead of a dropped
-   * connection (POD-6910). Bun shuts the socket down after sending the close
-   * frame; a frame the client sends meanwhile is not handled.
-   */
-  end(code: number, reason: string): void {
-    this.ended = true
-    this.native.close(code, reason)
-  }
-
-  on(event: 'message', listener: (raw: string | Buffer) => void): this
-  on(event: 'close', listener: () => void): this
-  on(event: 'pong', listener: () => void): this
-  on(event: 'drain', listener: () => void): this
-  on(event: SocketEvent, listener: SocketListener): this {
-    const current = this.listeners.get(event)
-    if (current) current.push(listener)
-    else this.listeners.set(event, [listener])
-    return this
-  }
-
-  emit(event: SocketEvent, ...args: unknown[]): void {
-    if (this.ended && event === 'message') return
-    for (const listener of this.listeners.get(event) ?? []) listener(...(args as never[]))
-  }
 }
 
 /**
@@ -599,102 +351,49 @@ export function attachWebSockets(
       const pathname = routedPath(request)
       if (pathname !== '/client' && pathname !== '/daemon' && pathname !== '/machine') return null
 
-      const rawVersion = url.searchParams.get('v') ?? url.searchParams.get('pv')
-      const support =
-        pathname === '/client'
-          ? { wire: CLIENT_WIRE_VERSION, min: MIN_CLIENT_WIRE_VERSION }
-          : { wire: DAEMON_WIRE_VERSION, min: MIN_DAEMON_WIRE_VERSION }
-      const offered = {
-        min: Number(url.searchParams.get('vmin') ?? rawVersion),
-        max: Number(rawVersion),
-      }
-      if (
-        rawVersion !== null &&
-        (!WireVersionOffer.safeParse(offered).success || !negotiateVersion(offered, support).ok)
-      ) {
-        return new Response('Upgrade Required', { status: 426 })
-      }
-      // Capabilities must be advertised before upgrade as well as in hello:
-      // an HTTP 426 cannot be sent once the WebSocket has been accepted.
-      if (pathname === '/client' && !url.searchParams.getAll('cap').includes(CAP_SYNC_HTTP_V1)) {
-        return new Response('Upgrade Required: sync.http.v1', { status: 426 })
-      }
-      const origin = request.headers.get('origin')
-      const originHost = request.headers.get('host')
-      const originVerdict = wsOriginVerdict(origin, originHost, deps.allowedOrigins)
-      if (originVerdict !== 'allowed') {
-        deps.onOriginRefused?.({
-          origin: origin ?? undefined,
-          host: originHost ?? undefined,
-          reason: originVerdict,
-        })
-        return new Response('Forbidden', {
-          status: 403,
-          headers: { connection: 'close' },
-        })
-      }
-
-      // Bound before the credential is read: a daemon's handshake is checked
-      // against this registry's machine rows, a client's member against its
-      // memberships, so the registry must be the bound workspace's.
-      const binding = await auth.bindWorkspace(request)
-      if ('refused' in binding) {
-        return new Response(JSON.stringify(binding.refused.body), {
-          status: binding.refused.status,
-          headers: { connection: 'close', 'content-type': 'application/json' },
-        })
-      }
-      if (binding.workspaceId !== registry.sessionStore.workspaceId) {
-        return new Response(JSON.stringify({ error: 'workspace_not_served' }), {
-          status: 404,
-          headers: { connection: 'close', 'content-type': 'application/json' },
-        })
-      }
-      const workspaceId = binding.workspaceId
-
       let data: SocketData
       if (pathname === '/client') {
-        const readiness = auth.readinessForClient?.()
-        if (readiness?.dataPlane === 'blocked') {
-          return new Response(JSON.stringify({ error: 'server_not_ready', readiness }), {
-            status: 503,
-            headers: { connection: 'close', 'content-type': 'application/json' },
-          })
-        }
-        const answer = await auth.principalForClient?.(request)
-        if (answer && 'refused' in answer) {
-          return new Response(JSON.stringify(answer.refused.body), {
-            status: answer.refused.status,
-            headers: { connection: 'close', 'content-type': 'application/json' },
-          })
-        }
-        const resolved = answer
-        const userId = resolved?.userId ?? auth.userForClient?.(request)
-        const userRole = resolved?.userRole ?? auth.roleForClient?.(request)
-        if (
-          (auth.principalForClient && resolved === undefined) ||
-          (auth.userForClient && userId === undefined) ||
-          (auth.roleForClient && userRole === undefined) ||
-          (auth.authorizeClient && !auth.authorizeClient(request)) ||
-          // THE MEMBER FENCE (POD-6292, MU-12): a client opened for one member
-          // never opens a socket with another member's cookie.
-          memberFenceRefuses(fencedMemberOf(request), userId)
-        ) {
-          return new Response('Unauthorized', {
-            status: 401,
-            headers: { connection: 'close' },
-          })
-        }
+        // THE CLIENT APP'S CHECKS, SHARED WITH THE SYNC PROCESS'S `/feed` (POD-7766).
+        const answer = await admitClientUpgrade(request, url, {
+          ...(deps.allowedOrigins ? { allowedOrigins: deps.allowedOrigins } : {}),
+          ...(deps.onOriginRefused ? { onOriginRefused: deps.onOriginRefused } : {}),
+          bindWorkspace: auth.bindWorkspace,
+          // Bound before the credential is read: a client's member is checked against this
+          // registry's memberships, so the registry must be the bound workspace's.
+          serves: (workspaceId) => workspaceId === registry.sessionStore.workspaceId,
+          readiness: () => auth.readinessForClient?.(),
+          ...(auth.principalForClient
+            ? { principalForClient: (request) => auth.principalForClient?.(request) }
+            : {}),
+          ...(auth.authorizeClient ? { authorizeClient: auth.authorizeClient } : {}),
+          ...(auth.userForClient ? { userForClient: auth.userForClient } : {}),
+          ...(auth.roleForClient ? { roleForClient: auth.roleForClient } : {}),
+        })
+        if ('refused' in answer) return answer.refused
+        const admitted = answer.admitted
         data = {
           kind: 'client',
           url: request.url,
-          workspaceId,
-          userId,
-          userRole,
-          ...(resolved?.maintain ? { maintain: resolved.maintain } : {}),
-          ...(resolved?.credentialId ? { credentialId: resolved.credentialId } : {}),
+          workspaceId: admitted.workspaceId,
+          userId: admitted.userId,
+          userRole: admitted.userRole,
+          ...(admitted.maintain ? { maintain: admitted.maintain } : {}),
+          ...(admitted.credentialId ? { credentialId: admitted.credentialId } : {}),
         }
       } else {
+        const version = wireVersionRefusal(url, DAEMON_WIRE_SUPPORT)
+        if (version) return version
+        const origin = originRefusal(request, deps)
+        if (origin) return origin
+        // Bound before the credential is read: a daemon's handshake is checked against this
+        // registry's machine rows, so the registry must be the bound workspace's.
+        const binding = await bindingOf(
+          request,
+          auth.bindWorkspace,
+          (workspaceId) => workspaceId === registry.sessionStore.workspaceId,
+        )
+        if ('refused' in binding) return binding.refused
+        const workspaceId = binding.workspaceId
         const link = deps.daemonLink?.(request)
         // Judged with the bound workspace's trusted networks as they are now.
         if (link !== undefined && (await registry.daemonLinks.kindOf(link)) === 'plain') {

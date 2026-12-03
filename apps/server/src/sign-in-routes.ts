@@ -35,7 +35,7 @@ export function registerSignInRoutes(
     identity: WorkspaceIdentity
     memberOfRequest: MemberOfRequest
     audit: SettingsAuditRepository
-    onDeviceSignInEnded?: (id: string) => void
+    onDeviceSignInEnded?: (id: string, accountId: string | null) => void
     allowedOrigins?: ReadonlySet<string>
   },
 ): void {
@@ -76,7 +76,7 @@ export function registerSignInRoutes(
     const { id } = input.data
     const { revoked } = await core.deviceSignIns.revoke(id, { byAccount: caller.accountId })
     if (!revoked) return c.json({ error: 'session not found' }, 404)
-    opts.onDeviceSignInEnded?.(id)
+    opts.onDeviceSignInEnded?.(id, caller.accountId)
     // A cookie caller that signs this device out should also clear its cookie.
     // A bearer caller may carry a different cookie, which must be left alone.
     if (id === caller.deviceSignInId && !c.req.header('authorization')) {
@@ -138,11 +138,11 @@ export function registerSignInRoutes(
         redactedPaths: [],
         createdAt: new Date().toISOString(),
       })
-      return 'revoked'
+      return { accountId: owner.accountId }
     })
     if (result === 'refused') return c.json({ error: 'Administrator access required' }, 403)
     if (result === 'missing') return c.json({ error: 'session not found' }, 404)
-    opts.onDeviceSignInEnded?.(id)
+    opts.onDeviceSignInEnded?.(id, result.accountId)
     return c.json({ ok: true })
   })
 }

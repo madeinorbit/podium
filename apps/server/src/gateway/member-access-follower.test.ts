@@ -271,3 +271,60 @@ describe('the member-access follower', () => {
     }
   })
 })
+
+describe('the visibility re-check across processes (POD-7766, design 10)', () => {
+  function visibilityFixture(pollMs: number) {
+    const hub = new WakeUpHub({
+      transport: inProcessWakeUpTransport(),
+      readHeads: async () => new Map(),
+      pollIntervalMs: 0,
+    })
+    const held: { principal: { user: UserId } }[] = [{ principal: { user: BOB } }]
+    const lastMoves = new Map<string, number>([[BOB, 5]])
+    const moveReads: (readonly UserId[])[] = []
+    const revalidated: UserId[] = []
+    const follower = new MemberAccessFollower({
+      workspaceId: WORKSPACE,
+      wakeUps: hub,
+      connections: () => held,
+      readAccess: async () => new Map(),
+      apply: () => {},
+      pollMs,
+      revalidateVisibility: (member) => {
+        revalidated.push(member)
+      },
+      readLastAccessMoves: async (ids) => {
+        moveReads.push([...ids])
+        return new Map([...lastMoves].filter(([id]) => ids.includes(asUserId(id))))
+      },
+    })
+    follower.start()
+    fixtures.push({ hub, follower } as unknown as Fixture)
+    return { hub, follower, held, lastMoves, moveReads, revalidated }
+  }
+
+  it("re-checks the named member's rooms and topics on the writer's signal", async () => {
+    const f = visibilityFixture(0)
+    f.hub.publishVisibility(WORKSPACE, BOB)
+    f.hub.publishVisibility(WORKSPACE, CAROL)
+    f.hub.publishVisibility(OTHER_WORKSPACE, BOB)
+    await vi.waitFor(() => expect(f.revalidated).toEqual([BOB]))
+    // A member with no socket here, and another workspace's signal, re-check nothing.
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(f.revalidated).toEqual([BOB])
+    expect(f.follower.visibilityRechecks).toBe(1)
+  })
+
+  it('heals a lost signal at the poll: one read for every held member, a re-check where the move rose', async () => {
+    const f = visibilityFixture(20)
+    f.held.push({ principal: { user: CAROL } })
+    // The first poll only records each member's last move.
+    await vi.waitFor(() => expect(f.moveReads.length).toBeGreaterThan(0))
+    expect(f.revalidated).toEqual([])
+    // A share withdrawn on another process; its signal never arrived here.
+    f.lastMoves.set(BOB, 9)
+    await vi.waitFor(() => expect(f.revalidated).toEqual([BOB]))
+    // ONE statement per poll for all members held here, never one per member.
+    for (const read of f.moveReads) expect([...read].sort()).toEqual([BOB, CAROL].sort())
+  })
+})

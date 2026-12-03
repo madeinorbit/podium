@@ -95,7 +95,7 @@ export type JobWakeUpListener = (workspace: string | undefined) => void
  * nudge counter may have moved (POD-7688); `member-access`, a member's access may have changed
  * (POD-7288). Each reaches only its own listeners.
  */
-export type WakeUpSignal = 'log' | 'machine-nudge' | 'member-access' | 'job'
+export type WakeUpSignal = 'log' | 'machine-nudge' | 'member-access' | 'job' | 'visibility'
 
 /**
  * What a signal carries. `log` and `machine-nudge` carry the workspace id itself;
@@ -156,6 +156,14 @@ export interface WorkspaceWakeUps {
   subscribeMemberAccess(workspaceId: WorkspaceId, listener: MemberAccessWakeUpListener): () => void
   /** Tell every process `memberId`'s access in `workspaceId` changed. Only after its commit. */
   publishMemberAccess(workspaceId: WorkspaceId, memberId: UserId): void
+  /**
+   * POD-7766 — call `listener` whenever a commit moved a person's access in `workspaceId` (a
+   * share granted or withdrawn), and with no member when the transport (re)connects. Keyed as
+   * a member-access signal, but its own kind: it costs no member-row read and no sign-in check.
+   */
+  subscribeVisibility(workspaceId: WorkspaceId, listener: MemberAccessWakeUpListener): () => void
+  /** Tell every process `memberId`'s access moved in `workspaceId`. Only after its commit. */
+  publishVisibility(workspaceId: WorkspaceId, memberId: UserId): void
   /**
    * Call `listener` whenever a job of any workspace may have come due (POD-7291), and with no
    * workspace when the transport (re)connects. Returns the unsubscribe.
@@ -232,6 +240,8 @@ export class WakeUpHub implements WorkspaceWakeUps {
   private readonly nudgeListeners = new Map<WorkspaceId, Set<WakeUpListener>>()
   /** The member-access listeners per workspace. No head, no poll, like the nudges'. */
   private readonly memberAccessListeners = new Map<WorkspaceId, Set<MemberAccessWakeUpListener>>()
+  /** POD-7766 — the visibility signal's listeners, by workspace. */
+  private readonly visibilityListeners = new Map<WorkspaceId, Set<MemberAccessWakeUpListener>>()
 
   /** The job listeners, for every workspace at once. */
   private readonly jobListeners = new Set<JobWakeUpListener>()
@@ -239,6 +249,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
   private pending = new Set<WorkspaceId>()
   private pendingNudges = new Set<WorkspaceId>()
   private pendingMemberAccess = new Set<WakeUpKey>()
+  private pendingVisibility = new Set<WakeUpKey>()
   private pendingJobs = new Set<WakeUpKey>()
   private flushScheduled = false
   private sending: Promise<void> | undefined
@@ -337,6 +348,33 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.scheduleFlush()
   }
 
+  subscribeVisibility(workspaceId: WorkspaceId, listener: MemberAccessWakeUpListener): () => void {
+    if (this.closed) throw new Error('workspace wake-ups are closed')
+    let listeners = this.visibilityListeners.get(workspaceId)
+    if (listeners === undefined) {
+      listeners = new Set()
+      this.visibilityListeners.set(workspaceId, listeners)
+    }
+    listeners.add(listener)
+    this.startListening()
+    return () => {
+      const current = this.visibilityListeners.get(workspaceId)
+      if (current === undefined || !current.delete(listener)) return
+      if (current.size === 0) this.visibilityListeners.delete(workspaceId)
+    }
+  }
+
+  publishVisibility(workspaceId: WorkspaceId, memberId: UserId): void {
+    if (this.closed) return
+    const key = memberAccessKey(workspaceId, memberId)
+    if (this.options.batching === 'each') {
+      this.track(this.options.transport.send([key], 'visibility'))
+      return
+    }
+    this.pendingVisibility.add(key)
+    this.scheduleFlush()
+  }
+
   subscribeJobs(listener: JobWakeUpListener): () => void {
     if (this.closed) throw new Error('workspace wake-ups are closed')
     this.jobListeners.add(listener)
@@ -363,10 +401,11 @@ export class WakeUpHub implements WorkspaceWakeUps {
    * every transport's signals, and so the seam a test drops them at.
    */
   receive(key: WakeUpKey, signal: WakeUpSignal = 'log'): void {
-    if (signal === 'member-access') {
+    if (signal === 'member-access' || signal === 'visibility') {
       const named = parseMemberAccessKey(key)
       if (named === undefined) return
-      this.wakeMemberAccess(named.workspaceId, named.memberId)
+      if (signal === 'visibility') this.wakeVisibility(named.workspaceId, named.memberId)
+      else this.wakeMemberAccess(named.workspaceId, named.memberId)
       return
     }
     if (signal === 'job') {
@@ -416,6 +455,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
       this.pending.size > 0 ||
       this.pendingNudges.size > 0 ||
       this.pendingMemberAccess.size > 0 ||
+      this.pendingVisibility.size > 0 ||
       this.pendingJobs.size > 0
     ) {
       if (this.sending !== undefined) await this.sending
@@ -430,6 +470,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.subscriptions.clear()
     this.nudgeListeners.clear()
     this.memberAccessListeners.clear()
+    this.visibilityListeners.clear()
     this.jobListeners.clear()
     await this.settled().catch(() => undefined)
     await this.options.transport.close()
@@ -467,6 +508,16 @@ export class WakeUpHub implements WorkspaceWakeUps {
         listener(memberId)
       } catch (err) {
         log.warn('member access wake-up listener threw', { workspaceId, err })
+      }
+    }
+  }
+
+  private wakeVisibility(workspaceId: WorkspaceId, memberId: UserId | undefined): void {
+    for (const listener of [...(this.visibilityListeners.get(workspaceId) ?? [])]) {
+      try {
+        listener(memberId)
+      } catch (err) {
+        log.warn('visibility wake-up listener threw', { workspaceId, err })
       }
     }
   }
@@ -524,6 +575,10 @@ export class WakeUpHub implements WorkspaceWakeUps {
         for (const workspaceId of this.memberAccessListeners.keys()) {
           this.wakeMemberAccess(workspaceId, undefined)
         }
+        // And a visibility signal (POD-7766); its listeners re-check every member they hold.
+        for (const workspaceId of this.visibilityListeners.keys()) {
+          this.wakeVisibility(workspaceId, undefined)
+        }
         // And a job signal: its runners read the queue.
         this.wakeJobs(undefined)
       },
@@ -555,6 +610,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
       this.pending.size === 0 &&
       this.pendingNudges.size === 0 &&
       this.pendingMemberAccess.size === 0 &&
+      this.pendingVisibility.size === 0 &&
       this.pendingJobs.size === 0
     )
       return
@@ -562,11 +618,13 @@ export class WakeUpHub implements WorkspaceWakeUps {
       ['log', [...this.pending]],
       ['machine-nudge', [...this.pendingNudges]],
       ['member-access', [...this.pendingMemberAccess]],
+      ['visibility', [...this.pendingVisibility]],
       ['job', [...this.pendingJobs]],
     ]
     this.pending = new Set()
     this.pendingNudges = new Set()
     this.pendingMemberAccess = new Set()
+    this.pendingVisibility = new Set()
     this.pendingJobs = new Set()
     const sending = Promise.all(
       batches
@@ -590,6 +648,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
         this.pending.size > 0 ||
         this.pendingNudges.size > 0 ||
         this.pendingMemberAccess.size > 0 ||
+        this.pendingVisibility.size > 0 ||
         this.pendingJobs.size > 0
       )
         this.scheduleFlush()

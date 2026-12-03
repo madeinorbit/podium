@@ -943,6 +943,14 @@ export class Authority implements AuthorityPort {
       const moves = this.movesOf(changes, prepared.edges)
       const through = followsOn ? last : undefined
       if (moves.size > 0) await port.recordAccessMoves(moves, through)
+      // POD-7766: after the write, so a process told of the move finds it recorded.
+      if (moves.size > 0) {
+        try {
+          port.onMoved?.([...moves.keys()])
+        } catch (err) {
+          log.warn('telling of an access move failed', { throughSeq: last, err })
+        }
+      }
       if (through !== undefined) {
         if (moves.size > 0) this.durableThrough = Math.max(this.durableThrough, through)
         this.advanceRecordedThrough(through)

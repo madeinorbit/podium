@@ -38,7 +38,6 @@ import { DEVICE_GRADE_PRINCIPAL } from '@podium/sync'
 import { SyncRepository } from '@podium/sync/adapters/sqlite/sync-repository'
 import { describe, expect, it, vi } from 'vitest'
 import type { ControlSend } from './gateway/daemon-ports'
-import type { FeedServing } from './gateway/feed-serving'
 import { SessionRegistry } from './relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
@@ -162,7 +161,7 @@ async function world(size: number, delta = false): Promise<World> {
     await settle(reg)
   }
   // The feed identity is minted on first use and cached; mint it here.
-  await (reg.syncDelta.serving as FeedServing).identity()
+  await reg.feedServing.identity()
   return { dir, path, store, reg, owner, issues, from }
 }
 
@@ -526,7 +525,7 @@ describe('client hello: pinned statement counts at 5 and 200', { timeout: fixtur
     run: async (w) => {
       const c = w as Client
       await hello(c, await cursor(c))
-      await (c.reg.syncDelta.serving as FeedServing).admissionSettled()
+      await c.reg.feedServing.admissionSettled()
       await settle(c.reg)
     },
     check: (_result, w) => {
@@ -556,7 +555,7 @@ describe('client hello: pinned statement counts at 5 and 200', { timeout: fixtur
   it('a hello that resumes from a cursor', async () => {
     await expectConstantStatements(
       helloPin('hello with a cursor', async (c) => ({
-        ...(await (c.reg.syncDelta.serving as FeedServing).identity()),
+        ...(await c.reg.feedServing.identity()),
         seq: c.from,
       })),
       // The head, retention floor and kind generations. POD-7288: and the log tail's first
@@ -568,7 +567,7 @@ describe('client hello: pinned statement counts at 5 and 200', { timeout: fixtur
   it('resumes and advertises tokens without a shape-version capability', async () => {
     const c = await connected(5)
     try {
-      const serving = c.reg.syncDelta.serving as FeedServing
+      const serving = c.reg.feedServing
       const cursor = { ...(await serving.identity()), seq: c.from }
       await hello(c, cursor, [CAP_SYNC_HTTP_V1])
       await serving.admissionSettled()

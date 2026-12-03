@@ -17,7 +17,9 @@
  *    this process has loaded. A process holds one registry per loaded
  *    workspace until the stateless Core lands (POD-6954 design 4.2); a
  *    workspace it has not loaded is refused with `workspace_not_served`, and
- *    nothing here loads one.
+ *    nothing here loads one. The Sync process is the exception (POD-7766): it
+ *    serves any workspace of its database, and names a lookup
+ *    ({@link WorkspaceEdgeOptions.lookup}) that finds one by id.
  * 4. Membership is verified in the bound workspace, through that workspace's
  *    own `memberOfRequest` (identity/member-of-request.ts): the device
  *    sign-in, its account, and an active membership OF THIS WORKSPACE. A
@@ -108,6 +110,12 @@ export const WORKSPACE_ENTRY_POINTS: readonly EntryPoint[] = [
     path: '/client',
     binding: 'member',
     why: 'client sync socket; the member is resolved in the bound workspace at upgrade and revalidated on every heartbeat',
+  },
+  {
+    transport: 'socket',
+    path: '/feed',
+    binding: 'member',
+    why: "the Sync process's saved-data socket (POD-7766); the member is resolved in the bound workspace at upgrade and revalidated on every heartbeat; any Sync process serves any workspace of its database",
   },
   {
     transport: 'socket',
@@ -339,7 +347,8 @@ export function fallbackEntry(
   }
 }
 
-const SOCKET_PATHS = new Set(
+/** The socket rows' paths: answered by an upgrade, never by the HTTP app. */
+export const SOCKET_ENTRY_PATHS: ReadonlySet<string> = new Set(
   WORKSPACE_ENTRY_POINTS.filter((entry) => entry.transport === 'socket').map((e) => e.path),
 )
 
@@ -363,7 +372,7 @@ export function entryPointOf(
   mode: ServerMode = 'self-hosted',
   pluginRows: readonly EntryPoint[] = [],
 ): EntryPoint {
-  const transport = upgrade && SOCKET_PATHS.has(pathname) ? 'socket' : 'http'
+  const transport = upgrade && SOCKET_ENTRY_PATHS.has(pathname) ? 'socket' : 'http'
   for (const entry of [...WORKSPACE_ENTRY_POINTS, ...pluginRows]) {
     if (entry.transport === transport && matches(entry, pathname)) return entry
   }
@@ -459,6 +468,12 @@ export interface WorkspaceEdgeOptions {
   /** The workspaces this process has loaded. Self-hosted: exactly one. */
   readonly served: readonly ServedWorkspace[]
   /**
+   * THE SYNC PROCESS'S WAY IN (POD-7766): a workspace no loaded one matches, looked up by id
+   * in the process's database; undefined when there is none, which is refused as not served.
+   * Only a selector's id is looked up: a slug names a loaded workspace or nothing.
+   */
+  readonly lookup?: (id: string) => Promise<ServedWorkspace | undefined>
+  /**
    * Answers a refusal of the HTTP middleware. The server passes its CORS
    * handling here, so a cross-origin client can read the refusal.
    * Absent: plain JSON.
@@ -533,7 +548,9 @@ function refusal(
 
 export function createWorkspaceEdge(options: WorkspaceEdgeOptions): WorkspaceEdge {
   const { mode, served } = options
-  if (served.length === 0) throw new Error('a server serves at least one workspace')
+  if (served.length === 0 && options.lookup === undefined) {
+    throw new Error('a server serves at least one workspace')
+  }
   if (mode === 'self-hosted' && served.length !== 1) {
     throw new Error('a self-hosted server serves exactly one workspace')
   }
@@ -541,13 +558,16 @@ export function createWorkspaceEdge(options: WorkspaceEdgeOptions): WorkspaceEdg
   const bySlug = new Map(
     served.flatMap((workspace) => (workspace.slug ? [[workspace.slug, workspace] as const] : [])),
   )
-  const resolveSelector = (selector: WorkspaceSelector): ServedWorkspace | undefined =>
+  const resolveSelector = async (
+    selector: WorkspaceSelector,
+  ): Promise<ServedWorkspace | undefined> =>
     byId.get(selector.value) ??
-    (selector.source === 'id-header' ? undefined : bySlug.get(selector.value))
+    (selector.source === 'id-header' ? undefined : bySlug.get(selector.value)) ??
+    (await options.lookup?.(selector.value))
 
-  const workspaceOf = (
+  const workspaceOf = async (
     request: Request,
-  ): { workspace: ServedWorkspace } | { refusal: EdgeRefusal } => {
+  ): Promise<{ workspace: ServedWorkspace } | { refusal: EdgeRefusal }> => {
     // Self-hosted: the one workspace; a selector, if any, was an outer router's.
     const [only] = served
     if (mode === 'self-hosted' && only) return { workspace: only }
@@ -571,7 +591,7 @@ export function createWorkspaceEdge(options: WorkspaceEdgeOptions): WorkspaceEdg
         ),
       }
     }
-    const workspace = resolveSelector(first)
+    const workspace = await resolveSelector(first)
     if (!workspace) {
       return {
         refusal: refusal(
@@ -581,7 +601,8 @@ export function createWorkspaceEdge(options: WorkspaceEdgeOptions): WorkspaceEdg
         ),
       }
     }
-    if (rest.some((selector) => resolveSelector(selector) !== workspace)) {
+    const others = await Promise.all(rest.map(resolveSelector))
+    if (others.some((other) => other?.id !== workspace.id)) {
       return {
         refusal: refusal(
           400,
@@ -608,7 +629,7 @@ export function createWorkspaceEdge(options: WorkspaceEdgeOptions): WorkspaceEdg
     if (entry.binding === 'unbound' || (request.method === 'OPTIONS' && !upgrade)) {
       return { kind: 'unbound', entry }
     }
-    const found = workspaceOf(request)
+    const found = await workspaceOf(request)
     if ('refusal' in found) return { kind: 'refused', entry, refusal: found.refusal }
     bindings.set(request, found.workspace)
     // A route nobody listed has no admission step of its own the edge knows
