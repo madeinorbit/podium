@@ -21,6 +21,7 @@ import { openDatabase } from '@podium/runtime/sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadCheckIdentity, realCheckReachability } from './cli-reachability'
 import {
+  probeJoinServer,
   recordPublicUrlNow,
   repairConfig,
   runCliSetup,
@@ -51,6 +52,8 @@ const HERMETIC = {
   passwordIsSet: async () => false,
   // Never a real SIGINT handler.
   onInterrupt: () => () => {},
+  // Never a real network probe of a join code's server.
+  probeJoinServer: async () => undefined,
 }
 /** A backend stub that never spawns a process and echoes the persistence it was asked for. */
 const echoBackend = async (o: { persistence: 'systemd' | 'detached' }) => ({
@@ -1297,6 +1300,7 @@ describe('runCliSetup', () => {
       const res = await runJoinSetup(token, 'systemd', 18787, {
         startBackend,
         waitForEnrollment: async () => {},
+        probeJoinServer: async () => undefined,
       })
       expect(res.name).toBe('vps')
       expect(startBackend).toHaveBeenCalledWith({
@@ -1318,6 +1322,7 @@ describe('runCliSetup', () => {
       await runJoinSetup(token, 'systemd', 18787, {
         startBackend: async () => ({ effectivePersistence: 'detached', message: 'fallback' }),
         waitForEnrollment: async () => {},
+        probeJoinServer: async () => undefined,
       })
       expect(loadConfig().persistence).toBe('detached')
     })
@@ -1332,6 +1337,74 @@ describe('runCliSetup', () => {
         }),
       ).rejects.toThrow()
       expect(loadConfig()).toEqual({ configVersion: CURRENT_CONFIG_VERSION, updateChannel: 'edge' })
+    })
+    // POD-7807: a wrong address sat silent for minutes, then blamed a 30 s timeout.
+    it('refuses an address that cannot work before writing config or starting anything', async () => {
+      saveConfig({ updateChannel: 'edge' })
+      const startBackend = vi.fn(echoBackend)
+      const probe = vi.fn(async () => 'Cannot reach the server in this join code: nope.')
+      const token = encodeJoin({
+        v: 1,
+        serverUrl: 'wss://missing-podium-server.invalid',
+        pairCode: 'P1',
+      })
+      await expect(
+        runJoinSetup(token, 'systemd', 18787, {
+          startBackend,
+          waitForEnrollment: async () => {},
+          probeJoinServer: probe,
+        }),
+      ).rejects.toThrow(/Cannot reach the server.*Nothing was changed on this machine/)
+      expect(probe).toHaveBeenCalledWith('wss://missing-podium-server.invalid')
+      expect(startBackend).not.toHaveBeenCalled()
+      expect(loadConfig()).toEqual({ configVersion: CURRENT_CONFIG_VERSION, updateChannel: 'edge' })
+    })
+    it('stops the daemon it started when the server never accepts it, keeping the cause', async () => {
+      const stopServer = vi.fn(async () => {})
+      const token = encodeJoin({ v: 1, serverUrl: 'wss://relay.example', pairCode: 'P1' })
+      await expect(
+        runJoinSetup(token, 'systemd', 18787, {
+          startBackend: echoBackend,
+          probeJoinServer: async () => undefined,
+          waitForEnrollment: async () => {
+            throw new Error('daemon was rejected by the server (auth-failed)')
+          },
+          stopServer,
+        }),
+      ).rejects.toThrow(/rejected by the server \(auth-failed\)\. Stopped the daemon this join/)
+      expect(stopServer).toHaveBeenCalledOnce()
+    })
+  })
+
+  describe('probeJoinServer (POD-7807)', () => {
+    const failing = (error: unknown) => vi.fn(async () => Promise.reject(error)) as typeof fetch
+    const coded = (code: string) => Object.assign(new TypeError('fetch failed'), { code })
+
+    it('names the host when it does not resolve', async () => {
+      const fetchMock = failing(coded('ENOTFOUND'))
+      const said = await probeJoinServer('wss://missing-podium-server.invalid', {
+        fetch: fetchMock,
+      })
+      expect(said).toMatch(/missing-podium-server\.invalid does not resolve \(ENOTFOUND\)/)
+      expect(fetchMock).toHaveBeenCalledWith(
+        'https://missing-podium-server.invalid/version',
+        expect.anything(),
+      )
+    })
+    it('says so when nothing accepts the connection', async () => {
+      const said = await probeJoinServer('ws://10.0.0.9:18787', {
+        fetch: failing(coded('ConnectionRefused')),
+      })
+      expect(said).toMatch(/ws:\/\/10\.0\.0\.9:18787 refused the connection/)
+    })
+    it('stays out of the way for anything that does not settle the question', async () => {
+      const timeout = Object.assign(new Error('timed out'), { name: 'TimeoutError' })
+      for (const error of [timeout, coded('CERT_HAS_EXPIRED'), new Error('offline')])
+        expect(await probeJoinServer('wss://relay.example', { fetch: failing(error) })).toBe(
+          undefined,
+        )
+      const answered = vi.fn(async () => new Response('nope', { status: 404 })) as typeof fetch
+      expect(await probeJoinServer('wss://relay.example', { fetch: answered })).toBe(undefined)
     })
   })
 
@@ -1603,6 +1676,16 @@ describe('waitForDaemonEnrollment ignores a dead daemon s leftover record (POD-3
       'machine-revoked',
     )
     expect(message).toMatch(/did not connect within/)
+  })
+
+  it('names the server it waited for when the deadline passes (POD-7807)', async () => {
+    writeConnectivity(
+      { state: 'disconnected', processId: process.pid, serverUrl: 'wss://hub.example' },
+      dir,
+    )
+    await expect(wait(scriptedClock())).rejects.toThrow(
+      /did not connect to wss:\/\/hub\.example within 1 second/,
+    )
   })
 
   it('still trusts a record that names no writer — absence is not proof of staleness', async () => {

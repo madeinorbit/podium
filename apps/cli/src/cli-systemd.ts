@@ -757,7 +757,17 @@ export function installSystemd(
       // Checked below: polkit refuses an unprivileged SSH session, and saying nothing here
       // let setup claim "survives reboot" for a server that stopped at logout (POD-5932).
     }
-    runCommand('systemctl', ['--user', 'enable', '--now', parentUnit])
+    // A joined machine's parent reports READY only once its daemon reaches the REMOTE server,
+    // so a blocking start waits on the network: with a wrong address it sat silent for the
+    // whole systemd start timeout (~3 min) before setup even began its own 30 s wait (POD-7807).
+    // The join watches the daemon's connectivity itself, so it only queues the start here.
+    runCommand('systemctl', [
+      '--user',
+      'enable',
+      '--now',
+      ...(mode === 'daemon' ? ['--no-block'] : []),
+      parentUnit,
+    ])
     if (!(deps.lingerEnabled ?? lingerEnabled)(user))
       return {
         ok: true,

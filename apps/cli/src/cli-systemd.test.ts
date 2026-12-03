@@ -586,6 +586,36 @@ describe('installSystemd linger (POD-5932)', () => {
   })
 })
 
+describe('installSystemd start for a joined machine (POD-7807)', () => {
+  // The parent is READY only once its daemon reaches the remote server, so a blocking
+  // start sat out systemd's whole start timeout when a join named a wrong address.
+  it.each([
+    ['daemon', true],
+    ['server', false],
+    ['all-in-one', false],
+  ] as const)('%s mode: queues the start without waiting = %s', (mode, noBlock) => {
+    const dir = mkdtempSync(join(tmpdir(), 'podium-systemd-noblock-'))
+    try {
+      const calls: string[][] = []
+      const result = installSystemd(mode, 18787, 'default', {
+        hasSystemctl: () => true,
+        hasUserSystemd: () => true,
+        unitDir: () => dir,
+        run: (cmd, args) => {
+          calls.push([cmd, ...args])
+        },
+        lingerEnabled: () => true,
+      })
+      expect(result.ok).toBe(true)
+      const start = calls.find((c) => c.includes('enable') && c.includes('--now'))
+      expect(start).toBeDefined()
+      expect(start?.includes('--no-block')).toBe(noBlock)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('renderTunnelUnit (POD-4640)', () => {
   const opts = {
     instanceId: 'default',
