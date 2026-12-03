@@ -217,12 +217,6 @@ describe('issue listings over the database', () => {
     expect((await reports.getBySeq('/b', 1))?.id).toBe('iss_b1')
     expect((await reports.getBySeq('/a', 4))?.id).toBe('iss_4')
     expect(await reports.getBySeq('/no/such/repo', 1)).toBeUndefined()
-
-    // The closed-issue sweep: closed, live, with a worktree or a member.
-    expect(
-      [...(await reports.closedWithWork(new Set(['iss_6', 'iss_7', 'iss_b3'])))].sort(),
-    ).toEqual(['iss_6', 'iss_7', 'iss_b2', 'iss_b3'])
-    expect(await reports.closedWithWork(new Set())).toEqual(['iss_b2', 'iss_b3'])
   })
 })
 

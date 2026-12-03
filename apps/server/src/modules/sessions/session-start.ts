@@ -72,6 +72,7 @@ import { type ResolvedLaunchSelection, resolveLaunchSelection } from '../../mode
 import { soleMemberFor } from '../../sole-member'
 import type { SessionStore } from '../../store'
 import { ACCESS_REFUSAL_MESSAGES } from '../credentials/access'
+import { cancelWorktreeFrees } from '../issues/worktree-free-command'
 import type { MachineUseResolver } from '../machines/service'
 import type { MessageWriter } from '../messages/writer'
 import { authorSpawnBinding } from './binding-mint'
@@ -805,8 +806,13 @@ export class SessionStart {
     // draft ordinal from the repo), so it has to assign into the state the row
     // is built from rather than onto the live object beside it.
     const draft = this.ports.repository.draft(session)
-    const additionalWrite = await this.ports.view.prepareRefAllocation(draft)
-    await this.ports.repository.persistDraft(this.ports.writer, session, draft, additionalWrite)
+    const refAllocation = await this.ports.view.prepareRefAllocation(draft)
+    await this.ports.repository.persistDraft(this.ports.writer, session, draft, async () => {
+      // A START CANCELS THE FREE of a closed issue's worktree it runs in (POD-7674), with the
+      // row's own write: one still waiting on the server is never sent after the start.
+      await cancelWorktreeFrees(this.ports.store, machineId, input.cwd)
+      await refAllocation?.()
+    })
     // FENCE BEFORE SEND. The frame below carries the generation this allocates;
     // sending first would tell the daemon to observe under one that does not
     // exist yet.

@@ -16,13 +16,16 @@ import {
   issueRefsPattern,
   joinMachinePath,
   type MachineId,
+  parseGitWorktreeList,
   probeGitState,
   type SessionId,
   type SessionMeta,
+  sameWorktreePath,
   spawnedByTag,
   type UserId,
 } from '@podium/model'
 import { formatIssueRef, type WorktreeGcObservation } from '@podium/protocol'
+import { WorktreeFreeCommandBody, WorktreeFreeCommandResult } from '@podium/protocol/daemon'
 import { resolveSpawnDefaults } from '@podium/runtime'
 import { TRPCError } from '@trpc/server'
 import {
@@ -36,9 +39,11 @@ import { resolveLaunchSelection } from '../../../model-validation'
 import type { IssueRow } from '../../../store'
 import { afterCommit } from '../../../store/executor/executor'
 import { CredentialRefError, credentialIdForRef } from '../../credentials/credential-ref'
+import type { MachineCommandView } from '../../machine-commands'
 import { shellActivityInputs } from '../../sessions/stored-activity'
 import { resolveShellOwningIssue } from '../../shells/service'
 import { deepestOwner } from '../folder-owner'
+import { registerWorktreeFreeApplier } from '../worktree-free-command'
 import { IssueAssistantDigestModule } from './assistant'
 import type { IssueAttentionModule } from './attention'
 import type { IssueStore } from './core'
@@ -49,7 +54,6 @@ import { missingParentBranchRefusal } from './parent-branch'
 import { IssueRefusal } from './refusal'
 import type { CreateIssueInput, IssueWriter } from './types'
 import { IssueWorktreeGcModule } from './worktree-gc'
-import { parseGitWorktreeList, sameWorktreePath } from './worktree-safety'
 
 const log = createLogger('server:issues')
 
@@ -159,6 +163,12 @@ export class IssueGitWorkflowModule {
     this.worktreeGc = new IssueWorktreeGcModule(
       store,
       async (id, principal) => await this.freeWorktreeKeepBranch(id, principal),
+    )
+    // A closed issue's free is a machine command (POD-7674): its result is applied here, in
+    // the transaction that ended it, in the process where it ended.
+    registerWorktreeFreeApplier(
+      store.d.store,
+      async (command) => await this.applyWorktreeFreeResult(command),
     )
 
     this.rehome = this.rehome.bind(this)
@@ -1281,6 +1291,79 @@ export class IssueGitWorkflowModule {
       output: `freed ${worktreePath}; ${kept}`,
       issue,
       worktreeFreed: true,
+    }
+  }
+
+  /**
+   * THE RESULT OF A CLOSED ISSUE'S `worktree.free` COMMAND (POD-7674), applied in the
+   * transaction that ended the command. `freed` and `gone`: when the row still records that
+   * path, clear it and store the branch the machine found when the row had none; `freed` also
+   * adds the comment and the `issue.worktree_freed` event a stop's free writes. After the commit:
+   * the worktree watchers, and the dock shells of the path with their shell rule. Anything else
+   * (`in-use`, `kept-dirty`, `refused`, a failed or lost command) is one log line; nothing asks
+   * again on a timer, and a cancel (a reopen, a session started there) says nothing.
+   *
+   * A failure here is logged and the command's end still commits: the transaction's own
+   * savepoint takes the half-written apply back.
+   */
+  async applyWorktreeFreeResult(command: MachineCommandView): Promise<void> {
+    const body = WorktreeFreeCommandBody.safeParse(command.body)
+    if (!body.success) return
+    const { issueId, worktreePath } = body.data
+    const parsed =
+      command.state === 'succeeded' ? WorktreeFreeCommandResult.safeParse(command.result) : null
+    const result = parsed?.success ? parsed.data : undefined
+    if (command.state === 'cancelled') return
+    if (!result || (result.outcome !== 'freed' && result.outcome !== 'gone')) {
+      log.info('a closed issue’s worktree was not freed', {
+        issueId,
+        worktreePath,
+        state: command.state,
+        outcome: result?.outcome,
+        reason: result?.reason ?? command.reason ?? undefined,
+        ...(result?.changes ? { changes: result.changes.length } : {}),
+      })
+      return
+    }
+    const job = 'issue-close' as const
+    try {
+      await this.store.d.store.transact(async () => {
+        const current = await this.store.row(issueId)
+        if (!current?.worktreePath || !sameWorktreePath(current.worktreePath, worktreePath)) return
+        const row = await this.store.draftOrThrow(issueId)
+        row.worktreePath = null
+        if (!row.branch && result.branch) row.branch = result.branch
+        await this.store.persistRow(this.store.serverWriter, row)
+        const machineId = row.machineId ?? command.machineId
+        afterCommit(async () => {
+          this.store.d.onWorktreesChanged?.(row.repoPath, machineId)
+          await this.releaseDockShells(worktreePath)
+        }, 'worktree-free-applied')
+        if (result.outcome !== 'freed') return
+        const kept = result.branch
+          ? `branch '${result.branch}' kept for resume/inspect`
+          : `detached HEAD ${result.head ?? 'unknown'} already protected by another ref`
+        await this.commentsMail().addComment(
+          this.store.serverWriter,
+          row.id,
+          `system:${job}`,
+          `${job}: freed worktree ${worktreePath}; ${kept}`,
+          systemPrincipal(this.store.d.store.workspaceId, job),
+        )
+        await this.store.emitEvent('issue.worktree_freed', row.id, {
+          seq: row.seq,
+          worktreePath,
+          branch: result.branch ?? null,
+          forced: false,
+          job,
+        })
+      })
+    } catch (error) {
+      log.warn('the free of a closed issue’s worktree could not be applied', {
+        issueId,
+        worktreePath,
+        err: error,
+      })
     }
   }
 

@@ -12,12 +12,14 @@ import { SessionRegistry } from '../../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { RUNTIME_EVENT_LOG_KIND } from '../../store/events'
 import { attachHostDaemon } from '../../test-support/host-daemon'
+import { endCommandAsMachine, openFreeCommands } from '../../test-support/machine-command-end'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
 import { openParkCommands } from '../../test-support/park-commands'
 import { countStatements } from '../../test-support/statement-count'
-import { cancelMachineCommand } from '../machine-commands'
 import { completeRun, nextRunCommand, runCommandsSent } from '../../test-support/session-run'
+import { freeWorktreeIfUnused } from '../issues/worktree-free-command'
+import { getMachineCommand } from '../machine-commands'
 import { waitFor } from './oracle-support'
 
 const registries: SessionRegistry[] = []
@@ -154,6 +156,14 @@ async function makeRegistry(
     },
   }
 }
+
+/** The git requests a server-driven free makes; the close makes none of them (POD-7674). */
+const GIT_FREE_OPS: ReadonlySet<string> = new Set([
+  'status',
+  'worktreeList',
+  'revListUnreachableCount',
+  'worktreeRemove',
+])
 
 /** The session's park commands that have not ended (POD-7756): how a stop ends the process. */
 const parksOf = (reg: SessionRegistry, sessionId: string) =>
@@ -1145,15 +1155,12 @@ describe('stopSession', () => {
 })
 
 describe('stopIssue', () => {
-  it('closing an issue dispatches the same no-force stop and frees its clean worktree', async () => {
+  it('POD-7674: the close parks the closer’s session without asking the machine, then frees the worktree with one command once the park ended', async () => {
     const { reg, repoOps } = await makeRegistry()
+    const store = reg.sessionStore
     const issue = await reg.modules.issues.crud.create(
       reg.modules.issues.reports.store.serverWriter,
-      {
-        repoPath: '/r',
-        title: 'Close target',
-        startNow: false,
-      },
+      { repoPath: '/r', title: 'Close target', startNow: false },
     )
     const wt = '/r/.worktrees/issue-close-target'
     await reg.modules.issues.crud.update(reg.modules.issues.reports.store.serverWriter, issue.id, {
@@ -1166,6 +1173,7 @@ describe('stopIssue', () => {
       issueId: issue.id,
     })
     await bindLive(reg, sessionId, wt)
+    repoOps.length = 0
 
     await reg.modules.issues.crud.update(reg.modules.issues.reports.store.serverWriter, issue.id, {
       stage: 'done',
@@ -1175,27 +1183,54 @@ describe('stopIssue', () => {
       expect((await clientSessionViews(reg)).find((s) => s.sessionId === sessionId)?.status).toBe(
         'hibernated',
       )
-      expect((await reg.modules.issues.reports.getMeta(issue.id))?.worktreePath).toBeNull()
+      expect(await parksOf(reg, sessionId)).toHaveLength(1)
     })
-    expect((await reg.modules.issues.reports.getMeta(issue.id))?.branch).toBe('issue/close-target')
-    expect(await parksOf(reg, sessionId)).toHaveLength(1)
-    expect(repoOps.some((call) => call.op === 'worktreeRemove')).toBe(true)
+    // The close asked the machine nothing; the session's park is still open, so no free yet.
+    expect(repoOps.filter((call) => GIT_FREE_OPS.has(call.op))).toEqual([])
+    expect(await openFreeCommands(store)).toEqual([])
+
+    const [park] = await parksOf(reg, sessionId)
+    await endCommandAsMachine(store, park!, { state: 'succeeded', result: { wasRunning: true } })
+    await vi.waitFor(async () => expect(await openFreeCommands(store)).toHaveLength(1))
+    const [freeId] = await openFreeCommands(store)
+    const free = await store.machineCommands.get(freeId!)
+    expect(free?.partition).toBe(`worktree:${wt}`)
+    expect(JSON.parse(free!.bodyJson!)).toEqual({
+      issueId: issue.id,
+      repoPath: '/r',
+      worktreePath: wt,
+      branch: 'issue/close-target',
+      sessionIds: [sessionId],
+    })
+
+    await endCommandAsMachine(store, freeId!, {
+      state: 'succeeded',
+      result: { outcome: 'freed', branch: 'issue/close-target' },
+    })
+    expect(await reg.modules.issues.reports.getMeta(issue.id)).toMatchObject({
+      worktreePath: null,
+      branch: 'issue/close-target',
+    })
+    const audit = (await store.issues.listIssueComments(issue.id)).find((c) =>
+      c.body.includes('freed worktree'),
+    )
+    expect(audit?.author).toBe('system:issue-close')
+    expect(audit?.body).toBe(
+      `issue-close: freed worktree ${wt}; branch 'issue/close-target' kept for resume/inspect`,
+    )
+    expect(repoOps.filter((call) => GIT_FREE_OPS.has(call.op))).toEqual([])
   })
 
-  it('closing an issue orders a park for a session parked earlier whose park has ended', async () => {
-    const { reg } = await makeRegistry()
+  it('POD-7674: unsaved changes no longer keep the closer’s sessions running', async () => {
+    const { reg, repoOps } = await makeRegistry('## issue/x\n M dirty.ts\n')
     const issue = await reg.modules.issues.crud.create(
       reg.modules.issues.reports.store.serverWriter,
-      {
-        repoPath: '/r',
-        title: 'Parked close target',
-        startNow: false,
-      },
+      { repoPath: '/r', title: 'Dirty close', startNow: false },
     )
-    const wt = '/r/.worktrees/issue-parked-close-target'
+    const wt = '/r/.worktrees/issue-dirty-close'
     await reg.modules.issues.crud.update(reg.modules.issues.reports.store.serverWriter, issue.id, {
       worktreePath: wt,
-      branch: 'issue/parked-close-target',
+      branch: 'issue/dirty-close',
     })
     const { sessionId } = await reg.modules.sessions.createSession({
       agentKind: 'claude-code',
@@ -1203,20 +1238,262 @@ describe('stopIssue', () => {
       issueId: issue.id,
     })
     await bindLive(reg, sessionId, wt)
-
-    await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
-    const [first] = await parksOf(reg, sessionId)
-    expect(first).toBeDefined()
-    // That park ended (here: cancelled before the hand-over); the process may still run.
-    await cancelMachineCommand(reg.sessionStore, first!)
-    expect(await parksOf(reg, sessionId)).toHaveLength(0)
+    repoOps.length = 0
 
     await reg.modules.issues.crud.update(reg.modules.issues.reports.store.serverWriter, issue.id, {
       stage: 'done',
     })
-    await vi.waitFor(async () => {
-      expect(await parksOf(reg, sessionId)).toHaveLength(1)
+    await vi.waitFor(async () => expect(await parksOf(reg, sessionId)).toHaveLength(1))
+    expect(repoOps.filter((call) => GIT_FREE_OPS.has(call.op))).toEqual([])
+
+    // The machine keeps the dirty worktree; the server only logs it and keeps the path.
+    const [park] = await parksOf(reg, sessionId)
+    await endCommandAsMachine(reg.sessionStore, park!, {
+      state: 'succeeded',
+      result: { wasRunning: true },
     })
+    await vi.waitFor(async () => expect(await openFreeCommands(reg.sessionStore)).toHaveLength(1))
+    const [freeId] = await openFreeCommands(reg.sessionStore)
+    await endCommandAsMachine(reg.sessionStore, freeId!, {
+      state: 'succeeded',
+      result: { outcome: 'kept-dirty', changes: [' M dirty.ts'] },
+    })
+    expect((await reg.modules.issues.reports.getMeta(issue.id))?.worktreePath).toBe(wt)
+    expect(await openFreeCommands(reg.sessionStore)).toEqual([])
+  })
+
+  it('POD-7674: a close with no running session stores the free at once; gone clears the path, a reopen cancels', async () => {
+    const { reg } = await makeRegistry()
+    const store = reg.sessionStore
+    const issue = await reg.modules.issues.crud.create(
+      reg.modules.issues.reports.store.serverWriter,
+      { repoPath: '/r', title: 'Parked close target', startNow: false },
+    )
+    const wt = '/r/.worktrees/issue-parked-close-target'
+    await reg.modules.issues.crud.update(reg.modules.issues.reports.store.serverWriter, issue.id, {
+      worktreePath: wt,
+      branch: 'issue/parked-close-target',
+    })
+    const close = async () =>
+      await reg.modules.issues.crud.update(
+        reg.modules.issues.reports.store.serverWriter,
+        issue.id,
+        {
+          stage: 'done',
+        },
+      )
+    const reopen = async () =>
+      await reg.modules.issues.crud.update(
+        reg.modules.issues.reports.store.serverWriter,
+        issue.id,
+        {
+          stage: 'in_progress',
+        },
+      )
+
+    await close()
+    await vi.waitFor(async () => expect(await openFreeCommands(store)).toHaveLength(1))
+    // A reopen cancels the free in its own transaction. Handed over already, it ends `cancelled`
+    // once the test daemon answers the cancel, as a real daemon does for a command it has not run.
+    const [first] = await openFreeCommands(store)
+    await reopen()
+    expect(await getMachineCommand(store, first!)).toSatisfy(
+      (free: { state: string; cancelRequested: boolean } | undefined) =>
+        free?.state === 'cancelled' || free?.cancelRequested === true,
+    )
+    await vi.waitFor(async () => expect(await openFreeCommands(store)).toEqual([]))
+    expect((await store.machineCommands.get(first!))?.state).toBe('cancelled')
+    expect((await reg.modules.issues.reports.getMeta(issue.id))?.worktreePath).toBe(wt)
+
+    // Closed again: one free, and a second close cleanup stores no second one.
+    await close()
+    await vi.waitFor(async () => expect(await openFreeCommands(store)).toHaveLength(1))
+    const [second] = await openFreeCommands(store)
+    await endCommandAsMachine(store, second!, { state: 'succeeded', result: { outcome: 'gone' } })
+    expect(await reg.modules.issues.reports.getMeta(issue.id)).toMatchObject({
+      worktreePath: null,
+      branch: 'issue/parked-close-target',
+    })
+    // `gone` writes no comment: nothing was removed.
+    expect(
+      (await store.issues.listIssueComments(issue.id)).some((c) =>
+        c.body.includes('freed worktree'),
+      ),
+    ).toBe(false)
+  })
+
+  it('POD-7674: another member’s running session keeps the worktree; its end report frees it', async () => {
+    const { reg } = await makeRegistry()
+    const store = reg.sessionStore
+    const issue = await reg.modules.issues.crud.create(
+      reg.modules.issues.reports.store.serverWriter,
+      { repoPath: '/r', title: 'Shared close', startNow: false },
+    )
+    const wt = '/r/.worktrees/issue-shared-close'
+    await reg.modules.issues.crud.update(reg.modules.issues.reports.store.serverWriter, issue.id, {
+      worktreePath: wt,
+      branch: 'issue/shared-close',
+    })
+    const { sessionId } = await reg.modules.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: wt,
+      issueId: issue.id,
+    })
+    await bindLive(reg, sessionId, wt)
+    // Somebody else closes it: their close stops their own sessions, and this one keeps running.
+    await reg.modules.issues.crud.update(
+      reg.modules.issues.reports.store.serverWriter,
+      issue.id,
+      { stage: 'done' },
+      { caller: asUserId('usr_somebody_else') },
+    )
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(await openFreeCommands(store)).toEqual([])
+
+    // The machine reports the session's end: nothing uses the worktree any more.
+    await reportToServer(reg, store.hostMachine!.id, 'sessionEnded', {
+      sessionId: asSessionId(sessionId),
+      end: { kind: 'exited', code: 0 },
+    } as never)
+    await vi.waitFor(async () => expect(await openFreeCommands(store)).toHaveLength(1))
+    expect(await parksOf(reg, sessionId)).toEqual([])
+
+    // A session started in the worktree cancels the free first.
+    const [freeId] = await openFreeCommands(store)
+    await reg.modules.sessions.createSession({ agentKind: 'shell', cwd: wt })
+    await vi.waitFor(async () =>
+      expect((await store.machineCommands.get(freeId!))?.state).toBe('cancelled'),
+    )
+  })
+
+  it('POD-7674: a wake cancels the stored free in its own transaction, and no free is stored while its run is open', async () => {
+    const { reg, daemon } = await makeRegistry(undefined, undefined, { runSessionRuns: false })
+    const store = reg.sessionStore
+    const writer = reg.modules.issues.reports.store.serverWriter
+    const issue = await reg.modules.issues.crud.create(writer, {
+      repoPath: '/r',
+      title: 'Wake races free',
+      startNow: false,
+    })
+    const wt = '/r/.worktrees/issue-wake-races-free'
+    await reg.modules.issues.crud.update(writer, issue.id, {
+      worktreePath: wt,
+      branch: 'issue/wake-races-free',
+    })
+    const { sessionId } = await reg.modules.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: wt,
+      issueId: issue.id,
+    })
+    await bindLive(reg, sessionId, wt)
+    expect(await reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    const [park] = await parksOf(reg, sessionId)
+    await endCommandAsMachine(store, park!, { state: 'succeeded', result: { wasRunning: true } })
+
+    // Closed with its session parked: the free is stored at once and names that session.
+    await reg.modules.issues.crud.update(writer, issue.id, { stage: 'done' })
+    await vi.waitFor(async () => expect(await openFreeCommands(store)).toHaveLength(1))
+    const [freeId] = await openFreeCommands(store)
+    expect(JSON.parse((await store.machineCommands.get(freeId!))!.bodyJson!).sessionIds).toEqual([
+      sessionId,
+    ])
+
+    // The test daemon was handed the free (it runs no command of that kind).
+    const freeFrame = await vi.waitFor(() => {
+      const frame = daemon.find((m) => m.type === 'machineCommand' && m.id === freeId)
+      expect(frame).toBeTruthy()
+      return frame as { epoch: number; id: string }
+    })
+
+    // The wake stores its run and asks for the free's cancel in one transaction.
+    daemon.length = 0
+    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
+      ok: true,
+      requested: true,
+    })
+    // The run command is stored a moment after the request returns; the cancel went with it.
+    const command = await nextRunCommand(daemon, sessionId)
+    expect(await getMachineCommand(store, freeId!)).toMatchObject({ cancelRequested: true })
+    await vi.waitFor(() =>
+      expect(daemon).toContainEqual(
+        expect.objectContaining({ type: 'machineCommandCancel', id: freeId }),
+      ),
+    )
+    // The machine ends the free it had not run `cancelled` at the cancel.
+    await reportToServer(reg, store.hostMachine!.id, 'machineCommandResult', {
+      epoch: freeFrame.epoch,
+      id: freeId,
+      state: 'cancelled',
+    } as never)
+    await vi.waitFor(async () =>
+      expect((await store.machineCommands.get(freeId!))?.state).toBe('cancelled'),
+    )
+    expect(await openFreeCommands(store)).toEqual([])
+
+    // While the run is open, "free if unused" stores nothing.
+    expect(['in-use', 'starting']).toContain(await freeWorktreeIfUnused(store, issue.id))
+    expect(await openFreeCommands(store)).toEqual([])
+
+    // The run fails before the agent started: the session is gone again and the free is asked
+    // for once more.
+    await completeRun(reg, store.hostMachine!.id, daemon, command, {
+      fail: { step: 'work-folder', reason: 'worktree recreate failed: fatal: disk full' },
+    })
+    await vi.waitFor(async () => expect(await openFreeCommands(store)).toHaveLength(1))
+    expect((await reg.modules.issues.reports.getMeta(issue.id))?.worktreePath).toBe(wt)
+
+    // A free the machine skipped for a run that ended meanwhile asks again after its end.
+    const [again] = await openFreeCommands(store)
+    await endCommandAsMachine(store, again!, {
+      state: 'skipped',
+      reason: `session ${sessionId} is being started in the worktree`,
+    })
+    await vi.waitFor(async () => {
+      const open = await openFreeCommands(store)
+      expect(open).toHaveLength(1)
+      expect(open[0]).not.toBe(again)
+    })
+    expect((await reg.modules.issues.reports.getMeta(issue.id))?.worktreePath).toBe(wt)
+  })
+
+  it('POD-7674: a free the machine refused or that failed changes nothing on the issue', async () => {
+    const { reg } = await makeRegistry()
+    const store = reg.sessionStore
+    const issue = await reg.modules.issues.crud.create(
+      reg.modules.issues.reports.store.serverWriter,
+      { repoPath: '/r', title: 'Refused free', startNow: false },
+    )
+    const wt = '/r/.worktrees/issue-refused-free'
+    await reg.modules.issues.crud.update(reg.modules.issues.reports.store.serverWriter, issue.id, {
+      worktreePath: wt,
+    })
+    for (const ending of [
+      { state: 'succeeded', result: { outcome: 'refused', reason: 'refusing removal: primary' } },
+      { state: 'succeeded', result: { outcome: 'in-use' } },
+      { state: 'failed', reason: 'worktree remove failed: locked' },
+    ] as const) {
+      await reg.modules.issues.crud.update(
+        reg.modules.issues.reports.store.serverWriter,
+        issue.id,
+        {
+          stage: 'done',
+        },
+      )
+      await vi.waitFor(async () => expect(await openFreeCommands(store)).toHaveLength(1))
+      const [freeId] = await openFreeCommands(store)
+      await endCommandAsMachine(store, freeId!, ending)
+      expect(await reg.modules.issues.reports.getMeta(issue.id)).toMatchObject({
+        worktreePath: wt,
+        branch: null,
+      })
+      await reg.modules.issues.crud.update(
+        reg.modules.issues.reports.store.serverWriter,
+        issue.id,
+        {
+          stage: 'in_progress',
+        },
+      )
+    }
   })
 
   it('stops every member session then frees the worktree', async () => {

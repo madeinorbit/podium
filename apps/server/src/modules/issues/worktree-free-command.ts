@@ -1,0 +1,282 @@
+/**
+ * A CLOSED ISSUE'S WORKTREE IS FREED BY ONE MACHINE COMMAND (POD-7674; ADR 15 D2, D4, D5).
+ *
+ * The server decides only WHEN, from its database, and asks the machine nothing:
+ * {@link freeWorktreeIfUnused} stores one `worktree.free` command for the worktree's machine when
+ * the issue is closed and not deleted, its worktree is not a registered repository root, no
+ * session row that is starting or running has its folder there, no park command of a session
+ * there is still open, and no free command of the issue is open. The daemon makes every check
+ * on the disk and removes the worktree (`apps/daemon/src/runtime/worktree-free-command.ts`).
+ *
+ * It is asked from exactly three places, so the worktree is freed when its last session is gone,
+ * whoever ended it, and without a timer:
+ * - the close (`IssueSessionLifecycle.stopClosedIssue`), after it parked the closer's sessions;
+ * - a session's end the machine reported (`sessionEnded`, any end kind), for its folder
+ *   ({@link freeAfterSessionGone});
+ * - the end of a session's park command, for its folder (below), and a failed wake's settle.
+ * A free the machine skipped asks again once its end is committed.
+ *
+ * The result is applied where the command ended, in that transaction ({@link registerWorktreeFreeApplier},
+ * `IssueGitWorkflowModule.applyWorktreeFreeResult`): `freed` and `gone` clear the issue's path.
+ * `in-use`, `kept-dirty`, `refused` and a failed command are one log line and nothing else;
+ * nothing asks again on a timer. A command the machine `skipped` (a `session.run` of a session in
+ * the worktree had not ended there) asks again once its end is committed. A reopen, and a
+ * session started or woken in the worktree, cancel an open free first ({@link cancelWorktreeFrees}).
+ */
+import { randomUUID } from 'node:crypto'
+import { createLogger, describeError } from '@podium/logger'
+import {
+  asSessionId,
+  type IssueId,
+  isIssueClosed,
+  type MachineId,
+  type SessionId,
+  sameWorktreePath,
+} from '@podium/model'
+import { WORKTREE_FREE_SESSIONS_MAX, WorktreeFreeCommandBody } from '@podium/protocol/daemon'
+import { isMemberCwd } from '../../issue-util'
+import type { SessionStore } from '../../store'
+import { afterCommit } from '../../store/executor/executor'
+import {
+  cancelMachineCommand,
+  createMachineCommand,
+  defineCommandKind,
+  MachineCommandRefusedError,
+  type MachineCommandView,
+  onCommandEnded,
+} from '../machine-commands'
+import { readIssue } from './issue-reader'
+
+const log = createLogger('server:worktree-free')
+
+export const WORKTREE_FREE_KIND = 'worktree.free' as const
+const SESSION_PARK_KIND = 'session.park' as const
+const SESSION_RUN_KIND = 'session.run' as const
+
+// The server's own decision about an issue's worktree: no member's access is checked again at the
+// hand-over, and the body is complete when it is stored.
+defineCommandKind({ kind: WORKTREE_FREE_KIND, schema: WorktreeFreeCommandBody })
+
+/** The partition of a worktree's free commands: one at a time per folder. */
+export const worktreePartition = (worktreePath: string): string => `worktree:${worktreePath}`
+
+/** Why no free command was stored, or that one was. */
+export type FreeIfUnused =
+  | 'stored'
+  | 'not-closed'
+  | 'no-worktree'
+  | 'no-machine'
+  | 'repo-root'
+  | 'in-use'
+  | 'parking'
+  | 'starting'
+  | 'open'
+  | 'refused'
+
+/** A free command's id names its issue: `free:<issue id>:<random>`. */
+const freeCommandId = (issueId: IssueId): string => `free:${issueId}:${randomUUID()}`
+
+const issueOfFree = (id: string): string | undefined =>
+  id.startsWith('free:') && id.lastIndexOf(':') > 'free:'.length
+    ? id.slice('free:'.length, id.lastIndexOf(':'))
+    : undefined
+
+const folderOfFree = (partition: string): string | undefined =>
+  partition.startsWith('worktree:') ? partition.slice('worktree:'.length) : undefined
+
+/** The open free commands of a machine, read once: their ids, issues and folders. */
+async function openFrees(
+  store: SessionStore,
+  machineId: MachineId,
+): Promise<{ id: string; issueId: string | undefined; worktreePath: string | undefined }[]> {
+  return (await store.machineCommands.openOfKind(machineId, WORKTREE_FREE_KIND)).map((command) => ({
+    id: command.id,
+    issueId: issueOfFree(command.id),
+    worktreePath: folderOfFree(command.partition),
+  }))
+}
+
+/**
+ * "FREE IF UNUSED": store one `worktree.free` command for a closed issue's worktree when nothing
+ * uses it any more, read from the database. In the caller's transaction or in one of its own.
+ * `machineId` is the machine to use when the issue records none (a session's, at its end).
+ */
+export async function freeWorktreeIfUnused(
+  store: SessionStore,
+  issueId: IssueId,
+  opts: { readonly machineId?: MachineId } = {},
+): Promise<FreeIfUnused> {
+  return await store.transact(async (): Promise<FreeIfUnused> => {
+    const issue = await readIssue(store.issues, issueId)
+    if (!issue || issue.deletedAt || !isIssueClosed(issue)) return 'not-closed'
+    const worktreePath = issue.worktreePath
+    if (!worktreePath) return 'no-worktree'
+    const machineId = issue.machineId ?? opts.machineId
+    if (!machineId) {
+      log.warn('a closed issue’s worktree has no machine to free it on', { issueId, worktreePath })
+      return 'no-machine'
+    }
+    if (
+      (await store.repos.listRepos(machineId)).some((repo) =>
+        sameWorktreePath(repo.path, worktreePath),
+      )
+    ) {
+      return 'repo-root'
+    }
+    const there = (await store.sessions.sessionsUnderPath(worktreePath)).filter(
+      (row) => row.machineId === machineId && isMemberCwd(worktreePath, row.cwd),
+    )
+    if (there.some((row) => row.status === 'starting' || row.status === 'live')) return 'in-use'
+    if (there.length > 0) {
+      const partitions = new Set(there.map((row) => `session:${row.id}`))
+      const parks = await store.machineCommands.openOfKind(machineId, SESSION_PARK_KIND)
+      if (parks.some((park) => partitions.has(park.partition))) return 'parking'
+      // A wake asked for and not ended yet (POD-7680): that session keeps its folder.
+      const runs = await store.machineCommands.openOfKind(machineId, SESSION_RUN_KIND)
+      if (runs.some((run) => partitions.has(run.partition))) return 'starting'
+    }
+    if ((await openFrees(store, machineId)).some((free) => free.issueId === issueId)) {
+      return 'open'
+    }
+    const body: WorktreeFreeCommandBody = {
+      issueId,
+      repoPath: issue.repoPath,
+      worktreePath,
+      ...(issue.branch ? { branch: issue.branch } : {}),
+      // The machine skips the free while a `session.run` of one of these has not ended there.
+      sessionIds: there.slice(0, WORKTREE_FREE_SESSIONS_MAX).map((row) => row.id),
+    }
+    try {
+      await createMachineCommand(store, {
+        id: freeCommandId(issueId),
+        machineId,
+        kind: WORKTREE_FREE_KIND,
+        partition: worktreePartition(worktreePath),
+        body,
+      })
+    } catch (err) {
+      if (!(err instanceof MachineCommandRefusedError)) throw err
+      log.warn('a closed issue’s worktree was left: its machine takes no command', {
+        issueId,
+        machineId,
+        refusal: err.refusal,
+      })
+      return 'refused'
+    }
+    log.info('a closed issue’s worktree will be freed by its machine', { issueId, worktreePath })
+    return 'stored'
+  })
+}
+
+/**
+ * After the current commit: the closed issues whose worktree holds `cwd` on `machineId` get
+ * {@link freeWorktreeIfUnused}. A session there has ended; its worktree may be unused now.
+ */
+export function freeAfterSessionGone(
+  store: SessionStore,
+  session: { readonly machineId: MachineId; readonly cwd: string },
+): void {
+  afterCommit(async () => {
+    try {
+      const owners = await store.issues.worktreeOwnerCandidates([session.cwd])
+      for (const owner of owners) {
+        if (!owner.worktreePath || !isMemberCwd(owner.worktreePath, session.cwd)) continue
+        if (owner.machineId && owner.machineId !== session.machineId) continue
+        await freeWorktreeIfUnused(store, owner.id, { machineId: session.machineId })
+      }
+    } catch (err) {
+      log.warn('could not look at a closed issue’s worktree after a session ended', {
+        cwd: session.cwd,
+        err: describeError(err),
+      })
+    }
+  }, 'worktree-free-after-session')
+}
+
+/**
+ * Cancel the open free commands of the worktrees that hold `cwd` on `machineId`: a session is
+ * started or woken there. One still waiting on the server ends `cancelled` and is never sent;
+ * for one handed over the cancel is sent, and the daemon stops it unless the removal has begun.
+ */
+export async function cancelWorktreeFrees(
+  store: SessionStore,
+  machineId: MachineId,
+  cwd: string,
+): Promise<void> {
+  for (const free of await openFrees(store, machineId)) {
+    if (free.worktreePath && isMemberCwd(free.worktreePath, cwd))
+      await cancelMachineCommand(store, free.id)
+  }
+}
+
+/** Cancel the issue's open free commands: it was reopened. */
+export async function cancelIssueWorktreeFrees(
+  store: SessionStore,
+  issueId: IssueId,
+): Promise<void> {
+  const issue = await readIssue(store.issues, issueId)
+  if (!issue?.machineId) {
+    // With no machine recorded the command went to a session's machine: look at every one.
+    for (const machine of await store.machines.listMachines()) {
+      for (const free of await openFrees(store, machine.id)) {
+        if (free.issueId === issueId) await cancelMachineCommand(store, free.id)
+      }
+    }
+    return
+  }
+  for (const free of await openFrees(store, issue.machineId)) {
+    if (free.issueId === issueId) await cancelMachineCommand(store, free.id)
+  }
+}
+
+/** What applies a free's result to the issue: the issue workflow of a serving process. */
+type WorktreeFreeApplier = (command: MachineCommandView) => Promise<void>
+
+const appliers = new WeakMap<SessionStore, WorktreeFreeApplier>()
+
+/** Apply `store`'s free results with `apply` in this process (the issue workflow registers it). */
+export function registerWorktreeFreeApplier(store: SessionStore, apply: WorktreeFreeApplier): void {
+  appliers.set(store, apply)
+}
+
+// The result is applied in the transaction that ended the command. Its end reaches the process
+// that holds the machine's socket, or the one that cancelled it: a serving process.
+onCommandEnded(WORKTREE_FREE_KIND, async (command, store) => {
+  // SKIPPED: a session of the worktree was being started on the machine. After this end's
+  // commit "free if unused" is asked again: while that run is open it stores nothing, and the
+  // run's own end asks once more. Whichever of the two ends reaches the server last finds the
+  // worktree's state as it is.
+  if (command.state === 'skipped') {
+    const issueId = issueOfFree(command.id)
+    if (issueId) {
+      afterCommit(async () => {
+        try {
+          await freeWorktreeIfUnused(store, issueId as IssueId, { machineId: command.machineId })
+        } catch (err) {
+          log.warn('could not ask again for a skipped worktree free', {
+            commandId: command.id,
+            err: describeError(err),
+          })
+        }
+      }, 'worktree-free-after-skip')
+    }
+  }
+  const apply = appliers.get(store)
+  if (!apply) {
+    log.warn('a worktree free ended in a process that cannot apply it', { commandId: command.id })
+    return
+  }
+  await apply(command)
+})
+
+// A park of a session in a closed issue's worktree ended: the worktree may be unused now. (A
+// wake whose run failed asks from its settle, `SessionRun.settle`, once the row is put
+// back; a wake that started the session leaves it running.)
+onCommandEnded(SESSION_PARK_KIND, async (command, store) => {
+  const sessionId = command.partition.startsWith('session:')
+    ? asSessionId(command.partition.slice('session:'.length))
+    : undefined
+  if (!sessionId) return
+  const row = await store.sessions.getSession(sessionId as SessionId)
+  if (row) freeAfterSessionGone(store, { machineId: row.machineId, cwd: row.cwd })
+})

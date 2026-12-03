@@ -48,6 +48,7 @@ import type { ResolvedLaunchSelection } from '../../model-validation'
 import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
 import { resolveSessionAccess } from '../credentials/access'
+import { cancelWorktreeFrees, freeAfterSessionGone } from '../issues/worktree-free-command'
 import {
   createMachineCommand,
   type MachineCommandView,
@@ -297,6 +298,10 @@ export class SessionRun {
         { sessionId: session.sessionId, machineId: session.machineId },
         input.afterPark ? { except: input.afterPark } : {},
       )
+      // A WAKE CANCELS THE FREE of a closed issue's worktree it runs in (POD-7674), in the same
+      // transaction: one still waiting on the server is never sent after the run is asked for,
+      // and one the machine holds skips while this run has not ended there.
+      await cancelWorktreeFrees(store, session.machineId, session.cwd)
       if (open && open.id !== id) return { command: viewOfRow(open), created: false }
       return await createMachineCommand(store, {
         id,
@@ -677,6 +682,9 @@ export class SessionRun {
           draft.status = prior
         })
       }
+      // The run did not start the session: a closed issue's worktree it was asked for may be
+      // unused again (POD-7674). Asked here, after the row is as the failure leaves it.
+      freeAfterSessionGone(this.ports.store, { machineId: command.machineId, cwd: session.cwd })
     })
     const reactions = this.reactions
     if (!reactions) return

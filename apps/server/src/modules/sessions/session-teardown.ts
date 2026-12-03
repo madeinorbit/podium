@@ -310,10 +310,13 @@ export class SessionTeardown {
       force?: boolean
       /** True when the CALLER is stopping itself — defer process kill. */
       selfStop?: boolean
-      /** Also signal a process for a session already parked by an earlier stop.
-       *  Closed-issue cleanup uses this to converge after a lost daemon reply;
-       *  ordinary hibernate/stop deliberately leaves parked sessions resumable. */
-      reapParked?: boolean
+      /**
+       * The issue's close (POD-7674): park the row and store its park command, and run the shell
+       * table for a closed issue, without looking at the worktree. Unsaved changes do not keep the
+       * session running: parking loses nothing, and the worktree is left to the close's free
+       * command, whose own check keeps a dirty worktree.
+       */
+      closing?: boolean
       /** Parent-close/issue-stop provenance; direct forced stops derive below. */
       stopReason?: 'self' | 'parent' | 'forced'
       /**
@@ -364,7 +367,7 @@ export class SessionTeardown {
       ? undefined
       : (ownerIssueId ?? (await this.ports.issueAccess.issueForCwd(session.cwd)))
     const issue = issueId ? await this.ports.issueAccess.getMeta(issueId) : undefined
-    const worktreePath = issue?.worktreePath ?? null
+    const worktreePath = input.closing ? null : (issue?.worktreePath ?? null)
 
     // Unsaved-work guard: inspect the working copy when present. Branch commits
     // alone are not a refusal — the branch is always kept.
@@ -455,12 +458,12 @@ export class SessionTeardown {
           },
         )
         if (!freed.ok) {
-          if (!input.selfStop) await this.parkAfterWrite(session, wasRunning, input.reapParked)
+          if (!input.selfStop && wasRunning) await orderPark(this.ports.store, parkTarget(session))
           return {
             ok: true,
             reason: `session stopped but worktree not freed: ${freed.output}`,
             worktreeFreed: false,
-            deferredKill: input.selfStop === true && (wasRunning || input.reapParked === true),
+            deferredKill: input.selfStop === true && wasRunning,
           }
         }
         worktreeFreed = freed.worktreeFreed
@@ -497,14 +500,15 @@ export class SessionTeardown {
       }
       return { ok: true, worktreeFreed }
     }
-    if (!parkInWrite && !input.selfStop) {
-      await this.parkAfterWrite(session, wasRunning, input.reapParked)
+    // The park command of a stop that was not stored with the row: after a free step.
+    if (!parkInWrite && !input.selfStop && wasRunning) {
+      await orderPark(this.ports.store, parkTarget(session))
     }
 
     return {
       ok: true,
       worktreeFreed,
-      deferredKill: input.selfStop === true && (wasRunning || input.reapParked === true),
+      deferredKill: input.selfStop === true && wasRunning,
     }
   }
 
@@ -540,20 +544,6 @@ export class SessionTeardown {
   }
 
   /**
-   * The park command of a stop that was not stored with the row: after a free
-   * step, or for a row parked earlier (`reapParked`), which gets one only when
-   * none is open.
-   */
-  private async parkAfterWrite(
-    session: Session,
-    wasRunning: boolean,
-    reapParked: boolean | undefined,
-  ): Promise<void> {
-    if (wasRunning) await orderPark(this.ports.store, parkTarget(session))
-    else if (reapParked) await ensurePark(this.ports.store, parkTarget(session))
-  }
-
-  /**
    * Store the park command of a self-stop AFTER the relay reply has been sent.
    * Called from AgentRelayGate once agentRelayResult is on the wire — not a
    * fixed timer.
@@ -575,8 +565,9 @@ export class SessionTeardown {
       force?: boolean
       /** Session performing the stop (for self-stop deferral when it is a member). */
       callerSessionId?: SessionId
-      /** Re-send the process reap for sessions already parked before the close. */
-      reapParked?: boolean
+      /** The issue's close (POD-7674): park without looking at the worktree, and free nothing;
+       *  the close stores the worktree's free command itself. */
+      closing?: boolean
       /**
        * Who asked for the stop (POD-1344). Stamped onto free-worktree audit
        * comments. Absent only on genuinely caller-less paths — those fall back
@@ -623,7 +614,7 @@ export class SessionTeardown {
             sessionId: m.sessionId,
             force: input.force,
             selfStop: input.callerSessionId === m.sessionId,
-            ...(input.reapParked ? { reapParked: true } : {}),
+            ...(input.closing ? { closing: true } : {}),
             stopReason: input.force ? 'forced' : 'parent',
             principal,
           },
@@ -640,6 +631,14 @@ export class SessionTeardown {
       }
       stopped.push(m.sessionId)
       if (r.deferredKill) deferredKill = true
+    }
+    if (input.closing) {
+      return {
+        ok: true,
+        stopped,
+        worktreeFreed: false,
+        ...(deferredKill ? { deferredKill: true } : {}),
+      }
     }
     // Final free pass: only when no live cwd still uses the worktree (any issue).
     let worktreeFreed = false

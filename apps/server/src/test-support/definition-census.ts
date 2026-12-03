@@ -73,8 +73,6 @@ const LISTING_BASES: readonly Omit<IssueListingShape, 'repo'>[] = [
   { live: true, state: 'open', updatedBefore: true, order: 'updated' },
   { live: false, state: 'open', parents: 1, order: 'repo-seq' },
   { live: true, state: 'ready', order: 'repo-seq' },
-  { live: true, state: 'closed', hasWorktree: true, order: 'repo-seq' },
-  { live: true, state: 'closed', ids: 1, order: 'repo-seq' },
   {
     live: true,
     state: 'open',

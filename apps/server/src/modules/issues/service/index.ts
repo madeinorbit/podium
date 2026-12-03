@@ -162,7 +162,6 @@ export type IssueReportsCapability = Pick<
   | 'get'
   | 'getMeta'
   | 'getBySeq'
-  | 'closedWithWork'
   | 'preloadIssues'
   | 'has'
   | 'issueForCwd'

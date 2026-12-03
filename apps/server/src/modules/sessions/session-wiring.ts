@@ -83,6 +83,7 @@ function storedQueueAttachments(json: string | null): {
   return {}
 }
 
+import { freeAfterSessionGone } from '../issues/worktree-free-command'
 import { SessionLiveTopics } from './live-topics'
 import { SessionMachineReconciler } from './machine-reconciler'
 import { SessionNaming } from './naming'
@@ -1382,6 +1383,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     // THE MACHINE'S OWN PARK AND RETIRE (POD-7681): applied from its `sessionEnded` report.
     retiredByMachine: (sessionId) =>
       bag.sessionKill.retiredByMachine(bag.deps.writers.daemon, sessionId),
+    // A closed issue's worktree is freed once its last session is gone (POD-7674).
+    sessionGone: (session) => freeAfterSessionGone(store, session),
     rearmUnread: (sessionId) => bag.state.rearmUnreadForAll(bag.deps.writers.daemon, sessionId),
     onSessionsHeld: (principal, msg) => machineReconciler.onSessionsHeld(principal, msg),
     runtimeEvents: bag.runtimeGateway,

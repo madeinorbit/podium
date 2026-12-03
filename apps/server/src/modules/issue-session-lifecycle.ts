@@ -8,20 +8,16 @@ import {
 } from '@podium/model'
 import type { LedgerWriter } from '@podium/sync'
 import { systemPrincipal } from '../command-principal'
+import type { SessionStore } from '../store'
 import { afterCommit } from '../store/executor/executor'
-import { ClosedIssueRefusals } from './closed-issue-refusals'
 import type { IssueService } from './issues/service'
 import { IssueNotFound } from './issues/service/not-found'
+import { freeWorktreeIfUnused } from './issues/worktree-free-command'
 import type { HandoffCaller } from './sessions/handoff/ports'
 import type { SessionIssueWorkflowPort } from './sessions/issue-workflow-port'
 import type { SessionLifecycle, SessionLifecycleDeps } from './sessions/lifecycle'
 
 const log = createLogger('server:closed-issue-reaper')
-
-/** The periodic backstop for a close frame lost while the owning daemon was offline. */
-export const CLOSED_ISSUE_SWEEP_INTERVAL_MS = 15 * 60_000
-
-type ClosedIssueSweepReason = 'close' | 'startup' | 'periodic'
 
 export interface DeleteIssueResult {
   issue: IssueProjection
@@ -37,19 +33,15 @@ export interface RestoreIssueResult {
 type IssueLifecycleWriter = Pick<LedgerWriter, 'commit'>
 
 export class IssueSessionLifecycle {
+  /** One close cleanup per issue at a time: a second close while one runs joins it. */
   private readonly closedIssueStops = new Map<string, Promise<void>>()
-  /** Refused closed issues the sweep sits out, by refusal (POD-7036). */
-  private readonly closedIssueRefusals = new ClosedIssueRefusals()
-  private closedIssueSweepTimer: ReturnType<typeof setInterval> | undefined
-  /** True while a closed-issue sweep is running — see {@link sweepClosedIssues}. */
-  private sweepingClosedIssues = false
-  /** Set by dispose so a startup pass still in flight cannot arm the interval afterwards. */
-  private disposed = false
 
   constructor(
     private readonly deps: {
       /** The workspace these issues and sessions belong to (POD-7483). */
       workspaceId: WorkspaceId
+      /** The workspace's store: the close's free command is stored in it (POD-7674). */
+      store: SessionStore
       issues: IssueService
       sessions: SessionLifecycle
       ledger: Pick<LedgerWriter, 'commit'>
@@ -126,29 +118,28 @@ export class IssueSessionLifecycle {
     return await this.deps.sessions.stopIssue({ ...input, issueId }, this.sessionWorkflow())
   }
   /**
-   * Stop a closed issue through the same no-force path as `podium issue stop`.
+   * THE CLOSE (POD-7674; ADR 15 D2, D4, D5): what the server does after an issue was closed. It
+   * asks no machine anything:
    *
-   * The issue row is the authority for the decision, not process age or a
-   * daemon-local phase. Re-reading immediately before the action prevents a
-   * queued close cleanup from stopping work that was reopened before it ran.
-   * Dirty worktrees preserve the existing refusal and remain recoverable.
+   * - the closer's running sessions on the issue are parked: the row and its park command
+   *   (POD-7756), and for a shell the shell table for a closed issue. The worktree is not looked
+   *   at first: unsaved changes do not keep them running, because parking loses nothing;
+   * - "free if unused" ({@link freeWorktreeIfUnused}) stores the worktree's `worktree.free`
+   *   command when nothing uses the worktree any more. The daemon checks the disk, keeps a dirty
+   *   worktree, and removes a clean one.
+   *
+   * The issue row is the authority: it is read again right before, so a close cleanup that runs
+   * after a reopen does nothing. There is no sweep: a free waits for an offline machine as a
+   * stored command, and a worktree still in use is asked about again when its last session ends.
    */
   async stopClosedIssue(input: {
     issueId: IssueId
-    reason: ClosedIssueSweepReason
     /** Whose sessions the close stops (POD-6287): the closer's, nobody else's. */
     closedBy?: UserId
   }): Promise<void> {
-    // AFTER THE COMMIT, not inside the span [POD-3806]. The `void` is the point
-    // of this method — the close must not wait for worktree work — but under the
-    // async store executor the tail's first read JOINS the span the close is
-    // running inside, as a savepoint: the close's next statement addresses a
-    // frame with an open child and is refused, and once the span closes every
-    // read the cleanup makes is refused as stale and swallowed into the warning
-    // below. The issue closes and its sessions are never stopped.
-    //
-    // Still fire-and-forget, and still not awaited by the closer. With no span
-    // open it runs now, exactly as before.
+    // AFTER THE COMMIT, not inside the span [POD-3806]: the close must not wait for this, and a
+    // read made from inside the close's span would join it as a savepoint. With no span open it
+    // runs now.
     afterCommit(() => {
       void this.stopClosedIssueNow(input).catch((error) => {
         log.warn('closed issue cleanup failed', { err: error, issueId: input.issueId })
@@ -156,11 +147,7 @@ export class IssueSessionLifecycle {
     }, 'closed-issue-cleanup')
   }
 
-  private async stopClosedIssueNow(input: {
-    issueId: IssueId
-    reason: ClosedIssueSweepReason
-    closedBy?: UserId
-  }): Promise<void> {
+  private async stopClosedIssueNow(input: { issueId: IssueId; closedBy?: UserId }): Promise<void> {
     let issueId: IssueId
     try {
       issueId = await this.deps.issues.reports.resolveRef(input.issueId)
@@ -168,9 +155,8 @@ export class IssueSessionLifecycle {
       log.warn('closed-issue cleanup could not resolve its issue', {
         err: error,
         issueId: input.issueId,
-        reason: input.reason,
       })
-      return await Promise.resolve()
+      return
     }
     const inFlight = this.closedIssueStops.get(issueId)
     if (inFlight) return inFlight
@@ -178,70 +164,28 @@ export class IssueSessionLifecycle {
     const task = (async (): Promise<void> => {
       const current = await this.deps.issues.reports.get(issueId)
       if (!current || current.deletedAt || !isIssueClosed(current)) return
-      // ONLY THE CLOSER'S SESSIONS (POD-6287, MU-24). A close is the closer
-      // stopping their own work on the task; another member's agent on it
-      // keeps running. The sweep, which has no caller, reads the closer off
-      // the row; a row closed before that was recorded, or by the server,
+      // ONLY THE CLOSER'S SESSIONS (POD-6287, MU-24). A close is the closer stopping their own
+      // work on the task; another member's agent on it keeps running. A row closed by the server
       // stops the assignee's.
       const meta = input.closedBy ? undefined : await this.deps.issues.reports.getMeta(issueId)
       const ownedBy = input.closedBy ?? meta?.closedByUserId ?? meta?.ownerUserId
-      // The close itself is worth a line; a sweep's ask is routine (POD-7036).
-      if (input.reason === 'close')
-        log.info('closed issue stop requested', { issueId, reason: input.reason })
-      else log.debug('closed issue stop requested', { issueId, reason: input.reason })
+      log.info('closed issue stop requested', { issueId })
       const result = await this.stopIssue({
         issueId,
         ownedBy,
-        // ONLY THE CLOSE ITSELF RE-REAPS [POD-3845]. `reapParked` is the sole
-        // way `stopSession` ends the process of a row that is ALREADY parked
-        // (session-teardown.ts; since POD-7756 a park command, stored only when
-        // the session has none open), so asking for it on every sweep
-        // pass re-killed every parked session on every closed issue, every 15
-        // minutes: 19,039 kill frames in three hours on this box, bunched into
-        // ~11 runs of several hundred a minute, 99.9% of them delivered to a
-        // CONNECTED daemon with nothing left to kill. Each burst wedged the
-        // daemon for tens of seconds. It is not lost-frame repair — it re-kills
-        // the already-dead over a live socket.
-        //
-        // The close keeps it, and that is the case it was introduced for. This
-        // is a persisted server close intent, not an agent's interactive stop
-        // request. Do not defer the closing session's kill as a self-stop: this
-        // callback has no reply-finalization hook, and leaving that child alive
-        // is the regression this consumer exists to remove.
-        //
-        // The boot pass stops re-reaping too. A close for an OFFLINE machine
-        // loses nothing to a server restart: its park is a stored machine
-        // command that waits for the machine (POD-7756).
-        reapParked: input.reason === 'close',
-        principal: systemPrincipal(
-          this.deps.workspaceId,
-          input.reason === 'close' ? 'issue-close' : 'closed-issue-sweep',
-        ),
+        closing: true,
+        principal: systemPrincipal(this.deps.workspaceId, 'issue-close'),
       })
-      // A worktree the final pass could not free is refused too: the issue
-      // stays a candidate, and asking again changes nothing until it does.
-      const refusal = !result.ok
-        ? (result.reason ?? 'unknown')
-        : !result.worktreeFreed && result.reason
-          ? result.reason
-          : undefined
-      if (refusal === undefined) {
-        this.closedIssueRefusals.succeeded(issueId)
-        return
-      }
-      // LOGGED ONCE PER CHANGE (POD-7036): the same refusal again is the
-      // same dirty worktree, and the sweep now sits it out (see
-      // `closed-issue-refusals.ts`) rather than repeating the line.
-      const changed = this.closedIssueRefusals.refusedWith(issueId, refusal)
-      if (!result.ok && changed) {
-        const cleanupReason = refusal
+      if (!result.ok) {
         log.warn('closed issue cleanup refused', {
           issueId,
-          reason: input.reason,
-          cleanupReason,
+          cleanupReason: result.reason ?? 'unknown',
           stopped: result.stopped.length,
         })
       }
+      // The issue's worktree, when nothing uses it any more: one stored command for its machine.
+      // While a park of a session there is open this stores nothing; the park's end asks again.
+      await freeWorktreeIfUnused(this.deps.store, issueId)
     })()
     this.closedIssueStops.set(issueId, task)
     void task
@@ -250,114 +194,6 @@ export class IssueSessionLifecycle {
       })
       .catch(() => {})
     return task
-  }
-
-  private async sweepClosedIssues(reason: Exclude<ClosedIssueSweepReason, 'close'>): Promise<void> {
-    // SINGLE-FLIGHT (POD-3258). This one is not waiting for the async store to
-    // become a hazard — it already awaits per issue inside the loop, so the
-    // startup pass and the first periodic tick can be in the list at the same
-    // time on any slow boot. Both would then call `stopClosedIssueNow` for the
-    // same issue against the snapshot they each took before the other's stops
-    // landed. Skipped, not queued: the sweep is a backstop over durable issue
-    // state, so anything a dropped tick would have stopped is still closed and
-    // still there for the next one.
-    if (this.sweepingClosedIssues) return
-    this.sweepingClosedIssues = true
-    try {
-      let candidates: IssueId[]
-      try {
-        candidates = await this.closedIssueSweepCandidates()
-      } catch (error) {
-        log.warn('closed issue sweep could not list issues', { err: error, reason })
-        return
-      }
-      // A REFUSED ISSUE SITS OUT, AND A PASS IS CAPPED (POD-7036): see
-      // `closed-issue-refusals.ts` for what the back-off forgets and when.
-      for (const issueId of this.closedIssueRefusals.beginPass(candidates)) {
-        await this.stopClosedIssueNow({ issueId, reason })
-      }
-    } finally {
-      this.sweepingClosedIssues = false
-    }
-  }
-
-  /**
-   * The closed issues with anything left to stop [POD-3845].
-   *
-   * The sweep used to hand EVERY listed issue to `stopClosedIssueNow`, and each
-   * one costs a `resolveRef` plus an `issues.get`, and then — for the closed
-   * ones — an `issueAccess.getMeta` and a `view.listForIssue` inside
-   * `stopIssue`. On this box that was 2,477 closed issues walked every 15
-   * minutes to act on a handful; filtered, it is 80.
-   *
-   * "Anything left to do" is two facts, both already in hand:
-   *
-   *  - a worktree still attached (the sweep's final pass frees it), or
-   *  - a member session that is not already parked.
-   *
-   * MEMBERSHIP, and why the explicit `issueId` alone is the whole answer here:
-   * `isIssueMember` falls back to cwd containment in the issue's worktree only
-   * for a session with no explicit attachment — and an issue with a worktree is
-   * a candidate by the first clause regardless. So the only issues this set has
-   * to decide are the worktree-less ones, where membership IS the explicit id.
-   *
-   * ONE PASS, NOT ONE QUESTION PER ISSUE. Asking the session map per issue
-   * reintroduces exactly the per-issue cost being removed (~4,100 sessions x
-   * ~2,500 issues). `runningSessionFacts()` is the cheap read — plain field
-   * copies off the resident running sessions, no I/O at all (an unparked
-   * session is a running one, POD-6160) — so the set is built once and the
-   * issue loop is then a lookup.
-   */
-  private async closedIssueSweepCandidates(): Promise<IssueId[]> {
-    const unparked = new Set<string>()
-    for (const facts of this.deps.sessions.runningSessionFacts()) {
-      if (!facts.issueId) continue
-      unparked.add(facts.issueId)
-    }
-    // The snapshot decides CANDIDACY only. `stopClosedIssueNow` still re-reads
-    // the row immediately before acting, so an issue reopened since the list
-    // is still not stopped — that re-read is the authority, not this filter.
-    // Since POD-6191 the closed issues with a worktree or one of these members
-    // are read in SQL, not filtered out of a report for every issue.
-    return await this.deps.issues.reports.closedWithWork(unparked)
-  }
-
-  /** Start the boot pass and the bounded periodic backstop exactly once. */
-  startClosedIssueSweep(): void {
-    if (this.closedIssueSweepTimer) return
-    // OFF THE LISTEN PATH, and the periodic tick armed only once the startup
-    // pass is done.
-    //
-    // Both halves matter. The interval must not be armed while the startup pass
-    // is still running: the single-flight guard (POD-3258) would correctly skip
-    // that first tick and the sweep would silently not happen. But awaiting the
-    // startup pass from boot is worse — it walks every closed issue, and each one
-    // that cannot reach a daemon costs a git-request timeout. On a real database
-    // that is thousands of issues before the server would ever listen, so the
-    // server appears to hang on start with no error (POD-3684 fixed the ordering
-    // and introduced this; the ordering fix stays, the blocking does not).
-    //
-    // Chaining gives both: boot returns immediately, and the interval is armed
-    // from the startup pass's own completion rather than racing it.
-    void this.sweepClosedIssues('startup')
-      .catch((error) => {
-        log.warn('closed issue startup sweep failed', { err: error })
-      })
-      .finally(() => {
-        if (this.closedIssueSweepTimer || this.disposed) return
-        this.closedIssueSweepTimer = setInterval(() => {
-          void this.sweepClosedIssues('periodic').catch((error) => {
-            log.warn('closed issue periodic sweep failed', { err: error })
-          })
-        }, CLOSED_ISSUE_SWEEP_INTERVAL_MS)
-        this.closedIssueSweepTimer.unref?.()
-      })
-  }
-
-  dispose(): void {
-    this.disposed = true
-    if (this.closedIssueSweepTimer) clearInterval(this.closedIssueSweepTimer)
-    this.closedIssueSweepTimer = undefined
   }
 
   /** Carry the transport-derived caller through every handoff apply point. */

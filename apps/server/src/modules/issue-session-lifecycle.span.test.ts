@@ -55,7 +55,6 @@ describe('closed-issue cleanup under the async store (POD-3806)', () => {
       expect(logs.text()).not.toContain('closed issue cleanup failed')
     } finally {
       logs.restore()
-      registry.modules.issueSessionLifecycle.dispose()
     }
   })
 })

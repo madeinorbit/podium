@@ -927,8 +927,6 @@ export class SessionRegistry {
     stageStarted = performance.now()
     if (!this.recoveryOnly || rehearseBoot) {
       await this.modules.issues.recoverLegacyMembership()
-      if (!this.recoveryOnly && !rehearseBoot && this.backgroundWork)
-        this.modules.issueSessionLifecycle.startClosedIssueSweep()
     }
     bootStage('issues catch-up', stageStarted)
     stageStarted = performance.now()
@@ -2904,14 +2902,14 @@ export class SessionRegistry {
     issueUploads.install(issues.crud)
     const issueSessionLifecycle = new IssueSessionLifecycle({
       workspaceId: this.store.workspaceId,
+      store: this.store,
       issues,
       sessions: sessionsSvc,
       ledger: issueArbitration.ledger,
       arbitrate: (writer) => issueArbitration.wrap(writer),
     })
     sessionIssues.install(issueSessionLifecycle)
-    stopClosedIssue = async (input) =>
-      await issueSessionLifecycle.stopClosedIssue({ ...input, reason: 'close' })
+    stopClosedIssue = async (input) => await issueSessionLifecycle.stopClosedIssue(input)
 
     // CREDENTIAL HEALTH (credential management §7, §8; Task 13). What a
     // rejected, expiring, renewed or removed credential does to its sessions,
@@ -6207,7 +6205,6 @@ export class SessionRegistry {
     clearInterval(this.pendingUploadSweep)
     this.modules.messages.dispose()
     this.modules.machines.dispose()
-    this.modules.issueSessionLifecycle.dispose()
     this.issueAutoArchive.dispose()
     this.automationScheduler.dispose()
     this.shipping.dispose()

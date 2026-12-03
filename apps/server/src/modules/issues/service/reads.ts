@@ -586,32 +586,6 @@ export class IssueReportsModule {
     return first ? ((await this.get(first.id)) ?? undefined) : undefined
   }
 
-  /**
-   * The closed-issue sweep's candidates (POD-3845): closed, not deleted, and
-   * with a worktree still recorded or a member among `withMembers`, in `list`
-   * order. Two indexed reads instead of a report for every issue (POD-6191).
-   */
-  async closedWithWork(withMembers: ReadonlySet<string>): Promise<IssueId[]> {
-    const issues = this.store.deps.store.issues
-    const byId = new Map<string, IssueRow>()
-    const shape = { repo: false, live: true, state: 'closed', order: 'repo-seq' } as const
-    for (const row of await issues.listIssueRowsWhere({ ...shape, hasWorktree: true }))
-      byId.set(row.id, row)
-    if (withMembers.size > 0) {
-      for (const row of await issues.listIssueRowsWhere(
-        { ...shape, ids: 1 },
-        { ids: [...withMembers] },
-      )) {
-        byId.set(row.id, row)
-      }
-    }
-    const text = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
-    return [...byId.values()]
-      .filter((row) => row.worktreePath || withMembers.has(row.id))
-      .sort((a, b) => text(a.repoId ?? '', b.repoId ?? '') || a.seq - b.seq)
-      .map((row) => row.id)
-  }
-
   async readyList(
     repoPath?: string,
     reader: IssueReader = UNRESTRICTED_READER,

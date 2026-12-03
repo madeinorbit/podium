@@ -936,7 +936,7 @@ export class SessionLifecycle {
       sessionId: SessionId
       force?: boolean
       selfStop?: boolean
-      reapParked?: boolean
+      closing?: boolean
       stopReason?: 'self' | 'parent' | 'forced'
       principal?: CommandPrincipal
       keepWorktree?: boolean
@@ -963,7 +963,7 @@ export class SessionLifecycle {
       issueId: IssueId
       force?: boolean
       callerSessionId?: SessionId
-      reapParked?: boolean
+      closing?: boolean
       principal?: CommandPrincipal
       /** Only this member's sessions (POD-6287). */
       ownedBy?: UserId
