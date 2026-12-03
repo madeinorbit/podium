@@ -512,11 +512,7 @@ export interface SessionInboxDeps {
    * (ADR 12 D9, POD-6602): a delivery's (the delivery service's own, or the
    * command that sent inline), a command's, or the server's for its own runs.
    */
-  persist(
-    writer: SessionWriter,
-    session: Session,
-    options?: { cancelTerminalCandidate?: boolean },
-  ): Promise<void>
+  persist(writer: SessionWriter, session: Session): Promise<void>
   /** A draft, for the site that must ask whether anything changed at all before
    *  deciding to write [POD-3330]. */
   draft(session: Session): SessionDurableState
@@ -1323,9 +1319,7 @@ export class SessionInbox {
     })
     const inserted = await insertion
     if (inserted) {
-      const persistence: Promise<void> = this.deps.persist(input.writer, session, {
-        cancelTerminalCandidate: true,
-      })
+      const persistence: Promise<void> = this.deps.persist(input.writer, session)
       await persistence
       this.deps.broadcast()
     }

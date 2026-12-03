@@ -41,10 +41,11 @@ export const sessionAgentStateReport = define({
   afterCommit: runAfter,
 })
 
-export const sessionObservationCheckpointReport = define({
-  kind: K.sessionObservationCheckpoint,
+/** The observer identity of a session's lease (POD-7757): a lease row write, nothing loaded. */
+export const sessionObserverIdentityReport = define({
+  kind: K.sessionObserverIdentity,
   subject: 'session',
-  apply: (body, ctx) => ctx.ports.sessions.observationCheckpoint(ctx.machineId, body),
+  apply: (body, ctx) => ctx.ports.sessions.observerIdentity(ctx.machineId, body),
 })
 
 export const sessionProviderReboundReport = define({
@@ -95,7 +96,7 @@ export const gitRefTipReport = define({
 export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
   return createReportKindRegistry<MachineReportPorts>([
     sessionAgentStateReport,
-    sessionObservationCheckpointReport,
+    sessionObserverIdentityReport,
     sessionProviderReboundReport,
     sessionEndedReport,
     machineCommandStartedReport,

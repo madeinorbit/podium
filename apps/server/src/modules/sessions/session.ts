@@ -23,7 +23,7 @@ import type {
   WorkState,
 } from '@podium/model'
 import { contextUsagePercentOf, sameContextSample } from '@podium/model'
-import type { DaemonPtyInputBatch, SessionObservationCheckpointV1 } from '@podium/protocol'
+import type { DaemonPtyInputBatch } from '@podium/protocol'
 import type { ContextObservation, ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
 import { driverFamilyForId } from '../../harness-manifest'
 import type {
@@ -34,7 +34,6 @@ import type {
 } from '../../store'
 import { NO_LIFECYCLE } from '../../store/types'
 import {
-  applyObservationCheckpointTo,
   durableStateFromInit,
   identityFromInit,
   isNeverBound,
@@ -106,7 +105,6 @@ export interface SessionInit {
   workingMsTotal?: number
   inputCount?: number
   outputCount?: number
-  activityCount?: number
   lastOutputAt?: string | null
   lastInputAt?: string | null
   lastResumedAt?: string | null
@@ -142,6 +140,8 @@ export interface SessionInit {
   /** Restored from the row (POD-6764): what a daemon last reported and the
    *  transcript tail last showed, and a move still in flight. */
   agentState?: AgentRuntimeState
+  /** The stored agent state came from a live report, not from replayed history (POD-7757). */
+  agentStateLive?: boolean
   agentColor?: string
   observedModel?: string
   observedEffort?: string
@@ -242,6 +242,7 @@ export interface SessionDurableState {
   exitCode: number | undefined
   spawnFailure: string | undefined
   agentState: AgentRuntimeState | undefined
+  agentStateLive: boolean
   workingMsTotal: number | undefined
   agentColor: string | undefined
   observedModel: string | undefined
@@ -351,8 +352,8 @@ export class Session {
    *
    * `'never'` is a claim the server has to have EARNED: it is stamped at mint
    * and promoted to `'bound'` at the first evidence of a conversation — a
-   * resume ref (above), a transcript item, or a provider-bound observation
-   * checkpoint. `undefined` means the row predates the fact and is read as
+   * resume ref (above), a transcript item, or an observer lease that names its
+   * provider session (POD-7757). `undefined` means the row predates the fact and is read as
    * unknown, which keeps the pre-POD-2392 refusal exactly as it was.
    */
   conversationBinding: ConversationBinding | undefined
@@ -410,6 +411,13 @@ export class Session {
   /** Exact daemon diagnosis when a spawn never reached a running process. */
   spawnFailure: string | undefined
   agentState: AgentRuntimeState | undefined
+  /**
+   * The stored agent state came from a live report, not from history the daemon's observer
+   * folded again (`replayed`). Boot restores a retry loop only for a live state: a server
+   * restart must cause no effect of its own (POD-7757; it was read from the server's copy of
+   * the daemon's checkpoint before). False for a row from before it.
+   */
+  agentStateLive = false
   /** The working time total the daemon reports with the agent state (POD-7682). PUBLIC
    *  rather than private since POD-3330 — a durable projection has to answer it from a DRAFT
    *  as well as from the live object, and the draft is a plain bag. Written only by {@link
@@ -761,7 +769,6 @@ export class Session {
       ...(init.sendInput ? { sendInput: init.sendInput } : {}),
       inputCount: init.inputCount,
       outputCount: init.outputCount,
-      activityCount: init.activityCount,
       lastOutputAt: init.lastOutputAt,
       lastInputAt: init.lastInputAt,
       lastResumedAt: init.lastResumedAt,
@@ -814,6 +821,7 @@ export class Session {
     this.requestedModel = d.requestedModel
     this.requestedEffort = d.requestedEffort
     this.agentState = d.agentState
+    this.agentStateLive = d.agentStateLive
     this.agentColor = d.agentColor
     this.observedModel = d.observedModel
     this.observedEffort = d.observedEffort
@@ -914,8 +922,7 @@ export class Session {
     d.stopReason ??= this.oomExplainsExit(Date.parse(d.stoppedAt), d) ? 'oom' : 'exited'
     // Re-arm unread for every reader (POD-1076): the registry owns the rows.
     this.onUnreadRearm?.()
-    // Preserve the final turn diagnosis; lifecycle status owns liveness while
-    // the causal checkpoint remains inspectable.
+    // Preserve the final turn diagnosis; lifecycle status owns liveness.
     this.terminal.broadcast({ type: 'agentExit', sessionId: this.sessionId, code })
   }
 
@@ -936,6 +943,7 @@ export class Session {
     this.attachKinds = undefined
     d.spawnFailure = message.trim().slice(0, 2000) || 'unknown spawn error'
     d.agentState = undefined
+    d.agentStateLive = false
     // Terminal transition — same stop metadata as onExit.
     d.stoppedAt ??= new Date().toISOString()
     d.stopReason ??= 'exited'
@@ -946,15 +954,6 @@ export class Session {
   }
 
   /** Adopt a live terminal title the agent set (OSC). Replaces the cwd-derived default. */
-  /** Harness-observed runtime state (hooks-driven). The cumulative compute base is persisted. */
-  applyObservationCheckpoint(
-    checkpoint: SessionObservationCheckpointV1,
-    advanceRecency = true,
-    d: SessionDurableFields = this,
-  ): void {
-    applyObservationCheckpointTo(d, checkpoint, advanceRecency)
-  }
-
   /** Advance the board/sidebar recency projection from one accepted coarse runtime event. */
   recordRuntimeActivity(at: string, d: SessionDurableFields = this): boolean {
     const candidate = Date.parse(at)
@@ -972,8 +971,13 @@ export class Session {
    * (a boot re-seed that read the wrong transcript, issue #94) must not sink the session below
    * genuinely-older ones.
    */
-  storeAgentState(state: AgentRuntimeState, d: SessionDurableFields = this): void {
+  storeAgentState(
+    state: AgentRuntimeState,
+    d: SessionDurableFields = this,
+    replayed = false,
+  ): void {
     d.agentState = state
+    d.agentStateLive = !replayed
     d.workingMsTotal = state.workingMsTotal
     if (state.since > d.lastActiveAt) d.lastActiveAt = state.since
   }
@@ -1162,6 +1166,7 @@ export class Session {
       exitCode: this.exitCode,
       spawnFailure: this.spawnFailure,
       agentState: this.agentState ? structuredClone(this.agentState) : undefined,
+      agentStateLive: this.agentStateLive,
       workingMsTotal: this.workingMsTotal,
       agentColor: this.agentColor,
       observedModel: this.observedModel,
@@ -1244,6 +1249,7 @@ export class Session {
     this.exitCode = state.exitCode
     this.spawnFailure = state.spawnFailure
     this.agentState = state.agentState ? structuredClone(state.agentState) : undefined
+    this.agentStateLive = state.agentStateLive
     this.workingMsTotal = state.workingMsTotal
     this.agentColor = state.agentColor
     this.observedModel = state.observedModel
@@ -1310,6 +1316,7 @@ export class Session {
       // last bind report, what the transcript tail last showed, and a move in
       // flight. A bind and the tail's seed window restate them after a restart.
       agentState: d.agentState ?? null,
+      agentStateLive: d.agentStateLive,
       agentColor: d.agentColor ?? null,
       observedModel: d.observedModel ?? null,
       observedEffort: d.observedEffort ?? null,
@@ -1327,7 +1334,6 @@ export class Session {
       ...(d.workingMsTotal !== undefined ? { workingMsTotal: d.workingMsTotal } : {}),
       inputCount: this.terminal.inputCount,
       outputCount: this.terminal.outputCount,
-      activityCount: this.terminal.activityCount,
       lastOutputAt: Session.msToIso(this.terminal.lastOutputAtMs),
       lastInputAt: Session.msToIso(this.terminal.lastInputAtMs),
       lastResumedAt: Session.msToIso(this.terminal.lastResumedAtMs),

@@ -133,7 +133,6 @@ const DISPATCH: Dispatcher = {
   agentMode: toSessions,
   sessionAuth: toSessions,
   agentContext: toSessions,
-  agentObserverLiveConfirmation: toSessions,
   sessionResumeRef: toSessions,
   sessionCwd: toSessions,
   sessionGitActivity: toSessions,

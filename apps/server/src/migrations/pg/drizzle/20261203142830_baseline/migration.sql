@@ -1304,7 +1304,6 @@ CREATE TABLE "session_observation_checkpoints" (
 	"provider_session_id" text COLLATE "C",
 	"binding_version" bigint DEFAULT 0 NOT NULL,
 	"observation_generation" bigint DEFAULT 0 NOT NULL,
-	"checkpoint_json" json,
 	"updated_at" timestamp(3) with time zone NOT NULL,
 	"workspace_id" text COLLATE "C",
 	CONSTRAINT "session_observation_checkpoints_pk" PRIMARY KEY("workspace_id","session_id")
@@ -1332,16 +1331,6 @@ CREATE TABLE "session_parking_facts" (
 	"updated_at" bigint NOT NULL,
 	"workspace_id" text COLLATE "C",
 	CONSTRAINT "session_parking_facts_pk" PRIMARY KEY("workspace_id","session_id")
-);
---> statement-breakpoint
-CREATE TABLE "session_terminal_candidates" (
-	"session_id" text COLLATE "C",
-	"proof_json" json NOT NULL,
-	"confirmed_at" timestamp(3) with time zone,
-	"consumed_at" timestamp(3) with time zone,
-	"updated_at" timestamp(3) with time zone NOT NULL,
-	"workspace_id" text COLLATE "C",
-	CONSTRAINT "session_terminal_candidates_pk" PRIMARY KEY("workspace_id","session_id")
 );
 --> statement-breakpoint
 CREATE TABLE "session_user_state" (
@@ -1377,6 +1366,7 @@ CREATE TABLE "sessions" (
 	"bound_driver_capabilities" text COLLATE "C",
 	"agent_color" text COLLATE "C",
 	"agent_state_json" json,
+	"agent_state_live" boolean DEFAULT false NOT NULL,
 	"observed_model" text COLLATE "C",
 	"observed_effort" text COLLATE "C",
 	"observed_mode" text COLLATE "C",
@@ -1419,7 +1409,6 @@ CREATE TABLE "sessions" (
 	"working_ms_total" bigint,
 	"input_count" bigint DEFAULT 0 NOT NULL,
 	"output_count" bigint DEFAULT 0 NOT NULL,
-	"activity_count" bigint DEFAULT 0 NOT NULL,
 	"delegation" json,
 	"created_by_actor_kind" text COLLATE "C",
 	"created_by_actor_id" text COLLATE "C",
@@ -2349,7 +2338,6 @@ ALTER TABLE "issues" ADD CONSTRAINT "fk_issues_superseded_by_issues_id_fk" FOREI
 ALTER TABLE "issues" ADD CONSTRAINT "fk_issues_duplicate_of_issues_id_fk" FOREIGN KEY ("workspace_id","duplicate_of") REFERENCES "issues"("workspace_id","id") ON DELETE SET NULL ("duplicate_of");--> statement-breakpoint
 ALTER TABLE "root_integration_receipts" ADD CONSTRAINT "fk_root_integration_receipts_root_issue_id_issues_id_fk" FOREIGN KEY ("workspace_id","root_issue_id") REFERENCES "issues"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
 ALTER TABLE "session_observation_rebinds" ADD CONSTRAINT "session_observation_rebinds_session_id_fk" FOREIGN KEY ("workspace_id","session_id") REFERENCES "session_observation_checkpoints"("workspace_id","session_id") ON DELETE CASCADE;--> statement-breakpoint
-ALTER TABLE "session_terminal_candidates" ADD CONSTRAINT "session_terminal_candidates_session_id_fk" FOREIGN KEY ("workspace_id","session_id") REFERENCES "session_observation_checkpoints"("workspace_id","session_id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "ship_attempts" ADD CONSTRAINT "fk_ship_attempts_order_id_ship_orders_id_fk" FOREIGN KEY ("workspace_id","order_id") REFERENCES "ship_orders"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
 ALTER TABLE "ship_effect_envelopes" ADD CONSTRAINT "fk_ship_effect_envelopes_train_id_ship_train_manifests_id_fk" FOREIGN KEY ("workspace_id","train_id") REFERENCES "ship_train_manifests"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
 ALTER TABLE "ship_effect_envelopes" ADD CONSTRAINT "fk_ship_effect_envelopes_attempt_id_ship_attempts_id_fk" FOREIGN KEY ("workspace_id","attempt_id") REFERENCES "ship_attempts"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint

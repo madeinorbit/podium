@@ -20,10 +20,14 @@
  *   HeldSessions.beginParking} marks it `parking` with the end, {@link HeldSessions.finishParking}
  *   stores that end once the process is gone. The process's own exit is then not reported as
  *   `exited`. A row found `parking` at daemon start is finished, not recovered.
+ * - An `exited` end says whether the agent's turn had ended (POD-7757): the stored observer
+ *   checkpoint had an end-of-turn mark that was not closing, and nothing was typed into the
+ *   session after it ({@link HeldSessions.typed} keeps the time of each session's last input).
  */
 
 import { createLogger } from '@podium/logger'
 import { asSessionId, type SessionId } from '@podium/model'
+import type { SessionObservationCheckpointV1 } from '@podium/protocol'
 import type {
   DaemonMessage,
   HeldSessionBind,
@@ -78,8 +82,41 @@ export interface HeldSessionsDeps {
 export class HeldSessions {
   /** Sessions this daemon parked whose process exit may still come: it is not an `exited`. */
   private readonly selfParked = new Set<string>()
+  /**
+   * When each session was last typed into, in memory: a daemon restart forgets it, and input
+   * after the restart is recorded again.
+   */
+  private readonly lastTypedAtMs = new Map<string, number>()
 
   constructor(private readonly deps: HeldSessionsDeps) {}
+
+  /** Input reached the session's process (POD-7757): one map write, nothing read. */
+  typed(sessionId: SessionId): void {
+    this.lastTypedAtMs.set(sessionId, (this.deps.now ?? Date.now)())
+  }
+
+  /**
+   * Whether the session's turn had ended when its process exited: its stored checkpoint has an
+   * end-of-turn mark that is not closing, and nothing was typed after the turn ended (the
+   * state's `since`, the time of its last phase change). False for a session this daemon
+   * observes no turns for: the end report then carries no flag and the parent is told.
+   */
+  private turnHadEnded(sessionId: SessionId): boolean {
+    const typedAt = this.lastTypedAtMs.get(sessionId)
+    this.lastTypedAtMs.delete(sessionId)
+    if (!this.deps.checkpoints) return false
+    let lease: ReturnType<ObservationCheckpointStore['read']>
+    try {
+      lease = this.deps.checkpoints.read(sessionId)
+    } catch {
+      return false
+    }
+    const checkpoint = lease?.checkpoint
+    if (!checkpoint || !turnIsOver(checkpoint)) return false
+    if (typedAt === undefined) return true
+    const endedAt = Date.parse(checkpoint.turnState.since)
+    return Number.isFinite(endedAt) && typedAt <= endedAt
+  }
 
   /** A start was accepted: hold the session as `starting`, before anything is launched. */
   holdSpawn(msg: SpawnControl): void {
@@ -188,8 +225,15 @@ export class HeldSessions {
     switch (message.type) {
       case 'bind':
         return this.bound(message)
-      case 'agentExit':
-        return this.ended(message, { kind: 'exited', code: message.code })
+      case 'agentExit': {
+        const turnHadEnded = this.turnHadEnded(message.sessionId)
+        return this.ended(message, {
+          kind: 'exited',
+          code: message.code,
+          // Only a turn that had ended is flagged; any other exit tells the parent.
+          ...(turnHadEnded ? { turnHadEnded: true } : {}),
+        })
+      }
       case 'spawnError':
         return this.ended(message, { kind: 'start-failed', message: message.message })
       case 'reattachFailed':
@@ -393,4 +437,14 @@ export class HeldSessions {
       log.warn(`could not ${what} for a held session`, { err, sessionId })
     }
   }
+}
+
+/**
+ * A checkpoint whose turn is over: it has an end-of-turn mark (a terminal fence) that is not
+ * closing, on a turn that is idle, errored or ended.
+ */
+function turnIsOver(checkpoint: SessionObservationCheckpointV1): boolean {
+  const fence = checkpoint.terminalFence
+  if (!fence || fence.closing) return false
+  return ['idle', 'errored', 'ended'].includes(checkpoint.turnState.phase)
 }

@@ -8,9 +8,9 @@
  *   session on another machine is refused as not-yours.
  * - A backlog after time offline: the final state and every turn event, and no late
  *   notification for a "needs you" the final state no longer shows.
- * - `sessionObservationCheckpoint`: the lease copy follows the current observer; an older
- *   generation's report changes nothing. (The terminal candidate's cases are in
- *   terminal-hibernation-proof.test.ts.)
+ * - `sessionObserverIdentity` (POD-7757): the lease learns the provider session of the current
+ *   observer only; a report of an older generation, or of one not yet fenced, changes nothing.
+ *   The server keeps no checkpoint and no terminal proof.
  * - `sessionProviderRebound`: applied in one transaction, refused without a change when
  *   another session owns the target, and rolled back when linking the conversation fails.
  *
@@ -225,68 +225,60 @@ describe('sessionAgentState: the server stores the value it is told', () => {
   })
 })
 
-describe("sessionObservationCheckpoint: the server's copy for its terminal proof", () => {
-  const snapshot = (sessionId: SessionId, generation: number): AgentObservation => ({
-    podiumSessionId: sessionId,
-    provider: 'codex',
-    providerSessionId: 'thread-1',
+describe("sessionObserverIdentity: the lease's provider session (POD-7757)", () => {
+  const identity = (sessionId: SessionId, generation: number, providerSessionId: string) => ({
+    sessionId,
+    provider: 'codex' as const,
+    providerSessionId,
     bindingVersion: 1,
-    providerTurnId: 'turn-1',
-    providerPromptId: 'prompt-1',
     observerGeneration: generation,
-    providerCursor: { segmentId: 'rollout-1', components: { file: 10 } },
-    providerAt: at(10),
-    receivedAt: at(11),
-    sourceEventKind: 'rollout_fold',
-    transitionKind: 'snapshot',
-    provenance: 'bootstrap',
-    inputOrigin: 'provider',
-    turnEpoch: 1,
-    priorPhase: 'working',
-    nextPhase: 'working',
-    transitionId: 'bootstrap-working',
-    state: runtime('working', 10),
+  })
+  const neverBound = async (h: Awaited<ReturnType<typeof harness>>, sessionId: SessionId) =>
+    (await h.reg.modules.sessions.sessionById(sessionId))?.neverBound === true
+
+  it("binds the current observer's provider session, on the lease and on the session", async () => {
+    const h = await harness()
+    const sessionId = await h.live()
+    expect((await h.store.observationCheckpoints.get(sessionId))?.providerSessionId).toBeNull()
+    expect(await neverBound(h, sessionId)).toBe(true)
+    expect(await h.store.observationCheckpoints.boundOf([sessionId])).toEqual(new Set())
+
+    expect(
+      await reportToServer(h.reg, h.machineId, 'sessionObserverIdentity', {
+        ...identity(sessionId, 1, 'thread-1'),
+      }),
+    ).toBeUndefined()
+    expect((await h.store.observationCheckpoints.get(sessionId))?.providerSessionId).toBe(
+      'thread-1',
+    )
+    expect(await neverBound(h, sessionId)).toBe(false)
+    expect(await h.store.observationCheckpoints.boundOf([sessionId])).toEqual(new Set([sessionId]))
   })
 
-  it('stores the current observer’s checkpoint as told and drops an older generation’s', async () => {
+  it("drops an older generation's identity, and one the server has not fenced yet", async () => {
     const h = await harness()
-    const sessionId = await h.live('thread-1')
-    const observer = daemonObserver(
-      (machineId, kind, body) => reportAnyToServer(h.reg, machineId, kind, body),
+    const sessionId = await h.live()
+    // A reattach moves the lease to generation 2 before the first observer named its thread.
+    await h.store.observationCheckpoints.advanceGeneration(sessionId, 'codex', null)
+    const before = await h.store.observationCheckpoints.get(sessionId)
+    expect(before?.observationGeneration).toBe(2)
+    // The older observer's report is saved (the machine sent it) and changes nothing.
+    for (const late of [identity(sessionId, 1, 'thread-old'), identity(sessionId, 3, 'thread-x')])
+      expect(await reportToServer(h.reg, h.machineId, 'sessionObserverIdentity', late)).toBe(
+        undefined,
+      )
+    expect(await h.store.observationCheckpoints.get(sessionId)).toEqual(before)
+    expect(await neverBound(h, sessionId)).toBe(true)
+    // The current one binds it.
+    await reportToServer(
+      h.reg,
       h.machineId,
-      {
-        sessionId,
-        provider: 'codex',
-        providerSessionId: null,
-        bindingVersion: 1,
-        observerGeneration: 1,
-      },
+      'sessionObserverIdentity',
+      identity(sessionId, 2, 'thread-new'),
     )
-    expect((await observer.observe(snapshot(sessionId, 1))).kind).toBe('snapshot_applied')
-    const lease = await h.store.observationCheckpoints.get(sessionId)
-    expect(lease?.checkpoint).toEqual(observer.checkpoint())
-
-    // A reattach moves the lease to generation 2; a late report of generation 1 changes nothing.
-    await h.store.observationCheckpoints.advanceGeneration(sessionId, 'codex', 'thread-1')
-    const stale = observer.checkpoint()!
-    const staleSaved = await reportToServer(h.reg, h.machineId, 'sessionObservationCheckpoint', {
-      sessionId,
-      provider: 'codex',
-      providerSessionId: 'thread-1',
-      bindingVersion: 1,
-      observerGeneration: 1,
-      checkpoint: {
-        ...stale,
-        providerCursor: { segmentId: 'rollout-1', components: { file: 99 } },
-        lastTransitionId: 'late',
-      },
-      outcome: 'live_transition_accepted',
-    })
-    expect(staleSaved).toBeUndefined()
-    const after = await h.store.observationCheckpoints.get(sessionId)
-    expect(after?.observationGeneration).toBe(2)
-    expect(after?.checkpoint).toEqual(stale)
-    expect(await h.store.observationCheckpoints.getTerminalCandidate(sessionId)).toBeNull()
+    expect((await h.store.observationCheckpoints.get(sessionId))?.providerSessionId).toBe(
+      'thread-new',
+    )
   })
 })
 

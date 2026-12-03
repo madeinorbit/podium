@@ -836,9 +836,6 @@ export class SessionStart {
             observationGeneration: observationLease.observationGeneration,
             observationBindingVersion: observationLease.bindingVersion,
             observationProviderSessionId: observationLease.providerSessionId,
-            ...(observationLease.checkpoint
-              ? { observationCheckpoint: observationLease.checkpoint }
-              : {}),
           }
         : {}),
       ...(input.resume ? { resume: input.resume } : {}),

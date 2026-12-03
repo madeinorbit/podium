@@ -190,12 +190,13 @@
       "variant": "full/arm0",
       "wire": {
         "kind": "exited",
-        "code": 1
+        "code": 1,
+        "turnHadEnded": true
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"kind\":\"exited\",\"code\":1}"
+      "encoded": "{\"kind\":\"exited\",\"code\":1,\"turnHadEnded\":true}"
     },
     {
       "schema": "SessionEnd",
@@ -270,13 +271,14 @@
         "observerGeneration": 1,
         "end": {
           "kind": "exited",
-          "code": 1
+          "code": 1,
+          "turnHadEnded": true
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"observerGeneration\":1,\"end\":{\"kind\":\"exited\",\"code\":1}}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"observerGeneration\":1,\"end\":{\"kind\":\"exited\",\"code\":1,\"turnHadEnded\":true}}"
     },
     {
       "schema": "SessionEndedReport",

@@ -45,7 +45,6 @@ import {
   auto,
   automation,
   autoRun,
-  checkpoint,
   EARLIER,
   eff,
   insertIssue,
@@ -77,7 +76,6 @@ import {
   TABLES,
   type Tag,
   THREAD,
-  terminalFacts,
   WF,
   WS,
 } from '../test-support/workspace-seeds/events'
@@ -684,61 +682,54 @@ describe('the observation checkpoints repository reads and writes only its own w
     for (const [store, tag] of both(stores)) {
       const oc = store.observationCheckpoints
       const other = otherOf(tag)
-      const checkpoints = await oc.checkpointsOf([sid(1), only(other)])
-      expect([...checkpoints.keys()]).toEqual([sid(1)])
-      onlyOwn([...checkpoints.values()], tag)
-      // The record's narrow read (POD-7575) is scoped the same way.
-      const facts = await oc.recordFactsOf([sid(1), only(other)])
-      expect([...facts.keys()]).toEqual([sid(1)])
-      expect(facts.get(sid(1))?.providerSessionId).toBe(checkpoints.get(sid(1))?.providerSessionId)
+      // The record's read of its lease (POD-7757) is scoped like every other.
+      expect([...(await oc.boundOf([sid(1), sid(3), only(other)]))].sort()).toEqual([
+        sid(1),
+        sid(3),
+      ])
       expect((await oc.get(sid(1)))?.providerSessionId).toBe(`${tag}-thread-${sid(1)}`)
       expect((await oc.get(sid(2)))?.providerSessionId).toBe(`${tag}-thread-s2b`)
-      expect((await oc.getTerminalCandidate(sid(1)))?.facts.terminalTransitionId).toBe(
-        `${tag}-transition-${sid(1)}`,
-      )
+      expect((await oc.get(sid(3)))?.providerSessionId).toBe(`${tag}-thread-${sid(3)}`)
     }
   })
 
   it('leaves the other workspace unchanged by writes aimed at ids only it holds, and by its own', async () => {
     const { stores } = await twoSeeded()
-    // A lease, a checkpoint and a terminal candidate of the session only each workspace holds.
+    // An unbound lease of the session only each workspace holds.
     for (const [store, tag] of both(stores)) {
-      const oc = store.observationCheckpoints
-      await oc.advanceGeneration(only(tag), 'codex', `${tag}-thread-${only(tag)}`)
-      await oc.save(checkpoint(tag, 1, only(tag)))
-      await oc.recordTerminalCandidate(terminalFacts(tag, only(tag)), AT)
+      await store.observationCheckpoints.advanceGeneration(only(tag), 'codex', null)
     }
     for (const [store, tag] of both(stores)) {
       const oc = store.observationCheckpoints
       const other = otherOf(tag)
       const before = await rowsOf(store, other)
-      await expect(oc.save(checkpoint(other, 1, only(other)))).rejects.toThrow(/lease changed/)
+      // The other workspace's unbound lease is not this one's to bind.
+      expect(
+        await oc.applyIdentity({
+          sessionId: only(other),
+          provider: 'codex',
+          providerSessionId: 'changed',
+          bindingVersion: 1,
+          observationGeneration: 1,
+        }),
+      ).toBe(false)
       await expect(
         oc.rebindExact({
           sessionId: only(other),
           provider: 'codex',
-          providerSessionId: `${other}-thread-${only(other)}`,
+          providerSessionId: 'changed',
           bindingVersion: 1,
           observationGeneration: 1,
-          nextProviderSessionId: 'changed',
+          nextProviderSessionId: 'changed-again',
         }),
       ).rejects.toThrow(/missing observation lease/)
-      expect(await oc.renewTerminalCandidate(terminalFacts(other, only(other)), LATER)).toBe(false)
-      expect(await oc.consumeTerminalCandidate(terminalFacts(other, only(other)), LATER)).toBe(
-        false,
-      )
-      await oc.cancelTerminalCandidate(only(other))
       await oc.purge(only(other))
       // Own writes, at the ids both hold.
-      expect(await oc.confirmTerminalCandidate(terminalFacts(tag, sid(1)), 5, AT)).toEqual(
-        expect.any(String),
-      )
       await oc.advanceGeneration(sid(1), 'codex', `${tag}-thread-${sid(1)}`)
       // The set fence (POD-7574), at ids both hold.
       await oc.advanceGenerations([
         { sessionId: sid(1), provider: 'codex', providerSessionId: `${tag}-thread-${sid(1)}` },
       ])
-      await oc.cancelTerminalCandidate(sid(3))
       await oc.purge(sid(2))
       expect(await rowsOf(store, other)).toEqual(before)
     }

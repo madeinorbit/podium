@@ -132,11 +132,6 @@ export const DURABLE_STORES: readonly DurableStore[] = [
     row: 'session-observation-bookkeeping',
   },
   {
-    store: 'session_terminal_candidates',
-    kind: 'drizzle-table',
-    row: 'session-observation-bookkeeping',
-  },
-  {
     store: '<stateDir>/uploads',
     kind: 'filesystem',
     row: 'session-uploads',

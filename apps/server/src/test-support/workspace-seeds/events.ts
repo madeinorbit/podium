@@ -18,13 +18,13 @@ import {
   type SessionId,
   type UserId,
 } from '@podium/model'
-import type { MaintenanceCommandReply, SessionObservationCheckpointV1 } from '@podium/protocol'
+import type { MaintenanceCommandReply } from '@podium/protocol'
 import type { RuntimeEvent } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import type { AutomationRow, AutomationRunRow } from '../../store/automations'
 import { RUNTIME_EVENT_LOG_KIND } from '../../store/events'
-import type { SessionRow, Subscription, TerminalCandidateFacts } from '../../store/types'
+import type { SessionRow, Subscription } from '../../store/types'
 import type { WorkflowActor, WorkflowRunRow } from '../../store/workflows'
 import type { WorkspaceEventSlice } from '../event-store-slice'
 
@@ -87,7 +87,6 @@ export const TABLES = [
   'superagent_pending_turns',
   'session_observation_checkpoints',
   'session_observation_rebinds',
-  'session_terminal_candidates',
   'transcript_costs',
   'maintenance_commands',
   'locks',
@@ -293,68 +292,6 @@ export function workflowRun(tag: Tag): WorkflowRunRow {
     completedAt: null,
     ownerUserId: owner(tag),
   }
-}
-
-export function checkpoint(
-  tag: Tag,
-  generation: number,
-  sessionId: SessionId = sid(1),
-): SessionObservationCheckpointV1 {
-  return {
-    schemaVersion: 1,
-    podiumSessionId: sessionId,
-    provider: 'codex',
-    providerSessionId: `${tag}-thread-${sessionId}`,
-    bindingVersion: 1,
-    lifecycleObservationGeneration: generation,
-    providerCursor: { segmentId: `${tag}-rollout`, components: { file: 42 } },
-    bootstrapCursor: { segmentId: `${tag}-rollout`, components: { file: 42 } },
-    lastAcceptedLiveCursor: null,
-    turnEpoch: 0,
-    providerTurnId: null,
-    providerPromptId: null,
-    turnState: { phase: 'idle', since: AT, workingMsTotal: 0, nativeSubagentCount: 0 },
-    terminalFence: null,
-    providerAt: AT,
-    acceptedAt: AT,
-    lastLiveReceiptAt: null,
-    lastTransitionId: `${tag}-snapshot`,
-  } as SessionObservationCheckpointV1
-}
-
-export function terminalFacts(tag: Tag, sessionId: SessionId): TerminalCandidateFacts {
-  return {
-    schemaVersion: 1,
-    sessionId,
-    terminalTransitionId: `${tag}-transition-${sessionId}`,
-    terminalTurnEpoch: 1,
-    provider: 'codex',
-    providerSessionId: `${tag}-thread-${sessionId}`,
-    bindingVersion: 1,
-    observerGeneration: 1,
-    providerCursor: { segmentId: `${tag}-rollout`, components: { file: 42 } },
-    lastLiveReceiptAt: null,
-    lastTransitionId: `${tag}-transition-${sessionId}`,
-    lastActiveAt: AT,
-    lastInputAtMs: 0,
-    lastOutputAtMs: 0,
-    lastResumedAtMs: 0,
-    inputCount: 0,
-    outputCount: 0,
-    activityCount: 0,
-    queuedInputCount: 0,
-    pendingMessages: [],
-    autoContinueActive: false,
-    activeWork: {
-      nativeSubagentCount: 0,
-      nativeSubagentIds: [],
-      awaitingSubagents: false,
-      childSessions: [],
-      queueDrainActive: false,
-    },
-    resumable: true,
-    machineId: MACHINE,
-  } as TerminalCandidateFacts
 }
 
 /** A ledger reply: the same run keys in both, a different deleted count per workspace. */
@@ -610,7 +547,6 @@ export async function seed(store: WorkspaceEventSlice, tag: Tag): Promise<Seeded
   // --- observation checkpoints ------------------------------------------------
   const oc = store.observationCheckpoints
   await oc.advanceGeneration(sid(1), 'codex', `${tag}-thread-${sid(1)}`)
-  await oc.save(checkpoint(tag, 1))
   await oc.advanceGeneration(sid(2), 'codex', `${tag}-thread-${sid(2)}`)
   await oc.rebindExact({
     sessionId: sid(2),
@@ -620,9 +556,15 @@ export async function seed(store: WorkspaceEventSlice, tag: Tag): Promise<Seeded
     observationGeneration: 1,
     nextProviderSessionId: `${tag}-thread-s2b`,
   })
-  await oc.advanceGeneration(sid(3), 'codex', `${tag}-thread-${sid(3)}`)
-  await oc.recordTerminalCandidate(terminalFacts(tag, sid(1)), AT)
-  await oc.recordTerminalCandidate(terminalFacts(tag, sid(3)), AT)
+  // A lease fenced without a provider session, which the daemon's identity report binds.
+  await oc.advanceGeneration(sid(3), 'codex', null)
+  await oc.applyIdentity({
+    sessionId: sid(3),
+    provider: 'codex',
+    providerSessionId: `${tag}-thread-${sid(3)}`,
+    bindingVersion: 1,
+    observationGeneration: 1,
+  })
 
   // --- transcript costs, maintenance, locks -----------------------------------
   await store.transcriptCosts.record(

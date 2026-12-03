@@ -3,8 +3,9 @@
  * Each hook runs the SOURCE write as a change-log commit: the database
  * captures the rows it changed, and the commit drains that capture in the
  * same transaction, so the session records those rows reach are appended with
- * it (POD-6920). Checkpoints, runtime events and offers already run in the
- * persist funnel; draft documents run in their own commit.
+ * it (POD-6920). Runtime events and offers already run in the persist funnel;
+ * draft documents run in their own commit. A fence that binds an observer lease
+ * (POD-7757) is one of these writes.
  */
 
 import type { LedgerWriter } from '@podium/sync'
@@ -20,5 +21,6 @@ export function installSessionSourceWrites(
   store.sync.sessionRecordWrite = commit
   store.repos.sessionRecordWrite = commit
   store.conversations.registry.sessionRecordWrite = commit
+  store.observationCheckpoints.sessionRecordWrite = commit
   store.issues.setSessionRefWrite(commit)
 }

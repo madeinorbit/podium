@@ -50,14 +50,19 @@ import type {
   ObservationInputOrigin,
   ProviderRebindAck,
 } from '@podium/protocol'
-import { ObservationProvider, SessionObservationCheckpointV1 } from '@podium/protocol'
+import { ObservationProvider, type SessionObservationCheckpointV1 } from '@podium/protocol'
 import type {
   CausalEnvelope,
   ControlMessage,
   DaemonMessage,
   MachineReportBody,
 } from '@podium/protocol/daemon'
-import type { ObservationCheckpointStore, StoredObservationLease } from './db'
+import {
+  identityChanged,
+  type ObservationCheckpointStore,
+  observerIdentityOf,
+  type StoredObservationLease,
+} from './db'
 import { createGitCapture } from './git-capture'
 import { countTail, timeTask } from './loop-attribution'
 import type { SessionBinding } from './session-binding'
@@ -72,7 +77,7 @@ const log = createLogger('daemon:session')
 
 /** A report the observers stored, as a test sees it: its kind as `type`, then its body. */
 export type ObserverReport =
-  | ({ type: 'sessionObservationCheckpoint' } & MachineReportBody<'sessionObservationCheckpoint'>)
+  | ({ type: 'sessionObserverIdentity' } & MachineReportBody<'sessionObserverIdentity'>)
   | ({ type: 'sessionProviderRebound' } & MachineReportBody<'sessionProviderRebound'>)
 
 export type SpawnControl = Extract<ControlMessage, { type: 'spawn' }>
@@ -126,13 +131,14 @@ export interface SessionObserversDeps {
   onObservation?: (observation: AgentObservation) => void
   /**
    * THE OBSERVER CHECKPOINTS, IN THE DAEMON DATABASE (POD-7682; ADR 15 D2, D4). The daemon runs
-   * the acceptance check against these and stores an accepted checkpoint, with its report,
-   * before the observer handles the next hook; the machine report sender sends the reports.
+   * the acceptance check against these and stores an accepted checkpoint before the observer
+   * handles the next hook. A changed observer identity is reported with it (POD-7757); the
+   * machine report sender sends the reports.
    * Absent (tests that build the observers by hand), the observers keep them in memory; their
    * reports still reach `reportStored`.
    */
   checkpoints?: ObservationCheckpointStore
-  /** For tests: each report stored with a checkpoint or a rebind, as `{ type: kind, ...body }`. */
+  /** For tests: each report stored with a fence, a checkpoint or a rebind, as `{ type: kind, ...body }`. */
   reportStored?: (report: ObserverReport) => void
   /** Test/embedding override; production creates one ticker for this registry. */
   statTick?: StatTick
@@ -225,39 +231,6 @@ const isClaudeInterruptProbe = (payload: unknown): payload is ClaudeInterruptPro
   typeof payload === 'object' && payload !== null && CLAUDE_INTERRUPT_PROBE in payload
 
 const MAX_EARLY_SCREEN_BYTES = 256 * 1024
-
-/**
- * A replacement observer replayed the stored checkpoint exactly, under its new generation
- * (moved here from the server's observation handler, POD-7682). The acceptance check refuses it
- * as a duplicate; it proves the terminal fence survived the reattach.
- */
-function isExactFencedCheckpointReplay(
-  observation: AgentObservation,
-  lease: {
-    provider: string
-    providerSessionId: string | null
-    bindingVersion: number
-    observerGeneration: number
-  },
-  checkpoint: SessionObservationCheckpointV1,
-): boolean {
-  return Boolean(
-    checkpoint.terminalFence &&
-      observation.provenance === 'bootstrap' &&
-      observation.provider === lease.provider &&
-      observation.providerSessionId === lease.providerSessionId &&
-      observation.bindingVersion === lease.bindingVersion &&
-      observation.observerGeneration === lease.observerGeneration &&
-      observation.transitionId === checkpoint.lastTransitionId &&
-      observation.turnEpoch === checkpoint.turnEpoch &&
-      observation.providerTurnId === checkpoint.providerTurnId &&
-      observation.providerPromptId === checkpoint.providerPromptId &&
-      observation.providerAt === checkpoint.providerAt &&
-      observation.state.phase === checkpoint.turnState.phase &&
-      JSON.stringify(observation.state) === JSON.stringify(checkpoint.turnState) &&
-      JSON.stringify(observation.providerCursor) === JSON.stringify(checkpoint.providerCursor),
-  )
-}
 
 /**
  * All per-session observation state the daemon holds: agent-state trackers
@@ -374,42 +347,36 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     deps.checkpoints ??
     (() => {
       const rows = new Map<string, StoredObservationLease>()
+      const write = (lease: StoredObservationLease) => {
+        const changed = identityChanged(rows.get(lease.sessionId), lease)
+        rows.set(lease.sessionId, lease)
+        return changed && lease.bindingVersion >= 1 && lease.observerGeneration >= 1
+          ? observerIdentityOf(lease)
+          : undefined
+      }
       return {
         read: (sessionId) => rows.get(sessionId),
-        fence: (lease) => {
-          rows.set(lease.sessionId, lease)
-        },
-        accept: (lease, checkpoint, outcome) => {
-          rows.set(lease.sessionId, { ...lease, checkpoint })
-          return {
-            sessionId: lease.sessionId,
-            provider: lease.provider,
-            providerSessionId: lease.providerSessionId,
-            bindingVersion: lease.bindingVersion,
-            observerGeneration: lease.observerGeneration,
-            checkpoint,
-            outcome,
-          } as MachineReportBody<'sessionObservationCheckpoint'>
-        },
-        rebind: (rebound) => {
-          rows.set(rebound.sessionId, {
+        fence: (lease) => write(lease),
+        accept: (lease, checkpoint) => write({ ...lease, checkpoint }),
+        rebind: (rebound) => ({
+          rebound: { ...rebound } as MachineReportBody<'sessionProviderRebound'>,
+          identity: write({
             sessionId: rebound.sessionId,
             provider: rebound.provider,
             providerSessionId: rebound.nextProviderSessionId,
             bindingVersion: rebound.bindingVersion,
             observerGeneration: rebound.observerGeneration,
             checkpoint: null,
-          })
-          return { ...rebound } as MachineReportBody<'sessionProviderRebound'>
-        },
+          }),
+        }),
       }
     })()
   /** A report stored with its row, shown to a test that asks. */
   const reportStored = (
     type: ObserverReport['type'],
-    body: MachineReportBody<'sessionObservationCheckpoint' | 'sessionProviderRebound'>,
+    body: MachineReportBody<'sessionObserverIdentity' | 'sessionProviderRebound'> | undefined,
   ): void => {
-    deps.reportStored?.({ type, ...body } as ObserverReport)
+    if (body) deps.reportStored?.({ type, ...body } as ObserverReport)
   }
   const pendingClaudeOrigins = new Map<string, ObservationInputOrigin[]>()
   const MAX_PENDING_CLAUDE_ORIGINS = 64
@@ -418,19 +385,22 @@ export function createSessionObservers(deps: SessionObserversDeps) {
    *  by `trackedState` only, never folded into the tracker (POD-4663). */
   const freshBootIdle = new Map<SessionId, AgentRuntimeState>()
   const pendingBindingHooks = new Map<string, Map<string, unknown>>()
-  const liveConfirmationStates = new Map<
+  /**
+   * THE OBSERVER'S SECOND LOOKS (POD-7681): an unchanged live poll of a session's transcript at
+   * the same position. They feed the hibernation decider's "ready to park" (`onLook`) and stay
+   * on the daemon; the server is told nothing (POD-7757). A Claude look captures the transcript,
+   * so its attempts are limited to two a minute for one unchanged position.
+   */
+  const lookStates = new Map<
     string,
     {
       signature: string
-      sequence: number
       attempted: number
-      emitted: number
       lastAttemptedAt: number
-      lastEmittedAt: number
     }
   >()
 
-  const liveConfirmationSignature = (
+  const lookSignature = (
     sessionId: SessionId,
     providerCursor: AgentObservation['providerCursor'],
   ): string | undefined => {
@@ -445,13 +415,13 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     })
   }
 
-  const isLiveConfirmationDue = (
+  const isLookDue = (
     sessionId: SessionId,
     providerCursor: AgentObservation['providerCursor'],
   ): boolean => {
-    const signature = liveConfirmationSignature(sessionId, providerCursor)
+    const signature = lookSignature(sessionId, providerCursor)
     if (!signature) return false
-    const prior = liveConfirmationStates.get(sessionId)
+    const prior = lookStates.get(sessionId)
     return !(
       prior?.signature === signature &&
       prior.attempted >= 2 &&
@@ -459,83 +429,39 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     )
   }
 
-  const recordLiveConfirmationAttempt = (
+  const recordLookAttempt = (
     sessionId: SessionId,
     providerCursor: AgentObservation['providerCursor'],
   ): void => {
-    const signature = liveConfirmationSignature(sessionId, providerCursor)
+    const signature = lookSignature(sessionId, providerCursor)
     if (!signature) return
-    const prior = liveConfirmationStates.get(sessionId)
+    const prior = lookStates.get(sessionId)
     const state =
-      prior?.signature === signature
-        ? prior
-        : {
-            signature,
-            sequence: 0,
-            attempted: 0,
-            emitted: 0,
-            lastAttemptedAt: 0,
-            lastEmittedAt: 0,
-          }
+      prior?.signature === signature ? prior : { signature, attempted: 0, lastAttemptedAt: 0 }
     const now = Date.now()
     const attempted =
       state.attempted >= 2 && now - state.lastAttemptedAt >= 60_000 ? 1 : state.attempted + 1
-    liveConfirmationStates.set(sessionId, {
-      ...state,
-      attempted,
-      lastAttemptedAt: now,
-    })
+    lookStates.set(sessionId, { ...state, attempted, lastAttemptedAt: now })
   }
 
-  const emitLiveConfirmation = (
+  /** The observer looked again and found the session where it was. */
+  const looked = (
     sessionId: SessionId,
     providerCursor: AgentObservation['providerCursor'],
   ): void => {
-    const lease = causalLeases.get(sessionId)
-    if (!lease) return
-    const signature = liveConfirmationSignature(sessionId, providerCursor)
+    const signature = lookSignature(sessionId, providerCursor)
     if (!signature) return
     deps.onLook?.(sessionId, signature)
-    const prior = liveConfirmationStates.get(sessionId)
-    const state =
-      prior?.signature === signature
-        ? prior
-        : {
-            signature,
-            sequence: 0,
-            attempted: 0,
-            emitted: 0,
-            lastAttemptedAt: 0,
-            lastEmittedAt: 0,
-          }
-    const now = Date.now()
-    if (state.emitted >= 2 && now - state.lastEmittedAt < 60_000) return
-    const livePollSequence = state.sequence + 1
-    liveConfirmationStates.set(sessionId, {
-      ...state,
-      sequence: livePollSequence,
-      emitted: state.emitted + 1,
-      lastEmittedAt: now,
-    })
-    send({
-      type: 'agentObserverLiveConfirmation',
-      sessionId,
-      provider: lease.provider,
-      providerSessionId: lease.providerSessionId,
-      bindingVersion: lease.bindingVersion,
-      observerGeneration: lease.observerGeneration,
-      providerCursor,
-      livePollSequence,
-      confirmedAt: new Date().toISOString(),
-    })
   }
 
   /**
    * THE ACCEPTANCE CHECK, WHERE THE OBSERVATION IS MADE (POD-7682; ADR 15 D3). The shared pure
    * check (`acceptAgentObservation`) runs against the checkpoint this daemon stores. An accepted
-   * checkpoint is stored, with its `sessionObservationCheckpoint` report, in one transaction
-   * before the verdict goes back to the observer, so the next hook is handled from it. Nothing
-   * waits for the server: the report waits in the database and is sent when the link is up.
+   * checkpoint is stored before the verdict goes back to the observer, so the next hook is
+   * handled from it. The checkpoint stays here; only a changed observer identity (the provider
+   * session id learned after the start) is reported, in the same transaction (POD-7757).
+   * Nothing waits for the server: a report waits in the database and is sent when the link is
+   * up.
    *
    * The verdict reaches the observer one microtask later, as the server's answer used to, so the
    * observers keep handling one observation at a time without being re-entered from inside
@@ -569,7 +495,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     try {
       if (outcome.kind !== 'rejected') {
         reportStored(
-          'sessionObservationCheckpoint',
+          'sessionObserverIdentity',
           checkpoints.accept(
             {
               sessionId,
@@ -579,25 +505,6 @@ export function createSessionObservers(deps: SessionObserversDeps) {
               observerGeneration: lease.observerGeneration,
             },
             outcome.checkpoint,
-            outcome.kind,
-          ),
-        )
-      } else if (checkpoint && isExactFencedCheckpointReplay(observation, lease, checkpoint)) {
-        // A replacement observer replayed the stored checkpoint exactly under its new
-        // generation. The check refuses it as a duplicate, but it proves the terminal fence
-        // survived the reattach: report it so the server renews its terminal candidate.
-        reportStored(
-          'sessionObservationCheckpoint',
-          checkpoints.accept(
-            {
-              sessionId,
-              provider: lease.provider,
-              providerSessionId: lease.providerSessionId,
-              bindingVersion: lease.bindingVersion,
-              observerGeneration: lease.observerGeneration,
-            },
-            checkpoint,
-            'checkpoint_replayed',
           ),
         )
       }
@@ -605,8 +512,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
       // The checkpoint could not be stored (the disk is full; the store logs the cause). The
       // observer still gets the verdict and goes on: refusing would only make it boot again
       // into the same full disk. What is lost is the position after a restart, which then
-      // replays from the last stored checkpoint; the server's copy, which never got a report,
-      // proves nothing it could hibernate on.
+      // replays from the last stored checkpoint.
       log.error('observation checkpoint not stored', {
         sessionId,
         transitionId: observation.transitionId,
@@ -1255,11 +1161,11 @@ export function createSessionObservers(deps: SessionObserversDeps) {
               return
             const cursor = causal.acceptedCursor
             // Stable Claude sessions used to capture and parse their transcript on
-            // every shared 700 ms stat tick, only to discard the confirmation here
-            // after the expensive work. Gate the capture itself so the proof rate
-            // limit also bounds filesystem/syscall load across the session fleet.
-            if (!isLiveConfirmationDue(msg.sessionId, cursor)) return
-            recordLiveConfirmationAttempt(msg.sessionId, cursor)
+            // every shared 700 ms stat tick, only to discard the look here after the
+            // expensive work. Gate the capture itself so the look rate limit also
+            // bounds filesystem/syscall load across the session fleet.
+            if (!isLookDue(msg.sessionId, cursor)) return
+            recordLookAttempt(msg.sessionId, cursor)
             const identity = parseClaudeTranscriptSegmentId(cursor.segmentId)
             if (!identity) return
             const capture = await captureTranscript(causal.transcriptPath, {
@@ -1276,7 +1182,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
                 (prompt) => prompt.recordBoundary > (cursor.components.transcript ?? 0),
               )
             ) {
-              emitLiveConfirmation(msg.sessionId, cursor)
+              looked(msg.sessionId, cursor)
             }
           })
           .catch(() => {})
@@ -1352,7 +1258,9 @@ export function createSessionObservers(deps: SessionObserversDeps) {
         observerGeneration: lease.observerGeneration + 1,
       }
       try {
-        reportStored('sessionProviderRebound', checkpoints.rebind(rebound))
+        const stored = checkpoints.rebind(rebound)
+        reportStored('sessionProviderRebound', stored.rebound)
+        reportStored('sessionObserverIdentity', stored.identity)
       } catch (error) {
         // Not stored (the disk is full; the store logs the cause). Observation follows the new
         // provider session anyway: the agent already moved there.
@@ -1423,7 +1331,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
       tracker.observerGeneration = msg.observerGeneration
       tracker.bindingVersion = msg.bindingVersion
     }
-    liveConfirmationStates.delete(msg.sessionId)
+    lookStates.delete(msg.sessionId)
     observations.get(msg.sessionId)?.observation.onProviderRebindAck?.(msg)
     for (const observation of pending.bufferedObservations) {
       emitObservation(msg.sessionId, observation)
@@ -1764,7 +1672,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
         if (!current || current.observerGeneration !== causal.observerGeneration) return
         deps.onContextPayload?.(sessionId, payload, causal)
       },
-      onLiveObservationCycle: (cursor) => emitLiveConfirmation(sessionId, cursor),
+      onLiveObservationCycle: (cursor) => looked(sessionId, cursor),
       onExactProviderRebind: (rebind) => sendProviderRebind(sessionId, rebind),
       onTranscriptItems: (items, reset) => {
         if (items.length === 0 && !reset) return
@@ -1969,31 +1877,18 @@ export function createSessionObservers(deps: SessionObserversDeps) {
       msg.observationGeneration !== undefined &&
       msg.observationBindingVersion !== undefined
     ) {
-      const checkpoint = SessionObservationCheckpointV1.safeParse(msg.observationCheckpoint)
       let providerSessionId =
         msg.observationProviderSessionId !== undefined
           ? msg.observationProviderSessionId
-          : checkpoint.success
-            ? checkpoint.data.providerSessionId
-            : (msg.resume?.value ?? null)
+          : (msg.resume?.value ?? null)
       let bindingVersion = msg.observationBindingVersion
-      const resumeMatchesLease = msg.resume === undefined || msg.resume.value === providerSessionId
-      let acceptedCheckpoint =
-        checkpoint.success &&
-        resumeMatchesLease &&
-        checkpoint.data.podiumSessionId === msg.sessionId &&
-        checkpoint.data.provider === observationProvider.data &&
-        checkpoint.data.providerSessionId === providerSessionId &&
-        checkpoint.data.bindingVersion === msg.observationBindingVersion &&
-        checkpoint.data.lifecycleObservationGeneration <= msg.observationGeneration
-          ? checkpoint.data
-          : null
+      let acceptedCheckpoint: SessionObservationCheckpointV1 | null = null
       /**
-       * THE DAEMON'S OWN POSITION WINS (POD-7682). The checkpoint the message carries is the
-       * server's copy, which follows the daemon's reports and may be behind them (the link was
-       * down) or gone (its database was restored). When this daemon stores a lease for the same
-       * provider session, or one it rebound to while the server did not know yet, its own
-       * binding and checkpoint stand; the generation is always the message's.
+       * THE DAEMON'S OWN POSITION (POD-7682, POD-7757). The server keeps no copy of the
+       * checkpoint and sends none: the observer continues from this daemon's own row. When this
+       * daemon stores a lease for the same provider session, or one it rebound to while the
+       * server did not know yet, its own binding and checkpoint stand; the generation is always
+       * the message's. Without one the observer boots from the transcript.
        */
       const own = checkpoints.read(msg.sessionId)
       if (
@@ -2027,7 +1922,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
         acceptedCheckpoint,
       })
       try {
-        checkpoints.fence({
+        const identity = checkpoints.fence({
           sessionId: msg.sessionId,
           provider: observationProvider.data,
           providerSessionId,
@@ -2035,6 +1930,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
           observerGeneration: msg.observationGeneration,
           checkpoint: acceptedCheckpoint,
         })
+        reportStored('sessionObserverIdentity', identity)
       } catch (error) {
         log.error('observation lease not stored', { sessionId: msg.sessionId, err: error })
       }
@@ -2465,7 +2361,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     claudeCausal.delete(sessionId)
     claudeStarting.delete(sessionId)
     pendingClaudeOrigins.delete(sessionId)
-    liveConfirmationStates.delete(sessionId)
+    lookStates.delete(sessionId)
     stopTranscriptTail(sessionId)
   }
 

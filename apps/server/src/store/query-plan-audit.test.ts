@@ -978,41 +978,6 @@ describe('POD-6148 — every repository query is served by an index', () => {
     expect(unexplained.map((entry) => `${entry.key} [${String(entry.shape ?? '')}]`)).toEqual([])
   })
 
-  it('seeks both pending-proof arms without a scan or sort (POD-7263)', () => {
-    const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
-    const { audited } = auditDefinitions(keyed)
-    const proofs = audited.filter(
-      (entry) => entry.key === 'apps/server/src/store/messages.ts:pendingForSessionsProof',
-    )
-    expect(proofs.map((entry) => entry.shape)).toEqual(SIZES)
-    for (const entry of proofs) {
-      expect(entry.findings, describeEntry(entry)).toEqual([])
-      expect(entry.plan.join(' | ')).toContain('idx_messages_recipient_')
-      expect(entry.plan.join(' | ')).toContain('idx_messages_delivered_to_time')
-      expect(entry.plan.filter((detail) => detail.includes('idx_messages_delivery_'))).toEqual([])
-    }
-  })
-
-  it('seeks pending proofs even with no planner statistics (POD-7263)', () => {
-    const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
-    const proofs = keyed.filter(
-      (entry) => entry.key === 'apps/server/src/store/messages.ts:pendingForSessionsProof',
-    )
-    database.exec('DELETE FROM sqlite_stat1')
-    database.exec('ANALYZE sqlite_schema')
-    try {
-      const { audited } = auditDefinitions(proofs)
-      expect(audited.map((entry) => entry.shape)).toEqual(SIZES)
-      for (const entry of audited) {
-        expect(entry.findings, describeEntry(entry)).toEqual([])
-        expect(entry.plan.join(' | ')).toContain('idx_messages_recipient_')
-        expect(entry.plan.join(' | ')).toContain('idx_messages_delivered_to_time')
-      }
-    } finally {
-      modelLowSelectivity(database)
-    }
-  })
-
   it('reads the open chat through its partial index (POD-6173)', () => {
     const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
     const { audited } = auditDefinitions(keyed)
@@ -1995,23 +1960,6 @@ describe('POD-7034 — every statement under the operator statistics', () => {
       expect([...OPERATOR_PLANS.keys()].filter((key) => !flaggedNames.has(key))).toEqual([])
       for (const reason of OPERATOR_PLANS.values()) {
         expect(reason.trim().length).toBeGreaterThan(20)
-      }
-    },
-    PICTURES_TIMEOUT_MS,
-  )
-
-  it(
-    'seeks pending proofs at every batch size under operator statistics (POD-7263)',
-    () => {
-      const proofs = bothPictures().operator.filter(
-        (entry) => entry.key === 'apps/server/src/store/messages.ts:pendingForSessionsProof',
-      )
-      expect(proofs.map((entry) => entry.shape)).toEqual(paddedSizes(CHUNK_SIZE))
-      for (const entry of proofs) {
-        expect(entry.findings, describeEntry(entry)).toEqual([])
-        expect(entry.plan.join(' | ')).toContain('idx_messages_recipient_')
-        expect(entry.plan.join(' | ')).toContain('idx_messages_delivered_to_time')
-        expect(entry.plan.filter((detail) => detail.includes('idx_messages_delivery_'))).toEqual([])
       }
     },
     PICTURES_TIMEOUT_MS,

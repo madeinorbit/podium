@@ -72,7 +72,6 @@ const flushCandidate = (repo: SessionRepository) => repo.flushActivity()
 const mutations: [string, (s: Session) => void][] = [
   ['resume', (s) => s.terminal.recordResumeActivity()],
   ['input', (s) => s.terminal.recordInputActivity()],
-  ['observation', (s) => s.terminal.recordObservationActivity()],
   ['output', (s) => s.terminal.acceptOutput(Buffer.from('hello'), 2)],
   [
     'geometry',
@@ -253,12 +252,10 @@ describe('changed session activity saving', () => {
     const projection = vi.fn()
     const off = o.reg.modules.sessions.onSessionProjection(projection)
     try {
-      session.terminal.recordObservationActivity()
       session.terminal.acceptOutput(Buffer.from('hello'), 2)
       await o.reg.modules.sessions.flushActivity()
       expect(writes).toHaveBeenCalledTimes(1)
       const row = (await o.store.sessions.loadSessions()).find((r) => r.id === sessionId)!
-      expect(row.activityCount).toBe(1)
       expect(row.outputCount).toBe(2)
       expect(projection).not.toHaveBeenCalled()
       await o.reg.modules.sessions.flushActivity()

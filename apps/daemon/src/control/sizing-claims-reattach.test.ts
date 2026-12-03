@@ -317,7 +317,7 @@ describe('terminal recovery ownership', () => {
     expect(stub.state.writes).toBe(0)
   })
 
-  it('reuses a surviving bridge, forwards the observation checkpoint, and does not redraw', async () => {
+  it('reuses a surviving bridge, forwards the observer lease, and does not redraw', async () => {
     reset()
     const sent: Array<{ type: string; resizesBefore: number }> = []
     const ctx = ctxFor(sent)
@@ -329,7 +329,6 @@ describe('terminal recovery ownership', () => {
       observationGeneration: 8,
       observationBindingVersion: 5,
       observationProviderSessionId: 'native-survivor',
-      observationCheckpoint: { retained: 'checkpoint' },
     } as Parameters<typeof sessionHandlers.reattach>[1]
     sessionHandlers.reattach(ctx, msg)
     await vi.waitFor(() => expect(sent.some((m) => m.type === 'bind')).toBe(true))

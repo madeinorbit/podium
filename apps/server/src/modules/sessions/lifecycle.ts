@@ -107,7 +107,6 @@ import type { SessionLaunchConfig } from './launch-config'
 import type { SessionLiveTopics } from './live-topics'
 import type { SessionMachineReconciler } from './machine-reconciler'
 import type { SessionNaming } from './naming'
-import type { SessionObserverIdentity, TerminalProofStatus } from './observer-identity'
 import type { SessionBroadcastCoordinator } from './publication/broadcast'
 import type { SeatFactsQuery, SessionRecords } from './records'
 import type {
@@ -184,9 +183,9 @@ export interface SessionMachineReports {
     machineId: MachineId,
     body: MachineReportBody<'sessionAgentState'>,
   ): Promise<ReportAfterCommit | undefined>
-  observationCheckpoint(
+  observerIdentity(
     machineId: MachineId,
-    body: MachineReportBody<'sessionObservationCheckpoint'>,
+    body: MachineReportBody<'sessionObserverIdentity'>,
   ): Promise<undefined>
   providerRebound(
     machineId: MachineId,
@@ -205,8 +204,6 @@ export class SessionLifecycle {
   readonly sessions!: Map<SessionId, Session>
   /** THE CLIENT CONNECTION SET — OWNED BY THE GATEWAY (POD-390). */
   readonly clients!: ClientRegistry
-  /** Terminal-proof reasoning over the lease book (POD-1396). */
-  private readonly observerIdentity!: SessionObserverIdentity
   /** Daemon presence reconciliation for one machine (POD-1396). */
   private readonly machineReconciler!: SessionMachineReconciler
   /** The curated name slot and its provenance rule (POD-1396). */
@@ -982,27 +979,12 @@ export class SessionLifecycle {
   }> {
     return await this.sessionTeardown.stopIssue(input, issues)
   }
-  async hasValidTerminalProof(sessionId: SessionId): Promise<boolean> {
-    return await this.observerIdentity.hasValidProof(sessionId)
-  }
-  async terminalProofMissing(sessionId: SessionId): Promise<boolean> {
-    return await this.observerIdentity.proofMissing(sessionId)
-  }
-  /** {@link terminalProofStatus} and {@link terminalProofMissing} for a set of
-   *  sessions, one read per table (POD-7036): the host sample's candidate pass. */
-  async terminalProofStatuses(sessionIds: readonly SessionId[]) {
-    return await this.observerIdentity.proofStatuses(sessionIds)
-  }
-  /** WHY this session is not currently reapable — one reason, for diagnostics. */
-  async terminalProofStatus(sessionId: SessionId): Promise<TerminalProofStatus> {
-    return await this.observerIdentity.proofStatus(sessionId)
-  }
   /** Age-backstop park for a session quiet past its deadline [POD-1884]. */
   parkStaleSession(input: { sessionId: SessionId }): Promise<{ ok: boolean; reason?: string }> {
     return this.sessionTeardown.parkStaleSession(input)
   }
   /** Park a live session: kill process, keep row/transcript/resume ref. */
-  async hibernateSession(input: { sessionId: SessionId; requireTerminalProof?: boolean }): Promise<{
+  async hibernateSession(input: { sessionId: SessionId }): Promise<{
     ok: boolean
     reason?: string
   }> {
@@ -1121,9 +1103,9 @@ export class SessionLifecycle {
     sessionId: SessionId,
     code: number,
     spawnedBy?: string | null,
-    sourceSession?: Session,
+    turnHadEnded?: boolean,
   ): Promise<void> {
-    await this.sessionKill.emitSessionExited(sessionId, code, spawnedBy, sourceSession)
+    await this.sessionKill.emitSessionExited(sessionId, code, spawnedBy, turnHadEnded)
   }
   private async spawn(input: Parameters<SessionStart['spawn']>[0]): Promise<SessionSpawnResult> {
     return await this.sessionStart.spawn(input)
@@ -1221,8 +1203,8 @@ export class SessionLifecycle {
       for (const sessionId of sessionIds) this.sessions.get(sessionId)?.freshenDurable()
     },
     agentState: (machineId, body) => this.daemonLifecycle.reportAgentState(machineId, body),
-    observationCheckpoint: (machineId, body) =>
-      this.daemonLifecycle.reportObservationCheckpoint(machineId, body),
+    observerIdentity: (machineId, body) =>
+      this.daemonLifecycle.reportObserverIdentity(machineId, body),
     providerRebound: (machineId, body) =>
       this.daemonLifecycle.reportProviderRebound(machineId, body),
     sessionEnded: (machineId, body) => this.daemonLifecycle.reportSessionEnded(machineId, body),

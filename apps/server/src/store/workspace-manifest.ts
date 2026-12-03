@@ -296,7 +296,6 @@ export const TABLE_MANIFEST = {
   session_drafts: workspace('natural', 'per session'),
   session_observation_checkpoints: workspace('natural', 'per session'),
   session_observation_rebinds: workspace('natural', 'per session'),
-  session_terminal_candidates: workspace('natural', 'per session'),
   session_user_state: workspace('natural', "a member's state of a session"),
   sessions: workspace('client', 'agent sessions; a client may choose the id'),
   settings_audit_events: workspace('autoinc', 'audit of workspace settings changes'),

@@ -17,6 +17,7 @@ import {
 } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from '../../relay'
+import { TRIGGER_RULES } from '../../steward'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -273,6 +274,35 @@ describe('a durable end report', () => {
     // The answers go over the live link only (POD-7725).
     expect(second.sent.filter((m) => m.type === 'machineReportsSaved')).toHaveLength(2)
     expect(first.sent.some((m) => m.type === 'machineReportsSaved')).toBe(false)
+  })
+
+  it.each([
+    // The daemon's flag (POD-7757): its turn had ended, and nothing was typed after.
+    ['ended, then exited', { turnHadEnded: true }, false],
+    // Typed after the end, exited mid-turn, or a session with no observed turns: no flag.
+    ['exited with no flag', {}, true],
+  ] as const)('%s: the exit event carries the daemon flag, which decides whether the parent is told', async (_name, flag, parentTold) => {
+    const f = await server()
+    await connect(f)
+    const id = await bound(f, '/r/flag')
+    // Made while the link was down, the report arrives after the reconnect with its flag.
+    f.reg.gateway.detachDaemon(f.machine)
+    await connect(f)
+    await reportToServer(f.reg, f.machine, 'sessionEnded', {
+      sessionId: id,
+      end: { kind: 'exited', code: 0, ...flag },
+    })
+    await f.reg.modules.sessions.flushActivity()
+    const exited = (await f.store.events.listEventsSince(0, { kinds: ['session.exited'] })).find(
+      (event) => event.subject === id,
+    )
+    if (!exited) throw new Error('no session.exited event')
+    if (parentTold) expect(exited.payload).not.toHaveProperty('terminalFenceReported')
+    else expect(exited.payload).toMatchObject({ terminalFenceReported: true })
+    // The steward's rule for the event: a parent nudge, unless the turn had ended.
+    expect(TRIGGER_RULES['session.exited']!(exited as never)).toBe(
+      parentTold ? `sessionparentnudge:exited:${id}` : undefined,
+    )
   })
 
   it('ends a failed start and a failed recovery with their reason', async () => {

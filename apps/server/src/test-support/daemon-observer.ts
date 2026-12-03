@@ -1,9 +1,10 @@
 /**
- * THE DAEMON'S HALF OF AN OBSERVATION, FOR SERVER TESTS (POD-7682). Since POD-7682 a daemon runs
- * the acceptance check itself and tells the server only the result: the agent state the
- * session's driver folded (`sessionAgentState`) and, for the server's terminal proof, the
- * checkpoint it accepted (`sessionObservationCheckpoint`). A server test that used to route an
- * `agentObservation` routes what the daemon would send for it instead, in the daemon's order.
+ * THE DAEMON'S HALF OF AN OBSERVATION, FOR SERVER TESTS (POD-7682, POD-7757). A daemon runs the
+ * acceptance check itself and tells the server only the result: the agent state the session's
+ * driver folded (`sessionAgentState`) and, when the lease's identity changed, the identity
+ * (`sessionObserverIdentity`). The server keeps no copy of the checkpoint. A server test that
+ * used to route an `agentObservation` routes what the daemon would send for it instead, in the
+ * daemon's order.
  */
 import { acceptAgentObservation } from '@podium/harness/metadata'
 import type { MachineId, SessionId } from '@podium/model'
@@ -21,12 +22,6 @@ export interface DaemonObserver {
   observe(observation: AgentObservation): Promise<ReturnType<typeof acceptAgentObservation>>
   /** The checkpoint accepted last, or `null`. */
   checkpoint(): SessionObservationCheckpointV1 | null
-  /**
-   * A replacement observer replayed the stored checkpoint exactly under its own generation: the
-   * check refuses it as a duplicate, and the daemon reports the checkpoint again as
-   * `checkpoint_replayed`, which renews the server's terminal candidate.
-   */
-  replayCheckpoint(): Promise<void>
   /** Start a new observer generation (a reattach), keeping the checkpoint. */
   advance(generation: number, bindingVersion?: number, providerSessionId?: string | null): void
 }
@@ -45,6 +40,8 @@ export function daemonObserver(
 ): DaemonObserver {
   let checkpoint = lease.checkpoint ?? null
   let current = { ...lease }
+  /** The identity reported last: the daemon reports it again only when it changes. */
+  let reported: string | undefined
   return {
     async observe(observation) {
       const outcome = acceptAgentObservation(
@@ -58,59 +55,28 @@ export function daemonObserver(
         observation,
         observation.receivedAt,
       )
-      if (outcome.kind === 'rejected') {
-        // As the daemon does: a bootstrap that replays the fenced checkpoint exactly is refused
-        // as a duplicate but proves the fence survived, so it is reported as replayed.
-        const held = checkpoint
-        if (
-          held?.terminalFence &&
-          observation.provenance === 'bootstrap' &&
-          observation.transitionId === held.lastTransitionId &&
-          JSON.stringify(observation.providerCursor) === JSON.stringify(held.providerCursor) &&
-          JSON.stringify(observation.state) === JSON.stringify(held.turnState)
-        ) {
-          await report(machineId, 'sessionObservationCheckpoint', {
-            sessionId: lease.sessionId,
-            provider: current.provider,
-            providerSessionId: current.providerSessionId ?? held.providerSessionId,
-            bindingVersion: current.bindingVersion,
-            observerGeneration: current.observerGeneration,
-            checkpoint: held,
-            outcome: 'checkpoint_replayed',
-          })
-        }
-        return outcome
-      }
+      if (outcome.kind === 'rejected') return outcome
       checkpoint = outcome.checkpoint
-      // The driver folds the observation first; its state report leaves before the checkpoint's.
+      // The driver folds the observation first; its state report leaves before the identity's.
       await report(machineId, 'sessionAgentState', {
         sessionId: lease.sessionId,
         state: observation.state,
         // As the daemon's owner marks a value folded from a bootstrap.
         ...(observation.provenance === 'bootstrap' ? { replayed: true } : {}),
       })
-      await report(machineId, 'sessionObservationCheckpoint', {
+      const identity = {
         sessionId: lease.sessionId,
         provider: current.provider,
         providerSessionId: current.providerSessionId ?? outcome.checkpoint.providerSessionId,
         bindingVersion: current.bindingVersion,
         observerGeneration: current.observerGeneration,
-        checkpoint: outcome.checkpoint,
-        outcome: outcome.kind,
-      })
+      }
+      const key = JSON.stringify(identity)
+      if (key !== reported) {
+        reported = key
+        await report(machineId, 'sessionObserverIdentity', identity)
+      }
       return outcome
-    },
-    async replayCheckpoint() {
-      if (!checkpoint) throw new Error('no checkpoint to replay')
-      await report(machineId, 'sessionObservationCheckpoint', {
-        sessionId: lease.sessionId,
-        provider: current.provider,
-        providerSessionId: current.providerSessionId ?? checkpoint.providerSessionId,
-        bindingVersion: current.bindingVersion,
-        observerGeneration: current.observerGeneration,
-        checkpoint,
-        outcome: 'checkpoint_replayed',
-      })
     },
     checkpoint: () => checkpoint,
     advance(generation, bindingVersion = current.bindingVersion, providerSessionId) {

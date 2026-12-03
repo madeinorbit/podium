@@ -212,12 +212,9 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   pins: bounded('Pins people set by hand.'),
   snoozes: bounded('Snoozes people set by hand; cleared when they end.'),
   session_observation_checkpoints: bounded(
-    "One checkpoint per session (4,375 on the operator's database, 17 MB).",
+    'One observer lease per observed session (its identity; no checkpoint since POD-7757).',
   ),
   session_observation_rebinds: bounded(
-    "One row per session (keyed by it), deleted with the session's checkpoint (cascade).",
-  ),
-  session_terminal_candidates: bounded(
     "One row per session (keyed by it), deleted with the session's checkpoint (cascade).",
   ),
   runtime_event_checkpoints: bounded('One checkpoint per session; deleted with it.'),

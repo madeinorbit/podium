@@ -1869,22 +1869,6 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
     expect(stale).toEqual([])
   })
 
-  it('seeks both pending-proof arms without a scan or sort (POD-7263)', () => {
-    const proofs = audited.filter(
-      (entry) => entry.key === 'apps/server/src/store/messages.ts:pendingForSessionsProof',
-    )
-    expect(proofs.map((entry) => entry.shape)).toEqual(
-      FAMILY_SHAPES.get('apps/server/src/store/messages.ts:pendingForSessionsProof'),
-    )
-    for (const entry of proofs) {
-      expect(entry.findings, entry.sql).toEqual([])
-      const indexes = indexesInPlan(entry.plan)
-      expect(indexes.some((index) => index.startsWith('idx_messages_recipient_'))).toBe(true)
-      expect(indexes).toContain('idx_messages_delivered_to_time')
-      expect(indexes.filter((index) => index.startsWith('idx_messages_delivery_'))).toEqual([])
-    }
-  })
-
   it('reads the message readers through the recipient index, not a status scan (POD-5941)', () => {
     for (const name of ['deliveredUnacked', 'settleNotifiable']) {
       const plans = audited.filter(

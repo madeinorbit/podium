@@ -241,9 +241,8 @@ describe('archive parks the session process [POD-108]', () => {
       cwd: '/r',
     })
     await bindLive(reg, sessionId, '/r')
-    // No terminal proof and no phase gate: the backstop exists for exactly the
-    // sessions the proof path can never clear.
-    expect(await reg.modules.sessions.hasValidTerminalProof(sessionId)).toBe(false)
+    // No phase gate: the backstop exists for exactly the sessions the daemon's
+    // decider never parks.
 
     expect(await reg.modules.sessions.parkStaleSession({ sessionId })).toEqual({ ok: true })
     const m = await meta(reg, sessionId)

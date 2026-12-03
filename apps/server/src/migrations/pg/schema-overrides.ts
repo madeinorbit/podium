@@ -169,8 +169,6 @@ const TOO_LONG =
 export const PG_FOREIGN_KEY_RENAMES: Readonly<Record<string, PgRename>> = {
   'session_observation_rebinds.fk_session_observation_rebinds_session_id_session_observation_checkpoints_session_id_fk':
     { name: 'session_observation_rebinds_session_id_fk', reason: TOO_LONG },
-  'session_terminal_candidates.fk_session_terminal_candidates_session_id_session_observation_checkpoints_session_id_fk':
-    { name: 'session_terminal_candidates_session_id_fk', reason: TOO_LONG },
 }
 
 /**

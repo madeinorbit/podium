@@ -52,10 +52,13 @@ export {
   NewerDaemonDatabaseError,
 } from './migrate'
 export {
+  identityChanged,
   type ObservationCheckpointStore,
+  type ObserverIdentity,
+  observerIdentityOf,
   openObservationCheckpointStore,
   type ProviderRebound,
-  SESSION_OBSERVATION_CHECKPOINT,
+  SESSION_OBSERVER_IDENTITY,
   SESSION_PROVIDER_REBOUND,
   type StoredObservationLease,
 } from './observation-checkpoints'

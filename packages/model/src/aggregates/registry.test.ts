@@ -343,7 +343,6 @@ describe('the aggregates carry ownership and attribution, and not their alternat
  */
 const SESSION_AGGREGATE_KEYS = [
   'accountId',
-  'activityCount',
   'agentKind',
   'agentProfileId',
   'agentState',

@@ -11,6 +11,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asSessionId, type SessionId } from '@podium/model'
+import type { SessionObservationCheckpointV1 } from '@podium/protocol'
 import { type DaemonMessage, MACHINE_REPORT_KINDS } from '@podium/protocol/daemon'
 import { acquireStateRootLock, type InstanceGuardHandle } from '@podium/runtime/instance-guard'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -627,5 +628,125 @@ describe('what the hibernation keeps with a held row (POD-7681)', () => {
     d.held.markTyped(SHELL)
     const after = daemon(dir)
     expect(after.store.read(SHELL)).toMatchObject({ purpose: 'login', everTyped: true })
+  })
+})
+
+describe('whether a turn had ended when its process exited (POD-7757)', () => {
+  /** The daemon's checkpoint of AGENT: its turn ended at `since`, or is still working. */
+  function checkpoint(phase: 'idle' | 'working', since: string): SessionObservationCheckpointV1 {
+    const cursor = { segmentId: 'segment-1', components: { file: 1 } }
+    return {
+      schemaVersion: 1,
+      podiumSessionId: AGENT,
+      provider: 'claude-code',
+      providerSessionId: 'provider-agent',
+      bindingVersion: 2,
+      lifecycleObservationGeneration: 3,
+      providerCursor: cursor,
+      bootstrapCursor: null,
+      lastAcceptedLiveCursor: cursor,
+      turnEpoch: 1,
+      providerTurnId: null,
+      providerPromptId: null,
+      turnState:
+        phase === 'idle'
+          ? { phase, since, nativeSubagentCount: 0, idle: { kind: 'done' } }
+          : { phase, since, nativeSubagentCount: 0, workingMsTotal: 0 },
+      terminalFence:
+        phase === 'idle'
+          ? { turnEpoch: 1, providerCursor: cursor, verdict: 'done', transitionId: 't-1' }
+          : null,
+      providerAt: null,
+      acceptedAt: since,
+      lastLiveReceiptAt: null,
+      lastTransitionId: 't-1',
+    } as SessionObservationCheckpointV1
+  }
+
+  /** AGENT held and running, its daemon checkpoint `held`. */
+  function running(dir: string, held: SessionObservationCheckpointV1, linked = true): Daemon {
+    const d = daemon(dir, { linked })
+    d.held.holdSpawn(spawn(AGENT, { observationGeneration: 3 }))
+    emit(d, bindFrame(AGENT, { observerGeneration: 3 }))
+    d.checkpoints.fence({
+      sessionId: AGENT,
+      provider: 'claude-code',
+      providerSessionId: 'provider-agent',
+      bindingVersion: 2,
+      observerGeneration: 3,
+      checkpoint: held,
+    })
+    return d
+  }
+
+  const PAST = '2026-12-01T10:00:00.000Z'
+  const exitOf = (d: Daemon) => endReports(d).find((report) => report.sessionId === AGENT)?.end
+
+  it('flags an exit after the turn ended', () => {
+    const d = running(tempDir(), checkpoint('idle', PAST))
+    emit(d, { type: 'agentExit', sessionId: AGENT, code: 0 })
+    expect(exitOf(d)).toEqual({ kind: 'exited', code: 0, turnHadEnded: true })
+  })
+
+  it('flags no exit when a person typed after the turn ended', () => {
+    const d = running(tempDir(), checkpoint('idle', PAST))
+    d.held.typed(AGENT)
+    emit(d, { type: 'agentExit', sessionId: AGENT, code: 0 })
+    expect(exitOf(d)).toEqual({ kind: 'exited', code: 0 })
+  })
+
+  it('still flags an exit when the typing came before the turn ended', () => {
+    const future = new Date(Date.now() + 60_000).toISOString()
+    const d = running(tempDir(), checkpoint('idle', future))
+    d.held.typed(AGENT)
+    emit(d, { type: 'agentExit', sessionId: AGENT, code: 0 })
+    expect(exitOf(d)).toEqual({ kind: 'exited', code: 0, turnHadEnded: true })
+  })
+
+  it('flags no exit in the middle of a turn', () => {
+    const d = running(tempDir(), checkpoint('working', PAST))
+    emit(d, { type: 'agentExit', sessionId: AGENT, code: 1 })
+    expect(exitOf(d)).toEqual({ kind: 'exited', code: 1 })
+  })
+
+  it('flags no exit of a session it observes no turns for', () => {
+    const d = daemon(tempDir(), { linked: true })
+    d.held.holdSpawn(spawn(SHELL, { agentKind: 'shell' }))
+    emit(d, bindFrame(SHELL, { agentKind: 'shell', cmd: 'bash' }))
+    emit(d, { type: 'agentExit', sessionId: SHELL, code: 0 })
+    expect(endReports(d).find((report) => report.sessionId === SHELL)?.end).toEqual({
+      kind: 'exited',
+      code: 0,
+    })
+  })
+
+  it.each([
+    ['ended', checkpoint('idle', PAST), true],
+    ['mid-turn', checkpoint('working', PAST), false],
+  ] as const)('sends an exit made with the link down (%s) with its flag after the reconnect', (_name, held, flagged) => {
+    const dir = tempDir()
+    const d = running(dir, held, false)
+    emit(d, { type: 'agentExit', sessionId: AGENT, code: 0 })
+    expect(d.sent).toEqual([])
+    // The daemon restarts and the link comes up: the waiting report keeps its flag.
+    const after = daemon(dir, { linked: true })
+    after.reportSender.linkUp()
+    after.reportSender.onResume({
+      type: 'machineReportsResume',
+      epoch: 1,
+      through: 0,
+      kinds: Object.keys(MACHINE_REPORT_KINDS),
+    })
+    const batch = after.sent.find(
+      (m): m is Extract<DaemonMessage, { type: 'machineReports' }> => m.type === 'machineReports',
+    )
+    const end = batch?.items.find((item) => item.kind === SESSION_ENDED)?.body
+    expect(end).toMatchObject({
+      sessionId: AGENT,
+      end: flagged ? { kind: 'exited', code: 0, turnHadEnded: true } : { kind: 'exited', code: 0 },
+    })
+    expect((end as { end: object }).end).toEqual(
+      flagged ? { kind: 'exited', code: 0, turnHadEnded: true } : { kind: 'exited', code: 0 },
+    )
   })
 })

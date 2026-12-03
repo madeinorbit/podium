@@ -225,9 +225,10 @@ export const sessionAgentState = sqliteTable('session_agent_state', {
  * row per session of a causal provider (claude-code, codex, grok, antigravity).
  *
  * The daemon runs the acceptance check (`acceptAgentObservation`) against this row, and stores
- * an accepted observation's checkpoint here, together with its `sessionObservationCheckpoint`
- * report, before the observer handles the next hook. After a daemon restart the observer
- * continues from it, so a hook accepted before the restart is not applied again.
+ * an accepted observation's checkpoint here before the observer handles the next hook; a change
+ * of the lease's identity is reported with it (`sessionObserverIdentity`, POD-7757). The server
+ * keeps no copy of the checkpoint. After a daemon restart the observer continues from it, so a
+ * hook accepted before the restart is not applied again.
  *
  * The lease columns say which observer the checkpoint belongs to. The generation comes from the
  * server in the spawn and reattach messages; the binding version and the provider session id

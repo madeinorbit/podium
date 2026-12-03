@@ -6,7 +6,7 @@
  * (it runs on SQLite too, where only the after and batches arms mean anything).
  *
  * Each arm seeds LARGE_TX_SESSIONS sessions (default 800), each with an observation lease
- * and an 11 KiB checkpoint as in the POD-7575 bench, on a fresh store, and times every
+ * bound by an identity write (an 11 KiB checkpoint before POD-7757), on a fresh store, and times every
  * statement through the statement probe. Reported per arm: the whole seed; the time of
  * each successive 100 sessions (flat when the per-statement cost is); and per statement
  * family the mean time of its first and last fifth of executions.
@@ -29,7 +29,6 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
-import type { SessionObservationCheckpointV1 } from '@podium/protocol'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import type { SessionStore } from '../../apps/server/src/store'
 import {
@@ -75,39 +74,6 @@ const ARM_SETTINGS: Partial<Record<Arm, readonly string[]>> = {
   'auto-explain-after': AUTO_EXPLAIN,
 }
 
-function checkpointOf(id: SessionId, n: number): SessionObservationCheckpointV1 {
-  const segment = (tag: string) => `${tag}-${'0123456789abcdef'.repeat(256)}`
-  return {
-    schemaVersion: 1,
-    podiumSessionId: id,
-    provider: 'codex',
-    providerSessionId: `thread-${id}`,
-    bindingVersion: 1,
-    lifecycleObservationGeneration: 1,
-    providerCursor: { segmentId: segment('provider'), components: { file: n, line: n * 7 } },
-    bootstrapCursor: { segmentId: segment('bootstrap'), components: { file: n } },
-    lastAcceptedLiveCursor: { segmentId: `live-${n}`, components: { file: n } },
-    turnEpoch: n % 17,
-    providerTurnId: `turn-${n}`,
-    providerPromptId: null,
-    turnState: {
-      phase: n % 3 === 0 ? 'working' : 'idle',
-      since: AT,
-      workingMsTotal: 60_000 + n,
-      nativeSubagentCount: 0,
-    },
-    terminalFence: null,
-    providerAt: AT,
-    acceptedAt: AT,
-    lastLiveReceiptAt: AT,
-    lastTransitionId: `transition-${n}-31`,
-    acceptedTransitionIds: Array.from(
-      { length: 32 },
-      (_, k) => `transition-${n}-${k}-${'x'.repeat(48)}`,
-    ),
-  }
-}
-
 async function writeSession(store: SessionStore, n: number, owner: string, machineId: string) {
   const id = asSessionId(`bench-${String(n).padStart(5, '0')}`)
   await store.sessions.upsertSession(fixtureWriteScope(), {
@@ -137,8 +103,15 @@ async function writeSession(store: SessionStore, n: number, owner: string, machi
     lastResumedAt: null,
     spawnedBy: null,
   } as never)
-  await store.observationCheckpoints.advanceGeneration(id, 'codex', `thread-${id}`)
-  await store.observationCheckpoints.save(checkpointOf(id, n))
+  const lease = await store.observationCheckpoints.advanceGeneration(id, 'codex', null)
+  // The daemon's identity report binds it (POD-7757: no checkpoint is kept on the server).
+  await store.observationCheckpoints.applyIdentity({
+    sessionId: id,
+    provider: 'codex',
+    providerSessionId: `thread-${id}`,
+    bindingVersion: lease.bindingVersion,
+    observationGeneration: lease.observationGeneration,
+  })
 }
 
 /** Seed the store; returns the time of each successive 100 sessions. */

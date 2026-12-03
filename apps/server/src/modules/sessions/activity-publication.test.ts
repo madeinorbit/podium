@@ -2,7 +2,6 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asSessionId, firstAdminMemberId } from '@podium/model'
-import type { SessionObservationCheckpointV1 } from '@podium/protocol'
 import { CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { Ledger } from '@podium/sync'
@@ -284,71 +283,6 @@ describe('session activity publication', () => {
     expect(
       (await p.ledger.changesSince(cursor))?.filter((c) => c.entity === 'session'),
     ).toHaveLength(1)
-  })
-
-  it('does not let checkpoint-derived activity bypass the stored publication value', async () => {
-    const f = await fixture()
-    await seedRows(
-      f.store,
-      async () =>
-        await f.store.observationCheckpoints.advanceGeneration(
-          f.session.sessionId,
-          'codex',
-          'thread',
-        ),
-    )
-    const checkpoint: SessionObservationCheckpointV1 = {
-      schemaVersion: 1,
-      podiumSessionId: f.session.sessionId,
-      provider: 'codex',
-      providerSessionId: 'thread',
-      bindingVersion: 1,
-      lifecycleObservationGeneration: 1,
-      providerCursor: { segmentId: 'rollout', components: { file: 42 } },
-      bootstrapCursor: { segmentId: 'rollout', components: { file: 42 } },
-      lastAcceptedLiveCursor: null,
-      turnEpoch: 0,
-      providerTurnId: null,
-      providerPromptId: null,
-      turnState: { phase: 'idle', since: iso(0), workingMsTotal: 0, nativeSubagentCount: 0 },
-      terminalFence: null,
-      providerAt: iso(10_000),
-      acceptedAt: iso(10_000),
-      lastLiveReceiptAt: null,
-      lastTransitionId: 'snapshot-42',
-    }
-    now = BASE + 10_000
-    f.session.lastActiveAt = iso(10_000)
-    await f.writer.commit({
-      write: async (scope) => {
-        await f.store.observationCheckpoints.save(checkpoint)
-        await f.store.sessions.upsertSession(scope, f.session.toRow())
-      },
-    })
-    const cursor = await f.ledger.cursor()
-    checkpoint.providerAt = iso(20_000)
-    await seedRows(f.store, async () => await f.store.observationCheckpoints.save(checkpoint))
-    const records = new SessionRecords({ store: f.store, sessions: new Map() })
-    expect((await records.read([f.session.sessionId])).get(f.session.sessionId)?.lastActiveAt).toBe(
-      iso(20_000),
-    )
-    expect(await f.built()).toMatchObject({ lastActiveAt: iso(0) })
-    // Accepted checkpoints are persisted with the exact Session row by the ingress funnel.
-    f.session.applyObservationCheckpoint(checkpoint)
-    await f.save()
-    // The save rewrites the row's state column, so its commit may append the
-    // record (POD-6920: the checkpoint above was seeded outside the log; the
-    // ingress funnel saves both in one commit). It never carries the
-    // checkpoint's activity: only the publisher moves the published time.
-    const saved = await f.changes(cursor)
-    expect(saved.map((change) => (change.value as { lastActiveAt?: string }).lastActiveAt)).toEqual(
-      saved.map(() => iso(0)),
-    )
-    const flushedFrom = await f.ledger.cursor()
-    now = BASE + 60_000
-    await f.publisher.flush()
-    expect(await f.changes(flushedFrom)).toHaveLength(1)
-    expect(await f.built()).toMatchObject({ lastActiveAt: iso(20_000) })
   })
 
   it('uses the lifecycle activity tick for shell activity without another event', async () => {

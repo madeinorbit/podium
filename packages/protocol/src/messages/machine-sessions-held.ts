@@ -92,8 +92,16 @@ export type MachineSessionsHeldMessage = z.infer<typeof MachineSessionsHeldMessa
 
 /** How a held session ended. */
 export const SessionEnd = z.discriminatedUnion('kind', [
-  /** Its process exited with this code. */
-  z.object({ kind: z.literal('exited'), code: z.number().int() }),
+  /**
+   * Its process exited with this code. `turnHadEnded` (POD-7757): at the exit, the daemon's stored
+   * observer checkpoint had an end-of-turn mark that was not closing, and nothing was typed into
+   * the session after it. Absent when the daemon observes no turns for the session.
+   */
+  z.object({
+    kind: z.literal('exited'),
+    code: z.number().int(),
+    turnHadEnded: z.boolean().optional(),
+  }),
   /** Its start failed: nothing runs. */
   z.object({ kind: z.literal('start-failed'), message: z.string() }),
   /** Its recovery failed: nothing the daemon could attach to runs. */

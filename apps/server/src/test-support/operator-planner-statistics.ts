@@ -130,7 +130,6 @@ export const OPERATOR_PLANNER_STATISTICS: readonly (readonly [
     '3822 1',
   ],
   ['session_observation_rebinds', 'sqlite_autoindex_session_observation_rebinds_1', '1968 1'],
-  ['session_terminal_candidates', 'sqlite_autoindex_session_terminal_candidates_1', '1633 1'],
   ['session_user_state', 'idx_session_user_state_session', '1689 1'],
   ['session_user_state', 'sqlite_autoindex_session_user_state_1', '1689 1001 1'],
   ['sessions', 'idx_sessions_cwd', '6941 3'],

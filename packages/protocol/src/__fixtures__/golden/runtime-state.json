@@ -369,57 +369,6 @@
       "encoded": "{\"sessionId\":\"sessionId\",\"observerGeneration\":1,\"bindingVersion\":1,\"transitionId\":\"transitionId\",\"result\":\"snapshot_applied\",\"rejectionReason\":\"stale_observer_generation\",\"acceptedCursor\":{\"segmentId\":\"acceptedCursor.segmentId\",\"predecessorSegmentId\":\"acceptedCursor.predecessorSegmentId\",\"pathHint\":\"acceptedCursor.pathHint\",\"device\":\"acceptedCursor.device\",\"inode\":\"acceptedCursor.inode\",\"integrity\":\"acceptedCursor.integrity\",\"components\":{\"acceptedCursor.components.key\":1}},\"checkpoint\":{\"schemaVersion\":1,\"podiumSessionId\":\"checkpoint.podiumSessionId\",\"provider\":\"claude-code\",\"providerSessionId\":\"checkpoint.providerSessionId\",\"bindingVersion\":1,\"lifecycleObservationGeneration\":1,\"providerCursor\":{\"segmentId\":\"checkpoint.providerCursor.segmentId\",\"predecessorSegmentId\":\"checkpoint.providerCursor.predecessorSegmentId\",\"pathHint\":\"checkpoint.providerCursor.pathHint\",\"device\":\"checkpoint.providerCursor.device\",\"inode\":\"checkpoint.providerCursor.inode\",\"integrity\":\"checkpoint.providerCursor.integrity\",\"components\":{\"checkpoint.providerCursor.components.key\":1}},\"bootstrapCursor\":{\"segmentId\":\"checkpoint.bootstrapCursor.segmentId\",\"predecessorSegmentId\":\"checkpoint.bootstrapCursor.predecessorSegmentId\",\"pathHint\":\"checkpoint.bootstrapCursor.pathHint\",\"device\":\"checkpoint.bootstrapCursor.device\",\"inode\":\"checkpoint.bootstrapCursor.inode\",\"integrity\":\"checkpoint.bootstrapCursor.integrity\",\"components\":{\"checkpoint.bootstrapCursor.components.key\":1}},\"lastAcceptedLiveCursor\":{\"segmentId\":\"checkpoint.lastAcceptedLiveCursor.segmentId\",\"predecessorSegmentId\":\"checkpoint.lastAcceptedLiveCursor.predecessorSegmentId\",\"pathHint\":\"checkpoint.lastAcceptedLiveCursor.pathHint\",\"device\":\"checkpoint.lastAcceptedLiveCursor.device\",\"inode\":\"checkpoint.lastAcceptedLiveCursor.inode\",\"integrity\":\"checkpoint.lastAcceptedLiveCursor.integrity\",\"components\":{\"checkpoint.lastAcceptedLiveCursor.components.key\":1}},\"turnEpoch\":1,\"providerTurnId\":\"checkpoint.providerTurnId\",\"providerPromptId\":\"checkpoint.providerPromptId\",\"turnState\":{\"phase\":\"unknown\",\"since\":\"checkpoint.turnState.since\",\"workingMsTotal\":1,\"nativeSubagentCount\":1,\"nativeSubagents\":[{\"id\":\"checkpoint.turnState.nativeSubagents[0].id\",\"type\":\"checkpoint.turnState.nativeSubagents[0].type\"}],\"awaitingSubagents\":true,\"idle\":{\"kind\":\"done\",\"summary\":\"checkpoint.turnState.idle.summary\"},\"need\":{\"kind\":\"question\",\"summary\":\"checkpoint.turnState.need.summary\",\"ask\":{\"toolName\":\"checkpoint.turnState.need.ask.toolName\",\"detail\":\"checkpoint.turnState.need.ask.detail\",\"canAlwaysAllow\":true},\"interview\":{\"questions\":[{\"question\":\"checkpoint.turnState.need.interview.questions[0].question\",\"header\":\"checkpoint.turnState.need.interview.questions[0].header\",\"multiSelect\":true,\"options\":[{\"label\":\"checkpoint.turnState.need.interview.questions[0].options[0].label\",\"description\":\"checkpoint.turnState.need.interview.questions[0].options[0].description\",\"preview\":\"checkpoint.turnState.need.interview.questions[0].options[0].preview\"}]}]}},\"error\":{\"class\":\"checkpoint.turnState.error.class\",\"retryable\":true,\"detail\":\"checkpoint.turnState.error.detail\"},\"compactingFrom\":{\"phase\":\"working\",\"awaitingSubagents\":true,\"idle\":{\"kind\":\"done\",\"summary\":\"checkpoint.turnState.compactingFrom.idle.summary\"},\"need\":{\"kind\":\"question\",\"summary\":\"checkpoint.turnState.compactingFrom.need.summary\",\"ask\":{\"toolName\":\"checkpoint.turnState.compactingFrom.need.ask.toolName\",\"detail\":\"checkpoint.turnState.compactingFrom.need.ask.detail\",\"canAlwaysAllow\":true},\"interview\":{\"questions\":[{\"question\":\"checkpoint.turnState.compactingFrom.need.interview.questions[0].question\",\"header\":\"checkpoint.turnState.compactingFrom.need.interview.questions[0].header\",\"multiSelect\":true,\"options\":[{\"label\":\"checkpoint.turnState.compactingFrom.need.interview.questions[0].options[0].label\",\"description\":\"checkpoint.turnState.compactingFrom.need.interview.questions[0].options[0].description\",\"preview\":\"checkpoint.turnState.compactingFrom.need.interview.questions[0].options[0].preview\"}]}]}},\"error\":{\"class\":\"checkpoint.turnState.compactingFrom.error.class\",\"retryable\":true,\"detail\":\"checkpoint.turnState.compactingFrom.error.detail\"}},\"observationGap\":{\"reason\":\"transcript_disabled\"},\"stateSource\":\"hook\",\"stateConfidence\":1,\"stateObservedAt\":\"checkpoint.turnState.stateObservedAt\",\"turnStartedAt\":\"checkpoint.turnState.turnStartedAt\"},\"terminalFence\":{\"turnEpoch\":1,\"providerCursor\":{\"segmentId\":\"checkpoint.terminalFence.providerCursor.segmentId\",\"predecessorSegmentId\":\"checkpoint.terminalFence.providerCursor.predecessorSegmentId\",\"pathHint\":\"checkpoint.terminalFence.providerCursor.pathHint\",\"device\":\"checkpoint.terminalFence.providerCursor.device\",\"inode\":\"checkpoint.terminalFence.providerCursor.inode\",\"integrity\":\"checkpoint.terminalFence.providerCursor.integrity\",\"components\":{\"checkpoint.terminalFence.providerCursor.components.key\":1}},\"verdict\":\"done\",\"transitionId\":\"checkpoint.terminalFence.transitionId\",\"closing\":true},\"providerAt\":\"2026-01-02T03:04:05.000Z\",\"acceptedAt\":\"2026-01-02T03:04:05.000Z\",\"lastLiveReceiptAt\":\"2026-01-02T03:04:05.000Z\",\"lastTransitionId\":\"checkpoint.lastTransitionId\",\"acceptedTransitionIds\":[\"checkpoint.acceptedTransitionIds[0]\"]}}"
     },
     {
-      "schema": "AgentObserverLiveConfirmationMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "agentObserverLiveConfirmation",
-        "sessionId": "sessionId",
-        "provider": "claude-code",
-        "providerSessionId": null,
-        "bindingVersion": 1,
-        "observerGeneration": 1,
-        "providerCursor": {
-          "segmentId": "providerCursor.segmentId",
-          "components": {}
-        },
-        "livePollSequence": 1,
-        "confirmedAt": "2026-01-02T03:04:05.000Z"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"agentObserverLiveConfirmation\",\"sessionId\":\"sessionId\",\"provider\":\"claude-code\",\"providerSessionId\":null,\"bindingVersion\":1,\"observerGeneration\":1,\"providerCursor\":{\"segmentId\":\"providerCursor.segmentId\",\"components\":{}},\"livePollSequence\":1,\"confirmedAt\":\"2026-01-02T03:04:05.000Z\"}"
-    },
-    {
-      "schema": "AgentObserverLiveConfirmationMessage",
-      "variant": "full",
-      "wire": {
-        "type": "agentObserverLiveConfirmation",
-        "sessionId": "sessionId",
-        "provider": "claude-code",
-        "providerSessionId": "providerSessionId",
-        "bindingVersion": 1,
-        "observerGeneration": 1,
-        "providerCursor": {
-          "segmentId": "providerCursor.segmentId",
-          "predecessorSegmentId": "providerCursor.predecessorSegmentId",
-          "pathHint": "providerCursor.pathHint",
-          "device": "providerCursor.device",
-          "inode": "providerCursor.inode",
-          "integrity": "providerCursor.integrity",
-          "components": {
-            "providerCursor.components.key": 1
-          }
-        },
-        "livePollSequence": 1,
-        "confirmedAt": "2026-01-02T03:04:05.000Z"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"agentObserverLiveConfirmation\",\"sessionId\":\"sessionId\",\"provider\":\"claude-code\",\"providerSessionId\":\"providerSessionId\",\"bindingVersion\":1,\"observerGeneration\":1,\"providerCursor\":{\"segmentId\":\"providerCursor.segmentId\",\"predecessorSegmentId\":\"providerCursor.predecessorSegmentId\",\"pathHint\":\"providerCursor.pathHint\",\"device\":\"providerCursor.device\",\"inode\":\"providerCursor.inode\",\"integrity\":\"providerCursor.integrity\",\"components\":{\"providerCursor.components.key\":1}},\"livePollSequence\":1,\"confirmedAt\":\"2026-01-02T03:04:05.000Z\"}"
-    },
-    {
       "schema": "ObservationAcceptanceKind",
       "variant": "minimal",
       "wire": "snapshot_applied",

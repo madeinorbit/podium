@@ -23,6 +23,8 @@ export function dispatchInputBytes(
   metadata: InputMetadata,
   bytes: Uint8Array,
 ): void {
+  // Whether a turn had ended at an exit counts any input after it (POD-7757).
+  if (bytes.byteLength > 0) ctx.heldSessions?.typed(metadata.sessionId)
   if (metadata.inputOrigin === 'human') {
     dispatchNativeInputBytes(ctx, metadata, bytes)
     return

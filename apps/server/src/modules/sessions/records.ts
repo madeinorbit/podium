@@ -13,7 +13,6 @@ import type { SessionRow, SessionSeatRow, SessionStore } from '../../store'
 import { type SessionSeatFacts, subjectFacts } from './facts'
 import { Session } from './session'
 import {
-  applyObservationCheckpointTo,
   isRunningStatus,
   markConversationBound,
   projectSessionMeta,
@@ -29,7 +28,7 @@ import {
  * It is shrinking to the sessions that RUN (the live plane: terminal, clients,
  * controller, epoch); everything else about a session is its durable record:
  * the `sessions` row plus the satellites a restart restores it with — its
- * observation checkpoint, its offer, its draft time, its Podium conversation id
+ * observer lease's identity, its offer, its draft time, its Podium conversation id
  * and whether its runtime transcript has items.
  *
  * A record is a plain value (`SessionRecord`): identity, durable state and the
@@ -474,18 +473,18 @@ export class SessionRecords {
     if (records.length === 0) return records
     const ids = records.map((record) => record.sessionId)
     const store = this.ports.store
-    const [offers, draftTimes, checkpoints, transcripts, conversations] = await Promise.all([
+    const [offers, draftTimes, bound, transcripts, conversations] = await Promise.all([
       store.sessions.offersOf(ids),
       store.sessions.draftTimesOf(ids),
-      // Only the checkpoint fields a record reads (POD-7575), never the whole text.
-      store.observationCheckpoints.recordFactsOf(ids),
+      // Whether the observer lease names a provider session (POD-7757).
+      store.observationCheckpoints.boundOf(ids),
       store.events.runtimeTranscriptAvailableOf(ids),
       this.conversationIds(records),
     ])
     for (const record of records) {
       // The order of the boot load (`SessionRepository.loadFromStore`): the row
       // and its runtime transcript, then the install (offer, conversation id,
-      // draft time), then the checkpoint.
+      // draft time), then the observer lease.
       if (transcripts.has(record.sessionId)) {
         record.transcriptAvailable = true
         markConversationBound(record)
@@ -501,8 +500,9 @@ export class SessionRecords {
         : undefined
       const draftUpdatedAt = draftTimes.get(record.sessionId)
       if (draftUpdatedAt !== undefined) record.draftUpdatedAt = draftUpdatedAt
-      const checkpoint = checkpoints.get(record.sessionId)
-      if (checkpoint) applyObservationCheckpointTo(record, checkpoint)
+      // An observer bound to a provider session is a conversation, even if no
+      // `sessionResumeRef` ever reached us (POD-7757: the lease's identity).
+      if (bound.has(record.sessionId)) markConversationBound(record)
     }
     return records
   }

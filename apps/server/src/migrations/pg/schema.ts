@@ -2780,10 +2780,6 @@ export const sessionObservationCheckpoints = pgTable(
       .notNull()
       .default(0)
       .$type<SqliteRow<'sessionObservationCheckpoints'>['observationGeneration']>(),
-    checkpointJson:
-      jsonText('checkpoint_json').$type<
-        SqliteRow<'sessionObservationCheckpoints'>['checkpointJson']
-      >(),
     updatedAt: isoTimestamp('updated_at')
       .notNull()
       .$type<SqliteRow<'sessionObservationCheckpoints'>['updatedAt']>(),
@@ -2849,42 +2845,6 @@ export const sessionObservationRebinds = pgTable(
   ],
 )
 
-export const sessionTerminalCandidates = pgTable(
-  'session_terminal_candidates',
-  {
-    sessionId: textC('session_id')
-      .notNull()
-      .$type<SqliteRow<'sessionTerminalCandidates'>['sessionId']>(),
-    proofJson: jsonText('proof_json')
-      .notNull()
-      .$type<SqliteRow<'sessionTerminalCandidates'>['proofJson']>(),
-    confirmedAt:
-      isoTimestamp('confirmed_at').$type<SqliteRow<'sessionTerminalCandidates'>['confirmedAt']>(),
-    consumedAt:
-      isoTimestamp('consumed_at').$type<SqliteRow<'sessionTerminalCandidates'>['consumedAt']>(),
-    updatedAt: isoTimestamp('updated_at')
-      .notNull()
-      .$type<SqliteRow<'sessionTerminalCandidates'>['updatedAt']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'sessionTerminalCandidates'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({
-      name: 'session_terminal_candidates_pk',
-      columns: [table.workspaceId, table.sessionId],
-    }),
-    foreignKey({
-      name: 'session_terminal_candidates_session_id_fk',
-      columns: [table.workspaceId, table.sessionId],
-      foreignColumns: [
-        sessionObservationCheckpoints.workspaceId,
-        sessionObservationCheckpoints.sessionId,
-      ],
-    }).onDelete('cascade'),
-  ],
-)
-
 export const sessionUserState = pgTable(
   'session_user_state',
   {
@@ -2936,6 +2896,10 @@ export const sessions = pgTable(
     >(),
     agentColor: textC('agent_color').$type<SqliteRow<'sessions'>['agentColor']>(),
     agentStateJson: jsonText('agent_state_json').$type<SqliteRow<'sessions'>['agentStateJson']>(),
+    agentStateLive: boolean('agent_state_live')
+      .notNull()
+      .default(false)
+      .$type<SqliteRow<'sessions'>['agentStateLive']>(),
     observedModel: textC('observed_model').$type<SqliteRow<'sessions'>['observedModel']>(),
     observedEffort: textC('observed_effort').$type<SqliteRow<'sessions'>['observedEffort']>(),
     observedMode: textC('observed_mode').$type<SqliteRow<'sessions'>['observedMode']>(),
@@ -3009,10 +2973,6 @@ export const sessions = pgTable(
       .notNull()
       .default(0)
       .$type<SqliteRow<'sessions'>['outputCount']>(),
-    activityCount: int8('activity_count')
-      .notNull()
-      .default(0)
-      .$type<SqliteRow<'sessions'>['activityCount']>(),
     delegation: jsonValue('delegation').$type<SqliteRow<'sessions'>['delegation']>(),
     createdByActorKind:
       textC('created_by_actor_kind').$type<SqliteRow<'sessions'>['createdByActorKind']>(),

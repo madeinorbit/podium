@@ -355,31 +355,19 @@ async function seed(): Promise<void> {
     }
   })()
 
+  // The lease keeps only its identity (POD-7757): an unbound lease names no provider session.
   const insObs = db.prepare(
     `INSERT INTO session_observation_checkpoints (session_id, schema_version, provider, provider_session_id,
-       binding_version, observation_generation, checkpoint_json, updated_at) VALUES (?, 1, ?, ?, ?, ?, ?, ?)`,
+       binding_version, observation_generation, updated_at) VALUES (?, 1, ?, ?, ?, ?, ?)`,
   )
   db.transaction(() => {
     for (const s of sample(REAL_ROWS.session_observation_checkpoints, 0.3)) {
-      const x = r()
-      const body = { transcript: { tail: pad(r, 5100) }, cursor: Math.floor(r() * 1e6) }
-      const json =
-        x < 0.02
-          ? null
-          : x < 0.03
-            ? '{"turnState": {"phase": "errored"'
-            : x < 0.05
-              ? JSON.stringify({ ...body, turnState: 'needs_user' })
-              : x < 0.2
-                ? JSON.stringify(body)
-                : JSON.stringify({ ...body, turnState: turnState(r, 40) })
       insObs.run(
         s.id,
         CLAUDE_CODE_HARNESS_KIND,
-        `prov-${pad(r, 12)}`,
+        r() < 0.02 ? null : `prov-${pad(r, 12)}`,
         1,
         Math.floor(r() * 9),
-        json,
         iso(T0 + r() * (T1 - T0)),
       )
     }

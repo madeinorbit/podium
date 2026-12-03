@@ -45,9 +45,8 @@ export const HOST_EDGE_FRAMES = [
   'agentColor',
   'agentModel',
   'agentMode',
-  'agentObserverLiveConfirmation',
   // The machine reports (POD-7725), which carry the agent state the daemon owns and its
-  // observer checkpoint (POD-7682).
+  // observer identity (POD-7682, POD-7757).
   'machineReports',
   // Resume-ref receipts — explicitly "separate from the agent
   // command relay" in that spec's own words.

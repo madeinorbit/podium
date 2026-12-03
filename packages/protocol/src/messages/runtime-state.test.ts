@@ -8,7 +8,7 @@ import {
 } from './runtime-state.js'
 import {
   SessionAgentStateReport,
-  SessionObservationCheckpointReport,
+  SessionObserverIdentityReport,
   SessionProviderReboundReport,
 } from './session-agent-state.js'
 
@@ -88,22 +88,20 @@ describe('causal observation wire compatibility', () => {
     ).not.toHaveProperty('observationCheckpoint')
   })
 
-  it('round-trips the daemon-owned state, checkpoint and rebound reports (POD-7682)', () => {
+  it('round-trips the daemon-owned state, observer identity and rebound reports (POD-7682, POD-7757)', () => {
     const state = {
       sessionId: asSessionId('podium-1'),
       state: { phase: 'working', since: '2026-05-01T00:00:00.000Z', nativeSubagentCount: 0 },
     }
     expect(SessionAgentStateReport.parse(state)).toEqual(state)
-    const stored = {
+    const identity = {
       sessionId: asSessionId('podium-1'),
       provider: 'codex',
       providerSessionId: 'thread-1',
       bindingVersion: 1,
       observerGeneration: 7,
-      checkpoint: SessionObservationCheckpointV1.parse(checkpoint),
-      outcome: 'live_transition_accepted',
     }
-    expect(SessionObservationCheckpointReport.parse(stored)).toEqual(stored)
+    expect(SessionObserverIdentityReport.parse(identity)).toEqual(identity)
     const rebound = {
       sessionId: asSessionId('podium-1'),
       provider: 'codex',
@@ -115,11 +113,7 @@ describe('causal observation wire compatibility', () => {
     }
     expect(SessionProviderReboundReport.parse(rebound)).toEqual(rebound)
     // They travel as machine reports (POD-7725), not as message types of their own.
-    for (const type of [
-      'sessionAgentState',
-      'sessionObservationCheckpoint',
-      'sessionProviderRebound',
-    ])
+    for (const type of ['sessionAgentState', 'sessionObserverIdentity', 'sessionProviderRebound'])
       expect(() => parseDaemonMessage(JSON.stringify({ type, ...state }))).toThrow()
   })
 

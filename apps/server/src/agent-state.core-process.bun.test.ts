@@ -1,8 +1,9 @@
 /**
- * The daemon's agent state and checkpoint reports across Core processes (POD-7682): the server
- * keeps nothing about them in memory, so after the process holding the daemon's socket dies and
- * the daemon reconnects to another one (on SQLite too: a second writer of the file, POD-7704),
- * the state value and the checkpoint copy are applied once there, from the database. Since
+ * The daemon's agent state and observer identity reports across Core processes (POD-7682,
+ * POD-7757): the server keeps nothing about them in memory, so after the process holding the
+ * daemon's socket dies and the daemon reconnects to another one (on SQLite too: a second writer
+ * of the file, POD-7704), the state value and the identity are applied once there, from the
+ * database. Since
  * POD-7725 they are machine reports: the server's "saved through" is a row, so the process the
  * daemon reaches resumes the daemon's numbers, and a repeated number is only saved again. The
  * daemon is played by the test on a raw socket.
@@ -10,7 +11,6 @@
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { type AgentRuntimeState, asSessionId } from '@podium/model'
-import type { SessionObservationCheckpointV1 } from '@podium/protocol'
 import {
   CAP_MACHINE_REPORTS_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
@@ -72,7 +72,9 @@ interface StoredSession {
   status?: string
   agentState: AgentRuntimeState | null
   workingMsTotal: number | null
-  lease: { observationGeneration: number; checkpoint: SessionObservationCheckpointV1 | null } | null
+  lease: { observationGeneration: number; providerSessionId: string | null } | null
+  conversationBound: boolean
+  neverBound: boolean
 }
 
 const working: AgentRuntimeState = {
@@ -83,34 +85,22 @@ const working: AgentRuntimeState = {
   turnStartedAt: '2026-12-01T10:00:00.000Z',
 }
 
-function checkpointFor(sessionId: string, generation: number): SessionObservationCheckpointV1 {
-  const cursor = { segmentId: 'rollout-1', components: { file: 12 } }
-  return {
-    schemaVersion: 1,
-    podiumSessionId: sessionId,
+/** The daemon's observer identity report (POD-7757). */
+const identityFor = (sessionId: string, generation: number, providerSessionId = 'thread-1') => ({
+  kind: 'sessionObserverIdentity',
+  body: {
+    sessionId,
     provider: 'codex',
-    providerSessionId: 'thread-1',
+    providerSessionId,
     bindingVersion: 1,
-    lifecycleObservationGeneration: generation,
-    providerCursor: cursor,
-    bootstrapCursor: cursor,
-    lastAcceptedLiveCursor: null,
-    turnEpoch: 1,
-    providerTurnId: null,
-    providerPromptId: null,
-    turnState: working,
-    terminalFence: null,
-    providerAt: null,
-    acceptedAt: '2026-12-01T10:00:05.000Z',
-    lastLiveReceiptAt: null,
-    lastTransitionId: 'snapshot-1',
-  }
-}
+    observerGeneration: generation,
+  },
+})
 
 test.each([
   'sqlite',
   'pg',
-] as const)('%s: the state value and the checkpoint copy are applied once by whichever process holds the daemon', async (engine) => {
+] as const)('%s: the state value and the observer identity are applied once by whichever process holds the daemon', async (engine) => {
   const cluster = await startCoreTestCluster(engine)
   try {
     const holder = cluster.size - 1
@@ -215,44 +205,35 @@ test.each([
     expect((await reports.send([stateReport])).refused).toEqual([])
     expect((await read(next)).agentState).toEqual(working)
 
-    // The checkpoint copy: stored on the lease for the current generation; an older one is saved
-    // and changes nothing.
-    const checkpoint = checkpointFor(sessionId, current)
-    await reports.send([
-      {
-        kind: 'sessionObservationCheckpoint',
-        body: {
-          sessionId,
-          provider: 'codex',
-          providerSessionId: 'thread-1',
-          bindingVersion: 1,
-          observerGeneration: current,
-          checkpoint,
-          outcome: 'snapshot_applied',
-        },
-      },
-    ])
-    expect((await read(next)).lease?.checkpoint).toEqual(checkpoint)
+    // The observer identity: before it the conversation is not bound; it binds the lease of the
+    // current generation. An older generation's is saved and changes nothing.
+    expect(await read(next)).toMatchObject({
+      lease: { providerSessionId: null },
+      conversationBound: false,
+    })
     if (current > 1) {
-      await reports.send([
-        {
-          kind: 'sessionObservationCheckpoint',
-          body: {
-            sessionId,
-            provider: 'codex',
-            providerSessionId: 'thread-1',
-            bindingVersion: 1,
-            observerGeneration: current - 1,
-            checkpoint: { ...checkpointFor(sessionId, current - 1), lastTransitionId: 'older' },
-            outcome: 'live_transition_accepted',
-          },
-        },
-      ])
-      expect((await read(next)).lease?.checkpoint).toEqual(checkpoint)
+      expect((await reports.send([identityFor(sessionId, current - 1, 'older')])).refused).toEqual(
+        [],
+      )
+      expect(await read(next)).toMatchObject({
+        lease: { providerSessionId: null },
+        conversationBound: false,
+      })
     }
+    expect((await reports.send([identityFor(sessionId, current)])).refused).toEqual([])
+    expect(await read(next)).toMatchObject({
+      lease: { observationGeneration: current, providerSessionId: 'thread-1' },
+      conversationBound: true,
+      neverBound: false,
+    })
     // Every process reads the same rows: nothing about either report lives in one process.
     await cluster.start(holder)
-    expect(await read(holder)).toMatchObject({ agentState: working, lease: { checkpoint } })
+    expect(await read(holder)).toMatchObject({
+      agentState: working,
+      lease: { providerSessionId: 'thread-1' },
+      conversationBound: true,
+      neverBound: false,
+    })
     socket.terminate()
   } finally {
     await cluster.close()
@@ -265,7 +246,7 @@ test.each([
 ] as const)('%s: reports that reach a process before its held list is applied are stored from the row', async (engine) => {
   // A real daemon sends its waiting reports right after the report handshake, before the server
   // has applied the held list. The process it reached has never loaded the session: the state
-  // value and the checkpoint copy are applied from the session's row there, not saved unapplied.
+  // value and the identity are applied from the session's row there, not saved unapplied.
   const cluster = await startCoreTestCluster(engine)
   try {
     const holder = cluster.size - 1
@@ -327,27 +308,16 @@ test.each([
     // The held list is asked for and left unanswered: the reports go first.
     await link.waitFor(isHeldRequest)
     await reports.attach(link)
-    const checkpoint = checkpointFor(sessionId, generation)
     const saved = await reports.send([
       { kind: 'sessionAgentState', body: { sessionId, state: working } },
-      {
-        kind: 'sessionObservationCheckpoint',
-        body: {
-          sessionId,
-          provider: 'codex',
-          providerSessionId: 'thread-1',
-          bindingVersion: 1,
-          observerGeneration: generation,
-          checkpoint,
-          outcome: 'snapshot_applied',
-        },
-      },
+      identityFor(sessionId, generation),
     ])
     expect(saved.refused).toEqual([])
     expect(await read(next)).toMatchObject({
       agentState: working,
       workingMsTotal: 61_000,
-      lease: { checkpoint },
+      lease: { providerSessionId: 'thread-1' },
+      conversationBound: true,
     })
     socket.terminate()
   } finally {

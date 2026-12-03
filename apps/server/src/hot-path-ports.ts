@@ -14,7 +14,6 @@ export type {
   MessageRow,
   ObservationLeaseRecord,
   SessionRow,
-  TerminalCandidateFacts,
 } from './store/types'
 
 export interface DaemonObservationStore {

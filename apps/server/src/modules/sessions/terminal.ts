@@ -230,7 +230,6 @@ export interface SessionTerminalInit {
   sendInput?: Send<DaemonPtyInputBatch>
   inputCount?: number
   outputCount?: number
-  activityCount?: number
   lastOutputAt?: string | null
   lastInputAt?: string | null
   lastResumedAt?: string | null
@@ -299,7 +298,6 @@ export class SessionTerminal {
   private resumedAtMs_ = 0
   private inputCount_ = 0
   private outputCount_ = 0
-  private activityCount_ = 0
   private activityDirty_ = false
   private activityDirtyListener: (() => void) | undefined
   /** Told when a LIVE reading moved: the controller, the size, busy, the gated
@@ -375,7 +373,6 @@ export class SessionTerminal {
     this.resumedAtMs_ = this.seedMs(init.lastResumedAt)
     this.inputCount_ = init.inputCount ?? 0
     this.outputCount_ = init.outputCount ?? 0
-    this.activityCount_ = init.activityCount ?? 0
   }
 
   get clientCount(): number {
@@ -410,10 +407,6 @@ export class SessionTerminal {
 
   get outputCount(): number {
     return this.outputCount_
-  }
-
-  get activityCount(): number {
-    return this.activityCount_
   }
 
   get activityDirty(): boolean {
@@ -452,7 +445,6 @@ export class SessionTerminal {
 
   recordResumeActivity(): void {
     this.resumedAtMs_ = Date.now()
-    this.activityCount_ += 1
     this.markActivityDirty()
   }
 
@@ -720,14 +712,8 @@ export class SessionTerminal {
     this.inputAtMs_ = at
     if (origin === 'human' || origin === 'controller') this.userInputAtMs_ = at
     this.inputCount_ += 1
-    this.activityCount_ += 1
     this.markActivityDirty()
     this.liveChanged()
-  }
-
-  recordObservationActivity(): void {
-    this.activityCount_ += 1
-    this.markActivityDirty()
   }
 
   /**

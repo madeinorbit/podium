@@ -606,6 +606,23 @@ describe('record sources (POD-6920)', () => {
             .replace(`"sync_capture__session__${source}__`, `"sync_capture__session__${moved}__`)
             .replace(`VALUES ('session', ${source}, `, `VALUES ('session', ${moved}, `)
         })
+    /**
+     * WHAT THE OBSERVER LEASE TOOK OUT (POD-7757). The server keeps no checkpoint: the session
+     * record reads of its lease only whether it names a provider session, and only a bound
+     * lease is on the record. The frozen text read the same fact from the checkpoint's copy.
+     */
+    const LEASE_FROM_CHECKPOINT: readonly (readonly [string, string])[] = [
+      [
+        " OR (CASE WHEN json_valid(OLD.checkpoint_json) THEN json_extract(OLD.checkpoint_json, '$.providerSessionId') IS NOT NULL END) IS NOT (CASE WHEN json_valid(NEW.checkpoint_json) THEN json_extract(NEW.checkpoint_json, '$.providerSessionId') IS NOT NULL END)",
+        ' OR (OLD.provider_session_id IS NOT NULL) IS NOT (NEW.provider_session_id IS NOT NULL)',
+      ],
+      ['OLD.checkpoint_json IS NOT NULL', 'OLD.provider_session_id IS NOT NULL'],
+      ['NEW.checkpoint_json IS NOT NULL', 'NEW.provider_session_id IS NOT NULL'],
+    ]
+    const leaseFromCheckpoint = (text: string): string =>
+      text.includes(' ON "session_observation_checkpoints" ')
+        ? LEASE_FROM_CHECKPOINT.reduce((out, [from, to]) => out.replaceAll(from, to), text)
+        : text
     const bytes = (rows: readonly unknown[]) => JSON.stringify(rows)
     const byId = (streamed: string): string =>
       JSON.stringify(
@@ -742,8 +759,9 @@ describe('record sources (POD-6920)', () => {
     // capture keys lead with `workspace_id`, a move of a row's workspace is a
     // change, every lookup a filter makes matches the row's workspace, and the
     // settings blob is captured on `workspace_meta`. With exactly those taken out,
-    // and the agent state's checkpoint sources (POD-7682), every trigger is the
-    // frozen text; and every trigger keys its row's workspace.
+    // the agent state's checkpoint sources (POD-7682) and the lease read in place of
+    // the checkpoint's (POD-7757), every trigger is the frozen text; and every
+    // trigger keys its row's workspace.
     it('keeps every generated capture trigger textually equal to before, with the workspace added', () => {
       const triggers = captureTriggerStatements()
       expect(
@@ -767,7 +785,7 @@ describe('record sources (POD-6920)', () => {
       ).toEqual(
         withoutCheckpointTurnState(
           frozen.triggers.map((text) => text.replace(DRAFT_SYNC_ENGINE_WATCHED, '')),
-        ),
+        ).map(leaseFromCheckpoint),
       )
       // `meta` is an install table: its fleet keys capture no workspace.
       for (const trigger of triggers.filter((text) => !text.includes(' ON "meta" '))) {

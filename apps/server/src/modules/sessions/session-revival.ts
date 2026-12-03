@@ -714,9 +714,6 @@ export class SessionRevival {
             observationGeneration: observationLease.observationGeneration,
             observationBindingVersion: observationLease.bindingVersion,
             observationProviderSessionId: observationLease.providerSessionId,
-            ...(observationLease.checkpoint
-              ? { observationCheckpoint: observationLease.checkpoint }
-              : {}),
           }
         : {}),
       // The working time total the daemon reported last (POD-7682): a daemon that holds no

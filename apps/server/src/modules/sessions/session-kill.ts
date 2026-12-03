@@ -220,12 +220,7 @@ export class SessionKill {
       // killSession is never the hibernate path (hibernateSession only flips
       // status).
       if (retirementConfirmed)
-        await this.emitSessionExited(
-          input.sessionId,
-          session?.exitCode ?? -1,
-          session?.spawnedBy,
-          session,
-        )
+        await this.emitSessionExited(input.sessionId, session?.exitCode ?? -1, session?.spawnedBy)
     }, 'session-kill-broadcast')
   }
 
@@ -261,7 +256,7 @@ export class SessionKill {
     })
     afterCommit(async () => {
       this.ports.broadcastSessions()
-      await this.emitSessionExited(sessionId, session.exitCode ?? -1, session.spawnedBy, session)
+      await this.emitSessionExited(sessionId, session.exitCode ?? -1, session.spawnedBy)
     }, 'session-retired-by-machine')
   }
 
@@ -270,29 +265,19 @@ export class SessionKill {
    * `session.exited` row for the steward's session-parent wake (POD-904).
    * Hibernate does not land here. Best-effort log write — a store throw must
    * not undo the exit side-effects already applied.
+   *
+   * `turnHadEnded` is the daemon's flag on its end report (POD-7757): the turn
+   * had ended and nothing was typed after it, so the steward does not tell the
+   * parent its child exited (`terminalFenceReported`). An exit that does not
+   * come from an end report (a failed start or recovery, a kill) has none.
    */
   async emitSessionExited(
     sessionId: SessionId,
     code: number,
     spawnedBy?: string | null,
-    sourceSession: Session | undefined = this.ports.sessions.get(sessionId),
+    turnHadEnded?: boolean,
   ): Promise<void> {
-    const session = sourceSession
-    const lease = await this.ports.store.observationCheckpoints.get(sessionId)
-    const fence = lease?.checkpoint?.terminalFence
-    const candidate = await this.ports.store.observationCheckpoints.getTerminalCandidate(sessionId)
-    // A fence suppresses the fixed steward exit fallback only while it still
-    // describes the latest causal input. Historical/mixed-version fences without
-    // their matching durable candidate, or a prompt sent after the fence, must let
-    // the crash surface as a real exit.
-    const terminalFenceReported = Boolean(
-      session &&
-        fence &&
-        !fence.closing &&
-        candidate &&
-        candidate.facts.terminalTransitionId === fence.transitionId &&
-        candidate.facts.inputCount === session.terminal.inputCount,
-    )
+    const terminalFenceReported = turnHadEnded === true
     this.ports.bus.emit('session.exited', { sessionId, code })
     try {
       await this.ports.store.events.appendEvent({

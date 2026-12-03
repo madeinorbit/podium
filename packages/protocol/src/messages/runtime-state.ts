@@ -166,27 +166,6 @@ export const ObservationAcceptanceKind = z.enum([
 ])
 export type ObservationAcceptanceKind = z.infer<typeof ObservationAcceptanceKind>
 
-/** Provider-neutral proof of a later unchanged live observer poll. */
-export const AgentObserverLiveConfirmationMessage = z.object({
-  type: z.literal('agentObserverLiveConfirmation'),
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  provider: ObservationProvider,
-  /** UNBRANDED BY DECISION: the PROVIDER's own session id, not Podium's. It sits
-   *  beside the branded `sessionId` above precisely because they are different
-   *  id spaces — a resume that rolls into a new provider session changes this and
-   *  keeps that. `ids/brands.ts` records that a harness-native id has no brand and
-   *  should not get one: it is evidence, not identity. */
-  providerSessionId: z.string().min(1).nullable(),
-  bindingVersion: z.number().int().positive(),
-  observerGeneration: z.number().int().positive(),
-  providerCursor: ProviderCursor,
-  livePollSequence: z.number().int().positive(),
-  confirmedAt: z.string().datetime(),
-})
-export type AgentObserverLiveConfirmationMessage = z.infer<
-  typeof AgentObserverLiveConfirmationMessage
->
-
 /**
  * THE DAEMON'S ANSWER TO ONE OF ITS OWN OBSERVATIONS (POD-7682). Not a message: the daemon runs
  * the acceptance check (`acceptAgentObservation`) where the observation is produced, against the

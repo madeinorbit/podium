@@ -12,11 +12,7 @@ import type { AutoContinueController } from '../../auto-continue'
 import type { BrowserOpenGateway } from '../../gateway/browser-open'
 import type { SessionsDaemonFrame } from '../../gateway/daemon-frame-routing'
 import { harnessObservationProvider } from '../../harness-manifest'
-import type {
-  DaemonObservationStore,
-  ObservationLeaseRecord,
-  TerminalCandidateFacts,
-} from '../../hot-path-ports'
+import type { DaemonObservationStore } from '../../hot-path-ports'
 import type { EventBus } from '../bus'
 import type { MemoryService } from '../memory/service'
 import type { SessionDaemonProjection } from './daemon-projection'
@@ -24,6 +20,7 @@ import type { SessionInbox } from './inbox'
 import type { SessionRecordReads } from './records'
 import type { Session, SessionDurableState } from './session'
 import type { SessionWriter } from './session-lifecycle-types'
+import { markConversationBound } from './session-record'
 import type { SessionStateService } from './session-state/service'
 
 const log = createLogger('server:sessions')
@@ -89,15 +86,18 @@ export interface SessionDaemonLifecyclePorts {
   onSessionAttention(sessionId: SessionId): void
   /** The turn ended: the owning issue's git state may have changed [POD-98]. */
   onSessionTurnEnd(sessionId: SessionId): void
-  emitSessionExited(sessionId: SessionId, code: number, spawnedBy?: string): Promise<void>
+  /**
+   * A real process death (`session.exited`). `turnHadEnded` is the daemon's end report's flag
+   * (POD-7757): the agent's turn had ended and nothing was typed after it.
+   */
+  emitSessionExited(
+    sessionId: SessionId,
+    code: number,
+    spawnedBy?: string,
+    turnHadEnded?: boolean,
+  ): Promise<void>
   toMachine(machineId: MachineId, message: ControlMessage): void
   now(): number
-  terminalCandidateFacts(
-    session: Session,
-    lease: ObservationLeaseRecord,
-    checkpoint: NonNullable<ObservationLeaseRecord['checkpoint']>,
-    draft?: SessionDurableState,
-  ): Promise<TerminalCandidateFacts | null>
   broadcastToClients(message: LiveServerMessage): void
   clearOffer(sessionId: SessionId): Promise<void>
   /**
@@ -222,17 +222,11 @@ export class SessionDaemonLifecycle {
     sessionId: SessionId,
     code: number,
     spawnedBy?: string,
-  ): Promise<void> => this.ports.emitSessionExited(sessionId, code, spawnedBy)
+    turnHadEnded?: boolean,
+  ): Promise<void> => this.ports.emitSessionExited(sessionId, code, spawnedBy, turnHadEnded)
   private readonly toMachine = (machineId: MachineId, message: ControlMessage): void =>
     this.ports.toMachine(machineId, message)
   private readonly now = (): number => this.ports.now()
-  private readonly terminalCandidateFacts = (
-    session: Session,
-    lease: ObservationLeaseRecord,
-    checkpoint: NonNullable<ObservationLeaseRecord['checkpoint']>,
-    draft?: SessionDurableState,
-  ): Promise<TerminalCandidateFacts | null> =>
-    this.ports.terminalCandidateFacts(session, lease, checkpoint, draft)
   private readonly broadcastToClients = (message: LiveServerMessage): void =>
     this.ports.broadcastToClients(message)
   private readonly clearOffer = (sessionId: SessionId): Promise<void> =>
@@ -250,9 +244,13 @@ export class SessionDaemonLifecycle {
     await after?.()
   }
 
-  /** {@link handleAgentExit}'s writes; the returned step is what follows their commit. */
+  /**
+   * {@link handleAgentExit}'s writes; the returned step is what follows their commit.
+   * `turnHadEnded`: the end report's flag (POD-7757); a bare `agentExit` frame has none.
+   */
   private async writeAgentExit(
     msg: Extract<SessionsDaemonFrame, { type: 'agentExit' }>,
+    turnHadEnded?: boolean,
   ): Promise<ReportAfterCommit | undefined> {
     const before = this.sessions.get(msg.sessionId)
     const lease = await this.store.observationCheckpoints.get(msg.sessionId)
@@ -286,12 +284,13 @@ export class SessionDaemonLifecycle {
     // still happen where the durable write happens, which is the point at which
     // the death is a fact.
     if (s) await this.write(s, (draft) => s.onExit(msg.code, draft))
-    return async () => await this.afterAgentExit(msg, s)
+    return async () => await this.afterAgentExit(msg, s, turnHadEnded)
   }
 
   private async afterAgentExit(
     msg: Extract<SessionsDaemonFrame, { type: 'agentExit' }>,
     s: Session | undefined,
+    turnHadEnded: boolean | undefined,
   ): Promise<void> {
     this.broadcastSessions()
     // The assistant digest remains a legacy consumer in this vertical slice.
@@ -310,7 +309,7 @@ export class SessionDaemonLifecycle {
       if (msg.observerGeneration === undefined) {
         this.unfencedExitsAwaitingBind.add(msg.sessionId)
       }
-      await this.emitSessionExited(msg.sessionId, msg.code, s.spawnedBy)
+      await this.emitSessionExited(msg.sessionId, msg.code, s.spawnedBy, turnHadEnded)
       // A send can be durably admitted in the narrow interval between the
       // child dying and this exit reaching the server. It was accepted while
       // the row still said `live`, so queueText did not request resurrection.
@@ -544,14 +543,17 @@ export class SessionDaemonLifecycle {
             { sessionId, observationGeneration: report.observerGeneration },
           ])
         }
-        return await this.writeAgentExit({
-          type: 'agentExit',
-          sessionId,
-          code: report.end.code,
-          ...(report.observerGeneration !== undefined
-            ? { observerGeneration: report.observerGeneration }
-            : {}),
-        })
+        return await this.writeAgentExit(
+          {
+            type: 'agentExit',
+            sessionId,
+            code: report.end.code,
+            ...(report.observerGeneration !== undefined
+              ? { observerGeneration: report.observerGeneration }
+              : {}),
+          },
+          report.end.turnHadEnded,
+        )
       case 'start-failed':
         return await this.writeSpawnFailed(sessionId, report.end.message)
       case 'recovery-failed':
@@ -665,7 +667,7 @@ export class SessionDaemonLifecycle {
     let stored = false
     await this.write(session, (draft) => {
       if (draft.status !== 'starting' && draft.status !== 'live') return
-      session.storeAgentState(next, draft)
+      session.storeAgentState(next, draft, report.replayed === true)
       stored = true
     })
     if (!stored) {
@@ -740,114 +742,33 @@ export class SessionDaemonLifecycle {
   }
 
   /**
-   * THE SERVER'S COPY OF THE OBSERVER CHECKPOINT (POD-7682). KEPT ONLY UNTIL POD-7681
-   * (Daemon-decided hibernation) removes the server's terminal proof: hibernation and the reaper
-   * read the terminal candidate recorded here, and nothing else reads this copy.
-   *
-   * The daemon runs the acceptance check and owns the checkpoint; this stores it on the lease row
-   * as told, with no check of its own, when the report belongs to the lease's current observer
-   * (provider, binding, generation). A report of another observer (an older generation) is
-   * confirmed and dropped. In the same transaction the terminal candidate is recorded, cancelled
-   * or renewed by the rules the observation handler applied before.
-   *
-   * When this copy cannot follow the daemon (the server's database was restored, a reattach
-   * fenced a generation the daemon has not reported under yet) the lease's checkpoint is simply
-   * older or absent, and `terminalCandidateFacts` finds no proof in it: the result is "nothing
-   * to hibernate", never a proof the daemon's own checkpoint does not support.
+   * THE OBSERVER IDENTITY THE DAEMON HOLDS (POD-7757): its `sessionObserverIdentity` report, set
+   * when its lease's provider, provider session id, binding version or generation changes. The
+   * server keeps no copy of the daemon's checkpoint; of the report it takes the provider session
+   * id, written onto the lease row only when that row still has the report's provider, binding
+   * version and generation and no provider session id of its own. A report of an older lease, or
+   * of one the server has not fenced yet, changes nothing. No status is required: the write is
+   * the lease row's alone, so a session parked meanwhile still learns its conversation.
    */
-  async reportObservationCheckpoint(
-    machineId: MachineId,
-    msg: MachineReportBody<'sessionObservationCheckpoint'>,
+  async reportObserverIdentity(
+    _machineId: MachineId,
+    msg: MachineReportBody<'sessionObserverIdentity'>,
   ): Promise<undefined> {
-    const session = this.sessions.get(msg.sessionId as SessionId)
-    if (
-      !session ||
-      session.machineId !== machineId ||
-      !['starting', 'live'].includes(session.status)
-    ) {
-      log.info('observation checkpoint report dropped', {
-        sessionId: msg.sessionId,
-        machineId,
-        reason: !session
-          ? 'unknown-session'
-          : session.machineId !== machineId
-            ? 'other-machine'
-            : 'not-running',
-      })
-      return undefined
-    }
-    const lease = await this.store.observationCheckpoints.get(msg.sessionId)
-    const checkpoint = msg.checkpoint
-    if (
-      !lease ||
-      lease.provider !== msg.provider ||
-      lease.observationGeneration !== msg.observerGeneration ||
-      lease.bindingVersion !== msg.bindingVersion ||
-      checkpoint.podiumSessionId !== msg.sessionId ||
-      (lease.providerSessionId !== null &&
-        checkpoint.providerSessionId !== null &&
-        lease.providerSessionId !== checkpoint.providerSessionId)
-    ) {
-      log.info('observation checkpoint report of another observer dropped', {
-        sessionId: msg.sessionId,
-        reportGeneration: msg.observerGeneration,
-        reportBindingVersion: msg.bindingVersion,
-        ...(lease
-          ? {
-              leaseGeneration: lease.observationGeneration,
-              leaseBindingVersion: lease.bindingVersion,
-            }
-          : {}),
-      })
-      return undefined
-    }
-    if (msg.outcome === 'checkpoint_replayed') {
-      // A replacement observer replayed the stored checkpoint exactly: the terminal fence
-      // survived the reattach. Renew only the generation and repaint counters of an unconsumed
-      // candidate; the repository refuses any changed work, input, binding or cursor fact.
-      const stored = lease.checkpoint
-      if (stored && JSON.stringify(stored) === JSON.stringify(checkpoint)) {
-        const facts = await this.terminalCandidateFacts(session, lease, stored)
-        if (facts) {
-          await this.store.observationCheckpoints.renewTerminalCandidate(
-            facts,
-            new Date(this.now()).toISOString(),
-          )
-        }
-      }
-      return undefined
-    }
-    // THE CHECKPOINT LANDS ON THE DRAFT [POD-3330], and the candidate facts below are derived
-    // from that same draft, as the hibernate path re-derives and compares them byte for byte.
-    // The checkpoint's provider time advances the recency of a session no runtime driver
-    // reports on, as the observation did before; the facts below read that recency.
-    const draft = this.draft(session)
-    session.applyObservationCheckpoint(checkpoint, !session.hasBoundDriver, draft)
-    const acceptedLive =
-      msg.outcome === 'live_transition_accepted' || msg.outcome === 'live_refresh_accepted'
-    if (acceptedLive) session.terminal.recordObservationActivity()
-    const acceptedLease: ObservationLeaseRecord = {
-      ...lease,
-      providerSessionId: lease.providerSessionId ?? checkpoint.providerSessionId,
-      checkpoint,
-      updatedAt: checkpoint.acceptedAt,
-    }
-    const candidateFacts = acceptedLive
-      ? await this.terminalCandidateFacts(session, acceptedLease, checkpoint, draft)
-      : null
-    await this.persistDraft(session, draft, async () => {
-      await this.store.observationCheckpoints.save(checkpoint)
-      if (acceptedLive) {
-        if (candidateFacts) {
-          await this.store.observationCheckpoints.recordTerminalCandidate(
-            candidateFacts,
-            checkpoint.acceptedAt,
-          )
-        } else {
-          await this.store.observationCheckpoints.cancelTerminalCandidate(session.sessionId)
-        }
-      }
+    // The mechanism has checked that the session is this machine's.
+    const sessionId = msg.sessionId as SessionId
+    const bound = await this.store.observationCheckpoints.applyIdentity({
+      sessionId,
+      provider: msg.provider,
+      providerSessionId: msg.providerSessionId,
+      bindingVersion: msg.bindingVersion,
+      observationGeneration: msg.observerGeneration,
     })
+    // A resident session that was minted "never bound" learns it is a conversation, as a
+    // restart would read it from the lease (`boundOf`): the revival's "no resume ref"
+    // safeguard reads the resident object. Once per session; the lease row alone otherwise.
+    const session = bound ? this.sessions.get(sessionId) : undefined
+    if (session && session.conversationBinding === 'never')
+      await this.write(session, (draft) => markConversationBound(draft))
     return undefined
   }
 
@@ -912,6 +833,18 @@ export class SessionDaemonLifecycle {
       // lease copy or rejects it, and only the advanced case owns a new conversation identity.
       const draft = this.draft(session)
       await this.persistDraft(session, draft, async () => {
+        // The rebound states the identity it leaves (POD-7757). The identity report that named
+        // that provider session is a value, so a newer one may have replaced it while it waited
+        // on the machine; a lease that never learned its provider session id learns it here.
+        if (lease.providerSessionId === null && msg.priorProviderSessionId !== null) {
+          await this.store.observationCheckpoints.applyIdentity({
+            sessionId: session.sessionId,
+            provider: msg.provider,
+            providerSessionId: msg.priorProviderSessionId,
+            bindingVersion: msg.bindingVersion - 1,
+            observationGeneration: msg.observerGeneration - 1,
+          })
+        }
         outcome = await this.store.observationCheckpoints.rebindExact({
           sessionId: session.sessionId,
           provider: msg.provider,
@@ -1094,32 +1027,6 @@ export class SessionDaemonLifecycle {
       }
       case 'reattachFailed': {
         await this.applyRecoveryFailed(msg.sessionId, msg.reason)
-        break
-      }
-      case 'agentObserverLiveConfirmation': {
-        const session = this.sessions.get(msg.sessionId)
-        if (!session || session.machineId !== machineId) break
-        if (!['starting', 'live'].includes(session.status)) break
-        const lease = await this.store.observationCheckpoints.get(msg.sessionId)
-        const checkpoint = lease?.checkpoint
-        if (
-          !lease ||
-          !checkpoint?.terminalFence ||
-          checkpoint.terminalFence.closing ||
-          msg.provider !== lease.provider ||
-          msg.providerSessionId !== lease.providerSessionId ||
-          msg.bindingVersion !== lease.bindingVersion ||
-          msg.observerGeneration !== lease.observationGeneration ||
-          JSON.stringify(msg.providerCursor) !== JSON.stringify(checkpoint.providerCursor)
-        )
-          break
-        const facts = await this.terminalCandidateFacts(session, lease, checkpoint)
-        if (!facts) break
-        await this.store.observationCheckpoints.confirmTerminalCandidate(
-          facts,
-          msg.livePollSequence,
-          msg.confirmedAt,
-        )
         break
       }
       case 'runtimeInteractionAsked': {

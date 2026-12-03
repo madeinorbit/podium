@@ -264,7 +264,6 @@ describe('session upsert parity with the full write', () => {
     const counters = (n: number) => ({
       inputCount: n,
       outputCount: n * 2,
-      activityCount: n * 3,
       lastOutputAt: `2026-10-18T00:00:0${n}.000Z`,
     })
     const [quiet] = await both((side) =>

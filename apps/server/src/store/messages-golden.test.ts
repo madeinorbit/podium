@@ -971,7 +971,6 @@ describe('the ack and settle sets', () => {
   it.skipIf(testStoreEngine() === 'pg').each([
     ['listDeliveredUnacked', () => messages.listDeliveredUnacked(READER, T[5])],
     ['listSettleNotifiable', () => messages.listSettleNotifiable(READER, T[5])],
-    ['pendingForSessionProof', () => messages.pendingForSessionProof(READER, T[5])],
   ] as const)(
     '%s reads confirmed rows through the recipient index, not a status scan',
     async (_name, read) => {

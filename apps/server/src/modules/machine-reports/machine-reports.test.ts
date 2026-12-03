@@ -393,34 +393,13 @@ describe('ownership over the whole registry (6)', () => {
     switch (kind) {
       case 'sessionAgentState':
         return { sessionId, state }
-      case 'sessionObservationCheckpoint':
+      case 'sessionObserverIdentity':
         return {
           sessionId,
           provider: 'claude-code',
-          providerSessionId: null,
+          providerSessionId: 'provider-1',
           bindingVersion: 1,
           observerGeneration: 1,
-          checkpoint: {
-            schemaVersion: 1,
-            podiumSessionId: sessionId,
-            provider: 'claude-code',
-            providerSessionId: null,
-            bindingVersion: 1,
-            lifecycleObservationGeneration: 1,
-            providerCursor: null,
-            bootstrapCursor: null,
-            lastAcceptedLiveCursor: null,
-            turnEpoch: 1,
-            providerTurnId: null,
-            providerPromptId: null,
-            turnState: state,
-            terminalFence: null,
-            providerAt: null,
-            acceptedAt: '2026-12-01T00:00:00.000Z',
-            lastLiveReceiptAt: null,
-            lastTransitionId: null,
-          },
-          outcome: 'snapshot_applied',
         }
       case 'sessionProviderRebound':
         return {

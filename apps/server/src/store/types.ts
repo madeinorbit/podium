@@ -30,11 +30,7 @@ import type {
   UserId,
   VisibilityClass,
 } from '@podium/model'
-import type {
-  ObservationProvider,
-  SessionObservationCheckpointV1,
-  SessionPosture,
-} from '@podium/protocol'
+import type { ObservationProvider, SessionPosture } from '@podium/protocol'
 import type { MessageFailedCause } from '@podium/protocol/daemon'
 
 /** ALIASES @podium/model's PinKind (POD-380). The three literals had four
@@ -63,7 +59,7 @@ export type SessionDeletionSource = 'issue' | 'standalone'
 /** Capabilities reported with the last measured driver binding; absence is unknown. */
 export type SessionDriverCapabilities = Pick<SessionMeta, 'configureFields' | 'attachKinds'>
 
-/** Durable observer lease plus the last accepted causal checkpoint. */
+/** The durable observer lease: the observer identity of one observed session (POD-7757). */
 export interface ObservationLeaseRecord {
   sessionId: SessionId
   provider: ObservationProvider
@@ -71,64 +67,6 @@ export interface ObservationLeaseRecord {
   providerSessionId: string | null
   bindingVersion: number
   observationGeneration: number
-  checkpoint: SessionObservationCheckpointV1 | null
-  updatedAt: string
-}
-
-export interface TerminalCandidateFacts {
-  schemaVersion: 1
-  sessionId: SessionId
-  terminalTransitionId: string
-  terminalTurnEpoch: number
-  provider: ObservationProvider
-  /** UNBRANDED BY DECISION: a provider/harness-native session id, not a Podium SessionId. */
-  providerSessionId: string | null
-  bindingVersion: number
-  observerGeneration: number
-  providerCursor: import('@podium/protocol').ProviderCursor
-  lastLiveReceiptAt: string | null
-  lastTransitionId: string | null
-  lastActiveAt: string
-  lastInputAtMs: number
-  lastOutputAtMs: number
-  lastResumedAtMs: number
-  inputCount: number
-  outputCount: number
-  activityCount: number
-  queuedInputCount: number
-  pendingMessages: Array<{
-    id: string
-    deliveryStatus: string
-    deliveredAt: string | null
-    injectedAt: string | null
-    ackedBy: string | null
-  }>
-  autoContinueActive: boolean
-  /**
-   * Work that would genuinely be LOST if the process were parked. A composer
-   * draft and a posted offer are neither: both are durable session rows that
-   * survive hibernation and are restored on revival, and an offer is what an
-   * agent posts at the END of a turn — treating either as active work made
-   * every offering session permanently unhibernatable, and made every
-   * keystroke in the composer invalidate the proof (POD-1879).
-   */
-  activeWork: {
-    nativeSubagentCount: number
-    nativeSubagentIds: string[]
-    awaitingSubagents: boolean
-    childSessions: Array<{ sessionId: SessionId; status: string; activityCount: number }>
-    queueDrainActive: boolean
-  }
-  resumable: boolean
-  machineId: MachineId
-}
-
-export interface TerminalCandidateRecord {
-  facts: TerminalCandidateFacts
-  firstLivePollSequence: number
-  lastLivePollSequence: number
-  confirmedAt: string | null
-  consumedAt: string | null
   updatedAt: string
 }
 
@@ -216,6 +154,8 @@ export interface SessionRow {
   /** Stored session facts the record projects (POD-6764): the daemon's last
    *  bind report, the transcript tail's last sightings, a move in flight. */
   agentState?: AgentRuntimeState | null
+  /** The agent state came from a live report, not replayed history (POD-7757). */
+  agentStateLive?: boolean
   agentColor?: string | null
   observedModel?: string | null
   observedEffort?: string | null
@@ -242,7 +182,6 @@ export interface SessionRow {
   workingMsTotal?: number | null
   inputCount?: number
   outputCount?: number
-  activityCount?: number
   /** Last PTY output frame (ISO); null = none recorded. Hibernation signal only — not recency. */
   lastOutputAt: string | null
   /** Last controller input — any keys/mouse/paste (ISO); null = none. Hibernation signal only. */

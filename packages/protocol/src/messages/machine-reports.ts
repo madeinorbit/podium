@@ -35,7 +35,7 @@ import {
 import { SessionEndedReport } from './machine-sessions-held'
 import {
   SessionAgentStateReport,
-  SessionObservationCheckpointReport,
+  SessionObserverIdentityReport,
   SessionProviderReboundReport,
 } from './session-agent-state'
 import { SESSION_TITLE_REPORT_MAX_BYTES, SessionTitleReport } from './session-title'
@@ -166,11 +166,11 @@ export const MACHINE_REPORT_KINDS = {
     form: 'value',
     body: SessionAgentStateReport,
   }),
-  /** The observer's accepted checkpoint (POD-7682). */
-  sessionObservationCheckpoint: machineReportKind({
-    kind: 'sessionObservationCheckpoint',
+  /** The observer identity of the session's lease, set when it changes (POD-7757). */
+  sessionObserverIdentity: machineReportKind({
+    kind: 'sessionObserverIdentity',
     form: 'value',
-    body: SessionObservationCheckpointReport,
+    body: SessionObserverIdentityReport,
   }),
   /** The agent replaced its provider session (POD-7682). */
   sessionProviderRebound: machineReportKind({

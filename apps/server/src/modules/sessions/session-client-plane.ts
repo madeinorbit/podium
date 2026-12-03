@@ -137,9 +137,6 @@ export class SessionClientPlane {
             observationGeneration: observationLease.observationGeneration,
             observationBindingVersion: observationLease.bindingVersion,
             observationProviderSessionId: observationLease.providerSessionId,
-            ...(observationLease.checkpoint
-              ? { observationCheckpoint: observationLease.checkpoint }
-              : {}),
           }
         : {}),
       ...(session.resume ? { resume: session.resume } : {}),

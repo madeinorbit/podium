@@ -88,7 +88,6 @@ import {
   RuntimeSnapshotResultMessage,
   RuntimeStageAttachmentResultMessage,
 } from './runtime'
-import { AgentObserverLiveConfirmationMessage } from './runtime-state'
 import { ServerEndpointResultMessage, ServerTransferResultMessage } from './server-transfer'
 import { SessionAuthMessage } from './session-auth'
 import {
@@ -231,7 +230,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   SpawnErrorMessage,
   ReattachFailedMessage,
   SessionKillResultMessage,
-  AgentObserverLiveConfirmationMessage,
   AgentColorMessage,
   AgentContextMessage,
   AgentModelMessage,

@@ -6,7 +6,7 @@ export {
   machineReportKinds,
   sessionAgentStateReport,
   sessionEndedReport,
-  sessionObservationCheckpointReport,
+  sessionObserverIdentityReport,
   sessionProviderReboundReport,
 } from './definitions'
 export {

@@ -11,6 +11,8 @@ import {
 import { asSessionId } from '@podium/model'
 import type { AgentObservation, SessionObservationCheckpointV1 } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
+import { openObservationCheckpointStore } from './db'
+import { closeTestReportStore, testReportStore } from './fixtures/report-store'
 import { createSessionObservers } from './session-observers'
 
 const at = '2026-10-30T14:30:56.211Z'
@@ -48,7 +50,11 @@ describe('Claude compaction rebuild [POD-2275]', () => {
       const path = join(dir, 'claude-1.jsonl')
       const sessionId = asSessionId('compaction-session')
       const sent: AgentObservation[] = []
+      // The daemon's own checkpoint store: the restart below continues from its row (POD-7757).
+      const reports = testReportStore(dir)
+      const checkpoints = openObservationCheckpointStore(reports.db, reports)
       const observers = createSessionObservers({
+        checkpoints,
         send: vi.fn(),
         // Each causal observation, as the daemon hands it to the session's driver (POD-7682).
         onObservation: (observation) => sent.push(observation),
@@ -187,6 +193,14 @@ describe('Claude compaction rebuild [POD-2275]', () => {
 
         const provider = agentStateProviderFor('claude-code')
         if (!provider) throw new Error('Claude provider missing')
+        checkpoints.fence({
+          sessionId,
+          provider: 'claude-code',
+          providerSessionId: 'claude-1',
+          bindingVersion: 2,
+          observerGeneration: 7,
+          checkpoint,
+        })
         observers.initSessionObservers(
           {
             type: 'reattach',
@@ -199,7 +213,6 @@ describe('Claude compaction rebuild [POD-2275]', () => {
             pathHint: path,
             observationGeneration: 8,
             observationBindingVersion: 2,
-            observationCheckpoint: checkpoint,
           },
           { onFrame: () => () => {} } as never,
           provider,
@@ -274,6 +287,7 @@ describe('Claude compaction rebuild [POD-2275]', () => {
         }
       } finally {
         observers.clearSession(sessionId)
+        closeTestReportStore(reports)
         await rm(dir, { recursive: true, force: true })
       }
     })

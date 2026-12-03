@@ -203,6 +203,10 @@ process.on('message', (command: CoreTestCommand) => {
         agentState: session?.agentState ?? null,
         workingMsTotal: session?.agentState?.workingMsTotal ?? null,
         lease: lease ?? null,
+        // What a device's record reads (POD-7757): bound once the lease names its thread.
+        conversationBound: (await store.observationCheckpoints.boundOf([sessionId])).has(sessionId),
+        // The record's own word for it: absent once the conversation is bound.
+        neverBound: session?.neverBound === true,
       }
     }
     void run().then(

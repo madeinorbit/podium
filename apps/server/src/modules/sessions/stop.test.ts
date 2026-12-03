@@ -14,6 +14,7 @@ import { RUNTIME_EVENT_LOG_KIND } from '../../store/events'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
+import { countStatements } from '../../test-support/statement-count'
 
 const registries: SessionRegistry[] = []
 
@@ -170,6 +171,54 @@ async function bindLive(
     resume: { kind: 'claude-session', value: 'native-1' },
   })
 }
+
+/**
+ * WHAT A STOP AND A QUEUED SEND WRITE ABOUT PARKING (POD-7757): nothing. The server keeps no
+ * terminal proof, so neither cancels one; the observer lease row is the fence's alone.
+ */
+describe('stop and queueText write nothing about a terminal proof (POD-7757)', () => {
+  /** The statements that touch a candidate, or write the observer lease. */
+  const aboutParking = (byQuery: ReadonlyMap<string, number>): string[] =>
+    [...byQuery.keys()].filter(
+      (key) =>
+        /terminal_candidates/i.test(key) ||
+        /^\s*(insert\s+into|update|delete\s+from)\s+"?session_observation_checkpoints"?/i.test(key),
+    )
+
+  it('a stop runs no statement about candidates and does not write the lease', async () => {
+    const { reg } = await makeRegistry()
+    const { sessionId } = await reg.modules.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/r',
+    })
+    await bindLive(reg, sessionId, '/r')
+    const tally = await countStatements(reg.sessionStore, () =>
+      reg.modules.issueSessionLifecycle.stopSession({ sessionId }),
+    )
+    expect(tally.result.ok).toBe(true)
+    expect(tally.statements).toBeGreaterThan(0)
+    expect(aboutParking(tally.byQuery)).toEqual([])
+  })
+
+  it('a queued send runs no statement about candidates and does not write the lease', async () => {
+    const { reg } = await makeRegistry()
+    const { sessionId } = await reg.modules.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/r',
+    })
+    await bindLive(reg, sessionId, '/r')
+    const tally = await countStatements(reg.sessionStore, () =>
+      reg.modules.sessions.queueText({
+        writer: reg.modules.sessions.serverWriter,
+        sessionId,
+        text: 'queued while the agent works',
+      }),
+    )
+    expect(tally.result.ok).toBe(true)
+    expect(tally.statements).toBeGreaterThan(0)
+    expect(aboutParking(tally.byQuery)).toEqual([])
+  })
+})
 
 describe('stopSession', () => {
   // POD-7682: the daemon owns the state and reports it whole (`sessionAgentState`); the live and
@@ -609,12 +658,11 @@ describe('stopSession', () => {
       cwd: '/r',
     })
     await bindLive(reg, sessionId, '/r')
-    const failure = new Error('parking checkpoint write failed')
-    vi.spyOn(reg.sessionStore.observationCheckpoints, 'cancelTerminalCandidate').mockImplementation(
-      async () => {
-        throw failure
-      },
-    )
+    // The stop's own row write fails (POD-7757: it writes nothing else about the session).
+    const failure = new Error('parking row write failed')
+    vi.spyOn(reg.sessionStore.sessions, 'upsertSession').mockImplementation(async () => {
+      throw failure
+    })
 
     await expect(reg.modules.issueSessionLifecycle.stopSession({ sessionId })).rejects.toBe(failure)
     expect(

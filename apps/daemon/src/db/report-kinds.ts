@@ -6,8 +6,9 @@
  * epoch reports each of them again:
  * - `sessionAgentState`: the `session_agent_state` rows, reported again as `replayed` (the
  *   server stores the value and starts no reactions for it);
- * - `sessionObservationCheckpoint`: the `observation_checkpoints` rows that hold a checkpoint,
- *   reported again as `snapshot_applied` (stored, with no terminal candidate).
+ * - `sessionObserverIdentity` (POD-7757): the lease of each `observation_checkpoints` row (its
+ *   provider, provider session id, binding version and generation); the checkpoint itself is
+ *   never reported.
  * The machine command result's report takes the command's row with it once the server saved it.
  * `sessionTitle` (POD-7671) keeps its current values in the generic table: an unchanged title
  * (its source aside) stores nothing.
@@ -26,9 +27,7 @@ import type { ReportStore } from './reports'
 /** The declared kinds, each the function its store calls. */
 export interface DaemonReportKinds {
   readonly sessionAgentState: ReportValue<MachineReportBody<'sessionAgentState'>>
-  readonly sessionObservationCheckpoint: ReportValue<
-    MachineReportBody<'sessionObservationCheckpoint'>
-  >
+  readonly sessionObserverIdentity: ReportValue<MachineReportBody<'sessionObserverIdentity'>>
   readonly sessionProviderRebound: ReportEvent<MachineReportBody<'sessionProviderRebound'>>
   readonly sessionEnded: ReportEvent<MachineReportBody<'sessionEnded'>>
   readonly machineCommandStarted: ReportEvent<MachineReportBody<'machineCommandStarted'>>
@@ -67,9 +66,9 @@ function declareDaemonReportKinds(
 ): DaemonReportKinds {
   const { sql } = connectionOf(db)
   const agentStates = sql.prepare('SELECT session_id, state FROM session_agent_state')
-  const checkpoints = sql.prepare(
-    'SELECT session_id, provider, provider_session_id, binding_version, observer_generation, ' +
-      'checkpoint FROM observation_checkpoints WHERE checkpoint IS NOT NULL',
+  const leases = sql.prepare(
+    'SELECT session_id, provider, provider_session_id, binding_version, observer_generation ' +
+      'FROM observation_checkpoints',
   )
   const deleteEndedCommand = sql.prepare(
     "DELETE FROM machine_commands WHERE id = ? AND state NOT IN ('received', 'running')",
@@ -96,33 +95,26 @@ function declareDaemonReportKinds(
         },
       },
     }),
-    sessionObservationCheckpoint: store.value(kinds.sessionObservationCheckpoint, {
+    sessionObserverIdentity: store.value(kinds.sessionObserverIdentity, {
       key: (body) => body.sessionId,
       source: {
         *list() {
-          for (const row of checkpoints.all() as {
+          for (const row of leases.all() as {
             session_id: string
             provider: string
             provider_session_id: string | null
             binding_version: number
             observer_generation: number
-            checkpoint: string
           }[]) {
-            let checkpoint: unknown
-            try {
-              checkpoint = JSON.parse(row.checkpoint)
-            } catch {
-              continue
-            }
+            // A lease never fenced (generation 0) or never bound has no identity to state.
+            if (row.binding_version < 1 || row.observer_generation < 1) continue
             yield {
               sessionId: row.session_id,
               provider: row.provider,
               providerSessionId: row.provider_session_id,
               bindingVersion: row.binding_version,
               observerGeneration: row.observer_generation,
-              checkpoint,
-              outcome: 'snapshot_applied',
-            } as MachineReportBody<'sessionObservationCheckpoint'>
+            } as MachineReportBody<'sessionObserverIdentity'>
           }
         },
       },

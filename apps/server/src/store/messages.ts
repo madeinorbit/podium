@@ -426,54 +426,6 @@ const messagesAddressedTo = preparedFamily((db, t, shape: AddressShape) =>
     .prepare(),
 )
 
-/**
- * Pending proof rows for a known set of sessions, one indexed SELECT per way
- * a row names its session (POD-7036, POD-7263). The single-session proof uses
- * this same read: its former OR walked the entire workspace's message history.
- * Each arm seeks the recipient or delivered-to index, never a status range.
- * UNION ALL also works with Postgres json columns; attribution, de-duplication
- * and DELIVERY_ORDER are applied to each session's rows below.
- */
-const pendingForSessionsProof = preparedFamily((db, t, size: number) =>
-  db
-    .select()
-    .from(t.messages)
-    .where(
-      inWorkspace(
-        t.messages,
-        eq(t.messages.toKind, 'session'),
-        inListOf(t.messages.toId, size, 'ids'),
-        // Keep the status out of SQLite's index choice: other sessions' pending
-        // rows must not turn this into a workspace-wide status scan.
-        sql`${statusOutOfIndexChoice(db, t)} in ${[...MESSAGE_PENDING]}`,
-      ),
-    )
-    .unionAll(
-      db
-        .select()
-        .from(t.messages)
-        .where(
-          inWorkspace(
-            t.messages,
-            inListOf(t.messages.deliveredTo, size, 'ids'),
-            or(
-              pending(t),
-              and(
-                sql`${statusOutOfIndexChoice(db, t)} = ${'confirmed'}`,
-                isNull(t.messages.ackedBy),
-                eq(t.messages.expectsResponse, true),
-                or(
-                  isNull(t.messages.expiresAt),
-                  gt(t.messages.expiresAt, param(t.messages.expiresAt, 'now')),
-                ),
-              ),
-            ),
-          ),
-        ),
-    )
-    .prepare(),
-)
-
 /** Which principals a ledger read names: an issue, a session, or both. */
 type LedgerShape = 'issue' | 'session' | 'both'
 
@@ -1701,61 +1653,6 @@ export class MessagesRepository {
         limit: boundedLimit(opts?.limit, 200, 500),
       })
     ).map(mapMessage)
-  }
-
-  /** Exact, unbounded safety projection of work still pending for one session. */
-  async pendingForSessionProof(sessionId: SessionId, now: string): Promise<MessageRow[]> {
-    return (await this.pendingForSessionsProof([sessionId], now)).get(sessionId) ?? []
-  }
-
-  /**
-   * {@link pendingForSessionProof} for each of a known set of sessions, one
-   * statement per 500 ids (POD-7036). A row reaches every session of the set it
-   * names the way the one-session read does: addressed to it while pending, or
-   * handed to it while pending or owed a reply. Each session's rows keep the
-   * one-session read's order.
-   */
-  async pendingForSessionsProof(
-    sessionIds: readonly SessionId[],
-    now: string,
-  ): Promise<Map<SessionId, MessageRow[]>> {
-    const unique = [...new Set(sessionIds)]
-    const out = new Map<SessionId, MessageRow[]>(unique.map((id) => [id, []]))
-    const pendingStatuses = new Set<string>(MESSAGE_PENDING)
-    // A row can name sessions in different chunks; attribute it once across the read.
-    const seen = new Set<string>()
-    for (let at = 0; at < unique.length; at += 500) {
-      const chunk = unique.slice(at, at + 500)
-      const size = inListSize(chunk.length)
-      const rows = await pendingForSessionsProof(this.db, size).all({
-        ...inListValues(chunk, size, 'ids'),
-        now,
-      })
-      for (const row of rows) {
-        if (seen.has(row.id)) continue
-        seen.add(row.id)
-        const message = mapMessage(row)
-        const isPending = pendingStatuses.has(message.deliveryStatus)
-        const owesReply =
-          message.deliveryStatus === 'confirmed' &&
-          message.ackedBy == null &&
-          message.expectsResponse === true &&
-          (message.expiresAt == null || message.expiresAt > now)
-        const names = new Set<SessionId>()
-        if (isPending && message.toKind === 'session') names.add(message.toId as SessionId)
-        if ((isPending || owesReply) && message.deliveredTo)
-          names.add(message.deliveredTo as SessionId)
-        for (const id of names) out.get(id)?.push(message)
-      }
-    }
-    for (const list of out.values()) {
-      // Match SQL DELIVERY_ORDER (binary text order), including ids tied on time.
-      list.sort((a, b) => {
-        if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1
-        return Buffer.compare(Buffer.from(a.id), Buffer.from(b.id))
-      })
-    }
-    return out
   }
 
   /** The delivery ledger for one issue or session (#237):

@@ -568,9 +568,7 @@ describe('SessionInbox persistence completion', () => {
       })
     await vi.advanceTimersByTimeAsync(0)
     expect(h.persist).toHaveBeenCalledOnce()
-    expect(h.persist).toHaveBeenCalledWith(expect.anything(), h.session, {
-      cancelTerminalCandidate: true,
-    })
+    expect(h.persist).toHaveBeenCalledWith(expect.anything(), h.session)
     expect(h.rows).toHaveLength(1)
     expect(h.broadcast).not.toHaveBeenCalled()
     expect(finished).toBe(false)
@@ -1027,7 +1025,7 @@ describe('SessionInbox authorization and identity', () => {
       sessionId: SID,
       writer,
     })
-    expect(h.persist).toHaveBeenCalledWith(writer, h.session, { cancelTerminalCandidate: true })
+    expect(h.persist).toHaveBeenCalledWith(writer, h.session)
   })
 
   it('the hand-off is recorded before the queue row exists', async () => {

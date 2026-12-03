@@ -116,27 +116,9 @@ function session(owner: UserId, name: string, patch: Partial<SessionRow>): Sessi
 }
 
 async function checkpoint(store: SessionStore, sessionId: SessionId): Promise<void> {
-  const lease = await store.observationCheckpoints.advanceGeneration(sessionId, 'codex', null)
-  await store.observationCheckpoints.save({
-    schemaVersion: 1,
-    podiumSessionId: sessionId,
-    provider: 'codex',
-    providerSessionId: null,
-    bindingVersion: lease.bindingVersion,
-    lifecycleObservationGeneration: lease.observationGeneration,
-    providerCursor: null,
-    bootstrapCursor: null,
-    lastAcceptedLiveCursor: null,
-    turnEpoch: 0,
-    providerTurnId: null,
-    providerPromptId: null,
-    turnState: { phase: 'idle', since: AT, nativeSubagentCount: 0 },
-    terminalFence: null,
-    providerAt: AT,
-    acceptedAt: AT,
-    lastLiveReceiptAt: null,
-    lastTransitionId: null,
-  })
+  // A bound observer lease: the record reads of it only whether it names a provider session,
+  // and the server keeps no checkpoint (POD-7757).
+  await store.observationCheckpoints.advanceGeneration(sessionId, 'codex', `thread-${sessionId}`)
 }
 
 /** The mission, plus `unrelated` issues, sessions and edges of other missions. */

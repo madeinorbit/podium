@@ -528,9 +528,6 @@ export const SpawnMessage = z.object({
    * harness-native, and `ids/brands.ts` records that such an id has no brand
    * because it is evidence rather than identity. */
   observationProviderSessionId: z.string().min(1).nullable().optional(),
-  /** Last durably accepted causal checkpoint. Optional for mixed-version
-   * control messages; the daemon validates it with the canonical v1 schema. */
-  observationCheckpoint: z.unknown().optional(),
   /**
    * EXPLICIT PER-SPAWN DRIVER REQUEST (POD-4426).
    *
@@ -632,9 +629,6 @@ export const ReattachMessage = z.object({
    * harness-native, and `ids/brands.ts` records that such an id has no brand
    * because it is evidence rather than identity. */
   observationProviderSessionId: z.string().min(1).nullable().optional(),
-  /** Last durably accepted causal checkpoint. Optional for mixed-version
-   * control messages; the daemon validates it with the canonical v1 schema. */
-  observationCheckpoint: z.unknown().optional(),
   /**
    * THE WORKING TIME TOTAL THE SERVER HOLDS (POD-7682). The daemon owns the total and keeps it in
    * its own database; it starts from this one only when it holds no state for the session (the

@@ -1030,10 +1030,10 @@ describe('oracle: what the transfer is and is not allowed to change', () => {
     // column to assert on yet (POD-1075), and a test that only checked today's
     // columns would go quiet the moment one arrived. This one gets LOUDER: any new
     // field the transfer starts writing has to be justified in this list.
-    // `cwd` + `machineId` are the placement; `activityCount` + `lastResumedAt`
-    // are the resume on the target, which is the last leg of the move. Nothing
+    // `cwd` + `machineId` are the placement; `lastResumedAt` is the resume on
+    // the target, which is the last leg of the move. Nothing
     // else — no owner, no provenance, no identity, no capability.
-    expect(changed).toEqual(['activityCount', 'cwd', 'lastResumedAt', 'machineId'])
+    expect(changed).toEqual(['cwd', 'lastResumedAt', 'machineId'])
   })
 
   it(`${MUST_NOT_CHANGE}: the durable record names the ACTOR and the ON-BEHALF-OF human, and an agent-initiated move is distinguishable from a human one`, async () => {

@@ -1038,23 +1038,12 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     })
   })
 
-  it.each([
-    ['legacy', null, false],
-    ['causal nonterminal', { checkpoint: { terminalFence: null } }, false],
-    [
-      'causal terminal without matching candidate',
-      { checkpoint: { terminalFence: { turnEpoch: 1 } } },
-      false,
-    ],
-  ] as const)('(exit fence) %s session emits terminal proof only for a durable terminal fence', async (_name, checkpointRecord, terminalFenceReported) => {
+  it('(exit fence) a kill emits no terminal fence: only the daemon reports a turn that had ended (POD-7757)', async () => {
     const registry = await makeRegistry()
     const { sessionId } = await registry.modules.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
-    vi.spyOn(registry.sessionStore.observationCheckpoints, 'get').mockResolvedValue(
-      checkpointRecord as never,
-    )
 
     await registry.modules.sessions.killSession(registry.modules.sessions.serverWriter, {
       sessionId,
@@ -1065,11 +1054,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
         await registry.sessionStore.events.listEventsSince(0, { kinds: ['session.exited'] })
       ).at(-1)
       expect(exited?.subject).toBe(sessionId)
-      if (terminalFenceReported) {
-        expect(exited?.payload).toMatchObject({ terminalFenceReported: true })
-      } else {
-        expect(exited?.payload).not.toHaveProperty('terminalFenceReported')
-      }
+      expect(exited?.payload).not.toHaveProperty('terminalFenceReported')
     })
   })
 

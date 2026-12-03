@@ -264,8 +264,14 @@ export const sessions = sqliteTable(
      * is going to. NULL = not reported, or a row from before these columns.
      */
     agentColor: text('agent_color'),
-    // Last accepted unfenced report; durable checkpoints override it when read.
+    // The daemon's agent state report (POD-7682), whole.
     agentStateJson: text('agent_state_json'),
+    /**
+     * The stored agent state came from a live report, not from history the daemon folded again
+     * (its `replayed` mark): boot restores an auto-continue loop only for a live state
+     * (POD-7757). 0 for a row from before it, so an upgrade restores none.
+     */
+    agentStateLive: integer('agent_state_live', { mode: 'boolean' }).default(sql`0`).notNull(),
     observedModel: text('observed_model'),
     observedEffort: text('observed_effort'),
     /**
@@ -353,7 +359,6 @@ export const sessions = sqliteTable(
     workingMsTotal: integer('working_ms_total'),
     inputCount: integer('input_count').notNull().default(0),
     outputCount: integer('output_count').notNull().default(0),
-    activityCount: integer('activity_count').notNull().default(0),
     // WHO CREATED THIS SESSION, AND FOR WHOM — ADR 9 D5 A3's pair (POD-1516).
     // All three NULLABLE with no backfill: a row written before these columns
     // existed genuinely has no recorded pair, and `owner_user_id` cannot supply
@@ -541,7 +546,6 @@ export const sessionObservationCheckpoints = sqliteTable(
     providerSessionId: text('provider_session_id'),
     bindingVersion: integer('binding_version').default(0).notNull(),
     observationGeneration: integer('observation_generation').default(0).notNull(),
-    checkpointJson: text('checkpoint_json'),
     updatedAt: text('updated_at').notNull(),
     ...workspaceColumn(),
   },
@@ -576,33 +580,6 @@ export const sessionObservationRebinds = sqliteTable(
     }),
     workspaceRef({
       name: 'fk_session_observation_rebinds_session_id_session_observation_checkpoints_session_id_fk',
-      columns: [table.workspaceId, table.sessionId],
-      foreignColumns: [
-        sessionObservationCheckpoints.workspaceId,
-        sessionObservationCheckpoints.sessionId,
-      ],
-      onDelete: 'cascade',
-    }),
-  ],
-)
-
-export const sessionTerminalCandidates = sqliteTable(
-  'session_terminal_candidates',
-  {
-    sessionId: text('session_id').$type<SessionId>().notNull(),
-    proofJson: text('proof_json').notNull(),
-    confirmedAt: text('confirmed_at'),
-    consumedAt: text('consumed_at'),
-    updatedAt: text('updated_at').notNull(),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    primaryKey({
-      columns: [table.workspaceId, table.sessionId],
-      name: 'session_terminal_candidates_pk',
-    }),
-    workspaceRef({
-      name: 'fk_session_terminal_candidates_session_id_session_observation_checkpoints_session_id_fk',
       columns: [table.workspaceId, table.sessionId],
       foreignColumns: [
         sessionObservationCheckpoints.workspaceId,

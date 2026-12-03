@@ -11,9 +11,9 @@
  * the daemon's database until the server says it saved it.
  * - `sessionAgentState`: the session's whole current agent state. A value: while it waits, only
  *   the newest one is kept, and a replaced one moves to the end of the send order.
- * - `sessionObservationCheckpoint`: the observer's accepted position. A value, like the state.
- *   The server keeps a copy only for its terminal proof (hibernation and the reaper), until
- *   POD-7681 (Daemon-decided hibernation) removes that proof.
+ * - `sessionObserverIdentity`: the observer identity of the session's lease (provider, provider
+ *   session id, binding version, generation). A value, set only when one of the four changes
+ *   (POD-7757). The observer's checkpoint itself stays on the daemon.
  * - `sessionProviderRebound`: the agent replaced its own provider session (for example `/new`)
  *   and the daemon now observes the new one. An event: every one is kept and sent in order.
  *
@@ -24,7 +24,7 @@
  */
 import { AgentRuntimeState, SessionIdField } from '@podium/model'
 import { z } from 'zod'
-import { ObservationProvider, SessionObservationCheckpointV1 } from './runtime-state'
+import { ObservationProvider } from './runtime-state'
 
 /** The daemon reports agent state as a value: handshake and build-report capability. */
 export const CAP_SESSION_AGENT_STATE_V1 = 'session.agent-state.v1' as const
@@ -45,31 +45,21 @@ export const SessionAgentStateReport = z.object({
 export type SessionAgentStateReport = z.infer<typeof SessionAgentStateReport>
 
 /**
- * What the daemon's acceptance check answered for the observation that moved the checkpoint.
- * `checkpoint_replayed`: a replacement observer replayed the stored checkpoint exactly under its
- * new generation. The check refuses it as a duplicate, but it proves the terminal fence survived
- * the reattach, so the server renews an unconsumed terminal candidate.
+ * The body of the `sessionObserverIdentity` report, a value (POD-7757): the observer identity the
+ * daemon holds for the session, the four facts of its lease. The daemon sets it whenever one of
+ * them changes (a fence, the provider session id learned after the start, a rebound), not with
+ * every observation. The server writes the provider session id onto its lease row when that row
+ * still has this provider, binding version and generation.
  */
-export const ObservationCheckpointOutcome = z.enum([
-  'snapshot_applied',
-  'live_transition_accepted',
-  'live_refresh_accepted',
-  'checkpoint_replayed',
-])
-export type ObservationCheckpointOutcome = z.infer<typeof ObservationCheckpointOutcome>
-
-/** The body of the `sessionObservationCheckpoint` report, a value: the accepted checkpoint. */
-export const SessionObservationCheckpointReport = z.object({
+export const SessionObserverIdentityReport = z.object({
   sessionId: SessionIdField,
   provider: ObservationProvider,
   /** UNBRANDED BY DECISION: the PROVIDER's own session id, not Podium's. */
   providerSessionId: z.string().min(1).nullable(),
   bindingVersion: z.number().int().positive(),
   observerGeneration: z.number().int().positive(),
-  checkpoint: SessionObservationCheckpointV1,
-  outcome: ObservationCheckpointOutcome,
 })
-export type SessionObservationCheckpointReport = z.infer<typeof SessionObservationCheckpointReport>
+export type SessionObserverIdentityReport = z.infer<typeof SessionObserverIdentityReport>
 
 /**
  * The body of the `sessionProviderRebound` report, an event: the agent replaced its own provider

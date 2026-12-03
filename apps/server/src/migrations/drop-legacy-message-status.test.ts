@@ -332,7 +332,6 @@ describe('the drop-legacy-message-status migration', () => {
     ]
     await repo.getMessage('held')
     await repo.getMessages(['held', 'typed'])
-    await repo.pendingForSessionProof(session, '2026-07-21T00:00:00.000Z')
     await repo.listLedger({ sessionId: session })
     await repo.listLedger({ issueId: issue })
     await repo.queuedPositionForSession(session, 'held')

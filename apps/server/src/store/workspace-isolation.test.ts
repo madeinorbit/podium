@@ -664,10 +664,24 @@ const eventsGroup: Group = {
     observationCheckpoints: {
       read: async ({ store }) => ({
         one: await store.observationCheckpoints.get(events.sid(1)),
-        candidate: await store.observationCheckpoints.getTerminalCandidate(events.sid(1)),
+        bound: [
+          ...(await store.observationCheckpoints.boundOf([
+            events.sid(1),
+            events.sid(2),
+            events.sid(3),
+          ])),
+        ].sort(),
       }),
       write: async ({ store }) => {
-        await store.observationCheckpoints.cancelTerminalCandidate(events.sid(3))
+        // An identity report for a lease that is already bound: it matches no row, here or in
+        // the other workspace.
+        await store.observationCheckpoints.applyIdentity({
+          sessionId: events.sid(1),
+          provider: 'codex',
+          providerSessionId: 'other-thread',
+          bindingVersion: 1,
+          observationGeneration: 1,
+        })
         await store.observationCheckpoints.purge(events.sid(2))
       },
     },

@@ -332,9 +332,6 @@ export class HeadlessService {
             observationGeneration: observationLease.observationGeneration,
             observationBindingVersion: observationLease.bindingVersion,
             observationProviderSessionId: observationLease.providerSessionId,
-            ...(observationLease.checkpoint
-              ? { observationCheckpoint: observationLease.checkpoint }
-              : {}),
           }
         : {}),
       ...(session.model && session.model !== 'auto' ? { model: session.model } : {}),
@@ -834,9 +831,6 @@ export class HeadlessService {
               observationGeneration: observationLease.observationGeneration,
               observationBindingVersion: observationLease.bindingVersion,
               observationProviderSessionId: observationLease.providerSessionId,
-              ...(observationLease.checkpoint
-                ? { observationCheckpoint: observationLease.checkpoint }
-                : {}),
             }
           : {}),
         requestedDriverId: 'headless',

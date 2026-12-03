@@ -277,12 +277,11 @@ describe('isolated restart notification-storm acceptance', () => {
         bootstrapAcks.push({ kind, generation: value.observerGeneration, result: verdict.kind })
       }
       await deliverBootstrap('initial', frozen(await currentGeneration()))
-      const frozenCheckpoint = (await store.observationCheckpoints.get(childId))?.checkpoint
-      if (!frozenCheckpoint) throw new Error('missing frozen checkpoint')
+      // The checkpoint is the daemon's alone (POD-7757): its observer holds it.
+      if (!observer.checkpoint()) throw new Error('missing frozen checkpoint')
       expect(
         (await store.sessions.loadSessions()).find((row) => row.id === childId)?.lastActiveAt,
       ).toBe(originalRecency)
-      expect(await store.observationCheckpoints.getTerminalCandidate(childId)).toBeNull()
       // The first report of the frozen errored state is the only one the server ever sees: what
       // it caused is the baseline the restarts below must not add to.
       const baseline = {
@@ -338,16 +337,6 @@ describe('isolated restart notification-storm acceptance', () => {
           },
         })
         bootstrapSnapshots.push({ kind, generation })
-        if ((await store.observationCheckpoints.getTerminalCandidate(childId))?.confirmedAt) {
-          await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-            type: 'agentFrameBatch',
-            sessionId: childId,
-            frames: [
-              Buffer.from('reattach shrink repaint').toString('base64'),
-              Buffer.from('reattach restore repaint').toString('base64'),
-            ],
-          })
-        }
         // The new observer folds the frozen history again under the new generation; the
         // daemon's own checkpoint refuses it as a duplicate. A daemon whose last state report
         // was not confirmed before the link dropped sends it again: the state it holds, which
@@ -397,10 +386,6 @@ describe('isolated restart notification-storm acceptance', () => {
       expect(
         (await store.sessions.loadSessions()).find((row) => row.id === childId)?.lastActiveAt,
       ).toBe(originalRecency)
-      expect(
-        (await store.sessions.loadSessions()).find((row) => row.id === childId)?.activityCount ?? 0,
-      ).toBe(0)
-      expect(await store.observationCheckpoints.getTerminalCandidate(childId)).toBeNull()
       expect(await store.sync.listQueuedMessages(childId)).toEqual([])
       expect(ntfy).toHaveBeenCalledTimes(baseline.ntfy)
       expect(telegramRequest).toHaveBeenCalledTimes(baseline.telegram)
@@ -450,20 +435,6 @@ describe('isolated restart notification-storm acceptance', () => {
       await deliver(working)
       await deliver(terminal)
       await deliver(terminal)
-      const terminalLease = await store.observationCheckpoints.get(childId)
-      const terminalCursor = terminalLease?.checkpoint?.providerCursor
-      if (!terminalLease || !terminalCursor) throw new Error('missing terminal checkpoint')
-      await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-        type: 'agentObserverLiveConfirmation',
-        sessionId: childId,
-        provider,
-        providerSessionId,
-        bindingVersion: terminalLease.bindingVersion,
-        observerGeneration: terminalLease.observationGeneration,
-        providerCursor: terminalCursor,
-        livePollSequence: 1,
-        confirmedAt: at(22),
-      })
       await store.events.settleGroupedAppends()
       await registry.runStewardTick()
       await registry.runStewardTick()
@@ -493,8 +464,6 @@ describe('isolated restart notification-storm acceptance', () => {
           at(23),
         ),
       ).toBe(true)
-      const candidate = await store.observationCheckpoints.getTerminalCandidate(childId)
-      expect(candidate?.confirmedAt).toBe(at(22))
       expect(await durableCounts(store, childId, parentId)).toMatchObject({
         phaseRows: 2,
         notificationFacts: 1,
@@ -509,7 +478,7 @@ describe('isolated restart notification-storm acceptance', () => {
         web: web.filter((message) => message.type === 'attentionEvent').length,
         facts: await durableCounts(store, childId, parentId),
       }
-      const checkpoint = (await store.observationCheckpoints.get(childId))?.checkpoint
+      const checkpoint = observer.checkpoint()
       if (!checkpoint) throw new Error('missing live checkpoint')
       await restart('server-only')
       expect(bootstrapAcks).toHaveLength(8)
@@ -523,15 +492,9 @@ describe('isolated restart notification-storm acceptance', () => {
         effectsBeforeFinalRestart.web,
       )
       expect(await durableCounts(store, childId, parentId)).toEqual(effectsBeforeFinalRestart.facts)
-      expect(await store.observationCheckpoints.getTerminalCandidate(childId)).toMatchObject({
-        confirmedAt: at(22),
-        facts: {
-          observerGeneration: await currentGeneration(),
-          outputCount: (candidate?.facts.outputCount ?? 0) + 2,
-        },
-      })
-      expect(await registry.modules.sessions.hasValidTerminalProof(childId)).toBe(true)
-      expect((await store.observationCheckpoints.get(childId))?.checkpoint).toEqual(checkpoint)
+      // The bootstrap of the new generation was refused as a duplicate: the daemon's checkpoint
+      // stands as it was.
+      expect(observer.checkpoint()).toEqual(checkpoint)
 
       await registry.dispose()
       await store.close()

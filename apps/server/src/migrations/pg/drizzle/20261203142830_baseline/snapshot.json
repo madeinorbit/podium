@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "55c32fe1-eb94-4307-8408-edb97ad2e33f",
+  "id": "e9435e51-78ea-47dd-8c6d-78d7df0568a3",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -579,12 +579,6 @@
     {
       "isRlsEnabled": false,
       "name": "session_parking_facts",
-      "entityType": "tables",
-      "schema": "public"
-    },
-    {
-      "isRlsEnabled": false,
-      "name": "session_terminal_candidates",
       "entityType": "tables",
       "schema": "public"
     },
@@ -12736,19 +12730,6 @@
       "table": "session_observation_checkpoints"
     },
     {
-      "type": "json",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "checkpoint_json",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "session_observation_checkpoints"
-    },
-    {
       "type": "timestamp(3) with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -12981,84 +12962,6 @@
       "entityType": "columns",
       "schema": "public",
       "table": "session_parking_facts"
-    },
-    {
-      "type": "text COLLATE \"C\"",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "session_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "session_terminal_candidates"
-    },
-    {
-      "type": "json",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "proof_json",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "session_terminal_candidates"
-    },
-    {
-      "type": "timestamp(3) with time zone",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "confirmed_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "session_terminal_candidates"
-    },
-    {
-      "type": "timestamp(3) with time zone",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "consumed_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "session_terminal_candidates"
-    },
-    {
-      "type": "timestamp(3) with time zone",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "session_terminal_candidates"
-    },
-    {
-      "type": "text COLLATE \"C\"",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "workspace_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "session_terminal_candidates"
     },
     {
       "type": "text COLLATE \"C\"",
@@ -13420,6 +13323,19 @@
       "generated": null,
       "identity": null,
       "name": "agent_state_json",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "sessions"
+    },
+    {
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "false",
+      "generated": null,
+      "identity": null,
+      "name": "agent_state_live",
       "entityType": "columns",
       "schema": "public",
       "table": "sessions"
@@ -13966,19 +13882,6 @@
       "generated": null,
       "identity": null,
       "name": "output_count",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "sessions"
-    },
-    {
-      "type": "bigint",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "0",
-      "generated": null,
-      "identity": null,
-      "name": "activity_count",
       "entityType": "columns",
       "schema": "public",
       "table": "sessions"
@@ -27333,25 +27236,6 @@
       "nameExplicit": true,
       "columns": [
         "workspace_id",
-        "session_id"
-      ],
-      "schemaTo": "public",
-      "tableTo": "session_observation_checkpoints",
-      "columnsTo": [
-        "workspace_id",
-        "session_id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "name": "session_terminal_candidates_session_id_fk",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "session_terminal_candidates"
-    },
-    {
-      "nameExplicit": true,
-      "columns": [
-        "workspace_id",
         "order_id"
       ],
       "schemaTo": "public",
@@ -28866,17 +28750,6 @@
       "entityType": "pks",
       "schema": "public",
       "table": "session_parking_facts"
-    },
-    {
-      "columns": [
-        "workspace_id",
-        "session_id"
-      ],
-      "nameExplicit": true,
-      "name": "session_terminal_candidates_pk",
-      "entityType": "pks",
-      "schema": "public",
-      "table": "session_terminal_candidates"
     },
     {
       "columns": [

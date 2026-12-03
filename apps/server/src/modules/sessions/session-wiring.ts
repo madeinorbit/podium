@@ -159,18 +159,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     now: () => bag.now(),
   })
   bag.observerIdentity = new SessionObserverIdentity({
-    now: () => bag.now(),
     checkpoints: store.observationCheckpoints,
-    sessions: () => bag.sessions.values(),
-    session: (sessionId) => bag.sessions.get(sessionId),
-    pendingForProof: (sessionId, atIso) => store.messages.pendingForSessionProof(sessionId, atIso),
-    pendingForProofMany: (sessionIds, atIso) =>
-      store.messages.pendingForSessionsProof(sessionIds, atIso),
-    queuedInputCount: async (sessionId) =>
-      (await store.sync.queuedMessageCounts(sessionId)).get(sessionId) ?? 0,
-    queuedInputCounts: async (sessionIds) => await store.sync.queuedMessageCounts(sessionIds),
-    isDraining: (sessionId) => bag.inbox.isDraining(sessionId),
-    autoContinueActive: (sessionId) => bag.autoContinue.isActive(sessionId),
   })
   bag.launchConfig = new SessionLaunchConfig({
     store,
@@ -808,14 +797,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     },
     now: () => bag.now(),
     // The writer of whoever asked, per call (POD-6602).
-    persist: (writer, session, options) =>
-      life.repository.persist(
-        writer,
-        session,
-        options?.cancelTerminalCandidate
-          ? () => store.observationCheckpoints.cancelTerminalCandidate(session.sessionId)
-          : undefined,
-      ),
+    persist: (writer, session) => life.repository.persist(writer, session),
     draft: (session) => life.repository.draft(session),
     persistDraft: (writer, session, draft) => life.repository.persistDraft(writer, session, draft),
     broadcast: () => bag.broadcastSessions(),
@@ -1387,12 +1369,10 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       bag.bus.emit('issue.sessionDerived', { kind: 'attention', sessionId }),
     onSessionTurnEnd: (sessionId) =>
       bag.bus.emit('issue.sessionDerived', { kind: 'turnEnd', sessionId }),
-    emitSessionExited: (sessionId, code, spawnedBy) =>
-      bag.emitSessionExited(sessionId, code, spawnedBy),
+    emitSessionExited: (sessionId, code, spawnedBy, turnHadEnded) =>
+      bag.emitSessionExited(sessionId, code, spawnedBy, turnHadEnded),
     toMachine: (machineId, message) => bag.toMachine(machineId, message),
     now: () => bag.now(),
-    terminalCandidateFacts: (session, lease, checkpoint, draft) =>
-      bag.observerIdentity.facts(session, lease, checkpoint, draft),
     broadcastToClients: (message) => bag.broadcastToClients(message),
     clearOffer: (sessionId) => life.clearOffer(bag.deps.writers.daemon, sessionId),
     // Liveness repair belongs to the reconciler (POD-1953) — the module whose
@@ -1444,7 +1424,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     view: bag.view,
     repository: bag.repository,
     state: bag.state,
-    observerIdentity: bag.observerIdentity,
     autoContinue: bag.autoContinue,
     sessions: bag.sessions,
     clients: bag.clients,

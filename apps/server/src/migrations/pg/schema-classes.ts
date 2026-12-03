@@ -375,17 +375,11 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   },
   session_observation_checkpoints: {
     timestamp: 'updated_at',
-    json: 'checkpoint_json',
     text: 'session_id provider provider_session_id workspace_id',
   },
   session_observation_rebinds: {
     timestamp: 'updated_at',
     text: 'session_id provider from_provider_session_id to_provider_session_id workspace_id',
-  },
-  session_terminal_candidates: {
-    timestamp: 'confirmed_at consumed_at updated_at',
-    json: 'proof_json',
-    text: 'session_id workspace_id',
   },
   session_user_state: {
     timestamp: 'read_at',

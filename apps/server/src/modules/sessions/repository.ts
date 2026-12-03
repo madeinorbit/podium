@@ -1137,7 +1137,7 @@ export class SessionRepository {
    * {@link materializeStoredSession} for a set of rows, each satellite table
    * read once for the whole set (POD-7036): a reattach probe restores every
    * parked session of a machine, and one at a time that was a single-id read of
-   * `offers`, `session_drafts`, the checkpoints, the turn states and the
+   * `offers`, `session_drafts`, the observer leases, the turn states and the
    * transcripts per session (the POD-7027 audit's finding 6). Each session is
    * restored and installed exactly as the one-row call does it.
    */
@@ -1148,7 +1148,7 @@ export class SessionRepository {
     if (rows.length === 0) return out
     const ids = rows.map((r) => r.id)
     const offers = await this.store.sessions.offersOf(ids)
-    const checkpoints = await this.store.observationCheckpoints.checkpointsOf(ids)
+    const bound = await this.store.observationCheckpoints.boundOf(ids)
     await this.state.stageDraftTimes(ids)
     const transcripts = await this.store.events.runtimeTranscriptAvailableOf(ids)
     for (const r of rows) {
@@ -1173,8 +1173,8 @@ export class SessionRepository {
       }
       install.apply()
       if (hasTranscript) this.unreplayedTranscripts.add(r.id)
-      const checkpoint = checkpoints.get(r.id)
-      if (checkpoint) session.applyObservationCheckpoint(checkpoint)
+      // The observer lease names a provider session: a conversation (POD-7757).
+      if (bound.has(r.id)) markConversationBound(session)
       out.set(r.id, session)
     }
     return out
@@ -1259,7 +1259,7 @@ export class SessionRepository {
       ...(await this.store.sessions.headlessSessions()).filter((r) => !runningIds.has(r.id)),
     ].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || (a.id < b.id ? -1 : 1))
     const ids = storedRows.map((r) => r.id)
-    const checkpoints = await this.store.observationCheckpoints.checkpointsOf(ids)
+    const bound = await this.store.observationCheckpoints.boundOf(ids)
 
     // Shared draft documents hydrate here; viewer rows remain lazy per principal.
     await this.state.loadFromStore()
@@ -1279,22 +1279,15 @@ export class SessionRepository {
       if (!session) continue
       await this.installStoredSession(session, offers)
       installMs += performance.now() - rowStarted
-      const checkpoint = checkpoints.get(r.id)
-      if (checkpoint) {
-        session.applyObservationCheckpoint(checkpoint)
-        // Only the current state of a durably accepted LIVE cursor may restore
-        // retry behavior. Bootstrap/replay snapshots can remain visibly errored,
-        // but must never create effects merely because the server restarted.
-        if (
-          checkpoint.lastAcceptedLiveCursor !== null &&
-          JSON.stringify(checkpoint.providerCursor) ===
-            JSON.stringify(checkpoint.lastAcceptedLiveCursor) &&
-          checkpoint.turnState.phase === 'errored' &&
-          checkpoint.turnState.error?.retryable === true
-        ) {
-          this.autoContinue.onSessionRestored(session.sessionId, checkpoint.turnState)
-        }
-      }
+      // The observer lease names a provider session: a conversation (POD-7757).
+      if (bound.has(r.id)) markConversationBound(session)
+      // A retryable error the daemon reported LIVE restores its retry loop; the loop
+      // sends nothing until the session binds again (`onSessionLive`). A state that
+      // came only from replayed history stays visible but causes nothing because the
+      // server restarted. The state and its mark are the session row's (POD-7682,
+      // POD-7757): the server keeps no copy of the observer checkpoint to judge them.
+      if (session.agentState && session.agentStateLive)
+        this.autoContinue.onSessionRestored(session.sessionId, session.agentState)
       if (r.status !== session.status) await this.persist(this.ports.writers.boot, session)
     }
     log.info('boot session recovery breakdown', {

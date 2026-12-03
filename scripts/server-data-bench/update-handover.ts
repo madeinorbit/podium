@@ -333,16 +333,24 @@ function cloneExited(dbPath: string, template: string, count: number, checkpoint
       resume_kind: "'claude-session'",
       resume_value: "'bench-conversation-' || ?1",
     })
-    // Each clone's checkpoint names its own session, as a stored one does.
-    const lease = clone('session_observation_checkpoints', 'session_id', {
-      checkpoint_json: "json_set(?3, '$.podiumSessionId', ?1)",
-    })
+    // Each clone's checkpoint names its own session, as a stored one does. An arm from
+    // POD-7757 on keeps no checkpoint on the server: its lease rows are cloned bare.
+    const withCheckpoint = (
+      db.query('PRAGMA table_info(session_observation_checkpoints)').all() as { name: string }[]
+    ).some((column) => column.name === 'checkpoint_json')
+    const lease = clone(
+      'session_observation_checkpoints',
+      'session_id',
+      withCheckpoint ? { checkpoint_json: "json_set(?3, '$.podiumSessionId', ?1)" } : {},
+    )
     db.exec('BEGIN')
     for (let n = 0; n < count; n++) {
       session.run(exitedId(n), template)
-      lease.run(exitedId(n), template, checkpoint)
+      if (withCheckpoint) lease.run(exitedId(n), template, checkpoint)
+      else lease.run(exitedId(n), template)
     }
     db.exec('COMMIT')
+    if (!withCheckpoint) return 0
     const row = db
       .query(
         'SELECT length(checkpoint_json) AS bytes FROM session_observation_checkpoints WHERE session_id = ?',

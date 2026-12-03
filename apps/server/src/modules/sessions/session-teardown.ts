@@ -23,9 +23,10 @@
  * WHAT THIS MODULE DOES NOT DECIDE
  * ---------------------------------------------------------------------------
  *
- * Whether a session *may* be parked. Hibernation is a **reader** of
- * {@link SessionObserverIdentity} — it never second-guesses the proof. The proof
- * module gathers and judges; this module only consumes the answer.
+ * Whether a session *may* be parked. The daemon decides that where the data is
+ * (POD-7681); a hibernate ordered here by a person or by the server parks a session
+ * that is running, has a resume reference and is not mid-turn, with no proof
+ * (POD-7757).
  *
  * Dispose: none. No timer, loop, or async work is owned here. Kill frames and
  * bus emits are fire-and-forget through ports.
@@ -81,7 +82,6 @@ export interface SessionTeardownPorts {
   /** Its writes are the server's, after a commit (`sessions.lifecycle`, POD-6601). */
   writer: SessionWriter
   state: SessionStateService
-  observerIdentity: SessionObserverIdentity
   autoContinue: Pick<AutoContinueController, 'onSessionGone'>
   /** Live session map. Shared by reference with lifecycle; this module deletes. */
   sessions: Map<SessionId, Session>
@@ -257,10 +257,9 @@ export class SessionTeardown {
    * REPORTS its refusals so the caller can log why a session it selected was
    * not parked.
    *
-   * Deliberately no proof and no phase gate. This is the path for a session
-   * that has been quiet for days precisely BECAUSE its terminal proof never
-   * became usable (see `SessionObserverIdentity.proofStatus`), and a session wedged
-   * reporting `working` forever is the case the backstop exists to reap. The
+   * Deliberately no phase gate. This is the path for a session that has been
+   * quiet for days, and a session wedged reporting `working` forever is the case
+   * the backstop exists to reap. The
    * caller owns the quiet-for-N-days decision; this method owns the teardown.
    *
    * Archiving is an acknowledgment and leaves `readAt` alone; a backstop park is
@@ -438,30 +437,24 @@ export class SessionTeardown {
     if (wasRunning) {
       this.ports.autoContinue.onSessionGone(input.sessionId)
       await this.ports.rearmUnread(input.sessionId)
-      await this.ports.repository.write(
-        this.ports.writer,
-        session,
-        (draft) => {
-          if (session.agentKind !== 'shell' && !draft.resume) {
-            // No resume ref yet: still stop the process but mark exited rather than
-            // hibernated (same inspectability; resume may not recover conversation).
-            draft.status = 'exited'
-            draft.exitCode = draft.exitCode ?? 0
-          } else {
-            draft.status = 'hibernated'
-          }
-          // A terminal transition is new unread information; acknowledgment begins
-          // only after the operator opens it again.
-          draft.stoppedAt = new Date(this.ports.now()).toISOString()
-          // 'forced' is reserved for --force (work may be discarded); a plain
-          // operator/parent stop is an orderly park, labeled 'parent'.
-          draft.stopReason = input.force
-            ? 'forced'
-            : (input.stopReason ?? (input.selfStop ? 'self' : 'parent'))
-        },
-        async () =>
-          await this.ports.store.observationCheckpoints.cancelTerminalCandidate(input.sessionId),
-      )
+      await this.ports.repository.write(this.ports.writer, session, (draft) => {
+        if (session.agentKind !== 'shell' && !draft.resume) {
+          // No resume ref yet: still stop the process but mark exited rather than
+          // hibernated (same inspectability; resume may not recover conversation).
+          draft.status = 'exited'
+          draft.exitCode = draft.exitCode ?? 0
+        } else {
+          draft.status = 'hibernated'
+        }
+        // A terminal transition is new unread information; acknowledgment begins
+        // only after the operator opens it again.
+        draft.stoppedAt = new Date(this.ports.now()).toISOString()
+        // 'forced' is reserved for --force (work may be discarded); a plain
+        // operator/parent stop is an orderly park, labeled 'parent'.
+        draft.stopReason = input.force
+          ? 'forced'
+          : (input.stopReason ?? (input.selfStop ? 'self' : 'parent'))
+      })
       this.ports.broadcastSessions()
       await this.failUnresumableMessages(this.ports.writer, input.sessionId, {
         ...(input.notifyOwner ? { notifyOwnersPrompt: true } : {}),
@@ -737,10 +730,8 @@ export class SessionTeardown {
    */
   async hibernateSession({
     sessionId,
-    requireTerminalProof = false,
   }: {
     sessionId: SessionId
-    requireTerminalProof?: boolean
   }): Promise<{ ok: boolean; reason?: string }> {
     const session = this.ports.sessions.get(sessionId)
     if (!session) return { ok: false, reason: 'unknown session' }
@@ -749,77 +740,18 @@ export class SessionTeardown {
       return { ok: false, reason: 'no resume ref yet — the agent has not reported one' }
     }
     // Never park an agent mid-work: hibernation kills the process, and a
-    // working/compacting agent would lose its in-flight turn. Auto-hibernation
-    // already filters to idle/ended; enforcing it here makes the primitive (and
-    // the manual hibernate button) safe regardless of caller.
+    // working/compacting agent would lose its in-flight turn. Enforcing it here
+    // makes the primitive (and the manual hibernate button) safe regardless of
+    // caller.
     const phase = session.agentState?.phase
     if (phase === 'working' || phase === 'compacting') {
       return { ok: false, reason: 'agent is working — let it reach idle first' }
     }
-    const lease = requireTerminalProof
-      ? await this.ports.store.observationCheckpoints.get(sessionId)
-      : null
-    const facts = lease ? await this.ports.observerIdentity.facts(session, lease) : null
-    if (requireTerminalProof) {
-      if (!facts || !this.ports.observerIdentity.consumable(facts)) {
-        return { ok: false, reason: 'terminal state is not safely reapable' }
-      }
-      const proof = await this.ports.store.observationCheckpoints.getTerminalCandidate(sessionId)
-      if (
-        !proof?.confirmedAt ||
-        proof.consumedAt ||
-        JSON.stringify(proof.facts) !== JSON.stringify(facts)
-      ) {
-        return { ok: false, reason: 'terminal state has not passed live revalidation' }
-      }
-    }
-    const consumedAt = new Date(this.ports.now()).toISOString()
-    try {
-      // THE PARK IS THE DRAFT'S [POD-3330], and the revalidation below reads the
-      // LIVE session deliberately. `facts()` describes what the session has DONE
-      // — lastActiveAt, the input/output counters, the queue, the resume ref,
-      // the machine — and this write changes none of them; it changes `status`,
-      // which the subject session's own facts do not include. So the live object
-      // is the right thing to re-derive from, and it is also the only correct
-      // one: the comparison exists to catch the session doing something between
-      // the two derivations, which a draft cut before the first would hide.
-      await this.ports.repository.write(
-        this.ports.writer,
-        session,
-        (draft) => {
-          draft.status = 'hibernated'
-        },
-        facts
-          ? async () => {
-              const currentLease = await this.ports.store.observationCheckpoints.get(sessionId)
-              const currentFacts = currentLease
-                ? await this.ports.observerIdentity.facts(session, currentLease)
-                : null
-              if (
-                !currentFacts ||
-                JSON.stringify(currentFacts) !== JSON.stringify(facts) ||
-                !(await this.ports.store.observationCheckpoints.consumeTerminalCandidate(
-                  currentFacts,
-                  consumedAt,
-                ))
-              ) {
-                throw new Error('terminal proof changed before hibernation')
-              }
-            }
-          : undefined,
-      )
-    } catch (error) {
-      // NOTHING TO PUT BACK [POD-3330]. This used to restore the status it had
-      // overwritten before the write, because the park was assigned onto the
-      // live session first. The park now lives on the draft until the commit
-      // returns, so a failed commit leaves a session that was never parked —
-      // and a hand-rolled restore here would be a second answer to a question
-      // the write seam already answers.
-      if (error instanceof Error && error.message === 'terminal proof changed before hibernation') {
-        return { ok: false, reason: error.message }
-      }
-      throw error
-    }
+    // THE PARK IS THE DRAFT'S [POD-3330]: a failed commit leaves a session that
+    // was never parked, with nothing to put back.
+    await this.ports.repository.write(this.ports.writer, session, (draft) => {
+      draft.status = 'hibernated'
+    })
     this.ports.autoContinue.onSessionGone(sessionId)
     const retired = await this.gracefulStopThenKill(session)
     this.ports.broadcastSessions()

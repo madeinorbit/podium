@@ -14,7 +14,6 @@ import {
   type WorkState,
   WorkState as WorkStateSchema,
 } from '@podium/model'
-import type { SessionObservationCheckpointV1 } from '@podium/protocol'
 import { driverFamilyForId } from '../../harness-manifest'
 import type { SessionLifecycleRow, SessionRow } from '../../store'
 import { NO_LIFECYCLE } from '../../store/types'
@@ -178,9 +177,9 @@ export function durableStateFromInit(init: StoredSessionInit): SessionDurableSta
     status,
     exitCode: init.exitCode,
     spawnFailure: init.spawnFailure,
-    // The last unfenced report survives a restart; the satellites applied
-    // afterwards replace it with a causally fenced observation/runtime state.
+    // The daemon's last report survives a restart (POD-7682), with whether it was live.
     agentState: init.agentState ? structuredClone(init.agentState) : undefined,
+    agentStateLive: init.agentStateLive === true,
     workingMsTotal: init.workingMsTotal,
     // Stored since POD-6764: a restart keeps what the transcript tail last
     // showed, and a move in flight keeps its target.
@@ -266,7 +265,6 @@ export function storedSessionInit(
     ...(r.workingMsTotal != null ? { workingMsTotal: r.workingMsTotal } : {}),
     inputCount: r.inputCount ?? 0,
     outputCount: r.outputCount ?? 0,
-    activityCount: r.activityCount ?? 0,
     lastOutputAt: r.lastOutputAt,
     lastInputAt: r.lastInputAt,
     lastResumedAt: r.lastResumedAt,
@@ -278,6 +276,7 @@ export function storedSessionInit(
     // session and the next agent title would sail straight through (#490).
     ...(r.name && r.nameSource ? { nameSource: r.nameSource } : {}),
     ...(r.agentState ? { agentState: r.agentState } : {}),
+    ...(r.agentStateLive === true ? { agentStateLive: true } : {}),
     ...(r.model ? { model: r.model } : {}),
     ...(r.effort ? { effort: r.effort } : {}),
     /**
@@ -362,24 +361,6 @@ export function isNeverBound(
 /** Record that this launch has a native conversation. One-way: never writes `'never'`. */
 export function markConversationBound(d: Pick<SessionDurableFields, 'conversationBinding'>): void {
   d.conversationBinding = 'bound'
-}
-
-/**
- * Fold an observation checkpoint's activity time and provider thread into durable state. The
- * agent state is not read from it: since POD-7682 the state is the daemon's, stored on the
- * session row by its `sessionAgentState` report alone.
- */
-export function applyObservationCheckpointTo(
-  d: SessionDurableFields,
-  checkpoint: Pick<SessionObservationCheckpointV1, 'providerAt' | 'providerSessionId'>,
-  advanceRecency = true,
-): void {
-  const providerAt = checkpoint.providerAt
-  if (advanceRecency && providerAt && providerAt > d.lastActiveAt) d.lastActiveAt = providerAt
-  // An observer bound to a concrete provider thread is a conversation, even
-  // if no `sessionResumeRef` ever reached us — this is the arm that closes the
-  // gap for a harness whose id we learn only through the observation plane.
-  if (checkpoint.providerSessionId) markConversationBound(d)
 }
 
 /**

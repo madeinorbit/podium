@@ -469,6 +469,22 @@ export const APPROVED_CONTRACT_STEPS = new Map<string, ApprovedContractStep>([
       admits: [{ kind: 'drop-column', table: 'sessions', column: 'draft_sync_engine' }],
     },
   ],
+  [
+    'apps/server/src/migrations/drizzle/20261203142830_drop-server-terminal-proof/migration.sql',
+    {
+      reason:
+        "POD-7757 (daemon-decided hibernation, part 3): the server keeps no terminal proof and no copy of the daemon's observation checkpoint; the daemon decides parking from its own database (POD-7681), and no server code reads or writes either since this release; the sessions' activity count goes with them, the proof having been its only reader",
+      admits: [
+        { kind: 'drop-table', table: 'session_terminal_candidates' },
+        {
+          kind: 'drop-column',
+          table: 'session_observation_checkpoints',
+          column: 'checkpoint_json',
+        },
+        { kind: 'drop-column', table: 'sessions', column: 'activity_count' },
+      ],
+    },
+  ],
 ])
 
 /** The daemon chain's contract steps (POD-7685), each one reviewed decision like the server's. */

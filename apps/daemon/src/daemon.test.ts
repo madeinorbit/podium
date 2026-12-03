@@ -682,13 +682,20 @@ describe('daemon multi-bridge', () => {
     const cwd = trackTmp('podium-causal-ws-')
     const transcriptPath = join(cwd, 'claude-ws-survivor.jsonl')
     writeFileSync(transcriptPath, '')
-    // The daemon decides each observation itself and reports the accepted checkpoint
-    // (POD-7682); the reports are what the server sees of the observer.
-    const checkpoints = () =>
+    // The daemon decides each observation itself and keeps the checkpoint (POD-7682, POD-7757):
+    // the server sees the folded state and, when it changes, the observer's identity.
+    const identities = () =>
       received.filter(
-        (message): message is Extract<ReceivedFrame, { type: 'sessionObservationCheckpoint' }> =>
-          message.type === 'sessionObservationCheckpoint' && message.sessionId === sessionId,
+        (message): message is Extract<ReceivedFrame, { type: 'sessionObserverIdentity' }> =>
+          message.type === 'sessionObserverIdentity' && message.sessionId === sessionId,
       )
+    const states = (from = 0) =>
+      received
+        .slice(from)
+        .filter(
+          (message): message is Extract<ReceivedFrame, { type: 'sessionAgentState' }> =>
+            message.type === 'sessionAgentState' && message.sessionId === sessionId,
+        )
     const postHook = (hook_event_name: string, extra: Record<string, unknown> = {}) =>
       fetch(`http://127.0.0.1:${daemon.hookPort}/hooks/${sessionId}`, {
         method: 'POST',
@@ -714,13 +721,11 @@ describe('daemon multi-bridge', () => {
     })
     await waitFor(() => received.some((m) => m.type === 'bind' && m.sessionId === sessionId))
     await postHook('SessionStart')
-    await waitFor(() => checkpoints().length >= 1)
-    const predecessor = checkpoints()[0]!
-    expect(predecessor).toMatchObject({
+    await waitFor(() => identities().length >= 1 && states().length >= 1)
+    expect(identities()[0]).toMatchObject({
       observerGeneration: 7,
       bindingVersion: 2,
       providerSessionId,
-      outcome: 'snapshot_applied',
     })
 
     // Model server-only restart / websocket recovery: the PTY bridge and daemon
@@ -746,7 +751,6 @@ describe('daemon multi-bridge', () => {
       observationGeneration: 8,
       observationBindingVersion: 2,
       observationProviderSessionId: providerSessionId,
-      observationCheckpoint: predecessor.checkpoint,
     })
     // The reattach is applied once the daemon binds the session again: the base test waited for
     // the new generation's bootstrap observation here. A hook posted before that races the
@@ -755,41 +759,28 @@ describe('daemon multi-bridge', () => {
       received.slice(reconnectStart).some((m) => m.type === 'bind' && m.sessionId === sessionId),
     )
     // The new generation's bootstrap folds the same transcript again. The daemon decides it
-    // against its own checkpoint (a duplicate of what it holds is refused), so no server answer
-    // is awaited and nothing below depends on one.
+    // against its own checkpoint (a duplicate of what it holds is refused), which the server
+    // never sent it: no server answer is awaited and nothing below depends on one.
     expect(
       received.slice(reconnectStart).some((message) => (message.type as string) === 'agentState'),
     ).toBe(false)
 
     // A real prompt and its end: the new generation accepts both live, with no server answer.
     await postHook('UserPromptSubmit', { prompt: 'one real prompt', prompt_id: 'prompt-1' })
-    await waitFor(() =>
-      checkpoints().some(
-        (m) =>
-          m.observerGeneration === 8 &&
-          m.outcome === 'live_transition_accepted' &&
-          m.checkpoint.turnState.phase === 'working',
-      ),
-    )
+    await waitFor(() => states(reconnectStart).some((m) => m.state.phase === 'working'))
+    const working = states(reconnectStart).findIndex((m) => m.state.phase === 'working')
     await postHook('Stop')
     await waitFor(() =>
-      checkpoints().some(
-        (m) =>
-          m.observerGeneration === 8 &&
-          m.outcome === 'live_transition_accepted' &&
-          m.checkpoint.terminalFence !== null,
-      ),
+      states(reconnectStart)
+        .slice(working + 1)
+        .some((m) => m.state.phase !== 'working'),
     )
-    // The new generation's checkpoints carry the lease, and once one is reported nothing of the
-    // predecessor generation follows. (Before it, the reconnect may send the unconfirmed
-    // generation 7 report again.)
-    const first = checkpoints().findIndex((m) => m.observerGeneration === 8)
-    expect(checkpoints()[first]).toMatchObject({ bindingVersion: 2, providerSessionId })
-    expect(
-      checkpoints()
-        .slice(first)
-        .every((m) => m.observerGeneration === 8),
-    ).toBe(true)
+    // The new generation's identity is reported once, and once it is nothing of the predecessor
+    // generation follows. (Before it, the reconnect may send the unconfirmed generation 7
+    // report again.)
+    const first = identities().findIndex((m) => m.observerGeneration === 8)
+    expect(identities()[first]).toMatchObject({ bindingVersion: 2, providerSessionId })
+    expect(identities().slice(first)).toHaveLength(1)
   }, 15000)
 
   it('scanRequest forwards the worker delta as a wire-valid scanResult', async () => {

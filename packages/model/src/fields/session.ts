@@ -415,7 +415,6 @@ export const SessionActivity = z.object({
   lastResumedAt: z.string().optional(),
   inputCount: z.number().int().nonnegative().optional(),
   outputCount: z.number().int().nonnegative().optional(),
-  activityCount: z.number().int().nonnegative().optional(),
 })
 export type SessionActivity = z.infer<typeof SessionActivity>
 

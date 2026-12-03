@@ -173,35 +173,22 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
     expect(await column(id), `asks_user of ${id}`).toBe(asks ? 1 : 0)
   }
 
-  async function checkpoint(id: string, turnState: AgentRuntimeState): Promise<void> {
+  /** The observer lease, bound by the daemon's identity report (POD-7757: no checkpoint copy). */
+  async function lease(id: string): Promise<void> {
     const sessionId = asSessionId(id)
-    const lease = await store.observationCheckpoints.get(sessionId)
-    if (lease === null) {
-      await store.observationCheckpoints.advanceGeneration(sessionId, 'codex', `thread-${id}`)
+    if ((await store.observationCheckpoints.get(sessionId)) === null) {
+      await store.observationCheckpoints.advanceGeneration(sessionId, 'codex', null)
       checkpointGeneration = 1
     }
-    await pinned('observation checkpoint save', () =>
-      store.observationCheckpoints.save({
-        schemaVersion: 1,
-        podiumSessionId: sessionId,
+    await pinned('observer identity apply', async () => {
+      await store.observationCheckpoints.applyIdentity({
+        sessionId,
         provider: 'codex',
         providerSessionId: `thread-${id}`,
         bindingVersion: 1,
-        lifecycleObservationGeneration: checkpointGeneration,
-        providerCursor: { segmentId: 'rollout-1', components: { file: 42 } },
-        bootstrapCursor: { segmentId: 'rollout-1', components: { file: 42 } },
-        lastAcceptedLiveCursor: null,
-        turnEpoch: 0,
-        providerTurnId: null,
-        providerPromptId: null,
-        turnState,
-        terminalFence: null,
-        providerAt: at(-1),
-        acceptedAt: at(-1),
-        lastLiveReceiptAt: null,
-        lastTransitionId: `snapshot-${id}`,
-      }),
-    )
+        observationGeneration: checkpointGeneration,
+      })
+    })
   }
 
   async function runtime(id: string): Promise<void> {
@@ -274,24 +261,24 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
     }
   })
 
-  it("follows the row alone: neither checkpoint's turn state overrides it (POD-7682)", async () => {
+  it('follows the row alone: neither a checkpoint nor the observer lease overrides it (POD-7682, POD-7757)', async () => {
     const id = 's-checkpoint'
     await upsert(id, { agentState: state('needs_user') })
     await follows(id, true)
-    await checkpoint(id, state('working'))
+    await lease(id)
     await follows(id, true)
     await runtime(id)
     await follows(id, true)
     await upsert(id, { agentState: state('working') })
     await follows(id, false)
-    await checkpoint(id, state('idle', 'question'))
+    await lease(id)
     await follows(id, false)
     await upsert(id, { agentState: state('idle', 'question') })
     await follows(id, true)
     // Deleting the lease or rebinding it leaves the row's answer.
     await store.observationCheckpoints.purge(asSessionId(id))
     await follows(id, true)
-    await checkpoint(id, state('working'))
+    await lease(id)
     const rebound = await store.observationCheckpoints.rebindExact({
       sessionId: asSessionId(id),
       provider: 'codex',
@@ -359,7 +346,7 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
     )
     await pinned('offer delete', () => store.sessions.clearOffer(fixtureWriteScope(), id))
     await follows(id, false)
-    await checkpoint(id, state('needs_user'))
+    await lease(id)
     await follows(id, false)
     await pinned('observation checkpoint delete', () => store.observationCheckpoints.purge(id))
     await follows(id, false)

@@ -6,7 +6,6 @@
  * §2: about 1.25 statements per frame), so each common kind is pinned here.
  */
 import type { AgentRuntimeState, SessionId } from '@podium/model'
-import type { SessionObservationCheckpointV1 } from '@podium/protocol'
 import type { MachineReportKindName } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
@@ -199,28 +198,13 @@ const idle: AgentRuntimeState = {
   nativeSubagentCount: 0,
 }
 
-/** The checkpoint a daemon accepted for an idle snapshot of a fresh Codex observer (POD-7682). */
-const checkpoint = (sessionId: SessionId): SessionObservationCheckpointV1 => ({
-  schemaVersion: 1,
-  podiumSessionId: sessionId,
-  provider: 'codex',
-  providerSessionId: null,
-  bindingVersion: 1,
-  lifecycleObservationGeneration: 1,
-  providerCursor: { segmentId: 'rollout-1', components: { file: 10 } },
-  bootstrapCursor: { segmentId: 'rollout-1', components: { file: 10 } },
-  lastAcceptedLiveCursor: null,
-  turnEpoch: 0,
-  providerTurnId: null,
-  providerPromptId: null,
-  turnState: idle,
-  terminalFence: null,
-  providerAt: at(10),
-  acceptedAt: at(11),
-  lastLiveReceiptAt: null,
-  lastTransitionId: 'snapshot-10',
-  acceptedTransitionIds: ['snapshot-10'],
-})
+/**
+ * The identity report that binds a resident session's lease (POD-7757), measured on the polaris
+ * VM: the mechanism's statements, the lease row's UPDATE in a change-log commit of its own, and
+ * the session's "bound" mark in a second one. Sent once per session, when the daemon learns the
+ * provider session, not with every observation like the checkpoint report it replaces (19).
+ */
+const IDENTITY_STATEMENTS = 29
 
 const pin = (
   name: string,
@@ -270,37 +254,29 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
     expectGrantReads(counts, 0)
   })
 
-  it('sessionObservationCheckpoint (idle snapshot) of one session among many', async () => {
+  it('sessionObserverIdentity (the observer learned its provider session) of one session among many', async () => {
     const counts = await expectConstantStatements(
       pin(
-        'sessionObservationCheckpoint',
+        'sessionObserverIdentity',
         async (f) =>
-          await report(f, 'sessionObservationCheckpoint', {
+          await report(f, 'sessionObserverIdentity', {
             sessionId: f.ids[0],
             provider: 'codex',
-            providerSessionId: null,
+            providerSessionId: 'thread-1',
             bindingVersion: 1,
             observerGeneration: 1,
-            checkpoint: checkpoint(f.ids[0]!),
-            outcome: 'snapshot_applied',
           }),
         async (f) => {
           expect(await f.store.observationCheckpoints.get(f.ids[0]!)).toMatchObject({
             observationGeneration: 1,
-            checkpoint: {
-              lastTransitionId: 'snapshot-10',
-              providerCursor: { components: { file: 10 } },
-            },
+            providerSessionId: 'thread-1',
           })
         },
       ),
-      // POD-6920: derived change capture (no build before the write; one drain after it): 24 -> 17.
-      // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 17 -> 16.
-      // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 16 -> 15.
-      // POD-7725: one report in a batch of its own on the machine report mechanism, measured on the
-      // vega VM: the machine's report record, the batch's ownership read and the compare-and-set of
-      // saved-through, among others, +4 per BATCH (not per report), constant in the number of sessions: 15 -> 19.
-      19,
+      // POD-7757: replaces the checkpoint copy's report (19). One report in a batch of its own:
+      // the mechanism's statements and one lease row UPDATE with its capture, constant in the
+      // number of sessions. Measured on the vega VM.
+      IDENTITY_STATEMENTS,
     )
     expect(counts.small.statements).toBeGreaterThan(0)
     expectGrantReads(counts, 0)
@@ -610,7 +586,8 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 28 -> 27.
     // POD-7681: the exit drops the session's parking facts: one DELETE per trigger (the status
     // change and the exit), and the drop's settings notice reads the session's machine: 27 -> 30.
-    const counts = await expectConstantStatements(exit, 30)
+    // POD-7757: the exit event reads neither the checkpoint copy nor the terminal candidate: 30 -> 28.
+    const counts = await expectConstantStatements(exit, 28)
     expectGrantReads(counts, 0)
   })
 
@@ -657,29 +634,8 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       // POD-7725: one report in a batch of its own on the machine report mechanism, measured on the
       // vega VM: the machine's report record, the batch's ownership read and the compare-and-set of
       // saved-through, among others, +4 per BATCH (not per report), constant in the number of sessions: 28 -> 32.
-      32,
-    )
-    expectGrantReads(counts, 0)
-  })
-
-  it('agentObserverLiveConfirmation without a terminal fence', async () => {
-    const counts = await expectConstantStatements(
-      pin(
-        'agentObserverLiveConfirmation',
-        async (f) =>
-          await route(f, {
-            type: 'agentObserverLiveConfirmation',
-            sessionId: f.ids[0],
-            provider: 'codex',
-            providerSessionId: null,
-            bindingVersion: 1,
-            observerGeneration: 1,
-            providerCursor: { segmentId: 'rollout-1', components: { file: 10 } },
-            livePollSequence: 1,
-            confirmedAt: at(30),
-          }),
-      ),
-      1,
+      // POD-7757: the rebind no longer cancels a terminal candidate: 32 -> 31.
+      31,
     )
     expectGrantReads(counts, 0)
   })

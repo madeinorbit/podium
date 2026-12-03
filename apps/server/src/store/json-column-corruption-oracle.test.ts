@@ -28,9 +28,9 @@
  * WHAT [0.12] (POD-3254) THEN DID WITH IT, since it changes how to read the file:
  * the decisions in the last column below are now APPLIED in `schema.ts`. Only the
  * five whole-column THROW IS INTENDED cases are still `mode: 'json'`; the other
- * eighteen are plain `text`, so their existing readers keep the quarantine or the
+ * sixteen are plain `text`, so their existing readers keep the quarantine or the
  * passthrough pinned here. The assertions below therefore check two things rather
- * than one — that all 23 classified columns still exist, and that the retained
+ * than one — that all 21 classified columns still exist, and that the retained
  * `mode: 'json'` set is exactly those five.
  *
  * ---------------------------------------------------------------------------
@@ -50,8 +50,6 @@
  * | issues.human_question_options                         | quarantine   | quarantine  | KEEP QUARANTINE — same load; quarantines to `null` (no chips), not `[]`. |
  * | podium_events.payload                                 | quarantine   | passthrough | KEEP QUARANTINE — the event log must stay readable past one bad row. Shape is unvalidated today and stays that way. |
  * | root_integration_receipts.descendants                 | quarantine   | quarantine  | KEEP QUARANTINE at the parse step; `RootIntegrationReceipt.parse` above it is the real guard. |
- * | session_observation_checkpoints.checkpoint_json       | quarantine   | quarantine  | KEEP QUARANTINE — a corrupt checkpoint degrades to "no checkpoint"; the lease still reads. |
- * | session_terminal_candidates.proof_json                | quarantine   | quarantine  | KEEP QUARANTINE — an unreadable proof is "no candidate". |
  * | settings_audit_events.detail_json                     | quarantine   | passthrough | KEEP QUARANTINE — deliberately `undefined`, NOT `{}`: unreadable is a different fact from empty in an audit trail. |
  * | settings_audit_events.redacted_paths                  | quarantine   | passthrough | KEEP QUARANTINE — and note the passthrough: a non-array is cast to `string[]` with no check today. |
  * | ship_holds.actions                                    | throw        | throw       | THROW, BUT BY ACCIDENT — `jsonArray` quarantines to `[]` and `ShipHold.parse` then refuses an empty `actions` (min 1). `mode: 'json'` is acceptable because it throws either way, but [0.12] should decide whether ONE bad hold ought to make `listHolds()` unreadable. |
@@ -377,64 +375,6 @@ async function seed(): Promise<Fixture> {
     createdAt: AT,
   })
 
-  // --- observation checkpoints + terminal candidates -------------------------
-  await store.observationCheckpoints.advanceGeneration(SESSION, 'codex', 'thread-1')
-  await store.observationCheckpoints.save({
-    schemaVersion: 1,
-    podiumSessionId: SESSION,
-    provider: 'codex',
-    providerSessionId: 'thread-1',
-    bindingVersion: 1,
-    lifecycleObservationGeneration: 1,
-    providerCursor: { segmentId: 'rollout-1', components: { file: 42 } },
-    bootstrapCursor: { segmentId: 'rollout-1', components: { file: 42 } },
-    lastAcceptedLiveCursor: null,
-    turnEpoch: 0,
-    providerTurnId: null,
-    providerPromptId: null,
-    turnState: { phase: 'idle', since: AT, workingMsTotal: 0, nativeSubagentCount: 0 },
-    terminalFence: null,
-    providerAt: AT,
-    acceptedAt: AT,
-    lastLiveReceiptAt: null,
-    lastTransitionId: 'snapshot-1',
-  })
-  await store.observationCheckpoints.recordTerminalCandidate(
-    {
-      schemaVersion: 1,
-      sessionId: SESSION,
-      terminalTransitionId: 'transition-1',
-      terminalTurnEpoch: 1,
-      provider: 'codex',
-      providerSessionId: 'thread-1',
-      bindingVersion: 1,
-      observerGeneration: 1,
-      providerCursor: { segmentId: 'rollout-1', components: { file: 42 } },
-      lastLiveReceiptAt: null,
-      lastTransitionId: 'transition-1',
-      lastActiveAt: AT,
-      lastInputAtMs: 0,
-      lastOutputAtMs: 0,
-      lastResumedAtMs: 0,
-      inputCount: 0,
-      outputCount: 0,
-      activityCount: 0,
-      queuedInputCount: 0,
-      pendingMessages: [],
-      autoContinueActive: false,
-      activeWork: {
-        nativeSubagentCount: 0,
-        nativeSubagentIds: [],
-        awaitingSubagents: false,
-        childSessions: [],
-        queueDrainActive: false,
-      },
-      resumable: true,
-      machineId: asMachineId('machine-1'),
-    },
-    AT,
-  )
-
   // --- shipping: orders, a claimed train (manifest + members + attempts +
   //     steps), a root integration receipt and an open hold -------------------
   await store.issues.upsertIssue(
@@ -650,28 +590,6 @@ const JSON_COLUMNS: readonly OracleEntry[] = [
     wrongShapeValue: '{"a":1}',
     onInvalidJson: { kind: 'quarantine', value: [] },
     onWrongShape: { kind: 'quarantine', value: [] },
-  },
-  {
-    table: 'session_observation_checkpoints',
-    column: 'checkpoint_json',
-    reader: 'observationCheckpoints.get().checkpoint',
-    where: 'session_id = ?',
-    params: (f) => [f.sessionId],
-    read: async (f) => (await f.store.observationCheckpoints.get(SESSION))?.checkpoint,
-    wrongShapeValue: '[1,2]',
-    onInvalidJson: { kind: 'quarantine', value: null },
-    onWrongShape: { kind: 'quarantine', value: null },
-  },
-  {
-    table: 'session_terminal_candidates',
-    column: 'proof_json',
-    reader: 'observationCheckpoints.getTerminalCandidate()',
-    where: 'session_id = ?',
-    params: (f) => [f.sessionId],
-    read: async (f) => await f.store.observationCheckpoints.getTerminalCandidate(SESSION),
-    wrongShapeValue: '[1,2]',
-    onInvalidJson: { kind: 'quarantine', value: null },
-    onWrongShape: { kind: 'quarantine', value: null },
   },
   {
     table: 'settings_audit_events',
@@ -1004,7 +922,9 @@ describe('the corrupt-blob oracle', () => {
     // Derived from the entries, not typed out: the table above is what [0.12]
     // consumed, and it must not shrink silently after the fact.
     const classified = [...new Set(JSON_COLUMNS.map(key))].sort()
-    expect(classified.length).toBe(23)
+    // 23 until POD-7757 dropped two of them with their tables' data:
+    // session_observation_checkpoints.checkpoint_json and session_terminal_candidates.proof_json.
+    expect(classified.length).toBe(21)
     // Every classified column still EXISTS in schema.ts. Before [0.12] this was
     // `columnType === 'SQLiteTextJson'` for all 23; the decisions turned
     // eighteen of them into plain `text`, so the existence check is by name now.

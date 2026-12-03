@@ -65,7 +65,6 @@ export const DAEMON_FRAME_PORTS = {
   agentMode: ['sessions'],
   sessionAuth: ['sessions'],
   agentContext: ['sessions'],
-  agentObserverLiveConfirmation: ['sessions'],
   sessionResumeRef: ['sessions'],
   sessionCwd: ['sessions'],
   sessionGitActivity: ['sessions'],

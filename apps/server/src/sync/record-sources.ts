@@ -600,29 +600,13 @@ const MACHINE_LOGGED_OUT_PG = `CASE WHEN json_typeof({row}.${machines.inventoryJ
 const notTombstoned = (deletedAt: Column): string => `{row}.${deletedAt.name} IS NULL`
 
 /**
- * WHAT A SESSION RECORD READS OF ITS OBSERVATION CHECKPOINT
- * (`applyObservationCheckpointTo`): whether the checkpoint names a provider
- * thread (which binds the conversation). Not the turn state: since POD-7682 the
- * record's agent state is the session row's own column. Its `providerAt`
- * moves only the record's activity time, which the record does not carry (it
- * carries the published one). Every accepted observation refresh rewrites the
- * checkpoint with new cursors and times; capturing the
- * whole text rebuilt the session's record, a read of every satellite, once per
- * daemon frame, and in a burst of frames that was hundreds of single-session
- * builds that changed nothing (POD-6970). An unreadable checkpoint reads as
- * none on the record, and as NULL here.
+ * WHAT A SESSION RECORD READS OF ITS OBSERVER LEASE (POD-7757): whether the lease names a
+ * provider session, which binds the conversation. Not the binding version or the generation,
+ * which every fence moves; nor the provider session id itself, which a rebound changes from one
+ * bound conversation to another.
  */
-const CHECKPOINT_JSON = `{row}.${sessionObservationCheckpoints.checkpointJson.name}`
-const CHECKPOINT_ON_RECORD: readonly string[] = [
-  `CASE WHEN json_valid(${CHECKPOINT_JSON}) THEN json_extract(${CHECKPOINT_JSON}, '$.providerSessionId') IS NOT NULL END`,
-]
-/**
- * {@link CHECKPOINT_ON_RECORD} on Postgres, where `checkpoint_json` is `json`,
- * always valid. A JSON `null` thread id reads as none, as `json_extract` reads
- * it on SQLite.
- */
-const CHECKPOINT_ON_RECORD_PG: readonly string[] = [
-  `CASE WHEN json_typeof(${CHECKPOINT_JSON}) = 'object' THEN coalesce(json_typeof(${CHECKPOINT_JSON} -> 'providerSessionId'), 'null') <> 'null' END`,
+const LEASE_BOUND: readonly string[] = [
+  `{row}.${sessionObservationCheckpoints.providerSessionId.name} IS NOT NULL`,
 ]
 
 /**
@@ -955,13 +939,15 @@ export const RECORD_SOURCES: RecordSources = {
     // activity time or the terminal size: the record carries the published
     // activity time, and these are live topics, not record fields (POD-6764).
     // Nor `asks_user`, which the record does not carry: its triggers derive it
-    // from the agent state, the offer and the checkpoints (POD-7104). Nor
+    // from the agent state and the offer (POD-7104). Nor
     // `title_locked`, the server's own lock against the prompt-title fallback
-    // (POD-7671), which no published value carries.
+    // (POD-7671), which no published value carries. Nor `agent_state_live`, whether the
+    // stored agent state was reported live, which only the server's boot reads (POD-7757).
     byId(sessions, sessions.id, {
       reads: {
         allBut: [
           sessions.asksUser,
+          sessions.agentStateLive,
           sessions.titleLocked,
           sessions.lastActiveAt,
           sessions.lastActivePublishAfter,
@@ -969,7 +955,6 @@ export const RECORD_SOURCES: RecordSources = {
           sessions.terminalRows,
           sessions.inputCount,
           sessions.outputCount,
-          sessions.activityCount,
           sessions.lastOutputAt,
           sessions.lastInputAt,
           sessions.workingMsTotal,
@@ -990,19 +975,18 @@ export const RECORD_SOURCES: RecordSources = {
     own(sessionDrafts, [sessionDrafts.sessionId], (key) => str(key[0]), {
       rows: ofLiveSession(sessionDrafts.sessionId),
     }),
-    // The record reads a lease's checkpoint only (`recordFactsOf`): a lease
-    // opened or fenced with no checkpoint changes nothing. Of the checkpoint
-    // it reads what `CHECKPOINT_ON_RECORD` names, not the cursors and times
-    // every accepted refresh moves.
+    // The record reads of a lease whether it names a provider session
+    // (`boundOf`, POD-7757): only a bound lease is on the record, so opening an
+    // unbound one changes nothing, and neither does a fence that moves only the
+    // generation.
     own(
       sessionObservationCheckpoints,
       [sessionObservationCheckpoints.sessionId],
       (key) => str(key[0]),
       {
         reads: [sessionObservationCheckpoints.provider],
-        derived: CHECKPOINT_ON_RECORD,
-        rows: `{row}.${sessionObservationCheckpoints.checkpointJson.name} IS NOT NULL AND ${ofLiveSession(sessionObservationCheckpoints.sessionId)}`,
-        pg: { derived: CHECKPOINT_ON_RECORD_PG },
+        derived: LEASE_BOUND,
+        rows: `{row}.${sessionObservationCheckpoints.providerSessionId.name} IS NOT NULL AND ${ofLiveSession(sessionObservationCheckpoints.sessionId)}`,
       },
     ),
     // Whether the session has a runtime transcript: only resets and complete

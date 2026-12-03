@@ -10,7 +10,8 @@
  * a regression test of what the readers now see.
  */
 import type { AgentRuntimeState, SessionId } from '@podium/model'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { AutoContinueController } from './auto-continue'
 import { SessionRegistry } from './relay'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
@@ -24,35 +25,13 @@ const idle: AgentRuntimeState = {
   nativeSubagentCount: 0,
 }
 
-/** The daemon's report of the checkpoint it accepted for an idle snapshot (POD-7682). */
-const snapshot = (sessionId: SessionId, generation: number, providerSessionId: string) => ({
+/** The daemon's report of the observer identity it holds (POD-7757). */
+const identity = (sessionId: SessionId, generation: number, providerSessionId: string) => ({
   sessionId,
   provider: 'codex' as const,
   providerSessionId,
   bindingVersion: 1,
   observerGeneration: generation,
-  outcome: 'snapshot_applied' as const,
-  checkpoint: {
-    schemaVersion: 1 as const,
-    podiumSessionId: sessionId,
-    provider: 'codex' as const,
-    providerSessionId,
-    bindingVersion: 1,
-    lifecycleObservationGeneration: generation,
-    providerCursor: { segmentId: 'rollout-1', components: { file: 10 } },
-    bootstrapCursor: { segmentId: 'rollout-1', components: { file: 10 } },
-    lastAcceptedLiveCursor: null,
-    turnEpoch: 0,
-    providerTurnId: null,
-    providerPromptId: null,
-    turnState: idle,
-    terminalFence: null,
-    providerAt: at(10),
-    acceptedAt: at(11),
-    lastLiveReceiptAt: null,
-    lastTransitionId: `snapshot-${generation}`,
-    acceptedTransitionIds: [`snapshot-${generation}`],
-  },
 })
 
 async function boundSession(reg: SessionRegistry, cwd: string): Promise<SessionId> {
@@ -83,20 +62,19 @@ describe('observation checkpoint reads', () => {
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg)
 
-    // New: the spawn fence, then the first snapshot.
+    // New: the spawn fence, then the daemon's identity once its observer learns the thread.
     const sessionId = await boundSession(reg, '/proj')
     expect(await store.observationCheckpoints.get(sessionId)).toMatchObject({
       observationGeneration: 1,
       bindingVersion: 1,
-      checkpoint: null,
     })
     await reportToServer(
       reg,
       reg.sessionStore.hostMachine!.id,
-      'sessionObservationCheckpoint',
-      snapshot(sessionId, 1, 'thread-1'),
+      'sessionObserverIdentity',
+      identity(sessionId, 1, 'thread-1'),
     )
-    expect((await store.observationCheckpoints.get(sessionId))?.checkpoint).toMatchObject({
+    expect(await store.observationCheckpoints.get(sessionId)).toMatchObject({
       providerSessionId: 'thread-1',
     })
 
@@ -126,8 +104,8 @@ describe('observation checkpoint reads', () => {
     await reportToServer(
       reg,
       reg.sessionStore.hostMachine!.id,
-      'sessionObservationCheckpoint',
-      snapshot(sessionB, 1, 'thread-1'),
+      'sessionObserverIdentity',
+      identity(sessionB, 1, 'thread-1'),
     )
     await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId: sessionB,
@@ -141,6 +119,50 @@ describe('observation checkpoint reads', () => {
     })
 
     await restarted.dispose()
+    await store.close()
+  })
+
+  it('restores the retry loop of an error reported live, not of a replayed one', async () => {
+    // The server's copy of the checkpoint told a live state from replayed history at boot
+    // (its last accepted live cursor); since POD-7757 the session row keeps the report's mark.
+    const store = await openTestStore(':memory:')
+    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    await attachHostDaemon(reg)
+    const machineId = reg.sessionStore.hostMachine!.id
+    const errored: AgentRuntimeState = {
+      phase: 'errored',
+      since: at(20),
+      workingMsTotal: 0,
+      nativeSubagentCount: 0,
+      error: { class: 'server_error', retryable: true },
+    }
+    const live = await boundSession(reg, '/live')
+    const replayed = await boundSession(reg, '/replayed')
+    await reportToServer(reg, machineId, 'sessionAgentState', { sessionId: live, state: errored })
+    await reportToServer(reg, machineId, 'sessionAgentState', {
+      sessionId: replayed,
+      state: errored,
+      replayed: true,
+    })
+    const rows = await store.sessions.loadSessions()
+    expect(rows.find((row) => row.id === live)?.agentStateLive).toBe(true)
+    expect(rows.find((row) => row.id === replayed)?.agentStateLive).toBe(false)
+    await reg.dispose()
+
+    const restored = vi.spyOn(AutoContinueController.prototype, 'onSessionRestored')
+    try {
+      const restarted = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+      const ids = restored.mock.calls.map(([sessionId]) => sessionId)
+      expect(ids).toContain(live)
+      expect(ids).not.toContain(replayed)
+      // Both still show the error: the mark decides only whether a restart retries it.
+      expect((await sessionOf(restarted, replayed))?.agentState).toMatchObject({
+        phase: 'errored',
+      })
+      await restarted.dispose()
+    } finally {
+      restored.mockRestore()
+    }
     await store.close()
   })
 

@@ -2,9 +2,9 @@
  * COLLECTION RULES READ THE VALUE THE RECORD CARRIES (POD-7084).
  *
  * Sessions and issues are written through the store's own write paths,
- * including an observation checkpoint, which since POD-7682 no longer changes
- * the record's agent state (the row holds the value the daemon reported), and
- * an offer made stale by a later input. Their records are built by the
+ * including an observation lease (since POD-7757 the server keeps no copy of the
+ * checkpoint, whose turn state POD-7682 had already stopped reading; the row holds
+ * the value the daemon reported), and an offer made stale by a later input. Their records are built by the
  * real record builders. Then every declared rule over sessions and issues
  * must answer in SQL (`collection-sql.ts`, on this SQLite schema) exactly
  * what it answers in JavaScript over the built records. "Asking" is pinned on top: it follows the
@@ -225,26 +225,6 @@ async function plant(store: SessionStore): Promise<void> {
     }
     if (planted.checkpoint) {
       await store.observationCheckpoints.advanceGeneration(id, 'codex', `thread-${planted.id}`)
-      await store.observationCheckpoints.save({
-        schemaVersion: 1,
-        podiumSessionId: id,
-        provider: 'codex',
-        providerSessionId: `thread-${planted.id}`,
-        bindingVersion: 1,
-        lifecycleObservationGeneration: 1,
-        providerCursor: { segmentId: 'rollout-1', components: { file: 42 } },
-        bootstrapCursor: { segmentId: 'rollout-1', components: { file: 42 } },
-        lastAcceptedLiveCursor: null,
-        turnEpoch: 0,
-        providerTurnId: null,
-        providerPromptId: null,
-        turnState: planted.checkpoint,
-        terminalFence: null,
-        providerAt: ago(1),
-        acceptedAt: ago(1),
-        lastLiveReceiptAt: null,
-        lastTransitionId: 'snapshot-1',
-      })
     }
   }
 }

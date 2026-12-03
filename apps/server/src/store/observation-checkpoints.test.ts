@@ -1,68 +1,54 @@
 import { asSessionId, firstAdminMemberId } from '@podium/model'
-import type { SessionObservationCheckpointV1 } from '@podium/protocol'
 import { expect, it } from 'vitest'
 
 const at = '2026-07-18T12:00:00.000Z'
 
-it('durably fences observation generations and rejects stale checkpoint writes', async () => {
+it('durably fences observation generations and binds the identity only on the current lease', async () => {
   const store = await openTestStore(':memory:')
   try {
-    const lease = await store.observationCheckpoints.advanceGeneration(
-      asSessionId('s1'),
-      'codex',
-      'thread-1',
-    )
+    const s1 = asSessionId('s1')
+    const lease = await store.observationCheckpoints.advanceGeneration(s1, 'codex', null)
     expect(lease).toMatchObject({
-      sessionId: asSessionId('s1'),
+      sessionId: s1,
       provider: 'codex',
+      providerSessionId: null,
+      bindingVersion: 1,
+      observationGeneration: 1,
+    })
+    expect(lease).not.toHaveProperty('checkpoint')
+    const identity = {
+      sessionId: s1,
+      provider: 'codex' as const,
       providerSessionId: 'thread-1',
       bindingVersion: 1,
       observationGeneration: 1,
-      checkpoint: null,
-    })
-
-    const checkpoint: SessionObservationCheckpointV1 = {
-      schemaVersion: 1,
-      podiumSessionId: asSessionId('s1'),
-      provider: 'codex',
-      providerSessionId: 'thread-1',
-      bindingVersion: 1,
-      lifecycleObservationGeneration: 1,
-      providerCursor: { segmentId: 'rollout-1', components: { file: 42 } },
-      bootstrapCursor: { segmentId: 'rollout-1', components: { file: 42 } },
-      lastAcceptedLiveCursor: null,
-      turnEpoch: 0,
-      providerTurnId: null,
-      providerPromptId: null,
-      turnState: {
-        phase: 'idle',
-        since: at,
-        workingMsTotal: 123,
-        nativeSubagentCount: 0,
-      },
-      terminalFence: null,
-      providerAt: at,
-      acceptedAt: at,
-      lastLiveReceiptAt: null,
-      lastTransitionId: 'snapshot-42',
     }
-    await store.observationCheckpoints.save(checkpoint)
-    expect((await store.observationCheckpoints.get(asSessionId('s1')))?.checkpoint).toEqual(
-      checkpoint,
-    )
+    // POD-7757: a report of another lease changes nothing: an older or not yet fenced
+    // generation, another binding version, another provider, or no provider session at all.
+    for (const other of [
+      { observationGeneration: 0 },
+      { observationGeneration: 2 },
+      { bindingVersion: 2 },
+      { provider: 'claude-code' as const },
+      { providerSessionId: null },
+    ])
+      expect(await store.observationCheckpoints.applyIdentity({ ...identity, ...other })).toBe(
+        false,
+      )
+    expect((await store.observationCheckpoints.get(s1))?.providerSessionId).toBeNull()
+    // The current lease learns its provider session, once.
+    expect(await store.observationCheckpoints.applyIdentity(identity)).toBe(true)
+    expect(await store.observationCheckpoints.applyIdentity(identity)).toBe(false)
+    expect(
+      await store.observationCheckpoints.applyIdentity({ ...identity, providerSessionId: 'other' }),
+    ).toBe(false)
+    expect((await store.observationCheckpoints.get(s1))?.providerSessionId).toBe('thread-1')
 
-    const nextLease = await store.observationCheckpoints.advanceGeneration(
-      asSessionId('s1'),
-      'codex',
-      'thread-1',
-    )
+    const nextLease = await store.observationCheckpoints.advanceGeneration(s1, 'codex', 'thread-1')
     expect(nextLease.observationGeneration).toBe(2)
-    expect(nextLease.checkpoint).toEqual(checkpoint)
-    await expect(store.observationCheckpoints.save(checkpoint)).rejects.toThrow(
-      'observation checkpoint lease changed',
-    )
+    expect(nextLease.providerSessionId).toBe('thread-1')
     const rebound = await store.observationCheckpoints.rebindExact({
-      sessionId: asSessionId('s1'),
+      sessionId: s1,
       provider: 'codex',
       providerSessionId: 'thread-1',
       bindingVersion: 1,
@@ -72,16 +58,15 @@ it('durably fences observation generations and rejects stale checkpoint writes',
     expect(rebound).toMatchObject({
       kind: 'accepted',
       disposition: 'advanced',
-      lease: {
-        providerSessionId: 'thread-2',
-        bindingVersion: 2,
-        observationGeneration: 3,
-        checkpoint: null,
-      },
+      lease: { providerSessionId: 'thread-2', bindingVersion: 2, observationGeneration: 3 },
     })
+    // A late identity of the lease before the rebound names the old thread: no change.
+    expect(
+      await store.observationCheckpoints.applyIdentity({ ...identity, observationGeneration: 2 }),
+    ).toBe(false)
     expect(
       await store.observationCheckpoints.rebindExact({
-        sessionId: asSessionId('s1'),
+        sessionId: s1,
         provider: 'codex',
         providerSessionId: 'thread-1',
         bindingVersion: 1,
@@ -95,7 +80,7 @@ it('durably fences observation generations and rejects stale checkpoint writes',
     })
     expect(
       await store.observationCheckpoints.rebindExact({
-        sessionId: asSessionId('s1'),
+        sessionId: s1,
         provider: 'codex',
         providerSessionId: 'thread-2',
         bindingVersion: 2,
@@ -105,24 +90,25 @@ it('durably fences observation generations and rejects stale checkpoint writes',
     ).toMatchObject({
       kind: 'accepted',
       disposition: 'unchanged',
-      lease: { bindingVersion: 2, observationGeneration: 3, checkpoint: null },
+      lease: { bindingVersion: 2, observationGeneration: 3 },
     })
-    await store.sessions.purgeSession(fixtureWriteScope(), asSessionId('s1'))
-    expect(await store.observationCheckpoints.get(asSessionId('s1'))).toBeNull()
+    await store.sessions.purgeSession(fixtureWriteScope(), s1)
+    expect(await store.observationCheckpoints.get(s1)).toBeNull()
   } finally {
     await store.close()
   }
 })
 
-it('reads only the record fields of a checkpoint, scoped as the full read (POD-7575)', async () => {
+it('reads which sessions are bound from the lease, tombstones excluded (POD-7757)', async () => {
   const store = await openTestStore(':memory:')
   try {
     const owner = await firstAdminMemberId(store)
-    const full = asSessionId('f-full')
-    const corrupt = asSessionId('f-corrupt')
+    const bound = asSessionId('f-bound')
+    const reported = asSessionId('f-reported')
+    const unbound = asSessionId('f-unbound')
     const deleted = asSessionId('f-deleted')
-    const threadLess = asSessionId('f-thread-less')
-    const ids = [full, corrupt, asSessionId('f-lease-only'), deleted, threadLess]
+    const noLease = asSessionId('f-no-lease')
+    const ids = [bound, reported, unbound, deleted, noLease]
     for (const id of ids) {
       await store.sessions.upsertSession(fixtureWriteScope(), {
         id,
@@ -151,60 +137,26 @@ it('reads only the record fields of a checkpoint, scoped as the full read (POD-7
         lastResumedAt: null,
         spawnedBy: null,
       } as never)
+      if (id === noLease) continue
       await store.observationCheckpoints.advanceGeneration(
         id,
         'codex',
-        id === threadLess ? null : `thread-${id}`,
+        id === bound || id === deleted ? `thread-${id}` : null,
       )
     }
-    const checkpointOf = (
-      id: string,
-      overrides: Partial<SessionObservationCheckpointV1> = {},
-    ): SessionObservationCheckpointV1 => ({
-      schemaVersion: 1,
-      podiumSessionId: asSessionId(id),
+    // Bound after the start, by the daemon's identity report.
+    await store.observationCheckpoints.applyIdentity({
+      sessionId: reported,
       provider: 'codex',
-      providerSessionId: `thread-${id}`,
+      providerSessionId: `thread-${reported}`,
       bindingVersion: 1,
-      lifecycleObservationGeneration: 1,
-      // What makes a live checkpoint about 11 KB: cursors and transition ids.
-      providerCursor: { segmentId: 'x'.repeat(4096), components: { file: 42 } },
-      bootstrapCursor: { segmentId: 'y'.repeat(4096), components: { file: 42 } },
-      lastAcceptedLiveCursor: null,
-      turnEpoch: 3,
-      providerTurnId: null,
-      providerPromptId: null,
-      turnState: { phase: 'idle', since: at, workingMsTotal: 4567, nativeSubagentCount: 0 },
-      terminalFence: null,
-      providerAt: at,
-      acceptedAt: at,
-      lastLiveReceiptAt: null,
-      lastTransitionId: 'snapshot-1',
-      acceptedTransitionIds: Array.from({ length: 32 }, (_, n) => `transition-${n}`),
-      ...overrides,
+      observationGeneration: 1,
     })
-    await store.observationCheckpoints.save(checkpointOf(full))
-    await store.observationCheckpoints.save(
-      checkpointOf(corrupt, { turnState: { phase: 'nonsense' } as never }),
-    )
-    await store.observationCheckpoints.save(checkpointOf(deleted))
-    await store.observationCheckpoints.save(
-      checkpointOf(threadLess, { providerSessionId: null, providerAt: null }),
-    )
     await store.sessions.softDeleteSessions(fixtureWriteScope(), [deleted], at, 'standalone')
-
-    const facts = await store.observationCheckpoints.recordFactsOf(ids)
-    const checkpoints = await store.observationCheckpoints.checkpointsOf(ids)
-    // The same sessions as the full read: no lease-only, deleted or corrupt one.
-    expect([...facts.keys()].sort()).toEqual([...checkpoints.keys()].sort())
-    expect([...facts.keys()].sort()).toEqual([full, threadLess].sort())
-    for (const [id, checkpoint] of checkpoints) {
-      expect(facts.get(id)).toEqual({
-        turnState: checkpoint.turnState,
-        providerAt: checkpoint.providerAt,
-        providerSessionId: checkpoint.providerSessionId,
-      })
-    }
+    expect([...(await store.observationCheckpoints.boundOf(ids))].sort()).toEqual(
+      [bound, reported].sort(),
+    )
+    expect(await store.observationCheckpoints.boundOf([])).toEqual(new Set())
   } finally {
     await store.close()
   }
@@ -330,34 +282,6 @@ describe('advanceGenerations', () => {
     }
   })
 
-  it('cancels a consumed proof and leaves an unconsumed one', async () => {
-    const store = await openTestStore(':memory:')
-    try {
-      const oc = store.observationCheckpoints
-      const [spent, armed] = ids(2, 'proof')
-      for (const sessionId of [spent!, armed!]) {
-        await oc.advanceGeneration(sessionId, 'codex', `thread-${sessionId}`)
-        await oc.save(terminalCheckpoint(sessionId))
-        await oc.recordTerminalCandidate(terminalFactsOf(sessionId), at)
-        expect(await oc.confirmTerminalCandidate(terminalFactsOf(sessionId), 1, at)).toBe(
-          'confirmed',
-        )
-      }
-      expect(await oc.consumeTerminalCandidate(terminalFactsOf(spent!), at)).toBe(true)
-      await oc.advanceGenerations(
-        [spent!, armed!].map((sessionId) => ({
-          sessionId,
-          provider: 'codex' as const,
-          providerSessionId: `thread-${sessionId}`,
-        })),
-      )
-      expect(await oc.getTerminalCandidate(spent!)).toBeNull()
-      expect((await oc.getTerminalCandidate(armed!))?.consumedAt).toBeNull()
-    } finally {
-      await store.close()
-    }
-  })
-
   // Review F5: where advanceGeneration throws, the set fence fails that row alone.
   it('leaves a lease another provider holds untouched, and fences the rest', async () => {
     const store = await openTestStore(':memory:')
@@ -416,7 +340,9 @@ describe('advanceGenerations', () => {
         },
         teardown: ({ store }) => store.close(),
       },
-      5,
+      // The lease read, one update per provider, the leases read back. POD-7757 took out the read
+      // of the terminal candidates the fence consumed: 5 -> 4.
+      4,
     )
   })
 })
@@ -453,57 +379,7 @@ describe('raiseGenerations', () => {
       await store.close()
     }
   })
-
-  it('leaves a proof of an older generation invalid until its own observer renews it', async () => {
-    const store = await openTestStore(':memory:')
-    try {
-      const oc = store.observationCheckpoints
-      const s = asSessionId('raise-proof')
-      await oc.advanceGeneration(s, 'codex', `thread-${s}`)
-      await oc.save(terminalCheckpoint(s))
-      const facts = terminalFactsOf(s)
-      await oc.recordTerminalCandidate(facts, at)
-      expect(await oc.confirmTerminalCandidate(facts, 1, at)).toBe('confirmed')
-      await oc.raiseGenerations([{ sessionId: s, observationGeneration: 3 }])
-      // Unconsumed: kept, but the older generation's facts no longer consume it.
-      expect((await oc.getTerminalCandidate(s))?.consumedAt).toBeNull()
-      expect(await oc.consumeTerminalCandidate(facts, at)).toBe(false)
-      const renewed = { ...facts, observerGeneration: 3 }
-      expect(await oc.renewTerminalCandidate(renewed, at)).toBe(true)
-      expect(await oc.consumeTerminalCandidate(renewed, at)).toBe(true)
-      // A spent proof goes with the next raise, as at a fence.
-      await oc.raiseGenerations([{ sessionId: s, observationGeneration: 4 }])
-      expect(await oc.getTerminalCandidate(s)).toBeNull()
-    } finally {
-      await store.close()
-    }
-  })
 })
-
-function terminalFactsOf(sessionId: SessionId): TerminalCandidateFacts {
-  return {
-    ...terminalFacts('a', sessionId),
-    providerSessionId: `thread-${sessionId}`,
-    lastTransitionId: `last-${sessionId}`,
-    terminalTransitionId: `terminal-${sessionId}`,
-  }
-}
-
-function terminalCheckpoint(sessionId: SessionId): SessionObservationCheckpointV1 {
-  const facts = terminalFactsOf(sessionId)
-  return {
-    ...seededCheckpoint('a', 1, sessionId),
-    providerSessionId: facts.providerSessionId,
-    providerCursor: facts.providerCursor,
-    lastTransitionId: facts.lastTransitionId,
-    terminalFence: {
-      turnEpoch: 1,
-      providerCursor: facts.providerCursor,
-      verdict: 'done',
-      transitionId: facts.terminalTransitionId,
-    },
-  } as SessionObservationCheckpointV1
-}
 
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -513,8 +389,3 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe } from 'vitest'
 import { openTestStore } from '../test-support/open-test-store'
 import { expectConstantStatements } from '../test-support/statement-count'
-import {
-  checkpoint as seededCheckpoint,
-  terminalFacts,
-} from '../test-support/workspace-seeds/events'
-import type { TerminalCandidateFacts } from './types'

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { appendFile, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -84,6 +84,45 @@ function recordInto(sent: ObserverFrame[], reports?: ObserverReport[]) {
       }),
   }
 }
+
+/** The stores {@link storeHolding} opened, closed after every test. */
+const heldStores: Array<{ dir: string; reports: ReturnType<typeof testReportStore> }> = []
+afterEach(() => {
+  for (const { dir, reports } of heldStores.splice(0)) {
+    closeTestReportStore(reports)
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+/** A daemon checkpoint store on a database of its own, closed after the test. */
+function daemonStore() {
+  const dir = mkdtempSync(join(tmpdir(), 'podium-observer-store-'))
+  const reports = testReportStore(dir)
+  heldStores.push({ dir, reports })
+  return openObservationCheckpointStore(reports.db, reports)
+}
+
+/**
+ * Put `checkpoint` in the daemon's store under its own lease, as a restarted daemon finds its
+ * database (POD-7757): the server sends no checkpoint, so the observer continues from here.
+ */
+function hold(
+  store: ReturnType<typeof daemonStore>,
+  checkpoint: SessionObservationCheckpointV1,
+): ReturnType<typeof daemonStore> {
+  store.fence({
+    sessionId: checkpoint.podiumSessionId,
+    provider: checkpoint.provider,
+    providerSessionId: checkpoint.providerSessionId,
+    bindingVersion: checkpoint.bindingVersion,
+    observerGeneration: checkpoint.lifecycleObservationGeneration,
+    checkpoint,
+  })
+  return store
+}
+
+/** A daemon store holding `checkpoint` (see {@link hold}). */
+const storeHolding = (checkpoint: SessionObservationCheckpointV1) => hold(daemonStore(), checkpoint)
 
 /** A Codex observation of one exact provider segment, as an observer would make it. */
 function codexObservation(overrides: Partial<AgentObservation> = {}): AgentObservation {
@@ -222,9 +261,12 @@ describe('session observer hook field normalization', () => {
 })
 
 describe('generic causal observer host', () => {
-  it('waits for a completed provider poll and emits at most one monotonic proof per completion', async () => {
+  it('waits for a completed provider poll and counts one look per completion, sending nothing', async () => {
     const statTick = new ManualStatTick()
     const sent: ObserverFrame[] = []
+    // The look feeds the daemon's own hibernation readiness (POD-7681); no live confirmation
+    // goes to the server any more (POD-7757).
+    const onLook = vi.fn()
     const completions: Array<() => void> = []
     let bootstrapped = false
     let reading = false
@@ -235,6 +277,7 @@ describe('generic causal observer host', () => {
     const observers = createSessionObservers({
       statTick,
       ...recordInto(sent),
+      onLook,
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
       harnessAdapterFor: (kind) =>
@@ -290,29 +333,31 @@ describe('generic causal observer host', () => {
     for (const watcher of statTick.watchers) watcher()
     for (const watcher of statTick.watchers) watcher()
     expect(completions).toHaveLength(1)
-    expect(sent.filter((message) => message.type === 'agentObserverLiveConfirmation')).toHaveLength(
-      0,
-    )
+    expect(onLook).not.toHaveBeenCalled()
+    const signature = JSON.stringify({
+      provider: 'codex',
+      providerSessionId: 'thread-1',
+      bindingVersion: 2,
+      observerGeneration: 7,
+      providerCursor: cursor,
+    })
     completions.shift()?.()
     await Promise.resolve()
-    expect(
-      sent.filter((message) => message.type === 'agentObserverLiveConfirmation'),
-    ).toMatchObject([{ livePollSequence: 1 }])
+    expect(onLook.mock.calls).toEqual([[asSessionId('delayed-poll'), signature]])
+    // The next tick starts the next poll; nothing is looked at until it completes.
     for (const watcher of statTick.watchers) watcher()
-    expect(sent.filter((message) => message.type === 'agentObserverLiveConfirmation')).toHaveLength(
-      1,
-    )
+    expect(onLook).toHaveBeenCalledTimes(1)
     completions.shift()?.()
     await Promise.resolve()
-    expect(
-      sent.filter((message) => message.type === 'agentObserverLiveConfirmation'),
-    ).toMatchObject([{ livePollSequence: 1 }, { livePollSequence: 2 }])
     for (const watcher of statTick.watchers) watcher()
     completions.shift()?.()
     await Promise.resolve()
-    expect(sent.filter((message) => message.type === 'agentObserverLiveConfirmation')).toHaveLength(
-      2,
-    )
+    expect(onLook.mock.calls).toEqual([
+      [asSessionId('delayed-poll'), signature],
+      [asSessionId('delayed-poll'), signature],
+      [asSessionId('delayed-poll'), signature],
+    ])
+    expect(sent.map((message) => message.type)).not.toContain('agentObserverLiveConfirmation')
   })
   it('decides each observation and a native rebind on the daemon, with no server round trip (POD-7682)', async () => {
     const sent: ObserverFrame[] = []
@@ -360,30 +405,6 @@ describe('generic causal observer host', () => {
         observationGeneration: 7,
         observationBindingVersion: 2,
         observationProviderSessionId: 'thread-1',
-        observationCheckpoint: {
-          schemaVersion: 1,
-          podiumSessionId: 'podium-1',
-          provider: 'codex',
-          providerSessionId: 'thread-other',
-          bindingVersion: 2,
-          lifecycleObservationGeneration: 6,
-          providerCursor: null,
-          bootstrapCursor: null,
-          lastAcceptedLiveCursor: null,
-          turnEpoch: 0,
-          providerTurnId: null,
-          providerPromptId: null,
-          turnState: {
-            phase: 'idle',
-            since: '2026-07-19T08:00:00.000Z',
-            nativeSubagentCount: 0,
-          },
-          terminalFence: null,
-          providerAt: null,
-          acceptedAt: '2026-07-19T08:00:00.000Z',
-          lastLiveReceiptAt: null,
-          lastTransitionId: null,
-        },
       },
       { onFrame: () => () => {} } as never,
       agentStateProviderFor('codex'),
@@ -807,6 +828,8 @@ describe('Claude causal daemon emission', () => {
       const restartedSent: ObserverFrame[] = []
       const restarted = createSessionObservers({
         ...recordInto(restartedSent),
+        // The daemon's own row, as its restart finds it (POD-7757).
+        checkpoints: storeHolding(openedResult.checkpoint),
         onTranscriptDirty: vi.fn(),
         cwdTracker: { onHookCwd: vi.fn(async () => {}) },
       })
@@ -822,7 +845,6 @@ describe('Claude causal daemon emission', () => {
           pathHint: transcript,
           observationGeneration: 8,
           observationBindingVersion: 2,
-          observationCheckpoint: openedResult.checkpoint,
         },
         { onFrame: () => () => {} } as never,
         claudeProvider(),
@@ -1178,8 +1200,10 @@ describe('Claude causal daemon emission', () => {
     await writeFile(moved, finishedTurn)
     const sessionId = asSessionId('podium-relocate')
     const sent: ObserverFrame[] = []
+    const checkpoints = daemonStore()
     const observers = createSessionObservers({
       ...recordInto(sent),
+      checkpoints,
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
       // The locator sweeps ~/.claude/projects; point it at this test's HOME
@@ -1224,6 +1248,8 @@ describe('Claude causal daemon emission', () => {
         lastTransitionId: 'transition-1',
         acceptedTransitionIds: ['transition-1'],
       }
+      // The daemon's own row (POD-7757: the server sends no checkpoint).
+      hold(checkpoints, checkpoint)
       observers.initSessionObservers(
         {
           type: 'reattach',
@@ -1236,7 +1262,6 @@ describe('Claude causal daemon emission', () => {
           pathHint: stale,
           observationGeneration: 8,
           observationBindingVersion: 2,
-          observationCheckpoint: checkpoint,
         },
         { onFrame: () => () => {} } as never,
         claudeProvider(),
@@ -1540,9 +1565,13 @@ describe('Claude causal daemon emission', () => {
     const statTick = new ManualStatTick()
     let captureCalls = 0
     let forcePromptEvidence = false
+    // The looks the daemon's hibernation readiness counts (POD-7681); the server is sent none.
+    const looks: Array<{ providerCursor: unknown }> = []
+    const onLook = (_sessionId: SessionId, signature: string) => looks.push(JSON.parse(signature))
     const observers = createSessionObservers({
       statTick,
       ...recordInto(sent),
+      onLook,
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
       captureClaudeTranscript: async (path, options) => {
@@ -1626,74 +1655,62 @@ describe('Claude causal daemon emission', () => {
     })
     const terminal = sent.filter((m) => m.type === 'driverObservation').at(-1)!
     await flushVerdicts()
-    // A delayed predecessor ack cannot roll the accepted confirmation cursor backward.
+    // A delayed predecessor ack cannot roll the accepted look cursor backward.
     await flushVerdicts()
     // A stale accepted cursor can have a later prompt and therefore produce no
-    // confirmation. Those failed proof attempts must still be bounded; otherwise
-    // every 700 ms tick rereads the same transcript suffix forever.
+    // look. Those failed attempts must still be bounded; otherwise every 700 ms
+    // tick rereads the same transcript suffix forever.
     forcePromptEvidence = true
-    const capturesBeforeFailedProofs = captureCalls
+    const capturesBeforeFailedLooks = captureCalls
     for (const watcher of statTick.watchers) watcher()
-    await vi.waitFor(() => expect(captureCalls).toBe(capturesBeforeFailedProofs + 1))
+    await vi.waitFor(() => expect(captureCalls).toBe(capturesBeforeFailedLooks + 1))
     for (const watcher of statTick.watchers) watcher()
-    await vi.waitFor(() => expect(captureCalls).toBe(capturesBeforeFailedProofs + 2))
+    await vi.waitFor(() => expect(captureCalls).toBe(capturesBeforeFailedLooks + 2))
     for (const watcher of statTick.watchers) watcher()
     await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(captureCalls).toBe(capturesBeforeFailedProofs + 2)
-    expect(sent.filter((m) => m.type === 'agentObserverLiveConfirmation')).toHaveLength(0)
+    expect(captureCalls).toBe(capturesBeforeFailedLooks + 2)
+    expect(looks).toHaveLength(0)
 
     forcePromptEvidence = false
     const now = Date.now()
     const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(now + 60_001)
     for (const watcher of statTick.watchers) watcher()
-    await vi.waitFor(() =>
-      expect(
-        sent.filter((m) => m.type === 'agentObserverLiveConfirmation').length,
-      ).toBeGreaterThanOrEqual(1),
-    )
-    expect(sent.filter((m) => m.type === 'agentObserverLiveConfirmation').at(-1)).toMatchObject({
+    await vi.waitFor(() => expect(looks.length).toBeGreaterThanOrEqual(1))
+    expect(looks.at(-1)).toMatchObject({
       providerCursor: terminal.observation.providerCursor,
     })
 
-    // Complete late output is benign and can reconfirm the accepted terminal cursor.
+    // Complete late output is benign and is looked at as the accepted terminal cursor again.
     await appendFile(
       transcript,
       `${JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: 'late' } })}\n`,
     )
     for (const watcher of statTick.watchers) watcher()
-    await vi.waitFor(() =>
-      expect(
-        sent.filter((m) => m.type === 'agentObserverLiveConfirmation').length,
-      ).toBeGreaterThanOrEqual(2),
-    )
+    await vi.waitFor(() => expect(looks.length).toBeGreaterThanOrEqual(2))
     nowSpy.mockRestore()
 
-    // Once two proofs for the same accepted cursor have been emitted, the
-    // one-minute rate limit must suppress the expensive transcript capture too,
-    // not merely suppress the outbound confirmation after rereading the file.
-    const capturesAfterTwoProofs = captureCalls
+    // Once two looks at the same accepted cursor were attempted, the one-minute
+    // rate limit suppresses the expensive transcript capture itself.
+    const capturesAfterTwoLooks = captureCalls
     for (const watcher of statTick.watchers) watcher()
     await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(captureCalls).toBe(capturesAfterTwoProofs)
+    expect(captureCalls).toBe(capturesAfterTwoLooks)
 
-    // A torn suffix and then a completed prompt-bearing suffix both emit zero proof.
-    const confirmations = sent.filter((m) => m.type === 'agentObserverLiveConfirmation').length
+    // A torn suffix and then a completed prompt-bearing suffix both count no look.
+    const lookCount = looks.length
     await appendFile(transcript, '{"type":"user"')
     for (const watcher of statTick.watchers) watcher()
     await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(sent.filter((m) => m.type === 'agentObserverLiveConfirmation')).toHaveLength(
-      confirmations,
-    )
+    expect(looks).toHaveLength(lookCount)
     await appendFile(transcript, ',"message":{"role":"user","content":"next"}}\n')
     for (const watcher of statTick.watchers) watcher()
     await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(sent.filter((m) => m.type === 'agentObserverLiveConfirmation')).toHaveLength(
-      confirmations,
-    )
+    expect(looks).toHaveLength(lookCount)
 
     observers.onHookPayload(asSessionId('podium-1'), stop)
     await Promise.resolve()
     expect(sent.filter((m) => m.type === 'driverObservation')).toHaveLength(3)
+    expect(sent.map((m) => m.type)).not.toContain('agentObserverLiveConfirmation')
     observers.clearSession(asSessionId('podium-1'))
   })
   it('learns an ack-lost fresh Claude binding and rolls exactly once through rebind', async () => {
@@ -1940,17 +1957,13 @@ describe('Claude causal daemon emission', () => {
       const storedLease = checkpoints.read('podium-reject')
       if (!storedLease?.checkpoint?.providerCursor) throw new Error('missing stored checkpoint')
       const cursor = storedLease.checkpoint.providerCursor
-      checkpoints.accept(
-        storedLease,
-        {
-          ...storedLease.checkpoint,
-          providerCursor: {
-            ...cursor,
-            components: { ...cursor.components, hook: (cursor.components.hook ?? 0) + 50 },
-          },
+      checkpoints.accept(storedLease, {
+        ...storedLease.checkpoint,
+        providerCursor: {
+          ...cursor,
+          components: { ...cursor.components, hook: (cursor.components.hook ?? 0) + 50 },
         },
-        'live_transition_accepted',
-      )
+      })
       observers.onHookPayload(asSessionId('podium-reject'), { ...prompt, hook_event_name: 'Stop' })
       await flushVerdicts()
       await vi.waitFor(() => {
@@ -2110,6 +2123,8 @@ describe('Claude causal daemon emission', () => {
     const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
       ...recordInto(sent),
+      // The daemon's own row, as its restart finds it (POD-7757).
+      checkpoints: storeHolding(checkpoint),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
     })
@@ -2125,7 +2140,6 @@ describe('Claude causal daemon emission', () => {
         pathHint: liveTranscript,
         observationGeneration: 8,
         observationBindingVersion: 2,
-        observationCheckpoint: checkpoint,
       },
       { onFrame: () => () => {} } as never,
       { ...claudeProvider(), bootEvents },
@@ -2359,6 +2373,8 @@ describe('Claude causal daemon emission', () => {
     const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
       ...recordInto(sent),
+      // The daemon's own row, as its restart finds it (POD-7757).
+      checkpoints: storeHolding(checkpoint),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
     })
@@ -2374,7 +2390,6 @@ describe('Claude causal daemon emission', () => {
         pathHint: transcript,
         observationGeneration: 8,
         observationBindingVersion: 2,
-        observationCheckpoint: checkpoint,
       },
       { onFrame: () => () => {} } as never,
       { ...provider, bootEvents },
@@ -2540,6 +2555,8 @@ describe('Claude causal daemon emission', () => {
     const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
       ...recordInto(sent),
+      // The daemon's own row, as its restart finds it (POD-7757).
+      checkpoints: storeHolding(checkpoint),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
     })
@@ -2556,7 +2573,6 @@ describe('Claude causal daemon emission', () => {
           pathHint: transcript,
           observationGeneration: 8,
           observationBindingVersion: 2,
-          observationCheckpoint: checkpoint,
         },
         { onFrame: () => () => {} } as never,
         claudeProvider(),
@@ -2661,6 +2677,8 @@ describe('Claude causal daemon emission', () => {
     const sent: ObserverFrame[] = []
     const observers = createSessionObservers({
       ...recordInto(sent),
+      // The daemon's own row, as its restart finds it (POD-7757).
+      checkpoints: storeHolding(checkpoint),
       onTranscriptDirty: vi.fn(),
       cwdTracker: { onHookCwd: vi.fn(async () => {}) },
     })
@@ -2677,7 +2695,6 @@ describe('Claude causal daemon emission', () => {
           pathHint: transcript,
           observationGeneration: 8,
           observationBindingVersion: 2,
-          observationCheckpoint: checkpoint,
         },
         { onFrame: () => () => {} } as never,
         claudeProvider(),

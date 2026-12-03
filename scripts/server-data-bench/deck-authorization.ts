@@ -99,27 +99,13 @@ async function seed(store: SessionStore, issues: number) {
       })
       if (i >= CHECKPOINTS) continue
       const lease = await store.observationCheckpoints.advanceGeneration(id, 'codex', null)
-      await store.observationCheckpoints.save({
-        schemaVersion: 1,
-        podiumSessionId: id,
+      // The daemon's identity report binds the lease (POD-7757: the server keeps no checkpoint).
+      await store.observationCheckpoints.applyIdentity({
+        sessionId: id,
         provider: 'codex',
-        providerSessionId: null,
+        providerSessionId: `thread-${id}`,
         bindingVersion: lease.bindingVersion,
-        lifecycleObservationGeneration: lease.observationGeneration,
-        providerCursor: null,
-        bootstrapCursor: null,
-        lastAcceptedLiveCursor: null,
-        turnEpoch: 0,
-        providerTurnId: null,
-        providerPromptId: null,
-        turnState: { phase: 'idle', since: AT, nativeSubagentCount: 0 },
-        terminalFence: null,
-        providerAt: AT,
-        acceptedAt: AT,
-        lastLiveReceiptAt: null,
-        // Roughly 11 KiB of valid checkpoint JSON, matching the report's
-        // payload order of magnitude without retaining private source data.
-        lastTransitionId: `synthetic-${'x'.repeat(10600)}`,
+        observationGeneration: lease.observationGeneration,
       })
     }
   })

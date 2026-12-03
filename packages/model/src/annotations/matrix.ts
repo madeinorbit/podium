@@ -986,17 +986,16 @@ const SESSION_ROWS: readonly MatrixRow[] = [
     id: ROW.sessionObservationBookkeeping,
     section: 'sessions',
     title:
-      'Session observation leases, rebinds and terminal candidates (`session_observation_checkpoints`, `session_observation_rebinds`, `session_terminal_candidates`)',
+      'Session observation leases and rebinds (`session_observation_checkpoints`, `session_observation_rebinds`)',
     sites: [
       '`session_observation_checkpoints` — keyed `session_id`',
       '`session_observation_rebinds` — keyed `session_id`, cascades from the checkpoint',
-      '`session_terminal_candidates` — keyed `session_id`, cascades from the checkpoint',
       'apps/server/src/store/observation-checkpoints.ts',
     ],
-    idMinting: 'Key `session_id` in all three; the generation counters are server-allocated',
+    idMinting: 'Key `session_id` in both; the generation counters are server-allocated',
     writers: ['system', 'daemon'],
     conflictNote:
-      'ONE row per session in each table, written only by the observation path, with staleness refused by GENERATION rather than merged — a rebind from an old observer generation is rejected, not applied late. All three agree on every column, which is why they are one row and the workflow surface was five: nothing here disagrees.',
+      'ONE row per session in each table, written only by the observation path, with staleness refused by GENERATION rather than merged — a rebind from an old observer generation is rejected, not applied late. Both agree on every column, which is why they are one row and the workflow surface was five: nothing here disagrees.',
     tombstoneNote: 'Cascades with the session (`ON DELETE CASCADE` from the checkpoint row).',
     attribution: {
       actor: 'required',
@@ -2982,10 +2981,7 @@ const SYNC_ROWS: readonly MatrixRow[] = [
     id: ROW.feedIdentity,
     section: 'sync-infrastructure',
     title: 'Feed identity (`feed_identity`) — `(feedId, epoch)` beside the log',
-    sites: [
-      '`feed_identity` — packages/sync/src/adapters/sqlite/schema.ts',
-      'ADR 2 D1',
-    ],
+    sites: ['`feed_identity` — packages/sync/src/adapters/sqlite/schema.ts', 'ADR 2 D1'],
     idMinting:
       'One row, pinned by a constant primary key; `feedId` and `epoch` are minted with the log',
     replication: 'none',

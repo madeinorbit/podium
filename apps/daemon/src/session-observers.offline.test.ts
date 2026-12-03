@@ -30,7 +30,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   openObservationCheckpointStore,
   type ReportStore,
-  SESSION_OBSERVATION_CHECKPOINT,
+  SESSION_OBSERVER_IDENTITY,
   SESSION_PROVIDER_REBOUND,
 } from './db'
 import {
@@ -38,7 +38,7 @@ import {
   releaseTestReportStores,
   testReportStore,
 } from './fixtures/report-store'
-import { createSessionObservers } from './session-observers'
+import { createSessionObservers, type ObserverReport } from './session-observers'
 
 const G = { cols: 80, rows: 24 }
 const SESSION = asSessionId('podium-offline')
@@ -67,13 +67,15 @@ function daemonAt(dir: string, provider: (typeof providers)[number]) {
   const sent: DaemonMessage[] = []
   const driver: AgentObservation[] = []
   const acks: AgentObservationAck[] = []
+  /** Each report the observers stored, in order: what the daemon's sender would send. */
+  const stored: ObserverReport[] = []
   let input: HarnessObserveInput | undefined
   let host: HarnessObserverHost | undefined
   const adapter = harnessAdapterFor(provider)
   if (!adapter) throw new Error(`${provider} adapter missing`)
   const observers = createSessionObservers({
     send: (message) => sent.push(message),
-    reportStored: () => {},
+    reportStored: (report) => stored.push(report),
     onObservation: (observation) => driver.push(observation),
     onState: () => {},
     checkpoints,
@@ -99,6 +101,7 @@ function daemonAt(dir: string, provider: (typeof providers)[number]) {
     reports,
     checkpoints,
     sent,
+    stored,
     driver,
     acks,
     observers,
@@ -107,7 +110,7 @@ function daemonAt(dir: string, provider: (typeof providers)[number]) {
       if (!host) throw new Error('no observer host')
       return host
     },
-    reattach(generation: number, serverCheckpoint?: unknown) {
+    reattach(generation: number) {
       observers.initSessionObservers(
         {
           type: 'reattach',
@@ -120,7 +123,6 @@ function daemonAt(dir: string, provider: (typeof providers)[number]) {
           observationGeneration: generation,
           observationBindingVersion: 2,
           observationProviderSessionId: 'native-1',
-          ...(serverCheckpoint ? { observationCheckpoint: serverCheckpoint } : {}),
         } as never,
         { onFrame: () => () => {} } as never,
         agentStateProviderFor(provider),
@@ -188,7 +190,7 @@ function observation(
 }
 
 describe.each(providers)('%s observer with the link down', (provider) => {
-  it('handles a run of hooks to the end, stores each checkpoint, and keeps one report waiting', async () => {
+  it('handles a run of hooks to the end, stores each checkpoint, and keeps one identity report waiting', async () => {
     const d = daemonAt(mkdtempSync(join(tmpdir(), 'podium-offline-observer-')), provider)
     try {
       d.reattach(7)
@@ -232,17 +234,63 @@ describe.each(providers)('%s observer with the link down', (provider) => {
       expect(d.driver.map((o) => o.transitionId)).toEqual(made.map((o) => o.transitionId))
       expect(d.acks).toHaveLength(made.length)
       expect(d.acks.every((ack) => ack.result !== 'rejected')).toBe(true)
-      // Nothing was sent; one checkpoint report waits, and it is the stored checkpoint.
+      // Nothing was sent; the checkpoint stays here (POD-7757). One identity report waits, the
+      // lease's, written at the reattach's fence.
       expect(d.sent).toEqual([])
-      const waiting = d.waiting(SESSION_OBSERVATION_CHECKPOINT)
-      expect(waiting).toHaveLength(1)
-      expect(waiting[0]).toMatchObject({
-        sessionId: SESSION,
-        observerGeneration: 7,
-        bindingVersion: 2,
-        outcome: 'live_transition_accepted',
-        checkpoint: d.checkpoints.read(SESSION)?.checkpoint,
-      })
+      expect(d.waiting(SESSION_OBSERVER_IDENTITY)).toEqual([
+        {
+          sessionId: SESSION,
+          provider,
+          providerSessionId: 'native-1',
+          bindingVersion: 2,
+          observerGeneration: 7,
+        },
+      ])
+    } finally {
+      d.close()
+    }
+  })
+
+  it('reports the identity once: 100 accepted observations of one turn add no identity report (POD-7757)', async () => {
+    const d = daemonAt(mkdtempSync(join(tmpdir(), 'podium-offline-identity-')), provider)
+    try {
+      d.reattach(7)
+      d.host().onObservation(
+        observation(provider, 7, {
+          transitionKind: 'snapshot',
+          provenance: 'bootstrap',
+          turnEpoch: 0,
+        }),
+      )
+      d.host().onObservation(
+        observation(provider, 7, {
+          transitionKind: 'turn_opened',
+          provenance: 'live',
+          turnEpoch: 1,
+        }),
+      )
+      await flushVerdicts()
+      const identities = () => d.stored.filter((r) => r.type === 'sessionObserverIdentity')
+      expect(identities()).toHaveLength(1)
+      const issued = d.reports.issued()
+      for (let n = 0; n < 100; n += 1)
+        d.host().onObservation(
+          observation(provider, 7, {
+            transitionKind: 'activity',
+            provenance: 'live',
+            turnEpoch: 1,
+          }),
+        )
+      await flushVerdicts()
+      expect(d.acks).toHaveLength(102)
+      expect(d.acks.every((ack) => ack.result !== 'rejected')).toBe(true)
+      expect(d.checkpoints.read(SESSION)?.checkpoint?.lastTransitionId).toBe(
+        d.driver.at(-1)?.transitionId,
+      )
+      // No identity report after the first, and no report row written at all.
+      expect(identities()).toHaveLength(1)
+      expect(d.stored).toHaveLength(1)
+      expect(d.reports.issued()).toBe(issued)
     } finally {
       d.close()
     }
@@ -270,8 +318,6 @@ describe.each(providers)('%s observer with the link down', (provider) => {
     first.reattach(7)
     first.host().onObservation(boot)
     await flushVerdicts()
-    // The server's copy, had the link been up for the bootstrap only.
-    const serverCopy = first.checkpoints.read(SESSION)?.checkpoint
     first.host().onObservation(opened)
     first.host().onObservation(busy)
     await flushVerdicts()
@@ -279,10 +325,10 @@ describe.each(providers)('%s observer with the link down', (provider) => {
     expect(own?.lastTransitionId).toBe(busy.transitionId)
     first.close()
 
-    // The daemon restarts with the link still down; the reattach carries the server's older copy.
+    // The daemon restarts with the link still down; the reattach carries no checkpoint (POD-7757).
     const second = daemonAt(dir, provider)
     try {
-      second.reattach(8, serverCopy)
+      second.reattach(8)
       // The daemon's own position wins; the generation is the message's.
       expect(second.input()?.observationLease).toMatchObject({
         observerGeneration: 8,
@@ -325,7 +371,9 @@ describe.each(providers)('%s observer with the link down', (provider) => {
       expect(second.driver.map((o) => o.transitionId).at(-1)).toBe(ended.transitionId)
       expect(second.checkpoints.read(SESSION)?.checkpoint?.terminalFence).not.toBeNull()
       expect(second.sent).toEqual([])
-      expect(second.waiting(SESSION_OBSERVATION_CHECKPOINT)).toHaveLength(1)
+      expect(second.waiting(SESSION_OBSERVER_IDENTITY)).toEqual([
+        expect.objectContaining({ observerGeneration: 8, providerSessionId: 'native-1' }),
+      ])
     } finally {
       second.close()
     }
@@ -372,14 +420,15 @@ describe.each(providers)('%s observer with the link down', (provider) => {
       })
       expect(d.sent).toEqual([])
       expect(d.waiting(SESSION_PROVIDER_REBOUND)).toEqual([
+        // The report's body as stored: the kind is the report's, not the body's.
         expect.objectContaining({
-          type: 'sessionProviderRebound',
           sessionId: SESSION,
           provider,
           priorProviderSessionId: 'native-1',
           nextProviderSessionId: 'native-2',
           resumeKind: resumeKind(provider),
           bindingVersion: 3,
+          observerGeneration: 8,
         }),
       ])
     } finally {

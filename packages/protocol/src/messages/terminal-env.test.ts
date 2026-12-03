@@ -45,7 +45,7 @@ it('rejects blank instruction sources or content', () => {
   ).toBe(false)
 })
 
-it('carries an optional observation checkpoint across spawn and reattach', () => {
+it('carries no observation checkpoint across spawn and reattach (POD-7757)', () => {
   const checkpoint = { schemaVersion: 1, turnEpoch: 5 }
   const spawn = {
     type: 'spawn' as const,
@@ -54,11 +54,11 @@ it('carries an optional observation checkpoint across spawn and reattach', () =>
     cwd: '/tmp',
     geometry: { cols: 80, rows: 24 },
   }
-
-  expect(
-    SpawnMessage.parse({ ...spawn, observationCheckpoint: checkpoint }).observationCheckpoint,
-  ).toEqual(checkpoint)
-  expect(SpawnMessage.parse(spawn).observationCheckpoint).toBeUndefined()
+  // The server keeps no copy of the daemon's checkpoint, so none travels: an older
+  // server's field is dropped at parse, and the observer continues from its own row.
+  expect(SpawnMessage.parse({ ...spawn, observationCheckpoint: checkpoint })).not.toHaveProperty(
+    'observationCheckpoint',
+  )
   expect(
     ReattachMessage.parse({
       type: 'reattach',
@@ -68,6 +68,6 @@ it('carries an optional observation checkpoint across spawn and reattach', () =>
       cwd: '/tmp',
       lastKnownGeometry: { cols: 80, rows: 24 },
       observationCheckpoint: checkpoint,
-    }).observationCheckpoint,
-  ).toEqual(checkpoint)
+    }),
+  ).not.toHaveProperty('observationCheckpoint')
 })
