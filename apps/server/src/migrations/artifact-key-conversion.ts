@@ -6,27 +6,49 @@
  * (`keySegment`, design 2.1). On a self-hosted disk the key IS the path under the state
  * directory, so a member stored before the blob store by a name with other characters
  * (`Screen Shot 1.png`, `résumé.pdf`) sits at a path no key names. This one-time boot step
- * renames each such path segment, files and directories alike, to its encoded form, so those
- * artifacts are found again. Plain names are untouched.
+ * gives each such member its encoded path as well, so those artifacts are found again. Plain
+ * names are untouched.
  *
- * - Deepest first: a directory's entries are converted before the directory itself, so a crash
- *   between two renames leaves only names the next boot converts the same way (each rename is
- *   atomic; there is no other state).
- * - A target that already exists with the same bytes means the move happened: the source goes.
- *   Any other existing target is a conflict, logged, and both are left.
+ * - The original names stay (POD-7840). Each member is hard-linked at its encoded path, under
+ *   encoded directories made for it, and nothing is renamed or removed: a rollback that
+ *   restores the pre-update database finds every member where 0.3.1 wrote it. A link costs no
+ *   space; where the disk refuses links the member is copied instead (temp file, then rename).
+ *   The blob store never lists a name outside the key alphabet, so the kept names are
+ *   invisible to it; deleting an artifact leaves them until a later release removes them.
+ * - Re-runnable: a target that already exists with the same bytes is done. Any other existing
+ *   target is a conflict, logged, and both are left. Removing the marker after a rollback makes
+ *   the next update convert what 0.3.1 stored meanwhile.
  * - A name that cannot be encoded (not plain and over 158 UTF-8 bytes) is logged once with its
  *   path and left in place; reads of it answer not found. It never fails the boot.
- * - The upload staging (`artifacts/.uploads`) is not renamed. Staging the code before the blob
- *   store wrote (`<issue>/<upload>/meta.json` and `files/`) is removed: it holds uploads that
- *   were never published before the upgrade, which the CLI sends again, and no row names them.
- *   Staging in today's chunk layout is left alone. The local adapter's temp files are skipped.
+ * - The upload staging (`artifacts/.uploads`) is not converted. Staging the code before the
+ *   blob store wrote (`<issue>/<upload>/meta.json` and `files/`) is removed: it holds uploads
+ *   that were never published before the upgrade, which the CLI sends again, and no row names
+ *   them. Staging in today's chunk layout is left alone. The local adapter's temp files are
+ *   skipped.
  * - A done marker in the state directory (outside the transferred roots) makes later boots skip
  *   the walk. After a server transfer the target walks once more and finds nothing to do.
  */
 
-import { lstat, readdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { isKeySegment, keySegment, type PortableStateWriteFence } from '@podium/blob-store'
+import { randomUUID } from 'node:crypto'
+import {
+  copyFile,
+  link,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  rmdir,
+  writeFile,
+} from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import {
+  isKeySegment,
+  keySegment,
+  type PortableStateWriteFence,
+  TEMP_PREFIX,
+} from '@podium/blob-store'
 import { asArtifactId, asIssueId, type UserId } from '@podium/model'
 import { plainFilename } from '../modules/issues/pending-uploads'
 import type { PendingUploadRow } from '../store/pending-uploads'
@@ -45,7 +67,8 @@ export interface ArtifactKeyConversionLog {
 export interface ArtifactKeyConversionResult {
   /** False when the marker said the conversion had already run. */
   ran: boolean
-  renamed: number
+  /** Members given their encoded path (linked or copied); the original names stay. */
+  linked: number
   /** Upload staging directories in the pre-blob-store layout that were removed. */
   legacyUploadsRemoved: number
   /** Paths left in place because their name cannot be encoded. */
@@ -94,7 +117,7 @@ export async function convertArtifactKeys(options: {
   const marker = join(options.stateDir, ARTIFACT_KEY_CONVERSION_MARKER)
   const result: ArtifactKeyConversionResult = {
     ran: false,
-    renamed: 0,
+    linked: 0,
     legacyUploadsRemoved: 0,
     unencodable: [],
     conflicts: [],
@@ -103,10 +126,31 @@ export async function convertArtifactKeys(options: {
   result.ran = true
   const root = join(options.stateDir, 'artifacts')
 
-  const convert = async (dir: string, top: boolean): Promise<void> => {
+  /** Give `from` a second name `to` (absent): a hard link, or a copy where links fail. */
+  const linkOrCopy = async (from: string, to: string): Promise<void> => {
+    try {
+      await link(from, to)
+      return
+    } catch (error) {
+      const code = (error as { code?: string }).code
+      if (code !== 'EPERM' && code !== 'ENOTSUP' && code !== 'EXDEV' && code !== 'EMLINK') {
+        throw error
+      }
+    }
+    // A temp name the local adapter's sweep removes if this copy is cut short.
+    const temp = join(dirname(to), `${TEMP_PREFIX}${randomUUID()}`)
+    await copyFile(from, temp)
+    await rename(temp, to)
+  }
+
+  /**
+   * Convert the entries of `source` into `target`: the directory holding their encoded forms,
+   * which is `source` itself while every name above is plain.
+   */
+  const convert = async (source: string, target: string, top: boolean): Promise<void> => {
     let names: string[]
     try {
-      names = await readdir(dir)
+      names = await readdir(source)
     } catch (error) {
       if ((error as { code?: string }).code === 'ENOENT') return
       throw error
@@ -114,14 +158,14 @@ export async function convertArtifactKeys(options: {
     for (const name of names) {
       if (top && name === '.uploads') continue
       if (TEMP_FILE.test(name)) continue
-      const path = join(dir, name)
+      const path = join(source, name)
       const stats = await lstat(path)
       if (stats.isSymbolicLink()) continue
-      if (stats.isDirectory()) await convert(path, false)
-      if (isKeySegment(name)) continue
+      const plain = isKeySegment(name)
+      if (plain && !stats.isDirectory() && source === target) continue
       let encoded: string
       try {
-        encoded = keySegment(name)
+        encoded = plain ? name : keySegment(name)
       } catch {
         result.unencodable.push(path)
         options.log.warn('an artifact file name is too long to store; it is left unreadable', {
@@ -129,22 +173,36 @@ export async function convertArtifactKeys(options: {
         })
         continue
       }
-      const target = join(dir, encoded)
-      if (await exists(target)) {
-        if (stats.isFile() && (await sameFileBytes(path, target))) {
-          await rm(path, { force: true })
-          result.renamed += 1
-        } else {
+      const to = join(target, encoded)
+      if (stats.isDirectory()) {
+        if (to !== path) {
+          const existing = await lstat(to).catch(() => undefined)
+          if (existing !== undefined && !existing.isDirectory()) {
+            result.conflicts.push(path)
+            options.log.warn(
+              'an artifact file name and its stored form both exist; both are kept',
+              { path, target: to },
+            )
+            continue
+          }
+          await mkdir(to, { recursive: true })
+        }
+        await convert(path, to, false)
+        continue
+      }
+      if (!stats.isFile()) continue
+      if (await exists(to)) {
+        if (!(await sameFileBytes(path, to))) {
           result.conflicts.push(path)
           options.log.warn('an artifact file name and its stored form both exist; both are kept', {
             path,
-            target,
+            target: to,
           })
         }
         continue
       }
-      await rename(path, target)
-      result.renamed += 1
+      await linkOrCopy(path, to)
+      result.linked += 1
     }
   }
 
@@ -167,7 +225,7 @@ export async function convertArtifactKeys(options: {
 
   const run = async () => {
     await removeLegacyUploads()
-    await convert(root, true)
+    await convert(root, root, true)
     await writeFile(
       marker,
       `${JSON.stringify({ version: 1, convertedAt: new Date().toISOString() })}\n`,
@@ -176,13 +234,13 @@ export async function convertArtifactKeys(options: {
   if (options.fence) await options.fence.runWriter(run)
   else await run()
   if (
-    result.renamed > 0 ||
+    result.linked > 0 ||
     result.legacyUploadsRemoved > 0 ||
     result.unencodable.length > 0 ||
     result.conflicts.length > 0
   ) {
     options.log.info('converted artifact file names to blob keys', {
-      renamed: result.renamed,
+      linked: result.linked,
       legacyUploadsRemoved: result.legacyUploadsRemoved,
       unencodable: result.unencodable.length,
       conflicts: result.conflicts.length,

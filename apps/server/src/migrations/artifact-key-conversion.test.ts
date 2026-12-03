@@ -3,8 +3,10 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -27,8 +29,8 @@ import {
 
 /**
  * ARTIFACT NAMES BECOME BLOB KEYS (POD-7054). Artifacts stored on a self-hosted disk before
- * the blob store under names outside the key alphabet are renamed to their encoded keys once
- * at boot, and are served again.
+ * the blob store under names outside the key alphabet get their encoded keys once at boot, and
+ * are served again. Their original paths stay, so a rollback to 0.3.1 finds them (POD-7840).
  */
 
 const ISSUE = asIssueId('iss_1')
@@ -79,17 +81,22 @@ describe('convertArtifactKeys', () => {
 
     const result = await convertArtifactKeys({ stateDir: state, log })
 
-    expect(result).toMatchObject({ ran: true, renamed: 4, unencodable: [], conflicts: [] })
+    // 'my folder/a b.png' is one member: its encoded copy sits under the encoded directory.
+    expect(result).toMatchObject({ ran: true, linked: 3, unencodable: [], conflicts: [] })
     const dir = join(state, 'artifacts', ISSUE, ART)
     expect(readdirSync(dir).sort()).toEqual(
       [
         'img',
         'index.html',
+        'Screen Shot 1.png',
         keySegment('Screen Shot 1.png'),
+        'résumé.pdf',
         keySegment('résumé.pdf'),
+        'my folder',
         keySegment('my folder'),
       ].sort(),
     )
+    expect(readdirSync(join(dir, keySegment('my folder')))).toEqual([keySegment('a b.png')])
     for (const rel of [
       'index.html',
       'img/shot-1.png',
@@ -101,6 +108,40 @@ describe('convertArtifactKeys', () => {
     }
   })
 
+  it('keeps every member at the path 0.3.1 reads, the same file, so a rollback finds it', async () => {
+    // 0.3.1 serves `<state>/artifacts/<issue>/<artifact>/<relpath>` by its raw name. A rollback
+    // restores only the database, so those paths must survive the update (POD-7840).
+    const rels = ['Résumé de revue.md', 'Screen Shot 1.png', 'my folder/a b.png', 'index.html']
+    const paths = rels.map((rel) => legacyMember(rel))
+    const inodes = paths.map((path) => statSync(path).ino)
+
+    await convertArtifactKeys({ stateDir: state, log })
+
+    for (const [i, rel] of rels.entries()) {
+      expect(readFileSync(paths[i] as string, 'utf8')).toBe(rel)
+      expect(await served(rel)).toBe(rel)
+    }
+    // Linked, not copied: the encoded name is the same inode, so the update costs no space.
+    const encoded = join(state, 'artifacts', ISSUE, ART, keySegment('Screen Shot 1.png'))
+    expect(statSync(encoded).ino).toBe(inodes[1])
+  })
+
+  it('converts again after a rollback once its marker is removed', async () => {
+    legacyMember('a b.txt')
+    await convertArtifactKeys({ stateDir: state, log })
+    // Rolled back: 0.3.1 published another member; the rollback steps remove the marker.
+    legacyMember('c d.txt')
+    rmSync(join(state, ARTIFACT_KEY_CONVERSION_MARKER))
+
+    expect(await convertArtifactKeys({ stateDir: state, log })).toMatchObject({
+      ran: true,
+      linked: 1,
+      conflicts: [],
+    })
+    expect(await served('a b.txt')).toBe('a b.txt')
+    expect(await served('c d.txt')).toBe('c d.txt')
+  })
+
   it('runs once: the marker skips the walk on later boots', async () => {
     legacyMember('a b.txt')
     expect((await convertArtifactKeys({ stateDir: state, log })).ran).toBe(true)
@@ -108,29 +149,28 @@ describe('convertArtifactKeys', () => {
     legacyMember('c d.txt')
     expect(await convertArtifactKeys({ stateDir: state, log })).toMatchObject({
       ran: false,
-      renamed: 0,
+      linked: 0,
     })
     expect(await served('c d.txt')).toBeNull()
   })
 
-  it('resumes after a crash between two renames', async () => {
-    // A crash after the child's rename and before its directory's: the child already has its
-    // encoded name, the directory not yet, and no marker was written.
-    const dir = join(state, 'artifacts', ISSUE, ART, 'my folder')
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, keySegment('a b.png')), 'my folder/a b.png')
-    // A file whose copy reached its target before the crash: the same bytes at both names.
+  it('resumes after a crash part way through', async () => {
+    // A crash after one member got its encoded path and before the next did; no marker.
+    legacyMember('my folder/a b.png')
+    legacyMember('my folder/c d.png')
+    const encodedDir = join(state, 'artifacts', ISSUE, ART, keySegment('my folder'))
+    mkdirSync(encodedDir, { recursive: true })
+    writeFileSync(join(encodedDir, keySegment('a b.png')), 'my folder/a b.png')
+    // A copy that reached its target before the crash: the same bytes at both names.
     legacyMember('x y.txt')
     writeFileSync(join(state, 'artifacts', ISSUE, ART, keySegment('x y.txt')), 'x y.txt')
 
     const result = await convertArtifactKeys({ stateDir: state, log })
 
-    expect(result).toMatchObject({ renamed: 2, conflicts: [] })
-    expect(await served('my folder/a b.png')).toBe('my folder/a b.png')
-    expect(await served('x y.txt')).toBe('x y.txt')
-    expect(readdirSync(join(state, 'artifacts', ISSUE, ART)).sort()).toEqual(
-      [keySegment('my folder'), keySegment('x y.txt')].sort(),
-    )
+    expect(result).toMatchObject({ linked: 1, conflicts: [] })
+    for (const rel of ['my folder/a b.png', 'my folder/c d.png', 'x y.txt']) {
+      expect(await served(rel)).toBe(rel)
+    }
   })
 
   it('keeps both when a different entry already holds the encoded name', async () => {
@@ -149,7 +189,7 @@ describe('convertArtifactKeys', () => {
 
     const result = await convertArtifactKeys({ stateDir: state, log })
 
-    expect(result).toMatchObject({ ran: true, renamed: 1, unencodable: [path] })
+    expect(result).toMatchObject({ ran: true, linked: 1, unencodable: [path] })
     expect(existsSync(path)).toBe(true)
     expect(warnings).toHaveLength(1)
     expect(await served(long)).toBeNull()
@@ -180,7 +220,7 @@ describe('convertArtifactKeys', () => {
 
     const result = await convertArtifactKeys({ stateDir: state, log })
 
-    expect(result).toMatchObject({ renamed: 0, legacyUploadsRemoved: 2 })
+    expect(result).toMatchObject({ linked: 0, legacyUploadsRemoved: 2 })
     expect(existsSync(legacy)).toBe(false)
     expect(existsSync(join(uploads, 'iss_2'))).toBe(false)
     expect(existsSync(chunk)).toBe(true)
@@ -190,7 +230,7 @@ describe('convertArtifactKeys', () => {
   it('does nothing on a state directory with no artifacts', async () => {
     expect(await convertArtifactKeys({ stateDir: state, log })).toMatchObject({
       ran: true,
-      renamed: 0,
+      linked: 0,
     })
   })
 })
