@@ -83,6 +83,8 @@ async function fixture(size: number): Promise<Fixture> {
   // The report handshake (POD-7725) happens once per connect, not per report: outside the count.
   await reportHandshake(reg, reg.sessionStore.hostMachine!.id)
   await settle(reg)
+  // POD-7681: finish setup's parking-fact refresh before counting a metadata frame's own work.
+  await reg.parkingFacts.refresh(ids)
   return { store, reg, ids }
 }
 
@@ -223,11 +225,13 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
   // The sample's own reads are pinned in relay.host-sample.statement-count.test.ts;
   // the readiness is held in memory and announced with the machines.
   it('hostMetrics as the daemon sends it, with its readiness', async () => {
-    await expectConstantStatements(metrics, 2)
+    // POD-7681: daemon-decided hibernation removes the server's reap scan; only the machine name is read: 2 -> 1.
+    await expectConstantStatements(metrics, 1)
   })
 
   it('hostMetrics pin is armed', async () => {
-    await expectArmed(metrics, 2, plantPerSession('routeDaemonFrame'))
+    // POD-7681: the host sample now reads only its machine row: 2 -> 1.
+    await expectArmed(metrics, 1, plantPerSession('routeDaemonFrame'))
   })
 
   const report = (version: string) =>
