@@ -123,6 +123,7 @@ export async function crashBetweenEffectAndFinish(
       workspaceId: store?.workspaceId,
       store,
       database,
+      modules: undefined,
       payload: parsed.data,
       attempt: claimed.attempt,
       maxItems: kind.maxItems,

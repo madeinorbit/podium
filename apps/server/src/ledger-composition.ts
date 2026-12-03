@@ -9,7 +9,8 @@
  * - the records built from the model tables (`databaseRecords`);
  * - feed visibility, the grants policy over them;
  * - the Ledger, with its ports: the store's transaction, post-commit work and the baseline fold
- *   on the outermost commit, the command's provenance, the access-move log;
+ *   on the outermost commit, the command's provenance, the access-move log, and the reactions
+ *   (POD-7842): every declared reaction's job row saved with the change it follows;
  * - the write contexts (ADR 12 D9): the one scope mint, and the declared origins;
  * - the hooks on the store's write funnels, so a write to one of those tables reaches the log
  *   whoever makes it: sessions' record writes, the event log, messages, superagent threads,
@@ -47,11 +48,14 @@ import { makeEffectFeedCapture } from './modules/effects/feed'
 import { InteractionFeedPublisher } from './modules/interactions/feed'
 import { MessageFeedPublisher } from './modules/message-feed/feed'
 import { makeNoticeFeedCapture } from './modules/notices/records'
+import type { ReactionRegistry } from './modules/reactions/define'
+import { reactionScheduler } from './modules/reactions/schedule'
+import { serverReactions } from './modules/reactions/server-reactions'
 import { registerSessionInterruptSettler } from './modules/sessions/session-interrupt-settler'
 import { makeInstancePreferencesFeedCapture } from './modules/settings/instance-record'
 import { makeThreadFeedCapture } from './modules/superagent/thread-records'
 import { asSystemWrite, syncedWriteProvenance } from './plain-command-scope'
-import { composeReading, type LedgerCompositionOptions } from './read-composition'
+import { composeReading, type LedgerCompositionOptions as ReadingOptions } from './read-composition'
 import type { SessionStore, StoreDatabase } from './store'
 import { changeLogCommit } from './store/change-log-commit'
 import { applyAfterCommit, spanOpen } from './store/executor/executor'
@@ -61,10 +65,18 @@ import { WriteContexts } from './write-contexts'
 export {
   composeReading,
   composeReadLedger,
-  type LedgerCompositionOptions,
   type ReadComposition,
   type ReadLedgerComposition,
 } from './read-composition'
+
+/** How a writing process composes its Ledger: the reading options, and its reactions. */
+export interface LedgerCompositionOptions extends ReadingOptions {
+  /**
+   * The reactions the write path schedules (POD-7842). Default: the server's
+   * (`modules/reactions/server-reactions.ts`); a test passes its own registry.
+   */
+  readonly reactions?: ReactionRegistry
+}
 
 export interface LedgerComposition {
   readonly store: SessionStore
@@ -149,6 +161,9 @@ export function composeLedger(
     // DERIVED CHANGE CAPTURE (POD-6920, design POD-6253 §3): a commit names nothing; the
     // Authority drains what the write changed.
     records,
+    // REACTIONS (POD-7842, POD-7833 design D3): the follow-ups a feature declared on a record
+    // type are saved as job rows in the commit's transaction, whichever process writes.
+    reactions: reactionScheduler(store, options.reactions ?? serverReactions),
   })
   // WHO MAY WRITE (ADR 12 D9, POD-6592): the Ledger's scope mint, taken once, here. The sync
   // write entry point mints each command's scope from it; every other writer is a declared

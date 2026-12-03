@@ -2632,6 +2632,8 @@ export async function startServer(
           database,
           lane: 'machine-link',
           workspaceStore,
+          // A flagged kind's handler reaches this process's modules (POD-7842, design D8).
+          modules: registry.modules,
           ...jobPoll,
         })
         jobRunners.push(runner)

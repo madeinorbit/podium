@@ -20,6 +20,7 @@
  */
 
 import type { WorkspaceId } from '@podium/model'
+import type { RegistryModules } from '../../relay'
 import type { SessionStore, StoreDatabase } from '../../store'
 import { MACHINE_LINK_ALLOWLIST } from './machine-link-allowlist'
 
@@ -59,6 +60,11 @@ export interface JobRunContext<Payload> {
   /** That workspace's store, built as a request builds it; `undefined` for an install job. */
   readonly store: SessionStore | undefined
   readonly database: StoreDatabase
+  /**
+   * The process's module registry on lane `machine-link` (a kind flagged `needsMachineLink`,
+   * which runs where the machine links are); `undefined` on lane `worker` (POD-7842, design D8).
+   */
+  readonly modules: RegistryModules | undefined
   readonly payload: Payload
   /** 1 on the first run; raised by every claim, crashes included. */
   readonly attempt: number

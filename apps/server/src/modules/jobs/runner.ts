@@ -22,7 +22,8 @@
  * `machine-link` on its main loop, the kinds flagged `needsMachineLink`, one at a time, and the
  * runner measures how long each run blocks the loop against `loopBudgetMs`.
  *
- * DIAGNOSTICS. Per kind: runs, outcomes, failures, lost holds, the longest loop block; the kinds
+ * DIAGNOSTICS. Per kind: runs, outcomes, failures, lost holds, the longest loop block, and for a
+ * reaction the rows its writes saved past the depth limit (`loopBraked`); the kinds
  * this runner does not take; and, on demand, the parked rows. A summary is logged once a minute
  * while anything ran.
  */
@@ -30,6 +31,7 @@
 import { randomUUID } from 'node:crypto'
 import { createLogger, describeError } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
+import type { RegistryModules } from '../../relay'
 import type { SessionStore, StoreDatabase } from '../../store'
 import { GLOBAL_CONTEXT } from '../../store/executor/transaction-context'
 import {
@@ -42,6 +44,7 @@ import {
   type JobLane,
   type ParkedJobs,
 } from '../../store/jobs'
+import { isReactionKind, type ReactionScope, runInsideReaction } from '../reactions/depth'
 import { backoffMs, type JobKind, type JobKinds, type JobOutcome, jobKinds } from './kinds'
 
 const log = createLogger('server:jobs')
@@ -82,6 +85,11 @@ export interface JobRunnerOptions {
   readonly holder?: string
   /** A workspace's store, as a request builds it. Default: `database.workspace(id)`. */
   readonly workspaceStore?: (workspaceId: WorkspaceId) => Promise<SessionStore>
+  /**
+   * The process's module registry, handed to a run on lane `machine-link` as `ctx.modules`
+   * (POD-7842). Lane `worker` hands none.
+   */
+  readonly modules?: RegistryModules
   readonly pollMs?: number
   readonly scanLimit?: number
   readonly concurrency?: number
@@ -110,6 +118,8 @@ export interface JobRunResult {
   readonly elapsedMs: number
   /** The longest the run kept the event loop from turning. */
   readonly maxLoopBlockMs: number
+  /** A reaction's run: the job rows its writes saved past the depth limit (POD-7842). */
+  readonly loopBraked?: number
 }
 
 /** Per kind, since this runner started. */
@@ -126,6 +136,8 @@ export interface JobKindStats {
   maxLoopBlockMs: number
   /** Runs that blocked the loop longer than the budget (lane `machine-link`). */
   overBudget: number
+  /** A reaction's job rows its runs' writes saved past the depth limit (POD-7842). */
+  loopBraked: number
   lastError?: string
 }
 
@@ -332,6 +344,8 @@ export class JobRunner {
     const stopHoldWatch = this.watchHold(kind, hold, abort)
     let committed = false
     let finished: JobRunResult['outcome'] | undefined
+    // A reaction's handler runs inside its depth scope (POD-7842, design D11).
+    let reaction: ReactionScope | undefined
     const result = (outcome: JobRunResult['outcome'], error?: string): JobRunResult => ({
       kind: kind.kind,
       workspaceId: hold.workspaceId,
@@ -341,6 +355,7 @@ export class JobRunner {
       ...(error === undefined ? {} : { error }),
       elapsedMs: performance.now() - startedAt,
       maxLoopBlockMs: probe.max(),
+      ...(reaction === undefined || reaction.braked === 0 ? {} : { loopBraked: reaction.braked }),
     })
     try {
       const payload = kind.payload.safeParse(parsePayload(claimed.payloadJson))
@@ -358,12 +373,20 @@ export class JobRunner {
           : await (this.options.workspaceStore ?? ((id) => this.database.workspace(id)))(
               workspaceId,
             )
-      const outcome = await kind.run({
+      if (isReactionKind(kind.kind)) {
+        const depth = (payload.data as { depth?: unknown } | undefined)?.depth
+        reaction = { reaction: kind.kind, depth: typeof depth === 'number' ? depth : 0, braked: 0 }
+      }
+      const scope = reaction
+      const handler = (ctx: Parameters<JobKind['run']>[0]) =>
+        scope === undefined ? kind.run(ctx) : runInsideReaction(scope, () => kind.run(ctx))
+      const outcome = await handler({
         kind: kind.kind,
         key: hold.key,
         workspaceId,
         store,
         database: this.database,
+        modules: this.lane === 'machine-link' ? this.options.modules : undefined,
         payload: payload.data,
         attempt: hold.attempt,
         maxItems: kind.maxItems,
@@ -533,9 +556,11 @@ export class JobRunner {
         totalMs: 0,
         maxLoopBlockMs: 0,
         overBudget: 0,
+        loopBraked: 0,
       }
       this.stats.set(r.kind, s)
     }
+    s.loopBraked += r.loopBraked ?? 0
     s.runs += 1
     s.totalMs += r.elapsedMs
     s.maxLoopBlockMs = Math.max(s.maxLoopBlockMs, r.maxLoopBlockMs)
@@ -600,7 +625,8 @@ export class JobRunner {
       .map(
         ([kind, s]) =>
           `${kind} runs=${s.runs} done=${s.done} again=${s.again} failed=${s.failed} ` +
-          `parked=${s.parked} lost=${s.lost} maxBlockMs=${Math.round(s.maxLoopBlockMs)}`,
+          `parked=${s.parked} lost=${s.lost} maxBlockMs=${Math.round(s.maxLoopBlockMs)}` +
+          (s.loopBraked > 0 ? ` loopBraked=${s.loopBraked}` : ''),
       )
       .join('; ')
     log.info('job runner', { holder: this.holder, lane: this.lane, kinds })
