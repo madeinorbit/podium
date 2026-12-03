@@ -126,6 +126,10 @@ function prefixStatistics(
 const SMALL_TABLES: ReadonlyMap<string, string> = new Map([
   ['accounts', 'Provider accounts the operator configures by hand.'],
   [
+    'runtime_event_projection_cursors',
+    'One cursor per projector (store/retention.ts): read whole by the projector-lag watch (POD-7765).',
+  ],
+  [
     'credentials',
     'Credentials people add by hand or sign in to, a few per person and provider. Only a vault reset updates them all.',
   ],
