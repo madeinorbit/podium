@@ -604,6 +604,43 @@ describe('stopSession', () => {
     expect(after?.branch).toBe('issue/1-stop-target')
   })
 
+  it('POD-7756: a stop with a worktree to free stores its park command only after the free step', async () => {
+    const { reg, setRepoOp } = await makeRegistry()
+    const issue = await reg.modules.issues.crud.create(
+      reg.modules.issues.reports.store.serverWriter,
+      { repoPath: '/r', title: 'Free first', startNow: false },
+    )
+    const wt = '/r/.worktrees/issue-1-free-first'
+    await reg.modules.issues.crud.update(reg.modules.issues.reports.store.serverWriter, issue.id, {
+      worktreePath: wt,
+      branch: 'issue/1-free-first',
+    })
+    const { sessionId } = await reg.modules.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: wt,
+      issueId: issue.id,
+    })
+    await bindLive(reg, sessionId, wt)
+    // What was stored when the worktree was removed: the row parked, no park command yet.
+    const atRemove: { parks: number; status?: string }[] = []
+    setRepoOp(async (op) => {
+      if (op === 'status') return { ok: true, output: '## issue/1-free-first\n' }
+      if (op === 'worktreeRemove') {
+        atRemove.push({
+          parks: (await parksOf(reg, sessionId)).length,
+          status: (await reg.sessionStore.sessions.getSession(asSessionId(sessionId)))?.status,
+        })
+      }
+      return { ok: true, output: '' }
+    })
+
+    const r = await reg.modules.issueSessionLifecycle.stopSession({ sessionId })
+
+    expect(r).toMatchObject({ ok: true, worktreeFreed: true })
+    expect(atRemove).toEqual([{ parks: 0, status: 'hibernated' }])
+    expect(await parksOf(reg, sessionId)).toHaveLength(1)
+  })
+
   it('POD-7756: a stop is one stored park command, not a stop request and a kill', async () => {
     const { reg, daemon } = await makeRegistry()
     const { sessionId } = await reg.modules.sessions.createSession({
@@ -1160,7 +1197,7 @@ describe('stopIssue', () => {
   })
 
   it('stops every member session then frees the worktree', async () => {
-    const { reg } = await makeRegistry()
+    const { reg, daemon } = await makeRegistry()
     const issue = await reg.modules.issues.crud.create(
       reg.modules.issues.reports.store.serverWriter,
       {
@@ -1202,6 +1239,15 @@ describe('stopIssue', () => {
     }
     expect((await reg.modules.issues.reports.getMeta(issue.id))?.worktreePath).toBeNull()
     expect((await reg.modules.issues.reports.getMeta(issue.id))?.branch).toBe('issue/6-all')
+    // Two sessions, two park commands (POD-7756); no stop request and no kill frame.
+    for (const id of [a, b]) expect(await parksOf(reg, id)).toHaveLength(1)
+    expect(
+      daemon.filter(
+        (m) =>
+          (m.type === 'kill' || m.type === 'runtimeLifecycleRequest') &&
+          (m.sessionId === a || m.sessionId === b),
+      ),
+    ).toEqual([])
   })
 
   it('resolves a human ref/seq before matching members (POD-985 regression)', async () => {

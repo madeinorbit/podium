@@ -195,6 +195,17 @@ process.on('message', (command: CoreTestCommand) => {
         } as typeof current)
         return { revision: await store.settings.hibernationRevision() }
       }
+      if (command.op === 'hibernate') {
+        const sessionId = asSessionId(command.sessionId)
+        const answer = await server.registry.modules.sessions.hibernateSession({ sessionId })
+        const machineId = (await store.sessions.getSession(sessionId))?.machineId
+        const parks = machineId
+          ? (await store.machineCommands.openOfKind(asMachineId(machineId), 'session.park'))
+              .filter((open) => open.partition === `session:${sessionId}`)
+              .map((open) => open.id)
+          : []
+        return { answer, parks }
+      }
       const sessionId = command.sessionId as SessionId
       const session = await server.registry.modules.sessions.sessionById(sessionId)
       const lease = await store.observationCheckpoints.get(sessionId)

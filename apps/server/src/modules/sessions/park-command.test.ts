@@ -5,7 +5,10 @@
  * is open the daemon's held list does not make the row running again; and its end is only
  * logged. Runs on the engine of the lane (SQLite by default, Postgres in `server-store-pg`).
  */
-import { asMachineId, type SessionId } from '@podium/model'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { asMachineId, type MachineId, type SessionId } from '@podium/model'
 import { CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS } from '@podium/protocol'
 import {
   CAP_MACHINE_COMMANDS_V1,
@@ -28,13 +31,19 @@ import {
 import { onParkEnded, orderPark } from './park-command'
 
 const registries: SessionRegistry[] = []
+const directories: string[] = []
 afterEach(async () => {
   for (const reg of registries.splice(0)) await reg.dispose()
+  for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-async function server() {
-  const store = await openTestStore(':memory:')
-  await store.repos.addRepo('/r', store.hostMachine!.id)
+async function server(
+  location = ':memory:',
+  opts: { readonly repo?: boolean; readonly machineId?: MachineId } = {},
+) {
+  // A reopened store keeps its host machine: a fresh one would be another machine's commands.
+  const store = await openTestStore(location, opts.machineId)
+  if (opts.repo !== false) await store.repos.addRepo('/r', store.hostMachine!.id)
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)
   return { store, reg, machine: store.hostMachine!.id }
@@ -63,17 +72,21 @@ async function connect(f: Server, caps?: readonly string[]) {
 const BIND = { cmd: 'claude', agentKind: 'claude-code', geometry: { cols: 100, rows: 30 } } as const
 
 /** A session the daemon started, bound and gave a resume reference. */
-async function bound(f: Server, cwd = '/r'): Promise<SessionId> {
-  const { sessionId } = await f.reg.modules.sessions.createSession({
-    agentKind: 'claude-code',
-    cwd,
-  })
+async function bound(
+  f: Server,
+  cwd = '/r',
+  opts: { readonly shell?: boolean; readonly resume?: boolean } = {},
+): Promise<SessionId> {
+  const agentKind = opts.shell ? 'shell' : 'claude-code'
+  const { sessionId } = await f.reg.modules.sessions.createSession({ agentKind, cwd })
   await f.reg.gateway.routeDaemonFrame(f.machine, {
     type: 'bind',
     sessionId,
     cwd,
     ...BIND,
+    ...(opts.shell ? { cmd: 'bash', agentKind: 'shell' } : {}),
   } as never)
+  if (opts.shell || opts.resume === false) return sessionId
   await f.reg.gateway.routeDaemonFrame(f.machine, {
     type: 'sessionResumeRef',
     sessionId,
@@ -177,6 +190,42 @@ describe('a wake cancels the park', () => {
     expect(await getMachineCommand(f.store, id!)).toMatchObject({ state: 'cancelled' })
     expect(await openParkCommands(f.store, sessionId)).toEqual([])
   })
+
+  it('a park already handed over is asked to cancel when the session wakes', async () => {
+    const f = await server()
+    await connect(f)
+    const sessionId = await bound(f)
+    f.reg.gateway.detachDaemon(f.machine)
+    expect(await f.reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    const [id] = await openParkCommands(f.store, sessionId)
+    const { sent } = await connect(f, CURRENT_DAEMON_CAPS)
+    await f.reg.gateway.routeDaemonFrame(f.machine, {
+      type: 'machineCommandsReceived',
+      databaseId: 'park-test-daemon',
+      epoch: 0,
+      mark: 0,
+    } as never)
+    await vi.waitFor(() =>
+      expect(sent).toContainEqual(
+        expect.objectContaining({ type: 'machineCommand', id, kind: 'session.park' }),
+      ),
+    )
+
+    expect(await f.reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject(
+      { ok: true },
+    )
+
+    // The daemon has it: the cancel is asked for and sent. It may travel behind the wake's start;
+    // the daemon starts the session only once its open park has ended, run or cancelled (the
+    // daemon's half, `session-park-command.test.ts`).
+    expect(await getMachineCommand(f.store, id!)).toMatchObject({ cancelRequested: true })
+    await vi.waitFor(() =>
+      expect(sent).toContainEqual(expect.objectContaining({ type: 'machineCommandCancel', id })),
+    )
+    expect(
+      sent.some((m) => (m.type === 'spawn' || m.type === 'reattach') && m.sessionId === sessionId),
+    ).toBe(true)
+  })
 })
 
 describe('an open park wins over the held list', () => {
@@ -277,5 +326,153 @@ describe('how a park ended', () => {
     } finally {
       logs.restore()
     }
+  })
+})
+
+describe('the cases the acceptance names (POD-7756)', () => {
+  /** The daemon of this build confirms what it received, so the hand-over sends what waits. */
+  async function received(f: Server) {
+    await f.reg.gateway.routeDaemonFrame(f.machine, {
+      type: 'machineCommandsReceived',
+      databaseId: 'park-test-daemon',
+      epoch: 0,
+      mark: 0,
+    } as never)
+  }
+
+  const isPark = (id: string | undefined) =>
+    expect.objectContaining({ type: 'machineCommand', id, kind: 'session.park' })
+
+  it('a shell parked after its worktree was freed stores one park command and sends nothing', async () => {
+    const f = await server()
+    const { sent } = await connect(f)
+    const sessionId = await bound(f, '/r', { shell: true })
+
+    expect(await f.reg.modules.sessions.parkShellSession({ sessionId })).toEqual({ ok: true })
+
+    expect(await statusOf(f, sessionId)).toBe('hibernated')
+    expect(await openParkCommands(f.store, sessionId)).toHaveLength(1)
+    expect(endingFrames(sent, sessionId)).toEqual([])
+  })
+
+  it.each([
+    'hibernate',
+    'shell park',
+  ] as const)('a %s that rolls back after the row write stores neither the row nor the command', async (kind) => {
+    const f = await server()
+    const { sent } = await connect(f)
+    const sessionId = await bound(f, '/r', { shell: kind === 'shell park' })
+
+    await expect(
+      f.store.transact(async () => {
+        const parked =
+          kind === 'hibernate'
+            ? await f.reg.modules.sessions.hibernateSession({ sessionId })
+            : await f.reg.modules.sessions.parkShellSession({ sessionId })
+        expect(parked).toEqual({ ok: true })
+        // Inside the unit of work the row and its command are written together.
+        expect(await openParkCommands(f.store, sessionId)).toHaveLength(1)
+        throw new Error('forced rollback')
+      }),
+    ).rejects.toThrow('forced rollback')
+
+    expect(await openParkCommands(f.store, sessionId)).toEqual([])
+    expect((await f.store.sessions.getSession(sessionId))?.status).toBe('live')
+    expect(endingFrames(sent, sessionId)).toEqual([])
+  })
+
+  it('the refusals of a hibernate are unchanged and store no command', async () => {
+    const f = await server()
+    await connect(f)
+    const noResume = await bound(f, '/r', { resume: false })
+    expect(await f.reg.modules.sessions.hibernateSession({ sessionId: noResume })).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining('no resume ref'),
+    })
+
+    const busy = await bound(f)
+    for (const phase of ['working', 'compacting'] as const) {
+      const session = f.reg.modules.sessions.sessions.get(busy)!
+      session.agentState = { ...(session.agentState ?? {}), phase } as never
+      expect(await f.reg.modules.sessions.hibernateSession({ sessionId: busy })).toMatchObject({
+        ok: false,
+        reason: expect.stringContaining('agent is working'),
+      })
+    }
+    f.reg.modules.sessions.sessions.get(busy)!.agentState = undefined
+
+    const parked = await bound(f)
+    expect(await f.reg.modules.sessions.hibernateSession({ sessionId: parked })).toEqual({
+      ok: true,
+    })
+    expect(await f.reg.modules.sessions.hibernateSession({ sessionId: parked })).toEqual({
+      ok: false,
+      reason: 'not running',
+    })
+
+    expect(await openParkCommands(f.store, noResume)).toEqual([])
+    expect(await openParkCommands(f.store, busy)).toEqual([])
+    // The one park that went through, and none for the refused second click.
+    expect(await openParkCommands(f.store, parked)).toHaveLength(1)
+    expect(await statusOf(f, noResume)).toBe('live')
+    expect(await statusOf(f, busy)).toBe('live')
+  })
+
+  it('offline, then a connect reporting the process running: the row stays parked and the park is handed over', async () => {
+    const f = await server()
+    await connect(f)
+    const sessionId = await bound(f)
+    const label = f.reg.modules.sessions.sessions.get(sessionId)?.durableLabel
+    f.reg.gateway.detachDaemon(f.machine)
+
+    expect(await f.reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    const [id] = await openParkCommands(f.store, sessionId)
+
+    const { sent, requestId } = await connect(f, CURRENT_DAEMON_CAPS)
+    await f.reg.gateway.routeDaemonFrame(f.machine, {
+      type: 'machineSessionsHeld',
+      requestId: requestId!,
+      sessions: [
+        {
+          sessionId,
+          durableLabel: label ?? `podium-${sessionId}`,
+          state: 'running',
+          bind: { cwd: '/r', ...BIND },
+        },
+      ],
+      otherDurableLabels: [],
+    } as never)
+    await f.reg.modules.sessions.flushActivity()
+    await received(f)
+
+    await vi.waitFor(() => expect(sent).toContainEqual(isPark(id)))
+    expect(await statusOf(f, sessionId)).toBe('hibernated')
+    expect((await f.store.sessions.getSession(sessionId))?.status).toBe('hibernated')
+    expect(sent.some((m) => m.type === 'reattach' && m.sessionId === sessionId)).toBe(false)
+    expect(endingFrames(sent, sessionId)).toEqual([])
+  })
+
+  it('a park ordered while the machine is offline survives a server restart and is handed over', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'podium-park-restart-'))
+    directories.push(dir)
+    const file = join(dir, 'podium.db')
+    const before = await server(file)
+    await connect(before)
+    const sessionId = await bound(before)
+    before.reg.gateway.detachDaemon(before.machine)
+    expect(await before.reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
+    const [id] = await openParkCommands(before.store, sessionId)
+    expect(id).toBeDefined()
+    registries.splice(registries.indexOf(before.reg), 1)
+    await before.reg.dispose()
+
+    const after = await server(file, { repo: false, machineId: before.machine })
+    expect(await statusOf(after, sessionId)).toBe('hibernated')
+    expect(await openParkCommands(after.store, sessionId)).toEqual([id])
+    const { sent } = await connect(after, CURRENT_DAEMON_CAPS)
+    await received(after)
+
+    await vi.waitFor(() => expect(sent).toContainEqual(isPark(id)))
+    expect(endingFrames(sent, sessionId)).toEqual([])
   })
 })

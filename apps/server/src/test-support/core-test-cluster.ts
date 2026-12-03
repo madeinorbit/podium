@@ -110,6 +110,8 @@ export type CoreSessionOp =
    * does (POD-7681); answers the policy revision after the commit.
    */
   | { op: 'setHibernation'; patch: Record<string, unknown> }
+  /** Hibernate the session through this Core (POD-7756): its answer, and its park commands. */
+  | { op: 'hibernate'; sessionId: string }
 
 export type CoreTestCommand =
   | { type: 'setWakeUpsDropped'; id: number; dropped: boolean }

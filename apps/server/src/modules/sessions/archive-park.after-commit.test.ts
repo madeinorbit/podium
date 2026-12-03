@@ -191,6 +191,24 @@ describe('archive park is stored with the archive (POD-6349, POD-7756)', () => {
     // Archive means stopped: the row is not revived and nothing reattaches it.
     expect(daemon.some((m) => m.type === 'reattach' && m.sessionId === sessionId)).toBe(false)
     expect(await meta(reg, sessionId)).toMatchObject({ archived: true, status: 'hibernated' })
+
+    // Every later connect reports the same while that park is open: still one park, not one per
+    // connect (POD-7756).
+    const [open] = await parksOf(reg, sessionId)
+    for (let connect = 0; connect < 2; connect++) {
+      const again: ControlMessage[] = []
+      await attachHostDaemon(reg, (m) => {
+        again.push(m)
+      })
+      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
+        type: 'machineSessionsHeld',
+        requestId: heldRequest(again),
+        sessions: [],
+        otherDurableLabels: [`podium-${sessionId}`],
+      })
+      await reg.modules.sessions.flushActivity()
+    }
+    expect(await parksOf(reg, sessionId)).toEqual([open])
   })
 
   it('the held list leaves an archived parked row alone when its process is gone', async () => {
