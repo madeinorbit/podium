@@ -18,6 +18,7 @@ import {
   MIN_DAEMON_WIRE_VERSION,
   memberFenceRefuses,
   negotiateVersion,
+  type PeerHelloRejected,
   SIGN_IN_ENDED_CLOSE,
   WireVersionOffer,
 } from '@podium/protocol'
@@ -320,7 +321,12 @@ interface SocketData {
   maintain?: () => Promise<boolean>
   socket?: NativeGatewaySocket
   stream?: DesktopStreamSocket
+  /** A client below the minimum wire version: sent this frame, then closed. */
+  outdated?: PeerHelloRejected
 }
+
+/** Close code for a client socket refused as too old (policy violation). */
+const OUTDATED_CLIENT_CLOSE = { code: 1008, reason: 'client wire version too old' } as const
 
 type SocketEvent = 'message' | 'close' | 'pong' | 'drain'
 type SocketListener = (...args: never[]) => void
@@ -470,6 +476,12 @@ export function attachWebSockets(
     idleTimeout: 0,
     sendPings: false,
     open(native) {
+      if (native.data.outdated) {
+        // Never registered as a client: no listener, no heartbeat, no data.
+        native.sendText(JSON.stringify(native.data.outdated))
+        native.close(OUTDATED_CLIENT_CLOSE.code, OUTDATED_CLIENT_CLOSE.reason)
+        return
+      }
       const socket = new NativeGatewaySocket(native)
       native.data.socket = socket
       if (native.data.kind === 'daemon' || native.data.kind === 'machine') {
@@ -613,15 +625,24 @@ export function attachWebSockets(
         min: Number(url.searchParams.get('vmin') ?? rawVersion),
         max: Number(rawVersion),
       }
-      if (
-        rawVersion !== null &&
-        (!WireVersionOffer.safeParse(offered).success || !negotiateVersion(offered, support).ok)
-      ) {
-        return new Response('Upgrade Required', { status: 426 })
+      let outdatedClient: PeerHelloRejected | undefined
+      if (rawVersion !== null) {
+        const outcome = WireVersionOffer.safeParse(offered).success
+          ? negotiateVersion(offered, support)
+          : undefined
+        if (outcome?.ok !== true) {
+          if (pathname !== '/client' || !outcome || offered.max >= support.min)
+            return new Response('Upgrade Required', { status: 426 })
+          outdatedClient = outcome.rejection
+        }
       }
       // Capabilities must be advertised before upgrade as well as in hello:
       // an HTTP 426 cannot be sent once the WebSocket has been accepted.
-      if (pathname === '/client' && !url.searchParams.getAll('cap').includes(CAP_SYNC_HTTP_V1)) {
+      if (
+        !outdatedClient &&
+        pathname === '/client' &&
+        !url.searchParams.getAll('cap').includes(CAP_SYNC_HTTP_V1)
+      ) {
         return new Response('Upgrade Required: sync.http.v1', { status: 426 })
       }
       const origin = request.headers.get('origin')
@@ -656,6 +677,25 @@ export function attachWebSockets(
         })
       }
       const workspaceId = binding.workspaceId
+
+      // A CLIENT TOO OLD FOR THIS SERVER IS TOLD SO ON AN OPEN SOCKET (POD-7841).
+      // A browser never sees a 426: the page only learns the socket failed and
+      // keeps dialling. A tab left open across an update then runs on with a
+      // dead panel. The rejection is sent as the socket's only frame, before
+      // any credential is read, and the socket is closed. A build that cannot
+      // read the frame counts it as a refused frame. That makes it re-check
+      // `/version` and reload onto the served build (0.3.1: `recoverFromWireSkew`).
+      if (outdatedClient) {
+        const data: SocketData = {
+          kind: 'client',
+          url: request.url,
+          workspaceId,
+          outdated: outdatedClient,
+        }
+        if (!server.upgrade(request, { data }))
+          return new Response('WebSocket upgrade failed', { status: 400 })
+        return undefined
+      }
 
       let data: SocketData
       if (pathname === '/client') {

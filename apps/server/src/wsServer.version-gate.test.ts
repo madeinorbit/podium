@@ -63,9 +63,27 @@ function attempt(url: string): Promise<'open' | 'rejected'> {
 }
 
 describe('WS version gate (?v with ?pv alias)', () => {
-  test('rejects a too-old wire version (below MIN_CLIENT_WIRE_VERSION) with 426', async () => {
+  test('tells a too-old client on an open socket, then closes it (POD-7841)', async () => {
+    // A browser cannot read a 426, so an outdated tab would dial forever. Its
+    // only frame is the handshake rejection, which an old build cannot parse:
+    // it counts a refused frame, re-checks /version and reloads.
     const base = await start()
-    expect(await attempt(`${base}/client?v=${MIN_CLIENT_WIRE_VERSION - 1}`)).toBe('rejected')
+    const ws = new WebSocket(`${base}/client?v=${MIN_CLIENT_WIRE_VERSION - 1}&cap=sync.http.v1`)
+    const frames: unknown[] = []
+    ws.on('message', (data) => frames.push(JSON.parse(String(data))))
+    const closed = await new Promise<{ code: number; reason: string }>((resolve, reject) => {
+      ws.on('close', (code, reason) => resolve({ code, reason: String(reason) }))
+      ws.on('unexpected-response', (_req, res) => reject(new Error(`HTTP ${res.statusCode}`)))
+    })
+    expect(frames).toEqual([
+      {
+        type: 'peerHelloRejected',
+        reason: 'unsupported-version',
+        message: 'peer wire version too old',
+        support: { wire: CLIENT_WIRE_VERSION, min: MIN_CLIENT_WIRE_VERSION },
+      },
+    ])
+    expect(closed).toEqual({ code: 1008, reason: 'client wire version too old' })
   })
 
   test('rejects a too-new wire version (above CLIENT_WIRE_VERSION) with 426', async () => {
