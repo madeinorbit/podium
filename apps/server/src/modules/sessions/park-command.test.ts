@@ -198,13 +198,9 @@ describe('a wake cancels the park', () => {
     f.reg.gateway.detachDaemon(f.machine)
     expect(await f.reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
     const [id] = await openParkCommands(f.store, sessionId)
+    // The fixture daemon states its mark on connecting (its own database id), so the park is
+    // handed over to it.
     const { sent } = await connect(f, CURRENT_DAEMON_CAPS)
-    await f.reg.gateway.routeDaemonFrame(f.machine, {
-      type: 'machineCommandsReceived',
-      databaseId: 'park-test-daemon',
-      epoch: 0,
-      mark: 0,
-    } as never)
     await vi.waitFor(() =>
       expect(sent).toContainEqual(
         expect.objectContaining({ type: 'machineCommand', id, kind: 'session.park' }),
