@@ -1120,7 +1120,7 @@ async function hostStep(
       await undo()
       return
     }
-    spin.stop('Podium is running. Until it has a password, only this machine can use it.')
+    spin.stop('Podium is running.')
 
     if (
       (await reachLoop(io, port, mode, reachabilityChecks(io, options), urlStepOpts(options))) ===

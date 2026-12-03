@@ -12,9 +12,10 @@
  *
  * Not in `podium help`: install.sh is the only caller.
  */
-import { loadConfig } from '@podium/runtime/config'
+import { loadConfig, type PodiumConfig } from '@podium/runtime/config'
 import { applyChannel as realApplyChannel } from './cli-channel'
 import {
+  loginPasswordIsSet,
   runCliSetup as realRunCliSetup,
   runJoinSetup as realRunJoinSetup,
   runVpsSetup as realRunVpsSetup,
@@ -54,6 +55,8 @@ export interface InstallFinishOptions {
   joinToken?: string
 }
 
+type InstallConfig = Pick<PodiumConfig, 'mode' | 'publicUrl' | 'persistence'>
+
 export interface InstallFinishDeps {
   applyChannel?: (channel: string) => void
   persistPath?: (bin: string, home?: string) => { written: string[]; persisted: boolean }
@@ -69,8 +72,8 @@ export interface InstallFinishDeps {
   runCliSetup?: (io: SetupIO, port: number, setupDeps: SetupDeps) => Promise<void>
   runVpsSetup?: (io: SetupIO, port: number) => Promise<void>
   isTTY?: () => boolean
-  /** What this box ended up configured as, read AFTER setup so the report can say so. */
-  readConfig?: () => { mode?: string; publicUrl?: string }
+  readConfig?: () => InstallConfig
+  passwordIsSet?: () => Promise<boolean>
   home?: string
   port?: number
   /** The PATH to test the bin dir against; injected so a test need not mutate process.env. */
@@ -180,6 +183,7 @@ export async function runInstallFinish(
   const runVpsSetup = deps.runVpsSetup ?? ((i: SetupIO, p: number) => realRunVpsSetup(i, p))
   const isTTY = deps.isTTY ?? (() => process.stdin.isTTY === true)
   const port = deps.port ?? DEFAULT_PORT
+  const readConfig = deps.readConfig ?? loadConfig
 
   // FIRST, always (R4): every later step — and every future `podium update` — reads it, and
   // a box that installed from edge but records stable will silently drift onto stable.
@@ -192,8 +196,18 @@ export async function runInstallFinish(
     if (res.written.length > 0) io.success(`Added ${opts.bin} to your PATH for new shells`)
   }
 
+  const config = readConfig()
+  const hostsServer = config.mode === 'server' || config.mode === 'all-in-one'
+  // Setup writes the role before joining any network or setting a password. The saved
+  // supervisor choice marks a managed install even when it is stopped. For a foreground
+  // server, ask the running instance about its stored login credential.
+  const keepSettings =
+    !opts.joinToken &&
+    hostsServer &&
+    (config.persistence !== undefined || (await (deps.passwordIsSet ?? loginPasswordIsSet)()))
+
   const supervision = probeSupervision()
-  if (!supervision.systemd) {
+  if (!keepSettings && !supervision.systemd) {
     io.warn(
       `No systemd service — ${supervision.why}.\n` +
         'Podium will run detached instead: working now, but not restarted after a reboot.',
@@ -221,7 +235,7 @@ export async function runInstallFinish(
       spin.error((e as Error).message)
       throw e
     }
-  } else if (opts.interactive && isTTY()) {
+  } else if (!keepSettings && opts.interactive && isTTY()) {
     // The `< /dev/tty` handoff is what makes this reachable from `curl … | sh`: one paste
     // gets a configured Podium instead of an install followed by a second command.
     // `activateImmediately` because this machine is being configured as part of being
@@ -245,7 +259,8 @@ export async function runInstallFinish(
     setupRan,
     persisted,
     supervision,
-    config: (deps.readConfig ?? (() => loadConfig()))(),
+    config: readConfig(),
+    keepSettings,
     pathOf: deps.pathOf,
   })
 }
@@ -253,12 +268,8 @@ export async function runInstallFinish(
 /**
  * The closing report. Everything an operator has to COPY goes through `command()` (R9).
  *
- * FOUR END STATES, not two. The first version of this told anything that had not JOINED to
- * "run `podium` to configure this machine" — which the two-container end-to-end run showed
- * being printed to an operator whose hub had just been configured and started, one line under
- * the setup flow that did it. Two questions separate the rest: does this box still need
- * configuring (a written `mode` answers it), and did THIS run start something (only a join or
- * a setup did). A pre-existing config with neither is installed, not started.
+ * A join or fresh setup starts a backend. Reinstalling over a configured server
+ * replaces the files while it keeps its existing settings and supervisor.
  */
 function report(
   io: SetupIO,
@@ -268,7 +279,8 @@ function report(
     setupRan: boolean
     persisted: boolean
     supervision: SupervisionProbe
-    config: { mode?: string; publicUrl?: string }
+    config: InstallConfig
+    keepSettings: boolean
     pathOf?: () => string
   },
 ): void {
@@ -294,6 +306,10 @@ function report(
     // thing to COPY, so it gets the same box a command does.
     if (state.config.publicUrl) io.command(state.config.publicUrl, 'Open your Podium at:')
     io.command(running, runningCaption)
+  } else if (state.keepSettings) {
+    io.success('Podium files updated. Existing server settings kept.')
+    if (state.config.publicUrl) io.command(state.config.publicUrl, 'Open your Podium at:')
+    io.command(`${opts.command} status`, 'Check this instance:')
   } else if (state.config.mode) {
     // Re-installed over a box that was already configured and nothing here started it.
     io.success('Podium is installed. This machine was already configured.')
