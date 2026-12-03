@@ -2068,7 +2068,7 @@ describe('a client terminal on a screen host (POD-4912)', () => {
     await terminals.close(SESSION)
   })
 
-  it('asks for a picture at birth instead of replaying the ring', async () => {
+  it('makes no picture of its own at birth and replays no ring: the server asks (POD-7760)', async () => {
     const { terminals, state, sessions } = harness({
       replayFrame: '\x1b[2Jring replay',
       hasMaster: () => true,
@@ -2080,7 +2080,7 @@ describe('a client terminal on a screen host (POD-4912)', () => {
     const policy = sessions.get(SESSION)?.client
     if (policy) policy.replayRequired = true
     await terminals.attach({ sessionId: SESSION, target })
-    expect(state.clients[0]?.pictureRequests).toBe(1)
+    expect(state.clients[0]?.pictureRequests).toBe(0)
     expect(state.clients[0]?.replays).toBe(0)
     expect(state.clients[0]?.writes).toEqual([])
   })

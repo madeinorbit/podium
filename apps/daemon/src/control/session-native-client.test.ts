@@ -84,6 +84,7 @@ function openNative(ctx: DaemonContext, nativeView = true): void {
     sessionId: SESSION,
     priority: 0,
     nativeView,
+    attached: nativeView,
   })
 }
 
@@ -95,6 +96,7 @@ describe('server-family native client control', () => {
       sessionId: SESSION,
       priority: 0,
       nativeView: true,
+      attached: true,
     })
     await vi.waitFor(() => expect(attach).toHaveBeenCalledTimes(1))
     expect(clientTerminals.viewers).toHaveBeenLastCalledWith(SESSION, true)
@@ -108,6 +110,7 @@ describe('server-family native client control', () => {
       sessionId: SESSION,
       priority: 0,
       nativeView: false,
+      attached: false,
     })
     await vi.waitFor(() => expect(release).toHaveBeenCalledWith(`podium-native:${SESSION}`))
     // Not `close`: a switch to Chat is the viewer leaving, not the session

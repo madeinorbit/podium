@@ -22,8 +22,7 @@
  */
 
 import type { Geometry } from '@podium/model'
-import type { AgentPicture, DurableAttachment } from '@podium/process/screen'
-import type { TerminalScreen } from '@podium/process/screen'
+import type { AgentPicture, DurableAttachment, TerminalScreen } from '@podium/process/screen'
 import type { ExclusiveWriterCheck, ForeignWriteCounter, MessageWrite } from './foreign-writes.js'
 
 /**
@@ -123,9 +122,11 @@ export class Terminal {
     this.exclusive = () => !this.settled && attachment.holdsWriterLease?.() === true
     this.writes.attached(this.exclusive)
     if (attachment.onLeaseLost) {
-      this.unwire.push(attachment.onLeaseLost(() => {
-        if (!this.settled) this.writes.leaseLost()
-      }))
+      this.unwire.push(
+        attachment.onLeaseLost(() => {
+          if (!this.settled) this.writes.leaseLost()
+        }),
+      )
     }
     this.seedPending = attachment.attachedAtTail === true
     this.unwire.push(
@@ -146,24 +147,30 @@ export class Terminal {
     }
     if (events.onTitle) {
       const onTitle = events.onTitle
-      this.unwire.push(attachment.onTitle((title) => {
-        if (!this.settled) onTitle(title)
-      }))
+      this.unwire.push(
+        attachment.onTitle((title) => {
+          if (!this.settled) onTitle(title)
+        }),
+      )
     }
     if (events.onExit) {
       const onExit = events.onExit
-      this.unwire.push(attachment.onExit((code) => {
-        if (!this.settled) onExit(code)
-      }))
+      this.unwire.push(
+        attachment.onExit((code) => {
+          if (!this.settled) onExit(code)
+        }),
+      )
     }
     if (events.onSize && attachment.onSize) {
       const onSize = events.onSize
-      this.unwire.push(attachment.onSize((size) => {
-        if (this.settled) return
-        const birth = !this.born
-        this.born = true
-        onSize(size, birth)
-      }))
+      this.unwire.push(
+        attachment.onSize((size) => {
+          if (this.settled) return
+          const birth = !this.born
+          this.born = true
+          onSize(size, birth)
+        }),
+      )
     }
   }
 
@@ -214,6 +221,15 @@ export class Terminal {
   /** The host keeps the screen and answers a picture request (POD-4912). */
   get keepsScreen(): boolean {
     return !this.settled && this.attachment.keepsScreen?.() === true
+  }
+
+  /**
+   * Attached at the tail of a host that keeps the screen, and given no `reset`
+   * yet: the session's screen and composer still miss what the program drew
+   * before this attachment.
+   */
+  get needsSeed(): boolean {
+    return this.seedPending && this.keepsScreen
   }
 
   /**

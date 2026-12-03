@@ -106,7 +106,7 @@ describe('T2: with the scheduler holding bytes, the size event reports after the
     wireBridge(ctx, SESSION, host, 'claude-code', 'podium-s-report')
     timeline.length = 0 // the WELCOME statement at wire-up
     // P2 = attached but not focused: the tier that actually coalesces.
-    ctx.outputScheduler.setPriority(SESSION, 2)
+    ctx.outputScheduler.setPriority(SESSION, 2, true)
 
     ctx.outputScheduler.enqueue(SESSION, new Uint8Array([1, 2]))
     ctx.outputScheduler.enqueue(SESSION, new Uint8Array([3]))
@@ -124,7 +124,7 @@ describe('T2: with the scheduler holding bytes, the size event reports after the
     const host = fakeHost()
     wireBridge(ctx, SESSION, host, 'claude-code', 'podium-s-report')
     timeline.length = 0
-    ctx.outputScheduler.setPriority(SESSION, 2)
+    ctx.outputScheduler.setPriority(SESSION, 2, true)
 
     host.state(100, 30)
     ctx.outputScheduler.enqueue(SESSION, new Uint8Array([7]))

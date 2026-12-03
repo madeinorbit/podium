@@ -386,6 +386,17 @@ export class DaemonSession {
     this.screenState = undefined
   }
 
+  /**
+   * Take the screen out of the session without disposing it: the caller owns
+   * it from here (POD-7760: the last screen of an end is read from it once the
+   * end is known to be real, then disposed).
+   */
+  takeScreen(): TerminalScreen | undefined {
+    const screen = this.screenState
+    this.screenState = undefined
+    return screen
+  }
+
   /** The session is going away: drop the surface and forget per-session state. */
   clear(): void {
     this.park()

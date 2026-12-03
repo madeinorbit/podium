@@ -333,6 +333,24 @@ type FlatFrame = { sessionId: SessionId; data: string }
 //
 // It also stands for the server's half of machine reports (POD-7725): it answers the report
 // handshake and saves every batch, and records each saved report as one flat frame.
+/**
+ * THE FAKE SERVER HAS A DEVICE ON EVERY FIXTURE TERMINAL (POD-7760). The daemon
+ * sends a session's output only while the server says a device has it attached,
+ * so the fake server says so right after each spawn and again at each bind, as
+ * the real server does for a session a device has open. Server-family kinds are
+ * left alone: their view signal belongs to their own tests.
+ */
+const WATCHED_KINDS = new Set(['claude-code', 'shell'])
+const watchFrame = (sessionId: string) =>
+  ({ type: 'sessionPriority', sessionId, priority: 0, attached: true }) as never
+function sendWatched(ws: WS, msg: unknown): void {
+  ws.send(encode(msg as never))
+  const m = msg as { type?: string; sessionId?: string; agentKind?: string }
+  if (m.type === 'spawn' && m.sessionId && WATCHED_KINDS.has(m.agentKind ?? '')) {
+    ws.send(encode(watchFrame(m.sessionId)))
+  }
+}
+
 function handshakeAndCollect(
   ws: WS,
   received: ReceivedFrame[],
@@ -361,6 +379,11 @@ function handshakeAndCollect(
     }
     const message = parseDaemonMessage(raw.toString())
     received.push(message)
+    // A device watches every terminal here: the server restates `attached` at every bind,
+    // as the real one does for a session a device has open (POD-7760).
+    if (message.type === 'bind' && WATCHED_KINDS.has(message.agentKind)) {
+      ws.send(encode(watchFrame(message.sessionId)))
+    }
     const saved = answerMachineReports(reports, message, (answer) =>
       ws.send(JSON.stringify(answer)),
     )
@@ -420,7 +443,7 @@ describe('daemon multi-bridge', () => {
     ])
   })
 
-  const send = (msg: unknown): void => serverSocket.send(encode(msg as never))
+  const send = (msg: unknown): void => sendWatched(serverSocket, msg)
   const frames = (): FlatFrame[] =>
     received
       .filter((m): m is AgentFrameBatch => m.type === 'agentFrameBatch')
@@ -2044,7 +2067,7 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
         await new Promise((r) => setTimeout(r, 20))
       }
     }
-    const send = (msg: unknown): void => serverSocket.send(encode(msg as never))
+    const send = (msg: unknown): void => sendWatched(serverSocket, msg)
     let daemonClosed = false
 
     try {
@@ -2149,7 +2172,7 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
         await new Promise((r) => setTimeout(r, 20))
       }
     }
-    const send = (msg: unknown): void => serverSocket.send(encode(msg as never))
+    const send = (msg: unknown): void => sendWatched(serverSocket, msg)
     const output = (): string =>
       received
         .filter(
@@ -2191,6 +2214,9 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
       wss = new WebSocketServer({ port })
       connected = accept(wss)
       await connected
+      // A machine that connects is told `attached` for its sessions (POD-7760); a device
+      // still has this one open.
+      serverSocket.send(encode(watchFrame(sessionId)))
       send({ type: 'machineSessionsHeldRequest', requestId: 'held-1' })
       await waitFor(() => received.some((m) => m.type === 'machineSessionsHeld'), 20_000)
       const list = received.find((m) => m.type === 'machineSessionsHeld') as Extract<
@@ -2272,7 +2298,7 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
         await new Promise((r) => setTimeout(r, 20))
       }
     }
-    const send = (msg: unknown): void => serverSocket.send(encode(msg as never))
+    const send = (msg: unknown): void => sendWatched(serverSocket, msg)
     const painted = (): string =>
       received
         .filter(
@@ -2740,7 +2766,7 @@ describe.skipIf(!hasLegacyAbduco)('daemon adopts a running abduco session', () =
         await new Promise((r) => setTimeout(r, 20))
       }
     }
-    const send = (msg: unknown): void => serverSocket.send(encode(msg as never))
+    const send = (msg: unknown): void => sendWatched(serverSocket, msg)
     const painted = (): string =>
       received
         .filter(
@@ -2880,7 +2906,7 @@ describe.skipIf(!hasLegacyAbduco)('daemon adopts a running abduco session', () =
     })
     await connected
 
-    const send = (msg: unknown): void => serverSocket.send(encode(msg as never))
+    const send = (msg: unknown): void => sendWatched(serverSocket, msg)
     const waitFor = async (fn: () => boolean, timeout = 5000): Promise<void> => {
       const startedAt = Date.now()
       while (!fn()) {
@@ -3626,7 +3652,7 @@ describe('agent state instrumentation', () => {
     await new Promise<void>((r) => wss.close(() => r()))
   })
 
-  const send = (msg: unknown): void => serverSocket.send(encode(msg as never))
+  const send = (msg: unknown): void => sendWatched(serverSocket, msg)
   async function waitFor(fn: () => boolean, timeout = 5000): Promise<void> {
     const start = Date.now()
     while (!fn()) {

@@ -40,7 +40,7 @@ describe('C8: OutputScheduler can hold P2/P3 bytes up to coalesceMs (75) before 
 
   it('the default coalescing window is 75 ms, and nothing leaves before it elapses', () => {
     const { scheduler, flushed, timers } = harness()
-    scheduler.setPriority(SESSION, 2)
+    scheduler.setPriority(SESSION, 2, true)
     scheduler.enqueue(SESSION, new Uint8Array([1, 2, 3]))
 
     expect(flushed).toEqual([]) // still held
@@ -58,13 +58,13 @@ describe('C8: OutputScheduler can hold P2/P3 bytes up to coalesceMs (75) before 
 
   it('P3 coalesces the same way; P0/P1 do not wait on the timer at all', () => {
     const p3 = harness()
-    p3.scheduler.setPriority(SESSION, 3)
+    p3.scheduler.setPriority(SESSION, 3, true)
     p3.scheduler.enqueue(SESSION, new Uint8Array([9]))
     expect(p3.flushed).toEqual([])
     expect(p3.timers.map((t) => t.ms)).toEqual([75])
 
     const p1 = harness()
-    p1.scheduler.setPriority(SESSION, 1)
+    p1.scheduler.setPriority(SESSION, 1, true)
     p1.scheduler.enqueue(SESSION, new Uint8Array([9]))
     expect(p1.timers).toEqual([]) // no coalescing window for a watched session
     expect(p1.immediates).toHaveLength(1)
@@ -74,7 +74,7 @@ describe('C8: OutputScheduler can hold P2/P3 bytes up to coalesceMs (75) before 
 
   it('the window is the deps value when one is given', () => {
     const { scheduler, timers } = harness(5)
-    scheduler.setPriority(SESSION, 2)
+    scheduler.setPriority(SESSION, 2, true)
     scheduler.enqueue(SESSION, new Uint8Array([1]))
     expect(timers.map((t) => t.ms)).toEqual([5])
   })

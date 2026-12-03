@@ -5,22 +5,32 @@
  * scheduler, and skips every per-frame side effect (N5): frame counting, the
  * first-output marker, observers and the session screen. The
  * only exception is the SEED: the first reset picture after attaching at the
- * tail rebuilds the session screen. After every bind it sends,
- * the daemon asks a screen host for a picture, and the bind says `pictures`
- * when the server accepted terminal.picture.v1. A redraw on such a session is
- * a picture request (plus Ctrl-L when hard); an old server keeps today's
- * redraw branches.
+ * tail rebuilds the session screen. The bind says `pictures` when the server
+ * accepted terminal.picture.v1. A redraw on such a session is a picture
+ * request (plus Ctrl-L when hard); an old server keeps today's redraw
+ * branches.
+ *
+ * ONE SIDE ASKS: THE SERVER (POD-7760). A bind asks the host for no picture
+ * for the server; only the seed of a Terminal attached at the tail, while
+ * nobody watches, so it never crosses the link. A redraw's ask is answered only
+ * for a watched session. A session that ends unwatched sends one `end` picture
+ * of its last screen, right before its end.
  */
 
-import { asSessionId } from '@podium/model'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { asSessionId, type SessionId } from '@podium/model'
 import type { AgentFrame, AgentPicture, DurableAttachment } from '@podium/process/screen'
+import type { DaemonPtyOutputBatch } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
+import { OutputScheduler } from '../output-scheduler'
 import { testSessions } from '../session/testing.js'
 import { sessionScreenFor } from '../session-screens'
 import { memoryMarkers, SessionAccessStore } from './access'
 import type { DaemonContext } from './context'
-import { sendBind, sessionHandlers, wireBridge } from './session'
+import { relayClientFrame, sendBind, sessionHandlers, wireBridge } from './session'
 
 const SESSION = asSessionId('33333333-3333-4333-8333-333333333333')
 
@@ -28,6 +38,7 @@ const SESSION = asSessionId('33333333-3333-4333-8333-333333333333')
 function hostAttachment(opts: { screen: boolean; atTail: boolean }) {
   const frames = new Set<(f: AgentFrame) => void>()
   const pictures = new Set<(p: AgentPicture) => void>()
+  const exits = new Set<(code: number) => void>()
   const log: string[] = []
   let seq = 0
   const attachment = {
@@ -42,7 +53,10 @@ function hostAttachment(opts: { screen: boolean; atTail: boolean }) {
       return () => pictures.delete(cb)
     },
     onTitle: () => () => {},
-    onExit: () => () => {},
+    onExit: (cb: (code: number) => void) => {
+      exits.add(cb)
+      return () => exits.delete(cb)
+    },
     write: vi.fn(),
     writeBytes: vi.fn(),
     resize: vi.fn(),
@@ -68,14 +82,18 @@ function hostAttachment(opts: { screen: boolean; atTail: boolean }) {
       const p = { reason, cols: 80, rows: 24, bytes: Buffer.from(text, 'latin1') }
       for (const cb of [...pictures]) cb(p)
     },
+    exit(code: number) {
+      for (const cb of [...exits]) cb(code)
+    },
   }
 }
 
-function world(opts: { accepted: boolean }) {
+function world(opts: { accepted: boolean; watched?: boolean }) {
   const order: string[] = []
   const sent: DaemonMessage[] = []
   const scheduled: string[] = []
   const observed: string[] = []
+  const watched = new Set<SessionId>(opts.watched ? [SESSION] : [])
   const ctx = {
     sessions: testSessions(),
     picturesAccepted: () => opts.accepted,
@@ -88,6 +106,11 @@ function world(opts: { accepted: boolean }) {
         scheduled.push(`data:${Buffer.from(data).toString('latin1')}`),
       enqueuePicture: (_id: unknown, p: AgentPicture) =>
         scheduled.push(`picture:${p.reason}:${Buffer.from(p.bytes).toString('latin1')}`),
+      sendEndPicture: (_id: unknown, p: { bytes: Uint8Array }) => {
+        scheduled.push(`picture:end:${Buffer.from(p.bytes).toString('latin1')}`)
+        order.push('picture:end')
+      },
+      isWatched: (id: SessionId) => watched.has(id),
       flushNow: vi.fn(),
       remove: vi.fn(),
       setPriority: vi.fn(),
@@ -102,7 +125,39 @@ function world(opts: { accepted: boolean }) {
     sessionCwdTracker: { clear: () => {} },
     access: new SessionAccessStore({ markers: memoryMarkers() }),
   } as unknown as DaemonContext
-  return { ctx, sent, order, scheduled, observed }
+  return { ctx, sent, order, scheduled, observed, watched }
+}
+
+/**
+ * The daemon over the REAL scheduler: `crossed` is what reaches the link. The
+ * host answers a picture request at once with a reset, as a screen host does.
+ */
+function linkWorld() {
+  const crossed: DaemonPtyOutputBatch[] = []
+  const sent: DaemonMessage[] = []
+  const outputScheduler = new OutputScheduler({
+    flush: (batch) => crossed.push(batch),
+    scheduleImmediate: (fn) => fn(),
+  })
+  const ctx = {
+    sessions: testSessions(),
+    picturesAccepted: () => true,
+    send: (m: DaemonMessage) => sent.push(m),
+    outputScheduler,
+    observers: { onFrame: () => {}, onResize: () => {}, clearSession: () => {} },
+    sessionCwdTracker: { clear: () => {} },
+    access: new SessionAccessStore({ markers: memoryMarkers() }),
+  } as unknown as DaemonContext
+  return { ctx, crossed, sent, outputScheduler }
+}
+
+function answeringHost(atTail: boolean) {
+  const host = hostAttachment({ screen: true, atTail })
+  host.raw.requestPicture.mockImplementation(() => {
+    host.picture('reset', '\x1bc\x1b[HPICTURE')
+    return true
+  })
+  return host
 }
 
 async function screenText(ctx: DaemonContext): Promise<string> {
@@ -154,7 +209,7 @@ describe('the item path', () => {
 describe('bind and request', () => {
   const facts = { sessionId: SESSION, cmd: 'claude', cwd: '/w', agentKind: 'claude-code' as const }
 
-  it('a bind on a picture link says pictures and is followed by a picture request', () => {
+  it('a bind of an unwatched session at the tail asks only for its own seed, after the bind', () => {
     const w = world({ accepted: true })
     const host = hostAttachment({ screen: true, atTail: true })
     wireBridge(w.ctx, SESSION, host.attachment, 'claude-code', 'label')
@@ -168,6 +223,47 @@ describe('bind and request', () => {
     sendBind(w.ctx, facts)
     expect(w.sent.at(-1)).toMatchObject({ type: 'bind', pictures: true })
     expect(w.order).toEqual(['bind', 'request'])
+  })
+
+  it('a bind asks for nothing when the Terminal did not attach at the tail, or a device watches', () => {
+    const fresh = world({ accepted: true })
+    const born = hostAttachment({ screen: true, atTail: false })
+    wireBridge(fresh.ctx, SESSION, born.attachment, 'claude-code', 'label')
+    sendBind(fresh.ctx, facts)
+    expect(born.raw.requestPicture).not.toHaveBeenCalled()
+
+    const watched = world({ accepted: true, watched: true })
+    const adopted = hostAttachment({ screen: true, atTail: true })
+    wireBridge(watched.ctx, SESSION, adopted.attachment, 'claude-code', 'label')
+    sendBind(watched.ctx, facts)
+    // The server's ask, which follows the bind, brings the reset that seeds it.
+    expect(adopted.raw.requestPicture).not.toHaveBeenCalled()
+  })
+
+  it('a bind sends no picture by itself: the seed is dropped on the link and still seeds the screen', async () => {
+    const w = linkWorld()
+    const host = answeringHost(true)
+    wireBridge(w.ctx, SESSION, host.attachment, 'claude-code', 'label')
+    sendBind(w.ctx, facts)
+    expect(host.raw.requestPicture).toHaveBeenCalledOnce()
+    expect(w.crossed).toEqual([])
+    expect(await screenText(w.ctx)).toContain('PICTURE')
+  })
+
+  it('after a connect with 20 held sessions and no device attached, no picture crosses the link', () => {
+    const w = linkWorld()
+    const hosts = Array.from({ length: 20 }, (_, i) => {
+      const id = asSessionId(`33333333-3333-4333-8333-${String(i).padStart(12, '0')}`)
+      const host = answeringHost(true)
+      wireBridge(w.ctx, id, host.attachment, 'claude-code', `label-${i}`)
+      sendBind(w.ctx, { ...facts, sessionId: id })
+      host.data('printing while nobody watches')
+      host.picture('cut', 'CUT')
+      return host
+    })
+    expect(hosts.every((h) => h.raw.requestPicture.mock.calls.length === 1)).toBe(true)
+    expect(w.sent.filter((m) => m.type === 'bind')).toHaveLength(20)
+    expect(w.crossed).toEqual([])
   })
 
   it('an old server gets a bind without pictures and no request', () => {
@@ -236,7 +332,7 @@ describe('a redraw on a picture session', () => {
   })
 
   it('replayRequired asks the host for a picture instead of a snapshot or ring replay', () => {
-    const w = world({ accepted: true })
+    const w = world({ accepted: true, watched: true })
     const host = hostAttachment({ screen: true, atTail: false })
     wireBridge(w.ctx, SESSION, host.attachment, 'claude-code', 'label')
     host.data('\x1b[?1049h\x1b[HALT SCREEN')
@@ -262,7 +358,7 @@ describe('a redraw on a picture session', () => {
     const platform = process.platform
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
     try {
-      const w = world({ accepted: true })
+      const w = world({ accepted: true, watched: true })
       const host = hostAttachment({ screen: true, atTail: false })
       wireBridge(w.ctx, SESSION, host.attachment, 'claude-code', 'label')
       sessionHandlers.redraw(w.ctx, { type: 'redraw', sessionId: SESSION, hard: true })
@@ -272,6 +368,22 @@ describe('a redraw on a picture session', () => {
     } finally {
       Object.defineProperty(process, 'platform', { value: platform, configurable: true })
     }
+  })
+
+  it('an ask for a session nobody watches asks the host for nothing (POD-7760)', () => {
+    const w = world({ accepted: true })
+    const host = hostAttachment({ screen: true, atTail: false })
+    wireBridge(w.ctx, SESSION, host.attachment, 'claude-code', 'label')
+    sessionHandlers.redraw(w.ctx, { type: 'redraw', sessionId: SESSION, replayRequired: true })
+    expect(host.raw.requestPicture).not.toHaveBeenCalled()
+    expect(w.scheduled).toEqual([])
+  })
+
+  it('an ask for a session with no terminal yet does nothing', () => {
+    const w = world({ accepted: true, watched: true })
+    sessionHandlers.redraw(w.ctx, { type: 'redraw', sessionId: SESSION, replayRequired: true })
+    expect(w.scheduled).toEqual([])
+    expect(w.sent).toEqual([])
   })
 
   it('an old server keeps the snapshot branch', async () => {
@@ -284,5 +396,95 @@ describe('a redraw on a picture session', () => {
     sessionHandlers.redraw(w.ctx, { type: 'redraw', sessionId: SESSION, replayRequired: true })
     expect(host.raw.requestPicture).not.toHaveBeenCalled()
     expect(w.scheduled.join('')).toContain('ALT SCREEN')
+  })
+})
+
+describe('the last screen of an unwatched end (POD-7760)', () => {
+  function ending(opts: { watched: boolean; screen: boolean; durableHas: boolean }) {
+    const w = world({ accepted: true, watched: opts.watched })
+    Object.assign(w.ctx, {
+      backend: 'host',
+      durable: { has: async () => opts.durableHas },
+      settingsDir: mkdtempSync(join(tmpdir(), 'pod7760-end-')),
+      portableStateFence: { runSync: (fn: () => void) => fn() },
+    })
+    const host = hostAttachment({ screen: opts.screen, atTail: false })
+    wireBridge(w.ctx, SESSION, host.attachment, 'claude-code', 'label')
+    host.data('\x1b[HLAST WORDS')
+    return { w, host }
+  }
+
+  async function settle(): Promise<void> {
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+
+  it('a screen host that ends unwatched sends exactly one end picture, right before the end', async () => {
+    const { w, host } = ending({ watched: false, screen: true, durableHas: false })
+    await sessionScreenFor(w.ctx, SESSION)?.screen.flush()
+    w.order.length = 0
+    host.exit(0)
+    await settle()
+    const ends = w.scheduled.filter((item) => item.startsWith('picture:end:'))
+    expect(ends).toHaveLength(1)
+    expect(ends[0]).toContain('LAST WORDS')
+    expect(w.order).toEqual(['picture:end', 'agentExit'])
+  })
+
+  it('a watched end, a host with no screen and a client that only went away send none', async () => {
+    for (const opts of [
+      { watched: true, screen: true, durableHas: false },
+      { watched: false, screen: false, durableHas: false },
+      { watched: false, screen: true, durableHas: true },
+    ]) {
+      const { w, host } = ending(opts)
+      host.exit(0)
+      await settle()
+      expect(w.scheduled.filter((item) => item.startsWith('picture:end:'))).toEqual([])
+    }
+  })
+})
+
+describe("an unwatched session's output (POD-7760)", () => {
+  function recordingWorld() {
+    const w = linkWorld()
+    const observed: number[] = []
+    const active: number[] = []
+    const ctx = Object.assign(w.ctx, {
+      observers: {
+        onFrame: (_id: unknown, data: Uint8Array) => observed.push(data.byteLength),
+        onResize: () => {},
+        clearSession: () => {},
+      },
+      activity: { output: () => active.push(1), terminalEnded: () => {} },
+    }) as DaemonContext
+    return { ...w, ctx, observed, active }
+  }
+
+  it('10,000 frames of a headed session nobody watches cross nothing; the screen, observers and activity see each one', async () => {
+    const w = recordingWorld()
+    const host = hostAttachment({ screen: true, atTail: false })
+    wireBridge(w.ctx, SESSION, host.attachment, 'claude-code', 'label')
+    for (let i = 0; i < 10_000; i++) host.data(i === 9_999 ? '\r\nLAST\r\n' : 'x')
+    expect(w.crossed).toEqual([])
+    expect(w.observed).toHaveLength(10_000)
+    expect(w.active).toHaveLength(10_000)
+    expect(await screenText(w.ctx)).toContain('LAST')
+  })
+
+  it("a client terminal's frames port follows the same rule: watched sends, unwatched drops, its model sees all", async () => {
+    const w = recordingWorld()
+    relayClientFrame(w.ctx, SESSION, Buffer.from('before '))
+    expect(w.crossed).toEqual([])
+    w.outputScheduler.setPriority(SESSION, 1, true)
+    relayClientFrame(w.ctx, SESSION, Buffer.from('watched '))
+    expect(w.crossed.map((b) => Buffer.from(b.bytes).toString())).toEqual(['watched '])
+    // Held at tier 2, then the last device goes: the held output is dropped.
+    w.outputScheduler.setPriority(SESSION, 2, true)
+    relayClientFrame(w.ctx, SESSION, Buffer.from('held '))
+    w.outputScheduler.setPriority(SESSION, 2, false)
+    relayClientFrame(w.ctx, SESSION, Buffer.from('after'))
+    expect(w.crossed).toHaveLength(1)
+    expect(w.active).toHaveLength(4)
+    expect(await screenText(w.ctx)).toContain('before watched held after')
   })
 })

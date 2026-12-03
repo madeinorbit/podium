@@ -13,10 +13,20 @@ export interface OutputSchedulerDeps {
   coalesceMaxBytes?: number
 }
 
+/** A picture as the scheduler forwards it: the host's, or the last screen of an end. */
+export interface ScheduledPicture {
+  reason: 'reset' | 'cut' | 'end'
+  cols: number
+  rows: number
+  bytes: Uint8Array
+}
+
 interface Pending {
   frames: Uint8Array[]
   bytes: number
   tier: Tier
+  /** A device has this session's terminal attached (the server's `attached`). */
+  watched: boolean
   timer: unknown
   immediate: boolean
 }
@@ -27,6 +37,15 @@ interface Pending {
  * the per-frame encode+send overhead with ~0 added latency); P2/P3 (attached/
  * unwatched) coalesce on a timer or a byte cap so a background flood never hitches
  * the loop carrying the focused session's echo.
+ *
+ * ONLY A WATCHED SESSION SENDS (POD-7760, ADR 15 D6). A session is watched
+ * while the server's `sessionPriority` says `attached: true`: a device has its
+ * terminal attached. Output and pictures of any other session are dropped at
+ * once — nothing is held and no timer starts — and a session this scheduler
+ * was never told about is not watched. That frame is the only input: the tier
+ * orders a watched session's sends, it never starts or stops them. The
+ * daemon's screen model and observers are fed before the scheduler, so they
+ * still see every byte.
  */
 export class OutputScheduler {
   private readonly pending = new Map<SessionId, Pending>()
@@ -47,14 +66,21 @@ export class OutputScheduler {
   private state(sessionId: SessionId): Pending {
     let p = this.pending.get(sessionId)
     if (!p) {
-      p = { frames: [], bytes: 0, tier: 1, timer: undefined, immediate: false }
+      p = { frames: [], bytes: 0, tier: 1, watched: false, timer: undefined, immediate: false }
       this.pending.set(sessionId, p)
     }
     return p
   }
 
+  /** Whether this session's output goes to the server now. */
+  isWatched(sessionId: SessionId): boolean {
+    return this.pending.get(sessionId)?.watched === true
+  }
+
   enqueue(sessionId: SessionId, data: Uint8Array): void {
-    const p = this.state(sessionId)
+    const p = this.pending.get(sessionId)
+    // Not watched, or never told: dropped here, before anything is held.
+    if (!p?.watched) return
     p.frames.push(data)
     p.bytes += data.byteLength
     if (p.tier <= 1) {
@@ -77,10 +103,22 @@ export class OutputScheduler {
    * leaves first; then the picture leaves on its own, at once, whatever the
    * tier — it is never coalesced into data, and never waits for a timer.
    */
-  enqueuePicture(
-    sessionId: SessionId,
-    picture: { reason: 'reset' | 'cut'; cols: number; rows: number; bytes: Uint8Array },
-  ): void {
+  enqueuePicture(sessionId: SessionId, picture: ScheduledPicture): void {
+    if (!this.isWatched(sessionId)) return
+    this.send(sessionId, picture)
+  }
+
+  /**
+   * THE LAST SCREEN OF AN END (POD-7760): a session with a screen host whose
+   * program ended while nobody watched sends exactly this one picture, right
+   * before its end. It is the only picture that leaves for a session that is
+   * not watched.
+   */
+  sendEndPicture(sessionId: SessionId, picture: Omit<ScheduledPicture, 'reason'>): void {
+    this.send(sessionId, { ...picture, reason: 'end' })
+  }
+
+  private send(sessionId: SessionId, picture: ScheduledPicture): void {
     this.flush(sessionId)
     this.deps.flush({
       type: 'ptyPicture',
@@ -96,11 +134,31 @@ export class OutputScheduler {
     return this.state(sessionId).tier
   }
 
-  setPriority(sessionId: SessionId, tier: Tier): void {
+  /**
+   * The server's `sessionPriority`: the tier, and whether a device watches the
+   * terminal. A session that stops being watched loses what it held, unsent.
+   */
+  setPriority(sessionId: SessionId, tier: Tier, watched: boolean): void {
     const p = this.state(sessionId)
+    p.watched = watched
+    if (!watched) {
+      p.tier = tier
+      this.discard(p)
+      return
+    }
     if (p.tier === tier) return
     p.tier = tier
     if (p.frames.length > 0) this.flush(sessionId) // don't strand buffered output across a tier change
+  }
+
+  /** Drop what a session holds, with its timer: nobody watches it any more. */
+  private discard(p: Pending): void {
+    if (p.timer !== undefined) {
+      this.clearTimer(p.timer)
+      p.timer = undefined
+    }
+    p.frames = []
+    p.bytes = 0
   }
 
   /**
@@ -135,6 +193,11 @@ export class OutputScheduler {
     this.deps.flush({ sessionId, sourceFrames, bytes })
   }
 
+  /**
+   * The session's terminal went away: send what it holds, then forget it, its
+   * watched state with it. The server states it again at the next terminal's
+   * bind or birth (POD-7760).
+   */
   remove(sessionId: SessionId): void {
     this.flush(sessionId) // flush already clears+nulls the timer
     this.pending.delete(sessionId)

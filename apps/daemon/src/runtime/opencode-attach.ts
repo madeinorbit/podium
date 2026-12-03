@@ -651,11 +651,13 @@ export function createOpencodeClientTerminals(
       },
       { kind: 'client' },
     )
-    // Client terminals are born without a bind (H3): request the reset here.
-    // A C host on a new server gets live bytes only (H6). Ring replay remains
+    // Client terminals are born without a bind (H3): their birth report states
+    // pictures, and the server asks for the picture its viewers wait for
+    // (POD-7760); this side asks for none. That answer is also the first
+    // `reset` an adopted client gets, which seeds the session's screen. A C
+    // host on a new server gets live bytes only (H6). Ring replay remains
     // solely for an old server that cannot serve pictures.
     if (ports.picturesAccepted?.() === true) {
-      terminal.requestPicture()
       policy.replayRequired = false
     } else if (session.adopted && policy.replayRequired) {
       policy.replayRequired = false

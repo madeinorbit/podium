@@ -142,6 +142,7 @@ import {
   forwardPicture,
   onSessionSize,
   recoverHeldSession,
+  relayClientFrame,
   reportLaunchTerms,
   sendBind,
   sessionProcessEnv,
@@ -249,7 +250,7 @@ import { dropInstallsOfLostSessions, ledgerSessionInstalls } from './session-ins
 import { createSessionObservers } from './session-observers'
 import { launchFoldersFor, podiumGrantsFor } from './session-posture'
 import { storedSessionPosture, useSessionPostureRecords } from './session-posture-store'
-import { sessionModelSize, terminalScreenFor, trackSessionOutput } from './session-screens'
+import { sessionModelSize, terminalScreenFor } from './session-screens'
 import { createSessionTitles, type SessionTitlesDeps } from './session-titles'
 import { sweepUploads, UPLOADS_GC_INTERVAL_MS } from './session-uploads'
 import { ShippingExecutionPlane } from './shipping/executor'
@@ -1506,14 +1507,7 @@ export async function createDaemonHostRuntime(args: {
       birthGeometry: (sessionId) => sessionModelSize(ctx, sessionId),
       // One session-addressed relay for engine terminals and on-demand harness
       // client terminals. The latter intentionally returns the parent session id.
-      frames: (streamId, frame) => {
-        // P1b (POD-3918): headed output feeds the same headless model and 1049
-        // mode as bridge output, so the reopen policy sees both paths alike.
-        trackSessionOutput(ctx, asSessionId(streamId), frame)
-        // The client terminal's output is the session's activity (POD-7679).
-        ctx.activity?.output(asSessionId(streamId))
-        ctx.outputScheduler.enqueue(asSessionId(streamId), frame)
-      },
+      frames: (streamId, frame) => relayClientFrame(ctx, asSessionId(streamId), frame),
       releaseStream: (streamId) => ctx.outputScheduler.remove(asSessionId(streamId)),
       // The client runs the SESSION'S installation over the session's env
       // (POD-6546): the context it holds, rebuilt from the inventory after a

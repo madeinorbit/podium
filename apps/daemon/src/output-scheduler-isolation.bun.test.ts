@@ -6,13 +6,12 @@ import { OutputScheduler } from './output-scheduler'
 test('a P3 flood does not delay a P0 session and stays batched', async () => {
   const sent: Array<{ sid: string; n: number }> = []
   const s = new OutputScheduler({
-    flush: (batch) =>
-      sent.push({ sid: batch.sessionId, n: batch.sourceFrames }),
+    flush: (batch) => sent.push({ sid: batch.sessionId, n: batch.sourceFrames }),
     coalesceMs: 50,
     coalesceMaxBytes: 1_000_000, // disable size-cap so we test the timer path
   })
-  s.setPriority('bg', 3)
-  s.setPriority('fg', 0)
+  s.setPriority('bg', 3, true)
+  s.setPriority('fg', 0, true)
   // background floods 500 frames; foreground sends 1
   for (let i = 0; i < 500; i++) s.enqueue('bg', Buffer.from('x'))
   s.enqueue('fg', Buffer.from('k'))

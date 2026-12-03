@@ -51,7 +51,7 @@ import {
   durableProcessFor,
   WriterLeaseRefusedError,
 } from '@podium/process/durable'
-import type { AgentPicture } from '@podium/process/screen'
+import type { AgentPicture, TerminalScreen } from '@podium/process/screen'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { stateDir } from '@podium/runtime/config'
 import { measureTask } from '@podium/runtime/task-attribution'
@@ -538,18 +538,92 @@ export function picturesActive(ctx: DaemonContext, sessionId: SessionId): boolea
 }
 
 /**
- * SEND A BIND, THEN ASK FOR A PICTURE (POD-4912). Every bind the daemon sends
- * goes through here: it carries the connection's size and, when pictures are
- * on, `pictures: true`; then the session's host is asked for a picture, whose
- * `reset` reaches the server after the bind on the same ordered link and
- * catches up every viewer. EXPORTED for `host-runtime.ts`'s bind port.
+ * SEND A BIND (POD-4912). Every bind the daemon sends goes through here: it
+ * carries the connection's size and, when pictures are on, `pictures: true`.
+ * EXPORTED for `host-runtime.ts`'s bind port.
+ *
+ * NO PICTURE FOR THE SERVER (POD-7760): the server asks for one when a device
+ * waits for it (`redraw` with `replayRequired`), and only a watched session's
+ * picture crosses the link. The one picture asked here is the daemon's own: a
+ * Terminal attached at the tail of a screen host (a daemon restart) seeds the
+ * session's screen and composer from it, asked only while nobody watches, so
+ * the scheduler drops it on the link. A watched session is seeded by the
+ * `reset` that answers the server's ask.
  */
 export function sendBind(ctx: DaemonContext, facts: BindFacts): void {
   const pictures = picturesActive(ctx, facts.sessionId)
   ctx.send(
     bindFrame(sessionSize(ctx, facts.sessionId), pictures ? { ...facts, pictures: true } : facts),
   )
-  if (pictures) ctx.sessions.get(facts.sessionId)?.terminal?.requestPicture()
+  const terminal = ctx.sessions.get(facts.sessionId)?.terminal
+  if (pictures && terminal?.needsSeed && !ctx.outputScheduler.isWatched(facts.sessionId))
+    terminal.requestPicture()
+}
+
+/**
+ * THE LAST SCREEN OF A SESSION THAT ENDS UNWATCHED (POD-7760). The server
+ * keeps no picture of a session nobody watches, so a program that ends then
+ * would leave no last screen to show. The daemon's screen model has seen every
+ * byte: when the terminal goes away it is taken out of the session (instead of
+ * dropped) for a session whose terminal has a screen host and whose output
+ * carries pictures, and read by {@link sendEndPicture} once the end is real.
+ * Undefined when a device watches (the server holds the screen already) or the
+ * host keeps none.
+ */
+function takeEndScreen(
+  ctx: DaemonContext,
+  sessionId: SessionId,
+  keepsScreen: boolean,
+): TerminalScreen | undefined {
+  if (!keepsScreen || !picturesAccepted(ctx)) return undefined
+  if (ctx.outputScheduler.isWatched(sessionId)) return undefined
+  const screen = ctx.sessions.get(sessionId)?.takeScreen()
+  if (screen?.alive && screen.modelSize) return screen
+  screen?.dispose()
+  return undefined
+}
+
+/**
+ * Send the ended program's last screen, from the screen {@link takeEndScreen}
+ * took, as the one `end` picture, then dispose it. Awaits the model's parse:
+ * the last bytes the program printed must be in the picture.
+ */
+async function sendEndPicture(
+  ctx: DaemonContext,
+  sessionId: SessionId,
+  screen: TerminalScreen,
+): Promise<void> {
+  try {
+    await screen.flush()
+    const size = screen.modelSize
+    if (!screen.alive || !size) return
+    ctx.outputScheduler.sendEndPicture(sessionId, {
+      cols: size.cols,
+      rows: size.rows,
+      bytes: screen.snapshotFirstFrame(),
+    })
+  } catch (err) {
+    log.warn('the last screen of an ended session could not be read', { err, sessionId })
+  } finally {
+    screen.dispose()
+  }
+}
+
+/**
+ * ONE FRAME OF A CLIENT TERMINAL'S OUTPUT — the client-terminal host's `frames`
+ * port. Headed output feeds the session's headless model and 1049 mode, as
+ * bridge output does (P1b, POD-3918), and is the session's activity (POD-7679);
+ * the scheduler then sends it only while a device watches the session
+ * (POD-7760). EXPORTED for the host runtime that wires the port, and its test.
+ */
+export function relayClientFrame(
+  ctx: DaemonContext,
+  sessionId: SessionId,
+  frame: Uint8Array,
+): void {
+  trackSessionOutput(ctx, sessionId, frame)
+  ctx.activity?.output(sessionId)
+  ctx.outputScheduler.enqueue(sessionId, frame)
 }
 
 /**
@@ -654,6 +728,8 @@ export function wireBridge(
         // slot only if it is still this one: a Terminal that lost the slot
         // must not clear its successor (the epoch on the session says the same).
         owned.dropTerminal(terminal)
+        // Taken before the screen goes; read only if the end is real (below).
+        const endScreen = takeEndScreen(ctx, sessionId, session.keepsScreen?.() === true)
         forgetSessionScreen(ctx, sessionId)
         // The end of the terminal ends a running command, and busy with it (POD-7679).
         ctx.activity?.terminalEnded(sessionId)
@@ -671,7 +747,10 @@ export function wireBridge(
         // Only a vanished master is a real exit.
         const label = durableLabel
         void (async () => {
-          if (await durableProcessFor(ctx)?.has(label)) return
+          if (await durableProcessFor(ctx)?.has(label)) {
+            endScreen?.dispose()
+            return
+          }
           // The agent has truly exited (master is gone). Uploads are one-shot prompt
           // inputs that were already consumed before the agent finished processing
           // them, so it's safe to remove the per-session upload dir on any real exit
@@ -680,6 +759,8 @@ export function wireBridge(
           // on a missing dir). The hourly TTL sweep remains a backstop for edge cases.
           removeSessionUploads(sessionId, ctx.portableStateFence)
           removeSessionInstructions(ctx, sessionId)
+          // The ended program's last screen goes right before its end (POD-7760).
+          if (endScreen) await sendEndPicture(ctx, sessionId, endScreen)
           ctx.send({ type: 'agentExit', sessionId, code })
         })()
       },
@@ -2832,8 +2913,8 @@ export async function recoverTerminalProcess(
         // NO REDRAW (POD-4723, design rev 3). This used to nudge the program on every
         // link-B reattach — two RESIZEs and a full repaint per session, fanned out to
         // every viewer — and the nudge is what put ptys back at a stale size. The
-        // bind above requests the host picture for the server cache. Older servers
-        // keep their redraw path, which repaints from the snapshot or ring.
+        // server asks for a picture when a viewer waits for one (POD-7760). Older
+        // servers keep their redraw path, which repaints from the snapshot or ring.
         // Re-seed the transcript even though we already hold the bridge: a freshly
         // restarted SERVER (the daemon survived) has an empty per-session buffer, and
         // this already-held branch otherwise does no transcript work, so chat would
@@ -3395,18 +3476,24 @@ export const sessionHandlers: Pick<
     // exact picture instead, without touching or restoring an old geometry.
     const owned = ctx.sessions.get(msg.sessionId)
     const terminal = owned?.terminal?.live ? owned.terminal : undefined
-    if (msg.hard && terminal) {
-      if (process.platform === 'win32') terminal.requestPicture()
-      else terminal.write(CTRL_L)
-    }
+    // A person's hard redraw: Ctrl-L on POSIX; on Windows a picture, below.
+    const hardPicture = msg.hard === true && process.platform === 'win32'
+    if (msg.hard && terminal && !hardPicture) terminal.write(CTRL_L)
     // PICTURES ON (POD-4912): the server holds the latest picture and serves
-    // the viewers itself; what it asks for is a fresh one (a viewer stayed owed
-    // with nothing to serve — H2). No snapshot and no ring replay: the host's
+    // the viewers itself; what it asks for is a fresh one (a viewer is owed
+    // with nothing to serve). No snapshot and no ring replay: the host's
     // `reset` is exact where they were approximate.
+    //
+    // THE SERVER'S ASK IS THE ONLY ONE (POD-7760), and it is answered only for
+    // a watched session: an unwatched one's picture would be dropped on the
+    // link anyway, and the bind or birth that brings a terminal lets the
+    // server ask again. One picture for a hard redraw that also asks.
     if (picturesAccepted(ctx)) {
-      if (msg.replayRequired) terminal?.requestPicture()
+      const asked = msg.replayRequired === true || hardPicture
+      if (asked && ctx.outputScheduler.isWatched(msg.sessionId)) terminal?.requestPicture()
       return
     }
+    if (hardPicture) terminal?.requestPicture()
     // Old-server compatibility only: snapshots and ring replay answer that
     // server's attach-time repaint. A C host on a new server never gets here.
     // A page with no server replay, for a native client TUI that is not open
@@ -3447,7 +3534,9 @@ export const sessionHandlers: Pick<
       .catch((err) => log.warn('could not acknowledge the Codex identity receipt', { err }))
   },
   sessionPriority: (ctx, msg) => {
-    ctx.outputScheduler.setPriority(msg.sessionId, msg.priority as Tier)
+    // `attached` alone starts and stops the session's output on the link
+    // (POD-7760); the tier only orders a watched session's sends.
+    ctx.outputScheduler.setPriority(msg.sessionId, msg.priority as Tier, msg.attached)
     /**
      * THE SAME FRAME IS THE VIEWER SIGNAL A CLIENT TERMINAL'S IDLE CLOCK NEEDS
      * (POD-2059). It is computed from the live client set and sent on every
