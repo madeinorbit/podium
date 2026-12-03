@@ -204,6 +204,35 @@ describe('SessionStart: creation-owned first prompt', () => {
     await runStarted(reg, sessionId)
     expect(spawns(daemon).at(-1)).toMatchObject({ sessionId })
     expect(spawns(daemon).at(-1)).not.toHaveProperty('initialPrompt')
+    // Delivered as a message once the agent is bound.
+    const before = daemon.length
+    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
+      type: 'bind',
+      sessionId,
+      cmd: 'opencode',
+      cwd: '/proj',
+      agentKind: 'opencode',
+      geometry: { cols: 80, rows: 24 },
+    })
+    await vi.waitFor(() =>
+      expect(JSON.stringify(daemon.slice(before))).toContain(long.slice(0, 2_000)),
+    )
+  })
+
+  it('carries an argv prompt at the limit in the wish, to the process as its argument (POD-7758)', async () => {
+    const { reg, daemon } = await makeRegistry()
+    // At the limit: its JSON text, quotes included, is exactly the limit.
+    const prompt = 'y'.repeat(FIRST_START_PROMPT_MAX_BYTES - 2)
+    const { sessionId } = await reg.modules.sessions.createSession({
+      agentKind: 'opencode',
+      cwd: '/proj',
+      initialPrompt: prompt,
+    })
+    await runStarted(reg, sessionId)
+    const command = await reg.sessionStore.machineCommands.get(firstStartRunId(sessionId))
+    expect(JSON.parse(command!.bodyJson).wish.firstStart.initialPrompt).toBe(prompt)
+    expect(await reg.sessionStore.sync.listQueuedMessages(sessionId)).toEqual([])
+    expect(spawns(daemon).at(-1)).toMatchObject({ sessionId, initialPrompt: prompt })
   })
 })
 

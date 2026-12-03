@@ -7,14 +7,19 @@
  * the setup is added at the hand-over from the data of that moment; no Git, conversation or
  * `spawn` frame is sent; the result settles the row, the folder and the desired state.
  */
-import { ACCESS_REFUSAL_MESSAGES, asMachineId, type SessionId } from '@podium/model'
+import {
+  ACCESS_REFUSAL_MESSAGES,
+  asMachineId,
+  firstAdminMemberId,
+  type SessionId,
+} from '@podium/model'
 import { CAP_SESSION_ACCESS } from '@podium/protocol'
 import {
   CAP_MACHINE_COMMANDS_V1,
   type ControlMessage,
   type SessionRunCommandBody,
 } from '@podium/protocol/daemon'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openParkCommands } from '../../test-support/park-commands'
 import {
@@ -26,7 +31,8 @@ import {
   runCommandsSent,
   runStarted,
 } from '../../test-support/session-run'
-import { expireDueCommands, getMachineCommand } from '../machine-commands'
+import { sealCredentialSecret } from '../credentials/vault'
+import { cancelMachineCommand, expireDueCommands, getMachineCommand } from '../machine-commands'
 import { appliedReply, envelope, submit } from '../sync-write/outbox-test-support'
 import {
   disposeOracles,
@@ -41,6 +47,7 @@ afterEach(() => disposeOracles())
 
 const RESUME = { kind: 'claude-session', value: 'native-1' } as const
 const DAY_MS = 24 * 60 * 60 * 1000
+const newSessionId = () => crypto.randomUUID() as SessionId
 
 async function parkedSession(o: Oracle, cwd = '/p'): Promise<SessionId> {
   const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd })
@@ -265,6 +272,173 @@ describe('a first start is one session.run command (POD-7758)', () => {
       'the session ended before its start reached the machine',
     )
     expect(runCommandsSent(o.daemon, id)).toEqual([])
+  })
+})
+
+describe('a first start, its acceptance (POD-7758)', () => {
+  const rowOf = async (o: Oracle, id: SessionId) => await o.store.sessions.getSession(id)
+  const listedOf = async (o: Oracle, id: SessionId) =>
+    (await o.reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (session) => session.sessionId === id,
+    )
+
+  it('1: the row and its command are one transaction: a failed command insert leaves no row', async () => {
+    const o = await makeOracle({ runSessionRuns: false })
+    const id = newSessionId()
+    vi.spyOn(o.store.machineCommands, 'insert').mockRejectedValueOnce(
+      new Error('the command insert failed'),
+    )
+    await expect(
+      o.reg.modules.sessions.createSession({ sessionId: id, agentKind: 'claude-code', cwd: '/p' }),
+    ).rejects.toThrow('the command insert failed')
+    expect(await rowOf(o, id)).toBeUndefined()
+    expect(await getMachineCommand(o.store, firstStartRunId(id))).toBeUndefined()
+    expect(runCommandsSent(o.daemon, id)).toEqual([])
+  })
+
+  it('1: …and a failed row write leaves no command', async () => {
+    const o = await makeOracle({ runSessionRuns: false })
+    const id = newSessionId()
+    vi.spyOn(o.store.sessions, 'upsertSession').mockRejectedValueOnce(
+      new Error('the row write failed'),
+    )
+    await expect(
+      o.reg.modules.sessions.createSession({ sessionId: id, agentKind: 'claude-code', cwd: '/p' }),
+    ).rejects.toThrow('the row write failed')
+    expect(await rowOf(o, id)).toBeUndefined()
+    expect(await getMachineCommand(o.store, firstStartRunId(id))).toBeUndefined()
+    await pause(20)
+    expect(runCommandsSent(o.daemon, id)).toEqual([])
+  })
+
+  it('4: no secret and no instruction text is in the command row or its result', async () => {
+    const o = await makeOracle({ runSessionRuns: false })
+    const owner = firstAdminMemberId()
+    const credential = await o.store.credentials.insert({
+      ownerUserId: owner,
+      label: 'Work key',
+      type: 'anthropic.api-key',
+    })
+    expect(await sealCredentialSecret(o.store, credential, 'sk-first-start-secret', 0)).toBe(1)
+    await o.store.credentials.allowMachine(credential.id, o.machineId, owner)
+    // The issue's instructions, as the start material prepares them.
+    const ports = (
+      o.reg.modules.sessions.sessionRun as unknown as {
+        ports: { instructionsForStart: (input: unknown) => Promise<unknown> }
+      }
+    ).ports
+    ports.instructionsForStart = async () => ({
+      instructions: [{ source: 'podium:workflow', content: 'the issue instruction text' }],
+      commit: async () => {},
+    })
+    const { sessionId: id } = await o.reg.modules.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/p',
+      credentialId: credential.id,
+    })
+    const command = await nextRunCommand(o.daemon, id)
+    const run = await completeRun(o.reg, o.machineId, o.daemon, command)
+    // The start material carried both, to the daemon only.
+    expect(JSON.stringify(run.material)).toContain('sk-first-start-secret')
+    expect(JSON.stringify(run.material)).toContain('the issue instruction text')
+    await waitFor(
+      async () => (await getMachineCommand(o.store, command.id))?.state === 'succeeded',
+      'the run to end',
+    )
+    const row = await o.store.machineCommands.get(command.id)
+    for (const text of [row?.bodyJson ?? '', row?.resultJson ?? '']) {
+      expect(text).not.toContain('sk-first-start-secret')
+      expect(text).not.toContain('the issue instruction text')
+    }
+    expect((command.body as SessionRunCommandBody).setup?.credential).toMatchObject({
+      credentialId: credential.id,
+    })
+  })
+
+  it('9: a link that drops after the hand-over, before the daemon stored the command: it is delivered again and starts; the row is not lost', async () => {
+    const o = await makeOracle({ runSessionRuns: false })
+    const { sessionId: id } = await o.reg.modules.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/p',
+    })
+    const sent = await nextRunCommand(o.daemon, id)
+    o.reg.gateway.detachDaemon(o.machineId)
+    await pause(50)
+    expect(await statusOf(o, id)).toBe('starting')
+
+    o.daemon.length = 0
+    await o.reg.gateway.attachDaemon(o.machineId, (m) => o.daemon.push(m), [
+      CAP_SESSION_ACCESS,
+      CAP_MACHINE_COMMANDS_V1,
+    ])
+    // The daemon never stored it: its mark is still the one before.
+    stateMachineCommandMark(o.reg, o.machineId, 0)
+    const again = await nextRunCommand(o.daemon, id)
+    expect(again.id).toBe(sent.id)
+    await completeRun(o.reg, o.machineId, o.daemon, again)
+    await waitFor(async () => (await statusOf(o, id)) === 'live', 'the start after the reconnect')
+    expect((await listedOf(o, id))?.status).toBe('live')
+  })
+
+  it('15: an owner who left before the hand-over ends the start with that refusal, unsent', async () => {
+    const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
+    const { sessionId: id } = await o.reg.modules.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/p',
+    })
+    const users = o.store.users as unknown as { get: (userId: string) => Promise<unknown> }
+    const get = users.get.bind(users)
+    const owner = (await rowOf(o, id))!.ownerUserId
+    users.get = async (userId) => (userId === owner ? undefined : await get(userId))
+    stateMachineCommandMark(o.reg, o.machineId, 0)
+    await waitFor(
+      async () => (await getMachineCommand(o.store, firstStartRunId(id)))?.state === 'failed',
+      'the run to end at the hand-over',
+    )
+    // The run is on the owner's behalf: the hand-over's recheck of their use refuses it.
+    expect((await getMachineCommand(o.store, firstStartRunId(id)))?.reason).toBe('access-ended')
+    users.get = get
+    await waitFor(async () => (await statusOf(o, id)) === 'exited', 'the row to end')
+    expect(JSON.stringify(await listedOf(o, id))).toContain('no longer allowed to use this machine')
+    expect(runCommandsSent(o.daemon, id)).toEqual([])
+  })
+
+  it('15: a start cancelled before the hand-over ends the row as a failed start', async () => {
+    const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
+    const { sessionId: id } = await o.reg.modules.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/p',
+    })
+    await cancelMachineCommand(o.store, firstStartRunId(id))
+    await waitFor(async () => (await statusOf(o, id)) === 'exited', 'the row to end')
+    expect(JSON.stringify(await listedOf(o, id))).toContain('the start was cancelled')
+    stateMachineCommandMark(o.reg, o.machineId, 0)
+    await pause(20)
+    expect(runCommandsSent(o.daemon, id)).toEqual([])
+  })
+
+  it('8: a resume by conversation reference with no row is a first start that places the conversation', async () => {
+    const o = await makeOracle({ runSessionRuns: false })
+    const { sessionId: id } = await o.reg.modules.issueSessionLifecycle.resumeSession({
+      agentKind: 'claude-code',
+      cwd: '/p',
+      resume: RESUME,
+      conversationId: 'native-1',
+    })
+    const command = await nextRunCommand(o.daemon, id)
+    expect(command.id).toBe(firstStartRunId(id))
+    const body = command.body as SessionRunCommandBody
+    expect(body.wish).toMatchObject({ origin: 'first-start', firstStart: { resume: RESUME } })
+    // The daemon puts the conversation where the credential's home finds it.
+    expect(body.setup?.conversation).toMatchObject({
+      sessionId: id,
+      resume: RESUME,
+      toHomeId: body.setup?.credential.homeId ?? 'default',
+    })
+    const run = await completeRun(o.reg, o.machineId, o.daemon, command)
+    expect(run.start).toMatchObject({ sessionId: id, resume: RESUME })
+    await waitFor(async () => (await statusOf(o, id)) === 'live', 'the run to settle the row')
+    expect(o.daemon.filter((frame) => frame.type === 'spawn')).toEqual([])
   })
 })
 

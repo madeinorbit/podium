@@ -225,6 +225,7 @@ describe('a new session', () => {
     const store = await openTestStore(':memory:')
     const { reg, daemon } = await makeRegistry(store)
     const credentialId = 'cred_00000000-0000-4000-8000-0000000000c1' as CredentialId
+    const open = vi.spyOn(store.vault, 'open')
     const spawned = await reg.modules.sessions.createSession({
       agentKind: 'shell',
       cwd: '/p',
@@ -232,6 +233,9 @@ describe('a new session', () => {
       loginHome: { credentialId, homeId: `${credentialId}:claude-code` },
     })
     await runStarted(reg, spawned.sessionId)
+    // Started by its run command (POD-7758): no secret is asked for, none is sent.
+    expect(runCommandsSent(daemon, spawned.sessionId)).toHaveLength(1)
+    expect(open).not.toHaveBeenCalled()
     const frame = spawns(daemon).at(-1)
     expect(frame?.loginHarness).toBe('claude-code')
     expect(frame?.access).toEqual({

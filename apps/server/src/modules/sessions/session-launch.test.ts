@@ -22,9 +22,9 @@ import {
   type SessionId,
 } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { attachCommandDaemon, confirmingRetirement } from '../../test-support/host-daemon'
-import { runStarted } from '../../test-support/session-run'
+import { firstStartRunId, runCommandsSent, runStarted } from '../../test-support/session-run'
 import { appliedReply, changeRows, envelope, submit } from '../sync-write/outbox-test-support'
 import { disposeOracles, makeOracle, type Oracle, waitFor } from './oracle-support'
 import { SESSION_LAUNCH_KIND } from './session-launch-effect'
@@ -140,6 +140,46 @@ describe('a session.launch effect', () => {
     await o.reg.modules.effects?.runner.idle()
 
     expect(await started(o, sessionId)).toHaveLength(1)
+  })
+
+  it('a record run again for the same new session id (after a restart) makes one row, one command and one process (POD-7758)', async () => {
+    const o = await makeOracle()
+    const effectId = mintDeviceId('eff_')
+    const sessionId = newSessionId()
+    appliedReply(
+      await submit(
+        o,
+        launchEnvelope(effectId, sessionId, { agentKind: 'claude-code', cwd: '/p' }, 'l-1'),
+      ),
+    )
+    const record = await settled(o, effectId)
+    expect(record?.status).toBe('succeeded')
+    expect(await started(o, sessionId)).toHaveLength(1)
+
+    // The record's run again, and its recovery, as a restarted server would run them.
+    const inserts = vi.spyOn(o.store.machineCommands, 'insert')
+    const executor = o.reg.modules.effects!.executors.get(SESSION_LAUNCH_KIND)!
+    const ctx = {
+      record: record!,
+      input: executor.input.parse(record!.input),
+      stage: async () => {},
+      cancelRequested: async () => false,
+      signal: new AbortController().signal,
+      stopped: new AbortController().signal,
+    }
+    expect(await executor.run(ctx)).toMatchObject({ status: 'succeeded' })
+    expect(await executor.recover!(ctx)).toMatchObject({ status: 'succeeded' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    expect(inserts).not.toHaveBeenCalled()
+    expect(
+      (await o.reg.modules.sessions.listSessions(undefined, 'rpc')).filter(
+        (session) => session.sessionId === sessionId,
+      ),
+    ).toHaveLength(1)
+    expect(await o.store.machineCommands.get(firstStartRunId(sessionId))).toBeDefined()
+    expect(runCommandsSent(o.daemon, sessionId)).toHaveLength(1)
+    expect(spawns(o, sessionId)).toHaveLength(1)
   })
 
   it('waits pending while no daemon is attached, starts on the attach, and a second attach never spawns again', async () => {

@@ -338,6 +338,29 @@ describe('the session.run kind, on the daemon', () => {
       expect(f.starts).toHaveLength(1)
     })
 
+    it('a first start killed after its process started starts no second process (POD-7758)', async () => {
+      const f = fake()
+      const first = body({ priorStatus: undefined })
+      const firstStart: SessionRunCommandBody = {
+        ...first,
+        wish: {
+          origin: 'first-start',
+          firstStart: { binding: first.setup!.spawn.binding!, initialPrompt: 'do the task' },
+        },
+      }
+      const commandId = `session-run:${SID}:first-start`
+      // The restarted daemon recovers the process it had started, under its label.
+      f.held.set(SID, { state: 'recovering', cwd: '/p' })
+      const rule = sessionRunCommand(f.deps).onRestart
+      if (typeof rule !== 'object') throw new Error('a check rule')
+      const checking = rule.check(firstStart, context({ commandId, repeated: true }))
+      f.held.set(SID, { state: 'running', cwd: '/p' })
+      f.emit({ kind: 'bound', cwd: '/p' })
+      expect(await checking).toEqual({ state: 'succeeded', result: { already: true, cwd: '/p' } })
+      expect(f.starts).toEqual([])
+      expect(f.calls).toEqual([])
+    })
+
     it('reports a held recovery that failed as failed with held: true', async () => {
       const f = fake()
       f.held.set(SID, { state: 'recovering', cwd: '/p' })

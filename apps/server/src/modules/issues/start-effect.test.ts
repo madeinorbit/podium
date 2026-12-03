@@ -20,7 +20,8 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
-import { confirmingRetirement } from '../../test-support/host-daemon'
+import { attachCommandDaemon, confirmingRetirement } from '../../test-support/host-daemon'
+import { runStarted } from '../../test-support/session-run'
 import { disposeOracles, makeOracle, type Oracle, waitFor } from '../sessions/oracle-support'
 import { appliedReply, changeRows, envelope, submit } from '../sync-write/outbox-test-support'
 import { ISSUE_START_DEADLINE_MS, ISSUE_START_KIND } from './start-effect'
@@ -82,6 +83,12 @@ const task = (sessionId: SessionId, extra: Record<string, unknown> = {}) => ({
 const spawns = (o: Oracle, id: SessionId) =>
   o.daemon.filter((m) => m.type === 'spawn' && (m as { sessionId?: string }).sessionId === id)
 
+/** The process starts of a session, once its first start's run reached the daemon (POD-7758). */
+const started = async (o: Oracle, id: SessionId) => {
+  await runStarted(o.reg, id)
+  return spawns(o, id)
+}
+
 const issueRow = async (o: Oracle, id: string) => await o.reg.modules.issues.reports.getMeta(id)
 
 async function settled(o: Oracle, id: string) {
@@ -96,7 +103,8 @@ async function settled(o: Oracle, id: string) {
 async function reattach(o: Oracle): Promise<void> {
   const machineId = o.machineId
   o.reg.gateway.detachDaemon(machineId)
-  await o.reg.gateway.attachDaemon(
+  await attachCommandDaemon(
+    o.reg,
     machineId,
     confirmingRetirement(o.reg, machineId, (msg: ControlMessage) => {
       o.daemon.push(msg)
@@ -127,7 +135,7 @@ describe('an issue.start effect', () => {
     expect(record).toMatchObject({ status: 'succeeded', result: { issueId, sessionId } })
     expect(await issueRow(o, issueId)).toMatchObject({ id: issueId, title: 'Fix the login' })
     expect(await o.reg.modules.sessions.sessionRowExists(sessionId)).toBe(true)
-    expect(spawns(o, sessionId)).toHaveLength(1)
+    expect(await started(o, sessionId)).toHaveLength(1)
   })
 
   it('files it at its priority and moves it to the chosen stage once started (POD-6421)', async () => {
@@ -147,7 +155,7 @@ describe('an issue.start effect', () => {
     })
     expect((await settled(o, effectId))?.result).not.toHaveProperty('stageRefused')
     expect(await issueRow(o, issueId)).toMatchObject({ priority: 1, stage: 'review' })
-    expect(spawns(o, sessionId)).toHaveLength(1)
+    expect(await started(o, sessionId)).toHaveLength(1)
   })
 
   it('without a stage the started task reads In progress', async () => {
@@ -186,7 +194,7 @@ describe('an issue.start effect', () => {
     await o.reg.modules.effects?.runner.sweep()
     await o.reg.modules.effects?.runner.idle()
 
-    expect(spawns(o, sessionId)).toHaveLength(1)
+    expect(await started(o, sessionId)).toHaveLength(1)
     const listed = await o.call.issues.list({})
     expect(listed.filter((i: { id: string }) => i.id === issueId)).toHaveLength(1)
   })
@@ -212,12 +220,12 @@ describe('an issue.start effect', () => {
 
     await reattach(o)
     expect((await settled(o, effectId))?.status).toBe('succeeded')
-    expect(spawns(o, sessionId)).toHaveLength(1)
+    expect(await started(o, sessionId)).toHaveLength(1)
 
     await reattach(o)
     await o.reg.modules.effects?.runner.sweep()
     await o.reg.modules.effects?.runner.idle()
-    expect(spawns(o, sessionId)).toHaveLength(1)
+    expect(await started(o, sessionId)).toHaveLength(1)
   })
 
   it('a writer who lost use of the machine before the attach files nothing and starts nothing', async () => {
@@ -331,7 +339,7 @@ describe('an issue.start effect', () => {
       stage: 'in_progress',
     })
     expect((await o.store.sessions.getSession(sessionId))?.ownerUserId).toBe(writer)
-    expect(spawns(o, sessionId)).toHaveLength(1)
+    expect(await started(o, sessionId)).toHaveLength(1)
   })
 
   it("a human member's chosen stage applies to the task they start", async () => {
