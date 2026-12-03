@@ -16957,6 +16957,7 @@ button.waterfall-fold:hover {
   font-size: 11.5px;
 }
 .memory-pin {
+  display: inline-block;
   margin-right: 5px;
   vertical-align: -1px;
   color: var(--primary);
