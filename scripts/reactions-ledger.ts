@@ -1,13 +1,53 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
+import { getTableName } from 'drizzle-orm'
 import { REACTIONS } from '../apps/server/src/composition/reactions'
+import type { Reaction } from '../apps/server/src/modules/reactions/define'
+import { serverReactions } from '../apps/server/src/modules/reactions/server-reactions'
 
 const REPO = resolve(import.meta.dirname, '..')
 const OUTPUT = resolve(REPO, 'docs/architecture/reactions-ledger.md')
 
 const cell = (value: string): string => value.replaceAll('|', '\\|').replaceAll('\n', ' ')
 
-export function renderReactionsLedger(): string {
+/** One declared reaction's filter: per record type, its source tables and operations. */
+function filterOf(reaction: Reaction): string {
+  return reaction.on
+    .map((trigger) =>
+      trigger.sources === undefined
+        ? `${trigger.kind}: every change`
+        : `${trigger.kind}: ${trigger.sources
+            .map(
+              (source) =>
+                `${getTableName(source.table)} (${(source.ops ?? ['i', 'u', 'd']).join(',')})`,
+            )
+            .join(', ')}`,
+    )
+    .join('; ')
+}
+
+/** One declared reaction's key rule. */
+function keyOf(reaction: Reaction): string {
+  if (typeof reaction.key !== 'function') return reaction.key
+  return reaction.on.length > 1 ? 'record (kind:id)' : 'computed'
+}
+
+/** The reactions declared in the write path (POD-7842), as a table. */
+function declaredRows(declared: readonly Reaction[]): string[] {
+  if (declared.length === 0) return ['None are declared yet.']
+  return [
+    '| Reaction | Record type | Filter | Key | Lane | Description |',
+    '|---|---|---|---|---|---|',
+    ...declared.map(
+      (reaction) =>
+        `| \`${reaction.id}\` | ${cell(reaction.on.map((trigger) => trigger.kind).join(', '))} | ${cell(filterOf(reaction))} | ${cell(keyOf(reaction))}${reaction.delayMs > 0 ? ` (+${reaction.delayMs} ms)` : ''} | ${reaction.jobKind.lane} | ${cell(reaction.description)} |`,
+    ),
+  ]
+}
+
+export function renderReactionsLedger(
+  declared: readonly Reaction[] = serverReactions.all(),
+): string {
   const rows = REACTIONS.map((reaction) => {
     const replay =
       reaction.replay.mode === 'none'
@@ -30,6 +70,12 @@ export function renderReactionsLedger(): string {
     '| Reaction | Trigger | Durability | Restart replay | Idempotency | Ordering | Retry / failure owner | Principal | Scope invariant | Observability |',
     '|---|---|---|---|---|---|---|---|---|---|',
     ...rows,
+    '',
+    '## Declared reactions in the write path',
+    '',
+    '> The registry of `apps/server/src/modules/reactions/` (POD-7842): each is a job kind `reaction.<id>` that the write path schedules in the transaction of the change it follows. See `docs/agents/server-data.md`, "Reactions".',
+    '',
+    ...declaredRows(declared),
     '',
     '## Startup reconciliation',
     '',

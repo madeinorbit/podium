@@ -189,6 +189,7 @@ interface CoreJobOptions {
   readonly backgroundWorker?: 'child' | 'inline' | 'off'
   readonly pollMs?: number
   readonly stallMs?: number
+  readonly reactions?: boolean
 }
 
 /** A Core's wake-ups for its workspace, as a test watches them (`watchWakeUps`). */
@@ -364,6 +365,8 @@ function spawnCore(
           ? {}
           : { PODIUM_CORE_TEST_BACKGROUND_WORKER: jobs.backgroundWorker }),
         ...(jobs.pollMs === undefined ? {} : { PODIUM_JOB_POLL_MS: String(jobs.pollMs) }),
+        // `CORE_TEST_REACTIONS_ENV` of core-test-job-kinds.ts, which this file does not load.
+        ...(jobs.reactions === true ? { PODIUM_CORE_TEST_REACTIONS: '1' } : {}),
         ...(jobs.stallMs === undefined
           ? {}
           : {
@@ -662,6 +665,7 @@ export async function startCoreTestCluster(
     backgroundWorker = {},
     jobPollMs,
     workerStallMs,
+    reactions = false,
   }: {
     postgresProcesses?: number
     /** Core processes on the SQLite file: the first boots it, every other is a second writer. */
@@ -685,6 +689,8 @@ export async function startCoreTestCluster(
     jobPollMs?: number
     /** A background worker child that sends no heartbeat this long is restarted. */
     workerStallMs?: number
+    /** Define the test reaction `test.session-saved` (POD-7842) in every Core and worker child. */
+    reactions?: boolean
   } = {},
 ) {
   const size = engine === 'pg' ? postgresProcesses : sqliteProcesses
@@ -746,6 +752,7 @@ export async function startCoreTestCluster(
           : { backgroundWorker: backgroundWorker[index] }),
         ...(jobPollMs === undefined ? {} : { pollMs: jobPollMs }),
         ...(workerStallMs === undefined ? {} : { stallMs: workerStallMs }),
+        ...(reactions ? { reactions } : {}),
       })
     cores.set(index, core)
     try {

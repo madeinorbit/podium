@@ -123,7 +123,7 @@
     "lint:span-effects": "bun scripts/lint-span-effects.ts",
     "lint:statement-intent": "bun scripts/check-statement-intent.ts --probe && bun scripts/check-statement-intent.ts",
     "lint:promise-truthiness": "bun scripts/check-promise-truthiness.ts --probe && bun scripts/check-promise-truthiness.ts",
-    "audit:composition": "bun scripts/server-composition-graph.ts && bun scripts/server-construction-order.ts && bun scripts/reactions-ledger.ts",
+    "audit:composition": "bun scripts/server-composition-graph.ts && bun scripts/server-construction-order.ts && bun --conditions=@podium/source scripts/reactions-ledger.ts",
     "lint:shadowing": "bun scripts/check-merge-shadowing.ts",
     "lint:vitest-env": "bun scripts/check-vitest-env.ts",
     "audit:rearch": "bun scripts/rearch-audit.ts",

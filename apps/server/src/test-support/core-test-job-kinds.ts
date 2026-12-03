@@ -6,16 +6,28 @@
  *   in the same transaction as its finish. Its payload can make it compute (block its loop),
  *   sleep (honouring the abort signal), or write a session row a device sees.
  * - `test.flagged` is flagged `needsMachineLink`; it records its runs the same way.
+ * - The reaction `test.session-saved` (POD-7842), defined only when the cluster asks for it
+ *   (`reactions: true`, the environment's {@link CORE_TEST_REACTIONS_ENV}), so no other
+ *   core-process test schedules a job per session insert. It runs when a session row is
+ *   inserted; for a session whose id starts with `reaction-` it records its run the same way,
+ *   with the key `reaction:<session id>`; any other session's run does nothing.
  */
 import { asMachineId, asSessionId, asUserId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { z } from 'zod'
+import { sessions } from '../migrations/schema'
 import { defineJobKind, type JobRunContext } from '../modules/jobs/kinds'
 import { MACHINE_LINK_ALLOWLIST } from '../modules/jobs/machine-link-allowlist'
+import { defineReaction } from '../modules/reactions/define'
 
 export const TEST_JOB = 'test.job'
 export const TEST_FLAGGED_JOB = 'test.flagged'
 export const TEST_MARK = 'test.mark'
+export const TEST_REACTION = 'test.session-saved'
+/** Set to `1` in a Core (and so in its worker child) whose test reaction is defined. */
+export const CORE_TEST_REACTIONS_ENV = 'PODIUM_CORE_TEST_REACTIONS'
+/** The prefix of a session id whose insert the test reaction records. */
+export const TEST_REACTION_SESSION_PREFIX = 'reaction-'
 /** A test job's hold: short, so a takeover after a crash is quick to see. */
 export const TEST_JOB_HOLD_MS = 3_000
 
@@ -90,7 +102,10 @@ async function run(ctx: JobRunContext<TestJobPayload>) {
 
 let defined = false
 
-/** Define both kinds with the server's registry, once per process. */
+/**
+ * Define the test kinds with the server's registries, once per process, and the test reaction
+ * when this process's environment asks for it.
+ */
 export function defineCoreTestJobKinds(): void {
   if (defined) return
   defined = true
@@ -111,5 +126,26 @@ export function defineCoreTestJobKinds(): void {
     holdMs: TEST_JOB_HOLD_MS,
     needsMachineLink: { removedBy: 'POD-7291' },
     run,
+  })
+  if (process.env[CORE_TEST_REACTIONS_ENV] !== '1') return
+  defineReaction({
+    id: TEST_REACTION,
+    description: 'Records each run for a test session that was inserted.',
+    on: { kind: 'session', sources: [{ table: sessions, ops: ['i'] }] },
+    holdMs: TEST_JOB_HOLD_MS,
+    retry: { limit: 3, baseMs: 200 },
+    run: async (ctx) => {
+      if (!ctx.recordId.startsWith(TEST_REACTION_SESSION_PREFIX)) return 'done'
+      return await ctx.commit(async () => {
+        await ctx.database.jobs.schedule({
+          workspace: '',
+          kind: TEST_MARK,
+          key: `reaction:${ctx.recordId}|${process.pid}|${ctx.attempt}`,
+          lane: 'worker',
+          delayMs: 365 * 24 * 3_600_000,
+          payloadJson: null,
+        })
+      }, 'done')
+    },
   })
 }

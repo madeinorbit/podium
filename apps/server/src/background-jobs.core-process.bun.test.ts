@@ -26,7 +26,13 @@ import {
 } from '@podium/protocol/daemon'
 import WebSocket from 'ws'
 import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
-import { TEST_FLAGGED_JOB, TEST_JOB, TEST_JOB_HOLD_MS } from './test-support/core-test-job-kinds'
+import {
+  TEST_FLAGGED_JOB,
+  TEST_JOB,
+  TEST_JOB_HOLD_MS,
+  TEST_REACTION,
+  TEST_REACTION_SESSION_PREFIX,
+} from './test-support/core-test-job-kinds'
 import { fixtureInventory } from './test-support/daemon-inventory'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
@@ -178,6 +184,122 @@ test('a job scheduled on A starts on B, the only worker, within the wake-up; los
   }
 }, 180_000)
 
+test.each([
+  ['pg', 2],
+  ['sqlite', 2],
+] as const)(
+  'a reaction to a write on the serving process runs in the worker-only process, within the wake-up; lost, within the poll (%s)',
+  async (engine, size) => {
+    const pollMs = 2_000
+    const cluster = await startCoreTestCluster(engine, {
+      postgresProcesses: size,
+      sqliteProcesses: size,
+      roles: { 0: 'api,machine', 1: 'worker' },
+      jobPollMs: pollMs,
+      reactions: true,
+    })
+    try {
+      const daemon = await cluster.enrollDaemon(0)
+      const insert = async (sessionId: string) =>
+        await cluster.sessionRow(0, {
+          op: 'seed',
+          row: { sessionId, machineId: daemon.machineId, status: 'exited' },
+        })
+      // Past the first polls of a fresh runner.
+      await delay(pollMs * 1.5)
+      const woken = `${TEST_REACTION_SESSION_PREFIX}woken-${engine}`
+      let at = Date.now()
+      await insert(woken)
+      const [run] = await until('the woken reaction ran', async () => {
+        const runs = await runsOf(cluster, `reaction:${woken}`)
+        return runs.length > 0 ? runs : undefined
+      })
+      expect(Date.now() - at).toBeLessThan(1_000)
+      // The serving process wrote; the worker-only process ran the reaction.
+      expect(run?.pid).toBe(cluster.route(1).pid)
+
+      await cluster.setWakeUpsDropped(1, true)
+      const polled = `${TEST_REACTION_SESSION_PREFIX}polled-${engine}`
+      at = Date.now()
+      await insert(polled)
+      await until(
+        'the polled reaction ran',
+        async () => (await runsOf(cluster, `reaction:${polled}`)).length > 0,
+      )
+      // A fifth of jitter either way, and a run.
+      expect(Date.now() - at).toBeLessThan(pollMs * 1.2 + 1_000)
+      expect(await cluster.setWakeUpsDropped(1, false)).toBeGreaterThan(0)
+      // Each insert ran its reaction once.
+      await delay(500)
+      expect(await runsOf(cluster, `reaction:${woken}`)).toHaveLength(1)
+      expect(await runsOf(cluster, `reaction:${polled}`)).toHaveLength(1)
+      expect(
+        (await cluster.jobDiagnostics(1)).runners[0]?.kinds[`reaction.${TEST_REACTION}`]?.runs,
+      ).toBeGreaterThanOrEqual(2)
+    } finally {
+      await cluster.close()
+    }
+  },
+  180_000,
+)
+
+test('a reaction whose writer is killed right after its commit still runs, in the worker started after', async () => {
+  const cluster = await startCoreTestCluster('pg', {
+    postgresProcesses: 2,
+    roles: { 0: 'api,machine', 1: 'worker' },
+    jobPollMs: 200,
+    reactions: true,
+  })
+  try {
+    const daemon = await cluster.enrollDaemon(0)
+    // No worker runs while the write commits.
+    await cluster.kill(1)
+    const sessionId = `${TEST_REACTION_SESSION_PREFIX}orphan`
+    await cluster.sessionRow(0, {
+      op: 'seed',
+      row: { sessionId, machineId: daemon.machineId, status: 'exited' },
+    })
+    // The writer dies at once: nothing it held in memory survives, only the committed row.
+    await cluster.kill(0)
+    await cluster.start(1)
+    const [run] = await until('the reaction ran in the restarted worker', async () => {
+      const runs = await runsOf(cluster, `reaction:${sessionId}`, 1)
+      return runs.length > 0 ? runs : undefined
+    })
+    expect(run?.pid).toBe(cluster.route(1).pid)
+  } finally {
+    await cluster.close()
+  }
+}, 180_000)
+
+test('self-hosted: a reaction to a write on the server runs in its background worker child', async () => {
+  const cluster = await startCoreTestCluster('sqlite', {
+    sqliteProcesses: 1,
+    backgroundWorker: { 0: 'child' },
+    jobPollMs: 200,
+    reactions: true,
+  })
+  try {
+    const child = await until('the background worker is running', async () => {
+      const status = (await cluster.jobDiagnostics(0)).backgroundWorker
+      return status?.state === 'running' && status.pid ? status : undefined
+    })
+    const daemon = await cluster.enrollDaemon(0)
+    const sessionId = `${TEST_REACTION_SESSION_PREFIX}self-hosted`
+    await cluster.sessionRow(0, {
+      op: 'seed',
+      row: { sessionId, machineId: daemon.machineId, status: 'exited' },
+    })
+    const [run] = await until('the reaction ran in the child', async () => {
+      const runs = await runsOf(cluster, `reaction:${sessionId}`)
+      return runs.length > 0 ? runs : undefined
+    })
+    expect(run?.pid).toBe(child.pid)
+  } finally {
+    await cluster.close()
+  }
+}, 180_000)
+
 test('a worker-only process runs a whole job; the serving process runs no job code; a flagged kind waits for a process with daemon links', async () => {
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 3,
@@ -244,6 +366,12 @@ test.each([
     )
     expect(Date.now() - at).toBeLessThan(2_000)
     expect((await runsOf(cluster, 'device'))[0]?.pid).toBe(cluster.route(1).pid)
+    // The test reaction is opt-in: this cluster did not ask for it, so the session write ran
+    // no job of it (with it, the worker counts a run even for a session it ignores).
+    await delay(500)
+    expect(
+      (await cluster.jobDiagnostics(1)).runners[0]?.kinds[`reaction.${TEST_REACTION}`],
+    ).toBeUndefined()
     await device.close()
   } finally {
     await cluster.close()

@@ -195,6 +195,71 @@ A new kind defines itself with `defineJobKind` in its module and is loaded by
 `modules/jobs/server-kinds.ts`. Its tests use `test-support/jobs.ts`: run it once, run it twice,
 crash between an outside effect and the finish, and assert the loop budget.
 
+## Reactions
+
+Server code that must run because a record was saved is a **reaction** (POD-7842; POD-7833
+design). There are three kinds of follow-up to a saved change, and only three:
+
+| Kind | When to use it | How it survives |
+|---|---|---|
+| **Reaction** | Something must happen once because a record changed, and nothing else in the database says it is owed. | A job row saved in the same transaction as the change. |
+| **Local refresh** | A process must bring its own memory or sockets in line with saved data. | No row: the process hears the workspace wake-up and re-reads what changed (POD-7843). |
+| **In-process event** | A live happening that is not a saved change (a machine connected, a terminal produced output). | It does not: losing it must be harmless. |
+
+If the work can be worked out again from the rows as they are now and must run where live state
+is, it is a local refresh. If it is owed once and only the change says so, it is a reaction.
+
+**Declaring one.** A feature declares its reaction once, at module load, with `defineReaction`
+(`modules/reactions/define.ts`), and adds its module to `modules/reactions/server-reactions.ts`,
+which the ledger composition imports, so every process that writes knows every reaction:
+
+```ts
+defineReaction({
+  id: 'locks.release-for-ended-session',
+  description: 'Release the locks a session held once it has ended.',
+  on: { kind: 'session', sources: [{ table: sessions, ops: ['u', 'd'] }] },
+  key: 'record', // default; or 'workspace', or a function of the change
+  run: async (ctx) => { /* reads ctx.store as it is now; ctx.recordId, ctx.op */ },
+})
+```
+
+- `on` names a record type (a synced kind), or a list of them. Without `sources` every change of
+  a record of the kind matches; with it, only changes of those source tables (`record-sources.ts`)
+  by those operations (`i`, `u`, `d`). Column filters wait for POD-7844 and are refused.
+- A reaction is the job kind `reaction.<id>`, with its retry, parking, lanes and diagnostics.
+  Its payload is `{ recordKind, recordId, seq, op, depth }`: the newest change that scheduled it.
+- **No caller names a reaction.** The Authority's commit hands every appended row to the
+  reactions port after the append, in the commit's transaction (`modules/reactions/schedule.ts`):
+  a rollback takes the job rows with it. A commit that touches no watched record type issues no
+  extra statement; one that does issues exactly one, `jobs.scheduleMany`, whatever the number of
+  rows, and one job wake-up after the commit.
+- **Coalescing** is the job table's: one row per (workspace, reaction, key). A burst is one run
+  that started after its last change; `delayMs` makes it due that much later.
+
+**The handler** (design D7) is one function, safe to run twice, bounded (`maxItems`), with short
+transactions and its last write and its finish in one (`ctx.commit`). It reads the rows as they
+are now: it gets no values and no "before". It runs on lane `worker`, in the background worker,
+unless flagged `needsMachineLink` (then `ctx.modules` is the process's module registry).
+
+**Reactions that write** (design D11) schedule reactions too, themselves included. A write that
+changes nothing schedules nothing (the capture fires on a changed column only). Inside a
+reaction's handler the rows it schedules carry its depth plus one; past depth 8 a row is saved
+due 10 minutes later, an error names both reactions, and the runner's `loopBraked` counter rises.
+Tests settle with `expectReactionsSettle` (`test-support/reactions.ts`), which fails after 20
+runs, and list what a write saved with `scheduledReactions`.
+
+**Writes that bypass the write path** (design D12). A write to a source table outside a Ledger
+commit is refused at commit (`UndrainedChangeCapture`, or the deferred key on Postgres). A data
+migration captures nothing by design: a migration that writes a table a reaction watches carries
+a line `-- reactions: none, because …` or `-- reactions: scheduled below`
+(`migrations/reactions-census.test.ts`). Two named exceptions schedule a job themselves:
+
+1. A table no record is built from (`jobs`, `machine_commands`), or a change that writes no log
+   row (a member's access): the repository function that is the table's one write funnel
+   schedules the job in its transaction. Never a service or a command.
+2. A reaction that needs a value from before the change: the repository write that knows it
+   saves the job with the value in its payload, in its own transaction.
+
 ## Caching
 
 1. **The default is no cache.** Add a cache only after a fresh measurement shows the need. The order is: build it correct, measure, then fix.

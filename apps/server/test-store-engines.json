@@ -243,6 +243,7 @@
     "apps/server/src/modules/operations/engine.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/operations/store.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/plain-command/entry.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/modules/reactions/reactions.test.ts": "Reactions in the write path (POD-7842): a write saves its reaction's job row in its own transaction, the one-statement multi-row upsert, the depth brake and the statement pins, through a real store, which must hold on Postgres.",
     "apps/server/src/modules/read-position/feed.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/server-transfer/authorization.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/server-transfer/service.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
