@@ -34,6 +34,7 @@ import { openTestStore } from './test-support/open-test-store'
 import { testStoreEngine } from './test-support/pg-test-database'
 import { countRoundTrips, expectConstantRoundTrips } from './test-support/round-trip-count'
 import {
+  countStatements,
   expectArmed,
   expectConstantStatements,
   measureAtSizes,
@@ -332,8 +333,10 @@ describe('session create: pinned statement counts at 5 and 200', () => {
     // POD-7594 (db531e59bf, review N4): a launch re-reads its owner's membership whether or not it carries a secret: 42 -> 43.
     // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 43 -> 42.
     // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 42 -> 41.
-    // POD-7759: a run's hand-over defers once to take its session's write turn before its lease (one more pass: heads, expiry, waiting rows, commit): 41 -> 45.
-    const counts = await expectConstantStatements(draft, 45)
+    // POD-7681 parking facts, POD-7757 bound-lease facts and POD-7674's final worktree.free cancellation check: 41 -> 46.
+    // POD-7843: the saved-session mail re-check runs as a local refresh outside this operation: 46 -> 44.
+    // POD-7759: hand-over takes the session write turn before its lease; one fixed command pass adds four statements: 44 -> 48.
+    const counts = await expectConstantStatements(draft, 48)
     for (const tally of [counts.small, counts.large]) {
       expect([...tally.byQuery.keys()].some((key) => /from "accounts"/.test(key))).toBe(false)
       expect(
@@ -351,7 +354,8 @@ describe('session create: pinned statement counts at 5 and 200', () => {
   })
 
   it('in-process pin is armed', async () => {
-    await expectArmed(draft, 42, plantPerSession)
+    // POD-7843: match the draft footprint after its mail re-check moved to the local refresh.
+    await expectArmed(draft, 44, plantPerSession)
   })
 
   // ROUND TRIPS ON HOSTED POSTGRES [POD-6992, POD-6958 design 2.11]: the driver calls that
@@ -362,8 +366,10 @@ describe('session create: pinned statement counts at 5 and 200', () => {
     // POD-7594 (db531e59bf, review N4): a launch re-reads its owner's membership whether or not it carries a secret: 50 -> 51.
     // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 51 -> 50.
     // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 50 -> 49.
-    // POD-7759: a run's hand-over defers once to take its session's write turn before its lease (one more pass: heads, expiry, waiting rows, commit): 49 -> 55.
-    await expectConstantRoundTrips(draft, 55)
+    // POD-7681 parking facts, POD-7757 bound-lease facts and POD-7674 worktree.free: 49 -> 56, including the parking-facts transaction.
+    // POD-7843: the saved-session mail re-check's two reads run in the local refresh: 56 -> 54.
+    // POD-7759: the same session write-turn pass adds six round trips: 54 -> 60.
+    await expectConstantRoundTrips(draft, 60)
   }, 60_000)
 
   it('in process, a session on an issue', async () => {
@@ -381,15 +387,31 @@ describe('session create: pinned statement counts at 5 and 200', () => {
       // POD-7594 (db531e59bf, review N4): a launch re-reads its owner's membership whether or not it carries a secret: 47 -> 48.
       // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 48 -> 47.
       // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 47 -> 46.
-      // POD-7759: a run's hand-over defers once to take its session's write turn before its lease (one more pass: heads, expiry, waiting rows, commit): 46 -> 50.
-      50,
+      // POD-7681 also reads the attached issue's closed state; POD-7757 and POD-7674 apply as for a draft: 46 -> 52.
+      // POD-7843: the issue-bound session's mail re-check moves to the local refresh: 52 -> 51.
+      // POD-7759: hand-over takes the session write turn before its lease; one fixed command pass adds four statements: 51 -> 55.
+      55,
     )
   })
 
-  const trpc = pin(
-    'tRPC sessions.create',
-    async (f) => await f.call.sessions.create({ agentKind: 'codex', cwd: '/repo/new' }),
-  )
+  const trpc: StatementPin<Fixture> = {
+    ...pin(
+      'tRPC sessions.create',
+      async (f) => await f.call.sessions.create({ agentKind: 'codex', cwd: '/repo/new' }),
+    ),
+    count: async (f, run) => {
+      const counted = await countStatements(f.store, run)
+      // POD-6809: the independent activity timer can fire during setup or creation; its indexed scan is not create work.
+      const byQuery = new Map(
+        [...counted.byQuery].filter(([key]) => !/idx_sessions_pending_activity/.test(key)),
+      )
+      return {
+        result: counted.result,
+        statements: [...byQuery.values()].reduce((sum, count) => sum + count, 0),
+        byQuery,
+      }
+    },
+  }
 
   // SQLite only (POD-6994): on Postgres the feed publications that follow the create's seven
   // commits are coalesced per microtask, so how many there are depends on I/O timing (a
@@ -439,12 +461,15 @@ describe('session create: pinned statement counts at 5 and 200', () => {
     // POD-6890: the same removed accounts environment read applies over tRPC: 106 -> 105.
     // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 107 -> 106.
     // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets (two commits): 106 -> 104.
-    // POD-7759: a run's hand-over defers once to take its session's write turn before its lease (one more pass: heads, expiry, waiting rows, commit): 104 -> 108.
-    await expectConstantStatements(trpc, 108)
+    // POD-7681 parking facts, POD-7757 bound-lease facts and POD-7674 worktree.free add fixed create work: 104 -> 110.
+    // POD-7843: the saved-session mail re-check runs outside the counted create: 110 -> 108.
+    // POD-7759: hand-over takes the session write turn before its lease; one fixed command pass adds four statements: 108 -> 112.
+    await expectConstantStatements(trpc, 112)
   })
 
   onSqliteFeedTiming('tRPC pin is armed', async () => {
-    await expectArmed(trpc, 106, plantPerSession)
+    // POD-7843: match the tRPC footprint after its mail re-check moved to the local refresh.
+    await expectArmed(trpc, 108, plantPerSession)
   })
 
   onSqliteFeedTiming(
@@ -452,9 +477,11 @@ describe('session create: pinned statement counts at 5 and 200', () => {
     async () => {
       // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 145 -> 144.
       // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets (two commits): 144 -> 142.
-      // POD-7759: a run's hand-over defers once to take its session's write turn before its lease (one more pass: heads, expiry, waiting rows, commit): 142 -> 148.
+      // POD-7681 parking facts, POD-7757 bound-lease facts and POD-7674 worktree.free: 142 -> 150, including the parking-facts transaction.
+      // POD-7843: the saved-session mail re-check's two reads run in the local refresh: 150 -> 148.
+      // POD-7759: the same session write-turn pass adds six round trips: 148 -> 154.
       // POD-7678: no activity publication runs on a timer, so the window ignores nothing.
-      await expectConstantRoundTrips(trpc, 148)
+      await expectConstantRoundTrips(trpc, 154)
     },
     60_000,
   )
