@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "9f832b5e-871d-4116-8d24-f889eb1fe9d4",
+  "id": "1f4d5656-b10b-4ec6-8c53-23f818db37e2",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -22274,7 +22274,7 @@
           "value": "due_at",
           "isExpression": false,
           "asc": true,
-          "nullsFirst": false,
+          "nullsFirst": true,
           "opclass": null
         }
       ],

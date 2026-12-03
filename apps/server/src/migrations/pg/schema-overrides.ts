@@ -132,6 +132,10 @@ export const PG_INDEX_NULLS_FIRST: Readonly<Record<string, PgNullsFirst>> = {
     columns: ['repo_id'],
     reason: `${NULLS_FIRST_ORDER} Read by the issue listing's repo-seq order (issue-listings.ts).`,
   },
+  'jobs.idx_jobs_due': {
+    columns: ['due_at'],
+    reason: `${NULLS_FIRST_ORDER} Read by the background jobs' due scan (jobs.ts).`,
+  },
   'messages.idx_messages_delivery_expiry_explicit': {
     columns: ['expires_at'],
     reason: `${NULLS_FIRST_ORDER} Read by the janitor's explicit expiry pages (janitor-reads.ts).`,

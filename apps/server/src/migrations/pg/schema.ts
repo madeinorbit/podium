@@ -914,7 +914,7 @@ export const jobs = pgTable(
   },
   (table) => [
     primaryKey({ name: 'jobs_pk', columns: [table.workspaceId, table.kind, table.jobKey] }),
-    index('idx_jobs_due').on(table.lane, table.dueAt),
+    index('idx_jobs_due').on(table.lane, table.dueAt.asc().nullsFirst()),
     index('idx_jobs_parked').on(table.kind, table.parkedAt).where(sql`parked_at IS NOT NULL`),
   ],
 )

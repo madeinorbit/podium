@@ -35,7 +35,7 @@
  */
 
 import type { WorkspaceId } from '@podium/model'
-import { and, asc, count, eq, isNotNull, lte, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, isNotNull, lte, type SQL, sql } from 'drizzle-orm'
 import type { jobs } from '../migrations/schema'
 import { dialectOf } from './executor/dialect-prepared'
 import type { GlobalQueries, GlobalTables, StoreDb, StoreDrizzle } from './executor/sync-drizzle'
@@ -315,25 +315,30 @@ const releaseInterrupted = preparedGlobal((db, t) => {
  */
 const dueScan = preparedGlobal((db, t) => {
   const now = dbNow(db)
-  return db
-    .select({
-      workspaceId: j(t).workspaceId,
-      kind: j(t).kind,
-      key: j(t).jobKey,
-      dueAt: j(t).dueAt,
-      now: sql<number>`${now}`.mapWith(Number),
-    })
-    .from(j(t))
-    .where(
-      and(
-        eq(j(t).lane, P('lane')),
-        lte(j(t).dueAt, now),
-        sql`(${j(t).holdUntil} IS NULL OR ${j(t).holdUntil} <= ${now})`,
-      ),
-    )
-    .orderBy(asc(j(t).dueAt))
-    .limit(P('limit'))
-    .prepare()
+  return (
+    db
+      .select({
+        workspaceId: j(t).workspaceId,
+        kind: j(t).kind,
+        key: j(t).jobKey,
+        dueAt: j(t).dueAt,
+        now: sql<number>`${now}`.mapWith(Number),
+      })
+      .from(j(t))
+      .where(
+        and(
+          eq(j(t).lane, P('lane')),
+          lte(j(t).dueAt, now),
+          sql`(${j(t).holdUntil} IS NULL OR ${j(t).holdUntil} <= ${now})`,
+        ),
+      )
+      // NULLS FIRST is SQLite's own order for ASC, written out for Postgres, whose index on
+      // `(lane, due_at)` stores NULLs first too (`PG_INDEX_NULLS_FIRST`). A parked row's NULL
+      // never passes the due test anyway.
+      .orderBy(sql`${j(t).dueAt} ASC NULLS FIRST`)
+      .limit(P('limit'))
+      .prepare()
+  )
 })
 
 /** The parked rows per kind, through their partial index (diagnostics, on demand). */
@@ -342,8 +347,8 @@ const parkedByKind = preparedGlobal((db, t) => {
   return db
     .select({
       kind: c.kind,
-      parked: count(),
-      lastError: sql<string | null>`MAX(${sql.identifier('last_error')})`,
+      parked: sql<number>`count(*)`.mapWith(Number).as('parked'),
+      lastError: sql<string | null>`MAX(${sql.identifier('last_error')})`.as('last_error_max'),
     })
     .from(throughIndex(db, j(t), 'idx_jobs_parked'))
     .where(sql`${sql.identifier('parked_at')} IS NOT NULL`)
