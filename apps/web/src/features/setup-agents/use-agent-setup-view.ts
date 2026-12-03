@@ -9,15 +9,16 @@
  */
 
 import { useCommands, useRequestClient } from '@podium/client-core/react'
-import type { MachineModel } from '@podium/client-graph'
+import { here, type MachineModel } from '@podium/client-graph'
 import {
   type AgentSetupOrigin,
   type AgentSetupPreferences,
+  type AgentSetupSessions,
   AgentSetupView,
   type SavedCredentialChoice,
 } from '@podium/client-graph/agent-setup-view'
 import { myPreferences } from '@podium/client-graph/per-user-records'
-import type { BuiltinHarnessKind, CredentialView } from '@podium/model'
+import type { BuiltinHarnessKind, CredentialView, SessionId } from '@podium/model'
 import { action, observableRef } from 'mobx'
 import { useEffect, useMemo, useState } from 'react'
 import { useWorklistPool } from '@/app/store-worklist-pool'
@@ -69,6 +70,17 @@ class WebAgentSetupPreferences implements AgentSetupPreferences {
   }
 }
 
+/** How a sign-in terminal ended, read off the session's shared model. */
+function poolSessions(pool: Pool): AgentSetupSessions {
+  return {
+    ended(id: SessionId) {
+      const session = here(pool.model('session', id))
+      if (session?.status !== 'exited') return undefined
+      return { exitCode: session.exitCode }
+    },
+  }
+}
+
 /** One view per opening of the panel for this machine; closed when it unmounts. */
 export function useAgentSetupView({
   machine,
@@ -105,8 +117,9 @@ export function useAgentSetupView({
         preferences,
         origin: { kind: origin, ...(onStart ? { onStart } : {}) },
         ...(focus ? { focus } : {}),
+        ...(pool ? { sessions: poolSessions(pool) } : {}),
       }),
-    [machine, client, preferences, origin, onStart, focus, opening],
+    [machine, client, preferences, origin, onStart, focus, opening, pool],
   )
   useEffect(() => () => view.close(), [view])
   return view
