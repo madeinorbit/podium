@@ -350,6 +350,28 @@ listeners, sockets, timers or loops. Concretely:
   starts. Job rows (effects, operations, deliveries) wait for a process that
   runs it.
 
+### Background jobs and the background worker child
+
+Background jobs (POD-7291) are rows in the `jobs` table that any process with the `worker`
+role may claim. Where lane `worker` runs:
+
+- A **worker-only** process (`--roles worker`) runs it itself.
+- A server with **no role list** (every self-hosted install) starts ONE child process, the
+  *background worker*, and runs the jobs there, so a job that computes never delays a request.
+  The server supervises it: a crash or a missed heartbeat (30 s) restarts it with backoff
+  (0, 1, 3, 10, 30 s), `/version` shows its state under `components.backgroundWorker`, and a
+  stop asks it to hand its jobs back within 5 s before it is killed. The child exits by itself
+  as soon as its parent is gone, without writing anything; a job it held is retaken after its
+  hold runs out. On SQLite the child is a second writer of the same file.
+- A process with an **explicit role list** that is not worker-only starts no child and runs no
+  lane `worker`. A hosted deployment therefore needs at least one worker-only process.
+
+The child is the same program: the compiled binary re-runs itself with
+`PODIUM_BACKGROUND_WORKER=1` and the argument `background-worker` (the desktop app's sidecar is
+that binary), and a source checkout runs `scripts/cli.ts` the same way.
+`PODIUM_JOB_POLL_MS` sets how often a process scans for due jobs when no wake-up arrives
+(default 3000).
+
 Every process still builds the in-memory service graph over its store, with that
 graph's own housekeeping timers (session residency, the superagent's turn reaper,
 the activity flush of the sockets it holds), and every process measures its own

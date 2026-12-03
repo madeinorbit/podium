@@ -72,9 +72,9 @@ One server database holds one or more workspaces, and no statement reads or writ
 | `preparedGlobal` | install tables only: its `t` is typed `GlobalTables`, so `t.issues` does not compile | any store handle | the files `GLOBAL_REPOSITORY_FILES` in `store/workspace-manifest.ts` lists, each with its reason (the provisioning insert in `store/database.ts`, the install keys of `meta` read by the settings, issues and machine-record repositories, the update recovery checkpoint) |
 | `preparedAcross` | a `SELECT` over many workspaces | the fleet handle (`fleetDb`) only | a fleet job that finds the workspaces with work, then does the work through each `database.workspace(id)`. It is made with an entry of the allowlist, and nothing writes across workspaces |
 
-A global context may write only `meta`, `server_secrets`, `maintenance_leases` and the provisioning insert of a workspace's `sync_feed` row.
+A global context may write only `meta`, `server_secrets`, `maintenance_leases`, `jobs` (the background job rows, keyed by workspace; see [Background jobs](#background-jobs)) and the provisioning insert of a workspace's `sync_feed` row.
 
-**The cross-workspace allowlist** (`store/cross-workspace-allowlist.ts`) lists every statement that may touch more than one workspace, or a workspace's rows from outside it, with its file, name, reason, the index that serves it and the owning issue. Today it has two entries: the provisioning insert (`provisionWorkspaceFeed`, `INSERT INTO sync_feed … ON CONFLICT (workspace_id) DO NOTHING`, global because the row it inserts is the row the workspace's lock takes) and the janitor's list of workspaces with a feed (`listWorkspacesWithFeed`). A raw `SELECT` outside the definition registry, such as a janitor read, is listed as `raw-read` with its exact SQL. Migrations are raw SQL outside the registry and stay off it. A fleet read that needs a range across workspaces declares its own index, `(due_at, workspace_id)` style, in its entry.
+**The cross-workspace allowlist** (`store/cross-workspace-allowlist.ts`) lists every statement that may touch more than one workspace, or a workspace's rows from outside it, with its file, name, reason, the index that serves it and the owning issue. Among them: the provisioning insert (`provisionWorkspaceFeed`, `INSERT INTO sync_feed … ON CONFLICT (workspace_id) DO NOTHING`, global because the row it inserts is the row the workspace's lock takes), the janitor's list of workspaces with a feed (`listWorkspacesWithFeed`), and the background jobs' due scan (`JOB_DUE_SCAN`, one bounded read of `jobs` over every workspace through `idx_jobs_due (lane, due_at)`). A raw `SELECT` outside the definition registry, such as a janitor read, is listed as `raw-read` with its exact SQL. Migrations are raw SQL outside the registry and stay off it. A fleet read that needs a range across workspaces declares its own index, `(due_at, workspace_id)` style, in its entry.
 
 **What checks it.** Each check catches what the others cannot:
 
@@ -157,6 +157,35 @@ Each rule has the reason for it and an example from this repository.
    - Writes on a source table of a synced record go through `captureWrite` (`sync/capture-pg.ts`): on SQLite it is the builder as it is (the triggers capture), on Postgres the same write with its capture rows in one statement. The write census in `sync/capture-pg.test.ts` refuses any other Postgres write on a source table.
    - Tests: a store test runs on both engines (`bun run test:lane -- server-store-pg` is the Postgres leg) unless `apps/server/test-store-engines.json` lists it as SQLite-only with the reason. A statement pin counts the same on both engines (`expectConstantStatements` takes the engine); a different count is written `{ sqlite, pg }` with its reason. Plans: `store/query-plan-audit.test.ts` on SQLite, `store/query-plan-audit.pg.test.ts` on Postgres.
    - Example: `worktreesOfSessions` in `apps/server/src/store/user-layout.ts` used to match ids with `in (select value from json_each(…))` over a JSON string; a plain `IN (…)` list says the same in SQL both engines run.
+
+## Background jobs
+
+Background work is a row in the install table `jobs` (POD-7291; POD-6954 design 4.7), keyed by
+workspace, kind and job key. `store/jobs.ts` holds the statements, `modules/jobs/` the kinds
+registry, scheduling and the runner.
+
+- **Scheduling** (`scheduleJob`) is an upsert inside the caller's transaction: the earlier due
+  time wins, the payload is replaced, and the workers are woken after the commit (wake-up signal
+  `job`). A schedule made while the row is held goes to `pending_due_at`, so the run in progress
+  cannot lose it.
+- **The claim** is one guarded `UPDATE` on the database's clock: due, not held, the lane
+  matching. No advisory lock and no workspace write lock; scheduling, claims and renewals write
+  no change-log row. While held, `due_at` is the end of the hold, so a dead holder's row comes
+  due again by itself.
+- **The finish** is guarded by holder and attempt. A handler that writes finishes through
+  `ctx.commit(write, outcome)`, so its last write and the finish commit together or not at all.
+  A run is short (one batch, `maxItems`); work left over returns `'more'`.
+- **The due scan** is the one statement an idle process issues per poll (with jitter); nothing
+  names an idle workspace.
+- **Where they run.** Lane `worker` runs in a worker-only process, or, in a self-hosted server
+  with no role list, in one supervised background worker child (`background-worker.ts`). A kind
+  flagged `needsMachineLink` (it needs a daemon link held by this process) runs on lane
+  `machine-link` in a process with the `sync` role, one at a time, against the loop budget; each
+  flag has a line in `modules/jobs/machine-link-allowlist.ts` naming the task that removes it.
+
+A new kind defines itself with `defineJobKind` in its module and is loaded by
+`modules/jobs/server-kinds.ts`. Its tests use `test-support/jobs.ts`: run it once, run it twice,
+crash between an outside effect and the finish, and assert the loop budget.
 
 ## Caching
 
