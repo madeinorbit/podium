@@ -155,6 +155,17 @@ const command = (
 const ofType = <T extends ReceivedFrame['type']>(sent: ReceivedFrame[], type: T) =>
   sent.filter((m): m is Extract<ReceivedFrame, { type: T }> => m.type === type)
 
+/**
+ * How a command stands or ended. A saved result deletes the ended row (POD-7725), and the fake
+ * server saves at once, so an ended command is read from its saved result report once the row
+ * is gone.
+ */
+const endOf = (h: Harness, id: string) =>
+  h.store.get(id) ??
+  ofType(h.sent, 'machineCommandResult')
+    .filter((report) => report.id === id)
+    .at(-1)
+
 const settle = async (h: Harness): Promise<void> => {
   await new Promise<void>((resolve) => setImmediate(resolve))
   await h.runner.idle()
@@ -243,7 +254,7 @@ describe('the machine-command runner', () => {
     h.runner.onCommand(command(h, 1, 'c1', { n: 1 }, { runIf: { turn: 'turn-1' } }))
     await settle(h)
     expect(h.runs).toEqual([])
-    expect(h.store.get('c1')).toMatchObject({ state: 'skipped', reason: 'run-if-false' })
+    expect(endOf(h, 'c1')).toMatchObject({ state: 'skipped', reason: 'run-if-false' })
     h.runner.onCommand(command(h, 2, 'c2', { n: 2 }, { runIf: { turn: 'turn-2' } }))
     await settle(h)
     expect(h.runs).toEqual(['c2'])
@@ -253,7 +264,7 @@ describe('the machine-command runner', () => {
     const h = harness({ withKind: false })
     h.runner.onCommand(command(h, 1, 'c1', { n: 1 }))
     await settle(h)
-    expect(h.store.get('c1')).toMatchObject({ state: 'failed', reason: 'unknown-kind' })
+    expect(endOf(h, 'c1')).toMatchObject({ state: 'failed', reason: 'unknown-kind' })
   })
 
   it('runs one partition in number order one at a time; another partition does not wait', async () => {
@@ -265,7 +276,7 @@ describe('the machine-command runner', () => {
     await new Promise<void>((resolve) => setTimeout(resolve, 20))
     expect(h.runs).toEqual(['a1', 'b1'])
     expect(h.store.get('a2')?.state).toBe('received')
-    expect(h.store.get('b1')?.state).toBe('succeeded')
+    expect(endOf(h, 'b1')?.state).toBe('succeeded')
     h.release('a1')
     await settle(h)
     expect(h.runs).toEqual(['a1', 'b1', 'a2'])
@@ -279,18 +290,20 @@ describe('the machine-command runner', () => {
     h.runner.onCancel({ type: 'machineCommandCancel', id: 'c2' })
     h.runner.onCancel({ type: 'machineCommandCancel', id: 'c1' })
     await settle(h)
-    expect(h.store.get('c1')).toMatchObject({ state: 'cancelled', reason: 'stopped' })
-    expect(h.store.get('c2')?.state).toBe('cancelled')
+    expect(endOf(h, 'c1')).toMatchObject({ state: 'cancelled', reason: 'stopped' })
+    expect(endOf(h, 'c2')?.state).toBe('cancelled')
     expect(h.runs).toEqual(['c1'])
     // A cancel of a command that has ended changes nothing.
     h.runner.onCancel({ type: 'machineCommandCancel', id: 'c1' })
-    expect(h.store.get('c1')?.state).toBe('cancelled')
+    expect(endOf(h, 'c1')?.state).toBe('cancelled')
   })
 
   it('finishes a command while the link is down and reports it once the link is back', async () => {
     const h = harness()
     h.runner.onCommand(command(h, 1, 'c1', { n: 1 }))
     h.linked = false
+    // Only what goes out while the link is down: not the report handshake of the harness's start.
+    h.sent.length = 0
     await settle(h)
     expect(h.store.get('c1')?.state).toBe('succeeded')
     expect(h.sent).toEqual([])
@@ -328,7 +341,7 @@ describe('the machine-command runner', () => {
       h.release('c1')
       await settle(h)
       expect(h.runs).toEqual(['c1'])
-      expect(h.store.get('c1')?.state).toBe('succeeded')
+      expect(endOf(h, 'c1')?.state).toBe('succeeded')
     })
 
     it('finishes a `check` kind from the world, without running it again', async () => {
@@ -337,7 +350,7 @@ describe('the machine-command runner', () => {
       })
       await settle(h)
       expect(h.runs).toEqual([])
-      expect(h.store.get('c1')).toMatchObject({ state: 'succeeded', result: { found: 5 } })
+      expect(endOf(h, 'c1')).toMatchObject({ state: 'succeeded', result: { found: 5 } })
       const [report] = ofType(h.sent, 'machineCommandResult')
       expect(report).toMatchObject({ id: 'c1', state: 'succeeded' })
     })
@@ -346,7 +359,7 @@ describe('the machine-command runner', () => {
       const h = await killWhileRunning('unknown')
       await settle(h)
       expect(h.runs).toEqual([])
-      expect(h.store.get('c1')).toMatchObject({
+      expect(endOf(h, 'c1')).toMatchObject({
         state: 'unknown',
         reason: 'interrupted-by-restart',
       })
@@ -369,7 +382,7 @@ describe('the machine-command runner', () => {
     second.runner.start()
     await settle(second)
     expect(second.runs).toEqual(['c1'])
-    expect(second.store.get('c1')?.state).toBe('succeeded')
+    expect(endOf(second, 'c1')?.state).toBe('succeeded')
   })
 
   it('takes a new epoch from the server and drops the commands it had not ended', async () => {
@@ -390,6 +403,6 @@ describe('the machine-command runner', () => {
     expect(h.store.get('c11')).toBeUndefined()
     h.runner.onCommand(command(h, 11, 'c11', { n: 11 }, { after: 10 }))
     await settle(h)
-    expect(h.store.get('c11')?.state).toBe('succeeded')
+    expect(endOf(h, 'c11')?.state).toBe('succeeded')
   })
 })
