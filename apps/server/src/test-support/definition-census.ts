@@ -211,6 +211,7 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/issues.ts:worktreeOwnersOf', SIZES],
   ['apps/server/src/store/issues.ts:liveWorktreesOnMachines', SIZES],
   ['apps/server/src/store/issues.ts:issueClosureRowsOf', SIZES],
+  ['apps/server/src/store/parking-facts.ts:factsOfMany', SIZES],
   ['apps/server/src/store/grants.ts:upsertGrant', ['set', 'keep']],
   ['apps/server/src/store/grants.ts:deleteGrantsOfResource', ['retain', 'all']],
   ['apps/server/src/store/sessions.ts:personalRecordKeys', SIZES],
