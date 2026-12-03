@@ -203,8 +203,10 @@ const idle: AgentRuntimeState = {
  * VM: the mechanism's statements, the lease row's UPDATE in a change-log commit of its own, and
  * the session's "bound" mark in a second one. Sent once per session, when the daemon learns the
  * provider session, not with every observation like the checkpoint report it replaces (19).
+ * POD-7843: the mail re-check after a session change is a local refresh now, outside the
+ * counted operation: 29 -> 27.
  */
-const IDENTITY_STATEMENTS = 29
+const IDENTITY_STATEMENTS = 27
 
 /** The activity report of one session (POD-7679), measured on the polaris VM. */
 const ACTIVITY_STATEMENTS = 6
@@ -344,7 +346,8 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
       // POD-6920: derived change capture (no build before the write; one drain after it): 22 -> 15.
       // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 15 -> 14.
       // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 14 -> 13.
-      13,
+      // POD-7843: the mail re-check after a session change is a local refresh now, outside the counted operation: 13 -> 11.
+      11,
     )
     expectGrantReads(counts, 0)
   })
@@ -623,12 +626,13 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     // POD-7681: the exit drops the session's parking facts: one DELETE per trigger (the status
     // change and the exit), and the drop's settings notice reads the session's machine: 27 -> 30.
     // POD-7757: the exit event reads neither the checkpoint copy nor the terminal candidate: 30 -> 28.
-    const counts = await expectConstantStatements(exit, 28)
+    // POD-7843: the mail re-check after a session change is a local refresh now, outside the counted operation: 28 -> 26.
+    const counts = await expectConstantStatements(exit, 26)
     expectGrantReads(counts, 0)
   })
 
   it('agentExit pin is armed', async () => {
-    await expectArmed(exit, 28, (f) => {
+    await expectArmed(exit, 26, (f) => {
       const original = f.reg.gateway.routeDaemonFrame.bind(f.reg.gateway)
       const planted = vi
         .spyOn(f.reg.gateway, 'routeDaemonFrame')
@@ -671,7 +675,8 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       // vega VM: the machine's report record, the batch's ownership read and the compare-and-set of
       // saved-through, among others, +4 per BATCH (not per report), constant in the number of sessions: 28 -> 32.
       // POD-7757: the rebind no longer cancels a terminal candidate: 32 -> 31.
-      31,
+      // POD-7843: the mail re-check after a session change is a local refresh now, outside the counted operation: 31 -> 29.
+      29,
     )
     expectGrantReads(counts, 0)
   })
@@ -699,7 +704,8 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       // POD-7725: one report in a batch of its own on the machine report mechanism, measured on the
       // vega VM: the machine's report record, the batch's ownership read and the compare-and-set of
       // saved-through, among others, +4 per BATCH (not per report), constant in the number of sessions: 23 -> 27.
-      27,
+      // POD-7843: the mail re-check after a session change is a local refresh now, outside the counted operation: 27 -> 25.
+      25,
     )
     // The accepted state is part of the existing row upsert, never a second write.
     for (const tally of [counts.small, counts.large])
@@ -753,7 +759,8 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       // POD-6920: derived change capture (no build before the write; one drain after it): 50 -> 35.
       // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 35 -> 34.
       // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets (two commits): 34 -> 32.
-      32,
+      // POD-7843: the mail re-check after a session change is a local refresh now, outside the counted operation: 32 -> 30.
+      30,
     )
     expectGrantReads(counts, 0)
   })

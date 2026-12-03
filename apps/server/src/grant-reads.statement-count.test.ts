@@ -224,7 +224,8 @@ describe('grant reads per change, a running session on an issue: pinned at 5 and
 // Incoming scoped-write receipt reads plus private owner-only session/shared-task projection.
 // POD-6920: derived change capture (no build before the write; one drain after it): 25 -> 21.
 // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 21 -> 20.
-const RENAME = 20
+// POD-7843: the mail re-check after a saved change is a local refresh now, outside the counted operation: 20 -> 19.
+const RENAME = 19
 // POD-6791: measured on the integration base at 63. Sharing the issue and
 // body-header reads on both sides of the write removes two statements.
 // POD-6864: re-measured on integrate/6253-sync-log 964ad37114 at both sizes: 78 -> 79.
@@ -235,7 +236,8 @@ const RENAME = 20
 // POD-7552: an issue's visibility edge is no access move (POD-6288), so a write to a
 // shared issue records none: still 58.
 // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 58 -> 57.
-const ISSUE_UPDATE = 57
+// POD-7843: the mail re-check after a saved change is a local refresh now, outside the counted operation: 57 -> 55.
+const ISSUE_UPDATE = 55
 // POD-6920: derived change capture: 24 -> 17.
 // POD-7682: the frame is the daemon's sessionAgentState report, not an observation. Stored
 // as told and followed by the state reactions (the queued-message tallies, the pending

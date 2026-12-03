@@ -167,7 +167,8 @@ describe('a write to a parked session: constant statements', () => {
       // POD-6920: derived change capture (no build before the write; one drain after it): 34 -> 29.
       // POD-7682: the agent state is on the row; both record reads drop the runtime
       // checkpoint's turn state: 29 -> 27.
-      27,
+      // POD-7843: the mail re-check after a saved change is a local refresh now, outside the counted operation: 27 -> 25.
+      25,
     )
   })
 })

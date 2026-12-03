@@ -210,7 +210,8 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
     // POD-7671: a `sessionTitle` value report in a batch of its own on the machine report
     // mechanism (+4 per batch, as POD-7725 measured for sessionAgentState); the lock is a column
     // of the same row upsert: 13 -> 17.
-    await expectConstantStatements(title, 17)
+    // POD-7843: the mail re-check after a saved change is a local refresh now, outside the counted operation: 17 -> 15.
+    await expectConstantStatements(title, 15)
   })
 
   it('title pin is armed', async () => {
