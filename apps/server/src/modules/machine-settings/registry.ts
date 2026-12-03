@@ -37,7 +37,7 @@ interface DefinitionBase<T> {
   /** Names the feature, for example `hibernation`. */
   readonly key: string
   /** The whole value. A setting carries no secret: it names what is needed. */
-  readonly schema: z.ZodType<T>
+  readonly schema: z.ZodType<T, z.ZodTypeDef, unknown>
   /**
    * The current revision and value of the setting for `scopeId`, read in the caller's
    * transaction (`tx`), or `undefined` when the setting does not exist for that scope.

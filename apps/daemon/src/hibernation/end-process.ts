@@ -15,7 +15,9 @@ export async function endSessionProcess(
 ): Promise<boolean> {
   const handle = handleFor(ctx, sessionId)
   if (handle?.binding.family === 'terminal') {
-    return await handle.stop().then((result) => !result || 'ok' in result)
+    // `stop()` resolves once the terminal driver has ended the process (it throws otherwise).
+    await handle.stop()
+    return true
   }
   return await stopSessionProcess(ctx, { sessionId })
 }
