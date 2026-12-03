@@ -230,6 +230,42 @@ export class SessionKill {
   }
 
   /**
+   * THE MACHINE RETIRED A SHELL ITSELF (POD-7681; design 10): the daemon's hibernation ended the
+   * process and reported `retired`. The row is removed the way {@link killSession} removes it, in
+   * the report batch's transaction, and nothing is sent to the machine: its process is already
+   * gone and the daemon no longer holds it.
+   */
+  async retiredByMachine(writer: SessionWriter, sessionId: SessionId): Promise<void> {
+    const session = this.ports.sessions.get(sessionId)
+    if (!session) return
+    const deletedAt = new Date(this.ports.now()).toISOString()
+    // With a retirement time, the runtime removal sends no `kill` to the machine.
+    const removeRuntime = await this.prepareSessionRuntimeRemoval(sessionId, {
+      retiredAt: deletedAt,
+    })
+    await writer.commit({
+      write: async (scope) => {
+        await this.ports.failMessagesToRemovedSessions(scope, [sessionId])
+        await this.ports.store.sessions.softDeleteSessions(
+          scope,
+          [sessionId],
+          deletedAt,
+          'standalone',
+        )
+        await this.ports.store.sync.deleteQueuedMessagesForSession(sessionId)
+      },
+      apply: (_result, changes) => {
+        removeRuntime()
+        this.ports.repository.publishSessionProjection(changes)
+      },
+    })
+    afterCommit(async () => {
+      this.ports.broadcastSessions()
+      await this.emitSessionExited(sessionId, session.exitCode ?? -1, session.spawnedBy, session)
+    }, 'session-retired-by-machine')
+  }
+
+  /**
    * Real process death: bus fan-out (locks, messaging) AND a durable
    * `session.exited` row for the steward's session-parent wake (POD-904).
    * Hibernate does not land here. Best-effort log write — a store throw must

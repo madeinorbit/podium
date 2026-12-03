@@ -169,7 +169,6 @@ import { registerMachineUninstallEffect } from './modules/fleet/uninstall-effect
 import { registerMachineUpdateEffect } from './modules/fleet/update-effect'
 import { WriteFunnel } from './modules/funnel'
 import { ParkingFacts, type ParkingFactsSession } from './modules/hibernation/parking-facts'
-import { HIBERNATION_HOLDER, HibernationMetricsDemand } from './modules/hosts/metrics-demand'
 import { MachineProcessesTopic } from './modules/hosts/processes-topic'
 import { HOST_COMMANDS_TRPC, type HostState, memoryBreakdownRoots } from './modules/hosts/registry'
 import { HostsService, type MemoryBreakdown } from './modules/hosts/service'
@@ -333,7 +332,6 @@ import { JANITOR_STEWARD_EVENT_LIMIT, StewardService, stewardNoticeSender } from
 import { SessionStore } from './store'
 import type { EffectRow, EffectsRepository } from './store/effects'
 import { afterCommit, applyAfterCommit, spanOpen } from './store/executor/executor'
-import { currentReadScope, readScopeSlot } from './store/executor/read-scope'
 import { readKindTokens } from './sync/kind-tokens'
 import type { SyncDeltaPorts } from './sync/route-support'
 import { autoContinueSender, systemIssueNotice } from './system-notices'
@@ -1224,9 +1222,6 @@ export class SessionRegistry {
       },
       roleOf: async (userId) => await this.store.users.roleOf(userId),
     })
-    // Hosts is composed below the transfer service. The callback is rebound once
-    // it exists; transfer actions cannot run until this constructor completes.
-    let resumeHostPressureAfterTransferFence = async (): Promise<void> => {}
     // Machine rows come from explicit setup or pairing. A server without its
     // own install has no host row to provision.
     // The fleet's log-level valve (POD-3156), built after the machine registry
@@ -1920,7 +1915,6 @@ export class SessionRegistry {
       releaseFence: async () => {
         await sourceFence.releaseFence()
         await machines.resumeAfterTransferFence()
-        await resumeHostPressureAfterTransferFence()
       },
       demoteSource: ({ transferId, publicUrl }) => {
         prepareSourceDaemonCutover({ transferId, serverUrl: publicUrl })
@@ -2367,63 +2361,6 @@ export class SessionRegistry {
       )
     })
 
-    // The closed-issue memo behind the `sessions()` projection below, held for
-    // the lifetime of a READ SCOPE [POD-3261]. It used to be invalidated by
-    // `queueMicrotask`, which is sound only while nothing in the pass yields —
-    // the first `await` anywhere drops it and the full scans come back. The
-    // slot is a read-through memo with no invalidation of its own: whether an
-    // issue is CLOSED cannot change inside one scope. It holds an answer only
-    // for the issues the sample asked about, read by id (POD-6155): never the
-    // whole table.
-    const closedIssueIdsSlot = readScopeSlot<Map<string, boolean>>(() => new Map())
-    const closedIssueIdsInScope = async (ids: Iterable<string>): Promise<ReadonlySet<string>> => {
-      const known = currentReadScope().slot(closedIssueIdsSlot)
-      const missing = [...new Set(ids)].filter((id) => !known.has(id))
-      if (missing.length > 0) {
-        const closed = await this.store.issues.closedIssueIdsAmong(missing)
-        for (const id of missing) known.set(id, closed.has(id))
-      }
-      return new Set([...known].flatMap(([id, closed]) => (closed ? [id] : [])))
-    }
-    // The folder owners behind the same projection, memoized the same way: one
-    // indexed read per sample for the folders not yet asked (POD-6155), however
-    // many times the sample rebuilds its session list. Which issue owns a
-    // folder does not change inside one host sample's scope.
-    const folderOwnersSlot = readScopeSlot<Map<string, IssueId | null>>(() => new Map())
-    const folderOwnersInScope = async (
-      cwds: Iterable<string>,
-    ): Promise<Map<string, IssueId | null>> => {
-      const known = currentReadScope().slot(folderOwnersSlot)
-      const missing = [...new Set(cwds)].filter((cwd) => !known.has(cwd))
-      if (missing.length > 0) {
-        for (const [cwd, owner] of await issueAccess.issuesForCwds(missing)) known.set(cwd, owner)
-      }
-      return known
-    }
-    // The two automation reads behind `hasScheduledWakeup`, once per READ SCOPE
-    // [POD-6149]. The backstop asks once per quiet live session, and the answer
-    // reads the same two tables each time; one host sample (its own read scope)
-    // now reads them once. Nothing in a sample writes automations.
-    const scheduledWakeupsSlot = readScopeSlot<{
-      held:
-        | Promise<{
-            lastSpawned: Awaited<ReturnType<SessionStore['automations']['lastSpawnedSessions']>>
-            automations: Awaited<ReturnType<SessionStore['automations']['list']>>
-          }>
-        | undefined
-    }>(() => ({ held: undefined }))
-    const scheduledWakeupsInScope = () => {
-      const slot = currentReadScope().slot(scheduledWakeupsSlot)
-      slot.held ??= (async () => ({
-        lastSpawned: await this.store.automations.lastSpawnedSessions(),
-        automations: await this.store.automations.list(),
-      }))()
-      // A failed read must not be remembered for the rest of the scope.
-      slot.held.catch(() => {
-        slot.held = undefined
-      })
-      return slot.held
-    }
     // THE PARKING FACTS THE DAEMONS' HIBERNATION READS (POD-7681; ADR 15 D1): each running
     // session's `hibernation-session` setting, worked out again where a fact can change and sent
     // only when it changed. The policy itself is the machine setting `hibernation`.
@@ -2492,172 +2429,18 @@ export class SessionRegistry {
         log.warn('could not send the changed hibernation policy', { err })
       })
     })
+    // HOST HEALTH (POD-7681): the samples people watch, and the daemon requests. Which idle
+    // sessions to park is each daemon's own decision; its sample carries `idleCapUnmet`.
     const hosts = new HostsService(
       {
-        getSettings: async () => await this.store.settings.getSettings(),
-        transferFenceActive: () => this.store.transferFenceActive,
         clients: () => clientRegistry.values(),
         publishMetrics: (machineId, sample) => topics.publish('machine.metrics', machineId, sample),
         machineName: async (id) => await machines.machineName(id),
-        sessions: async () => {
-          // ONE statement per projection, not one per session (POD-568): the
-          // sweep asks for this on every host sample, and the whole point of the
-          // narrow query is that a five-second path never materializes issue rows.
-          //
-          // ONE statement per SCOPE, not one per projection [POD-1931]. A single
-          // `sample()` asks for this projection four to six times PER MACHINE —
-          // idle-live counting, shell-idle, backstop, the unobserved report, and
-          // once more per hibernate attempt — and each ask was scanning the whole
-          // `issues` table. Measured live: 280 full scans / 4 minutes, 2.6s of
-          // blocked event loop.
-          //
-          // LIVE ONLY (POD-4657): the map holds every retained row — hibernated
-          // and exited included — and every sweep consumer filters
-          // `status === 'live'` first. Building a view (driver-family manifest
-          // scan plus four viewer-state lookups) for a dormant row is pure
-          // waste, paid five times per 5 s host sample; measured locally at
-          // ~30 ms of the tick on a 4.8k-row database (41.6 ms to 11.0 ms
-          // per sample). The list stays live-read per call, which is what
-          // the re-read after a hibernate attempt depends on.
-          const samples = [...liveSessions.values()].filter((session) => session.status === 'live')
-          // Every shell resolves its owning issue through the one resolver
-          // (POD-4526, mapping-first), so the reaper binds a dock shell to
-          // its worktree's top-level issue even when its bound issue differs —
-          // the same answer the tab-release and stop triggers read. Bound
-          // shells pay for a lookup too now: skipping them (bound-first) is
-          // what let one shell read as owner-open here and owner-closed
-          // there. Non-shells never enter the map and keep their bound issue.
-          // One mapping read per call, live shells only (POD-4627): the map
-          // above holds no dormant session, and every reaper pass filters
-          // `status === 'live'` before it reads an owner, so a dormant
-          // shell's owner was never an input to a decision; skipping it
-          // changes no verdict.
-          const ownerIssueIds = await resolveSampledShellOwners(
-            {
-              worktreesForSessions: (ids) => this.store.dockShells.worktreesForSessions(ids),
-              issuesForCwds: (cwds) => folderOwnersInScope(cwds),
-            },
-            samples,
-          )
-          // Only the CLOSED answers are memoized for the host sample's explicit
-          // read scope, including across awaits. The session list itself stays
-          // live on every call, which is what the re-read after a hibernate
-          // attempt depends on.
-          const closed = await closedIssueIdsInScope(
-            samples.flatMap((session) => {
-              const owner =
-                session.agentKind === 'shell'
-                  ? ownerIssueIds.get(session.sessionId)
-                  : session.issueId
-              return owner != null ? [owner] : []
-            }),
-          )
-          return samples.map((session) => {
-            // The bound driver's FAMILY, so the park gate can tell a terminal
-            // it may read quiet off from a contract it must not (this issue).
-            // Same lookup as the client wire (session.ts toMeta): bound wins
-            // over selected, absent means unknown and the gate keeps PTY rules.
-            const driverFamily = driverFamilyForId(
-              session.driverId ?? session.selectedDriverId ?? '',
-            )
-            // The owning issue is the one resolver's answer above (POD-4526):
-            // live shells read the map (mapping-first, bound fallback inside),
-            // non-shells keep their bound issue. A dormant shell carries no
-            // `issueClosed`; every reaper pass drops it on `status` first.
-            const ownerIssueId =
-              session.agentKind === 'shell' ? ownerIssueIds.get(session.sessionId) : session.issueId
-            return {
-              sessionId: session.sessionId,
-              machineId: session.machineId,
-              status: session.status,
-              agentKind: session.agentKind,
-              // THE SHELL POLICY'S INPUTS (POD-4435): held/watched read from
-              // the same viewer state the priority fan-out reads, so the
-              // reaper and the tab-release trigger cannot disagree.
-              hasInput: session.terminal.lastInputAtMs > 0,
-              heldByTab: sessionsSvc.state.isHeld(session.sessionId),
-              watched: sessionsSvc.state.isWatched(session.sessionId),
-              // POD-4524: the attach-TUI row's production producer. A bound
-              // server-family session renders its native surface through a
-              // daemon-side client terminal, so it goes through the table as
-              // 'attach-tui'; login still wins, and everything else stays a
-              // shell. `driverFamily` is unknown until the daemon binds, and
-              // unknown reads as shell — a session with no client terminal has
-              // nothing the warm-park row could close.
-              purpose:
-                session.loginHarness !== undefined
-                  ? 'login'
-                  : driverFamily === 'server'
-                    ? 'attach-tui'
-                    : 'shell',
-              lastHeldAtMs: sessionsSvc.state.lastHeldAtMs(session.sessionId),
-              // POD-4524: when native view last went away; the reaper measures
-              // unwatchedMs from here. Absent disables the warm-park row.
-              lastUnwatchedAtMs: sessionsSvc.state.lastUnwatchedAtMs(session.sessionId),
-              resume: session.resume,
-              agentState: session.agentState,
-              lastActiveAt: session.lastActiveAt,
-              lastResumedAtMs: session.terminal.lastResumedAtMs,
-              lastInputAtMs: session.terminal.lastInputAtMs,
-              lastOutputAtMs: session.terminal.lastOutputAtMs,
-              ...(driverFamily ? { driverFamily } : {}),
-              // Bound issue only — except dock shells, whose owner the server
-              // mapping answers exactly (see above). A session whose cwd merely
-              // sits INSIDE some issue's worktree still resolves through
-              // `issueForCwd`, which is a per-session durable read; it would
-              // land in the no-issue tier, which is already above open work
-              // and below closed work.
-              ...(ownerIssueId != null ? { issueClosed: closed.has(ownerIssueId) } : {}),
-            }
-          })
-        },
-        hibernateSession: async (input) => await sessionsSvc.hibernateSession(input),
-        parkShellSession: (input) => sessionsSvc.parkShellSession(input),
-        // The host's pressure reaper: the server's own act (`sessions.lifecycle`).
-        killShellSession: (input) => sessionsSvc.killSession(sessionsSvc.serverWriter, input),
-        hasScheduledWakeup: async (sessionId, now) => {
-          const { lastSpawned, automations: scheduledAutomations } = await scheduledWakeupsInScope()
-          return scheduledAutomations.some((automation) => {
-            if (!automation.enabled || automation.nextRunAt === null) return false
-            const target = automation.targetSessionId ?? lastSpawned.get(automation.id)
-            return target === sessionId && Date.parse(automation.nextRunAt) > now
-          })
-        },
-        terminalProofs: async (sessionIds) =>
-          new Map(
-            [...(await sessionsSvc.terminalProofStatuses(sessionIds))].map(([id, status]) => [
-              id,
-              { ok: status.reason === 'ok', missing: status.missing },
-            ]),
-          ),
         daemonRequest: requestBroker,
-        toMachine: (machineId, msg) => machines.toMachine(machineId, msg),
       },
       this.bus,
     )
-    resumeHostPressureAfterTransferFence = () => hosts.resumeAfterTransferFence()
     topicLate.hosts = hosts
-    // THE PRESSURE SWEEP IS A VIEWER: it holds machine.metrics:<id> for every
-    // connected machine while hibernation is on, so a topics.v1 daemon keeps
-    // sampling for it and stops when nobody, sweep included, is watching.
-    const metricsDemand = new HibernationMetricsDemand({
-      hold: (machineId) => topics.hold(HIBERNATION_HOLDER, 'machine.metrics', machineId),
-      release: (machineId) => topics.release(HIBERNATION_HOLDER, 'machine.metrics', machineId),
-      enabled: async () => (await this.store.settings.getSettings()).hibernation.enabled,
-      onlineMachineIds: () => machines.onlineMachineIds(),
-    })
-    this.bus.on('machine.connected', ({ machineId }) => {
-      void metricsDemand.connected(machineId).catch((err: unknown) => {
-        log.warn('could not decide host-metrics demand for a machine', { machineId, err })
-      })
-    })
-    this.bus.on('machine.disconnected', ({ machineId }) => metricsDemand.disconnected(machineId))
-    this.bus.on('settings.changed', ({ previous, next }) => {
-      if (previous.hibernation.enabled === next.hibernation.enabled) return
-      void metricsDemand.reevaluate().catch((err: unknown) => {
-        log.warn('could not re-decide host-metrics demand', { err })
-      })
-    })
     const headless = sessionsSvc.headless
     this.bus.on('session.openUrl', (request) => sessionsSvc.onOpenUrl(request))
     // Session-bound lock auto-release: a finished/exited session

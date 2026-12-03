@@ -69,10 +69,6 @@ export const HOST_EDGE_FRAMES = [
   'hostMetrics',
   'memoryBreakdownRequest',
   'memoryBreakdownResult',
-  // Host pressure giving back client terminals before any session is parked
-  // (POD-2059, spec §5) — a machine-wide command on the same host channel as
-  // the metrics sample that triggers it, carrying no session identity at all.
-  'reclaimAttachments',
   'reclaimDiskEstimateRequest',
   'reclaimDiskEstimateResult',
   // PTY / agent-frame streams.

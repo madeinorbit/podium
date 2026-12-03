@@ -1399,6 +1399,10 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     // rule is that the durable host, not the row, decides what is running.
     reviveParkedButAlive: (session, machineId, reason) =>
       machineReconciler.reviveParkedButAlive(session, machineId, reason),
+    // THE MACHINE'S OWN PARK AND RETIRE (POD-7681): applied from its `sessionEnded` report.
+    retiredByMachine: (sessionId) =>
+      bag.sessionKill.retiredByMachine(bag.deps.writers.daemon, sessionId),
+    rearmUnread: (sessionId) => bag.state.rearmUnreadForAll(bag.deps.writers.daemon, sessionId),
     onSessionsHeld: (principal, msg) => machineReconciler.onSessionsHeld(principal, msg),
     runtimeEvents: bag.runtimeGateway,
     queueDrainAbandoned: {

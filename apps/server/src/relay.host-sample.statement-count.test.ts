@@ -171,6 +171,8 @@ const pin = (
 // against the integration branch's base): sessions are private to their owner
 // (design §2.3, POD-6283), so the two retirements' access checks no longer read
 // the sessions' grants (#92da1c94): 41 -> 39.
+// POD-7681: the server no longer parks or retires on a sample; the daemon decides and reports.
+// A sample only keeps and shows the numbers, so the backstop pin went with the sweep.
 describe('host sample: pinned statement counts at 5 and 200 live shells', () => {
   it('a sample with nothing to retire', async () => {
     await expectConstantStatements(
@@ -215,21 +217,6 @@ describe('host sample: pinned statement counts at 5 and 200 live shells', () => 
         },
       },
       6,
-    )
-  })
-
-  it('a sample at the backstop reads scheduled wakeups once, not once per quiet session', async () => {
-    await expectConstantStatements(
-      pin('host sample (backstop)', true, async (f) => {
-        // The oldest quiet shell is retired, the rest are left for later samples.
-        await expect
-          .poll(async () =>
-            (await f.store.sessions.loadSessions()).some((s) => s.id === f.ids.at(-1)),
-          )
-          .toBe(false)
-      }),
-      // POD-6920: derived change capture (no build before the write; one drain after it): 39 -> 46.
-      46,
     )
   })
 })

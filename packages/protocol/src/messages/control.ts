@@ -45,7 +45,6 @@ import {
   AgentQuotaRequestMessage,
   MemoryBreakdownRequestMessage,
   QuotaHistoryRequestMessage,
-  ReclaimAttachmentsMessage,
   ReclaimDiskEstimateRequestMessage,
   UsageRequestMessage,
 } from './host'
@@ -114,7 +113,6 @@ import {
   ShippingRepairApplyRequestMessage,
 } from './shipping'
 import {
-  CloseClientTerminalMessage,
   InputMessage,
   KillMessage,
   ReattachMessage,
@@ -189,7 +187,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   ResizeMessage,
   RedrawMessage,
   MemoryBreakdownRequestMessage,
-  ReclaimAttachmentsMessage,
   ReclaimDiskEstimateRequestMessage,
   TranscriptReadRequestMessage,
   FileReadRequestMessage,
@@ -233,10 +230,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   RuntimeConfigureRequestMessage,
   SetDaemonLogLevelMessage,
   RuntimeDurableSendRequestMessage,
-  /** Server-ordered attach-TUI warm-park close (POD-4524). Appended at the END
-   *  so the golden corpus's arm-by-index sampling keeps every existing arm's
-   *  index — see the RuntimeConfigureRequestMessage note above. */
-  CloseClientTerminalMessage,
   /** Server-side LLM over a catalog Codex login (POD-4750). Appended at the
    *  END for the same index-stability reason — an older daemon that does not
    *  know this frame is answered by the frame-guard's payload-rejection arm. */

@@ -7,7 +7,7 @@ import {
   type SessionId,
 } from '@podium/model'
 import type { DaemonPtyOutputBatch, LiveServerMessage, MachinePrincipal } from '@podium/protocol'
-import type { ControlMessage, MachineReportBody } from '@podium/protocol/daemon'
+import type { ControlMessage, MachineReportBody, SessionEnd } from '@podium/protocol/daemon'
 import type { AutoContinueController } from '../../auto-continue'
 import type { BrowserOpenGateway } from '../../gateway/browser-open'
 import type { SessionsDaemonFrame } from '../../gateway/daemon-frame-routing'
@@ -100,6 +100,13 @@ export interface SessionDaemonLifecyclePorts {
   ): Promise<TerminalCandidateFacts | null>
   broadcastToClients(message: LiveServerMessage): void
   clearOffer(sessionId: SessionId): Promise<void>
+  /**
+   * The machine retired a session itself (POD-7681): remove its row the way a kill does, sending
+   * nothing to the machine (`SessionKill.retiredByMachine`).
+   */
+  retiredByMachine?(sessionId: SessionId): Promise<void>
+  /** Re-arm the unread mark of every member for a session (a parked shell, as the shell park). */
+  rearmUnread?(sessionId: SessionId): Promise<void>
   /** A parked row whose durable host turned out to be alive [POD-1953]. */
   reviveParkedButAlive(session: Session, machineId: MachineId, reason: string): Promise<void>
   /** The sessions the machine's daemon holds, the answer to the request after a connect
@@ -549,7 +556,60 @@ export class SessionDaemonLifecycle {
         return await this.writeSpawnFailed(sessionId, report.end.message)
       case 'recovery-failed':
         return await this.writeRecoveryFailed(sessionId, report.end.reason)
+      case 'parked':
+        return await this.writeParked(sessionId, report.end)
+      case 'retired':
+        return await this.writeRetired(sessionId, report.end)
     }
+  }
+
+  /**
+   * THE MACHINE PARKED A SESSION ITSELF (POD-7681; design 10). If the row is starting or live on
+   * that machine it becomes `hibernated`, as the server's own park wrote it (a shell also gets the
+   * shell park's stop stamp and unread re-arm); its parking facts go with its running status.
+   * After the commit: the auto-continue hand-off, the broadcast, and the queued wake rebuilt from
+   * the durable queue, since the process is gone.
+   */
+  private async writeParked(
+    sessionId: SessionId,
+    end: Extract<SessionEnd, { kind: 'parked' }>,
+  ): Promise<ReportAfterCommit | undefined> {
+    const s = this.sessions.get(sessionId)
+    if (!s || (s.status !== 'live' && s.status !== 'starting')) return undefined
+    if (s.agentKind === 'shell') await this.ports.rearmUnread?.(sessionId)
+    await this.write(s, (draft) => {
+      draft.status = 'hibernated'
+      if (s.agentKind === 'shell') {
+        draft.stoppedAt = new Date(this.now()).toISOString()
+        draft.stopReason = 'parent'
+      }
+    })
+    log.info('the machine parked a session', {
+      sessionId,
+      because: end.because,
+      ...(end.detail ? { detail: end.detail } : {}),
+    })
+    return async () => {
+      this.autoContinue.onSessionGone(sessionId)
+      this.broadcastSessions()
+      await this.inbox.reconcileQueuedWake(sessionId)
+    }
+  }
+
+  /** THE MACHINE RETIRED A SHELL ITSELF (POD-7681; design 10): its row is removed. */
+  private async writeRetired(
+    sessionId: SessionId,
+    end: Extract<SessionEnd, { kind: 'retired' }>,
+  ): Promise<ReportAfterCommit | undefined> {
+    const s = this.sessions.get(sessionId)
+    if (!s || !this.ports.retiredByMachine) return undefined
+    await this.ports.retiredByMachine(sessionId)
+    log.info('the machine retired a session', {
+      sessionId,
+      because: end.because,
+      ...(end.detail ? { detail: end.detail } : {}),
+    })
+    return undefined
   }
 
   /**

@@ -184,11 +184,12 @@ const SESSION_REPRESENTATIONS: readonly RetainedRepresentation[] = [
     schema: HandoffManifest,
   },
   {
-    symbol: 'HostSessionView',
+    symbol: 'DeciderSession',
     entity: 'session',
-    site: 'apps/server/src/modules/hosts/service.ts',
+    site: 'apps/daemon/src/hibernation/decider.ts',
     role: 'R5',
-    purpose: 'The fields the auto-hibernate candidate scan reads.',
+    purpose:
+      'The fields the daemon hibernation decider reads (POD-7681; the server sweep before it).',
     distinctSemantics:
       'The scan is a hot loop over every session, so it reads the epoch-ms twins of three ISO ' +
       'fields (inventory D-6) rather than parsing timestamps per candidate. Those are the same ' +

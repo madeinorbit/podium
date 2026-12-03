@@ -692,25 +692,12 @@ export const SessionPriorityMessage = z.object({
 /**
  * THE ATTACH-TUI WARM WINDOW (POD-4524) — the ONE literal both sides read.
  *
- * The server's shell lifetime table owns the decision (attach-TUI row:
- * unwatched past this TTL → park, ordered as `closeClientTerminal`), and the
- * daemon reports this same value as the attach endpoint's informational
- * `warmTtlMs`. One literal, imported by both — there is no second number to
- * keep in sync, so the two can never silently disagree.
+ * The daemon's hibernation decider owns the decision since POD-7681 (the shell
+ * lifetime table's attach-TUI row: unwatched past this TTL → close the client
+ * terminal), and the daemon reports this same value as the attach endpoint's
+ * informational `warmTtlMs`.
  */
 export const ATTACH_TUI_WARM_TTL_MS = 30 * 60_000
-/**
- * Server→daemon: the shell lifetime table's attach-TUI row fired (POD-4524) —
- * this session's client terminal has been unwatched past its warm TTL, so
- * close it. Drops the Terminal and reclaims the client master; the agent
- * engine is untouched (that is the daemon's close, not the server's park —
- * see the table's trigger notes). Idempotent: a session with no client
- * terminal answers with nothing to do.
- */
-export const CloseClientTerminalMessage = z.object({
-  type: z.literal('closeClientTerminal'),
-  sessionId: SessionIdField,
-})
 export const RedrawMessage = z.object({
   type: z.literal('redraw'),
   sessionId: SessionIdField,

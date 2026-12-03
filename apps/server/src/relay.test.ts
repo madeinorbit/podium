@@ -4174,15 +4174,11 @@ describe('hibernation', () => {
   }
 
   /**
-   * The pressure write this defers used to be a quiet-timer PARK of an idle
-   * shell (idleShellMinutes). Since the shell lifetime policy (POD-4435,
-   * c1faa34cb/51183d9fa) quiet time alone never parks a shell: an untouched
-   * shell no tab ever held is durable by default, and quiet counts only past
-   * the multi-day backstop, which kills. So the shell here is quiet past its
-   * backstop, and the property is unchanged: nothing moves while the fence is
-   * up, and the deferred sample acts once it ends.
+   * The fence defers the daemon's inventory write. Idle pressure is no longer the
+   * server's write to defer (POD-7681): the daemon parks by itself and reports it,
+   * so a host sample during the fence only updates what people see.
    */
-  it('defers daemon inventory and idle-pressure writes across the transfer fence', async () => {
+  it('defers daemon inventory writes across the transfer fence', async () => {
     // Store shutdown drains workspace wake-ups on setImmediate; keep host turns real.
     vi.useFakeTimers({
       toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
@@ -4193,25 +4189,6 @@ describe('hibernation', () => {
     try {
       const daemon: ControlMessage[] = []
       await attachHostDaemon(reg, (message) => daemon.push(message))
-      await store.settings.setSettings({
-        ...(await store.settings.getSettings()),
-        hibernation: {
-          enabled: true,
-          memoryPct: 80,
-          loadPerCore: null,
-          maxIdleSessions: null,
-          idleMinutes: 30,
-          idleShellMinutes: 1,
-          backstopMinutes: 60,
-        },
-      })
-      const { sessionId } = await reg.modules.sessions.createSession({
-        agentKind: 'shell',
-        cwd: '/w',
-      })
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
-      await vi.advanceTimersByTimeAsync(61 * 60_000)
-      const killSession = vi.spyOn(reg.modules.sessions, 'killSession')
 
       await store.beginTransferFence()
       await expect(
@@ -4243,29 +4220,14 @@ describe('hibernation', () => {
       expect(
         (await store.machines.getMachine(reg.sessionStore.hostMachine!.id))?.inventory,
       ).toBeUndefined()
-      expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('live')
-      expect(killSession).not.toHaveBeenCalled()
 
       await store.endTransferFence()
       await reg.modules.machines.resumeAfterTransferFence()
-      await reg.modules.hosts.resumeAfterTransferFence()
       expect(
         (await store.machines.getMachine(reg.sessionStore.hostMachine!.id))?.inventory,
       ).toMatchObject({
         podiumVersion: 'fenced-report',
       })
-      // The deferred sample now runs the shell lifetime policy, and the quiet
-      // shell is past its backstop: row 3 kills it, which tombstones the row.
-      expect(
-        (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
-          (session) => session.sessionId === sessionId,
-        ),
-      ).toBeUndefined()
-      expect(killSession).toHaveBeenCalledOnce()
-      expect(killSession).toHaveBeenCalledWith(
-        expect.objectContaining({ origin: 'sessions.lifecycle', commit: expect.any(Function) }),
-        { sessionId },
-      )
     } finally {
       await reg.dispose()
       await store.close()
@@ -5766,58 +5728,13 @@ describe('hibernation', () => {
     expect(daemon).toHaveLength(daemonFrames)
   })
 
-  it('does not auto-hibernate a legacy unfenced idle session', async () => {
-    const store = await openTestStore(':memory:', TEST_MACHINE)
-    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    const daemon: ControlMessage[] = []
-    await attachHostDaemon(reg, (m) => daemon.push(m))
-    const settings = await store.settings.getSettings()
-    await store.settings.setSettings({
-      ...settings,
-      hibernation: {
-        enabled: true,
-        memoryPct: 80,
-        loadPerCore: null,
-        maxIdleSessions: null,
-        idleMinutes: 1,
-        idleShellMinutes: null,
-        backstopMinutes: null,
-      },
-    })
-    const sessionId = await liveSession(reg, daemon)
-    // Mark the agent idle, with activity old enough to pass the idle cutoff.
-    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
-      sessionId,
-      state: {
-        phase: 'idle',
-        since: '2026-06-12T00:00:00.000Z',
-        nativeSubagentCount: 0,
-        idle: { kind: 'done' },
-      },
-    })
-    const session = (await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]
-    expect(session?.agentState?.phase).toBe('idle')
-    // agentState bumps lastActiveAt to now — rewind it via the store round-trip.
-    // (The idle cutoff compares lastActiveAt; simulate an hour of silence.)
-    // biome-ignore lint/suspicious/noExplicitAny: test reaches into the private map on purpose
-    const internal = (reg as any).modules.sessions.sessions.get(sessionId)
-    internal.lastActiveAt = new Date(Date.now() - 3_600_000).toISOString()
-
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'hostMetrics',
-      hostname: 'box',
-      sampledAt: new Date().toISOString(),
-      memory: {
-        totalBytes: 100,
-        availableBytes: 10, // 90% used
-        swapTotalBytes: 0,
-        swapFreeBytes: 0,
-      },
-    })
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('live')
-  })
-
-  it('does not re-hibernate a session that was just resurrected (resume resets the idle timer)', async () => {
+  /**
+   * THE SERVER NO LONGER PARKS ON A SAMPLE (POD-7681). Which idle sessions to park is each
+   * daemon's own decision (`apps/daemon/src/hibernation`); the server only applies what the
+   * daemon reports. A sample under memory pressure, with an idle agent quiet past every cutoff,
+   * moves nothing and sends nothing to the machine.
+   */
+  it('parks nothing and sends nothing to the machine on a host sample under pressure', async () => {
     const store = await openTestStore(':memory:', TEST_MACHINE)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
@@ -5828,7 +5745,7 @@ describe('hibernation', () => {
         enabled: true,
         memoryPct: 80,
         loadPerCore: null,
-        maxIdleSessions: null,
+        maxIdleSessions: 0,
         idleMinutes: 1,
         idleShellMinutes: null,
         backstopMinutes: null,
@@ -5847,9 +5764,7 @@ describe('hibernation', () => {
     // biome-ignore lint/suspicious/noExplicitAny: reach into the private map on purpose
     const internal = (reg as any).modules.sessions.sessions.get(sessionId)
     internal.lastActiveAt = new Date(Date.now() - 3_600_000).toISOString()
-    await reg.modules.sessions.hibernateSession({ sessionId })
-    await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId)) // respawn binds → live
+    const before = daemon.length
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'hostMetrics',
       hostname: 'box',
@@ -5857,50 +5772,8 @@ describe('hibernation', () => {
       memory: { totalBytes: 100, availableBytes: 10, swapTotalBytes: 0, swapFreeBytes: 0 },
     })
     expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('live')
-  })
-
-  it('keeps a session awake when the user typed recently, even with no agent activity', async () => {
-    const store = await openTestStore(':memory:', TEST_MACHINE)
-    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    const daemon: ControlMessage[] = []
-    await attachHostDaemon(reg, (m) => daemon.push(m))
-    await store.settings.setSettings({
-      ...(await store.settings.getSettings()),
-      hibernation: {
-        enabled: true,
-        memoryPct: 80,
-        loadPerCore: null,
-        maxIdleSessions: null,
-        idleMinutes: 1,
-        idleShellMinutes: null,
-        backstopMinutes: null,
-      },
-    })
-    const sessionId = await liveSession(reg, daemon)
-    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
-      sessionId,
-      state: {
-        phase: 'idle',
-        since: '2026-06-12T00:00:00.000Z',
-        nativeSubagentCount: 0,
-        idle: { kind: 'done' },
-      },
-    })
-    // biome-ignore lint/suspicious/noExplicitAny: reach into the private map on purpose
-    const internal = (reg as any).modules.sessions.sessions.get(sessionId)
-    internal.lastActiveAt = new Date(Date.now() - 3_600_000).toISOString()
-    // Controller types just now — recent input must veto hibernation.
-    const c = sink()
-    const idC = attachTestClient(reg.clientGateway, c.send)
-    await reg.clientGateway.routeClientFrame(idC, { type: 'attach', sessionId })
-    await reg.clientGateway.routeClientFrame(idC, { type: 'input', sessionId, data: 'eA==' })
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'hostMetrics',
-      hostname: 'box',
-      sampledAt: new Date().toISOString(),
-      memory: { totalBytes: 100, availableBytes: 10, swapTotalBytes: 0, swapFreeBytes: 0 },
-    })
-    expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('live')
+    expect(daemon.slice(before).map((m) => m.type)).not.toContain('stop')
+    expect(daemon.slice(before).map((m) => m.type)).not.toContain('kill')
   })
 })
 

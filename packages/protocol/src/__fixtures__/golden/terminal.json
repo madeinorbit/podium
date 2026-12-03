@@ -373,30 +373,6 @@
       "encoded": "{\"type\":\"bind\",\"sessionId\":\"sessionId\",\"cmd\":\"cmd\",\"cwd\":\"cwd\",\"agentKind\":\"claude-code\",\"geometry\":{\"cols\":1,\"rows\":1},\"pictures\":true,\"driverId\":\"driverId\",\"requestedDriverId\":\"requestedDriverId\",\"configureFields\":[\"configureFields[0]\"],\"attachKinds\":[\"engine\"],\"observerGeneration\":1}"
     },
     {
-      "schema": "CloseClientTerminalMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "closeClientTerminal",
-        "sessionId": "sessionId"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"closeClientTerminal\",\"sessionId\":\"sessionId\"}"
-    },
-    {
-      "schema": "CloseClientTerminalMessage",
-      "variant": "full",
-      "wire": {
-        "type": "closeClientTerminal",
-        "sessionId": "sessionId"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"closeClientTerminal\",\"sessionId\":\"sessionId\"}"
-    },
-    {
       "schema": "ControllerChangedMessage",
       "variant": "minimal",
       "wire": {

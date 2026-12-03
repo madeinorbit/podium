@@ -136,9 +136,9 @@ const log = createLogger('daemon:opencode-attach')
 
 /** §5's default idle window, as the server's table reads it (POD-4524).
  *
- *  The server owns the decision — the shell lifetime table's attach-TUI row
- *  (unwatched past TTL → park), evaluated on the server's reaper tick and
- *  ordered per session as `closeClientTerminal`. This daemon runs no clock.
+ *  The hibernation decider owns the decision (POD-7681) — the shell lifetime
+ *  table's attach-TUI row (unwatched past TTL → close), evaluated on its own
+ *  pass, which calls `close`. This module runs no clock of its own.
  *
  *  An ALIAS, not a second literal: the window's one source is
  *  `ATTACH_TUI_WARM_TTL_MS` in `@podium/protocol`, read by the server's row
@@ -287,10 +287,10 @@ export interface OpencodeClientTerminals {
    * A PARKED CLIENT HAS NO WRITER. `input` and the daemon's resize handler both
    * answer from the session's Terminal, which the park drops, so the lease obligation
    * is met by there being nothing to type into rather than by ending the
-   * process. A parked client waits out its warm window under the SERVER's
-   * clock (POD-4524): the server orders `closeClientTerminal` when the table's
-   * row fires, and the pressure sweep reclaims it sooner under host pressure —
-   * so a parked client is still reaped rather than resident.
+   * process. A parked client waits out its warm window under the hibernation
+   * decider's clock (POD-4524, POD-7681): it calls `close` when the table's row
+   * fires, and reclaims it sooner under host pressure — so a parked client is
+   * still reaped rather than resident.
    */
   release(sessionId: SessionId): Promise<void>
   /**
@@ -791,9 +791,9 @@ export function createOpencodeClientTerminals(
     // a picture; only an old server needs ring replay (see the start path).
     policy.replayRequired = true
     // Nobody is watching a parked client by definition. Its warm window is the
-    // server's to measure (POD-4524) — this daemon arms nothing here; the
-    // server orders `closeClientTerminal` when the table's row fires, and the
-    // pressure sweep reclaims it sooner under host pressure.
+    // hibernation decider's to measure (POD-4524, POD-7681) — nothing is armed
+    // here; the decider calls `close` when the table's row fires, and reclaims
+    // it sooner under host pressure.
   }
 
   return {

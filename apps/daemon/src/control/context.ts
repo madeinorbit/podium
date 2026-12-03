@@ -103,10 +103,10 @@ export interface DaemonContext {
    * hosts any.
    *
    * ON THE CONTEXT rather than reachable only through the opencode host, because
-   * two control frames drive it and neither is about opencode: `sessionPriority`
-   * is the viewer signal its idle clock runs on, and `reclaimAttachments` is the
-   * server's pressure order. A handler that had to reach through a driver's
-   * private deps to answer a machine-wide frame would be the wrong shape.
+   * what drives it is not about opencode: `sessionPriority` is the viewer signal
+   * its idle clock runs on, and the daemon's hibernation decider (POD-7681)
+   * closes and reclaims through it. A handler that had to reach through a
+   * driver's private deps to answer a machine-wide frame would be the wrong shape.
    */
   clientTerminals?: OpencodeClientTerminals
   /**

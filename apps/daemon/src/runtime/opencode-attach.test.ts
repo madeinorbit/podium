@@ -1260,10 +1260,10 @@ describe('warm-parking', () => {
     expect(clients[0]?.writes).toEqual(['clean generation'])
   })
 
-  it('reaps the client when the server orders the close (the warm window)', async () => {
-    // POD-4524: the daemon arms no timer. This close is what the server's
-    // `closeClientTerminal` order invokes once the table's row fires — and
-    // what the pressure sweep invokes sooner under load.
+  it('reaps the client when the warm window is closed', async () => {
+    // POD-4524: the client terminals arm no timer. This close is what the
+    // hibernation decider calls once the table's row fires (POD-7681) — and
+    // what it reclaims sooner under load.
     const { terminals, state } = harness()
     await terminals.attach({ sessionId: SESSION, target })
     await terminals.close(SESSION)

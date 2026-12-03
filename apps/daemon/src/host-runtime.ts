@@ -1451,9 +1451,8 @@ export async function createDaemonHostRuntime(args: {
   /**
    * Client terminals (POD-2059), built here and put on the CONTEXT as well as
    * into the opencode host: `sessionPriority` (the viewer signal its idle clock
-   * runs on) and `reclaimAttachments` (the server's pressure order) are control
-   * frames about the machine, not about a driver, and their handlers reach it
-   * through `ctx`.
+   * runs on) is a control frame about the machine, not about a driver, and the
+   * daemon's hibernation decider (POD-7681) closes and reclaims through it.
    *
    * ABSENT WHEN THE DAEMON HAS NO DURABLE HOST, deliberately (POD-3917). A
    * `backend=none` daemon builds no terminal host at all rather than silently

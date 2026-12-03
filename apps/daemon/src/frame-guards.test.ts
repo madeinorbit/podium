@@ -33,7 +33,7 @@ describe('daemon frame guards', () => {
   })
 
   /**
-   * POD-4524 — the older-peer rule for the new `closeClientTerminal` frame. A
+   * The older-peer rule for a frame type newer than this daemon (POD-4524). A
    * daemon running a build that never saw the frame parses it exactly the way
    * this guard parses any unknown `type` literal: the zod union rejects it,
    * the frame is dropped with a throttled warn, nothing is answered (no

@@ -1,8 +1,6 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "extends": [
-    "//"
-  ],
+  "extends": ["//"],
   "tasks": {
     "test": {
       "dependsOn": [
@@ -282,9 +280,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/contracts.json"
-      ]
+      "outputs": [".test-shard-reports/contracts.json"]
     },
     "test:store": {
       "dependsOn": [],
@@ -563,7 +559,8 @@
         "src/modules/fleet/update-effect.ts",
         "src/modules/front-door.ts",
         "src/modules/funnel.ts",
-        "src/modules/hosts/metrics-demand.ts",
+        "src/modules/hibernation/parking-facts.ts",
+        "src/modules/hibernation/settings.ts",
         "src/modules/hosts/plain-family.ts",
         "src/modules/hosts/processes-topic.ts",
         "src/modules/hosts/registry.ts",
@@ -1117,6 +1114,7 @@
         "src/store/observation-checkpoints.ts",
         "src/store/one-shot-runtime-state.test.ts",
         "src/store/operation-loaders.test.ts",
+        "src/store/parking-facts.ts",
         "src/store/pending-for-sessions-proof.test.ts",
         "src/store/pending-uploads.test.ts",
         "src/store/pending-uploads.ts",
@@ -1300,9 +1298,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/store.json"
-      ]
+      "outputs": [".test-shard-reports/store.json"]
     },
     "test:services": {
       "dependsOn": [],
@@ -1607,13 +1603,12 @@
         "src/modules/front-door.ts",
         "src/modules/funnel.test.ts",
         "src/modules/funnel.ts",
-        "src/modules/hosts/metrics-demand.ts",
+        "src/modules/hibernation/parking-facts.ts",
+        "src/modules/hibernation/settings.ts",
         "src/modules/hosts/plain-family.ts",
         "src/modules/hosts/processes-topic.test.ts",
         "src/modules/hosts/processes-topic.ts",
         "src/modules/hosts/registry.ts",
-        "src/modules/hosts/service-contract-quiet.test.ts",
-        "src/modules/hosts/service-pod-4429.test.ts",
         "src/modules/hosts/service.test.ts",
         "src/modules/hosts/service.ts",
         "src/modules/hosts/trpc.ts",
@@ -2454,6 +2449,7 @@
         "src/store/notices.ts",
         "src/store/notification-facts.ts",
         "src/store/observation-checkpoints.ts",
+        "src/store/parking-facts.ts",
         "src/store/pending-uploads.ts",
         "src/store/prefix-range.ts",
         "src/store/quota-history.ts",
@@ -2574,9 +2570,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/services.json"
-      ]
+      "outputs": [".test-shard-reports/services.json"]
     },
     "test:boundary": {
       "dependsOn": [],
@@ -2958,7 +2952,8 @@
         "src/modules/fleet/update-effect.ts",
         "src/modules/front-door.ts",
         "src/modules/funnel.ts",
-        "src/modules/hosts/metrics-demand.ts",
+        "src/modules/hibernation/parking-facts.ts",
+        "src/modules/hibernation/settings.ts",
         "src/modules/hosts/plain-family.ts",
         "src/modules/hosts/processes-topic.ts",
         "src/modules/hosts/registry.ts",
@@ -3614,6 +3609,7 @@
         "src/store/notices.ts",
         "src/store/notification-facts.ts",
         "src/store/observation-checkpoints.ts",
+        "src/store/parking-facts.ts",
         "src/store/pending-uploads.ts",
         "src/store/prefix-range.ts",
         "src/store/prepared-guard.test.ts",
@@ -3850,9 +3846,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/boundary.json"
-      ]
+      "outputs": [".test-shard-reports/boundary.json"]
     },
     "test:normalized-wire": {
       "dependsOn": [],
@@ -4046,7 +4040,8 @@
         "src/modules/fleet/update-effect.ts",
         "src/modules/front-door.ts",
         "src/modules/funnel.ts",
-        "src/modules/hosts/metrics-demand.ts",
+        "src/modules/hibernation/parking-facts.ts",
+        "src/modules/hibernation/settings.ts",
         "src/modules/hosts/plain-family.ts",
         "src/modules/hosts/processes-topic.ts",
         "src/modules/hosts/registry.ts",
@@ -4514,6 +4509,7 @@
         "src/store/notices.ts",
         "src/store/notification-facts.ts",
         "src/store/observation-checkpoints.ts",
+        "src/store/parking-facts.ts",
         "src/store/pending-uploads.ts",
         "src/store/prefix-range.ts",
         "src/store/quota-history.ts",
@@ -4575,9 +4571,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/normalized-wire.json"
-      ]
+      "outputs": [".test-shard-reports/normalized-wire.json"]
     }
   }
 }

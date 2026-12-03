@@ -12,7 +12,6 @@ import {
   topicKey,
 } from '@podium/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { HIBERNATION_HOLDER, HibernationMetricsDemand } from '../modules/hosts/metrics-demand'
 import {
   createTopicWorld,
   describeTopicConformance,
@@ -373,36 +372,6 @@ describe('POD-5800 acceptance across the chain', () => {
     expect(states).toEqual(['pending'])
     await settle()
     expect(states).toEqual(['pending', 'value'])
-  })
-
-  it('the server-side pressure sweep is a named subscriber; off, and nobody watching, means no samples', async () => {
-    world = await createTopicWorld()
-    let enabled = true
-    const demand = new HibernationMetricsDemand({
-      hold: (id) => world.topics.hold(HIBERNATION_HOLDER, 'machine.metrics', id),
-      release: (id) => world.topics.release(HIBERNATION_HOLDER, 'machine.metrics', id),
-      enabled: async () => enabled,
-      onlineMachineIds: () => (world.daemon.connected ? [MACHINE] : []),
-    })
-    await world.attachDaemon()
-    await demand.connected(MACHINE)
-    await settle()
-    const key = `topic:machine.metrics:${MACHINE}`
-    expect(
-      world.subscriptions.subscribers(key as never).map((s) => String(s.subscriberId)),
-    ).toEqual([`server:${HIBERNATION_HOLDER}`])
-    expect(world.daemon.watching).toBe(1)
-    enabled = false
-    await demand.reevaluate()
-    await settle()
-    const before = world.daemon.samples
-    await vi.advanceTimersByTimeAsync(SAMPLE_INTERVAL_MS * 2)
-    expect(world.daemon.samples).toBe(before)
-    expect(world.daemon.watches.at(-1)).toEqual({
-      type: 'topicWatch',
-      key: topicKey('machine.metrics', MACHINE),
-      on: false,
-    })
   })
 
   it('releasing topic keys first means presence forgetting the subscriber cannot strand a sampler', async () => {

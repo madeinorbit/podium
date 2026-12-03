@@ -552,28 +552,6 @@
       "encoded": "{\"agent\":\"claude-code\",\"email\":\"email\",\"machineId\":\"machineId\",\"windowKey\":\"windowKey\",\"label\":\"label\",\"plan\":\"plan\",\"usedPercent\":1,\"resetsAtMs\":1,\"windowMinutes\":1,\"atMs\":1}"
     },
     {
-      "schema": "ReclaimAttachmentsMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "reclaimAttachments"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"reclaimAttachments\"}"
-    },
-    {
-      "schema": "ReclaimAttachmentsMessage",
-      "variant": "full",
-      "wire": {
-        "type": "reclaimAttachments"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"reclaimAttachments\"}"
-    },
-    {
       "schema": "ReclaimDiskEstimateRequestMessage",
       "variant": "minimal",
       "wire": {

@@ -401,8 +401,8 @@ export type SessionLifecycle = z.infer<typeof SessionLifecycle>
  * WHEN things last happened — ONE CLOCK REPRESENTATION (D-6).
  *
  * Three spellings of one clock exist today (ISO strings here, `*AtMs` epoch
- * fields on `HostSessionView`, and `Instant` in the predicates). ADR 4 D3's
- * rejected-alternative section settles it: epoch-ms views are an ADAPTER AT THE
+ * fields on the hibernation decider's `DeciderSession`, and `Instant` in the
+ * predicates). ADR 4 D3's rejected-alternative section settles it: epoch-ms views are an ADAPTER AT THE
  * PORT, not a second field family. The strings stay strings here so the wire is
  * unchanged; `../clock.ts` owns the conversion.
  */
