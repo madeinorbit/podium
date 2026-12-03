@@ -44,6 +44,13 @@
  * this hub wakes them with no member (read every member you hold) when the transport
  * (re)connects.
  *
+ * A FOURTH SIGNAL, FOR JOBS (POD-7291). A job scheduled due now (or soon) should start within
+ * the wake-up latency, not at the runner's next poll. Its key is the workspace id (`''` for an
+ * install-level job), but the runners listen for every workspace at once
+ * ({@link WorkspaceWakeUps.subscribeJobs}): a background worker serves them all. Like a nudge
+ * it moves no head; the runners poll themselves, and this hub wakes them when the transport
+ * (re)connects.
+ *
  * PUBLISHING IS BATCHED PER TICK. Workspace ids published in the same turn of the event
  * loop go out as one transport send, and while one send is in flight the next ids wait for
  * it, so a burst of commits costs one `NOTIFY` statement, not one each. On Postgres every
@@ -78,11 +85,17 @@ export type WakeUpListener = () => void
 export type MemberAccessWakeUpListener = (memberId: UserId | undefined) => void
 
 /**
+ * Called when a job may have come due: the workspace it was scheduled for (`''` for an
+ * install-level job), or none after a reconnect. A hint; the runner reads the queue.
+ */
+export type JobWakeUpListener = (workspace: string | undefined) => void
+
+/**
  * What a signal says about its workspace: `log`, new log rows; `machine-nudge`, a machine's
  * nudge counter may have moved (POD-7688); `member-access`, a member's access may have changed
  * (POD-7288). Each reaches only its own listeners.
  */
-export type WakeUpSignal = 'log' | 'machine-nudge' | 'member-access'
+export type WakeUpSignal = 'log' | 'machine-nudge' | 'member-access' | 'job'
 
 /**
  * What a signal carries. `log` and `machine-nudge` carry the workspace id itself;
@@ -94,6 +107,17 @@ export type WakeUpKey = string
 export function memberAccessKey(workspaceId: WorkspaceId, memberId: UserId): WakeUpKey {
   return JSON.stringify([workspaceId, memberId])
 }
+
+/**
+ * The key of a `job` signal: the workspace id, or {@link INSTALL_JOB_KEY} for an install-level
+ * job (a transport carries no empty key).
+ */
+function jobKey(workspace: string): WakeUpKey {
+  return workspace === '' ? INSTALL_JOB_KEY : workspace
+}
+
+/** The `job` signal's key of an install-level job. */
+export const INSTALL_JOB_KEY = '-install-'
 
 function parseMemberAccessKey(
   key: WakeUpKey,
@@ -132,6 +156,13 @@ export interface WorkspaceWakeUps {
   subscribeMemberAccess(workspaceId: WorkspaceId, listener: MemberAccessWakeUpListener): () => void
   /** Tell every process `memberId`'s access in `workspaceId` changed. Only after its commit. */
   publishMemberAccess(workspaceId: WorkspaceId, memberId: UserId): void
+  /**
+   * Call `listener` whenever a job of any workspace may have come due (POD-7291), and with no
+   * workspace when the transport (re)connects. Returns the unsubscribe.
+   */
+  subscribeJobs(listener: JobWakeUpListener): () => void
+  /** Tell every process a job of `workspace` was scheduled. Only after its commit. */
+  publishJob(workspace: string): void
   /** Stop the poll and the transport. Idempotent. */
   close(): Promise<void>
 }
@@ -202,9 +233,13 @@ export class WakeUpHub implements WorkspaceWakeUps {
   /** The member-access listeners per workspace. No head, no poll, like the nudges'. */
   private readonly memberAccessListeners = new Map<WorkspaceId, Set<MemberAccessWakeUpListener>>()
 
+  /** The job listeners, for every workspace at once. */
+  private readonly jobListeners = new Set<JobWakeUpListener>()
+
   private pending = new Set<WorkspaceId>()
   private pendingNudges = new Set<WorkspaceId>()
   private pendingMemberAccess = new Set<WakeUpKey>()
+  private pendingJobs = new Set<WakeUpKey>()
   private flushScheduled = false
   private sending: Promise<void> | undefined
 
@@ -302,6 +337,26 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.scheduleFlush()
   }
 
+  subscribeJobs(listener: JobWakeUpListener): () => void {
+    if (this.closed) throw new Error('workspace wake-ups are closed')
+    this.jobListeners.add(listener)
+    this.startListening()
+    return () => {
+      this.jobListeners.delete(listener)
+    }
+  }
+
+  publishJob(workspace: string): void {
+    if (this.closed) return
+    const key = jobKey(workspace)
+    if (this.options.batching === 'each') {
+      this.track(this.options.transport.send([key], 'job'))
+      return
+    }
+    this.pendingJobs.add(key)
+    this.scheduleFlush()
+  }
+
   /**
    * A signal arrived: wake its subscribers of that signal in this process. `key` is the
    * workspace id, or for `member-access` its {@link memberAccessKey}. The one entry point of
@@ -312,6 +367,10 @@ export class WakeUpHub implements WorkspaceWakeUps {
       const named = parseMemberAccessKey(key)
       if (named === undefined) return
       this.wakeMemberAccess(named.workspaceId, named.memberId)
+      return
+    }
+    if (signal === 'job') {
+      this.wakeJobs(key === INSTALL_JOB_KEY ? '' : key)
       return
     }
     const workspaceId = key as WorkspaceId
@@ -356,7 +415,8 @@ export class WakeUpHub implements WorkspaceWakeUps {
       this.sending !== undefined ||
       this.pending.size > 0 ||
       this.pendingNudges.size > 0 ||
-      this.pendingMemberAccess.size > 0
+      this.pendingMemberAccess.size > 0 ||
+      this.pendingJobs.size > 0
     ) {
       if (this.sending !== undefined) await this.sending
       else await new Promise<void>((resolve) => setImmediate(resolve))
@@ -370,6 +430,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.subscriptions.clear()
     this.nudgeListeners.clear()
     this.memberAccessListeners.clear()
+    this.jobListeners.clear()
     await this.settled().catch(() => undefined)
     await this.options.transport.close()
   }
@@ -406,6 +467,16 @@ export class WakeUpHub implements WorkspaceWakeUps {
         listener(memberId)
       } catch (err) {
         log.warn('member access wake-up listener threw', { workspaceId, err })
+      }
+    }
+  }
+
+  private wakeJobs(workspace: string | undefined): void {
+    for (const listener of [...this.jobListeners]) {
+      try {
+        listener(workspace)
+      } catch (err) {
+        log.warn('job wake-up listener threw', { workspace, err })
       }
     }
   }
@@ -453,6 +524,8 @@ export class WakeUpHub implements WorkspaceWakeUps {
         for (const workspaceId of this.memberAccessListeners.keys()) {
           this.wakeMemberAccess(workspaceId, undefined)
         }
+        // And a job signal: its runners read the queue.
+        this.wakeJobs(undefined)
       },
     )
   }
@@ -481,17 +554,20 @@ export class WakeUpHub implements WorkspaceWakeUps {
     if (
       this.pending.size === 0 &&
       this.pendingNudges.size === 0 &&
-      this.pendingMemberAccess.size === 0
+      this.pendingMemberAccess.size === 0 &&
+      this.pendingJobs.size === 0
     )
       return
     const batches: Array<[WakeUpSignal, WakeUpKey[]]> = [
       ['log', [...this.pending]],
       ['machine-nudge', [...this.pendingNudges]],
       ['member-access', [...this.pendingMemberAccess]],
+      ['job', [...this.pendingJobs]],
     ]
     this.pending = new Set()
     this.pendingNudges = new Set()
     this.pendingMemberAccess = new Set()
+    this.pendingJobs = new Set()
     const sending = Promise.all(
       batches
         .filter(([, ids]) => ids.length > 0)
@@ -510,7 +586,12 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.sending = sending
     void sending.finally(() => {
       this.sending = undefined
-      if (this.pending.size > 0 || this.pendingNudges.size > 0 || this.pendingMemberAccess.size > 0)
+      if (
+        this.pending.size > 0 ||
+        this.pendingNudges.size > 0 ||
+        this.pendingMemberAccess.size > 0 ||
+        this.pendingJobs.size > 0
+      )
         this.scheduleFlush()
     })
   }

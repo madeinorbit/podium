@@ -1,0 +1,698 @@
+/**
+ * THE JOB RUNNER (POD-7291; POD-6954 design 4.7): finds due jobs, takes them, runs them.
+ *
+ * ONE READ PER POLL. Every poll interval (with jitter, so the runners of many processes spread
+ * out) and on every job wake-up, the runner reads the next due rows of its lane in ONE bounded
+ * statement (`JobsRepository.due`), shuffles them so two runners do not race for the same row
+ * first, and claims as many as it has room for, each with one guarded update. A claim another
+ * runner won returns nothing; the database lets exactly one win. A process with nothing due
+ * issues that read and nothing else: no statement names an idle workspace.
+ *
+ * A RUN gets the job's workspace store, the parsed payload, an abort signal and `commit`: the
+ * handler's last write transaction, which also finishes the row. A run that returns without
+ * `commit` is finished after it returns. A failure backs off up to the kind's retry limit, then
+ * parks or drops the row (a recurring kind goes on at its cadence instead).
+ *
+ * HOLDS. A claim holds the row for the kind's `holdMs`, by the database's clock. A held kind
+ * renews the hold while it runs; when a renewal finds the row taken over, the run's signal fires.
+ * Any other kind's signal fires when its hold has run out by this process's count. Either way
+ * the run's late finish changes nothing: every finish is guarded by holder and attempt.
+ *
+ * LANES. A background worker process runs lane `worker`. A process with daemon links runs lane
+ * `machine-link` on its main loop, the kinds flagged `needsMachineLink`, one at a time, and the
+ * runner measures how long each run blocks the loop against `loopBudgetMs`.
+ *
+ * DIAGNOSTICS. Per kind: runs, outcomes, failures, lost holds, the longest loop block; the kinds
+ * this runner does not take; and, on demand, the parked rows. A summary is logged once a minute
+ * while anything ran.
+ */
+
+import { randomUUID } from 'node:crypto'
+import { createLogger, describeError } from '@podium/logger'
+import type { WorkspaceId } from '@podium/model'
+import type { SessionStore, StoreDatabase } from '../../store'
+import { GLOBAL_CONTEXT } from '../../store/executor/transaction-context'
+import {
+  type ClaimedJob,
+  type DueJob,
+  INSTALL_JOB_SCOPE,
+  type JobFinish,
+  type JobHold,
+  JobHoldLostError,
+  type JobLane,
+  type ParkedJobs,
+} from '../../store/jobs'
+import { backoffMs, type JobKind, type JobKinds, type JobOutcome, jobKinds } from './kinds'
+
+const log = createLogger('server:jobs')
+
+/** The default poll: as the wake-up hub's, so a lost wake-up costs at most this. */
+export const DEFAULT_JOB_POLL_MS = 3_000
+/** The environment variable that sets a process's job poll, in ms (tests and operators). */
+export const JOB_POLL_MS_ENV = 'PODIUM_JOB_POLL_MS'
+
+/** {@link JOB_POLL_MS_ENV} as a number; `undefined` when unset. Refuses a value that is not one. */
+export function jobPollMsFromEnvironment(
+  env: Record<string, string | undefined>,
+): number | undefined {
+  const raw = env[JOB_POLL_MS_ENV]?.trim()
+  if (!raw) return undefined
+  const ms = Number(raw)
+  if (!Number.isSafeInteger(ms) || ms < 50) {
+    throw new Error(`${JOB_POLL_MS_ENV} must be a whole number of milliseconds, at least 50`)
+  }
+  return ms
+}
+/** Rows one scan reads. */
+export const DEFAULT_JOB_SCAN_LIMIT = 32
+/** Runs at once on lane `worker`. Lane `machine-link` runs one at a time. */
+export const DEFAULT_JOB_CONCURRENCY = 4
+/** How long a run on a serving loop may block it (POD-6954 design 4.7). */
+export const DEFAULT_LOOP_BUDGET_MS = 50
+/** The summary log's period. */
+const SUMMARY_MS = 60_000
+/** The loop-block probe's period while a run is active. */
+const LOOP_PROBE_MS = 10
+
+export interface JobRunnerOptions {
+  readonly database: StoreDatabase
+  readonly lane: JobLane
+  readonly kinds?: JobKinds
+  /** This runner's name in the `holder` column. Default: lane, pid and a random suffix. */
+  readonly holder?: string
+  /** A workspace's store, as a request builds it. Default: `database.workspace(id)`. */
+  readonly workspaceStore?: (workspaceId: WorkspaceId) => Promise<SessionStore>
+  readonly pollMs?: number
+  readonly scanLimit?: number
+  readonly concurrency?: number
+  readonly loopBudgetMs?: number
+  /** Called after every run (tests and the supervisor's heartbeat). */
+  readonly onRun?: (result: JobRunResult) => void
+  readonly random?: () => number
+}
+
+/** What one run came to. */
+export interface JobRunResult {
+  readonly kind: string
+  readonly workspaceId: string
+  readonly key: string
+  readonly attempt: number
+  readonly outcome:
+    | 'done'
+    | 'again'
+    | 'failed'
+    | 'parked'
+    | 'dropped'
+    | 'lost'
+    | 'released'
+    | 'refused'
+  readonly error?: string
+  readonly elapsedMs: number
+  /** The longest the run kept the event loop from turning. */
+  readonly maxLoopBlockMs: number
+}
+
+/** Per kind, since this runner started. */
+export interface JobKindStats {
+  runs: number
+  done: number
+  again: number
+  failed: number
+  parked: number
+  dropped: number
+  lost: number
+  released: number
+  totalMs: number
+  maxLoopBlockMs: number
+  /** Runs that blocked the loop longer than the budget (lane `machine-link`). */
+  overBudget: number
+  lastError?: string
+}
+
+export interface JobRunnerDiagnostics {
+  readonly holder: string
+  readonly lane: JobLane
+  readonly running: number
+  readonly scans: number
+  readonly kinds: Readonly<Record<string, JobKindStats>>
+  /** Due rows of kinds this process does not know (an older binary). */
+  readonly unknownKinds: readonly string[]
+  /** Kinds this runner never takes, and why (a flagged kind in a background worker). */
+  readonly notTakenHere: readonly { readonly kind: string; readonly reason: string }[]
+}
+
+interface ActiveRun {
+  readonly hold: JobHold
+  readonly abort: AbortController
+  readonly settled: Promise<void>
+}
+
+export class JobRunner {
+  readonly holder: string
+  readonly lane: JobLane
+  private readonly database: StoreDatabase
+  private readonly kinds: JobKinds
+  private readonly pollMs: number
+  private readonly scanLimit: number
+  private readonly concurrency: number
+  private readonly loopBudgetMs: number
+  private readonly random: () => number
+  private readonly active = new Set<ActiveRun>()
+  private readonly stats = new Map<string, JobKindStats>()
+  private readonly unknownKinds = new Set<string>()
+  private scans = 0
+  private scanning: Promise<void> | undefined
+  private rescan = false
+  private pollTimer: ReturnType<typeof setTimeout> | undefined
+  private summaryTimer: ReturnType<typeof setInterval> | undefined
+  private unsubscribe: (() => void) | undefined
+  private started = false
+  private closing: Promise<void> | undefined
+  private ranSinceSummary = false
+
+  constructor(private readonly options: JobRunnerOptions) {
+    this.database = options.database
+    this.lane = options.lane
+    this.kinds = options.kinds ?? jobKinds
+    this.holder = options.holder ?? `${options.lane}:${process.pid}:${randomUUID().slice(0, 8)}`
+    this.pollMs = options.pollMs ?? DEFAULT_JOB_POLL_MS
+    this.scanLimit = options.scanLimit ?? DEFAULT_JOB_SCAN_LIMIT
+    this.concurrency =
+      options.lane === 'machine-link' ? 1 : (options.concurrency ?? DEFAULT_JOB_CONCURRENCY)
+    this.loopBudgetMs = options.loopBudgetMs ?? DEFAULT_LOOP_BUDGET_MS
+    this.random = options.random ?? Math.random
+  }
+
+  /** Start polling and listening for job wake-ups. */
+  start(): void {
+    if (this.started || this.closing) return
+    this.started = true
+    this.unsubscribe = this.database.wakeUps.subscribeJobs(() => this.kick())
+    this.summaryTimer = setInterval(() => this.logSummary(), SUMMARY_MS)
+    this.summaryTimer.unref?.()
+    this.kick()
+  }
+
+  /** Scan now (a wake-up, a finished run). Coalesces with a scan in progress. */
+  kick(): void {
+    if (this.closing) return
+    if (this.scanning) {
+      this.rescan = true
+      return
+    }
+    this.scanning = this.scanAndRun()
+      .catch((error) => log.warn('job scan failed', { holder: this.holder, err: error }))
+      .finally(() => {
+        this.scanning = undefined
+        if (this.rescan && !this.closing) {
+          this.rescan = false
+          this.kick()
+        } else {
+          this.schedulePoll()
+        }
+      })
+  }
+
+  /** One scan now, awaited: what every poll does (tests count its statements). */
+  async pollOnce(): Promise<void> {
+    await this.scanAndRun()
+  }
+
+  /** Resolves once every run started so far has settled. */
+  async settled(): Promise<void> {
+    while (this.active.size > 0) await Promise.all([...this.active].map((run) => run.settled))
+  }
+
+  private schedulePoll(): void {
+    if (!this.started || this.closing) return
+    if (this.pollTimer) clearTimeout(this.pollTimer)
+    // A fifth either way, so many runners do not poll in step.
+    const delay = Math.round(this.pollMs * (0.8 + this.random() * 0.4))
+    this.pollTimer = setTimeout(() => {
+      this.pollTimer = undefined
+      this.kick()
+    }, delay)
+    this.pollTimer.unref?.()
+  }
+
+  private async scanAndRun(): Promise<void> {
+    if (this.active.size >= this.concurrency) return
+    this.scans += 1
+    const due = shuffle(await this.database.jobs.due(this.lane, this.scanLimit), this.random)
+    for (const row of due) {
+      if (this.closing || this.active.size >= this.concurrency) return
+      const kind = this.kinds.get(row.kind)
+      if (kind === undefined) {
+        if (!this.unknownKinds.has(row.kind)) {
+          this.unknownKinds.add(row.kind)
+          log.warn('a due job of a kind this process does not know', {
+            kind: row.kind,
+            holder: this.holder,
+          })
+        }
+        continue
+      }
+      if (kind.lane !== this.lane) continue
+      await this.claimAndStart(kind, row)
+    }
+  }
+
+  private async claimAndStart(kind: JobKind, row: DueJob): Promise<void> {
+    const claimed = await this.database.jobs.claim({
+      workspace: row.workspaceId,
+      kind: row.kind,
+      key: row.key,
+      lane: this.lane,
+      holder: this.holder,
+      holdMs: kind.holdMs,
+    })
+    if (!claimed) return
+    this.start1(kind, claimed)
+  }
+
+  /**
+   * Claim one row and run it now, outside the poll: the test helpers' entry. Returns
+   * `undefined` when the row was not due or another runner holds it.
+   */
+  async runNow(
+    kindName: string,
+    workspace: string = INSTALL_JOB_SCOPE,
+    key = '',
+  ): Promise<JobRunResult | undefined> {
+    const kind = this.kinds.get(kindName)
+    if (!kind) throw new Error(`unknown job kind '${kindName}'`)
+    const claimed = await this.database.jobs.claim({
+      workspace,
+      kind: kindName,
+      key,
+      lane: kind.lane,
+      holder: this.holder,
+      holdMs: kind.holdMs,
+    })
+    if (!claimed) return undefined
+    return await this.start1(kind, claimed)
+  }
+
+  private start1(kind: JobKind, claimed: ClaimedJob): Promise<JobRunResult> {
+    const hold: JobHold = {
+      workspaceId: claimed.workspaceId,
+      kind: claimed.kind,
+      key: claimed.key,
+      holder: this.holder,
+      attempt: claimed.attempt,
+    }
+    const abort = new AbortController()
+    let resolveResult!: (result: JobRunResult) => void
+    const result = new Promise<JobRunResult>((resolve) => {
+      resolveResult = resolve
+    })
+    const run: ActiveRun = {
+      hold,
+      abort,
+      settled: this.run(kind, claimed, hold, abort).then((r) => {
+        this.active.delete(run)
+        this.record(r)
+        resolveResult(r)
+        // There may be more due, or this run left work for itself.
+        if (this.started) this.kick()
+      }),
+    }
+    this.active.add(run)
+    return result
+  }
+
+  private async run(
+    kind: JobKind,
+    claimed: ClaimedJob,
+    hold: JobHold,
+    abort: AbortController,
+  ): Promise<JobRunResult> {
+    const startedAt = performance.now()
+    const probe = startLoopProbe()
+    const stopHoldWatch = this.watchHold(kind, hold, abort)
+    let committed = false
+    let finished: JobRunResult['outcome'] | undefined
+    const result = (outcome: JobRunResult['outcome'], error?: string): JobRunResult => ({
+      kind: kind.kind,
+      workspaceId: hold.workspaceId,
+      key: hold.key,
+      attempt: hold.attempt,
+      outcome,
+      ...(error === undefined ? {} : { error }),
+      elapsedMs: performance.now() - startedAt,
+      maxLoopBlockMs: probe.max(),
+    })
+    try {
+      const payload = kind.payload.safeParse(parsePayload(claimed.payloadJson))
+      if (!payload.success) {
+        return result(await this.failAtLimit(kind, hold, 'the payload does not match its schema'))
+      }
+      const workspaceId =
+        hold.workspaceId === INSTALL_JOB_SCOPE
+          ? undefined
+          : // A stored workspace id: the row was scheduled by that workspace's own store.
+            (hold.workspaceId as WorkspaceId)
+      const store =
+        workspaceId === undefined
+          ? undefined
+          : await (this.options.workspaceStore ?? ((id) => this.database.workspace(id)))(
+              workspaceId,
+            )
+      const outcome = await kind.run({
+        kind: kind.kind,
+        key: hold.key,
+        workspaceId,
+        store,
+        database: this.database,
+        payload: payload.data,
+        attempt: hold.attempt,
+        maxItems: kind.maxItems,
+        signal: abort.signal,
+        commit: async <T>(
+          write: () => Promise<T>,
+          how: JobOutcome | ((value: T) => JobOutcome),
+        ): Promise<undefined> => {
+          if (committed) throw new Error(`job ${kind.kind}: ctx.commit runs once per run`)
+          committed = true
+          const transact = <R>(fn: () => Promise<R>) =>
+            store ? store.transact(fn) : this.database.transactFor(GLOBAL_CONTEXT, fn)
+          await transact(async () => {
+            const value = await write()
+            const outcome = typeof how === 'function' ? how(value) : how
+            await this.database.jobs.finish(hold, this.finishOf(kind, outcome))
+            finished = outcomeName(this.finishOf(kind, outcome))
+          })
+          return undefined
+        },
+      })
+      if (committed) return result(finished ?? 'done')
+      if (abort.signal.aborted) {
+        // Stopped by the hold watch or a shutdown: the row is not this run's to finish.
+        return result(await this.releaseAfterAbort(hold))
+      }
+      const how = this.finishOf(kind, outcome ?? 'done')
+      await this.database.jobs.finish(hold, how)
+      return result(outcomeName(how))
+    } catch (error) {
+      if (error instanceof JobHoldLostError) return result('lost', error.message)
+      if (abort.signal.aborted && !committed) {
+        return result(await this.releaseAfterAbort(hold), describeError(error))
+      }
+      const message = describeError(error)
+      try {
+        return result(await this.failed(kind, hold, message), message)
+      } catch (finishError) {
+        if (finishError instanceof JobHoldLostError) return result('lost', message)
+        log.warn('a job failure could not be recorded', {
+          kind: kind.kind,
+          err: finishError,
+        })
+        return result('failed', message)
+      }
+    } finally {
+      stopHoldWatch()
+      probe.stop()
+    }
+  }
+
+  /** A run's outcome as the row's finish. */
+  private finishOf(kind: JobKind, outcome: JobOutcome): JobFinish {
+    if (outcome === 'more') return { kind: 'again', delayMs: 0 }
+    if (outcome === 'done') {
+      return kind.recurring ? { kind: 'again', delayMs: kind.recurring.everyMs } : { kind: 'done' }
+    }
+    return {
+      kind: 'again',
+      ...(outcome.again.at === undefined ? {} : { dueAt: outcome.again.at }),
+      ...(outcome.again.delayMs === undefined ? {} : { delayMs: outcome.again.delayMs }),
+    }
+  }
+
+  /** A failed run: back off, or end at the limit. */
+  private async failed(
+    kind: JobKind,
+    hold: JobHold,
+    message: string,
+  ): Promise<JobRunResult['outcome']> {
+    if (hold.attempt >= kind.retry.limit) return await this.failAtLimit(kind, hold, message)
+    await this.database.jobs.finish(hold, {
+      kind: 'again',
+      delayMs: backoffMs(kind, hold.attempt, this.random),
+      failed: true,
+      lastError: message,
+    })
+    return 'failed'
+  }
+
+  private async failAtLimit(
+    kind: JobKind,
+    hold: JobHold,
+    message: string,
+  ): Promise<JobRunResult['outcome']> {
+    if (kind.recurring) {
+      log.warn('a recurring job failed at its retry limit; it goes on at its cadence', {
+        kind: kind.kind,
+        workspace: hold.workspaceId,
+        attempt: hold.attempt,
+        error: message,
+      })
+      await this.database.jobs.finish(hold, {
+        kind: 'again',
+        delayMs: kind.recurring.everyMs,
+        lastError: message,
+      })
+      return 'failed'
+    }
+    log.warn(`a job stopped at its retry limit (${kind.atLimit})`, {
+      kind: kind.kind,
+      workspace: hold.workspaceId,
+      key: hold.key,
+      attempt: hold.attempt,
+      error: message,
+    })
+    if (kind.atLimit === 'drop') {
+      await this.database.jobs.finish(hold, { kind: 'drop' })
+      return 'dropped'
+    }
+    await this.database.jobs.finish(hold, { kind: 'park', lastError: message })
+    return 'parked'
+  }
+
+  private async releaseAfterAbort(hold: JobHold): Promise<JobRunResult['outcome']> {
+    try {
+      return (await this.database.jobs.release(hold)) ? 'released' : 'lost'
+    } catch (error) {
+      log.warn('an interrupted job could not be handed back', { kind: hold.kind, err: error })
+      return 'lost'
+    }
+  }
+
+  /**
+   * A held kind renews its hold at a third of its length and aborts when a renewal finds the
+   * row taken over. Any other kind aborts when its hold has run out by this process's count.
+   */
+  private watchHold(kind: JobKind, hold: JobHold, abort: AbortController): () => void {
+    if (!kind.held) {
+      const timer = setTimeout(() => abort.abort(new Error('the hold ran out')), kind.holdMs)
+      timer.unref?.()
+      return () => clearTimeout(timer)
+    }
+    let stopped = false
+    const every = Math.max(10, Math.floor(kind.holdMs / 3))
+    const timer = setInterval(() => {
+      if (stopped || abort.signal.aborted) return
+      void this.database.jobs.renew(hold, kind.holdMs).then(
+        (until) => {
+          if (until === undefined && !stopped) {
+            abort.abort(new Error('the hold was taken over'))
+          }
+        },
+        (error) => log.warn('a job hold renewal failed', { kind: kind.kind, err: error }),
+      )
+    }, every)
+    timer.unref?.()
+    return () => {
+      stopped = true
+      clearInterval(timer)
+    }
+  }
+
+  private record(r: JobRunResult): void {
+    this.ranSinceSummary = true
+    let s = this.stats.get(r.kind)
+    if (!s) {
+      s = {
+        runs: 0,
+        done: 0,
+        again: 0,
+        failed: 0,
+        parked: 0,
+        dropped: 0,
+        lost: 0,
+        released: 0,
+        totalMs: 0,
+        maxLoopBlockMs: 0,
+        overBudget: 0,
+      }
+      this.stats.set(r.kind, s)
+    }
+    s.runs += 1
+    s.totalMs += r.elapsedMs
+    s.maxLoopBlockMs = Math.max(s.maxLoopBlockMs, r.maxLoopBlockMs)
+    switch (r.outcome) {
+      case 'done':
+      case 'again':
+      case 'failed':
+      case 'parked':
+      case 'dropped':
+      case 'lost':
+      case 'released':
+        s[r.outcome] += 1
+        break
+      case 'refused':
+        break
+    }
+    if (r.error !== undefined) s.lastError = r.error
+    if (this.lane === 'machine-link' && r.maxLoopBlockMs > this.loopBudgetMs) {
+      s.overBudget += 1
+      log.warn('a job blocked the serving loop past its budget', {
+        kind: r.kind,
+        blockedMs: Math.round(r.maxLoopBlockMs),
+        budgetMs: this.loopBudgetMs,
+      })
+    }
+    this.options.onRun?.(r)
+  }
+
+  /** This runner's counters. */
+  diagnostics(): JobRunnerDiagnostics {
+    const notTakenHere = this.kinds
+      .all()
+      .filter((kind) => kind.lane !== this.lane)
+      .map((kind) => ({
+        kind: kind.kind,
+        reason:
+          kind.lane === 'machine-link'
+            ? `needsMachineLink (removed by ${kind.needsMachineLink?.removedBy}): runs only on ` +
+              'the main loop of a process with daemon links'
+            : 'runs in a background worker',
+      }))
+    return {
+      holder: this.holder,
+      lane: this.lane,
+      running: this.active.size,
+      scans: this.scans,
+      kinds: Object.fromEntries([...this.stats].map(([kind, s]) => [kind, { ...s }])),
+      unknownKinds: [...this.unknownKinds],
+      notTakenHere,
+    }
+  }
+
+  /** The parked rows per kind: one read, on demand. */
+  async parked(): Promise<ParkedJobs[]> {
+    return await this.database.jobs.parked()
+  }
+
+  private logSummary(): void {
+    if (!this.ranSinceSummary) return
+    this.ranSinceSummary = false
+    const kinds = [...this.stats]
+      .map(
+        ([kind, s]) =>
+          `${kind} runs=${s.runs} done=${s.done} again=${s.again} failed=${s.failed} ` +
+          `parked=${s.parked} lost=${s.lost} maxBlockMs=${Math.round(s.maxLoopBlockMs)}`,
+      )
+      .join('; ')
+    log.info('job runner', { holder: this.holder, lane: this.lane, kinds })
+  }
+
+  /**
+   * Stop: no new claims; running jobs get their abort signal and `boundMs` to settle. A run
+   * still going then is handed back (its row due now), and its late finish changes nothing.
+   */
+  close(boundMs = 5_000): Promise<void> {
+    if (this.closing) return this.closing
+    this.closing = (async () => {
+      this.unsubscribe?.()
+      if (this.pollTimer) clearTimeout(this.pollTimer)
+      if (this.summaryTimer) clearInterval(this.summaryTimer)
+      this.logSummary()
+      const runs = [...this.active]
+      for (const run of runs) run.abort.abort(new Error('the process is stopping'))
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const bound = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, boundMs)
+      })
+      await Promise.race([
+        Promise.all([this.scanning, ...runs.map((r) => r.settled)]).then(() => undefined),
+        bound,
+      ])
+      if (timer) clearTimeout(timer)
+      await Promise.all(
+        [...this.active].map((run) =>
+          this.database.jobs.release(run.hold).catch((error: unknown) => {
+            log.warn('a running job could not be handed back at shutdown', {
+              kind: run.hold.kind,
+              err: error,
+            })
+          }),
+        ),
+      )
+    })()
+    return this.closing
+  }
+}
+
+function outcomeName(how: JobFinish): JobRunResult['outcome'] {
+  switch (how.kind) {
+    case 'done':
+      return 'done'
+    case 'again':
+      return how.failed ? 'failed' : 'again'
+    case 'park':
+      return 'parked'
+    case 'drop':
+      return 'dropped'
+  }
+}
+
+function parsePayload(json: string | null): unknown {
+  if (json === null) return undefined
+  try {
+    return JSON.parse(json)
+  } catch {
+    return Symbol('unparseable')
+  }
+}
+
+function shuffle<T>(items: T[], random: () => number): T[] {
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1))
+    const swap = items[i] as T
+    items[i] = items[j] as T
+    items[j] = swap
+  }
+  return items
+}
+
+/**
+ * How long the event loop could not turn while a run was active: a short timer that measures
+ * its own lateness. A run that blocks synchronously makes the timer late by that long.
+ */
+function startLoopProbe(): { max(): number; stop(): void } {
+  let max = 0
+  let expected = performance.now() + LOOP_PROBE_MS
+  const timer = setInterval(() => {
+    const now = performance.now()
+    max = Math.max(max, now - expected)
+    expected = now + LOOP_PROBE_MS
+  }, LOOP_PROBE_MS)
+  timer.unref?.()
+  return {
+    max: () => {
+      // A block still in progress when the run ends counts too.
+      return Math.max(max, performance.now() - expected)
+    },
+    stop: () => clearInterval(timer),
+  }
+}

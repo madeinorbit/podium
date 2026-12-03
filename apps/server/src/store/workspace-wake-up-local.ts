@@ -51,6 +51,7 @@ const SIGNALS: ReadonlySet<string> = new Set<WakeUpSignal>([
   'log',
   'machine-nudge',
   'member-access',
+  'job',
 ])
 
 /** A line longer than this is not a notice; the connection that sent it is dropped. */

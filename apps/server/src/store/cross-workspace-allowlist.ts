@@ -30,9 +30,10 @@ export interface CrossWorkspaceAllowlistEntry extends CrossWorkspaceEntry {
   /**
    * `read`: a `preparedAcross` fleet read (a SELECT). `provisioning`: the global write that
    * creates a workspace's `sync_feed` row. `raw-read`: a raw SELECT outside the definition
-   * registry, named by its {@link sql}.
+   * registry, named by its {@link sql}. `job-queue`: a global read of the install table `jobs`,
+   * whose rows name many workspaces (POD-7291).
    */
-  readonly use: 'read' | 'provisioning' | 'raw-read'
+  readonly use: 'read' | 'provisioning' | 'raw-read' | 'job-queue'
   /** A `raw-read`'s statement, exactly as its file spells it. */
   readonly sql?: string
   /**
@@ -95,11 +96,30 @@ export const WAKE_UP_FEED_HEADS: CrossWorkspaceAllowlistEntry = Object.freeze({
   issue: 'POD-7292',
 })
 
+/**
+ * The background worker's due scan (POD-7291, POD-6954 design 4.7). `jobs` is an install table
+ * written in the global context, so its statements are global definitions; this one is listed
+ * because the rows it reads name many workspaces.
+ */
+export const JOB_DUE_SCAN: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'job-queue',
+  file: 'apps/server/src/store/jobs.ts',
+  name: 'dueScan',
+  reason:
+    'The background worker finds the next due jobs of every workspace in ONE bounded read per ' +
+    'poll, in due order, so an idle workspace costs no statement that names it and a process ' +
+    'with nothing due issues this read and nothing else. It returns keys and due times only; ' +
+    "each job then reads and writes only its own workspace's rows through that workspace's store.",
+  index: 'idx_jobs_due (lane, due_at)',
+  issue: 'POD-7291',
+})
+
 /** Every entry, in the order they were added. */
 export const CROSS_WORKSPACE_ALLOWLIST: readonly CrossWorkspaceAllowlistEntry[] = Object.freeze([
   PROVISION_WORKSPACE_FEED,
   LIST_WORKSPACES_WITH_FEED,
   WAKE_UP_FEED_HEADS,
+  JOB_DUE_SCAN,
 ])
 
 /** The entry for a definition keyed `file:name`, if it has one. */

@@ -44,11 +44,14 @@ export const WAKE_UP_CHANNEL = 'podium_workspace_wake_up'
 export const MACHINE_NUDGE_CHANNEL = 'podium_machine_nudge'
 /** The channel of the member-access signal (POD-7288). The payload names workspace and member. */
 export const MEMBER_ACCESS_CHANNEL = 'podium_member_access'
+/** The channel of the job signal (POD-7291). The payload names the workspace. */
+export const JOB_CHANNEL = 'podium_job_due'
 
 const CHANNEL_OF: Readonly<Record<WakeUpSignal, string>> = {
   log: WAKE_UP_CHANNEL,
   'machine-nudge': MACHINE_NUDGE_CHANNEL,
   'member-access': MEMBER_ACCESS_CHANNEL,
+  job: JOB_CHANNEL,
 }
 const SIGNAL_OF: ReadonlyMap<string, WakeUpSignal> = new Map(
   Object.entries(CHANNEL_OF).map(([signal, channel]) => [channel, signal as WakeUpSignal]),

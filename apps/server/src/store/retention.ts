@@ -56,9 +56,12 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
     "The effect runner's sweep: finished records past their window and soft-deleted tombstones are purged in batches (modules/effects/runner.ts).",
   ),
   machine_commands: pruned(
-    "The machine-command sweep (modules/machine-commands/service.ts), on the effect sweep's cadence: an ended command leaves 7 days after it ended (MACHINE_COMMAND_RETENTION_MS), in batches; at most 500 wait per machine.",
+    'The machine-command removal job (modules/machine-commands/sweep-jobs.ts), due when the earliest ended command is 7 days old (MACHINE_COMMAND_RETENTION_MS), in batches; at most 500 wait per machine.',
   ),
   machine_command_heads: bounded('One row per machine that ever had a command.'),
+  jobs: bounded(
+    'The background job queue (POD-7291): one row per workspace, kind and key; a finished job leaves, a parked one stays until its reason is scheduled again.',
+  ),
   machine_nudges: bounded('One counter per machine and topic.'),
   git_watch_lists: bounded('One row per machine that ever watched a ref.'),
   git_ref_tips: bounded(

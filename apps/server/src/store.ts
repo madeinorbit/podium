@@ -115,6 +115,7 @@ import { IdentityUpgradeRepository } from './store/identity-upgrade'
 import { InteractionsRepository } from './store/interactions'
 import { IssuesRepository } from './store/issues'
 import { JanitorReadsRepository } from './store/janitor-reads'
+import { JobsRepository } from './store/jobs'
 import {
   applyLegacyDestruction,
   compactDatabase,
@@ -588,6 +589,7 @@ export class StoreDatabase {
       send: (keys, signal) => transport.send(keys, signal),
       close: () => transport.close(),
     }
+    this.jobs = new JobsRepository(this.queries)
     this.wakeUps = new WakeUpHub({
       transport: notified,
       readHeads: async (ids) => await feedHeadsOf(fleet, ids),
@@ -605,6 +607,13 @@ export class StoreDatabase {
 
   /** A SQLite file's local wake-up socket (POD-7704). Absent on Postgres and in memory. */
   readonly localWakeUps?: LocalWakeUpTransport
+
+  /**
+   * THE BACKGROUND JOB QUEUE (POD-7291): the install table `jobs`, on the global handle, so a
+   * claim or a renewal takes no workspace's write lock. Scheduling goes through
+   * `modules/jobs` (`scheduleJob`), which also wakes the runners after the commit.
+   */
+  readonly jobs: JobsRepository
 
   /**
    * Run `listener` when ANOTHER connection committed to this database since this store's

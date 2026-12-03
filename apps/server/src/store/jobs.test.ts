@@ -1,0 +1,656 @@
+/**
+ * The background job table and its runner (POD-7291), over a real store on both engines: the
+ * schedule upsert, the one guarded claim, holds by the database's clock, renewals and the late
+ * finish, the atomic finish, retries and parking, the idle cost of a poll, and that none of it
+ * writes a change-log row or takes a workspace's write lock.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import { createJobKinds, type JobKinds, NO_PAYLOAD } from '../modules/jobs/kinds'
+import { JobRunner } from '../modules/jobs/runner'
+import { scheduleJob } from '../modules/jobs/schedule'
+import type { SessionStore, StoreDatabase } from '../store'
+import { crashBetweenEffectAndFinish, runJobNow, runJobTwice } from '../test-support/jobs'
+import { openTestStore } from '../test-support/open-test-store'
+import { countStatements, expectConstantStatements } from '../test-support/statement-count'
+import { GLOBAL_CONTEXT } from './executor/transaction-context'
+import type { ScheduleJobRow } from './jobs'
+
+let store: SessionStore
+let database: StoreDatabase
+let kinds: JobKinds
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** A marker row the handlers write: an install-level job row of its own kind. */
+const MARKER = 'test.marker'
+const markerOf = (key: string) => database.jobs.get('', MARKER, key)
+const writeMarker = (key: string) =>
+  database.jobs.schedule({
+    workspace: '',
+    kind: MARKER,
+    key,
+    lane: 'worker',
+    delayMs: 3_600_000,
+    payloadJson: null,
+  })
+
+beforeEach(async () => {
+  store = await openTestStore(':memory:')
+  database = store.database
+  kinds = createJobKinds(new Map([['test.flagged', 'POD-0000']]))
+})
+
+afterEach(async () => {
+  vi.restoreAllMocks()
+  await store.close()
+})
+
+describe('scheduling', () => {
+  it('inserts, then keeps the earlier due time and replaces the payload', async () => {
+    const kind = kinds.define({
+      kind: 'test.upsert',
+      payload: z.object({ n: z.number() }),
+      maxItems: 1,
+      run: async () => 'done',
+    })
+    await scheduleJob(database, kind, { payload: { n: 1 }, due: { at: 5_000 } })
+    expect(await database.jobs.get('', 'test.upsert', '')).toMatchObject({
+      dueAt: 5_000,
+      payloadJson: '{"n":1}',
+      revision: 1,
+      lane: 'worker',
+    })
+    await scheduleJob(database, kind, { payload: { n: 2 }, due: { at: 9_000 } })
+    await scheduleJob(database, kind, { payload: { n: 3 }, due: { at: 7_000 } })
+    expect(await database.jobs.get('', 'test.upsert', '')).toMatchObject({
+      dueAt: 5_000,
+      payloadJson: '{"n":3}',
+      revision: 3,
+    })
+    await scheduleJob(database, kind, { payload: { n: 4 }, due: { at: 1_000 } })
+    expect(await database.jobs.get('', 'test.upsert', '')).toMatchObject({ dueAt: 1_000 })
+  })
+
+  it('refuses a payload that does not match the schema, or one too large', async () => {
+    const kind = kinds.define({
+      kind: 'test.payload',
+      payload: z.object({ text: z.string() }),
+      maxItems: 1,
+      run: async () => 'done',
+    })
+    await expect(scheduleJob(database, kind, { payload: { text: 7 } as never })).rejects.toThrow(
+      /schema/,
+    )
+    await expect(
+      scheduleJob(database, kind, { payload: { text: 'x'.repeat(20_000) } }),
+    ).rejects.toThrow(/bytes/)
+  })
+
+  it('joins the caller transaction: a rollback leaves no job', async () => {
+    const kind = kinds.define({
+      kind: 'test.rollback',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      run: async () => 'done',
+    })
+    await expect(
+      store.transact(async () => {
+        await scheduleJob(database, kind, { workspaceId: store.workspaceId, payload: undefined })
+        throw new Error('the reason was not stored')
+      }),
+    ).rejects.toThrow(/not stored/)
+    expect(await database.jobs.get(store.workspaceId, 'test.rollback', '')).toBeUndefined()
+  })
+
+  it('writes no change-log row and takes no workspace write lock to schedule, claim or renew', async () => {
+    const kind = kinds.define({
+      kind: 'test.quiet',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      run: async () => 'done',
+    })
+    const tally = await countStatements(store, async () => {
+      await scheduleJob(database, kind, { workspaceId: store.workspaceId, payload: undefined })
+      const claimed = await database.jobs.claim({
+        workspace: store.workspaceId,
+        kind: kind.kind,
+        key: '',
+        lane: 'worker',
+        holder: 'a',
+        holdMs: 60_000,
+      })
+      expect(claimed).toBeDefined()
+      expect(
+        await database.jobs.renew(
+          {
+            workspaceId: store.workspaceId,
+            kind: kind.kind,
+            key: '',
+            holder: 'a',
+            attempt: claimed?.attempt ?? 0,
+          },
+          60_000,
+        ),
+      ).toBeGreaterThan(0)
+    })
+    expect(tally.statements).toBe(3)
+    for (const query of tally.byQuery.keys()) {
+      expect(query).not.toMatch(/sync_feed|"changes"|`changes`|\bchanges\b/)
+    }
+  })
+})
+
+describe('the claim', () => {
+  const define = (holdMs = 60_000) =>
+    kinds.define({
+      kind: 'test.claim',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      holdMs,
+      run: async () => 'done',
+    })
+
+  it('lets exactly one of many concurrent claimers take a due row', async () => {
+    const kind = define()
+    for (let round = 0; round < 10; round++) {
+      await scheduleJob(database, kind, { key: `k${round}`, payload: undefined })
+      const winners = (
+        await Promise.all(
+          Array.from({ length: 6 }, (_, i) =>
+            database.jobs.claim({
+              workspace: '',
+              kind: kind.kind,
+              key: `k${round}`,
+              lane: 'worker',
+              holder: `runner-${i}`,
+              holdMs: kind.holdMs,
+            }),
+          ),
+        )
+      ).filter((row) => row !== undefined)
+      expect(winners).toHaveLength(1)
+      expect(winners[0]?.attempt).toBe(1)
+    }
+  })
+
+  it('takes no row before it is due, nor one another runner holds', async () => {
+    const kind = define()
+    await scheduleJob(database, kind, {
+      key: 'later',
+      payload: undefined,
+      due: { delayMs: 60_000 },
+    })
+    const claim = (key: string, holder: string) =>
+      database.jobs.claim({
+        workspace: '',
+        kind: kind.kind,
+        key,
+        lane: 'worker',
+        holder,
+        holdMs: kind.holdMs,
+      })
+    expect(await claim('later', 'a')).toBeUndefined()
+    await scheduleJob(database, kind, { key: 'now', payload: undefined })
+    expect(await claim('now', 'a')).toBeDefined()
+    expect(await claim('now', 'b')).toBeUndefined()
+  })
+
+  it('times holds by the database clock: a skewed process clock neither takes over early nor keeps a hold', async () => {
+    const kind = define(400)
+    await scheduleJob(database, kind, { payload: undefined })
+    const claim = (holder: string) =>
+      database.jobs.claim({
+        workspace: '',
+        kind: kind.kind,
+        key: '',
+        lane: 'worker',
+        holder,
+        holdMs: kind.holdMs,
+      })
+    const realNow = Date.now.bind(Date)
+    // The holder's clock runs 10 minutes behind: its hold still ends 400 ms from the database's now.
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() - 600_000)
+    expect(await claim('behind')).toBeDefined()
+    // Another process 10 minutes ahead: no early takeover.
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 600_000)
+    expect(await claim('ahead')).toBeUndefined()
+    await sleep(500)
+    // ... and no stuck hold: once 400 ms passed on the database's clock, it takes over.
+    expect(await claim('ahead')).toMatchObject({ attempt: 2 })
+  })
+})
+
+describe('a run', () => {
+  it('finishes in the handler transaction: a failing write leaves neither its rows nor a finish', async () => {
+    kinds.define({
+      kind: 'test.atomic',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      retry: { limit: 5, baseMs: 60_000 },
+      run: async (ctx) =>
+        await ctx.commit(async () => {
+          await writeMarker('atomic')
+          throw new Error('the write failed')
+        }, 'done'),
+    })
+    const result = await runJobNow(database, kinds, { kind: 'test.atomic' })
+    expect(result).toMatchObject({
+      outcome: 'failed',
+      error: expect.stringMatching(/write failed/),
+    })
+    expect(await markerOf('atomic')).toBeUndefined()
+    // The finish did not happen: the row is still there, backing off with the error stored.
+    const row = await database.jobs.get('', 'test.atomic', '')
+    expect(row).toMatchObject({
+      attempt: 1,
+      holder: null,
+      lastError: expect.stringMatching(/write failed/),
+    })
+  })
+
+  it('runs again after a crash between the outside effect and the finish', async () => {
+    const effects: number[] = []
+    kinds.define({
+      kind: 'test.crash',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      holdMs: 300,
+      run: async (ctx) => {
+        // The outside effect, then the write and finish.
+        effects.push(ctx.attempt)
+        return await ctx.commit(() => writeMarker(`crash-${ctx.attempt}`), 'done')
+      },
+    })
+    const rerun = await crashBetweenEffectAndFinish(database, kinds, { kind: 'test.crash' })
+    expect(rerun).toMatchObject({ outcome: 'done' })
+    // The effect happened twice; only the second run's write and finish committed.
+    expect(effects).toEqual([1, 2])
+    expect(await markerOf('crash-1')).toBeUndefined()
+    expect(await markerOf('crash-2')).toBeDefined()
+    expect(await database.jobs.get('', 'test.crash', '')).toBeUndefined()
+  })
+
+  it('commits the write and the finish together', async () => {
+    kinds.define({
+      kind: 'test.together',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      run: async (ctx) => await ctx.commit(() => writeMarker('together'), 'done'),
+    })
+    expect(await runJobNow(database, kinds, { kind: 'test.together' })).toMatchObject({
+      outcome: 'done',
+    })
+    expect(await markerOf('together')).toBeDefined()
+    expect(await database.jobs.get('', 'test.together', '')).toBeUndefined()
+  })
+
+  it('keeps a reason scheduled during the run: done releases the row to it', async () => {
+    kinds.define({
+      kind: 'test.pending',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      run: async () => {
+        await database.jobs.schedule({
+          workspace: '',
+          kind: 'test.pending',
+          key: '',
+          lane: 'worker',
+          delayMs: 0,
+          payloadJson: null,
+        })
+        return 'done'
+      },
+    })
+    expect(await runJobNow(database, kinds, { kind: 'test.pending' })).toMatchObject({
+      outcome: 'done',
+    })
+    const row = await database.jobs.get('', 'test.pending', '')
+    expect(row).toMatchObject({ holder: null, pendingDueAt: null, attempt: 0 })
+    expect(row?.dueAt).not.toBeNull()
+  })
+
+  it('may run twice', async () => {
+    let runs = 0
+    kinds.define({
+      kind: 'test.twice',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      run: async () => {
+        runs++
+        return 'done'
+      },
+    })
+    const [first, second] = await runJobTwice(database, kinds, { kind: 'test.twice' })
+    expect(first?.outcome).toBe('done')
+    expect(second?.outcome).toBe('done')
+    expect(runs).toBe(2)
+  })
+
+  it('backs off, then parks at its limit with the last error, which the diagnostics show', async () => {
+    kinds.define({
+      kind: 'test.failing',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      retry: { limit: 3, baseMs: 50, maxMs: 1_000 },
+      run: async (ctx) => {
+        throw new Error(`failure ${ctx.attempt}`)
+      },
+    })
+    const first = await runJobNow(database, kinds, { kind: 'test.failing' })
+    expect(first).toMatchObject({ outcome: 'failed', attempt: 1 })
+    const backingOff = await database.jobs.get('', 'test.failing', '')
+    expect(backingOff).toMatchObject({ attempt: 1, lastError: 'failure 1' })
+    // Doubling from 50 ms, up to a fifth less: due 40-50 ms after the failure.
+    expect((backingOff?.dueAt ?? 0) - (backingOff?.updatedAt ?? 0)).toBeGreaterThanOrEqual(40)
+    expect(await runJobNow(database, kinds, { kind: 'test.failing' })).toMatchObject({
+      outcome: 'failed',
+      attempt: 2,
+    })
+    const last = await runJobNow(database, kinds, { kind: 'test.failing' })
+    expect(last).toMatchObject({ outcome: 'parked', attempt: 3 })
+    expect(await database.jobs.get('', 'test.failing', '')).toMatchObject({
+      dueAt: null,
+      holder: null,
+      lastError: 'failure 3',
+    })
+    const runner = new JobRunner({ database, kinds, lane: 'worker' })
+    expect(await runner.parked()).toEqual([
+      { kind: 'test.failing', parked: 1, lastError: 'failure 3' },
+    ])
+    // A parked row is not due: the scan does not return it.
+    expect(await database.jobs.due('worker', 10)).toEqual([])
+  })
+
+  it('drops at its limit when the kind says so', async () => {
+    kinds.define({
+      kind: 'test.dropping',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      retry: { limit: 1 },
+      atLimit: 'drop',
+      run: async () => {
+        throw new Error('no')
+      },
+    })
+    expect(await runJobNow(database, kinds, { kind: 'test.dropping' })).toMatchObject({
+      outcome: 'dropped',
+    })
+    expect(await database.jobs.get('', 'test.dropping', '')).toBeUndefined()
+  })
+
+  it('goes on at its cadence when a recurring kind fails past its limit', async () => {
+    kinds.define({
+      kind: 'test.recurring',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      retry: { limit: 1 },
+      recurring: { everyMs: 60_000 },
+      run: async () => {
+        throw new Error('still failing')
+      },
+    })
+    expect(await runJobNow(database, kinds, { kind: 'test.recurring' })).toMatchObject({
+      outcome: 'failed',
+    })
+    const row = await database.jobs.get('', 'test.recurring', '')
+    expect(row).toMatchObject({ parkedAt: null, lastError: 'still failing' })
+    expect((row?.dueAt ?? 0) - (row?.updatedAt ?? 0)).toBe(60_000)
+  })
+})
+
+describe('a held kind', () => {
+  it('renews while it runs; when renewals stop another takes over within one hold, the abort fires and the late finish changes nothing', async () => {
+    const holdMs = 600
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let aborted = false
+    kinds.define({
+      kind: 'test.held',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      holdMs,
+      held: true,
+      run: async (ctx) => {
+        ctx.signal.addEventListener('abort', () => {
+          aborted = true
+        })
+        await gate
+        // The late finish: its write must not survive.
+        return await ctx.commit(() => writeMarker('late'), 'done')
+      },
+    })
+    await database.jobs.schedule({
+      workspace: '',
+      kind: 'test.held',
+      key: '',
+      lane: 'worker',
+      delayMs: 0,
+      payloadJson: null,
+    })
+    const a = new JobRunner({ database, kinds, lane: 'worker', holder: 'a' })
+    const b = new JobRunner({ database, kinds, lane: 'worker', holder: 'b' })
+    const running = a.runNow('test.held')
+    await sleep(50)
+    // Renewed: three hold lengths later nobody has taken it.
+    for (let i = 0; i < 6; i++) {
+      await sleep(holdMs / 2)
+      expect(await b.runNow('test.held')).toBeUndefined()
+    }
+    // A's renewals stop (its loop or its connection stalls) for longer than the hold.
+    const renew = database.jobs.renew.bind(database.jobs)
+    let stalled = true
+    vi.spyOn(database.jobs, 'renew').mockImplementation(async (hold, ms) => {
+      while (stalled) await sleep(20)
+      return await renew(hold, ms)
+    })
+    const stoppedAt = performance.now()
+    const bTook = (async () => {
+      for (;;) {
+        // B's own run of the kind waits at the gate too; it is the holder now.
+        const claimed = await database.jobs.claim({
+          workspace: '',
+          kind: 'test.held',
+          key: '',
+          lane: 'worker',
+          holder: 'b',
+          holdMs: 60_000,
+        })
+        if (claimed) return claimed
+        await sleep(25)
+      }
+    })()
+    const claimed = await bTook
+    expect(performance.now() - stoppedAt).toBeLessThan(holdMs + 400)
+    expect(claimed.attempt).toBe(2)
+    stalled = false
+    await sleep(holdMs)
+    expect(aborted).toBe(true)
+    release()
+    const takeover = await running
+    expect(takeover).toMatchObject({ outcome: 'lost' })
+    expect(await markerOf('late')).toBeUndefined()
+    expect(await database.jobs.get('', 'test.held', '')).toMatchObject({ holder: 'b', attempt: 2 })
+    await a.close(0)
+    await b.close(0)
+  })
+})
+
+describe('the runner', () => {
+  it('runs a job scheduled now within the wake-up, and the poll when the wake-up is lost', async () => {
+    const ran: number[] = []
+    const kind = kinds.define({
+      kind: 'test.wake',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      run: async () => {
+        ran.push(performance.now())
+        return 'done'
+      },
+    })
+    const runner = new JobRunner({ database, kinds, lane: 'worker', pollMs: 60_000 })
+    runner.start()
+    await sleep(50)
+    const at = performance.now()
+    await scheduleJob(database, kind, { key: 'woken', payload: undefined })
+    while (ran.length === 0 && performance.now() - at < 5_000) await sleep(10)
+    expect(ran.length).toBe(1)
+    expect((ran[0] ?? 0) - at).toBeLessThan(1_000)
+    await runner.close()
+
+    // The wake-up lost: the poll finds it.
+    const polling = new JobRunner({ database, kinds, lane: 'worker', pollMs: 300 })
+    vi.spyOn(database.wakeUps, 'publishJob').mockImplementation(() => {})
+    polling.start()
+    await sleep(50)
+    const lostAt = performance.now()
+    await scheduleJob(database, kind, { key: 'polled', payload: undefined })
+    while (ran.length === 1 && performance.now() - lostAt < 5_000) await sleep(10)
+    expect(ran.length).toBe(2)
+    expect((ran[1] ?? 0) - lostAt).toBeLessThan(300 * 1.2 + 500)
+    await polling.close()
+  })
+
+  it('issues one bounded due scan per poll with nothing due, naming no workspace', async () => {
+    kinds.define({ kind: 'test.idle', payload: NO_PAYLOAD, maxItems: 1, run: async () => 'done' })
+    await expectConstantStatements(
+      {
+        name: 'an idle poll',
+        async setup(size) {
+          for (let i = 0; i < size; i++) {
+            await database.jobs.schedule({
+              workspace: `ws-idle-${size}-${i}` as ScheduleJobRow['workspace'],
+              kind: 'test.idle',
+              key: '',
+              lane: 'worker',
+              delayMs: 3_600_000,
+              payloadJson: null,
+            })
+          }
+          return new JobRunner({ database, kinds, lane: 'worker' })
+        },
+        target: () => store,
+        run: async (runner) => await runner.pollOnce(),
+        check: async (_result, runner) => {
+          expect(runner.diagnostics().scans).toBe(1)
+          expect(runner.diagnostics().running).toBe(0)
+        },
+      },
+      1,
+    )
+    const runner = new JobRunner({ database, kinds, lane: 'worker' })
+    const tally = await countStatements(store, () => runner.pollOnce())
+    for (const query of tally.byQuery.keys()) expect(query).not.toMatch(/ws-idle/)
+  })
+
+  it('lists a flagged kind as not taken in a background worker, and takes it only on its lane', async () => {
+    kinds.define({
+      kind: 'test.flagged',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      needsMachineLink: { removedBy: 'POD-0000' },
+      run: async () => 'done',
+    })
+    const worker = new JobRunner({ database, kinds, lane: 'worker' })
+    expect(worker.diagnostics().notTakenHere).toEqual([
+      { kind: 'test.flagged', reason: expect.stringMatching(/needsMachineLink.*POD-0000/) },
+    ])
+    await database.jobs.schedule({
+      workspace: '',
+      kind: 'test.flagged',
+      key: '',
+      lane: 'machine-link',
+      delayMs: 0,
+      payloadJson: null,
+    })
+    await worker.pollOnce()
+    await worker.settled()
+    expect(await database.jobs.get('', 'test.flagged', '')).toBeDefined()
+    const linked = new JobRunner({ database, kinds, lane: 'machine-link' })
+    await linked.pollOnce()
+    await linked.settled()
+    expect(await database.jobs.get('', 'test.flagged', '')).toBeUndefined()
+  })
+
+  it('reports a run that blocks the serving loop past its budget, per kind', async () => {
+    kinds.define({
+      kind: 'test.flagged',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      needsMachineLink: { removedBy: 'POD-0000' },
+      run: async () => {
+        await sleep(20)
+        const until = performance.now() + 200
+        while (performance.now() < until) {
+          // Block the loop.
+        }
+        return 'done'
+      },
+    })
+    const result = await runJobNow(database, kinds, { kind: 'test.flagged' })
+    expect(result?.maxLoopBlockMs).toBeGreaterThanOrEqual(150)
+    const { expectWithinLoopBudget } = await import('../test-support/jobs')
+    expect(() => expectWithinLoopBudget(result)).toThrow(/blocked the loop/)
+  })
+
+  it('hands a running job back at close within its bound, due again at once', async () => {
+    kinds.define({
+      kind: 'test.slow',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      run: () => new Promise(() => {}),
+    })
+    await database.jobs.schedule({
+      workspace: '',
+      kind: 'test.slow',
+      key: '',
+      lane: 'worker',
+      delayMs: 0,
+      payloadJson: null,
+    })
+    const runner = new JobRunner({ database, kinds, lane: 'worker' })
+    await runner.pollOnce()
+    expect(runner.diagnostics().running).toBe(1)
+    const at = performance.now()
+    await runner.close(200)
+    expect(performance.now() - at).toBeLessThan(1_000)
+    const row = await database.jobs.get('', 'test.slow', '')
+    expect(row).toMatchObject({ holder: null })
+    expect(await database.jobs.due('worker', 10)).toHaveLength(1)
+  })
+
+  it('refuses a flagged kind without its allowlist line', () => {
+    expect(() =>
+      createJobKinds(new Map()).define({
+        kind: 'test.unlisted',
+        payload: NO_PAYLOAD,
+        maxItems: 1,
+        needsMachineLink: { removedBy: 'POD-0000' },
+        run: async () => 'done',
+      }),
+    ).toThrow(/machine-link-allowlist/)
+  })
+
+  it('runs install-level work in the global context', async () => {
+    let inside = false
+    kinds.define({
+      kind: 'test.install',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      run: async (ctx) => {
+        expect(ctx.store).toBeUndefined()
+        return await ctx.commit(async () => {
+          inside = true
+          await database.transactFor(GLOBAL_CONTEXT, () => writeMarker('install'))
+        }, 'done')
+      },
+    })
+    expect(await runJobNow(database, kinds, { kind: 'test.install' })).toMatchObject({
+      outcome: 'done',
+    })
+    expect(inside).toBe(true)
+    expect(await markerOf('install')).toBeDefined()
+  })
+})

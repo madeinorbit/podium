@@ -394,6 +394,10 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     'Sorts the active orders of one lane, found through idx_ship_orders_lane (POD-6172).',
   ],
   [
+    'apps/server/src/store/jobs.ts:parkedByKind',
+    'Walks the partial index idx_jobs_parked (named with INDEXED BY), which holds the parked job rows only: a diagnostics read of the jobs that stopped at their retry limit, never the live queue (POD-7291).',
+  ],
+  [
     'apps/server/src/store/shipping.ts:shippedLeadersOfOpenTrains',
     'Walks the partial index idx_ship_train_manifests_open_lane (named with INDEXED BY): the open trains only, never the released history; each leader is one primary-key probe (POD-6207). The plan is asserted below.',
   ],

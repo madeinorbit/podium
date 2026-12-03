@@ -1,0 +1,578 @@
+// workspace-scoped (POD-6959)
+/**
+ * THE BACKGROUND JOB QUEUE (POD-7291; POD-6954 design 4.7): the `jobs` table's statements.
+ *
+ * Pure persistence; the kinds, the scheduling call and the runner live in `modules/jobs/`.
+ *
+ * ONE ROW PER (workspace, kind, key). Its life:
+ *
+ * - SCHEDULE (`schedule`), usually inside the transaction that creates the reason: insert, or
+ *   update the row that exists. The earlier due time wins and the payload is replaced. A parked
+ *   row comes back with fresh attempts. While the row is held, the new due time goes to
+ *   `pending_due_at` instead: the run in progress may not have seen this reason.
+ * - CLAIM (`claim`): one guarded update. It sets `holder`, `hold_until` and moves `due_at` to
+ *   the end of the hold, raises `attempt`, and only where the row is due (`due_at` reached)
+ *   and no hold is running. The database lets exactly one claimer win; the caller checks the
+ *   returned row. A held row is due again when its hold runs out, so a holder that dies leaves
+ *   a row the next scan finds.
+ * - RENEW (`renew`): a holder moves its hold (and so `due_at`) forward.
+ * - FINISH: `finishDone` deletes the row, or releases it to its pending due time;
+ *   `finishAgain` releases it to a next due time; `finishFailed` backs it off; `park` and
+ *   `drop` end it at its retry limit; `release` hands an interrupted run back. Every finish is
+ *   guarded by `holder` AND `attempt`, so the finish of a holder another process has replaced
+ *   changes nothing. Run inside the handler's last write transaction, it commits or rolls back
+ *   with that transaction's writes.
+ *
+ * EVERY TIME IS THE DATABASE'S CLOCK in epoch milliseconds (`dbNow`): a process whose clock is
+ * ahead or behind can neither take a hold over early nor keep one stuck. A due time a caller
+ * gives explicitly (`dueAt`, from a stored value such as a command's `start_by`) is compared
+ * with that clock as it is.
+ *
+ * THE GLOBAL CONTEXT. `jobs` is an install table (`store/workspace-manifest.ts`); every
+ * statement here is a `preparedGlobal` run on the store's global handle. Outside a transaction
+ * a claim, a renewal or a schedule is one autocommitted statement that takes no workspace's
+ * write lock; inside a workspace's write transaction it joins that transaction.
+ */
+
+import type { WorkspaceId } from '@podium/model'
+import { and, asc, count, eq, isNotNull, lte, type SQL, sql } from 'drizzle-orm'
+import type { jobs } from '../migrations/schema'
+import { dialectOf } from './executor/dialect-prepared'
+import type { GlobalQueries, GlobalTables, StoreDb, StoreDrizzle } from './executor/sync-drizzle'
+import { preparedGlobal } from './executor/sync-drizzle'
+import { bareColumns, throughIndex } from './index-hints'
+
+/** The `workspace_id` of an install-level job: the installation's own work. */
+export const INSTALL_JOB_SCOPE = ''
+
+/**
+ * Which runners take a row: `worker`, a background worker process; `machine-link`, a kind
+ * flagged `needsMachineLink`, taken only on the main loop of a process with daemon links.
+ */
+export type JobLane = 'worker' | 'machine-link'
+
+/** A payload larger than this is refused at schedule time: name large data instead. */
+export const JOB_PAYLOAD_MAX_BYTES = 16 * 1024
+/** A stored error is cut to this length. */
+export const JOB_ERROR_MAX_CHARS = 2_000
+
+/** One row of the due scan. */
+export interface DueJob {
+  readonly workspaceId: string
+  readonly kind: string
+  readonly key: string
+  readonly dueAt: number
+  /** The database clock when the scan ran. */
+  readonly now: number
+}
+
+/** What a winning claim returns. */
+export interface ClaimedJob {
+  readonly workspaceId: string
+  readonly kind: string
+  readonly key: string
+  readonly attempt: number
+  readonly payloadJson: string | null
+  readonly holdUntil: number
+  readonly revision: number
+}
+
+/** A held row's guard: the holder and the attempt its claim made. */
+export interface JobHold {
+  readonly workspaceId: string
+  readonly kind: string
+  readonly key: string
+  readonly holder: string
+  readonly attempt: number
+}
+
+/** One row as it is stored (tests and diagnostics). */
+export interface JobRow {
+  readonly workspaceId: string
+  readonly kind: string
+  readonly key: string
+  readonly lane: string
+  readonly dueAt: number | null
+  readonly holder: string | null
+  readonly holdUntil: number | null
+  readonly pendingDueAt: number | null
+  readonly revision: number
+  readonly attempt: number
+  readonly payloadJson: string | null
+  readonly lastError: string | null
+  readonly parkedAt: number | null
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+/** The parked rows of one kind. */
+export interface ParkedJobs {
+  readonly kind: string
+  readonly parked: number
+  /** One of its parked rows' last errors. */
+  readonly lastError: string | null
+}
+
+const P = (name: string) => sql.placeholder(name)
+
+/**
+ * The database's clock in epoch milliseconds. One value per statement on both engines: SQLite's
+ * `'now'` is fixed for a statement, Postgres's `statement_timestamp()` is the statement's start.
+ */
+function dbNow(db: StoreDrizzle): SQL<number> {
+  return dialectOf(db) === 'pg'
+    ? sql<number>`(floor(extract(epoch from statement_timestamp()) * 1000))::bigint`
+    : sql<number>`CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)`
+}
+
+/** The smaller of two non-null values. */
+function least(db: StoreDrizzle, a: SQL | unknown, b: SQL | unknown): SQL {
+  return dialectOf(db) === 'pg' ? sql`LEAST(${a}, ${b})` : sql`MIN(${a}, ${b})`
+}
+
+/** A bound integer placeholder Postgres types as bigint. */
+function int(db: StoreDrizzle, name: string): SQL {
+  return dialectOf(db) === 'pg' ? sql`CAST(${P(name)} AS bigint)` : sql`${P(name)}`
+}
+
+const j = (t: GlobalTables) => t.jobs
+
+/** The row's key: `(workspace, kind, key)`. */
+const keyIs = (t: GlobalTables) =>
+  and(eq(j(t).workspaceId, P('workspace')), eq(j(t).kind, P('kind')), eq(j(t).jobKey, P('key')))
+
+/** The row's key and its hold: the guard of every renewal and finish. */
+const heldBy = (t: GlobalTables) =>
+  and(keyIs(t), eq(j(t).holder, P('holder')), eq(j(t).attempt, P('attempt')))
+
+/** A due time: `dueAt` as given, else the database's clock plus `delayMs`. */
+const dueOf = (db: StoreDrizzle) =>
+  sql`COALESCE(${int(db, 'dueAt')}, ${dbNow(db)} + ${int(db, 'delayMs')})`
+
+/** The cleared hold of a finished run. */
+const noHold = { holder: sql`NULL`, holdUntil: sql`NULL` }
+
+/**
+ * SCHEDULE: insert, or update the row that exists. The earlier due time wins; a held row keeps
+ * its hold and takes the new due time as pending; a parked row comes back with fresh attempts.
+ */
+const scheduleJob = preparedGlobal((db, t) => {
+  const now = dbNow(db)
+  return db
+    .insert(j(t))
+    .values({
+      workspaceId: P('workspace'),
+      kind: P('kind'),
+      jobKey: P('key'),
+      lane: P('lane'),
+      dueAt: dueOf(db),
+      revision: 1,
+      attempt: 0,
+      payloadJson: P('payload'),
+      createdAt: now,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [j(t).workspaceId, j(t).kind, j(t).jobKey],
+      set: {
+        lane: sql`excluded.lane`,
+        dueAt: sql`CASE
+          WHEN ${j(t).holder} IS NOT NULL THEN ${j(t).dueAt}
+          WHEN ${j(t).dueAt} IS NULL THEN excluded.due_at
+          ELSE ${least(db, j(t).dueAt, sql`excluded.due_at`)} END`,
+        pendingDueAt: sql`CASE
+          WHEN ${j(t).holder} IS NULL THEN ${j(t).pendingDueAt}
+          WHEN ${j(t).pendingDueAt} IS NULL THEN excluded.due_at
+          ELSE ${least(db, j(t).pendingDueAt, sql`excluded.due_at`)} END`,
+        attempt: sql`CASE WHEN ${j(t).parkedAt} IS NOT NULL THEN 0 ELSE ${j(t).attempt} END`,
+        lastError: sql`CASE WHEN ${j(t).parkedAt} IS NOT NULL THEN NULL ELSE ${j(t).lastError} END`,
+        parkedAt: sql`NULL`,
+        revision: sql`${j(t).revision} + 1`,
+        payloadJson: sql`excluded.payload_json`,
+        updatedAt: sql`excluded.updated_at`,
+      },
+    })
+    .returning({ dueAt: j(t).dueAt, pendingDueAt: j(t).pendingDueAt })
+    .prepare()
+})
+
+/**
+ * CLAIM: take a due row that no running hold covers. A pending due time that has come is part
+ * of this run; one still ahead stays pending.
+ */
+const claimJob = preparedGlobal((db, t) => {
+  const now = dbNow(db)
+  return db
+    .update(j(t))
+    .set({
+      holder: P('holder'),
+      holdUntil: sql`${now} + ${int(db, 'holdMs')}`,
+      dueAt: sql`${now} + ${int(db, 'holdMs')}`,
+      pendingDueAt: sql`CASE WHEN ${j(t).pendingDueAt} <= ${now} THEN NULL ELSE ${j(t).pendingDueAt} END`,
+      attempt: sql`${j(t).attempt} + 1`,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        keyIs(t),
+        eq(j(t).lane, P('lane')),
+        isNotNull(j(t).dueAt),
+        lte(j(t).dueAt, now),
+        sql`(${j(t).holdUntil} IS NULL OR ${j(t).holdUntil} <= ${now})`,
+      ),
+    )
+    .returning({
+      workspaceId: j(t).workspaceId,
+      kind: j(t).kind,
+      key: j(t).jobKey,
+      attempt: j(t).attempt,
+      payloadJson: j(t).payloadJson,
+      holdUntil: j(t).holdUntil,
+      revision: j(t).revision,
+    })
+    .prepare()
+})
+
+/** RENEW: move the hold (and the due time it stands for) forward. */
+const renewJob = preparedGlobal((db, t) => {
+  const now = dbNow(db)
+  return db
+    .update(j(t))
+    .set({
+      holdUntil: sql`${now} + ${int(db, 'holdMs')}`,
+      dueAt: sql`${now} + ${int(db, 'holdMs')}`,
+      updatedAt: now,
+    })
+    .where(heldBy(t))
+    .returning({ holdUntil: j(t).holdUntil })
+    .prepare()
+})
+
+/** DONE, nothing pending: the row leaves. */
+const deleteDone = preparedGlobal((db, t) =>
+  db
+    .delete(j(t))
+    .where(and(heldBy(t), sql`${j(t).pendingDueAt} IS NULL`))
+    .returning({ key: j(t).jobKey })
+    .prepare(),
+)
+
+/** DONE with a pending reason, or AGAIN: release to the earlier of `next` and the pending time. */
+const releaseTo = preparedGlobal((db, t) => {
+  const now = dbNow(db)
+  // `next` absent (done): the pending time alone.
+  const next = sql`COALESCE(${int(db, 'dueAt')}, ${now} + ${int(db, 'delayMs')})`
+  return db
+    .update(j(t))
+    .set({
+      ...noHold,
+      dueAt: sql`CASE
+        WHEN ${P('withNext')} = 0 THEN ${j(t).pendingDueAt}
+        WHEN ${j(t).pendingDueAt} IS NULL THEN ${next}
+        ELSE ${least(db, j(t).pendingDueAt, next)} END`,
+      pendingDueAt: sql`NULL`,
+      attempt: sql`CASE WHEN ${P('resetAttempt')} = 1 THEN 0 ELSE ${j(t).attempt} END`,
+      lastError: P('lastError'),
+      updatedAt: now,
+    })
+    .where(and(heldBy(t), sql`(${P('withNext')} = 1 OR ${j(t).pendingDueAt} IS NOT NULL)`))
+    .returning({ dueAt: j(t).dueAt })
+    .prepare()
+})
+
+/** AT THE LIMIT, nothing pending: `park` keeps the row, marked and not due. */
+const parkJob = preparedGlobal((db, t) => {
+  const now = dbNow(db)
+  return db
+    .update(j(t))
+    .set({
+      ...noHold,
+      dueAt: sql`NULL`,
+      parkedAt: now,
+      lastError: P('lastError'),
+      updatedAt: now,
+    })
+    .where(and(heldBy(t), sql`${j(t).pendingDueAt} IS NULL`))
+    .returning({ key: j(t).jobKey })
+    .prepare()
+})
+
+/** INTERRUPTED (this process stops): hand the row back, due now, keeping what is pending. */
+const releaseInterrupted = preparedGlobal((db, t) => {
+  const now = dbNow(db)
+  return db
+    .update(j(t))
+    .set({ ...noHold, dueAt: now, updatedAt: now })
+    .where(heldBy(t))
+    .returning({ key: j(t).jobKey })
+    .prepare()
+})
+
+/**
+ * THE DUE SCAN (cross-workspace allowlist: `JOB_DUE_SCAN`): the next due rows of a lane, of every workspace, in due order, bounded by
+ * `limit`. A held row is due at the end of its hold, so this range finds the rows whose holder
+ * died too; it skips rows a running hold covers.
+ */
+const dueScan = preparedGlobal((db, t) => {
+  const now = dbNow(db)
+  return db
+    .select({
+      workspaceId: j(t).workspaceId,
+      kind: j(t).kind,
+      key: j(t).jobKey,
+      dueAt: j(t).dueAt,
+      now: sql<number>`${now}`.mapWith(Number),
+    })
+    .from(j(t))
+    .where(
+      and(
+        eq(j(t).lane, P('lane')),
+        lte(j(t).dueAt, now),
+        sql`(${j(t).holdUntil} IS NULL OR ${j(t).holdUntil} <= ${now})`,
+      ),
+    )
+    .orderBy(asc(j(t).dueAt))
+    .limit(P('limit'))
+    .prepare()
+})
+
+/** The parked rows per kind, through their partial index (diagnostics, on demand). */
+const parkedByKind = preparedGlobal((db, t) => {
+  const c = bareColumns(j(t))
+  return db
+    .select({
+      kind: c.kind,
+      parked: count(),
+      lastError: sql<string | null>`MAX(${sql.identifier('last_error')})`,
+    })
+    .from(throughIndex(db, j(t), 'idx_jobs_parked'))
+    .where(sql`${sql.identifier('parked_at')} IS NOT NULL`)
+    .groupBy(c.kind)
+    .prepare()
+})
+
+/** The rows of one kind in one workspace, in key order (tests and diagnostics). */
+const rowsOfKind = preparedGlobal((db, t) =>
+  db
+    .select()
+    .from(j(t))
+    .where(and(eq(j(t).workspaceId, P('workspace')), eq(j(t).kind, P('kind'))))
+    .orderBy(asc(j(t).jobKey))
+    .limit(P('limit'))
+    .prepare(),
+)
+
+/** One row by its key (tests and diagnostics). */
+const jobByKey = preparedGlobal((db, t) => db.select().from(j(t)).where(keyIs(t)).prepare())
+
+const toRow = (r: typeof jobs.$inferSelect): JobRow => ({
+  workspaceId: r.workspaceId,
+  kind: r.kind,
+  key: r.jobKey,
+  lane: r.lane,
+  dueAt: r.dueAt,
+  holder: r.holder,
+  holdUntil: r.holdUntil,
+  pendingDueAt: r.pendingDueAt,
+  revision: r.revision,
+  attempt: r.attempt,
+  payloadJson: r.payloadJson,
+  lastError: r.lastError,
+  parkedAt: r.parkedAt,
+  createdAt: r.createdAt,
+  updatedAt: r.updatedAt,
+})
+
+/** What `schedule` takes. Exactly one of `dueAt` and `delayMs` decides the due time. */
+export interface ScheduleJobRow {
+  readonly workspace: WorkspaceId | typeof INSTALL_JOB_SCOPE
+  readonly kind: string
+  readonly key: string
+  readonly lane: JobLane
+  /** Epoch milliseconds; compared with the database's clock as it is. */
+  readonly dueAt?: number
+  /** From the database's clock; 0 when neither is given. */
+  readonly delayMs?: number
+  readonly payloadJson: string | null
+}
+
+/** How a run ends, for {@link JobsRepository.finish}. */
+export type JobFinish =
+  /** Nothing left: the row leaves, or waits for its pending reason. */
+  | { readonly kind: 'done' }
+  /** Run again at `dueAt` or after `delayMs` (or earlier, for a pending reason). */
+  | {
+      readonly kind: 'again'
+      readonly dueAt?: number
+      readonly delayMs?: number
+      /** Keep the attempt count: a failure backing off. Default: reset. */
+      readonly failed?: boolean
+      readonly lastError?: string | null
+    }
+  /** At the retry limit: kept, marked and not due. */
+  | { readonly kind: 'park'; readonly lastError: string }
+  /** At the retry limit: the row leaves. */
+  | { readonly kind: 'drop' }
+
+/**
+ * Why a finish found no row to change: another process took the row over after this hold ran
+ * out. Thrown inside the handler's last transaction, it rolls that transaction back.
+ */
+export class JobHoldLostError extends Error {
+  constructor(readonly hold: JobHold) {
+    super(
+      `job ${hold.kind} '${hold.key}' of workspace '${hold.workspaceId}' is no longer held by ` +
+        `${hold.holder} (attempt ${hold.attempt}): another runner took it over`,
+    )
+    this.name = 'JobHoldLostError'
+  }
+}
+
+export class JobsRepository {
+  private readonly db: StoreDb
+
+  constructor(queries: GlobalQueries) {
+    this.db = queries.db
+  }
+
+  /** Insert or update a job row; in the caller's transaction when one is open. */
+  async schedule(row: ScheduleJobRow): Promise<{ dueAt: number | null }> {
+    const [out] = await scheduleJob(this.db).all({
+      workspace: row.workspace,
+      kind: row.kind,
+      key: row.key,
+      lane: row.lane,
+      dueAt: row.dueAt ?? null,
+      delayMs: row.delayMs ?? 0,
+      payload: row.payloadJson,
+    })
+    return { dueAt: out?.dueAt ?? null }
+  }
+
+  /** The next due rows of `lane`, in due order: one statement. */
+  async due(lane: JobLane, limit: number): Promise<DueJob[]> {
+    const rows = await dueScan(this.db).all({ lane, limit })
+    return rows.map((r) => ({
+      workspaceId: r.workspaceId,
+      kind: r.kind,
+      key: r.key,
+      dueAt: r.dueAt ?? 0,
+      now: r.now,
+    }))
+  }
+
+  /** Take the row for `holder`; `undefined` when another took it or it is not due. */
+  async claim(input: {
+    workspace: string
+    kind: string
+    key: string
+    lane: JobLane
+    holder: string
+    holdMs: number
+  }): Promise<ClaimedJob | undefined> {
+    const [row] = await claimJob(this.db).all(input)
+    if (!row || row.holdUntil === null) return undefined
+    return { ...row, holdUntil: row.holdUntil }
+  }
+
+  /** Move the hold forward; `undefined` when it is no longer this holder's. */
+  async renew(hold: JobHold, holdMs: number): Promise<number | undefined> {
+    const [row] = await renewJob(this.db).all({ ...guard(hold), holdMs })
+    return row?.holdUntil ?? undefined
+  }
+
+  /**
+   * End a run. Throws {@link JobHoldLostError} when the row is no longer this holder's, so
+   * inside the handler's last transaction a late finish rolls the transaction back.
+   */
+  async finish(hold: JobHold, how: JobFinish): Promise<void> {
+    const key = guard(hold)
+    switch (how.kind) {
+      case 'done': {
+        if ((await deleteDone(this.db).all(key)).length > 0) return
+        // A reason arrived during the run: release to it.
+        const released = await releaseTo(this.db).all({
+          ...key,
+          withNext: 0,
+          dueAt: null,
+          delayMs: 0,
+          resetAttempt: 1,
+          lastError: null,
+        })
+        if (released.length > 0) return
+        break
+      }
+      case 'again': {
+        const released = await releaseTo(this.db).all({
+          ...key,
+          withNext: 1,
+          dueAt: how.dueAt ?? null,
+          delayMs: how.delayMs ?? 0,
+          resetAttempt: how.failed === true ? 0 : 1,
+          lastError: how.lastError == null ? null : clip(how.lastError),
+        })
+        if (released.length > 0) return
+        break
+      }
+      case 'park':
+      case 'drop': {
+        const ended =
+          how.kind === 'park'
+            ? await parkJob(this.db).all({ ...key, lastError: clip(how.lastError) })
+            : await deleteDone(this.db).all(key)
+        if (ended.length > 0) return
+        // A reason arrived during the failing run: it gets fresh attempts.
+        const released = await releaseTo(this.db).all({
+          ...key,
+          withNext: 0,
+          dueAt: null,
+          delayMs: 0,
+          resetAttempt: 1,
+          lastError: how.kind === 'park' ? clip(how.lastError) : null,
+        })
+        if (released.length > 0) return
+        break
+      }
+    }
+    throw new JobHoldLostError(hold)
+  }
+
+  /** Hand an interrupted run back, due now. False when the hold was already lost. */
+  async release(hold: JobHold): Promise<boolean> {
+    return (await releaseInterrupted(this.db).all(guard(hold))).length > 0
+  }
+
+  /** The parked rows, per kind. */
+  async parked(): Promise<ParkedJobs[]> {
+    return (await parkedByKind(this.db).all()).map((r) => ({
+      kind: r.kind,
+      parked: Number(r.parked),
+      lastError: r.lastError,
+    }))
+  }
+
+  /** The rows of `kind` in `workspace`, at most `limit`, in key order. */
+  async ofKind(workspace: string, kind: string, limit = 1_000): Promise<JobRow[]> {
+    return (await rowsOfKind(this.db).all({ workspace, kind, limit })).map(toRow)
+  }
+
+  /** One row as stored. */
+  async get(workspace: string, kind: string, key: string): Promise<JobRow | undefined> {
+    const row = await jobByKey(this.db).get({ workspace, kind, key })
+    return row ? toRow(row) : undefined
+  }
+}
+
+function guard(hold: JobHold) {
+  return {
+    workspace: hold.workspaceId,
+    kind: hold.kind,
+    key: hold.key,
+    holder: hold.holder,
+    attempt: hold.attempt,
+  }
+}
+
+function clip(error: string): string {
+  return error.length > JOB_ERROR_MAX_CHARS ? `${error.slice(0, JOB_ERROR_MAX_CHARS)}…` : error
+}
