@@ -33,7 +33,6 @@ import {
   expectArmed,
   expectConstantStatements,
   measureAtSizes,
-  pinnedCountFor,
   quietBackgroundWork,
   type StatementPin,
   type StatementTally,
@@ -206,26 +205,21 @@ const plantPerSession = (f: Fixture): (() => void) => {
 // SQLite VM; retain the PG lane's 90-second allowance and give SQLite 60 seconds.
 const fixtureTimeout = testStoreEngine() === 'pg' ? 90_000 : 60_000
 describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () => {
-  // A send to a session on an issue also queues a delivery pass for the
-  // issue's held mail. These pins hold that mail out (the earlier mail went to
-  // the session); the "holds mail" pins below count it in.
+  // POD-7843: a send's saved session changes re-check held issue mail through the
+  // independent local refresh. These operation pins stop that refresh; the held-mail
+  // fixtures below measure sending beside its queue, whose re-check is pinned separately.
   const sessionMailOnly = (size: number) => fixture(size, false)
   const trpcToSession = pin(
     'tRPC messages.send to a session',
     async (f) => await f.call.messages.send({ to: f.target, body: 'counted' }),
     sessionMailOnly,
   )
-  // Postgres yields between commits, so these sends have more publication/eligibility
-  // passes than SQLite: each reads the live retention floor and changed message/target
-  // records; a held-mail pass also rechecks its sender and issue. The query breakdowns
-  // are constant at both fixture sizes. These are reads of current committed facts,
-  // not repeated lookups inside a per-message loop.
-  const pgPublicationReason =
-    'Postgres separates post-commit publication and held-mail eligibility into more passes; each reads its live retention floor, message/target records and authorization facts.'
   // POD-7597 (bd9965a2a4): an in-process session read no longer asks first whether the instance has an active admin, so the default principal's account read is gone: 93 -> 92 (pg 98 -> 97).
   // POD-7682: the session record no longer reads the runtime checkpoint's turn state, read once per session record build (two here): 92 -> 90 (pg 97 -> 95).
   // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets (the send and its delivery pass): 90 -> 88 (pg 95 -> 90: on Postgres the commits publish separately, and each publication evaluated the slice).
-  const trpcSessionStatements = { sqlite: 88, pg: 90, reason: pgPublicationReason }
+  // POD-7757: typing queued mail no longer deletes the server's terminal-proof candidate: -1 on both engines.
+  // POD-7843: saved-session mail re-checks and their extra PG publications move to the local refresh; both engines now run 86.
+  const trpcSessionStatements = 86
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
   // operation, and so are its settings (`meta`, `user_preferences`). tRPC to a session
@@ -288,7 +282,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7597 (bd9965a2a4): no active-admin read on a session read: 135 -> 134 (pg 140 -> 139).
       // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 134 -> 132 (pg 139 -> 137).
       // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 132 -> 130 (pg 137 -> 132).
-      pinnedCountFor({ sqlite: 130, pg: 132, reason: pgPublicationReason }, testStoreEngine()),
+      // POD-7757: delivery no longer deletes a terminal-proof candidate: -1 on both engines.
+      // POD-7843: the saved-session mail re-check leaves the counted operation.
+      128,
     )
   })
 
@@ -321,7 +317,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // once per operation (the send and its delivery passes): 100 -> 98 (pg 111 -> 108).
       // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 98 -> 96 (pg 108 -> 106).
       // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 96 -> 94 (pg 106 -> 101).
-      { sqlite: 94, pg: 101, reason: pgPublicationReason },
+      // POD-7757: delivery no longer deletes a terminal-proof candidate: -1 on both engines.
+      // POD-7843: the held-issue mail re-check runs in the independent local refresh.
+      86,
     )
   })
 
@@ -339,15 +337,18 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // once per operation: 92 -> 90 (pg 100 -> 97).
       // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 90 -> 88 (pg 97 -> 95).
       // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 88 -> 86 (pg 95 -> 93).
-      { sqlite: 86, pg: 93, reason: pgPublicationReason },
+      // POD-7757: delivery no longer deletes a terminal-proof candidate: -1 on both engines.
+      // POD-7843: the held-issue mail re-check runs in the independent local refresh.
+      78,
     )
   })
 
-  // POD-6218: the pass must read the held mail's sender account once, whatever
+  // POD-6218: a pass reads the held mail's sender account once, whatever
   // the number of held messages from that sender (account reads go through the
   // per-operation loader). Here the held mail comes from one agent; the pins
-  // above cover the pass's whole count.
-  it("over tRPC, the delivery pass reads the held mail's one sender once", async () => {
+  // above cover the operation's whole count. POD-7843 moves the held-mail re-check
+  // to the local refresh; this send still reads the shared sender account once.
+  it('over tRPC, sending beside held mail reads its shared sender account once', async () => {
     const counts = await measureAtSizes({
       ...pin(
         'tRPC messages.send to a session, issue mail from one sender held',
@@ -398,7 +399,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 85 -> 84 (pg 87 -> 86).
   // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 84 -> 82 (pg 86 -> 84).
   // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 82 -> 80 (pg 84 -> 82).
-  const relaySessionStatements = { sqlite: 80, pg: 82, reason: pgPublicationReason }
+  // POD-7757: delivery no longer deletes a terminal-proof candidate: -1 on both engines.
+  // POD-7843: saved-session mail re-checks run in the independent local refresh.
+  const relaySessionStatements = 78
 
   it('through the agent relay, to a running session', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): relayed messages.send to a session 110 -> 84.
@@ -414,9 +417,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     // POD-7597 (bd9965a2a4): no active-admin read on a session read: 121 -> 120.
     // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 120 -> 118.
     // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 118 -> 116.
-    // POD-7678: no 12-second activity tick runs any more, so Postgres has a constant pin too: its
-    // two more statements (82 against 80) and the same 36 transaction steps.
-    await expectConstantRoundTrips(relayToSession, testStoreEngine() === 'pg' ? 118 : 116)
+    // POD-7678: no 12-second activity tick runs any more, so Postgres has a constant pin too.
+    // POD-7757 removes the terminal-proof delete; POD-7843 moves saved-session rechecks and their PG publication reads to local refresh: SQLite 116 -> 114, PG 118 -> 114.
+    await expectConstantRoundTrips(relayToSession, 114)
   })
 
   it('through the agent relay, to its own issue', async () => {
