@@ -1,6 +1,7 @@
 /**
  * Machine commands on the server (POD-7688): creation, the hand-over, the daemon's mark and
- * epochs, reports, cancel, expiry, deletion and the sweep, over a real store on both engines.
+ * epochs, reports, cancel, expiry, deletion and the sweep (two background jobs since POD-7291),
+ * over a real store on both engines.
  * The daemon is played by the test: it states marks and sends reports, and reads the frames the
  * service sends to a machine whose socket is "here".
  */
@@ -9,7 +10,9 @@ import type { ControlMessage, MachineCommandMessage } from '@podium/protocol/dae
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { SessionStore } from '../../store'
+import { runJobNow } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
+import { createJobKinds, type JobKinds } from '../jobs/kinds'
 import { MachineNudges } from '../machine-nudges'
 import {
   cancelMachineCommand,
@@ -25,6 +28,8 @@ import {
   type MachineCommandView,
 } from './kinds'
 import { judgeMark, MachineCommandService } from './service'
+import { defineMachineCommandSweepJobs } from './sweep-job-kinds'
+import { MACHINE_COMMAND_EXPIRE_JOB, MACHINE_COMMAND_PURGE_JOB } from './sweep-jobs'
 
 const M1 = asMachineId('machine-one')
 const M2 = asMachineId('machine-two')
@@ -34,6 +39,8 @@ const START = Date.parse('2026-12-01T10:00:00.000Z')
 interface Harness {
   readonly store: SessionStore
   readonly kinds: MachineCommandKinds
+  /** The sweep's two job kinds, over this harness's command kinds and clock. */
+  readonly jobs: JobKinds
   readonly ended: MachineCommandView[]
   /** Machines whose socket is in this process and accepted machine.commands.v1. */
   readonly links: Set<MachineId>
@@ -64,7 +71,6 @@ const newService = (): MachineCommandService => {
     linkSupports: (machineId) => h.links.has(machineId),
     mayUseMachine: async (member) => h.access.get(member) !== false,
     now: () => h.clock,
-    sweepMs: 0,
   })
   service.start()
   return service
@@ -83,9 +89,11 @@ beforeEach(async () => {
   }
   const kinds = createMachineCommandKinds()
   kinds.define({ kind: 'test.probe', schema: z.object({ n: z.number() }), recheck: true })
+  const jobs = createJobKinds()
   h = {
     store,
     kinds,
+    jobs,
     ended: [],
     links: new Set(),
     frames: new Map(),
@@ -94,6 +102,7 @@ beforeEach(async () => {
     nudges: undefined as unknown as MachineNudges,
     clock: START,
   }
+  defineMachineCommandSweepJobs(jobs, { kinds, now: () => h.clock })
   kinds.onEnded('test.probe', async (command) => {
     h.ended.push(command)
   })
@@ -129,6 +138,17 @@ const flush = async (): Promise<void> => {
 }
 
 const framesOf = (machineId: MachineId): ControlMessage[] => h.frames.get(machineId) ?? []
+
+/** The sweep: both of its jobs, run now (a background worker runs them when they are due). */
+const sweep = async (): Promise<void> => {
+  for (const job of [MACHINE_COMMAND_EXPIRE_JOB, MACHINE_COMMAND_PURGE_JOB]) {
+    await runJobNow(h.store.database, h.jobs, { kind: job.kind, workspace: h.store.workspaceId })
+  }
+}
+
+/** The job row of the sweep's `job` in this workspace, as stored. */
+const sweepJob = (job: { kind: string }) =>
+  h.store.database.jobs.get(h.store.workspaceId, job.kind, '')
 
 /**
  * Wait until `machineId` has received a frame. A nudge travels as the wake-up: an event in the
@@ -288,7 +308,7 @@ describe('the hand-over', () => {
       state: 'expired',
       reason: 'start-by-passed',
     })
-    await h.service.sweep()
+    await sweep()
     expect(await stateOf('also-late')).toBe('expired')
     expect(h.ended.map((c) => c.id).sort()).toEqual(['also-late', 'late'])
   })
@@ -509,8 +529,62 @@ describe('a deleted machine and the sweep', () => {
       now: START + MACHINE_COMMAND_RETENTION_MS,
     })
     h.clock = START + MACHINE_COMMAND_RETENTION_MS + 1
-    await h.service.sweep()
+    await sweep()
     expect(await getMachineCommand(h.store, 'old')).toBeUndefined()
     expect(await stateOf('new')).toBe('cancelled')
+  })
+})
+
+describe('the sweep as jobs (POD-7291)', () => {
+  it('keeps no timer in the service', () => {
+    expect((h.service as unknown as Record<string, unknown>).sweep).toBeUndefined()
+  })
+
+  it('schedules the expiry job by start_by; a run expires, then waits for the next start_by', async () => {
+    expect(await sweepJob(MACHINE_COMMAND_EXPIRE_JOB)).toBeUndefined()
+    await create('no-deadline')
+    expect(await sweepJob(MACHINE_COMMAND_EXPIRE_JOB)).toBeUndefined()
+    await create('later', M1, { startBy: START + 60_000 })
+    await create('sooner', M2, { startBy: START + 1000 })
+    // The earlier due time wins.
+    expect(await sweepJob(MACHINE_COMMAND_EXPIRE_JOB)).toMatchObject({ dueAt: START + 1000 })
+    h.clock = START + 5000
+    await sweep()
+    expect(await stateOf('sooner')).toBe('expired')
+    expect(await stateOf('later')).toBe('waiting')
+    expect(await sweepJob(MACHINE_COMMAND_EXPIRE_JOB)).toMatchObject({
+      dueAt: START + 60_000,
+      holder: null,
+      attempt: 0,
+    })
+    h.clock = START + 61_000
+    await sweep()
+    expect(await stateOf('later')).toBe('expired')
+    // Nothing is left to expire: the job is gone until the next command with a start_by.
+    expect(await sweepJob(MACHINE_COMMAND_EXPIRE_JOB)).toBeUndefined()
+  })
+
+  it('schedules the removal job at every end; a run removes, then waits for the oldest left', async () => {
+    await create('old')
+    await create('new')
+    await cancelMachineCommand(h.store, 'old', { kinds: h.kinds, now: START })
+    expect(await sweepJob(MACHINE_COMMAND_PURGE_JOB)).toMatchObject({
+      dueAt: START + MACHINE_COMMAND_RETENTION_MS,
+    })
+    await cancelMachineCommand(h.store, 'new', { kinds: h.kinds, now: START + 1000 })
+    expect(await sweepJob(MACHINE_COMMAND_PURGE_JOB)).toMatchObject({
+      dueAt: START + MACHINE_COMMAND_RETENTION_MS,
+    })
+    h.clock = START + MACHINE_COMMAND_RETENTION_MS + 1
+    await sweep()
+    expect(await getMachineCommand(h.store, 'old')).toBeUndefined()
+    expect(await sweepJob(MACHINE_COMMAND_PURGE_JOB)).toMatchObject({
+      dueAt: START + 1000 + MACHINE_COMMAND_RETENTION_MS,
+      holder: null,
+    })
+    h.clock = START + 1000 + MACHINE_COMMAND_RETENTION_MS + 1
+    await sweep()
+    expect(await getMachineCommand(h.store, 'new')).toBeUndefined()
+    expect(await sweepJob(MACHINE_COMMAND_PURGE_JOB)).toBeUndefined()
   })
 })

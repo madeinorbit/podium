@@ -16,6 +16,7 @@ import type { SessionStore } from '../../store'
 import type { MachineCommandRow } from '../../store/machine-commands'
 import { nudgeMachine } from '../machine-nudges'
 import { type MachineCommandKinds, type MachineCommandView, machineCommandKinds } from './kinds'
+import { scheduleCommandExpiry, scheduleCommandPurge } from './sweep-jobs'
 
 /** How many commands may wait for one machine; the next creation is refused. */
 export const MACHINE_COMMAND_BACKLOG_MAX = 500
@@ -23,8 +24,7 @@ export const MACHINE_COMMAND_BACKLOG_MAX = 500
 /** The nudge topic that tells the process holding a machine's socket about its commands. */
 export const MACHINE_COMMANDS_NUDGE = 'machine-commands'
 
-/** How long an ended command stays in the server's table (operator, 2026-12-01). */
-export const MACHINE_COMMAND_RETENTION_MS = 7 * 24 * 60 * 60 * 1000
+export { MACHINE_COMMAND_RETENTION_MS } from './sweep-jobs'
 
 /** Why a command was not created. */
 export type MachineCommandRefusal =
@@ -98,12 +98,18 @@ export function viewOf(row: MachineCommandRow): MachineCommandView {
   }
 }
 
-/** Run every `onCommandEnded` handler of each ended row, in the current transaction. */
+/**
+ * Run every `onCommandEnded` handler of each ended row, in the current transaction, and schedule
+ * the removal of the rows after their retention.
+ */
 export async function announceEnded(
   store: SessionStore,
   rows: readonly MachineCommandRow[],
   kinds: MachineCommandKinds = machineCommandKinds,
 ): Promise<void> {
+  // Every end of a command passes here: the removal job is due when the earliest of these
+  // leaves its retention (POD-7291).
+  await scheduleCommandPurge(store, rows)
   for (const row of rows) {
     const handlers = kinds.endedHandlers(row.kind)
     if (handlers.length === 0) continue
@@ -177,6 +183,9 @@ export async function createMachineCommand(
       runIfJson: input.runIf === undefined ? null : JSON.stringify(input.runIf),
       now,
     })
+    // A command that must start by a time expires at that time if it was not handed over: the
+    // expiry job is due by then (POD-7291).
+    if (row.startBy !== null) await scheduleCommandExpiry(store, row.startBy)
     await nudgeMachine(store, input.machineId, MACHINE_COMMANDS_NUDGE, now)
     return { command: viewOf(row), created: true }
   })

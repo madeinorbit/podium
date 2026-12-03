@@ -27,9 +27,15 @@ export {
 } from './kinds'
 export {
   judgeMark,
-  MACHINE_COMMAND_PURGE_ROUNDS,
-  MACHINE_COMMAND_SWEEP_BATCH,
   MachineCommandService,
   type MachineCommandServiceDeps,
   machineSupportsCommands,
 } from './service'
+export {
+  defineMachineCommandSweepJobs,
+  expireDueCommands,
+  MACHINE_COMMAND_SWEEP_BATCH,
+  MACHINE_COMMAND_SWEEP_JOBS,
+  purgeEndedCommands,
+} from './sweep-job-kinds'
+export { MACHINE_COMMAND_EXPIRE_JOB, MACHINE_COMMAND_PURGE_JOB } from './sweep-jobs'

@@ -1,0 +1,8 @@
+/**
+ * Every job kind the server defines (POD-7291): importing a kind's module declares it with
+ * `jobKinds`. A process that runs jobs loads this first, so its runner knows every kind its
+ * build knows. A new kind's module goes here.
+ */
+export async function loadServerJobKinds(): Promise<void> {
+  await import('../machine-commands/sweep-job-kinds')
+}

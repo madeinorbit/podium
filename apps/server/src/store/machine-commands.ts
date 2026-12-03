@@ -417,6 +417,43 @@ const purgeEnded = prepared((db, t) =>
     .prepare(),
 )
 
+/**
+ * The earliest `start_by` of a never-handed-over waiting command: when the expiry job is next
+ * due (POD-7291). The index's order after its equality columns is `start_by`.
+ */
+const nextStartBy = prepared((db, t) =>
+  db
+    .select({ startBy: sql<number>`start_by` })
+    .from(throughIndex(db, mc(t), 'idx_machine_commands_state_start_by'))
+    .where(
+      inWorkspace(
+        mc(t),
+        eq(mc(t).state, 'waiting'),
+        isNotNull(mc(t).startBy),
+        isNull(mc(t).afterSeq),
+      ),
+    )
+    .orderBy(sql`start_by`)
+    .limit(1)
+    .prepare(),
+)
+
+/**
+ * The earliest `ended_at` of each ended state, one arm per state so each is a seek to the first
+ * row of its index range: when the removal job is next due (POD-7291).
+ */
+const oldestEndedPerState = prepared((db, t) => {
+  const arm = (state: string) =>
+    db
+      .select({ endedAt: sql<number | null>`MIN(${mc(t).endedAt})`.as('oldest_ended_at') })
+      .from(mc(t))
+      .where(inWorkspace(mc(t), eq(mc(t).state, state)))
+  const [first, ...rest] = ENDED_MACHINE_COMMAND_STATES
+  let union = arm(first).$dynamic()
+  for (const state of rest) union = union.unionAll(arm(state)).$dynamic()
+  return union.prepare()
+})
+
 const requestCancel = prepared((db, t) =>
   db
     .update(mc(t))
@@ -571,6 +608,20 @@ export class MachineCommandsRepository {
 
   async purgeEnded(cutoff: number, limit: number): Promise<number> {
     return (await purgeEnded(this.db).all({ cutoff, limit })).length
+  }
+
+  /** The earliest `start_by` among waiting commands never handed over; `undefined`: none. */
+  async nextStartBy(): Promise<number | undefined> {
+    const [row] = await nextStartBy(this.db).all()
+    return row === undefined ? undefined : Number(row.startBy)
+  }
+
+  /** The earliest `ended_at` among ended commands; `undefined`: none. */
+  async oldestEnded(): Promise<number | undefined> {
+    const times = (await oldestEndedPerState(this.db).all())
+      .map((row) => (row.endedAt === null ? undefined : Number(row.endedAt)))
+      .filter((at): at is number => at !== undefined)
+    return times.length === 0 ? undefined : Math.min(...times)
   }
 
   /** Note a cancel request on a command that has not ended; `undefined` when it has. */

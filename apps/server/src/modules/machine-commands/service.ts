@@ -22,8 +22,9 @@
  *   the command to `running`; a result ends it with a guarded update, so a repeated report
  *   changes nothing, and `onCommandEnded` handlers run in that transaction. The machine report
  *   mechanism confirms them.
- * - THE SWEEP, on the effect sweep's cadence: waiting commands past `start_by` expire, and
- *   ended commands leave after {@link MACHINE_COMMAND_RETENTION_MS}.
+ * - THE SWEEP is two background jobs (`sweep-jobs.ts`, POD-7291): waiting commands past
+ *   `start_by` expire, and ended commands leave after their retention. A background worker runs
+ *   them; this service keeps no timer for them.
  *
  * In memory: which machines have stated their mark on a socket of this process (live runtime
  * state, cleared on disconnect), and a promise chain per machine that keeps its frames in
@@ -43,22 +44,11 @@ import {
 import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
 import type { MachineCommandHeads, MachineCommandRow } from '../../store/machine-commands'
-import { EFFECT_SWEEP_INTERVAL_MS } from '../effects/runner'
 import type { MachineNudges } from '../machine-nudges'
-import {
-  announceEnded,
-  MACHINE_COMMAND_RETENTION_MS,
-  MACHINE_COMMANDS_NUDGE,
-  viewOf,
-} from './commands'
+import { announceEnded, MACHINE_COMMANDS_NUDGE, viewOf } from './commands'
 import { type MachineCommandKinds, machineCommandKinds } from './kinds'
 
 const log = createLogger('server:machine-commands')
-
-/** Rows one sweep step expires or removes at most; the next sweep takes the rest. */
-export const MACHINE_COMMAND_SWEEP_BATCH = 500
-/** Removal batches one sweep runs at most. */
-export const MACHINE_COMMAND_PURGE_ROUNDS = 10
 
 export interface MachineCommandServiceDeps {
   readonly store: SessionStore
@@ -75,8 +65,6 @@ export interface MachineCommandServiceDeps {
   /** The nudges of this process: a created or cancelled command nudges its machine. */
   readonly nudges: MachineNudges
   readonly now?: () => number
-  /** The sweep's period; `0` turns it off. Default: the effect sweep's. */
-  readonly sweepMs?: number
 }
 
 /** What this process knows about a machine whose daemon stated its mark on a socket here. */
@@ -103,8 +91,6 @@ export class MachineCommandService {
   private readonly kinds: MachineCommandKinds
   private readonly now: () => number
   private unsubscribe: (() => void) | undefined
-  private sweepTimer: ReturnType<typeof setInterval> | undefined
-  private sweeping: Promise<void> | undefined
   private closed = false
 
   constructor(private readonly deps: MachineCommandServiceDeps) {
@@ -116,32 +102,25 @@ export class MachineCommandService {
     return this.deps.store
   }
 
-  /** Listen for nudges, and sweep once now and then on the effect sweep's cadence. */
+  /** Listen for nudges. */
   start(): void {
     this.unsubscribe = this.deps.nudges.on(MACHINE_COMMANDS_NUDGE, (machineId) => {
       if (this.links.has(machineId)) {
         void this.serial(machineId, () => this.handOver(machineId, 'new', true))
       }
     })
-    const sweepMs = this.deps.sweepMs ?? EFFECT_SWEEP_INTERVAL_MS
-    if (sweepMs > 0) {
-      this.sweepTimer = setInterval(() => void this.sweep(), sweepMs)
-      this.sweepTimer.unref?.()
-    }
-    void this.sweep()
   }
 
   async close(): Promise<void> {
     this.closed = true
     this.unsubscribe?.()
-    if (this.sweepTimer !== undefined) clearInterval(this.sweepTimer)
     await this.settled()
   }
 
-  /** Resolves once every frame, hand-over and sweep started so far has settled. For tests. */
+  /** Resolves once every frame and hand-over started so far has settled. For tests. */
   async settled(): Promise<void> {
-    while (this.chains.size > 0 || this.sweeping !== undefined) {
-      await Promise.allSettled([...this.chains.values(), ...(this.sweeping ? [this.sweeping] : [])])
+    while (this.chains.size > 0) {
+      await Promise.allSettled([...this.chains.values()])
     }
   }
 
@@ -450,38 +429,6 @@ export class MachineCommandService {
       bodyJson,
       now,
     })
-  }
-
-  // ---- the sweep -------------------------------------------------------------------------------
-
-  /** Expire waiting commands past `start_by`, and remove ended ones past the retention time. */
-  sweep(): Promise<void> {
-    if (this.sweeping) return this.sweeping
-    const run = this.sweepOnce()
-      .catch((error: unknown) => {
-        log.warn('machine command sweep failed', { err: describeError(error) })
-      })
-      .finally(() => {
-        this.sweeping = undefined
-      })
-    this.sweeping = run
-    return run
-  }
-
-  private async sweepOnce(): Promise<void> {
-    const now = this.now()
-    await this.store.transact(async () => {
-      const expired = await this.store.machineCommands.expireDue(now, MACHINE_COMMAND_SWEEP_BATCH)
-      await announceEnded(this.store, expired, this.kinds)
-    })
-    const cutoff = now - MACHINE_COMMAND_RETENTION_MS
-    for (let round = 0; round < MACHINE_COMMAND_PURGE_ROUNDS; round++) {
-      const removed = await this.store.transact(
-        async () =>
-          await this.store.machineCommands.purgeEnded(cutoff, MACHINE_COMMAND_SWEEP_BATCH),
-      )
-      if (removed < MACHINE_COMMAND_SWEEP_BATCH) break
-    }
   }
 
   /** Run `work` after every earlier piece of work for this machine. */
