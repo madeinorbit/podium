@@ -7,7 +7,13 @@ export const messagesRecheckAfterMove = defineReaction({
   on: [
     {
       kind: 'session',
-      sources: [{ table: sessions, ops: ['u', 'd'], columns: [sessions.issueId, sessions.cwd] }],
+      sources: [
+        {
+          table: sessions,
+          ops: ['u', 'd'],
+          columns: [sessions.issueId, sessions.cwd, sessions.deletedAt],
+        },
+      ],
     },
     {
       kind: 'issueProjection',

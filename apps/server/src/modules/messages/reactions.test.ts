@@ -158,6 +158,21 @@ describe('waiting mail after a move', () => {
     }
   })
 
+  it('schedules when a kill or retirement tombstones a session without moving its routing columns', async () => {
+    const store = await world()
+    await store.sessions.softDeleteSessions(
+      fixtureWriteScope(),
+      [MAIL_MOVE_SESSION],
+      new Date().toISOString(),
+      'standalone',
+    )
+    const row = await store.sessions.getSession(MAIL_MOVE_SESSION)
+    expect(row).toMatchObject({ issueId: MAIL_MOVE_A, cwd: '/mail-move/a' })
+    expect(row?.deletedAt).toBeTruthy()
+    expect(await scheduledReactions(store)).toHaveLength(1)
+    expect(await settle(store)).toHaveLength(1)
+  })
+
   it('a rename, agent state change and unchanged routing schedule nothing', async () => {
     const store = await world()
     const row = (await store.sessions.getSession(MAIL_MOVE_SESSION))!
