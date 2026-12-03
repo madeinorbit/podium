@@ -30,7 +30,6 @@ import type { IssueRow, StoredIssueUserState } from '../../../store'
 import { afterCommit } from '../../../store/executor/executor'
 import type { SessionFacts } from '../../sessions/facts'
 import { normalizeBlankIssueText } from '../blank-text'
-import { type GitWatchPlace, watchesParentBranch } from '../git-ref-watch'
 import { issueProjectionRows, issueRowToProjection } from '../projection'
 import { cancelIssueWorktreeFrees } from '../worktree-free-command'
 import { IssueNotFound } from './not-found'
@@ -401,9 +400,6 @@ export class IssueStore {
   /** Where each draft's issue had its worktree when the draft was cut (or
    *  last committed), so a write can tell that it moved one (POD-6158). */
   private readonly draftWorktrees = new WeakMap<IssueRow, string | null>()
-  /** Where each draft's issue watched its parent branch when the draft was cut (or last
-   *  committed), so a write can tell that it moved the watch (POD-7677). */
-  private readonly draftWatches = new WeakMap<IssueRow, string | null>()
 
   /** A draft of the committed row for `id`, or undefined when there is none. */
   async draft(id: string): Promise<IssueRow | undefined> {
@@ -454,7 +450,6 @@ export class IssueStore {
     }
     this.draftOrigins.set(copy, committed.revision ?? null)
     this.draftWorktrees.set(copy, worktreeOf(committed))
-    this.draftWatches.set(copy, gitWatchKeyOf(committed))
     return copy
   }
 
@@ -464,44 +459,15 @@ export class IssueStore {
   registerNewDraft(row: IssueRow): IssueRow {
     this.draftOrigins.set(row, null)
     this.draftWorktrees.set(row, null)
-    this.draftWatches.set(row, null)
     return row
   }
 
-  /** Where this row's issue had its worktree, and where it watched its parent branch, before
-   *  the write in flight: the draft's record, or, for a row that was not drafted, the
-   *  database's (one read for both). */
-  private async committedBefore(
-    row: IssueRow,
-  ): Promise<{ worktree: string | null; watch: string | null }> {
+  /** Where this draft's issue had its worktree before the write in flight. */
+  private async committedBefore(row: IssueRow): Promise<string | null> {
     const worktree = this.draftWorktrees.get(row)
-    const watch = this.draftWatches.get(row)
-    if (worktree !== undefined && watch !== undefined) return { worktree, watch }
+    if (worktree !== undefined) return worktree
     const current = await this.deps.store.issues.getIssueLive(row.id)
-    return {
-      worktree: worktree !== undefined ? worktree : current ? worktreeOf(current) : null,
-      watch: watch !== undefined ? watch : current ? gitWatchKeyOf(current) : null,
-    }
-  }
-
-  /**
-   * Announce that a write in this span changed where an issue watches its parent branch
-   * (POD-7677): a worktree made or freed, the issue archived, restored, deleted, moved to another
-   * machine or repository, or given another parent branch. The machines' watched refs follow,
-   * after the OUTERMOST commit; a write that rolls back announces nothing. Nothing when the watch
-   * did not change.
-   */
-  announceGitWatchChange(previous: string | null, next: string | null): void {
-    const hook = this.deps.onGitWatchChanged
-    if (!hook || previous === next) return
-    const places = [previous, next].flatMap((key) => (key === null ? [] : [gitWatchPlaceOf(key)]))
-    afterCommit(async () => {
-      try {
-        hook(places)
-      } catch (err) {
-        log.warn('issue git watch announcement failed', { err })
-      }
-    }, 'issue-git-watch-changed')
+    return current ? worktreeOf(current) : null
   }
 
   /**
@@ -542,7 +508,6 @@ export class IssueStore {
     if (pin !== undefined) {
       this.draftOrigins.set(row, row.revision ?? null)
       this.draftWorktrees.set(row, worktreeOf(row))
-      this.draftWatches.set(row, gitWatchKeyOf(row))
     }
   }
 
@@ -1023,8 +988,7 @@ export class IssueStore {
               : { expectedRevision: pin, ...(opts?.reassign ? { reassign: true as const } : {}) },
           )
           await opts?.afterWrite?.(row)
-          this.announceWorktreeMove(row.id, was.worktree, worktreeOf(row))
-          this.announceGitWatchChange(was.watch, gitWatchKeyOf(row))
+          this.announceWorktreeMove(row.id, was, worktreeOf(row))
           // The projection depends only on the committed draft and its labels.
           return await this.projection(row)
         },
@@ -1090,8 +1054,7 @@ export class IssueStore {
               row,
               pin === undefined ? undefined : { expectedRevision: pin },
             )
-            this.announceWorktreeMove(row.id, was.worktree, worktreeOf(row))
-            this.announceGitWatchChange(was.watch, gitWatchKeyOf(row))
+            this.announceWorktreeMove(row.id, was, worktreeOf(row))
           }
           wires = await Promise.all(rows.map((row) => this.projection(row)))
           const committedEvents = await events(result)
@@ -1192,22 +1155,6 @@ function byCodePoint(a: string, b: string): number {
 
 /** Where an issue's worktree is, for the move announcement: a deleted issue
  *  has none (POD-6158). */
-/**
- * Where an issue watches its parent branch (POD-7677), as a comparable key: its machine, its
- * repository and its parent branch, or `null` when it watches nothing ({@link watchesParentBranch}).
- */
-export function gitWatchKeyOf(row: IssueRow): string | null {
-  return watchesParentBranch(row)
-    ? JSON.stringify([row.machineId ?? null, row.repoPath, row.parentBranch])
-    : null
-}
-
-/** The machine and repository a {@link gitWatchKeyOf} key names. */
-function gitWatchPlaceOf(key: string): GitWatchPlace {
-  const [machineId, repoPath] = JSON.parse(key) as [MachineId | null, string, string]
-  return { machineId, repoPath }
-}
-
 export function worktreeOf(row: Pick<IssueRow, 'worktreePath' | 'deletedAt'>): string | null {
   return row.deletedAt ? null : (row.worktreePath ?? null)
 }

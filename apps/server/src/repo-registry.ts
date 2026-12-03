@@ -250,10 +250,6 @@ export class RepoRegistry {
           branch?.trim() || null,
         ),
     )
-    // The repository's landing base moved: the machines' watched refs follow (POD-7677).
-    afterCommit(async () => {
-      await this.sessionReg.gitRefWatch?.landingBasesChanged().catch(() => {})
-    }, 'git-watch-landing-base')
   }
 
   /**

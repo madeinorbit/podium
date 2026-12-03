@@ -13,9 +13,9 @@
  *
  * - The machine setting `git-watched-refs` names the refs. Its `read` works out the list from the
  *   issues placed on the machine ({@link watchedRefGroups}) and stores it with a revision that
- *   rises only when the list changes (`git_watch_lists`). The writes that can change the list
- *   call {@link GitRefWatch.placesChanged} or {@link GitRefWatch.landingBasesChanged} after their
- *   commit, which sends a changed list to the machine.
+ *   rises only when the list changes (`git_watch_lists`). The local refresh follows saved issues, repositories and
+ *   the default base branch, then calls {@link GitRefWatch.landingBasesChanged} for the machines
+ *   connected to this process, sending each changed list.
  * - The daemon reports the `gitRefTip` value of a ref when its tip moved, and once for a ref it
  *   sees for the first time. {@link GitRefWatch.applyTip} stores it (`git_ref_tips`); a tip that
  *   replaces a different stored one refreshes the git state of every issue watching the ref, in
@@ -187,12 +187,6 @@ export const gitWatchedRefsSetting = defineMachineSetting<GitWatchedRefsSetting>
   read: async (tx, machineId) => await syncWatchedRefs(tx, machineId as MachineId),
 })
 
-/** Where an issue's watch lives: its machine (or none) and its repository. */
-export interface GitWatchPlace {
-  readonly machineId: MachineId | null
-  readonly repoPath: string
-}
-
 export interface GitRefWatchDeps {
   readonly store: SessionStore
   /** Refresh one issue's git state (the issue git workflow's coalesced refresh). */
@@ -258,32 +252,9 @@ export class GitRefWatch {
     }
   }
 
-  /**
-   * Issue writes changed where issues watch (a worktree made or freed, an issue archived,
-   * restored, deleted, moved, or given another parent branch): bring the lists of the machines
-   * those places are on up to date, and send each one that changed. Call after the commit.
-   */
-  async placesChanged(places: readonly GitWatchPlace[]): Promise<void> {
-    const machines = new Set<MachineId>()
-    let repos: { machineId: MachineId; path: string }[] | undefined
-    for (const place of places) {
-      if (place.machineId) {
-        machines.add(place.machineId)
-        continue
-      }
-      repos ??= await this.store.repos.listRepos()
-      for (const repo of repos) {
-        if (isMachinePathWithinRoot(repo.path, place.repoPath)) machines.add(repo.machineId)
-      }
-    }
-    for (const machineId of machines) await this.machineChanged(machineId)
-  }
-
-  /** A repository's base branch or the instance default moved: every listed machine may change. */
-  async landingBasesChanged(): Promise<void> {
-    const machines = new Set(await this.store.gitWatch.listedMachines())
-    for (const { machineId } of await this.store.repos.listRepos()) machines.add(machineId)
-    for (const machineId of machines) await this.machineChanged(machineId)
+  /** Recheck only the machines connected to this process; another process owns its links. */
+  async landingBasesChanged(machineIds: Iterable<MachineId>): Promise<void> {
+    for (const machineId of new Set(machineIds)) await this.machineChanged(machineId)
   }
 
   /** Recompute one machine's list; send it when its revision rose. */

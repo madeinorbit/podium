@@ -192,6 +192,7 @@ import { IssueCommandDispatcher } from './modules/issues/dispatcher'
 import { issueGitEffectPort, registerIssueGitEffects } from './modules/issues/git-effects'
 import './modules/hibernation/settings'
 import { GitRefWatch } from './modules/issues/git-ref-watch'
+import { GitRefWatchRefresh } from './modules/issues/git-ref-watch-refresh'
 import { readIssue, readIssues } from './modules/issues/issue-reader'
 import { PENDING_UPLOAD_SWEEP_MS, PendingUploadStore } from './modules/issues/pending-uploads'
 import { type ReassignmentFacts, reassignmentNotices } from './modules/issues/reassign-notice'
@@ -863,6 +864,7 @@ export class SessionRegistry {
   /** Machine commands (POD-7688): the hand-over, the reports and the sweep. */
   readonly machineCommands: MachineCommandService
   /** The branches the daemons watch, and the refreshes a moved one starts (POD-7677). */
+  private readonly gitRefWatchRefresh: GitRefWatchRefresh
   readonly gitRefWatch: GitRefWatch
   /** The parking facts of each running session, the daemons' `hibernation-session` (POD-7681). */
   readonly parkingFacts: ParkingFacts
@@ -912,6 +914,7 @@ export class SessionRegistry {
    * owned background work after hydration and drain before disposal.
    */
   private async hydrate(rehearseBoot = false): Promise<void> {
+    await this.gitRefWatchRefresh.start()
     let stageStarted = performance.now()
     // Session rows must be restored before issue and message recovery
     // can inspect their targets. Recovery-only serves operations, history, action
@@ -2639,9 +2642,6 @@ export class SessionRegistry {
       codexComplete: async (machineId, input) => await rpc.codexComplete(machineId, input),
     }
 
-    // Forward-declared: the issue writes report watch changes to it, and it refreshes through
-    // the issue git workflow composed just below.
-    let gitRefWatch: GitRefWatch | undefined
     const issues = IssueService.compose({
       store: this.store,
       // MENTIONS IN COMMENTS (POD-6881): matched against the active members.
@@ -2821,13 +2821,6 @@ export class SessionRegistry {
       onIssueClosedChanged: ({ issueId, closed }) =>
         this.bus.emit(closed ? 'issue.closed' : 'issue.reopened', { issueId }),
       onIssueWorktreeMoved: (event) => this.bus.emit('issue.worktreeMoved', event),
-      // GIT WATCHING ON THE DAEMON (POD-7677): a write moved where issues watch their parent
-      // branches; called after the commit. The machines' `git-watched-refs` lists follow.
-      onGitWatchChanged: (places) => {
-        void gitRefWatch?.placesChanged(places).catch((err: unknown) => {
-          log.warn('could not update the watched refs', { err })
-        })
-      },
       onIssueClosed: async (input) => await stopClosedIssue?.(input),
       // AFTER THE COMMIT: a notice for a reassignment the span rolls back would
       // tell two people something that did not happen (POD-6287).
@@ -2842,7 +2835,7 @@ export class SessionRegistry {
     // THE BRANCHES THE DAEMONS WATCH (POD-7677; ADR 15 D2, D6): no server timer asks a machine
     // about branches. Each machine holds the refs to watch as its `git-watched-refs` setting and
     // reports a moved tip; this refreshes the issues watching it.
-    gitRefWatch = new GitRefWatch({
+    const gitRefWatch = new GitRefWatch({
       store: this.store,
       refresh: async (id) => await issues.gitWorkflow.refreshGitState(id),
       settingChanged: async (machineId) =>
@@ -2853,16 +2846,12 @@ export class SessionRegistry {
         ),
     })
     this.gitRefWatch = gitRefWatch
-    // The instance's default base branch is every repository's landing base without one of its own.
-    this.bus.on('settings.changed', ({ previous, next }) => {
-      if (
-        previous.gitWorkflow.defaultParentBranch.trim() ===
-        next.gitWorkflow.defaultParentBranch.trim()
-      )
-        return
-      void gitRefWatch?.landingBasesChanged().catch((err: unknown) => {
-        log.warn('could not update the watched refs after the default base branch moved', { err })
-      })
+    this.gitRefWatchRefresh = new GitRefWatchRefresh({
+      readDefaultBase: async () =>
+        (await this.store.settings.getSettings()).gitWorkflow.defaultParentBranch,
+      localRefresh: localRefreshOf(this.store),
+      watch: gitRefWatch,
+      connectedHere: () => machines.onlineMachineIds(),
     })
     const applySessionDerived = async (event: EventMap['issue.sessionDerived']): Promise<void> => {
       switch (event.kind) {
@@ -6237,6 +6226,7 @@ export class SessionRegistry {
     this.quotaBackfill.dispose()
     clearInterval(this.messageSweep)
     this.offEligibilityRefresh?.()
+    await this.gitRefWatchRefresh.close()
     await localRefreshOf(this.store).settled()
     clearInterval(this.credentialExpirySweep)
     clearInterval(this.queuedInputSweep)

@@ -44,7 +44,7 @@ import { afterCommit, followUpAfterCommit } from '../../../store/executor/execut
 import { type StoredIssue, toStorage } from '../../../store/issue-storage'
 import type { IssueTextField, IssueTextRevisionRow } from '../../../store/types'
 import { readIssue } from '../issue-reader'
-import { gitWatchKeyOf, type IssueStore, worktreeOf } from './core'
+import { type IssueStore, worktreeOf } from './core'
 import { IssueNotFound } from './not-found'
 import { defaultParentBranchFor } from './parent-branch'
 import { IssueRefusal } from './refusal'
@@ -2313,7 +2313,6 @@ export class IssueCrudModule {
           expectedRevision: current.revision ?? null,
         })
         this.store.announceWorktreeMove(row.id, worktreeOf(current), worktreeOf(row))
-        this.store.announceGitWatchChange(gitWatchKeyOf(current), gitWatchKeyOf(row))
         // THE EVENT APPEND IS A DURABLE WRITE, SO IT RIDES THIS TRANSACTION
         // [POD-3505]. It used to sit in `apply()` behind an `await`, and
         // `apply()` is called from a SYNCHRONOUS commit-application callback
@@ -2370,7 +2369,6 @@ export class IssueCrudModule {
         await this.store.deps.store.sessions.detachTombstonesFromIssue(scope, id)
         await this.store.deps.store.issues.deleteIssue(id)
         this.store.announceWorktreeMove(purged.id, worktreeOf(purged), null)
-        this.store.announceGitWatchChange(gitWatchKeyOf(purged), null)
       },
     })
     // Hard delete: drop any artifact snapshots too (, best-effort).
@@ -2410,7 +2408,6 @@ export class IssueCrudModule {
           expectedRevision: current.revision ?? null,
         })
         this.store.announceWorktreeMove(row.id, worktreeOf(current), worktreeOf(row))
-        this.store.announceGitWatchChange(gitWatchKeyOf(current), gitWatchKeyOf(row))
         // Same as prepareSoftDelete, in the other direction: the append is a
         // durable write and belongs inside the span [POD-3505].
         await this.store.deps.store.events.appendEvent({

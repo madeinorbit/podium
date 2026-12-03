@@ -467,12 +467,6 @@ export interface IssueDeps {
     previousWorktreePath: string | null
     worktreePath: string | null
   }): void
-  /**
-   * A write changed where issues watch their parent branches (POD-7677): the places before and
-   * after. Called after the outermost commit, never for a write that rolled back. The relay brings
-   * the machines' `git-watched-refs` settings up to date.
-   */
-  onGitWatchChanged?(places: readonly import('../git-ref-watch').GitWatchPlace[]): void
   /** Shell lifetime verbs for the worktree-free trigger (POD-4525). The free
    *  removes the dock mapping, then parks/kills each freed shell per the same
    *  rule the stop path uses (teardown inputs with worktreeFreed true). Live
