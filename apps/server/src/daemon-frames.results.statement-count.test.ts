@@ -87,6 +87,8 @@ async function fixture(size: number): Promise<Fixture> {
     ids.push(sessionId)
   }
   await settle(reg)
+  // POD-7681: finish the fixture's parking-fact refresh before counting a reply's own work.
+  await reg.parkingFacts.refresh(ids)
   return { store, reg, ids, issueId: issue.id, host }
 }
 
