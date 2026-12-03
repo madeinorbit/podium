@@ -28,6 +28,7 @@ import { asSessionId, type SessionId } from '@podium/model'
 import type { RepoOp } from '@podium/protocol'
 import {
   type ControlMessage,
+  type SessionEnd,
   SessionRunCommandBody,
   type SessionRunCommandResult,
   type SessionRunSetup,
@@ -217,16 +218,24 @@ function outcomeOf(outcome: HeldOutcome, result: Result): CommandRunOutcome {
       })
     case 'ended': {
       const end = outcome.end
-      const reason =
-        end.kind === 'exited'
-          ? `the session's process exited with code ${end.code} before it was ready`
-          : end.kind === 'start-failed'
-            ? end.message
-            : end.kind === 'parked'
-              ? `the session was parked before it was ready (${end.because})`
-              : end.reason
-      return failedAt('bound', reason, { ...result, held: true })
+      return failedAt('bound', endReason(end), { ...result, held: true })
     }
+  }
+}
+
+/** Why a held start ended before it was ready, in words for the result. */
+function endReason(end: SessionEnd): string {
+  switch (end.kind) {
+    case 'exited':
+      return `the session's process exited with code ${end.code} before it was ready`
+    case 'start-failed':
+      return end.message
+    case 'recovery-failed':
+      return end.reason
+    case 'parked':
+      return `the session was parked before it was ready (${end.because})`
+    case 'retired':
+      return `the session was retired before it was ready (${end.because})`
   }
 }
 
