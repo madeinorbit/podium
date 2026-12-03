@@ -47,6 +47,7 @@ async function observed(ws: JanitorSlice) {
     machines: (await reads.remoteMachines({ localMachineId: 'local', limit: 10 })).length,
     projectors: (await reads.projectionCursors()).length,
     pendingRuntime: (await reads.firstRuntimeEventAbove(0)) === null ? 0 : 1,
+    waitingRuntime: await reads.runtimeEventsAboveCapped(0, 10),
   }
 }
 
@@ -100,6 +101,7 @@ describe('the janitor reads one workspace (POD-7021)', () => {
       machines: 1,
       projectors: 1,
       pendingRuntime: 1,
+      waitingRuntime: 1,
     }
     expect(await observed(a)).toEqual(one)
     expect(await observed(b)).toEqual(

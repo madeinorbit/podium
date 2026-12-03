@@ -1003,7 +1003,8 @@ describe('projector-lag tells the admins, and only about a stall that is still t
     lastEventId: 5_502_587,
     cursorUpdatedAt: '2026-11-30T09:52:25.000Z',
     pendingEventId: 5_502_591,
-    headEventId: 6_231_000,
+    pendingSince: '2026-11-30T09:52:26.000Z',
+    unprojectedRows: 10_001,
   }
 
   const commandOf = async (observed: ProjectorLagObservation) => {
@@ -1034,8 +1035,8 @@ describe('projector-lag tells the admins, and only about a stall that is still t
       dedupeKey: projectorLagNoticeKey(BOARD),
     })
     expect(emitted[0]?.title).toContain(BOARD)
-    expect(emitted[0]?.body).toContain('3 days ago')
-    expect(emitted[0]?.body).toContain('728,413 events behind')
+    expect(emitted[0]?.body).toContain('has waited 3 days')
+    expect(emitted[0]?.body).toContain('more than 10,000 events wait')
     expect(await service.apply(command)).toMatchObject({ status: 'already-applied' })
     expect(emitted).toHaveLength(1)
   })
@@ -1053,13 +1054,12 @@ describe('projector-lag tells the admins, and only about a stall that is still t
     expect(emitted).toEqual([])
   })
 
-  it('a short stall that is not far behind is not due on the server clock', async () => {
+  it('a short wait with few rows is not due on the server clock', async () => {
     const recent = {
       ...lagging,
-      cursorUpdatedAt: new Date(nowMs - 60_000).toISOString(),
-      headEventId: lagging.lastEventId + 10,
+      pendingSince: new Date(nowMs - 60_000).toISOString(),
+      unprojectedRows: 10,
     }
-    await store.events.saveRuntimeEventProjectionCursor(BOARD, 5_502_587, recent.cursorUpdatedAt)
     expect(await service.apply(await commandOf(recent))).toMatchObject({
       status: 'stale',
       reason: 'not-due',
@@ -1068,7 +1068,13 @@ describe('projector-lag tells the admins, and only about a stall that is still t
   })
 
   it('caught up resolves the notice', async () => {
-    const caughtUp = { ...lagging, state: 'caught-up' as const, pendingEventId: null }
+    const caughtUp = {
+      ...lagging,
+      state: 'caught-up' as const,
+      pendingEventId: null,
+      pendingSince: null,
+      unprojectedRows: 0,
+    }
     expect(await service.apply(await commandOf(caughtUp))).toMatchObject({ status: 'applied' })
     expect(resolved).toEqual([projectorLagNoticeKey(BOARD)])
     expect(emitted).toEqual([])

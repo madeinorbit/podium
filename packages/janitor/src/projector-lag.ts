@@ -8,12 +8,14 @@
  * cursor against the event log every {@link PROJECTOR_LAG_CHECK_EVERY_MS} and
  * gives a verdict per projector:
  *
- *  - LAGGING when an event the projector has not applied was there at this
- *    check and the one before, and either the cursor has not moved for
- *    {@link PROJECTOR_LAG_MAX_MS} (stuck on the same event) or it is
- *    {@link PROJECTOR_LAG_MAX_EVENTS} or more ids behind the head (retention
- *    is held back that far). A working projector applies an event within
- *    milliseconds of its append; two checks apart is not a race with it.
+ *  - LAGGING when runtime events it has not applied were waiting at this check
+ *    and the one before, and either the oldest has waited
+ *    {@link PROJECTOR_LAG_MAX_MS} or there are {@link PROJECTOR_LAG_MAX_ROWS}
+ *    or more. The wait runs from the later of the event's own time and the
+ *    cursor's last move (see `PROJECTOR_LAG_MAX_MS` in the protocol); an idle
+ *    workspace has nothing waiting and is never lagging. Two checks, because a
+ *    working projector applies an event within milliseconds of its append: a
+ *    check that lands between the two is not a stall.
  *  - CAUGHT UP otherwise.
  *
  * A verdict that changes becomes one maintenance command, which the server
@@ -25,18 +27,19 @@
  * most once per {@link REPEAT_WARN_MS} while it lasts, and an info line when
  * it catches up.
  *
- * The reads are the cursor rows (one per projector), one seek for the first
- * runtime event above each cursor and the head id: a handful of index entries,
- * in the janitor's worker thread, never on the server's event loop.
+ * The reads are the cursor rows (one per projector) and, per cursor, one seek
+ * for the oldest runtime event above it and a walk of at most
+ * {@link PROJECTOR_LAG_MAX_ROWS} + 1 index entries: in the janitor's worker
+ * thread on its own read session, never on the server's event loop.
  */
 import {
   PROJECTOR_LAG_CHECK_EVERY_MS,
-  PROJECTOR_LAG_MAX_EVENTS,
   PROJECTOR_LAG_MAX_MS,
+  PROJECTOR_LAG_MAX_ROWS,
   type ProjectorLagObservation,
 } from '@podium/protocol'
 
-export { PROJECTOR_LAG_CHECK_EVERY_MS, PROJECTOR_LAG_MAX_EVENTS, PROJECTOR_LAG_MAX_MS }
+export { PROJECTOR_LAG_CHECK_EVERY_MS, PROJECTOR_LAG_MAX_MS, PROJECTOR_LAG_MAX_ROWS }
 
 /** The shortest gap between two warnings about one lagging projector. */
 export const REPEAT_WARN_MS = 60 * 60 * 1000
@@ -48,10 +51,19 @@ export interface ProjectionCursorRow {
   updatedAt: string
 }
 
-/** What one check read: every cursor, the first event above each, and the head. */
+/** The oldest runtime event above a cursor. */
+export interface PendingEventRow {
+  id: number
+  ts: string
+}
+
+/** What one check read: every cursor, the oldest event above each and how many wait. */
 export interface ProjectorLagFacts {
-  cursors: readonly (ProjectionCursorRow & { pendingEventId: number | null })[]
-  headEventId: number
+  cursors: readonly (ProjectionCursorRow & {
+    pending: PendingEventRow | null
+    /** Counted up to {@link PROJECTOR_LAG_MAX_ROWS} + 1. */
+    unprojectedRows: number
+  })[]
 }
 
 export interface ProjectorLagLog {
@@ -61,22 +73,23 @@ export interface ProjectorLagLog {
 
 /** One projector's lag as the janitor's counters show it. */
 export interface ProjectorLagGauge {
-  /** Event ids between the cursor and the head; 0 with nothing pending. */
-  behindEvents: number
-  /** How long the cursor has not moved while work waited; 0 with nothing pending. */
-  stalledForMs: number
+  /** Unprojected runtime events, counted up to {@link PROJECTOR_LAG_MAX_ROWS} + 1. */
+  unprojectedRows: number
+  /** How long the oldest of them has waited; 0 with none. */
+  waitedMs: number
   lagging: boolean
 }
 
 interface ProjectorState {
-  /** The pending event at the previous check, null with none. */
-  previousPending: number | null
-  /** The cursor at the previous check. */
-  previousLastEventId: number
+  /** Whether work waited at the previous check. */
+  previousWaiting: boolean
   /** The verdict last sent and applied, undefined before the first. */
   reported: ProjectorLagObservation | undefined
   lastWarnAt: number | undefined
 }
+
+const later = (a: number, b: number): number =>
+  Number.isFinite(a) ? (Number.isFinite(b) ? Math.max(a, b) : a) : b
 
 export class ProjectorLagWatch {
   private readonly projectors = new Map<string, ProjectorState>()
@@ -118,46 +131,40 @@ export class ProjectorLagWatch {
     for (const cursor of facts.cursors) {
       seen.add(cursor.projector)
       const state = this.projectors.get(cursor.projector) ?? {
-        previousPending: null,
-        previousLastEventId: cursor.lastEventId,
+        previousWaiting: false,
         reported: undefined,
         lastWarnAt: undefined,
       }
       this.projectors.set(cursor.projector, state)
-      const pending = cursor.pendingEventId
-      const behindEvents =
-        pending === null ? 0 : Math.max(0, facts.headEventId - cursor.lastEventId)
-      const updatedAtMs = Date.parse(cursor.updatedAt)
-      const stalledForMs =
-        pending === null || !Number.isFinite(updatedAtMs) ? 0 : Math.max(0, nowMs - updatedAtMs)
-      const waitedTwice = pending !== null && state.previousPending !== null
-      const stuck =
-        waitedTwice &&
-        pending === state.previousPending &&
-        cursor.lastEventId === state.previousLastEventId &&
-        stalledForMs >= PROJECTOR_LAG_MAX_MS
-      const farBehind = waitedTwice && behindEvents >= PROJECTOR_LAG_MAX_EVENTS
+      const pending = cursor.pending
+      const waiting = pending !== null
+      const sinceMs = waiting ? later(Date.parse(pending.ts), Date.parse(cursor.updatedAt)) : NaN
+      const waitedMs = Number.isFinite(sinceMs) ? Math.max(0, nowMs - sinceMs) : 0
+      const unprojectedRows = waiting ? cursor.unprojectedRows : 0
+      const waitedTwice = waiting && state.previousWaiting
+      const stuck = waitedTwice && waitedMs >= PROJECTOR_LAG_MAX_MS
+      const farBehind = waitedTwice && unprojectedRows >= PROJECTOR_LAG_MAX_ROWS
       const lagging = stuck || farBehind
-      state.previousPending = pending
-      state.previousLastEventId = cursor.lastEventId
-      this.gauges.set(cursor.projector, { behindEvents, stalledForMs, lagging })
+      state.previousWaiting = waiting
+      this.gauges.set(cursor.projector, { unprojectedRows, waitedMs, lagging })
 
+      const updatedAtMs = Date.parse(cursor.updatedAt)
       const observed: ProjectorLagObservation = {
         projector: cursor.projector,
         state: lagging ? 'lagging' : 'caught-up',
         lastEventId: cursor.lastEventId,
         cursorUpdatedAt: new Date(Number.isFinite(updatedAtMs) ? updatedAtMs : 0).toISOString(),
-        pendingEventId: pending,
-        headEventId: facts.headEventId,
+        pendingEventId: pending?.id ?? null,
+        pendingSince: Number.isFinite(sinceMs) ? new Date(sinceMs).toISOString() : null,
+        unprojectedRows: Math.min(unprojectedRows, PROJECTOR_LAG_MAX_ROWS + 1),
       }
       const fields = {
         projector: cursor.projector,
         lastEventId: cursor.lastEventId,
         cursorUpdatedAt: cursor.updatedAt,
-        pendingEventId: pending,
-        headEventId: facts.headEventId,
-        behindEvents,
-        stalledForMs,
+        pendingEventId: pending?.id ?? null,
+        unprojectedRows,
+        waitedMs,
       }
       if (lagging) {
         if (state.lastWarnAt === undefined || nowMs - state.lastWarnAt >= REPEAT_WARN_MS) {

@@ -475,8 +475,18 @@ describe('JanitorReadsRepository: automations, steward, machines', () => {
     ])
     // Other kinds between the cursor and the next runtime event are not work for it.
     expect(other).toBeLessThan(pending)
-    expect(await reads.firstRuntimeEventAbove(below)).toBe(pending)
+    expect(await reads.firstRuntimeEventAbove(below)).toEqual({ id: pending, ts: iso(2) })
     expect(await reads.firstRuntimeEventAbove(await reads.maxEventId())).toBeNull()
+  })
+
+  it('counts runtime events above a cursor up to the cap, never past it (POD-7765)', async () => {
+    const { seed, reads } = await open()
+    const cursor = await seed.event(iso(1), 'session.runtime')
+    await seed.event(iso(1))
+    for (let i = 0; i < 5; i += 1) await seed.event(iso(2), 'session.runtime')
+    expect(await reads.runtimeEventsAboveCapped(cursor, 100)).toBe(5)
+    expect(await reads.runtimeEventsAboveCapped(cursor, 3)).toBe(3)
+    expect(await reads.runtimeEventsAboveCapped(await reads.maxEventId(), 100)).toBe(0)
   })
 
   it('reads every machine but this one, newest handshake first, however old (delay, not lose)', async () => {
@@ -539,9 +549,9 @@ describe('one full janitor scan', () => {
   // RE-PINNED 16 -> 19 FOR POD-7118: dev/mw's receipt prune reads its head and
   // count, and its queue expiry its page (POD-7035). 18 distinct queries: the event
   // cap's seek starts from the log's head, the read the steward poll makes too.
-  // RE-PINNED 19 -> 22 FOR POD-7765: the projector-lag watch reads the cursor rows,
-  // one seek above the one cursor, and the head (a query already counted).
-  it('runs the same 22 statements on either engine', async () => {
+  // RE-PINNED 19 -> 21 FOR POD-7765: the projector-lag watch reads the cursor rows
+  // and one seek above the one cursor; with nothing waiting it counts nothing.
+  it('runs the same 21 statements on either engine', async () => {
     const { seed, reads, slice } = await open()
     for (let i = 0; i < 30; i += 1) {
       await seed.message({
@@ -648,6 +658,6 @@ describe('one full janitor scan', () => {
       machines: 1,
       projectors: 1,
     })
-    expect({ statements, queries: byQuery.size }).toEqual({ statements: 22, queries: 20 })
+    expect({ statements, queries: byQuery.size }).toEqual({ statements: 21, queries: 20 })
   })
 })

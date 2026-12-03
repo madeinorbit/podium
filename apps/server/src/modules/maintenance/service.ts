@@ -27,8 +27,8 @@ import {
   MESSAGE_WAIT_TTL_MS,
   maintenanceCommandsPruneRunKey,
   messageExpiryRunKey,
-  PROJECTOR_LAG_MAX_EVENTS,
   PROJECTOR_LAG_MAX_MS,
+  PROJECTOR_LAG_MAX_ROWS,
   type ProjectorLagObservation,
   projectorLagRunKey,
   QUEUED_MESSAGE_MAX_AGE_MS,
@@ -115,18 +115,21 @@ export function projectorLagNotice(
   recipientUserId: UserId,
   nowMs: number,
 ): EmitNoticeInput {
-  const behind = Math.max(0, observed.headEventId - observed.lastEventId)
-  const since = Date.parse(observed.cursorUpdatedAt)
+  const since = Date.parse(observed.pendingSince ?? observed.cursorUpdatedAt)
+  const waiting =
+    observed.unprojectedRows > PROJECTOR_LAG_MAX_ROWS
+      ? `more than ${PROJECTOR_LAG_MAX_ROWS.toLocaleString('en-US')}`
+      : observed.unprojectedRows.toLocaleString('en-US')
   return {
     recipientUserId,
     kind: 'projector-lagging',
     subject: { kind: 'server', id: observed.projector },
     title: `The server's ${observed.projector} projection has stopped keeping up`,
     body:
-      `It last moved ${roughDuration(nowMs - since)} ago (${observed.cursorUpdatedAt}), at event ` +
-      `${observed.lastEventId}, and is ${behind.toLocaleString('en-US')} events behind. ` +
+      `Its oldest waiting event (${observed.pendingEventId ?? 'unknown'}) has waited ` +
+      `${roughDuration(nowMs - since)}, and ${waiting} events wait behind it. ` +
       'Event retention waits for it, so the event log keeps growing and the server slows. ' +
-      `The server log names the event it is stuck on (event ${observed.pendingEventId ?? 'unknown'}).`,
+      'The server log names the event it is stuck on.',
     dedupeKey: projectorLagNoticeKey(observed.projector),
   }
 }
@@ -731,9 +734,12 @@ export class MaintenanceService {
       if (observed.pendingEventId === null || cursor !== observed.lastEventId) {
         return this.stale(command, 'precondition')
       }
-      const stalledForMs = nowMs - Date.parse(observed.cursorUpdatedAt)
-      const behind = observed.headEventId - observed.lastEventId
-      if (!(stalledForMs >= PROJECTOR_LAG_MAX_MS) && behind < PROJECTOR_LAG_MAX_EVENTS) {
+      // The wait as the janitor measured it, on this server's clock.
+      const waitedMs = nowMs - Date.parse(observed.pendingSince ?? '')
+      if (
+        !(waitedMs >= PROJECTOR_LAG_MAX_MS) &&
+        observed.unprojectedRows < PROJECTOR_LAG_MAX_ROWS
+      ) {
         return this.stale(command, 'not-due')
       }
       const admins = this.projectorLagNotices ? await this.projectorLagNotices.admins() : []
@@ -744,8 +750,8 @@ export class MaintenanceService {
         projector: observed.projector,
         lastEventId: observed.lastEventId,
         pendingEventId: observed.pendingEventId,
-        behindEvents: behind,
-        stalledForMs,
+        unprojectedRows: observed.unprojectedRows,
+        waitedMs,
         admins: admins.length,
       })
     }
