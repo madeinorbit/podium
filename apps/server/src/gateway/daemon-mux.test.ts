@@ -321,11 +321,11 @@ describe('machine scope and the writer class', () => {
     )
     // The context read reply uses this same authenticated correlator.
     // 62 includes the cancel-install reply added in 8583965993; 63 with
-    // `desktopResult` (POD-7526).
+    // `desktopResult` (POD-7526); 64 with `desktopHomeResult` (POD-7732).
     expect(rpcFrames).toEqual(
-      expect.arrayContaining(['harnessCancelInstallResult', 'desktopResult']),
+      expect.arrayContaining(['harnessCancelInstallResult', 'desktopResult', 'desktopHomeResult']),
     )
-    expect(rpcFrames.length).toBe(63)
+    expect(rpcFrames.length).toBe(64)
     expect(rpcFrames).not.toContain('runtimeDraftResult')
     for (const type of rpcFrames) {
       const { ports, calls } = fakePorts()

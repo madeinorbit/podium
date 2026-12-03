@@ -59,6 +59,7 @@ import {
   TERMINAL_SHIP_STEP_STATES,
 } from '@podium/model'
 import type { z } from 'zod'
+import { DesktopPerson, DesktopStreamPath } from '../messages/desktop'
 import { HomeCredentialId } from '../messages/homes'
 import { ContextObservation } from '../messages/runtime'
 import {
@@ -97,6 +98,10 @@ export const SAMPLE_OVERRIDES = new Map<z.ZodTypeAny, SampleOverride>([
   [HomeCredentialId, () => 'cred_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e71'],
   // A lowercase slug (POD-6107): the path-derived "AgentProfileName" fails the regex.
   [AgentProfileName, () => 'build'],
+  // A desktop home key (POD-7732): a folder-safe name, never a path-derived "".
+  [DesktopPerson, () => 'member-1'],
+  // A fixed streaming-worker resource (POD-7726): "" is no resource.
+  [DesktopStreamPath, () => '/api/status'],
   // A network range (credential management §8): a path-derived string is no range.
   [CidrRange, () => '192.168.1.0/24'],
   // Closed isLayoutKey vocabulary (POD-1350 / POD-402). Path-derived samples
