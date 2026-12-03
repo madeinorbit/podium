@@ -200,8 +200,9 @@ const OnboardingAgentSetup = observer(function OnboardingAgentSetup({
   }, [view, checking])
 
   const selectedCount = view.selectedKinds.length
-  const ready = view.reachable && view.items.some((item) => item.readyToStart)
-  const canContinue = ready || (view.reachable && view.items.some((item) => item.installing))
+  // Setup can finish before sign-in; the first session can ask for it later.
+  const installed = view.reachable && view.items.some((item) => item.usable)
+  const canContinue = installed || (view.reachable && view.items.some((item) => item.installing))
   const continueSetup = () => onRouteChange('first-task')
 
   return (
@@ -215,7 +216,7 @@ const OnboardingAgentSetup = observer(function OnboardingAgentSetup({
       <div className="mt-8 flex flex-wrap items-center gap-3.5">
         <ActivationBack label="Change project" onBack={() => onRouteChange('local-project')} />
         <span className="flex-1" />
-        {ready && selectedCount > 0 && (
+        {installed && selectedCount > 0 && (
           <button
             type="button"
             data-pressable

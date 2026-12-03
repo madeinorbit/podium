@@ -63,6 +63,25 @@ try {
   await capture('mixed-desktop')
   await page.getByRole('button', { name: 'Continue without installing' }).click()
   await expect(page.getByRole('heading', { name: 'Podium is good to go.' })).toBeVisible()
+
+  for (const scene of ['codex-signed-out', 'signed-out']) {
+    await page.goto(`${base}/setup-harness.html?scene=${scene}#agent`)
+    await expect(page.getByRole('region', { name: 'Needs sign-in' })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Ready' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(
+      scene === 'codex-signed-out' ? 1 : 3,
+    )
+    await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeEnabled()
+    await capture(`${scene}-desktop`)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await capture(`${scene}-narrow`)
+    await page.getByRole('button', { name: 'Continue', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Podium is good to go.' })).toBeVisible()
+    await page.getByRole('button', { name: 'Back to agents' }).click()
+    await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeEnabled()
+    await page.setViewportSize({ width: 1280, height: 1000 })
+  }
   expect(errors).toEqual([])
   console.log(`Onboarding panel captures: ${out}`)
 } finally {
