@@ -129,12 +129,6 @@ export interface SessionRepositoryPorts {
   runScheduledBroadcast(): Promise<void>
   now(): number
   /**
-   * A committed write changed what delivery routing reads off the session —
-   * its explicit issue or its cwd (POD-6160). `previous` is what the row said
-   * before the write; the wiring publishes it as `session.routingChanged`.
-   */
-  onRoutingChanged?(sessionId: SessionId, previous: { issueId?: IssueId; cwd: string }): void
-  /**
    * A committed write changed the session's status or machine (POD-7681): its parking facts are
    * worked out again (`ParkingFacts.statusChanged`), after the outermost commit.
    */
@@ -865,13 +859,6 @@ export class SessionRepository {
       // draft — which is exactly what assigning onto the live object did before.
       const raced = this.pendingVolatileSessions.get(session.sessionId)
       const persisted = toPersist[index]!
-      // The live object still holds the previous committed routing fields.
-      if (persisted.issueId !== session.issueId || persisted.cwd !== session.cwd) {
-        this.ports.onRoutingChanged?.(session.sessionId, {
-          ...(session.issueId ? { issueId: session.issueId } : {}),
-          cwd: session.cwd,
-        })
-      }
       // Read before the install, fired after it: a listener with no span open runs at once and
       // must read the new status from the live object.
       const statusChanged =

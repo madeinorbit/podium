@@ -6,4 +6,6 @@
  * flagged kind has one line here, kind → the task that removes the flag, and `defineJobKind`
  * refuses a flagged kind without one (or with a different task). An empty map is the goal.
  */
-export const MACHINE_LINK_ALLOWLIST: ReadonlyMap<string, string> = new Map<string, string>([])
+export const MACHINE_LINK_ALLOWLIST: ReadonlyMap<string, string> = new Map<string, string>([
+  ['reaction.messages.recheck-after-move', 'POD-7344'],
+])

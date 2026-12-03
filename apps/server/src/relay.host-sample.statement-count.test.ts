@@ -155,9 +155,8 @@ const pin = (
 // is not resident is answered from the database) where the map answered with a
 // miss: +2. The second retirement's pending-mail count, which that reaction
 // runs after the read, now lands after the sample returns: -1. Backstop 49 -> 50.
-// D2d: a retired shell's removal reports the routing it had
-// (`session.routingChanged`), and mail routing reads the issue that owned its
-// folder to requeue that issue's mail: one folder-owner read each, +2: 52.
+// D2d originally read the former folder owner on shell removal: +2: 52.
+// POD-7848 replaces that lookup with the declared mail sweep reaction.
 // POD-6160 D2g: a projection pass's ownership check takes each session's owner
 // from the pass (or one batched read) instead of re-reading the row of a
 // session that is not in memory, which this sample did twice (#eebc9238): 50.

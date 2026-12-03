@@ -780,21 +780,15 @@ export class MessageDeliveryService {
    * DELIVERY ELIGIBILITY AFTER A SESSION OR ISSUE CHANGE.
    *
    * A change can make pending mail deliverable (or move it to another member),
-   * so it queues the targets whose answer may have moved: the session
-   * principal, the issue it resolves to now and the issue it resolved to
-   * before. A queue reads nothing (POD-6219): the flush names the issue of
+   * so it queues the session principal and the issue it resolves to now.
+   * A queue reads nothing (POD-6219): the flush names the issue of
    * every unbound session queued since the last one in one folder read and
    * asks which of the targets have mail in one more, so a burst of session
    * changes with no mail costs two statements, not up to three per change.
    *
-   * NO COPY OF THE FLEET'S ROUTING (POD-6160). This service used to keep every
-   * session's last resolved issue and a membership index seeded with every
-   * session at boot, to know "before". The before-state now arrives with the
-   * change: a session write that moves the session reports what its row said
-   * before (`session.routingChanged`), and an issue write that moves its
-   * worktree reports the old path (`issue.worktreeMoved`), so the sessions
-   * under the old path are found by the same indexed query as those under the
-   * new one.
+   * Moves also schedule the declared mail re-check reaction, which sweeps all
+   * waiting mail, including the targets left behind. No routing copy or
+   * previous values are needed (POD-7848).
    */
   async onSessionEligibilityChanged(sessionId: SessionId, changed?: SessionMeta): Promise<void> {
     const session = changed ?? (await this.deps.sessions.sessionById(sessionId))
@@ -803,29 +797,16 @@ export class MessageDeliveryService {
     else if (session) this.foldersToResolve.add(session.cwd)
   }
 
-  /** A committed session write moved the session: queue the issue it resolved
-   *  to before the write. */
-  async onSessionRoutingChanged(previous: Pick<SessionMeta, 'issueId' | 'cwd'>): Promise<void> {
-    const issueId = await this.issueForSession(previous)
-    if (issueId) this.queueDeliveryTarget({ kind: 'issue', id: issueId })
-  }
-
   async onIssueEligibilityChanged(issueId: IssueId): Promise<void> {
     await this.onIssuesEligibilityChanged([issueId])
   }
 
   /**
-   * Issue events revisit the issue's members — sessions attached to it and
-   * unattached sessions under its worktree, and under its PREVIOUS worktree
-   * when the change moved it (`previousWorktrees`, from `issue.worktreeMoved`)
-   * — each with the issue it resolves to now. The issue each of them resolved
-   * to before is the changed issue (queued here) or, for a session the issue's
-   * new worktree took over, the issue owning that worktree's parent folder.
+   * Issue changes revisit its current members, each with the issue it resolves
+   * to now. A new nested worktree also revisits the issue owning its parent
+   * folder. The move reaction sweeps waiting mail for former members.
    */
-  async onIssuesEligibilityChanged(
-    issueIds: readonly string[],
-    previousWorktrees: ReadonlyMap<string, string | null> = new Map(),
-  ): Promise<void> {
+  async onIssuesEligibilityChanged(issueIds: readonly string[]): Promise<void> {
     const changed = new Set(issueIds)
     if (changed.size === 0) return
     const candidates = new Map<SessionId, SessionFacts>()
@@ -839,12 +820,6 @@ export class MessageDeliveryService {
         asIssueId(issueId),
       )) {
         candidates.set(session.sessionId, session)
-      }
-      const previous = previousWorktrees.get(issueId)
-      if (previous && previous !== worktreePath) {
-        for (const session of await this.deps.sessions.readSessionFactsByWorktree(previous)) {
-          if (!session.issueId) candidates.set(session.sessionId, session)
-        }
       }
       const parent = worktreePath ? parentFolder(worktreePath) : null
       if (parent) parents.set(issueId, parent)

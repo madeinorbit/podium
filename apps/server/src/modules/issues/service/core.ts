@@ -27,7 +27,6 @@ import type { PodiumSettings } from '@podium/runtime'
 import type { WriteScope } from '@podium/sync'
 import { slugifyBranch } from '../../../issue-util'
 import type { IssueRow, StoredIssueUserState } from '../../../store'
-import { afterCommit } from '../../../store/executor/executor'
 import type { SessionFacts } from '../../sessions/facts'
 import { normalizeBlankIssueText } from '../blank-text'
 import { issueProjectionRows, issueRowToProjection } from '../projection'
@@ -397,10 +396,6 @@ export class IssueStore {
    * database.
    */
   private readonly draftOrigins = new WeakMap<IssueRow, number | null>()
-  /** Where each draft's issue had its worktree when the draft was cut (or
-   *  last committed), so a write can tell that it moved one (POD-6158). */
-  private readonly draftWorktrees = new WeakMap<IssueRow, string | null>()
-
   /** A draft of the committed row for `id`, or undefined when there is none. */
   async draft(id: string): Promise<IssueRow | undefined> {
     const committed = await this.liveRow(await this.resolveRef(id))
@@ -449,7 +444,6 @@ export class IssueStore {
         : {}),
     }
     this.draftOrigins.set(copy, committed.revision ?? null)
-    this.draftWorktrees.set(copy, worktreeOf(committed))
     return copy
   }
 
@@ -458,34 +452,7 @@ export class IssueStore {
    *  overwriting the first. */
   registerNewDraft(row: IssueRow): IssueRow {
     this.draftOrigins.set(row, null)
-    this.draftWorktrees.set(row, null)
     return row
-  }
-
-  /** Where this draft's issue had its worktree before the write in flight. */
-  private async committedBefore(row: IssueRow): Promise<string | null> {
-    const worktree = this.draftWorktrees.get(row)
-    if (worktree !== undefined) return worktree
-    const current = await this.deps.store.issues.getIssueLive(row.id)
-    return current ? worktreeOf(current) : null
-  }
-
-  /**
-   * Announce that a write in this span moved an issue's worktree (POD-6158,
-   * for POD-6160's message routing). The hook runs after the OUTERMOST commit,
-   * so a write that rolls back announces nothing. Nothing when the worktree
-   * did not change.
-   */
-  announceWorktreeMove(issueId: IssueId, previous: string | null, next: string | null): void {
-    const hook = this.deps.onIssueWorktreeMoved
-    if (!hook || previous === next) return
-    afterCommit(async () => {
-      try {
-        hook({ issueId, previousWorktreePath: previous, worktreePath: next })
-      } catch (err) {
-        log.warn('issue worktree move announcement failed', { issueId, err })
-      }
-    }, 'issue-worktree-moved')
   }
 
   /** The revision this row was drafted from, or undefined when the caller built
@@ -507,7 +474,6 @@ export class IssueStore {
   private repinDraft(row: IssueRow, pin: number | null | undefined): void {
     if (pin !== undefined) {
       this.draftOrigins.set(row, row.revision ?? null)
-      this.draftWorktrees.set(row, worktreeOf(row))
     }
   }
 
@@ -979,7 +945,6 @@ export class IssueStore {
       await this.arbitrated(writer).commit({
         write: async (scope) => {
           await extraWrite?.(scope)
-          const was = await this.committedBefore(row)
           await this.deps.store.issues.upsertIssue(
             scope,
             row,
@@ -988,7 +953,6 @@ export class IssueStore {
               : { expectedRevision: pin, ...(opts?.reassign ? { reassign: true as const } : {}) },
           )
           await opts?.afterWrite?.(row)
-          this.announceWorktreeMove(row.id, was, worktreeOf(row))
           // The projection depends only on the committed draft and its labels.
           return await this.projection(row)
         },
@@ -1048,13 +1012,11 @@ export class IssueStore {
           result = await write(scope)
           for (const row of rows) {
             const pin = pins.get(row.id)
-            const was = await this.committedBefore(row)
             await this.deps.store.issues.upsertIssue(
               scope,
               row,
               pin === undefined ? undefined : { expectedRevision: pin },
             )
-            this.announceWorktreeMove(row.id, was, worktreeOf(row))
           }
           wires = await Promise.all(rows.map((row) => this.projection(row)))
           const committedEvents = await events(result)
@@ -1151,10 +1113,4 @@ function byCodePoint(a: string, b: string): number {
     return x - y
   }
   return a.length - b.length
-}
-
-/** Where an issue's worktree is, for the move announcement: a deleted issue
- *  has none (POD-6158). */
-export function worktreeOf(row: Pick<IssueRow, 'worktreePath' | 'deletedAt'>): string | null {
-  return row.deletedAt ? null : (row.worktreePath ?? null)
 }

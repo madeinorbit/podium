@@ -5022,9 +5022,8 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
       expect(queued).toHaveLength(0)
 
       const changed = transition.apply(sessions)
-      // What the session write (or removal) reports as `session.routingChanged`
-      // (POD-6160): the routing the row had before.
-      await svc.onSessionRoutingChanged(transition.initial)
+      // The move reaction runs the sweep, which includes the former target.
+      await svc.sweep()
       await svc.onSessionEligibilityChanged(asSessionId('moving'), changed)
       await svc.flushDeliveryTriggers()
 
@@ -5200,18 +5199,12 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
     expect(queuedTargets).toEqual(
       expect.arrayContaining(['issue:' + SENDER_ISSUE.id, 'session:nested']),
     )
-    // Deletion: the worktree is gone, so the session is found under the
-    // previous path that `issue.worktreeMoved` reports, and requeued with the
-    // issue it falls back to.
+    // Deletion queues the issue itself. Waiting mail for former members is
+    // covered by the move reaction's sweep, without a previous path.
     queuedTargets.length = 0
     nested = false
-    await svc.onIssuesEligibilityChanged(
-      [SENDER_ISSUE.id],
-      new Map([[SENDER_ISSUE.id, `${ISSUE.worktreePath}/nested`]]),
-    )
-    expect(queuedTargets).toEqual(
-      expect.arrayContaining(['issue:' + SENDER_ISSUE.id, 'session:nested', 'issue:' + ISSUE.id]),
-    )
+    await svc.onIssuesEligibilityChanged([SENDER_ISSUE.id])
+    expect(queuedTargets).toEqual(['issue:' + SENDER_ISSUE.id])
     expect(listCalls.n).toBe(before)
   })
 

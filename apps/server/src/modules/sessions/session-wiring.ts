@@ -436,8 +436,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     runScheduledBroadcast: () => bag.broadcasts.runScheduled(),
     sessionLiveChanged: (sessionId) => bag.liveTopics.changed(sessionId),
     now: () => bag.now(),
-    onRoutingChanged: (sessionId, previous) =>
-      bag.bus.emit('session.routingChanged', { sessionId, previous }),
     onStatusChanged: (sessionId) => bag.bus.emit('session.statusChanged', { sessionId }),
     records: bag.records,
     withSession: (sessionId, reason, fn) => bag.residency.withSession(sessionId, reason, fn),

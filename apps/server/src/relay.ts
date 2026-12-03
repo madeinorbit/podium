@@ -2448,11 +2448,8 @@ export class SessionRegistry {
     this.bus.on('session.created', ({ sessionId }) =>
       refreshAfterCommit('parking-facts-created', () => parkingFacts.statusChanged(sessionId)),
     )
-    this.bus.on('session.routingChanged', ({ sessionId }) =>
-      refreshAfterCommit('parking-facts-routing', () => parkingFacts.refresh([sessionId])),
-    )
-    // A kill or a retire removes the row without a status change, and its routing event fires while
-    // the session is still resident; the exit fires once it is gone, so its facts are dropped.
+    // A kill or a retire removes the row without a status change; the exit fires once it is
+    // gone, so its facts are dropped.
     this.bus.on('session.exited', ({ sessionId }) =>
       refreshAfterCommit('parking-facts-exited', () => parkingFacts.statusChanged(sessionId)),
     )
@@ -2464,10 +2461,13 @@ export class SessionRegistry {
         refreshAfterCommit('parking-facts-issue', () => parkingFacts.refreshIssue(issueId)),
       )
     }
-    // A delete or restore counts as a move (bus.ts), and a moved worktree moves shells' owners.
-    this.bus.on('issue.worktreeMoved', ({ issueId }) =>
-      refreshAfterCommit('parking-facts-worktree', () => parkingFacts.refreshIssue(issueId)),
-    )
+    // Saved routing facts also cover writes that bypass a resident session's methods.
+    this.bus.on('oplog.appended', async ({ changes }) => {
+      for (const change of changes) {
+        if (change.entity === 'session') await parkingFacts.refresh([asSessionId(change.id)])
+        else if (change.entity === 'issueProjection') await parkingFacts.refreshIssue(change.id)
+      }
+    })
     // THE POLICY (POD-7681): every machine of the workspace holds the same `hibernation` value;
     // its revision rose in the commit that changed it.
     this.bus.on('settings.changed', ({ previous, next }) => {
@@ -2820,7 +2820,6 @@ export class SessionRegistry {
       onIssueCreated: (event) => this.bus.emit('issue.created', event),
       onIssueClosedChanged: ({ issueId, closed }) =>
         this.bus.emit(closed ? 'issue.closed' : 'issue.reopened', { issueId }),
-      onIssueWorktreeMoved: (event) => this.bus.emit('issue.worktreeMoved', event),
       onIssueClosed: async (input) => await stopClosedIssue?.(input),
       // AFTER THE COMMIT: a notice for a reassignment the span rolls back would
       // tell two people something that did not happen (POD-6287).
@@ -3745,17 +3744,6 @@ export class SessionRegistry {
         for (const id of ids) await messagesSvc.onSessionEligibilityChanged(id, found.get(id))
       },
     )
-    // The routing before-state arrives with the change (POD-6160): what a
-    // moved session resolved to before, and the worktree a moved issue left.
-    this.bus.on('session.routingChanged', async ({ previous }) => {
-      await messagesSvc.onSessionRoutingChanged(previous)
-    })
-    this.bus.on('issue.worktreeMoved', async ({ issueId, previousWorktreePath }) => {
-      await messagesSvc.onIssuesEligibilityChanged(
-        [issueId],
-        new Map([[issueId, previousWorktreePath]]),
-      )
-    })
     const workflows = new WorkflowService(
       {
         store: this.store.workflows,

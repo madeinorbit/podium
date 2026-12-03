@@ -65,16 +65,6 @@ export interface EventMap {
   /** A session's process ended (agentExit / reattachFailed death). */
   'session.exited': { sessionId: SessionId; code: number }
   /**
-   * A committed session write changed what its delivery routing reads — its
-   * explicit issue or its cwd (POD-6160). `previous` is what the row said
-   * before the write, so mail routing can requeue the issue the session
-   * resolved to before without keeping a copy of every session's routing.
-   */
-  'session.routingChanged': {
-    sessionId: SessionId
-    previous: { issueId?: IssueId; cwd: string }
-  }
-  /**
    * A committed session write changed its status or its machine (POD-7681). Emitted where the
    * write returns, which may be inside an enclosing span: a listener that writes defers itself
    * with `afterCommit`.
@@ -129,19 +119,6 @@ export interface EventMap {
   'issue.created': { issueId: IssueId; title: string; ownerUserId: UserId }
   /** One issue changed and was published (single-issue fast path, issue #22). */
   'issue.updated': { issue: IssueProjection }
-  /**
-   * A committed issue write changed the issue's worktree path (set, moved or
-   * cleared) (POD-6160). Mail routing asks which sessions sit under the OLD
-   * path as well as the new one: an unattached session under the old path was
-   * this issue's member and now belongs to another issue or none.
-   * A delete or restore counts as a move: a deleted issue has no worktree.
-   * The issue service emits it after the outermost commit (POD-6158).
-   */
-  'issue.worktreeMoved': {
-    issueId: IssueId
-    previousWorktreePath: string | null
-    worktreePath: string | null
-  }
   /** An issue reached the closed stage. */
   'issue.closed': { issueId: IssueId }
   /** A closed issue was reopened. */
