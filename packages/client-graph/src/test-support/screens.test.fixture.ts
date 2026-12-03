@@ -19,6 +19,7 @@ import type { BoardColumnOptions } from '../issue-board-schema'
 import { issuePages } from '../issue-page'
 import { ISSUE_SEARCH_DEBOUNCE_MS, issueSearch } from '../issue-search'
 import { LOADING } from '../loading'
+import { MemoryScreen } from '../memory-screen'
 import { MissionScreen, missionOpeningResolved, missionRootId } from '../mission-screen'
 import { attachMissionTestPreferences } from '../mission-screen.test.fixture'
 import { sidebarView } from '../worklist/sidebar'
@@ -242,5 +243,35 @@ export function sidebarReaders(device: Device): ScreenReaders {
       const ids = [...sections.pinnedIds, ...sections.bands.flatMap((band) => band.rowIds)]
       return ids.some((id) => sidebar.row(id) === LOADING)
     },
+  }
+}
+
+/**
+ * The Memory screen (POD-7748): the person's facts, held while it reads them.
+ * The server reads (preview, search, export) are request answers, not
+ * collections, so they are stubbed: what this counts is the collection fetches.
+ */
+export function memoryReaders(device: Device, ownerUserId: string): ScreenReaders {
+  const screen = new MemoryScreen(
+    {
+      pool: device.pool,
+      transport: {} as never,
+      reads: {
+        preview: async () => ({ text: '', tokens: 0, enabled: true, budgetTokens: 800 }),
+        search: async () => ({ factIds: [] }),
+        export: async () => ({ owner: ownerUserId, exportedAt: '', facts: [] }),
+      },
+      setPreferences: async () => {},
+    },
+    ownerUserId,
+  )
+  return {
+    loading() {
+      if (!screen.held) return true
+      for (const fact of screen.listed) void fact.fadesInMs
+      void screen.recent.length
+      return false
+    },
+    close: () => screen.close(),
   }
 }
