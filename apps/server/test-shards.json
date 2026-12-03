@@ -3280,6 +3280,7 @@
         "src/test-support/lake-backends.ts",
         "src/test-support/legacy-key-credential.ts",
         "src/test-support/live-grant-fixture.ts",
+        "src/test-support/local-refresh.ts",
         "src/test-support/machine-command-end.ts",
         "src/test-support/machine-id.ts",
         "src/test-support/machine-records.ts",

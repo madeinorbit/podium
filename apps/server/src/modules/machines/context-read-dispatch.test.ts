@@ -5,6 +5,7 @@ import {
   type ControlMessage,
 } from '@podium/protocol/daemon'
 import { describe, expect, it } from 'vitest'
+import { emptyLocalRefreshStore } from '../../test-support/local-refresh'
 import { type MachinesDeps, MachinesService } from './service'
 
 /** Socket bookkeeping only; no real database or native process. */
@@ -13,12 +14,12 @@ const service = () =>
     instanceId: 'default',
     hostMachine: { id: asMachineId('invented-host') },
     store: {
+      ...emptyLocalRefreshStore(),
       machines: {
         getMachine: async () => ({ revokedAt: null }),
         addMachineComponent: () => false,
         setAvailability: async () => {},
         setPresenceSource: () => {},
-        committed: { subscribe: () => () => {} },
       },
     } as unknown as MachinesDeps['store'],
   })

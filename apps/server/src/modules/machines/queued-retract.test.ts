@@ -1,6 +1,7 @@
 import { asMachineId, asSessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it } from 'vitest'
+import { emptyLocalRefreshStore } from '../../test-support/local-refresh'
 import { type MachinesDeps, MachinesService } from './service'
 
 const MACHINE = asMachineId('queued-machine')
@@ -11,12 +12,12 @@ function service(): MachinesService {
   return new MachinesService({
     instanceId: 'default',
     store: {
+      ...emptyLocalRefreshStore(),
       machines: {
         getMachine: async () => ({ id: MACHINE, revokedAt: null }),
         addMachineComponent: () => false,
         setAvailability: async () => {},
         setPresenceSource: () => {},
-        committed: { subscribe: () => () => {} },
       },
     } as unknown as MachinesDeps['store'],
     hostMachine: { id: MACHINE },

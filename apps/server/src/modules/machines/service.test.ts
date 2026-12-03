@@ -18,13 +18,16 @@ import { TRPCError } from '@trpc/server'
 import { describe, expect, test, vi } from 'vitest'
 import type { CommandPrincipal } from '../../command-principal'
 import { openEnrollmentLedger } from '../../enrollment-ledger'
+import { composeLedger } from '../../ledger-composition'
 import type { MachineOwnershipIndex } from '../../machine-access'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
+import { emptyLocalRefreshStore, settleLocalRefresh } from '../../test-support/local-refresh'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedRows } from '../../test-support/seed-rows'
 import { EventBus } from '../bus'
+import { localRefreshOf } from '../local-refresh'
 import { machinesForPrincipal } from '../sessions/command-ctx'
 import type { Send } from '../sessions/session'
 import { sha256 } from './enrollment'
@@ -44,13 +47,12 @@ function makeService(): MachinesService {
     // truthful answer for a fixture with no rows and keeps these socket-identity
     // tests about sockets.
     store: {
+      ...emptyLocalRefreshStore(),
       machines: {
         getMachine: async () => ({ revokedAt: null }),
         addMachineComponent: () => false,
         setAvailability: async () => {},
         setPresenceSource: () => {},
-        // No durable rows in this socket-only fake, so no commit events fire.
-        committed: { subscribe: () => () => {} },
       },
     } as unknown as MachinesDeps['store'],
     hostMachine: { id: asMachineId('host-under-test') },
@@ -1847,6 +1849,8 @@ describe('listMachines resolves the fleet channel once per call (POD-3840)', () 
 describe('retained revocation and explicit replacement', () => {
   async function fixture() {
     const store = await openTestStore(':memory:')
+    await store.attachChangeLog()
+    composeLedger(store, { effectExecutors: { get: () => undefined }, now: Date.now })
     const codes = new Map<string, PairingGrant>()
     let serial = 0
     const svc = new MachinesService({
@@ -1894,6 +1898,7 @@ describe('retained revocation and explicit replacement', () => {
       tokenHash: sha256(token),
       ownerUserId: firstAdminMemberId(),
     })
+    await localRefreshOf(store).settled()
     return { svc, store, frame, token, codes }
   }
 
@@ -1904,6 +1909,7 @@ describe('retained revocation and explicit replacement', () => {
       svc.registerCredentialConnection(MACHINE, close)
       svc.toMachine(MACHINE, keystroke)
       await svc.revokeMachine(MACHINE, { by: firstAdminMemberId() })
+      await settleLocalRefresh(store)
       expect(close).toHaveBeenCalledOnce()
       const row = await store.machines.getMachine(MACHINE)
       expect(row?.revokedAt).toEqual(expect.any(String))
@@ -1929,6 +1935,7 @@ describe('retained revocation and explicit replacement', () => {
         code: await svc.mintReplacementPairingCode(MACHINE, { ownerUserId: firstAdminMemberId() }),
       })
       expect(replacement.ok).toBe(true)
+      await settleLocalRefresh(store)
       const got: ControlMessage[] = []
       await svc.attach(MACHINE, (message) => got.push(message), [])
       await svc.flushQueued(MACHINE)
@@ -1943,6 +1950,7 @@ describe('retained revocation and explicit replacement', () => {
     const { svc, store, frame, token, codes } = await fixture()
     try {
       await svc.revokeMachine(MACHINE)
+      await settleLocalRefresh(store)
       const ordinary = svc.mintPairingCode({ ownerUserId: firstAdminMemberId() })
       expect(await svc.authenticateDaemon({ ...frame, code: ordinary })).toMatchObject({
         ok: false,
@@ -1964,6 +1972,7 @@ describe('retained revocation and explicit replacement', () => {
       expect(await store.machines.getMachineByToken(MACHINE, token)).toBe(false)
       expect((await store.machines.getMachine(MACHINE))?.revokedAt).toBeNull()
       await svc.revokeMachine(MACHINE)
+      await settleLocalRefresh(store)
       const unused = replacementCodes.find((code) => codes.has(code))!
       expect(await svc.authenticateDaemon({ ...frame, code: unused })).toMatchObject({
         ok: false,
@@ -2043,6 +2052,8 @@ test.each([
 describe('administrator client registration recovery', () => {
   async function fixture() {
     const store = await openTestStore(':memory:')
+    await store.attachChangeLog()
+    composeLedger(store, { effectExecutors: { get: () => undefined }, now: Date.now })
     const { PairingManager } = await import('../../hub/pairing')
     const pairing = new PairingManager({ installationId: 'client-recovery' })
     const svc = new MachinesService({
@@ -2107,6 +2118,7 @@ describe('administrator client registration recovery', () => {
       await f.svc.renameMachine(f.id, 'Preserved name')
       const before = await f.store.machines.getMachine(f.id)
       await f.svc.revokeMachine(f.id)
+      await settleLocalRefresh(f.store)
       const code = await f.svc.mintClientRegistrationCode(f.request, f.actor)
       expect(f.pairing.peek(code)).toMatchObject({
         replaceMachineId: f.id,
@@ -2204,6 +2216,7 @@ describe('administrator client registration recovery', () => {
       ).rejects.toThrow('already registered')
       expect(await f.store.machines.getMachine(f.id)).toEqual(before)
       await f.svc.revokeMachine(f.id)
+      await settleLocalRefresh(f.store)
       await expect(
         f.svc.mintClientRegistrationCode(
           { ...f.request, publicKey: publicKeyWire(mintSigningKeyPair()) },
@@ -2217,6 +2230,7 @@ describe('administrator client registration recovery', () => {
         await f.svc.authenticateDaemon({ ...f.frame, publicKey: replacementKey, code: explicit }),
       ).toMatchObject({ ok: true })
       await f.svc.revokeMachine(f.id)
+      await settleLocalRefresh(f.store)
       expect(await f.svc.authenticateDaemon({ ...f.frame, code: stale })).toMatchObject({
         ok: false,
         reason: 'replacement credential has changed',

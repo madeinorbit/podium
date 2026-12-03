@@ -8,7 +8,7 @@ import { MessagingService } from '../modules/messaging/service'
 import type { SessionRepository } from '../modules/sessions/repository'
 import type { AutoContinueSettingsRefresh } from '../modules/sessions/settings-refresh'
 import type { SessionRegistry } from '../relay'
-import { probeStatements } from '../store/executor/statement-probe'
+import { probeStatements, type StatementProbeHolder } from '../store/executor/statement-probe'
 
 export type CoreMemoryRefreshOp =
   | { op: 'diagnostics' }
@@ -234,7 +234,7 @@ export async function coreTestMemoryRefresh(registry: SessionRegistry) {
       if (op.op === 'unheldStatements') {
         await feed.settled()
         let count = 0
-        const off = probeStatements(store, () => {
+        const off = probeStatements(store as unknown as StatementProbeHolder, () => {
           count++
         })
         try {

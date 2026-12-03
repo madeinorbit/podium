@@ -13,6 +13,7 @@ import { CAP_CREDENTIAL_IDENTITY_GUARD, CAP_SESSION_ACCESS } from '@podium/proto
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, test, vi } from 'vitest'
 import type { DaemonLinkKind } from '../../gateway/daemon-link-kind'
+import { emptyLocalRefreshStore } from '../../test-support/local-refresh'
 import type { Send } from '../sessions/session'
 import { isRefusedSend, RefusedSendError } from './refused-send'
 import { type MachinesDeps, MachinesService } from './service'
@@ -26,12 +27,12 @@ function makeService(link: { kind: DaemonLinkKind | undefined }): MachinesServic
     instanceId: 'default',
     daemonLinkKind: async () => link.kind,
     store: {
+      ...emptyLocalRefreshStore(),
       machines: {
         getMachine: async () => ({ revokedAt: null }),
         addMachineComponent: () => false,
         setAvailability: async () => {},
         setPresenceSource: () => {},
-        committed: { subscribe: () => () => {} },
       },
     } as unknown as MachinesDeps['store'],
     hostMachine: { id: asMachineId('host-under-test') },
@@ -304,12 +305,12 @@ describe('toMachine while a link is being judged', () => {
       instanceId: 'default',
       ...(daemonLinkKind ? { daemonLinkKind } : {}),
       store: {
+        ...emptyLocalRefreshStore(),
         machines: {
           getMachine: async () => ({ revokedAt: null }),
           addMachineComponent: () => false,
           setAvailability: async () => {},
           setPresenceSource: () => {},
-          committed: { subscribe: () => () => {} },
         },
       } as unknown as MachinesDeps['store'],
       hostMachine: { id: asMachineId('host-under-test') },

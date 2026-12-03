@@ -296,7 +296,8 @@ describe('the cache table of design 2.8, each row with the same key in both work
       stores[tag].issues.committed.subscribe(() => heard[tag].push('issues'))
       stores[tag].grants.committed.subscribe(() => heard[tag].push('grants'))
       stores[tag].users.committed.subscribe(() => heard[tag].push('users'))
-      stores[tag].machines.committed.subscribe(() => heard[tag].push('machines'))
+      const machineCommits = stores[tag].machines.committed
+      machineCommits.subscribe(() => heard[tag].push('machines'))
       stores[tag].messages.committed.subscribe(() => heard[tag].push('messages'))
       stores[tag].users.onAccessChange(() => heard[tag].push('access'))
     }
