@@ -309,20 +309,22 @@ the two processes cannot disagree about what they are measuring.
 ## `PODIUM_SERVER_ROLES` — the parts one server process runs
 
 The server binary is one program with several parts. A process runs any mix of
-them; with none named it runs all of them, which is how every self-hosted
-install runs (one process, SQLite, nothing to configure). A hosted deployment
-runs a pool of processes per role over one Postgres.
+`api`, `machine` and `worker`; with none named it runs those three, which is how
+every self-hosted install runs (one process, SQLite, nothing to configure). The
+Sync process (`sync`) is always a process of its own. A hosted deployment runs a
+pool of processes per role over one Postgres.
 
 | Role | What the process runs |
 |---|---|
 | `api` | The HTTP app: tRPC commands and queries, `/sync/*` bootstrap and pages (and the sync worker thread behind them), files, setup and sign-in routes, `/mcp`, the web bundles, `/version`; the local control socket and the Podium Connect publisher. |
-| `sync` | The socket plane: client sync sockets (`/client`), daemon links (`/daemon`, `/machine`) and their heartbeats, and the in-process daemon link an all-in-one daemon uses. |
+| `machine` | The client request socket (`/client`: terminals, presence, topics, drafts, views, and until the saved-data move is finished also saved data), the daemon links (`/daemon`, `/machine`) and their heartbeats, the machine-link job lane, and the in-process daemon link an all-in-one daemon uses. |
+| `sync` | The Sync process, alone: client apps' saved-data sockets (`/feed`) and the change-log followers behind them. It reads the database and never writes (its connection is read only), serves any workspace of its database, and answers `/feed`, `/health` and `/version` only. It cannot be listed with another role. |
 | `worker` | Background work: the janitor thread and its maintenance channel, the registry's sweeps (delivery, queued input, credential expiry, files), the effect runner and its sweep, shipping retries, the quota sampler and backfill, the parent-branch watch, the identity sweep and membership catch-up, the Telegram bridge, update-target resolution and refresh, the transcript lake conversion and the recovery-snapshot catalogue. |
 | `room` | Reserved for the live room (POD-7313). Not in this build: naming it fails the boot. |
 
 **A hosted deployment must run at least one worker-only process** (`--roles worker`). With
 a role list, only a worker-only process runs the background jobs (POD-7291, below); a process
-listed `api,sync,worker` runs the janitor and the other worker loops but no job, and says so in
+listed `api,machine,worker` runs the janitor and the other worker loops but no job, and says so in
 a warning at start. With no worker-only process, no background job runs anywhere.
 
 Migrating the database is not a role. On Postgres it is the deploy step
@@ -330,12 +332,14 @@ Migrating the database is not a role. On Postgres it is the deploy step
 
 Name the roles in one of three places, first one wins:
 
-1. `startServer({ roles: ['api', 'sync'] })`, for a composition root;
-2. `podium server --roles api,sync`;
-3. `PODIUM_SERVER_ROLES=api,sync` in the process's environment.
+1. `startServerProcess({ roles: ['api', 'machine'] })`, for a composition root
+   (`startServer` refuses `sync`: the Sync process is another program, which
+   `startServerProcess` hands over to before anything of the serving process loads);
+2. `podium server --roles api,machine`;
+3. `PODIUM_SERVER_ROLES=api,machine` in the process's environment.
 
 The list is comma-separated; spaces around names are ignored. An unknown name,
-`room`, or an empty list fails the boot (the CLI reports it as a usage error
+`room`, an empty list, or `sync` together with any other role fails the boot (the CLI reports it as a usage error
 before anything starts), naming the accepted roles: a process that runs less
 than it was asked to must not come up looking healthy. `--roles` belongs to
 `podium server` only; `all-in-one` hosts a daemon beside its server and always
@@ -344,13 +348,31 @@ runs every role.
 What a process without a role does not do: it opens none of that role's
 listeners, sockets, timers or loops. Concretely:
 
-- Without `api` or `sync` there is no public listener. A worker-only process
+- Without `api` or `machine` there is no public listener. A worker-only process
   listens on `127.0.0.1` on a port of its own, which answers `/health` and the
   janitor's maintenance channel only.
-- With `sync` but not `api`, the listener answers socket upgrades and `/health`,
-  and every other HTTP path with 404.
-- With `api` but not `sync`, socket paths reach the HTTP app, which has no such
-  route.
+- With `machine` but not `api`, the listener answers `/client`, `/daemon` and
+  `/machine` upgrades and `/health`, and every other HTTP path (`/feed` included)
+  with 404.
+- With `api` but not `machine`, socket paths answer 404.
+- A `sync` process answers `/feed`, `/health` and `/version`, and every other path
+  with 404.
+
+Every process logs the socket paths it serves once at start (`serving sockets`). A
+process with no role list also says there that no Sync process runs beside it and
+that `/client` serves saved data.
+
+### What a hosted deployment changes for the Sync process (POD-7766)
+
+Until POD-7766 the role `sync` named what `machine` names now. A deployment that
+named `sync` must change, or the process refuses to start:
+
+- every role list that says `sync` with another role says `machine` instead
+  (`api,sync` becomes `api,machine`);
+- a pool of processes with `sync` alone is added, behind a path rule that sends
+  `/feed` to it;
+- `/feed` joins the paths the edge forwards to the backend and the workspace
+  router (it carries the same workspace selector as `/client`).
 - Without `worker`, the maintenance channel answers 404 and no background loop
   starts. Job rows (effects, operations, deliveries) wait for a process that
   runs it.

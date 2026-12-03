@@ -34,7 +34,7 @@
  * | PODIUM_ALLOWED_ORIGINS        | config.allowedOrigins   | `resolveAllowedOrigins()` — credentialed CORS list      |
  * | PODIUM_UPDATE_SCOPE           | config.updateScope      | `resolveUpdateScope()` — 'fleet-only' = CI owns server  |
  * | PODIUM_TRANSCRIPT_LAKE        | config.transcriptLake   | `resolveTranscriptLake()` — 'off' = no mirroring        |
- * | PODIUM_SERVER_ROLES           | — (env-only, per process)| `resolveServerProcessRoles()` — api,sync,worker; all if unset |
+ * | PODIUM_SERVER_ROLES           | — (env-only, per process)| `resolveServerProcessRoles()` — api,machine,worker,sync; api,machine,worker if unset |
  * | PODIUM_FILE_STORAGE_BACKEND   | config.fileStorage      | `resolveFileStorage()` — 'local' (default) or 's3'     |
  * | PODIUM_FILE_STORAGE_ENDPOINT/_BUCKET/_REGION | config.fileStorage.* | `resolveFileStorage()` — the bucket, for 's3' |
  * | PODIUM_FILE_STORAGE_ACCESS_KEY_ID/_SECRET_ACCESS_KEY | — (env-only secret) | `resolveFileStorage()` — the bucket's key pair |
@@ -2548,19 +2548,36 @@ export function resolveLoggingMode(
 // ---------------------------------------------------------------------------
 
 /**
- * The parts one server binary can run. `api` serves HTTP, `sync` holds client
- * sync sockets and daemon links, `worker` runs background jobs, `room` carries
- * live traffic. A self-hosted server runs every role in one process; a hosted
- * deployment runs pools that each name theirs. Migrating the database is not a
- * role: it is the `podium server migrate` deploy step.
+ * The parts one server binary can run. `api` serves HTTP; `machine` holds the client
+ * request socket (`/client`) and the daemon links (`/daemon`, `/machine`); `sync` is the
+ * Sync process, which only pushes saved changes to client apps over `/feed` and never
+ * writes (POD-7766); `worker` runs background jobs; `room` carries live traffic. A
+ * self-hosted server runs `api`, `machine` and `worker` in one process; a hosted
+ * deployment runs pools that each name theirs. Migrating the database is not a role: it is
+ * the `podium server migrate` deploy step.
+ *
+ * Until POD-7766 `sync` named what `machine` names now. A list that still says `sync` with
+ * another role is refused (see {@link parseServerProcessRoles}), so a deployment that kept
+ * the old name cannot come up without its daemon links.
  */
-export const SERVER_PROCESS_ROLES = ['api', 'sync', 'worker', 'room'] as const
+export const SERVER_PROCESS_ROLES = ['api', 'sync', 'machine', 'worker', 'room'] as const
 export type ServerProcessRole = (typeof SERVER_PROCESS_ROLES)[number]
 
 /** The roles this build can run. `room` keeps its name until POD-7313 adds it. */
 export const AVAILABLE_SERVER_PROCESS_ROLES: readonly ServerProcessRole[] = [
   'api',
   'sync',
+  'machine',
+  'worker',
+]
+
+/**
+ * What a process named by no role list runs: every available role but `sync`, which is a
+ * process of its own (the self-hosted Sync child is POD-7767's).
+ */
+export const DEFAULT_SERVER_PROCESS_ROLES: readonly ServerProcessRole[] = [
+  'api',
+  'machine',
   'worker',
 ]
 
@@ -2568,9 +2585,9 @@ export const AVAILABLE_SERVER_PROCESS_ROLES: readonly ServerProcessRole[] = [
 export const SERVER_ROLES_ENV = 'PODIUM_SERVER_ROLES'
 
 /**
- * Parse a list of role names: `"api,sync"` or `['api', 'sync']`. An unknown
- * name, a role this build does not have, or an empty list throws, naming what
- * is accepted: a process that runs less than it was asked to must not boot.
+ * Parse a list of role names: `"api,machine"` or `['api', 'machine']`. An unknown name, a role
+ * this build does not have, an empty list, or `sync` together with any other role throws,
+ * naming what is accepted: a process that runs less than it was asked to must not boot.
  */
 export function parseServerProcessRoles(
   raw: string | readonly string[],
@@ -2592,17 +2609,29 @@ export function parseServerProcessRoles(
     }
     roles.add(role)
   }
+  if (roles.has('sync') && roles.size > 1) {
+    throw new Error(
+      `${source}: the 'sync' role runs alone, as a process of its own (the Sync process); ` +
+        `the client request socket and the daemon links it named before are the 'machine' ` +
+        `role now: name 'machine' instead of 'sync' in this list, and run 'sync' by itself`,
+    )
+  }
   return roles
+}
+
+/** Whether `roles` is the Sync process's: `sync`, alone (the parse refuses it with others). */
+export function isSyncProcess(roles: ReadonlySet<ServerProcessRole>): boolean {
+  return roles.has('sync')
 }
 
 /**
  * THE ROLES THIS SERVER PROCESS RUNS: the composition root's explicit list
  * (`startServer({ roles })`, which `podium server --roles` fills), else
- * PODIUM_SERVER_ROLES, else every role this build has.
+ * PODIUM_SERVER_ROLES, else {@link DEFAULT_SERVER_PROCESS_ROLES}.
  *
  * Deliberately not a `config.json` key: a role belongs to a process, and every
  * process of an instance reads the same file. Self-hosted names nothing and
- * runs everything in one process.
+ * runs `api`, `machine` and `worker` in one process.
  */
 export function resolveServerProcessRoles(
   explicit: string | readonly string[] | undefined,
@@ -2611,5 +2640,5 @@ export function resolveServerProcessRoles(
   if (explicit !== undefined) return parseServerProcessRoles(explicit, 'server roles')
   const fromEnv = env[SERVER_ROLES_ENV]
   if (fromEnv !== undefined && fromEnv.trim() !== '') return parseServerProcessRoles(fromEnv)
-  return new Set(AVAILABLE_SERVER_PROCESS_ROLES)
+  return new Set(DEFAULT_SERVER_PROCESS_ROLES)
 }

@@ -321,7 +321,7 @@ export type LaunchPlan =
       /** `--takeover`: displace a LIVE same-role instance. Without it, runInProcess
        *  refuses to start when the run registry shows a live holder (#18). */
       takeover: boolean
-      /** `podium server --roles api,sync`: the parts this server process runs
+      /** `podium server --roles api,machine`: the parts this server process runs
        *  (POD-7332). Absent: PODIUM_SERVER_ROLES, else all of them. */
       serverRoles?: readonly string[]
     }
@@ -1028,7 +1028,7 @@ export function helpText(enabledFeatures: ReadonlySet<FeatureId> = new Set()): s
     '  all-in-one            Run server + daemon in this process (alias: all)',
     '  server [--roles <list>]',
     '                        Run only the server; --roles picks its parts from',
-    '                        api,sync,worker (default: all; PODIUM_SERVER_ROLES)',
+    '                        api,machine,worker or sync alone (default: api,machine,worker)',
     '  daemon [--local] [--server <url>] [--pair <code>] [--name <name>]',
     '                        Run only the daemon (connects to a server)',
     '  parent                Supervise server (+ janitor worker) and daemon children',

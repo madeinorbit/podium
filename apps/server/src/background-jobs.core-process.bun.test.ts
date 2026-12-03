@@ -97,7 +97,7 @@ test.each([
       postgresProcesses: size,
       sqliteProcesses: size,
       // Process 0 serves; 1 and 2 are worker-only and race for every job.
-      roles: { 0: 'api,sync', 1: 'worker', 2: 'worker' },
+      roles: { 0: 'api,machine', 1: 'worker', 2: 'worker' },
       jobPollMs: 200,
     })
     try {
@@ -126,7 +126,7 @@ test.each([
 test('a worker that dies holding a job: another runs it after the hold, with a higher attempt', async () => {
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 3,
-    roles: { 0: 'api,sync', 1: 'worker', 2: 'worker' },
+    roles: { 0: 'api,machine', 1: 'worker', 2: 'worker' },
     jobPollMs: 200,
   })
   try {
@@ -155,7 +155,7 @@ test('a job scheduled on A starts on B, the only worker, within the wake-up; los
   const pollMs = 2_000
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 2,
-    roles: { 0: 'api,sync', 1: 'worker' },
+    roles: { 0: 'api,machine', 1: 'worker' },
     jobPollMs: pollMs,
   })
   try {
@@ -182,7 +182,7 @@ test('a worker-only process runs a whole job; the serving process runs no job co
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 3,
     // 0 serves with no worker role; 1 is worker-only; 2 holds daemon links and the worker role.
-    roles: { 0: 'api,sync', 1: 'worker', 2: 'sync,worker' },
+    roles: { 0: 'api,machine', 1: 'worker', 2: 'machine,worker' },
     jobPollMs: 200,
   })
   try {
@@ -227,7 +227,7 @@ test.each([
   const cluster = await startCoreTestCluster(engine, {
     postgresProcesses: 2,
     sqliteProcesses: 2,
-    roles: { 0: 'api,sync', 1: 'worker' },
+    roles: { 0: 'api,machine', 1: 'worker' },
     jobPollMs: 200,
   })
   try {
@@ -254,7 +254,7 @@ test('the sweep runs as jobs: a command past start_by expires with no machine an
   const pollMs = 500
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 2,
-    roles: { 0: 'api,sync', 1: 'worker' },
+    roles: { 0: 'api,machine', 1: 'worker' },
     jobPollMs: pollMs,
   })
   try {
@@ -442,7 +442,7 @@ test('shutdown ends within its bound with a job running, and the job runs again 
     sqliteProcesses: 2,
     // Process 0 names its roles, all of them: it starts no child. Process 1 names none and
     // starts one, as a self-hosted server does.
-    roles: { 0: 'api,sync,worker' },
+    roles: { 0: 'api,machine,worker' },
     backgroundWorker: { 1: 'child' },
     jobPollMs: 200,
   })
@@ -587,7 +587,7 @@ test("an offline machine's Stop fails 'unreachable' when the worker's sweep expi
     // 0 serves, holds the daemon and runs the Stop's record (its effect runner wakes on its own
     // commits); being no worker-only process, it runs no background job. 1 is worker-only: the
     // jobs, so the sweep, and with them the command's ended handler.
-    roles: { 0: 'api,sync,worker', 1: 'worker' },
+    roles: { 0: 'api,machine,worker', 1: 'worker' },
     jobPollMs: 500,
   })
   try {

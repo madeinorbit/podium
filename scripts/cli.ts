@@ -33,13 +33,14 @@ export {
 } from '../apps/cli/src/cli'
 
 async function loadHost(): Promise<HostModules> {
-  const [server, daemon] = await Promise.all([
-    import('../apps/server/src/server'),
+  const [serverProcess, daemon] = await Promise.all([
+    import('../apps/server/src/server-process'),
     import('../apps/daemon/src/daemon'),
   ])
   return {
-    startServer: server.startServer,
-    isAddressInUseError: server.isAddressInUseError,
+    // The role list picks the program (POD-7766): `sync` alone is the Sync process.
+    startServer: serverProcess.startServerProcess,
+    isAddressInUseError: serverProcess.isAddressInUseError,
     startDaemon: async (opts) => {
       const { promoteMachineAssignment } = await import(
         '../apps/server/src/transfer-machine-assignment'

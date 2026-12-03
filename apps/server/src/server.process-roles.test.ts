@@ -9,9 +9,11 @@ import { startServer } from './server'
 /**
  * ONE BINARY, SEVERAL ROLES (POD-7332; POD-6954 design 4.1 and 4.12).
  *
- * A server process runs any mix of `api` (the HTTP app), `sync` (client sync
- * sockets and daemon links) and `worker` (the janitor and every background
- * job). Naming none is every role, which is how every self-hosted server runs.
+ * A server process runs any mix of `api` (the HTTP app), `machine` (the client
+ * request socket and daemon links) and `worker` (the janitor and every background
+ * job). Naming none is those three, which is how every self-hosted server runs.
+ * `sync` is the Sync process, a program of its own (POD-7766): `startServer`
+ * refuses it, and so does any list that names it with another role.
  *
  * Each case boots a real server and asserts both halves of "exactly that
  * part": what answers on its listener, and which loops it started. Loops are
@@ -24,7 +26,7 @@ const priorEnv = {
   roles: process.env.PODIUM_SERVER_ROLES,
 }
 
-const ALL: readonly ServerProcessRole[] = ['api', 'sync', 'worker']
+const ALL: readonly ServerProcessRole[] = ['api', 'machine', 'worker']
 
 /** The registry's periodic sweeps (relay.ts): created only with the worker role. */
 const REGISTRY_SWEEPS = [
@@ -105,15 +107,18 @@ describe('server process roles', () => {
   async function surfaces(): Promise<{
     health: number
     api: number
-    sync: number
+    machine: number
+    feed: number
     worker: number
   }> {
     const health = (await fetch(url('/health'))).status
     // The api: the HTTP app's own version route.
     const api = (await fetch(url('/version'))).status
-    // Sync: a socket path asked without the capability it needs is refused by
+    // Machine: a socket path asked without the capability it needs is refused by
     // the socket plane itself (426), never by the HTTP app.
-    const sync = (await fetch(url('/client'))).status
+    const machine = (await fetch(url('/client'))).status
+    // The Sync process's socket path is never this process's (POD-7766).
+    const feed = (await fetch(url('/feed'))).status
     // The worker: the janitor's maintenance channel refuses a missing credential.
     const worker = (
       await fetch(url('/maintenance/handshake'), {
@@ -122,7 +127,7 @@ describe('server process roles', () => {
         body: '{}',
       })
     ).status
-    return { health, api, sync, worker }
+    return { health, api, machine, feed, worker }
   }
 
   /** Wait for the parts that start after the handle resolves (the janitor). */
@@ -155,11 +160,17 @@ describe('server process roles', () => {
     await settled(server, 'worker.janitor')
     await settled(server, 'worker.backgroundWorker')
     expect([...server.roles].sort()).toEqual([...ALL].sort())
-    expect(await surfaces()).toEqual({ health: 200, api: 200, sync: 426, worker: 401 })
+    expect(await surfaces()).toEqual({
+      health: 200,
+      api: 200,
+      machine: 426,
+      feed: 404,
+      worker: 401,
+    })
     for (const part of [
       'listener',
       'api.http',
-      'sync.sockets',
+      'machine.sockets',
       'worker.janitor',
       'worker.identitySweep',
       'worker.messaging',
@@ -183,9 +194,9 @@ describe('server process roles', () => {
     const server = await boot(['api'])
     await settled(server)
     expect([...server.roles]).toEqual(['api'])
-    expect(await surfaces()).toMatchObject({ health: 200, api: 200, worker: 404 })
-    // No socket plane: `/client` reaches the HTTP app, which has no such route.
-    expect((await surfaces()).sync).not.toBe(426)
+    expect(await surfaces()).toMatchObject({ health: 200, api: 200, feed: 404, worker: 404 })
+    // No socket plane: `/client` is not upgraded here.
+    expect((await surfaces()).machine).not.toBe(426)
     expect(server.started()).toContain('listener')
     expect(server.started()).toContain('api.http')
     expectOnlyRoles(server, ['api'])
@@ -195,16 +206,22 @@ describe('server process roles', () => {
     expect(Object.values(registrySweeps(server))).toEqual(REGISTRY_SWEEPS.map(() => false))
   })
 
-  it('sync alone accepts sockets and answers no HTTP route but /health', async () => {
-    const server = await boot(['sync'])
+  it('machine alone accepts /client, /daemon and /machine, refuses /feed, and answers no HTTP route but /health', async () => {
+    const server = await boot(['machine'])
     await settled(server)
-    expect(await surfaces()).toEqual({ health: 200, api: 404, sync: 426, worker: 404 })
+    expect(await surfaces()).toEqual({
+      health: 200,
+      api: 404,
+      machine: 426,
+      feed: 404,
+      worker: 404,
+    })
     expect((await fetch(url('/trpc/auth.status'))).status).toBe(404)
     expect(server.started()).toContain('listener')
-    expect(server.started()).toContain('sync.sockets')
-    expectOnlyRoles(server, ['sync'])
+    expect(server.started()).toContain('machine.sockets')
+    expectOnlyRoles(server, ['machine'])
     expect(janitorStarts).toBe(0)
-    // The in-process daemon link is a daemon link: the sync role's.
+    // The in-process daemon link is a daemon link: the machine role's.
     expect(server.localDaemonLink).toBeDefined()
     expect(server.registry.backgroundWork).toBe(false)
     expect(Object.values(registrySweeps(server))).toEqual(REGISTRY_SWEEPS.map(() => false))
@@ -214,7 +231,13 @@ describe('server process roles', () => {
     const server = await boot(['worker'])
     await settled(server, 'worker.janitor')
     await settled(server, 'worker.jobs')
-    expect(await surfaces()).toEqual({ health: 200, api: 404, sync: 404, worker: 401 })
+    expect(await surfaces()).toEqual({
+      health: 200,
+      api: 404,
+      machine: 404,
+      feed: 404,
+      worker: 401,
+    })
     // No public port: the listener is the janitor's private channel.
     expect(server.started()).toContain('listener.loopback')
     expect(server.started()).not.toContain('listener')
@@ -239,9 +262,9 @@ describe('server process roles', () => {
   })
 
   it('reads PODIUM_SERVER_ROLES when the root names none; an explicit list wins', async () => {
-    process.env.PODIUM_SERVER_ROLES = 'sync'
+    process.env.PODIUM_SERVER_ROLES = 'machine'
     const fromEnv = await boot()
-    expect([...fromEnv.roles]).toEqual(['sync'])
+    expect([...fromEnv.roles]).toEqual(['machine'])
     await fromEnv.close()
     handle = undefined
     const explicit = await boot(['api', 'worker'])
@@ -250,7 +273,7 @@ describe('server process roles', () => {
 
   it('an explicit list of every role runs no background jobs and starts no child (POD-7291)', async () => {
     // Only a worker-only process runs lane `worker` when roles are named; this one warns.
-    const server = await boot(['api', 'sync', 'worker'])
+    const server = await boot(['api', 'machine', 'worker'])
     await settled(server, 'worker.janitor')
     await settled(server, 'worker.jobs')
     expect(server.started()).not.toContain('worker.jobs')
@@ -267,5 +290,14 @@ describe('server process roles', () => {
     )
     process.env.PODIUM_SERVER_ROLES = 'worker,'
     expect([...parseServerProcessRoles(process.env.PODIUM_SERVER_ROLES)]).toEqual(['worker'])
+  })
+
+  it('refuses sync with another role, naming machine, and leaves sync alone to startServerProcess (POD-7766)', async () => {
+    for (const list of ['api,sync', 'sync,worker', 'machine,sync', 'api,sync,worker']) {
+      expect(() => parseServerProcessRoles(list), list).toThrow(/'machine'/)
+    }
+    expect([...parseServerProcessRoles('sync')]).toEqual(['sync'])
+    await expect(startServer({ port: 0, roles: ['api', 'sync'] })).rejects.toThrow(/'machine'/)
+    await expect(startServer({ port: 0, roles: ['sync'] })).rejects.toThrow(/startServerProcess/)
   })
 })

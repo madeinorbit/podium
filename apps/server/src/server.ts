@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { trpcServer } from '@hono/trpc-server'
 import type { WorkspaceIdentity } from '@podium/identity'
 import { createLogger } from '@podium/logger'
-import { asMachineId, asUserId, controlPlaneAvailable } from '@podium/model'
+import { asMachineId, asUserId, asWorkspaceId, controlPlaneAvailable } from '@podium/model'
 import {
   CAP_TERMINAL_INPUT_BINARY_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
@@ -29,6 +29,7 @@ import {
 import type { ChildSupervisor } from '@podium/runtime/child-supervisor'
 import {
   assertAppUrlCompatible,
+  isSyncProcess,
   loadConfig,
   resolveAllowedOrigins,
   resolveAppUrl,
@@ -252,8 +253,13 @@ import {
   hostedWorkspaceId,
   maybeBoundServedWorkspaceOf,
   routedPath,
+  SOCKET_ENTRY_PATHS,
   selfCallUrl,
 } from './workspace-edge'
+
+export { isLoopbackHost, resolveBindHost, resolveTrustedProxyHops } from './listen-options'
+
+import { isLoopbackHost, resolveBindHost, resolveTrustedProxyHops } from './listen-options'
 
 const log = createLogger('server:http')
 // Separate namespaces so an operator can turn the loop profiler up
@@ -317,11 +323,11 @@ export interface ServerHandle {
    * In-process daemon seam [POD-196]: hands the all-in-one daemon a direct
    * message channel so per-frame traffic skips the loopback WebSocket + JSON +
    * schema re-validation. Only the composition root wires this; remote daemons
-   * keep the authenticated WS path. A daemon link is the `sync` role's, so a
+   * keep the authenticated WS path. A daemon link is the `machine` role's, so a
    * process without it has none.
    */
   localDaemonLink?: LocalDaemonLink
-  /** The roles this process runs (POD-7332): `api`, `sync`, `worker`. */
+  /** The roles this process runs (POD-7332, POD-7766): `api`, `machine`, `worker`. */
   roles: ReadonlySet<ServerProcessRole>
   /**
    * The listeners and loops this process started, by name, as they start: some
@@ -344,25 +350,6 @@ export interface ServerHandle {
     readonly backgroundWorker?: import('@podium/runtime/child-supervisor').SupervisedChildStatus
   }
   close(): Promise<void>
-}
-
-/**
- * Resolve the interface to bind. Defaults to loopback (127.0.0.1) so a fresh/open-source
- * install is NOT reachable from the LAN/internet out of the box — reaching the server lets
- * a caller drive agents that hold the user's OAuth creds and a shell. Exposing it on the
- * network is a deliberate opt-in via PODIUM_HOST (e.g. 0.0.0.0), and should be paired with
- * a login password (see the open-exposure warning in startServer).
- */
-export function resolveBindHost(
-  opts: { host?: string },
-  env: NodeJS.ProcessEnv = process.env,
-): string {
-  return opts.host ?? env.PODIUM_HOST ?? '127.0.0.1'
-}
-
-/** Whether a bind host stays on the local machine (no network exposure). */
-export function isLoopbackHost(host: string): boolean {
-  return host === '127.0.0.1' || host === '::1' || host === 'localhost'
 }
 
 /**
@@ -618,28 +605,6 @@ export function registerVersionRoute(
   })
 }
 
-function proxyHopsFromEnv(env: Record<string, string | undefined>): number {
-  const raw = env.PODIUM_TRUSTED_PROXY_HOPS
-  if (raw === undefined || raw === '') return 0
-  return /^\d+$/.test(raw) ? Number(raw) : Number.NaN
-}
-
-/** A loopback-bound Podium can only receive network traffic through a local
- *  proxy, so trust that one hop by default. This makes a newly saved Tailscale
- *  Serve or Funnel setup work without a restart or a second environment setting.
- *  Explicit options and env configuration always win, including zero. */
-export function resolveTrustedProxyHops(
-  explicit: number | undefined,
-  env: Record<string, string | undefined>,
-  bindHost: string,
-): number {
-  if (explicit !== undefined) return explicit
-  if (env.PODIUM_TRUSTED_PROXY_HOPS !== undefined && env.PODIUM_TRUSTED_PROXY_HOPS !== '') {
-    return proxyHopsFromEnv(env)
-  }
-  return isLoopbackHost(bindHost) ? 1 : 0
-}
-
 function tlsFromEnv(
   env: Record<string, string | undefined>,
 ): { key: string; cert: string } | undefined {
@@ -761,7 +726,14 @@ export async function startServer(
   // an unknown role fails the boot here. Each listener, timer and loop below
   // asks `runs`, and names itself in `started` when it starts.
   const roles = resolveServerProcessRoles(opts.roles, process.env)
-  const runs = { api: roles.has('api'), sync: roles.has('sync'), worker: roles.has('worker') }
+  // THE SYNC PROCESS IS NOT THIS ONE (POD-7766): `startServerProcess` hands a `sync` process
+  // to `sync-process.ts` before anything here is built or loaded.
+  if (isSyncProcess(roles)) {
+    throw new Error(
+      "a 'sync' process starts through startServerProcess (server-process.ts), not startServer",
+    )
+  }
+  const runs = { api: roles.has('api'), machine: roles.has('machine'), worker: roles.has('worker') }
   // A process named by no role list runs everything, its background jobs in a child of its
   // own (POD-7291); a list names exactly what this process runs.
   const rolesNamed =
@@ -2046,6 +2018,41 @@ export async function startServer(
   // The people routes refuse a signed-in non-member of the bound workspace.
   app.use('/auth/*', workspaceEdge.signedInGate)
   let revokeConnectedDeviceSignIn: (credentialId: string) => void = () => {}
+  /**
+   * A SIGN-IN THAT ENDED CLOSES ITS SOCKETS ON EVERY PROCESS (POD-7766, design 11). This
+   * process closes its own at once; every other one (another `machine` process, a Sync process)
+   * hears the member signal of that account's member in every workspace it is a member of,
+   * after the commit, and reruns the heartbeat's check of that member's sockets. The accounts
+   * of one turn are read together, so ending many sign-ins of one account reads it once.
+   */
+  const endedAccounts = new Set<string>()
+  const signInEnded = (deviceSignInId: string, accountId: string | null): void => {
+    revokeConnectedDeviceSignIn(deviceSignInId)
+    if (accountId === null) return
+    if (endedAccounts.size === 0) {
+      queueMicrotask(() => {
+        const accounts = [...endedAccounts]
+        endedAccounts.clear()
+        for (const account of accounts) {
+          void identity.workspace.core.membersOfAccount(account).then(
+            (members) => {
+              for (const member of members) {
+                store.database.wakeUps.publishMemberAccess(
+                  asWorkspaceId(member.workspaceId),
+                  asUserId(member.memberId),
+                )
+              }
+            },
+            (err: unknown) =>
+              log.warn('could not tell other processes a sign-in ended; their heartbeat will', {
+                err,
+              }),
+          )
+        }
+      })
+    }
+    endedAccounts.add(accountId)
+  }
   registerAuthRoute(app, {
     publicUrl: claimedPublicUrl,
     syncBoundaryId: replicaBoundaryOf({
@@ -2064,14 +2071,14 @@ export async function startServer(
     isLocalRequest: isHostLocal,
     readiness,
     // Signing a device out closes that device's open sockets at once.
-    onDeviceSignInEnded: (deviceSignInId) => revokeConnectedDeviceSignIn(deviceSignInId),
+    onDeviceSignInEnded: signInEnded,
     onLogin: (event) => registry.modules.bus.emit('auth.login', event),
     ...(signInCarryOver ? { carryOver: signInCarryOver } : {}),
   })
   const memberInvites = memberLinks({
     users: store.users,
     identity: identity.workspace,
-    onDeviceSignInEnded: (id) => revokeConnectedDeviceSignIn(id),
+    onDeviceSignInEnded: signInEnded,
   })
   registerMemberRoutes(app, {
     onMembershipChanged: (memberId, change) => {
@@ -2088,7 +2095,7 @@ export async function startServer(
     },
     users: store.users,
     identity: identity.workspace,
-    onDeviceSignInEnded: (id) => revokeConnectedDeviceSignIn(id),
+    onDeviceSignInEnded: signInEnded,
     // The sockets of that member on other processes close at the signal, not at their next
     // heartbeat: each process reruns the heartbeat's check for them (POD-7288).
     onSignedOutEverywhere: (memberId) =>
@@ -2118,7 +2125,7 @@ export async function startServer(
     memberOfRequest,
     audit: store.settingsAudit,
     allowedOrigins,
-    onDeviceSignInEnded: (id) => revokeConnectedDeviceSignIn(id),
+    onDeviceSignInEnded: signInEnded,
   })
   registerMobilePairingRoutes(app, {
     identity: identity.workspace,
@@ -2433,12 +2440,15 @@ export async function startServer(
    * THE HTTP PATHS THIS PROCESS ANSWERS (POD-7332): `/health` on every
    * listener, the janitor's maintenance channel with the `worker` role, and
    * the rest of the HTTP app with the `api` role. Socket upgrades are the
-   * `sync` role's and are answered before this. The path is the one Hono
-   * routes on, so an encoded spelling cannot reach a route the role lacks.
+   * `machine` role's and are answered before this; a socket path that reaches
+   * here (no such role, or `/feed`, the Sync process's: POD-7766) is 404. The path
+   * is the one Hono routes on, so an encoded spelling cannot reach a route the
+   * role lacks.
    */
   const servesHttpPath = (request: Request): boolean => {
     const path = routedPath(request)
     if (path === '/health') return true
+    if (SOCKET_ENTRY_PATHS.has(path)) return false
     if (path === '/maintenance' || path.startsWith('/maintenance/')) return runs.worker
     return runs.api
   }
@@ -2472,10 +2482,10 @@ export async function startServer(
       )
     }
 
-    // Client sync sockets and daemon links are the sync role's (POD-7332);
-    // their heartbeats start with them, so a process without it attaches none.
+    // The client request socket and the daemon links are the machine role's (POD-7332,
+    // POD-7766); their heartbeats start with them, so a process without it attaches none.
     const attachSockets: (...args: Parameters<typeof attachWebSockets>) => WsHandle | undefined =
-      runs.sync ? attachWebSockets : () => undefined
+      runs.machine ? attachWebSockets : () => undefined
     const ws = attachSockets(
       registry,
       {
@@ -2522,7 +2532,16 @@ export async function startServer(
           daemonLinkFactsOf(request, requestPeerAddresses.get(request), trustedProxyHops),
       },
     )
-    if (ws) started.add('sync.sockets')
+    if (ws) started.add('machine.sockets')
+    // Which sockets this process answers, said once at start (POD-7766): a role list that
+    // lost a role shows here, not as clients that never connect.
+    log.info('serving sockets', {
+      roles: [...roles].sort().join(','),
+      paths: ws ? ['/client', '/daemon', '/machine'] : [],
+      ...(rolesNamed
+        ? {}
+        : { sync: 'no Sync process runs beside this one; /client serves saved data' }),
+    })
     revokeConnectedDeviceSignIn = (sessionId) => ws?.revokeClientCredential(sessionId)
     // A member-access signal reruns the heartbeat's check of that member's sockets here.
     if (ws) registry.memberAccess.recheckSockets = (memberId) => ws.recheckMember(memberId)
@@ -2530,10 +2549,10 @@ export async function startServer(
     let acceptingRequests = true
     let server: Pick<NativeServer<never>, 'port' | 'stop'>
     const listenStarted = performance.now()
-    // A process with neither `api` nor `sync` serves nobody from outside. Its
+    // A process with neither `api` nor `machine` serves nobody from outside. Its
     // janitor still reaches the maintenance channel over HTTP, so it listens
     // on loopback alone, on a port of its own: no public port is opened.
-    const servesNetwork = runs.api || runs.sync
+    const servesNetwork = runs.api || runs.machine
     try {
       server = serveNative({
         port: servesNetwork ? requestedPort : 0,
@@ -2608,7 +2627,7 @@ export async function startServer(
         now: Date.now,
       })
       const workspaceStore = jobStores.store
-      if (runs.sync && jobKinds.all().some((kind) => kind.lane === 'machine-link')) {
+      if (runs.machine && jobKinds.all().some((kind) => kind.lane === 'machine-link')) {
         const runner = new JobRunner({
           database,
           lane: 'machine-link',
@@ -2619,7 +2638,7 @@ export async function startServer(
         runner.start()
         started.add('worker.machineLinkJobs')
       }
-      const workerOnly = !runs.api && !runs.sync
+      const workerOnly = !runs.api && !runs.machine
       const placement =
         opts.backgroundWorker ??
         (workerOnly
@@ -3262,7 +3281,7 @@ export async function startServer(
         get maintenanceToken() {
           return maintenanceToken
         },
-        ...(runs.sync ? { localDaemonLink } : {}),
+        ...(runs.machine ? { localDaemonLink } : {}),
         roles,
         started: () => started,
         ...(loopAccounting ? { loopAccounting } : {}),

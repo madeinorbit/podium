@@ -379,10 +379,14 @@ describe('resolvePlan — launch matrix', () => {
     })
   })
   it('`podium server --roles` carries the parts of one server process (POD-7332)', () => {
-    expect(plan({ mode: 'server' }, ['server', '--roles', 'api, sync'])).toMatchObject({
+    expect(plan({ mode: 'server' }, ['server', '--roles', 'api, machine'])).toMatchObject({
       kind: 'in-process',
       roles: { server: true, daemon: false },
-      serverRoles: ['api', 'sync'],
+      serverRoles: ['api', 'machine'],
+    })
+    // The Sync process is a process of its own (POD-7766).
+    expect(plan({ mode: 'server' }, ['server', '--roles', 'sync'])).toMatchObject({
+      serverRoles: ['sync'],
     })
     // Naming nothing is every role: the plan carries no list for the server to override.
     expect(plan({ mode: 'server' }, ['server'])).not.toHaveProperty('serverRoles')
@@ -390,6 +394,7 @@ describe('resolvePlan — launch matrix', () => {
   it('refuses `--roles` it cannot run, and outside `podium server`', () => {
     for (const [argv, message] of [
       [['server', '--roles', 'api,cache'], /unknown server role 'cache'/],
+      [['server', '--roles', 'api,sync'], /machine/],
       [['server', '--roles', 'room'], /'room' role is not in this build/],
       [['server', '--roles', ''], /names no server role/],
       [['all-in-one', '--roles', 'api'], /applies to `podium server` only/],
