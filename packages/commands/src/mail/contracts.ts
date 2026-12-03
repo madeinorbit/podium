@@ -44,6 +44,7 @@ import { IssueIdField, MessageId, SessionIdField } from '@podium/model'
 import { MAX_AGENT_TITLE_LENGTH } from '@podium/protocol'
 import { RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import { z } from 'zod'
+import { senderFocus } from '../sessions/sender-focus'
 import type {
   AttributionPolicy,
   CommandContract,
@@ -134,6 +135,9 @@ export const mailSendInput = z
     /** Internal chat sends carry refs minted by runtime staging. The CLI has no
      * attachment argument, but it shares this governed delivery contract. */
     attachments: z.array(RuntimeAttachmentRef).min(1).max(20).optional(),
+    /** What the sender has on screen (POD-7777): the chat sends carry it to a
+     * session's message context providers; the CLI sends none. */
+    focus: senderFocus.optional(),
     urgency: z.enum(['fyi', 'next-turn', 'interrupt']).optional(),
     lifecycle: z.enum(['wait', 'wake']).optional(),
     expectResponse: z.boolean().optional(),

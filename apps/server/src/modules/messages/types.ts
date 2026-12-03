@@ -12,6 +12,7 @@
  * `service.ts` re-exports them, so existing importers are unaffected.
  */
 
+import type { SenderFocus } from '@podium/commands'
 import type { Attribution, IssueId, SessionId, ThreadId } from '@podium/model'
 import type { RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import type {
@@ -67,6 +68,9 @@ export interface MessageSendInput {
    *  system expect (and, on settle, nag about) a response. A `question` implies it;
    *  an `ack`/`notification` can never set it. Omitted = false (receipt-only). */
   expectsResponse?: boolean
+  /** What the sending client app had on screen (POD-7777). Kept on a message
+   *  to a session until its context is composed, for the context providers. */
+  focus?: SenderFocus
   /** Internal-only arbiter identity for message-backed notifications. */
   notificationFact?: { factKey: string; target: string }
   /**

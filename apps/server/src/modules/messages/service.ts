@@ -32,7 +32,9 @@ import {
   exemptFromWakeCooldown,
   type MailSenderPrincipal,
   type PlacementDecision,
+  type SenderFocus,
   senderBrakeKey,
+  senderFocus,
 } from '@podium/commands'
 import { createLogger } from '@podium/logger'
 import {
@@ -92,6 +94,7 @@ import type { IssueService } from '../issues/service'
 import type { SessionFacts } from '../sessions/facts'
 import type { InboxPrincipalReference, QueuedRetract } from '../sessions/inbox'
 import { DeliveryBrakes, SPAWN_BUDGET_PER_DAY } from './brakes'
+import type { MessageContextRegistry } from './context-providers'
 import { MessageMailbox } from './mailbox'
 import { MailRefusal } from './refusal'
 import { deliveredByAJob, INLINE_BODY_MAX, MessageRenderer, principalOfRow } from './render'
@@ -460,6 +463,11 @@ export interface MessageDeliveryDeps {
     message: MessageRow,
     machineId: MachineId,
   ): PlacementDecision | Promise<PlacementDecision>
+  /**
+   * THE MESSAGE CONTEXT PROVIDERS (POD-7777), run once per message to a
+   * session, in the delivery attempt that first hands it on. Absent = none.
+   */
+  messageContext?: MessageContextRegistry
   now(): string
 }
 
@@ -1177,6 +1185,10 @@ export class MessageDeliveryService {
       factKey: input.notificationFact?.factKey ?? null,
       factTarget: input.notificationFact?.target ?? null,
       expectsResponse,
+      // Only a message to a session has providers to read it (POD-7777).
+      ...(input.focus && input.to.kind === 'session'
+        ? { focusJson: JSON.stringify(input.focus) }
+        : {}),
     }
     // The reply row and the acked_by stamp on the original commit atomically —
     // the steward's suppression check can never observe one without the other.
@@ -1864,7 +1876,10 @@ export class MessageDeliveryService {
   ): Promise<DeliveryOutcome> {
     const sessions = this.deps.sessions
     const principal = await this.inboxPrincipal(message)
-    const text = await this.render.renderFor(message, sessionId)
+    // The context goes in front before the text is first queued, and is stored
+    // first, so every later attempt types the same text (POD-7777).
+    const typed = await this.withMessageContext(writer, message, sessionId)
+    const text = await this.render.renderFor(typed, sessionId)
     // Operator chat / offer buttons ride this substrate after POD-729, but they
     // are still a person typing into the session — not agent mail. Stamp
     // `controller` so prepareInboxSend clears a standing offer
@@ -1935,6 +1950,57 @@ export class MessageDeliveryService {
       return { ...r, disposition: confirmed ? 'delivered' : 'queued' }
     }
     return { ...r, disposition: okDisposition }
+  }
+
+  /**
+   * THE MESSAGE'S CONTEXT, COMPOSED ONCE (POD-7777).
+   *
+   * Runs the message context providers for a message to a session the first
+   * time it is handed on, stores what they gave (and that they ran) on the
+   * row, and answers the row as it now stands, so the caller types it with
+   * the context. Called in a delivery attempt, which is never inside a write:
+   * a provider may call a machine. A row whose context is stored is answered
+   * as it is, and no provider runs again; of two attempts that composed at
+   * once (two server processes) the first write wins and the other types the
+   * stored text. A plain shell gets no context: there is no agent to read it,
+   * and a block typed at a shell would run as commands.
+   */
+  private async withMessageContext(
+    writer: MessageWriter,
+    message: MessageRow,
+    sessionId: SessionId,
+  ): Promise<MessageRow> {
+    const registry = this.deps.messageContext
+    if (message.toKind !== 'session' || message.contextAt) return message
+    if (!registry?.size && !message.focusJson) return message
+    const receiver = await this.deps.sessions.sessionById(sessionId)
+    if (!receiver || receiver.agentKind === 'shell') return message
+    const composed = registry?.size
+      ? await registry.compose({
+          sessionId,
+          messageId: message.id,
+          sender: message,
+          body: message.body,
+          ...focusOf(message),
+        })
+      : { context: null, afterStored: async () => {} }
+    const at = this.deps.now()
+    const stored = await commitMessages(
+      writer,
+      async (scope) =>
+        await this.deps.messages.storeContext(scope, message.id, composed.context, at),
+    )
+    if (!stored) {
+      // Another attempt stored first: type what it stored.
+      return (await this.deps.messages.getMessage(message.id)) ?? message
+    }
+    await composed.afterStored()
+    const { focusJson: _cleared, ...rest } = message
+    return {
+      ...rest,
+      contextAt: at,
+      ...(composed.context ? { context: composed.context } : {}),
+    }
   }
 
   /**
@@ -3746,4 +3812,15 @@ function parentFolder(path: string): string | null {
   const trimmed = path.replace(/[\\/]+$/, '')
   const at = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
   return at > 0 ? trimmed.slice(0, at) : null
+}
+
+/** The sender focus a row keeps until its context is composed; unreadable = none. */
+function focusOf(message: MessageRow): { focus?: SenderFocus } {
+  if (!message.focusJson) return {}
+  try {
+    const parsed = senderFocus.safeParse(JSON.parse(message.focusJson))
+    if (parsed.success) return { focus: parsed.data }
+  } catch {}
+  log.warn('message focus unreadable; composing without it', { messageId: message.id })
+  return {}
 }

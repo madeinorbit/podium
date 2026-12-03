@@ -34,6 +34,7 @@
 import {
   type CommandDef,
   type DraftIssueArtifactInput,
+  type SenderFocus,
   sessionCommandPlane,
   type sessionCommandPlaneInputs,
 } from '@podium/commands'
@@ -167,6 +168,8 @@ export type MailSendPort = (input: {
   attachments?: readonly RuntimeAttachmentRef[]
   /** The chat send's mutationId, which is the message's own id (POD-4763). */
   messageId?: string
+  /** What the sender has on screen, for the message context providers (POD-7777). */
+  focus?: SenderFocus
 }) => Promise<unknown>
 
 /** The daemon round-trip `uploadImage` is (bytes to the session's machine, an
@@ -630,6 +633,7 @@ async function substrateSend(
     urgency: 'next-turn',
     lifecycle,
     ...(input.mutationId ? { messageId: input.mutationId } : {}),
+    ...(input.focus ? { focus: input.focus } : {}),
   })) as SubstrateOutcome
   return {
     ok,

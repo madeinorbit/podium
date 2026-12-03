@@ -272,6 +272,7 @@ import { sourceTransferFence } from './modules/server-transfer/source-fence'
 import { readPromotedTargetMetadata } from './modules/server-transfer/target-status'
 import { QUEUED_INPUT_SWEEP_MS, SYSTEM_INBOX_PRINCIPAL } from './modules/sessions/inbox'
 import { SessionInstructionRegistry } from './modules/sessions/instructions'
+import { MessageContextRegistry } from './modules/messages/context-providers'
 import { credentialNamedBy, storedCredentialOf } from './modules/sessions/launch-config'
 import { SessionLifecycle } from './modules/sessions/lifecycle'
 import {
@@ -1084,6 +1085,11 @@ export class SessionRegistry {
       onCrash: (event) => this.bus.emit('client.crashed', event),
     })
     const sessionInstructions = new SessionInstructionRegistry()
+    // MESSAGE CONTEXT PROVIDERS (POD-7777): what the server may put in front of
+    // a message to a session, composed once when it is first handed on.
+    // Registered at start-up beside the instruction providers; a duplicate
+    // source fails the start.
+    const messageContext = new MessageContextRegistry()
     const liveSessions = new Map<SessionId, Session>()
     // THE CLIENT CONNECTION SET, built before the sessions service that reads it:
     // the gateway owns it (POD-390), and the mux below is what mutates it.
@@ -3514,6 +3520,7 @@ export class SessionRegistry {
       // POD-1193: wake resumes/spawns on the target session's machine — enforce
       // `use` at delivery. Same principalMailPolicy object as the ceiling port.
       placementAtWake: mail.placementAtWake,
+      messageContext,
       messages: this.store.messages,
       notificationFacts: this.store.notificationFacts,
       events: this.store.events,

@@ -19,7 +19,7 @@
 import { AUTO_CONTINUE_SENDER, deliversUnwrapped, type MailSenderPrincipal } from '@podium/commands'
 import { renderMailPointer } from '@podium/commands/mail-pointer-nudge'
 import { TURN_CLOSE_RULE } from '@podium/commands/mail-turn-close-rule'
-import type { SessionId, SessionMeta } from '@podium/model'
+import { type SessionId, type SessionMeta, wrapWithMessageContext } from '@podium/model'
 import type { MessageRow } from '../../store'
 import { INLINE_BODY_MAX, isPointerMessage } from '../../store/messages'
 import type { IssueService } from '../issues/service'
@@ -197,6 +197,19 @@ export class MessageRenderer {
    *  message no agent answers gets the short frame. A pointer ({@link isPointer}:
    *  an oversized issue-addressed body) renders as an inbox pointer instead. */
   async renderFor(message: MessageRow, receiverSessionId?: SessionId): Promise<string> {
+    const typed = await this.renderWithoutContext(message, receiverSessionId)
+    // MESSAGE CONTEXT (POD-7777): stored on the row before the first hand-on,
+    // typed in front of what would be typed without it, inside the markers
+    // every conversation view folds by. Never at a shell, never on a pointer.
+    if (!message.context || this.isPointer(message)) return typed
+    if (await this.receiverIsShell(receiverSessionId)) return typed
+    return wrapWithMessageContext(message.context, typed)
+  }
+
+  private async renderWithoutContext(
+    message: MessageRow,
+    receiverSessionId?: SessionId,
+  ): Promise<string> {
     if (this.isPointer(message)) {
       return await this.pointerText([message])
     }

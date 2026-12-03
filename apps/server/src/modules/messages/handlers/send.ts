@@ -55,6 +55,7 @@ export async function sendHandler(
     to,
     body: input.body,
     ...(input.attachments ? { attachments: input.attachments } : {}),
+    ...(input.focus ? { focus: input.focus } : {}),
     ...(input.messageId ? { messageId: input.messageId } : {}),
     ...(input.urgency ? { urgency: input.urgency } : {}),
     ...(input.lifecycle ? { lifecycle: input.lifecycle } : {}),

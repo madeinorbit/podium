@@ -314,6 +314,9 @@ function mapMessage(r: MessageSelect): MessageRow {
     ...(harnessRef ? { harnessRef } : {}),
     ...(r.noticeDismissedAt ? { noticeDismissedAt: r.noticeDismissedAt } : {}),
     ...(r.retractRequestedAt ? { retractRequestedAt: r.retractRequestedAt } : {}),
+    ...(r.context ? { context: r.context } : {}),
+    ...(r.contextAt ? { contextAt: r.contextAt } : {}),
+    ...(r.focusJson ? { focusJson: r.focusJson } : {}),
   }
 }
 
@@ -1115,6 +1118,26 @@ const swapHarnessRef = preparedFamily((db, t, stored: 'null' | 'text') =>
   ).prepare(),
 )
 
+const stampContext = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.messages)
+      .set({
+        context: sql.placeholder('context'),
+        contextAt: sql.placeholder('at'),
+        focusJson: null,
+      })
+      .where(
+        inWorkspace(
+          t.messages,
+          eq(t.messages.id, param(t.messages.id, 'id')),
+          isNull(t.messages.contextAt),
+        ),
+      )
+      .returning(),
+  ).prepare(),
+)
+
 const stampRetractRequest = prepared((db, t) =>
   captureWrite(
     db
@@ -1593,6 +1616,7 @@ export class MessagesRepository {
       expectsResponse: m.expectsResponse,
       factKey: m.factKey ?? null,
       factTarget: m.factTarget ?? null,
+      focusJson: m.focusJson ?? null,
     }
     const { changes } = await this.write(
       scope,
@@ -2236,6 +2260,27 @@ export class MessagesRepository {
    * `cancelled`. Stamped only while the message is still pending, and the first
    * request's time is kept. Answers whether the row carries a stamp now.
    */
+  /**
+   * STORE A MESSAGE'S CONTEXT, ONCE [POD-7777]: `context` (null = none) and the
+   * time the providers ran, clearing the sender's focus, which was kept only
+   * for them. Only while `context_at` is unset: of two attempts (two server
+   * processes, a retry) the first write wins and this answers `false` to the
+   * other, which reads the stored context back and types that.
+   */
+  async storeContext(
+    scope: WriteScope,
+    id: string,
+    context: string | null,
+    at: string,
+  ): Promise<boolean> {
+    const r = await this.write(
+      scope,
+      async () => await stampContext(this.db).all({ id, context, at }),
+      'upsert',
+    )
+    return r.changes === 1
+  }
+
   async requestRetract(scope: WriteScope, id: string, at: string): Promise<boolean> {
     const r = await this.write(
       scope,

@@ -698,6 +698,18 @@ export interface MessageRow {
    *  `cancelled` says the retract won; any other status past it says how far
    *  the message had got when the retract arrived. */
   retractRequestedAt?: string | null
+  /** MESSAGE CONTEXT [POD-7777]: what the message context providers put in
+   *  front of this message when it was first handed to a session; null = none.
+   *  SERVER-INTERNAL: typed to the agent inside the context markers, never part
+   *  of a synced record, a mail listing or a search index (the person did not
+   *  write it). Every record builder picks its fields by name; keep it so. */
+  context?: string | null
+  /** When the providers ran for this message (set even when none gave text):
+   *  once set they never run again, and the typed text uses `context`. */
+  contextAt?: string | null
+  /** The sender's focus at the send (`SenderFocus` JSON), kept only until the
+   *  context is composed; the write that stores the context clears it. */
+  focusJson?: string | null
 }
 
 /** A durable event subscription (event-subscriptions design, Phase B). The steward
