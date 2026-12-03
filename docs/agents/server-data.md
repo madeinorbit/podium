@@ -266,6 +266,25 @@ a line `-- reactions: none, because …` or `-- reactions: scheduled below`
 2. A reaction that needs a value from before the change: the repository write that knows it
    saves the job with the value in its payload, in its own transaction.
 
+## Local refresh
+
+Some state lives only in a process: which waiting messages may be deliverable, which sockets a
+machine holds. When any process saves a record that state depends on, every process must bring
+its own memory in line. `modules/local-refresh` (POD-7843) does that: `localRefreshOf(store)`
+is one feed per workspace store per process. It hears the workspace wake-up, reads the names
+(record type, id, log number) of the log rows after its in-memory position, one read per
+wake-up shared by all listeners, and calls `on(kinds, listener)` with `{ kind, ids }`, or with
+`{ kind, all: true }` when its position fell out of the retained log. The writer's own process
+is told the same way; there is no separate path for "my own commits". Work that is owed once,
+whatever happens to the process, is a reaction (above), not a local refresh.
+
+1. **Re-read.** A listener is told which records changed, never what they hold. It reads them.
+2. **Load at start.** The feed starts at the log head. A listener loads its own state when it
+   registers; nothing is replayed to it.
+3. **Harmless to lose.** A wake-up can be late, repeated or lost (the 3-second poll heals it),
+   and a restarted process starts over. A listener's own sweep, or the next change, is its
+   retry, and a listener that throws stops no other.
+
 ## Caching
 
 1. **The default is no cache.** Add a cache only after a fresh measurement shows the need. The order is: build it correct, measure, then fix.

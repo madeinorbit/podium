@@ -1,0 +1,223 @@
+import type { WorkspaceId } from '@podium/model'
+import { describe, expect, it, vi } from 'vitest'
+import { type LocalRefreshChange, LocalRefreshFeed, type LocalRefreshRef } from './index'
+
+const WORKSPACE = 'ws_local_refresh' as WorkspaceId
+
+/** A log of names, a head, and a wake-up the test fires by hand. */
+function harness(options: { head?: number; pageSize?: number } = {}) {
+  const log: LocalRefreshRef[] = []
+  let head = options.head ?? 0
+  let floor = 1
+  const wakeListeners = new Set<() => void>()
+  const reads: Array<{ from: number; limit: number }> = []
+  let failNext = false
+  const feed = new LocalRefreshFeed({
+    workspaceId: WORKSPACE,
+    wakeUps: {
+      subscribe: (_workspaceId, listener) => {
+        wakeListeners.add(listener)
+        return () => wakeListeners.delete(listener)
+      },
+    },
+    readHead: async () => head,
+    readNames: async (from, through, limit) => {
+      reads.push({ from, limit })
+      if (failNext) {
+        failNext = false
+        throw new Error('database unavailable')
+      }
+      return log.filter((r) => r.seq > from && r.seq <= through && r.seq >= floor).slice(0, limit)
+    },
+    ...(options.pageSize === undefined ? {} : { pageSize: options.pageSize }),
+    retryMs: 5,
+  })
+  return {
+    feed,
+    reads,
+    wakeListeners,
+    /** Commit rows (entity, id) at the next log numbers. */
+    commit(...rows: Array<[string, string]>) {
+      for (const [entity, entityId] of rows) log.push({ seq: ++head, entity, entityId })
+    },
+    prune(through: number) {
+      floor = through + 1
+    },
+    failNextRead() {
+      failNext = true
+    },
+    async wake() {
+      for (const listener of [...wakeListeners]) listener()
+      await feed.settled()
+    },
+  }
+}
+
+describe('LocalRefreshFeed (POD-7843)', () => {
+  it('starts at the head: a listener is told only of what changed after it registered', async () => {
+    const h = harness()
+    h.commit(['session', 's0'])
+    const seen: LocalRefreshChange[] = []
+    h.feed.on(['session'], (change) => {
+      seen.push(change)
+    })
+    await h.feed.settled()
+    h.commit(['session', 's1'])
+    await h.wake()
+    expect(seen).toEqual([{ kind: 'session', ids: ['s1'] }])
+  })
+
+  it('groups ids by kind, once each, and tells only the kinds a listener asked for', async () => {
+    const h = harness()
+    const sessions: LocalRefreshChange[] = []
+    const both: LocalRefreshChange[] = []
+    h.feed.on(['session'], (change) => {
+      sessions.push(change)
+    })
+    h.feed.on(['session', 'issueProjection'], (change) => {
+      both.push(change)
+    })
+    await h.feed.settled()
+    h.commit(['issueProjection', 'i1'], ['session', 's1'], ['machine', 'm1'], ['session', 's1'])
+    h.commit(['session', 's2'])
+    await h.wake()
+    expect(sessions).toEqual([{ kind: 'session', ids: ['s1', 's2'] }])
+    // In the order the listener named its kinds: sessions first.
+    expect(both).toEqual([
+      { kind: 'session', ids: ['s1', 's2'] },
+      { kind: 'issueProjection', ids: ['i1'] },
+    ])
+  })
+
+  it('reads once per wake-up for every listener, and nothing while it has no listener', async () => {
+    const h = harness()
+    const off = [h.feed.on(['session'], () => {}), h.feed.on(['issueProjection'], () => {})]
+    await h.feed.settled()
+    h.commit(['session', 's1'], ['issueProjection', 'i1'])
+    await h.wake()
+    expect(h.reads).toHaveLength(1)
+    for (const unsubscribe of off) unsubscribe()
+    expect(h.wakeListeners.size).toBe(0)
+    h.commit(['session', 's2'])
+    await h.wake()
+    expect(h.reads).toHaveLength(1)
+  })
+
+  it('moves its position, so a change is told once', async () => {
+    const h = harness()
+    const listener = vi.fn()
+    h.feed.on(['session'], listener)
+    await h.feed.settled()
+    h.commit(['session', 's1'])
+    await h.wake()
+    await h.wake()
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(h.reads.at(-1)?.from).toBe(1)
+  })
+
+  it('reads page after page until the page is not full', async () => {
+    const h = harness({ pageSize: 2 })
+    const seen: LocalRefreshChange[] = []
+    h.feed.on(['session'], (change) => {
+      seen.push(change)
+    })
+    await h.feed.settled()
+    h.commit(['session', 's1'], ['session', 's2'], ['session', 's3'])
+    await h.wake()
+    expect(seen).toEqual([
+      { kind: 'session', ids: ['s1', 's2'] },
+      { kind: 'session', ids: ['s3'] },
+    ])
+  })
+
+  it('a wake-up during a pass causes exactly one more pass', async () => {
+    const h = harness()
+    let release!: () => void
+    const parked = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const seen: string[][] = []
+    h.feed.on(['session'], async (change) => {
+      if ('ids' in change) seen.push([...change.ids])
+      if (seen.length === 1) await parked
+    })
+    await h.feed.settled()
+    h.commit(['session', 's1'])
+    for (const listener of h.wakeListeners) listener()
+    // While the first pass waits in its listener, two more changes and three wake-ups.
+    await Promise.resolve()
+    h.commit(['session', 's2'], ['session', 's3'])
+    for (let i = 0; i < 3; i++) for (const listener of h.wakeListeners) listener()
+    release()
+    await h.feed.settled()
+    expect(seen).toEqual([['s1'], ['s2', 's3']])
+    expect(h.reads).toHaveLength(2)
+  })
+
+  it('tells every listener `all` and jumps to the head when its position was pruned', async () => {
+    const h = harness()
+    const seen: LocalRefreshChange[] = []
+    h.feed.on(['session', 'issueProjection'], (change) => {
+      seen.push(change)
+    })
+    await h.feed.settled()
+    h.commit(['session', 's1'], ['session', 's2'], ['session', 's3'])
+    h.prune(2)
+    await h.wake()
+    expect(seen).toEqual([
+      { kind: 'session', all: true },
+      { kind: 'issueProjection', all: true },
+    ])
+    seen.length = 0
+    h.commit(['session', 's4'])
+    await h.wake()
+    expect(seen).toEqual([{ kind: 'session', ids: ['s4'] }])
+  })
+
+  it('a listener that throws stops neither the others nor the position', async () => {
+    const h = harness()
+    const after = vi.fn()
+    h.feed.on(['session'], () => {
+      throw new Error('listener failed')
+    })
+    h.feed.on(['session'], after)
+    await h.feed.settled()
+    h.commit(['session', 's1'])
+    await h.wake()
+    expect(after).toHaveBeenCalledWith({ kind: 'session', ids: ['s1'] })
+    h.commit(['session', 's2'])
+    await h.wake()
+    expect(after).toHaveBeenLastCalledWith({ kind: 'session', ids: ['s2'] })
+  })
+
+  it('retries a failed read from the same position', async () => {
+    const h = harness()
+    const seen: LocalRefreshChange[] = []
+    h.feed.on(['session'], (change) => {
+      seen.push(change)
+    })
+    await h.feed.settled()
+    h.commit(['session', 's1'])
+    h.failNextRead()
+    await h.wake()
+    expect(seen).toEqual([])
+    await vi.waitFor(() => expect(seen).toEqual([{ kind: 'session', ids: ['s1'] }]))
+  })
+
+  it('a listener that leaves is not called again, and close stops the feed', async () => {
+    const h = harness()
+    const kept = vi.fn()
+    const gone = vi.fn()
+    h.feed.on(['session'], kept)
+    const off = h.feed.on(['session'], gone)
+    await h.feed.settled()
+    off()
+    h.commit(['session', 's1'])
+    await h.wake()
+    expect(gone).not.toHaveBeenCalled()
+    expect(kept).toHaveBeenCalledTimes(1)
+    h.feed.close()
+    expect(h.wakeListeners.size).toBe(0)
+    expect(() => h.feed.on(['session'], kept)).toThrow('closed')
+  })
+})

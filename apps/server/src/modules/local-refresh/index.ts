@@ -1,0 +1,295 @@
+/**
+ * LOCAL REFRESH [POD-7843; design POD-7833 D1 and D9].
+ *
+ * Some state a server process keeps is not saved anywhere: which waiting messages may be
+ * deliverable now, which sockets a machine holds, a bot's configuration. When another process
+ * saves a record such state depends on, this process must bring its memory in line with the
+ * database. A local refresh is how: a listener in this process is told "records of these
+ * types, with these ids, changed", and re-reads them itself.
+ *
+ * ONE FEED PER WORKSPACE STORE PER PROCESS ({@link localRefreshOf}), started at its first
+ * listener. It subscribes to the workspace wake-up (`WorkspaceWakeUps.subscribe`), which every
+ * change-log append publishes after its commit, whichever process wrote. On a wake-up it reads
+ * the NAMES of the log rows after its position (record type, id, log number; no payloads: the
+ * narrow read `changeRefsInRange`), groups the ids by type, calls the listeners of the types
+ * present, and then moves its position. One read per pass, shared by every listener of the
+ * process; a type nobody listens to costs nothing but that read. The writer's own process is
+ * served the same way (its commit publishes the same wake-up): there is no second path for
+ * "my own commits".
+ *
+ * THE POSITION is the log number up to which the listeners were told, in memory only. The feed
+ * starts at the log head; a listener loads its own state when it registers, and is told only
+ * of what changed after. When the rows after the position are no longer in the retained log
+ * (the first row read is not the position plus one), every listener is called with
+ * `all: true` and the position jumps to the head.
+ *
+ * WHY THE ROWS AFTER THE POSITION ARE COMPLETE: the rule the Sync log tail relies on
+ * (`gateway/feed-tail.ts`, "WHY THE ROWS AFTER THE POSITION ARE COMPLETE"). A workspace's log
+ * numbers are assigned under its write lock and commit in the order assigned, so one statement
+ * that sees number N+1 also sees N, and the rows it returns after the position are a gap-free
+ * prefix of the committed log. A row the read does not return is read by the next pass.
+ *
+ * WHAT A LISTENER MAY RELY ON, AND WHAT NOT. It is told, after the commit, that a record
+ * changed; never what it held, never in a guaranteed order across types, and possibly late
+ * (a lost wake-up is healed by the hub's 3-second poll) or more than once. A listener that
+ * throws is logged; the others still run and the position still moves. Its retry is the next
+ * change, or a sweep of its own. Nothing here is saved: a restarted process starts at the
+ * head again, and its listeners load their state again.
+ *
+ * This is not a second Sync: no saved cursor, no payloads, nothing delivered to anyone. It is
+ * the wake-up plus a re-read, so that process memory follows the database.
+ */
+import { createLogger } from '@podium/logger'
+import type { WorkspaceId } from '@podium/model'
+import type { WorkspaceWakeUps } from '../../store/workspace-wake-up'
+
+const log = createLogger('server:local-refresh')
+
+/** How many names one read returns at most. A full page reads again. */
+export const LOCAL_REFRESH_PAGE = 1_000
+
+/** How long a failed read waits before the feed reads again from the same position. */
+export const LOCAL_REFRESH_RETRY_MS = 1_000
+
+/**
+ * What a listener is told: records of `kind` with these `ids` changed; or `all: true`, any
+ * record of `kind` may have changed (the position fell out of the retained log).
+ */
+export type LocalRefreshChange =
+  | { readonly kind: string; readonly ids: readonly string[] }
+  | { readonly kind: string; readonly all: true }
+
+export type LocalRefreshListener = (change: LocalRefreshChange) => void | Promise<void>
+
+/** One log row by name. */
+export interface LocalRefreshRef {
+  readonly seq: number
+  readonly entity: string
+  readonly entityId: string
+}
+
+export interface LocalRefreshDeps {
+  readonly workspaceId: WorkspaceId
+  readonly wakeUps: Pick<WorkspaceWakeUps, 'subscribe'>
+  /** The workspace's log head: the highest log number assigned. */
+  readonly readHead: () => Promise<number>
+  /** The names of the rows in `(from, through]`, ascending, at most `limit`. One statement. */
+  readonly readNames: (
+    from: number,
+    through: number,
+    limit: number,
+  ) => Promise<readonly LocalRefreshRef[]>
+  readonly pageSize?: number
+  readonly retryMs?: number
+}
+
+interface Registration {
+  readonly kinds: readonly string[]
+  readonly listener: LocalRefreshListener
+}
+
+/** The running half: present while the feed has a listener. */
+interface Following {
+  /** Undefined until the first pass has read the head. */
+  position: number | undefined
+  active: Promise<void> | undefined
+  again: boolean
+  retry: ReturnType<typeof setTimeout> | undefined
+  unsubscribe: () => void
+}
+
+export class LocalRefreshFeed {
+  private readonly registrations = new Set<Registration>()
+  private following: Following | undefined
+  /** The pass of a feed stopped while it ran, so {@link settled} still waits for it. */
+  private stopping: Promise<void> | undefined
+  private closed = false
+
+  constructor(private readonly deps: LocalRefreshDeps) {}
+
+  /**
+   * Call `listener` whenever records of one of `kinds` changed, in any process. The listener
+   * loads its own state when it registers: it is told only of changes after the feed's
+   * position. Returns the unsubscribe; the feed stops reading when its last listener leaves.
+   */
+  on(kinds: readonly string[], listener: LocalRefreshListener): () => void {
+    if (this.closed) throw new Error('the local refresh feed is closed')
+    const registration: Registration = { kinds: [...new Set(kinds)], listener }
+    this.registrations.add(registration)
+    if (this.following === undefined) this.start()
+    return () => {
+      if (!this.registrations.delete(registration)) return
+      if (this.registrations.size === 0) this.stop()
+    }
+  }
+
+  /**
+   * Resolves once the pass running now, and any it asked for, has finished, including one
+   * still running after its last listener left (a shutdown waits for it).
+   */
+  async settled(): Promise<void> {
+    await this.stopping
+    while (this.following?.active !== undefined) await this.following.active
+  }
+
+  /** Stop reading and drop every listener. Idempotent. */
+  close(): void {
+    this.closed = true
+    this.registrations.clear()
+    this.stop()
+  }
+
+  private start(): void {
+    const following: Following = {
+      position: undefined,
+      active: undefined,
+      again: false,
+      retry: undefined,
+      unsubscribe: () => undefined,
+    }
+    this.following = following
+    // Subscribed BEFORE the head is read: a commit after that read signals this feed.
+    following.unsubscribe = this.deps.wakeUps.subscribe(this.deps.workspaceId, () => {
+      if (this.following === following) void this.kick(following)
+    })
+    void this.kick(following)
+  }
+
+  private stop(): void {
+    const following = this.following
+    if (following === undefined) return
+    this.following = undefined
+    this.stopping = following.active
+    following.unsubscribe()
+    if (following.retry !== undefined) clearTimeout(following.retry)
+    following.retry = undefined
+  }
+
+  /** Run a pass, or ask the running one to go round once more. */
+  private kick(following: Following): Promise<void> {
+    if (following.active !== undefined) {
+      following.again = true
+      return following.active
+    }
+    const run = (async () => {
+      try {
+        do {
+          following.again = false
+          await this.pass(following)
+        } while (following.again && this.following === following)
+      } finally {
+        following.active = undefined
+      }
+    })()
+    following.active = run
+    return run
+  }
+
+  private async pass(following: Following): Promise<void> {
+    try {
+      if (following.position === undefined) {
+        following.position = await this.deps.readHead()
+        return
+      }
+      const page = this.deps.pageSize ?? LOCAL_REFRESH_PAGE
+      while (this.following === following) {
+        const position: number = following.position
+        const names = await this.deps.readNames(position, Number.MAX_SAFE_INTEGER, page)
+        if (this.following !== following || names.length === 0) return
+        if (names[0]!.seq !== position + 1) {
+          // Rows after the position were pruned: nobody can tell what changed in them.
+          const head = await this.deps.readHead()
+          await this.tellAll()
+          following.position = Math.max(position, head)
+          return
+        }
+        await this.tell(names)
+        following.position = names[names.length - 1]!.seq
+        if (names.length < page) return
+      }
+    } catch (err) {
+      if (this.following !== following) return
+      log.error('local refresh could not read the log; retrying from the same position', {
+        workspaceId: this.deps.workspaceId,
+        position: following.position,
+        err,
+      })
+      if (following.retry === undefined) {
+        following.retry = setTimeout(() => {
+          following.retry = undefined
+          if (this.following === following) void this.kick(following)
+        }, this.deps.retryMs ?? LOCAL_REFRESH_RETRY_MS)
+        following.retry.unref?.()
+      }
+    }
+  }
+
+  private async tell(names: readonly LocalRefreshRef[]): Promise<void> {
+    const byKind = new Map<string, Set<string>>()
+    for (const name of names) {
+      let ids = byKind.get(name.entity)
+      if (ids === undefined) {
+        ids = new Set()
+        byKind.set(name.entity, ids)
+      }
+      ids.add(name.entityId)
+    }
+    for (const registration of [...this.registrations]) {
+      for (const kind of registration.kinds) {
+        const ids = byKind.get(kind)
+        if (ids !== undefined) await this.call(registration, { kind, ids: [...ids] })
+      }
+    }
+  }
+
+  private async tellAll(): Promise<void> {
+    for (const registration of [...this.registrations]) {
+      for (const kind of registration.kinds) await this.call(registration, { kind, all: true })
+    }
+  }
+
+  private async call(registration: Registration, change: LocalRefreshChange): Promise<void> {
+    if (!this.registrations.has(registration)) return
+    try {
+      await registration.listener(change)
+    } catch (err) {
+      log.error('a local refresh listener failed', {
+        workspaceId: this.deps.workspaceId,
+        kind: change.kind,
+        err,
+      })
+    }
+  }
+}
+
+/** What {@link localRefreshOf} needs of a workspace store. */
+export interface LocalRefreshStore {
+  readonly workspaceId: WorkspaceId
+  readonly database: { readonly wakeUps: Pick<WorkspaceWakeUps, 'subscribe'> }
+  readonly sync: {
+    maxChangeSeq(): Promise<number>
+    changeRefsInRange(
+      from: number,
+      through: number,
+      limit: number,
+    ): Promise<readonly LocalRefreshRef[]>
+  }
+}
+
+const feeds = new WeakMap<LocalRefreshStore, LocalRefreshFeed>()
+
+/** The local refresh feed of `store` in this process: one per store, made at first use. */
+export function localRefreshOf(store: LocalRefreshStore): LocalRefreshFeed {
+  let feed = feeds.get(store)
+  if (feed === undefined) {
+    feed = new LocalRefreshFeed({
+      workspaceId: store.workspaceId,
+      wakeUps: store.database.wakeUps,
+      readHead: async () => await store.sync.maxChangeSeq(),
+      readNames: async (from, through, limit) =>
+        await store.sync.changeRefsInRange(from, through, limit),
+    })
+    feeds.set(store, feed)
+  }
+  return feed
+}
