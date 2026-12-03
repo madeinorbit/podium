@@ -114,12 +114,26 @@ export const JOB_DUE_SCAN: CrossWorkspaceAllowlistEntry = Object.freeze({
   issue: 'POD-7291',
 })
 
+/** The Sync process checks a named workspace before opening its read-only store (POD-7766). */
+export const WORKSPACE_FEED_IDENTITY: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'read',
+  file: 'apps/server/src/store/database.ts',
+  name: 'workspaceFeedIdentity',
+  reason:
+    'The Sync process reads the feed identity of the workspace named by a socket before it ' +
+    'opens a workspace store. This primary-key lookup returns only the feed id and epoch; ' +
+    'an unknown workspace returns no row and creates or provisions nothing.',
+  index: 'sync_feed primary key (workspace_id)',
+  issue: 'POD-7766',
+})
+
 /** Every entry, in the order they were added. */
 export const CROSS_WORKSPACE_ALLOWLIST: readonly CrossWorkspaceAllowlistEntry[] = Object.freeze([
   PROVISION_WORKSPACE_FEED,
   LIST_WORKSPACES_WITH_FEED,
   WAKE_UP_FEED_HEADS,
   JOB_DUE_SCAN,
+  WORKSPACE_FEED_IDENTITY,
 ])
 
 /** The entry for a definition keyed `file:name`, if it has one. */

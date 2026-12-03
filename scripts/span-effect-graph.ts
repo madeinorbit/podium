@@ -412,13 +412,13 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'packages/sync/src/authority/authority.ts',
-    line: 158,
-    why: 'the property that HOLDS the transact port; the port itself is named by its own entry in packages/sync/src/authority/ports.ts. (Was 131; POD-7552 imports the access-move port above it. Then 150: POD-7585 adds the replay bound, the flush wait and their docs above it. Then 155: POD-7593 imports the retention predicate above it. Then 158: POD-7288 imports the committed-batch listener types and the row parser above it.)',
+    line: 160,
+    why: 'the property that HOLDS the transact port; the port itself is named by its own entry in packages/sync/src/authority/ports.ts. (Was 131; POD-7552 imports the access-move port above it. Then 150: POD-7585 adds the replay bound, the flush wait and their docs above it. Then 155: POD-7593 imports the retention predicate above it. Then 158: POD-7288 imports the committed-batch listener types and the row parser above it. Then 160: POD-7842 imports the reactions port and appended-row type.)',
   },
   {
     file: 'packages/sync/src/ledger.ts',
-    line: 96,
-    why: 'the Ledger deps property; it is handed straight to the Authority, so every call goes through the port entry above. (Was 117; POD-6920 removed the record-naming types above it. Then 96: POD-7552 imports the access-move port.)',
+    line: 97,
+    why: 'the Ledger deps property; it is handed straight to the Authority, so every call goes through the port entry above. (Was 117; POD-6920 removed the record-naming types above it. Then 96: POD-7552 imports the access-move port. Then 97: POD-7842 imports ReactionsPort.)',
   },
   {
     file: 'packages/sync/src/adapters/indexeddb/idb.ts',
@@ -442,13 +442,13 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 113,
-    why: "the identity package's database port, SQLite arm (POD-6744): the property that HOLDS the transaction runner an edition hands in. On the server that runner is `createOrJoinTransaction`, which is named as an opener where the server binds it.",
+    line: 118,
+    why: "the identity package's database port, SQLite arm (POD-6744): the property that HOLDS the transaction runner an edition hands in. On the server that runner is `createOrJoinTransaction`, which is named as an opener where the server binds it. POD-7766's readOnly option moves this unchanged declaration from 113 to 118.",
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 114,
-    why: "the identity package's database port, Postgres arm: the same property for the cloud's database. No server span exists there.",
+    line: 119,
+    why: "the identity package's database port, Postgres arm: the same property for the cloud's database. No server span exists there. POD-7766's readOnly option moves it from 114 to 119.",
   },
   {
     file: 'packages/identity/src/runtime.ts',
@@ -462,13 +462,13 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 149,
-    why: "the identity core's `transaction` (PDM-495): forwards to the edition's port above. The server's self-hosted issue and revoke ceremonies run identity and audit statements on that same store connection, then close sockets after commit.",
+    line: 160,
+    why: "the identity core's `transaction` (PDM-495): forwards to the edition's port above. The server's self-hosted issue and revoke ceremonies run identity and audit statements on that same store connection, then close sockets after commit. POD-7766's readOnly option and membersOfAccount move it from 149 to 160.",
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 431,
-    why: 'AppliedCursor.transaction is the hosted applied-cursor port (PDM-509), bound by the server to SessionStore.transact, already classified above. The forwarding port does not introduce an independent span.',
+    line: 442,
+    why: 'AppliedCursor.transaction is the hosted applied-cursor port (PDM-509), bound by the server to SessionStore.transact, already classified above. The forwarding port does not introduce an independent span. POD-7766 moves it from 431 to 442 with the readOnly option and membersOfAccount above it.',
   },
   {
     file: 'apps/daemon/src/db/connection.ts',
@@ -817,6 +817,18 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'apps/server/src/store/notices.ts#NoticeFeedCapture.NoticeFeedCapture': {
     kind: 'contained',
     why: "The inboxNotice record feed's capture [POD-6881]: it appends the written rows' inboxNotice changes to the change log through Ledger.capture, which joins this same transaction and defers subscriber delivery past the outermost commit. A rollback takes the appended changes with it and nothing outside the process saw them.",
+  },
+  'apps/server/src/modules/notices/mentions.ts#CommentMentionsDeps.activeMembers': {
+    kind: 'contained',
+    why: "POD-7674's worktree-free comment reaches the mention resolver (POD-6881): active members are read through UsersRepository on the store handle; no write or publication leaves the transaction.",
+  },
+  'apps/server/src/modules/notices/mentions.ts#CommentMentionsDeps.readersOf': {
+    kind: 'contained',
+    why: "POD-7674's worktree-free comment asks which mentioned members may read the issue. The composition returns the supplied member ids; this access read writes and publishes nothing.",
+  },
+  'apps/server/src/modules/notices/mentions.ts#CommentMentionsDeps.emitNotice': {
+    kind: 'contained',
+    why: "POD-7674's worktree-free comment reaches NoticeService.emitNotice: the notice row and feed change join the comment's transaction, and external push is registered with afterCommit. Rollback removes the notice and prevents the push.",
   },
   'apps/server/src/store/superagent.ts#SuperagentRepository.query': {
     kind: 'opaque',
@@ -1258,6 +1270,14 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   },
 
   /* --- lazy module accessors: `() => Module`, so the call is the getter ---- */
+  'apps/server/src/modules/issues/service/workflow.ts#IssueGitWorkflowModule.commentsMail': {
+    kind: 'contained',
+    why: "POD-7674's worktree-free comment uses this lazy module accessor; the returned comment module is followed structurally, and the getter itself does no I/O.",
+  },
+  'apps/server/src/modules/issues/service/mail.ts#IssueCommentsMailModule.reports': {
+    kind: 'contained',
+    why: "POD-7674's worktree-free comment reaches this lazy reports accessor; the returned read module is followed structurally, and the getter itself publishes nothing.",
+  },
   'apps/server/src/modules/issues/service/attention.ts#IssueAttentionModule.crud': {
     kind: 'contained',
     why: 'a lazy module accessor; the module it returns is followed structurally',
@@ -1367,6 +1387,18 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'packages/sync/src/authority/ports.ts#AccessMoveLogPort.movesAccess': {
     kind: 'contained',
     why: "a predicate over a change's entity kind (POD-7552): whether a visibility edge on it moves anyone's access. The server's implementation is a pure comparison (`edgeMovesAccess`); it reads nothing, writes nothing, and nothing outside the process can tell it was called.",
+  },
+  'packages/sync/src/authority/ports.ts#AccessMoveLogPort.onMoved': {
+    kind: 'observable',
+    why: "POD-7766's access-move signal can revalidate another process's sockets. It belongs to the Authority's delivery pass, deferred by the server's postCommit binding; the optional immediate-delivery branch is adjudicated at its exact Authority span root in check-span-effects.ts.",
+  },
+  'packages/sync/src/authority/ports.ts#ReactionsPort.detailKinds': {
+    kind: 'contained',
+    why: 'POD-7842 reads the registered record kinds needing capture detail from the in-process reaction registry. It runs no statement and publishes nothing.',
+  },
+  'packages/sync/src/authority/ports.ts#ReactionsPort.schedule': {
+    kind: 'contained',
+    why: "POD-7842 saves reaction job rows through jobs.scheduleMany inside the change's transaction, so rollback removes the jobs. The scheduler registers the job wake-up with afterCommit and runs no handler or external effect here.",
   },
   'packages/sync/src/authority/authority.ts#Authority.wake': {
     kind: 'contained',

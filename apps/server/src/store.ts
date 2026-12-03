@@ -748,13 +748,13 @@ export class StoreDatabase {
 
   /**
    * `workspaceId`'s feed identity, or null when the workspace is not provisioned (POD-7766). One
-   * statement in the global context, so asking about a workspace that does not exist opens no
+   * allowlisted fleet read, so asking about a workspace that does not exist opens no
    * store for it.
    */
   async readWorkspaceFeedIdentity(
     workspaceId: WorkspaceId,
   ): Promise<{ feedId: string; epoch: string } | null> {
-    const [row] = await workspaceFeedIdentity(this.queries.db).all({ workspaceId })
+    const [row] = await workspaceFeedIdentity(fleetDb(this.queries)).all({ workspaceId })
     return row === undefined ? null : { feedId: row.feedId, epoch: row.epoch }
   }
 

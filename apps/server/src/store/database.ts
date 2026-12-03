@@ -3,11 +3,13 @@
  *
  * `StoreDatabase` (in `../store.ts`, beside `SessionStore`: each needs the other
  * at run time, and two modules would be a runtime import cycle) runs these
- * itself, in the global context. Today that is one: the provisioning insert.
+ * itself: the global provisioning insert and the allowlisted feed-identity read before a
+ * workspace store opens (POD-7766).
  */
 
 import { eq, sql } from 'drizzle-orm'
-import { preparedGlobal, type StoreTables } from './executor/sync-drizzle'
+import { WORKSPACE_FEED_IDENTITY } from './cross-workspace-allowlist'
+import { preparedAcross, preparedGlobal, type StoreTables } from './executor/sync-drizzle'
 
 /**
  * THE PROVISIONING INSERT [contracts C3 and C4; `PROVISION_WORKSPACE_FEED` in
@@ -44,17 +46,17 @@ export const provisionWorkspaceFeed = preparedGlobal((db, t) =>
 )
 
 /**
- * A workspace's feed identity, read by id in the global context (POD-7766): a workspace exists
+ * A workspace's feed identity, read by id on the fleet handle (POD-7766): a workspace exists
  * when it has this row, which provisioning writes with the identity. The Sync process asks it
  * before it composes anything for a workspace a socket names.
  */
-export const workspaceFeedIdentity = preparedGlobal((db, t) =>
+export const workspaceFeedIdentity = preparedAcross(WORKSPACE_FEED_IDENTITY, (db, t) =>
   db
     .select({
-      feedId: (t as unknown as StoreTables).syncFeed.feedId,
-      epoch: (t as unknown as StoreTables).syncFeed.epoch,
+      feedId: t.syncFeed.feedId,
+      epoch: t.syncFeed.epoch,
     })
-    .from((t as unknown as StoreTables).syncFeed)
-    .where(eq((t as unknown as StoreTables).syncFeed.workspaceId, sql.placeholder('workspaceId')))
+    .from(t.syncFeed)
+    .where(eq(t.syncFeed.workspaceId, sql.placeholder('workspaceId')))
     .prepare(),
 )

@@ -79,6 +79,14 @@ const WORKSPACE_MINTERS = new Map<string, string>([
     'apps/server/src/workspace-edge.ts',
     'hosted routing (POD-6960): the workspace a hosted server is started for, named at the edge',
   ],
+  [
+    'apps/server/src/background-worker.ts',
+    'worker child startup (POD-7291): restore the boot workspace passed as text through the process environment',
+  ],
+  [
+    'apps/server/src/server.ts',
+    'identity revocation edge (POD-7766): brand workspace strings from identity-core memberships before publishing access wake-ups',
+  ],
 ])
 
 /**
