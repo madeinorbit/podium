@@ -16,6 +16,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { asIssueId, type SessionId, type UserId } from '@podium/model'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { afterCommit } from './store/executor/executor'
+import { clonePgTestDatabase, testStoreEngine } from './test-support/pg-test-database'
 import { countStatements, settledCommand } from './test-support/statement-count'
 import {
   MEMBERS,
@@ -26,12 +27,17 @@ import {
 } from './test-support/two-member-instance'
 
 let f: TwoMemberInstance
+const priorDatabaseUrl = process.env.PODIUM_DATABASE_URL
 
 beforeAll(async () => {
+  if (testStoreEngine() === 'pg')
+    process.env.PODIUM_DATABASE_URL = (await clonePgTestDatabase('assignee')).url
   f = await startTwoMemberInstance()
 }, 60_000)
 afterAll(async () => {
   await f?.close()
+  if (priorDatabaseUrl === undefined) delete process.env.PODIUM_DATABASE_URL
+  else process.env.PODIUM_DATABASE_URL = priorDatabaseUrl
 })
 
 const alice = MEMBERS.alice.id

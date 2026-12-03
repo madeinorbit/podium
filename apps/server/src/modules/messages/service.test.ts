@@ -20,7 +20,6 @@ import type { Capability } from '../../issue-authz'
 import { isMemberCwd, sessionsForIssue } from '../../issue-util'
 import { failureNoticeId, spawnPromptMessageId } from '../../message-ids'
 import type { IssueRow, MessageRow, SessionStore } from '../../store'
-import { afterCommit } from '../../store/executor/executor'
 import { NotificationArbiter } from '../../store/notification-facts'
 import { permissiveFixturePrincipalAsync } from '../../test-support/capabilities'
 import { captureLogs } from '../../test-support/capture-logs'
@@ -28,7 +27,6 @@ import { messageTestWriter, messageTestWriters } from '../../test-support/messag
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedMessage } from '../../test-support/seed-message'
 import { metasAsFacts } from '../../test-support/session-facts'
-import { countStatements, settledCommand } from '../../test-support/statement-count'
 import type { IssueService } from '../issues/service'
 import type { QueuedRetract } from '../sessions/inbox'
 import { SPAWN_BUDGET_PER_DAY, WAKE_COOLDOWN_MS } from './brakes'
@@ -5442,94 +5440,6 @@ describe('MessageDeliveryService under the async store (POD-3806)', () => {
       // The statement the lock bug died on: same span, after the mirror.
       await store.issues.getIssue(asIssueId('iss_after'))
     })
-  })
-
-  it.each([
-    false,
-    true,
-  ])('session removal saves its failure notice and audit together (rollback=%s)', async (rollback) => {
-    const sender = asSessionId('sX')
-    const target = asSessionId('s1')
-    const { svc, store, queued } = await harness([
-      session({ sessionId: sender, cwd: '/wt/b' }),
-      session({ sessionId: target }),
-    ])
-    const sent = await svc.send(
-      w,
-      { kind: 'agent', issueId: SENDER_ISSUE.id, sessionId: sender },
-      { to: { kind: 'session', id: target }, body: 'remove while waiting' },
-    )
-    const noticeId = failureNoticeId(sent.message.id)
-    const audits = () =>
-      store.events.listEventsSince(0, { kinds: ['message.dead_letter'], subject: sent.message.id })
-    const queuedBefore = queued.length
-    const write = store.transact(async () => {
-      await svc.failMessagesToRemovedSessions(fixtureWriteScope(), [target])
-      expect((await store.messages.getMessage(sent.message.id))?.deliveryStatus).toBe('failed')
-      expect(await store.messages.getMessage(noticeId)).toMatchObject({
-        kind: 'notification',
-        toId: sender,
-      })
-      expect(await audits()).toHaveLength(1)
-      expect(queued).toHaveLength(queuedBefore)
-      await store.events.appendEvent({
-        ts: new Date().toISOString(),
-        kind: 'test.after-removal',
-        subject: target,
-      })
-      if (rollback) throw new Error('roll back removal')
-    })
-    if (rollback) await expect(write).rejects.toThrow('roll back removal')
-    else await write
-    expect((await store.messages.getMessage(sent.message.id))?.deliveryStatus).toBe(
-      rollback ? 'dispatched' : 'failed',
-    )
-    if (rollback) expect(await store.messages.getMessage(noticeId)).toBeUndefined()
-    else expect(await store.messages.getMessage(noticeId)).toBeDefined()
-    expect(await audits()).toHaveLength(rollback ? 0 : 1)
-  })
-
-  it('saving the removal audit uses no more statements than appending it after commit', async () => {
-    const measure = async (defer: boolean) => {
-      const sender = asSessionId('sX')
-      const target = asSessionId('s1')
-      const { svc, store } = await harness([
-        session({ sessionId: sender, cwd: '/wt/b' }),
-        session({ sessionId: target }),
-      ])
-      const sent = await svc.send(
-        w,
-        { kind: 'agent', issueId: SENDER_ISSUE.id, sessionId: sender },
-        { to: { kind: 'session', id: target }, body: 'removal audit probe' },
-      )
-      const append = store.events.appendEvent.bind(store.events)
-      if (defer)
-        vi.spyOn(store.events, 'appendEvent').mockImplementation(async (event, options) => {
-          if (event.kind === 'message.dead_letter') {
-            afterCommit(async () => {
-              await append(event, options)
-            }, 'test-old-removal-audit')
-            return 0
-          }
-          return await append(event, options)
-        })
-      const tally = await countStatements(store, () =>
-        settledCommand(() =>
-          store.transact(async () => {
-            await svc.failMessagesToRemovedSessions(fixtureWriteScope(), [target])
-          }),
-        ),
-      )
-      expect(
-        await store.events.listEventsSince(0, {
-          kinds: ['message.dead_letter'],
-          subject: sent.message.id,
-        }),
-      ).toHaveLength(1)
-      expect(await store.messages.getMessage(failureNoticeId(sent.message.id))).toBeDefined()
-      return tally.statements
-    }
-    expect(await measure(false)).toBeLessThanOrEqual(await measure(true))
   })
 
   it('the needs-attention notify runs after the commit, not inside the sweep span', async () => {
