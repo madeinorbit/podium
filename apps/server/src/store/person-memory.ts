@@ -421,6 +421,26 @@ const replaceFact = prepared((db, t) =>
   ).prepare(),
 )
 
+/**
+ * Undo of a correction (G5): the replaced fact is current again. Guarded on what
+ * replaced it, so a fact corrected since by something else stays history.
+ */
+const restoreFact = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.memoryFacts)
+      .set({ replacedBy: null, validUntil: null })
+      .where(
+        inWorkspace(
+          t.memoryFacts,
+          idIs(t),
+          eq(t.memoryFacts.replacedBy, param(t.memoryFacts.replacedBy, 'replacedBy')),
+        ),
+      )
+      .returning(FACT_COLUMNS(t)),
+  ).prepare(),
+)
+
 /** The person's edit of the words: their own words from now on (§10). */
 const rewriteFact = prepared((db, t) =>
   captureWrite(
@@ -782,6 +802,12 @@ export class PersonMemoryRepository {
     validUntil: string,
   ): Promise<MemoryFactRow | undefined> {
     const [stored] = await replaceFact(this.db).all({ id, replacedBy, validUntil })
+    return stored === undefined ? undefined : rowOf(stored)
+  }
+
+  /** Make the fact `replacedBy` replaced current again; `undefined` when it was not that one's. */
+  async restoreFact(id: string, replacedBy: string): Promise<MemoryFactRow | undefined> {
+    const [stored] = await restoreFact(this.db).all({ id, replacedBy })
     return stored === undefined ? undefined : rowOf(stored)
   }
 

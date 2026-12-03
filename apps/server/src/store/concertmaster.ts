@@ -20,7 +20,7 @@
  */
 
 import type { MessageRecordAttachment, SessionId, UserId } from '@podium/model'
-import { asc, count, desc, eq, gt, isNotNull, sql } from 'drizzle-orm'
+import { asc, count, desc, eq, gt, isNotNull, isNull, sql } from 'drizzle-orm'
 import type { concertmasterEntries } from '../migrations/schema'
 import { captureWrite } from '../sync/capture-pg'
 import { type ChangeLogCommit, inChangeLogTransaction } from './change-log-commit'
@@ -330,6 +330,32 @@ const settleOpenAsk = prepared((db, t) =>
   ).prepare(),
 )
 
+/**
+ * Take back a memory receipt (person memory design G5): its status becomes
+ * `undone`, once. Guarded on a receipt not yet undone, so of two Undos the
+ * first wins and the second changes nothing.
+ */
+const undoMemoryReceipt = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.concertmasterEntries)
+      .set({
+        status: sql.placeholder('status'),
+        settledAt: sql.placeholder('settledAt'),
+        settledBy: sql.placeholder('settledBy'),
+      })
+      .where(
+        inWorkspace(
+          t.concertmasterEntries,
+          eq(t.concertmasterEntries.id, param(t.concertmasterEntries.id, 'id')),
+          eq(t.concertmasterEntries.kind, 'memory'),
+          isNull(t.concertmasterEntries.status),
+        ),
+      )
+      .returning(ENTRY_COLUMNS(t)),
+  ).prepare(),
+)
+
 /** A message the agent sends its person. */
 export interface NewConcertmasterSay {
   readonly id: string
@@ -337,8 +363,12 @@ export interface NewConcertmasterSay {
   readonly body: string
   readonly artifacts?: readonly string[]
   readonly createdAt: string
-  /** `say`, or `ack`: the one-line receipt of a message from the person. */
-  readonly kind?: 'say' | 'ack'
+  /**
+   * `say`; `ack`, the one-line receipt of a message from the person; or
+   * `memory`, the server's receipt of a fact the agent saved (G5), whose id
+   * names the fact (`concertmasterMemoryEntryId`).
+   */
+  readonly kind?: 'say' | 'ack' | 'memory'
 }
 
 /** A message the person sent, as the agent received it. */
@@ -543,6 +573,17 @@ export class ConcertmasterRepository {
           detail: words.detail,
           optionsJson: jsonOrNull(words.options),
         }),
+    )
+    return stored === undefined ? null : rowOf(stored)
+  }
+
+  /** Mark a memory receipt undone; `null` when it is undone already, or no receipt. */
+  async undoMemoryReceipt(
+    id: string,
+    outcome: { status: string; settledAt: string; settledBy: string },
+  ): Promise<ConcertmasterEntryRow | null> {
+    const [stored] = await this.write(
+      async () => await undoMemoryReceipt(this.db).all({ id, ...outcome }),
     )
     return stored === undefined ? null : rowOf(stored)
   }

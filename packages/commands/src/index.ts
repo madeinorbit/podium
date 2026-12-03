@@ -427,6 +427,20 @@ export {
   senderLabel,
 } from './mail/principal'
 export { LEGACY_TURN_CLOSE_RULE, TURN_CLOSE_RULE } from './mail/turn-close-rule'
+// Person memory: `podium memory` and the receipt's Undo (POD-7746).
+export {
+  MEMORY_SYNC_COMMANDS,
+  type MemoryForgetInput,
+  type MemoryRecallInput,
+  type MemoryUndoInput,
+  type MemoryWriteInput,
+  memoryCommands,
+  memoryForgetInput,
+  memoryRecallInput,
+  memoryShowInput,
+  memoryUndoInput,
+  memoryWriteInput,
+} from './memory/contracts'
 export {
   MODEL_CONTRACT_NAMES,
   MODEL_CONTRACTS,

@@ -16601,6 +16601,34 @@ button.waterfall-fold:hover {
   flex: none;
   margin-left: 2px;
 }
+.cm-memory-fact {
+  color: var(--foreground);
+}
+.cm-ack-line[data-undone] .cm-memory-fact {
+  text-decoration: line-through;
+  color: var(--muted-foreground);
+}
+.cm-memory-undo {
+  flex: none;
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--primary);
+  cursor: pointer;
+}
+.cm-memory-undo:hover {
+  text-decoration: underline;
+}
+.cm-memory-undo:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.cm-memory-error {
+  margin: 2px 0 0 20px;
+  font-size: 12px;
+  color: var(--destructive);
+}
 .cm-ask {
   box-sizing: border-box;
   min-width: 0;

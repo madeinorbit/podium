@@ -13,7 +13,10 @@
  *  - the PERSON's: {@link ConcertmasterService.assign} (the mark) and
  *    {@link ConcertmasterService.respond} (settle an ask, and tell the agent);
  *  - the SERVER's: {@link ConcertmasterService.recordDelivered}, which adds a
- *    message the person sent once the agent has it.
+ *    message the person sent once the agent has it, and
+ *    {@link ConcertmasterService.remembered}, the receipt of a fact the agent
+ *    saved with `podium memory write` (person memory design G5), which the
+ *    person takes back with {@link ConcertmasterService.undoRemembered}.
  *
  * WHO MAY is decided by the commands (`sync-write.ts`), from the caller's
  * capability; this service checks what is true of the session and the ask.
@@ -27,11 +30,14 @@ import { createLogger } from '@podium/logger'
 import {
   CONCERTMASTER_ASK_KINDS,
   CONCERTMASTER_LIMITS,
+  CONCERTMASTER_MEMORY_UNDONE,
   CONCERTMASTER_RESPONSE_MESSAGE_PREFIX,
   type ConcertmasterEntryWire,
   type ConcertmasterResponse,
   concertmasterAskNoun,
   concertmasterEntryId,
+  concertmasterMemoryEntryId,
+  concertmasterMemoryOf,
   concertmasterResponseText,
   concertmasterUserEntryId,
   isConcertmasterAskKind,
@@ -658,6 +664,60 @@ export class ConcertmasterService {
       createdAt: message.createdAt,
     })
     return added !== null
+  }
+
+  /**
+   * The receipt of a fact the session's agent saved (G5): "Remembered: <text> ·
+   * Undo" in the chat, written by the server so it does not depend on the agent
+   * mentioning it. Called inside the write's unit, so a receipt exists exactly
+   * when the fact does. `null` for a session that is not a Concertmaster.
+   */
+  async remembered(
+    sessionId: SessionId,
+    receipt: { factId: string; replacedFactId: string | null; text: string },
+  ): Promise<{ entryId: string } | null> {
+    if (!(await this.isConcertmaster(sessionId))) return null
+    const createdAt = this.at()
+    const row = await this.deps.entries.addSay({
+      id: concertmasterMemoryEntryId(createdAt, receipt.factId, receipt.replacedFactId),
+      sessionId,
+      body: receipt.text,
+      createdAt,
+      kind: 'memory',
+    })
+    return { entryId: row.id }
+  }
+
+  /**
+   * The person's Undo on a memory receipt: `undo` takes the fact back (the
+   * person-memory service), and the receipt shows it was undone. The receipt
+   * alone names what to undo; the caller's reach over the session is the
+   * command's gate. Undoing twice changes nothing.
+   */
+  async undoRemembered(
+    input: { sessionId: SessionId; entryId: string },
+    undo: (facts: { factId: string; replacedFactId: string | null }) => Promise<void>,
+  ): Promise<{ undone: boolean }> {
+    if (!(await this.deps.enabled())) throw new ConcertmasterRefusal('unauthorized', NOT_ENABLED)
+    const receipt = await this.deps.entries.entry(input.entryId)
+    const facts = concertmasterMemoryOf(input.entryId)
+    // One answer for a missing receipt and another session's: no existence oracle.
+    if (
+      receipt === undefined ||
+      receipt.kind !== 'memory' ||
+      receipt.sessionId !== input.sessionId ||
+      facts === undefined
+    ) {
+      throw new ConcertmasterRefusal('target-not-found', 'unknown memory receipt')
+    }
+    if (receipt.status === CONCERTMASTER_MEMORY_UNDONE) return { undone: false }
+    await undo(facts)
+    const marked = await this.deps.entries.undoMemoryReceipt(receipt.id, {
+      status: CONCERTMASTER_MEMORY_UNDONE,
+      settledAt: this.at(),
+      settledBy: 'user',
+    })
+    return { undone: marked !== null }
   }
 
   /** A session's entries as its record carries them: for a test or a tool that

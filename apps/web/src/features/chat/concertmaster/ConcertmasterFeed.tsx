@@ -10,7 +10,9 @@
  *  - the agent's acknowledgement of a message (`podium concertmaster ack`), a
  *    one-line receipt under it: it understood, and says what it will do;
  *  - the agent's asks, inline where they were asked: an open one is a card to
- *    act on, a settled one a line that keeps the question and its answer.
+ *    act on, a settled one a line that keeps the question and its answer;
+ *  - the server's receipt of each fact the agent saved about the person
+ *    (`podium memory write`), "Remembered: … · Undo" (person memory design G5).
  *
  * A message the person just sent is the chat's own pending bubble
  * ({@link PendingBubbles}) until the agent has it; then the conversation holds
@@ -26,14 +28,20 @@ import {
   concertmasterConversationHeld,
   concertmasterEntryIds,
   respondToConcertmasterAsk,
+  undoConcertmasterMemory,
 } from '@podium/client-graph/concertmaster'
 import { here } from '@podium/client-graph/lookup'
 import type { ConcertmasterEntryModel, SessionModel } from '@podium/client-graph/models'
 import { observer } from '@podium/client-graph/react'
 import type { SessionId } from '@podium/model/browser'
-import { concertmasterMessageIdOf, isConcertmasterResponseMessageId } from '@podium/model/browser'
+import {
+  CONCERTMASTER_MEMORY_UNDONE,
+  concertmasterMemoryOf,
+  concertmasterMessageIdOf,
+  isConcertmasterResponseMessageId,
+} from '@podium/model/browser'
 import type { SyncSubmitTransport } from '@podium/protocol'
-import { ArrowDownToLine, CheckCheck } from 'lucide-react'
+import { ArrowDownToLine, Brain, CheckCheck } from 'lucide-react'
 import { type JSX, memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { renderMarkdown } from '@/lib/markdown'
 import { useKnownRefPrefixesVersion } from '@/lib/use-known-ref-prefixes'
@@ -197,17 +205,79 @@ const AckEntry = observer(function AckEntry({
   )
 })
 
+/** Take back what one memory receipt recorded; resolves `false` when it was undone already. */
+type UndoMemory = (entry: ConcertmasterEntryModel) => Promise<boolean>
+
+/**
+ * The server's receipt of a fact the agent saved (G5): one quiet line, like an
+ * ack, with Undo. Undo forgets the fact, or for a correction brings back the
+ * fact it replaced. Once undone, the line says so and the button goes.
+ */
+const MemoryEntry = observer(function MemoryEntry({
+  entry,
+  onUndo,
+}: {
+  entry: ConcertmasterEntryModel
+  onUndo: UndoMemory
+}): JSX.Element {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const undone = entry.status === CONCERTMASTER_MEMORY_UNDONE
+  const corrects = concertmasterMemoryOf(entry.entryId)?.replacedFactId != null
+  const undo = useCallback(() => {
+    setBusy(true)
+    setError(null)
+    onUndo(entry)
+      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
+      .finally(() => setBusy(false))
+  }, [entry, onUndo])
+  return (
+    <div className="transcript-row cm-ack cm-memory" data-testid="concertmaster-memory">
+      <div className="transcript-body">
+        <p className="cm-ack-line" data-undone={undone || undefined}>
+          <Brain className="cm-ack-glyph" size={13} strokeWidth={2} aria-hidden="true" />
+          <span className="cm-ack-text">
+            {undone ? 'Undone: ' : 'Remembered: '}
+            <span className="cm-memory-fact">{entry.body}</span>
+            {corrects && !undone && <span className="cm-memory-note"> (a correction)</span>}
+          </span>
+          {!undone && (
+            <button
+              type="button"
+              data-pressable
+              className="cm-memory-undo"
+              data-testid="concertmaster-memory-undo"
+              disabled={busy}
+              onClick={undo}
+            >
+              Undo
+            </button>
+          )}
+          <Clock iso={entry.createdAt} />
+        </p>
+        {error !== null && (
+          <p className="cm-memory-error" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    </div>
+  )
+})
+
 /** One entry by its pool id; a row that left the pool draws nothing. */
 const Entry = observer(function Entry({
   id,
   chat,
   sessionId,
   onRespond,
+  onUndoMemory,
 }: {
   id: string
   chat: ChatSurface
   sessionId: SessionId
   onRespond: RespondToAsk
+  onUndoMemory: UndoMemory
 }): JSX.Element | null {
   const entry = here(chat.conversation.pool.model('concertmasterEntry', id))
   if (!entry) return null
@@ -222,6 +292,7 @@ const Entry = observer(function Entry({
     )
   }
   if (entry.kind === 'ack') return <AckEntry entry={entry} />
+  if (entry.kind === 'memory') return <MemoryEntry entry={entry} onUndo={onUndoMemory} />
   if (entry.kind === 'user') {
     return (
       <UserEntry
@@ -328,6 +399,10 @@ export const ConcertmasterFeed = observer(function ConcertmasterFeed({
       }),
     [transport, sessionId],
   )
+  const undoMemory = useCallback<UndoMemory>(
+    (entry) => undoConcertmasterMemory(transport, { sessionId, entryId: entry.entryId }),
+    [transport, sessionId],
+  )
 
   // FOLLOW THE END WHILE THE READER IS AT IT. A reader who scrolled up to read
   // back stays where they are and gets the way down instead.
@@ -386,7 +461,13 @@ export const ConcertmasterFeed = observer(function ConcertmasterFeed({
                   <span className="transcript-daymark-label">{marks.get(id)}</span>
                 </div>
               )}
-              <Entry id={id} chat={chat} sessionId={sessionId} onRespond={respond} />
+              <Entry
+                id={id}
+                chat={chat}
+                sessionId={sessionId}
+                onRespond={respond}
+                onUndoMemory={undoMemory}
+              />
             </div>
           ))}
           <PendingBubbles

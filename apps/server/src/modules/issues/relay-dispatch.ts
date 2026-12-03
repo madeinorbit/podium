@@ -57,6 +57,9 @@ import {
 import { DesktopRefusal } from '../desktop/service'
 import type { LockCommandDispatcher } from '../lock/registry'
 import type { MessageGate } from '../messages/gate'
+import { memoryRelayRead } from '../person-memory/relay-reads'
+import { MemoryRefusal } from '../person-memory/service'
+import { PERSON_MEMORY_NOT_SERVED } from '../person-memory/sync-write'
 import {
   fleetViewFor,
   lifecycleEditsFor,
@@ -409,6 +412,20 @@ export function makeAgentRelayDispatch(
       const service = modules().concertmaster
       if (service === undefined) throw new ConcertmasterRefusal('unauthorized', NOT_SERVED)
       return await service.list(actor, concertmasterListInput.parse(input ?? {}))
+    }
+    // Person memory (POD-7746): `podium memory recall | show` read the CALLING
+    // session's person's memory (and a bot's own). Its writes are sync commands.
+    if (router === 'memory') {
+      const actor = capability.actorSessionId
+      if (!actor)
+        throw new TRPCError({
+          code: 'FORBIDDEN',
+          message: '`podium memory` is only callable by an agent session',
+        })
+      // The service's refusal reaches the agent in its own sentence (POD-7617).
+      const service = modules().personMemory
+      if (service === undefined) throw new MemoryRefusal('unauthorized', PERSON_MEMORY_NOT_SERVED)
+      return (await memoryRelayRead(service, actor, proc, input)) ?? NO_SUCH_PROCEDURE
     }
     // A Concertmaster's desktop (POD-7526): `podium desktop …` acts on the
     // CALLING session's desktop, never one named in the input.

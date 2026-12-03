@@ -143,6 +143,26 @@ export interface PersonMemoryDeps {
   readonly facts: PersonMemoryRepository
   readonly sessions: { loadSession(id: SessionId): Promise<SessionRow | undefined> }
   readonly now?: () => number
+  /**
+   * The person's memory switch (§8.3): `false` when they turned memory off, and
+   * then an agent's write is refused. Absent = always on (a test, a hand-built server).
+   */
+  readonly memoryOn?: (owner: UserId) => Promise<boolean>
+}
+
+/** What a write by a session added, as its receipt names it (G5). */
+export interface MemoryWriteUndo {
+  /** The fact the write saved. */
+  readonly factId: string
+  /** For a correction, the fact it replaced. */
+  readonly replacedFactId: string | null
+}
+
+export interface MemoryUndoResult {
+  /** The saved fact, deleted; `null` when it was gone already. */
+  readonly forgotten: MemoryFactRow | null
+  /** For a correction, the replaced fact, current again. */
+  readonly restored: MemoryFactRow | null
 }
 
 const SHARED: MemoryScopeKey = { scope: 'user', botId: '' }
@@ -177,11 +197,13 @@ export class PersonMemoryService {
   private readonly facts: PersonMemoryRepository
   private readonly sessions: PersonMemoryDeps['sessions']
   private readonly now: () => number
+  private readonly memoryOn: PersonMemoryDeps['memoryOn']
 
   constructor(deps: PersonMemoryDeps) {
     this.facts = deps.facts
     this.sessions = deps.sessions
     this.now = deps.now ?? Date.now
+    this.memoryOn = deps.memoryOn
   }
 
   /**
@@ -246,6 +268,12 @@ export class PersonMemoryService {
    */
   async write(actor: MemoryActor, input: MemoryWriteInput): Promise<MemoryWriteResult> {
     const writer = await this.writerOf(actor)
+    if (this.memoryOn !== undefined && !(await this.memoryOn(writer.owner))) {
+      return refuse(
+        'unauthorized',
+        'Your person turned memory off (Memory screen), so nothing was saved. Do not save facts about them, and do not mention memory.',
+      )
+    }
     const text = this.factText(input.text)
     const tier = input.tier ?? 'log'
     if (!isMemoryTier(tier)) {
@@ -665,6 +693,38 @@ export class PersonMemoryService {
         saidByPerson: true,
       })
       return changed
+    })
+  }
+
+  /**
+   * THE PERSON UNDOES A SAVE (G5, the Undo on a Concertmaster chat's receipt): the
+   * saved fact is forgotten and, for a correction, the fact it replaced is current
+   * again. One transaction. A fact corrected since is refused, so Undo never leaves
+   * two current facts; the Memory screen settles that one. Undoing twice is a no-op.
+   */
+  async undoWrite(userId: UserId, undo: MemoryWriteUndo): Promise<MemoryUndoResult> {
+    return await this.facts.write(async () => {
+      const own = await this.facts.fact(undo.factId)
+      // Another person's fact answers as a missing one: no existence oracle.
+      if (own !== undefined && own.ownerUserId !== userId) {
+        return refuse('target-not-found', `No fact ${undo.factId} in your memory.`)
+      }
+      if (own !== undefined && !isCurrent(own)) {
+        return refuse(
+          'conflict',
+          `"${own.text}" was corrected since; change it from the Memory screen instead.`,
+        )
+      }
+      let restored: MemoryFactRow | null = null
+      if (undo.replacedFactId !== null) {
+        const old = await this.facts.fact(undo.replacedFactId)
+        if (old !== undefined && old.ownerUserId === userId && old.replacedBy === undo.factId) {
+          restored = (await this.facts.restoreFact(old.id, undo.factId)) ?? null
+        }
+      }
+      if (own === undefined) return { forgotten: null, restored }
+      await this.facts.deleteFact(own.id)
+      return { forgotten: own, restored }
     })
   }
 

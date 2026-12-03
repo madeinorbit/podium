@@ -11,7 +11,11 @@
  *  - `user`: a message the person sent into the session, once the agent has it;
  *  - `ask`: something the agent needs from the person (a question, a decision
  *    or a to-do of theirs). An ask stays `open` until the person settles it or
- *    the agent does (answered in the chat's text, or no longer relevant).
+ *    the agent does (answered in the chat's text, or no longer relevant);
+ *  - `memory`: the server's receipt of a fact the agent saved with
+ *    `podium memory write` ("Remembered: … · Undo", person memory design G5).
+ *    Its id names the fact and, for a correction, the fact it replaced
+ *    ({@link concertmasterMemoryEntryId}); Undo sets its status to `undone`.
  *
  * One record type carries all three, so the chat is one ordered list and the
  * "needs you" list is its open asks. Kind, ask kind and status are open strings
@@ -23,7 +27,7 @@ import { asSessionId, type SessionId, SessionIdField } from '../ids/brands'
 import { joinKeyParts, splitKeyParts } from '../ids/keys'
 import { MessageRecordAttachment } from './message-record'
 
-export const CONCERTMASTER_ENTRY_KINDS = ['say', 'ack', 'user', 'ask'] as const
+export const CONCERTMASTER_ENTRY_KINDS = ['say', 'ack', 'user', 'ask', 'memory'] as const
 export type ConcertmasterEntryKind = (typeof CONCERTMASTER_ENTRY_KINDS)[number]
 
 /** What an ask wants: an answer in words, a choice, or an action of the person's own. */
@@ -78,7 +82,7 @@ export const ConcertmasterEntryWire = z.object({
   /** The entry's own id. The feed id also names the session ({@link concertmasterEntryRowId}). */
   entryId: z.string().min(1),
   sessionId: SessionIdField,
-  /** `say` | `ack` | `user` | `ask`; open, so an older client still lists a new kind. */
+  /** `say` | `ack` | `user` | `ask` | `memory`; open, so an older client still lists a new kind. */
   kind: z.string(),
   /** The message text (Markdown for `say`), or an ask's title. */
   body: z.string(),
@@ -172,6 +176,45 @@ export function concertmasterMessageIdOf(entryId: string): string | undefined {
   const at = entryId.indexOf('_')
   if (at < 0 || !entryId.startsWith(USER_ENTRY_MARK, at + 1)) return undefined
   return entryId.slice(at + 1 + USER_ENTRY_MARK.length) || undefined
+}
+
+/** What marks an entry id as a memory receipt's, and what joins its two fact ids. */
+const MEMORY_ENTRY_MARK = 'r_'
+const MEMORY_REPLACED_SEP = '-'
+
+/** A memory receipt's status once the person took it back. */
+export const CONCERTMASTER_MEMORY_UNDONE = 'undone'
+
+/**
+ * The id of the `memory` receipt for a saved fact (person memory design G5):
+ * its time, then the fact's id and, for a correction, the id of the fact it
+ * replaced. Undo reads both back from the id alone ({@link concertmasterMemoryOf}),
+ * as a `user` entry carries its message's id. Fact ids hold neither `_` nor `-`.
+ */
+export const concertmasterMemoryEntryId = (
+  createdAt: string,
+  factId: string,
+  replacedFactId?: string | null,
+): string =>
+  concertmasterEntryId(
+    createdAt,
+    `${MEMORY_ENTRY_MARK}${factId}${replacedFactId ? `${MEMORY_REPLACED_SEP}${replacedFactId}` : ''}`,
+  )
+
+/**
+ * The facts a `memory` receipt names, read back from its id; `undefined` for an
+ * entry that is no memory receipt.
+ */
+export function concertmasterMemoryOf(
+  entryId: string,
+): { factId: string; replacedFactId: string | null } | undefined {
+  const at = entryId.indexOf('_')
+  if (at < 0 || !entryId.startsWith(MEMORY_ENTRY_MARK, at + 1)) return undefined
+  const [factId, replacedFactId] = entryId
+    .slice(at + 1 + MEMORY_ENTRY_MARK.length)
+    .split(MEMORY_REPLACED_SEP)
+  if (!factId) return undefined
+  return { factId, replacedFactId: replacedFactId || null }
 }
 
 /**

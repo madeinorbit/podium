@@ -134,6 +134,7 @@ const HELP_DELEGATED = new Set([
   'offer',
   'concertmaster',
   'desktop',
+  'memory',
   'agent',
   'workflow',
   'telemetry',
@@ -269,6 +270,7 @@ export type LaunchPlan =
   | { kind: 'offer'; args: string[] }
   | { kind: 'concertmaster'; args: string[] }
   | { kind: 'desktop'; args: string[] }
+  | { kind: 'memory'; args: string[] }
   | { kind: 'agent'; args: string[] }
   | { kind: 'auth'; args: string[] }
   | { kind: 'worktree'; args: string[] }
@@ -873,6 +875,7 @@ export function resolvePlan(
   if (argv[0] === 'offer') return { kind: 'offer', args: argv.slice(1) }
   if (argv[0] === 'concertmaster') return { kind: 'concertmaster', args: argv.slice(1) }
   if (argv[0] === 'desktop') return { kind: 'desktop', args: argv.slice(1) }
+  if (argv[0] === 'memory') return { kind: 'memory', args: argv.slice(1) }
   if (argv[0] === 'agent') return { kind: 'agent', args: argv.slice(1) }
   if (argv[0] === 'auth') return { kind: 'auth', args: argv.slice(1) }
   if (argv[0] === 'worktree') return { kind: 'worktree', args: argv.slice(1) }
@@ -1107,6 +1110,7 @@ export function helpText(enabledFeatures: ReadonlySet<FeatureId> = new Set()): s
           '  desktop <command>     A Concertmaster session: its Linux desktop (screenshot, click, type)',
         ]
       : []),
+    '  memory <command>      What you know about your person: write, forget, recall, show',
     '  agent <command>       Spawn cross-harness subagents; bounded await on a child',
     '  profile <command>     Named agent setups (harness, model, effort, instructions)',
     '  machine <command>     List machines and see which can take work',
@@ -2400,6 +2404,12 @@ export async function main(
     case 'desktop': {
       const { desktopCliMain } = await import('./desktop-cli')
       await desktopCliMain(plan.args)
+      return
+    }
+    // `podium memory <command>`: the calling session's person's memory (POD-7746).
+    case 'memory': {
+      const { memoryCliMain } = await import('./memory-cli')
+      await memoryCliMain(plan.args)
       return
     }
     case 'mail': {
