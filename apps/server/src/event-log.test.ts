@@ -833,8 +833,8 @@ describe('IssueService event emission', () => {
     const origDependents = store.issues.listDependents.bind(store.issues)
     let closedEventAppended = false
     let fanoutReadFailed = false
-    vi.spyOn(store.events, 'appendEvent').mockImplementation(async (event, options) => {
-      const id = await origAppend(event, options)
+    vi.spyOn(store.events, 'appendEvent').mockImplementation(async (event) => {
+      const id = await origAppend(event)
       if (event.kind === 'issue.closed') closedEventAppended = true
       return id
     })
@@ -896,8 +896,8 @@ describe('IssueService event emission', () => {
     const origDepsFrom = store.issues.depsFromIssues.bind(store.issues)
     let armed = false
     let fanoutDepReads = 0
-    vi.spyOn(store.events, 'appendEvent').mockImplementation(async (event, options) => {
-      const id = await origAppend(event, options)
+    vi.spyOn(store.events, 'appendEvent').mockImplementation(async (event) => {
+      const id = await origAppend(event)
       if (event.kind === 'issue.closed') armed = true
       return id
     })
@@ -950,11 +950,11 @@ describe('IssueService event emission', () => {
 
     const origAppend = store.events.appendEvent.bind(store.events)
     let readyAppends = 0
-    vi.spyOn(store.events, 'appendEvent').mockImplementation(async (event, options) => {
+    vi.spyOn(store.events, 'appendEvent').mockImplementation(async (event) => {
       if (event.kind === 'issue.ready' && ++readyAppends === 2) {
         throw new Error('second ready append failed')
       }
-      return await origAppend(event, options)
+      return await origAppend(event)
     })
 
     let caught: unknown

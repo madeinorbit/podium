@@ -165,8 +165,8 @@ describe('durable runtime observation gate', () => {
     // says when it committed.
     const append = store.events.appendEvent.bind(store.events)
     const runtimeCommits: number[] = []
-    const appended = vi.spyOn(store.events, 'appendEvent').mockImplementation(async (e, o) => {
-      const id = await append(e, o)
+    const appended = vi.spyOn(store.events, 'appendEvent').mockImplementation(async (e) => {
+      const id = await append(e)
       const payload = e.payload as RuntimeEvent | undefined
       if (e.kind === RUNTIME_EVENT_LOG_KIND && payload?.cursor) {
         afterCommit(() => {

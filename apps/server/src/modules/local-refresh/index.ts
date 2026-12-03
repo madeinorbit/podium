@@ -132,6 +132,16 @@ export class LocalRefreshFeed {
     while (this.following?.active !== undefined) await this.following.active
   }
 
+  /**
+   * Stop reading, keeping the listeners, until one registers again. For the statement-count
+   * fixtures (`quietBackgroundWork`): a pass runs after the wake-up, outside the operation being
+   * counted, so it would fall inside the counted window on some runs and not others.
+   */
+  async stopReading(): Promise<void> {
+    this.stop()
+    await this.settled()
+  }
+
   /** Stop reading and drop every listener. Idempotent. */
   close(): void {
     this.closed = true

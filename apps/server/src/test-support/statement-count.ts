@@ -22,6 +22,7 @@
  */
 
 import { expect } from 'vitest'
+import { type LocalRefreshStore, localRefreshOf } from '../modules/local-refresh'
 import {
   type OperationScope,
   observeOperations,
@@ -333,14 +334,21 @@ export async function expectArmed<Fixture>(
  *
  * The member-access follower's healing poll [POD-7288], for the same reason: it reads the
  * generations of the members with a socket here every few seconds. A signal still wakes it.
+ *
+ * The local refresh [POD-7843]: every write's wake-up makes it read the changed names and re-check
+ * waiting mail, after the commit and outside the counted operation, so it landed inside the
+ * window on some runs and not others. It stops reading here; the mail re-check it starts is
+ * pinned on its own (`modules/messages/delivery-flush.statement-count.test.ts`).
  */
 export async function quietBackgroundWork(reg: {
   readonly shipping: { dispose(): void; reconcile(): Promise<void> }
   readonly machineNudges: { stopPolling(): void }
   readonly memberAccess: { stopPolling(): void }
+  readonly sessionStore: LocalRefreshStore
 }): Promise<void> {
   reg.machineNudges.stopPolling()
   reg.memberAccess.stopPolling()
+  await localRefreshOf(reg.sessionStore).stopReading()
   reg.shipping.dispose()
   await reg.shipping.reconcile()
 }
