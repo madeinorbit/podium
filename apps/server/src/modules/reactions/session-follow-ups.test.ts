@@ -1,7 +1,7 @@
 import { asMachineId, asSessionId, firstAdminMemberId, messageRecordRowId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { composeLedger, recordWritingStores } from '../../ledger-composition'
+import { composeLedger, ledgerFor, recordWritingStores } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
 import { issueRowFixture } from '../../test-support/issue-row'
 import { crashBetweenEffectAndFinish, runJobNow, runJobTwice } from '../../test-support/jobs'
@@ -180,7 +180,11 @@ describe('session end follow-ups without a relay', () => {
       machineId: MACHINE,
       parentId: null,
     })
-    await store.issues.upsertIssue(fixtureWriteScope(), issue)
+    await ledgerFor(store, options)
+      .writes.system('boot.reconcile')
+      .commit({
+        write: async (scope) => await store.issues.upsertIssue(scope, issue),
+      })
     for (const sessionId of [parked, 'unknown-session', waiter] as const) {
       await store.locks.enqueueWaiter({
         repoId,
