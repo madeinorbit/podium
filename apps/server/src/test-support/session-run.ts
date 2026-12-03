@@ -283,6 +283,8 @@ export function runningSessionRuns(
   const answers = new Map<string, (answer: SessionStartMaterialMessage) => void>()
   const cancelled = new Set<string>()
   const seen = new Set<string>()
+  /** Commands of other kinds this daemon was handed: it runs none of them. */
+  const notRun = new Map<string, MachineCommandMessage>()
   let next = 0
 
   const report = async (
@@ -387,6 +389,19 @@ export function runningSessionRuns(
       answers.delete(message.requestId)
     } else if (message.type === 'machineCommandCancel') {
       cancelled.add(message.id)
+      // A command of another kind this daemon was handed and never started (a `session.park`,
+      // POD-7756): a real daemon ends it `cancelled` at the cancel, and so does this one.
+      const idle = notRun.get(message.id)
+      if (idle) {
+        notRun.delete(message.id)
+        void reportToServer(registry, machineId, 'machineCommandResult', {
+          epoch: idle.epoch,
+          id: idle.id,
+          state: 'cancelled',
+        } as never).catch(() => undefined)
+      }
+    } else if (message.type === 'machineCommand' && message.kind !== 'session.run') {
+      notRun.set(message.id, message)
     } else if (message.type === 'machineCommand' && message.kind === 'session.run') {
       if (seen.has(message.id)) return
       seen.add(message.id)
