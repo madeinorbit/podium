@@ -212,7 +212,16 @@ const screen = new MemoryScreen(
   {
     pool,
     transport: {
-      sync: { submit: { mutate: async () => ({ outcome: 'applied', result: {} }) } },
+      sync: {
+        submit: {
+          mutate: async () => ({
+            outcome: 'applied',
+            result: {},
+            receipt: { feedId: 'harness', epoch: 'harness', seq: 1 },
+            replayed: false,
+          }),
+        },
+      },
     } as never,
     reads: {
       preview: async () => ({

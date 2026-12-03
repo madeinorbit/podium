@@ -82,7 +82,12 @@ async function opened(): Promise<{ device: Device; screen: MemoryScreen; submitt
           submit: {
             mutate: async (envelope: unknown) => {
               submitted.push(envelope)
-              return { outcome: 'applied', result: { ok: true } }
+              return {
+                outcome: 'applied',
+                result: { ok: true },
+                receipt: { feedId: 'f', epoch: 'e', seq: submitted.length },
+                replayed: false,
+              }
             },
           },
         },
@@ -188,6 +193,7 @@ describe('the Memory screen (POD-7748, design §10)', () => {
     expect(JSON.stringify(commands)).toContain('"replacedFactId":"mold"')
     for (const name of ['memory.pin', 'memory.remove', 'memory.edit', 'memory.correct'])
       expect(JSON.stringify(commands)).toContain(name)
+    expect(screen.problem).toBeNull()
     expect(screen.editing).toBeNull()
     expect(screen.correctingId).toBeNull()
   })
