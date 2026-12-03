@@ -244,6 +244,10 @@ export function installerOriginPolicy(): string {
   return [
     '# BEGIN GENERATED RELEASE ORIGINS — bun scripts/render-release-origins.ts',
     'release_bases() {',
+    '  if [ -n "$VERSION" ]; then',
+    `    printf '%s\\n' ${RELEASE_ORIGINS.map((origin) => `"${releaseArtifactBase(origin)}v$VERSION"`).join(' ')}`,
+    '    return',
+    '  fi',
     '  case "$CHANNEL" in',
     ...(['stable', 'edge', 'dev'] as const).map(
       (channel) =>

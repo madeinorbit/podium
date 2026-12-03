@@ -230,8 +230,12 @@ while [ "$#" -gt 0 ]; do
 done
 printf '%s auth=%s\n' "$url" "$auth" >> "$PODIUM_MIRROR_TEST_LOG"
 case "$url" in
+  https://github.com/madeinorbit/podium/releases/download/v0.3.1/*)
+    [ -n "${PODIUM_PRIMARY_TEST_REL:-}" ] || exit 22
+    cp "$PODIUM_PRIMARY_TEST_REL/${url##*/}" "$out"
+    ;;
   https://github.com/*) exit 22 ;;
-  https://releases.podium.do/latest/*)
+  https://releases.podium.do/latest/*|https://releases.podium.do/download/v0.3.1/*)
     name="${url##*/}"
     if [ -n "${PODIUM_MIRROR_BAD_SIGNATURE:-}" ] && [ "$name" = podium-headless-linux-x64.tar.gz.sig ]; then
       printf 'YmFk' > "$out"
@@ -262,6 +266,66 @@ fi
 grep -F 'signature verification FAILED' "$WORK/mirror-bad-output" >/dev/null \
   || { echo "FAIL: mirror failure did not reach verification"; exit 1; }
 test ! -e "$HOME/.local/share/podium" || { echo "FAIL: wrote a bundle with an invalid mirror signature"; exit 1; }
+
+echo "== version pins fetch a signed tagged bundle, preserving the update channel =="
+PINREL="$WORK/pinned-release"; mkdir -p "$PINREL"
+cp -R "$REL/headless" "$PINREL/headless"
+printf '0.3.1\n' > "$PINREL/headless/VERSION"
+( cd "$PINREL" && tar -czf podium-headless-linux-x64.tar.gz headless )
+openssl pkeyutl -sign -inkey "$WORK/priv.pem" -rawin \
+  -in "$PINREL/podium-headless-linux-x64.tar.gz" -out "$PINREL/signature.raw"
+base64 -w0 "$PINREL/signature.raw" > "$PINREL/podium-headless-linux-x64.tar.gz.sig"
+pinned_install() {
+  rm -f "$LOG" "$WORK/pin-curl.log"
+  env -u PODIUM_INSTALL_BASE PATH="$MIRRORBIN:$PATH" \
+    GITHUB_TOKEN= GH_TOKEN=gh_testtoken \
+    PODIUM_MIRROR_TEST_LOG="$WORK/pin-curl.log" PODIUM_MIRROR_TEST_REL="$PINREL" \
+    PODIUM_STUB_LOG="$LOG" sh "$ROOT/install.sh" "$@"
+}
+PODIUM_PRIMARY_TEST_REL="$PINREL" pinned_install --version 0.3.1 >/dev/null
+test "$(cat "$HOME/.local/share/podium/VERSION")" = 0.3.1 || { echo "FAIL: pinned version not installed"; exit 1; }
+test "$(wc -l < "$WORK/pin-curl.log")" -eq 2 || { echo "FAIL: pinned primary not used"; exit 1; }
+for name in podium-headless-linux-x64.tar.gz podium-headless-linux-x64.tar.gz.sig; do
+  grep -Fx "https://github.com/madeinorbit/podium/releases/download/v0.3.1/$name auth=yes" "$WORK/pin-curl.log" >/dev/null \
+    || { echo "FAIL: pinned GitHub asset/signature missing"; exit 1; }
+done
+logged '--channel stable' || { echo "FAIL: pin changed future update channel"; exit 1; }
+
+echo "== PODIUM_VERSION accepts a tag and falls back to the same tag on the mirror =="
+PODIUM_VERSION=v0.3.1 pinned_install >/dev/null
+test "$(cat "$HOME/.local/share/podium/VERSION")" = 0.3.1 || { echo "FAIL: environment pin ignored"; exit 1; }
+test "$(wc -l < "$WORK/pin-curl.log")" -eq 3 || { echo "FAIL: pinned fallback retry loop"; exit 1; }
+for name in podium-headless-linux-x64.tar.gz podium-headless-linux-x64.tar.gz.sig; do
+  grep -Fx "https://releases.podium.do/download/v0.3.1/$name auth=no" "$WORK/pin-curl.log" >/dev/null \
+    || { echo "FAIL: pinned mirror asset/signature missing"; exit 1; }
+done
+PODIUM_VERSION=9.9.9 PODIUM_PRIMARY_TEST_REL="$PINREL" pinned_install --version=v0.3.1 --channel edge >/dev/null
+logged '--channel edge' || { echo "FAIL: pinned edge channel not forwarded"; exit 1; }
+test "$(cat "$HOME/.local/share/podium/VERSION")" = 0.3.1 || { echo "FAIL: CLI pin did not override environment"; exit 1; }
+
+echo "== invalid pins refuse before fetching or replacing the installation =="
+for version in '' v edge ../0.3.1 '0.3.1?x' '0.3.1 extra'; do
+  if pinned_install --version="$version" > "$WORK/pin-bad-output" 2>&1; then
+    echo "FAIL: invalid version accepted: $version"; exit 1
+  fi
+  test ! -e "$WORK/pin-curl.log" || { echo "FAIL: fetched an invalid version"; exit 1; }
+done
+
+echo "== a signed bundle for the wrong version leaves the old installation intact =="
+if PODIUM_PRIMARY_TEST_REL="$REL" pinned_install --version 0.3.1 > "$WORK/pin-wrong-output" 2>&1; then
+  echo "FAIL: signed bundle for the wrong version installed"; exit 1
+fi
+grep -F 'does not match requested version' "$WORK/pin-wrong-output" >/dev/null \
+  || { echo "FAIL: wrong bundle version not reported"; exit 1; }
+test "$(cat "$HOME/.local/share/podium/VERSION")" = 0.3.1 || { echo "FAIL: mismatch replaced the installed bundle"; exit 1; }
+
+echo "== a pinned release still refuses an invalid signature =="
+if PODIUM_MIRROR_BAD_SIGNATURE=1 pinned_install --version 0.3.1 > "$WORK/pin-signature-output" 2>&1; then
+  echo "FAIL: pinned release bypassed signature verification"; exit 1
+fi
+grep -F 'signature verification FAILED' "$WORK/pin-signature-output" >/dev/null \
+  || { echo "FAIL: pin did not reach signature verification"; exit 1; }
+test "$(cat "$HOME/.local/share/podium/VERSION")" = 0.3.1 || { echo "FAIL: bad signature replaced installed bundle"; exit 1; }
 
 echo "== tamper rejection [R1] =="
 printf 'x' >> "$REL/podium-headless-linux-x64.tar.gz"   # corrupt after signing
